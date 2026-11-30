@@ -14,12 +14,15 @@
 //! `delete`, `assign`, `match` and `upgrade`; [`curtain`]: `archbuilder.curtain.type`, `wall`, `grid_add`, `grid_remove`, `grid_move` and `panel`; [`view`]: `archbuilder.view.duplicate`, `rename`, `delete`,
 //! `hide_elements`, `show_elements` and `ensure_defaults` (plan views); [`selection`]:
 //! `archbuilder.set.create`, `update`, `rename`, `delete` and `select` (selection sets); [`stats`]:
-//! `archbuilder.model.statistics` (counts of the model, derived).
+//! `archbuilder.model.statistics` (counts of the model, derived); [`audit`]:
+//! `archbuilder.model.audit`, `archbuilder.model.audit.repair` and `archbuilder.model.performance`
+//! (model health).
 //! Every change reaches a document through one of them, in one
 //! transaction, with the model's validation rules applied.
 //!
 //! No function in this crate panics.
 
+pub mod audit;
 pub mod ceiling;
 pub mod circulation;
 pub mod clip;
@@ -109,6 +112,7 @@ pub fn registry() -> Result<Registry> {
     view::register(&mut registry)?;
     selection::register(&mut registry)?;
     stats::register(&mut registry)?;
+    audit::register(&mut registry)?;
     Ok(registry)
 }
 

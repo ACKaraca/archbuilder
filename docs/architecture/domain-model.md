@@ -659,8 +659,16 @@ Select set button asks for the name of a set (the first by default) and selects 
 counts by kind, by type (instances without a type under an empty name) and by storey, and the number
 of plan views, selection sets and element types. `archbuilder-cli inspect` prints it as `statistics`
 beside the `selection_sets` list; the window's Statistics button says it in one line above the
-command line. Stored size by table, the largest families and measured
-regeneration time are not part of it yet.
+command line.
+
+`archbuilder.model.performance` is the performance adviser of a model
+([`archbuilder_model::health::performance`]): the encoded size of every table of the document by type
+key, the element types that take the most bytes, the number of plan views, and the measured cost of
+the derivation of each element kind — the walls' cleaned pieces, the floors' solids, the ceilings and
+the rooms — slowest first. A table longer than 2048 objects is scaled from the objects it encoded, a
+kind is measured over at most 128 elements and the measurements stop after 200 ms, so the report
+answers on a large model too; each row says how many objects it measured. The cost is measured, not
+estimated: it says which kinds an edit makes expensive, not how fast a machine is.
 
 The drawing is derived ([`archbuilder_model::plan`]) and never stored: an implementation of the
 `arc-view` source interface for one view. A wall gives one part per layer of its cleaned solids, with
@@ -769,11 +777,40 @@ bounds them, doors and windows that open into another wall, and instances whose 
 type's values differ. Each entry has a kind, a severity and the elements involved. It is derived:
 the Warnings panel recomputes it whenever the document changes, so a fixed problem disappears; the
 panel filters by kind, shows the count in its heading (the shown and the total count while
-filtered), and a double click selects the elements and frames them. A warning never refuses an
+filtered), and a double click selects the elements and frames them.
+
+A session that keeps the register between revisions (`archbuilder_model::health::Register`) reads the
+revision in which each condition first appeared: an entry that still holds keeps its revision, a new
+one takes the revision of the observation, and a condition that no longer holds leaves the register
+and is counted (`cleared`). The register identifies a condition by its code and the elements
+involved, so a renamed element or an overlapping pair reported in the other order is the same
+condition. It remembers the first revision of a condition that stopped holding (up to 1024 of the
+oldest forgotten), so undoing a fix lists the warning with the revision it had before the fix rather
+than the revision of the undo, and no condition shows a revision above the one it is observed on.
+Reading those revisions into the panel is open. A warning never refuses an
 unrelated command: a command is refused for a door or window that opens into a wall only when it
 placed or changed that door or window, or drew that wall. Reshaping an existing wall (a modify
 command, a handle, a property) warns instead: the history names the door, and it stays listed here. A refused pick of the modify tools is said in the command line right after
 the picked point.
+
+### Integrity audit
+
+`archbuilder_model::health::audit` reads a document without changing it (AB-DATUM-033):
+`archbuilder.model.audit` reports every reference, and the owner of every object, that names an
+object the document does not hold (`ab.health.reference_dangling`), and every object written with a
+type or a schema version this application does not know (`ab.health.type_unknown`,
+`ab.health.schema_unknown`, `ab.health.schema_ahead`) — a file from a newer application keeps those
+records unread rather than losing them. Findings are grouped by kind (`reference`, `schema`) with a
+count each. A finding whose reference sits in an optional field of the object carries the repair that
+clears it; a reference the schema requires, a reference inside a record or a list, and the owner of an
+object are reported without one.
+
+`archbuilder.model.audit.repair` applies those repairs as one transaction: it reports the fields it
+cleared and the findings that remain, and the file on disk is untouched until the document is saved. A
+repair that would leave an object invalid is refused by the model's own rules and changes nothing. A
+document that holds a dangling reference commits nothing — every commit checks the references — so
+the repair is the way out of one rather than an edit; undoing a repair would restore that state and
+is refused. The journal of a document is not audited yet: a command context holds no journal handle.
 
 ### Direct manipulation
 

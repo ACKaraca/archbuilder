@@ -84,3 +84,7 @@ ab-model-curtain-cell-shape = "{ $name }" perde duvarında kaldırılan ızgara 
 ab-model-curtain-not-curtain = "{ $name }" bir perde duvar değil.
 ab-model-curtain-unknown = "{ $name }" bu perde duvarın bir ızgara çizgisi, gözü ya da tipi değil.
 ab-model-curtain-edited = "{ $name }" perde duvarının kendi ızgarasına ait düzenlemeleri ya da panel seçimleri var; bölünemez veya birleştirilemez. Önce onları temizleyin.
+ab-health-reference-dangling = "{ $name }" nesnesinin "{ $field }" başvurusu, bu belgede bulunmayan { $target } nesnesini gösteriyor. Belgeyi onarmak için başvuruyu temizleyin.
+ab-health-type-unknown = "{ $name }" nesnesi, bu uygulamanın bilmediği "{ $type }" türünde. İçeriği okunmadan korunuyor.
+ab-health-schema-unknown = "{ $name }" nesnesi, "{ $type }" türünün bu uygulamanın bilmediği { $version } sürümüyle yazılmış. İçeriği okunmadan korunuyor.
+ab-health-schema-ahead = "{ $name }" nesnesi, "{ $type }" türünün daha yeni bir sürümüyle (sürüm { $version }) yazılmış. Bu uygulama bildiği alanları okur, gerisini korur.

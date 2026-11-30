@@ -84,3 +84,7 @@ ab-model-curtain-cell-shape = The removed grid segments of the curtain wall "{ $
 ab-model-curtain-not-curtain = "{ $name }" is not a curtain wall.
 ab-model-curtain-unknown = "{ $name }" is not a grid line, cell or type of this curtain wall.
 ab-model-curtain-edited = The curtain wall "{ $name }" has grid edits or panel overrides that belong to its own grid, so it cannot be split or merged. Clear them first.
+ab-health-reference-dangling = The "{ $field }" reference of "{ $name }" names { $target }, which this document does not hold. Clear the reference to repair the document.
+ab-health-type-unknown = "{ $name }" is of the type "{ $type }", which this application does not know. Its content is kept unread.
+ab-health-schema-unknown = "{ $name }" was written with version { $version } of "{ $type }", which this application does not know. Its content is kept unread.
+ab-health-schema-ahead = "{ $name }" was written with a newer version of "{ $type }" (version { $version }). This application reads the fields it knows and keeps the rest.
