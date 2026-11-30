@@ -13,7 +13,8 @@
 //! `copy`, `rotate` and `mirror`; [`edit`]: align, offset, trim, split, merge, arrays, pin and unpin; [`room`]: `archbuilder.room.place` and `archbuilder.room.place_all`; [`stair`]: `archbuilder.stair.create`; [`roof`]: `archbuilder.roof.create`, `set_edge`, `move_vertex`, `move_edge`, `archbuilder.wall.attach_top` and `detach_top`; [`ceiling`]: `archbuilder.ceiling.create` and `set_slope`; [`opening`]: `archbuilder.shaft.create` and `archbuilder.vertical_opening.create` (`archbuilder.opening.place` is in [`insert`]); [`element_type`]: `archbuilder.type.set`, `duplicate`,
 //! `delete`, `assign`, `match` and `upgrade`; [`curtain`]: `archbuilder.curtain.type`, `wall`, `grid_add`, `grid_remove`, `grid_move` and `panel`; [`view`]: `archbuilder.view.duplicate`, `rename`, `delete`,
 //! `hide_elements`, `show_elements` and `ensure_defaults` (plan views); [`selection`]:
-//! `archbuilder.set.create`, `update`, `rename`, `delete` and `select` (selection sets); [`stats`]:
+//! `archbuilder.set.create`, `update`, `rename`, `delete` and `select` (selection sets); [`schedule`]:
+//! `archbuilder.model.schedule` (the base quantities of every element, derived); [`stats`]:
 //! `archbuilder.model.statistics` (counts of the model, derived).
 //! Every change reaches a document through one of them, in one
 //! transaction, with the model's validation rules applied.
@@ -37,6 +38,7 @@ pub mod opening;
 pub mod roof;
 pub mod roof_extrusion;
 pub mod room;
+pub mod schedule;
 pub mod selection;
 pub mod stair;
 pub mod stats;
@@ -108,6 +110,7 @@ pub fn registry() -> Result<Registry> {
     curtain::register(&mut registry)?;
     view::register(&mut registry)?;
     selection::register(&mut registry)?;
+    schedule::register(&mut registry)?;
     stats::register(&mut registry)?;
     Ok(registry)
 }
