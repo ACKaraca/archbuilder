@@ -31,6 +31,7 @@ pub mod error;
 pub mod floor;
 pub mod floor_edge;
 pub mod floor_slope;
+pub mod group;
 pub mod insert;
 pub mod modify;
 pub mod opening;
@@ -108,6 +109,7 @@ pub fn registry() -> Result<Registry> {
     curtain::register(&mut registry)?;
     view::register(&mut registry)?;
     selection::register(&mut registry)?;
+    group::register(&mut registry)?;
     stats::register(&mut registry)?;
     Ok(registry)
 }

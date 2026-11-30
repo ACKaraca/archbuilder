@@ -17,6 +17,30 @@ pub mod codes {
         category: Category::InvalidInput,
         message_id: "ab-cmd-kind-mismatch",
     };
+    /// A selected element kind is not supported in a group.
+    pub const GROUP_KIND_UNSUPPORTED: ErrorCode = ErrorCode {
+        code: "ab.cmd.group_kind_unsupported",
+        category: Category::InvalidInput,
+        message_id: "ab-cmd-group-kind-unsupported",
+    };
+    /// A group definition still has placed instances.
+    pub const GROUP_IN_USE: ErrorCode = ErrorCode {
+        code: "ab.cmd.group_in_use",
+        category: Category::Conflict,
+        message_id: "ab-cmd-group-in-use",
+    };
+    /// A generated group member was edited directly.
+    pub const GROUP_EDITED: ErrorCode = ErrorCode {
+        code: "ab.cmd.group_edited",
+        category: Category::Conflict,
+        message_id: "ab-cmd-group-edited",
+    };
+    /// A mapped storey cannot be removed before its group instance is separated.
+    pub const GROUP_LEVEL_MAPPED: ErrorCode = ErrorCode {
+        code: "ab.cmd.group_level_mapped",
+        category: Category::Conflict,
+        message_id: "ab-cmd-group-level-mapped",
+    };
     /// The document has no building to put a storey in.
     pub const NO_BUILDING: ErrorCode = ErrorCode {
         code: "ab.cmd.no_building",

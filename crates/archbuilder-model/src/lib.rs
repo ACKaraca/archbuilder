@@ -62,6 +62,7 @@ pub mod element_type;
 pub mod error;
 pub mod floor;
 pub mod floor_edge;
+pub mod group;
 pub mod insert;
 pub mod join;
 pub mod layered;

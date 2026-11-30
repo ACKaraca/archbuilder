@@ -84,3 +84,6 @@ ab-model-curtain-cell-shape = The removed grid segments of the curtain wall "{ $
 ab-model-curtain-not-curtain = "{ $name }" is not a curtain wall.
 ab-model-curtain-unknown = "{ $name }" is not a grid line, cell or type of this curtain wall.
 ab-model-curtain-edited = The curtain wall "{ $name }" has grid edits or panel overrides that belong to its own grid, so it cannot be split or merged. Clear them first.
+ab-model-group-definition-missing = The group instance has no group definition.
+ab-model-group-levels-unmapped = Each level of the group must map to a storey of the same building.
+ab-model-group-member-unknown = The group instance excludes a member its definition does not contain.

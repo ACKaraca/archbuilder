@@ -111,6 +111,11 @@ pub const REFERENCE_PLANE: &str = "archbuilder.reference_plane";
 /// plane or three points. Contained in a building.
 pub const WORK_PLANE: &str = "archbuilder.work_plane";
 
+/// A reusable definition of model elements.
+pub const GROUP: &str = "archbuilder.group";
+/// A placed instance of a group definition.
+pub const GROUP_INSTANCE: &str = "archbuilder.group_instance";
+
 /// The element types, in the order of [`crate::element_type::TypeKind::ALL`].
 pub const TYPE_KEYS: [&str; 6] = [
     WALL_TYPE,
@@ -123,7 +128,7 @@ pub const TYPE_KEYS: [&str; 6] = [
 
 /// The building elements: what is selected, copied, hidden, moved and deleted as an object of a
 /// storey (doors and windows through their wall). One list, so a new kind is added once.
-pub const ELEMENTS: [&str; 17] = [
+pub const ELEMENTS: [&str; 18] = [
     WALL,
     DOOR,
     WINDOW,
@@ -141,6 +146,7 @@ pub const ELEMENTS: [&str; 17] = [
     ROOF_EXTRUSION,
     GRID,
     REFERENCE_PLANE,
+    GROUP_INSTANCE,
 ];
 
 /// The datums a building owns directly: they have no storey and span levels.
@@ -153,7 +159,7 @@ pub fn is_datum(key: &str) -> bool {
 }
 
 /// The elements a storey owns directly.
-pub const STOREY_ELEMENTS: [&str; 10] = [
+pub const STOREY_ELEMENTS: [&str; 11] = [
     WALL,
     FLOOR,
     ROOM,
@@ -164,6 +170,7 @@ pub const STOREY_ELEMENTS: [&str; 10] = [
     CEILING,
     SHAFT,
     ROOF_EXTRUSION,
+    GROUP_INSTANCE,
 ];
 
 /// The elements that host a vertical opening.
@@ -182,7 +189,7 @@ pub fn is_storey_element(key: &str) -> bool {
 }
 
 /// Every type key of the model, from the root down.
-pub const KEYS: [&str; 33] = [
+pub const KEYS: [&str; 35] = [
     PROJECT,
     SITE,
     BUILDING,
@@ -216,6 +223,8 @@ pub const KEYS: [&str; 33] = [
     GRID,
     REFERENCE_PLANE,
     WORK_PLANE,
+    GROUP,
+    GROUP_INSTANCE,
 ];
 
 /// The range of an insert's distance along its wall, in meters.
@@ -591,6 +600,46 @@ pub mod selection_set {
     pub const MEMBERS: usize = 1;
     /// The field of the reference inside one entry of [`MEMBERS`].
     pub const MEMBER_OBJECT: usize = 0;
+}
+
+/// Field positions of `archbuilder.group`.
+pub mod group {
+    /// The name.
+    pub const NAME: usize = 0;
+    /// The x coordinate of the reference point.
+    pub const ORIGIN_X: usize = 1;
+    /// The y coordinate of the reference point.
+    pub const ORIGIN_Y: usize = 2;
+    /// The elevations of the source levels relative to the first.
+    pub const LEVELS: usize = 3;
+    /// The source-level index for each member identifier.
+    pub const MEMBER_LEVELS: usize = 4;
+}
+
+/// Field positions of `archbuilder.group_instance`.
+pub mod group_instance {
+    /// The instance mark.
+    pub const NAME: usize = 0;
+    /// Its definition.
+    pub const DEFINITION: usize = 1;
+    /// The x coordinate of the placement point.
+    pub const ORIGIN_X: usize = 2;
+    /// The y coordinate of the placement point.
+    pub const ORIGIN_Y: usize = 3;
+    /// The rotation about the vertical axis.
+    pub const ROTATION: usize = 4;
+    /// Whether the group is mirrored.
+    pub const MIRROR: usize = 5;
+    /// The target storey for each source level.
+    pub const LEVEL_MAP: usize = 6;
+    /// The members omitted from this instance.
+    pub const EXCLUSIONS: usize = 7;
+    /// Per-instance text overrides.
+    pub const TEXT_EXCEPTIONS: usize = 8;
+    /// Per-instance planar offsets.
+    pub const OFFSET_EXCEPTIONS: usize = 9;
+    /// Fingerprints of generated members.
+    pub const CHECKS: usize = 10;
 }
 
 /// The most members one selection set holds.
@@ -1172,6 +1221,8 @@ pub fn register(registry: &mut TypeRegistry) -> Result<()> {
     for (key, fields) in [
         (PLAN_VIEW, plan_view_fields()),
         (SELECTION_SET, selection_set_fields()),
+        (GROUP, group_fields()),
+        (GROUP_INSTANCE, group_instance_fields()),
         (CEILING, ceiling_fields()),
         (WALL_OPENING, wall_opening_fields()),
         (GRID, grid_fields()),
@@ -1218,6 +1269,88 @@ pub fn register(registry: &mut TypeRegistry) -> Result<()> {
         registry.register(decl)?;
     }
     Ok(())
+}
+
+fn group_fields() -> Vec<FieldDecl> {
+    vec![
+        name_field("identity"),
+        length_field("origin_x", Some(real(COORDINATE_RANGE))),
+        length_field("origin_y", Some(real(COORDINATE_RANGE))),
+        FieldDecl::new(
+            "levels",
+            ValueType::List(Box::new(ValueType::Quantity(Dimension::LENGTH))),
+        )
+        .with_bound(Bound::Length {
+            max: crate::group::MAX_LEVELS as u64,
+        })
+        .optional()
+        .in_aspect("geometry"),
+        FieldDecl::new("member_levels", ValueType::Map(Box::new(ValueType::I64)))
+            .with_bound(Bound::Length {
+                max: crate::group::MAX_MEMBERS as u64,
+            })
+            .optional()
+            .in_aspect("data"),
+    ]
+}
+
+fn group_instance_fields() -> Vec<FieldDecl> {
+    let mut definition = reference_to(GROUP);
+    definition.rule.cardinality = Cardinality::One;
+    let mut storey = reference_to(STOREY);
+    storey.rule.cardinality = Cardinality::Many {
+        max: u32::try_from(crate::group::MAX_LEVELS).unwrap_or(u32::MAX),
+    };
+    let mut member = reference_to(WALL);
+    member.targets = crate::group::MEMBER_KINDS
+        .iter()
+        .filter_map(|k| TypeKey::new(*k).ok())
+        .collect();
+    member.rule.on_delete = OnDelete::Clear;
+    member.rule.cardinality = Cardinality::Many {
+        max: u32::try_from(crate::group::MAX_MEMBERS).unwrap_or(u32::MAX),
+    };
+    vec![
+        name_field("identity"),
+        FieldDecl::new("definition", ValueType::Reference(definition)).in_aspect("identity"),
+        length_field("origin_x", Some(real(COORDINATE_RANGE))),
+        length_field("origin_y", Some(real(COORDINATE_RANGE))),
+        angle_field("rotation"),
+        bool_field("mirror", false),
+        FieldDecl::new("level_map", ValueType::List(Box::new(ValueType::Reference(storey))))
+            .with_bound(Bound::Length {
+                max: crate::group::MAX_LEVELS as u64,
+            })
+            .optional()
+            .in_aspect("data"),
+        FieldDecl::new("exclusions", ValueType::List(Box::new(ValueType::Reference(member))))
+            .with_bound(Bound::Length {
+                max: crate::group::MAX_MEMBERS as u64,
+            })
+            .optional()
+            .in_aspect("data"),
+        FieldDecl::new("text_exceptions", ValueType::Map(Box::new(ValueType::String)))
+            .with_bound(Bound::Length {
+                max: crate::group::MAX_MEMBERS as u64,
+            })
+            .optional()
+            .in_aspect("data"),
+        FieldDecl::new(
+            "offset_exceptions",
+            ValueType::Map(Box::new(ValueType::Quantity(Dimension::LENGTH))),
+        )
+        .with_bound(Bound::Length {
+            max: crate::group::MAX_MEMBERS as u64,
+        })
+        .optional()
+        .in_aspect("data"),
+        FieldDecl::new("checks", ValueType::Map(Box::new(ValueType::String)))
+            .with_bound(Bound::Length {
+                max: crate::group::MAX_MEMBERS as u64,
+            })
+            .optional()
+            .in_aspect("data"),
+    ]
 }
 
 /// The fields of a selection set: a name and its member elements. A deleted element leaves the

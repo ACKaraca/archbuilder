@@ -84,3 +84,6 @@ ab-model-curtain-cell-shape = "{ $name }" perde duvarında kaldırılan ızgara 
 ab-model-curtain-not-curtain = "{ $name }" bir perde duvar değil.
 ab-model-curtain-unknown = "{ $name }" bu perde duvarın bir ızgara çizgisi, gözü ya da tipi değil.
 ab-model-curtain-edited = "{ $name }" perde duvarının kendi ızgarasına ait düzenlemeleri ya da panel seçimleri var; bölünemez veya birleştirilemez. Önce onları temizleyin.
+ab-model-group-definition-missing = Grup örneğinin bir grup tanımı yok.
+ab-model-group-levels-unmapped = Grubun her seviyesi aynı binanın bir katına eşlenmelidir.
+ab-model-group-member-unknown = Grup örneği, tanımında olmayan bir üyeyi dışarıda bırakıyor.

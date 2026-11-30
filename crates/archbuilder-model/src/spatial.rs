@@ -7,7 +7,7 @@ use std::sync::Arc;
 use arc_base::ObjectId;
 use arc_doc::{Object, Snapshot, Value};
 
-use crate::types::{self, BUILDING, LEVEL, PROJECT, SITE, STOREY, WALL};
+use crate::types::{self, BUILDING, GROUP, LEVEL, PROJECT, SITE, STOREY, WALL};
 use crate::units::LengthUnit;
 
 /// A storey with its level, when the reference resolves.
@@ -44,15 +44,39 @@ pub fn get(snapshot: &Snapshot, id: ObjectId) -> Option<Arc<Object>> {
     snapshot.get(handle).ok().cloned()
 }
 
-/// The objects of type `key`, in identifier order.
+/// All records of type `key`, including members stored inside group definitions.
 #[must_use]
-pub fn objects(snapshot: &Snapshot, key: &str) -> Vec<Arc<Object>> {
+pub fn objects_raw(snapshot: &Snapshot, key: &str) -> Vec<Arc<Object>> {
     let mut found: Vec<Arc<Object>> = snapshot
         .iter_type(key)
         .map(|it| it.map(|(_, o)| Arc::clone(o)).collect())
         .unwrap_or_default();
     found.sort_by_key(|o| o.id);
     found
+}
+
+/// Whether `object` is a hidden definition member, including an insert hosted by a member wall.
+fn is_group_member(snapshot: &Snapshot, object: &Object) -> bool {
+    let Some(owner) = object.header.owner else {
+        return false;
+    };
+    if type_of(snapshot, owner).as_deref() == Some(GROUP) {
+        return true;
+    }
+    get(snapshot, owner).is_some_and(|host| {
+        host.header
+            .owner
+            .is_some_and(|group| type_of(snapshot, group).as_deref() == Some(GROUP))
+    })
+}
+
+/// The objects of type `key`, excluding records owned by group definitions, in identifier order.
+#[must_use]
+pub fn objects(snapshot: &Snapshot, key: &str) -> Vec<Arc<Object>> {
+    objects_raw(snapshot, key)
+        .into_iter()
+        .filter(|object| !is_group_member(snapshot, object))
+        .collect()
 }
 
 /// The objects of type `key` contained in `owner`, in identifier order.
