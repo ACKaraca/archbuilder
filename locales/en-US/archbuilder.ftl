@@ -497,6 +497,7 @@ ab-view-rename = Rename
 ab-view-delete = Delete
 ab-viewport-3d = 3D view
 ab-viewport-plan = Plan: { $name } (1:{ $scale }, { $detail } detail)
+ab-viewport-updating = Updating
 ab-menu-hide-in-view = Hide in view
 ab-kind-plan-view = Plan view
 ab-prop-view-cut = Cut height

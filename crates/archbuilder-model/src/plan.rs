@@ -88,6 +88,8 @@ impl Filter {
 /// What a view is drawn from: the two passes of a storey's drawing.
 #[derive(Debug)]
 pub struct Built {
+    /// The document revision the drawing was resolved against.
+    pub source_revision: u64,
     /// The storey.
     pub storey: ObjectId,
     /// The elevation of the storey's level.
@@ -963,6 +965,7 @@ pub fn build(
         cancel,
     )?;
     Some(Arc::new(Built {
+        source_revision: snapshot.revision(),
         storey,
         level,
         range,
@@ -1143,6 +1146,7 @@ pub fn peek(snapshot: &Snapshot, view: &Arc<Object>, filter: &Filter) -> Option<
     )?;
     let notes = cleanup::lookup(&NOTES, view.id, key, &deps(snapshot, view, Pass::Notes))?;
     Some(Arc::new(Built {
+        source_revision: snapshot.revision(),
         storey,
         level,
         range: settings.range(level, above),

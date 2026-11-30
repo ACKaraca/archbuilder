@@ -338,6 +338,68 @@ fn a_plan_view_opens_straight_down_hides_temporarily_and_gives_the_3d_camera_bac
 }
 
 #[test]
+fn plan_regeneration_is_revisioned_and_a_late_result_stays_stale() {
+    let dir = temp_dir("revision");
+    let mut app = app(&dir, 55);
+    let tab = app.new_document().unwrap();
+    let document = app.tab(tab).unwrap().document();
+    let core = app.product().headless();
+    let session = Session::new(Surface::Ui, [Permission::Read, Permission::Edit]);
+    Invoker::new(&core.registry)
+        .invoke(
+            document,
+            &session,
+            Invocation {
+                seed: 5,
+                ..Invocation::new(
+                    "archbuilder.wall.create",
+                    serde_json::json!({"start": [0.0, 0.0], "end": [4.0, 0.0]}),
+                )
+            },
+        )
+        .unwrap();
+    let ui = Ui::new(app);
+    let before = ui.snapshot();
+    let ground = spatial::storeys(&before, spatial::buildings(&before)[0].id)[0]
+        .storey
+        .id;
+    let view = archbuilder_model::view::of_storey(&before, ground)[0].id;
+    plan_state::set(ui.tab(), Some(view));
+    assert!(archbuilder::extract_view::is_regenerating(&before, view));
+    let drawing = |snapshot: &arc_doc::Snapshot| {
+        let object = spatial::get(snapshot, view).unwrap();
+        archbuilder::extract_view::extract_view(snapshot, &object, &arc_base::Cancel::new())
+            .unwrap()
+    };
+    assert!(!drawing(&before).items.is_empty());
+    assert!(!archbuilder::extract_view::is_regenerating(&before, view));
+
+    let document = ui.app.tab(ui.tab()).unwrap().document();
+    Invoker::new(&core.registry)
+        .invoke(
+            document,
+            &session,
+            Invocation {
+                seed: 6,
+                ..Invocation::new(
+                    "archbuilder.wall.create",
+                    serde_json::json!({"start": [0.0, 2.0], "end": [4.0, 2.0]}),
+                )
+            },
+        )
+        .unwrap();
+    let current = ui.snapshot();
+    assert!(archbuilder::extract_view::is_regenerating(&current, view));
+    assert!(!drawing(&current).items.is_empty());
+    assert!(!archbuilder::extract_view::is_regenerating(&current, view));
+
+    assert!(drawing(&before).items.is_empty());
+    assert!(!archbuilder::extract_view::is_regenerating(&current, view));
+    plan_state::set(ui.tab(), None);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
 fn a_view_an_undo_removes_while_it_is_shown_gives_the_3d_view_and_camera_back() {
     let dir = temp_dir("undo");
     let mut app = app(&dir, 70);

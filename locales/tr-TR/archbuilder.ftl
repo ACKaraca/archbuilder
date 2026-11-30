@@ -472,6 +472,7 @@ ab-view-rename = Yeniden adlandır
 ab-view-delete = Sil
 ab-viewport-3d = 3B görünüm
 ab-viewport-plan = Plan: { $name } (1:{ $scale }, ayrıntı: { $detail })
+ab-viewport-updating = Güncelleniyor
 ab-menu-hide-in-view = Görünümde gizle
 ab-kind-plan-view = Plan görünümü
 ab-prop-view-cut = Kesme yüksekliği

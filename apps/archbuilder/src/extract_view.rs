@@ -41,6 +41,95 @@ type Memo = (ObjectId, [usize; 3], Vec<Arc<ViewResult>>, Extraction);
 static MEMO: Mutex<Vec<Memo>> = Mutex::new(Vec::new());
 const MEMO_VIEWS: usize = 32;
 
+struct Generation {
+    view: ObjectId,
+    project: Arc<Object>,
+    requested: u64,
+    ready: Option<u64>,
+}
+
+static GENERATIONS: Mutex<Vec<Generation>> = Mutex::new(Vec::new());
+const MAX_GENERATIONS: usize = 128;
+
+fn project(snapshot: &Snapshot) -> Option<Arc<Object>> {
+    spatial::project(snapshot)
+}
+
+fn generation(snapshot: &Snapshot) -> Option<(Arc<Object>, u64)> {
+    Some((project(snapshot)?, snapshot.revision()))
+}
+
+fn same_document(state: &Generation, view: ObjectId, project: &Arc<Object>) -> bool {
+    state.view == view && Arc::ptr_eq(&state.project, project)
+}
+
+fn request(snapshot: &Snapshot, view: ObjectId) {
+    let Some((project, revision)) = generation(snapshot) else {
+        return;
+    };
+    let Ok(mut states) = GENERATIONS.lock() else {
+        return;
+    };
+    if let Some(state) = states
+        .iter_mut()
+        .find(|state| same_document(state, view, &project))
+    {
+        state.requested = state.requested.max(revision);
+    } else {
+        if states.len() >= MAX_GENERATIONS {
+            states.remove(0);
+        }
+        states.push(Generation {
+            view,
+            project,
+            requested: revision,
+            ready: None,
+        });
+    }
+}
+
+fn complete(snapshot: &Snapshot, view: ObjectId, source_revision: u64) -> bool {
+    let Some((project, revision)) = generation(snapshot) else {
+        return false;
+    };
+    if source_revision != revision {
+        return false;
+    }
+    let Ok(mut states) = GENERATIONS.lock() else {
+        return false;
+    };
+    let Some(state) = states
+        .iter_mut()
+        .find(|state| same_document(state, view, &project))
+    else {
+        return false;
+    };
+    if state.requested > revision {
+        return false;
+    }
+    state.requested = revision;
+    state.ready = Some(revision);
+    true
+}
+
+/// Whether `view` has no completed drawing for the current document revision yet.
+#[must_use]
+pub fn is_regenerating(snapshot: &Snapshot, view: ObjectId) -> bool {
+    let Some((project, revision)) = generation(snapshot) else {
+        return true;
+    };
+    GENERATIONS
+        .lock()
+        .ok()
+        .and_then(|states| {
+            states
+                .iter()
+                .find(|state| same_document(state, view, &project))
+                .map(|state| state.ready != Some(revision))
+        })
+        .unwrap_or(true)
+}
+
 fn dashed(p: &Primitive, scale: f64) -> Primitive {
     let Shape::Stroke { curve, .. } = &p.shape else {
         return p.clone();
@@ -105,6 +194,7 @@ pub fn extract_view(snapshot: &Snapshot, object: &Object, cancel: &Cancel) -> Re
     if !crate::plan_state::is_open_in(snapshot, object.id) {
         return Ok(Extraction::default());
     }
+    request(snapshot, object.id);
     let filter = crate::plan_state::filter(object.id);
     let Some(built) = plan::build(snapshot, &shared, &filter, cancel) else {
         return Ok(Extraction::default());
@@ -128,7 +218,11 @@ pub fn extract_view(snapshot: &Snapshot, object: &Object, cancel: &Cancel) -> Re
             .iter()
             .find(|(id, k, _, _)| *id == object.id && *k == key)
     {
-        return Ok(hit.clone());
+        return Ok(if complete(snapshot, object.id, built.source_revision) {
+            hit.clone()
+        } else {
+            Extraction::default()
+        });
     }
     let mut primitives = Vec::new();
     for result in &held {
@@ -153,6 +247,9 @@ pub fn extract_view(snapshot: &Snapshot, object: &Object, cancel: &Cancel) -> Re
             RenderItem::Lines(l) => l.origin.z += built.level,
             RenderItem::Curves(c) => c.origin.z += built.level,
         }
+    }
+    if !complete(snapshot, object.id, built.source_revision) {
+        return Ok(Extraction::default());
     }
     if let Ok(mut memo) = MEMO.lock() {
         memo.retain(|(id, ..)| *id != object.id);

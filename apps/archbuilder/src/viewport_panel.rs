@@ -15,6 +15,9 @@ const HEADER_3D: Message = Message {
 const HEADER_PLAN: Message = Message {
     message_id: "ab-viewport-plan",
 };
+const HEADER_UPDATING: Message = Message {
+    message_id: "ab-viewport-updating",
+};
 
 /// The viewport with its header.
 pub struct HeaderViewport {
@@ -51,7 +54,13 @@ impl Panel for HeaderViewport {
                     arc_base::error::Value::Text(settings.detail.name().to_owned()),
                 ),
             ];
-            cx.localize.message(HEADER_PLAN.message_id, &args)
+            let title = cx.localize.message(HEADER_PLAN.message_id, &args)?;
+            if crate::extract_view::is_regenerating(&snapshot, id) {
+                let updating = cx.localize.message(HEADER_UPDATING.message_id, &[])?;
+                Some(format!("{title} — {updating}"))
+            } else {
+                Some(title)
+            }
         });
         let text = text.unwrap_or_else(|| {
             cx.localize

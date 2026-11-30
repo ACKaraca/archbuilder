@@ -333,11 +333,15 @@ fn the_view_rebuilds_on_an_element_edit_and_not_on_an_unrelated_change() {
         .run("archbuilder.room.place", json!({"points": [[5.0, 3.0]]}))
         .unwrap();
     let room: ObjectId = made.value["rooms"][0].as_str().unwrap().parse().unwrap();
+    let revision = env.document.snapshot().revision();
     let first = env.built(ground);
+    assert_eq!(first.source_revision, revision);
     // A change that no drawing reads (the project's name) keeps both passes.
     let project = spatial::project(&env.document.snapshot()).unwrap().id;
     env.set(project, "name", json!("Renamed"));
+    let revision = env.document.snapshot().revision();
     let same = env.built(ground);
+    assert_eq!(same.source_revision, revision);
     assert!(Arc::ptr_eq(&first.geometry, &same.geometry));
     assert!(Arc::ptr_eq(&first.notes, &same.notes));
     // A room renamed builds the notes again and leaves the geometry of the storey alone.
