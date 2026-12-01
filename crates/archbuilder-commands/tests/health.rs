@@ -258,3 +258,22 @@ fn the_performance_report_sizes_the_tables_and_measures_the_derivations() {
     assert!(outcome.value["views"].as_u64().unwrap() >= 1);
     assert_eq!(env.snapshot().revision(), revision);
 }
+
+#[test]
+fn the_performance_report_counts_the_members_of_group_definitions() {
+    let env = Env::new();
+    let wall = env.wall([0.0, 0.0], [0.0, 4.0]);
+    env.run(
+        "archbuilder.group.create",
+        json!({"name": "Unit", "ids": [wall.to_string()]}),
+    )
+    .unwrap();
+    // The definition keeps a copy of the wall that the building does not list.
+    assert_eq!(spatial::objects(&env.snapshot(), WALL).len(), 1);
+    let outcome = env.run("archbuilder.model.performance", json!({})).unwrap();
+    let tables = outcome.value["tables"].as_array().unwrap();
+    let walls = tables.iter().find(|t| t["kind"] == json!(WALL)).unwrap();
+    assert_eq!(walls["objects"], json!(2));
+    let held: u64 = tables.iter().map(|t| t["objects"].as_u64().unwrap()).sum();
+    assert_eq!(held, u64::try_from(env.snapshot().len()).unwrap());
+}

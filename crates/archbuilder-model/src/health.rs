@@ -619,7 +619,9 @@ pub fn performance(snapshot: &Snapshot) -> Performance {
     let mut bytes = 0;
     for declared in snapshot.registry().iter() {
         let kind = declared.key.as_str();
-        let found = spatial::objects(snapshot, kind);
+        // What the tables retain includes the members of group definitions, which no reader of
+        // the building lists.
+        let found = spatial::objects_raw(snapshot, kind);
         if found.is_empty() {
             continue;
         }
