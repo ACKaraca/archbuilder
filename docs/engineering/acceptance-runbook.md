@@ -1,0 +1,143 @@
+# Acceptance runbook
+
+How a reference workflow becomes an acceptance run on a housing fixture, which steps a machine can
+judge today, and how a run is recorded. The workflows are in
+[workflows.md](../product/workflows.md), the milestone they gate is in [roadmap.md](../roadmap.md),
+the fixtures are in [fixtures/README.md](../../fixtures/README.md), and a capability is complete
+only when its workflow steps pass on the fixtures ([ADR-0005](../adr/0005-housing-acceptance-and-independent-validation.md)).
+
+The M1 exit criteria run WF-01, WF-02, WF-04 and WF-05 on fixtures A and B, WF-06 for group
+placement and room computation, and the performance targets on fixture A. Fixture B exists; fixture
+A is [#51](https://github.com/ACKaraca/archbuilder/issues/51).
+
+## Kinds of step
+
+Every step of a workflow is one of these, and a run names which:
+
+| Kind | Needs | Evidence a run records |
+|---|---|---|
+| `headless` | the CLI, a built fixture, no window | the command's exit status and JSON answer, and the dump of `inspect` after it |
+| `headless, untested here` | the same, but neither fixture exercises the step | the same, captured for that run |
+| `window` | the application window and a person driving it | what the person saw, in one sentence, and any number the window shows |
+| `tool` | a program outside this repository, or a person's eye on a drawing | the tool's report, or the drawing and what was checked in it |
+| `blocked` | a capability that is not in the code yet | nothing; the row names what is missing |
+
+A step is not `headless` because a command with a similar name exists: it is `headless` when a run
+of it, on a fixture, produced the evidence the step asks for. The table below says which is which
+as of this document.
+
+## The headless gate
+
+Two commands make up the gate that a batch of changes is expected to pass:
+
+```sh
+cargo build -p archbuilder-cli
+cargo xtask fixture      # builds fixture B and compares it with fixtures/fixture-b/expected.json
+cargo xtask acceptance   # build, reopen and crash scenarios, PASS or FAIL each
+```
+
+`fixture` takes ten to thirty seconds and `acceptance` about half a minute on a laptop; both write
+only under `target/`. `cargo xtask acceptance build|reopen|crash` runs one scenario. A failure names the command and the error code (for example `ab.cmd.floor_no_loop`
+with the walls it was given) or the expectation that moved.
+
+What the gate does not cover, and no headless run can: how a view looks, whether a gesture feels
+right, undo across a batch, and anything a second program has to read.
+
+## WF-01 Set up a housing project
+
+| Step | Kind | How it runs | Evidence |
+|---|---|---|---|
+| 1. Project from the housing template, project information | headless | `archbuilder.project.new` then `archbuilder.property.set` for `number`, `address` and `client` | the command answers; the project record in `inspect` |
+| 2. Display units in millimeters and square meters | headless, length only | `archbuilder.project.new length_unit=millimeter`; the area unit is not a setting yet | the project record's `length_unit` |
+| 3. Coordinate reference system, survey point, true north | blocked | no command yet; the georeference capabilities are AB-DATUM-014 to AB-DATUM-016 | — |
+| 4. Two buildings on one site, levels with storey flags and plan views | blocked for the second building, headless for the rest | `archbuilder.storey.add`, `archbuilder.level.set_elevation`; a new storey brings its plan view | the storey, level and view records in `inspect` |
+| 5. Structural grid with labels, pinned | headless | `archbuilder.grid.create` per line, then `archbuilder.element.pin` | the grid records and their pinned flag |
+| Acceptance: the spatial tree shows one site, two buildings and their storeys | blocked for two buildings | one building today | — |
+| Acceptance: a coordinate query at a grid intersection | blocked | no coordinate query yet | — |
+| Acceptance: an IFC export of the empty project, read by an independent reader | headless for the export, `tool` for the read | `archbuilder-cli export-ifc`; the independent read is the M2 validation work | the export's loss report; the reader's report |
+
+## WF-02 Model the shell of a multi-storey block
+
+| Step | Kind | How it runs | Evidence |
+|---|---|---|---|
+| 1. Exterior and party wall types with layers and core boundaries | headless, untested here | `archbuilder.type.duplicate` then `archbuilder.type.set` with `layers` and `core` | the type record's layers and thickness |
+| 2. Walls by finish face and centerline, top constrained to the level above | headless | `archbuilder.wall.create` with `location_line` set to `exterior` or `center` and `top_level` | the wall's thickness, height and top level |
+| 3. Floors by picking walls; a hip roof; walls bound to the roof as parapets | headless, untested here for the roof | `archbuilder.floor.create walls=…` (the walls in the order that closes the outline), `archbuilder.roof.create`, `archbuilder.wall.attach_top` | the floor's area and the walls its edges follow; the roof record |
+| 4. Doors and windows from types and opening recipes | headless | `archbuilder.door.place`, `archbuilder.window.place` with a type name | the door and window lists: host, distance, width, height, sill |
+| 5. Change a level elevation and a wall type's thickness | headless | `archbuilder.level.set_elevation`, `archbuilder.type.set` | the walls' heights and thickness after the change |
+| Acceptance: dependent geometry changes in the same transaction | headless | one `run` invocation changes the level, then `inspect` reports the new heights | the wall heights and floor areas in the same dump |
+| Acceptance: the thicker wall grows away from its line and inserts keep their face | headless | `archbuilder.type.set` then `inspect` | the wall thickness and the inserts' distance and sill |
+| Acceptance: one undo restores the elevation and the geometry | window | there is no undo on the headless surface; the window's undo is the evidence | a person's note |
+| Acceptance: the warnings register is empty or lists intended conditions | headless | `archbuilder-cli inspect <file> --check` | the `findings` list |
+
+## WF-04 Author and load a door family
+
+Every step is `blocked`: the family editor, family documents and library packages are specified
+(AB-FAM, epic [#8](https://github.com/ACKaraca/archbuilder/issues/8)) but not in the code. Door and
+window *types* are editable today (`archbuilder.type.set` with `operation`, `width`, `height`), which
+covers the size part of a family only. A run of WF-04 records the blocked rows and nothing else.
+
+## WF-05 Vertical circulation through all storeys
+
+| Step | Kind | How it runs | Evidence |
+|---|---|---|---|
+| 1. A U stair by components with type rules | headless for the geometry, blocked for the type | `archbuilder.stair.create shape=u_turn` | the stair list: shape, risers, runs, stride |
+| 2. Repeat the stair to the top storey; it owns its shaft opening | headless | one `archbuilder.stair.create` per storey; the opening cuts the floor above | the floor area above, reduced by the opening |
+| 3. Automatic railings and wall-return extensions | headless, untested here | `archbuilder.railing.create` with `start_extension` and `end_extension` | the railing record |
+| 4. An elevator; a ramp at the entrance | blocked for the elevator, headless for the ramp | `archbuilder.ramp.create`; an elevator is AB-CIRC-014 and not built | the ramp record and its slope check |
+| 5. The headroom check | blocked | the stair findings cover the stride and overlapping stairs only | — |
+| Acceptance: each repeated stair has the riser count of its own height, or a warning | headless | `inspect` shows `risers`, `stride_ok`; `inspect --check` shows the warnings | the stair list |
+| Acceptance: shaft openings cut every floor and follow the stair | headless | move the stair with `archbuilder.modify.move`, then `inspect` the floor area above | the floor area before and after |
+| Acceptance: plan symbols, cut lines and walking lines on both levels | window | the plan view is drawn in the window | a person's note, or a view snapshot when the view pipeline can write one |
+| Acceptance: the headroom report | blocked | no headroom computation yet | — |
+
+## WF-06 Rooms, areas and repeated apartments
+
+| Step | Kind | How it runs | Evidence |
+|---|---|---|---|
+| 1. One apartment with walls, doors, furniture and rooms | headless without furniture | `archbuilder.room.place` at a point inside a closed region; furniture is AB-OPEN-015, not built | the room list: state, area, perimeter, volume |
+| 2. Group the apartment and place it on every storey by level mapping | blocked | model groups are in draft [#47](https://github.com/ACKaraca/archbuilder/pull/47) | — |
+| 3. Gross and net area plans, a color scheme | blocked | area plans are M2 | — |
+| 4. Load the space program and compare | blocked | AB-SPACE-013 is not built | — |
+| 5. Edit the group definition | blocked | needs step 2 | — |
+| Acceptance: every instance updates and permitted room numbers stay | blocked | needs groups | — |
+| Acceptance: room areas update everywhere and no room is stale | headless | move a wall with `archbuilder.modify.move`, then `inspect` the rooms | the room areas after the move |
+
+## Measurement
+
+Numbers a run records come from the CLI, not from a person reading the screen:
+
+- **Counts and derived values.** `archbuilder-cli inspect <file>` reports the walls, doors, windows,
+  floors, rooms, stairs, curtain wall panels and mullions, the selection sets and the model
+  statistics. `--check` adds the findings. The same dump is what `cargo xtask fixture` compares with
+  `fixtures/fixture-b/expected.json`.
+- **A step's own answer.** Each `run` invocation reports the revision it ran on and the objects it
+  created, deleted and modified, so a step is evidenced by its own output.
+- **Timings.** The two tasks print how long the build and each scenario took. The interactive and
+  regeneration targets of [the architecture overview](../architecture/overview.md) are measured in
+  the window, on fixture A, and are `window` evidence until a headless measurement exists.
+- **Tolerances.** Lengths and areas are compared to 1 mm and 1 mm² in the fixture check; a step that
+  compares drawings or exports states its tolerance where it is recorded.
+
+## Recording a run
+
+One record per run, as a comment on the tracking issue ([#50](https://github.com/ACKaraca/archbuilder/issues/50))
+or, for a milestone, one record per milestone in the milestone issue. A record is a heading and a
+table, so that two runs can be compared without reading either log:
+
+```text
+Run 2026-11-30 — b1e2f3a — Windows 11, 8 cores — fixture B
+WF-01 step 5  headless  grid and pin        PASS  grids=5 pinned=5
+WF-02 step 2  headless  walls by line       PASS  walls=12 heights[3.0, 3.0]
+WF-02 acc. 3  window    undo of a level     PASS  "elevation and solids came back together"
+WF-04 step 1  blocked   family editor       —     #8
+```
+
+- The heading holds the date, the commit the run was made on, the machine, and the fixture.
+- One row per step: workflow and step, kind, what was run, the result, and the evidence. `PASS`,
+  `FAIL` and `—` for blocked are the only results.
+- A failing row says what would have to change, not only what happened.
+- Numbers in a row are the ones the measurement section above names, in the units the fixture
+  records.
+- A run does not edit the fixtures. When the recipe has to change for a step to pass, the fixture,
+  its `expected.json` and the runbook row change in the same pull request, and the run is repeated.

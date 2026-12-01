@@ -3,13 +3,19 @@
 //! - `layers` checks the workspace against `xtask/layers.toml`.
 //! - `catalogs` checks that each crate's message identifiers and its localization catalog in
 //!   `locales/en-US` are the same set, and that `locales/tr-TR` defines the same identifiers.
+//! - `fixture` builds housing fixture B headlessly and checks it against
+//!   `fixtures/fixture-b/expected.json`.
+//! - `acceptance` runs the headless acceptance scenarios on fixture B: build, reopen and a process
+//!   killed while it saves.
 //! - `ci` runs every gate in order; it is the single command CI runs: format, clippy, layers,
 //!   tests (nextest and documentation tests), `cargo deny`, `cargo audit` and the catalog check.
 
 // A command-line tool reports on the terminal.
 #![allow(clippy::print_stdout, clippy::print_stderr)]
 
+mod acceptance;
 mod catalog;
+mod fixture;
 mod layers;
 mod workspace;
 
@@ -20,12 +26,16 @@ use std::process::{Command, ExitCode};
 use workspace::Failure;
 
 fn main() -> ExitCode {
-    let task = std::env::args().nth(1).unwrap_or_default();
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let task = args.first().cloned().unwrap_or_default();
+    let rest = args.get(1..).unwrap_or_default();
     let result = match task.as_str() {
         "layers" => run_layers(),
         "catalogs" => run_catalogs(),
         "ci" => run_ci(),
-        _ => Err("usage: cargo xtask <layers|catalogs|ci>".to_owned()),
+        "fixture" => fixture::task(rest),
+        "acceptance" => acceptance::task(rest),
+        _ => Err("usage: cargo xtask <layers|catalogs|fixture|acceptance|ci>".to_owned()),
     };
     match result {
         Ok(()) => ExitCode::SUCCESS,
