@@ -132,7 +132,6 @@ ab-model-group-definition-missing = The group instance has no group definition.
 ab-model-group-levels-unmapped = Each level of the group must be mapped to a storey of the same building.
 ab-model-group-member-unknown = The group instance excludes an element the group does not have.
 ab-model-group-member-direct = An element of the group definition "{ $name }" cannot be changed directly. Edit an instance of the group and use "Edit group", or separate the instance.
-ab-model-curtain-edited = The curtain wall "{ $name }" has grid edits or panel overrides that belong to its own grid, so it cannot be split or merged. Clear them first.
 ab-health-reference-dangling = The "{ $field }" reference of "{ $name }" names { $target }, which this document does not hold. Clear the reference to repair the document.
 ab-health-type-unknown = "{ $name }" is of the type "{ $type }", which this application does not know. Its content is kept unread.
 ab-health-schema-unknown = "{ $name }" was written with version { $version } of "{ $type }", which this application does not know. Its content is kept unread.
