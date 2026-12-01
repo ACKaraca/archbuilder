@@ -395,6 +395,34 @@ fn plan_regeneration_is_revisioned_and_a_late_result_stays_stale() {
 
     assert!(drawing(&before).items.is_empty());
     assert!(!archbuilder::extract_view::is_regenerating(&current, view));
+
+    // A change of another view's record moves the revision too: the open view extracts again.
+    let copied = Invoker::new(&core.registry)
+        .invoke(
+            document,
+            &session,
+            Invocation::new(
+                "archbuilder.view.duplicate",
+                serde_json::json!({"view": view.to_string()}),
+            ),
+        )
+        .unwrap();
+    let copy: ObjectId = copied.value["view"].as_str().unwrap().parse().unwrap();
+    let after = ui.snapshot();
+    assert!(archbuilder::extract_view::is_regenerating(&after, view));
+    let changes = arc_doc::events::Changes::Listed(
+        [(
+            arc_doc::schema::TypeKey::new(PLAN_VIEW).unwrap(),
+            arc_doc::events::ChangeGroups {
+                created: [copy].into(),
+                ..arc_doc::events::ChangeGroups::default()
+            },
+        )]
+        .into(),
+    );
+    assert!(archbuilder::extract_view::dependents(&after, &changes).contains(&view));
+    assert!(!drawing(&after).items.is_empty());
+    assert!(!archbuilder::extract_view::is_regenerating(&after, view));
     plan_state::set(ui.tab(), None);
     let _ = std::fs::remove_dir_all(&dir);
 }

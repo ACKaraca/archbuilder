@@ -288,7 +288,12 @@ pub fn dependents(snapshot: &Snapshot, changes: &Changes) -> Vec<ObjectId> {
                 || !g.recreated.is_empty())
     });
     if !other {
-        return Vec::new();
+        // A change of view records alone still moves the revision: the open plan views extract
+        // again, from the memo, so they are not left marked as updating.
+        return crate::plan_state::open()
+            .into_iter()
+            .filter_map(|id| crate::plan_state::resolve(snapshot, id))
+            .collect();
     }
     // The open sections and elevations are drawn from the model too.
     let mut out: Vec<ObjectId> = crate::plan_state::open()
