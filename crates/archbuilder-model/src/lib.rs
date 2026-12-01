@@ -79,6 +79,7 @@ pub mod opening;
 pub mod parameter;
 pub mod pick;
 pub mod plan;
+pub mod quantity;
 pub mod railing;
 pub mod ramp;
 pub mod roof;

@@ -11,7 +11,9 @@
 //! `windows` lists: each with its host wall, distance along it, width, height and sill, and the
 //! `floors` list: each with its storey, thickness, area, volume and the walls its edges follow, and the
 //! `rooms` list: each with its storey, number, name, state, area, perimeter and volume, the
-//! `statistics` report (counts by kind, type and storey; derived), the `selection_sets` list and
+//! `statistics` report (counts by kind, type and storey; derived), the `schedule` list: every
+//! element with the base quantities of the quantity rules (length, width, height, perimeter,
+//! net and gross area, net and gross volume; derived), the `selection_sets` list and
 //! the `curtain_walls` list: each curtain wall with its panels and mullions, the rows of
 //! `archbuilder.curtain.schedule` (panel: key, kind, door or window type, material, thickness,
 //! width, height, area, whether overridden; mullion: key, role, upright or not, profile, size,
@@ -232,6 +234,16 @@ fn stats_and_sets(args: &[OsString], product: &Product) -> (Value, Value) {
     (stats, Value::Array(sets))
 }
 
+/// The quantity schedule of the file named in `args` — one row per element with the base
+/// quantities of the quantity rules — as JSON; an empty list when the file cannot be opened.
+fn schedule_of(args: &[OsString], product: &Product) -> Value {
+    let Some(snapshot) = open_snapshot(args, product) else {
+        return Value::Array(Vec::new());
+    };
+    serde_json::to_value(archbuilder_commands::schedule::rows(&snapshot))
+        .unwrap_or(Value::Array(Vec::new()))
+}
+
 /// The document variables of the file named in `args` with their formulas and values, as
 /// JSON; an empty list when the file cannot be opened.
 fn variables(args: &[OsString], product: &Product) -> Value {
@@ -283,6 +295,7 @@ where
     let net = net_volumes(&args, product);
     let nets = room_nets(&args, product);
     let (stats, sets) = stats_and_sets(&args, product);
+    let schedule = schedule_of(&args, product);
     let curtains = curtain_walls(&args, product);
     let variables = variables(&args, product);
     let parameters = parameters(&args, product);
@@ -306,6 +319,7 @@ where
             list.extend(found);
         }
         map.insert("statistics".into(), stats);
+        map.insert("schedule".into(), schedule);
         map.insert("selection_sets".into(), sets);
         map.insert("curtain_walls".into(), curtains);
         map.insert("variables".into(), variables);

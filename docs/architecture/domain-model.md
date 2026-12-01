@@ -929,6 +929,23 @@ beside the `selection_sets` list; the window's Statistics button says it in one 
 command line. Stored size by table, the largest families and measured
 regeneration time are not part of it yet.
 
+#### Quantity rules and the schedule
+
+The base quantities of the elements are derived by one rule set, `archbuilder_model::quantity`
+(AB-SCHED-012): the length of a wall's baseline, a stair's runs, a ramp's run and landings and a
+railing's path; the width of a wall, floor, ceiling, stair, ramp and opening; the height of a wall,
+room and opening and a ramp's rise; a floor's boundary and a room's outer loop and holes as
+perimeters; net areas (a floor's holes, a room's shafts and a ceiling's openings out) and gross
+areas (a floor's outer loop, a room to the wall center lines, a ceiling's raw boundary, a roof's
+sloped surface); a wall's side face; a roof's plan projection; net volumes (a wall's layers with
+its openings cut, a room under the surface that bounds it) and gross volumes (the wall's layers
+with the openings in). Schedules, material takeoffs and IFC quantity sets read these rules and
+none of them recomputes a measure; the kinds that carry no material of their own (shafts and
+vertical openings are voids their hosts count net) have no rule. `archbuilder.model.schedule`
+returns the rows — one per element, the kinds in a fixed order — and `archbuilder-cli inspect`
+prints them as `schedule`. Fields, filters, sorting, grouping with totals, two-way editing and
+spreadsheet exchange are not built yet.
+
 The drawing is derived ([`archbuilder_model::plan`]) and never stored: an implementation of the
 `arc-view` source interface for one view. A wall gives one part per layer of its cleaned solids, with
 the layer's material as the join key, so the layers of one material join across walls and a seam shows
