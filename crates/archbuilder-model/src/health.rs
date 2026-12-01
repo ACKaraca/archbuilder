@@ -176,7 +176,7 @@ impl Register {
             .map(|entry| (entry.key(), entry))
             .collect();
         let mut entries: Vec<Entry> = Vec::new();
-        let mut at: BTreeMap<String, usize> = BTreeMap::new();
+        let mut at: BTreeMap<String, Vec<usize>> = BTreeMap::new();
         for warning in validate::register(snapshot) {
             let entry = Entry {
                 kind: warning.kind,
@@ -186,10 +186,21 @@ impl Register {
                 first_seen: revision,
             };
             let described = entry.described();
-            match at.get(&described) {
+            // Equal messages are one condition only when the elements agree: two elements of one
+            // name with the same problem are two conditions.
+            let same = at.get(&described).and_then(|indices| {
+                indices.iter().copied().find(|&index| {
+                    entries.get(index).is_some_and(|other: &Entry| {
+                        other.objects.is_empty()
+                            || entry.objects.is_empty()
+                            || other.objects.iter().any(|o| entry.objects.contains(o))
+                    })
+                })
+            });
+            match same {
                 // The same condition, described once with its elements and once without them.
                 Some(found) => {
-                    let merged = &mut entries[*found];
+                    let merged = &mut entries[found];
                     for object in entry.objects {
                         if !merged.objects.contains(&object) {
                             merged.objects.push(object);
@@ -198,7 +209,7 @@ impl Register {
                     merged.objects.sort();
                 }
                 None => {
-                    at.insert(described, entries.len());
+                    at.entry(described).or_default().push(entries.len());
                     entries.push(entry);
                 }
             }
@@ -695,7 +706,7 @@ mod tests {
     use arc_doc::{Header, SchemaVersion, TypeRegistry, Value, WorkingSet};
 
     use super::*;
-    use crate::types::{BUILDING, GRID, PROJECT, SITE, WALL, length};
+    use crate::types::{BUILDING, GRID, PROJECT, RAILING, SITE, WALL, length};
 
     fn id(n: u128) -> ObjectId {
         ObjectId::from_u128(n)
@@ -893,6 +904,26 @@ mod tests {
         assert_eq!(register.entries().len(), 1);
         assert_eq!(register.entries()[0].first_seen, revision);
         assert_eq!(register.cleared(), 0);
+    }
+
+    /// Two railings of one name with the same problem are two conditions, not one.
+    #[test]
+    fn the_register_keeps_equal_problems_of_different_elements_apart() {
+        let railing = |n: u128| {
+            (
+                RAILING,
+                Object::new(id(n), SchemaVersion::new(1, 0), owner(3), vec![named("R")]),
+            )
+        };
+        let mut register = Register::new();
+        register.observe(&snapshot(|items| items.extend([railing(30), railing(31)])));
+        let malformed: Vec<&Entry> = register
+            .entries()
+            .iter()
+            .filter(|entry| entry.error.code() == crate::error::codes::RAILING_MALFORMED.code)
+            .collect();
+        assert_eq!(malformed.len(), 2, "{:?}", register.entries());
+        assert!(malformed.iter().all(|entry| entry.objects.len() == 1));
     }
 
     #[test]
