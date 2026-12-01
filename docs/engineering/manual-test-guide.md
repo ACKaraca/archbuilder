@@ -133,9 +133,7 @@ storeys, twelve walls, a stair, a curtain wall facade on the first floor, four r
 201, 202).
 
 **T-4.2 Acceptance.** Run `cargo xtask acceptance`. **Expect:** `PASS build`, `PASS reopen`, `PASS
-crash`, then `acceptance: every scenario passed`. **Known:** the `build` scenario sometimes fails
-with `archbuilder.room.place: ab.cmd.room_no_region` (seen in about one run in three on a clean
-`main`); run it again and report how often it fails. It is a defect, not a setup error.
+crash`, then `acceptance: every scenario passed`. Every run passes; a failure is a defect, report it.
 
 ## 5. Feature areas in the window
 
