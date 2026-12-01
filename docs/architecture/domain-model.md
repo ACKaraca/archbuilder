@@ -903,6 +903,11 @@ undoing it shows the default view again and, back at the saved state, the docume
 It cannot be deleted. The record type is a backward-compatible addition to the `.archb`
 format: an older application reading a newer file sees the views as records it does not know.
 
+The drawing a view is built from carries the document revision it was resolved against
+(`plan::Built::source_revision`). The application shows an open plan view as updating until the
+drawing of the current revision is extracted, and never presents a result of an older revision as
+current.
+
 #### Selection sets and model statistics
 
 `archbuilder.selection_set` (schema 1.0) is a named, saved list of elements, owned by the project.

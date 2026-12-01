@@ -343,9 +343,8 @@ fn plan_regeneration_is_revisioned_and_a_late_result_stays_stale() {
     let mut app = app(&dir, 55);
     let tab = app.new_document().unwrap();
     let document = app.tab(tab).unwrap().document();
-    let core = app.product().headless();
     let session = Session::new(Surface::Ui, [Permission::Read, Permission::Edit]);
-    Invoker::new(&core.registry)
+    Invoker::new(&app.product().headless().registry)
         .invoke(
             document,
             &session,
@@ -374,6 +373,7 @@ fn plan_regeneration_is_revisioned_and_a_late_result_stays_stale() {
     assert!(!drawing(&before).items.is_empty());
     assert!(!archbuilder::extract_view::is_regenerating(&before, view));
 
+    let core = ui.app.product().headless();
     let document = ui.app.tab(ui.tab()).unwrap().document();
     Invoker::new(&core.registry)
         .invoke(
