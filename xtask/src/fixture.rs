@@ -201,10 +201,10 @@ fn first_object(output: &Output) -> Value {
         let text = String::from_utf8_lossy(stream);
         for line in text.lines() {
             let line = line.trim();
-            if line.starts_with('{') {
-                if let Ok(value) = serde_json::from_str(line) {
-                    return value;
-                }
+            if line.starts_with('{')
+                && let Ok(value) = serde_json::from_str(line)
+            {
+                return value;
             }
         }
     }
@@ -256,6 +256,10 @@ pub fn expectations(fixture: &str) -> Result<Value, Failure> {
 /// # Errors
 ///
 /// The first step the document refuses.
+#[allow(
+    clippy::too_many_lines,
+    reason = "the recipe of one fixture: one step after another, in the order a person builds it"
+)]
 pub fn build_b(cli: &Cli, file: &Path) -> Result<(), Failure> {
     let created = cli.run(
         file,
@@ -485,6 +489,10 @@ pub fn build_b(cli: &Cli, file: &Path) -> Result<(), Failure> {
 
 /// The differences between a document's dump and the expected contents, worded for the terminal.
 #[must_use]
+#[allow(
+    clippy::too_many_lines,
+    reason = "one comparison per expectation group of the expected file"
+)]
 pub fn differences(dump: &Value, expected: &Value) -> Vec<String> {
     let mut problems = Vec::new();
     if let Some(objects) = expected.get("objects").and_then(Value::as_object) {

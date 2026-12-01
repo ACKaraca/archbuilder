@@ -1,6 +1,8 @@
 //! Model health: the warnings register with the revision each condition first appeared in, the
 //! integrity audit with its repair, and the performance report.
 
+#![allow(clippy::unwrap_used, clippy::panic, reason = "test code")]
+
 use std::sync::Arc;
 
 use arc_base::id::Identifier;
