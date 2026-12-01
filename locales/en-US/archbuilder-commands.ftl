@@ -639,6 +639,6 @@ ab-prompt-family-insert-point = Host wall: click a wall, then the distance along
 ab-cmd-audit-label = Audit Model
 ab-cmd-audit-description = Checks every reference and every schema version of the document and reports what it finds. It changes nothing.
 ab-cmd-audit-repair-label = Repair Model
-ab-cmd-audit-repair-description = Clears the references the audit may repair, in one undoable step, and reports the fields it cleared and the findings that remain.
+ab-cmd-audit-repair-description = Clears the references the audit may repair, in one step, and reports the fields it cleared and the findings that remain.
 ab-cmd-performance-label = Model Performance
 ab-cmd-performance-description = Reports the stored size of the document by table, the element types that take the most space and the measured regeneration time of each element kind.

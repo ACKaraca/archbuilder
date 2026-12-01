@@ -159,6 +159,11 @@ fn the_audit_finds_a_reference_and_a_repair_makes_the_document_editable() {
     assert_eq!(cleared.values[at], None);
     let again = env.run("archbuilder.model.audit", json!({})).unwrap();
     assert_eq!(again.value["clean"], json!(true));
+    // Undoing the repair would bring the dangling reference back, and is refused.
+    let undone = env.document.undo().wait();
+    assert!(undone.is_err() || undone.is_ok_and(|u| !u.value));
+    let kept = spatial::get(&env.snapshot(), wall_object.id).unwrap();
+    assert_eq!(kept.values[at], None);
 
     // A second repair has nothing to clear.
     let nothing = env

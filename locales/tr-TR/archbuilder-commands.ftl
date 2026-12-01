@@ -638,6 +638,6 @@ ab-prompt-family-insert-point = Ana duvar: bir duvara tıklayın, sonra üzerind
 ab-cmd-audit-label = Modeli denetle
 ab-cmd-audit-description = Belgenin her başvurusunu ve her şema sürümünü denetler ve bulduklarını bildirir. Hiçbir şeyi değiştirmez.
 ab-cmd-audit-repair-label = Modeli onar
-ab-cmd-audit-repair-description = Denetimin onarabileceği başvuruları geri alınabilir tek bir adımda temizler; temizlediği alanları ve kalan bulguları bildirir.
+ab-cmd-audit-repair-description = Denetimin onarabileceği başvuruları tek bir adımda temizler; temizlediği alanları ve kalan bulguları bildirir.
 ab-cmd-performance-label = Model başarımı
 ab-cmd-performance-description = Belgenin tablo bazında saklanan boyutunu, en çok yer tutan öğe tiplerini ve her öğe türünün ölçülen yeniden üretim süresini bildirir.
