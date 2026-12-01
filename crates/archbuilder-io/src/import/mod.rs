@@ -34,6 +34,7 @@ use arc_command::{CommandSpec, Context, Permission, Registry};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
+pub(crate) use apply::decode_global_id;
 use map::MapOptions;
 use read::open;
 

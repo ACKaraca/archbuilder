@@ -77,4 +77,4 @@ ab-io-loss-foreign-property-not-written = İçe aktarılmış bir nesnenin özel
 ab-io-loss-foreign-property-retyped = İçe aktarılmış bir nesnenin özelliği, kaynak türü yerine IFC yazıcısının sahip olduğu bir türle yazıldı.
 ab-io-loss-foreign-class-changed = Bir yabancı öğenin sınıfı çıktı şemasında yok, bu yüzden yapı elemanı vekili olarak yazıldı.
 ab-io-import-tables-missing = Bu yapıda { $schema } şema tabloları yok: nesneleri okunamıyor. IFC4X3 dosyaları her zaman içe aktarılabilir; IFC4 ve IFC2X3 tabloları yapıya göre üretilir.
-ab-io-loss-import-grid-identity = Dosyadaki bir ızgara binanın ızgara çizgileri olur ve dışa aktarma bina için tek ızgara yazar: ızgaranın GlobalId değeri korunmaz.
+ab-io-loss-import-grid-moved = Dosyadaki bir ızgara ekseni ızgarası ve etiketiyle belgedeki bir ızgara çizgisiyle eşleşiyor ama başka yerde duruyor: belge kendi çizgisini korur.

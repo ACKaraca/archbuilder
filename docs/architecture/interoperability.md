@@ -106,7 +106,7 @@ in `arc-core`. The mapping principles below apply unchanged, with these addition
 | Railing | `IfcRailing` (`GUARDRAIL` on a stair or ramp, else `BALUSTRADE`) | `Qto_RailingBaseQuantities` |
 | Curtain wall | `IfcCurtainWall` aggregating `IfcPlate` (`CURTAIN_PANEL`) and `IfcMember` (`MULLION`), types `IfcCurtainWallType`, `IfcPlateType`, `IfcMemberType` | `Pset_CurtainWallCommon`, `Pset_PlateCommon`, `Pset_MemberCommon`, `Qto_CurtainWallQuantities`, `Qto_PlateBaseQuantities`, `Qto_MemberBaseQuantities`; door and window panels fill openings in the wall (reported as approximated) |
 | Arc, slanted, tapered, profiled and banded wall | `IfcWall` like any wall: the body is the faceted B-rep of the layers (an arc within 2 mm of the chord, a slant or taper as the planar sides, a profile with its openings, the bands united with their layer); doors and windows of an arc wall fill an `IfcOpeningElement` on the tangent frame, deepened by the arc's sagitta and by the bands' projection so the void clears them; a stacked wall is an `IfcWall` whose body shows each segment's layers at its heights, typed by an `IfcWallType` with the variable segment's layers, and lists its segments in `ArchBuilder_StackedWall`; a curved curtain wall is an `IfcCurtainWall` whose flat panels are `IfcPlate` and whose bars along the arc are `IfcMember` pieces, each flat within 10 mm | `Qto_WallBaseQuantities` from the same derivation (the length of an arc wall is along the arc); verified for volume against the tessellation by an independent reader |
-| Grid | one `IfcGrid` per building with U and V `IfcGridAxis` | Labels are the axis tags |
+| Grid | one `IfcGrid` per building with U and V `IfcGridAxis` | Labels are the axis tags. When every line an import made came from one grid, that grid's `GlobalId` is written again; else it derives from the building |
 | Reference plane, work plane, selection set | not exported | Reported (`IFCANNOTATION`, `IFCGROUP`) |
 
 Standard property sets are written only with the value types the writer supports; a property whose
@@ -129,7 +129,7 @@ Lengths are read in the project's length unit and stored in meters.
 | `IfcSlab` | floor | A horizontal prism with holes. A flat roof slab also becomes a floor (reported): a roof of the model has sloped edges. Layers run top first. |
 | `IfcCovering` `CEILING` | ceiling | A horizontal prism. |
 | `IfcSpace` | room | At the centroid of its footprint, with the number and the long name. |
-| `IfcGrid` | grid lines of the building | One line per axis; the grid's `GlobalId` is not kept (reported). |
+| `IfcGrid` | grid lines of the building | One line per axis. An axis is not an `IfcRoot` and has no `GlobalId`, so each line keeps its grid's `GlobalId` and its tag in the source map, and a re-import matches an axis by that pair, not by label. A matched line stays as the document has it; one that lies elsewhere is reported. |
 | `IfcGroup`, `IfcZone`, `IfcSystem` | selection set | Members that became elements of the model. |
 | `IfcOpeningElement` | carried by the door or window that fills it | An opening without a filling is not carried (reported). |
 | every other `IfcElement` (columns, beams, stairs, ramps, railings, roofs, furniture, equipment, proxies, ...) | foreign element | The class in the schema's spelling, the predefined type, object type, tag and description, and the mesh of the foundation's geometry evaluation (openings subtracted) in project coordinates. |

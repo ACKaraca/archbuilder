@@ -829,19 +829,23 @@ impl<'a> Mapper<'a> {
                 }
                 let key = self.next;
                 self.next += 1;
+                let name = if tag.trim().is_empty() {
+                    format!("{}", out.len() + 1)
+                } else {
+                    tag.trim().to_owned()
+                };
+                // An axis has no `GlobalId` of its own: its identity is the pair of its grid's
+                // `GlobalId` and its tag.
                 out.push(GridPlan {
                     key,
-                    name: if tag.trim().is_empty() {
-                        format!("{}", out.len() + 1)
-                    } else {
-                        tag.trim().to_owned()
-                    },
-                    points,
                     kept: Kept {
                         class: "IfcGridAxis".to_owned(),
                         global_id: o.global_id.clone().unwrap_or_default(),
+                        tag: Some(name.clone()),
                         ..Kept::default()
                     },
+                    name,
+                    points,
                 });
             }
         }
@@ -1145,7 +1149,6 @@ pub fn map(src: &Source, options: &MapOptions<'_>) -> Result<Plan> {
                     mapper.count(&o.type_name.clone(), |t| t.lost += 1);
                 } else {
                     mapper.count(&o.type_name.clone(), |t| t.native += 1);
-                    mapper.lose(reasons::IMPORT_GRID_IDENTITY, &class, o);
                     mapper.key(o);
                     grids.push((building, list));
                 }

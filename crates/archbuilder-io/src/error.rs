@@ -433,13 +433,13 @@ pub mod reasons {
         severity: Severity::Info,
         message_id: "ab-io-loss-import-insert-regenerated",
     };
-    /// A grid of the file: the model's grid lines are separate objects and the export writes one
-    /// grid for the building, so the `GlobalId` of the file's grid is not kept.
-    pub const IMPORT_GRID_IDENTITY: Reason = Reason {
-        code: "ab.io.ifc.import_grid_identity",
+    /// A grid axis of the file matches a grid line of the document by its grid's `GlobalId` and
+    /// its tag, but lies elsewhere: the document's line is kept as it is.
+    pub const IMPORT_GRID_MOVED: Reason = Reason {
+        code: "ab.io.ifc.import_grid_moved",
         outcome: Outcome::Approximated,
-        severity: Severity::Info,
-        message_id: "ab-io-loss-import-grid-identity",
+        severity: Severity::Warning,
+        message_id: "ab-io-loss-import-grid-moved",
     };
     /// A product the document already has, matched by its identifier and not imported again.
     pub const IMPORT_MATCHED: Reason = Reason {

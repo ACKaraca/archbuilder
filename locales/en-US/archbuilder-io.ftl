@@ -77,4 +77,4 @@ ab-io-loss-foreign-property-not-written = A property of an imported object has n
 ab-io-loss-foreign-property-retyped = A property of an imported object is written with a type the IFC writer has instead of its source type.
 ab-io-loss-foreign-class-changed = A foreign element's class is not in the output schema, so it is written as a building element proxy.
 ab-io-import-tables-missing = The build has no schema tables for { $schema }: its objects cannot be read. Files of IFC4X3 can always be imported; the tables of IFC4 and IFC2X3 are generated for the build.
-ab-io-loss-import-grid-identity = A grid of the file becomes grid lines of the building and the export writes one grid for the building: the grid's GlobalId is not kept.
+ab-io-loss-import-grid-moved = A grid axis of the file matches a grid line of the document by its grid and its tag but lies elsewhere: the document keeps its own line.

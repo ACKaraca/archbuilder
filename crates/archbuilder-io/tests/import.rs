@@ -714,3 +714,89 @@ fn a_door_that_does_not_fit_its_wall_becomes_a_foreign_element() {
     assert_eq!(window_class["native"], 0);
     assert_eq!(window_class["foreign"], 1);
 }
+
+#[test]
+fn grid_lines_keep_the_identity_of_their_file_grid_through_export_and_reimport() {
+    use archbuilder_model::types;
+    let dir = scratch("grid-identity");
+    std::fs::write(dir.join("fixture.ifc"), fixture()).unwrap();
+    let env = Env::new(&dir);
+    let import = |env: &Env, file: &str| {
+        env.run(
+            "archbuilder.file.import_ifc",
+            json!({"path": dir.join(file).to_str().unwrap()}),
+        )
+        .unwrap()
+        .value
+    };
+    import(&env, "fixture.ifc");
+    // The grid of the file has U axes only; two cross lines drawn here complete it.
+    for (label, start, end) in [
+        ("1", [1.0, -1.0], [1.0, 9.0]),
+        ("2", [5.0, -1.0], [5.0, 9.0]),
+    ] {
+        env.run(
+            "archbuilder.grid.create",
+            json!({"start": start, "end": end, "label": label}),
+        )
+        .unwrap();
+    }
+    assert_eq!(count(&env.document, types::GRID), 4);
+    let target = dir.join("out.ifc");
+    let exported = env
+        .run(
+            "archbuilder.file.export_ifc",
+            json!({"path": target.to_str().unwrap(), "schema": "ifc4x3"}),
+        )
+        .unwrap()
+        .value;
+    assert_eq!(exported["valid"], true);
+    let text = std::fs::read_to_string(&target).unwrap();
+    let source = format!("{:022}", 138);
+    assert!(
+        text.contains(&format!("IFCGRID('{source}'")),
+        "the grid is written with the GlobalId it had in the file"
+    );
+    // Re-importing the export into the same document makes no grid line again, and a fresh
+    // document that reads it writes the same GlobalId.
+    let again = import(&env, "out.ifc");
+    assert_eq!(count(&env.document, types::GRID), 4);
+    assert!(
+        !again["report"]["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|i| i["reason"] == "ab.io.ifc.import_grid_moved")
+    );
+    let other = Env::new(&dir);
+    import(&other, "out.ifc");
+    assert_eq!(count(&other.document, types::GRID), 4);
+    let second = dir.join("second.ifc");
+    other
+        .run(
+            "archbuilder.file.export_ifc",
+            json!({"path": second.to_str().unwrap(), "schema": "ifc4x3"}),
+        )
+        .unwrap();
+    assert!(
+        std::fs::read_to_string(&second)
+            .unwrap()
+            .contains(&format!("IFCGRID('{source}'"))
+    );
+    // An axis with the same grid and tag at another place is reported and the document's line
+    // stays, not skipped in silence.
+    let moved = fixture().replace(
+        "#134=IFCCARTESIANPOINT((6000.,4000.));",
+        "#134=IFCCARTESIANPOINT((6500.,4000.));",
+    );
+    std::fs::write(dir.join("moved.ifc"), moved).unwrap();
+    let report = import(&env, "moved.ifc");
+    assert_eq!(count(&env.document, types::GRID), 4);
+    let items = report["report"]["items"].as_array().unwrap();
+    let hits: Vec<_> = items
+        .iter()
+        .filter(|i| i["reason"] == "ab.io.ifc.import_grid_moved")
+        .collect();
+    assert_eq!(hits.len(), 1, "{items:?}");
+    assert_eq!(hits[0]["arguments"]["tag"], "B");
+}

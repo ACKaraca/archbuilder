@@ -244,6 +244,31 @@ fn merge_qtos(into: &mut Vec<QuantitySet>, set: QuantitySet) {
     into.push(set);
 }
 
+/// The `GlobalId` of the source grid and the tag of each grid line an import made, by line.
+pub(crate) fn grid_sources(snapshot: &Snapshot) -> HashMap<ObjectId, (String, String)> {
+    let mut out = HashMap::new();
+    for row in snapshot.foreign_rows() {
+        if row.source_format != FORMAT || row.record_kind != KIND_ELEMENT {
+            continue;
+        }
+        let (Some(bytes), Some(data)) = (
+            row.object
+                .as_deref()
+                .and_then(|b| <[u8; 16]>::try_from(b).ok()),
+            Kept::from_bytes(&row.data),
+        ) else {
+            continue;
+        };
+        if data.class == "IfcGridAxis" {
+            out.insert(
+                ObjectId::from_u128(u128::from_be_bytes(bytes)),
+                (data.global_id, data.tag.unwrap_or_default()),
+            );
+        }
+    }
+    out
+}
+
 impl Hooks {
     /// The kept data of the objects of `snapshot`.
     pub(crate) fn of(snapshot: &Snapshot) -> Self {
