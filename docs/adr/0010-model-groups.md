@@ -1,6 +1,6 @@
 # 0010 Model groups
 
-Status: Proposed
+Status: Accepted
 
 ## Context
 
@@ -66,8 +66,15 @@ per-instance exceptions, separation and reuse.
 - **IFC.** Each instance is an `IfcGroup` (type `Group instance`) that relates its generated
   elements, the same mechanism selection sets use. The definition is not exported.
 - **Not in this decision.** Nested groups (a group inside a definition), copying a definition into
-  another document or a package (a new file format needs the maintainer's approval first), and
+  another document or a package (approved below as a later file-format addition), and
   moving or copying an instance as a unit. Each is a follow-up.
+
+## Maintainer approval
+
+The maintainer approved the `.archb` additions this decision makes: the two record kinds, the
+optional `revision` field of `archbuilder.group`, and, as a later addition to the file formats,
+group packages (copying a definition into another document). This text only records the
+approval; packages are not built.
 
 ## Consequences
 
