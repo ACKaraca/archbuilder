@@ -33,7 +33,7 @@ crates/archbuilder-commands/  type set and the commands (headless)
 crates/archbuilder-io/        IFC import (`import/`: read, map to a plan, write the plan in one transaction, export of the foreign data it kept) and IFC4 export of walls, doors, windows, floors, floor edges, roofs (footprint and extrusion) with their dormers (opening, walls and roof) and fascias (moldings), ceilings, openings, rooms, stairs, ramps, railings, curtain walls and grids with a loss report and a self-validation that adds the conformance findings of `arc-io-ifc` when the build has the schema tables; `archbuilder.file.export_ifc`; mesh export (OBJ with MTL, STL, glTF/GLB) with a loss report, `archbuilder.file.export_mesh` (headless)
 apps/archbuilder/             desktop application: arc-app shell, panels, extractors, tools
 apps/archbuilder-cli/         headless CLI: the shared subcommands of the suite, `inspect` with wall, door, window, floor and curtain wall (panels, mullions) lists, `import-ifc`, `export-ifc`, `export-mesh`, `family check` and `family publish`
-xtask/                        layers, catalogs, ci
+xtask/                        layers, catalogs, ci, fixture (housing fixture B), acceptance (headless scenarios)
 locales/en-US/                message catalogs, one per crate that has messages
 locales/tr-TR/                Turkish catalogs of the same crates
 ```

@@ -75,5 +75,5 @@ that file, and the reason belongs in the pull request.
   part of WF-03, not of the fixture definition; the fixture keeps one plain glazed facade.
 - **Roofs.** Fixture B stops at the top of the second storey. Roofs belong to fixture A, which is
   where the pitched and flat roofs of the definition are.
-- **Furniture and component families.** Freestanding components (AB-OPEN-015) and families are not
-  in the command set yet; the rooms carry no contents.
+- **Furniture and component families.** Components and families are in the command set, but the
+  recipe does not place them; the rooms carry no contents.

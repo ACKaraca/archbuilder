@@ -48,13 +48,13 @@ right, undo across a batch, and anything a second program has to read.
 | Step | Kind | How it runs | Evidence |
 |---|---|---|---|
 | 1. Project from the housing template, project information | headless | `archbuilder.project.new` then `archbuilder.property.set` for `number`, `address` and `client` | the command answers; the project record in `inspect` |
-| 2. Display units in millimeters and square meters | headless, length only | `archbuilder.project.new length_unit=millimeter`; the area unit is not a setting yet | the project record's `length_unit` |
-| 3. Coordinate reference system, survey point, true north | blocked | no command yet; the georeference capabilities are AB-DATUM-014 to AB-DATUM-016 | — |
+| 2. Display units in millimeters and square meters | headless, untested here | `archbuilder.project.set_units` with the length and area units | the project record's unit settings |
+| 3. Coordinate reference system, survey point, true north | headless, untested here | `archbuilder.coordinates.set` (AB-DATUM-014 to AB-DATUM-016) | the project record's base point, survey point, true north and geodetic reference |
 | 4. Two buildings on one site, levels with storey flags and plan views | blocked for the second building, headless for the rest | `archbuilder.storey.add`, `archbuilder.level.set_elevation`; a new storey brings its plan view | the storey, level and view records in `inspect` |
 | 5. Structural grid with labels, pinned | headless | `archbuilder.grid.create` per line, then `archbuilder.element.pin` | the grid records and their pinned flag |
 | Acceptance: the spatial tree shows one site, two buildings and their storeys | blocked for two buildings | one building today | — |
-| Acceptance: a coordinate query at a grid intersection | blocked | no coordinate query yet | — |
-| Acceptance: an IFC export of the empty project, read by an independent reader | headless for the export, `tool` for the read | `archbuilder-cli export-ifc`; the independent read is the M2 validation work | the export's loss report; the reader's report |
+| Acceptance: a coordinate query at a grid intersection | headless, untested here | `archbuilder.coordinates.query` at the intersection | the point in internal, project, survey and map coordinates |
+| Acceptance: an IFC export of the empty project, read by an independent reader | headless for the export, `tool` for the read | `archbuilder-cli export-ifc`; the independent read is `tools/ifc-oracle/validate.py` of `arc-core` | the export's loss report; the reader's report |
 
 ## WF-02 Model the shell of a multi-storey block
 
@@ -72,10 +72,19 @@ right, undo across a batch, and anything a second program has to read.
 
 ## WF-04 Author and load a door family
 
-Every step is `blocked`: the family editor, family documents and library packages are specified
-(AB-FAM, epic [#8](https://github.com/ACKaraca/archbuilder/issues/8)) but not in the code. Door and
-window *types* are editable today (`archbuilder.type.set` with `operation`, `width`, `height`), which
-covers the size part of a family only. A run of WF-04 records the blocked rows and nothing else.
+The family definitions, their packages and the family commands exist (ADR 0009); no fixture
+exercises them yet, so each step is `headless, untested here`, and the plan-only symbols and the
+editing panel are `window`.
+
+| Step | Kind | How it runs | Evidence |
+|---|---|---|---|
+| 1. A door family from the wall-hosted template | headless, untested here | `archbuilder-cli family check` on a canonical text from the door starter | the check's report |
+| 2. Reference planes, labeled dimensions, a frame depth expression | headless, untested here | the family's canonical text; the expression evaluator rejects a unit error or a cycle with the sub-expression | the check's report |
+| 3. Frame and leaf solids, a host-cutting void, plan swing symbols | headless for the solids and the void, `window` for the plan symbols | `archbuilder.family_insert.place` cuts the host | the wall's opening in `inspect`; a person's note for the symbols |
+| 4. Material slots and subcategories | headless, untested here | the family's canonical text | the check's report |
+| 5. Test cases for minimum, typical and maximum sizes | headless, untested here | `archbuilder-cli family check` runs them | the check's report, with the constraints of a conflict |
+| 6. Publish to a package and load it into the project | headless, untested here | `archbuilder-cli family publish`, `archbuilder.family.load`; a new version waits for `archbuilder.family.update_preview` and `archbuilder.family.update` | the package's checksum report; the project's family records before and after |
+| Acceptance: the door exports as an IFC door with type, operation, void and fill | headless for the export, `tool` for the read | `archbuilder-cli export-ifc`, then the oracle | the loss report; the oracle's report |
 
 ## WF-05 Vertical circulation through all storeys
 
@@ -84,23 +93,23 @@ covers the size part of a family only. A run of WF-04 records the blocked rows a
 | 1. A U stair by components with type rules | headless for the geometry, blocked for the type | `archbuilder.stair.create shape=u_turn` | the stair list: shape, risers, runs, stride |
 | 2. Repeat the stair to the top storey; it owns its shaft opening | headless | one `archbuilder.stair.create` per storey; the opening cuts the floor above | the floor area above, reduced by the opening |
 | 3. Automatic railings and wall-return extensions | headless, untested here | `archbuilder.railing.create` with `start_extension` and `end_extension` | the railing record |
-| 4. An elevator; a ramp at the entrance | blocked for the elevator, headless for the ramp | `archbuilder.ramp.create`; an elevator is AB-CIRC-014 and not built | the ramp record and its slope check |
-| 5. The headroom check | blocked | the stair findings cover the stride and overlapping stairs only | — |
+| 4. An elevator; a ramp at the entrance | headless, untested here for the elevator, headless for the ramp | `archbuilder.elevator.create`, `archbuilder.ramp.create` | the elevator's shaft cuts in the floor areas; the ramp record and its slope check |
+| 5. The headroom check | headless, untested here | `inspect --check` lists the stair's headroom finding | the `findings` list |
 | Acceptance: each repeated stair has the riser count of its own height, or a warning | headless | `inspect` shows `risers`, `stride_ok`; `inspect --check` shows the warnings | the stair list |
 | Acceptance: shaft openings cut every floor and follow the stair | headless | move the stair with `archbuilder.modify.move`, then `inspect` the floor area above | the floor area before and after |
 | Acceptance: plan symbols, cut lines and walking lines on both levels | window | the plan view is drawn in the window | a person's note, or a view snapshot when the view pipeline can write one |
-| Acceptance: the headroom report | blocked | no headroom computation yet | — |
+| Acceptance: the headroom report | headless, untested here | `inspect --check` | the `findings` list |
 
 ## WF-06 Rooms, areas and repeated apartments
 
 | Step | Kind | How it runs | Evidence |
 |---|---|---|---|
 | 1. One apartment with walls, doors, furniture and rooms | headless without furniture | `archbuilder.room.place` at a point inside a closed region; furniture is AB-OPEN-015, not built | the room list: state, area, perimeter, volume |
-| 2. Group the apartment and place it on every storey by level mapping | blocked | model groups are in draft [#47](https://github.com/ACKaraca/archbuilder/pull/47) | — |
+| 2. Group the apartment and place it on every storey by level mapping | headless, untested here | `archbuilder.group.create`, `archbuilder.group.place` per storey, `archbuilder.group.exclude` and `archbuilder.group.set_exception` for room numbers (ADR 0010) | the instances' generated elements per storey in `inspect` |
 | 3. Gross and net area plans, a color scheme | blocked | area plans are M2 | — |
 | 4. Load the space program and compare | blocked | AB-SPACE-013 is not built | — |
-| 5. Edit the group definition | blocked | needs step 2 | — |
-| Acceptance: every instance updates and permitted room numbers stay | blocked | needs groups | — |
+| 5. Edit the group definition | headless, untested here | `archbuilder.group.edit` on one instance; every instance regenerates | the walls and rooms of every instance after the edit |
+| Acceptance: every instance updates and permitted room numbers stay | headless, untested here | `archbuilder.group.edit`, then `inspect` | the room numbers and areas of the instances |
 | Acceptance: room areas update everywhere and no room is stale | headless | move a wall with `archbuilder.modify.move`, then `inspect` the rooms | the room areas after the move |
 
 ## Measurement
