@@ -70,6 +70,7 @@ pub mod floor_edge;
 pub mod foreign;
 pub mod group;
 pub mod headroom;
+pub mod health;
 pub mod insert;
 pub mod join;
 pub mod layered;

@@ -18,12 +18,15 @@
 //! `archbuilder.model.statistics` (counts of the model, derived); [`parameter`]:
 //! `archbuilder.variable.create`, `set`, `rename`, `delete` and `list` (document variables);
 //! [`project_parameter`]: `archbuilder.parameter.create`, `update`, `rename`, `delete`, `set` and
-//! `list` (project parameters and their values).
+//! `list` (project parameters and their values); [`audit`]:
+//! `archbuilder.model.audit`, `archbuilder.model.audit.repair` and `archbuilder.model.performance`
+//! (model health).
 //! Every change reaches a document through one of them, in one
 //! transaction, with the model's validation rules applied.
 //!
 //! No function in this crate panics.
 
+pub mod audit;
 pub mod ceiling;
 pub mod circulation;
 pub mod clip;
@@ -192,6 +195,7 @@ pub fn registry() -> Result<Registry> {
     project_parameter::register(&mut registry)?;
     family::register(&mut registry)?;
     family_project::register(&mut registry)?;
+    audit::register(&mut registry)?;
     Ok(registry)
 }
 
