@@ -941,7 +941,11 @@ sloped surface); a wall's side face; a roof's plan projection; net volumes (a wa
 its openings cut, a room under the surface that bounds it) and gross volumes (the wall's layers
 with the openings in). Schedules, material takeoffs and IFC quantity sets read these rules and
 none of them recomputes a measure; the kinds that carry no material of their own (shafts and
-vertical openings are voids their hosts count net) have no rule. `archbuilder.model.schedule`
+vertical openings are voids their hosts count net) have no rule. The IFC quantity sets of walls,
+slabs, spaces, ceilings, roofs, doors and windows read the rules; the flights, landings and rails
+of stairs and ramps, the parts of curtain walls and family instances are measured per part by
+their exporters and are not yet routed through the rules, and a curtain wall, a component, a
+dormer, a fascia and a foreign element have no schedule row yet. `archbuilder.model.schedule`
 returns the rows — one per element, the kinds in a fixed order — and `archbuilder-cli inspect`
 prints them as `schedule`. Fields, filters, sorting, grouping with totals, two-way editing and
 spreadsheet exchange are not built yet.

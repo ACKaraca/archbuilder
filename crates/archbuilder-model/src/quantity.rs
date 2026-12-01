@@ -7,7 +7,8 @@
 //! The measurement method, per kind:
 //!
 //! - **Wall:** the length of the baseline; the width the thickness; the height the constrained
-//!   height ([`crate::wall::Wall::of`]); the footprint area the length times the thickness, the
+//!   height ([`crate::wall::Wall::of`]), or the height of the solid clipped under the roof the top
+//!   is attached to; the footprint area the length times the thickness, the
 //!   same net and gross (no opening reaches the wall's footprint measure); the side area one
 //!   face, the length times the height, openings in; the net volume the cleaned layers with the
 //!   openings of the hosted doors and windows cut ([`crate::cleanup::wall_net_volume`]); the
@@ -40,7 +41,8 @@ use arc_doc::{Object, Snapshot};
 
 use crate::cleanup;
 use crate::floor;
-use crate::insert::Insert;
+use crate::insert::{self, Insert};
+use crate::join;
 use crate::railing;
 use crate::ramp;
 use crate::roof;
@@ -52,7 +54,7 @@ use crate::types::{
     CEILING, DOOR, FLOOR, RAILING, RAMP, ROOF, ROOF_EXTRUSION, ROOM, STAIR, WALL, WALL_OPENING,
     WINDOW,
 };
-use crate::wall::Wall;
+use crate::wall::{self, Wall};
 
 /// The base quantities of one element, by the measurement method of its kind: `None` is a
 /// measure the kind does not have, or the element does not have yet (a room that is not enclosed
@@ -87,30 +89,55 @@ pub struct Quantities {
 /// The base quantities of the wall `object`: its constrained measures and the volumes of its
 /// cleaned layers. `None` when the record is not a readable wall; a volume is `None` when its
 /// layers cannot be made.
+///
+/// A wall whose top follows a roof is as high as the clipped solid; a wall with no cleaned layers
+/// is measured by its plain solid, the openings of its doors and windows cut for the net volume.
 #[must_use]
 pub fn wall(snapshot: &Snapshot, object: &Object) -> Option<Quantities> {
     let wall = Wall::of(snapshot, object)?;
     let length = wall.length();
-    let footprint = length * wall.thickness;
+    let footprint = join::footprint_of(snapshot, object).unwrap_or_else(|| wall.plain_footprint());
+    let level = object
+        .header
+        .owner
+        .and_then(|id| spatial::get(snapshot, id))
+        .map_or(0.0, |s| spatial::storey_elevation(snapshot, &s));
+    let clipped = insert::attached_roof(snapshot, object)
+        .and_then(|(_, surface)| wall::under_roof(&wall, footprint, level, &surface).ok());
+    let height = clipped.as_ref().map_or(wall.height, |solid| {
+        solid.bounding_box().max().z - (level + wall.base_offset)
+    });
+    let whole = cleanup::wall_pieces_whole(snapshot, object)
+        .and_then(Result::ok)
+        .filter(|pieces| !pieces.is_empty());
+    let (gross_volume, net_volume) = if let Some(pieces) = &whole {
+        let sum = |p: &[cleanup::Piece]| p.iter().map(|x| x.solid.volume()).sum::<f64>();
+        (
+            Some(sum(pieces)),
+            cleanup::wall_net_volume(snapshot, object),
+        )
+    } else {
+        let gross = match &clipped {
+            Some(solid) => Some(solid.volume()),
+            None => wall.solid_in(footprint, level).ok().map(|s| s.volume()),
+        };
+        let net = insert::wall_solid(snapshot, object)
+            .and_then(Result::ok)
+            .map(|s| s.volume());
+        (gross, net)
+    };
+    let plan = length * wall.thickness;
     Some(Quantities {
         length: Some(length),
         width: Some(wall.thickness),
-        height: Some(wall.height),
-        net_area: Some(footprint),
-        gross_area: Some(footprint),
-        side_area: Some(length * wall.height),
-        net_volume: cleanup::wall_net_volume(snapshot, object),
-        gross_volume: layers_without_openings(snapshot, object),
+        height: Some(height),
+        net_area: Some(plan),
+        gross_area: Some(plan),
+        side_area: Some(length * height),
+        net_volume,
+        gross_volume,
         ..Quantities::default()
     })
-}
-
-/// The volume of the wall `object` with the openings of its doors and windows in: its cleaned
-/// layers whole. `None` when the layers cannot be made.
-fn layers_without_openings(snapshot: &Snapshot, object: &Object) -> Option<f64> {
-    cleanup::wall_pieces_whole(snapshot, object)
-        .and_then(Result::ok)
-        .map(|pieces| pieces.iter().map(|p| p.solid.volume()).sum())
 }
 
 /// The base quantities of the floor slab `object`. `None` when the record is not a readable
@@ -265,13 +292,19 @@ pub fn railing(snapshot: &Snapshot, object: &Object) -> Option<Quantities> {
 /// opening. `None` when the record is not a readable insert.
 #[must_use]
 pub fn insert(snapshot: &Snapshot, object: &Object) -> Option<Quantities> {
-    let item = Insert::of(snapshot, object)?;
-    Some(Quantities {
+    Insert::of(snapshot, object).map(|item| opening(&item))
+}
+
+/// The base quantities of the opening of `item`: for an insert that has no record of its own, such
+/// as a panel of a curtain wall.
+#[must_use]
+pub fn opening(item: &Insert) -> Quantities {
+    Quantities {
         width: Some(item.width),
         height: Some(item.height),
         net_area: Some(item.width * item.height),
         ..Quantities::default()
-    })
+    }
 }
 
 /// The base quantities of the element `object`, by the rule of its kind: the one entry point a

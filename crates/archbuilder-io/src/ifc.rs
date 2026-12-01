@@ -21,6 +21,7 @@ use archbuilder_model::element_type::{
 };
 use archbuilder_model::floor::{Derived, signed_area};
 use archbuilder_model::insert::{self, Facing, Hand, Insert, Kind};
+use archbuilder_model::quantity;
 use archbuilder_model::room::State;
 use archbuilder_model::types::{
     CEILING, DOOR, FLOOR, FLOOR_EDGE, ROOF, ROOF_EXTRUSION, SHAFT, VERTICAL_OPENING, WALL_OPENING,
@@ -181,6 +182,20 @@ struct Mapper<'a> {
     /// the right and on the left: an arc wall curves away from the opening's straight box, and
     /// a band projects from a face.
     opening_pad: [f64; 2],
+}
+
+/// The `Qto_RoofBaseQuantities` of the roof quantity rules.
+fn roof_quantities(gross: Option<f64>, projected: Option<f64>) -> QuantitySet {
+    QuantitySet::new(
+        "Qto_RoofBaseQuantities",
+        [
+            ("GrossArea", gross.map(QuantityValue::Area)),
+            ("ProjectedArea", projected.map(QuantityValue::Area)),
+        ]
+        .into_iter()
+        .filter_map(|(name, value)| value.map(|v| Quantity::new(name, v)))
+        .collect(),
+    )
 }
 
 fn name_of(object: &Object) -> String {
@@ -393,11 +408,12 @@ impl Mapper<'_> {
             .as_ref()
             .map_or_else(|| (entry.top - entry.base).max(0.0), |s| s.height);
         // The shafts that pass through the room are out of its area, its body and its volume.
+        let rule = quantity::room(self.snapshot, entry);
         let (Some(area), Some(gross), Some(perimeter), Some(volume)) = (
-            archbuilder_model::room::net_area(self.snapshot, entry),
-            entry.footprint.gross_area(),
-            entry.perimeter(),
-            shape.as_ref().map(|s| s.volume).or_else(|| entry.volume()),
+            rule.net_area,
+            rule.gross_area,
+            rule.perimeter,
+            rule.net_volume,
         ) else {
             return self.lose(reasons::NOT_EXPORTED, "IFCSPACE", &object);
         };
@@ -543,29 +559,21 @@ impl Mapper<'_> {
                 ));
             }
         }
-        let gross = wall.solid_in(footprint, level).map(|s| s.volume());
+        // The quantities are those of the quantity rule of the wall: the one implementation.
+        let rule = quantity::wall(self.snapshot, object).unwrap_or_default();
         let mut quantities = vec![
             Quantity::new("Length", QuantityValue::Length(wall.length())),
             Quantity::new("Width", QuantityValue::Length(wall.thickness)),
-            Quantity::new("Height", QuantityValue::Length(wall.height)),
+            Quantity::new(
+                "Height",
+                QuantityValue::Length(rule.height.unwrap_or(wall.height)),
+            ),
         ];
         // A wall whose top follows a roof has its clipped solid as a B-rep.
         let clipped = insert::attached_roof(self.snapshot, object).and_then(|(_, surface)| {
             archbuilder_model::wall::under_roof(&wall, footprint, level, &surface).ok()
         });
-        let gross = match &clipped {
-            Some(solid) => {
-                let top = solid.bounding_box().max().z - (level + wall.base_offset);
-                for q in &mut quantities {
-                    if q.name == "Height" {
-                        q.value = QuantityValue::Length(top);
-                    }
-                }
-                Ok(solid.volume())
-            }
-            None => gross,
-        };
-        if let Ok(volume) = gross {
+        if rule.gross_volume.is_some() {
             let local = footprint.map(|p| frame.local(p));
             // A wall of several layers is its cleaned layers: they differ from the plain prism at
             // joins, wrapped ends and openings and where slabs meet it.
@@ -576,16 +584,8 @@ impl Mapper<'_> {
             let pieces = solids
                 .as_ref()
                 .and_then(|p| brep(p.iter().map(|x| &x.solid), &frame, level + wall.base_offset));
-            // The net volume is that of the layers with the openings cut: what the body is once
-            // its openings void it.
-            let has_pieces = pieces.is_some();
-            let body_volume = has_pieces.then(|| {
-                cleanup::wall_pieces(self.snapshot, object)
-                    .and_then(Result::ok)
-                    .map(|p| p.iter().map(|x| x.solid.volume()).sum::<f64>())
-            });
             element.body = match &clipped {
-                _ if has_pieces => pieces,
+                _ if pieces.is_some() => pieces,
                 Some(solid) => brep([solid], &frame, level + wall.base_offset),
                 None => Some(Body::Extrusion {
                     outer: profile(&local, true),
@@ -594,29 +594,16 @@ impl Mapper<'_> {
                     depth: wall.height,
                 }),
             };
-            // The gross volume is that of the body written: the layers without the openings.
-            let gross_body = has_pieces.then(|| {
-                solids
-                    .iter()
-                    .flatten()
-                    .map(|p| p.solid.volume())
-                    .sum::<f64>()
-            });
-            quantities.push(Quantity::new(
-                "GrossVolume",
-                QuantityValue::Volume(gross_body.unwrap_or(volume)),
-            ));
-            match (body_volume, insert::wall_solid(self.snapshot, object)) {
-                (Some(Some(net)), _) => {
-                    quantities.push(Quantity::new("NetVolume", QuantityValue::Volume(net)));
-                }
-                (None, Some(Ok(net))) => {
-                    quantities.push(Quantity::new(
-                        "NetVolume",
-                        QuantityValue::Volume(net.volume()),
-                    ));
-                }
-                _ => self.lose(reasons::QUANTITY_NOT_EXPORTED, "IFCWALL", object),
+            quantities.extend(
+                [
+                    ("GrossVolume", rule.gross_volume),
+                    ("NetVolume", rule.net_volume),
+                ]
+                .into_iter()
+                .filter_map(|(name, v)| v.map(|v| Quantity::new(name, QuantityValue::Volume(v)))),
+            );
+            if rule.net_volume.is_none() {
+                self.lose(reasons::QUANTITY_NOT_EXPORTED, "IFCWALL", object);
             }
         } else {
             self.lose(reasons::BODY_NOT_EXPORTED, "IFCWALL", object);
@@ -818,17 +805,21 @@ impl Mapper<'_> {
             },
             vec![exterior.and_then(|e| psets::flag("IsExternal", e))],
         );
+        let rule = quantity::opening(item);
         element.quantity_sets.push(QuantitySet::new(
             if door {
                 "Qto_DoorBaseQuantities"
             } else {
                 "Qto_WindowBaseQuantities"
             },
-            vec![
-                Quantity::new("Width", QuantityValue::Length(item.width)),
-                Quantity::new("Height", QuantityValue::Length(item.height)),
-                Quantity::new("Area", QuantityValue::Area(item.width * item.height)),
-            ],
+            [
+                ("Width", rule.width.map(QuantityValue::Length)),
+                ("Height", rule.height.map(QuantityValue::Length)),
+                ("Area", rule.net_area.map(QuantityValue::Area)),
+            ]
+            .into_iter()
+            .filter_map(|(name, value)| value.map(|v| Quantity::new(name, v)))
+            .collect(),
         ));
         self.elements.push(opening);
         self.elements.push(element);
@@ -958,26 +949,17 @@ impl Mapper<'_> {
             Some(body) => {
                 element.body = Some(body);
                 // Both areas are of the faceted boundary the body is made of.
-                let net = derived
-                    .boundary
-                    .faceted(archbuilder_model::floor::FLAT_CHORD)
-                    .area();
-                let gross = archbuilder_model::floor::signed_area(
-                    derived
-                        .raw
-                        .faceted(archbuilder_model::floor::FLAT_CHORD)
-                        .loops
-                        .first()
-                        .map_or(&[][..], Vec::as_slice),
-                )
-                .abs();
+                let rule = quantity::ceiling(self.snapshot, object).unwrap_or_default();
                 element.quantity_sets.push(QuantitySet::new(
                     "Qto_CoveringBaseQuantities",
-                    vec![
-                        Quantity::new("Width", QuantityValue::Length(thickness)),
-                        Quantity::new("GrossArea", QuantityValue::Area(gross)),
-                        Quantity::new("NetArea", QuantityValue::Area(net)),
-                    ],
+                    [
+                        ("Width", rule.width.map(QuantityValue::Length)),
+                        ("GrossArea", rule.gross_area.map(QuantityValue::Area)),
+                        ("NetArea", rule.net_area.map(QuantityValue::Area)),
+                    ]
+                    .into_iter()
+                    .filter_map(|(name, value)| value.map(|v| Quantity::new(name, v)))
+                    .collect(),
                 ));
                 element.property_sets.push(PropertySet::new(
                     "Pset_CoveringCommon",
@@ -1281,22 +1263,10 @@ impl Mapper<'_> {
         match cut.and_then(|(s, _)| brep([&s], &origin, level)) {
             Some(body) => {
                 element.body = Some(body);
-                let sloped_area: f64 = surface
-                    .pieces()
-                    .iter()
-                    .map(|p| {
-                        let g = p.plane.grad;
-                        archbuilder_model::terrain::double_area(&p.points).abs() / 2.0
-                            * (1.0 + g[0] * g[0] + g[1] * g[1]).sqrt()
-                    })
-                    .sum();
-                element.quantity_sets.push(QuantitySet::new(
-                    "Qto_RoofBaseQuantities",
-                    vec![
-                        Quantity::new("GrossArea", QuantityValue::Area(sloped_area)),
-                        Quantity::new("ProjectedArea", QuantityValue::Area(surface.plan_area())),
-                    ],
-                ));
+                let rule = quantity::roof(self.snapshot, object).unwrap_or_default();
+                element
+                    .quantity_sets
+                    .push(roof_quantities(rule.gross_area, rule.projected_area));
                 element.property_sets.push(PropertySet::new(
                     "Pset_RoofCommon",
                     vec![Property::new("IsExternal", PropertyValue::Boolean(true))],
@@ -1344,18 +1314,10 @@ impl Mapper<'_> {
         match derived.solid().ok().and_then(|s| brep([&s], &frame, level)) {
             Some(body) => {
                 element.body = Some(body);
-                let projected: f64 = derived
-                    .pieces()
-                    .iter()
-                    .map(|p| archbuilder_model::terrain::double_area(&p.points).abs() / 2.0)
-                    .sum();
-                element.quantity_sets.push(QuantitySet::new(
-                    "Qto_RoofBaseQuantities",
-                    vec![
-                        Quantity::new("GrossArea", QuantityValue::Area(derived.surface_area())),
-                        Quantity::new("ProjectedArea", QuantityValue::Area(projected)),
-                    ],
-                ));
+                let rule = quantity::roof_extrusion(self.snapshot, object).unwrap_or_default();
+                element
+                    .quantity_sets
+                    .push(roof_quantities(rule.gross_area, rule.projected_area));
                 element.property_sets.push(PropertySet::new(
                     "Pset_RoofCommon",
                     vec![Property::new("IsExternal", PropertyValue::Boolean(true))],
@@ -1434,26 +1396,19 @@ impl Mapper<'_> {
         };
         if let Some(body) = slab {
             element.body = Some(body);
-            let gross = signed_area(
-                &derived
-                    .boundary
-                    .faceted(archbuilder_model::floor::FLAT_CHORD)
-                    .loops
-                    .first()
-                    .cloned()
-                    .unwrap_or_default(),
-            )
-            .abs();
-            let net = derived.area();
+            let rule = quantity::floor(self.snapshot, object).unwrap_or_default();
             element.quantity_sets.push(QuantitySet::new(
                 "Qto_SlabBaseQuantities",
-                vec![
-                    Quantity::new("Width", QuantityValue::Length(thickness)),
-                    Quantity::new("GrossArea", QuantityValue::Area(gross)),
-                    Quantity::new("NetArea", QuantityValue::Area(net)),
-                    Quantity::new("GrossVolume", QuantityValue::Volume(gross * thickness)),
-                    Quantity::new("NetVolume", QuantityValue::Volume(net * thickness)),
-                ],
+                [
+                    ("Width", rule.width.map(QuantityValue::Length)),
+                    ("GrossArea", rule.gross_area.map(QuantityValue::Area)),
+                    ("NetArea", rule.net_area.map(QuantityValue::Area)),
+                    ("GrossVolume", rule.gross_volume.map(QuantityValue::Volume)),
+                    ("NetVolume", rule.net_volume.map(QuantityValue::Volume)),
+                ]
+                .into_iter()
+                .filter_map(|(name, value)| value.map(|v| Quantity::new(name, v)))
+                .collect(),
             ));
         } else {
             self.lose(reasons::BODY_NOT_EXPORTED, "IFCSLAB", object);

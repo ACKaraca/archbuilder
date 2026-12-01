@@ -239,3 +239,45 @@ fn the_schedule_command_returns_the_rows_of_the_derived_document() {
     // The wall's own type, the generic one the command gave it.
     assert!(!wall["type_name"].as_str().unwrap_or("").is_empty());
 }
+
+/// A wall whose top follows a roof is as high as its solid under the roof, the same height the
+/// IFC quantity set reads from the rule.
+#[test]
+fn a_wall_attached_to_a_roof_is_as_high_as_its_clipped_solid() {
+    let env = Env::new();
+    let c = [[0.0, 0.0], [0.0, 6.0], [10.0, 6.0], [10.0, 0.0]];
+    let walls: Vec<ObjectId> = (0..4).map(|k| env.wall(c[k], c[(k + 1) % 4])).collect();
+    let made = env
+        .run(
+            "archbuilder.roof.create",
+            json!({"picks": [[5.0, 3.0]], "slope": std::f64::consts::FRAC_PI_4}),
+        )
+        .unwrap();
+    let roof = made.value["roof"].as_str().unwrap().to_owned();
+    let gables: Vec<usize> = {
+        let snapshot = env.document.snapshot();
+        let object = archbuilder_model::spatial::get(&snapshot, roof.parse().unwrap()).unwrap();
+        let f = archbuilder_model::roof::Derived::of(&snapshot, &object)
+            .unwrap()
+            .surface
+            .footprint;
+        (0..f.len())
+            .filter(|&k| (f[k][0] - f[(k + 1) % f.len()][0]).abs() < 1e-9)
+            .collect()
+    };
+    env.run(
+        "archbuilder.roof.set_edge",
+        json!({"roof": roof, "edges": gables, "sloped": false}),
+    )
+    .unwrap();
+    let height = |env: &Env| {
+        let rows = archbuilder_commands::schedule::rows(&env.document.snapshot());
+        let row = rows.iter().find(|r| r.id == walls[0].to_string()).unwrap();
+        number(row, "height")
+    };
+    assert!(close(height(&env), 3.0));
+    env.run("archbuilder.wall.attach_top", json!({"walls": [walls[0]]}))
+        .unwrap();
+    // Under the ridge of the 6.2 m wide 45 degree gable the wall is 6.1 m high.
+    assert!((height(&env) - 6.1).abs() < 1.0e-6, "{}", height(&env));
+}
