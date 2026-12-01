@@ -23,3 +23,7 @@ This map lists every document in the repository with one line on its purpose.
 - [roadmap.md](roadmap.md) — milestones mapped to suite phases with exit criteria.
 - [adr/README.md](adr/README.md) — product decision index and template.
 - [glossary.md](glossary.md) — product vocabulary.
+
+## Engineering
+
+- [engineering/acceptance-runbook.md](engineering/acceptance-runbook.md) — per workflow step: headless, window, tool or blocked; how a result is measured and recorded.

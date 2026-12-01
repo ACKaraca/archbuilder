@@ -338,6 +338,96 @@ fn a_plan_view_opens_straight_down_hides_temporarily_and_gives_the_3d_camera_bac
 }
 
 #[test]
+fn plan_regeneration_is_revisioned_and_a_late_result_stays_stale() {
+    let dir = temp_dir("revision");
+    let mut app = app(&dir, 55);
+    let tab = app.new_document().unwrap();
+    let document = app.tab(tab).unwrap().document();
+    let session = Session::new(Surface::Ui, [Permission::Read, Permission::Edit]);
+    Invoker::new(&app.product().headless().registry)
+        .invoke(
+            document,
+            &session,
+            Invocation {
+                seed: 5,
+                ..Invocation::new(
+                    "archbuilder.wall.create",
+                    serde_json::json!({"start": [0.0, 0.0], "end": [4.0, 0.0]}),
+                )
+            },
+        )
+        .unwrap();
+    let ui = Ui::new(app);
+    let before = ui.snapshot();
+    let ground = spatial::storeys(&before, spatial::buildings(&before)[0].id)[0]
+        .storey
+        .id;
+    let view = archbuilder_model::view::of_storey(&before, ground)[0].id;
+    plan_state::set(ui.tab(), Some(view));
+    assert!(archbuilder::extract_view::is_regenerating(&before, view));
+    let drawing = |snapshot: &arc_doc::Snapshot| {
+        let object = spatial::get(snapshot, view).unwrap();
+        archbuilder::extract_view::extract_view(snapshot, &object, &arc_base::Cancel::new())
+            .unwrap()
+    };
+    assert!(!drawing(&before).items.is_empty());
+    assert!(!archbuilder::extract_view::is_regenerating(&before, view));
+
+    let core = ui.app.product().headless();
+    let document = ui.app.tab(ui.tab()).unwrap().document();
+    Invoker::new(&core.registry)
+        .invoke(
+            document,
+            &session,
+            Invocation {
+                seed: 6,
+                ..Invocation::new(
+                    "archbuilder.wall.create",
+                    serde_json::json!({"start": [0.0, 2.0], "end": [4.0, 2.0]}),
+                )
+            },
+        )
+        .unwrap();
+    let current = ui.snapshot();
+    assert!(archbuilder::extract_view::is_regenerating(&current, view));
+    assert!(!drawing(&current).items.is_empty());
+    assert!(!archbuilder::extract_view::is_regenerating(&current, view));
+
+    assert!(drawing(&before).items.is_empty());
+    assert!(!archbuilder::extract_view::is_regenerating(&current, view));
+
+    // A change of another view's record moves the revision too: the open view extracts again.
+    let copied = Invoker::new(&core.registry)
+        .invoke(
+            document,
+            &session,
+            Invocation::new(
+                "archbuilder.view.duplicate",
+                serde_json::json!({"view": view.to_string()}),
+            ),
+        )
+        .unwrap();
+    let copy: ObjectId = copied.value["view"].as_str().unwrap().parse().unwrap();
+    let after = ui.snapshot();
+    assert!(archbuilder::extract_view::is_regenerating(&after, view));
+    let changes = arc_doc::events::Changes::Listed(
+        [(
+            arc_doc::schema::TypeKey::new(PLAN_VIEW).unwrap(),
+            arc_doc::events::ChangeGroups {
+                created: [copy].into(),
+                ..arc_doc::events::ChangeGroups::default()
+            },
+        )]
+        .into(),
+    );
+    assert!(archbuilder::extract_view::dependents(&after, &changes).contains(&view));
+    assert!(!drawing(&after).items.is_empty());
+    assert!(!archbuilder::extract_view::is_regenerating(&after, view));
+    plan_state::set(ui.tab(), None);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
 fn a_view_an_undo_removes_while_it_is_shown_gives_the_3d_view_and_camera_back() {
     let dir = temp_dir("undo");
     let mut app = app(&dir, 70);
@@ -386,6 +476,7 @@ fn a_view_an_undo_removes_while_it_is_shown_gives_the_3d_view_and_camera_back() 
 /// `ARCHBUILDER_SCENE=/tmp/house.archb cargo test -p archbuilder --test planview -- --ignored`.
 #[test]
 #[ignore = "builds a scene for manual checks"]
+#[allow(clippy::too_many_lines, reason = "one scene, step by step")]
 fn builds_the_two_storey_house() {
     let Ok(path) = std::env::var("ARCHBUILDER_SCENE") else {
         return;
@@ -486,7 +577,94 @@ fn builds_the_two_storey_house() {
         "archbuilder.wall.create",
         serde_json::json!({"start": [-2.0, 0.0], "end": [-2.0, 6.0], "height": 6.0, "storey": ground}),
     );
+    // A section across both rooms, looking west, and the four elevations.
+    run(
+        "archbuilder.view.create_section",
+        serde_json::json!({"start": [7.5, -3.0], "end": [7.5, 9.0]}),
+    );
+    run("archbuilder.view.create_elevations", serde_json::json!({}));
     app.save_as(tab, std::path::Path::new(&path)).unwrap();
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn a_section_opens_facing_its_drawing_and_a_saved_3d_view_keeps_its_camera_and_style() {
+    let dir = temp_dir("section");
+    let mut app = app(&dir, 60);
+    let tab = app.new_document().unwrap();
+    let document = app.tab(tab).unwrap().document();
+    let core = app.product().headless();
+    let session = Session::new(Surface::Ui, [Permission::Read, Permission::Edit]);
+    let run = |command: &str, params: serde_json::Value| {
+        Invoker::new(&core.registry)
+            .invoke(
+                document,
+                &session,
+                Invocation {
+                    seed: 9,
+                    ..Invocation::new(command, params)
+                },
+            )
+            .unwrap()
+            .value
+    };
+    let corners = [[0.0, 0.0], [10.0, 0.0], [10.0, 6.0], [0.0, 6.0]];
+    for k in 0..4 {
+        run(
+            "archbuilder.wall.create",
+            serde_json::json!({"start": corners[k], "end": corners[(k + 1) % 4]}),
+        );
+    }
+    let id = |v: serde_json::Value| v["view"].as_str().unwrap().parse::<ObjectId>().unwrap();
+    let section = id(run(
+        "archbuilder.view.create_section",
+        serde_json::json!({"start": [5.0, -2.0], "end": [5.0, 8.0]}),
+    ));
+    let saved = id(run(
+        "archbuilder.view.create_3d",
+        serde_json::json!({"eye": [20.0, -20.0, 12.0], "target": [5.0, 3.0, 1.0]}),
+    ));
+    let mut ui = Ui::new(app);
+    let camera_3d = ui.camera();
+    let drawing = |ui: &Ui| {
+        let object = spatial::get(&ui.snapshot(), section).unwrap();
+        archbuilder::extract_model_view::extract(&ui.snapshot(), &object, &arc_base::Cancel::new())
+            .unwrap()
+            .items
+            .len()
+    };
+    assert_eq!(drawing(&ui), 0);
+
+    // The section looks west, level, at its drawing, which is built once it is open.
+    ui.menu(Intent::new(ui::OPEN_VIEW).with("view", section.to_string()));
+    assert_eq!(plan_state::current(ui.tab()), Some(section));
+    assert!(drawing(&ui) > 0);
+    let facing = ui.camera();
+    assert!((facing.forward() - arc_base::math::Vector3::new(-1.0, 0.0, 0.0)).norm() < 1e-9);
+    assert!(matches!(
+        facing.projection(),
+        arc_geom::view::Projection::Orthographic { .. }
+    ));
+
+    // A saved 3D view opens with its camera; a visual style is its own, as an undo step.
+    ui.menu(Intent::new(ui::OPEN_VIEW).with("view", saved.to_string()));
+    let eye = ui.camera().eye();
+    assert!((eye - arc_base::math::Point3::new(20.0, -20.0, 12.0)).norm() < 1e-6);
+    let revision = ui.snapshot().revision();
+    ui.menu(Intent::new(ui::VIEW_STYLE).with("style", "hidden_line"));
+    assert_ne!(ui.snapshot().revision(), revision);
+    let style = archbuilder_model::model_view::settings(&ui.snapshot(), saved)
+        .unwrap()
+        .style;
+    assert_eq!(
+        style,
+        archbuilder_model::model_view::VisualStyle::HiddenLine
+    );
+
+    // The default 3D view gets its camera back.
+    ui.menu(Intent::new(ui::OPEN_VIEW).with("view", "3d"));
+    assert_eq!(plan_state::current(ui.tab()), None);
+    assert_eq!(ui.camera(), camera_3d);
     let _ = std::fs::remove_dir_all(&dir);
 }
 
