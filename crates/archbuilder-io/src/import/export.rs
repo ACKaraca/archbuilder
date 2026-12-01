@@ -529,11 +529,21 @@ impl Hooks {
     }
 }
 
+/// The tables of the output's own schema. A build without them reads the IFC4X3 stand-in for an
+/// IFC4 output, which must not decide what the writer writes.
+fn own_tables(file: &IfcFile) -> Option<&'static arc_io_ifc::schema::SchemaTables> {
+    if file.tables_source() == arc_io_ifc::TablesSource::Own {
+        file.tables()
+    } else {
+        None
+    }
+}
+
 /// The class a foreign element is written as, in upper case, and whether it is the proxy standing
 /// in for a class the output schema does not have.
 fn target_class(file: &IfcFile, wanted: &str) -> (String, bool) {
     let proxy = "IFCBUILDINGELEMENTPROXY".to_owned();
-    let Some(tables) = file.tables() else {
+    let Some(tables) = own_tables(file) else {
         return (wanted.to_owned(), false);
     };
     match (
@@ -567,7 +577,7 @@ fn class_parameters(file: &IfcFile, stand_in: &Record, class: &str, out: &Out) -
     {
         *slot = Parameter::Text(description.clone());
     }
-    let Some(tables) = file.tables() else {
+    let Some(tables) = own_tables(file) else {
         return parameters;
     };
     let Some(entity) = tables.entity_index(class) else {

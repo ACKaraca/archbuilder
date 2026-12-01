@@ -596,17 +596,41 @@ must be in the loss report; nothing is exported as a proxy without being listed.
 
 ### 7.3 Import and round trip
 
-**T-7.3.1** Export an IFC4X3 file through the command, import it into a new package:
+**T-7.3.1** Export the model as IFC4 (the default schema), import it into a new package, and
+check the package:
 
 ```sh
-archbuilder-cli run $D/duplex.archb $R --command archbuilder.file.export_ifc --params "{\"path\":\"$D/x3.ifc\",\"schema\":\"ifc4x3\"}"
-archbuilder-cli import-ifc $D/copy.archb $D/x3.ifc
-archbuilder-cli inspect $D/copy.archb
+archbuilder-cli export-ifc $D/duplex.archb $D/duplex.ifc --timestamp 2026-01-01T00:00:00
+archbuilder-cli import-ifc $D/copy.archb $D/duplex.ifc
+archbuilder-cli inspect $D/copy.archb --check
 ```
 
-**Expect:** the import answers the loss report; `inspect` shows the same four walls and the room.
-The window path is Import > **Import IFC**, one undo step. A file that is not IFC is refused and
-changes nothing.
+**Expect:** the export answers `"valid":true`. The import answers `"schema":"IFC4"`, `native: 5`
+(four walls and one space), `foreign: 0`, `lost: 0`, and its `report` lists
+`ab.io.ifc.import_schema_fallback`: the file was read through the IFC4X3 tables, because a build
+from git has no generated IFC4 tables. A build that has them reads the file with them and lists no
+such item. Records that the IFC4X3 layout does not map are listed beside it (`io.ifc.fallback_*`);
+this model has none. `inspect` shows the four walls and the room, and `--check` answers
+`{"findings":[]}`. The window path is Import > **Import IFC**, one undo step. A file that is not IFC
+is refused and changes nothing.
+
+*Recorded on this build (arc-core 47ace3c, no generated IFC4 tables):* export `valid: true`, 5
+elements, 20 mapped; import `schema: IFC4`, `native: 5`, `foreign: 0`, `lost: 0`, one
+`ab.io.ifc.import_schema_fallback` item and no `io.ifc.fallback_*` item; `inspect --check`
+`findings: []`; the oracle reports `issues: 0` for the exported file.
+
+**T-7.3.5 IFC2X3 files.** The writer needs the generated IFC2X3 tables, so a build from git refuses the
+`archbuilder.file.export_ifc` command with `schema: ifc2x3` (`io.ifc.write_schema_unavailable`) and
+writes nothing. To test the reader, import an IFC2X3 file written by another tool, with
+`import-ifc`. **Expect:** `"schema":"IFC2X3"`; the project's site, building and storeys are read
+(`buildings` and `storeys` count them, and the storeys appear in the project browser);
+`ab.io.ifc.import_schema_fallback` is listed. Each record whose layout differs from IFC4X3 is not
+read: it is listed as not mapped (`io.ifc.fallback_*`, with its entity and count) and kept as a
+generic record. A product whose layout matches is imported like any other: a native kind becomes
+its element, any other becomes a foreign element. Nothing is read at a position that may be wrong.
+Covered headlessly by `an_ifc2x3_structure_is_imported_through_the_ifc4x3_tables` in
+`crates/archbuilder-io/tests/import.rs`, a file of the structure and one proxy (read as a foreign
+element).
 
 **T-7.3.2 Identity.** Exports write each element's identifier as its `GlobalId`, and an import of
 an exported file maps the products back to the same identifiers; importing the same file again
@@ -657,9 +681,10 @@ Do not file these as defects; add a comment to the open issue if you hit one in 
   unit is not built; floors, stairs, shafts and family inserts are refused as members.
 - **Hosts other than walls**, callouts, view templates and view filters are specifications only.
 - **Rafters** are not elements; only the rafter cut at the eave exists.
-- **IFC import reads IFC4X3 files.** A file of IFC4 or IFC2X3 is refused with
-  `ab.io.import_tables_missing` (the window's Export IFC writes IFC4 by default, so a window
-  export cannot be re-imported until that changes: use `schema: ifc4x3` through the command).
+- **IFC4 and IFC2X3 files are read through the IFC4X3 tables** in a build without their own
+  (every build from git). The import says so (`ab.io.ifc.import_schema_fallback`) and lists each
+  record whose layout IFC4X3 does not declare (`io.ifc.fallback_*`); those records are not read.
+  Writing IFC2X3 needs the generated tables and is refused without them.
 - **IFC export is faceted:** arcs are written as chords within 2 mm, and the window or casement
   operation, the issue date, reference planes and work planes, selection-set members that are not
   exported, and a grid of one direction are in the loss report, not in the file.

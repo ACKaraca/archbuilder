@@ -116,9 +116,15 @@ definition asks for a count, positive length, plane angle or identifier is left 
 
 `archbuilder.file.import_ifc` (File > Import > IFC, the Exchange tab, `archbuilder-cli import-ifc`)
 reads IFC2X3, IFC4 and IFC4X3 files and maps them in one transaction, so one undo step takes the whole
-import back. It needs the schema tables of the file's schema: those of IFC4X3 are part of every
-build, those of IFC2X3 and IFC4 are generated for a build (`ab.io.import_tables_missing` says so).
-Lengths are read in the project's length unit and stored in meters.
+import back. It reads a file through the schema tables of its own schema when the build has them.
+A build without the generated IFC2X3 and IFC4 tables (every build from git) reads those files
+through the IFC4X3 tables, which stand in for them: a record is read only where its layout is the
+one IFC4X3 declares, the import reports the fallback (`ab.io.ifc.import_schema_fallback`) and lists
+the records it could not map (the reader's `io.ifc.fallback_*` items), and the others stay generic
+records, becoming foreign elements or dropped items as elsewhere. `ab.io.import_tables_missing` is
+reported only for a schema with no tables in the build at all. The export's self-check adds the
+conformance findings only against the tables of its own schema. Lengths are read in the project's
+length unit and stored in meters.
 
 | IFC | Model | Notes |
 |---|---|---|

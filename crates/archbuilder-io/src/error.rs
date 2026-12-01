@@ -40,8 +40,8 @@ pub mod codes {
         category: Category::InvalidInput,
         message_id: "ab-io-import-unreadable",
     };
-    /// The build has no schema tables for the schema of the file: the import cannot read its
-    /// objects.
+    /// The build has no schema tables for the schema of the file, not even those of IFC4X3 that
+    /// stand in for IFC4 and IFC2X3: the import cannot read its objects.
     pub const IMPORT_TABLES_MISSING: ErrorCode = ErrorCode {
         code: "ab.io.import_tables_missing",
         category: Category::Unsupported,
@@ -440,6 +440,14 @@ pub mod reasons {
         outcome: Outcome::Approximated,
         severity: Severity::Warning,
         message_id: "ab-io-loss-import-grid-moved",
+    };
+    /// The file was read through the IFC4X3 tables, which stand in for its own schema in a build
+    /// without them. Records that could not be mapped are listed beside this item.
+    pub const IMPORT_SCHEMA_FALLBACK: Reason = Reason {
+        code: "ab.io.ifc.import_schema_fallback",
+        outcome: Outcome::Approximated,
+        severity: Severity::Warning,
+        message_id: "ab-io-loss-import-schema-fallback",
     };
     /// A product the document already has, matched by its identifier and not imported again.
     pub const IMPORT_MATCHED: Reason = Reason {
