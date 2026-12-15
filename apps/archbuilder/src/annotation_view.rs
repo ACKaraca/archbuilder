@@ -6,7 +6,7 @@
 use arc_base::math::Point3;
 use arc_doc::Snapshot;
 use arc_ui::{OverlayColor, ProductOverlay};
-use archbuilder_model::annotation::{self, Align, Drawing};
+use archbuilder_model::annotation::{self, Drawing};
 use archbuilder_model::plan;
 use archbuilder_model::spatial;
 
@@ -61,20 +61,11 @@ pub fn of_drawing(drawing: &Drawing, z: f64) -> Vec<ProductOverlay> {
         }
     }
     for text in &drawing.texts {
-        let lines: Vec<&str> = text.text.lines().collect();
-        let width =
-            lines.iter().map(|l| l.chars().count()).max().unwrap_or(0) as f64 * 0.6 * text.height;
-        // A label is centered on its point: a note's top left is moved to its middle.
-        let center = match text.align {
-            Align::Center => text.at,
-            Align::TopLeft => [
-                text.at[0] + width / 2.0,
-                text.at[1] - text.height * lines.len().max(1) as f64 / 2.0,
-            ],
-        };
+        // The viewport's label is not centered on its point: it sits just above and to the right
+        // of it, so a note's top left and a dimension's or tag's middle both use the point itself.
         out.push(
             ProductOverlay::Label {
-                at: at(center),
+                at: at(text.at),
                 text: text.text.clone(),
             }
             .colored(color(text.annotation, text.orphaned)),
@@ -132,4 +123,39 @@ pub fn drag_overlays(
         &annotation::preview(snapshot, view, separator, id, moved),
         z,
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use arc_base::id::Identifier;
+    use archbuilder_model::annotation::{Align, Text};
+
+    #[test]
+    fn a_note_is_labeled_at_its_own_point() {
+        let drawing = Drawing {
+            texts: vec![Text {
+                annotation: arc_base::ObjectId::from_u128(1),
+                text: "A long note on two lines\nof text".to_owned(),
+                at: [2.0, 3.0],
+                align: Align::TopLeft,
+                rotation: 0.0,
+                height: 0.25,
+                overridden: false,
+                orphaned: false,
+            }],
+            ..Drawing::default()
+        };
+        let overlays = of_drawing(&drawing, 3.06);
+        assert!(
+            matches!(
+                overlays.as_slice(),
+                [ProductOverlay::Styled { item, .. }] if matches!(
+                    item.as_ref(),
+                    ProductOverlay::Label { at, .. } if (at.x - 2.0).abs() < 1e-12 && (at.y - 3.0).abs() < 1e-12
+                )
+            ),
+            "{overlays:?}"
+        );
+    }
 }
