@@ -1554,7 +1554,7 @@ pub fn register(snapshot: &Snapshot) -> Vec<Warning> {
             .with_arg("kind", entry.annotation.kind.name())
             .with_arg("view", name)
             .with_arg("object", entry.id.to_string());
-        push(Severity::Warning, error, vec![entry.id, entry.view]);
+        push(Severity::Warning, error, vec![entry.id]);
     }
     if let Some((error, found)) = crate::coordinates::distant_findings(snapshot) {
         push(Severity::Warning, error, found);

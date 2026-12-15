@@ -526,6 +526,21 @@ pub fn orphans(snapshot: &Snapshot) -> Vec<Entry> {
         .collect()
 }
 
+/// The places of `annotation` in the plan: its anchors (at their last known position when they do
+/// not resolve) and the text position of a note.
+#[must_use]
+pub fn points(snapshot: &Snapshot, annotation: &Annotation) -> Vec<[f64; 2]> {
+    let mut out: Vec<[f64; 2]> = annotation
+        .anchors
+        .iter()
+        .map(|a| resolve(snapshot, a).unwrap_or(a.at))
+        .collect();
+    if annotation.kind == Kind::Text {
+        out.extend(annotation.position);
+    }
+    out
+}
+
 /// The identifiers of the annotations and the elements of `ids`, for a command that must not mix
 /// them: `(annotations, others)`.
 #[must_use]
@@ -694,9 +709,11 @@ fn text_width(chars: usize, height: f64) -> f64 {
 
 /// `text` wrapped at `width` (a word longer than the width stays whole).
 #[must_use]
+#[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
 pub fn wrap(text: &str, width: Option<f64>, height: f64) -> Vec<String> {
     let columns = width
-        .map(|w| ((w / (0.6 * height)).floor() as usize).max(1))
+        // Clamped to 0..=1e6 first, so the cast cannot lose a sign or overflow.
+        .map(|w| ((w / (0.6 * height)).floor().clamp(1.0, 1e6) as usize).max(1))
         .unwrap_or(usize::MAX);
     let mut lines = Vec::new();
     for paragraph in text.lines() {
@@ -974,6 +991,76 @@ pub fn drawing(snapshot: &Snapshot, view: ObjectId, separator: char) -> Drawing 
         }
     }
     pen.out
+}
+
+/// The lineweight of annotation strokes, in millimeters.
+pub const LINEWEIGHT: f64 = 0.18;
+
+/// The strokes and fills of `drawing` as display primitives of `arc-draft`, in the plan's
+/// coordinates, for the extraction of a plan view and for sheets: one primitive per stroke and per
+/// filled arrowhead, sourced at the annotation, with the part of the annotation as `part`.
+/// Orphaned annotations are drawn red. Texts are not primitives (no font is loaded here): the
+/// consumer draws [`Drawing::texts`].
+#[must_use]
+pub fn primitives(drawing: &Drawing) -> Vec<arc_draft::display::Primitive> {
+    use arc_base::Color;
+    use arc_doc::ColorValue;
+    use arc_draft::appearance::{Source, Sourced};
+    use arc_draft::display::{Primitive, Shape};
+    let make = |annotation: ObjectId, shape: Shape, part: u32, orphaned: bool| Primitive {
+        shape,
+        color: Some(Sourced {
+            value: ColorValue {
+                rgba: if orphaned {
+                    Color::new(0.9, 0.1, 0.1, 1.0)
+                } else {
+                    Color::new(0.0, 0.0, 0.0, 1.0)
+                },
+                source: None,
+            },
+            source: Source::Object,
+        }),
+        linetype: Some(Sourced {
+            value: None,
+            source: Source::Object,
+        }),
+        lineweight: Some(Sourced {
+            value: Some(LINEWEIGHT),
+            source: Source::Object,
+        }),
+        transparency: Some(Sourced {
+            value: 0.0,
+            source: Source::Default,
+        }),
+        linetype_scale: 1.0,
+        continuous: false,
+        layers: Vec::new(),
+        draw_order: 0,
+        source: annotation,
+        path: Vec::new(),
+        part,
+        annotation_scale: None,
+    };
+    let strokes = drawing.strokes.iter().map(|s| {
+        make(
+            s.annotation,
+            Shape::Stroke {
+                curve: s.curve.clone(),
+                drawn: None,
+            },
+            s.part as u32,
+            s.orphaned,
+        )
+    });
+    let fills = drawing.fills.iter().map(|f| {
+        make(
+            f.annotation,
+            Shape::Fill(f.outline.clone()),
+            Part::Arrow as u32,
+            f.orphaned,
+        )
+    });
+    strokes.chain(fills).collect()
 }
 
 /// The value a dimension measures now, in meters, for each of its segments; empty while it is

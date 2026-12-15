@@ -928,6 +928,85 @@ pub fn command_tabs() -> Vec<CommandTab> {
         },
         CommandTab {
             label: Message {
+                message_id: "ab-tab-annotate",
+            }
+            .message_id
+            .to_owned(),
+            groups: vec![
+                group(
+                    Message {
+                        message_id: "ab-group-dimension",
+                    },
+                    vec![
+                        icon_button(
+                            Message {
+                                message_id: "ab-tool-dimension",
+                            },
+                            Some(Message {
+                                message_id: "ab-tool-dimension-hint",
+                            }),
+                            archbuilder_commands::annotation::DIMENSION,
+                            "dimension",
+                            ButtonSize::Large,
+                        ),
+                        icon_button(
+                            Message {
+                                message_id: "ab-tool-wall-dimension",
+                            },
+                            Some(Message {
+                                message_id: "ab-tool-wall-dimension-hint",
+                            }),
+                            archbuilder_commands::annotation::WALL_DIMENSION,
+                            "wall-dimension",
+                            ButtonSize::Large,
+                        ),
+                    ],
+                ),
+                group(
+                    Message {
+                        message_id: "ab-group-text",
+                    },
+                    vec![
+                        icon_button(
+                            Message {
+                                message_id: "ab-tool-text-note",
+                            },
+                            Some(Message {
+                                message_id: "ab-tool-text-note-hint",
+                            }),
+                            archbuilder_commands::annotation::TEXT,
+                            "text-note",
+                            ButtonSize::Large,
+                        ),
+                        icon_button(
+                            Message {
+                                message_id: "ab-tool-tag",
+                            },
+                            Some(Message {
+                                message_id: "ab-tool-tag-hint",
+                            }),
+                            archbuilder_commands::annotation::TAG,
+                            "tag",
+                            ButtonSize::Large,
+                        ),
+                        icon_button(
+                            Message {
+                                message_id: "ab-tool-tag-all",
+                            },
+                            Some(Message {
+                                message_id: "ab-tool-tag-all-hint",
+                            }),
+                            archbuilder_commands::annotation::TAG_ALL,
+                            "tag-all",
+                            ButtonSize::Small,
+                        ),
+                    ],
+                ),
+            ],
+            context: None,
+        },
+        CommandTab {
+            label: Message {
                 message_id: "ab-tab-manage",
             }
             .message_id
@@ -1681,6 +1760,11 @@ pub fn icons() -> Vec<(String, String)> {
         };
     }
     icons![
+        "dimension",
+        "wall-dimension",
+        "text-note",
+        "tag",
+        "tag-all",
         "edit-family",
         "new",
         "open",

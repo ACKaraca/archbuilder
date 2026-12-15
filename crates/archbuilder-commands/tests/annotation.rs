@@ -601,3 +601,43 @@ fn deleting_a_view_deletes_its_annotations_and_undo_restores_them() {
     p.undo();
     assert_eq!(spatial::objects(&p.env.snapshot(), ANNOTATION).len(), 1);
 }
+
+#[test]
+fn the_drawing_is_display_primitives_and_commands_annotate_the_view_the_application_shows() {
+    let p = plan();
+    p.chain();
+    let drawing = model::drawing(&p.env.snapshot(), p.view, '.');
+    let primitives = model::primitives(&drawing);
+    assert_eq!(
+        primitives.len(),
+        drawing.strokes.len() + drawing.fills.len()
+    );
+    assert!(
+        primitives
+            .iter()
+            .all(|x| x.source == drawing.strokes[0].annotation)
+    );
+    // Without a view the command takes the one the session says is shown.
+    let copy = id(
+        &p.env
+            .run("archbuilder.view.duplicate", json!({"view": p.view}))
+            .unwrap()
+            .value,
+        "view",
+    );
+    p.env
+        .session
+        .set_setting(
+            archbuilder_commands::annotation::VIEW_SETTING,
+            json!(copy.to_string()),
+        )
+        .unwrap();
+    p.env
+        .run(
+            "archbuilder.annotation.text",
+            json!({"text": "here", "at": [0.0, 0.0]}),
+        )
+        .unwrap();
+    assert_eq!(model::of_view(&p.env.snapshot(), copy).len(), 1);
+    assert_eq!(p.entries().len(), 1, "the first view kept only its chain");
+}

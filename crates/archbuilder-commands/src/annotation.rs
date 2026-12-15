@@ -10,7 +10,12 @@
 //! edit changes. Annotations are never rebound by proximity: [`reattach`] picks a new anchor
 //! explicitly and is the only way an orphaned annotation resolves again.
 
+use std::sync::Arc;
+
 use arc_base::{Error, ObjectId, Result};
+use arc_command::prompt::{
+    Accept, PointDims, Prompt, PromptInput, PromptMachine, PromptState, Step,
+};
 use arc_command::{CommandSpec, Context, IdParam, Registry};
 use arc_doc::{FieldPath, Snapshot};
 use archbuilder_model::annotation::{self as model, Anchor, Annotation, Kind, Role, Style};
@@ -141,9 +146,23 @@ pub struct AnchorParam {
     pub at: Option<[f64; 2]>,
 }
 
-/// The plan view record a command names: a plan view, or a storey for its first view.
-fn view_of(ctx: &mut Context<'_>, view: IdParam) -> Result<ObjectId> {
-    crate::view::real_view(ctx, view.0).and_then(|id| {
+/// The session setting that holds the plan view (or storey) the application shows: what a command
+/// without a `view` annotates. The windowed application keeps it current; headless runs have none.
+pub const VIEW_SETTING: &str = "app.view";
+
+/// The plan view record a command names: a plan view, or a storey for its first view; without one,
+/// the view the application shows ([`VIEW_SETTING`]), else the first view of the lowest storey.
+fn view_of(ctx: &mut Context<'_>, view: Option<IdParam>) -> Result<ObjectId> {
+    let named = match view {
+        Some(IdParam(id)) => id,
+        None => ctx
+            .setting(VIEW_SETTING)
+            .and_then(|v| v.as_str().and_then(|s| s.parse().ok()))
+            .filter(|id| spatial::get(ctx.snapshot(), *id).is_some())
+            .or_else(|| spatial::lowest_storey(ctx.snapshot()).map(|s| s.id))
+            .ok_or_else(|| Error::new(codes::NO_BUILDING))?,
+    };
+    crate::view::real_view(ctx, named).and_then(|id| {
         if spatial::type_of(ctx.snapshot(), id).as_deref() == Some(types::PLAN_VIEW) {
             Ok(id)
         } else {
@@ -246,8 +265,10 @@ fn clean_text(text: Option<&str>) -> Option<String> {
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct MakeDimension {
-    /// The plan view, or a storey for its first view.
-    pub view: IdParam,
+    /// The plan view, or a storey for its first view; else the plan view the application shows,
+    /// else the first view of the lowest storey.
+    #[serde(default)]
+    pub view: Option<IdParam>,
     /// The anchors, two or more: more than two make a chain whose segments continue each other.
     #[schemars(length(min = 2, max = 64))]
     pub anchors: Vec<AnchorParam>,
@@ -309,8 +330,10 @@ fn dimension(ctx: &mut Context<'_>, p: MakeDimension) -> Result<Made> {
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct WallDimension {
-    /// The plan view, or a storey for its first view.
-    pub view: IdParam,
+    /// The plan view, or a storey for its first view; else the plan view the application shows,
+    /// else the first view of the lowest storey.
+    #[serde(default)]
+    pub view: Option<IdParam>,
     /// The wall; it must be straight.
     pub wall: IdParam,
     /// Whether the chain includes the insertion points of the doors, windows and openings the wall
@@ -367,8 +390,10 @@ fn wall_dimension(ctx: &mut Context<'_>, p: WallDimension) -> Result<ChainMade> 
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct MakeText {
-    /// The plan view, or a storey for its first view.
-    pub view: IdParam,
+    /// The plan view, or a storey for its first view; else the plan view the application shows,
+    /// else the first view of the lowest storey.
+    #[serde(default)]
+    pub view: Option<IdParam>,
     /// The text; line breaks are kept.
     #[schemars(length(min = 1, max = 4000))]
     pub text: String,
@@ -420,8 +445,10 @@ fn text(ctx: &mut Context<'_>, p: MakeText) -> Result<Made> {
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct MakeTag {
-    /// The plan view, or a storey for its first view.
-    pub view: IdParam,
+    /// The plan view, or a storey for its first view; else the plan view the application shows,
+    /// else the first view of the lowest storey.
+    #[serde(default)]
+    pub view: Option<IdParam>,
     /// The door or window.
     pub element: IdParam,
     /// Where the tag stands relative to the insertion point, `[x, y]` in meters; 0.8 m along y
@@ -484,8 +511,10 @@ fn tag(ctx: &mut Context<'_>, p: MakeTag) -> Result<Made> {
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct TagAll {
-    /// The plan view, or a storey for its first view.
-    pub view: IdParam,
+    /// The plan view, or a storey for its first view; else the plan view the application shows,
+    /// else the first view of the lowest storey.
+    #[serde(default)]
+    pub view: Option<IdParam>,
 }
 
 /// What `archbuilder.annotation.tag_all` returns.
@@ -682,6 +711,113 @@ fn delete(ctx: &mut Context<'_>, p: DeleteAnnotations) -> Result<AnnotationsDele
     })
 }
 
+/// The prompt of a command that takes one element: a click on a wall, door or window.
+#[derive(Debug)]
+struct PickPrompt {
+    key: &'static str,
+    message_id: &'static str,
+    types: &'static [&'static str],
+}
+
+impl PromptMachine for PickPrompt {
+    fn next(&self, state: &PromptState<'_>) -> Result<Step> {
+        match state.answers.first().map(|a| &a.input) {
+            Some(PromptInput::Pick(id)) => {
+                let mut params = serde_json::Map::new();
+                params.insert(self.key.into(), serde_json::Value::from(id.to_string()));
+                Ok(Step::Done(params))
+            }
+            _ => Ok(Step::Ask(Prompt::new(
+                "pick-0",
+                self.message_id,
+                Accept::Pick {
+                    types: self.types.iter().map(|t| (*t).to_owned()).collect(),
+                },
+            ))),
+        }
+    }
+}
+
+/// The prompt of `archbuilder.annotation.text`: where the text goes, then the text.
+#[derive(Debug)]
+struct TextPrompt;
+
+impl PromptMachine for TextPrompt {
+    fn next(&self, state: &PromptState<'_>) -> Result<Step> {
+        let inputs: Vec<&PromptInput> = state.answers.iter().map(|a| &a.input).collect();
+        match inputs.as_slice() {
+            [PromptInput::Point(p), PromptInput::Text(text)] => {
+                let mut params = serde_json::Map::new();
+                params.insert("at".into(), serde_json::Value::from(vec![p.x, p.y]));
+                params.insert("text".into(), serde_json::Value::from(text.clone()));
+                Ok(Step::Done(params))
+            }
+            [PromptInput::Point(_)] => Ok(Step::Ask(Prompt::new(
+                "text-1",
+                "ab-prompt-annotation-text-body",
+                Accept::Text {
+                    min_chars: 1,
+                    max_chars: Some(4000),
+                },
+            ))),
+            _ => Ok(Step::Ask(Prompt::new(
+                "point-0",
+                "ab-prompt-annotation-text-point",
+                Accept::Point {
+                    dims: PointDims::Two,
+                },
+            ))),
+        }
+    }
+}
+
+/// The prompt of `archbuilder.annotation.dimension`: the two points to measure between, then a
+/// point the dimension line passes through.
+#[derive(Debug)]
+struct DimensionPrompt;
+
+impl PromptMachine for DimensionPrompt {
+    fn next(&self, state: &PromptState<'_>) -> Result<Step> {
+        let points: Vec<[f64; 2]> = state
+            .answers
+            .iter()
+            .filter_map(|a| match &a.input {
+                PromptInput::Point(p) => Some([p.x, p.y]),
+                _ => None,
+            })
+            .collect();
+        let ask = |key: &str, message_id: &str| {
+            Ok(Step::Ask(Prompt::new(
+                key,
+                message_id,
+                Accept::Point {
+                    dims: PointDims::Two,
+                },
+            )))
+        };
+        match points.as_slice() {
+            [a, b, through] => {
+                let d = [b[0] - a[0], b[1] - a[1]];
+                let length = d[0].hypot(d[1]);
+                // The offset is the signed distance of the third point to the left of the line.
+                let offset = if length > 0.0 {
+                    ((through[0] - a[0]) * -d[1] + (through[1] - a[1]) * d[0]) / length
+                } else {
+                    model::DEFAULT_OFFSET
+                };
+                let free = |p: &[f64; 2]| serde_json::json!({"role": "free", "at": p});
+                let mut params = serde_json::Map::new();
+                params.insert("anchors".into(), serde_json::json!([free(a), free(b)]));
+                params.insert("offset".into(), serde_json::Value::from(offset));
+                Ok(Step::Done(params))
+            }
+            [_, _] => ask("point-2", "ab-prompt-annotation-dimension-line"),
+            [_] => ask("point-1", "ab-prompt-annotation-dimension-second"),
+            _ => ask("point-0", "ab-prompt-annotation-dimension-first"),
+        }
+    }
+}
+
 /// A message of the catalog, named by identifier.
 struct Message {
     message_id: &'static str,
@@ -701,46 +837,66 @@ where
 /// # Errors
 /// `cmd.duplicate` when an identifier is already registered.
 pub fn register(registry: &mut Registry) -> Result<()> {
-    registry.register(spec(
-        DIMENSION,
-        Message {
-            message_id: "ab-cmd-annotation-dimension-label",
-        },
-        Message {
-            message_id: "ab-cmd-annotation-dimension-description",
-        },
-        dimension,
-    ))?;
-    registry.register(spec(
-        WALL_DIMENSION,
-        Message {
-            message_id: "ab-cmd-annotation-wall-dimension-label",
-        },
-        Message {
-            message_id: "ab-cmd-annotation-wall-dimension-description",
-        },
-        wall_dimension,
-    ))?;
-    registry.register(spec(
-        TEXT,
-        Message {
-            message_id: "ab-cmd-annotation-text-label",
-        },
-        Message {
-            message_id: "ab-cmd-annotation-text-description",
-        },
-        text,
-    ))?;
-    registry.register(spec(
-        TAG,
-        Message {
-            message_id: "ab-cmd-annotation-tag-label",
-        },
-        Message {
-            message_id: "ab-cmd-annotation-tag-description",
-        },
-        tag,
-    ))?;
+    registry.register(
+        spec(
+            DIMENSION,
+            Message {
+                message_id: "ab-cmd-annotation-dimension-label",
+            },
+            Message {
+                message_id: "ab-cmd-annotation-dimension-description",
+            },
+            dimension,
+        )
+        .with_prompt(Arc::new(DimensionPrompt)),
+    )?;
+    registry.register(
+        spec(
+            WALL_DIMENSION,
+            Message {
+                message_id: "ab-cmd-annotation-wall-dimension-label",
+            },
+            Message {
+                message_id: "ab-cmd-annotation-wall-dimension-description",
+            },
+            wall_dimension,
+        )
+        .with_prompt(Arc::new(PickPrompt {
+            key: "wall",
+            message_id: "ab-prompt-annotation-wall",
+            types: &[WALL],
+        })),
+    )?;
+    registry.register(
+        spec(
+            TEXT,
+            Message {
+                message_id: "ab-cmd-annotation-text-label",
+            },
+            Message {
+                message_id: "ab-cmd-annotation-text-description",
+            },
+            text,
+        )
+        .with_prompt(Arc::new(TextPrompt)),
+    )?;
+    registry.register(
+        spec(
+            TAG,
+            Message {
+                message_id: "ab-cmd-annotation-tag-label",
+            },
+            Message {
+                message_id: "ab-cmd-annotation-tag-description",
+            },
+            tag,
+        )
+        .with_prompt(Arc::new(PickPrompt {
+            key: "element",
+            message_id: "ab-prompt-annotation-tag",
+            types: &[DOOR, WINDOW],
+        })),
+    )?;
     registry.register(spec(
         TAG_ALL,
         Message {

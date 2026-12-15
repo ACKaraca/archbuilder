@@ -48,7 +48,7 @@ const ERROR: Message = Message {
 const WARNING: Message = Message {
     message_id: "ab-warnings-severity-warning",
 };
-const KINDS: [(WarningKind, Message); 9] = [
+const KINDS: [(WarningKind, Message); 10] = [
     (
         WarningKind::Stair,
         Message {
@@ -101,6 +101,12 @@ const KINDS: [(WarningKind, Message); 9] = [
         WarningKind::Location,
         Message {
             message_id: "ab-warnings-kind-location",
+        },
+    ),
+    (
+        WarningKind::Annotation,
+        Message {
+            message_id: "ab-warnings-kind-annotation",
         },
     ),
 ];

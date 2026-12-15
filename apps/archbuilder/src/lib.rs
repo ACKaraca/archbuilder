@@ -38,6 +38,7 @@ use archbuilder_commands::structure::{OBJECT_SELECT, PROJECT_NEW, STOREY_ADD, ST
 use archbuilder_commands::wall::{OBJECT_DELETE, WALL_CREATE};
 use archbuilder_model::types::{DOOR, FLOOR, LEVEL, ROOF, STAIR, WALL, WINDOW};
 
+pub mod annotation_view;
 pub mod ceiling_view;
 pub mod chrome;
 pub mod circ_types;
@@ -748,6 +749,7 @@ fn menu() -> Result<Menu> {
 ///
 /// # Errors
 /// None for this layout and menu; their validation errors otherwise.
+#[allow(clippy::too_many_lines)]
 pub fn config(seed: u64) -> Result<ShellConfig> {
     // A left column (project browser above the properties, types and settings), the viewport in
     // the middle and a short strip with the command line and the warnings below.
@@ -840,6 +842,13 @@ pub fn config(seed: u64) -> Result<ShellConfig> {
                     room_view::shared().is_hidden(id)
                 }));
                 out.extend(pin_marks(&snapshot));
+                if planned && let Some(view) = plan_state::current_in(tab, &snapshot) {
+                    out.extend(annotation_view::overlays(
+                        &snapshot,
+                        view,
+                        archbuilder_model::units::decimal_separator(language),
+                    ));
+                }
             }
             out
         }))),
