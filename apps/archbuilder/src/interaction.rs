@@ -84,6 +84,13 @@ const PROMPTED: [&str; 6] = [
     archbuilder_commands::coordinates::COORDINATES_QUERY,
 ];
 
+/// The commands whose button starts the datum tool: its points are clicked in the plan.
+const DATUM_COMMANDS: [&str; 3] = [
+    archbuilder_commands::datum::GRID_CREATE,
+    archbuilder_commands::datum::REFERENCE_PLANE_CREATE,
+    archbuilder_commands::model_view::VIEW_CREATE_SECTION,
+];
+
 /// The report of `archbuilder.model.statistics` as one line: the elements by kind, then the
 /// types, views and selection sets.
 fn statistics_text(localizer: &arc_app::locale::Localizer, value: &serde_json::Value) -> String {
@@ -1639,6 +1646,13 @@ impl Interaction for WallInteraction {
                 self.stop_all();
                 self.intent(cx, &Intent::new(text.trim()))
             }
+            // The buttons of grids, reference planes and sections start the datum tool, so that
+            // the points are clicked; typed text would run the command's own prompts, which no
+            // click answers.
+            LineAction::Submit(text) if DATUM_COMMANDS.contains(&text.trim()) => {
+                self.stop_all();
+                self.intent(cx, &Intent::new(text.trim()))
+            }
             // The typed words of the Annotate tab start its tools like its buttons.
             LineAction::Submit(text)
                 if annotation_mode(text.trim()).is_some() && !self.tool.active() =>
@@ -2543,14 +2557,10 @@ impl WallInteraction {
             self.stop_all();
             return self.with_rooms(cx, |tool, env, run| tool.begin(env, run));
         }
-        if let Some(made) = [
-            archbuilder_commands::datum::GRID_CREATE,
-            archbuilder_commands::datum::REFERENCE_PLANE_CREATE,
-            archbuilder_commands::model_view::VIEW_CREATE_SECTION,
-        ]
-        .into_iter()
-        .find(|c| *c == command)
-        .filter(|_| intent.params.is_empty())
+        if let Some(made) = DATUM_COMMANDS
+            .into_iter()
+            .find(|c| *c == command)
+            .filter(|_| intent.params.is_empty())
         {
             self.stop_all();
             return self.with_datums(cx, |tool, env, run| tool.begin(env, run, made));
