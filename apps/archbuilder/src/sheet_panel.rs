@@ -29,6 +29,9 @@ const SHEET_SHOW: Message = Message {
 const SHEET_PUBLISH: Message = Message {
     message_id: "ab-sheet-publish",
 };
+const SHEET_PUBLISH_DXF: Message = Message {
+    message_id: "ab-sheet-publish-dxf",
+};
 const SHEET_DELETE: Message = Message {
     message_id: "ab-sheet-delete",
 };
@@ -118,6 +121,13 @@ impl SheetsBranch {
                             cx.actions.push(Action::Intent(
                                 Intent::new(archbuilder_io::publish::PUBLISH_PDF)
                                     .with("sheets", arc_ui::object_list(&[object.id])),
+                            ));
+                            ui.close();
+                        }
+                        if ui.button(say(cx.localize, &SHEET_PUBLISH_DXF)).clicked() {
+                            cx.actions.push(Action::Intent(
+                                Intent::new(archbuilder_io::publish_dxf::PUBLISH_DXF)
+                                    .with("sheet", object.id.to_string()),
                             ));
                             ui.close();
                         }

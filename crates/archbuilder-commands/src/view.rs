@@ -166,7 +166,19 @@ fn duplicate(ctx: &mut Context<'_>, p: DuplicateView) -> Result<ViewMade> {
             .ok_or_else(|| Error::new(codes::KIND_MISMATCH))?;
         PlanView { name, ..settings }.values()
     };
+    let source_id = source.id;
     let id = create(ctx, key, source.header.owner, values)?;
+    // A plan view's detail layer is copied with it: the copies are the new view's own.
+    if !model {
+        for entry in archbuilder_model::annotation::of_view(ctx.snapshot(), source_id) {
+            create(
+                ctx,
+                archbuilder_model::types::ANNOTATION,
+                Some(id),
+                entry.annotation.values(),
+            )?;
+        }
+    }
     ensure_valid(ctx)?;
     ctx.set_selection_after(vec![id]);
     Ok(ViewMade { view: IdParam(id) })

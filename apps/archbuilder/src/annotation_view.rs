@@ -83,6 +83,14 @@ pub fn of_drawing(drawing: &Drawing, z: f64) -> Vec<ProductOverlay> {
     out
 }
 
+/// The height the annotations of the plan view `view` are drawn at.
+#[must_use]
+pub fn height_of(snapshot: &Snapshot, view: arc_base::ObjectId) -> Option<f64> {
+    let object = spatial::get(snapshot, view)?;
+    let (_, level, _) = archbuilder_model::view::levels_of(snapshot, &object)?;
+    Some(level + RISE)
+}
+
 /// The overlays of the annotations of the plan view `view` of `snapshot`; none for a storey
 /// without a view record or for anything that is not a plan view.
 #[must_use]
