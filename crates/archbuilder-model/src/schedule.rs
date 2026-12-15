@@ -796,7 +796,10 @@ pub struct Table {
 /// # Errors
 /// The error of a filter or calculated formula that cannot be evaluated is `solve.expr.*`; a
 /// field that names no column is `ab.model.schedule_field_unknown`.
-#[allow(clippy::too_many_lines, reason = "one pass per stage of the table, in order")]
+#[allow(
+    clippy::too_many_lines,
+    reason = "one pass per stage of the table, in order"
+)]
 pub fn table(snapshot: &Snapshot, schedule: &Schedule) -> Result<Table> {
     let category = schedule.category;
     let problem = schedule.problems().into_iter().next();

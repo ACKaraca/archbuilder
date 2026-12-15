@@ -516,71 +516,95 @@ fn set_cell(ctx: &mut Context<'_>, p: SetCell) -> Result<CellSet> {
 /// # Errors
 /// `cmd.duplicate` when an identifier is already registered.
 pub fn register(registry: &mut Registry) -> Result<()> {
-    macro_rules! spec {
-        ($id:expr, $label:literal, $description:literal, $run:expr) => {
-            CommandSpec::new(
-                $id,
-                Msg { message_id: $label }.message_id,
-                Msg {
-                    message_id: $description,
-                }
-                .message_id,
-                $run,
-            )
-        };
-    }
-    registry.register(spec!(
+    registry.register(spec(
         SCHEDULE_CREATE,
-        "ab-cmd-schedule-create-label",
-        "ab-cmd-schedule-create-description",
-        make
+        Msg {
+            message_id: "ab-cmd-schedule-create-label",
+        },
+        Msg {
+            message_id: "ab-cmd-schedule-create-description",
+        },
+        make,
     ))?;
-    registry.register(spec!(
+    registry.register(spec(
         SCHEDULE_UPDATE,
-        "ab-cmd-schedule-update-label",
-        "ab-cmd-schedule-update-description",
-        update
+        Msg {
+            message_id: "ab-cmd-schedule-update-label",
+        },
+        Msg {
+            message_id: "ab-cmd-schedule-update-description",
+        },
+        update,
     ))?;
-    registry.register(spec!(
+    registry.register(spec(
         SCHEDULE_DELETE,
-        "ab-cmd-schedule-delete-label",
-        "ab-cmd-schedule-delete-description",
-        delete
+        Msg {
+            message_id: "ab-cmd-schedule-delete-label",
+        },
+        Msg {
+            message_id: "ab-cmd-schedule-delete-description",
+        },
+        delete,
     ))?;
-    registry.register(spec!(
+    registry.register(spec(
         SCHEDULE_SET_CELL,
-        "ab-cmd-schedule-set-cell-label",
-        "ab-cmd-schedule-set-cell-description",
-        set_cell
+        Msg {
+            message_id: "ab-cmd-schedule-set-cell-label",
+        },
+        Msg {
+            message_id: "ab-cmd-schedule-set-cell-description",
+        },
+        set_cell,
     ))?;
     registry.register(
-        spec!(
+        spec(
             SCHEDULE_TABLE,
-            "ab-cmd-schedule-table-label",
-            "ab-cmd-schedule-table-description",
-            table
+            Msg {
+                message_id: "ab-cmd-schedule-table-label",
+            },
+            Msg {
+                message_id: "ab-cmd-schedule-table-description",
+            },
+            table,
         )
         .with_undo(UndoBehavior::NotUndoable)
         .with_permissions([Permission::Read]),
     )?;
     registry.register(
-        spec!(
+        spec(
             SCHEDULE_SELECT,
-            "ab-cmd-schedule-select-label",
-            "ab-cmd-schedule-select-description",
-            select_row
+            Msg {
+                message_id: "ab-cmd-schedule-select-label",
+            },
+            Msg {
+                message_id: "ab-cmd-schedule-select-description",
+            },
+            select_row,
         )
         .with_undo(UndoBehavior::NotUndoable)
         .with_permissions([Permission::Read]),
     )?;
     registry.register(
-        spec!(
+        spec(
             SCHEDULE_EXPORT_CSV,
-            "ab-cmd-schedule-export-csv-label",
-            "ab-cmd-schedule-export-csv-description",
-            export_csv
+            Msg {
+                message_id: "ab-cmd-schedule-export-csv-label",
+            },
+            Msg {
+                message_id: "ab-cmd-schedule-export-csv-description",
+            },
+            export_csv,
         )
         .with_undo(UndoBehavior::NotUndoable)
         .with_permissions([Permission::Read, Permission::FileWrite]),
     )
+}
+
+fn spec<P, R, F>(id: &str, label: Msg, description: Msg, run: F) -> CommandSpec
+where
+    P: serde::de::DeserializeOwned + JsonSchema,
+    R: Serialize + JsonSchema,
+    F: Fn(&mut Context<'_>, P) -> Result<R> + Send + Sync + 'static,
+{
+    CommandSpec::new(id, label.message_id, description.message_id, run)
 }
