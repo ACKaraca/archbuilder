@@ -505,7 +505,7 @@ fn viewport_items(
     placed: &Placed,
     cancel: &Cancel,
     (notes, failed): (&mut Vec<Note>, &mut Vec<ObjectId>),
-) -> Result<Option<Vec<Item>>> {
+) -> Result<Option<(Vec<Item>, [f64; 4])>> {
     let Some(view) = spatial::get(snapshot, placed.viewport.view) else {
         return Ok(None);
     };
@@ -581,7 +581,14 @@ fn viewport_items(
         (right.max(left + 20.0), base - 1.5),
         ink(0.0, 0.35),
     )?);
-    Ok(Some(items))
+    let half = (k * (hi[0] - lo[0]) / 2.0, k * (hi[1] - lo[1]) / 2.0);
+    let frame = [
+        placed.viewport.x - half.0,
+        placed.viewport.y - half.1,
+        placed.viewport.x + half.0,
+        placed.viewport.y + half.1,
+    ];
+    Ok(Some((items, frame)))
 }
 
 /// The dimensions, text notes and tags of the plan view `view`, from the same headless drawing the
@@ -633,6 +640,8 @@ fn annotation_items(
 pub(crate) struct Built {
     pub stream: PlotStream,
     pub notes: Vec<Note>,
+    /// The drawn extent of each viewport: min x, min y, max x, max y in millimeters.
+    pub frames: Vec<(ObjectId, [f64; 4])>,
 }
 
 /// The plot stream of one sheet: border, title block and viewports.
@@ -648,6 +657,7 @@ pub(crate) fn sheet_stream(
     let mut items = Vec::new();
     let mut failed = Vec::new();
     let mut notes = Vec::new();
+    let mut frames = Vec::new();
     for placed in sheet::viewports(snapshot, id) {
         match viewport_items(
             snapshot,
@@ -657,7 +667,10 @@ pub(crate) fn sheet_stream(
             cancel,
             (&mut notes, &mut failed),
         )? {
-            Some(more) => items.extend(more),
+            Some((more, frame)) => {
+                items.extend(more);
+                frames.push((placed.object.id, frame));
+            }
             None => *skipped += 1,
         }
     }
@@ -692,11 +705,42 @@ pub(crate) fn sheet_stream(
             failed,
         },
         notes,
+        frames,
     })
 }
 
-/// What a sheet looks like on screen: the page in millimeters and its lines, flattened, each with
-/// its gray level and width (outline text and fills are left out of the preview).
+/// A text of the preview: the characters with where and how they are placed.
+#[derive(Debug, Clone)]
+pub struct PreviewText {
+    /// The characters; lines are separated by `\n`.
+    pub text: String,
+    /// The anchor in millimeters from the lower left corner of the page.
+    pub at: [f64; 2],
+    /// The text height in millimeters.
+    pub height_mm: f64,
+    /// The rotation, counterclockwise, in radians.
+    pub rotation_rad: f64,
+    /// The horizontal anchor.
+    pub halign: HAlign,
+    /// The vertical anchor.
+    pub valign: VAlign,
+}
+
+/// A viewport or a sheet item of the preview, with where it is: what the window picks and moves.
+#[derive(Debug, Clone)]
+pub struct Handle {
+    /// The viewport record or the sheet item record.
+    pub id: ObjectId,
+    /// Whether it is a viewport (else a sheet item).
+    pub viewport: bool,
+    /// The extent it covers: min x, min y, max x, max y in millimeters from the lower left.
+    pub rect: [f64; 4],
+    /// Its authored position, in millimeters (the one `set_view` and `set_item` take).
+    pub at: [f64; 2],
+}
+
+/// What a sheet looks like on screen: the page in millimeters, its lines, filled regions and
+/// texts, flattened, and the viewports and items that can be moved.
 #[derive(Debug, Clone, Default)]
 pub struct Preview {
     /// The page width in millimeters.
@@ -705,6 +749,81 @@ pub struct Preview {
     pub height: f64,
     /// The lines: points in millimeters from the lower left corner, gray (0 black), width in mm.
     pub lines: Vec<(Vec<[f64; 2]>, f32, f64)>,
+    /// The filled regions: the loops of each (the outer loop first, then its holes) in
+    /// millimeters from the lower left corner, and the gray (0 black).
+    pub fills: Vec<(Vec<Vec<[f64; 2]>>, f32)>,
+    /// The texts.
+    pub texts: Vec<PreviewText>,
+    /// The viewports and sheet items, in drawing order.
+    pub handles: Vec<Handle>,
+}
+
+/// The points of the closed `curve`, without the point that closes it again.
+fn loop_points(curve: &Curve2) -> Vec<[f64; 2]> {
+    use arc_geom::CurveFlatten;
+    let mut points: Vec<[f64; 2]> = curve
+        .flatten(0.05, 0.2, 4096)
+        .map(|p| p.iter().map(|p| [p.x, p.y]).collect())
+        .unwrap_or_default();
+    if points.len() > 1 && points.first() == points.last() {
+        points.pop();
+    }
+    points
+}
+
+/// The flattened loops of a region part: the outer loop, then its holes.
+fn part_loops(part: &arc_geom::RegionPart) -> Vec<Vec<[f64; 2]>> {
+    use arc_geom::CurveFlatten;
+    std::iter::once(part.outer())
+        .chain(part.holes())
+        .map(|l| {
+            // Each edge gives its points but the last, which starts the next.
+            l.curves()
+                .iter()
+                .flat_map(|c| {
+                    let mut points: Vec<[f64; 2]> = c
+                        .flatten(0.05, 0.2, 4096)
+                        .map(|p| p.iter().map(|p| [p.x, p.y]).collect())
+                        .unwrap_or_default();
+                    points.pop();
+                    points
+                })
+                .collect()
+        })
+        .collect()
+}
+
+/// The viewports and items of `sheet` with where they are and what they cover.
+fn handles(
+    snapshot: &Snapshot,
+    sheet: ObjectId,
+    frames: &[(ObjectId, [f64; 4])],
+    covers: &std::collections::BTreeMap<ObjectId, [f64; 4]>,
+) -> Vec<Handle> {
+    let placed = sheet::viewports(snapshot, sheet);
+    let mut out: Vec<Handle> = frames
+        .iter()
+        .filter_map(|(id, rect)| {
+            let p = placed.iter().find(|p| p.object.id == *id)?;
+            Some(Handle {
+                id: *id,
+                viewport: true,
+                rect: *rect,
+                at: [p.viewport.x, p.viewport.y],
+            })
+        })
+        .collect();
+    for (record, item) in sheet::items(snapshot, sheet) {
+        if let Some(rect) = covers.get(&record.id) {
+            out.push(Handle {
+                id: record.id,
+                viewport: false,
+                rect: *rect,
+                at: [item.x, item.y],
+            });
+        }
+    }
+    out
 }
 
 /// The preview of `sheet` as the publication would draw it from `snapshot`.
@@ -719,7 +838,7 @@ pub fn preview(snapshot: &Snapshot, sheet: ObjectId, language: &str) -> Result<P
     let paper =
         Sheet::from_values(&object.values).ok_or_else(|| Error::new(codes::PUBLISH_FAILED))?;
     let mut skipped = 0;
-    let stream = sheet_stream(
+    let built = sheet_stream(
         snapshot,
         &Fonts::default(),
         sheet,
@@ -727,36 +846,88 @@ pub fn preview(snapshot: &Snapshot, sheet: ObjectId, language: &str) -> Result<P
         &labels(language),
         &Cancel::new(),
         &mut skipped,
-    )?
-    .stream;
+    )?;
+    // What each sheet item covers: the box of everything drawn with its record as the source.
+    let mut covers: std::collections::BTreeMap<ObjectId, [f64; 4]> =
+        std::collections::BTreeMap::new();
+    let mut cover = |id: ObjectId, p: [f64; 2]| {
+        let r = covers.entry(id).or_insert([p[0], p[1], p[0], p[1]]);
+        *r = [
+            r[0].min(p[0]),
+            r[1].min(p[1]),
+            r[2].max(p[0]),
+            r[3].max(p[1]),
+        ];
+    };
     let mut lines = Vec::new();
-    for item in &stream.items {
-        if let ItemKind::Stroke { curve, pieces, pen } = &item.kind {
-            let curves: Vec<&Curve2> = match pieces {
-                Some(pieces) => pieces
-                    .iter()
-                    .filter_map(|p| match p {
-                        arc_draft::clip::Piece::Curve(c) => Some(c),
-                        arc_draft::clip::Piece::Point(_) => None,
-                    })
-                    .collect(),
-                None => vec![curve],
-            };
-            for c in curves {
-                if let Ok(points) = c.flatten(0.05, 0.2, 4096) {
-                    lines.push((
-                        points.iter().map(|p| [p.x, p.y]).collect(),
-                        pen.color.r,
-                        pen.width,
-                    ));
+    let mut fills = Vec::new();
+    for item in &built.stream.items {
+        match &item.kind {
+            ItemKind::Stroke { curve, pieces, pen } => {
+                let curves: Vec<&Curve2> = match pieces {
+                    Some(pieces) => pieces
+                        .iter()
+                        .filter_map(|p| match p {
+                            arc_draft::clip::Piece::Curve(c) => Some(c),
+                            arc_draft::clip::Piece::Point(_) => None,
+                        })
+                        .collect(),
+                    None => vec![curve],
+                };
+                for c in curves {
+                    if let Ok(points) = c.flatten(0.05, 0.2, 4096) {
+                        let points: Vec<[f64; 2]> = points.iter().map(|p| [p.x, p.y]).collect();
+                        for p in &points {
+                            cover(item.source, *p);
+                        }
+                        lines.push((points, pen.color.r, pen.width));
+                    }
                 }
             }
+            ItemKind::Fill { region, pen } => {
+                let outer = loop_points(&Curve2::Polyline(region.clone()));
+                for p in &outer {
+                    cover(item.source, *p);
+                }
+                fills.push((vec![outer], pen.color.r));
+            }
+            ItemKind::RegionFill { region, pen } => {
+                for part in region.parts() {
+                    let loops = part_loops(part);
+                    for p in loops.iter().flatten() {
+                        cover(item.source, *p);
+                    }
+                    fills.push((loops, pen.color.r));
+                }
+            }
+            ItemKind::Point { .. } | ItemKind::Mask { .. } | ItemKind::Glyphs { .. } => {}
         }
     }
+    let texts: Vec<PreviewText> = built
+        .notes
+        .iter()
+        .map(|n| {
+            let m = n.placement.matrix();
+            let at = n.placement.transform_point(&Point2::new(0.0, 0.0));
+            cover(n.source, [at.x, at.y]);
+            PreviewText {
+                text: n.text.clone(),
+                at: [at.x, at.y],
+                height_mm: n.height,
+                rotation_rad: m[(1, 0)].atan2(m[(0, 0)]),
+                halign: n.halign,
+                valign: n.valign,
+            }
+        })
+        .collect();
+    let handles = handles(snapshot, sheet, &built.frames, &covers);
     Ok(Preview {
         width: paper.width,
         height: paper.height,
         lines,
+        fills,
+        texts,
+        handles,
     })
 }
 

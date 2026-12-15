@@ -547,7 +547,9 @@ edit number and name in Properties). Select the ground plan view in the browser,
 sheet**, choose A-101; the same for the first floor plan, and the section on the second sheet.
 **Expect:** each viewport shows at the view's scale (the plan title reads `1:100`), the detail
 numbers follow the placing order, the title block shows the project name, the sheet number and
-name; **Show sheet** opens the sheet window, which shows the sheet as the PDF will. A view can
+name; **Show sheet** opens the sheet window, which shows the sheet as the PDF will, with its text
+and filled regions. Drag a viewport or a schedule, north arrow or scale bar in it: an outline follows
+the pointer and one command moves the part on release (undo restores it); a click selects it. A view can
 sit on one sheet only: placing it on a second is refused. Door schedules and legends cannot
 be placed on a sheet yet (section 8).
 

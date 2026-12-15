@@ -1,17 +1,21 @@
 //! The Sheets branch of the project browser and the sheet window (AB-SHEET-001, -002, -011): the
 //! sheets of the project by number with their viewports numbered by detail, a menu on each (show,
 //! publish as PDF, delete, remove a viewport), and a window that shows a sheet as the publication
-//! draws it ([`archbuilder_io::publish::preview`]; outline text and fills are left out of the
-//! window, the file has them). The window is read-only: every change is a command.
+//! draws it ([`archbuilder_io::publish::preview`]: lines, fills and text). A click on a viewport
+//! or a sheet item selects it, a drag moves it ([`crate::sheet_edit`]); every change is a command.
 
 use arc_app::shell::{Action, PanelContext};
 use arc_base::ObjectId;
 use arc_doc::Snapshot;
-use arc_ui::egui::{self, Color32, Pos2, Sense, Stroke, Ui, Vec2};
+use arc_draft::text_layout::{HAlign, VAlign};
+use arc_ui::egui::{self, Color32, FontId, Pos2, Sense, Stroke, StrokeKind, Ui, Vec2};
 use arc_ui::{Intent, Localize};
 use archbuilder_commands::sheet as commands;
+use archbuilder_commands::structure::OBJECT_SELECT;
 use archbuilder_io::sheet_items::default_position;
 use archbuilder_model::sheet::{self, ItemKind};
+
+use crate::sheet_edit::{Drag, hit};
 
 /// A message of the application.
 struct Message {
@@ -75,6 +79,8 @@ struct Shown {
 #[derive(Default)]
 pub struct SheetsBranch {
     shown: Option<Shown>,
+    /// The viewport or item being dragged in the window.
+    drag: Option<Drag>,
 }
 
 /// The number the next new sheet takes: `A-101`, `A-102`, the first not in use.
@@ -275,29 +281,40 @@ impl SheetsBranch {
                     }
                 }
             });
-        self.window(ui, snapshot, cx.language);
+        self.window(ui, snapshot, cx);
     }
 
     /// The sheet window: the preview, drawn again when the document changed.
-    fn window(&mut self, ui: &Ui, snapshot: &Snapshot, language: &str) {
-        let Some(shown) = self.shown.as_mut() else {
+    #[allow(
+        clippy::too_many_lines,
+        reason = "one pass over the layers of the preview"
+    )]
+    fn window(&mut self, ui: &Ui, snapshot: &Snapshot, cx: &mut PanelContext<'_>) {
+        let Self { shown, drag } = self;
+        let Some(open_sheet) = shown.as_mut() else {
             return;
         };
         let revision = snapshot.revision();
-        if shown.data.is_none() || shown.revision != revision {
-            shown.revision = revision;
-            shown.data = archbuilder_io::publish::preview(snapshot, shown.sheet, language).ok();
+        if open_sheet.data.is_none() || open_sheet.revision != revision {
+            open_sheet.revision = revision;
+            open_sheet.data =
+                archbuilder_io::publish::preview(snapshot, open_sheet.sheet, cx.language).ok();
         }
         let title = sheet::sheets(snapshot)
             .iter()
-            .find(|s| s.id == shown.sheet)
+            .find(|s| s.id == open_sheet.sheet)
             .and_then(|s| sheet::Sheet::from_values(&s.values))
             .map(|s| s.label());
-        let Some((title, data)) = title.zip(shown.data.as_ref()) else {
+        let Some((title, data)) = title.zip(open_sheet.data.as_ref()) else {
             // The sheet is gone, or cannot be drawn.
-            self.shown = None;
+            *shown = None;
             return;
         };
+        let selected: Vec<ObjectId> = cx
+            .view
+            .as_deref()
+            .map(|v| v.selection().to_vec())
+            .unwrap_or_default();
         let mut open = true;
         egui::Window::new(title)
             .open(&mut open)
@@ -306,7 +323,7 @@ impl SheetsBranch {
                 let k = width / data.width.max(1.0);
                 #[expect(clippy::cast_possible_truncation, reason = "screen points")]
                 let size = Vec2::new(width as f32, (data.height * k) as f32);
-                let (rect, _) = ui.allocate_exact_size(size, Sense::hover());
+                let (rect, response) = ui.allocate_exact_size(size, Sense::click_and_drag());
                 let painter = ui.painter_at(rect);
                 painter.rect_filled(rect, 0.0, Color32::WHITE);
                 #[expect(clippy::cast_possible_truncation, reason = "screen points")]
@@ -316,22 +333,227 @@ impl SheetsBranch {
                         rect.bottom() - (p[1] * k) as f32,
                     )
                 };
+                let millimeters = |p: Pos2| {
+                    [
+                        f64::from(p.x - rect.left()) / k,
+                        f64::from(rect.bottom() - p.y) / k,
+                    ]
+                };
+                for (loops, gray) in &data.fills {
+                    // shortcut: a hole is painted in the paper color over what lies under the
+                    // region, not cut out of it; a fill under a hole of another fill is hidden.
+                    for (n, l) in loops.iter().enumerate() {
+                        let color = if n == 0 {
+                            gray_color(*gray)
+                        } else {
+                            Color32::WHITE
+                        };
+                        let points: Vec<Pos2> = l.iter().map(point).collect();
+                        fill(&painter, &points, color);
+                    }
+                }
                 for (points, gray, line_width) in &data.lines {
-                    let level = (gray.clamp(0.0, 1.0) * 255.0).round();
-                    #[expect(
-                        clippy::cast_possible_truncation,
-                        clippy::cast_sign_loss,
-                        reason = "0..=255"
-                    )]
-                    let color = Color32::from_gray(level as u8);
                     #[expect(clippy::cast_possible_truncation, reason = "screen points")]
-                    let stroke = Stroke::new(((line_width * k) as f32).max(0.6), color);
+                    let stroke = Stroke::new(((line_width * k) as f32).max(0.6), gray_color(*gray));
                     let path: Vec<Pos2> = points.iter().map(point).collect();
                     painter.add(egui::Shape::line(path, stroke));
                 }
+                for t in &data.texts {
+                    #[expect(clippy::cast_possible_truncation, reason = "screen points")]
+                    let em = (t.height_mm * k) as f32;
+                    // Text under about 3 px cannot be read; the file has it.
+                    if em >= 3.0 {
+                        text(&painter, t, point(&t.at), em);
+                    }
+                }
+                let outline = |r: [f64; 4], color: Color32, width: f32| {
+                    let a = point(&[r[0], r[1]]);
+                    let b = point(&[r[2], r[3]]);
+                    painter.rect_stroke(
+                        egui::Rect::from_two_pos(a, b).expand(2.0),
+                        0.0,
+                        Stroke::new(width, color),
+                        StrokeKind::Outside,
+                    );
+                };
+                let blue = Color32::from_rgb(40, 110, 220);
+                for h in data.handles.iter().filter(|h| selected.contains(&h.id)) {
+                    outline(h.rect, blue, 1.0);
+                }
+                let pointer = response.interact_pointer_pos().map(millimeters);
+                let page = [data.width, data.height];
+                let tolerance = 3.0 / k;
+                if response.drag_started() {
+                    let grab = ui
+                        .input(|i| i.pointer.press_origin())
+                        .map(millimeters)
+                        .or(pointer);
+                    *drag = grab
+                        .and_then(|g| hit(&data.handles, g, tolerance).map(|i| (i, g)))
+                        .and_then(|(i, g)| data.handles.get(i).map(|h| Drag::begin(h, g, page)));
+                }
+                if let Some((d, at)) = drag.as_ref().zip(pointer) {
+                    outline(d.outline(at), blue, 2.0);
+                }
+                if response.drag_stopped()
+                    && let Some(d) = drag.take()
+                    && let Some(intent) = pointer.and_then(|at| d.intent(at))
+                {
+                    cx.actions.push(Action::Intent(intent));
+                }
+                if response.clicked()
+                    && let Some(at) = pointer
+                    && let Some(h) =
+                        hit(&data.handles, at, tolerance).and_then(|i| data.handles.get(i))
+                {
+                    cx.actions.push(Action::Intent(
+                        Intent::new(OBJECT_SELECT).with("objects", vec![h.id.to_string()]),
+                    ));
+                }
             });
         if !open {
-            self.shown = None;
+            *shown = None;
+            *drag = None;
+        }
+    }
+}
+
+fn gray_color(gray: f32) -> Color32 {
+    let level = (gray.clamp(0.0, 1.0) * 255.0).round();
+    #[expect(
+        clippy::cast_possible_truncation,
+        clippy::cast_sign_loss,
+        reason = "0..=255"
+    )]
+    Color32::from_gray(level as u8)
+}
+
+/// Paints the polygon `points`, which may be concave, as triangles.
+fn fill(painter: &egui::Painter, points: &[Pos2], color: Color32) {
+    let xy: Vec<[f64; 2]> = points
+        .iter()
+        .map(|p| [f64::from(p.x), f64::from(p.y)])
+        .collect();
+    let mut mesh = egui::epaint::Mesh::default();
+    for p in points {
+        mesh.colored_vertex(*p, color);
+    }
+    for [a, b, c] in ear_clip(&xy) {
+        #[expect(clippy::cast_possible_truncation, reason = "at most 4096 vertices")]
+        mesh.add_triangle(a as u32, b as u32, c as u32);
+    }
+    painter.add(egui::Shape::mesh(mesh));
+}
+
+/// The triangles (indices into `polygon`) of a simple polygon, by ear clipping.
+///
+/// shortcut: a loop with more than 1000 vertices is cut as a fan, which is right only for a convex
+/// one; a self-crossing loop gets some triangles wrong. Upgrade with `arc_geom::triangulate`.
+fn ear_clip(polygon: &[[f64; 2]]) -> Vec<[usize; 3]> {
+    let n = polygon.len();
+    if n < 3 {
+        return Vec::new();
+    }
+    if n > 1000 {
+        return (1..n - 1).map(|i| [0, i, i + 1]).collect();
+    }
+    let cross = |a: usize, b: usize, c: usize| {
+        (polygon[b][0] - polygon[a][0]) * (polygon[c][1] - polygon[a][1])
+            - (polygon[b][1] - polygon[a][1]) * (polygon[c][0] - polygon[a][0])
+    };
+    let twice_area: f64 = (0..n)
+        .map(|i| {
+            let (p, q) = (polygon[i], polygon[(i + 1) % n]);
+            p[0] * q[1] - q[0] * p[1]
+        })
+        .sum();
+    // Walk the loop in the direction in which a convex corner turns left.
+    let mut ring: Vec<usize> = if twice_area >= 0.0 {
+        (0..n).collect()
+    } else {
+        (0..n).rev().collect()
+    };
+    let mut out = Vec::with_capacity(n - 2);
+    while ring.len() > 3 {
+        let m = ring.len();
+        let ear = (0..m).find(|&i| {
+            let (a, b, c) = (ring[(i + m - 1) % m], ring[i], ring[(i + 1) % m]);
+            cross(a, b, c) > 0.0
+                && !ring.iter().any(|&p| {
+                    p != a
+                        && p != b
+                        && p != c
+                        && polygon[p] != polygon[a]
+                        && polygon[p] != polygon[b]
+                        && polygon[p] != polygon[c]
+                        && cross(a, b, p) >= 0.0
+                        && cross(b, c, p) >= 0.0
+                        && cross(c, a, p) >= 0.0
+                })
+        });
+        // A loop with no ear left is degenerate (collinear points); cut it anyway to end.
+        let i = ear.unwrap_or(0);
+        out.push([ring[(i + m - 1) % m], ring[i], ring[(i + 1) % m]]);
+        ring.remove(i);
+    }
+    if let [a, b, c] = ring[..] {
+        out.push([a, b, c]);
+    }
+    out
+}
+
+/// Paints `t` with its anchor at `at`, scaled to `em` points, turned by its rotation.
+fn text(painter: &egui::Painter, t: &archbuilder_io::publish::PreviewText, at: Pos2, em: f32) {
+    use egui::epaint::TextShape;
+    let galley = painter.layout_no_wrap(t.text.clone(), FontId::proportional(em), Color32::BLACK);
+    let size = galley.size();
+    let first_line = size.y / t.text.lines().count().max(1) as f32;
+    // Where the anchor lies in the unrotated block, from its top left corner.
+    let x = match t.halign {
+        HAlign::Left => 0.0,
+        HAlign::Center => size.x / 2.0,
+        HAlign::Right => size.x,
+    };
+    let y = match t.valign {
+        VAlign::Top => 0.0,
+        VAlign::Middle => size.y / 2.0,
+        VAlign::Bottom => size.y,
+        // shortcut: the baseline is taken as 80 % of a line's height, the font's own ascent is not
+        // read; upgrade when the window needs exact baselines.
+        VAlign::Baseline => first_line * 0.8,
+    };
+    #[expect(clippy::cast_possible_truncation, reason = "screen points")]
+    let angle = -(t.rotation_rad as f32);
+    let (sin, cos) = angle.sin_cos();
+    let origin = at - Vec2::new(x * cos - y * sin, x * sin + y * cos);
+    painter.add(TextShape::new(origin, galley, Color32::BLACK).with_angle(angle));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::ear_clip;
+
+    fn area(p: &[[f64; 2]], t: [usize; 3]) -> f64 {
+        let (a, b, c) = (p[t[0]], p[t[1]], p[t[2]]);
+        ((b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0])).abs() / 2.0
+    }
+
+    #[test]
+    fn a_concave_loop_is_covered_without_overlap_in_either_direction() {
+        // An L: 3 squares of 1, area 3, with a reflex corner.
+        let l = [
+            [0.0, 0.0],
+            [2.0, 0.0],
+            [2.0, 1.0],
+            [1.0, 1.0],
+            [1.0, 2.0],
+            [0.0, 2.0],
+        ];
+        for ring in [l.to_vec(), l.iter().rev().copied().collect::<Vec<_>>()] {
+            let triangles = ear_clip(&ring);
+            assert_eq!(triangles.len(), 4);
+            let total: f64 = triangles.iter().map(|t| area(&ring, *t)).sum();
+            assert!((total - 3.0).abs() < 1e-9, "{total}");
         }
     }
 }
