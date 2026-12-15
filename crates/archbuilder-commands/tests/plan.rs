@@ -258,11 +258,11 @@ fn a_slab_below_draws_beyond_and_a_roof_above_overhead() {
         .collect();
     assert!(
         !fills.is_empty()
-            && fills
-                .iter()
-                .all(|(l, p)| l.source == floor && l.kind == PrimitiveKind::Fill && {
+            && fills.iter().all(
+                |(l, p)| l.source == floor && l.kind == PrimitiveKind::Fill && {
                     p.color.as_ref().is_some_and(|c| c.value.rgba.a < 0.5)
-                }),
+                }
+            ),
         "{} fills",
         fills.len()
     );

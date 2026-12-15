@@ -162,9 +162,9 @@ fn styles(scale: f64, tone: f32) -> ClassStyles {
         .with(VisibilityClass::Visible, Some(line(0.8 * tone, 0.25)))
 }
 
-/// The tint of a floor below the cut: a mid gray at low opacity, which prints on paper as a light
+/// The tint of a floor below the cut: a dark gray at low opacity, which prints on paper as a light
 /// gray (a fill's lightness is only softened there) and shows on screen as a faint lift.
-const FLOOR_TINT: Color = Color::new(0.5, 0.5, 0.5, 0.22);
+const FLOOR_TINT: Color = Color::new(0.3, 0.3, 0.3, 0.22);
 
 fn fill_of(function: Function, core: bool) -> CutFill {
     let v = if core {
