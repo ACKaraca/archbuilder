@@ -85,8 +85,13 @@ fn in_definition(snapshot: &Snapshot, object: &Object) -> bool {
 /// The objects of type `key` contained in `owner`, in identifier order.
 #[must_use]
 pub fn children(snapshot: &Snapshot, key: &str, owner: ObjectId) -> Vec<Arc<Object>> {
-    let mut found = objects(snapshot, key);
+    // The owner decides first: the group test walks owners and costs far more than the compare,
+    // so a document with many walls would pay it for every wall of every storey.
+    let mut found = objects_raw(snapshot, key);
     found.retain(|o| o.header.owner == Some(owner));
+    if !objects_raw(snapshot, GROUP).is_empty() {
+        found.retain(|o| !in_definition(snapshot, o));
+    }
     found
 }
 

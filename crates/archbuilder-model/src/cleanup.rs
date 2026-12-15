@@ -161,12 +161,23 @@ pub(crate) fn forget<T>(store: &Store<T>, id: ObjectId, extra: u64) {
 pub(crate) fn storey_deps(snapshot: &Snapshot, storey: ObjectId, inserts: bool) -> Deps {
     use crate::element_type::{TypeKind, type_of};
     let mut deps = Vec::new();
+    // Doors and windows are read once and sorted by host: asking for each wall's own would read
+    // every door of the document once per wall.
+    let mut hosted: std::collections::HashMap<ObjectId, Vec<Arc<Object>>> =
+        std::collections::HashMap::new();
+    if inserts {
+        for key in [crate::types::DOOR, crate::types::WINDOW] {
+            for o in spatial::objects(snapshot, key) {
+                if let Some(host) = o.header.owner {
+                    hosted.entry(host).or_default().push(o);
+                }
+            }
+        }
+    }
     for w in spatial::walls(snapshot, storey) {
         deps.extend(type_of(snapshot, TypeKind::Wall, &w.values));
-        if inserts {
-            for key in [crate::types::DOOR, crate::types::WINDOW] {
-                deps.extend(spatial::children(snapshot, key, w.id));
-            }
+        if let Some(list) = hosted.remove(&w.id) {
+            deps.extend(list);
         }
         deps.push(w);
     }
