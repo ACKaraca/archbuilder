@@ -155,6 +155,78 @@ fn a_3d_view_keeps_its_camera_and_section_box_with_undo() {
 }
 
 #[test]
+fn a_section_draws_a_line_and_a_head_per_level_and_a_bubble_per_crossed_grid() {
+    use archbuilder_model::drawing::view_drawing;
+
+    let env = Env::new();
+    env.room();
+    env.run("archbuilder.storey.add", json!({})).unwrap();
+    // A grid the section crosses, one it does not reach.
+    env.run(
+        "archbuilder.grid.create",
+        json!({"start": [3.0, -3.0], "end": [3.0, 8.0], "label": "B"}),
+    )
+    .unwrap();
+    env.run(
+        "archbuilder.grid.create",
+        json!({"start": [30.0, -3.0], "end": [30.0, 8.0], "label": "Z"}),
+    )
+    .unwrap();
+    let section = env.id(
+        "archbuilder.view.create_section",
+        json!({"start": [-1.0, 2.0], "end": [7.0, 2.0], "depth": 10.0}),
+        "view",
+    );
+    let s = env.document.snapshot();
+    let object = spatial::get(&s, section).unwrap();
+    let drawing = view_drawing(&s, &object, &Cancel::new()).unwrap();
+    let levels = spatial::levels(&s, object.header.owner.unwrap());
+    assert!(levels.len() >= 2);
+    let unit = spatial::unit_settings(&s);
+    let heads: Vec<_> = drawing
+        .texts
+        .iter()
+        .filter(|t| t.elevation.is_some())
+        .collect();
+    assert_eq!(heads.len(), levels.len());
+    for level in &levels {
+        let z = archbuilder_model::types::meters(
+            &level.values,
+            archbuilder_model::types::level::ELEVATION,
+        )
+        .unwrap();
+        let name =
+            archbuilder_model::types::text(&level.values, archbuilder_model::types::level::NAME)
+                .unwrap();
+        let head = heads.iter().find(|t| t.source == level.id).unwrap();
+        assert_eq!(head.at[1] - 0.8 * 0.1, z, "the head sits at the level");
+        assert_eq!(
+            head.text(unit, '.'),
+            archbuilder_model::section_datums::level_text(name, z, unit, '.')
+        );
+        // A line across the whole view at the level's elevation.
+        let line = drawing.primitives.iter().find_map(|p| match &p.shape {
+            arc_draft::display::Shape::Stroke { curve, .. } if p.source == level.id => curve
+                .bounding_box()
+                .filter(|b| b.max().y - b.min().y < 1e-9 && b.max().x - b.min().x > 8.0),
+            _ => None,
+        });
+        assert!(
+            line.is_some_and(|b| (b.min().y - z).abs() < 1e-9),
+            "no line for {name}"
+        );
+    }
+    // Only the crossed grid has a label above the view.
+    let grids: Vec<&str> = drawing
+        .texts
+        .iter()
+        .filter(|t| t.elevation.is_none())
+        .map(|t| t.name.as_str())
+        .collect();
+    assert_eq!(grids, ["B"]);
+}
+
+#[test]
 fn a_section_cuts_the_walls_it_crosses_and_shows_a_marker_in_plan() {
     let env = Env::new();
     let walls = env.room();

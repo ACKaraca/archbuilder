@@ -1018,26 +1018,22 @@ fn draw(snapshot: &Snapshot, view: ObjectId, separator: char, entries: &[Entry])
 /// The lineweight of annotation strokes, in millimeters.
 pub const LINEWEIGHT: f64 = 0.18;
 
-/// The strokes and fills of `drawing` as display primitives of `arc-draft`, in the plan's
-/// coordinates, for the extraction of a plan view and for sheets: one primitive per stroke and per
-/// filled arrowhead, sourced at the annotation, with the part of the annotation as `part`.
-/// Orphaned annotations are drawn red. Texts are not primitives (no font is loaded here): the
-/// consumer draws [`Drawing::texts`].
-#[must_use]
-pub fn primitives(drawing: &Drawing) -> Vec<arc_draft::display::Primitive> {
-    use arc_base::Color;
+/// A display primitive of `shape` drawn by the record `source`, in `color` and `lineweight`
+/// millimeters, continuous and at every scale.
+pub(crate) fn primitive(
+    source: ObjectId,
+    shape: arc_draft::display::Shape,
+    part: u32,
+    color: arc_base::Color,
+    lineweight: f64,
+) -> arc_draft::display::Primitive {
     use arc_doc::ColorValue;
     use arc_draft::appearance::{Source, Sourced};
-    use arc_draft::display::{Primitive, Shape};
-    let make = |annotation: ObjectId, shape: Shape, part: u32, orphaned: bool| Primitive {
+    arc_draft::display::Primitive {
         shape,
         color: Some(Sourced {
             value: ColorValue {
-                rgba: if orphaned {
-                    Color::new(0.9, 0.1, 0.1, 1.0)
-                } else {
-                    Color::new(0.0, 0.0, 0.0, 1.0)
-                },
+                rgba: color,
                 source: None,
             },
             source: Source::Object,
@@ -1047,7 +1043,7 @@ pub fn primitives(drawing: &Drawing) -> Vec<arc_draft::display::Primitive> {
             source: Source::Object,
         }),
         lineweight: Some(Sourced {
-            value: Some(LINEWEIGHT),
+            value: Some(lineweight),
             source: Source::Object,
         }),
         transparency: Some(Sourced {
@@ -1058,10 +1054,30 @@ pub fn primitives(drawing: &Drawing) -> Vec<arc_draft::display::Primitive> {
         continuous: false,
         layers: Vec::new(),
         draw_order: 0,
-        source: annotation,
+        source,
         path: Vec::new(),
         part,
         annotation_scale: None,
+    }
+}
+
+/// The strokes and fills of `drawing` as display primitives of `arc-draft`, in the plan's
+/// coordinates, for the extraction of a plan view and for sheets: one primitive per stroke and per
+/// filled arrowhead, sourced at the annotation, with the part of the annotation as `part`.
+/// Colors follow the screen convention of model primitives (light on a dark background), which a
+/// sheet prints inverted: annotations are white, so they print black, and orphaned ones mid gray.
+/// Texts are not primitives (no font is loaded here): the consumer draws [`Drawing::texts`].
+#[must_use]
+pub fn primitives(drawing: &Drawing) -> Vec<arc_draft::display::Primitive> {
+    use arc_base::Color;
+    use arc_draft::display::Shape;
+    let make = |annotation: ObjectId, shape: Shape, part: u32, orphaned: bool| {
+        let color = if orphaned {
+            Color::new(0.5, 0.5, 0.5, 1.0)
+        } else {
+            Color::WHITE
+        };
+        primitive(annotation, shape, part, color, LINEWEIGHT)
     };
     let strokes = drawing.strokes.iter().map(|s| {
         make(

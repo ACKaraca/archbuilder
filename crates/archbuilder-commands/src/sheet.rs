@@ -12,6 +12,7 @@ use arc_base::{Error, ObjectId, Result};
 use arc_command::{CommandSpec, Context, IdParam, Registry};
 use arc_doc::{FieldPath, Value};
 use archbuilder_model::sheet::{self, Item, ItemKind, Sheet, Viewport};
+use archbuilder_model::sheet_layout;
 use archbuilder_model::spatial;
 use archbuilder_model::types::{PLAN_VIEW, SCHEDULE, SHEET, SHEET_ITEM, SHEET_VIEWPORT};
 use schemars::JsonSchema;
@@ -209,6 +210,30 @@ pub struct PlaceItem {
 pub struct ItemPlaced {
     /// The new item.
     pub item: IdParam,
+    /// How the item sits against the frame of the sheet (see [`Fit`]).
+    pub fit: Fit,
+}
+
+/// What `archbuilder.sheet.set_item` returns.
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct ItemSet {
+    /// How the item sits against the frame of the sheet (see [`Fit`]).
+    pub fit: Fit,
+}
+
+/// How an item sits against the frame of its sheet. An item never leaves the frame by being
+/// placed or moved: it is moved in, by the least distance, and the result says so. (A viewport
+/// is not held to the frame; its drawing may be larger than the sheet and the title block covers
+/// part of it.)
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum Fit {
+    /// The item was inside the frame at the position asked for.
+    Inside,
+    /// The item was outside and was moved to the nearest position inside.
+    Moved,
+    /// The item is larger than the frame; its top left corner was put in the frame's.
+    TooLarge,
 }
 
 /// Parameters of `archbuilder.sheet.set_item`; what is not given stays.
@@ -421,12 +446,52 @@ fn place_item(ctx: &mut Context<'_>, p: PlaceItem) -> Result<ItemPlaced> {
         size,
         order: sheet::next_item_order(ctx.snapshot(), p.sheet.0),
     };
+    let mut item = item;
+    let fit = keep_inside(ctx.snapshot(), &paper, &mut item);
     let id = create(ctx, SHEET_ITEM, Some(p.sheet.0), item.values())?;
     ensure_valid(ctx)?;
-    Ok(ItemPlaced { item: IdParam(id) })
+    Ok(ItemPlaced {
+        item: IdParam(id),
+        fit,
+    })
 }
 
-fn set_item(ctx: &mut Context<'_>, p: SetItem) -> Result<()> {
+/// Moves `item` into the frame of `paper` by the least distance, as drawn ([`sheet_layout::extent`]).
+/// What is larger than the frame takes the frame's top left.
+fn keep_inside(snapshot: &arc_doc::Snapshot, paper: &Sheet, item: &mut Item) -> Fit {
+    let frame = sheet_layout::frame(paper.width, paper.height);
+    let [x0, y0, x1, y1] = sheet_layout::extent(snapshot, item);
+    // The shift that brings [lo, hi] into [min, max]; the high side of y (the top) wins when the
+    // item is too tall, the low side of x (the left) when it is too wide.
+    let into = |lo: f64, hi: f64, min: f64, max: f64, low_wins: bool| {
+        let (up, down) = (min - lo, max - hi);
+        match (up > 0.0, down < 0.0) {
+            (true, true) => {
+                if low_wins {
+                    up
+                } else {
+                    down
+                }
+            }
+            (true, false) => up,
+            (false, true) => down,
+            (false, false) => 0.0,
+        }
+    };
+    let dx = into(x0, x1, frame[0], frame[2], true);
+    let dy = into(y0, y1, frame[1], frame[3], false);
+    item.x += dx;
+    item.y += dy;
+    if (x1 - x0) > frame[2] - frame[0] || (y1 - y0) > frame[3] - frame[1] {
+        Fit::TooLarge
+    } else if dx == 0.0 && dy == 0.0 {
+        Fit::Inside
+    } else {
+        Fit::Moved
+    }
+}
+
+fn set_item(ctx: &mut Context<'_>, p: SetItem) -> Result<ItemSet> {
     let object = expect(ctx.snapshot(), p.item.0, SHEET_ITEM)?;
     let mut value =
         Item::from_values(&object.values).ok_or_else(|| Error::new(codes::KIND_MISMATCH))?;
@@ -437,6 +502,11 @@ fn set_item(ctx: &mut Context<'_>, p: SetItem) -> Result<()> {
     {
         return Err(Error::new(codes::VALUE_INVALID));
     }
+    let sheet_object = spatial::get(ctx.snapshot(), object.header.owner.unwrap_or(p.item.0))
+        .ok_or_else(|| Error::new(codes::KIND_MISMATCH))?;
+    let paper =
+        Sheet::from_values(&sheet_object.values).ok_or_else(|| Error::new(codes::KIND_MISMATCH))?;
+    let fit = keep_inside(ctx.snapshot(), &paper, &mut value);
     let txn = ctx.txn()?;
     for (name, v) in ["x", "y"]
         .into_iter()
@@ -449,7 +519,8 @@ fn set_item(ctx: &mut Context<'_>, p: SetItem) -> Result<()> {
         FieldPath::new("size"),
         (value.size > 0.0).then_some(Value::F64(value.size)),
     )?;
-    ensure_valid(ctx)
+    ensure_valid(ctx)?;
+    Ok(ItemSet { fit })
 }
 
 fn remove_item(ctx: &mut Context<'_>, p: RemoveItem) -> Result<()> {

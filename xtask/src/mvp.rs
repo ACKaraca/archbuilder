@@ -339,11 +339,11 @@ pub fn build(cli: &Cli, out: &Path) -> Result<Built, Failure> {
         )?;
     }
 
-    // The door schedule on the plans sheet, top left, as a table.
+    // The door schedule on the plans sheet, top left inside the frame (an A1 sheet is 594 mm high).
     cli.run(
         &file,
         "archbuilder.sheet.place_item",
-        &json!({"sheet": plans, "kind": "schedule", "schedule": door_schedule, "x": 20.0, "y": 40.0}),
+        &json!({"sheet": plans, "kind": "schedule", "schedule": door_schedule, "x": 20.0, "y": 570.0}),
         false,
     )?;
 
