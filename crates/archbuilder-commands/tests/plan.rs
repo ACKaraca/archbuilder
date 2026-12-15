@@ -248,6 +248,25 @@ fn a_slab_below_draws_beyond_and_a_roof_above_overhead() {
         "{floor_classes:?}"
     );
     assert!(!floor_classes.contains(&VisibilityClass::Overhead));
+    // The floor below the cut is also filled, lightly, in a pass drawn under everything else, and
+    // that pass holds nothing but floors.
+    let fills: Vec<_> = built
+        .floors
+        .links
+        .iter()
+        .zip(&built.floors.list.primitives)
+        .collect();
+    assert!(
+        !fills.is_empty()
+            && fills.iter().all(
+                |(l, p)| l.source == floor && l.kind == PrimitiveKind::Fill && {
+                    p.color.as_ref().is_some_and(|c| c.value.rgba.a < 0.5)
+                }
+            ),
+        "{} fills",
+        fills.len()
+    );
+    assert!(std::ptr::eq(built.results()[0], &*built.floors));
     let roof_classes = classes(&built.geometry, roof);
     assert!(
         roof_classes.contains(&VisibilityClass::Overhead),
@@ -530,6 +549,7 @@ fn the_view_depth_reaches_a_slab_below_the_bottom() {
     );
     env.set(floor, "top_offset", json!(-0.3));
     assert!(classes(&env.built(ground).geometry, floor).is_empty());
+    assert!(env.built(ground).floors.links.is_empty());
     let view = env.view(ground).id;
     env.set(view, "depth", json!(-0.6));
     let deep = classes(&env.built(ground).geometry, floor);
