@@ -31,6 +31,9 @@ const CREATE_PROJECT: Message = Message {
 const VIEWS: Message = Message {
     message_id: "ab-outliner-views",
 };
+const SCHEDULES: Message = Message {
+    message_id: "ab-outliner-schedules",
+};
 const VIEW_3D: Message = Message {
     message_id: "ab-outliner-view-3d",
 };
@@ -42,6 +45,9 @@ const VIEW_DUPLICATE: Message = Message {
 };
 const VIEW_RENAME: Message = Message {
     message_id: "ab-view-rename",
+};
+const VIEW_PLACE: Message = Message {
+    message_id: "ab-view-place-on-sheet",
 };
 const VIEW_DELETE: Message = Message {
     message_id: "ab-view-delete",
@@ -320,6 +326,8 @@ pub struct OutlinerPanel {
     tab: Option<arc_app::application::TabId>,
     /// The view being renamed in the Views branch, with the text typed so far.
     renaming: Option<(ObjectId, String)>,
+    /// The Sheets branch.
+    sheets: crate::sheet_panel::SheetsBranch,
 }
 
 impl Default for OutlinerPanel {
@@ -338,6 +346,7 @@ impl Default for OutlinerPanel {
             opened: BTreeSet::new(),
             tab: None,
             renaming: None,
+            sheets: crate::sheet_panel::SheetsBranch::default(),
         }
     }
 }
@@ -447,6 +456,30 @@ impl OutlinerPanel {
                             self.renaming = Some((v.id, name.clone()));
                             ui.close();
                         }
+                        // A plan, section or elevation that is on no sheet goes onto one.
+                        if *real
+                            && archbuilder_model::drawing::is_drawable(snapshot, v.id)
+                            && archbuilder_model::sheet::viewport_of_view(snapshot, v.id).is_none()
+                        {
+                            ui.menu_button(say(cx.localize, &VIEW_PLACE), |ui| {
+                                for s in archbuilder_model::sheet::sheets(snapshot) {
+                                    let label =
+                                        archbuilder_model::sheet::Sheet::from_values(&s.values)
+                                            .map(|p| p.label())
+                                            .unwrap_or_default();
+                                    if ui.button(label).clicked() {
+                                        cx.actions.push(Action::Intent(
+                                            Intent::new(
+                                                archbuilder_commands::sheet::SHEET_PLACE_VIEW,
+                                            )
+                                            .with("sheet", s.id.to_string())
+                                            .with("view", v.id.to_string()),
+                                        ));
+                                        ui.close();
+                                    }
+                                }
+                            });
+                        }
                         // The last view of a storey stays; a default view is none to delete.
                         if *real && ui.button(say(cx.localize, &VIEW_DELETE)).clicked() {
                             cx.actions.push(Action::Intent(
@@ -455,6 +488,27 @@ impl OutlinerPanel {
                             ui.close();
                         }
                     });
+                }
+            });
+    }
+
+    /// The Schedules branch: a click selects the schedule, which the schedule panel then shows.
+    fn schedules(&mut self, ui: &mut Ui, cx: &mut PanelContext<'_>, snapshot: &Snapshot) {
+        let all = archbuilder_model::schedule::all(snapshot);
+        if all.is_empty() {
+            return;
+        }
+        let selected = cx.view.as_deref().map(|v| v.selection().to_vec());
+        egui::CollapsingHeader::new(say(cx.localize, &SCHEDULES))
+            .default_open(true)
+            .show(ui, |ui| {
+                for s in &all {
+                    let on = selected.as_ref().is_some_and(|sel| sel.contains(&s.id));
+                    if ui.selectable_label(on, &s.name).clicked() {
+                        cx.actions.push(Action::Intent(
+                            Intent::new(OBJECT_SELECT).with("objects", vec![s.id.to_string()]),
+                        ));
+                    }
                 }
             });
     }
@@ -510,6 +564,8 @@ impl Panel for OutlinerPanel {
             .show(ui, |ui| {
                 if let Some(t) = cx.tab {
                     self.views(ui, cx, t, &snapshot);
+                    self.sheets.show(ui, cx, &snapshot);
+                    self.schedules(ui, cx, &snapshot);
                 }
                 let Some(view) = cx.view.as_deref() else {
                     return;

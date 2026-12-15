@@ -79,8 +79,10 @@ pub mod ramp_view;
 pub mod roof_view;
 pub mod room_tool;
 pub mod room_view;
+pub mod schedule_panel;
 pub mod section_view;
 pub mod selection;
+pub mod sheet_panel;
 pub mod shortcuts;
 pub mod snap;
 pub mod stair_tool;
@@ -106,6 +108,8 @@ pub const SETTINGS: &str = "archbuilder.settings";
 pub const TYPES: &str = "archbuilder.types";
 /// The warnings panel.
 pub const WARNINGS: &str = "archbuilder.warnings";
+/// The schedule panel.
+pub const SCHEDULES: &str = "archbuilder.schedules";
 /// The family editor panel.
 pub const FAMILY_EDITOR: &str = "archbuilder.family_editor";
 
@@ -213,6 +217,23 @@ fn family_dialog() -> PathDialog {
             extensions: vec!["archbfam".into(), "archb".into()],
         }],
         default_name: None,
+    }
+}
+
+const PUBLISH_PDF_TITLE: Message = Message {
+    message_id: "ab-publish-pdf-title",
+};
+
+/// The save dialog of Publish PDF: every sheet of the project, or the one the command names.
+fn publish_pdf_dialog() -> PathDialog {
+    PathDialog {
+        mode: PathMode::Save,
+        title: PUBLISH_PDF_TITLE.message_id.into(),
+        filters: vec![PathFilter {
+            message_id: "ab-publish-pdf-filter".into(),
+            extensions: vec!["pdf".into()],
+        }],
+        default_name: Some("{document}.pdf".into()),
     }
 }
 
@@ -324,6 +345,7 @@ pub fn product(clock: Arc<dyn Clock>, owner: LockOwner) -> Result<Product> {
     builder.path_dialog(archbuilder_io::command::EXPORT_IFC, export_ifc_dialog());
     builder.path_dialog(archbuilder_io::import::IMPORT_IFC, import_ifc_dialog());
     builder.path_dialog(archbuilder_io::command::EXPORT_MESH, export_mesh_dialog());
+    builder.path_dialog(archbuilder_io::publish::PUBLISH_PDF, publish_pdf_dialog());
     // The shortcut table goes to and comes from a small JSON file.
     builder.path_dialog(
         archbuilder_io::command::EXPORT_SHORTCUTS,
@@ -410,6 +432,13 @@ pub fn product(clock: Arc<dyn Clock>, owner: LockOwner) -> Result<Product> {
                 message_id: "ab-panel-warnings",
             },
             || shell::panel(warnings_panel::WarningsPanel::default()),
+        ),
+        entry(
+            SCHEDULES,
+            Message {
+                message_id: "ab-panel-schedules",
+            },
+            || shell::panel(schedule_panel::SchedulePanel::default()),
         ),
         entry(
             COMMAND_LINE,
@@ -769,7 +798,7 @@ pub fn config(seed: u64) -> Result<ShellConfig> {
         axis: Axis::Vertical,
         fraction: 0.87,
         first: Box::new(top),
-        second: Box::new(tabs(&[COMMAND_LINE, WARNINGS])),
+        second: Box::new(tabs(&[COMMAND_LINE, WARNINGS, SCHEDULES])),
     };
     let binding = |keys: &str, command: &str| Binding {
         keys: keys.into(),
@@ -981,6 +1010,49 @@ pub fn localizer(requested: &[String]) -> Result<arc_app::locale::Localizer> {
     .concat();
     catalogs.append("tr-TR", &turkish)?;
     arc_app::locale::Localizer::new(catalogs, requested)
+}
+
+/// Deletes the recovery sessions an earlier run left that hold only the starting content of a new
+/// document (the one record the new-document command writes, no base file), so the recovery prompt
+/// does not offer a document nobody touched; returns how many it deleted. Call it before this
+/// run opens its own documents. Sessions with an edit, a base file or an unreadable journal stay.
+///
+/// shortcut: recognized by record count; the foundation should mark the starting record instead.
+///
+/// # Errors
+/// `doc.recovery.unavailable` when the recovery directory cannot be listed.
+pub fn discard_untouched_sessions(app: &arc_app::application::Application) -> Result<usize> {
+    let mut discarded = 0;
+    for orphan in app.recoverable()? {
+        if orphan.base.is_none() && orphan.problem.is_none() && orphan.records <= 1 {
+            discarded += usize::from(app.discard_recovery(&orphan).is_ok());
+        }
+    }
+    Ok(discarded)
+}
+
+/// Loads the user settings file into `app` and returns the language of the interface it asks
+/// for (`system` and a missing setting follow `os_locales`), so the first document is named in
+/// the saved language and not the operating system's. The shell reads the same file again when
+/// it starts.
+///
+/// # Errors
+/// The errors of reading the file and of the settings layer; a malformed file is set aside and
+/// its problem is returned in the second element.
+pub fn startup_language(
+    app: &mut arc_app::application::Application,
+    settings_file: &std::path::Path,
+    localizer: &mut arc_app::locale::Localizer,
+    os_locales: &[String],
+) -> Result<(String, Option<Error>)> {
+    let loaded = arc_app::settings_file::load(settings_file)?;
+    app.settings_mut()
+        .set_layer(arc_app::settings::Scope::User, loaded.table)?;
+    arc_app::shell::prefs::apply_language(app, localizer, os_locales);
+    Ok((
+        localizer.active().language.as_str().to_owned(),
+        loaded.set_aside.map(|a| a.problem),
+    ))
 }
 
 /// The product part of the window title. The shell puts the active document's name and its

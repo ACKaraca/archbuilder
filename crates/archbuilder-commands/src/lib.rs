@@ -21,7 +21,9 @@
 //! `list` (project parameters and their values); [`audit`]:
 //! `archbuilder.model.audit`, `archbuilder.model.audit.repair` and `archbuilder.model.performance`
 //! (model health); [`annotation`]: `archbuilder.annotation.dimension`, `wall_dimension`, `text`,
-//! `tag`, `tag_all`, `set`, `reattach` and `delete` (the detail layer of plan views).
+//! `tag`, `tag_all`, `set`, `reattach` and `delete` (the detail layer of plan views);
+//! [`sheet`]: `archbuilder.sheet.create`, `set`, `delete`, `place_view`, `set_view` and
+//! `remove_view` (sheets and their viewports).
 //! Every change reaches a document through one of them, in one
 //! transaction, with the model's validation rules applied.
 //!
@@ -58,7 +60,9 @@ pub mod roof_extrusion;
 pub mod roof_parts;
 pub mod room;
 pub mod schedule;
+pub mod schedules;
 pub mod selection;
+pub mod sheet;
 pub mod stair;
 pub mod stats;
 pub mod structure;
@@ -191,7 +195,9 @@ pub fn registry() -> Result<Registry> {
     annotation::register(&mut registry)?;
     model_view::register(&mut registry)?;
     selection::register(&mut registry)?;
+    sheet::register(&mut registry)?;
     schedule::register(&mut registry)?;
+    schedules::register(&mut registry)?;
     stats::register(&mut registry)?;
     project::register(&mut registry)?;
     parameter::register(&mut registry)?;

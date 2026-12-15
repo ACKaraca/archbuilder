@@ -112,3 +112,67 @@ fn inspect_prints_the_schedule_rows_of_a_saved_file() {
     assert!(close(room["net_volume"].as_f64().unwrap(), 9.8 * 5.8 * 3.0));
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// `schedule` lists the saved schedules of a file and writes one as CSV.
+#[test]
+fn the_schedule_subcommand_lists_and_exports_csv() {
+    let dir = std::env::temp_dir().join(format!("archbuilder-cli-csv-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let (file, csv) = (dir.join("house.archb"), dir.join("rooms.csv"));
+    let (file, csv, dir_text) = (
+        file.to_str().unwrap(),
+        csv.to_str().unwrap(),
+        dir.to_str().unwrap(),
+    );
+    let run = |create: bool, command: &str, params: &Value| {
+        let params = params.to_string();
+        let mut args = vec![
+            "run",
+            file,
+            "--save",
+            "--allow-edit",
+            "--write-root",
+            dir_text,
+        ];
+        if create {
+            args.push("--create");
+        }
+        args.extend(["--command", command, "--params", &params]);
+        assert_eq!(cli(&args).0, Exit::Success, "{command}");
+    };
+    run(true, "archbuilder.project.new", &json!({}));
+    let c = [[0.0, 0.0], [0.0, 6.0], [10.0, 6.0], [10.0, 0.0]];
+    for k in 0..4 {
+        run(
+            false,
+            "archbuilder.wall.create",
+            &json!({"start": c[k], "end": c[(k + 1) % 4]}),
+        );
+    }
+    run(
+        false,
+        "archbuilder.floor.create",
+        &json!({"picks": [[5.0, 3.0]]}),
+    );
+    run(false, "archbuilder.room.place_all", &json!({}));
+    run(
+        false,
+        "archbuilder.schedule.create",
+        &json!({"name": "Rooms", "category": "rooms", "fields": ["number", "area"]}),
+    );
+    let (exit, listed) = cli(&["schedule", file]);
+    assert_eq!(exit, Exit::Success);
+    assert_eq!(listed["name"], json!("Rooms"));
+    assert_eq!(
+        cli(&["schedule", file, "Rooms", "--out", csv]).0,
+        Exit::Success
+    );
+    let text = std::fs::read_to_string(csv).unwrap();
+    assert!(
+        text.starts_with("number,area\r\n101,56.84\r\ntotal,56.84\r\n"),
+        "{text}"
+    );
+    assert_eq!(cli(&["schedule", file, "Nope"]).0, Exit::Usage);
+    let _ = std::fs::remove_dir_all(&dir);
+}

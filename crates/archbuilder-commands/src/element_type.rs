@@ -1279,7 +1279,7 @@ fn meters(ctx: &Context<'_>, param: Option<&QuantityParam>) -> Result<Option<f64
 
 /// Edits a type and, in the same transaction, every instance that takes values from it.
 #[allow(clippy::too_many_lines, reason = "one branch for each kind of type")]
-fn set_type(ctx: &mut Context<'_>, p: SetType) -> Result<TypeChanged> {
+pub(crate) fn set_type(ctx: &mut Context<'_>, p: SetType) -> Result<TypeChanged> {
     let IdParam(id) = p.element_type;
     let (kind, object) = type_record(ctx.snapshot(), id)?;
     if kind == TypeKind::Family {

@@ -955,8 +955,21 @@ of stairs and ramps, the parts of curtain walls and family instances are measure
 their exporters and are not yet routed through the rules, and a curtain wall, a component, a
 dormer, a fascia and a foreign element have no schedule row yet. `archbuilder.model.schedule`
 returns the rows — one per element, the kinds in a fixed order — and `archbuilder-cli inspect`
-prints them as `schedule`. Fields, filters, sorting, grouping with totals, two-way editing and
-spreadsheet exchange are not built yet.
+prints them as `schedule`.
+
+A `Schedule` is a saved record (`archbuilder.schedule`, owned by the project): a category (doors,
+windows, rooms, walls), the columns (a built-in field of the category or a calculated field: a
+key, a formula of the bounded expression language and a number, text or truth-value result), a
+filter formula, sort keys, an optional grouping field and whether rows are itemized or aggregated.
+Fields: `name`, `category`, `fields` (records of `key`, optional `formula`, optional `data`),
+`filter`, `sort`, `group`, `itemized`. `archbuilder_model::schedule::table` derives the table
+(rows with their elements, cells, group totals and totals) from a snapshot, never stored; formulas
+read the fields by key as plain numbers in base units. `archbuilder.schedule.set_cell` writes a
+cell to the element, or to its type when the type decides the value, and returns how many elements
+changed; calculated and measured cells refuse edits. `archbuilder.schedule.select` selects a
+row's elements and `archbuilder.schedule.export_csv` (also `archbuilder-cli schedule`) writes CSV.
+Percentages of totals, library and shared fields, several categories in one schedule and the
+placement of a schedule on a sheet are not built yet.
 
 The drawing is derived ([`archbuilder_model::plan`]) and never stored: an implementation of the
 `arc-view` source interface for one view. A wall gives one part per layer of its cleaned solids, with
@@ -1796,3 +1809,15 @@ Geometry beyond the precision distance (20 km when the project sets none) from t
 points of each element, is one warning of the register (kind Location) that names how many elements and how far the farthest lies;
 it clears when the model is recentered or the distance raised. Imports do not exist yet, so the check runs on whatever the document
 holds.
+
+## Sheets, viewports and publications
+
+Three records, all additive (documents saved before them open unchanged):
+
+| Record | Fields | Owner |
+|---|---|---|
+| `archbuilder.sheet` | `number` (unique, folded), `name`, `paper`, `width`, `height` (millimeters), `date` | project |
+| `archbuilder.sheet_viewport` | `view` (plan view or model view; deleting the view deletes the viewport), `x`, `y` (millimeters: center of the drawn extent on the sheet), `title`, `order` | sheet |
+| `archbuilder.publication` | `file`, `revision`, `date`, `sheets`, `checksum` (BLAKE3) | project |
+
+A model view has at most one viewport and a 3D view has none (the commit validator refuses both). The detail number is the rank of a viewport's `order` on its sheet and is derived. A viewport draws `archbuilder_model::drawing::view_drawing` at the view's scale: 1 m of the view is `1000 / scale` mm on paper. Publication draws every sheet from one snapshot; the record stores that snapshot's revision (the record itself is the next revision).

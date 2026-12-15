@@ -25,7 +25,11 @@
 //! loss report. `export-ifc <file.archb> <out.ifc> [--timestamp ISO8601]` writes the document as an IFC4 file
 //! ([`export`]) and prints the loss report; the shared `run` also has the command
 //! `archbuilder.file.export_ifc`. `export-mesh <file.archb> <out.obj|stl|gltf|glb> [options]` writes
-//! the elements as a mesh ([`export::run_mesh`]) and prints the loss report.
+//! the elements as a mesh ([`export::run_mesh`]) and prints the loss report. `publish-pdf <file.archb>
+//! <out.pdf> [--sheet NUMBER]... [--language tr|en]` writes the sheets as one PDF ([`export::run_publish`]).
+//! `schedule <file.archb> [<name>] [--out <file.csv>]` lists the saved schedules or writes one as CSV
+//! ([`schedule`]). The shared `run` also has the commands `archbuilder.file.publish_pdf` and
+//! `archbuilder.schedule.export_csv`.
 
 use std::ffi::OsString;
 use std::io::{BufRead, Write};
@@ -41,6 +45,7 @@ pub mod family;
 pub mod floors;
 pub mod import;
 pub mod rooms;
+pub mod schedule;
 pub mod stairs;
 pub mod walls;
 
@@ -103,11 +108,17 @@ where
     if args.first().and_then(|a| a.to_str()) == Some("export-ifc") {
         return export::run(&args[1..], product, stdout, stderr);
     }
+    if args.first().and_then(|a| a.to_str()) == Some("schedule") {
+        return schedule::run(&args[1..], product, stdout, stderr);
+    }
     if args.first().and_then(|a| a.to_str()) == Some("import-ifc") {
         return import::run(&args[1..], product, &setup, stdin, stdout, stderr);
     }
     if args.first().and_then(|a| a.to_str()) == Some("export-mesh") {
         return export::run_mesh(&args[1..], product, stdout, stderr);
+    }
+    if args.first().and_then(|a| a.to_str()) == Some("publish-pdf") {
+        return export::run_publish(&args[1..], product, stdout, stderr);
     }
     if args.first().and_then(|a| a.to_str()) == Some("help") {
         let exit = headless::run_with_setup(
@@ -125,11 +136,19 @@ where
         );
         let _ = writeln!(
             stderr,
+            "  schedule <file.archb> [<name>] [--out <file.csv>]   list the saved schedules, or write one as CSV"
+        );
+        let _ = writeln!(
+            stderr,
             "  export-ifc <file> <out.ifc> [--timestamp T]   write the document as an IFC4 file; prints the loss report"
         );
         let _ = writeln!(
             stderr,
             "  export-mesh <file> <out.obj|stl|gltf|glb> [--format F] [--unit m|cm|mm|ft|in] [--element ID]... [--merge] [--no-materials]   write meshes; prints the loss report"
+        );
+        let _ = writeln!(
+            stderr,
+            "  publish-pdf <file> <out.pdf> [--sheet NUMBER]... [--language tr|en]   write the sheets as one PDF at true scale; prints the revision and checksum"
         );
         let _ = writeln!(
             stderr,

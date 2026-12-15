@@ -1,0 +1,492 @@
+//! The schedule panel: one saved schedule of the active document as a table
+//! ([`archbuilder_model::schedule::table`], recomputed when the document changes). A schedule is
+//! chosen in the panel or by selecting it in the project browser. Editing a cell in place sends
+//! `archbuilder.schedule.set_cell` (the value of a type changes the type, and every element of
+//! it); a refused edit leaves the cell as it was and the shell shows the reason. Moving to
+//! another row selects that row's elements (`archbuilder.schedule.select`). A computed or
+//! measured cell is not editable. The text of a cell and the intent of an edit are plain
+//! functions ([`cell_text`], [`edit_intent`]).
+
+use arc_app::shell::{Action, Panel, PanelContext};
+use arc_base::ObjectId;
+use arc_doc::Snapshot;
+use arc_ui::egui::{self, Ui};
+use arc_ui::{ColumnInfo, Intent, Localize, Sort, TableCommands, TableSource, TableView};
+use archbuilder_commands::schedules::{SCHEDULE_CREATE, SCHEDULE_SELECT, SCHEDULE_SET_CELL};
+use archbuilder_model::schedule::{self as sched, Category, Cell, Measure, Table};
+use archbuilder_model::units::{UnitKind, UnitSettings};
+
+/// A message of the application.
+struct Message {
+    message_id: &'static str,
+}
+
+const NONE: Message = Message {
+    message_id: "ab-schedules-none",
+};
+const NEW: [(Category, Message); 4] = [
+    (
+        Category::Doors,
+        Message {
+            message_id: "ab-schedules-new-doors",
+        },
+    ),
+    (
+        Category::Windows,
+        Message {
+            message_id: "ab-schedules-new-windows",
+        },
+    ),
+    (
+        Category::Rooms,
+        Message {
+            message_id: "ab-schedules-new-rooms",
+        },
+    ),
+    (
+        Category::Walls,
+        Message {
+            message_id: "ab-schedules-new-walls",
+        },
+    ),
+];
+const TOTAL: Message = Message {
+    message_id: "ab-schedules-total",
+};
+const COLUMNS: [(&str, Message); 24] = [
+    (
+        "mark",
+        Message {
+            message_id: "ab-schedule-col-mark",
+        },
+    ),
+    (
+        "type",
+        Message {
+            message_id: "ab-schedule-col-type",
+        },
+    ),
+    (
+        "width",
+        Message {
+            message_id: "ab-schedule-col-width",
+        },
+    ),
+    (
+        "height",
+        Message {
+            message_id: "ab-schedule-col-height",
+        },
+    ),
+    (
+        "sill",
+        Message {
+            message_id: "ab-schedule-col-sill",
+        },
+    ),
+    (
+        "area",
+        Message {
+            message_id: "ab-schedule-col-area",
+        },
+    ),
+    (
+        "storey",
+        Message {
+            message_id: "ab-schedule-col-storey",
+        },
+    ),
+    (
+        "wall",
+        Message {
+            message_id: "ab-schedule-col-wall",
+        },
+    ),
+    (
+        "count",
+        Message {
+            message_id: "ab-schedule-col-count",
+        },
+    ),
+    (
+        "operation",
+        Message {
+            message_id: "ab-schedule-col-operation",
+        },
+    ),
+    (
+        "length",
+        Message {
+            message_id: "ab-schedule-col-length",
+        },
+    ),
+    (
+        "thickness",
+        Message {
+            message_id: "ab-schedule-col-thickness",
+        },
+    ),
+    (
+        "side_area",
+        Message {
+            message_id: "ab-schedule-col-side-area",
+        },
+    ),
+    (
+        "volume",
+        Message {
+            message_id: "ab-schedule-col-volume",
+        },
+    ),
+    (
+        "gross_volume",
+        Message {
+            message_id: "ab-schedule-col-gross-volume",
+        },
+    ),
+    (
+        "number",
+        Message {
+            message_id: "ab-schedule-col-number",
+        },
+    ),
+    (
+        "name",
+        Message {
+            message_id: "ab-schedule-col-name",
+        },
+    ),
+    (
+        "department",
+        Message {
+            message_id: "ab-schedule-col-department",
+        },
+    ),
+    (
+        "floor_finish",
+        Message {
+            message_id: "ab-schedule-col-floor-finish",
+        },
+    ),
+    (
+        "wall_finish",
+        Message {
+            message_id: "ab-schedule-col-wall-finish",
+        },
+    ),
+    (
+        "ceiling_finish",
+        Message {
+            message_id: "ab-schedule-col-ceiling-finish",
+        },
+    ),
+    (
+        "base_finish",
+        Message {
+            message_id: "ab-schedule-col-base-finish",
+        },
+    ),
+    (
+        "gross_area",
+        Message {
+            message_id: "ab-schedule-col-gross-area",
+        },
+    ),
+    (
+        "perimeter",
+        Message {
+            message_id: "ab-schedule-col-perimeter",
+        },
+    ),
+];
+
+fn say(localize: &dyn Localize, id: &str) -> String {
+    localize.message(id, &[]).unwrap_or_else(|| id.to_owned())
+}
+
+/// The text of a cell in the project's units.
+#[must_use]
+pub fn cell_text(units: &UnitSettings, measure: Measure, cell: &Cell) -> String {
+    let kind = match measure {
+        Measure::Length => Some(UnitKind::Length),
+        Measure::Area => Some(UnitKind::Area),
+        Measure::Volume => Some(UnitKind::Volume),
+        _ => None,
+    };
+    match (cell, kind) {
+        (Cell::Number(v), Some(kind)) => units.text(kind, *v, '.'),
+        (Cell::Error(code), _) => format!("#{code}"),
+        (cell, _) => cell.display(),
+    }
+}
+
+/// The intent of editing the cell of `row` and `column` of `table` to `text`: a length is read in
+/// the project's units; `None` when the row or column does not exist.
+#[must_use]
+pub fn edit_intent(
+    units: &UnitSettings,
+    schedule: ObjectId,
+    table: &Table,
+    row: usize,
+    column: usize,
+    text: &str,
+) -> Option<Intent> {
+    let (row, column) = (table.rows.get(row)?, table.columns.get(column)?);
+    let value = match column.measure {
+        Measure::Length => units
+            .parse(UnitKind::Length, text, '.')
+            .map_or_else(|| serde_json::Value::from(text), serde_json::Value::from),
+        _ => serde_json::Value::from(text),
+    };
+    Some(
+        Intent::new(SCHEDULE_SET_CELL)
+            .with("schedule", schedule.to_string())
+            .with("elements", arc_ui::object_list(&row.elements))
+            .with("column", column.key.clone())
+            .with("value", value),
+    )
+}
+
+/// The table and what it needs to be drawn.
+struct Shown {
+    units: UnitSettings,
+    table: Table,
+    headers: Vec<String>,
+}
+
+impl TableSource for Shown {
+    fn row_count(&self) -> usize {
+        self.table.rows.len()
+    }
+    fn column_count(&self) -> usize {
+        self.table.columns.len()
+    }
+    fn column(&self, index: usize) -> Option<ColumnInfo> {
+        Some(ColumnInfo {
+            name: self.headers.get(index)?.clone(),
+            width: 110.0,
+            sortable: false,
+        })
+    }
+    fn cells(
+        &self,
+        rows: std::ops::Range<usize>,
+        columns: std::ops::Range<usize>,
+    ) -> Vec<Vec<String>> {
+        rows.map(|r| {
+            columns
+                .clone()
+                .map(
+                    |c| match (self.table.rows.get(r), self.table.columns.get(c)) {
+                        (Some(row), Some(col)) => row
+                            .cells
+                            .get(c)
+                            .map(|cell| cell_text(&self.units, col.measure, cell))
+                            .unwrap_or_default(),
+                        _ => String::new(),
+                    },
+                )
+                .collect()
+        })
+        .collect()
+    }
+    fn sorted(&self) -> Option<Sort> {
+        None
+    }
+    fn accepts(&self, row: usize, column: usize, _: &str) -> bool {
+        self.editable(row, column)
+    }
+    fn editable(&self, row: usize, column: usize) -> bool {
+        row < self.table.rows.len()
+            && self
+                .table
+                .columns
+                .get(column)
+                .is_some_and(|c| !c.calculated && c.edit != sched::Edit::Read)
+    }
+}
+
+/// The panel.
+#[derive(Default)]
+pub struct SchedulePanel {
+    /// The schedule chosen in the panel.
+    chosen: Option<ObjectId>,
+    view: TableView,
+    /// The row the elements of which were last selected.
+    row: Option<usize>,
+    /// The table of the snapshot it was derived from.
+    cache: Option<(Snapshot, ObjectId, Option<Shown>)>,
+}
+
+impl SchedulePanel {
+    fn shown(
+        &mut self,
+        snapshot: &Snapshot,
+        id: ObjectId,
+        localize: &dyn Localize,
+    ) -> Option<&Shown> {
+        let fresh = self
+            .cache
+            .as_ref()
+            .is_some_and(|(s, i, _)| s.ptr_eq(snapshot) && *i == id);
+        if !fresh {
+            let shown = sched::all(snapshot)
+                .into_iter()
+                .find(|s| s.id == id)
+                .and_then(|s| sched::table(snapshot, &s).ok())
+                .map(|table| Shown {
+                    units: archbuilder_model::spatial::unit_settings(snapshot),
+                    headers: table
+                        .columns
+                        .iter()
+                        .map(|c| {
+                            COLUMNS
+                                .iter()
+                                .find(|(k, _)| *k == c.key)
+                                .map_or_else(|| c.key.clone(), |(_, m)| say(localize, m.message_id))
+                        })
+                        .collect(),
+                    table,
+                });
+            self.cache = Some((snapshot.clone(), id, shown));
+        }
+        self.cache.as_ref().and_then(|(_, _, s)| s.as_ref())
+    }
+}
+
+impl Panel for SchedulePanel {
+    fn show(&mut self, ui: &mut Ui, cx: &mut PanelContext<'_>) {
+        let Some(tab) = cx.tab.and_then(|t| cx.app.tab(t).ok()) else {
+            return;
+        };
+        let snapshot = tab.document().snapshot();
+        let all = sched::all(&snapshot);
+        // A schedule selected in the project browser wins over the one chosen here.
+        let selected = cx
+            .view
+            .as_deref()
+            .and_then(|v| {
+                v.selection()
+                    .iter()
+                    .find(|i| all.iter().any(|s| s.id == **i))
+            })
+            .copied();
+        if let Some(id) = selected {
+            self.chosen = Some(id);
+        }
+        if !self.chosen.is_some_and(|c| all.iter().any(|s| s.id == c)) {
+            self.chosen = all.first().map(|s| s.id);
+        }
+        ui.horizontal(|ui| {
+            let name = all
+                .iter()
+                .find(|s| Some(s.id) == self.chosen)
+                .map_or_else(|| say(cx.localize, NONE.message_id), |s| s.name.clone());
+            egui::ComboBox::from_id_salt("ab-schedules-choose")
+                .selected_text(name)
+                .show_ui(ui, |ui| {
+                    for s in &all {
+                        ui.selectable_value(&mut self.chosen, Some(s.id), &s.name);
+                    }
+                });
+            for (category, message) in &NEW {
+                if ui.button(say(cx.localize, message.message_id)).clicked() {
+                    let name = free_name(&all, &say(cx.localize, message.message_id));
+                    cx.actions.push(Action::Intent(
+                        Intent::new(SCHEDULE_CREATE)
+                            .with("name", name)
+                            .with("category", category.name()),
+                    ));
+                }
+            }
+        });
+        let Some(id) = self.chosen else {
+            return;
+        };
+        let localize = cx.localize;
+        let language = cx.language.to_owned();
+        let Some(shown) = self.shown(&snapshot, id, localize) else {
+            return;
+        };
+        let totals = shown.table.total.count;
+        let units = shown.units;
+        let table = shown.table.clone();
+        ui.label(format!("{}: {totals}", say(localize, TOTAL.message_id)));
+        self.view.language = language;
+        self.view.edit = Some("archbuilder.schedule.edit".to_owned());
+        let commands = TableCommands {
+            sort: String::new(),
+            paste: String::new(),
+        };
+        let Some((_, _, Some(source))) = self.cache.as_ref() else {
+            return;
+        };
+        let intent = self.view.show(ui, source, &commands, localize);
+        if let Some(intent) = intent
+            && intent.command == "archbuilder.schedule.edit"
+        {
+            let at = |k: &str| {
+                intent
+                    .params
+                    .get(k)
+                    .and_then(serde_json::Value::as_u64)
+                    .and_then(|v| usize::try_from(v).ok())
+            };
+            let text = intent
+                .params
+                .get("value")
+                .and_then(serde_json::Value::as_str)
+                .unwrap_or_default();
+            if let Some(edit) = at("row")
+                .zip(at("column"))
+                .and_then(|(r, c)| edit_intent(&units, id, &table, r, c, text))
+            {
+                cx.actions.push(Action::Intent(edit));
+            }
+        }
+        // Moving to another row selects its elements.
+        let row = self.view.cursor().map(|c| c.row);
+        if row != self.row {
+            self.row = row;
+            if let Some(row) = row.filter(|r| *r < table.rows.len()) {
+                cx.actions.push(Action::Intent(
+                    Intent::new(SCHEDULE_SELECT)
+                        .with("schedule", id.to_string())
+                        .with("row", row),
+                ));
+            }
+        }
+    }
+}
+
+/// The first name `base`, `base 2`, ... that no schedule has.
+fn free_name(all: &[sched::Schedule], base: &str) -> String {
+    (1..)
+        .take(10_000)
+        .map(|n| {
+            if n == 1 {
+                base.to_owned()
+            } else {
+                format!("{base} {n}")
+            }
+        })
+        .find(|name| {
+            !all.iter()
+                .any(|s| archbuilder_model::names::same(&s.name, name))
+        })
+        .unwrap_or_else(|| base.to_owned())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn names_are_made_free() {
+        let mut all = vec![sched::Schedule::new("Doors", Category::Doors)];
+        assert_eq!(free_name(&all, "Doors"), "Doors 2");
+        all.push(sched::Schedule::new("doors 2", Category::Doors));
+        assert_eq!(free_name(&all, "Doors"), "Doors 3");
+        assert_eq!(free_name(&all, "Rooms"), "Rooms");
+    }
+}

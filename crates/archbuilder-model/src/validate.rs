@@ -47,12 +47,15 @@ fn container_of(key: &str) -> Option<&'static [&'static str]> {
         types::PLAN_VIEW => Some(&[STOREY]),
         types::ANNOTATION => Some(&[types::PLAN_VIEW]),
         types::SELECTION_SET
+        | types::SCHEDULE
         | types::VARIABLE
         | types::PARAMETER
         | types::FAMILY
         | types::FAMILY_TYPE
         | types::GROUP => Some(&[PROJECT]),
         types::MODEL_VIEW => Some(&[PROJECT, BUILDING]),
+        types::SHEET | types::PUBLICATION => Some(&[PROJECT]),
+        types::SHEET_VIEWPORT => Some(&[types::SHEET]),
         types::FOREIGN_ELEMENT => Some(&[STOREY, BUILDING]),
         k if types::is_storey_element(k) => Some(&[STOREY]),
         DOOR | WINDOW | WALL_OPENING | types::FAMILY_INSERT => Some(&[WALL]),
@@ -142,6 +145,12 @@ fn check_object(candidate: &Snapshot, key: &str, object: &Arc<Object>, out: &mut
     if key == types::MODEL_VIEW {
         out.extend(crate::model_view::problem(object));
     }
+    if key == types::SHEET_VIEWPORT {
+        out.extend(crate::sheet::viewport_problem(candidate, object));
+    }
+    if key == types::SCHEDULE {
+        out.extend(crate::schedule::problems(object));
+    }
     if types::is_datum(key) && crate::datum::is_degenerate(candidate, key, object) {
         out.push(Error::new(codes::DATUM_DEGENERATE).with_arg("name", display_name(object)));
     }
@@ -175,6 +184,8 @@ fn check_object(candidate: &Snapshot, key: &str, object: &Arc<Object>, out: &mut
         && key != types::FOREIGN_ELEMENT
         // An annotation has no name: its first field is its kind.
         && key != types::ANNOTATION
+        && key != types::SHEET_VIEWPORT
+        && key != types::PUBLICATION
         && objects(candidate, key)
             .iter()
             .any(|o| o.id != object.id && scope(o) && folded(o) == own)
