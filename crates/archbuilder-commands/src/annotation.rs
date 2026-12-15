@@ -754,7 +754,7 @@ impl PromptMachine for TextPrompt {
             }
             [PromptInput::Point(_)] => Ok(Step::Ask(Prompt::new(
                 "text-1",
-                "ab-prompt-annotation-text-body",
+                PROMPT_TEXT_BODY.message_id,
                 Accept::Text {
                     min_chars: 1,
                     max_chars: Some(4000),
@@ -762,7 +762,7 @@ impl PromptMachine for TextPrompt {
             ))),
             _ => Ok(Step::Ask(Prompt::new(
                 "point-0",
-                "ab-prompt-annotation-text-point",
+                PROMPT_TEXT_POINT.message_id,
                 Accept::Point {
                     dims: PointDims::Two,
                 },
@@ -811,9 +811,9 @@ impl PromptMachine for DimensionPrompt {
                 params.insert("offset".into(), serde_json::Value::from(offset));
                 Ok(Step::Done(params))
             }
-            [_, _] => ask("point-2", "ab-prompt-annotation-dimension-line"),
-            [_] => ask("point-1", "ab-prompt-annotation-dimension-second"),
-            _ => ask("point-0", "ab-prompt-annotation-dimension-first"),
+            [_, _] => ask("point-2", PROMPT_DIMENSION_LINE.message_id),
+            [_] => ask("point-1", PROMPT_DIMENSION_SECOND.message_id),
+            _ => ask("point-0", PROMPT_DIMENSION_FIRST.message_id),
         }
     }
 }
@@ -822,6 +822,22 @@ impl PromptMachine for DimensionPrompt {
 struct Message {
     message_id: &'static str,
 }
+
+const PROMPT_TEXT_POINT: Message = Message {
+    message_id: "ab-prompt-annotation-text-point",
+};
+const PROMPT_TEXT_BODY: Message = Message {
+    message_id: "ab-prompt-annotation-text-body",
+};
+const PROMPT_DIMENSION_FIRST: Message = Message {
+    message_id: "ab-prompt-annotation-dimension-first",
+};
+const PROMPT_DIMENSION_SECOND: Message = Message {
+    message_id: "ab-prompt-annotation-dimension-second",
+};
+const PROMPT_DIMENSION_LINE: Message = Message {
+    message_id: "ab-prompt-annotation-dimension-line",
+};
 
 fn spec<P, R, F>(id: &str, label: Message, description: Message, run: F) -> CommandSpec
 where
