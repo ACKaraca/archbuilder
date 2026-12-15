@@ -104,7 +104,7 @@ fn report(error: &Error, localizer: &Localizer) {
 fn start() -> Result<(), String> {
     let fail = |e: Error| archbuilder::describe(&e, None);
     let owner = LockOwner {
-        user: env(&["USER", "USERNAME"], "unknown"),
+        user: arc_app::user::system_user_name().unwrap_or_default(),
         host: env(&["HOSTNAME", "COMPUTERNAME"], "localhost"),
         application: format!("archbuilder {}", env!("CARGO_PKG_VERSION")),
         time_unix_ms: now_millis(),
