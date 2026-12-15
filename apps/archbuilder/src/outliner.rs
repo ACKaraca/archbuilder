@@ -31,6 +31,9 @@ const CREATE_PROJECT: Message = Message {
 const VIEWS: Message = Message {
     message_id: "ab-outliner-views",
 };
+const SCHEDULES: Message = Message {
+    message_id: "ab-outliner-schedules",
+};
 const VIEW_3D: Message = Message {
     message_id: "ab-outliner-view-3d",
 };
@@ -489,6 +492,27 @@ impl OutlinerPanel {
             });
     }
 
+    /// The Schedules branch: a click selects the schedule, which the schedule panel then shows.
+    fn schedules(&mut self, ui: &mut Ui, cx: &mut PanelContext<'_>, snapshot: &Snapshot) {
+        let all = archbuilder_model::schedule::all(snapshot);
+        if all.is_empty() {
+            return;
+        }
+        let selected = cx.view.as_deref().map(|v| v.selection().to_vec());
+        egui::CollapsingHeader::new(say(cx.localize, &SCHEDULES))
+            .default_open(true)
+            .show(ui, |ui| {
+                for s in &all {
+                    let on = selected.as_ref().is_some_and(|sel| sel.contains(&s.id));
+                    if ui.selectable_label(on, &s.name).clicked() {
+                        cx.actions.push(Action::Intent(
+                            Intent::new(OBJECT_SELECT).with("objects", vec![s.id.to_string()]),
+                        ));
+                    }
+                }
+            });
+    }
+
     /// Opens every node that has children the first time it is seen.
     fn open_new(&mut self, source: &Structure<'_>) {
         let mut parents: Vec<Option<ObjectId>> = vec![None];
@@ -541,6 +565,7 @@ impl Panel for OutlinerPanel {
                 if let Some(t) = cx.tab {
                     self.views(ui, cx, t, &snapshot);
                     self.sheets.show(ui, cx, &snapshot);
+                    self.schedules(ui, cx, &snapshot);
                 }
                 let Some(view) = cx.view.as_deref() else {
                     return;

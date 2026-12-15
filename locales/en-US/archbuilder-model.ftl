@@ -138,3 +138,7 @@ ab-health-schema-unknown = "{ $name }" was written with version { $version } of 
 ab-health-schema-ahead = "{ $name }" was written with a newer version of "{ $type }" (version { $version }). This application reads the fields it knows and keeps the rest.
 ab-model-viewport-view-kind = A viewport shows a plan view, a section or an elevation; a 3D view has no drawing on paper.
 ab-model-view-on-two-sheets = This view is already placed on a sheet. A view appears in one viewport only.
+ab-model-schedule-field-unknown = The schedule has no field "{ $field }". Choose a field of its category, or give a calculated field a new key made of letters, digits and underscores.
+ab-model-schedule-field-duplicate = The schedule shows the field "{ $field }" twice.
+ab-model-schedule-formula-invalid = The calculated field "{ $field }" must give a number, a text or a truth value.
+ab-model-schedule-too-large = The schedule has more fields or sort keys than a schedule can hold.

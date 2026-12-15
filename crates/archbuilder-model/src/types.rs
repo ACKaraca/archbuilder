@@ -53,6 +53,10 @@ pub const PUBLICATION: &str = "archbuilder.publication";
 /// The type key of a selection set: a named list of elements, owned by the project.
 pub const SELECTION_SET: &str = "archbuilder.selection_set";
 
+/// The type key of a schedule: a saved table of elements (see [`crate::schedule`]), owned by the
+/// project.
+pub const SCHEDULE: &str = "archbuilder.schedule";
+
 /// The type key of a document variable: a named value formulas read, owned by the project.
 pub const VARIABLE: &str = "archbuilder.variable";
 
@@ -268,10 +272,11 @@ pub fn is_storey_element(key: &str) -> bool {
 }
 
 /// Every type key of the model, from the root down.
-pub const KEYS: [&str; 49] = [
+pub const KEYS: [&str; 50] = [
     SHEET,
     SHEET_VIEWPORT,
     PUBLICATION,
+    SCHEDULE,
     FOREIGN_ELEMENT,
     FAMILY,
     FAMILY_TYPE,
@@ -1885,6 +1890,7 @@ pub fn register(registry: &mut TypeRegistry) -> Result<()> {
         (SHEET_VIEWPORT, sheet_viewport_fields()),
         (PUBLICATION, publication_fields()),
         (SELECTION_SET, selection_set_fields()),
+        (SCHEDULE, crate::schedule::fields()),
         (VARIABLE, crate::variable::fields()),
         (FAMILY, family_fields()),
         (FAMILY_TYPE, family_type_fields()),

@@ -138,3 +138,7 @@ ab-health-schema-unknown = "{ $name }" nesnesi, "{ $type }" türünün bu uygula
 ab-health-schema-ahead = "{ $name }" nesnesi, "{ $type }" türünün daha yeni bir sürümüyle (sürüm { $version }) yazılmış. Bu uygulama bildiği alanları okur, gerisini korur.
 ab-model-viewport-view-kind = Görünüm penceresi bir plan görünümünü, kesiti ya da cepheyi gösterir; 3B görünümün kâğıt üzerinde çizimi yoktur.
 ab-model-view-on-two-sheets = Bu görünüm zaten bir paftaya yerleştirildi. Bir görünüm yalnızca tek bir görünüm penceresinde yer alır.
+ab-model-schedule-field-unknown = Çizelgede "{ $field }" alanı yok. Kategorisine ait bir alan seçin veya hesaplanan alana harf, rakam ve alt çizgiden oluşan yeni bir anahtar verin.
+ab-model-schedule-field-duplicate = Çizelge "{ $field }" alanını iki kez gösteriyor.
+ab-model-schedule-formula-invalid = Hesaplanan "{ $field }" alanı bir sayı, bir metin veya bir doğruluk değeri vermelidir.
+ab-model-schedule-too-large = Çizelgede bir çizelgenin taşıyabileceğinden çok alan veya sıralama anahtarı var.

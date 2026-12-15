@@ -1,0 +1,1198 @@
+//! Schedules: a saved, view-like record (`archbuilder.schedule`) that chooses a category of
+//! elements (doors, windows, rooms, walls), the columns to show, a filter, a sort, an optional
+//! grouping and whether it lists each element or aggregates equal rows; and [`table`], the pure
+//! function that derives the schedule's rows, cells and totals from a snapshot.
+//!
+//! The record stores authored choices only. The table is derived, never stored, and holds no
+//! document state: sheets place the same table later. Every measured value comes from
+//! [`crate::quantity`], so a room's area here equals the IFC quantity set value (AB-SCHED-012).
+//!
+//! A column is a built-in field of the category ([`columns`]) or a calculated field: a key, a
+//! formula of the bounded expression language and a result type (number, text or truth value).
+//! Formulas, the filter, and the sort and group keys read the built-in fields and the calculated
+//! fields before them by key; numbers are plain numbers in base units (meters, square meters,
+//! cubic meters), a text is a text.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
+
+use arc_base::id::Identifier;
+use arc_base::{Dimension, Error, ObjectId, Quantity, Result};
+use arc_doc::{Bound, EnumVariant, FieldDecl, Object, Snapshot, Value, ValueType};
+use arc_solve::Value as SolveValue;
+
+use crate::element_type::{self as et, TypeKind};
+use crate::error::codes;
+use crate::expr::{self, DataType, Evaluated, Formula};
+use crate::quantity::{self, Quantities};
+use crate::spatial;
+use crate::types::{self, DOOR, ROOM, SCHEDULE, STOREY, WALL, WINDOW};
+
+/// The most columns of one schedule.
+pub const MAX_FIELDS: usize = 64;
+/// The most sort keys of one schedule.
+pub const MAX_SORT: usize = 8;
+/// The most elements one table lists; the rest are left out.
+pub const MAX_ROWS: usize = 100_000;
+/// The longest filter or calculated formula, in bytes.
+pub const MAX_FORMULA: u64 = 2048;
+
+/// Field positions of `archbuilder.schedule`.
+pub mod field {
+    /// The name.
+    pub const NAME: usize = 0;
+    /// The category ([`super::Category`] code).
+    pub const CATEGORY: usize = 1;
+    /// The columns (records of key, formula and result type).
+    pub const FIELDS: usize = 2;
+    /// The filter formula; absent lists every element.
+    pub const FILTER: usize = 3;
+    /// The sort keys, each a field key with an optional leading `-` for descending.
+    pub const SORT: usize = 4;
+    /// The key of the grouping field.
+    pub const GROUP: usize = 5;
+    /// Whether every element has its own row (the default) or equal rows are aggregated.
+    pub const ITEMIZED: usize = 6;
+}
+
+coded! {
+    /// The elements a schedule lists.
+    Category {
+        /// Doors.
+        #[default]
+        Doors = 0, "doors";
+        /// Windows.
+        Windows = 1, "windows";
+        /// Rooms.
+        Rooms = 2, "rooms";
+        /// Walls.
+        Walls = 3, "walls";
+    }
+}
+
+impl Category {
+    /// The type key of the elements listed.
+    #[must_use]
+    pub const fn element_key(self) -> &'static str {
+        match self {
+            Self::Doors => DOOR,
+            Self::Windows => WINDOW,
+            Self::Rooms => ROOM,
+            Self::Walls => WALL,
+        }
+    }
+
+    /// The category whose name is `name`.
+    #[must_use]
+    pub fn of_name(name: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|c| c.name() == name)
+    }
+
+    /// The built-in fields of the category.
+    #[must_use]
+    pub const fn columns(self) -> &'static [Column] {
+        match self {
+            Self::Doors | Self::Windows => &INSERT_COLUMNS,
+            Self::Rooms => &ROOM_COLUMNS,
+            Self::Walls => &WALL_COLUMNS,
+        }
+    }
+
+    /// The fields a new schedule of the category shows.
+    #[must_use]
+    pub const fn default_fields(self) -> &'static [&'static str] {
+        match self {
+            Self::Doors | Self::Windows => &["mark", "type", "width", "height"],
+            Self::Rooms => &["number", "name", "area", "perimeter"],
+            Self::Walls => &["mark", "type", "length", "height"],
+        }
+    }
+}
+
+/// What a column measures.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Measure {
+    /// A text.
+    Text,
+    /// A length in meters.
+    Length,
+    /// An area in square meters.
+    Area,
+    /// A volume in cubic meters.
+    Volume,
+    /// A whole number.
+    Count,
+    /// A plain number (a calculated field).
+    Number,
+    /// A truth value (a calculated field).
+    Bool,
+}
+
+/// How a cell of a column is edited.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Edit {
+    /// Not edited: measured, derived or calculated.
+    Read,
+    /// The field of the element or of its type (`archbuilder.property.set` names), whichever
+    /// decides the value.
+    Field(&'static str),
+}
+
+/// One built-in field of a category.
+#[derive(Clone, Copy)]
+pub struct Column {
+    /// The key a schedule, a formula, a filter and a sort name the field by.
+    pub key: &'static str,
+    /// What the field measures.
+    pub measure: Measure,
+    /// How its cells are edited.
+    pub edit: Edit,
+    /// Whether the table totals it.
+    pub sum: bool,
+    get: fn(&Source<'_>) -> Cell,
+}
+
+impl std::fmt::Debug for Column {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Column").field("key", &self.key).finish()
+    }
+}
+
+/// The key of the column that counts the elements of a row.
+pub const COUNT: &str = "count";
+
+/// What a column reads: one element with its quantities.
+pub struct Source<'a> {
+    snapshot: &'a Snapshot,
+    object: &'a Object,
+    quantities: Option<Quantities>,
+}
+
+impl Source<'_> {
+    fn q(&self, pick: fn(&Quantities) -> Option<f64>) -> Cell {
+        self.quantities
+            .as_ref()
+            .and_then(pick)
+            .map_or(Cell::Empty, Cell::Number)
+    }
+
+    fn text(&self, at: usize) -> Cell {
+        types::text(&self.object.values, at)
+            .map(str::trim)
+            .filter(|t| !t.is_empty())
+            .map_or(Cell::Empty, |t| Cell::Text(t.to_owned()))
+    }
+
+    fn type_name(&self) -> Cell {
+        et::type_of_object(self.snapshot, self.object)
+            .map(|(_, t)| et::name(&t).to_owned())
+            .filter(|n| !n.is_empty())
+            .map_or(Cell::Empty, Cell::Text)
+    }
+
+    /// The name of the storey the element stands on.
+    fn storey(&self) -> Cell {
+        let mut at = self.object.header.owner;
+        for _ in 0..4 {
+            let Some(object) = at.and_then(|id| spatial::get(self.snapshot, id)) else {
+                break;
+            };
+            if spatial::type_of(self.snapshot, object.id).as_deref() == Some(STOREY) {
+                return Cell::Text(
+                    types::text(&object.values, 0)
+                        .unwrap_or_default()
+                        .to_owned(),
+                );
+            }
+            at = object.header.owner;
+        }
+        Cell::Empty
+    }
+
+    fn host(&self) -> Cell {
+        self.object
+            .header
+            .owner
+            .and_then(|id| spatial::get(self.snapshot, id))
+            .map_or(Cell::Empty, |w| {
+                Cell::Text(types::text(&w.values, 0).unwrap_or_default().to_owned())
+            })
+    }
+
+    fn sill(&self) -> Cell {
+        crate::insert::Insert::of(self.snapshot, self.object)
+            .map_or(Cell::Empty, |i| Cell::Number(i.sill))
+    }
+}
+
+const fn col(
+    key: &'static str,
+    measure: Measure,
+    edit: Edit,
+    sum: bool,
+    get: fn(&Source<'_>) -> Cell,
+) -> Column {
+    Column {
+        key,
+        measure,
+        edit,
+        sum,
+        get,
+    }
+}
+
+const COUNT_COLUMN: Column = col(COUNT, Measure::Count, Edit::Read, true, |_| {
+    Cell::Number(1.0)
+});
+
+const INSERT_COLUMNS: [Column; 10] = [
+    col("mark", Measure::Text, Edit::Field("name"), false, |s| {
+        s.text(0)
+    }),
+    col("type", Measure::Text, Edit::Field("type"), false, |s| {
+        s.type_name()
+    }),
+    col("width", Measure::Length, Edit::Field("width"), false, |s| {
+        s.q(|q| q.width)
+    }),
+    col(
+        "height",
+        Measure::Length,
+        Edit::Field("height"),
+        false,
+        |s| s.q(|q| q.height),
+    ),
+    col("sill", Measure::Length, Edit::Field("sill"), false, |s| {
+        s.sill()
+    }),
+    col("area", Measure::Area, Edit::Read, true, |s| {
+        s.q(|q| q.net_area)
+    }),
+    col("storey", Measure::Text, Edit::Read, false, |s| s.storey()),
+    col("wall", Measure::Text, Edit::Read, false, |s| s.host()),
+    COUNT_COLUMN,
+    col("operation", Measure::Text, Edit::Read, false, |s| {
+        crate::insert::Insert::of(s.snapshot, s.object)
+            .map_or(Cell::Empty, |i| Cell::Text(i.operation.name().to_owned()))
+    }),
+];
+
+const WALL_COLUMNS: [Column; 10] = [
+    col("mark", Measure::Text, Edit::Field("name"), false, |s| {
+        s.text(0)
+    }),
+    col("type", Measure::Text, Edit::Field("type"), false, |s| {
+        s.type_name()
+    }),
+    col("length", Measure::Length, Edit::Read, true, |s| {
+        s.q(|q| q.length)
+    }),
+    col(
+        "height",
+        Measure::Length,
+        Edit::Field("height"),
+        false,
+        |s| s.q(|q| q.height),
+    ),
+    col("thickness", Measure::Length, Edit::Read, false, |s| {
+        s.q(|q| q.width)
+    }),
+    col("side_area", Measure::Area, Edit::Read, true, |s| {
+        s.q(|q| q.side_area)
+    }),
+    col("volume", Measure::Volume, Edit::Read, true, |s| {
+        s.q(|q| q.net_volume)
+    }),
+    col("gross_volume", Measure::Volume, Edit::Read, true, |s| {
+        s.q(|q| q.gross_volume)
+    }),
+    col("storey", Measure::Text, Edit::Read, false, |s| s.storey()),
+    COUNT_COLUMN,
+];
+
+const ROOM_COLUMNS: [Column; 13] = [
+    col("number", Measure::Text, Edit::Field("number"), false, |s| {
+        s.text(types::room::NUMBER)
+    }),
+    col("name", Measure::Text, Edit::Field("name"), false, |s| {
+        s.text(types::room::NAME)
+    }),
+    col(
+        "department",
+        Measure::Text,
+        Edit::Field("department"),
+        false,
+        |s| s.text(types::room::DEPARTMENT),
+    ),
+    col(
+        "floor_finish",
+        Measure::Text,
+        Edit::Field("floor_finish"),
+        false,
+        |s| s.text(types::room::FLOOR_FINISH),
+    ),
+    col(
+        "wall_finish",
+        Measure::Text,
+        Edit::Field("wall_finish"),
+        false,
+        |s| s.text(types::room::WALL_FINISH),
+    ),
+    col(
+        "ceiling_finish",
+        Measure::Text,
+        Edit::Field("ceiling_finish"),
+        false,
+        |s| s.text(types::room::CEILING_FINISH),
+    ),
+    col(
+        "base_finish",
+        Measure::Text,
+        Edit::Field("base_finish"),
+        false,
+        |s| s.text(types::room::BASE_FINISH),
+    ),
+    col("area", Measure::Area, Edit::Read, true, |s| {
+        s.q(|q| q.net_area)
+    }),
+    col("gross_area", Measure::Area, Edit::Read, true, |s| {
+        s.q(|q| q.gross_area)
+    }),
+    col("perimeter", Measure::Length, Edit::Read, false, |s| {
+        s.q(|q| q.perimeter)
+    }),
+    col("volume", Measure::Volume, Edit::Read, true, |s| {
+        s.q(|q| q.net_volume)
+    }),
+    col("storey", Measure::Text, Edit::Read, false, |s| s.storey()),
+    COUNT_COLUMN,
+];
+
+/// The built-in field `key` of `category`.
+#[must_use]
+pub fn column(category: Category, key: &str) -> Option<&'static Column> {
+    category.columns().iter().find(|c| c.key == key)
+}
+
+/// The value of one cell.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Cell {
+    /// No value: the element does not have the measure, or the field is not set.
+    Empty,
+    /// A text.
+    Text(String),
+    /// A number in base units.
+    Number(f64),
+    /// A truth value.
+    Bool(bool),
+    /// A calculated field that failed: the error code.
+    Error(String),
+}
+
+impl Cell {
+    /// The cell as a formula reads it; an empty cell is zero, empty or false by its column.
+    fn to_solve(&self, measure: Measure) -> SolveValue {
+        match (self, measure) {
+            (Self::Number(v), _) => number(*v),
+            (Self::Text(t), _) => SolveValue::text(t.as_str()),
+            (Self::Bool(b), _) => SolveValue::Bool(*b),
+            (_, Measure::Text) => SolveValue::text(""),
+            (_, Measure::Bool) => SolveValue::Bool(false),
+            _ => number(0.0),
+        }
+    }
+
+    /// The cell as text, for grouping and for keys of equal rows.
+    #[must_use]
+    pub fn display(&self) -> String {
+        match self {
+            Self::Empty => String::new(),
+            Self::Text(t) | Self::Error(t) => t.clone(),
+            Self::Number(v) => plain(*v),
+            Self::Bool(b) => b.to_string(),
+        }
+    }
+}
+
+fn number(v: f64) -> SolveValue {
+    SolveValue::Number(Quantity::new(v, Dimension::NONE))
+}
+
+/// A number with at most six decimals and no trailing zeros.
+#[must_use]
+pub fn plain(v: f64) -> String {
+    let r = (v * 1e6).round() / 1e6;
+    if r == 0.0 {
+        "0".to_owned()
+    } else {
+        r.to_string()
+    }
+}
+
+/// A calculated field of a schedule.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Calculated {
+    /// The key and heading; a formula identifier that no built-in field of the category has.
+    pub key: String,
+    /// The formula, in canonical text.
+    pub formula: String,
+    /// The result: [`DataType::Number`], [`DataType::Text`] or [`DataType::Boolean`].
+    pub data: DataType,
+}
+
+/// One column of a schedule as stored: a built-in field (`calculated` is `None`) or a
+/// calculated one.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Field {
+    /// The key.
+    pub key: String,
+    /// The calculation, for a calculated field.
+    pub calculated: Option<Calculated>,
+}
+
+impl Field {
+    /// A built-in field.
+    #[must_use]
+    pub fn built_in(key: &str) -> Self {
+        Self {
+            key: key.to_owned(),
+            calculated: None,
+        }
+    }
+
+    /// A calculated field.
+    #[must_use]
+    pub fn calculated(key: &str, formula: &str, data: DataType) -> Self {
+        Self {
+            key: key.to_owned(),
+            calculated: Some(Calculated {
+                key: key.to_owned(),
+                formula: formula.to_owned(),
+                data,
+            }),
+        }
+    }
+
+    fn value(&self) -> Value {
+        let c = self.calculated.as_ref();
+        Value::Record(vec![
+            Some(Value::String(self.key.clone())),
+            c.map(|c| Value::String(c.formula.clone())),
+            c.map(|c| Value::Enum(c.data.code())),
+        ])
+    }
+}
+
+/// The schedule stored in a record.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Schedule {
+    /// The record's identifier.
+    pub id: ObjectId,
+    /// The name.
+    pub name: String,
+    /// The elements listed.
+    pub category: Category,
+    /// The columns, in order.
+    pub fields: Vec<Field>,
+    /// The filter formula; an element is listed when it is true.
+    pub filter: Option<String>,
+    /// The sort keys, a leading `-` for descending.
+    pub sort: Vec<String>,
+    /// The key of the grouping field.
+    pub group: Option<String>,
+    /// Whether every element has a row; else equal rows are aggregated with a count.
+    pub itemized: bool,
+}
+
+impl Schedule {
+    /// A schedule of `category` with its default fields, itemized.
+    #[must_use]
+    pub fn new(name: &str, category: Category) -> Self {
+        Self {
+            id: ObjectId::from_u128(0),
+            name: name.trim().to_owned(),
+            category,
+            fields: category
+                .default_fields()
+                .iter()
+                .map(|k| Field::built_in(k))
+                .collect(),
+            filter: None,
+            sort: Vec::new(),
+            group: None,
+            itemized: true,
+        }
+    }
+
+    /// The schedule stored in `object`.
+    #[must_use]
+    pub fn of(object: &Object) -> Self {
+        let v = &object.values;
+        let fields = match v.get(field::FIELDS) {
+            Some(Some(Value::List(items))) => items
+                .iter()
+                .take(MAX_FIELDS)
+                .filter_map(|item| {
+                    let Value::Record(r) = item else { return None };
+                    let key = types::text(r, 0)?.to_owned();
+                    let formula = types::text(r, 1);
+                    let data = match r.get(2) {
+                        Some(Some(Value::Enum(c))) => DataType::from_code(*c),
+                        _ => DataType::Number,
+                    };
+                    Some(Field {
+                        calculated: formula.map(|f| Calculated {
+                            key: key.clone(),
+                            formula: f.to_owned(),
+                            data,
+                        }),
+                        key,
+                    })
+                })
+                .collect(),
+            _ => Vec::new(),
+        };
+        let sort = match v.get(field::SORT) {
+            Some(Some(Value::List(items))) => items
+                .iter()
+                .take(MAX_SORT)
+                .filter_map(|i| match i {
+                    Value::String(s) => Some(s.clone()),
+                    _ => None,
+                })
+                .collect(),
+            _ => Vec::new(),
+        };
+        Self {
+            id: object.id,
+            name: types::text(v, field::NAME).unwrap_or_default().to_owned(),
+            category: Category::of_field(v, field::CATEGORY),
+            fields,
+            filter: types::text(v, field::FILTER)
+                .map(str::trim)
+                .filter(|t| !t.is_empty())
+                .map(str::to_owned),
+            sort,
+            group: types::text(v, field::GROUP)
+                .filter(|t| !t.is_empty())
+                .map(str::to_owned),
+            itemized: !matches!(v.get(field::ITEMIZED), Some(Some(Value::Bool(false)))),
+        }
+    }
+
+    /// The values of the schedule's record.
+    #[must_use]
+    pub fn values(&self) -> Vec<Option<Value>> {
+        let text = |t: &Option<String>| t.as_ref().map(|t| Value::String(t.clone()));
+        vec![
+            Some(Value::String(self.name.clone())),
+            Some(Value::Enum(self.category.code())),
+            (!self.fields.is_empty())
+                .then(|| Value::List(self.fields.iter().map(Field::value).collect())),
+            text(&self.filter),
+            (!self.sort.is_empty())
+                .then(|| Value::List(self.sort.iter().cloned().map(Value::String).collect())),
+            text(&self.group),
+            Some(Value::Bool(self.itemized)),
+        ]
+    }
+
+    /// The problems of the definition: an unknown or repeated field, a formula that does not
+    /// parse, a sort or group key that names no field.
+    #[must_use]
+    pub fn problems(&self) -> Vec<Error> {
+        let mut out = Vec::new();
+        let mut keys: BTreeSet<&str> = BTreeSet::new();
+        if self.fields.len() > MAX_FIELDS || self.sort.len() > MAX_SORT {
+            out.push(Error::new(codes::SCHEDULE_TOO_LARGE));
+        }
+        let bad_key = |key: &str| Error::new(codes::SCHEDULE_FIELD_UNKNOWN).with_arg("field", key);
+        for f in &self.fields {
+            if !keys.insert(f.key.as_str()) {
+                out.push(
+                    Error::new(codes::SCHEDULE_FIELD_DUPLICATE).with_arg("field", f.key.as_str()),
+                );
+            }
+            match &f.calculated {
+                None if column(self.category, &f.key).is_none() => out.push(bad_key(&f.key)),
+                Some(c) => {
+                    if expr::check_identifier(&c.key).is_err()
+                        || column(self.category, &c.key).is_some()
+                    {
+                        out.push(bad_key(&c.key));
+                    }
+                    if !matches!(
+                        c.data,
+                        DataType::Number | DataType::Text | DataType::Boolean
+                    ) {
+                        out.push(
+                            Error::new(codes::SCHEDULE_FORMULA_INVALID)
+                                .with_arg("field", c.key.as_str()),
+                        );
+                    }
+                    if let Err(e) = Formula::new(&c.formula, None) {
+                        out.push(e.with_arg("field", c.key.as_str()));
+                    }
+                }
+                None => {}
+            }
+        }
+        if let Some(Err(e)) = self.filter.as_deref().map(|f| Formula::new(f, None)) {
+            out.push(e.with_arg("field", "filter"));
+        }
+        // Sort and group read any built-in field and any calculated field shown.
+        let known = |key: &str| {
+            column(self.category, key).is_some()
+                || self
+                    .fields
+                    .iter()
+                    .any(|f| f.calculated.is_some() && f.key == key)
+        };
+        for key in self
+            .sort
+            .iter()
+            .map(|k| k.strip_prefix('-').unwrap_or(k))
+            .chain(self.group.as_deref())
+        {
+            if !known(key) {
+                out.push(bad_key(key));
+            }
+        }
+        out
+    }
+}
+
+/// The problems of the schedule record `object`, for the model's commit validator.
+#[must_use]
+pub fn problems(object: &Object) -> Vec<Error> {
+    Schedule::of(object).problems()
+}
+
+/// Every schedule of the document, by name.
+#[must_use]
+pub fn all(snapshot: &Snapshot) -> Vec<Schedule> {
+    let mut found: Vec<Arc<Object>> = spatial::objects(snapshot, SCHEDULE);
+    found.sort_by(|a, b| {
+        crate::names::fold(types::text(&a.values, 0).unwrap_or_default())
+            .cmp(&crate::names::fold(
+                types::text(&b.values, 0).unwrap_or_default(),
+            ))
+            .then(a.id.cmp(&b.id))
+    });
+    found.iter().map(|o| Schedule::of(o)).collect()
+}
+
+/// The declaration of the record's fields.
+#[must_use]
+pub fn fields() -> Vec<FieldDecl> {
+    let text = |name: &str, max: u64| {
+        FieldDecl::new(name, ValueType::String).with_bound(Bound::Length { max })
+    };
+    let calculated = ValueType::Record(vec![
+        text("key", expr::MAX_IDENTIFIER as u64),
+        text("formula", MAX_FORMULA).optional(),
+        FieldDecl::new(
+            "data",
+            ValueType::Enum(
+                [DataType::Number, DataType::Text, DataType::Boolean]
+                    .iter()
+                    .map(|d| EnumVariant::new(d.name(), d.code()))
+                    .collect(),
+            ),
+        )
+        .optional(),
+    ]);
+    vec![
+        types::name_field("identity"),
+        FieldDecl::new(
+            "category",
+            ValueType::Enum(
+                Category::ALL
+                    .iter()
+                    .map(|c| EnumVariant::new(c.name(), c.code()))
+                    .collect(),
+            ),
+        )
+        .in_aspect("data"),
+        FieldDecl::new("fields", ValueType::List(Box::new(calculated)))
+            .with_bound(Bound::Length {
+                max: MAX_FIELDS as u64,
+            })
+            .optional()
+            .in_aspect("data"),
+        text("filter", MAX_FORMULA).optional().in_aspect("data"),
+        FieldDecl::new("sort", ValueType::List(Box::new(ValueType::String)))
+            .with_bound(Bound::Length {
+                max: MAX_SORT as u64,
+            })
+            .optional()
+            .in_aspect("data"),
+        text("group", expr::MAX_IDENTIFIER as u64 + 1)
+            .optional()
+            .in_aspect("data"),
+        FieldDecl::new("itemized", ValueType::Bool)
+            .with_default(Value::Bool(true))
+            .in_aspect("data"),
+    ]
+}
+
+/// One column of a table.
+#[derive(Debug, Clone, PartialEq)]
+pub struct TableColumn {
+    /// The key.
+    pub key: String,
+    /// What it measures.
+    pub measure: Measure,
+    /// How its cells are edited; [`Edit::Read`] for every calculated field.
+    pub edit: Edit,
+    /// Whether it is a calculated field.
+    pub calculated: bool,
+    /// Whether the totals sum it.
+    pub sum: bool,
+}
+
+/// One row of a table.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Row {
+    /// The elements of the row: one when itemized, the equal ones when aggregated.
+    pub elements: Vec<ObjectId>,
+    /// The group the row is in, when the schedule groups.
+    pub group: Option<String>,
+    /// One cell per column.
+    pub cells: Vec<Cell>,
+}
+
+/// The count and sums of the rows of one group or of the whole table.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Totals {
+    /// The group; `None` for the whole table.
+    pub group: Option<String>,
+    /// How many elements.
+    pub count: usize,
+    /// The sum of each summable column; `None` for the others.
+    pub sums: Vec<Option<f64>>,
+}
+
+/// A schedule's derived table.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Table {
+    /// The schedule's name.
+    pub name: String,
+    /// The category.
+    pub category: Category,
+    /// The columns.
+    pub columns: Vec<TableColumn>,
+    /// The rows, sorted, with the rows of a group together.
+    pub rows: Vec<Row>,
+    /// The totals of each group, in the order of the groups; empty without grouping.
+    pub groups: Vec<Totals>,
+    /// The totals of the whole table.
+    pub total: Totals,
+}
+
+/// The table of `schedule` in `snapshot`: the elements of its category, filtered, sorted,
+/// grouped and, unless itemized, aggregated, with the totals. Pure and deterministic.
+///
+/// # Errors
+/// The error of a filter or calculated formula that cannot be evaluated is `solve.expr.*`; a
+/// field that names no column is `ab.model.schedule_field_unknown`.
+#[allow(
+    clippy::too_many_lines,
+    reason = "one pass per stage of the table, in order"
+)]
+pub fn table(snapshot: &Snapshot, schedule: &Schedule) -> Result<Table> {
+    let category = schedule.category;
+    let problem = schedule.problems().into_iter().next();
+    if let Some(problem) = problem {
+        return Err(problem);
+    }
+    // The measures of every key a formula may read: the built-in fields, then the calculated ones.
+    let mut measures: Vec<(&str, Measure)> = category
+        .columns()
+        .iter()
+        .map(|c| (c.key, c.measure))
+        .collect();
+    let calculated: Vec<&Calculated> = schedule
+        .fields
+        .iter()
+        .filter_map(|f| f.calculated.as_ref())
+        .collect();
+    for c in &calculated {
+        measures.push((c.key.as_str(), measure_of(c.data)));
+    }
+    let filter = schedule
+        .filter
+        .as_deref()
+        .map(|f| Formula::new(f, None))
+        .transpose()?;
+    let formulas: Vec<Formula> = calculated
+        .iter()
+        .map(|c| Formula::new(&c.formula, None))
+        .collect::<Result<_>>()?;
+
+    // Every element's values by key; the filter and the sort read keys that are not shown.
+    let mut items: Vec<(ObjectId, BTreeMap<&str, Cell>)> = Vec::new();
+    for object in spatial::objects(snapshot, category.element_key()) {
+        if items.len() >= MAX_ROWS {
+            break;
+        }
+        let source = Source {
+            snapshot,
+            object: &object,
+            quantities: quantity::of(snapshot, &object),
+        };
+        let mut values: BTreeMap<&str, Cell> = category
+            .columns()
+            .iter()
+            .map(|c| (c.key, (c.get)(&source)))
+            .collect();
+        for (c, formula) in calculated.iter().zip(&formulas) {
+            let cell = evaluate(formula, c.data, &values, &measures);
+            values.insert(c.key.as_str(), cell);
+        }
+        if let Some(filter) = &filter {
+            match filter.evaluate(&lookup(&values, &measures), DataType::Boolean)? {
+                Evaluated::Bool(true) => {}
+                _ => continue,
+            }
+        }
+        items.push((object.id, values));
+    }
+
+    // Without a sort the rows follow the first column, so a mark list reads in order.
+    let mut order: Vec<(&str, bool)> = schedule
+        .sort
+        .iter()
+        .map(|k| {
+            k.strip_prefix('-')
+                .map_or((k.as_str(), false), |k| (k, true))
+        })
+        .collect();
+    if order.is_empty()
+        && let Some(first) = schedule.fields.first()
+    {
+        order.push((first.key.as_str(), false));
+    }
+    let group_of = |values: &BTreeMap<&str, Cell>| {
+        schedule
+            .group
+            .as_deref()
+            .map(|g| values.get(g).map(Cell::display).unwrap_or_default())
+    };
+    items.sort_by(|(ia, a), (ib, b)| {
+        let mut ord = group_of(a)
+            .map(|g| crate::names::fold(&g))
+            .cmp(&group_of(b).map(|g| crate::names::fold(&g)));
+        for (key, descending) in &order {
+            let by = compare(a.get(key), b.get(key));
+            ord = ord.then(if *descending { by.reverse() } else { by });
+        }
+        ord.then(ia.cmp(ib))
+    });
+
+    let columns: Vec<TableColumn> = schedule
+        .fields
+        .iter()
+        .filter_map(|f| match &f.calculated {
+            Some(c) => Some(TableColumn {
+                key: c.key.clone(),
+                measure: measure_of(c.data),
+                edit: Edit::Read,
+                calculated: true,
+                sum: c.data == DataType::Number,
+            }),
+            None => column(category, &f.key).map(|c| TableColumn {
+                key: c.key.to_owned(),
+                measure: c.measure,
+                edit: c.edit,
+                calculated: false,
+                sum: c.sum,
+            }),
+        })
+        .collect();
+
+    let mut rows: Vec<Row> = Vec::new();
+    let mut seen: BTreeMap<String, usize> = BTreeMap::new();
+    for (id, values) in &items {
+        let cells: Vec<Cell> = columns
+            .iter()
+            .map(|c| values.get(c.key.as_str()).cloned().unwrap_or(Cell::Empty))
+            .collect();
+        let group = group_of(values);
+        if !schedule.itemized {
+            let key = format!("{group:?}{cells:?}");
+            if let Some(&at) = seen.get(&key) {
+                rows[at].elements.push(*id);
+                continue;
+            }
+            seen.insert(key, rows.len());
+        }
+        rows.push(Row {
+            elements: vec![*id],
+            group,
+            cells,
+        });
+    }
+    // An aggregated row counts its elements.
+    for row in &mut rows {
+        for (c, cell) in columns.iter().zip(&mut row.cells) {
+            if c.key == COUNT && !c.calculated {
+                *cell = Cell::Number(count_f64(row.elements.len()));
+            }
+        }
+    }
+
+    let totals = |group: Option<&str>| {
+        let mut total = Totals {
+            group: group.map(str::to_owned),
+            count: 0,
+            sums: columns.iter().map(|c| c.sum.then_some(0.0)).collect(),
+        };
+        for row in rows
+            .iter()
+            .filter(|r| group.is_none() || r.group.as_deref() == group)
+        {
+            total.count += row.elements.len();
+            for ((c, cell), sum) in columns.iter().zip(&row.cells).zip(&mut total.sums) {
+                if let (Some(sum), Cell::Number(v)) = (sum, cell) {
+                    // The cells of an aggregated row are those of each of its elements.
+                    let times = if c.key == COUNT && !c.calculated {
+                        1.0
+                    } else {
+                        count_f64(row.elements.len())
+                    };
+                    *sum += v * times;
+                }
+            }
+        }
+        total
+    };
+    let mut groups: Vec<Totals> = Vec::new();
+    for row in &rows {
+        if let Some(g) = row.group.as_deref()
+            && !groups.iter().any(|t| t.group.as_deref() == Some(g))
+        {
+            groups.push(totals(Some(g)));
+        }
+    }
+    Ok(Table {
+        name: schedule.name.clone(),
+        category,
+        total: totals(None),
+        groups,
+        columns,
+        rows,
+    })
+}
+
+#[allow(clippy::cast_precision_loss, reason = "a row count is far below 2^52")]
+const fn count_f64(n: usize) -> f64 {
+    n as f64
+}
+
+const fn measure_of(data: DataType) -> Measure {
+    match data {
+        DataType::Text => Measure::Text,
+        DataType::Boolean => Measure::Bool,
+        _ => Measure::Number,
+    }
+}
+
+fn lookup<'a>(
+    values: &'a BTreeMap<&str, Cell>,
+    measures: &'a [(&str, Measure)],
+) -> impl Fn(&str) -> Result<Option<SolveValue>> + 'a {
+    move |name| {
+        Ok(measures
+            .iter()
+            .find(|(k, _)| *k == name)
+            .map(|(k, m)| values.get(k).unwrap_or(&Cell::Empty).to_solve(*m)))
+    }
+}
+
+fn evaluate(
+    formula: &Formula,
+    data: DataType,
+    values: &BTreeMap<&str, Cell>,
+    measures: &[(&str, Measure)],
+) -> Cell {
+    match formula.evaluate(&lookup(values, measures), data) {
+        Ok(Evaluated::Number(v)) => Cell::Number(v),
+        Ok(Evaluated::Text(t)) => Cell::Text(t),
+        Ok(Evaluated::Bool(b)) => Cell::Bool(b),
+        Err(e) => Cell::Error(e.code().to_owned()),
+    }
+}
+
+/// Orders two cells: numbers by value, texts by their folded form, an empty cell first.
+fn compare(a: Option<&Cell>, b: Option<&Cell>) -> std::cmp::Ordering {
+    match (a, b) {
+        (Some(Cell::Number(x)), Some(Cell::Number(y))) => x.total_cmp(y),
+        (Some(Cell::Empty) | None, Some(Cell::Empty) | None) => std::cmp::Ordering::Equal,
+        (Some(Cell::Empty) | None, _) => std::cmp::Ordering::Less,
+        (_, Some(Cell::Empty) | None) => std::cmp::Ordering::Greater,
+        (Some(x), Some(y)) => natural(
+            &crate::names::fold(&x.display()),
+            &crate::names::fold(&y.display()),
+        ),
+    }
+}
+
+/// Orders two texts so that runs of digits compare by value: `door 2` before `door 10`.
+fn natural(a: &str, b: &str) -> std::cmp::Ordering {
+    let (mut a, mut b) = (a.chars().peekable(), b.chars().peekable());
+    loop {
+        match (a.peek().copied(), b.peek().copied()) {
+            (None, None) => return std::cmp::Ordering::Equal,
+            (None, Some(_)) => return std::cmp::Ordering::Less,
+            (Some(_), None) => return std::cmp::Ordering::Greater,
+            (Some(x), Some(y)) if x.is_ascii_digit() && y.is_ascii_digit() => {
+                let run = |it: &mut std::iter::Peekable<std::str::Chars<'_>>| {
+                    let mut digits = String::new();
+                    while let Some(d) = it.next_if(char::is_ascii_digit) {
+                        digits.push(d);
+                    }
+                    digits.trim_start_matches('0').to_owned()
+                };
+                let (da, db) = (run(&mut a), run(&mut b));
+                let ord = da.len().cmp(&db.len()).then_with(|| da.cmp(&db));
+                if ord != std::cmp::Ordering::Equal {
+                    return ord;
+                }
+            }
+            (Some(x), Some(y)) => {
+                if x != y {
+                    return x.cmp(&y);
+                }
+                a.next();
+                b.next();
+            }
+        }
+    }
+}
+
+/// The table as CSV (RFC 4180, `\r\n` line ends): a header of the column keys, one line per row,
+/// and the totals. Numbers are in base units with at most six decimals; a text that a
+/// spreadsheet would read as a formula is prefixed with `'`.
+#[must_use]
+pub fn csv(table: &Table) -> String {
+    fn field(out: &mut String, text: &str) {
+        if text.contains([',', '"', '\r', '\n']) {
+            out.push('"');
+            out.push_str(&text.replace('"', "\"\""));
+            out.push('"');
+        } else {
+            out.push_str(text);
+        }
+    }
+    fn line(out: &mut String, cells: &[String]) {
+        for (i, cell) in cells.iter().enumerate() {
+            if i > 0 {
+                out.push(',');
+            }
+            field(out, cell);
+        }
+        out.push_str("\r\n");
+    }
+    let mut out = String::new();
+    line(
+        &mut out,
+        &table
+            .columns
+            .iter()
+            .map(|c| c.key.clone())
+            .collect::<Vec<_>>(),
+    );
+    for row in &table.rows {
+        let cells: Vec<String> = row
+            .cells
+            .iter()
+            .map(|c| match c {
+                Cell::Text(t) if t.starts_with(['=', '+', '-', '@', '\t', '\r']) => format!("'{t}"),
+                other => other.display(),
+            })
+            .collect();
+        line(&mut out, &cells);
+    }
+    if table.total.sums.iter().any(Option::is_some) {
+        let mut cells: Vec<String> = table
+            .total
+            .sums
+            .iter()
+            .map(|s| s.map(plain).unwrap_or_default())
+            .collect();
+        if let Some(first) = cells.first_mut()
+            && first.is_empty()
+        {
+            "total".clone_into(first);
+        }
+        line(&mut out, &cells);
+    }
+    out
+}
+
+/// The type kind of the elements of `category`, for editing the type behind a cell.
+#[must_use]
+pub fn type_kind(category: Category) -> Option<TypeKind> {
+    TypeKind::of_instance_key(category.element_key())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn csv_quotes_and_defuses_formulas() {
+        let table = Table {
+            name: "t".into(),
+            category: Category::Doors,
+            columns: vec![TableColumn {
+                key: "mark".into(),
+                measure: Measure::Text,
+                edit: Edit::Read,
+                calculated: false,
+                sum: false,
+            }],
+            rows: vec![
+                Row {
+                    elements: vec![],
+                    group: None,
+                    cells: vec![Cell::Text("=1+1".into())],
+                },
+                Row {
+                    elements: vec![],
+                    group: None,
+                    cells: vec![Cell::Text("a,\"b\"".into())],
+                },
+            ],
+            groups: Vec::new(),
+            total: Totals {
+                group: None,
+                count: 2,
+                sums: vec![None],
+            },
+        };
+        assert_eq!(csv(&table), "mark\r\n'=1+1\r\n\"a,\"\"b\"\"\"\r\n");
+    }
+
+    #[test]
+    fn digits_compare_by_value() {
+        assert_eq!(natural("door 2", "door 10"), std::cmp::Ordering::Less);
+        assert_eq!(natural("d02", "d2"), std::cmp::Ordering::Equal);
+        assert_eq!(natural("a", "b"), std::cmp::Ordering::Less);
+    }
+
+    #[test]
+    fn plain_trims_the_decimals() {
+        assert_eq!(plain(1.890_000_000_000_1), "1.89");
+        assert_eq!(plain(3.0), "3");
+        assert_eq!(plain(-0.000_000_1), "0");
+    }
+
+    #[test]
+    fn a_new_schedule_has_valid_default_fields() {
+        for c in Category::ALL {
+            assert!(Schedule::new("s", c).problems().is_empty());
+        }
+    }
+}
