@@ -404,6 +404,18 @@ mesh: unselected rooms are not drawn as solids in 3D. Only the active storey's r
 a view from above only those whose point is in the visible area. A tag is centered on its point and never moved or led away: it is shown only when it lies inside the image and inside its room's region, clear of the notice, the view cube and the level labels, and clear of the tag of a larger room. Every other tag is counted in a notice at the top left ("N room tags not shown, zoom in"), never dropped silently. The level labels stay inside the view and clear of the view cube. Known limits: label sizes are estimated from the text (a high-density display may place a tag a little off); no openings that join
 rooms, no sloped tops, no separation lines.
 
+Room labels of a plan (`archbuilder_model::room_labels`, a pure function of the snapshot and a plan
+view; nothing is stored): for each room of the view's storey, name and number on one line
+(`Name  101`) and on the next the net area in the project's area unit with the language's decimal
+separator, or the state (not enclosed, redundant) when there is no area. The label is centered on
+the room's point; its height is the annotation text height on paper (2.5 mm) times the view's scale,
+like annotation texts. The window draws it as an anchored label and the published sheet prints it
+as a text block through the notes path (PDF glyphs, DXF `TEXT`/`MTEXT` on the room layer, the sheet
+preview), black on paper, so the two agree; the plan window shows these labels instead of the
+screen tags above, which stay for 3D views. In the window a label is not moved or hidden to avoid
+overlaps, so it can touch a door tag or another label in a small room (the same holds on paper).
+Rooms hidden by a temporary hide are left out in the window only.
+
 Picking in a view from above uses one ordered list for the hover and the click: doors and windows,
 walls, the lines of roofs, roofs by extrusion and floor edges, ceiling edges, stairs, ramps and
 railings, shafts and vertical openings, rooms, floors, roofs, ceilings, levels, then grids and
@@ -978,7 +990,7 @@ only where materials differ (coarse detail joins all layers of all walls); a flo
 layer of its type; roofs, ceilings, stairs, doors and windows (at fine detail) give bodies. Symbols,
 which are curves, come with their objects: the door swing and leaf line, the glass lines of a window,
 the walking line, arrow and break line of a stair, the outlines and crosses of shafts and openings, and
-the outline of a room. Text (room tags, stair texts) and the room fill stay with the application,
+the outline of a room. Text (room tags in 3D, stair texts) and the room fill stay with the application,
 which draws them over the drawing. What lies below the cut draws beyond (thin), what is cut draws
 thick, what lies above up to the top draws dashed, and nothing is drawn as hidden. An element the cut
 crosses draws none of its own parts above the cut (the wall over a door head, the head of a door

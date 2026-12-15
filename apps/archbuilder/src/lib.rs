@@ -865,7 +865,7 @@ pub fn config(seed: u64) -> Result<ShellConfig> {
             };
             if let Ok(t) = app.tab(tab) {
                 let snapshot = t.document().snapshot();
-                out.extend(room_view::shared().overlays(&snapshot, language));
+                out.extend(room_view::shared().overlays_with(&snapshot, language, !planned));
                 if planned {
                     // The roofs are in the drawing (overhead when above the cut): no tint here.
                     out.extend(stair_view::labels(&snapshot, language));
@@ -895,6 +895,12 @@ pub fn config(seed: u64) -> Result<ShellConfig> {
                 }));
                 out.extend(pin_marks(&snapshot));
                 if planned && let Some(view) = plan_state::current_in(tab, &snapshot) {
+                    out.extend(annotation_view::room_labels(
+                        &snapshot,
+                        view,
+                        language,
+                        &|id| room_view::shared().is_hidden(id),
+                    ));
                     out.extend(annotation_view::overlays(
                         &snapshot,
                         view,

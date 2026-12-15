@@ -22,6 +22,7 @@ use arc_doc::Snapshot;
 use arc_ui::{OverlayColor, ProductOverlay};
 use archbuilder_model::floor::Boundary;
 use archbuilder_model::room::{Entry, State};
+use archbuilder_model::room_labels::RoomLabel;
 
 /// A message of the application, named by identifier.
 struct Msg {
@@ -178,18 +179,33 @@ fn notice_rect(text: &str) -> PixelRect {
     [6.0, 24.0, 6.0 + size[0], 24.0 + size[1]]
 }
 
-/// The text of a room's tag.
-fn tag(entry: &Entry, area: Option<f64>, language: &str, say: &dyn Fn(&str) -> String) -> String {
-    let separator = archbuilder_model::units::decimal_separator(language);
-    let second = match entry.state() {
-        State::Enclosed => area.map(|a| format!("{a:.2} m²").replace('.', &separator.to_string())),
-        State::Unenclosed => Some(say(TAG_UNENCLOSED.message_id)),
-        State::Redundant => Some(say(TAG_REDUNDANT.message_id)),
-    };
-    let mut lines = vec![entry.room.name.clone()];
-    lines.extend(entry.room.number.clone());
-    lines.extend(second);
-    lines.join("\n")
+/// The words a room's label says for its state, in `language`: what stands where the area would.
+pub fn state_words(language: &str) -> impl Fn(State) -> String {
+    let localizer = crate::localizer(&[language.to_owned()]).ok();
+    move |state| {
+        let id = match state {
+            State::Enclosed => return String::new(),
+            State::Unenclosed => TAG_UNENCLOSED.message_id,
+            State::Redundant => TAG_REDUNDANT.message_id,
+        };
+        localizer
+            .as_ref()
+            .map_or_else(|| id.to_owned(), |l| l.format(id, &[]).text)
+    }
+}
+
+/// The text of a room's tag: the label of the plan drawing, so the window and the sheet agree.
+fn tag(
+    entry: &Entry,
+    area: Option<f64>,
+    unit: &archbuilder_model::units::UnitSettings,
+    language: &str,
+) -> String {
+    RoomLabel::of(entry, area, 100.0).text(
+        unit,
+        archbuilder_model::units::decimal_separator(language),
+        &state_words(language),
+    )
 }
 
 /// The fill of an enclosed room: a muted blue-gray that reads on the dark theme.
@@ -408,6 +424,7 @@ impl RoomView {
             )
         };
         let frame = view.unwrap_or_else(ViewRect::assumed);
+        let unit = archbuilder_model::spatial::unit_settings(snapshot);
         // Only the rooms whose point is in view count; the others are not drawn or counted.
         let seen: Vec<&Entry> = rooms
             .iter()
@@ -415,7 +432,7 @@ impl RoomView {
             .collect();
         let texts: Vec<String> = seen
             .iter()
-            .map(|e| tag(e, net_area(e), language, &|id| say(id, 0)))
+            .map(|e| tag(e, net_area(e), &unit, language))
             .collect();
         let shown: Vec<Option<[f64; 2]>> = match view {
             None => vec![Some([0.0, 0.0]); seen.len()],
@@ -496,6 +513,18 @@ impl RoomView {
     /// The overlays of the rooms of `snapshot`.
     #[must_use]
     pub fn overlays(&self, snapshot: &Snapshot, language: &str) -> Vec<ProductOverlay> {
+        self.overlays_with(snapshot, language, true)
+    }
+
+    /// [`Self::overlays`]; `tags` is false in a plan view, which labels its rooms in the drawing
+    /// ([`crate::annotation_view::room_labels`]).
+    #[must_use]
+    pub fn overlays_with(
+        &self,
+        snapshot: &Snapshot,
+        language: &str,
+        tags: bool,
+    ) -> Vec<ProductOverlay> {
         let active = self.active.lock().ok().and_then(|a| *a);
         let view = self.view();
         let hidden = self.hidden.lock().map(|h| h.clone()).unwrap_or_default();
@@ -524,6 +553,9 @@ impl RoomView {
             return Vec::new();
         };
         let mut out = cache.drawn.clone();
+        if !tags {
+            out.retain(|o| !matches!(o, ProductOverlay::Label { .. }));
+        }
         let selected = self.selection.lock().map(|s| s.clone()).unwrap_or_default();
         for entry in cache.rooms.iter().filter(|e| selected.contains(&e.id)) {
             out.extend(volume(snapshot, entry));

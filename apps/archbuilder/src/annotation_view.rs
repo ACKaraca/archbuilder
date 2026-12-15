@@ -91,6 +91,44 @@ pub fn height_of(snapshot: &Snapshot, view: arc_base::ObjectId) -> Option<f64> {
     Some(level + RISE)
 }
 
+/// The room labels of the plan view `view`: the text, point and height of
+/// [`archbuilder_model::room_labels`] centered exactly as the published sheet prints them. Rooms
+/// `hidden` by a temporary hide are left out; none while the rooms are not derived yet (the
+/// next frame looks again).
+#[must_use]
+pub fn room_labels(
+    snapshot: &Snapshot,
+    view: arc_base::ObjectId,
+    language: &str,
+    hidden: &dyn Fn(arc_base::ObjectId) -> bool,
+) -> Vec<ProductOverlay> {
+    let (Some(labels), Some(z)) = (
+        archbuilder_model::room_labels::labels_ready(snapshot, view),
+        height_of(snapshot, view),
+    ) else {
+        return Vec::new();
+    };
+    let unit = spatial::unit_settings(snapshot);
+    let separator = archbuilder_model::units::decimal_separator(language);
+    let state = crate::room_view::state_words(language);
+    labels
+        .iter()
+        .filter(|l| !hidden(l.room))
+        .map(|l| {
+            ProductOverlay::AnchoredLabel {
+                at: Point3::new(l.at[0], l.at[1], z),
+                text: l.text(&unit, separator, &state),
+                horizontal: HAlign::Center,
+                vertical: VAlign::Middle,
+                rotation: 0.0,
+                size: LabelSize::World(l.height),
+                plate: false,
+            }
+            .colored(INK)
+        })
+        .collect()
+}
+
 /// The overlays of the annotations of the plan view `view` of `snapshot`; none for a storey
 /// without a view record or for anything that is not a plan view.
 #[must_use]

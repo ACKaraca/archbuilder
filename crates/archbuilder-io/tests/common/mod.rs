@@ -53,6 +53,26 @@ impl Env {
             .value
     }
 
+    /// Closes the 10 x 6 house whose south wall exists and splits it with a partition.
+    pub fn two_rooms_walls(&self) {
+        for (a, b) in [
+            ([10.0, 0.0], [10.0, 6.0]),
+            ([10.0, 6.0], [0.0, 6.0]),
+            ([0.0, 6.0], [0.0, 0.0]),
+            ([5.0, 0.0], [5.0, 6.0]),
+        ] {
+            self.wall(json!({"start": a, "end": b, "thickness": 0.2, "height": 3.0}));
+        }
+    }
+
+    /// One room in each half of the house of [`Self::two_rooms_walls`]: rooms 101 and 102,
+    /// 27.84 m² each.
+    pub fn two_rooms_places(&self) {
+        for x in [2.5, 7.5] {
+            self.run("archbuilder.room.place", json!({"points": [[x, 3.0]]}));
+        }
+    }
+
     pub fn wall(&self, params: Json) -> ObjectId {
         self.run("archbuilder.wall.create", params)["wall"]
             .as_str()

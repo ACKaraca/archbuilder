@@ -89,6 +89,7 @@ pub mod roof;
 pub mod roof_edge;
 pub mod roof_extrusion;
 pub mod room;
+pub mod room_labels;
 pub mod schedule;
 pub mod section_datums;
 pub mod selection;
