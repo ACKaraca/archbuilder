@@ -1379,6 +1379,19 @@ fn extents_3d(snapshot: &arc_doc::Snapshot, camera: &arc_geom::view::ViewFrame) 
     .map_or(ViewRequest::Extents, ViewRequest::Camera)
 }
 
+/// The share of the larger side of a plan frame that is left empty on every side, so that a label
+/// at the edge of the elements (a rubber-band length, a tag) is not clipped.
+const PLAN_MARGIN: f64 = 0.1;
+/// The least margin of a plan frame, in meters: a single wall has no height to take a share of.
+const PLAN_MARGIN_MIN: f64 = 0.5;
+
+/// The rectangle `(a, b)` grown by [`PLAN_MARGIN`] of its larger side on every side.
+fn padded((a, b): ([f64; 2], [f64; 2])) -> ([f64; 2], [f64; 2]) {
+    let side = (b[0] - a[0]).abs().max((b[1] - a[1]).abs());
+    let pad = (side * PLAN_MARGIN).max(PLAN_MARGIN_MIN);
+    ([a[0] - pad, a[1] - pad], [b[0] + pad, b[1] + pad])
+}
+
 /// The camera of the plan view `view`: straight down at its level, framed on the elements of its
 /// storey (on [`EMPTY_PLAN`] when the storey has none, so the view still looks straight down).
 fn plan_framing(snapshot: &arc_doc::Snapshot, view: ObjectId) -> ViewRequest {
@@ -1391,7 +1404,7 @@ fn plan_framing(snapshot: &arc_doc::Snapshot, view: ObjectId) -> ViewRequest {
         .map(|o| o.id)
         .collect();
     let turn = super::views::plan_rotation(snapshot, view);
-    let (a, b) = crate::warnings_panel::extent(snapshot, &ids).unwrap_or(EMPTY_PLAN);
+    let (a, b) = crate::warnings_panel::extent(snapshot, &ids).map_or(EMPTY_PLAN, padded);
     if turn.abs() < 1e-9 {
         ViewRequest::Plan { a, b, z: level }
     } else {
@@ -1419,5 +1432,14 @@ mod tests {
             );
         }
         assert!(typed_word("plan now").is_none());
+    }
+
+    #[test]
+    fn a_plan_frame_leaves_a_tenth_of_its_side_on_every_side() {
+        let (a, b) = padded(([0.0, 0.0], [10.0, 6.0]));
+        assert_eq!((a, b), ([-1.0, -1.0], [11.0, 7.0]));
+        // A single wall has no height: the least margin applies.
+        let (a, b) = padded(([0.0, 0.0], [2.0, 0.0]));
+        assert_eq!((a, b), ([-0.5, -0.5], [2.5, 0.5]));
     }
 }
