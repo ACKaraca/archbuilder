@@ -49,9 +49,9 @@ use crate::time::iso8601;
 /// The distance of the sheet border from the edge of the paper, in millimeters.
 pub const BORDER: f64 = 10.0;
 /// The width of the title block, in millimeters (less on a narrow sheet).
-const BLOCK_WIDTH: f64 = 180.0;
+pub(crate) const BLOCK_WIDTH: f64 = 180.0;
 /// The height of the title block, in millimeters.
-const BLOCK_HEIGHT: f64 = 36.0;
+pub(crate) const BLOCK_HEIGHT: f64 = 36.0;
 /// The most characters of a title block value; longer text is cut (the block has no room).
 const MAX_VALUE_CHARS: usize = 48;
 
@@ -102,6 +102,7 @@ struct Labels {
     /// The decimal separator of measured values in annotations.
     separator: char,
     total: &'static str,
+    language: &'static str,
 }
 
 fn labels(language: &str) -> Labels {
@@ -116,6 +117,7 @@ fn labels(language: &str) -> Labels {
             issued_by: "Hazırlayan",
             separator: ',',
             total: "Toplam",
+            language: "tr",
         }
     } else {
         Labels {
@@ -128,6 +130,7 @@ fn labels(language: &str) -> Labels {
             issued_by: "Issued by",
             separator: '.',
             total: "Total",
+            language: "en",
         }
     }
 }
@@ -609,7 +612,7 @@ fn sheet_stream(
         fonts,
         id,
         l.separator,
-        l.total,
+        (l.language, l.total),
     )?);
     items.push(rectangle(
         id,

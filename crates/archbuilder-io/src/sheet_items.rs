@@ -43,6 +43,49 @@ pub struct Grid {
     pub blocks: Vec<Vec<Vec<String>>>,
 }
 
+/// The headers of the built-in columns on paper: key, English, Turkish (the texts of the schedule
+/// panel's catalog; the file writer has no catalog of its own).
+const HEADERS: [(&str, &str, &str); 24] = [
+    ("area", "Area", "Alan"),
+    ("base_finish", "Base finish", "Süpürgelik"),
+    ("ceiling_finish", "Ceiling finish", "Tavan kaplaması"),
+    ("count", "Count", "Adet"),
+    ("department", "Department", "Birim"),
+    ("floor_finish", "Floor finish", "Zemin kaplaması"),
+    ("gross_area", "Gross area", "Brüt alan"),
+    ("gross_volume", "Gross volume", "Brüt hacim"),
+    ("height", "Height", "Yükseklik"),
+    ("length", "Length", "Uzunluk"),
+    ("mark", "Mark", "İşaret"),
+    ("name", "Name", "Ad"),
+    ("number", "Number", "Numara"),
+    ("operation", "Operation", "Açılış"),
+    ("perimeter", "Perimeter", "Çevre"),
+    ("side_area", "Side area", "Yan yüz alanı"),
+    ("sill", "Sill", "Denizlik"),
+    ("storey", "Storey", "Kat"),
+    ("thickness", "Thickness", "Kalınlık"),
+    ("type", "Type", "Tür"),
+    ("volume", "Volume", "Hacim"),
+    ("wall", "Wall", "Duvar"),
+    ("wall_finish", "Wall finish", "Duvar kaplaması"),
+    ("width", "Width", "Genişlik"),
+];
+
+/// The header of the column `key` in `language` (`tr` for Turkish, else English).
+fn header(key: &str, language: &str) -> String {
+    HEADERS.iter().find(|(k, ..)| *k == key).map_or_else(
+        || title_case(key),
+        |(_, en, tr)| {
+            if language.to_ascii_lowercase().starts_with("tr") {
+                (*tr).to_owned()
+            } else {
+                (*en).to_owned()
+            }
+        },
+    )
+}
+
 fn title_case(key: &str) -> String {
     let mut out = String::new();
     for (i, word) in key.split('_').enumerate() {
@@ -87,8 +130,18 @@ pub fn rows_per_block(height: f64) -> usize {
 
 /// The grid of `table` split into columns of at most `height` millimeters, with the total row.
 #[must_use]
-pub fn grid(table: &Table, height: f64, separator: char, total_label: &str) -> Grid {
-    let header: Vec<String> = table.columns.iter().map(|c| title_case(&c.key)).collect();
+pub fn grid(
+    table: &Table,
+    height: f64,
+    separator: char,
+    language: &str,
+    total_label: &str,
+) -> Grid {
+    let header: Vec<String> = table
+        .columns
+        .iter()
+        .map(|c| header(&c.key, language))
+        .collect();
     let mut rows: Vec<Vec<String>> = table
         .rows
         .iter()
@@ -143,7 +196,7 @@ pub(crate) fn schedule_items(
     source: ObjectId,
     item: &sheet::Item,
     separator: char,
-    total_label: &str,
+    (language, total_label): (&str, &str),
 ) -> Result<Vec<Item>> {
     let Some(object) = item.schedule.and_then(|s| spatial::get(snapshot, s)) else {
         return Ok(Vec::new());
@@ -165,7 +218,7 @@ pub(crate) fn schedule_items(
     } else {
         sheet::DEFAULT_COLUMN_HEIGHT
     };
-    let g = grid(&table, height, separator, total_label);
+    let g = grid(&table, height, separator, language, total_label);
     let mut items = text_items(
         fonts,
         source,
@@ -404,17 +457,62 @@ pub(crate) fn sheet_item_items(
     fonts: &Fonts,
     sheet_id: ObjectId,
     separator: char,
-    total_label: &str,
+    texts: (&str, &str),
 ) -> Result<Vec<Item>> {
     let mut out = Vec::new();
     for (object, item) in sheet::items(snapshot, sheet_id) {
         out.extend(match item.kind {
-            Kind::Schedule => {
-                schedule_items(snapshot, fonts, object.id, &item, separator, total_label)?
-            }
+            Kind::Schedule => schedule_items(snapshot, fonts, object.id, &item, separator, texts)?,
             Kind::NorthArrow => north_arrow_items(snapshot, fonts, object.id, &item)?,
             Kind::ScaleBar => scale_bar_items(snapshot, fonts, object.id, &item, separator)?,
         });
     }
     Ok(out)
+}
+
+/// A free place on `sheet_id` for a new item of `kind`, in sheet millimeters, so that nothing has
+/// to be typed: a schedule at the top left (further right for each one already there), a north
+/// arrow above the title block, a scale bar under the title line of `viewport`.
+#[must_use]
+pub fn default_position(
+    snapshot: &Snapshot,
+    sheet_id: ObjectId,
+    kind: Kind,
+    viewport: Option<ObjectId>,
+) -> (f64, f64) {
+    use crate::publish::{BLOCK_HEIGHT, BORDER};
+    let (width, height) = spatial::get(snapshot, sheet_id)
+        .and_then(|o| sheet::Sheet::from_values(&o.values))
+        .map_or((841.0, 594.0), |s| (s.width, s.height));
+    match kind {
+        Kind::Schedule => {
+            let placed = sheet::items(snapshot, sheet_id)
+                .iter()
+                .filter(|(_, i)| i.kind == Kind::Schedule)
+                .count();
+            // A count of items is small enough for the conversion to be exact.
+            #[expect(clippy::cast_precision_loss, reason = "a count of items")]
+            let n = placed as f64;
+            (BORDER + 5.0 + 80.0 * n, height - BORDER - 5.0)
+        }
+        Kind::NorthArrow => (
+            width - BORDER - 15.0,
+            BORDER + BLOCK_HEIGHT + sheet::DEFAULT_ARROW_HEIGHT,
+        ),
+        Kind::ScaleBar => {
+            let at = viewport
+                .and_then(|v| spatial::get(snapshot, v))
+                .and_then(|v| sheet::Viewport::from_values(&v.values))
+                .and_then(|v| {
+                    let view = spatial::get(snapshot, v.view)?;
+                    let drawing = drawing::view_drawing(snapshot, &view, &arc_base::Cancel::new())?;
+                    let (lo, hi) = drawing.bounds()?;
+                    let k = 1000.0 / drawing.scale;
+                    // The title line is 8 mm under the drawing and the scale text 4.5 mm lower.
+                    Some((v.x, v.y - k * (hi[1] - lo[1]) / 2.0 - 8.0 - 12.0))
+                });
+            let (x, y) = at.unwrap_or((width / 2.0, BORDER + 10.0));
+            (x, y.max(BORDER + 2.0))
+        }
+    }
 }

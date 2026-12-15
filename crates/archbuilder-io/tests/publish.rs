@@ -335,9 +335,9 @@ fn a_long_door_schedule_prints_every_row_and_splits_with_the_header_repeated() {
     let schedule = archbuilder_model::schedule::all(&snapshot).remove(0);
     let table = archbuilder_model::schedule::table(&snapshot, &schedule).unwrap();
     assert_eq!(table.rows.len(), 30);
-    let single = grid(&table, 1000.0, '.', "Total");
+    let single = grid(&table, 1000.0, '.', "en", "Total");
     assert_eq!(single.blocks.len(), 1);
-    let split = grid(&table, 80.0, '.', "Total");
+    let split = grid(&table, 80.0, '.', "en", "Total");
     let per = rows_per_block(80.0);
     assert!(split.blocks.len() >= 2 && split.blocks.iter().all(|b| b.len() <= per));
     // Every row and the total are in the blocks, in order, and the total ends the last one.
@@ -346,6 +346,7 @@ fn a_long_door_schedule_prints_every_row_and_splits_with_the_header_repeated() {
     assert_eq!(all[30][0], "Total (30)");
     assert_eq!(all[0], &single.blocks[0][0]);
     assert_eq!(split.header[0], "Mark");
+    assert_eq!(grid(&table, 80.0, ',', "tr", "Toplam").header[0], "İşaret");
 
     // On the sheet each block is a frame of its own with the one header row (a rule under it).
     let before = boxes(&env).len();
@@ -365,4 +366,41 @@ fn a_long_door_schedule_prints_every_row_and_splits_with_the_header_repeated() {
     assert!(frames >= 2 * split.blocks.len(), "{frames}");
     let pdf = publish(&env, "tr");
     assert!(pdf.bytes.len() > 1000);
+}
+
+#[test]
+fn new_items_get_free_default_positions() {
+    use archbuilder_io::sheet_items::default_position;
+    use archbuilder_model::sheet::ItemKind;
+    let (env, _) = plan_set();
+    let s = env.document.snapshot();
+    let sheet_id = sheet::sheets(&s)[0].id;
+    let viewport = sheet::viewports(&s, sheet_id)[0].object.id;
+    // A1 landscape is 841 by 594 mm; the plan drawing is 100 mm wide at 1:100 in the middle.
+    let arrow = default_position(&s, sheet_id, ItemKind::NorthArrow, None);
+    assert!(
+        arrow.0 > 700.0 && arrow.1 > 46.0 && arrow.1 < 100.0,
+        "{arrow:?}"
+    );
+    let first = default_position(&s, sheet_id, ItemKind::Schedule, None);
+    assert!(first.0 < 50.0 && first.1 > 500.0, "{first:?}");
+    let bar = default_position(&s, sheet_id, ItemKind::ScaleBar, Some(viewport));
+    assert!(
+        (bar.0 - 420.5).abs() < 1.0 && bar.1 < 297.0 && bar.1 > 10.0,
+        "{bar:?}"
+    );
+    // A second schedule does not land on the first.
+    env.run(
+        "archbuilder.schedule.create",
+        json!({"name": "Doors", "category": "doors"}),
+    );
+    let s = env.document.snapshot();
+    let schedule = archbuilder_model::schedule::all(&s).remove(0).id;
+    env.run(
+        "archbuilder.sheet.place_item",
+        json!({"sheet": sheet_id.to_string(), "kind": "schedule",
+               "schedule": schedule.to_string(), "x": first.0, "y": first.1}),
+    );
+    let second = default_position(&env.document.snapshot(), sheet_id, ItemKind::Schedule, None);
+    assert!(second.0 > first.0 + 50.0);
 }
