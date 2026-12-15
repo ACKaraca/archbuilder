@@ -299,6 +299,7 @@ pub(crate) fn refuses_always(txn: &arc_doc::Txn, error: &arc_base::Error) -> boo
 }
 
 pub(crate) fn ensure_valid(ctx: &mut Context<'_>) -> Result<()> {
+    crate::annotation::refresh_anchors(ctx)?;
     let txn = ctx.txn()?;
     if let Some(error) = validate::pin_refusal(txn.base(), txn.snapshot(), txn.touched()) {
         return Err(error);

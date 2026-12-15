@@ -40,9 +40,8 @@ fn recovery_does_not_offer_an_untouched_new_document() {
     let mut crashed = app_in(&dir, 10);
     crashed.new_document_in("en").unwrap();
     drop(crashed);
-    // What the shell lists on its start is what the application deletes before.
+    // The foundation's recovery prompt drops a session that holds only its starting record.
     let next = app_in(&dir, 50);
-    assert_eq!(archbuilder::discard_untouched_sessions(&next).unwrap(), 1);
     let offers = next.recovery_offers().unwrap();
     let _ = std::fs::remove_dir_all(&dir);
     assert!(offers.is_empty(), "{} offers", offers.len());
@@ -66,7 +65,6 @@ fn recovery_keeps_a_new_document_with_an_edit() {
     crashed.invoke(tab, &by, railing).unwrap();
     drop(crashed);
     let next = app_in(&dir, 50);
-    assert_eq!(archbuilder::discard_untouched_sessions(&next).unwrap(), 0);
     let offers = next.recovery_offers().unwrap();
     let _ = std::fs::remove_dir_all(&dir);
     assert_eq!(offers.len(), 1);

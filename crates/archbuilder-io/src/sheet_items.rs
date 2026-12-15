@@ -16,7 +16,7 @@ use archbuilder_model::schedule::{self, Cell, Schedule, Table};
 use archbuilder_model::sheet::{self, ItemKind as Kind};
 use archbuilder_model::{drawing, spatial};
 
-use crate::publish::{cut, ink, line, polyline, rectangle, shift, text_block, text_items};
+use crate::publish::{Note, cut, ink, line, polyline, rectangle, shift, text_block, text_items};
 
 /// The height of a table row, in millimeters.
 const ROW: f64 = 5.0;
@@ -197,6 +197,7 @@ pub(crate) fn schedule_items(
     item: &sheet::Item,
     separator: char,
     (language, total_label): (&str, &str),
+    notes: &mut Vec<Note>,
 ) -> Result<Vec<Item>> {
     let Some(object) = item.schedule.and_then(|s| spatial::get(snapshot, s)) else {
         return Ok(Vec::new());
@@ -211,6 +212,7 @@ pub(crate) fn schedule_items(
             4.5,
             (item.x, item.y - 5.0),
             ink(0.0, 0.1),
+            notes,
         );
     };
     let height = if item.size > 0.0 {
@@ -226,6 +228,7 @@ pub(crate) fn schedule_items(
         4.5,
         (item.x, item.y - 5.0),
         ink(0.0, 0.1),
+        notes,
     )?;
     let width: f64 = g.widths.iter().sum();
     let (thin, thick) = (ink(0.0, 0.1), ink(0.0, 0.35));
@@ -274,6 +277,7 @@ pub(crate) fn schedule_items(
                     TEXT,
                     (x + PAD / 2.0, row_top - ROW + 1.4),
                     ink(0.0, 0.1),
+                    notes,
                 )?);
                 x += w;
             }
@@ -297,6 +301,7 @@ pub(crate) fn north_arrow_items(
     fonts: &Fonts,
     source: ObjectId,
     item: &sheet::Item,
+    notes: &mut Vec<Note>,
 ) -> Result<Vec<Item>> {
     let h = if item.size > 0.0 {
         item.size
@@ -345,6 +350,7 @@ pub(crate) fn north_arrow_items(
         3.5,
         (shift(n.0, n.1), HAlign::Center, VAlign::Middle),
         ink(0.0, 0.1),
+        notes,
     )?);
     Ok(items)
 }
@@ -357,6 +363,7 @@ pub(crate) fn scale_bar_items(
     source: ObjectId,
     item: &sheet::Item,
     separator: char,
+    notes: &mut Vec<Note>,
 ) -> Result<Vec<Item>> {
     let Some(scale) = item
         .viewport
@@ -376,7 +383,7 @@ pub(crate) fn scale_bar_items(
         ink(0.0, 0.25),
     )?];
     let step = width / f64::from(parts);
-    let text = |at: f64, t: &str| {
+    let mut text = |at: f64, t: &str| {
         text_block(
             fonts,
             source,
@@ -384,6 +391,7 @@ pub(crate) fn scale_bar_items(
             2.5,
             (shift(at, bottom + 3.0), HAlign::Center, VAlign::Baseline),
             ink(0.0, 0.1),
+            notes,
         )
     };
     for k in 0..parts {
@@ -435,6 +443,7 @@ pub(crate) fn marker_items(
     fonts: &Fonts,
     view: ObjectId,
     to_sheet: &Transform2,
+    notes: &mut Vec<Note>,
 ) -> Result<Vec<Item>> {
     let mut items = Vec::new();
     for (source, at, label) in sheet::marker_labels(snapshot, view) {
@@ -446,6 +455,7 @@ pub(crate) fn marker_items(
             2.5,
             (shift(p.x + 2.0, p.y + 2.0), HAlign::Left, VAlign::Baseline),
             ink(0.0, 0.1),
+            notes,
         )?);
     }
     Ok(items)
@@ -458,13 +468,16 @@ pub(crate) fn sheet_item_items(
     sheet_id: ObjectId,
     separator: char,
     texts: (&str, &str),
+    notes: &mut Vec<Note>,
 ) -> Result<Vec<Item>> {
     let mut out = Vec::new();
     for (object, item) in sheet::items(snapshot, sheet_id) {
         out.extend(match item.kind {
-            Kind::Schedule => schedule_items(snapshot, fonts, object.id, &item, separator, texts)?,
-            Kind::NorthArrow => north_arrow_items(snapshot, fonts, object.id, &item)?,
-            Kind::ScaleBar => scale_bar_items(snapshot, fonts, object.id, &item, separator)?,
+            Kind::Schedule => {
+                schedule_items(snapshot, fonts, object.id, &item, separator, texts, notes)?
+            }
+            Kind::NorthArrow => north_arrow_items(snapshot, fonts, object.id, &item, notes)?,
+            Kind::ScaleBar => scale_bar_items(snapshot, fonts, object.id, &item, separator, notes)?,
         });
     }
     Ok(out)

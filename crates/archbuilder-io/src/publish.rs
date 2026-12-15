@@ -24,7 +24,7 @@ use std::path::Path;
 use arc_base::math::{Matrix3, Point2, Transform2};
 use arc_base::{Cancel, Color, Error, Limits, ObjectId, Result, Tolerance};
 use arc_command::{CommandSpec, Context, IdParam, Permission, Registry};
-use arc_doc::{Header, Snapshot};
+use arc_doc::{Header, Object, Snapshot};
 use arc_draft::display::{Primitive, Shape};
 use arc_draft::fonts::{BUNDLED_OUTLINE_FAMILY, Fonts, Substitutions};
 use arc_draft::plot::{Item, ItemKind, PlotStream};
@@ -36,7 +36,7 @@ use arc_draft::text_layout::{
 use arc_geom::{Curve2, Polyline2, PolylineVertex};
 use arc_io_pdf::{WriteOptions, write_pdf};
 use archbuilder_model::annotation;
-use archbuilder_model::drawing::view_drawing;
+use archbuilder_model::drawing::{ViewDrawing, view_drawing};
 use archbuilder_model::sheet::{self, Placed, Sheet};
 use archbuilder_model::spatial;
 use archbuilder_model::types::{self, project};
@@ -91,7 +91,7 @@ pub struct Published {
     pub skipped: usize,
 }
 
-struct Labels {
+pub(crate) struct Labels {
     project: &'static str,
     project_number: &'static str,
     client: &'static str,
@@ -100,12 +100,12 @@ struct Labels {
     date: &'static str,
     issued_by: &'static str,
     /// The decimal separator of measured values in annotations.
-    separator: char,
+    pub separator: char,
     total: &'static str,
     language: &'static str,
 }
 
-fn labels(language: &str) -> Labels {
+pub(crate) fn labels(language: &str) -> Labels {
     if language.to_ascii_lowercase().starts_with("tr") {
         Labels {
             project: "Proje",
@@ -133,6 +133,24 @@ fn labels(language: &str) -> Labels {
             language: "en",
         }
     }
+}
+
+/// A text of a sheet or view as the person wrote it, kept next to its outline glyphs so that a
+/// file format with text entities (DXF) can write the characters instead of the outlines.
+#[derive(Debug, Clone)]
+pub(crate) struct Note {
+    /// The object the text belongs to.
+    pub source: ObjectId,
+    /// The characters; lines are separated by `\n`.
+    pub text: String,
+    /// The height in the units of `placement`.
+    pub height: f64,
+    /// Text space to the drawing: the origin is the anchor, rotation and position included.
+    pub placement: Transform2,
+    /// The horizontal anchor.
+    pub halign: HAlign,
+    /// The vertical anchor.
+    pub valign: VAlign,
 }
 
 pub(crate) fn ink(gray: f32, width: f64) -> Pen {
@@ -193,6 +211,7 @@ pub(crate) fn text_items(
     height: f64,
     at: (f64, f64),
     pen: Pen,
+    notes: &mut Vec<Note>,
 ) -> Result<Vec<Item>> {
     text_block(
         fonts,
@@ -201,6 +220,7 @@ pub(crate) fn text_items(
         height,
         (shift(at.0, at.1), HAlign::Left, VAlign::Baseline),
         pen,
+        notes,
     )
 }
 
@@ -213,6 +233,7 @@ pub(crate) fn text_block(
     height: f64,
     (placement, halign, valign): (Transform2, HAlign, VAlign),
     pen: Pen,
+    notes: &mut Vec<Note>,
 ) -> Result<Vec<Item>> {
     let paragraphs: Vec<Paragraph> = text
         .lines()
@@ -233,6 +254,18 @@ pub(crate) fn text_block(
     {
         return Ok(Vec::new());
     }
+    notes.push(Note {
+        source,
+        text: paragraphs
+            .iter()
+            .map(|p| p.runs.iter().map(|r| r.text.as_str()).collect::<String>())
+            .collect::<Vec<_>>()
+            .join("\n"),
+        height,
+        placement,
+        halign,
+        valign,
+    });
     let style = TextStyle {
         font: Some(BUNDLED_OUTLINE_FAMILY.to_owned()),
         ..TextStyle::default()
@@ -293,6 +326,7 @@ fn title_block(
     id: ObjectId,
     paper: &Sheet,
     l: &Labels,
+    notes: &mut Vec<Note>,
 ) -> Result<Vec<Item>> {
     let info = spatial::project(snapshot);
     let field = |at: usize| {
@@ -358,6 +392,7 @@ fn title_block(
             2.2,
             (x + 1.5, row_bottom + row - 3.4),
             label_pen,
+            notes,
         )?);
         items.extend(text_items(
             fonts,
@@ -366,6 +401,7 @@ fn title_block(
             height,
             (x + 1.5, row_bottom + 2.0),
             value_pen,
+            notes,
         )?);
     }
     Ok(items)
@@ -451,6 +487,41 @@ fn placed_item(p: &Primitive, to_sheet: &Transform2) -> Result<Option<Item>> {
     }))
 }
 
+/// The items of the view `view` drawn as `drawing`, mapped by `to_sheet` (`k` sheet units per
+/// view meter): its primitives and, for a plan view, its dimensions, notes and tags.
+pub(crate) fn view_items(
+    snapshot: &Snapshot,
+    fonts: &Fonts,
+    separator: char,
+    (view, drawing): (&Object, &ViewDrawing),
+    (to_sheet, k): (&Transform2, f64),
+    (notes, failed): (&mut Vec<Note>, &mut Vec<ObjectId>),
+) -> Result<Vec<Item>> {
+    let mut items = Vec::new();
+    for p in &drawing.primitives {
+        match placed_item(p, to_sheet) {
+            Ok(Some(item)) => items.push(item),
+            Ok(None) => {}
+            Err(_) => failed.push(p.source),
+        }
+    }
+    if spatial::type_of(snapshot, view.id).as_deref() == Some(types::PLAN_VIEW) {
+        items.extend(annotation_items(
+            snapshot,
+            fonts,
+            separator,
+            view.id,
+            to_sheet,
+            k,
+            (&mut *notes, &mut *failed),
+        )?);
+        items.extend(crate::sheet_items::marker_items(
+            snapshot, fonts, view.id, to_sheet, notes,
+        )?);
+    }
+    Ok(items)
+}
+
 /// Draws one viewport: the view's drawing at its scale, and its title line. `None` when the view
 /// draws nothing.
 fn viewport_items(
@@ -459,7 +530,7 @@ fn viewport_items(
     separator: char,
     placed: &Placed,
     cancel: &Cancel,
-    failed: &mut Vec<ObjectId>,
+    (notes, failed): (&mut Vec<Note>, &mut Vec<ObjectId>),
 ) -> Result<Option<Vec<Item>>> {
     let Some(view) = spatial::get(snapshot, placed.viewport.view) else {
         return Ok(None);
@@ -487,22 +558,14 @@ fn viewport_items(
         0.0,
         1.0,
     ));
-    let mut items = Vec::new();
-    for p in &drawing.primitives {
-        match placed_item(p, &to_sheet) {
-            Ok(Some(item)) => items.push(item),
-            Ok(None) => {}
-            Err(_) => failed.push(p.source),
-        }
-    }
-    if spatial::type_of(snapshot, view.id).as_deref() == Some(types::PLAN_VIEW) {
-        items.extend(annotation_items(
-            snapshot, fonts, separator, view.id, &to_sheet, k, failed,
-        )?);
-        items.extend(crate::sheet_items::marker_items(
-            snapshot, fonts, view.id, &to_sheet,
-        )?);
-    }
+    let mut items = view_items(
+        snapshot,
+        fonts,
+        separator,
+        (&*view, &drawing),
+        (&to_sheet, k),
+        (&mut *notes, &mut *failed),
+    )?;
     // The title line under the drawing: number, title, scale.
     let (left, right) = (
         placed.viewport.x - k * (hi[0] - lo[0]) / 2.0,
@@ -527,6 +590,7 @@ fn viewport_items(
         4.5,
         (left, base),
         ink(0.0, 0.1),
+        notes,
     )?);
     items.extend(text_items(
         fonts,
@@ -535,6 +599,7 @@ fn viewport_items(
         3.0,
         (left, base - 4.5),
         ink(0.2, 0.1),
+        notes,
     )?);
     items.push(line(
         source,
@@ -555,7 +620,7 @@ fn annotation_items(
     view: ObjectId,
     to_sheet: &Transform2,
     k: f64,
-    failed: &mut Vec<ObjectId>,
+    (out, failed): (&mut Vec<Note>, &mut Vec<ObjectId>),
 ) -> Result<Vec<Item>> {
     let notes = annotation::drawing(snapshot, view, separator);
     let mut items = Vec::new();
@@ -584,13 +649,20 @@ fn annotation_items(
             t.height * k,
             (placement, halign, valign),
             ink(gray, 0.1),
+            out,
         )?);
     }
     Ok(items)
 }
 
+/// A sheet as drawn: its plot stream, and the texts the stream has as outlines.
+pub(crate) struct Built {
+    pub stream: PlotStream,
+    pub notes: Vec<Note>,
+}
+
 /// The plot stream of one sheet: border, title block and viewports.
-fn sheet_stream(
+pub(crate) fn sheet_stream(
     snapshot: &Snapshot,
     fonts: &Fonts,
     id: ObjectId,
@@ -598,11 +670,19 @@ fn sheet_stream(
     l: &Labels,
     cancel: &Cancel,
     skipped: &mut usize,
-) -> Result<PlotStream> {
+) -> Result<Built> {
     let mut items = Vec::new();
     let mut failed = Vec::new();
+    let mut notes = Vec::new();
     for placed in sheet::viewports(snapshot, id) {
-        match viewport_items(snapshot, fonts, l.separator, &placed, cancel, &mut failed)? {
+        match viewport_items(
+            snapshot,
+            fonts,
+            l.separator,
+            &placed,
+            cancel,
+            (&mut notes, &mut failed),
+        )? {
             Some(more) => items.extend(more),
             None => *skipped += 1,
         }
@@ -613,6 +693,7 @@ fn sheet_stream(
         id,
         l.separator,
         (l.language, l.total),
+        &mut notes,
     )?);
     items.push(rectangle(
         id,
@@ -620,20 +701,23 @@ fn sheet_stream(
         (BORDER, paper.height - BORDER),
         ink(0.0, 0.5),
     )?);
-    items.extend(title_block(snapshot, fonts, id, paper, l)?);
+    items.extend(title_block(snapshot, fonts, id, paper, l, &mut notes)?);
     failed.sort();
     failed.dedup();
-    Ok(PlotStream {
-        width: paper.width,
-        height: paper.height,
-        paper_color: Color::WHITE,
-        area: [
-            Point2::new(0.0, 0.0),
-            Point2::new(paper.width, paper.height),
-        ],
-        clips: Vec::new(),
-        items,
-        failed,
+    Ok(Built {
+        stream: PlotStream {
+            width: paper.width,
+            height: paper.height,
+            paper_color: Color::WHITE,
+            area: [
+                Point2::new(0.0, 0.0),
+                Point2::new(paper.width, paper.height),
+            ],
+            clips: Vec::new(),
+            items,
+            failed,
+        },
+        notes,
     })
 }
 
@@ -669,7 +753,8 @@ pub fn preview(snapshot: &Snapshot, sheet: ObjectId, language: &str) -> Result<P
         &labels(language),
         &Cancel::new(),
         &mut skipped,
-    )?;
+    )?
+    .stream;
     let mut lines = Vec::new();
     for item in &stream.items {
         if let ItemKind::Stroke { curve, pieces, pen } = &item.kind {
@@ -834,15 +919,18 @@ pub fn publish_pdf(snapshot: &Snapshot, options: &PublishOptions) -> Result<Publ
     for object in &chosen {
         let paper =
             Sheet::from_values(&object.values).ok_or_else(|| Error::new(codes::PUBLISH_FAILED))?;
-        streams.push(sheet_stream(
-            snapshot,
-            &fonts,
-            object.id,
-            &paper,
-            &l,
-            &cancel,
-            &mut skipped,
-        )?);
+        streams.push(
+            sheet_stream(
+                snapshot,
+                &fonts,
+                object.id,
+                &paper,
+                &l,
+                &cancel,
+                &mut skipped,
+            )?
+            .stream,
+        );
         numbers.push(paper.number);
     }
     let project_name = spatial::project(snapshot)

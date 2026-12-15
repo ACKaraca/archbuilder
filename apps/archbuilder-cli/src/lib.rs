@@ -20,13 +20,17 @@
 //! length), and the `variables` list: each document variable with its identifier, data type,
 //! formula and value (derived), and `parameters`: the project parameters (`parameters`) and the
 //! value of each element and type with its source and formula (`values`, derived).
+//! `annotations`: each annotation of the plan views with its kind, state, anchors and measured
+//! lengths (derived).
 //! `family check` and `family publish` read and write `.archbfam` packages ([`family`]).
 //! `import-ifc <file.archb> <in.ifc>` reads an IFC file into a document ([`import`]) and prints the
 //! loss report. `export-ifc <file.archb> <out.ifc> [--timestamp ISO8601]` writes the document as an IFC4 file
 //! ([`export`]) and prints the loss report; the shared `run` also has the command
 //! `archbuilder.file.export_ifc`. `export-mesh <file.archb> <out.obj|stl|gltf|glb> [options]` writes
 //! the elements as a mesh ([`export::run_mesh`]) and prints the loss report. `publish-pdf <file.archb>
-//! <out.pdf> [--sheet NUMBER]... [--language tr|en]` writes the sheets as one PDF ([`export::run_publish`]).
+//! <out.pdf> [--sheet NUMBER]... [--language tr|en]` writes the sheets as one PDF ([`export::run_publish`]);
+//! `publish-dxf <file.archb> <out.dxf> (--sheet NUMBER | --view NAME) [--language tr|en]` writes one sheet
+//! (paper space) or one plan view (model space) as DXF ([`export::run_publish_dxf`]).
 //! `schedule <file.archb> [<name>] [--out <file.csv>]` lists the saved schedules or writes one as CSV
 //! ([`schedule`]). The shared `run` also has the commands `archbuilder.file.publish_pdf` and
 //! `archbuilder.schedule.export_csv`.
@@ -117,6 +121,9 @@ where
     if args.first().and_then(|a| a.to_str()) == Some("export-mesh") {
         return export::run_mesh(&args[1..], product, stdout, stderr);
     }
+    if args.first().and_then(|a| a.to_str()) == Some("publish-dxf") {
+        return export::run_publish_dxf(&args[1..], product, stdout, stderr);
+    }
     if args.first().and_then(|a| a.to_str()) == Some("publish-pdf") {
         return export::run_publish(&args[1..], product, stdout, stderr);
     }
@@ -145,6 +152,10 @@ where
         let _ = writeln!(
             stderr,
             "  export-mesh <file> <out.obj|stl|gltf|glb> [--format F] [--unit m|cm|mm|ft|in] [--element ID]... [--merge] [--no-materials]   write meshes; prints the loss report"
+        );
+        let _ = writeln!(
+            stderr,
+            "  publish-dxf <file> <out.dxf> (--sheet NUMBER | --view NAME) [--language tr|en]   write one sheet (paper space, mm) or one plan view (model space, m) as DXF with layers; prints the revision and checksum"
         );
         let _ = writeln!(
             stderr,
@@ -295,6 +306,42 @@ fn curtain_walls(args: &[OsString], product: &Product) -> Value {
         .unwrap_or_else(|_| Value::Array(Vec::new()))
 }
 
+/// The `annotations` list of `inspect`: every annotation with its plan view, kind, style, state
+/// (`resolved` or `orphaned`), offset, text, anchors (role, element, last known point) and the
+/// measured lengths of a resolved dimension, in meters (derived).
+fn annotations(args: &[OsString], product: &Product) -> Value {
+    use archbuilder_model::annotation::{self, Kind, State};
+    let Some(snapshot) = open_snapshot(args, product) else {
+        return Value::Array(Vec::new());
+    };
+    let views = archbuilder_model::spatial::objects(&snapshot, archbuilder_model::types::PLAN_VIEW);
+    let list = views
+        .iter()
+        .flat_map(|view| annotation::of_view(&snapshot, view.id))
+        .map(|e| {
+            let a = &e.annotation;
+            let orphaned = e.state(&snapshot) == State::Orphaned;
+            serde_json::json!({
+                "id": e.id.to_string(),
+                "view": e.view.to_string(),
+                "kind": a.kind.name(),
+                "style": (a.kind == Kind::Dimension).then(|| a.style.name()),
+                "state": if orphaned { "orphaned" } else { "resolved" },
+                "offset": (a.kind == Kind::Dimension).then_some(a.offset),
+                "text": a.text,
+                "position": a.position,
+                "anchors": a.anchors.iter().map(|x| serde_json::json!({
+                    "role": x.role.name(),
+                    "object": x.object.map(|o| o.to_string()),
+                    "at": x.at,
+                })).collect::<Vec<_>>(),
+                "measured": annotation::measured(&snapshot, a),
+            })
+        })
+        .collect::<Vec<_>>();
+    Value::Array(list)
+}
+
 /// The shared `inspect`, with the `walls` list added to its JSON line.
 fn inspect<R, W, E>(
     args: Vec<OsString>,
@@ -318,6 +365,7 @@ where
     let curtains = curtain_walls(&args, product);
     let variables = variables(&args, product);
     let parameters = parameters(&args, product);
+    let annotations = annotations(&args, product);
     let mut out = Vec::new();
     let exit = headless::run_with_setup(args, product, None, Some(setup), stdin, &mut out, stderr);
     let text = String::from_utf8_lossy(&out);
@@ -343,6 +391,7 @@ where
         map.insert("curtain_walls".into(), curtains);
         map.insert("variables".into(), variables);
         map.insert("parameters".into(), parameters);
+        map.insert("annotations".into(), annotations);
         map.insert("floors".into(), floors.into());
         map.insert("rooms".into(), rooms.into());
         map.insert("stairs".into(), stairs.into());

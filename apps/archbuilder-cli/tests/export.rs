@@ -246,3 +246,96 @@ fn publish_pdf_writes_the_same_file_as_the_command() {
     assert_ne!(exit, Exit::Success);
     std::fs::remove_dir_all(&dir).unwrap();
 }
+
+#[test]
+fn publish_dxf_writes_the_same_file_as_the_command() {
+    let dir = std::env::temp_dir().join(format!("archbuilder-cli-dxf-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let file = dir.join("house.archb");
+    let (file, dir_text) = (file.to_str().unwrap(), dir.to_str().unwrap());
+    let run = |create: bool, command: &str, params: Value| {
+        let params = params.to_string();
+        let mut args = vec![
+            "run",
+            file,
+            "--save",
+            "--allow-edit",
+            "--write-root",
+            dir_text,
+        ];
+        if create {
+            args.push("--create");
+        }
+        args.extend(["--command", command, "--params", &params]);
+        assert_eq!(cli(&args).0, Exit::Success);
+    };
+    run(true, "archbuilder.project.new", json!({}));
+    run(
+        false,
+        "archbuilder.wall.create",
+        json!({"start": [0.0, 0.0], "end": [10.0, 0.0]}),
+    );
+    let made = json!({"number": "A-101", "name": "Zemin Kat Planı"}).to_string();
+    let (exit, created) = cli(&[
+        "run",
+        file,
+        "--save",
+        "--allow-edit",
+        "--write-root",
+        dir_text,
+        "--command",
+        "archbuilder.sheet.create",
+        "--params",
+        &made,
+    ]);
+    assert_eq!(exit, Exit::Success);
+    let out = dir.join("a-101.dxf");
+    let (exit, done) = cli(&[
+        "publish-dxf",
+        file,
+        out.to_str().unwrap(),
+        "--sheet",
+        "A-101",
+        "--language",
+        "tr",
+    ]);
+    assert_eq!(exit, Exit::Success);
+    let bytes = std::fs::read(&out).unwrap();
+    assert!(
+        String::from_utf8(bytes.clone())
+            .unwrap()
+            .contains("Zemin Kat Planı")
+    );
+    assert_eq!(done["bytes"], bytes.len());
+    assert_eq!(done["sheets"], json!(["A-101"]));
+
+    // The command writes the same bytes inside its write root.
+    let sheet = created["value"]["sheet"].clone();
+    assert!(sheet.is_string(), "{created}");
+    let again = dir.join("again.dxf");
+    let params =
+        json!({"path": again.to_str().unwrap(), "sheet": sheet, "language": "tr"}).to_string();
+    let (exit, _) = cli(&[
+        "run",
+        file,
+        "--allow-edit",
+        "--write-root",
+        dir_text,
+        "--command",
+        "archbuilder.file.publish_dxf",
+        "--params",
+        &params,
+    ]);
+    assert_eq!(exit, Exit::Success);
+    assert_eq!(std::fs::read(&again).unwrap(), bytes);
+
+    // Both, neither or an unknown sheet are usage errors.
+    let o = out.to_str().unwrap();
+    assert_ne!(cli(&["publish-dxf", file, o]).0, Exit::Success);
+    assert_ne!(
+        cli(&["publish-dxf", file, o, "--sheet", "Z-9"]).0,
+        Exit::Success
+    );
+    std::fs::remove_dir_all(&dir).unwrap();
+}
