@@ -50,6 +50,13 @@ const NEW: [(Category, Message); 4] = [
         },
     ),
 ];
+const TABLE: Message = Message {
+    message_id: "ab-schedules-table",
+};
+/// The size of the table window and the width of the dock column left of the viewport, in points.
+const WINDOW_WIDTH: f32 = 760.0;
+const WINDOW_HEIGHT: f32 = 320.0;
+const LEFT_COLUMN: f32 = 330.0;
 const TOTAL: Message = Message {
     message_id: "ab-schedules-total",
 };
@@ -333,6 +340,10 @@ impl TableSource for Shown {
 pub struct SchedulePanel {
     /// The schedule chosen in the panel.
     chosen: Option<ObjectId>,
+    /// The schedule the table window was last opened for.
+    windowed: Option<ObjectId>,
+    /// Whether the table window is open: it opens when another schedule is chosen.
+    window_open: bool,
     view: TableView,
     /// The row the elements of which were last selected.
     row: Option<usize>,
@@ -425,9 +436,36 @@ impl Panel for SchedulePanel {
         let Some(id) = self.chosen else {
             return;
         };
+        // The table is in a window of its own, which can be dragged larger: the strip the panel
+        // docks in is only a few rows high.
+        if self.windowed != Some(id) {
+            self.windowed = Some(id);
+            self.window_open = true;
+        }
+        ui.toggle_value(&mut self.window_open, say(cx.localize, TABLE.message_id));
+        let Some(title) = all.iter().find(|s| s.id == id).map(|s| s.name.clone()) else {
+            return;
+        };
+        let mut open = self.window_open;
+        egui::Window::new(title)
+            .open(&mut open)
+            .resizable(true)
+            .default_size(egui::Vec2::new(WINDOW_WIDTH, WINDOW_HEIGHT))
+            // Above the strip that holds the panel, clear of the left column.
+            .default_pos(
+                ui.max_rect().left_top() + egui::Vec2::new(LEFT_COLUMN, -WINDOW_HEIGHT - 40.0),
+            )
+            .show(ui.ctx(), |ui| self.table(ui, cx, &snapshot, id));
+        self.window_open = open;
+    }
+}
+
+impl SchedulePanel {
+    /// The table of the schedule `id`, editable in place.
+    fn table(&mut self, ui: &mut Ui, cx: &mut PanelContext<'_>, snapshot: &Snapshot, id: ObjectId) {
         let localize = cx.localize;
         let language = cx.language.to_owned();
-        let Some(shown) = self.shown(&snapshot, id, localize) else {
+        let Some(shown) = self.shown(snapshot, id, localize) else {
             return;
         };
         let totals = shown.table.total.count;

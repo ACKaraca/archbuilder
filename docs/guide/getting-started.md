@@ -122,7 +122,7 @@ joins the Views in the Project browser; click it to open it.
 ## 11. A door schedule
 
 Open the **Schedules** tab at the bottom and press **Door Schedule**. The table lists each door with
-its Mark, Type, Width and Height, and the schedule joins the Project browser under Schedules. The
+its Mark, Type, Width and Height in a window you can move and resize (the **Table** button of the tab shows it again after it was closed), and the schedule joins the Project browser under Schedules. The
 same tab has Window Schedule, Room Schedule and Wall Schedule. Typed:
 `archbuilder.schedule.create`.
 

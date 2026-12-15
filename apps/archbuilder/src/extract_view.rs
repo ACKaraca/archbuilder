@@ -23,7 +23,7 @@ use arc_doc::{Object, Snapshot};
 use arc_draft::display::{Primitive, Shape};
 use arc_draft::linetype::{DashOptions, Dashes, Element, Pattern, dashes};
 use arc_draft::types::ElementKind;
-use arc_gpu::draft::{DraftOptions, PAINT_BACKGROUND, Widths, extract_primitives};
+use arc_gpu::draft::DraftOptions;
 use arc_gpu::{Extraction, RenderItem};
 use arc_view::{ViewResult, VisibilityClass};
 use archbuilder_model::plan;
@@ -232,15 +232,8 @@ pub fn extract_view(snapshot: &Snapshot, object: &Object, cancel: &Cancel) -> Re
         lineweight_px_per_mm: PX_PER_MM,
         ..DraftOptions::default()
     };
-    let mut extraction = extract_primitives(
-        snapshot,
-        &primitives,
-        Widths::Screen,
-        PAINT_BACKGROUND,
-        None,
-        &options,
-    )?
-    .extraction;
+    let mut extraction =
+        crate::extract_model_view::extract_tolerant(snapshot, &primitives, &options)?;
     for item in &mut extraction.items {
         match item {
             RenderItem::Mesh(m) => m.origin.z += built.level,

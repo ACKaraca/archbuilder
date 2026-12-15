@@ -1079,10 +1079,11 @@ pub struct PublishParams {
     /// The file to write, inside the session's write roots.
     #[schemars(length(min = 1, max = 4095))]
     pub path: String,
-    /// The sheets to publish, in page order; every sheet in number order by default.
+    /// The sheets to publish, in page order, each by number, name or identifier; every sheet in
+    /// number order by default.
     #[serde(default)]
     #[schemars(length(max = 10000))]
-    pub sheets: Option<Vec<IdParam>>,
+    pub sheets: Option<Vec<String>>,
     /// The language of the title block labels (`tr` or `en`); the interface language by default.
     #[serde(default)]
     #[schemars(length(max = 16))]
@@ -1125,10 +1126,18 @@ fn publish_command(ctx: &mut Context<'_>, p: PublishParams) -> Result<PublishedP
             .and_then(|v| v.as_str().map(str::to_owned))
             .unwrap_or_default()
     });
+    let sheets = p
+        .sheets
+        .map(|names| {
+            names
+                .iter()
+                .map(|n| sheet::find(ctx.snapshot(), n))
+                .collect::<Option<Vec<_>>>()
+                .ok_or_else(|| Error::new(codes::PUBLISH_SHEET_UNKNOWN))
+        })
+        .transpose()?;
     let options = PublishOptions {
-        sheets: p
-            .sheets
-            .map(|s| s.into_iter().map(|IdParam(id)| id).collect()),
+        sheets,
         language,
         limits: *ctx.limits(),
     };

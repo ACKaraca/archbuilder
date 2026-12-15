@@ -961,6 +961,7 @@ ab-schedules-new-windows = Window Schedule
 ab-schedules-new-rooms = Room Schedule
 ab-schedules-new-walls = Wall Schedule
 ab-schedules-total = Elements
+ab-schedules-table = Table
 ab-schedule-col-mark = Mark
 ab-schedule-col-type = Type
 ab-schedule-col-width = Width
