@@ -20,12 +20,14 @@
 //! [`project_parameter`]: `archbuilder.parameter.create`, `update`, `rename`, `delete`, `set` and
 //! `list` (project parameters and their values); [`audit`]:
 //! `archbuilder.model.audit`, `archbuilder.model.audit.repair` and `archbuilder.model.performance`
-//! (model health).
+//! (model health); [`annotation`]: `archbuilder.annotation.dimension`, `wall_dimension`, `text`,
+//! `tag`, `tag_all`, `set`, `reattach` and `delete` (the detail layer of plan views).
 //! Every change reaches a document through one of them, in one
 //! transaction, with the model's validation rules applied.
 //!
 //! No function in this crate panics.
 
+pub mod annotation;
 pub mod audit;
 pub mod ceiling;
 pub mod circulation;
@@ -186,6 +188,7 @@ pub fn registry() -> Result<Registry> {
     element_type::register(&mut registry)?;
     curtain::register(&mut registry)?;
     view::register(&mut registry)?;
+    annotation::register(&mut registry)?;
     model_view::register(&mut registry)?;
     selection::register(&mut registry)?;
     schedule::register(&mut registry)?;

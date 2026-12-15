@@ -1,0 +1,1004 @@
+//! The annotations of a plan view's detail layer: dimensions (aligned and linear, with chains),
+//! text notes with an optional leader, and tags of doors and windows.
+//!
+//! An annotation is a record owned by the plan view it is drawn in (`archbuilder.annotation`); it
+//! never changes the model. It stores authored data only: its anchors (an element and a role, or a
+//! free point of the view), the offset of the dimension line, replacement text, the text of a note.
+//! Everything drawn is derived: every anchor is resolved against the current geometry each time
+//! ([`resolve`]) and the value of a dimension is measured from the resolved points, so a dimension
+//! follows its walls when they move.
+//!
+//! An anchor refers to its element through a reference that clears when the element is deleted.
+//! An anchor whose element is gone, or whose element no longer has the geometry the role names, is
+//! unresolved and the annotation is orphaned ([`state`]): it keeps drawing at the last known
+//! positions of its anchors with its value shown as unavailable, it is listed in the warnings
+//! register, and nothing rebinds it by proximity; the command `archbuilder.annotation.reattach`
+//! picks a new anchor explicitly. Undoing the change that orphaned it restores the reference.
+//!
+//! [`drawing`] is the headless output of a plan view's annotations: strokes, fills and texts in
+//! the plan's model coordinates, sized from the view's scale, for the viewport and for sheets.
+
+use std::sync::Arc;
+
+use arc_base::math::{Point2, Vector2};
+use arc_base::{Dimension, ObjectId, Quantity, Tolerance};
+use arc_doc::{
+    Bound, Cardinality, EnumVariant, FieldDecl, Object, OnDelete, Snapshot, TypeKey, Value,
+    ValueType,
+};
+use arc_draft::annotation::{Arrow, Drawn, Part, angle_of, direction, perp, unit};
+use arc_draft::dimension::{self, Definition, Sizes, ToleranceText};
+use arc_draft::leader::leader_geometry;
+use arc_geom::{Curve2, Polyline2};
+
+use crate::insert::Insert;
+use crate::types::{
+    self, ANNOTATION, DOOR, ELEMENTS, GRID, PLAN_VIEW, WALL, WINDOW, annotation as f,
+};
+use crate::view::PlanView;
+use crate::wall::Wall;
+use crate::{datum, spatial};
+
+/// The most anchors of one annotation (the points of a dimension chain).
+pub const MAX_ANCHORS: usize = 64;
+/// The most annotations of one plan view that are read.
+pub const MAX_PER_VIEW: usize = 10_000;
+/// The longest text of an annotation, in bytes.
+pub const MAX_TEXT: u64 = 4_000;
+/// The range of lengths an annotation stores, in meters.
+pub const COORDINATE_RANGE: (f64, f64) = (-100_000.0, 100_000.0);
+/// The range of the offset of a dimension line, in meters.
+pub const OFFSET_RANGE: (f64, f64) = (-1_000.0, 1_000.0);
+/// The range of the wrap width of a note, in meters.
+pub const WRAP_RANGE: (f64, f64) = (0.01, 1_000.0);
+/// The offset of a new dimension line from the measured points, in meters.
+pub const DEFAULT_OFFSET: f64 = 1.0;
+
+/// The size of what is drawn, in millimeters on paper (a view of scale 1:100 draws a text of
+/// 2.5 mm as 0.25 m).
+pub mod paper {
+    /// The text height.
+    pub const TEXT: f64 = 2.5;
+    /// The arrowhead.
+    pub const ARROW: f64 = 2.0;
+    /// The gap around a dimension text.
+    pub const GAP: f64 = 0.8;
+    /// The gap between a measured point and its extension line.
+    pub const EXTENSION_OFFSET: f64 = 1.5;
+    /// How far an extension line passes the dimension line.
+    pub const EXTENSION_BEYOND: f64 = 2.0;
+}
+
+/// The text a dimension shows for a value that cannot be measured (an orphaned annotation).
+pub const UNAVAILABLE: &str = "?";
+
+coded! {
+    /// What an annotation is.
+    Kind {
+        /// A dimension between two or more anchors; more than two make a chain.
+        #[default]
+        Dimension = 0, "dimension";
+        /// A text note, optionally with a leader to its first anchor.
+        Text = 1, "text";
+        /// A tag that reads the mark and type of the door or window it is anchored to.
+        Tag = 2, "tag";
+    }
+}
+
+coded! {
+    /// How a dimension is measured.
+    Style {
+        /// Along the line from the first to the last anchor.
+        #[default]
+        Aligned = 0, "aligned";
+        /// Along a given direction (the rotation).
+        Linear = 1, "linear";
+    }
+}
+
+coded! {
+    /// What an anchor is on its element.
+    Role {
+        /// No element: the point is a coordinate of the view.
+        #[default]
+        Free = 0, "free";
+        /// The start of a wall's location line.
+        Start = 1, "start";
+        /// The end of a wall's location line.
+        End = 2, "end";
+        /// The left face of a wall at its start (left of the direction from start to end).
+        FaceLeftStart = 3, "face_left_start";
+        /// The right face of a wall at its start.
+        FaceRightStart = 4, "face_right_start";
+        /// The left face of a wall at its end.
+        FaceLeftEnd = 5, "face_left_end";
+        /// The right face of a wall at its end.
+        FaceRightEnd = 6, "face_right_end";
+        /// The insertion point of a door, window or opening: its center in its host wall.
+        Insertion = 7, "insertion";
+        /// Where the location line of the wall `object` crosses that of the wall `other`.
+        Crossing = 8, "crossing";
+        /// The start of a grid line.
+        GridStart = 9, "grid_start";
+        /// The end of a grid line.
+        GridEnd = 10, "grid_end";
+    }
+}
+
+/// One anchor of an annotation.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct Anchor {
+    /// What it is on its element.
+    pub role: Role,
+    /// The element; `None` for a free point, and for an anchor whose element was deleted.
+    pub object: Option<ObjectId>,
+    /// The second element of a [`Role::Crossing`].
+    pub other: Option<ObjectId>,
+    /// A free point, else the position the anchor had when it was made or last reattached.
+    pub at: [f64; 2],
+}
+
+impl Anchor {
+    /// A free point of the view.
+    #[must_use]
+    pub fn free(at: [f64; 2]) -> Self {
+        Self {
+            at,
+            ..Self::default()
+        }
+    }
+
+    /// The anchor `role` of `object`, with `at` as the position it has now.
+    #[must_use]
+    pub fn on(role: Role, object: ObjectId, at: [f64; 2]) -> Self {
+        Self {
+            role,
+            object: Some(object),
+            other: None,
+            at,
+        }
+    }
+
+    /// The stored record.
+    #[must_use]
+    pub fn value(&self) -> Value {
+        Value::Record(vec![
+            Some(Value::Enum(self.role.code())),
+            self.object.map(Value::Reference),
+            self.other.map(Value::Reference),
+            Some(types::length(self.at[0])),
+            Some(types::length(self.at[1])),
+        ])
+    }
+
+    /// The anchor of a stored record.
+    #[must_use]
+    pub fn of_value(value: &Value) -> Option<Self> {
+        use f::anchor as a;
+        let Value::Record(r) = value else {
+            return None;
+        };
+        let reference = |at: usize| match r.get(at) {
+            Some(Some(Value::Reference(id))) => Some(*id),
+            _ => None,
+        };
+        Some(Self {
+            role: match r.get(a::ROLE) {
+                Some(Some(Value::Enum(c))) => Role::from_code(*c),
+                _ => Role::Free,
+            },
+            object: reference(a::OBJECT),
+            other: reference(a::OTHER),
+            at: [types::meters(r, a::X)?, types::meters(r, a::Y)?],
+        })
+    }
+}
+
+/// The authored data of an annotation, lengths in meters.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Annotation {
+    /// What it is.
+    pub kind: Kind,
+    /// The anchors: two or more for a dimension, at most one for a note, one for a tag.
+    pub anchors: Vec<Anchor>,
+    /// How a dimension is measured.
+    pub style: Style,
+    /// The direction of a linear dimension.
+    pub rotation: f64,
+    /// How far the dimension line lies to the left of the line from the first to the last point.
+    pub offset: f64,
+    /// A dimension's replacement text (`{}` stands for the measured value) or a note's text.
+    pub text: Option<String>,
+    /// The width a note wraps at.
+    pub wrap: Option<f64>,
+    /// A note's position (the top left of its text), or a tag's offset from its anchor.
+    pub position: Option<[f64; 2]>,
+    /// Whether a note draws a leader to its first anchor.
+    pub leader: bool,
+}
+
+impl Annotation {
+    /// A dimension through `anchors`.
+    #[must_use]
+    pub fn dimension(anchors: Vec<Anchor>, style: Style, offset: f64) -> Self {
+        Self {
+            kind: Kind::Dimension,
+            anchors,
+            style,
+            rotation: 0.0,
+            offset,
+            text: None,
+            wrap: None,
+            position: None,
+            leader: false,
+        }
+    }
+
+    /// The annotation of a record's field values; `None` when it is not one.
+    #[must_use]
+    pub fn from_values(values: &[Option<Value>]) -> Option<Self> {
+        let anchors = match values.get(f::ANCHORS) {
+            Some(Some(Value::List(items))) => items
+                .iter()
+                .take(MAX_ANCHORS)
+                .filter_map(Anchor::of_value)
+                .collect(),
+            _ => Vec::new(),
+        };
+        let position = match (types::meters(values, f::X), types::meters(values, f::Y)) {
+            (Some(x), Some(y)) => Some([x, y]),
+            _ => None,
+        };
+        Some(Self {
+            kind: Kind::of_field(values, f::KIND),
+            anchors,
+            style: Style::of_field(values, f::STYLE),
+            rotation: match values.get(f::ROTATION) {
+                Some(Some(Value::Quantity(q))) => q.value(),
+                _ => 0.0,
+            },
+            offset: types::meters(values, f::OFFSET).unwrap_or(0.0),
+            text: types::text(values, f::TEXT).map(str::to_owned),
+            wrap: types::meters(values, f::WRAP),
+            position,
+            leader: matches!(values.get(f::LEADER), Some(Some(Value::Bool(true)))),
+        })
+    }
+
+    /// The record's field values.
+    #[must_use]
+    pub fn values(&self) -> Vec<Option<Value>> {
+        let length = |v: Option<f64>| v.map(types::length);
+        vec![
+            Some(Value::Enum(self.kind.code())),
+            Some(Value::List(
+                self.anchors.iter().map(Anchor::value).collect(),
+            )),
+            Some(Value::Enum(self.style.code())),
+            Some(Value::Quantity(Quantity::new(
+                self.rotation,
+                Dimension::ANGLE,
+            ))),
+            Some(types::length(self.offset)),
+            self.text.clone().map(Value::String),
+            length(self.wrap),
+            length(self.position.map(|p| p[0])),
+            length(self.position.map(|p| p[1])),
+            Some(Value::Bool(self.leader)),
+        ]
+    }
+}
+
+/// The declaration of the record's fields.
+pub(crate) fn fields() -> Vec<FieldDecl> {
+    let mut element = types::reference_to(ELEMENTS[0]);
+    element.targets = ELEMENTS
+        .iter()
+        .filter_map(|k| TypeKey::new(*k).ok())
+        .collect();
+    element.rule.on_delete = OnDelete::Clear;
+    element.rule.cardinality = Cardinality::Optional;
+    let variants = |names: Vec<(&'static str, u32)>| {
+        ValueType::Enum(
+            names
+                .into_iter()
+                .map(|(n, c)| EnumVariant::new(n, c))
+                .collect(),
+        )
+    };
+    let anchor = ValueType::Record(vec![
+        FieldDecl::new(
+            "role",
+            variants(Role::ALL.iter().map(|r| (r.name(), r.code())).collect()),
+        )
+        .with_default(Value::Enum(Role::Free.code())),
+        FieldDecl::new("object", ValueType::Reference(element.clone())).optional(),
+        FieldDecl::new("other", ValueType::Reference(element)).optional(),
+        types::length_field("x", Some(types::real(COORDINATE_RANGE))),
+        types::length_field("y", Some(types::real(COORDINATE_RANGE))),
+    ]);
+    let optional_length = |name: &str, range: (f64, f64)| {
+        FieldDecl::new(name, ValueType::Quantity(Dimension::LENGTH))
+            .optional()
+            .with_bound(types::real(range))
+            .in_aspect("geometry")
+    };
+    vec![
+        FieldDecl::new(
+            "kind",
+            variants(Kind::ALL.iter().map(|k| (k.name(), k.code())).collect()),
+        )
+        .with_default(Value::Enum(Kind::Dimension.code()))
+        .in_aspect("identity"),
+        FieldDecl::new("anchors", ValueType::List(Box::new(anchor)))
+            .with_bound(Bound::Length {
+                max: MAX_ANCHORS as u64,
+            })
+            .optional()
+            .in_aspect("geometry"),
+        FieldDecl::new(
+            "style",
+            variants(Style::ALL.iter().map(|s| (s.name(), s.code())).collect()),
+        )
+        .with_default(Value::Enum(Style::Aligned.code()))
+        .in_aspect("graphics"),
+        FieldDecl::new("rotation", ValueType::Quantity(Dimension::ANGLE))
+            .with_default(Value::Quantity(Quantity::new(0.0, Dimension::ANGLE)))
+            .with_bound(types::real((-1000.0, 1000.0)))
+            .in_aspect("geometry"),
+        types::length_field("offset", Some(types::real(OFFSET_RANGE))),
+        FieldDecl::new("text", ValueType::String)
+            .optional()
+            .with_bound(Bound::Length { max: MAX_TEXT })
+            .in_aspect("identity"),
+        optional_length("wrap", WRAP_RANGE),
+        optional_length("x", COORDINATE_RANGE),
+        optional_length("y", COORDINATE_RANGE),
+        FieldDecl::new("leader", ValueType::Bool)
+            .with_default(Value::Bool(false))
+            .in_aspect("graphics"),
+    ]
+}
+
+// ----- resolution ----------------------------------------------------------------------------
+
+fn corner(p: [f64; 2], u: [f64; 2], side: f64) -> [f64; 2] {
+    [p[0] - u[1] * side, p[1] + u[0] * side]
+}
+
+/// The point where the infinite lines through `a` and `b` cross; `None` when they are parallel.
+fn line_cross(a: [[f64; 2]; 2], b: [[f64; 2]; 2]) -> Option<[f64; 2]> {
+    let r = [a[1][0] - a[0][0], a[1][1] - a[0][1]];
+    let s = [b[1][0] - b[0][0], b[1][1] - b[0][1]];
+    let denominator = r[0] * s[1] - r[1] * s[0];
+    if denominator.abs() < 1.0e-12 {
+        return None;
+    }
+    let d = [b[0][0] - a[0][0], b[0][1] - a[0][1]];
+    let t = (d[0] * s[1] - d[1] * s[0]) / denominator;
+    Some([a[0][0] + r[0] * t, a[0][1] + r[1] * t])
+}
+
+fn wall_of(snapshot: &Snapshot, id: ObjectId) -> Option<(Arc<Object>, Wall)> {
+    let object = spatial::get(snapshot, id)?;
+    if spatial::type_of(snapshot, id).as_deref() != Some(WALL) {
+        return None;
+    }
+    let wall = Wall::from_values(&object.values)?;
+    Some((object, wall))
+}
+
+/// The point `anchor` is at now, from the current geometry of its element; `None` when it does not
+/// resolve: the element is gone, is not of the kind the role needs, or has no such geometry.
+#[must_use]
+pub fn resolve(snapshot: &Snapshot, anchor: &Anchor) -> Option<[f64; 2]> {
+    if anchor.role == Role::Free {
+        return Some(anchor.at);
+    }
+    let id = anchor.object?;
+    let key = spatial::type_of(snapshot, id)?;
+    match anchor.role {
+        Role::Free => Some(anchor.at),
+        Role::Start
+        | Role::End
+        | Role::FaceLeftStart
+        | Role::FaceRightStart
+        | Role::FaceLeftEnd
+        | Role::FaceRightEnd => {
+            let (_, wall) = wall_of(snapshot, id)?;
+            let at_end = matches!(
+                anchor.role,
+                Role::End | Role::FaceLeftEnd | Role::FaceRightEnd
+            );
+            let length = wall.length();
+            let d = if at_end { length } else { 0.0 };
+            let p = wall.point_at(d);
+            let (low, high) = wall.extent();
+            let side = match anchor.role {
+                Role::FaceLeftStart | Role::FaceLeftEnd => high,
+                Role::FaceRightStart | Role::FaceRightEnd => low,
+                _ => 0.0,
+            };
+            Some(corner(p, wall.tangent_at(d), side))
+        }
+        Role::Insertion => {
+            if !matches!(
+                key.as_str(),
+                DOOR | WINDOW | types::WALL_OPENING | types::FAMILY_INSERT
+            ) {
+                return None;
+            }
+            let object = spatial::get(snapshot, id)?;
+            let (_, wall) = wall_of(snapshot, object.header.owner?)?;
+            let item = Insert::of(snapshot, &object)?;
+            Some(wall.point_at(item.distance))
+        }
+        Role::Crossing => {
+            let (_, wall) = wall_of(snapshot, id)?;
+            let (_, host) = wall_of(snapshot, anchor.other?)?;
+            line_cross([wall.start, wall.end], [host.start, host.end])
+        }
+        Role::GridStart | Role::GridEnd => {
+            if key != GRID {
+                return None;
+            }
+            let grid = datum::Grid::from_values(&spatial::get(snapshot, id)?.values)?;
+            Some(if anchor.role == Role::GridStart {
+                grid.start
+            } else {
+                grid.end
+            })
+        }
+    }
+}
+
+/// Whether the annotation's anchors all resolve.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum State {
+    /// Every anchor resolves.
+    Resolved,
+    /// An anchor does not resolve (its element was deleted or no longer has the geometry).
+    Orphaned,
+}
+
+/// The state of `annotation` now.
+#[must_use]
+pub fn state(snapshot: &Snapshot, annotation: &Annotation) -> State {
+    if annotation
+        .anchors
+        .iter()
+        .all(|a| resolve(snapshot, a).is_some())
+    {
+        State::Resolved
+    } else {
+        State::Orphaned
+    }
+}
+
+/// An annotation of the document with its identifier and the plan view that holds it.
+#[derive(Debug, Clone)]
+pub struct Entry {
+    /// The annotation record.
+    pub id: ObjectId,
+    /// The plan view.
+    pub view: ObjectId,
+    /// Its authored data.
+    pub annotation: Annotation,
+}
+
+impl Entry {
+    /// The state of the entry now.
+    #[must_use]
+    pub fn state(&self, snapshot: &Snapshot) -> State {
+        state(snapshot, &self.annotation)
+    }
+}
+
+/// The annotations of the plan view `view`, in identifier order.
+#[must_use]
+pub fn of_view(snapshot: &Snapshot, view: ObjectId) -> Vec<Entry> {
+    spatial::children(snapshot, ANNOTATION, view)
+        .into_iter()
+        .take(MAX_PER_VIEW)
+        .filter_map(|o| {
+            Some(Entry {
+                id: o.id,
+                view,
+                annotation: Annotation::from_values(&o.values)?,
+            })
+        })
+        .collect()
+}
+
+/// The orphaned annotations of the document, in identifier order.
+#[must_use]
+pub fn orphans(snapshot: &Snapshot) -> Vec<Entry> {
+    spatial::objects(snapshot, ANNOTATION)
+        .into_iter()
+        .filter_map(|o| {
+            Some(Entry {
+                id: o.id,
+                view: o.header.owner?,
+                annotation: Annotation::from_values(&o.values)?,
+            })
+        })
+        .filter(|e| e.state(snapshot) == State::Orphaned)
+        .collect()
+}
+
+/// The identifiers of the annotations and the elements of `ids`, for a command that must not mix
+/// them: `(annotations, others)`.
+#[must_use]
+pub fn split(snapshot: &Snapshot, ids: &[ObjectId]) -> (Vec<ObjectId>, Vec<ObjectId>) {
+    ids.iter()
+        .copied()
+        .partition(|id| spatial::type_of(snapshot, *id).as_deref() == Some(ANNOTATION))
+}
+
+// ----- the chain of a wall -------------------------------------------------------------------
+
+/// The anchors of a dimension chain along `wall`, in order from its start to its end: the start,
+/// the doors, windows and openings it hosts (their insertion points, when `openings`), the walls
+/// whose location lines cross it (when `walls`) and the end. `None` when `wall` is not a straight
+/// wall.
+#[must_use]
+pub fn wall_chain(
+    snapshot: &Snapshot,
+    wall: ObjectId,
+    openings: bool,
+    walls: bool,
+) -> Option<Vec<Anchor>> {
+    let (object, host) = wall_of(snapshot, wall)?;
+    if host.is_arc() {
+        return None;
+    }
+    let length = host.length();
+    let u = host.tangent_at(0.0);
+    let along = |p: [f64; 2]| (p[0] - host.start[0]) * u[0] + (p[1] - host.start[1]) * u[1];
+    let mut found: Vec<(f64, Anchor)> = vec![
+        (0.0, Anchor::on(Role::Start, wall, host.start)),
+        (length, Anchor::on(Role::End, wall, host.end)),
+    ];
+    if openings {
+        for (item, insert) in crate::insert::hosted(snapshot, wall) {
+            if insert.distance > 0.0 && insert.distance < length {
+                found.push((
+                    insert.distance,
+                    Anchor::on(Role::Insertion, item.id, host.point_at(insert.distance)),
+                ));
+            }
+        }
+    }
+    if walls && let Some(storey) = object.header.owner {
+        for other in spatial::children(snapshot, WALL, storey) {
+            if other.id == wall {
+                continue;
+            }
+            let Some(w) = Wall::from_values(&other.values) else {
+                continue;
+            };
+            if w.is_arc() {
+                continue;
+            }
+            let Some(p) = line_cross([host.start, host.end], [w.start, w.end]) else {
+                continue;
+            };
+            let d = along(p);
+            // The crossing is on this wall, and the other wall reaches the line (its body may
+            // stop at the face of this one).
+            let reach = (host.thickness + w.thickness) / 2.0 + 0.01;
+            if d > 1.0e-6 && d < length - 1.0e-6 && distance_to_segment(p, w.start, w.end) <= reach
+            {
+                let mut anchor = Anchor::on(Role::Crossing, other.id, p);
+                anchor.other = Some(wall);
+                found.push((d, anchor));
+            }
+        }
+    }
+    found.sort_by(|a, b| a.0.total_cmp(&b.0));
+    // Two things at one place measure nothing between them: the first stays.
+    let mut anchors: Vec<(f64, Anchor)> = Vec::with_capacity(found.len());
+    for (d, a) in found {
+        if anchors.last().is_none_or(|(last, _)| d - last > 1.0e-6) {
+            anchors.push((d, a));
+        }
+    }
+    Some(anchors.into_iter().map(|(_, a)| a).collect())
+}
+
+fn distance_to_segment(p: [f64; 2], a: [f64; 2], b: [f64; 2]) -> f64 {
+    let d = [b[0] - a[0], b[1] - a[1]];
+    let l2 = d[0] * d[0] + d[1] * d[1];
+    let t = if l2 > 0.0 {
+        (((p[0] - a[0]) * d[0] + (p[1] - a[1]) * d[1]) / l2).clamp(0.0, 1.0)
+    } else {
+        0.0
+    };
+    (p[0] - a[0] - d[0] * t).hypot(p[1] - a[1] - d[1] * t)
+}
+
+// ----- the drawing ---------------------------------------------------------------------------
+
+/// How a drawn text is placed at its point.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Align {
+    /// The point is the center of the text block.
+    Center,
+    /// The point is the top left of the text block.
+    TopLeft,
+}
+
+/// A line, arc or polyline of an annotation.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Stroke {
+    /// The annotation it belongs to.
+    pub annotation: ObjectId,
+    /// Which part of the annotation it is.
+    pub part: Part,
+    /// The curve, in the plan's model coordinates (meters).
+    pub curve: Curve2,
+    /// Whether the annotation is orphaned (drawn with an orphan marker).
+    pub orphaned: bool,
+}
+
+/// A filled region of an annotation (a filled arrowhead).
+#[derive(Debug, Clone, PartialEq)]
+pub struct Fill {
+    /// The annotation it belongs to.
+    pub annotation: ObjectId,
+    /// The closed outline.
+    pub outline: Polyline2,
+    /// Whether the annotation is orphaned.
+    pub orphaned: bool,
+}
+
+/// A text of an annotation.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Text {
+    /// The annotation it belongs to.
+    pub annotation: ObjectId,
+    /// The text; lines are separated by `\n`.
+    pub text: String,
+    /// The point the text is placed at, in the plan's model coordinates.
+    pub at: [f64; 2],
+    /// How the text is placed at the point.
+    pub align: Align,
+    /// The direction of the baseline, in radians.
+    pub rotation: f64,
+    /// The text height, in meters.
+    pub height: f64,
+    /// Whether it replaces the measured value of a dimension; drawn inside a frame.
+    pub overridden: bool,
+    /// Whether the annotation is orphaned.
+    pub orphaned: bool,
+}
+
+/// What a plan view's annotations draw.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Drawing {
+    /// The document revision it was resolved against.
+    pub source_revision: u64,
+    /// Lines, arcs and polylines.
+    pub strokes: Vec<Stroke>,
+    /// Filled arrowheads.
+    pub fills: Vec<Fill>,
+    /// Texts.
+    pub texts: Vec<Text>,
+}
+
+/// The width of a text of `chars` characters at `height`; a monospace estimate, as the drawing is
+/// made without fonts.
+fn text_width(chars: usize, height: f64) -> f64 {
+    chars as f64 * 0.6 * height
+}
+
+/// `text` wrapped at `width` (a word longer than the width stays whole).
+#[must_use]
+pub fn wrap(text: &str, width: Option<f64>, height: f64) -> Vec<String> {
+    let columns = width
+        .map(|w| ((w / (0.6 * height)).floor() as usize).max(1))
+        .unwrap_or(usize::MAX);
+    let mut lines = Vec::new();
+    for paragraph in text.lines() {
+        let mut line = String::new();
+        for word in paragraph.split_whitespace() {
+            let joined = if line.is_empty() {
+                word.chars().count()
+            } else {
+                line.chars().count() + 1 + word.chars().count()
+            };
+            if !line.is_empty() && joined > columns {
+                lines.push(std::mem::take(&mut line));
+            }
+            if !line.is_empty() {
+                line.push(' ');
+            }
+            line.push_str(word);
+        }
+        lines.push(line);
+    }
+    if lines.is_empty() {
+        lines.push(String::new());
+    }
+    lines
+}
+
+/// The text a tag shows: the mark of the door or window (its name) and the name of its type.
+#[must_use]
+pub fn tag_text(snapshot: &Snapshot, element: ObjectId) -> Option<String> {
+    let object = spatial::get(snapshot, element)?;
+    if !matches!(
+        spatial::type_of(snapshot, element).as_deref(),
+        Some(DOOR | WINDOW)
+    ) {
+        return None;
+    }
+    let mark = types::text(&object.values, 0)?.to_owned();
+    Some(
+        match crate::element_type::type_of_object(snapshot, &object)
+            .and_then(|(_, t)| types::text(&t.values, 0).map(str::to_owned))
+        {
+            Some(kind) => format!("{mark}\n{kind}"),
+            None => mark,
+        },
+    )
+}
+
+struct Pen<'a> {
+    snapshot: &'a Snapshot,
+    out: Drawing,
+    separator: char,
+    height: f64,
+    sizes: Sizes,
+    arrow: f64,
+}
+
+fn point(p: [f64; 2]) -> Point2 {
+    Point2::new(p[0], p[1])
+}
+
+impl Pen<'_> {
+    fn add(&mut self, annotation: ObjectId, drawn: Drawn, orphaned: bool) {
+        for (part, curve) in drawn.strokes {
+            self.out.strokes.push(Stroke {
+                annotation,
+                part,
+                curve,
+                orphaned,
+            });
+        }
+        for (_, outline) in drawn.fills {
+            self.out.fills.push(Fill {
+                annotation,
+                outline,
+                orphaned,
+            });
+        }
+    }
+
+    /// A rectangle of `width` by `height` about `center`, turned by `rotation`.
+    fn frame(
+        &mut self,
+        annotation: ObjectId,
+        center: Point2,
+        rotation: f64,
+        (width, height): (f64, f64),
+        orphaned: bool,
+    ) {
+        let (u, v) = (direction(rotation), perp(direction(rotation)));
+        let (hw, hh) = (
+            width / 2.0 + self.height * 0.3,
+            height / 2.0 + self.height * 0.2,
+        );
+        let corners = [
+            center - u * hw - v * hh,
+            center + u * hw - v * hh,
+            center + u * hw + v * hh,
+            center - u * hw + v * hh,
+            center - u * hw - v * hh,
+        ];
+        let mut drawn = Drawn::default();
+        if drawn.polyline(Part::Frame, &corners).is_ok() {
+            self.add(annotation, drawn, orphaned);
+        }
+    }
+
+    fn dimension(&mut self, id: ObjectId, a: &Annotation, orphaned: bool) {
+        let points: Vec<Point2> = a
+            .anchors
+            .iter()
+            .map(|anchor| point(resolve(self.snapshot, anchor).unwrap_or(anchor.at)))
+            .collect();
+        let (Some(first), Some(last)) = (points.first().copied(), points.last().copied()) else {
+            return;
+        };
+        let along = match a.style {
+            Style::Aligned => unit(last - first),
+            Style::Linear => Some(direction(a.rotation)),
+        };
+        let Some(u) = along else {
+            return;
+        };
+        let rotation = angle_of(u);
+        let line_position = first + perp(u) * a.offset;
+        let replacement = a.text.as_deref().filter(|_| points.len() == 2);
+        let units = spatial::unit_settings(self.snapshot);
+        for pair in points.windows(2) {
+            let definition = Definition {
+                kind: dimension::Kind::Linear,
+                points: pair.to_vec(),
+                line_position,
+                text_position: None,
+                rotation,
+            };
+            let Ok(measured) = dimension::measure(&definition, &Tolerance::DEFAULT) else {
+                continue;
+            };
+            let value = if orphaned {
+                UNAVAILABLE.to_owned()
+            } else {
+                units.length_text(measured, self.separator)
+            };
+            let text: String = dimension::text_runs(&value, replacement, &ToleranceText::None)
+                .iter()
+                .map(|r| r.text.as_str())
+                .collect();
+            let width = text_width(text.chars().count(), self.height);
+            let Ok(drawn) =
+                dimension::geometry(&definition, &self.sizes, width, &Tolerance::DEFAULT)
+            else {
+                continue;
+            };
+            let placement = drawn.text;
+            self.add(id, drawn, orphaned);
+            if let Some(p) = placement {
+                let overridden = replacement.is_some();
+                if overridden {
+                    self.frame(id, p.center, p.rotation, (width, self.height), orphaned);
+                }
+                self.out.texts.push(Text {
+                    annotation: id,
+                    text,
+                    at: [p.center.x, p.center.y],
+                    align: Align::Center,
+                    rotation: p.rotation,
+                    height: self.height,
+                    overridden,
+                    orphaned,
+                });
+            }
+        }
+    }
+
+    fn note(&mut self, id: ObjectId, a: &Annotation, orphaned: bool) {
+        let at = a.position.unwrap_or_default();
+        let lines = wrap(a.text.as_deref().unwrap_or_default(), a.wrap, self.height);
+        if let Some(anchor) = a.anchors.first().filter(|_| a.leader) {
+            let tip = point(resolve(self.snapshot, anchor).unwrap_or(anchor.at));
+            let from = Point2::new(at[0], at[1] - self.height / 2.0);
+            if let Ok(drawn) = leader_geometry(&[tip, from], Arrow::ClosedFilled, self.arrow, 0.0) {
+                self.add(id, drawn, orphaned);
+            }
+        }
+        self.out.texts.push(Text {
+            annotation: id,
+            text: lines.join("\n"),
+            at,
+            align: Align::TopLeft,
+            rotation: 0.0,
+            height: self.height,
+            overridden: false,
+            orphaned,
+        });
+    }
+
+    fn tag(&mut self, id: ObjectId, a: &Annotation, orphaned: bool) {
+        let Some(anchor) = a.anchors.first() else {
+            return;
+        };
+        let base = resolve(self.snapshot, anchor).unwrap_or(anchor.at);
+        let off = a.position.unwrap_or_default();
+        let at = [base[0] + off[0], base[1] + off[1]];
+        let text = match anchor.object.filter(|_| !orphaned) {
+            Some(element) => tag_text(self.snapshot, element).unwrap_or_default(),
+            None => UNAVAILABLE.to_owned(),
+        };
+        let lines: Vec<&str> = text.lines().collect();
+        let widest = lines.iter().map(|l| l.chars().count()).max().unwrap_or(1);
+        let block = (
+            text_width(widest, self.height),
+            self.height * lines.len().max(1) as f64,
+        );
+        self.frame(id, point(at), 0.0, block, orphaned);
+        self.out.texts.push(Text {
+            annotation: id,
+            text,
+            at,
+            align: Align::Center,
+            rotation: 0.0,
+            height: self.height,
+            overridden: false,
+            orphaned,
+        });
+    }
+}
+
+/// What the annotations of the plan view `view` draw, resolved against `snapshot`: pure, without a
+/// window or a font, in the plan's model coordinates, with sizes taken from the view's scale (a
+/// text of 2.5 mm on paper at the scale denominator). Dimension values are measured from the
+/// resolved anchors and written in the project's length unit with `separator` as the decimal
+/// separator. An orphaned annotation keeps drawing at the last known positions of its anchors,
+/// with its value unavailable ([`UNAVAILABLE`]) and its parts marked orphaned. Empty when `view` is
+/// not a plan view.
+#[must_use]
+pub fn drawing(snapshot: &Snapshot, view: ObjectId, separator: char) -> Drawing {
+    let out = Drawing {
+        source_revision: snapshot.revision(),
+        ..Drawing::default()
+    };
+    let Some(object) = spatial::get(snapshot, view) else {
+        return out;
+    };
+    let Some(settings) = (spatial::type_of(snapshot, view).as_deref() == Some(PLAN_VIEW))
+        .then(|| PlanView::from_values(&object.values))
+        .flatten()
+    else {
+        return out;
+    };
+    let mm = settings.scale / 1000.0;
+    let height = paper::TEXT * mm;
+    let sizes = Sizes {
+        text_height: height,
+        gap: paper::GAP * mm,
+        arrow: Arrow::Tick,
+        arrow_size: paper::ARROW * mm,
+        extension_offset: paper::EXTENSION_OFFSET * mm,
+        extension_beyond: paper::EXTENSION_BEYOND * mm,
+        above: true,
+    };
+    let mut pen = Pen {
+        snapshot,
+        out,
+        separator,
+        height,
+        sizes,
+        arrow: paper::ARROW * mm,
+    };
+    for entry in of_view(snapshot, view) {
+        let orphaned = entry.state(snapshot) == State::Orphaned;
+        let a = &entry.annotation;
+        match a.kind {
+            Kind::Dimension => pen.dimension(entry.id, a, orphaned),
+            Kind::Text => pen.note(entry.id, a, orphaned),
+            Kind::Tag => pen.tag(entry.id, a, orphaned),
+        }
+    }
+    pen.out
+}
+
+/// The value a dimension measures now, in meters, for each of its segments; empty while it is
+/// orphaned or has no two anchors.
+#[must_use]
+pub fn measured(snapshot: &Snapshot, annotation: &Annotation) -> Vec<f64> {
+    let Some(points) = annotation
+        .anchors
+        .iter()
+        .map(|a| resolve(snapshot, a).map(point))
+        .collect::<Option<Vec<_>>>()
+    else {
+        return Vec::new();
+    };
+    let (Some(first), Some(last)) = (points.first().copied(), points.last().copied()) else {
+        return Vec::new();
+    };
+    let Some(u) = (match annotation.style {
+        Style::Aligned => unit(last - first),
+        Style::Linear => Some(direction(annotation.rotation)),
+    }) else {
+        return Vec::new();
+    };
+    points
+        .windows(2)
+        .map(|w| ((w[1] - w[0]) as Vector2).dot(&u).abs())
+        .collect()
+}

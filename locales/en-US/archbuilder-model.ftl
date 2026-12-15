@@ -136,3 +136,4 @@ ab-health-reference-dangling = The "{ $field }" reference of "{ $name }" names {
 ab-health-type-unknown = "{ $name }" is of the type "{ $type }", which this application does not know. Its content is kept unread.
 ab-health-schema-unknown = "{ $name }" was written with version { $version } of "{ $type }", which this application does not know. Its content is kept unread.
 ab-health-schema-ahead = "{ $name }" was written with a newer version of "{ $type }" (version { $version }). This application reads the fields it knows and keeps the rest.
+ab-model-annotation-orphaned = A { $kind } in the view "{ $view }" is orphaned: the element it was anchored to is gone. Reattach it or delete it.

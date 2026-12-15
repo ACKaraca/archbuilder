@@ -641,3 +641,27 @@ ab-cmd-audit-repair-label = Modeli onar
 ab-cmd-audit-repair-description = Denetimin onarabileceği başvuruları tek bir adımda temizler; temizlediği alanları ve kalan bulguları bildirir.
 ab-cmd-performance-label = Model başarımı
 ab-cmd-performance-description = Belgenin tablo bazında saklanan boyutunu, en çok yer tutan öğe tiplerini ve her öğe türünün ölçülen yeniden üretim süresini bildirir.
+
+# Plan görünümü ek açıklamaları
+ab-cmd-annotation-mixed = Seçimde ek açıklamalar ve model öğeleri birlikte var. Ek açıklamalar görünüme aittir; modelden ayrı düzenleyin.
+ab-cmd-annotation-anchor-unresolved = Bir bağlantı noktasının öğesi yok veya öğede böyle bir nokta yok.
+ab-cmd-annotation-anchors = Ek açıklamanın bağlantı noktası sayısı bu değişiklik için uygun değil.
+ab-cmd-annotation-other-storey = Bir bağlantı noktası, görünümün katından başka bir katın öğesinde.
+ab-cmd-annotation-text-empty = Metin boş olamaz.
+ab-cmd-annotation-tag-target = Etiket yalnızca kapı veya pencereyi gösterebilir.
+ab-cmd-annotation-dimension-label = Ölçü
+ab-cmd-annotation-dimension-description = Bir plan görünümünde iki veya daha fazla bağlantı noktası arasında hizalı ya da doğrusal ölçü çizer. Değer, bağlantı noktalarının güncel geometrisinden ölçülür; öğeleri izler.
+ab-cmd-annotation-wall-dimension-label = Duvar Ölçüsü
+ab-cmd-annotation-wall-dimension-description = Bir duvarı, kapıları, pencereleri, boşlukları ve onu kesen duvarlar üzerinden tek zincir olarak ölçülendirir.
+ab-cmd-annotation-text-label = Metin Notu
+ab-cmd-annotation-text-description = Plan görünümüne, isteğe bağlı olarak bir öğeyi veya noktayı gösteren düz çizgiyle metin notu yerleştirir.
+ab-cmd-annotation-tag-label = Etiket
+ab-cmd-annotation-tag-description = Bir kapıyı veya pencereyi, öğeden okunan işaret ve tipiyle etiketler.
+ab-cmd-annotation-tag-all-label = Tümünü Etiketle
+ab-cmd-annotation-tag-all-description = Bir plan görünümünde etiketi olmayan her kapıyı ve pencereyi etiketler.
+ab-cmd-annotation-set-label = Ek Açıklamayı Değiştir
+ab-cmd-annotation-set-description = Bir ek açıklamanın metnini, kaydırmasını, yönünü, sarma genişliğini veya konumunu değiştirir. Ölçünün yerine geçen metin işaretli gösterilir ve geometriyi hiç değiştirmez.
+ab-cmd-annotation-reattach-label = Ek Açıklamayı Yeniden Bağla
+ab-cmd-annotation-reattach-description = Bir ek açıklamaya, örneğin öğesi silindikten sonra, yeni bağlantı noktası seçer. Hiçbir bağlantı noktası kendiliğinden yeniden bağlanmaz.
+ab-cmd-annotation-delete-label = Ek Açıklamaları Sil
+ab-cmd-annotation-delete-description = Bir plan görünümünün ek açıklamalarını siler; model değişmez.

@@ -45,6 +45,7 @@ fn container_of(key: &str) -> Option<&'static [&'static str]> {
         STOREY | LEVEL => Some(&[BUILDING]),
         k if types::is_datum(k) => Some(&[BUILDING]),
         types::PLAN_VIEW => Some(&[STOREY]),
+        types::ANNOTATION => Some(&[types::PLAN_VIEW]),
         types::SELECTION_SET
         | types::VARIABLE
         | types::PARAMETER
@@ -172,6 +173,8 @@ fn check_object(candidate: &Snapshot, key: &str, object: &Arc<Object>, out: &mut
         && key != types::COMPONENT
         && key != types::FAMILY_INSERT
         && key != types::FOREIGN_ELEMENT
+        // An annotation has no name: its first field is its kind.
+        && key != types::ANNOTATION
         && objects(candidate, key)
             .iter()
             .any(|o| o.id != object.id && scope(o) && folded(o) == own)
@@ -1394,11 +1397,13 @@ pub enum WarningKind {
     Datum,
     /// Geometry far from the internal origin.
     Location,
+    /// An annotation whose anchor no longer resolves.
+    Annotation,
 }
 
 impl WarningKind {
     /// Every kind, in the order the panel lists them.
-    pub const ALL: [Self; 9] = [
+    pub const ALL: [Self; 10] = [
         Self::Stair,
         Self::Room,
         Self::Wall,
@@ -1408,6 +1413,7 @@ impl WarningKind {
         Self::Type,
         Self::Datum,
         Self::Location,
+        Self::Annotation,
     ];
 
     /// The kind of a finding, by its code.
@@ -1428,6 +1434,8 @@ impl WarningKind {
             Self::Insert
         } else if code.starts_with("ab.model.datum") {
             Self::Datum
+        } else if code == codes::ANNOTATION_ORPHANED.code {
+            Self::Annotation
         } else if code.starts_with("ab.model.location") {
             Self::Location
         } else if code.starts_with("ab.model.type") {
@@ -1537,6 +1545,16 @@ pub fn register(snapshot: &Snapshot) -> Vec<Warning> {
             .with_arg("name", label)
             .with_arg("count", found.len().to_string());
         push(Severity::Warning, error, found);
+    }
+    for entry in crate::annotation::orphans(snapshot) {
+        let name = get(snapshot, entry.view)
+            .and_then(|v| types::text(&v.values, 0).map(str::to_owned))
+            .unwrap_or_default();
+        let error = Error::new(codes::ANNOTATION_ORPHANED)
+            .with_arg("kind", entry.annotation.kind.name())
+            .with_arg("view", name)
+            .with_arg("object", entry.id.to_string());
+        push(Severity::Warning, error, vec![entry.id, entry.view]);
     }
     if let Some((error, found)) = crate::coordinates::distant_findings(snapshot) {
         push(Severity::Warning, error, found);

@@ -40,6 +40,10 @@ pub const PLAN_VIEW: &str = "archbuilder.plan_view";
 /// (see [`crate::model_view`]).
 pub const MODEL_VIEW: &str = "archbuilder.model_view";
 
+/// The type key of an annotation of a plan view's detail layer: a dimension, a text note or a tag,
+/// owned by the plan view (see [`crate::annotation`]).
+pub const ANNOTATION: &str = "archbuilder.annotation";
+
 /// The type key of a selection set: a named list of elements, owned by the project.
 pub const SELECTION_SET: &str = "archbuilder.selection_set";
 
@@ -258,7 +262,7 @@ pub fn is_storey_element(key: &str) -> bool {
 }
 
 /// Every type key of the model, from the root down.
-pub const KEYS: [&str; 46] = [
+pub const KEYS: [&str; 47] = [
     FOREIGN_ELEMENT,
     FAMILY,
     FAMILY_TYPE,
@@ -287,6 +291,7 @@ pub const KEYS: [&str; 46] = [
     VERTICAL_OPENING,
     CEILING_TYPE,
     PLAN_VIEW,
+    ANNOTATION,
     SELECTION_SET,
     FLOOR_EDGE,
     ROOF_EXTRUSION,
@@ -851,6 +856,47 @@ pub mod plan_view {
     pub const SHOW_RAMPS: usize = 22;
     /// Whether components are drawn; appended in schema 1.4.
     pub const SHOW_COMPONENTS: usize = 23;
+}
+
+/// Field positions of `archbuilder.annotation` (see [`crate::annotation::Annotation`]); the
+/// owner is the plan view whose detail layer holds it.
+pub mod annotation {
+    /// What it is ([`crate::annotation::Kind`] code).
+    pub const KIND: usize = 0;
+    /// The anchors (records, see [`anchor`]).
+    pub const ANCHORS: usize = 1;
+    /// How a dimension is measured ([`crate::annotation::Style`] code).
+    pub const STYLE: usize = 2;
+    /// The direction of a linear dimension, an angle from the x axis.
+    pub const ROTATION: usize = 3;
+    /// How far the dimension line lies from the measured points, to the left of the direction
+    /// from the first to the last anchor, in meters.
+    pub const OFFSET: usize = 4;
+    /// The replacement text of a dimension (it replaces the measured value, `{}` stands for it) or
+    /// the text of a note.
+    pub const TEXT: usize = 5;
+    /// The width a note wraps at, in meters.
+    pub const WRAP: usize = 6;
+    /// The x of a note's or tag's text position, in meters.
+    pub const X: usize = 7;
+    /// The y of a note's or tag's text position, in meters.
+    pub const Y: usize = 8;
+    /// Whether a note draws a straight leader to its first anchor.
+    pub const LEADER: usize = 9;
+
+    /// Field positions inside one anchor record.
+    pub mod anchor {
+        /// What the anchor is ([`crate::annotation::Role`] code).
+        pub const ROLE: usize = 0;
+        /// The element it is on; cleared when the element is deleted.
+        pub const OBJECT: usize = 1;
+        /// The second element of a crossing (the host wall); cleared when it is deleted.
+        pub const OTHER: usize = 2;
+        /// The x of the last known position, in meters.
+        pub const X: usize = 3;
+        /// The y of the last known position, in meters.
+        pub const Y: usize = 4;
+    }
 }
 
 /// Field positions of `archbuilder.variable`.
@@ -1819,6 +1865,7 @@ pub fn register(registry: &mut TypeRegistry) -> Result<()> {
     for (key, fields) in [
         (FOREIGN_ELEMENT, foreign_element_fields()),
         (PLAN_VIEW, plan_view_fields()),
+        (ANNOTATION, crate::annotation::fields()),
         (SELECTION_SET, selection_set_fields()),
         (VARIABLE, crate::variable::fields()),
         (FAMILY, family_fields()),

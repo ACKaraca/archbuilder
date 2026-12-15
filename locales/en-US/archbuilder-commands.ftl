@@ -642,3 +642,27 @@ ab-cmd-audit-repair-label = Repair Model
 ab-cmd-audit-repair-description = Clears the references the audit may repair, in one step, and reports the fields it cleared and the findings that remain.
 ab-cmd-performance-label = Model Performance
 ab-cmd-performance-description = Reports the stored size of the document by table, the element types that take the most space and the measured regeneration time of each element kind.
+
+# Annotations of plan views
+ab-cmd-annotation-mixed = The selection holds annotations and model elements. Annotations belong to a view; edit them separately from the model.
+ab-cmd-annotation-anchor-unresolved = An anchor has no element, or the element has no such point.
+ab-cmd-annotation-anchors = The annotation has the wrong number of anchors for this change.
+ab-cmd-annotation-other-storey = An anchor is on an element of another storey than the view's.
+ab-cmd-annotation-text-empty = The text must not be empty.
+ab-cmd-annotation-tag-target = A tag can name a door or a window only.
+ab-cmd-annotation-dimension-label = Dimension
+ab-cmd-annotation-dimension-description = Draws an aligned or linear dimension between two or more anchors in a plan view. The value is measured from the anchors' current geometry, so it follows the elements.
+ab-cmd-annotation-wall-dimension-label = Wall Dimension
+ab-cmd-annotation-wall-dimension-description = Dimensions a wall as one chain through its doors, windows and openings and the walls that cross it.
+ab-cmd-annotation-text-label = Text Note
+ab-cmd-annotation-text-description = Places a text note in a plan view, with an optional straight leader to an element or a point.
+ab-cmd-annotation-tag-label = Tag
+ab-cmd-annotation-tag-description = Tags a door or window with its mark and type, read from the element.
+ab-cmd-annotation-tag-all-label = Tag All
+ab-cmd-annotation-tag-all-description = Tags every door and window of a plan view that has no tag in it.
+ab-cmd-annotation-set-label = Change Annotation
+ab-cmd-annotation-set-description = Changes the text, offset, direction, wrap width or position of an annotation. Replacement text of a dimension is marked as overridden and never changes the geometry.
+ab-cmd-annotation-reattach-label = Reattach Annotation
+ab-cmd-annotation-reattach-description = Picks a new anchor for an annotation, for instance after its element was deleted. Nothing rebinds an anchor by itself.
+ab-cmd-annotation-delete-label = Delete Annotations
+ab-cmd-annotation-delete-description = Deletes annotations of a plan view; the model is not changed.

@@ -54,6 +54,7 @@ macro_rules! coded {
     (@count $head:ident $($tail:ident)*) => { 1 + coded!(@count $($tail)*) };
 }
 
+pub mod annotation;
 pub mod ceiling;
 pub mod cleanup;
 pub mod coordinates;

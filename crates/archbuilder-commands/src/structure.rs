@@ -746,6 +746,8 @@ pub(crate) fn set_property(ctx: &mut Context<'_>, p: SetProperty) -> Result<()> 
         let objects: Vec<ObjectId> = p.objects.iter().map(|IdParam(id)| *id).collect();
         return crate::project_parameter::set_property(ctx, &objects, identifier, &p.value);
     }
+    let listed: Vec<ObjectId> = p.objects.iter().map(|IdParam(id)| *id).collect();
+    crate::annotation::reject_mixed(ctx.snapshot(), &listed)?;
     for IdParam(id) in p.objects {
         let snapshot = ctx.snapshot();
         let key = spatial::type_of(snapshot, id).ok_or_else(|| Error::new(codes::KIND_MISMATCH))?;

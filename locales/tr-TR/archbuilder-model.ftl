@@ -136,3 +136,4 @@ ab-health-reference-dangling = "{ $name }" nesnesinin "{ $field }" başvurusu, b
 ab-health-type-unknown = "{ $name }" nesnesi, bu uygulamanın bilmediği "{ $type }" türünde. İçeriği okunmadan korunuyor.
 ab-health-schema-unknown = "{ $name }" nesnesi, "{ $type }" türünün bu uygulamanın bilmediği { $version } sürümüyle yazılmış. İçeriği okunmadan korunuyor.
 ab-health-schema-ahead = "{ $name }" nesnesi, "{ $type }" türünün daha yeni bir sürümüyle (sürüm { $version }) yazılmış. Bu uygulama bildiği alanları okur, gerisini korur.
+ab-model-annotation-orphaned = "{ $view }" görünümündeki { $kind }, bağlı olduğu öğe silindiği için yetim kaldı. Yeniden bağlayın veya silin.
