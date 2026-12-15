@@ -247,6 +247,25 @@ pub fn edit_intent(
     )
 }
 
+/// The rows whose text sizes a column.
+const SIZING_ROWS: usize = 200;
+
+/// The width of a column that shows `header` over `cells`, in logical points: about seven points
+/// a character, within 80 to 320 (the view lets the person drag it from there).
+#[allow(
+    clippy::cast_precision_loss,
+    reason = "a count of at most a few hundred"
+)]
+fn column_width<'a>(header: &str, cells: impl IntoIterator<Item = &'a String>) -> f32 {
+    let chars = cells
+        .into_iter()
+        .map(|c| c.chars().count())
+        .chain([header.chars().count()])
+        .max()
+        .unwrap_or(0);
+    (chars as f32 * 7.0 + 16.0).clamp(80.0, 320.0)
+}
+
 /// The table and what it needs to be drawn.
 struct Shown {
     units: UnitSettings,
@@ -262,9 +281,12 @@ impl TableSource for Shown {
         self.table.columns.len()
     }
     fn column(&self, index: usize) -> Option<ColumnInfo> {
+        let name = self.headers.get(index)?.clone();
+        let rows = self.table.rows.len().min(SIZING_ROWS);
+        let cells = self.cells(0..rows, index..index + 1);
         Some(ColumnInfo {
-            name: self.headers.get(index)?.clone(),
-            width: 110.0,
+            width: column_width(&name, cells.iter().flatten()),
+            name,
             sortable: false,
         })
     }
@@ -488,5 +510,14 @@ mod tests {
         all.push(sched::Schedule::new("doors 2", Category::Doors));
         assert_eq!(free_name(&all, "Doors"), "Doors 3");
         assert_eq!(free_name(&all, "Rooms"), "Rooms");
+    }
+
+    #[test]
+    fn a_column_is_as_wide_as_its_longest_text_within_bounds() {
+        let texts = ["Door 1".to_owned(), "Single 900 \u{d7} 2100".to_owned()];
+        assert!(column_width("Type", &texts) >= 17.0 * 7.0);
+        assert!((column_width("Mark", &texts[..1]) - 80.0).abs() < 1e-6);
+        let long = ["x".repeat(500)];
+        assert!((column_width("Type", &long) - 320.0).abs() < 1e-6);
     }
 }
