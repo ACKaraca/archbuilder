@@ -89,8 +89,8 @@ the Slope and Overhang buttons change them) and the roof is placed on the storey
 
 ## 7. Rooms
 
-Type `RM` (or use the **Room** button in the Rooms group of the Architecture tab, which you reach by
-scrolling the ribbon with the mouse wheel) and click inside the walls. The room is named `Room`,
+Type `RM` (or use the **Room** button in the Rooms group of the Architecture tab; in a narrow window
+scroll the tab with the scroll bar under it) and click inside the walls. The room is named `Room`,
 numbered 101 and its area is shown in the plan (for the house, 51.04 m²). `Escape` ends the tool.
 
 ## 8. The first floor
