@@ -130,8 +130,8 @@ fn stand_up(item: RenderItem, frame: &Frame) -> Option<RenderItem> {
 /// The extraction of `primitives`, in which one fill that cannot be triangulated does not blank the
 /// view. A section's joined fill of walls and a slab has parts that touch at a corner, which the
 /// triangulation refuses as a whole: the parts are then drawn one by one, and a part that still
-/// fails is left out.
-fn extract_tolerant(
+/// fails is left out. Plans use it as well: their joined cut fills can touch in the same way.
+pub(crate) fn extract_tolerant(
     snapshot: &Snapshot,
     primitives: &[Primitive],
     options: &DraftOptions,
