@@ -17,8 +17,8 @@ use arc_doc::{Object, Snapshot, Value};
 use crate::error::codes;
 use crate::spatial;
 use crate::types::{
-    self, MAX_SHEETS, PUBLICATION, SHEET, SHEET_SIZE_RANGE, SHEET_VIEWPORT, publication, sheet,
-    sheet_viewport,
+    self, MAX_SHEETS, PUBLICATION, SHEET, SHEET_ITEM, SHEET_SIZE_RANGE, SHEET_VIEWPORT,
+    publication, sheet, sheet_item, sheet_viewport,
 };
 
 /// An ISO 216 A paper size: its name and its width and height in millimeters, landscape.
@@ -260,6 +260,203 @@ pub fn next_order(snapshot: &Snapshot, sheet: ObjectId) -> i64 {
         .map_or(1, |o| o.saturating_add(1))
 }
 
+/// What a sheet item is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ItemKind {
+    /// A schedule drawn as a table.
+    Schedule,
+    /// An arrow that points to true north.
+    NorthArrow,
+    /// A graphic scale that measures true length at the scale of a viewport.
+    ScaleBar,
+}
+
+impl ItemKind {
+    /// The stored name.
+    #[must_use]
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::Schedule => "schedule",
+            Self::NorthArrow => "north_arrow",
+            Self::ScaleBar => "scale_bar",
+        }
+    }
+
+    /// The kind stored as `name`.
+    #[must_use]
+    pub fn of_name(name: &str) -> Option<Self> {
+        [Self::Schedule, Self::NorthArrow, Self::ScaleBar]
+            .into_iter()
+            .find(|k| k.name() == name)
+    }
+}
+
+/// The authored settings of a sheet item (a schedule, a north arrow or a scale bar).
+#[derive(Debug, Clone, PartialEq)]
+pub struct Item {
+    /// What it is.
+    pub kind: ItemKind,
+    /// The x on the sheet, in millimeters: the left of a schedule, else the center of the symbol.
+    pub x: f64,
+    /// The y on the sheet, in millimeters: the top of a schedule, else the center of the symbol.
+    pub y: f64,
+    /// The schedule shown.
+    pub schedule: Option<ObjectId>,
+    /// The viewport whose scale a scale bar measures.
+    pub viewport: Option<ObjectId>,
+    /// A schedule's tallest column and a north arrow's height in millimeters; a scale bar's
+    /// length in meters of the model (0: a round length that fits).
+    pub size: f64,
+    /// The order of placing on the sheet.
+    pub order: i64,
+}
+
+/// The tallest column of a schedule when none is given, in millimeters.
+pub const DEFAULT_COLUMN_HEIGHT: f64 = 200.0;
+/// The height of a north arrow when none is given, in millimeters.
+pub const DEFAULT_ARROW_HEIGHT: f64 = 25.0;
+
+fn reference(values: &[Option<Value>], at: usize) -> Option<ObjectId> {
+    match values.get(at) {
+        Some(Some(Value::Reference(id))) => Some(*id),
+        _ => None,
+    }
+}
+
+impl Item {
+    /// The settings of a sheet item record.
+    #[must_use]
+    pub fn from_values(values: &[Option<Value>]) -> Option<Self> {
+        Some(Self {
+            kind: ItemKind::of_name(&owned_text(values, sheet_item::KIND))?,
+            x: real(values, sheet_item::X)?,
+            y: real(values, sheet_item::Y)?,
+            schedule: reference(values, sheet_item::SCHEDULE),
+            viewport: reference(values, sheet_item::VIEWPORT),
+            size: real(values, sheet_item::SIZE).unwrap_or(0.0),
+            order: match values.get(sheet_item::ORDER) {
+                Some(Some(Value::I64(n))) => *n,
+                _ => 0,
+            },
+        })
+    }
+
+    /// The values of a sheet item record.
+    #[must_use]
+    pub fn values(&self) -> Vec<Option<Value>> {
+        vec![
+            Some(Value::String(self.kind.name().to_owned())),
+            Some(Value::F64(self.x)),
+            Some(Value::F64(self.y)),
+            self.schedule.map(Value::Reference),
+            self.viewport.map(Value::Reference),
+            (self.size > 0.0).then_some(Value::F64(self.size)),
+            Some(Value::I64(self.order)),
+        ]
+    }
+}
+
+/// The items of `sheet` in the order they were placed.
+#[must_use]
+pub fn items(snapshot: &Snapshot, sheet: ObjectId) -> Vec<(Arc<Object>, Item)> {
+    let mut found: Vec<(Arc<Object>, Item)> = spatial::children(snapshot, SHEET_ITEM, sheet)
+        .into_iter()
+        .filter_map(|o| Item::from_values(&o.values).map(|v| (o, v)))
+        .collect();
+    found.sort_by(|a, b| a.1.order.cmp(&b.1.order).then(a.0.id.cmp(&b.0.id)));
+    found
+}
+
+/// The next order number for an item placed on `sheet`.
+#[must_use]
+pub fn next_item_order(snapshot: &Snapshot, sheet: ObjectId) -> i64 {
+    items(snapshot, sheet)
+        .iter()
+        .map(|(_, i)| i.order)
+        .max()
+        .map_or(1, |o| o.saturating_add(1))
+}
+
+/// The rules of a sheet item that one record cannot hold: a schedule item shows a schedule and a
+/// scale bar measures a viewport of its own sheet.
+pub(crate) fn item_problem(snapshot: &Snapshot, object: &Object) -> Option<Error> {
+    let item = Item::from_values(&object.values)?;
+    let ok = match item.kind {
+        ItemKind::Schedule => item.schedule.is_some(),
+        ItemKind::NorthArrow => true,
+        ItemKind::ScaleBar => item
+            .viewport
+            .and_then(|v| spatial::get(snapshot, v))
+            .is_some_and(|v| v.header.owner == object.header.owner),
+    };
+    (!ok).then(|| Error::new(codes::SHEET_ITEM_INVALID))
+}
+
+/// Where the viewport that shows `view` is: its detail number and the number of its sheet.
+#[must_use]
+pub fn reference_of(snapshot: &Snapshot, view: ObjectId) -> Option<(usize, String)> {
+    let viewport = viewport_of_view(snapshot, view)?;
+    let sheet = viewport.header.owner?;
+    let detail = viewports(snapshot, sheet)
+        .iter()
+        .find(|p| p.object.id == viewport.id)?
+        .detail;
+    let number = types::text(&spatial::get(snapshot, sheet)?.values, sheet::NUMBER)?.to_owned();
+    Some((detail, number))
+}
+
+/// What a marker of `view` shows: `detail/sheet`, `None` while the view is on no sheet.
+#[must_use]
+pub fn reference_label(snapshot: &Snapshot, view: ObjectId) -> Option<String> {
+    reference_of(snapshot, view).map(|(detail, number)| format!("{detail}/{number}"))
+}
+
+/// The markers of the sections and elevations of the building of the plan view `plan` that are
+/// placed on a sheet: where each is (the middle of its line, in plan meters) and its label.
+#[must_use]
+pub fn marker_labels(snapshot: &Snapshot, plan: ObjectId) -> Vec<(ObjectId, [f64; 2], String)> {
+    let Some(building) = spatial::get(snapshot, plan)
+        .and_then(|p| p.header.owner)
+        .and_then(|storey| spatial::get(snapshot, storey))
+        .and_then(|s| s.header.owner)
+    else {
+        return Vec::new();
+    };
+    crate::model_view::markers(snapshot, building)
+        .iter()
+        .filter_map(|o| {
+            let view = crate::model_view::ModelView::from_values(&o.values)?;
+            let (a, b) = view.line?;
+            let label = reference_label(snapshot, o.id)?;
+            Some((o.id, [(a[0] + b[0]) / 2.0, (a[1] + b[1]) / 2.0], label))
+        })
+        .collect()
+}
+
+/// The angle of a north arrow on a sheet, counterclockwise from straight up, in radians. A plan
+/// is drawn with project north up, so true north points up turned by the project's true north.
+#[must_use]
+pub fn north_angle(snapshot: &Snapshot) -> f64 {
+    crate::coordinates::Coordinates::of(snapshot).true_north
+}
+
+/// A round length in meters for a scale bar at `scale` (1:`scale`) that is between 30 and 150 mm
+/// on paper, from the 1-2-5 series.
+#[must_use]
+pub fn round_length(scale: f64) -> f64 {
+    let mut length = 1.0e-3;
+    for _ in 0..40 {
+        for step in [1.0, 2.0, 5.0] {
+            let candidate = length * step;
+            if candidate * 1000.0 / scale >= 30.0 {
+                return candidate;
+            }
+        }
+        length *= 10.0;
+    }
+    length
+}
+
 /// The settings of a publication record.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Publication {
@@ -321,6 +518,15 @@ pub fn publications(snapshot: &Snapshot) -> Vec<(Arc<Object>, Publication)> {
         .collect();
     found.sort_by(|a, b| a.1.revision.cmp(&b.1.revision).then(a.0.id.cmp(&b.0.id)));
     found
+}
+
+/// The rules of the sheet record `object` of type `key` that one record cannot hold.
+pub(crate) fn problem(snapshot: &Snapshot, key: &str, object: &Object) -> Option<Error> {
+    match key {
+        SHEET_VIEWPORT => viewport_problem(snapshot, object),
+        SHEET_ITEM => item_problem(snapshot, object),
+        _ => None,
+    }
 }
 
 /// The rules of a viewport that one record cannot hold: it shows a view with a 2D drawing, and no

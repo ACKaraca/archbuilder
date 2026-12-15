@@ -790,6 +790,12 @@ pub mod codes {
         category: Category::InvalidInput,
         message_id: "ab-model-viewport-view-kind",
     };
+    /// A sheet item lacks what it shows: a schedule, or a viewport of its own sheet to measure.
+    pub const SHEET_ITEM_INVALID: ErrorCode = ErrorCode {
+        code: "ab.model.sheet_item_invalid",
+        category: Category::InvalidInput,
+        message_id: "ab-model-sheet-item-invalid",
+    };
     /// A view is placed on two sheets, or twice on one: a view appears in one viewport.
     pub const VIEW_ON_TWO_SHEETS: ErrorCode = ErrorCode {
         code: "ab.model.view_on_two_sheets",

@@ -10,7 +10,8 @@ use arc_doc::Snapshot;
 use arc_ui::egui::{self, Color32, Pos2, Sense, Stroke, Ui, Vec2};
 use arc_ui::{Intent, Localize};
 use archbuilder_commands::sheet as commands;
-use archbuilder_model::sheet;
+use archbuilder_io::sheet_items::default_position;
+use archbuilder_model::sheet::{self, ItemKind};
 
 /// A message of the application.
 struct Message {
@@ -37,6 +38,21 @@ const SHEET_DELETE: Message = Message {
 };
 const SHEET_REMOVE_VIEW: Message = Message {
     message_id: "ab-sheet-remove-view",
+};
+const SHEET_PLACE_SCHEDULE: Message = Message {
+    message_id: "ab-sheet-place-schedule",
+};
+const SHEET_NO_SCHEDULES: Message = Message {
+    message_id: "ab-sheet-no-schedules",
+};
+const SHEET_NORTH_ARROW: Message = Message {
+    message_id: "ab-sheet-add-north-arrow",
+};
+const SHEET_SCALE_BAR: Message = Message {
+    message_id: "ab-sheet-add-scale-bar",
+};
+const SHEET_REMOVE_ITEM: Message = Message {
+    message_id: "ab-sheet-remove-item",
 };
 const SHEET_EMPTY: Message = Message {
     message_id: "ab-sheet-empty",
@@ -78,8 +94,43 @@ pub fn next_number(snapshot: &Snapshot) -> String {
         .unwrap_or_default()
 }
 
+/// The title of a viewport row: its own title, else the name of its view.
+fn viewport_title(snapshot: &Snapshot, placed: &sheet::Placed) -> String {
+    if placed.viewport.title.is_empty() {
+        archbuilder_model::spatial::get(snapshot, placed.viewport.view)
+            .and_then(|v| archbuilder_model::types::text(&v.values, 0).map(str::to_owned))
+            .unwrap_or_default()
+    } else {
+        placed.viewport.title.clone()
+    }
+}
+
+/// The command that places an item of `kind` on `sheet` at its default position.
+fn place_intent(
+    snapshot: &Snapshot,
+    sheet: ObjectId,
+    kind: ItemKind,
+    schedule: Option<ObjectId>,
+    viewport: Option<ObjectId>,
+) -> Intent {
+    let (x, y) = default_position(snapshot, sheet, kind, viewport);
+    let mut intent = Intent::new(commands::SHEET_PLACE_ITEM)
+        .with("sheet", sheet.to_string())
+        .with("kind", kind.name())
+        .with("x", x)
+        .with("y", y);
+    if let Some(s) = schedule {
+        intent = intent.with("schedule", s.to_string());
+    }
+    if let Some(v) = viewport {
+        intent = intent.with("viewport", v.to_string());
+    }
+    intent
+}
+
 impl SheetsBranch {
     /// Draws the branch and, when a sheet is open, its window.
+    #[allow(clippy::too_many_lines, reason = "one menu per kind of row")]
     pub fn show(&mut self, ui: &mut Ui, cx: &mut PanelContext<'_>, snapshot: &Snapshot) {
         let sheets = sheet::sheets(snapshot);
         egui::CollapsingHeader::new(say(cx.localize, &SHEETS))
@@ -124,6 +175,53 @@ impl SheetsBranch {
                             ));
                             ui.close();
                         }
+                        ui.menu_button(say(cx.localize, &SHEET_PLACE_SCHEDULE), |ui| {
+                            let schedules = archbuilder_model::schedule::all(snapshot);
+                            if schedules.is_empty() {
+                                ui.weak(say(cx.localize, &SHEET_NO_SCHEDULES));
+                            }
+                            for schedule in schedules {
+                                if ui.button(&schedule.name).clicked() {
+                                    cx.actions.push(Action::Intent(place_intent(
+                                        snapshot,
+                                        object.id,
+                                        ItemKind::Schedule,
+                                        Some(schedule.id),
+                                        None,
+                                    )));
+                                    ui.close();
+                                }
+                            }
+                        });
+                        if ui.button(say(cx.localize, &SHEET_NORTH_ARROW)).clicked() {
+                            cx.actions.push(Action::Intent(place_intent(
+                                snapshot,
+                                object.id,
+                                ItemKind::NorthArrow,
+                                None,
+                                None,
+                            )));
+                            ui.close();
+                        }
+                        ui.menu_button(say(cx.localize, &SHEET_SCALE_BAR), |ui| {
+                            for placed in sheet::viewports(snapshot, object.id) {
+                                let label = format!(
+                                    "{}  {}",
+                                    placed.detail,
+                                    viewport_title(snapshot, &placed)
+                                );
+                                if ui.button(label).clicked() {
+                                    cx.actions.push(Action::Intent(place_intent(
+                                        snapshot,
+                                        object.id,
+                                        ItemKind::ScaleBar,
+                                        None,
+                                        Some(placed.object.id),
+                                    )));
+                                    ui.close();
+                                }
+                            }
+                        });
                         if ui.button(say(cx.localize, &SHEET_PUBLISH_DXF)).clicked() {
                             cx.actions.push(Action::Intent(
                                 Intent::new(archbuilder_io::publish_dxf::PUBLISH_DXF)
@@ -140,21 +238,36 @@ impl SheetsBranch {
                         }
                     });
                     for placed in sheet::viewports(snapshot, object.id) {
-                        let title = if placed.viewport.title.is_empty() {
-                            archbuilder_model::spatial::get(snapshot, placed.viewport.view)
-                                .and_then(|v| {
-                                    archbuilder_model::types::text(&v.values, 0).map(str::to_owned)
-                                })
-                                .unwrap_or_default()
-                        } else {
-                            placed.viewport.title.clone()
-                        };
+                        let title = viewport_title(snapshot, &placed);
                         let row = ui.label(format!("    {}  {title}", placed.detail));
                         row.context_menu(|ui| {
                             if ui.button(say(cx.localize, &SHEET_REMOVE_VIEW)).clicked() {
                                 cx.actions.push(Action::Intent(
                                     Intent::new(commands::SHEET_REMOVE_VIEW)
                                         .with("viewport", placed.object.id.to_string()),
+                                ));
+                                ui.close();
+                            }
+                        });
+                    }
+                    for (record, item) in sheet::items(snapshot, object.id) {
+                        let name = match item.kind {
+                            ItemKind::Schedule => item
+                                .schedule
+                                .and_then(|s| archbuilder_model::spatial::get(snapshot, s))
+                                .and_then(|s| {
+                                    archbuilder_model::types::text(&s.values, 0).map(str::to_owned)
+                                })
+                                .unwrap_or_default(),
+                            ItemKind::NorthArrow => say(cx.localize, &SHEET_NORTH_ARROW),
+                            ItemKind::ScaleBar => say(cx.localize, &SHEET_SCALE_BAR),
+                        };
+                        let row = ui.label(format!("    · {name}"));
+                        row.context_menu(|ui| {
+                            if ui.button(say(cx.localize, &SHEET_REMOVE_ITEM)).clicked() {
+                                cx.actions.push(Action::Intent(
+                                    Intent::new(commands::SHEET_REMOVE_ITEM)
+                                        .with("item", record.id.to_string()),
                                 ));
                                 ui.close();
                             }

@@ -12,6 +12,7 @@ pub mod import;
 pub mod mesh;
 pub mod publish;
 pub mod publish_dxf;
+pub mod sheet_items;
 pub mod standards;
 pub mod time;
 mod validate;

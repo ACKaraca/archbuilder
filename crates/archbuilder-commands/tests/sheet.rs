@@ -228,3 +228,169 @@ fn deleting_a_placed_view_takes_its_viewport_with_it() {
     undo(&env);
     assert_eq!(spatial::objects(&env.snapshot(), SHEET_VIEWPORT).len(), 1);
 }
+
+fn item_ids(env: &Env, sheet: ObjectId) -> Vec<ObjectId> {
+    sheet::items(&env.snapshot(), sheet)
+        .iter()
+        .map(|(o, _)| o.id)
+        .collect()
+}
+
+#[test]
+fn a_schedule_a_north_arrow_and_a_scale_bar_are_placed_changed_and_removed_with_undo() {
+    let env = Env::new();
+    let a1 = sheet_made(&env, "A-101");
+    let view = plan_view(&env);
+    let viewport = id(
+        &env.run(
+            "archbuilder.sheet.place_view",
+            json!({"sheet": a1.to_string(), "view": view.to_string()}),
+        )
+        .unwrap(),
+        "viewport",
+    );
+    env.run(
+        "archbuilder.schedule.create",
+        json!({"name": "Doors", "category": "doors"}),
+    )
+    .unwrap();
+    let schedule = spatial::objects(&env.snapshot(), archbuilder_model::types::SCHEDULE)[0].id;
+    let place = |params: serde_json::Value| {
+        env.run("archbuilder.sheet.place_item", params)
+            .map(|o| id(&o, "item"))
+    };
+    let table = place(json!({"sheet": a1.to_string(), "kind": "schedule",
+        "schedule": schedule.to_string(), "x": 20.0, "y": 500.0, "size": 120.0}))
+    .unwrap();
+    let arrow = place(json!({"sheet": a1.to_string(), "kind": "north_arrow"})).unwrap();
+    let bar = place(json!({"sheet": a1.to_string(), "kind": "scale_bar",
+        "viewport": viewport.to_string(), "size": 10.0}))
+    .unwrap();
+    assert_eq!(item_ids(&env, a1), vec![table, arrow, bar]);
+
+    // A schedule item needs a schedule, a scale bar a viewport, and the kind must be known.
+    for bad in [
+        json!({"sheet": a1.to_string(), "kind": "schedule"}),
+        json!({"sheet": a1.to_string(), "kind": "scale_bar"}),
+        json!({"sheet": a1.to_string(), "kind": "legend"}),
+        json!({"sheet": a1.to_string(), "kind": "north_arrow", "size": -1.0}),
+    ] {
+        assert_eq!(place(bad).unwrap_err().code(), "ab.cmd.value_invalid");
+    }
+    // A scale bar measures a viewport of its own sheet.
+    let a2 = sheet_made(&env, "A-102");
+    assert_eq!(
+        place(json!({"sheet": a2.to_string(), "kind": "scale_bar",
+            "viewport": viewport.to_string()}))
+        .unwrap_err()
+        .code(),
+        "ab.model.sheet_item_invalid"
+    );
+
+    env.run(
+        "archbuilder.sheet.set_item",
+        json!({"item": table.to_string(), "x": 55.0, "size": 90.0}),
+    )
+    .unwrap();
+    let read = |env: &Env, item| {
+        sheet::Item::from_values(&spatial::get(&env.snapshot(), item).unwrap().values).unwrap()
+    };
+    let moved = read(&env, table);
+    assert_eq!((moved.x, moved.y, moved.size), (55.0, 500.0, 90.0));
+    undo(&env);
+    let back = read(&env, table);
+    assert_eq!((back.x, back.size), (20.0, 120.0));
+
+    // Removing the viewport takes the scale bar with it; undo brings it back.
+    env.run(
+        "archbuilder.sheet.remove_view",
+        json!({"viewport": viewport.to_string()}),
+    )
+    .unwrap();
+    assert_eq!(item_ids(&env, a1), vec![table, arrow]);
+    undo(&env);
+    assert_eq!(item_ids(&env, a1), vec![table, arrow, bar]);
+    // Deleting the schedule takes its item.
+    env.run(
+        "archbuilder.schedule.delete",
+        json!({"schedule": schedule.to_string()}),
+    )
+    .unwrap();
+    assert_eq!(item_ids(&env, a1), vec![arrow, bar]);
+    undo(&env);
+    env.run(
+        "archbuilder.sheet.remove_item",
+        json!({"item": arrow.to_string()}),
+    )
+    .unwrap();
+    assert_eq!(item_ids(&env, a1), vec![table, bar]);
+    undo(&env);
+    assert_eq!(item_ids(&env, a1).len(), 3);
+    env.run("archbuilder.sheet.delete", json!({"sheet": a1.to_string()}))
+        .unwrap();
+    assert!(item_ids(&env, a1).is_empty());
+    undo(&env);
+    assert_eq!(item_ids(&env, a1).len(), 3);
+}
+
+#[test]
+fn a_marker_shows_detail_and_sheet_of_its_view_and_follows_the_viewport() {
+    let env = Env::new();
+    env.run(
+        "archbuilder.wall.create",
+        json!({"start": [0.0, 0.0], "end": [10.0, 0.0]}),
+    )
+    .unwrap();
+    let plan = plan_view(&env);
+    let section = id(
+        &env.run(
+            "archbuilder.view.create_section",
+            json!({"start": [5.0, -2.0], "end": [5.0, 2.0]}),
+        )
+        .unwrap(),
+        "view",
+    );
+    let labels = |env: &Env| -> Vec<String> {
+        sheet::marker_labels(&env.snapshot(), plan)
+            .into_iter()
+            .map(|(_, _, l)| l)
+            .collect()
+    };
+    assert!(labels(&env).is_empty(), "unplaced: no reference");
+    let a1 = sheet_made(&env, "A-101");
+    let a2 = sheet_made(&env, "A-102");
+    let place = |sheet: ObjectId, view: ObjectId| {
+        id(
+            &env.run(
+                "archbuilder.sheet.place_view",
+                json!({"sheet": sheet.to_string(), "view": view.to_string()}),
+            )
+            .unwrap(),
+            "viewport",
+        )
+    };
+    place(a2, plan);
+    let viewport = place(a2, section);
+    assert_eq!(labels(&env), ["2/A-102"]);
+    // Moving the viewport to another sheet changes the reference.
+    env.run(
+        "archbuilder.sheet.remove_view",
+        json!({"viewport": viewport.to_string()}),
+    )
+    .unwrap();
+    assert!(labels(&env).is_empty());
+    place(a1, section);
+    assert_eq!(labels(&env), ["1/A-101"]);
+    undo(&env);
+    undo(&env);
+    assert_eq!(labels(&env), ["2/A-102"]);
+}
+
+#[test]
+fn a_scale_bar_length_is_round_and_fits_the_page() {
+    for scale in [1.0, 20.0, 50.0, 100.0, 200.0, 500.0, 1250.0] {
+        let length = sheet::round_length(scale);
+        let mm = length * 1000.0 / scale;
+        assert!((30.0..=150.0).contains(&mm), "1:{scale} gives {mm} mm");
+    }
+}

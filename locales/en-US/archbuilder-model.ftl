@@ -137,6 +137,7 @@ ab-health-type-unknown = "{ $name }" is of the type "{ $type }", which this appl
 ab-health-schema-unknown = "{ $name }" was written with version { $version } of "{ $type }", which this application does not know. Its content is kept unread.
 ab-health-schema-ahead = "{ $name }" was written with a newer version of "{ $type }" (version { $version }). This application reads the fields it knows and keeps the rest.
 ab-model-annotation-orphaned = A { $kind } in the view "{ $view }" is orphaned: the element it was anchored to is gone. Reattach it or delete it.
+ab-model-sheet-item-invalid = A sheet item needs what it shows: a schedule item a schedule, a scale bar a viewport of the same sheet.
 ab-model-viewport-view-kind = A viewport shows a plan view, a section or an elevation; a 3D view has no drawing on paper.
 ab-model-view-on-two-sheets = This view is already placed on a sheet. A view appears in one viewport only.
 ab-model-schedule-field-unknown = The schedule has no field "{ $field }". Choose a field of its category, or give a calculated field a new key made of letters, digits and underscores.
