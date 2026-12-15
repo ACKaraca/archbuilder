@@ -606,6 +606,9 @@ pub struct SetAnnotation {
     /// again) or a note's text.
     #[serde(default)]
     pub text: Option<String>,
+    /// How a dimension is measured.
+    #[serde(default)]
+    pub style: Option<StyleParam>,
     /// A dimension's offset, in meters.
     #[serde(default)]
     pub offset: Option<f64>,
@@ -633,6 +636,15 @@ fn set(ctx: &mut Context<'_>, p: SetAnnotation) -> Result<()> {
             Kind::Dimension => return Err(Error::new(codes::ANNOTATION_ANCHORS)),
             _ => return Err(Error::new(codes::ANNOTATION_TEXT_EMPTY)),
         }
+    }
+    if let Some(style) = p.style {
+        if a.kind != Kind::Dimension {
+            return Err(Error::new(codes::KIND_MISMATCH));
+        }
+        a.style = match style {
+            StyleParam::Linear => Style::Linear,
+            StyleParam::Aligned => Style::Aligned,
+        };
     }
     if let Some(offset) = p.offset {
         a.offset = offset_of(Some(offset))?;

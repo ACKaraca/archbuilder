@@ -13,6 +13,7 @@
 
 use arc_base::{Error, ObjectId, Result};
 use arc_command::Invocation;
+use arc_command::prompt::{Feedback, Point, PointEntry, PromptInput, PromptSession};
 use arc_doc::Snapshot;
 use archbuilder_commands::annotation::{DIMENSION, SET, TAG, TEXT, WALL_DIMENSION};
 use archbuilder_model::annotation::{self as model, Anchor, Annotation, Kind, Role};
@@ -195,6 +196,47 @@ pub fn placement(a: [f64; 2], b: [f64; 2], through: [f64; 2]) -> (&'static str, 
     }
 }
 
+/// The point typed as `text`, read as the point prompt of the annotation commands reads it: absolute
+/// `x,y`, relative `@dx,dy`, polar `@distance<angle`, or a bare length along `direction` from `last`.
+///
+/// # Errors
+/// The error of the prompt that could not read the text.
+pub fn typed_point(
+    env: &Env<'_>,
+    text: &str,
+    last: Option<[f64; 2]>,
+    direction: Option<[f64; 2]>,
+) -> Result<[f64; 2]> {
+    let spec = env
+        .registry
+        .get(TEXT)
+        .cloned()
+        .ok_or_else(|| Error::new(archbuilder_commands::error::codes::KIND_MISMATCH))?;
+    let mut entry = PointEntry::new();
+    entry.set_last_point(last.map(|p| Point {
+        x: p[0],
+        y: p[1],
+        z: None,
+    }))?;
+    // A direction without length is dropped: a bare length then has none to go along.
+    let _ = entry.set_direction(direction);
+    let snapshot = env.document.snapshot();
+    let (mut session, _) = PromptSession::start_with_entry(
+        spec,
+        serde_json::Map::new(),
+        env.session,
+        &snapshot,
+        entry,
+    );
+    match session.answer_text(text, &snapshot) {
+        Feedback::Rejected { error, .. } | Feedback::Failed(error) => Err(error),
+        _ => match session.answers().first().map(|a| &a.input) {
+            Some(PromptInput::Point(p)) => Ok([p.x, p.y]),
+            _ => Err(Error::new(arc_command::error::codes::PROMPT_UNREADABLE)),
+        },
+    }
+}
+
 /// The state of the annotation tool of one tab.
 #[derive(Debug, Default)]
 pub struct AnnotationTool {
@@ -321,19 +363,64 @@ impl AnnotationTool {
                     }
                     return Ok(None);
                 }
-                let [a, b] = [self.anchors[0], self.anchors[1]];
-                let (style, rotation, offset) = placement(a.at, b.at, at);
-                let made = self.run(
-                    env,
-                    run,
-                    DIMENSION,
-                    json!({"anchors": [param(&a), param(&b)], "style": style,
-                           "rotation": rotation, "offset": offset}),
-                );
-                self.anchors.clear();
-                made.map(Some)
+                self.place(env, run, at)
             }
         }
+    }
+
+    /// The third point of a dimension: places the line through `through` and starts over.
+    fn place(
+        &mut self,
+        env: &Env<'_>,
+        run: Runner<'_>,
+        through: [f64; 2],
+    ) -> Result<Option<Value>> {
+        let [a, b] = [self.anchors[0], self.anchors[1]];
+        let (style, rotation, offset) = placement(a.at, b.at, through);
+        let made = self.run(
+            env,
+            run,
+            DIMENSION,
+            json!({"anchors": [param(&a), param(&b)], "style": style,
+                   "rotation": rotation, "offset": offset}),
+        );
+        self.anchors.clear();
+        made.map(Some)
+    }
+
+    /// A line typed at the prompt. While a note waits for its text, the line is the text. In the
+    /// dimension and note tools it is a point (`x,y`, `@dx,dy`, `@distance<angle`, or a bare length
+    /// along the direction from the last point to `toward`) that acts like a click there:
+    /// an anchor, the dimension line, or the place of a note. A refusal is returned and the tool
+    /// keeps waiting.
+    ///
+    /// # Errors
+    /// The error of the point that could not be read or of the command that refused.
+    pub fn type_line(
+        &mut self,
+        env: &Env<'_>,
+        run: Runner<'_>,
+        text: &str,
+        toward: Option<[f64; 2]>,
+    ) -> Result<Option<Value>> {
+        if self.awaiting_text() {
+            return self.type_text(env, run, text);
+        }
+        let Some(mode @ (Mode::Dimension | Mode::Text)) = self.mode else {
+            return Ok(None);
+        };
+        let base = self.anchors.last().map(|a| a.at);
+        let direction = base.zip(toward).map(|(b, t)| [t[0] - b[0], t[1] - b[1]]);
+        let at = typed_point(env, text, base, direction)?;
+        if mode == Mode::Text {
+            self.note_at = Some(at);
+            return Ok(None);
+        }
+        if self.anchors.len() < 2 {
+            self.anchors.push(Anchor::free(at));
+            return Ok(None);
+        }
+        self.place(env, run, at)
     }
 
     /// The text of a note whose point was clicked.
@@ -416,17 +503,17 @@ pub fn annotation_at(
     found.map(|(_, id)| id)
 }
 
-/// The parameters of `archbuilder.annotation.set` that move annotation `id` by the pointer's move
-/// from `from` to `to`: a dimension's line (its offset changes by the part of the move across the
-/// measured direction), a note's position or a tag's offset. `None` for anything else.
+/// Annotation `id` as it is after the pointer's move from `from` to `to`: a dimension's line (its
+/// offset changes by the part of the move across the measured direction), a note's position or a
+/// tag's offset. `None` for anything else.
 #[must_use]
-pub fn drag_params(
+pub fn dragged(
     snapshot: &Snapshot,
     id: ObjectId,
     from: [f64; 2],
     to: [f64; 2],
-) -> Option<Value> {
-    let a = Annotation::from_values(&spatial::get(snapshot, id)?.values)?;
+) -> Option<Annotation> {
+    let mut a = Annotation::from_values(&spatial::get(snapshot, id)?.values)?;
     let delta = [to[0] - from[0], to[1] - from[1]];
     match a.kind {
         Kind::Dimension => {
@@ -443,16 +530,30 @@ pub fn drag_params(
                 }
                 model::Style::Linear => [a.rotation.cos(), a.rotation.sin()],
             };
-            let across = -u[1] * delta[0] + u[0] * delta[1];
-            Some(json!({"annotation": id.to_string(), "offset": a.offset + across}))
+            a.offset += -u[1] * delta[0] + u[0] * delta[1];
         }
         Kind::Text | Kind::Tag => {
             let p = a.position.unwrap_or_default();
-            Some(
-                json!({"annotation": id.to_string(), "position": [p[0] + delta[0], p[1] + delta[1]]}),
-            )
+            a.position = Some([p[0] + delta[0], p[1] + delta[1]]);
         }
     }
+    Some(a)
+}
+
+/// The parameters of `archbuilder.annotation.set` that move annotation `id` by the pointer's move
+/// from `from` to `to` ([`dragged`]).
+#[must_use]
+pub fn drag_params(
+    snapshot: &Snapshot,
+    id: ObjectId,
+    from: [f64; 2],
+    to: [f64; 2],
+) -> Option<Value> {
+    let a = dragged(snapshot, id, from, to)?;
+    Some(match a.kind {
+        Kind::Dimension => json!({"annotation": id.to_string(), "offset": a.offset}),
+        Kind::Text | Kind::Tag => json!({"annotation": id.to_string(), "position": a.position}),
+    })
 }
 
 /// Moves annotation `id` by the pointer's move from `from` to `to` (one `archbuilder.annotation.set`).
