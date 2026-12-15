@@ -136,3 +136,7 @@ ab-health-reference-dangling = "{ $name }" nesnesinin "{ $field }" başvurusu, b
 ab-health-type-unknown = "{ $name }" nesnesi, bu uygulamanın bilmediği "{ $type }" türünde. İçeriği okunmadan korunuyor.
 ab-health-schema-unknown = "{ $name }" nesnesi, "{ $type }" türünün bu uygulamanın bilmediği { $version } sürümüyle yazılmış. İçeriği okunmadan korunuyor.
 ab-health-schema-ahead = "{ $name }" nesnesi, "{ $type }" türünün daha yeni bir sürümüyle (sürüm { $version }) yazılmış. Bu uygulama bildiği alanları okur, gerisini korur.
+ab-model-schedule-field-unknown = Çizelgede "{ $field }" alanı yok. Kategorisine ait bir alan seçin veya hesaplanan alana harf, rakam ve alt çizgiden oluşan yeni bir anahtar verin.
+ab-model-schedule-field-duplicate = Çizelge "{ $field }" alanını iki kez gösteriyor.
+ab-model-schedule-formula-invalid = Hesaplanan "{ $field }" alanı bir sayı, bir metin veya bir doğruluk değeri vermelidir.
+ab-model-schedule-too-large = Çizelgede bir çizelgenin taşıyabileceğinden çok alan veya sıralama anahtarı var.
