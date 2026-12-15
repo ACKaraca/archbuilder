@@ -546,6 +546,12 @@ pub struct WallInteraction {
     modify: ModifyTool,
     /// The room tool: rooms placed by clicking inside regions closed by walls.
     rooms: RoomTool,
+    /// The annotation tool: dimensions, wall dimensions, tags and notes picked in a plan view.
+    annotate: crate::annotation_tool::AnnotationTool,
+    /// What the annotation tool would take at the pointer, and its rubber band.
+    annotate_hover: Vec<ProductOverlay>,
+    /// An annotation being dragged: it, where the drag started and where the pointer is.
+    annotate_drag: Option<(ObjectId, [f64; 2], [f64; 2])>,
     /// The stair tool: stairs from a start and a direction.
     stairs: StairTool,
     /// The datum tool: grids and reference planes from two points.
@@ -657,6 +663,9 @@ impl WallInteraction {
             sketch_valid: true,
             modify: ModifyTool::new(),
             rooms: RoomTool::new(),
+            annotate: crate::annotation_tool::AnnotationTool::new(),
+            annotate_hover: Vec::new(),
+            annotate_drag: None,
             stairs: StairTool::new(),
             datums: crate::datum_tool::DatumTool::new(),
             datum_snap: (Vec::new(), Vec::new()),
@@ -1004,6 +1013,8 @@ impl WallInteraction {
         self.rooms.stop();
         self.stairs.stop();
         self.datums.stop();
+        self.annotate = crate::annotation_tool::AnnotationTool::new();
+        self.annotate_hover.clear();
         self.datum_ghost.clear();
         self.stair_ghost.clear();
         self.room_hover.clear();
@@ -1409,6 +1420,7 @@ impl Interaction for WallInteraction {
         let rooming = self.rooms.running() || self.stairs.running();
         let stairing = self.stairs.running();
         let datuming = self.datums.running();
+        let annotating = self.annotate.mode().is_some();
         let inserting = self.inserts.running();
         let flooring = self.floors.running();
         let modifying = self.modify.running();
@@ -1444,6 +1456,26 @@ impl Interaction for WallInteraction {
             }
             LineAction::Submit(text) if self.sketching.is_some() => self.sketch_text(cx, &text),
             LineAction::Back if self.sketching.is_some() => Ok(()),
+            LineAction::Cancel if annotating => {
+                if self.annotate.escape() {
+                    self.annotate_hover.clear();
+                }
+                Ok(())
+            }
+            LineAction::Back if annotating => Ok(()),
+            LineAction::Submit(text)
+                if annotating && !self.annotate.awaiting_text() && self.names_command(&text) =>
+            {
+                self.stop_all();
+                self.intent(cx, &Intent::new(text.trim()))
+            }
+            LineAction::Submit(text) if annotating => {
+                if text.trim().is_empty() && !self.annotate.awaiting_text() {
+                    self.stop_all();
+                    return Ok(());
+                }
+                self.annotate_text(cx, &text)
+            }
             LineAction::Cancel if datuming => {
                 self.stop_all();
                 Ok(())
@@ -1490,6 +1522,13 @@ impl Interaction for WallInteraction {
             // A button of these commands starts its prompts (or, for statistics, its report).
             LineAction::Submit(text)
                 if PROMPTED.contains(&text.trim()) || text.trim() == STATISTICS =>
+            {
+                self.stop_all();
+                self.intent(cx, &Intent::new(text.trim()))
+            }
+            // The typed words of the Annotate tab start its tools like its buttons.
+            LineAction::Submit(text)
+                if annotation_mode(text.trim()).is_some() && !self.tool.active() =>
             {
                 self.stop_all();
                 self.intent(cx, &Intent::new(text.trim()))
@@ -1668,6 +1707,7 @@ impl Interaction for WallInteraction {
                     .gathering()
                     .then(archbuilder_commands::modify::select_prompt)
             })
+            .or_else(|| self.annotate_prompt())
             .or_else(|| self.match_prompt())
             .or_else(|| self.attach_prompt())
             .or_else(|| self.sketch_prompt());
@@ -1708,6 +1748,7 @@ impl Interaction for WallInteraction {
                 .chain(self.room_hover.iter().cloned())
                 .chain(self.stair_ghost.iter().cloned())
                 .chain(self.datum_ghost.iter().cloned())
+                .chain(self.annotate_hover.iter().cloned())
                 .chain(self.pick_hover.iter().cloned())
                 .chain(self.ghost.iter().cloned())
                 .chain(self.direct_overlays.iter().cloned())
@@ -1724,6 +1765,7 @@ impl Interaction for WallInteraction {
                 .or(self.rooms.running().then_some(()))
                 .or(self.stairs.running().then_some(()))
                 .or(self.datums.running().then_some(()))
+                .or(self.annotate.mode().map(|_| ()))
                 .or(self.modify.prompting().then_some(()))
                 .and(self.cursor),
             dynamic: self
@@ -1756,6 +1798,7 @@ impl Interaction for WallInteraction {
                 && !self.rooms.running()
                 && !self.stairs.running()
                 && !self.datums.running()
+                && self.annotate.mode().is_none()
                 && !self.modify.running()
                 && self.sketching.is_none(),
             // A chain of walls or of copies says once when it ends, not after each wall or copy.
@@ -1793,6 +1836,9 @@ impl WallInteraction {
         if self.datums.running() {
             return self.datum_pointer(cx, event);
         }
+        if self.annotate.mode().is_some() {
+            return self.annotate_pointer(cx, event);
+        }
         if self.floors.running() {
             return self.floor_pointer(cx, event);
         }
@@ -1806,6 +1852,11 @@ impl WallInteraction {
             return taken;
         }
         let Some(chain) = self.tool.chain().cloned() else {
+            if !self.tool.active()
+                && let Some(taken) = self.annotate_drag_pointer(cx, event)
+            {
+                return taken;
+            }
             if !self.tool.active()
                 && let Some(taken) = self.direct_pointer(cx, event)
             {
@@ -2086,6 +2137,7 @@ impl WallInteraction {
             || self.rooms.running()
             || self.stairs.running()
             || self.datums.running()
+            || self.annotate.mode().is_some()
             || self.modify.running()
             || self.sketching.is_some()
     }
@@ -2276,6 +2328,13 @@ impl WallInteraction {
                 .get("path")
                 .and_then(serde_json::Value::as_str);
             return self.export_mesh(cx, path.map(str::to_owned));
+        }
+        if intent.params.is_empty()
+            && let Some(mode) = annotation_mode(command)
+        {
+            self.stop_all();
+            self.annotate.begin(mode, None);
+            return Ok(());
         }
         if command == WALL_CREATE && intent.params.is_empty() {
             self.inserts.stop();
@@ -2679,6 +2738,7 @@ impl WallInteraction {
             || self.rooms.running()
             || self.stairs.running()
             || self.datums.running()
+            || self.annotate.mode().is_some()
             || self.modify.running()
             || self.direct.active()
             || self.habits.rename.is_some()
@@ -3385,7 +3445,224 @@ fn is_floor_word(text: &str) -> bool {
         .any(|w| t.eq_ignore_ascii_case(w) || t.to_lowercase() == *w)
 }
 
+/// The annotation tool a command of the Annotate tab starts.
+fn annotation_mode(command: &str) -> Option<crate::annotation_tool::Mode> {
+    use crate::annotation_tool::Mode;
+    use archbuilder_commands::annotation as a;
+    match command {
+        a::DIMENSION => Some(Mode::Dimension),
+        a::WALL_DIMENSION => Some(Mode::WallDimension),
+        a::TEXT => Some(Mode::Text),
+        a::TAG => Some(Mode::Tag),
+        _ => None,
+    }
+}
+
 impl WallInteraction {
+    /// Runs the annotation tool step `f` with the pieces the context gives.
+    fn with_annotate<T>(
+        &mut self,
+        cx: &InteractionContext<'_>,
+        f: impl FnOnce(
+            &mut crate::annotation_tool::AnnotationTool,
+            &Env<'_>,
+            &mut dyn FnMut(Invocation) -> Result<arc_command::Outcome>,
+        ) -> Result<T>,
+    ) -> Result<Option<T>> {
+        let (Some(registry), Ok(document)) = (self.registry.as_ref(), cx.document()) else {
+            return Ok(None);
+        };
+        if cx.read_only() {
+            return Ok(None);
+        }
+        self.seed = self.seed.wrapping_add(0x9E37_79B9_7F4A_7C15);
+        let session = Self::session(cx);
+        let env = Env {
+            registry,
+            document,
+            session: &session,
+            selection: cx.selection(),
+            seed: mixed(self.seed),
+        };
+        f(&mut self.annotate, &env, &mut |invocation| {
+            cx.invoke(invocation)
+        })
+        .map(Some)
+    }
+
+    /// The prompt of the annotation tool.
+    fn annotate_prompt(&self) -> Option<arc_command::prompt::Prompt> {
+        use crate::annotation_tool::Mode;
+        use arc_command::prompt::{Accept, PointDims, Prompt};
+        let mode = self.annotate.mode()?;
+        let point = |key: &str, id: &str| {
+            Prompt::new(
+                key,
+                id,
+                Accept::Point {
+                    dims: PointDims::Two,
+                },
+            )
+        };
+        let pick = |id: &str, types: &[&str]| {
+            Prompt::new(
+                "pick-0",
+                id,
+                Accept::Pick {
+                    types: types.iter().map(|t| (*t).to_owned()).collect(),
+                },
+            )
+        };
+        Some(match mode {
+            Mode::Dimension => match self.annotate.anchors().len() {
+                0 => point("point-0", "ab-prompt-annotation-dimension-first"),
+                1 => point("point-1", "ab-prompt-annotation-dimension-second"),
+                _ => point("point-2", "ab-prompt-annotation-dimension-line"),
+            },
+            Mode::WallDimension => pick(
+                "ab-prompt-annotation-wall",
+                &[archbuilder_model::types::WALL],
+            ),
+            Mode::Tag => pick(
+                "ab-prompt-annotation-tag",
+                &[
+                    archbuilder_model::types::DOOR,
+                    archbuilder_model::types::WINDOW,
+                ],
+            ),
+            Mode::Text if self.annotate.awaiting_text() => Prompt::new(
+                "text-1",
+                "ab-prompt-annotation-text-body",
+                Accept::Text {
+                    min_chars: 1,
+                    max_chars: Some(4000),
+                },
+            ),
+            Mode::Text => point("point-0", "ab-prompt-annotation-text-point"),
+        })
+    }
+
+    /// The text typed for a note whose point was clicked; a refusal is said and the tool waits.
+    fn annotate_text(&mut self, cx: &InteractionContext<'_>, text: &str) -> Result<()> {
+        if let Err(error) = self.with_annotate(cx, |tool, env, run| tool.type_text(env, run, text))
+        {
+            self.notice_error(cx, &error);
+        }
+        Ok(())
+    }
+
+    /// The pointer while the annotation tool runs: it highlights what a click would take, a click
+    /// takes it, and the dimension tool draws the line the third click would place.
+    fn annotate_pointer(&mut self, cx: &InteractionContext<'_>, event: &PointerEvent) -> bool {
+        let (Some(model), Ok(document)) = (event.model, cx.document()) else {
+            return false;
+        };
+        let snapshot = document.snapshot();
+        let at = [model.x, model.y];
+        self.cursor = Some(at);
+        let ppu = (self.ppu > 0.0).then_some(self.ppu);
+        let aperture = PICK_PIXELS / ppu.unwrap_or(20.0);
+        match event.kind {
+            PointerKind::Move => {
+                let z = self
+                    .habits
+                    .plan
+                    .and_then(|v| crate::annotation_view::height_of(&snapshot, v))
+                    .unwrap_or(0.0);
+                let at3 = |p: [f64; 2]| Point3::new(p[0], p[1], z);
+                let mut out = Vec::new();
+                if let Some(hit) = self.annotate.hover(&snapshot, at, aperture, ppu) {
+                    if hit.outline.len() >= 2 {
+                        out.push(ProductOverlay::Path {
+                            points: hit.outline.iter().map(|p| at3(*p)).collect(),
+                            dashed: true,
+                        });
+                    }
+                    let (p, r) = (hit.anchor.at, aperture);
+                    out.push(ProductOverlay::Path {
+                        points: [[r, 0.0], [0.0, r], [-r, 0.0], [0.0, -r], [r, 0.0]]
+                            .iter()
+                            .map(|d| at3([p[0] + d[0], p[1] + d[1]]))
+                            .collect(),
+                        dashed: false,
+                    });
+                }
+                if let Some((style, rotation, offset)) = self.annotate.preview(at)
+                    && let [a, b] = self.annotate.anchors()
+                {
+                    let d = [b.at[0] - a.at[0], b.at[1] - a.at[1]];
+                    let l = d[0].hypot(d[1]).max(1.0e-9);
+                    let u = if style == "aligned" {
+                        [d[0] / l, d[1] / l]
+                    } else {
+                        [rotation.cos(), rotation.sin()]
+                    };
+                    let (n, t) = ([-u[1] * offset, u[0] * offset], d[0] * u[0] + d[1] * u[1]);
+                    let from = [a.at[0] + n[0], a.at[1] + n[1]];
+                    out.push(ProductOverlay::Line {
+                        from: at3(from),
+                        to: at3([from[0] + u[0] * t, from[1] + u[1] * t]),
+                    });
+                }
+                self.annotate_hover = out;
+                false
+            }
+            PointerKind::Click if event.button == Some(PointerButton::Primary) => {
+                let made = self
+                    .with_annotate(cx, |tool, env, run| tool.click(env, run, at, aperture, ppu));
+                if let Err(error) = made {
+                    self.notice_error(cx, &error);
+                }
+                self.annotate_hover.clear();
+                true
+            }
+            _ => false,
+        }
+    }
+
+    /// Dragging an annotation of the plan view shown: a press on its line or text starts, the
+    /// release moves it with one `archbuilder.annotation.set`.
+    fn annotate_drag_pointer(
+        &mut self,
+        cx: &InteractionContext<'_>,
+        event: &PointerEvent,
+    ) -> Option<bool> {
+        let (view, model, Ok(document)) = (self.habits.plan?, event.model?, cx.document()) else {
+            return None;
+        };
+        let at = [model.x, model.y];
+        match event.kind {
+            PointerKind::Press if event.button == Some(PointerButton::Primary) => {
+                let aperture = PICK_PIXELS / self.ppu.max(1.0e-6);
+                let id = crate::annotation_tool::annotation_at(
+                    &document.snapshot(),
+                    view,
+                    at,
+                    aperture,
+                )?;
+                self.annotate_drag = Some((id, at, at));
+                Some(true)
+            }
+            PointerKind::Move => {
+                let drag = self.annotate_drag.as_mut()?;
+                drag.2 = at;
+                Some(true)
+            }
+            PointerKind::Release => {
+                let (id, from, _) = self.annotate_drag.take()?;
+                if from != at
+                    && let Err(error) = self.with_annotate(cx, |_, env, run| {
+                        crate::annotation_tool::drag(env, run, id, from, at)
+                    })
+                {
+                    self.notice_error(cx, &error);
+                }
+                Some(true)
+            }
+            _ => None,
+        }
+    }
+
     /// The pointer while the room tool runs: it outlines the region under it, a click places a
     /// room there, a secondary click opens the context menu.
     fn room_pointer(&mut self, cx: &InteractionContext<'_>, event: &PointerEvent) -> bool {
