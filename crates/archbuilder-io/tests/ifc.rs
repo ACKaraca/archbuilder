@@ -678,6 +678,33 @@ fn enclosed_rooms_are_spaces_and_the_others_are_reported() {
             (9.8 * 5.8 - 4.0) * 2.8 + 4.0 * 3.0,
         );
     }
+    // A room schedule's area, perimeter and volume cells are the IFC quantity set values.
+    let mut schedule = archbuilder_model::schedule::Schedule::new(
+        "Rooms",
+        archbuilder_model::schedule::Category::Rooms,
+    );
+    schedule.fields = ["number", "area", "perimeter", "volume"]
+        .into_iter()
+        .map(archbuilder_model::schedule::Field::built_in)
+        .collect();
+    let table = archbuilder_model::schedule::table(&snapshot, &schedule).unwrap();
+    for entry in &enclosed {
+        let row = table
+            .rows
+            .iter()
+            .find(|r| r.elements == [entry.id])
+            .unwrap();
+        let id = global_id(entry.id.as_u128());
+        for (cell, name) in row.cells[1..]
+            .iter()
+            .zip(["NetFloorArea", "NetPerimeter", "NetVolume"])
+        {
+            let archbuilder_model::schedule::Cell::Number(v) = cell else {
+                panic!("{cell:?}");
+            };
+            near(*v, areas[&(id.clone(), name.into())]);
+        }
+    }
 }
 
 /// Rooms around a courtyard: the room around has the courtyard as a void in its body, its area,
