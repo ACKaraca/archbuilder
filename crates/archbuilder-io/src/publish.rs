@@ -14,9 +14,7 @@
 //! searched. Plan colors are tuned for a dark screen; on paper a line is inked by its lightness
 //! reversed and a fill is a light tone of its screen tone, both in neutral gray.
 //!
-//! One bookmark per sheet is added to the file (see [`add_bookmarks`]).
-
-use std::fmt::Write as _;
+//! One bookmark per sheet is written through `WriteOptions::outline`.
 
 use std::io::Write;
 use std::path::Path;
@@ -25,7 +23,7 @@ use arc_base::math::{Matrix3, Point2, Transform2};
 use arc_base::{Cancel, Color, Error, Limits, ObjectId, Result, Tolerance};
 use arc_command::{CommandSpec, Context, IdParam, Permission, Registry};
 use arc_doc::{Header, Object, Snapshot};
-use arc_draft::display::{Primitive, Shape};
+use arc_draft::display::{Primitive, Shape, transform_shape};
 use arc_draft::fonts::{BUNDLED_OUTLINE_FAMILY, Fonts, Substitutions};
 use arc_draft::plot::{Item, ItemKind, PlotStream};
 use arc_draft::plot_style::{DEFAULT_LINEWEIGHT_MM, EndStyle, JoinStyle, Pen};
@@ -34,7 +32,7 @@ use arc_draft::text_layout::{
     Columns, HAlign, LayoutOptions, RunKind, TextInput, TextStyle, VAlign, layout,
 };
 use arc_geom::{Curve2, Polyline2, PolylineVertex};
-use arc_io_pdf::{WriteOptions, write_pdf};
+use arc_io_pdf::{OutlineEntry, WriteOptions, write_pdf};
 use archbuilder_model::annotation;
 use archbuilder_model::drawing::{ViewDrawing, view_drawing};
 use archbuilder_model::sheet::{self, Placed, Sheet};
@@ -162,10 +160,6 @@ pub(crate) fn ink(gray: f32, width: f64) -> Pen {
         linetype: None,
         linetype_overridden: false,
     }
-}
-
-fn geometry_failure(source: &str) -> Error {
-    Error::new(codes::PUBLISH_FAILED).with_arg("reason", source)
 }
 
 pub(crate) fn polyline(points: &[(f64, f64)], closed: bool) -> Result<Curve2> {
@@ -438,42 +432,22 @@ fn pen_of(p: &Primitive, fill: bool) -> Pen {
 /// The item of a primitive placed on the sheet; `None` for a shape the page does not draw.
 fn placed_item(p: &Primitive, to_sheet: &Transform2) -> Result<Option<Item>> {
     let tol = Tolerance::DEFAULT;
-    let kind = match &p.shape {
-        Shape::Point(q) => ItemKind::Point {
-            at: to_sheet * q,
+    let kind = match transform_shape(&p.shape, to_sheet, &tol)? {
+        Shape::Point(at) => ItemKind::Point {
+            at,
             pen: pen_of(p, false),
         },
         Shape::Stroke { curve, drawn } => ItemKind::Stroke {
-            curve: curve.transformed(to_sheet, &tol)?,
-            pieces: match drawn {
-                Some(pieces) => Some(
-                    pieces
-                        .iter()
-                        .map(|piece| {
-                            Ok(match piece {
-                                arc_draft::clip::Piece::Point(q) => {
-                                    arc_draft::clip::Piece::Point(to_sheet * q)
-                                }
-                                arc_draft::clip::Piece::Curve(c) => {
-                                    arc_draft::clip::Piece::Curve(c.transformed(to_sheet, &tol)?)
-                                }
-                            })
-                        })
-                        .collect::<Result<Vec<_>>>()?,
-                ),
-                None => None,
-            },
+            curve,
+            pieces: drawn,
             pen: pen_of(p, false),
         },
-        Shape::Fill(polyline) => ItemKind::Fill {
-            region: match Curve2::Polyline(polyline.clone()).transformed(to_sheet, &tol)? {
-                Curve2::Polyline(q) => q,
-                _ => return Ok(None),
-            },
+        Shape::Fill(region) => ItemKind::Fill {
+            region,
             pen: pen_of(p, true),
         },
         Shape::Region(region) => ItemKind::RegionFill {
-            region: region.transformed(to_sheet, &tol)?,
+            region,
             pen: pen_of(p, true),
         },
         Shape::Mask(_) | Shape::Glyphs { .. } => return Ok(None),
@@ -786,106 +760,6 @@ pub fn preview(snapshot: &Snapshot, sheet: ObjectId, language: &str) -> Result<P
     })
 }
 
-/// A PDF text string of `text`: UTF-16 in hexadecimal.
-fn hex_string(text: &str) -> String {
-    let mut out = String::from("<FEFF");
-    for unit in text.encode_utf16() {
-        let _ = write!(out, "{unit:04X}");
-    }
-    out + ">"
-}
-
-fn bad_pdf() -> Error {
-    geometry_failure("pdf_structure")
-}
-
-fn number_after(text: &str, key: &str) -> Option<usize> {
-    let at = text.rfind(key)? + key.len();
-    text.get(at..)?.split_whitespace().next()?.parse().ok()
-}
-
-/// Adds one bookmark per page, titled `titles`, to a PDF that `arc-io-pdf` wrote, as an
-/// incremental update: new outline objects, the catalog written again with a reference to them,
-/// and a cross-reference section that points back to the original one. `arc-io-pdf` has no
-/// outlines of its own.
-///
-/// # Errors
-/// `ab.io.publish_failed` when the file is not shaped as `arc-io-pdf` writes it.
-pub fn add_bookmarks(pdf: &[u8], titles: &[String]) -> Result<Vec<u8>> {
-    let text = String::from_utf8_lossy(pdf);
-    let size = number_after(&text, "/Size ").ok_or_else(bad_pdf)?;
-    let previous = number_after(&text, "startxref").ok_or_else(bad_pdf)?;
-    let kids_at = text.find("/Kids [").ok_or_else(bad_pdf)? + "/Kids [".len();
-    let kids: Vec<&str> = text
-        .get(kids_at..)
-        .and_then(|t| t.split(']').next())
-        .ok_or_else(bad_pdf)?
-        .split(" 0 R")
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .collect();
-    if kids.len() != titles.len() || titles.is_empty() {
-        return Err(bad_pdf());
-    }
-    let catalog_at = text.find("1 0 obj\n").ok_or_else(bad_pdf)? + "1 0 obj\n".len();
-    let catalog_end = text
-        .get(catalog_at..)
-        .and_then(|t| t.find("\nendobj"))
-        .ok_or_else(bad_pdf)?;
-    let catalog = text
-        .get(catalog_at..catalog_at + catalog_end)
-        .ok_or_else(bad_pdf)?;
-    let body = catalog.trim_end().strip_suffix(">>").ok_or_else(bad_pdf)?;
-    let root = size;
-    let first_item = size + 1;
-    let last_item = size + titles.len();
-    let mut out = pdf.to_vec();
-    let mut offsets: Vec<(usize, usize)> = Vec::new();
-    let mut object = |out: &mut Vec<u8>, number: usize, content: &str| {
-        offsets.push((number, out.len()));
-        out.extend_from_slice(format!("{number} 0 obj\n{content}\nendobj\n").as_bytes());
-    };
-    object(
-        &mut out,
-        1,
-        &format!("{body} /Outlines {root} 0 R /PageMode /UseOutlines >>"),
-    );
-    object(
-        &mut out,
-        root,
-        &format!(
-            "<< /Type /Outlines /First {first_item} 0 R /Last {last_item} 0 R /Count {} >>",
-            titles.len()
-        ),
-    );
-    for (i, (title, page)) in titles.iter().zip(&kids).enumerate() {
-        let number = first_item + i;
-        let mut item = format!(
-            "<< /Title {} /Parent {root} 0 R /Dest [{page} 0 R /Fit]",
-            hex_string(title)
-        );
-        if i > 0 {
-            let _ = write!(item, " /Prev {} 0 R", number - 1);
-        }
-        if number < last_item {
-            let _ = write!(item, " /Next {} 0 R", number + 1);
-        }
-        object(&mut out, number, &format!("{item} >>"));
-    }
-    let xref = out.len();
-    let mut section = String::from("xref\n");
-    for (number, at) in &offsets {
-        let _ = write!(section, "{number} 1\n{at:010} 00000 n \n");
-    }
-    let _ = write!(
-        section,
-        "trailer\n<< /Size {} /Root 1 0 R /Info 3 0 R /Prev {previous} >>\nstartxref\n{xref}\n%%EOF\n",
-        last_item + 1
-    );
-    out.extend_from_slice(section.as_bytes());
-    Ok(out)
-}
-
 /// Publishes the sheets of `snapshot` as one PDF with a page and a bookmark per sheet.
 ///
 /// # Errors
@@ -938,11 +812,16 @@ pub fn publish_pdf(snapshot: &Snapshot, options: &PublishOptions) -> Result<Publ
     let mut write = WriteOptions {
         limits: options.limits,
         title: project_name.filter(|n| !n.chars().any(char::is_control)),
+        outline: numbers
+            .iter()
+            .enumerate()
+            .map(|(page, number)| OutlineEntry::new(number.clone(), page))
+            .collect(),
         ..WriteOptions::default()
     };
     let refs: Vec<&PlotStream> = streams.iter().collect();
     let out = write_pdf(&refs, &mut write)?;
-    let bytes = add_bookmarks(&out.bytes, &numbers)?;
+    let bytes = out.bytes;
     let checksum = blake3::hash(&bytes).to_hex().to_string();
     Ok(Published {
         bytes,

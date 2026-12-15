@@ -15,25 +15,25 @@ publish = false
 # Third-party versions follow the arc-core lock; every crate listed must also appear in
 # xtask/layers.toml.
 [workspace.dependencies]
-arc-base = { git = "https://github.com/ACKaraca/arc-core", rev = "f20491265f1b0daa2698910a20ea82e7b78ccc9f" }
-arc-geom = { git = "https://github.com/ACKaraca/arc-core", rev = "f20491265f1b0daa2698910a20ea82e7b78ccc9f" }
-arc-mesh = { git = "https://github.com/ACKaraca/arc-core", rev = "f20491265f1b0daa2698910a20ea82e7b78ccc9f" }
-arc-doc = { git = "https://github.com/ACKaraca/arc-core", rev = "f20491265f1b0daa2698910a20ea82e7b78ccc9f" }
+arc-base = { git = "https://github.com/ACKaraca/arc-core", rev = "a56a5086b7d6f0c979ba621ba10131ce83ea4a9e" }
+arc-geom = { git = "https://github.com/ACKaraca/arc-core", rev = "a56a5086b7d6f0c979ba621ba10131ce83ea4a9e" }
+arc-mesh = { git = "https://github.com/ACKaraca/arc-core", rev = "a56a5086b7d6f0c979ba621ba10131ce83ea4a9e" }
+arc-doc = { git = "https://github.com/ACKaraca/arc-core", rev = "a56a5086b7d6f0c979ba621ba10131ce83ea4a9e" }
 # `outline-text`: Noto Sans outlines for the text of sheets (Turkish characters, embedded in the PDF).
-arc-draft = { git = "https://github.com/ACKaraca/arc-core", rev = "f20491265f1b0daa2698910a20ea82e7b78ccc9f", features = ["outline-text"] }
-arc-view = { git = "https://github.com/ACKaraca/arc-core", rev = "f20491265f1b0daa2698910a20ea82e7b78ccc9f" }
-arc-command = { git = "https://github.com/ACKaraca/arc-core", rev = "f20491265f1b0daa2698910a20ea82e7b78ccc9f" }
-arc-app = { git = "https://github.com/ACKaraca/arc-core", rev = "f20491265f1b0daa2698910a20ea82e7b78ccc9f" }
-arc-gpu = { git = "https://github.com/ACKaraca/arc-core", rev = "f20491265f1b0daa2698910a20ea82e7b78ccc9f" }
-arc-ui = { git = "https://github.com/ACKaraca/arc-core", rev = "f20491265f1b0daa2698910a20ea82e7b78ccc9f" }
-arc-io-dxf = { git = "https://github.com/ACKaraca/arc-core", rev = "f20491265f1b0daa2698910a20ea82e7b78ccc9f" }
-arc-io-common = { git = "https://github.com/ACKaraca/arc-core", rev = "f20491265f1b0daa2698910a20ea82e7b78ccc9f" }
-arc-io-ifc = { git = "https://github.com/ACKaraca/arc-core", rev = "f20491265f1b0daa2698910a20ea82e7b78ccc9f" }
-arc-io-mesh = { git = "https://github.com/ACKaraca/arc-core", rev = "f20491265f1b0daa2698910a20ea82e7b78ccc9f" }
-arc-io-pdf = { git = "https://github.com/ACKaraca/arc-core", rev = "f20491265f1b0daa2698910a20ea82e7b78ccc9f" }
+arc-draft = { git = "https://github.com/ACKaraca/arc-core", rev = "a56a5086b7d6f0c979ba621ba10131ce83ea4a9e", features = ["outline-text"] }
+arc-view = { git = "https://github.com/ACKaraca/arc-core", rev = "a56a5086b7d6f0c979ba621ba10131ce83ea4a9e" }
+arc-command = { git = "https://github.com/ACKaraca/arc-core", rev = "a56a5086b7d6f0c979ba621ba10131ce83ea4a9e" }
+arc-app = { git = "https://github.com/ACKaraca/arc-core", rev = "a56a5086b7d6f0c979ba621ba10131ce83ea4a9e" }
+arc-gpu = { git = "https://github.com/ACKaraca/arc-core", rev = "a56a5086b7d6f0c979ba621ba10131ce83ea4a9e" }
+arc-ui = { git = "https://github.com/ACKaraca/arc-core", rev = "a56a5086b7d6f0c979ba621ba10131ce83ea4a9e" }
+arc-io-dxf = { git = "https://github.com/ACKaraca/arc-core", rev = "a56a5086b7d6f0c979ba621ba10131ce83ea4a9e" }
+arc-io-common = { git = "https://github.com/ACKaraca/arc-core", rev = "a56a5086b7d6f0c979ba621ba10131ce83ea4a9e" }
+arc-io-ifc = { git = "https://github.com/ACKaraca/arc-core", rev = "a56a5086b7d6f0c979ba621ba10131ce83ea4a9e" }
+arc-io-mesh = { git = "https://github.com/ACKaraca/arc-core", rev = "a56a5086b7d6f0c979ba621ba10131ce83ea4a9e" }
+arc-io-pdf = { git = "https://github.com/ACKaraca/arc-core", rev = "a56a5086b7d6f0c979ba621ba10131ce83ea4a9e" }
 # The expression engine of parameters, document variables and families (ADR 0009); only
 # archbuilder-model depends on it.
-arc-solve = { git = "https://github.com/ACKaraca/arc-core", rev = "f20491265f1b0daa2698910a20ea82e7b78ccc9f" }
+arc-solve = { git = "https://github.com/ACKaraca/arc-core", rev = "a56a5086b7d6f0c979ba621ba10131ce83ea4a9e" }
 
 # Formats the names of the default element types from the message catalogs.
 fluent-bundle = { version = "0.16.0", default-features = false }
