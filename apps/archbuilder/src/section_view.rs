@@ -41,8 +41,18 @@ fn drawn(snapshot: &Snapshot, view: &std::sync::Arc<arc_doc::Object>) -> Bounds 
         {
             return b;
         }
+        // The model only: the drawing also holds the level and grid datums, whose lines and
+        // heads already reach past the model, and the heads drawn here go beyond the model.
         let b = archbuilder_model::drawing::view_drawing(snapshot, view, &arc_base::Cancel::new())
-            .and_then(|d| d.bounds());
+            .and_then(|mut d| {
+                d.primitives.retain(|p| {
+                    !matches!(
+                        spatial::type_of(snapshot, p.source).as_deref(),
+                        Some(types::LEVEL | GRID)
+                    )
+                });
+                d.bounds()
+            });
         *cache = Some((key.0, key.1, b));
         return b;
     }
