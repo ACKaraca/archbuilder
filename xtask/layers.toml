@@ -27,6 +27,7 @@ third_party = [
   "arc-geom",
   "arc-gpu",
   "arc-io-common",
+  "arc-io-dxf",
   "arc-io-ifc",
   "arc-io-mesh",
   "arc-io-pdf",

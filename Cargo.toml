@@ -26,6 +26,7 @@ arc-command = { git = "https://github.com/ACKaraca/arc-core", rev = "c8a4433a1f6
 arc-app = { git = "https://github.com/ACKaraca/arc-core", rev = "c8a4433a1f6fd478c49623aafeb5995d4f221fd4" }
 arc-gpu = { git = "https://github.com/ACKaraca/arc-core", rev = "c8a4433a1f6fd478c49623aafeb5995d4f221fd4" }
 arc-ui = { git = "https://github.com/ACKaraca/arc-core", rev = "c8a4433a1f6fd478c49623aafeb5995d4f221fd4" }
+arc-io-dxf = { git = "https://github.com/ACKaraca/arc-core", rev = "c8a4433a1f6fd478c49623aafeb5995d4f221fd4" }
 arc-io-common = { git = "https://github.com/ACKaraca/arc-core", rev = "c8a4433a1f6fd478c49623aafeb5995d4f221fd4" }
 arc-io-ifc = { git = "https://github.com/ACKaraca/arc-core", rev = "c8a4433a1f6fd478c49623aafeb5995d4f221fd4" }
 arc-io-mesh = { git = "https://github.com/ACKaraca/arc-core", rev = "c8a4433a1f6fd478c49623aafeb5995d4f221fd4" }

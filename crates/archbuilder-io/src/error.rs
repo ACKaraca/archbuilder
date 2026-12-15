@@ -71,6 +71,18 @@ pub mod codes {
         category: Category::Internal,
         message_id: "ab-io-publish-failed",
     };
+    /// A DXF publication was given both a sheet and a view, or neither.
+    pub const PUBLISH_DXF_TARGET: ErrorCode = ErrorCode {
+        code: "ab.io.publish_dxf_target",
+        category: Category::InvalidInput,
+        message_id: "ab-io-publish-dxf-target",
+    };
+    /// A DXF publication names a view that is not a plan view or draws nothing.
+    pub const PUBLISH_VIEW_UNKNOWN: ErrorCode = ErrorCode {
+        code: "ab.io.publish_view_unknown",
+        category: Category::InvalidInput,
+        message_id: "ab-io-publish-view-unknown",
+    };
 }
 
 /// The loss reasons of the IFC export.
@@ -512,6 +524,70 @@ pub mod reasons {
         outcome: Outcome::Approximated,
         severity: Severity::Warning,
         message_id: "ab-io-loss-foreign-class-changed",
+    };
+
+    /// A loss of the DXF publication.
+    pub const DXF_CURVE_FLATTENED: Reason = Reason {
+        code: "ab.io.dxf.curve_flattened",
+        outcome: Outcome::Approximated,
+        severity: Severity::Warning,
+        message_id: "ab-io-loss-dxf-curve-flattened",
+    };
+
+    /// A loss of the DXF publication.
+    pub const DXF_CURVE_UNBOUNDED: Reason = Reason {
+        code: "ab.io.dxf.curve_unbounded",
+        outcome: Outcome::Dropped,
+        severity: Severity::Warning,
+        message_id: "ab-io-loss-dxf-curve-unbounded",
+    };
+
+    /// A loss of the DXF publication.
+    pub const DXF_DASHES_SPLIT: Reason = Reason {
+        code: "ab.io.dxf.dashes_split",
+        outcome: Outcome::Approximated,
+        severity: Severity::Info,
+        message_id: "ab-io-loss-dxf-dashes-split",
+    };
+
+    /// A loss of the DXF publication.
+    pub const DXF_STROKE_COLOR: Reason = Reason {
+        code: "ab.io.dxf.stroke_color",
+        outcome: Outcome::Approximated,
+        severity: Severity::Info,
+        message_id: "ab-io-loss-dxf-stroke-color",
+    };
+
+    /// A loss of the DXF publication.
+    pub const DXF_TEXT_LAYOUT: Reason = Reason {
+        code: "ab.io.dxf.text_layout",
+        outcome: Outcome::Approximated,
+        severity: Severity::Info,
+        message_id: "ab-io-loss-dxf-text-layout",
+    };
+
+    /// A loss of the DXF publication.
+    pub const DXF_VIEWPORT_BOUND: Reason = Reason {
+        code: "ab.io.dxf.viewport_bound",
+        outcome: Outcome::Approximated,
+        severity: Severity::Info,
+        message_id: "ab-io-loss-dxf-viewport-bound",
+    };
+
+    /// A loss of the DXF publication.
+    pub const DXF_VIEW_SKIPPED: Reason = Reason {
+        code: "ab.io.dxf.view_skipped",
+        outcome: Outcome::Dropped,
+        severity: Severity::Warning,
+        message_id: "ab-io-loss-dxf-view-skipped",
+    };
+
+    /// A loss of the DXF publication.
+    pub const DXF_ELEMENT_DATA: Reason = Reason {
+        code: "ab.io.dxf.element_data",
+        outcome: Outcome::Dropped,
+        severity: Severity::Info,
+        message_id: "ab-io-loss-dxf-element-data",
     };
 }
 
