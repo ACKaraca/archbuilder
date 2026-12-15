@@ -185,7 +185,8 @@ fn the_hover_and_the_click_see_one_list_walls_before_rooms_before_floors() {
     let next = pick(&mut picker, &snapshot, [2.5, 3.0]).unwrap();
     assert_eq!(kind(next.id), FLOOR);
     // Nothing but the level outline lies beyond the house.
-    let far = pick(&mut picker, &snapshot, [-12.0, 0.0]).unwrap();
+    let (lo, hi) = archbuilder_model::pick::level_plane(&snapshot);
+    let far = pick(&mut picker, &snapshot, [lo[0], (lo[1] + hi[1]) / 2.0]).unwrap();
     assert_eq!(kind(far.id), LEVEL);
     assert!(pick(&mut picker, &snapshot, [30.0, 30.0]).is_none());
     // The door's opening comes before its wall (a vertical ray through it).
