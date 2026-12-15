@@ -234,6 +234,39 @@ fn the_annotations_of_a_placed_plan_view_are_printed_on_its_sheet() {
     assert!((width - 100.0).abs() < 5.0, "{width}");
 }
 
+#[test]
+fn annotation_lines_print_dark_on_paper() {
+    let (env, view) = plan_set();
+    let dark = |env: &Env| {
+        let snapshot = env.document.snapshot();
+        let sheet = sheet::sheets(&snapshot)[0].id;
+        let preview = archbuilder_io::publish::preview(&snapshot, sheet, "en").unwrap();
+        let white = preview
+            .lines
+            .iter()
+            .filter(|(_, gray, _)| *gray > 0.9)
+            .count();
+        (
+            preview
+                .lines
+                .iter()
+                .filter(|(_, gray, _)| *gray < 0.1)
+                .count(),
+            white,
+        )
+    };
+    let (before, white_before) = dark(&env);
+    let wall = spatial::objects(&env.document.snapshot(), archbuilder_model::types::WALL)[0].id;
+    env.run(
+        "archbuilder.annotation.wall_dimension",
+        json!({"view": view.to_string(), "wall": wall.to_string()}),
+    );
+    let (after, white_after) = dark(&env);
+    // The dimension line, witness lines and terminators print black, never white on white paper.
+    assert!(after > before, "{before} -> {after}");
+    assert_eq!(white_after, white_before);
+}
+
 /// The closed paths of the preview as (width, height) of their extents in millimeters.
 fn boxes(env: &Env) -> Vec<(f64, f64)> {
     let snapshot = env.document.snapshot();
