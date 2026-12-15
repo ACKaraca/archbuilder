@@ -154,6 +154,7 @@ ab-tool-export-mesh = Ağ ver
 ab-tool-export-mesh-hint = Öğeleri (varsa seçimi, gizlenenler hariç) OBJ, STL veya glTF olarak yazar; dosyanın uzantısı biçimi belirler
 ab-notice-mesh-exported = { $count } öğe ağ olarak { $name } dosyasına yazıldı.
 ab-notice-published = { $name } yayımlandı.
+ab-notice-file-command-done = { $command } komutu { $name } için çalıştırıldı.
 ab-notice-mesh-loss = { $count } öğe ağ dosyasına sığmadı: kayıp raporuna bakın.
 
 ab-notice-modify-dissociated = { $count ->

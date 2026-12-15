@@ -102,10 +102,8 @@ fn target<'a>(env: &'a Env<'_>, localized: &'a BTreeMap<String, String>) -> Targ
 
 /// The storey and the wall the selection names: a selected wall, the wall of a selected insert,
 /// else a selected storey or the lowest one.
-fn context(
-    snapshot: &Snapshot,
-    selection: &[ObjectId],
-) -> Option<(ObjectId, f64, Option<ObjectId>)> {
+fn context(env: &Env<'_>) -> Option<(ObjectId, f64, Option<ObjectId>)> {
+    let (snapshot, selection) = (&env.document.snapshot(), env.selection);
     let wall = selection.iter().find_map(|id| {
         let object = spatial::get(snapshot, *id)?;
         match spatial::type_of(snapshot, *id)?.as_str() {
@@ -119,7 +117,7 @@ fn context(
         let elevation = spatial::storey_elevation(snapshot, &storey);
         return Some((storey.id, elevation, Some(wall.id)));
     }
-    let (storey, elevation) = crate::wall_tool::storey_for(snapshot, selection)?;
+    let (storey, elevation) = env.storey()?;
     Some((storey, elevation, None))
 }
 
@@ -180,7 +178,7 @@ impl InsertTool {
     ) -> Result<()> {
         self.line.cancel();
         self.state = None;
-        let (storey, elevation, wall) = context(&env.document.snapshot(), env.selection)
+        let (storey, elevation, wall) = context(env)
             .ok_or_else(|| Error::new(archbuilder_commands::error::codes::NO_BUILDING))?;
         self.state = Some(State {
             kind,

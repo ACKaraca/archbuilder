@@ -164,6 +164,7 @@ ab-tool-export-mesh = Export mesh
 ab-tool-export-mesh-hint = Writes the elements (the selection, when there is one, without what is hidden) as OBJ, STL or glTF; the extension of the file names the format
 ab-notice-mesh-exported = Wrote { $count } elements as a mesh to { $name }.
 ab-notice-published = Published { $name }.
+ab-notice-file-command-done = Ran { $command } on { $name }.
 ab-notice-mesh-loss = { $count } items did not fit in the mesh file: see the loss report.
 
 ab-notice-modify-dissociated = { $count ->

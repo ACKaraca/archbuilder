@@ -23,6 +23,7 @@ pub use types::upgrade_invocation;
 
 pub use habits::{GRID_SETTING, SNAP_SETTING};
 
+use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use arc_app::application::{Application, TabId};
@@ -197,6 +198,11 @@ const MESH_LOSS: Message = Message {
 /// What a publication says when it wrote the file.
 const PUBLISHED: Message = Message {
     message_id: "ab-notice-published",
+};
+
+/// What a typed command with a file says when it ran.
+const FILE_COMMAND_DONE: Message = Message {
+    message_id: "ab-notice-file-command-done",
 };
 
 /// What a delete says when walls lost the roof or floor their top was attached to.
@@ -769,6 +775,86 @@ impl WallInteraction {
             .collect();
         }
         session
+    }
+
+    /// The storey new elements go to: the open plan view's, else the selection's, else the lowest.
+    fn working_storey(
+        &self,
+        snapshot: &arc_doc::Snapshot,
+        selection: &[ObjectId],
+    ) -> Option<(ObjectId, f64)> {
+        self.habits
+            .plan
+            .and_then(|v| crate::plan_state::storey_of(snapshot, v))
+            .or_else(|| storey_for(snapshot, selection))
+    }
+
+    /// The absolute file a typed `path` names (a relative name is taken in the folder of the saved
+    /// document, else the documents folder) and a session that reads and writes in that file's
+    /// folder only: the one place that decides where a command with a `path` may work.
+    fn file_session(cx: &InteractionContext<'_>, path: &str) -> Result<(PathBuf, Session)> {
+        let target = std::path::absolute(export_base(cx.document_path()).join(path.trim()))
+            .map_err(|e| Error::new(arc_command::error::codes::PATH_IO).with_source(e))?;
+        let directory = target
+            .parent()
+            .map_or_else(|| target.clone(), PathBuf::from);
+        let mut session = Self::session(cx);
+        session.roots = Roots::new([&directory], [&directory])?;
+        Ok((target, session))
+    }
+
+    /// The typed line of a command of the product that has a `path` parameter and is complete
+    /// (`import_ifc`, the standards and family loads, the schedule CSV export), else `None` and the
+    /// shell's own line takes it.
+    fn path_command(&self, text: &str) -> Option<arc_command::line::ParsedLine> {
+        let registry = self.registry.as_ref()?;
+        arc_command::line::parse_line(registry, &BTreeMap::new(), text)
+            .ok()
+            .flatten()
+            .filter(|p| {
+                p.missing.is_empty()
+                    && !arc_app::commands::is_shell_command(&p.command)
+                    && p.params
+                        .get("path")
+                        .is_some_and(serde_json::Value::is_string)
+            })
+    }
+
+    /// Runs `parsed` (see [`Self::path_command`]) in the folder of its path and says so in the
+    /// history.
+    fn run_path_command(
+        &mut self,
+        cx: &InteractionContext<'_>,
+        parsed: arc_command::line::ParsedLine,
+    ) -> Result<()> {
+        let path = parsed
+            .params
+            .get("path")
+            .and_then(serde_json::Value::as_str)
+            .unwrap_or_default();
+        let (target, session) = Self::file_session(cx, path)?;
+        let mut params = parsed.params;
+        params.insert("path".to_owned(), target.display().to_string().into());
+        let mut invocation = Invocation::new(parsed.invoke_as, serde_json::Value::Object(params));
+        invocation.seed = self.next_seed();
+        invocation.selection = cx.selection().to_vec();
+        let (Some(registry), document) = (self.registry.as_ref(), cx.document()?) else {
+            return Ok(());
+        };
+        Invoker::new(registry).invoke(document, &session, invocation)?;
+        if let Some(localizer) = self.localizer(cx.language()) {
+            let line = localizer
+                .format(
+                    FILE_COMMAND_DONE.message_id,
+                    &[
+                        ("command", parsed.command.into()),
+                        ("name", target.display().to_string().into()),
+                    ],
+                )
+                .text;
+            self.push_notice(line);
+        }
+        Ok(())
     }
 
     /// Runs `step` of the tool with the pieces the context gives.
@@ -1585,6 +1671,14 @@ impl Interaction for WallInteraction {
                 self.stop_all();
                 let (command, path) = publish_line(&text).unwrap_or_default();
                 self.publish_file(cx, &Intent::new(command).with("path", path))
+            }
+            LineAction::Submit(text)
+                if !(inserting || flooring || modifying || rooming || self.tool.active())
+                    && self.path_command(&text).is_some() =>
+            {
+                self.stop_all();
+                self.path_command(&text)
+                    .map_or(Ok(()), |parsed| self.run_path_command(cx, parsed))
             }
             LineAction::Submit(text)
                 if (inserting || flooring || modifying || rooming || self.tool.active())
@@ -2521,7 +2615,7 @@ impl WallInteraction {
             let storey = cx
                 .document()
                 .ok()
-                .and_then(|d| storey_for(&d.snapshot(), cx.selection()))
+                .and_then(|d| self.working_storey(&d.snapshot(), cx.selection()))
                 .map(|(s, _)| s);
             let radius = if self.ppu > 0.0 {
                 (10.0 / self.ppu).clamp(0.05, 2.0)
@@ -2572,7 +2666,7 @@ impl WallInteraction {
             preset.insert("floor".into(), serde_json::Value::from(floor.to_string()));
         }
         if command == ROOF_EXTRUSION_CREATE
-            && let Some((storey, _)) = storey_for(&snapshot, cx.selection())
+            && let Some((storey, _)) = self.working_storey(&snapshot, cx.selection())
         {
             preset.insert("storey".into(), serde_json::Value::from(storey.to_string()));
         }
@@ -2889,14 +2983,7 @@ impl WallInteraction {
         let path = Some(path)
             .filter(|p| !p.trim().is_empty())
             .ok_or_else(|| Error::new(archbuilder_io::error::codes::PATH_REQUIRED))?;
-        let target = export_base(cx.document_path()).join(path.trim());
-        let target = std::path::absolute(target)
-            .map_err(|e| Error::new(arc_command::error::codes::PATH_IO).with_source(e))?;
-        let directory = target
-            .parent()
-            .map_or_else(|| target.clone(), PathBuf::from);
-        let mut session = Self::session(cx);
-        session.roots = Roots::new([&directory], [&directory])?;
+        let (target, session) = Self::file_session(cx, &path)?;
         let seed = self.next_seed();
         let (Some(registry), document) = (self.registry.as_ref(), cx.document()?) else {
             return Ok(());
@@ -2946,13 +3033,7 @@ impl WallInteraction {
             .get("path")
             .and_then(serde_json::Value::as_str)
             .unwrap_or_default();
-        let target = std::path::absolute(export_base(cx.document_path()).join(path.trim()))
-            .map_err(|e| Error::new(arc_command::error::codes::PATH_IO).with_source(e))?;
-        let directory = target
-            .parent()
-            .map_or_else(|| target.clone(), PathBuf::from);
-        let mut session = Self::session(cx);
-        session.roots = Roots::new([&directory], [&directory])?;
+        let (target, session) = Self::file_session(cx, path)?;
         let mut params = intent.params.clone();
         params.insert("path".to_owned(), target.display().to_string().into());
         let mut invocation =
@@ -2986,14 +3067,7 @@ impl WallInteraction {
         let path = Some(path)
             .filter(|p| !p.trim().is_empty())
             .ok_or_else(|| Error::new(archbuilder_io::error::codes::PATH_REQUIRED))?;
-        let target = export_base(cx.document_path()).join(path.trim());
-        let target = std::path::absolute(target)
-            .map_err(|e| Error::new(arc_command::error::codes::PATH_IO).with_source(e))?;
-        let directory = target
-            .parent()
-            .map_or_else(|| target.clone(), PathBuf::from);
-        let mut session = Self::session(cx);
-        session.roots = Roots::new([&directory], [&directory])?;
+        let (target, session) = Self::file_session(cx, &path)?;
         let seed = self.next_seed();
         let (Some(registry), document) = (self.registry.as_ref(), cx.document()?) else {
             return Ok(());
@@ -3880,7 +3954,9 @@ impl WallInteraction {
             return false;
         };
         let snapshot = document.snapshot();
-        let storey = storey_for(&snapshot, cx.selection()).map(|(s, _)| s);
+        let storey = self
+            .working_storey(&snapshot, cx.selection())
+            .map(|(s, _)| s);
         let walls = storey
             .map(|s| archbuilder_model::floor::storey_walls(&snapshot, s))
             .unwrap_or_default();

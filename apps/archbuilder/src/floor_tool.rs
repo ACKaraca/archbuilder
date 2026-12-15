@@ -28,7 +28,7 @@ use archbuilder_commands::roof::ROOF_CREATE;
 use archbuilder_model::floor;
 use serde_json::{Map, Value};
 
-use crate::wall_tool::{Env, Runner, storey_for};
+use crate::wall_tool::{Env, Runner};
 
 /// The state of the floor tool of one tab.
 #[derive(Debug, Default)]
@@ -165,7 +165,8 @@ impl FloorTool {
     ) -> Result<()> {
         self.line.cancel();
         self.state = None;
-        let (storey, elevation) = storey_for(&env.document.snapshot(), env.selection)
+        let (storey, elevation) = env
+            .storey()
             .ok_or_else(|| Error::new(archbuilder_commands::error::codes::NO_BUILDING))?;
         self.line.set_last_point(None)?;
         self.state = Some(State {
@@ -194,7 +195,8 @@ impl FloorTool {
     ) -> Result<()> {
         self.line.cancel();
         self.state = None;
-        let (storey, elevation) = storey_for(&env.document.snapshot(), env.selection)
+        let (storey, elevation) = env
+            .storey()
             .ok_or_else(|| Error::new(archbuilder_commands::error::codes::NO_BUILDING))?;
         self.line.set_last_point(None)?;
         self.state = Some(State {
@@ -217,7 +219,8 @@ impl FloorTool {
     pub fn begin_roof(&mut self, env: &Env<'_>, run: Runner<'_>) -> Result<()> {
         self.line.cancel();
         self.state = None;
-        let (storey, elevation) = storey_for(&env.document.snapshot(), env.selection)
+        let (storey, elevation) = env
+            .storey()
             .ok_or_else(|| Error::new(archbuilder_commands::error::codes::NO_BUILDING))?;
         self.line.set_last_point(None)?;
         self.state = Some(State {

@@ -127,6 +127,29 @@ pub fn storey_for(snapshot: &Snapshot, selection: &[ObjectId]) -> Option<(Object
     Some((storey.id, elevation))
 }
 
+/// The storey new elements go to: the storey of the plan view the session shows (the open view
+/// wins over the selection), else [`storey_for`] (the selection's, then the lowest).
+#[must_use]
+pub fn working_storey(
+    snapshot: &Snapshot,
+    selection: &[ObjectId],
+    session: &Session,
+) -> Option<(ObjectId, f64)> {
+    let view = session
+        .setting(archbuilder_commands::annotation::VIEW_SETTING)
+        .and_then(|v| v.as_str().and_then(|s| s.parse::<ObjectId>().ok()));
+    view.and_then(|v| crate::plan_state::storey_of(snapshot, v))
+        .or_else(|| storey_for(snapshot, selection))
+}
+
+impl Env<'_> {
+    /// The storey new elements go to (see [`working_storey`]).
+    #[must_use]
+    pub fn storey(&self) -> Option<(ObjectId, f64)> {
+        working_storey(&self.document.snapshot(), self.selection, self.session)
+    }
+}
+
 fn near(a: [f64; 2], b: [f64; 2]) -> bool {
     (a[0] - b[0]).hypot(a[1] - b[1]) < MIN_WALL_LENGTH
 }
@@ -215,7 +238,8 @@ impl Tool {
     fn begin_with(&mut self, env: &Env<'_>, run: Runner<'_>, arc: bool) -> Result<()> {
         self.line.cancel();
         self.chain = None;
-        let (storey, elevation) = storey_for(&env.document.snapshot(), env.selection)
+        let (storey, elevation) = env
+            .storey()
             .ok_or_else(|| Error::new(archbuilder_commands::error::codes::NO_BUILDING))?;
         self.line.set_last_point(None)?;
         self.chain = Some(Chain {

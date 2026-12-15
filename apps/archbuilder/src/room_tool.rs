@@ -12,7 +12,7 @@ use arc_command::{CommandLine, LineStep, Submitted, Target};
 use archbuilder_commands::room::ROOM_PLACE;
 use serde_json::{Map, Value};
 
-use crate::wall_tool::{Env, Runner, storey_for};
+use crate::wall_tool::{Env, Runner};
 
 /// The state of the room tool of one tab.
 #[derive(Debug, Default)]
@@ -69,7 +69,8 @@ impl RoomTool {
     /// `ab.cmd.no_building` without a storey; the errors of the command line.
     pub fn begin(&mut self, env: &Env<'_>, run: Runner<'_>) -> Result<()> {
         self.line.cancel();
-        let (storey, _) = storey_for(&env.document.snapshot(), env.selection)
+        let (storey, _) = env
+            .storey()
             .ok_or_else(|| Error::new(archbuilder_commands::error::codes::NO_BUILDING))?;
         self.line.set_last_point(None)?;
         self.storey = Some(storey);
