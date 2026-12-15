@@ -14,6 +14,7 @@ use arc_command::headless::{Exit, Product, report_error};
 use arc_doc::package::{Mode, Package};
 use arc_doc::{DocumentConfig, LoadOptions};
 use archbuilder_io::mesh::{MeshFormat, MeshOptions, Unit, export_mesh};
+use archbuilder_io::publish::{PublishOptions, publish_pdf};
 use archbuilder_io::time::iso8601;
 use archbuilder_io::{ExportOptions, export_ifc};
 use serde_json::json;
@@ -231,6 +232,116 @@ pub fn run_mesh<W: Write, E: Write>(
     mut stderr: E,
 ) -> Exit {
     match parse_mesh(args).and_then(|a| export_mesh_file(a, product)) {
+        Ok(line) => {
+            let _ = writeln!(stdout, "{line}");
+            Exit::Success
+        }
+        Err(error) => report_error(error, &mut stderr),
+    }
+}
+
+/// The arguments of `publish-pdf`.
+struct PublishArgs<'a> {
+    file: &'a Path,
+    out: &'a Path,
+    sheets: Vec<&'a str>,
+    language: &'a str,
+}
+
+fn parse_publish(args: &[OsString]) -> Result<PublishArgs<'_>> {
+    let (mut paths, mut sheets, mut language) = (Vec::new(), Vec::new(), "en");
+    let mut iter = args.iter();
+    while let Some(arg) = iter.next() {
+        let mut value = |name: &str| {
+            iter.next()
+                .and_then(|v| v.to_str())
+                .ok_or_else(|| usage(&format!("missing_value:{name}")))
+        };
+        match arg.to_str() {
+            Some("--sheet") => sheets.push(value("--sheet")?),
+            Some("--language") => language = value("--language")?,
+            Some(t) if t.starts_with("--") => return Err(usage(&format!("unknown_option:{t}"))),
+            _ => paths.push(Path::new(arg)),
+        }
+    }
+    let [file, out] = paths[..] else {
+        return Err(usage("expected:<file.archb> <out.pdf>"));
+    };
+    Ok(PublishArgs {
+        file,
+        out,
+        sheets,
+        language,
+    })
+}
+
+fn publish_file(args: &PublishArgs<'_>, product: &Product) -> Result<serde_json::Value> {
+    let limits = Limits::DEFAULT;
+    let package = Package::open(args.file, Mode::ReadOnly, &limits)?;
+    let document = package.open_document(
+        Arc::clone(&product.types),
+        Arc::clone(&product.evaluators),
+        &LoadOptions {
+            limits,
+            ..LoadOptions::default()
+        },
+        DocumentConfig::default(),
+    )?;
+    let snapshot = document.snapshot();
+    let ids = if args.sheets.is_empty() {
+        None
+    } else {
+        let all = archbuilder_model::sheet::sheets(&snapshot);
+        let mut ids = Vec::new();
+        for number in &args.sheets {
+            let found = all.iter().find(|s| {
+                archbuilder_model::names::same(
+                    archbuilder_model::types::text(
+                        &s.values,
+                        archbuilder_model::types::sheet::NUMBER,
+                    )
+                    .unwrap_or_default(),
+                    number,
+                )
+            });
+            ids.push(
+                found
+                    .map(|s| s.id)
+                    .ok_or_else(|| usage(&format!("unknown_sheet:{number}")))?,
+            );
+        }
+        Some(ids)
+    };
+    let published = publish_pdf(
+        &snapshot,
+        &PublishOptions {
+            sheets: ids,
+            language: args.language.to_owned(),
+            limits,
+        },
+    )?;
+    std::fs::write(args.out, &published.bytes)
+        .map_err(|e| Error::new(codes::PATH_IO).with_source(e))?;
+    Ok(json!({
+        "file": args.out.display().to_string(),
+        "bytes": published.bytes.len(),
+        "revision": published.revision,
+        "sheets": published.sheets,
+        "checksum": published.checksum,
+        "skipped": published.skipped,
+    }))
+}
+
+/// Runs `publish-pdf <file.archb> <out.pdf> [--sheet NUMBER]... [--language tr|en]` with the
+/// arguments after its name: the sheets of the document as one PDF. The document is read only, so
+/// no publication record is written; the command `archbuilder.file.publish_pdf` records one.
+pub fn run_publish<W: Write, E: Write>(
+    args: &[OsString],
+    product: &Product,
+    mut stdout: W,
+    mut stderr: E,
+) -> Exit {
+    match parse_publish(args).and_then(|a| publish_file(&a, product)) {
         Ok(line) => {
             let _ = writeln!(stdout, "{line}");
             Exit::Success

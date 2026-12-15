@@ -53,6 +53,24 @@ pub mod codes {
         category: Category::InvalidInput,
         message_id: "ab-io-mesh-selection-empty",
     };
+    /// A publication names no sheet and the document has none.
+    pub const PUBLISH_NO_SHEETS: ErrorCode = ErrorCode {
+        code: "ab.io.publish_no_sheets",
+        category: Category::NotFound,
+        message_id: "ab-io-publish-no-sheets",
+    };
+    /// A publication names an object that is not a sheet.
+    pub const PUBLISH_SHEET_UNKNOWN: ErrorCode = ErrorCode {
+        code: "ab.io.publish_sheet_unknown",
+        category: Category::InvalidInput,
+        message_id: "ab-io-publish-sheet-unknown",
+    };
+    /// A sheet could not be drawn or the PDF could not be written.
+    pub const PUBLISH_FAILED: ErrorCode = ErrorCode {
+        code: "ab.io.publish_failed",
+        category: Category::Internal,
+        message_id: "ab-io-publish-failed",
+    };
 }
 
 /// The loss reasons of the IFC export.

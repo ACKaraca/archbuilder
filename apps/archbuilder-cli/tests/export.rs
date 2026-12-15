@@ -175,3 +175,74 @@ fn export_mesh_writes_each_format_and_prints_the_report() {
     assert_eq!(cli(&["export-mesh", file, "x.bin"]).0, Exit::Usage);
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn publish_pdf_writes_the_same_file_as_the_command() {
+    let dir = std::env::temp_dir().join(format!("archbuilder-cli-pdf-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let file = dir.join("house.archb");
+    let (file, dir_text) = (file.to_str().unwrap(), dir.to_str().unwrap());
+    let run = |create: bool, command: &str, params: Value| {
+        let params = params.to_string();
+        let mut args = vec![
+            "run",
+            file,
+            "--save",
+            "--allow-edit",
+            "--write-root",
+            dir_text,
+        ];
+        if create {
+            args.push("--create");
+        }
+        args.extend(["--command", command, "--params", &params]);
+        assert_eq!(cli(&args).0, Exit::Success);
+    };
+    run(true, "archbuilder.project.new", json!({}));
+    run(
+        false,
+        "archbuilder.wall.create",
+        json!({"start": [0.0, 0.0], "end": [10.0, 0.0]}),
+    );
+    run(
+        false,
+        "archbuilder.sheet.create",
+        json!({"number": "A-101", "name": "Zemin Kat Planı"}),
+    );
+    let out = dir.join("set.pdf");
+    let (exit, done) = cli(&[
+        "publish-pdf",
+        file,
+        out.to_str().unwrap(),
+        "--language",
+        "tr",
+    ]);
+    assert_eq!(exit, Exit::Success);
+    let bytes = std::fs::read(&out).unwrap();
+    assert!(bytes.starts_with(b"%PDF-1.7"));
+    assert_eq!(done["bytes"], bytes.len());
+    assert_eq!(done["sheets"], json!(["A-101"]));
+
+    // The command writes the same bytes inside its write root.
+    let again = dir.join("again.pdf");
+    let params = json!({"path": again.to_str().unwrap(), "language": "tr"}).to_string();
+    let (exit, _) = cli(&[
+        "run",
+        file,
+        "--allow-edit",
+        "--write-root",
+        dir_text,
+        "--command",
+        "archbuilder.file.publish_pdf",
+        "--params",
+        &params,
+    ]);
+    assert_eq!(exit, Exit::Success);
+    assert_eq!(std::fs::read(&again).unwrap(), bytes);
+
+    // A sheet number that does not exist is a usage error.
+    let (exit, _) = cli(&["publish-pdf", file, out.to_str().unwrap(), "--sheet", "Z-9"]);
+    assert_ne!(exit, Exit::Success);
+    std::fs::remove_dir_all(&dir).unwrap();
+}

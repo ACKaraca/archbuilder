@@ -375,6 +375,7 @@ dependencies = [
  "arc-mesh",
  "archbuilder-commands",
  "archbuilder-model",
+ "blake3",
  "schemars",
  "serde",
  "serde_json",
