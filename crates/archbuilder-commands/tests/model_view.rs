@@ -331,3 +331,36 @@ fn a_building_gets_four_elevations_that_see_it_from_outside_in_one_step() {
     env.undo();
     assert!(spatial::objects(&env.document.snapshot(), MODEL_VIEW).is_empty());
 }
+
+#[test]
+fn a_stair_behind_the_south_wall_is_not_drawn_in_the_south_elevation() {
+    let env = Env::new();
+    let walls = env.room();
+    let stair = env.id(
+        "archbuilder.stair.create",
+        json!({"start": [1.0, 1.5], "to": [5.0, 1.5]}),
+        "stair",
+    );
+    let made = env
+        .run("archbuilder.view.create_elevations", json!({}))
+        .unwrap();
+    let south: ObjectId = made.value["views"][2].as_str().unwrap().parse().unwrap();
+    let s = env.document.snapshot();
+    let object = spatial::get(&s, south).unwrap();
+    let drawing = plan::build_vertical(&s, &object, &Filter::default(), &Cancel::new()).unwrap();
+    // Hidden-line removal culls what stands behind the wall: only slivers of the stair's feet
+    // that lie on the wall's own bottom line (the ground) remain, none above it.
+    let rise = drawing
+        .links
+        .iter()
+        .zip(&drawing.list.primitives)
+        .filter(|(l, _)| l.source == stair)
+        .filter_map(|(_, p)| match &p.shape {
+            arc_draft::display::Shape::Stroke { curve, .. } => curve.bounding_box(),
+            _ => None,
+        })
+        .map(|b| b.max().y)
+        .fold(0.0_f64, f64::max);
+    assert!(rise < 1e-3, "{rise}");
+    assert!(drawing.links.iter().any(|l| l.source == walls[0]));
+}
