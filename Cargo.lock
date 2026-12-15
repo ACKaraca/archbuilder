@@ -207,6 +207,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "arc-io-dxf"
+version = "0.1.0"
+source = "git+https://github.com/ACKaraca/arc-core?rev=f20491265f1b0daa2698910a20ea82e7b78ccc9f#f20491265f1b0daa2698910a20ea82e7b78ccc9f"
+dependencies = [
+ "arc-base",
+ "arc-io-common",
+]
+
+[[package]]
 name = "arc-io-ifc"
 version = "0.1.0"
 source = "git+https://github.com/ACKaraca/arc-core?rev=f20491265f1b0daa2698910a20ea82e7b78ccc9f#f20491265f1b0daa2698910a20ea82e7b78ccc9f"
@@ -369,6 +378,7 @@ dependencies = [
  "arc-draft",
  "arc-geom",
  "arc-io-common",
+ "arc-io-dxf",
  "arc-io-ifc",
  "arc-io-mesh",
  "arc-io-pdf",

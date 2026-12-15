@@ -332,6 +332,7 @@ pub fn register(registry: &mut Registry) -> Result<()> {
         .with_permissions([Permission::Read, Permission::FileWrite]),
     )?;
     crate::publish::register(registry)?;
+    crate::publish_dxf::register(registry)?;
     register_shortcuts(registry)?;
     crate::import::register(registry)?;
     crate::standards::register(registry)

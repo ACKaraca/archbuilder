@@ -238,6 +238,23 @@ fn publish_pdf_dialog() -> PathDialog {
     }
 }
 
+const PUBLISH_DXF_TITLE: Message = Message {
+    message_id: "ab-publish-dxf-title",
+};
+
+/// The save dialog of File > Export > DXF: the plan view that is shown, or the sheet the command names.
+fn publish_dxf_dialog() -> PathDialog {
+    PathDialog {
+        mode: PathMode::Save,
+        title: PUBLISH_DXF_TITLE.message_id.into(),
+        filters: vec![PathFilter {
+            message_id: "ab-publish-dxf-filter".into(),
+            extensions: vec!["dxf".into()],
+        }],
+        default_name: Some("{document}.dxf".into()),
+    }
+}
+
 const EXPORT_MESH_TITLE: Message = Message {
     message_id: "ab-export-mesh-title",
 };
@@ -347,6 +364,10 @@ pub fn product(clock: Arc<dyn Clock>, owner: LockOwner) -> Result<Product> {
     builder.path_dialog(archbuilder_io::import::IMPORT_IFC, import_ifc_dialog());
     builder.path_dialog(archbuilder_io::command::EXPORT_MESH, export_mesh_dialog());
     builder.path_dialog(archbuilder_io::publish::PUBLISH_PDF, publish_pdf_dialog());
+    builder.path_dialog(
+        archbuilder_io::publish_dxf::PUBLISH_DXF,
+        publish_dxf_dialog(),
+    );
     // The shortcut table goes to and comes from a small JSON file.
     builder.path_dialog(
         archbuilder_io::command::EXPORT_SHORTCUTS,
@@ -687,14 +708,14 @@ fn menu() -> Result<Menu> {
                 command: archbuilder_io::standards::NEW_FROM_TEMPLATE.into(),
             },
         );
-        let at = at + 1;
         file.insert(
-            at,
+            at + 1,
             MenuItem::Submenu {
                 label: MENU_EXPORT.message_id.into(),
                 items: [
                     archbuilder_io::command::EXPORT_IFC,
                     archbuilder_io::command::EXPORT_MESH,
+                    archbuilder_io::publish_dxf::PUBLISH_DXF,
                     archbuilder_io::command::EXPORT_SHORTCUTS,
                 ]
                 .into_iter()
@@ -703,7 +724,7 @@ fn menu() -> Result<Menu> {
             },
         );
         file.insert(
-            at + 1,
+            at + 2,
             MenuItem::Submenu {
                 label: MENU_IMPORT.message_id.into(),
                 items: [
