@@ -83,6 +83,7 @@ pub mod room_view;
 pub mod schedule_panel;
 pub mod section_view;
 pub mod selection;
+pub mod sheet_edit;
 pub mod sheet_panel;
 pub mod shortcuts;
 pub mod snap;

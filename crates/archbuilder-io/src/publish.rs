@@ -14,9 +14,7 @@
 //! searched. Plan colors are tuned for a dark screen; on paper a line is inked by its lightness
 //! reversed and a fill is a light tone of its screen tone, both in neutral gray.
 //!
-//! One bookmark per sheet is added to the file (see [`add_bookmarks`]).
-
-use std::fmt::Write as _;
+//! One bookmark per sheet is written through `WriteOptions::outline`.
 
 use std::io::Write;
 use std::path::Path;
@@ -25,7 +23,7 @@ use arc_base::math::{Matrix3, Point2, Transform2};
 use arc_base::{Cancel, Color, Error, Limits, ObjectId, Result, Tolerance};
 use arc_command::{CommandSpec, Context, IdParam, Permission, Registry};
 use arc_doc::{Header, Object, Snapshot};
-use arc_draft::display::{Primitive, Shape};
+use arc_draft::display::{Primitive, Shape, transform_shape};
 use arc_draft::fonts::{BUNDLED_OUTLINE_FAMILY, Fonts, Substitutions};
 use arc_draft::plot::{Item, ItemKind, PlotStream};
 use arc_draft::plot_style::{DEFAULT_LINEWEIGHT_MM, EndStyle, JoinStyle, Pen};
@@ -34,7 +32,7 @@ use arc_draft::text_layout::{
     Columns, HAlign, LayoutOptions, RunKind, TextInput, TextStyle, VAlign, layout,
 };
 use arc_geom::{Curve2, Polyline2, PolylineVertex};
-use arc_io_pdf::{WriteOptions, write_pdf};
+use arc_io_pdf::{OutlineEntry, WriteOptions, write_pdf};
 use archbuilder_model::annotation;
 use archbuilder_model::drawing::{ViewDrawing, view_drawing};
 use archbuilder_model::sheet::{self, Placed, Sheet};
@@ -162,10 +160,6 @@ pub(crate) fn ink(gray: f32, width: f64) -> Pen {
         linetype: None,
         linetype_overridden: false,
     }
-}
-
-fn geometry_failure(source: &str) -> Error {
-    Error::new(codes::PUBLISH_FAILED).with_arg("reason", source)
 }
 
 pub(crate) fn polyline(points: &[(f64, f64)], closed: bool) -> Result<Curve2> {
@@ -438,42 +432,22 @@ fn pen_of(p: &Primitive, fill: bool) -> Pen {
 /// The item of a primitive placed on the sheet; `None` for a shape the page does not draw.
 fn placed_item(p: &Primitive, to_sheet: &Transform2) -> Result<Option<Item>> {
     let tol = Tolerance::DEFAULT;
-    let kind = match &p.shape {
-        Shape::Point(q) => ItemKind::Point {
-            at: to_sheet * q,
+    let kind = match transform_shape(&p.shape, to_sheet, &tol)? {
+        Shape::Point(at) => ItemKind::Point {
+            at,
             pen: pen_of(p, false),
         },
         Shape::Stroke { curve, drawn } => ItemKind::Stroke {
-            curve: curve.transformed(to_sheet, &tol)?,
-            pieces: match drawn {
-                Some(pieces) => Some(
-                    pieces
-                        .iter()
-                        .map(|piece| {
-                            Ok(match piece {
-                                arc_draft::clip::Piece::Point(q) => {
-                                    arc_draft::clip::Piece::Point(to_sheet * q)
-                                }
-                                arc_draft::clip::Piece::Curve(c) => {
-                                    arc_draft::clip::Piece::Curve(c.transformed(to_sheet, &tol)?)
-                                }
-                            })
-                        })
-                        .collect::<Result<Vec<_>>>()?,
-                ),
-                None => None,
-            },
+            curve,
+            pieces: drawn,
             pen: pen_of(p, false),
         },
-        Shape::Fill(polyline) => ItemKind::Fill {
-            region: match Curve2::Polyline(polyline.clone()).transformed(to_sheet, &tol)? {
-                Curve2::Polyline(q) => q,
-                _ => return Ok(None),
-            },
+        Shape::Fill(region) => ItemKind::Fill {
+            region,
             pen: pen_of(p, true),
         },
         Shape::Region(region) => ItemKind::RegionFill {
-            region: region.transformed(to_sheet, &tol)?,
+            region,
             pen: pen_of(p, true),
         },
         Shape::Mask(_) | Shape::Glyphs { .. } => return Ok(None),
@@ -531,7 +505,7 @@ fn viewport_items(
     placed: &Placed,
     cancel: &Cancel,
     (notes, failed): (&mut Vec<Note>, &mut Vec<ObjectId>),
-) -> Result<Option<Vec<Item>>> {
+) -> Result<Option<(Vec<Item>, [f64; 4])>> {
     let Some(view) = spatial::get(snapshot, placed.viewport.view) else {
         return Ok(None);
     };
@@ -607,7 +581,14 @@ fn viewport_items(
         (right.max(left + 20.0), base - 1.5),
         ink(0.0, 0.35),
     )?);
-    Ok(Some(items))
+    let half = (k * (hi[0] - lo[0]) / 2.0, k * (hi[1] - lo[1]) / 2.0);
+    let frame = [
+        placed.viewport.x - half.0,
+        placed.viewport.y - half.1,
+        placed.viewport.x + half.0,
+        placed.viewport.y + half.1,
+    ];
+    Ok(Some((items, frame)))
 }
 
 /// The dimensions, text notes and tags of the plan view `view`, from the same headless drawing the
@@ -659,6 +640,8 @@ fn annotation_items(
 pub(crate) struct Built {
     pub stream: PlotStream,
     pub notes: Vec<Note>,
+    /// The drawn extent of each viewport: min x, min y, max x, max y in millimeters.
+    pub frames: Vec<(ObjectId, [f64; 4])>,
 }
 
 /// The plot stream of one sheet: border, title block and viewports.
@@ -674,6 +657,7 @@ pub(crate) fn sheet_stream(
     let mut items = Vec::new();
     let mut failed = Vec::new();
     let mut notes = Vec::new();
+    let mut frames = Vec::new();
     for placed in sheet::viewports(snapshot, id) {
         match viewport_items(
             snapshot,
@@ -683,7 +667,10 @@ pub(crate) fn sheet_stream(
             cancel,
             (&mut notes, &mut failed),
         )? {
-            Some(more) => items.extend(more),
+            Some((more, frame)) => {
+                items.extend(more);
+                frames.push((placed.object.id, frame));
+            }
             None => *skipped += 1,
         }
     }
@@ -718,11 +705,42 @@ pub(crate) fn sheet_stream(
             failed,
         },
         notes,
+        frames,
     })
 }
 
-/// What a sheet looks like on screen: the page in millimeters and its lines, flattened, each with
-/// its gray level and width (outline text and fills are left out of the preview).
+/// A text of the preview: the characters with where and how they are placed.
+#[derive(Debug, Clone)]
+pub struct PreviewText {
+    /// The characters; lines are separated by `\n`.
+    pub text: String,
+    /// The anchor in millimeters from the lower left corner of the page.
+    pub at: [f64; 2],
+    /// The text height in millimeters.
+    pub height_mm: f64,
+    /// The rotation, counterclockwise, in radians.
+    pub rotation_rad: f64,
+    /// The horizontal anchor.
+    pub halign: HAlign,
+    /// The vertical anchor.
+    pub valign: VAlign,
+}
+
+/// A viewport or a sheet item of the preview, with where it is: what the window picks and moves.
+#[derive(Debug, Clone)]
+pub struct Handle {
+    /// The viewport record or the sheet item record.
+    pub id: ObjectId,
+    /// Whether it is a viewport (else a sheet item).
+    pub viewport: bool,
+    /// The extent it covers: min x, min y, max x, max y in millimeters from the lower left.
+    pub rect: [f64; 4],
+    /// Its authored position, in millimeters (the one `set_view` and `set_item` take).
+    pub at: [f64; 2],
+}
+
+/// What a sheet looks like on screen: the page in millimeters, its lines, filled regions and
+/// texts, flattened, and the viewports and items that can be moved.
 #[derive(Debug, Clone, Default)]
 pub struct Preview {
     /// The page width in millimeters.
@@ -731,6 +749,81 @@ pub struct Preview {
     pub height: f64,
     /// The lines: points in millimeters from the lower left corner, gray (0 black), width in mm.
     pub lines: Vec<(Vec<[f64; 2]>, f32, f64)>,
+    /// The filled regions: the loops of each (the outer loop first, then its holes) in
+    /// millimeters from the lower left corner, and the gray (0 black).
+    pub fills: Vec<(Vec<Vec<[f64; 2]>>, f32)>,
+    /// The texts.
+    pub texts: Vec<PreviewText>,
+    /// The viewports and sheet items, in drawing order.
+    pub handles: Vec<Handle>,
+}
+
+/// The points of the closed `curve`, without the point that closes it again.
+fn loop_points(curve: &Curve2) -> Vec<[f64; 2]> {
+    use arc_geom::CurveFlatten;
+    let mut points: Vec<[f64; 2]> = curve
+        .flatten(0.05, 0.2, 4096)
+        .map(|p| p.iter().map(|p| [p.x, p.y]).collect())
+        .unwrap_or_default();
+    if points.len() > 1 && points.first() == points.last() {
+        points.pop();
+    }
+    points
+}
+
+/// The flattened loops of a region part: the outer loop, then its holes.
+fn part_loops(part: &arc_geom::RegionPart) -> Vec<Vec<[f64; 2]>> {
+    use arc_geom::CurveFlatten;
+    std::iter::once(part.outer())
+        .chain(part.holes())
+        .map(|l| {
+            // Each edge gives its points but the last, which starts the next.
+            l.curves()
+                .iter()
+                .flat_map(|c| {
+                    let mut points: Vec<[f64; 2]> = c
+                        .flatten(0.05, 0.2, 4096)
+                        .map(|p| p.iter().map(|p| [p.x, p.y]).collect())
+                        .unwrap_or_default();
+                    points.pop();
+                    points
+                })
+                .collect()
+        })
+        .collect()
+}
+
+/// The viewports and items of `sheet` with where they are and what they cover.
+fn handles(
+    snapshot: &Snapshot,
+    sheet: ObjectId,
+    frames: &[(ObjectId, [f64; 4])],
+    covers: &std::collections::BTreeMap<ObjectId, [f64; 4]>,
+) -> Vec<Handle> {
+    let placed = sheet::viewports(snapshot, sheet);
+    let mut out: Vec<Handle> = frames
+        .iter()
+        .filter_map(|(id, rect)| {
+            let p = placed.iter().find(|p| p.object.id == *id)?;
+            Some(Handle {
+                id: *id,
+                viewport: true,
+                rect: *rect,
+                at: [p.viewport.x, p.viewport.y],
+            })
+        })
+        .collect();
+    for (record, item) in sheet::items(snapshot, sheet) {
+        if let Some(rect) = covers.get(&record.id) {
+            out.push(Handle {
+                id: record.id,
+                viewport: false,
+                rect: *rect,
+                at: [item.x, item.y],
+            });
+        }
+    }
+    out
 }
 
 /// The preview of `sheet` as the publication would draw it from `snapshot`.
@@ -745,7 +838,7 @@ pub fn preview(snapshot: &Snapshot, sheet: ObjectId, language: &str) -> Result<P
     let paper =
         Sheet::from_values(&object.values).ok_or_else(|| Error::new(codes::PUBLISH_FAILED))?;
     let mut skipped = 0;
-    let stream = sheet_stream(
+    let built = sheet_stream(
         snapshot,
         &Fonts::default(),
         sheet,
@@ -753,137 +846,89 @@ pub fn preview(snapshot: &Snapshot, sheet: ObjectId, language: &str) -> Result<P
         &labels(language),
         &Cancel::new(),
         &mut skipped,
-    )?
-    .stream;
+    )?;
+    // What each sheet item covers: the box of everything drawn with its record as the source.
+    let mut covers: std::collections::BTreeMap<ObjectId, [f64; 4]> =
+        std::collections::BTreeMap::new();
+    let mut cover = |id: ObjectId, p: [f64; 2]| {
+        let r = covers.entry(id).or_insert([p[0], p[1], p[0], p[1]]);
+        *r = [
+            r[0].min(p[0]),
+            r[1].min(p[1]),
+            r[2].max(p[0]),
+            r[3].max(p[1]),
+        ];
+    };
     let mut lines = Vec::new();
-    for item in &stream.items {
-        if let ItemKind::Stroke { curve, pieces, pen } = &item.kind {
-            let curves: Vec<&Curve2> = match pieces {
-                Some(pieces) => pieces
-                    .iter()
-                    .filter_map(|p| match p {
-                        arc_draft::clip::Piece::Curve(c) => Some(c),
-                        arc_draft::clip::Piece::Point(_) => None,
-                    })
-                    .collect(),
-                None => vec![curve],
-            };
-            for c in curves {
-                if let Ok(points) = c.flatten(0.05, 0.2, 4096) {
-                    lines.push((
-                        points.iter().map(|p| [p.x, p.y]).collect(),
-                        pen.color.r,
-                        pen.width,
-                    ));
+    let mut fills = Vec::new();
+    for item in &built.stream.items {
+        match &item.kind {
+            ItemKind::Stroke { curve, pieces, pen } => {
+                let curves: Vec<&Curve2> = match pieces {
+                    Some(pieces) => pieces
+                        .iter()
+                        .filter_map(|p| match p {
+                            arc_draft::clip::Piece::Curve(c) => Some(c),
+                            arc_draft::clip::Piece::Point(_) => None,
+                        })
+                        .collect(),
+                    None => vec![curve],
+                };
+                for c in curves {
+                    if let Ok(points) = c.flatten(0.05, 0.2, 4096) {
+                        let points: Vec<[f64; 2]> = points.iter().map(|p| [p.x, p.y]).collect();
+                        for p in &points {
+                            cover(item.source, *p);
+                        }
+                        lines.push((points, pen.color.r, pen.width));
+                    }
                 }
             }
+            ItemKind::Fill { region, pen } => {
+                let outer = loop_points(&Curve2::Polyline(region.clone()));
+                for p in &outer {
+                    cover(item.source, *p);
+                }
+                fills.push((vec![outer], pen.color.r));
+            }
+            ItemKind::RegionFill { region, pen } => {
+                for part in region.parts() {
+                    let loops = part_loops(part);
+                    for p in loops.iter().flatten() {
+                        cover(item.source, *p);
+                    }
+                    fills.push((loops, pen.color.r));
+                }
+            }
+            ItemKind::Point { .. } | ItemKind::Mask { .. } | ItemKind::Glyphs { .. } => {}
         }
     }
+    let texts: Vec<PreviewText> = built
+        .notes
+        .iter()
+        .map(|n| {
+            let m = n.placement.matrix();
+            let at = n.placement.transform_point(&Point2::new(0.0, 0.0));
+            cover(n.source, [at.x, at.y]);
+            PreviewText {
+                text: n.text.clone(),
+                at: [at.x, at.y],
+                height_mm: n.height,
+                rotation_rad: m[(1, 0)].atan2(m[(0, 0)]),
+                halign: n.halign,
+                valign: n.valign,
+            }
+        })
+        .collect();
+    let handles = handles(snapshot, sheet, &built.frames, &covers);
     Ok(Preview {
         width: paper.width,
         height: paper.height,
         lines,
+        fills,
+        texts,
+        handles,
     })
-}
-
-/// A PDF text string of `text`: UTF-16 in hexadecimal.
-fn hex_string(text: &str) -> String {
-    let mut out = String::from("<FEFF");
-    for unit in text.encode_utf16() {
-        let _ = write!(out, "{unit:04X}");
-    }
-    out + ">"
-}
-
-fn bad_pdf() -> Error {
-    geometry_failure("pdf_structure")
-}
-
-fn number_after(text: &str, key: &str) -> Option<usize> {
-    let at = text.rfind(key)? + key.len();
-    text.get(at..)?.split_whitespace().next()?.parse().ok()
-}
-
-/// Adds one bookmark per page, titled `titles`, to a PDF that `arc-io-pdf` wrote, as an
-/// incremental update: new outline objects, the catalog written again with a reference to them,
-/// and a cross-reference section that points back to the original one. `arc-io-pdf` has no
-/// outlines of its own.
-///
-/// # Errors
-/// `ab.io.publish_failed` when the file is not shaped as `arc-io-pdf` writes it.
-pub fn add_bookmarks(pdf: &[u8], titles: &[String]) -> Result<Vec<u8>> {
-    let text = String::from_utf8_lossy(pdf);
-    let size = number_after(&text, "/Size ").ok_or_else(bad_pdf)?;
-    let previous = number_after(&text, "startxref").ok_or_else(bad_pdf)?;
-    let kids_at = text.find("/Kids [").ok_or_else(bad_pdf)? + "/Kids [".len();
-    let kids: Vec<&str> = text
-        .get(kids_at..)
-        .and_then(|t| t.split(']').next())
-        .ok_or_else(bad_pdf)?
-        .split(" 0 R")
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .collect();
-    if kids.len() != titles.len() || titles.is_empty() {
-        return Err(bad_pdf());
-    }
-    let catalog_at = text.find("1 0 obj\n").ok_or_else(bad_pdf)? + "1 0 obj\n".len();
-    let catalog_end = text
-        .get(catalog_at..)
-        .and_then(|t| t.find("\nendobj"))
-        .ok_or_else(bad_pdf)?;
-    let catalog = text
-        .get(catalog_at..catalog_at + catalog_end)
-        .ok_or_else(bad_pdf)?;
-    let body = catalog.trim_end().strip_suffix(">>").ok_or_else(bad_pdf)?;
-    let root = size;
-    let first_item = size + 1;
-    let last_item = size + titles.len();
-    let mut out = pdf.to_vec();
-    let mut offsets: Vec<(usize, usize)> = Vec::new();
-    let mut object = |out: &mut Vec<u8>, number: usize, content: &str| {
-        offsets.push((number, out.len()));
-        out.extend_from_slice(format!("{number} 0 obj\n{content}\nendobj\n").as_bytes());
-    };
-    object(
-        &mut out,
-        1,
-        &format!("{body} /Outlines {root} 0 R /PageMode /UseOutlines >>"),
-    );
-    object(
-        &mut out,
-        root,
-        &format!(
-            "<< /Type /Outlines /First {first_item} 0 R /Last {last_item} 0 R /Count {} >>",
-            titles.len()
-        ),
-    );
-    for (i, (title, page)) in titles.iter().zip(&kids).enumerate() {
-        let number = first_item + i;
-        let mut item = format!(
-            "<< /Title {} /Parent {root} 0 R /Dest [{page} 0 R /Fit]",
-            hex_string(title)
-        );
-        if i > 0 {
-            let _ = write!(item, " /Prev {} 0 R", number - 1);
-        }
-        if number < last_item {
-            let _ = write!(item, " /Next {} 0 R", number + 1);
-        }
-        object(&mut out, number, &format!("{item} >>"));
-    }
-    let xref = out.len();
-    let mut section = String::from("xref\n");
-    for (number, at) in &offsets {
-        let _ = write!(section, "{number} 1\n{at:010} 00000 n \n");
-    }
-    let _ = write!(
-        section,
-        "trailer\n<< /Size {} /Root 1 0 R /Info 3 0 R /Prev {previous} >>\nstartxref\n{xref}\n%%EOF\n",
-        last_item + 1
-    );
-    out.extend_from_slice(section.as_bytes());
-    Ok(out)
 }
 
 /// Publishes the sheets of `snapshot` as one PDF with a page and a bookmark per sheet.
@@ -938,11 +983,16 @@ pub fn publish_pdf(snapshot: &Snapshot, options: &PublishOptions) -> Result<Publ
     let mut write = WriteOptions {
         limits: options.limits,
         title: project_name.filter(|n| !n.chars().any(char::is_control)),
+        outline: numbers
+            .iter()
+            .enumerate()
+            .map(|(page, number)| OutlineEntry::new(number.clone(), page))
+            .collect(),
         ..WriteOptions::default()
     };
     let refs: Vec<&PlotStream> = streams.iter().collect();
     let out = write_pdf(&refs, &mut write)?;
-    let bytes = add_bookmarks(&out.bytes, &numbers)?;
+    let bytes = out.bytes;
     let checksum = blake3::hash(&bytes).to_hex().to_string();
     Ok(Published {
         bytes,

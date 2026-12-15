@@ -274,12 +274,13 @@ pub fn build(cli: &Cli, out: &Path) -> Result<Built, Failure> {
     )?;
 
     // 8. A door schedule and a room schedule, with the columns the housing project reads.
-    cli.run(
+    let door_schedule = cli.run(
         &file,
         "archbuilder.schedule.create",
         &json!({"name": DOOR_SCHEDULE, "category": "doors"}),
         false,
     )?;
+    let door_schedule = id(&door_schedule, "schedule", "archbuilder.schedule.create")?;
     cli.run(
         &file,
         "archbuilder.schedule.create",
@@ -337,6 +338,14 @@ pub fn build(cli: &Cli, out: &Path) -> Result<Built, Failure> {
             false,
         )?;
     }
+
+    // The door schedule on the plans sheet, top left, as a table.
+    cli.run(
+        &file,
+        "archbuilder.sheet.place_item",
+        &json!({"sheet": plans, "kind": "schedule", "schedule": door_schedule, "x": 20.0, "y": 40.0}),
+        false,
+    )?;
 
     // 11. Publish every sheet to one PDF.
     let published = cli.run(
