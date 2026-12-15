@@ -2,6 +2,10 @@
 
 This map lists every document in the repository with one line on its purpose.
 
+## Guide
+
+- [guide/getting-started.md](guide/getting-started.md) — build and start the application, draw a small two-storey house, and publish its drawings.
+
 ## Product
 
 - [product/vision.md](product/vision.md) — purpose, users, principles, scope, non-goals, positioning, differentiators.
