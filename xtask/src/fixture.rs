@@ -187,6 +187,23 @@ impl Cli {
         Ok(answer)
     }
 
+    /// The CSV of one saved schedule of `file`, as `archbuilder-cli schedule` prints it.
+    ///
+    /// # Errors
+    ///
+    /// The CLI's answer when the schedule is unknown or the file does not open.
+    pub fn schedule_csv(&self, file: &Path, name: &str) -> Result<String, Failure> {
+        let output = self.execute(vec![
+            OsString::from("schedule"),
+            file.as_os_str().to_owned(),
+            OsString::from(name),
+        ])?;
+        if !output.status.success() {
+            return Err(refusal("schedule", &first_object(&output)));
+        }
+        Ok(String::from_utf8_lossy(&output.stdout).into_owned())
+    }
+
     fn execute(&self, args: Vec<OsString>) -> Result<Output, Failure> {
         Command::new(&self.binary)
             .args(&args)
@@ -226,7 +243,7 @@ fn refusal(command: &str, answer: &Value) -> Failure {
 }
 
 /// A document value of a step's answer, or a failure naming the step that lacked it.
-fn id(answer: &Value, key: &str, command: &str) -> Result<String, Failure> {
+pub(crate) fn id(answer: &Value, key: &str, command: &str) -> Result<String, Failure> {
     answer
         .get(key)
         .and_then(Value::as_str)

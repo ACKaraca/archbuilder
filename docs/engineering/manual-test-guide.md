@@ -122,8 +122,8 @@ cargo build -p archbuilder-cli
 cargo xtask fixture                  # builds target/fixtures/fixture-b.archb and checks it
 cargo xtask fixture --ifc            # also writes target/fixtures/fixture-b.ifc
 cargo xtask fixture --out target/my  # elsewhere
-cargo xtask acceptance               # build, reopen and crash scenarios
-cargo xtask acceptance build         # one scenario: build | reopen | crash
+cargo xtask acceptance               # build, reopen, crash and mvp scenarios
+cargo xtask acceptance build         # one scenario: build | reopen | crash | mvp
 ```
 
 **T-4.1 Fixture.** Run `cargo xtask fixture --ifc`. **Expect:** `fixture: 7 expectation groups
@@ -133,7 +133,14 @@ storeys, twelve walls, a stair, a curtain wall facade on the first floor, four r
 201, 202).
 
 **T-4.2 Acceptance.** Run `cargo xtask acceptance`. **Expect:** `PASS build`, `PASS reopen`, `PASS
-crash`, then `acceptance: every scenario passed`. Every run passes; a failure is a defect, report it.
+crash`, `PASS mvp`, then `acceptance: every scenario passed`. Every run passes; a failure is a
+defect, report it.
+
+**T-4.3 The MVP house.** Run `cargo xtask acceptance mvp`. **Expect:** `PASS mvp` after a few
+seconds, with a line `2 pages`. **Check:** open `target/fixtures/mvp.archb` in the window (two
+storeys, eleven walls, five rooms, five annotations on the ground plan, two schedules, one
+section, two sheets) and `target/fixtures/mvp.pdf` in a PDF viewer (two pages, A-101 with both
+plans, A-201 with the section). Section 5.28 draws the same house by hand.
 
 ## 5. Feature areas in the window
 
@@ -499,6 +506,60 @@ extension names the format. With a selection only the selection is written; hidd
 left out. **Expect:** `Wrote n elements as a mesh to <name>`; a notice when items did not fit (see
 the loss report). Open the file in any mesh viewer: dimensions match, an OBJ has a `.mtl`.
 
+### 5.28 From an empty project to a PDF set
+
+The path of the MVP scenario (`cargo xtask acceptance mvp`, T-4.3), by hand. Start from a new
+project (`Ctrl+N`), or from a template (T-5.1.2). Numbers are the ones the scenario records in
+`fixtures/mvp/expected.json`.
+
+**T-5.28.1 The house.** 1. Manage tab > Storeys > **Add Storey** until two storeys. 2. Architecture
+> Build > **Wall**: with the Ground Floor plan open, type `0,0`, `0,6`, `9,6`, `9,0`, `0,0` (a
+clockwise shell: a wall's exterior face is on the left of its baseline, so a clockwise shell has
+its exterior faces outside); set the type `Exterior masonry cavity`, the location line Exterior
+and the height `3.2 m` in Properties beforehand. Partitions: `4.5,0` to `4.5,6`, and `4.5,3` to `9,3` with thickness `150 mm`
+typed in Properties. 3. **Door**: on the south wall 2.0 m from its start, on each partition;
+**Window**: two on the south and north walls. 4. Architecture > Floors and roofs > **Floor** (click
+inside the shell) and **Roof** (click the walls of the upper storey, Done). 5. **Room** inside each
+of the three regions, then give them names and numbers in Properties. 6. Repeat the shell and one
+partition on the First Floor plan, with a door, two windows and two rooms. **Expect:** the ground rooms measure 21.53,
+10.46 and 10.46 m² (clear of the 365 mm walls and the partitions' half thickness); Warnings is
+empty. **Round.**
+
+**T-5.28.2 Annotations.** Annotate tab > Dimension group: **Wall Dimension**, click the south wall.
+**Expect:** a chain through the door, the window and the partition crossing, whose segments sum to
+9000 mm; the chain follows when the partition moves. Text and tags group: **Tag** on each door
+(mark and type), **Tag All** tags what is left, **Text Note**: click where it starts, type the
+note. **Check:** delete a door: its tag is listed in Warnings as an orphan and stays until
+Reattach or Delete (nothing rebinds it by proximity). **Round.**
+
+**T-5.28.3 Schedules.** Open the Schedules panel; **Door Schedule** and **Room Schedule**.
+**Expect:** four door rows (marks Door 1 to Door 4, width 900 mm, height 2100 mm) and five room
+rows with a total of 85.5 m². Change a room name in the table: the room changes in the plan; move
+a wall and the area follows. `archbuilder.schedule.export_csv` (Command line) writes numbers in
+meters and square meters whatever the display units. **Round.**
+
+**T-5.28.4 Section.** View tab > Views group: **Section**, two points `-1,1.5` and `10,1.5`.
+**Expect:** a marker in plan; opening the section shows both storeys, the slabs and the roof, cut
+through the partition and the door. **Round.**
+
+**T-5.28.5 Sheets.** Project browser > Sheets: **New sheet** twice (`A-101`, `A-102`; rename or
+edit number and name in Properties). Select the ground plan view in the browser, **Place on
+sheet**, choose A-101; the same for the first floor plan, and the section on the second sheet.
+**Expect:** each viewport shows at the view's scale (the plan title reads `1:100`), the detail
+numbers follow the placing order, the title block shows the project name, the sheet number and
+name; **Show sheet** opens the sheet window, which shows the sheet as the PDF will. A view can
+sit on one sheet only: placing it on a second is refused. Door schedules and legends cannot
+be placed on a sheet yet (section 8).
+
+**T-5.28.6 Publish.** On a sheet in the browser: **Publish this sheet as PDF...**, pick a file name
+(`PDF (*.pdf)`); to publish every sheet run `archbuilder.file.publish_pdf` in the Command line with
+`path`. **Expect:** a notice with the file name; the PDF has one page per sheet, vector linework,
+one bookmark per sheet; in a viewer, the ground plan's south facade measures 90.0 mm on the A1 page
+at 1:100 (print at 100% or measure with the viewer's ruler); Turkish text prints with its letters
+when the title block is in Turkish (`language` `tr`). **Check:** the publication is recorded in the
+project (`inspect` lists an `archbuilder.publication`); undo removes the record, not the file.
+**Round.**
+
 ## 6. The CLI
 
 Run `archbuilder-cli` from `target/debug` (or `cargo run -p archbuilder-cli --`). Every answer is
@@ -695,8 +756,11 @@ Do not file these as defects; add a comment to the open issue if you hit one in 
 - **One building per project** for the tools; fixture A (two buildings, eight storeys) is not
   built.
 - **The acceptance `build` scenario is flaky** (T-4.2).
-- Not built: area plans, space program comparison, sheets, DWG and DXF, PDF, BCF, annotation and
-  tagging beyond room tags.
+- **Sheets and PDF:** a view goes on one sheet only; schedules, legends and viewport rotation or
+  clipping are not on sheets yet, there is one PDF for all sheets or one sheet, no revisions or
+  title block types. Annotations are dimensions of walls and points, text notes and door and
+  window tags: angular, radial and spot dimensions and rich text are not built.
+- Not built: area plans, space program comparison, DWG and DXF, BCF.
 
 ## 9. Recording results and filing issues
 

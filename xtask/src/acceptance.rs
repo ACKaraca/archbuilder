@@ -3,7 +3,8 @@
 //! Each scenario is a step of the M1 exit criteria that a machine can judge: fixture B is built
 //! from nothing, the saved document opens unchanged in a later process, and a process killed while
 //! it saves leaves a document that still opens at one of the two states. The steps that need a
-//! window or a person are not here; `docs/engineering/acceptance-runbook.md` names them.
+//! window or a person are not here (the `mvp` scenario, in `mvp.rs`, runs the authoring path of a
+//! small house to a published PDF); `docs/engineering/acceptance-runbook.md` names them.
 
 use std::fs;
 use std::path::Path;
@@ -51,7 +52,7 @@ impl Verdict {
 pub fn task(args: &[String]) -> Result<(), Failure> {
     let (out, _, named) = fixture::options(args)?;
     let cli = Cli::locate(&out)?;
-    let all = ["build", "reopen", "crash"];
+    let all = ["build", "reopen", "crash", "mvp"];
     let chosen: Vec<&str> = if named.is_empty() {
         all.to_vec()
     } else {
@@ -72,6 +73,7 @@ pub fn task(args: &[String]) -> Result<(), Failure> {
         let verdict = match name {
             "build" => build(&cli, &out),
             "reopen" => reopen(&cli, &out),
+            "mvp" => mvp(&cli, &out),
             _ => crash(&cli, &out),
         };
         for note in &verdict.notes {
@@ -284,6 +286,29 @@ fn crash(cli: &Cli, out: &Path) -> Verdict {
                 if killed { "" } else { " (already exited)" }
             ));
         }
+    }
+    verdict
+}
+
+/// `mvp`: a house drawn from an empty project to a published PDF set, saved and reopened.
+fn mvp(cli: &Cli, out: &Path) -> Verdict {
+    let mut verdict = Verdict::new();
+    let started = std::time::Instant::now();
+    let built = match crate::mvp::build(cli, out) {
+        Ok(built) => built,
+        Err(failure) => {
+            verdict.problem(failure);
+            return verdict;
+        }
+    };
+    verdict.note(format!("built in {:.1} s", started.elapsed().as_secs_f64()));
+    match crate::mvp::check(cli, &built, &mut verdict.notes) {
+        Ok(problems) => problems.into_iter().for_each(|p| verdict.problem(p)),
+        Err(failure) => verdict.problem(failure),
+    }
+    match crate::mvp::reopened(cli, &built, out) {
+        Ok(problems) => problems.into_iter().for_each(|p| verdict.problem(p)),
+        Err(failure) => verdict.problem(failure),
     }
     verdict
 }
