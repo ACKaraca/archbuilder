@@ -9,9 +9,9 @@
     "archbuilder.roof": 2
   },
   "lists": {
-    "walls": 500,
+    "walls": 434,
     "doors": 118,
-    "windows": 212,
+    "windows": 244,
     "floors": 18,
     "stairs": 16,
     "rooms": 0
@@ -28,8 +28,8 @@
   },
   "curved_walls": 2,
   "floors": {
-    "Block A slab 0": 369.8,
-    "Block B slab 0": 369.8
+    "Block A slab 0": 372.6,
+    "Block B slab 0": 372.6
   },
   "findings": 0
 }

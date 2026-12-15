@@ -58,19 +58,19 @@ workflow step in [the acceptance runbook](../docs/engineering/acceptance-runbook
 ## What fixture A contains
 
 Two blocks on one site, 45 m apart (`Block A` at the origin, `Block B` offset by 45 m and 6 m). Each
-block is a corridor 3 m wide with three apartments on each side and a core zone of 6 m by 6 m at its
+block is a corridor 3 m wide with three apartments of 8.0 m by 5.5 m on each side and a core zone of 6 m by 6 m at its
 west end that holds a stair and an elevator. Everything is made by `archbuilder.*` commands, one
-`run` invocation per command, about 250 of them.
+`run` invocation per command, about 310 of them.
 
 | Content | Count | How the recipe makes it |
 |---|---|---|
 | Buildings | 2 | `archbuilder.project.new`, then `archbuilder.building.add` for Block B |
 | Storeys | 9 per building, 18 | a basement at -3.5 m (A) and -3.2 m (B), a ground storey at 0.0 m and seven levels above it; floor-to-floor heights 4.2, 3.0, 3.1, 3.0, 2.9, 3.0, 3.1 m (A) and 3.8, 3.0, 3.0, 3.2, 3.0, 3.0, 3.1 m (B); `archbuilder.storey.add` with an elevation, `archbuilder.level.set_elevation` |
-| Model groups | 4 definitions, 114 instances | `Apartment` (a corridor wall with a door, a facade wall with two windows, two party walls) and `Core` (three walls and the lobby wall with a door) per block, each drawn once on the ground storey, `archbuilder.group.create`, the originals removed with `archbuilder.wall.delete`, then `archbuilder.group.place` per storey: six apartments per storey (the north side turned by half a circle) on the eight storeys above the basement, and the core on all nine |
-| Walls | 500 in the list: 484 placed, 16 members of the four definitions | apartments 2 x 192, cores 2 x 36, basement shells 2 x 5, east ends of the corridors 2 x 8 (each with a window), curved lobby screens 2 x 1 |
-| Doors, windows | 118 and 212 | the same counts include the definitions' own members |
+| Model groups | 4 definitions, 114 instances | `Apartment` (a corridor wall with a door, a facade wall with two windows, one party wall) and `Core` (three walls and the lobby wall with a door) per block, each drawn once on the ground storey, `archbuilder.group.create`, the originals removed with `archbuilder.wall.delete`, then `archbuilder.group.place` per storey: six apartments per storey (the north side turned by half a circle) on the eight storeys above the basement, and the core on all nine |
+| Walls | 434 in the list: 420 placed, 14 members of the four definitions | apartments 2 x 144, cores 2 x 36, basement shells 2 x 5, three open end walls per storey 2 x 24 (each with a window), curved lobby screens 2 x 1 |
+| Doors, windows | 118 and 244 | the same counts include the definitions' own members |
 | Curved walls | 2 | `archbuilder.wall.create` with `bulge` 0.3, a lobby screen in the corridor of each ground storey |
-| Floors | 18, one per storey | `archbuilder.floor.create` by points, 369.8 m² on the basement; the stair cuts its shaft out of the slab above |
+| Floors | 18, one per storey | `archbuilder.floor.create` by points, 372.6 m² on the basement; the stair cuts its shaft out of the slab above |
 | Stairs | 16 | one U stair per storey below the top one, in each block |
 | Elevators | 2 | one per block from the basement, stopping at every level |
 | Roofs | 2 | `archbuilder.roof.create` by points: 30 degrees on Block B, the minimum slope of 1 degree on Block A (see below) |
@@ -78,7 +78,8 @@ west end that holds a stair and an elevator. Everything is made by `archbuilder.
 `cargo xtask fixture --name a` compares the dump with [`fixture-a/expected.json`](fixture-a/expected.json)
 (counts per kind, per list and per group, the storeys and extreme levels of each building, the curved
 walls, the basement slab area, no findings), then reads the saved file with a second process and
-checks that the dump is equal and `validate` passes.
+checks that the dump is equal and `validate` passes. The dump is that of `inspect --check`, so the
+expectation of no findings includes the open corners and overlapping walls the product reports.
 
 ### Sizes of the first build
 
@@ -86,16 +87,16 @@ Measured on a 4-core machine with the unoptimized `dev` profile, which is the pr
 
 | Measure | Value |
 |---|---|
-| Objects in the document | 1059 (500 walls, 212 windows, 118 doors, 114 group instances, 18 floors, 16 stairs) |
-| File size | 1.1 MiB (1 146 880 bytes), 249 saves |
-| Build, 250 commands | 21 s (9 s for Block A, 12 s for Block B) |
-| `inspect` of the finished document | about 55 s: the per-wall net volumes and the floor cleanup lay out every storey (see below) |
-| `cargo xtask fixture --name a`, end to end | about 2 min 10 s, two thirds of it in the two `inspect` runs |
+| Objects in the document | 1025 (434 walls, 244 windows, 118 doors, 114 group instances, 18 floors, 16 stairs) |
+| File size | 1.05 MiB (1 101 824 bytes in the last run), 311 saves |
+| Build, 311 commands | 25 s (11 s for Block A, 14 s for Block B) |
+| `inspect --check` of the finished document | about 50 s, no findings: the per-wall net volumes and the floor cleanup lay out every storey (see below) |
+| `cargo xtask fixture --name a`, end to end | about 2 min 10 s, four fifths of it in the two `inspect --check` runs |
 
 The first build found a defect that the small fixtures hide: with groups in the document, reading the
 doors of each wall of a storey read every door of the document once per wall, and `inspect` took over
 five minutes. `spatial::children` now filters by owner before it tests group membership and
-`cleanup::storey_deps` reads the doors and windows once; the same `inspect` takes 55 s. The remaining
+`cleanup::storey_deps` reads the doors and windows once; the same `inspect` takes about 50 s. The remaining
 time is geometry: layers laid out per storey and the per-wall net volumes, in an unoptimized build.
 
 ### What fixture A leaves out or does differently
@@ -113,7 +114,7 @@ time is geometry: layers laid out per storey and the per-wall net volumes, in an
 - **The buildings have no rooms, grid or curtain walls**; apartments are not divided inside.
 - **One group instance per apartment and storey**, so a storey takes six `group.place` calls; a group
   that spans several storeys would need the level mapping with several levels and is not used.
-- **Party walls come in pairs**, 0.2 m apart; apartments are 7.8 m wide on an 8.0 m pitch.
+- **Each apartment has one party wall**: the south apartments on their west side, the north ones, turned by half a circle, on their east side, so each side ends in an ordinary wall.
 - **IFC export writes the first building only** (the other is reported), so `--ifc` is not offered for
   fixture A yet.
 - **The window cannot open it yet for measurement**: the interactive and regeneration targets of the

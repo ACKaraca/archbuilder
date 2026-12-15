@@ -151,6 +151,24 @@ impl Cli {
         Ok(answer)
     }
 
+    /// The dump of `file` as `inspect --check` reports it: the lists and the findings.
+    ///
+    /// # Errors
+    ///
+    /// The CLI's answer when the file does not open.
+    pub fn inspect_checked(&self, file: &Path) -> Result<Value, Failure> {
+        let output = self.execute(vec![
+            OsString::from("inspect"),
+            file.as_os_str().to_owned(),
+            OsString::from("--check"),
+        ])?;
+        let answer = first_object(&output);
+        if !output.status.success() {
+            return Err(refusal("inspect", &answer));
+        }
+        Ok(answer)
+    }
+
     /// Checks `file` as `validate` does; the findings when it does not pass.
     ///
     /// # Errors

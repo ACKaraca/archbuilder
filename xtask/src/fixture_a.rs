@@ -31,10 +31,9 @@ const WINDOW: &str = "Window 1200 × 1500";
 
 /// Apartments on each side of the corridor.
 const UNITS_PER_SIDE: usize = 3;
-/// The distance between the west walls of neighboring apartments, in meters.
+/// The width of an apartment, in meters; neighbors share the party wall on the west side of each,
+/// and the north side, turned half a circle, has it on the east side.
 const PITCH: f64 = 8.0;
-/// The width of an apartment, in meters; the gap to its neighbor is a cavity between party walls.
-const UNIT_WIDTH: f64 = 7.8;
 /// The depth of an apartment, in meters.
 const UNIT_DEPTH: f64 = 5.5;
 /// The width of the block, in meters.
@@ -87,7 +86,7 @@ fn at(b: &Block, x: f64, y: f64) -> [f64; 2] {
 
 /// The outline of a storey, counter-clockwise, with the core zone's bump on the west side.
 fn outline(b: &Block) -> Vec<[f64; 2]> {
-    let east = X0 + PITCH * (UNITS_PER_SIDE as f64 - 1.0) + UNIT_WIDTH;
+    let east = X0 + PITCH * UNITS_PER_SIDE as f64;
     [
         (X0, 0.0),
         (east, 0.0),
@@ -224,7 +223,7 @@ fn storeys(
 )]
 fn block(cli: &Cli, file: &Path, b: &Block, ids: &[String]) -> Result<(), Failure> {
     let (basement, ground) = (&ids[0], &ids[1]);
-    let east = X0 + PITCH * (UNITS_PER_SIDE as f64 - 1.0) + UNIT_WIDTH;
+    let east = X0 + PITCH * UNITS_PER_SIDE as f64;
     let group = |what: &str| format!("{what} {}", b.tag);
 
     // The basement: a shell around the apartment block, open at the core zone, which is a group.
@@ -313,7 +312,7 @@ fn block(cli: &Cli, file: &Path, b: &Block, ids: &[String]) -> Result<(), Failur
         ground,
         PARTITION,
         at(b, x, y + UNIT_DEPTH),
-        at(b, x + UNIT_WIDTH, y + UNIT_DEPTH),
+        at(b, x + PITCH, y + UNIT_DEPTH),
         Some(GROUP_WALL_HEIGHT),
         &json!({}),
     )?;
@@ -323,23 +322,13 @@ fn block(cli: &Cli, file: &Path, b: &Block, ids: &[String]) -> Result<(), Failur
         file,
         ground,
         EXTERIOR,
-        at(b, x + UNIT_WIDTH, y),
+        at(b, x + PITCH, y),
         at(b, x, y),
         Some(GROUP_WALL_HEIGHT),
         &json!({}),
     )?;
-    insert(cli, file, "archbuilder.window.place", &facade, 1.5, WINDOW)?;
-    insert(cli, file, "archbuilder.window.place", &facade, 5.0, WINDOW)?;
-    let party_east = wall(
-        cli,
-        file,
-        ground,
-        PARTITION,
-        at(b, x + UNIT_WIDTH, y + UNIT_DEPTH),
-        at(b, x + UNIT_WIDTH, y),
-        Some(GROUP_WALL_HEIGHT),
-        &json!({}),
-    )?;
+    insert(cli, file, "archbuilder.window.place", &facade, 1.7, WINDOW)?;
+    insert(cli, file, "archbuilder.window.place", &facade, 5.1, WINDOW)?;
     let party_west = wall(
         cli,
         file,
@@ -350,7 +339,7 @@ fn block(cli: &Cli, file: &Path, b: &Block, ids: &[String]) -> Result<(), Failur
         Some(GROUP_WALL_HEIGHT),
         &json!({}),
     )?;
-    let unit = [corridor, facade, party_east, party_west];
+    let unit = [corridor, facade, party_west];
     step(
         cli,
         file,
@@ -365,7 +354,7 @@ fn block(cli: &Cli, file: &Path, b: &Block, ids: &[String]) -> Result<(), Failur
     )?;
 
     // The core group, the apartments (south side as drawn, north side turned half a circle) and
-    // the east end of the corridor on every storey from the ground up, then floors.
+    // the open ends on every storey from the ground up, then floors.
     for (k, storey) in ids.iter().enumerate() {
         step(
             cli,
@@ -387,20 +376,35 @@ fn block(cli: &Cli, file: &Path, b: &Block, ids: &[String]) -> Result<(), Failur
                     file,
                     "archbuilder.group.place",
                     &json!({"group": group("Apartment"), "storey": storey,
-                            "origin": at(b, x + UNIT_WIDTH, DEPTH), "rotation": PI}),
+                            "origin": at(b, x + PITCH, DEPTH), "rotation": PI}),
                 )?;
             }
-            let end = wall(
-                cli,
-                file,
-                storey,
-                EXTERIOR,
-                at(b, east, 8.5),
-                at(b, east, 5.5),
-                None,
-                &json!({}),
-            )?;
-            insert(cli, file, "archbuilder.window.place", &end, 1.5, WINDOW)?;
+            // The ends the apartments leave open: the south apartment's east, the corridor's east
+            // and the north apartment's west.
+            for (from, to, at_window) in [
+                ((east, 5.5), (east, 0.0), 2.0),
+                ((east, 8.5), (east, 5.5), 1.5),
+                ((X0, 8.5), (X0, DEPTH), 3.8),
+            ] {
+                let end = wall(
+                    cli,
+                    file,
+                    storey,
+                    EXTERIOR,
+                    at(b, from.0, from.1),
+                    at(b, to.0, to.1),
+                    None,
+                    &json!({}),
+                )?;
+                insert(
+                    cli,
+                    file,
+                    "archbuilder.window.place",
+                    &end,
+                    at_window,
+                    WINDOW,
+                )?;
+            }
         }
         step(
             cli,
@@ -602,14 +606,14 @@ pub fn task(cli: &Cli, out: &Path) -> Result<(), Failure> {
     let started = Instant::now();
     build(cli, &file)?;
     let built = started.elapsed().as_secs_f64();
-    let dump = cli.inspect(&file)?;
+    let dump = cli.inspect_checked(&file)?;
     let expected = expectations(FIXTURE_A)?;
     let mut problems = differences(&dump, &expected);
     problems.extend(structure_differences(&dump, &expected));
     let checked = expected.as_object().map_or(0, |o| o.len());
     crate::report("fixture-a", checked, "expectation groups hold", problems)?;
     // A second process reads the saved file: the same objects, and it validates.
-    let again = cli.inspect(&file)?;
+    let again = cli.inspect_checked(&file)?;
     if dump != again {
         return Err("fixture-a: the reopened document differs from the saved one".to_owned());
     }

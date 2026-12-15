@@ -176,7 +176,7 @@ unless the table says so.
 | WF-02 step 3 (floors; a roof) | floors by points and roofs by points run; walls bound to the roof and floors by picking walls do not |
 | WF-02 step 4 (doors and windows from types) | runs, 118 doors and 212 windows |
 | WF-02 step 5 (a level elevation changes) | runs for the build (each storey is lifted to its elevation); a change of an existing level after the walls stand is not exercised |
-| WF-02 acceptance: the warnings register | `validate` runs; `inspect --check` on fixture A is recorded in the README |
+| WF-02 acceptance: the warnings register | runs: the task reads `inspect --check`, which reports no findings |
 | WF-04 (door family) | not exercised: the fixture places catalog door types only |
 | WF-05 steps 1, 2 and 4 (stair per storey, shaft openings, an elevator) | runs: 16 U stairs, 2 elevators, and the slab above a stair is smaller by its shaft |
 | WF-05 steps 3 and 5 (railings, headroom) | not exercised |
