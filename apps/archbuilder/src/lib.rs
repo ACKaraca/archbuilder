@@ -81,6 +81,7 @@ pub mod room_view;
 pub mod schedule_panel;
 pub mod section_view;
 pub mod selection;
+pub mod sheet_panel;
 pub mod shortcuts;
 pub mod snap;
 pub mod stair_tool;
@@ -218,6 +219,23 @@ fn family_dialog() -> PathDialog {
     }
 }
 
+const PUBLISH_PDF_TITLE: Message = Message {
+    message_id: "ab-publish-pdf-title",
+};
+
+/// The save dialog of Publish PDF: every sheet of the project, or the one the command names.
+fn publish_pdf_dialog() -> PathDialog {
+    PathDialog {
+        mode: PathMode::Save,
+        title: PUBLISH_PDF_TITLE.message_id.into(),
+        filters: vec![PathFilter {
+            message_id: "ab-publish-pdf-filter".into(),
+            extensions: vec!["pdf".into()],
+        }],
+        default_name: Some("{document}.pdf".into()),
+    }
+}
+
 const EXPORT_MESH_TITLE: Message = Message {
     message_id: "ab-export-mesh-title",
 };
@@ -326,6 +344,7 @@ pub fn product(clock: Arc<dyn Clock>, owner: LockOwner) -> Result<Product> {
     builder.path_dialog(archbuilder_io::command::EXPORT_IFC, export_ifc_dialog());
     builder.path_dialog(archbuilder_io::import::IMPORT_IFC, import_ifc_dialog());
     builder.path_dialog(archbuilder_io::command::EXPORT_MESH, export_mesh_dialog());
+    builder.path_dialog(archbuilder_io::publish::PUBLISH_PDF, publish_pdf_dialog());
     // The shortcut table goes to and comes from a small JSON file.
     builder.path_dialog(
         archbuilder_io::command::EXPORT_SHORTCUTS,

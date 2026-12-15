@@ -46,6 +46,9 @@ const VIEW_DUPLICATE: Message = Message {
 const VIEW_RENAME: Message = Message {
     message_id: "ab-view-rename",
 };
+const VIEW_PLACE: Message = Message {
+    message_id: "ab-view-place-on-sheet",
+};
 const VIEW_DELETE: Message = Message {
     message_id: "ab-view-delete",
 };
@@ -323,6 +326,8 @@ pub struct OutlinerPanel {
     tab: Option<arc_app::application::TabId>,
     /// The view being renamed in the Views branch, with the text typed so far.
     renaming: Option<(ObjectId, String)>,
+    /// The Sheets branch.
+    sheets: crate::sheet_panel::SheetsBranch,
 }
 
 impl Default for OutlinerPanel {
@@ -341,6 +346,7 @@ impl Default for OutlinerPanel {
             opened: BTreeSet::new(),
             tab: None,
             renaming: None,
+            sheets: crate::sheet_panel::SheetsBranch::default(),
         }
     }
 }
@@ -450,6 +456,30 @@ impl OutlinerPanel {
                             self.renaming = Some((v.id, name.clone()));
                             ui.close();
                         }
+                        // A plan, section or elevation that is on no sheet goes onto one.
+                        if *real
+                            && archbuilder_model::drawing::is_drawable(snapshot, v.id)
+                            && archbuilder_model::sheet::viewport_of_view(snapshot, v.id).is_none()
+                        {
+                            ui.menu_button(say(cx.localize, &VIEW_PLACE), |ui| {
+                                for s in archbuilder_model::sheet::sheets(snapshot) {
+                                    let label =
+                                        archbuilder_model::sheet::Sheet::from_values(&s.values)
+                                            .map(|p| p.label())
+                                            .unwrap_or_default();
+                                    if ui.button(label).clicked() {
+                                        cx.actions.push(Action::Intent(
+                                            Intent::new(
+                                                archbuilder_commands::sheet::SHEET_PLACE_VIEW,
+                                            )
+                                            .with("sheet", s.id.to_string())
+                                            .with("view", v.id.to_string()),
+                                        ));
+                                        ui.close();
+                                    }
+                                }
+                            });
+                        }
                         // The last view of a storey stays; a default view is none to delete.
                         if *real && ui.button(say(cx.localize, &VIEW_DELETE)).clicked() {
                             cx.actions.push(Action::Intent(
@@ -534,6 +564,7 @@ impl Panel for OutlinerPanel {
             .show(ui, |ui| {
                 if let Some(t) = cx.tab {
                     self.views(ui, cx, t, &snapshot);
+                    self.sheets.show(ui, cx, &snapshot);
                     self.schedules(ui, cx, &snapshot);
                 }
                 let Some(view) = cx.view.as_deref() else {

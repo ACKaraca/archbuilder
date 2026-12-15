@@ -1,0 +1,167 @@
+//! The 2D drawing of a plan, section or elevation view as one pure function: model and view in,
+//! primitives out ([`view_drawing`]). The sheets of [`crate::sheet`] place this drawing at the
+//! view's scale; every other consumer of a view's drawing (a window that shows it, a file that
+//! prints it) reads it through the same function, so what a view draws is defined once.
+//!
+//! Coordinates are the view's own, in meters: a plan view in project coordinates, a section or
+//! elevation along its line (x) and elevation (y). Overhead lines are dashed with the dash length
+//! of a sheet distance times the view's scale.
+
+use std::sync::Arc;
+
+use arc_base::{Cancel, ObjectId};
+use arc_doc::{Object, Snapshot};
+use arc_draft::display::{Primitive, Shape};
+use arc_draft::linetype::{DashOptions, Dashes, Element, Pattern, dashes};
+use arc_draft::types::ElementKind;
+use arc_geom::Aabb2;
+use arc_view::{ViewResult, VisibilityClass};
+
+use crate::model_view::ModelView;
+use crate::plan::{self, Filter};
+use crate::types::{MODEL_VIEW, PLAN_VIEW};
+
+/// The length of a dash and of its gap on the sheet, in meters of sheet at 1:1 (3 mm and 1.5 mm).
+const DASH: [f64; 2] = [0.003, 0.0015];
+/// The most dashes one stroke is cut into.
+const MAX_DASHES: usize = 2_000;
+
+/// What a view draws.
+#[derive(Debug, Clone)]
+pub struct ViewDrawing {
+    /// The document revision the drawing was resolved against.
+    pub source_revision: u64,
+    /// The scale denominator of the view (100 for 1:100).
+    pub scale: f64,
+    /// The primitives in draw order, in the view's coordinates in meters.
+    pub primitives: Vec<Primitive>,
+}
+
+impl ViewDrawing {
+    /// The box that holds everything drawn, in meters; `None` for an empty drawing.
+    #[must_use]
+    pub fn bounds(&self) -> Option<([f64; 2], [f64; 2])> {
+        let mut boxed = Aabb2::EMPTY;
+        for p in &self.primitives {
+            match &p.shape {
+                Shape::Point(q) => boxed = boxed.union(&Aabb2::from_points([q])),
+                Shape::Stroke { curve, .. } => {
+                    if let Some(b) = curve.bounding_box() {
+                        boxed = boxed.union(&b);
+                    }
+                }
+                Shape::Fill(polyline) => boxed = boxed.union(&polyline.bounding_box()),
+                Shape::Region(region) => {
+                    for part in region.parts() {
+                        boxed = boxed.union(&part.outer().bounding_box());
+                    }
+                }
+                Shape::Mask(_) | Shape::Glyphs { .. } => {}
+            }
+        }
+        (!boxed.is_empty()).then(|| {
+            let (lo, hi) = (boxed.min(), boxed.max());
+            ([lo.x, lo.y], [hi.x, hi.y])
+        })
+    }
+}
+
+fn dashed(p: &Primitive, scale: f64) -> Primitive {
+    let Shape::Stroke { curve, .. } = &p.shape else {
+        return p.clone();
+    };
+    let element = |kind, length: f64| Element {
+        kind,
+        length: length * scale,
+    };
+    let Ok(pattern) = Pattern::new(vec![
+        element(ElementKind::Dash, DASH[0]),
+        element(ElementKind::Gap, DASH[1]),
+    ]) else {
+        return p.clone();
+    };
+    let options = DashOptions {
+        max_dashes: MAX_DASHES,
+        ..DashOptions::default()
+    };
+    match dashes(curve, &pattern, &options, &arc_base::Tolerance::DEFAULT) {
+        Ok(Dashes::Pieces(pieces)) => {
+            let drawn = pieces
+                .iter()
+                .filter_map(|d| arc_draft::clip::piece(curve, d.t0, d.t1).ok())
+                .collect();
+            let mut out = p.clone();
+            out.shape = Shape::Stroke {
+                curve: curve.clone(),
+                drawn: Some(drawn),
+            };
+            out
+        }
+        _ => p.clone(),
+    }
+}
+
+fn collect(into: &mut Vec<Primitive>, result: &ViewResult, scale: f64) {
+    for (p, link) in result.list.primitives.iter().zip(&result.links) {
+        into.push(if link.class == VisibilityClass::Overhead {
+            dashed(p, scale)
+        } else {
+            p.clone()
+        });
+    }
+}
+
+/// The drawing of the plan view, section or elevation record `view` with nothing hidden beyond
+/// the view's own settings. `None` for a record that is not one of those (a 3D view has no 2D
+/// drawing) or a cancelled build; a build that fails gives an empty drawing.
+#[must_use]
+pub fn view_drawing(
+    snapshot: &Snapshot,
+    view: &Arc<Object>,
+    cancel: &Cancel,
+) -> Option<ViewDrawing> {
+    let filter = Filter::default();
+    let mut primitives = Vec::new();
+    match crate::spatial::type_of(snapshot, view.id).as_deref() {
+        Some(PLAN_VIEW) => {
+            let settings = crate::view::settings_of(snapshot, view)?;
+            let built = plan::build(snapshot, view, &filter, cancel)?;
+            if settings.underlay
+                && let Some(under) = plan::underlay(snapshot, view, cancel)
+            {
+                collect(&mut primitives, &under, built.scale);
+            }
+            for result in built.results() {
+                collect(&mut primitives, result, built.scale);
+            }
+            Some(ViewDrawing {
+                source_revision: built.source_revision,
+                scale: built.scale,
+                primitives,
+            })
+        }
+        Some(MODEL_VIEW) => {
+            let settings = ModelView::from_values(&view.values).filter(ModelView::is_drawing)?;
+            let result = plan::build_vertical(snapshot, view, &filter, cancel)?;
+            collect(&mut primitives, &result, settings.scale);
+            Some(ViewDrawing {
+                source_revision: snapshot.revision(),
+                scale: settings.scale,
+                primitives,
+            })
+        }
+        _ => None,
+    }
+}
+
+/// Whether `view` is a view with a 2D drawing: a plan view, a section or an elevation.
+#[must_use]
+pub fn is_drawable(snapshot: &Snapshot, view: ObjectId) -> bool {
+    match crate::spatial::type_of(snapshot, view).as_deref() {
+        Some(PLAN_VIEW) => true,
+        Some(MODEL_VIEW) => crate::spatial::get(snapshot, view)
+            .and_then(|o| ModelView::from_values(&o.values))
+            .is_some_and(|v| v.is_drawing()),
+        _ => false,
+    }
+}
