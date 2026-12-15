@@ -316,14 +316,24 @@ impl SheetsBranch {
             .map(|v| v.selection().to_vec())
             .unwrap_or_default();
         let mut open = true;
+        // The page is drawn as large as the window leaves room for, whole, so dragging a corner
+        // zooms it.
+        let page = Vec2::new(
+            data.width.max(1.0) as f32,
+            data.height.max(1.0) as f32,
+        );
         egui::Window::new(title)
             .open(&mut open)
-            .default_width(760.0)
+            .resizable(true)
+            .default_size(Vec2::new(WINDOW_WIDTH, WINDOW_WIDTH * page.y / page.x + 16.0))
+            .min_size(Vec2::new(WINDOW_MIN, WINDOW_MIN * page.y / page.x))
+            // Below the menu bar and the ribbon, never under them.
+            .constrain_to(ui.ctx().content_rect())
             .show(ui.ctx(), |ui| {
-                let width = f64::from(ui.available_width().clamp(300.0, 900.0));
-                let k = width / data.width.max(1.0);
+                let room = ui.available_size();
+                let k = f64::from((room.x / page.x).min(room.y / page.y).max(0.01));
                 #[expect(clippy::cast_possible_truncation, reason = "screen points")]
-                let size = Vec2::new(width as f32, (data.height * k) as f32);
+                let size = Vec2::new((data.width * k) as f32, (data.height * k) as f32);
                 let (rect, response) = ui.allocate_exact_size(size, Sense::click_and_drag());
                 let painter = ui.painter_at(rect);
                 painter.rect_filled(rect, 0.0, Color32::WHITE);
@@ -418,6 +428,11 @@ impl SheetsBranch {
         }
     }
 }
+
+/// The width the sheet window opens at, in points.
+const WINDOW_WIDTH: f32 = 760.0;
+/// The least width of the sheet window, in points.
+const WINDOW_MIN: f32 = 320.0;
 
 fn gray_color(gray: f32) -> Color32 {
     let level = (gray.clamp(0.0, 1.0) * 255.0).round();

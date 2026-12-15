@@ -27,3 +27,29 @@ fn a_typed_publish_line_writes_the_pdf_in_its_folder() {
     assert!(bytes.starts_with(b"%PDF"), "no PDF written: {said}");
     assert!(said.contains("Published"), "{said}");
 }
+
+/// The same for the exports that are written by typed lines: IFC and mesh files land where the line
+/// says, in a folder outside the session's roots.
+#[test]
+fn a_typed_export_line_writes_the_file_in_its_folder() {
+    let mut ui = Ui::new("export-line");
+    ui.draw_walls();
+    let dir = std::env::temp_dir().join(format!("archbuilder-export-line-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let mesh = dir.join("house.obj");
+    let ifc = dir.join("house.ifc");
+    ui.line(&format!(
+        "archbuilder.file.export_mesh path={}",
+        mesh.display()
+    ));
+    let said_mesh = ui.labels();
+    ui.line(&format!("archbuilder.file.export_ifc path={}", ifc.display()));
+    let said = ui.labels();
+    let (mesh_size, ifc_size) = (
+        std::fs::metadata(&mesh).map_or(0, |m| m.len()),
+        std::fs::metadata(&ifc).map_or(0, |m| m.len()),
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+    assert!(mesh_size > 0, "no mesh written: {said_mesh}");
+    assert!(ifc_size > 0, "no IFC written: {said}");
+}
