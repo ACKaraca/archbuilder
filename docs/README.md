@@ -21,6 +21,7 @@ This map lists every document in the repository with one line on its purpose.
 ## Planning and decisions
 
 - [roadmap.md](roadmap.md) — milestones mapped to suite phases with exit criteria.
+- [status.md](status.md) — what is built today.
 - [adr/README.md](adr/README.md) — product decision index and template.
 - [glossary.md](glossary.md) — product vocabulary.
 
