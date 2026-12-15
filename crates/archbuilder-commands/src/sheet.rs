@@ -462,6 +462,7 @@ pub fn view_of(snapshot: &arc_doc::Snapshot, viewport: ObjectId) -> Option<Objec
 ///
 /// # Errors
 /// `cmd.duplicate` when an identifier is already registered.
+#[allow(clippy::too_many_lines, reason = "one registration per command")]
 pub fn register(registry: &mut Registry) -> Result<()> {
     registry.register(CommandSpec::new(
         SHEET_CREATE,

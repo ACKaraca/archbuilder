@@ -520,6 +520,15 @@ pub fn publications(snapshot: &Snapshot) -> Vec<(Arc<Object>, Publication)> {
     found
 }
 
+/// The rules of the sheet record `object` of type `key` that one record cannot hold.
+pub(crate) fn problem(snapshot: &Snapshot, key: &str, object: &Object) -> Option<Error> {
+    match key {
+        SHEET_VIEWPORT => viewport_problem(snapshot, object),
+        SHEET_ITEM => item_problem(snapshot, object),
+        _ => None,
+    }
+}
+
 /// The rules of a viewport that one record cannot hold: it shows a view with a 2D drawing, and no
 /// other viewport shows the same view.
 pub(crate) fn viewport_problem(snapshot: &Snapshot, object: &Object) -> Option<Error> {

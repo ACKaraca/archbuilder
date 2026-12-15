@@ -145,12 +145,7 @@ fn check_object(candidate: &Snapshot, key: &str, object: &Arc<Object>, out: &mut
     if key == types::MODEL_VIEW {
         out.extend(crate::model_view::problem(object));
     }
-    if key == types::SHEET_VIEWPORT {
-        out.extend(crate::sheet::viewport_problem(candidate, object));
-    }
-    if key == types::SHEET_ITEM {
-        out.extend(crate::sheet::item_problem(candidate, object));
-    }
+    out.extend(crate::sheet::problem(candidate, key, object));
     if key == types::SCHEDULE {
         out.extend(crate::schedule::problems(object));
     }

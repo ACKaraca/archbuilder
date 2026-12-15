@@ -233,3 +233,136 @@ fn the_annotations_of_a_placed_plan_view_are_printed_on_its_sheet() {
     let width = drawing_extent(&after).0;
     assert!((width - 100.0).abs() < 5.0, "{width}");
 }
+
+/// The closed paths of the preview as (width, height) of their extents in millimeters.
+fn boxes(env: &Env) -> Vec<(f64, f64)> {
+    let snapshot = env.document.snapshot();
+    let sheet = sheet::sheets(&snapshot)[0].id;
+    archbuilder_io::publish::preview(&snapshot, sheet, "en")
+        .unwrap()
+        .lines
+        .iter()
+        .map(|(points, ..)| {
+            let (mut lo, mut hi) = ([f64::MAX; 2], [f64::MIN; 2]);
+            for p in points {
+                for k in 0..2 {
+                    lo[k] = lo[k].min(p[k]);
+                    hi[k] = hi[k].max(p[k]);
+                }
+            }
+            (hi[0] - lo[0], hi[1] - lo[1])
+        })
+        .collect()
+}
+
+fn sheet_id(env: &Env) -> String {
+    sheet::sheets(&env.document.snapshot())[0].id.to_string()
+}
+
+#[test]
+fn a_scale_bar_measures_true_length_on_the_page() {
+    let (env, _) = plan_set();
+    let viewport = sheet::viewports(
+        &env.document.snapshot(),
+        sheet::sheets(&env.document.snapshot())[0].id,
+    )[0]
+    .object
+    .id;
+    // 10 m at 1:100 is 100 mm, and at 1:50 it is 200 mm.
+    env.run(
+        "archbuilder.sheet.place_item",
+        json!({"sheet": sheet_id(&env), "kind": "scale_bar", "viewport": viewport.to_string(),
+               "size": 10.0, "x": 300.0, "y": 50.0}),
+    );
+    let bar = |env: &Env, mm: f64| {
+        boxes(env)
+            .iter()
+            .any(|(w, h)| (w - mm).abs() < 1e-6 && (h - 2.0).abs() < 1e-6)
+    };
+    assert!(bar(&env, 100.0));
+    let view = spatial::objects(&env.document.snapshot(), PLAN_VIEW)[0].id;
+    env.run(
+        "archbuilder.view.set",
+        json!({"view": view.to_string(), "field": "scale", "value": 50.0}),
+    );
+    assert!(bar(&env, 200.0));
+    publish(&env, "en");
+}
+
+#[test]
+fn a_north_arrow_follows_true_north() {
+    let (env, _) = plan_set();
+    env.run(
+        "archbuilder.sheet.place_item",
+        json!({"sheet": sheet_id(&env), "kind": "north_arrow", "size": 30.0, "x": 700.0, "y": 100.0}),
+    );
+    let upright = |env: &Env| {
+        boxes(env)
+            .iter()
+            .any(|(w, h)| (w - 9.0).abs() < 1e-6 && (h - 30.0).abs() < 1e-6)
+    };
+    assert!(upright(&env), "project north up");
+    env.run(
+        "archbuilder.coordinates.set",
+        json!({"true_north": "90 deg"}),
+    );
+    assert!(!upright(&env));
+    // Turned a quarter, the arrow is as wide as it was tall.
+    assert!(
+        boxes(&env)
+            .iter()
+            .any(|(w, h)| (w - 30.0).abs() < 1e-6 && (h - 9.0).abs() < 1e-6)
+    );
+}
+
+#[test]
+fn a_long_door_schedule_prints_every_row_and_splits_with_the_header_repeated() {
+    use archbuilder_io::sheet_items::{grid, rows_per_block};
+    let (env, _) = plan_set();
+    let wall =
+        env.wall(json!({"start": [0.0, 5.0], "end": [60.0, 5.0], "thickness": 0.2, "height": 3.0}));
+    for i in 0..30 {
+        env.run(
+            "archbuilder.door.place",
+            json!({"wall": wall.to_string(), "distance": 1.5 + 1.8 * f64::from(i)}),
+        );
+    }
+    env.run(
+        "archbuilder.schedule.create",
+        json!({"name": "Doors", "category": "doors"}),
+    );
+    let snapshot = env.document.snapshot();
+    let schedule = archbuilder_model::schedule::all(&snapshot).remove(0);
+    let table = archbuilder_model::schedule::table(&snapshot, &schedule).unwrap();
+    assert_eq!(table.rows.len(), 30);
+    let single = grid(&table, 1000.0, '.', "Total");
+    assert_eq!(single.blocks.len(), 1);
+    let split = grid(&table, 80.0, '.', "Total");
+    let per = rows_per_block(80.0);
+    assert!(split.blocks.len() >= 2 && split.blocks.iter().all(|b| b.len() <= per));
+    // Every row and the total are in the blocks, in order, and the total ends the last one.
+    let all: Vec<&Vec<String>> = split.blocks.iter().flatten().collect();
+    assert_eq!(all.len(), 31);
+    assert_eq!(all[30][0], "Total (30)");
+    assert_eq!(all[0], &single.blocks[0][0]);
+    assert_eq!(split.header[0], "Mark");
+
+    // On the sheet each block is a frame of its own with the one header row (a rule under it).
+    let before = boxes(&env).len();
+    env.run(
+        "archbuilder.sheet.place_item",
+        json!({"sheet": sheet_id(&env), "kind": "schedule", "schedule": schedule.id.to_string(),
+               "x": 20.0, "y": 560.0, "size": 80.0}),
+    );
+    let drawn = boxes(&env);
+    assert!(drawn.len() > before);
+    let width: f64 = split.widths.iter().sum();
+    let frames = drawn
+        .iter()
+        .filter(|(w, _)| (w - width).abs() < 1e-6)
+        .count();
+    // Per block: the frame and the header rule are as wide as the table.
+    assert!(frames >= 2 * split.blocks.len(), "{frames}");
+    let pdf = publish(&env, "tr");
+    assert!(pdf.bytes.len() > 1000);
+}
