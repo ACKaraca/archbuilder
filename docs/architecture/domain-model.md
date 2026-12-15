@@ -25,7 +25,7 @@ recomputes when something changes. It is the schema contract for `archbuilder-mo
 | `Project` | Information fields, settings, units, boundary rule, template flag | One per document; root of spatial tree |
 | `CoordinateRecord` | Base point, survey point, true north, CRS, map conversion, precision distance | One per document; kept as optional fields of the `Project` record (see Location) |
 | `Site` | Name, boundary, terrain references | Child of project |
-| `Building` | Name, elevation, address | Child of site |
+| `Building` | Name, elevation, address | Child of site; `archbuilder.building.add` makes one with its first storey at its elevation |
 | `Storey` | Name, level reference | Child of building; contains elements |
 | `Level` | Name, elevation, elevation base, storey flag | Belongs to a building; referenced by constraints and views |
 | `Grid` | Label, curve segments, extents | Belongs to a building or the site |

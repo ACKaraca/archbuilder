@@ -8,8 +8,9 @@ the fixtures are in [fixtures/README.md](../../fixtures/README.md), the tests a 
 only when its workflow steps pass on the fixtures ([ADR-0005](../adr/0005-housing-acceptance-and-independent-validation.md)).
 
 The M1 exit criteria run WF-01, WF-02, WF-04 and WF-05 on fixtures A and B, WF-06 for group
-placement and room computation, and the performance targets on fixture A. Fixture B exists; fixture
-A is [#51](https://github.com/ACKaraca/archbuilder/issues/51).
+placement and room computation, and the performance targets on fixture A. Both fixtures exist
+(fixture A: [#51](https://github.com/ACKaraca/archbuilder/issues/51)); the steps fixture A runs, and
+the ones it does not, are listed after WF-06.
 
 ## Kinds of step
 
@@ -34,6 +35,7 @@ Two commands make up the gate that a batch of changes is expected to pass:
 ```sh
 cargo build -p archbuilder-cli
 cargo xtask fixture      # builds fixture B and compares it with fixtures/fixture-b/expected.json
+cargo xtask fixture --name a   # fixture A, about two minutes: build, compare, reopen, validate
 cargo xtask acceptance   # build, reopen, crash and mvp scenarios, PASS or FAIL each
 ```
 
@@ -96,9 +98,9 @@ What the scenario found, and what stays open:
 | 1. Project from the housing template, project information | headless | `archbuilder.project.new` then `archbuilder.property.set` for `number`, `address` and `client` | the command answers; the project record in `inspect` |
 | 2. Display units in millimeters and square meters | headless, untested here | `archbuilder.project.set_units` with the length and area units | the project record's unit settings |
 | 3. Coordinate reference system, survey point, true north | headless, untested here | `archbuilder.coordinates.set` (AB-DATUM-014 to AB-DATUM-016) | the project record's base point, survey point, true north and geodetic reference |
-| 4. Two buildings on one site, levels with storey flags and plan views | blocked for the second building, headless for the rest | `archbuilder.storey.add`, `archbuilder.level.set_elevation`; a new storey brings its plan view | the storey, level and view records in `inspect` |
+| 4. Two buildings on one site, levels with storey flags and plan views | headless | `archbuilder.building.add`, `archbuilder.storey.add`, `archbuilder.level.set_elevation`; a new building brings its first storey and a new storey its plan view | the building, storey, level and view records in `inspect` |
 | 5. Structural grid with labels, pinned | headless | `archbuilder.grid.create` per line, then `archbuilder.element.pin` | the grid records and their pinned flag |
-| Acceptance: the spatial tree shows one site, two buildings and their storeys | blocked for two buildings | one building today | — |
+| Acceptance: the spatial tree shows one site, two buildings and their storeys | headless on fixture A | `cargo xtask fixture --name a` | one site, two buildings of nine storeys each, the lowest at a negative elevation, in `inspect` |
 | Acceptance: a coordinate query at a grid intersection | headless, untested here | `archbuilder.coordinates.query` at the intersection | the point in internal, project, survey and map coordinates |
 | Acceptance: an IFC export of the empty project, read by an independent reader | headless for the export, `tool` for the read | `archbuilder-cli export-ifc`; the independent read is `tools/ifc-oracle/validate.py` of `arc-core` | the export's loss report; the reader's report |
 
@@ -157,6 +159,29 @@ editing panel are `window`.
 | 5. Edit the group definition | headless, untested here | `archbuilder.group.edit` on one instance; every instance regenerates | the walls and rooms of every instance after the edit |
 | Acceptance: every instance updates and permitted room numbers stay | headless, untested here | `archbuilder.group.edit`, then `inspect` | the room numbers and areas of the instances |
 | Acceptance: room areas update everywhere and no room is stale | headless | move a wall with `archbuilder.modify.move`, then `inspect` the rooms | the room areas after the move |
+
+## Fixture A: what runs headless
+
+`cargo xtask fixture --name a` ([`fixture_a.rs`](../../xtask/src/fixture_a.rs), expectations
+[`fixture-a/expected.json`](../../fixtures/fixture-a/expected.json)) builds the document and checks the
+rows marked *runs*. The other rows are steps the recipe does not exercise; they are not blocked
+unless the table says so.
+
+| Step | On fixture A |
+|---|---|
+| WF-01 step 4 and its acceptance (two buildings, nine storeys each, a basement) | runs |
+| WF-01 steps 1, 2, 3 and 5 (project information, units, coordinates, pinned grid) | not exercised: the recipe sets no information, keeps millimeters from `project.new`, and draws no grid |
+| WF-01 acceptance: IFC export read by an independent reader | not run: the export writes the first building only and reports the other |
+| WF-02 step 2 (walls constrained to the level above) | runs for the east end walls; the walls of the groups are unconnected at 2.8 m, see the README |
+| WF-02 step 3 (floors; a roof) | floors by points and roofs by points run; walls bound to the roof and floors by picking walls do not |
+| WF-02 step 4 (doors and windows from types) | runs, 118 doors and 212 windows |
+| WF-02 step 5 (a level elevation changes) | runs for the build (each storey is lifted to its elevation); a change of an existing level after the walls stand is not exercised |
+| WF-02 acceptance: the warnings register | runs: the task reads `inspect --check`, which reports no findings |
+| WF-04 (door family) | not exercised: the fixture places catalog door types only |
+| WF-05 steps 1, 2 and 4 (stair per storey, shaft openings, an elevator) | runs: 16 U stairs, 2 elevators, and the slab above a stair is smaller by its shaft |
+| WF-05 steps 3 and 5 (railings, headroom) | not exercised |
+| WF-06 step 2 (group the apartment, place it on every storey) | runs, 114 instances; the placement uses the storey of the single level of the definition |
+| WF-06 steps 1, 3, 4, 5 (rooms, area plans, space program, group edit) | not exercised: fixture A has no rooms |
 
 ## Measurement
 

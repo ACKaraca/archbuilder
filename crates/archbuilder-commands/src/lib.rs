@@ -3,7 +3,7 @@
 //! [`types`] is the document type set: the spatial structure types of `archbuilder-model`.
 //! [`registry`] is the command set ([`structure`]): `archbuilder.project.new`,
 //! `archbuilder.storey.add`, `archbuilder.storey.rename`, `archbuilder.storey.delete`,
-//! `archbuilder.building.rename`, `archbuilder.level.set_elevation`, `archbuilder.object.rename`,
+//! `archbuilder.building.add`, `archbuilder.building.rename`, `archbuilder.level.set_elevation`, `archbuilder.object.rename`,
 //! `archbuilder.object.select` (selection only, no transaction) and `archbuilder.property.set`;
 //! [`wall`]: `archbuilder.wall.create`, `archbuilder.wall.delete`, `archbuilder.wall.join_style`,
 //! `archbuilder.wall.disallow_join`, `archbuilder.wall.allow_join` and `archbuilder.object.delete`
