@@ -404,3 +404,54 @@ fn new_items_get_free_default_positions() {
     let second = default_position(&env.document.snapshot(), sheet_id, ItemKind::Schedule, None);
     assert!(second.0 > first.0 + 50.0);
 }
+
+#[test]
+fn the_preview_has_the_texts_fills_and_movable_parts_of_a_sheet() {
+    use archbuilder_io::publish::preview;
+    let (env, _) = plan_set();
+    let s = env.document.snapshot();
+    let sheet_object = sheet::sheets(&s)[0].id;
+    let viewport = sheet::viewports(&s, sheet_object)[0].object.id;
+    env.run(
+        "archbuilder.schedule.create",
+        json!({"name": "Doors", "category": "doors"}),
+    );
+    let schedule = archbuilder_model::schedule::all(&env.document.snapshot())
+        .remove(0)
+        .id;
+    env.run(
+        "archbuilder.sheet.place_item",
+        json!({"sheet": sheet_id(&env), "kind": "schedule", "schedule": schedule.to_string(),
+               "x": 20.0, "y": 560.0}),
+    );
+    env.run(
+        "archbuilder.sheet.place_item",
+        json!({"sheet": sheet_id(&env), "kind": "scale_bar", "viewport": viewport.to_string(),
+               "size": 10.0, "x": 300.0, "y": 50.0}),
+    );
+    let s = env.document.snapshot();
+    let p = preview(&s, sheet_object, "en").unwrap();
+    let has = |t: &str| p.texts.iter().any(|x| x.text == t);
+    assert!(has("A-101"), "the sheet number of the title block");
+    assert!(has("Mark"), "a schedule header");
+    assert!(has("10 m"), "the length of the scale bar");
+    assert!(p.texts.iter().all(|t| t.height_mm > 0.0));
+    // The scale bar fills two of its four segments: a 25 mm by 2 mm box at 1:100.
+    assert!(
+        p.fills
+            .iter()
+            .any(|(loops, _)| loops.len() == 1 && loops[0].len() == 4),
+        "{:?}",
+        p.fills
+    );
+    // The viewport is 100 mm wide around its center; each item covers what it drew.
+    let v = p.handles.iter().find(|h| h.id == viewport).unwrap();
+    assert!(v.viewport && (v.rect[2] - v.rect[0] - 100.0).abs() < 1e-6);
+    assert_eq!(p.handles.iter().filter(|h| !h.viewport).count(), 2);
+    let bar = p
+        .handles
+        .iter()
+        .find(|h| !h.viewport && (h.at[0] - 300.0).abs() < 1e-9)
+        .unwrap();
+    assert!(bar.rect[0] < 300.0 && bar.rect[2] > 300.0 && bar.rect[1] >= 49.0);
+}
