@@ -955,8 +955,21 @@ of stairs and ramps, the parts of curtain walls and family instances are measure
 their exporters and are not yet routed through the rules, and a curtain wall, a component, a
 dormer, a fascia and a foreign element have no schedule row yet. `archbuilder.model.schedule`
 returns the rows — one per element, the kinds in a fixed order — and `archbuilder-cli inspect`
-prints them as `schedule`. Fields, filters, sorting, grouping with totals, two-way editing and
-spreadsheet exchange are not built yet.
+prints them as `schedule`.
+
+A `Schedule` is a saved record (`archbuilder.schedule`, owned by the project): a category (doors,
+windows, rooms, walls), the columns (a built-in field of the category or a calculated field: a
+key, a formula of the bounded expression language and a number, text or truth-value result), a
+filter formula, sort keys, an optional grouping field and whether rows are itemized or aggregated.
+Fields: `name`, `category`, `fields` (records of `key`, optional `formula`, optional `data`),
+`filter`, `sort`, `group`, `itemized`. `archbuilder_model::schedule::table` derives the table
+(rows with their elements, cells, group totals and totals) from a snapshot, never stored; formulas
+read the fields by key as plain numbers in base units. `archbuilder.schedule.set_cell` writes a
+cell to the element, or to its type when the type decides the value, and returns how many elements
+changed; calculated and measured cells refuse edits. `archbuilder.schedule.select` selects a
+row's elements and `archbuilder.schedule.export_csv` (also `archbuilder-cli schedule`) writes CSV.
+Percentages of totals, library and shared fields, several categories in one schedule and the
+placement of a schedule on a sheet are not built yet.
 
 The drawing is derived ([`archbuilder_model::plan`]) and never stored: an implementation of the
 `arc-view` source interface for one view. A wall gives one part per layer of its cleaned solids, with

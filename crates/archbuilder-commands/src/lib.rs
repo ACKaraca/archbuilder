@@ -56,6 +56,7 @@ pub mod roof_extrusion;
 pub mod roof_parts;
 pub mod room;
 pub mod schedule;
+pub mod schedules;
 pub mod selection;
 pub mod stair;
 pub mod stats;
@@ -189,6 +190,7 @@ pub fn registry() -> Result<Registry> {
     model_view::register(&mut registry)?;
     selection::register(&mut registry)?;
     schedule::register(&mut registry)?;
+    schedules::register(&mut registry)?;
     stats::register(&mut registry)?;
     project::register(&mut registry)?;
     parameter::register(&mut registry)?;

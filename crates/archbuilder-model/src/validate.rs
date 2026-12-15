@@ -46,6 +46,7 @@ fn container_of(key: &str) -> Option<&'static [&'static str]> {
         k if types::is_datum(k) => Some(&[BUILDING]),
         types::PLAN_VIEW => Some(&[STOREY]),
         types::SELECTION_SET
+        | types::SCHEDULE
         | types::VARIABLE
         | types::PARAMETER
         | types::FAMILY
@@ -140,6 +141,9 @@ fn check_object(candidate: &Snapshot, key: &str, object: &Arc<Object>, out: &mut
     }
     if key == types::MODEL_VIEW {
         out.extend(crate::model_view::problem(object));
+    }
+    if key == types::SCHEDULE {
+        out.extend(crate::schedule::problems(object));
     }
     if types::is_datum(key) && crate::datum::is_degenerate(candidate, key, object) {
         out.push(Error::new(codes::DATUM_DEGENERATE).with_arg("name", display_name(object)));

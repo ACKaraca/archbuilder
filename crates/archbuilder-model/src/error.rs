@@ -19,6 +19,32 @@ pub mod codes {
         category: Category::Conflict,
         message_id: "ab-model-name-taken",
     };
+    /// A schedule names a field its category does not have, or a calculated field takes a key
+    /// that is no formula identifier or a built-in field's key. The `field` argument is the key.
+    pub const SCHEDULE_FIELD_UNKNOWN: ErrorCode = ErrorCode {
+        code: "ab.model.schedule_field_unknown",
+        category: Category::InvalidInput,
+        message_id: "ab-model-schedule-field-unknown",
+    };
+    /// A schedule shows a field twice. The `field` argument is the key.
+    pub const SCHEDULE_FIELD_DUPLICATE: ErrorCode = ErrorCode {
+        code: "ab.model.schedule_field_duplicate",
+        category: Category::InvalidInput,
+        message_id: "ab-model-schedule-field-duplicate",
+    };
+    /// A calculated field has a result type it cannot have (only number, text and truth value
+    /// are results). The `field` argument is the key.
+    pub const SCHEDULE_FORMULA_INVALID: ErrorCode = ErrorCode {
+        code: "ab.model.schedule_formula_invalid",
+        category: Category::InvalidInput,
+        message_id: "ab-model-schedule-formula-invalid",
+    };
+    /// A schedule has more fields or sort keys than a schedule holds.
+    pub const SCHEDULE_TOO_LARGE: ErrorCode = ErrorCode {
+        code: "ab.model.schedule_too_large",
+        category: Category::InvalidInput,
+        message_id: "ab-model-schedule-too-large",
+    };
     /// A group instance names a definition that is not one, or the definition is gone.
     pub const GROUP_DEFINITION_MISSING: ErrorCode = ErrorCode {
         code: "ab.model.group_definition_missing",

@@ -87,6 +87,7 @@ pub mod roof;
 pub mod roof_edge;
 pub mod roof_extrusion;
 pub mod room;
+pub mod schedule;
 pub mod selection;
 pub mod sketch;
 pub mod spatial;

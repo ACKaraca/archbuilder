@@ -393,4 +393,28 @@ pub mod codes {
         category: Category::NotFound,
         message_id: "ab-cmd-set-unknown",
     };
+    /// No schedule has the given identifier or name.
+    pub const SCHEDULE_UNKNOWN: ErrorCode = ErrorCode {
+        code: "ab.cmd.schedule_unknown",
+        category: Category::NotFound,
+        message_id: "ab-cmd-schedule-unknown",
+    };
+    /// A schedule has no row with the given number.
+    pub const SCHEDULE_ROW_UNKNOWN: ErrorCode = ErrorCode {
+        code: "ab.cmd.schedule_row_unknown",
+        category: Category::NotFound,
+        message_id: "ab-cmd-schedule-row-unknown",
+    };
+    /// A cell of a calculated field is edited.
+    pub const SCHEDULE_CELL_COMPUTED: ErrorCode = ErrorCode {
+        code: "ab.cmd.schedule_cell_computed",
+        category: Category::InvalidInput,
+        message_id: "ab-cmd-schedule-cell-computed",
+    };
+    /// A cell of a measured or derived column is edited.
+    pub const SCHEDULE_CELL_DERIVED: ErrorCode = ErrorCode {
+        code: "ab.cmd.schedule_cell_derived",
+        category: Category::InvalidInput,
+        message_id: "ab-cmd-schedule-cell-derived",
+    };
 }

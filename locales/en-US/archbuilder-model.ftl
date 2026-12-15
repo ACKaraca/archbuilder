@@ -136,3 +136,7 @@ ab-health-reference-dangling = The "{ $field }" reference of "{ $name }" names {
 ab-health-type-unknown = "{ $name }" is of the type "{ $type }", which this application does not know. Its content is kept unread.
 ab-health-schema-unknown = "{ $name }" was written with version { $version } of "{ $type }", which this application does not know. Its content is kept unread.
 ab-health-schema-ahead = "{ $name }" was written with a newer version of "{ $type }" (version { $version }). This application reads the fields it knows and keeps the rest.
+ab-model-schedule-field-unknown = The schedule has no field "{ $field }". Choose a field of its category, or give a calculated field a new key made of letters, digits and underscores.
+ab-model-schedule-field-duplicate = The schedule shows the field "{ $field }" twice.
+ab-model-schedule-formula-invalid = The calculated field "{ $field }" must give a number, a text or a truth value.
+ab-model-schedule-too-large = The schedule has more fields or sort keys than a schedule can hold.

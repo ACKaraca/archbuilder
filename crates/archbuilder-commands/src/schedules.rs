@@ -1,0 +1,610 @@
+//! The commands of schedules (saved tables of doors, windows, rooms or walls, see
+//! [`archbuilder_model::schedule`]): `archbuilder.schedule.create`, `update`, `delete`,
+//! `set_cell` (the two-way edit of one column of some elements), `table` (the derived rows, cells
+//! and totals), `select` (the elements of a row become the selection) and `export_csv`.
+//!
+//! `create`, `update`, `delete` and `set_cell` are each one transaction, so one undo step; the
+//! others read. A schedule is named by its identifier or its name.
+
+use arc_base::{Error, ObjectId, Result};
+use arc_command::{CommandSpec, Context, IdParam, Permission, Registry, UndoBehavior};
+use archbuilder_model::element_type as et;
+use archbuilder_model::expr::DataType;
+use archbuilder_model::schedule::{self as sched, Category, Edit, Field, Schedule};
+use archbuilder_model::types::SCHEDULE;
+use archbuilder_model::{names, spatial};
+use schemars::JsonSchema;
+use serde::{Deserialize, Serialize};
+use serde_json::json;
+
+use crate::error::codes;
+use crate::structure::{
+    SelectMode, SelectObjects, SetProperty, create, ensure_valid, expect, select_objects,
+    set_property,
+};
+
+/// The identifier of the create command.
+pub const SCHEDULE_CREATE: &str = "archbuilder.schedule.create";
+/// The identifier of the update command.
+pub const SCHEDULE_UPDATE: &str = "archbuilder.schedule.update";
+/// The identifier of the delete command.
+pub const SCHEDULE_DELETE: &str = "archbuilder.schedule.delete";
+/// The identifier of the cell edit command.
+pub const SCHEDULE_SET_CELL: &str = "archbuilder.schedule.set_cell";
+/// The identifier of the table command.
+pub const SCHEDULE_TABLE: &str = "archbuilder.schedule.table";
+/// The identifier of the row selection command.
+pub const SCHEDULE_SELECT: &str = "archbuilder.schedule.select";
+/// The identifier of the CSV export command.
+pub const SCHEDULE_EXPORT_CSV: &str = "archbuilder.schedule.export_csv";
+
+/// A message of the catalog, named by identifier.
+struct Msg {
+    message_id: &'static str,
+}
+
+/// The elements a schedule lists, as a parameter.
+#[derive(Debug, Clone, Copy, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum CategoryParam {
+    /// Doors.
+    Doors,
+    /// Windows.
+    Windows,
+    /// Rooms.
+    Rooms,
+    /// Walls.
+    Walls,
+}
+
+impl From<CategoryParam> for Category {
+    fn from(c: CategoryParam) -> Self {
+        match c {
+            CategoryParam::Doors => Self::Doors,
+            CategoryParam::Windows => Self::Windows,
+            CategoryParam::Rooms => Self::Rooms,
+            CategoryParam::Walls => Self::Walls,
+        }
+    }
+}
+
+/// The result type of a calculated field.
+#[derive(Debug, Clone, Copy, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum ResultParam {
+    /// A number.
+    Number,
+    /// A text.
+    Text,
+    /// A truth value.
+    Boolean,
+}
+
+/// A column: the key of a built-in field of the category, or a calculated field.
+#[derive(Debug, Clone, Deserialize, JsonSchema)]
+#[serde(untagged)]
+pub enum FieldParam {
+    /// A built-in field by its key.
+    Key(String),
+    /// A calculated field: its key (a formula identifier), the formula over the other fields'
+    /// keys, and its result type (a number by default).
+    Calculated {
+        /// The key and heading.
+        key: String,
+        /// The formula, in the bounded expression language.
+        formula: String,
+        /// The result type.
+        #[serde(default)]
+        result: Option<ResultParam>,
+    },
+}
+
+impl From<FieldParam> for Field {
+    fn from(f: FieldParam) -> Self {
+        match f {
+            FieldParam::Key(k) => Self::built_in(&k),
+            FieldParam::Calculated {
+                key,
+                formula,
+                result,
+            } => Self::calculated(
+                &key,
+                formula.trim(),
+                match result {
+                    None | Some(ResultParam::Number) => DataType::Number,
+                    Some(ResultParam::Text) => DataType::Text,
+                    Some(ResultParam::Boolean) => DataType::Boolean,
+                },
+            ),
+        }
+    }
+}
+
+/// Parameters of `archbuilder.schedule.create`.
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct CreateSchedule {
+    /// The name; unused by the other schedules.
+    #[schemars(length(min = 1, max = 256))]
+    pub name: String,
+    /// The elements listed.
+    pub category: CategoryParam,
+    /// The columns; the category's default fields when absent.
+    #[serde(default)]
+    #[schemars(length(max = 64))]
+    pub fields: Option<Vec<FieldParam>>,
+    /// The filter: a formula over the fields' keys that is true for the elements listed.
+    #[serde(default)]
+    #[schemars(length(max = 2048))]
+    pub filter: Option<String>,
+    /// The sort keys, a leading `-` for descending.
+    #[serde(default)]
+    #[schemars(length(max = 8))]
+    pub sort: Option<Vec<String>>,
+    /// The key of the field the rows are grouped by, with totals per group.
+    #[serde(default)]
+    pub group: Option<String>,
+    /// One row per element (the default), else equal rows are aggregated with a count.
+    #[serde(default)]
+    pub itemized: Option<bool>,
+}
+
+/// What `archbuilder.schedule.create` returns.
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct ScheduleMade {
+    /// The schedule.
+    pub schedule: IdParam,
+}
+
+/// Parameters of `archbuilder.schedule.update`; only the given settings change.
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct UpdateSchedule {
+    /// The schedule, by identifier or name.
+    pub schedule: String,
+    /// The new name.
+    #[serde(default)]
+    #[schemars(length(min = 1, max = 256))]
+    pub name: Option<String>,
+    /// The columns.
+    #[serde(default)]
+    #[schemars(length(max = 64))]
+    pub fields: Option<Vec<FieldParam>>,
+    /// The filter; an empty text lists every element.
+    #[serde(default)]
+    #[schemars(length(max = 2048))]
+    pub filter: Option<String>,
+    /// The sort keys; an empty list clears the sort.
+    #[serde(default)]
+    #[schemars(length(max = 8))]
+    pub sort: Option<Vec<String>>,
+    /// The grouping field; an empty text clears the grouping.
+    #[serde(default)]
+    pub group: Option<String>,
+    /// Itemized or aggregated.
+    #[serde(default)]
+    pub itemized: Option<bool>,
+}
+
+/// Parameters of `archbuilder.schedule.delete`, `table` and `export_csv`'s reading half.
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct DeleteSchedule {
+    /// The schedule, by identifier or name.
+    pub schedule: String,
+}
+
+/// Parameters of `archbuilder.schedule.set_cell`.
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct SetCell {
+    /// The schedule, by identifier or name.
+    pub schedule: String,
+    /// The elements of the row (an aggregated row has several).
+    #[schemars(length(min = 1, max = 100000))]
+    pub elements: Vec<IdParam>,
+    /// The key of the column.
+    pub column: String,
+    /// The value as `archbuilder.property.set` takes it: a text, a number in meters or a name.
+    pub value: serde_json::Value,
+}
+
+/// What `archbuilder.schedule.set_cell` returns.
+#[derive(Debug, Default, Serialize, JsonSchema)]
+pub struct CellSet {
+    /// How many elements changed: those named when the value belongs to each element, and every
+    /// element of the type when the value belongs to the type.
+    pub changed: usize,
+    /// The types that were edited, when the value belongs to the type.
+    pub types: Vec<IdParam>,
+}
+
+/// Parameters of `archbuilder.schedule.select`.
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct SelectRow {
+    /// The schedule, by identifier or name.
+    pub schedule: String,
+    /// The row, counted from zero in the order of `archbuilder.schedule.table`.
+    pub row: usize,
+    /// The combination with the selection; the elements replace it by default.
+    #[serde(default)]
+    pub mode: SelectMode,
+}
+
+/// Parameters of `archbuilder.schedule.export_csv`.
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ExportCsv {
+    /// The schedule, by identifier or name.
+    pub schedule: String,
+    /// The file to write, inside the session's write roots; without it the CSV text is returned.
+    #[serde(default)]
+    #[schemars(length(min = 1, max = 4095))]
+    pub path: Option<String>,
+}
+
+/// What `archbuilder.schedule.export_csv` returns.
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct CsvExported {
+    /// The name of the file written, without its directory.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub file: Option<String>,
+    /// The rows written, without the header and the totals.
+    pub rows: usize,
+    /// The bytes of the CSV.
+    pub bytes: usize,
+    /// The CSV text, when no path was given.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub csv: Option<String>,
+}
+
+/// The schedule a parameter names: an identifier, else a name compared by the folded form.
+fn resolve(ctx: &Context<'_>, reference: &str) -> Result<Schedule> {
+    let snapshot = ctx.snapshot();
+    if let Ok(id) = reference.trim().parse::<ObjectId>() {
+        let object = expect(snapshot, id, SCHEDULE)?;
+        return Ok(Schedule::of(&object));
+    }
+    sched::all(snapshot)
+        .into_iter()
+        .find(|s| names::same(&s.name, reference))
+        .ok_or_else(|| Error::new(codes::SCHEDULE_UNKNOWN).with_arg("name", reference.trim()))
+}
+
+fn project(ctx: &Context<'_>) -> Result<ObjectId> {
+    spatial::project(ctx.snapshot())
+        .map(|p| p.id)
+        .ok_or_else(|| Error::new(codes::KIND_MISMATCH))
+}
+
+fn make(ctx: &mut Context<'_>, p: CreateSchedule) -> Result<ScheduleMade> {
+    let owner = project(ctx)?;
+    let mut s = Schedule::new(&p.name, p.category.into());
+    if let Some(fields) = p.fields {
+        s.fields = fields.into_iter().map(Field::from).collect();
+    }
+    s.filter = p
+        .filter
+        .map(|f| f.trim().to_owned())
+        .filter(|f| !f.is_empty());
+    s.sort = p.sort.unwrap_or_default();
+    s.group = p.group.filter(|g| !g.is_empty());
+    s.itemized = p.itemized.unwrap_or(true);
+    let id = create(ctx, SCHEDULE, Some(owner), s.values())?;
+    ensure_valid(ctx)?;
+    Ok(ScheduleMade {
+        schedule: IdParam(id),
+    })
+}
+
+fn update(ctx: &mut Context<'_>, p: UpdateSchedule) -> Result<ScheduleMade> {
+    let mut s = resolve(ctx, &p.schedule)?;
+    if let Some(name) = p.name {
+        s.name = name.trim().to_owned();
+    }
+    if let Some(fields) = p.fields {
+        s.fields = fields.into_iter().map(Field::from).collect();
+    }
+    if let Some(filter) = p.filter {
+        s.filter = Some(filter.trim().to_owned()).filter(|f| !f.is_empty());
+    }
+    if let Some(sort) = p.sort {
+        s.sort = sort;
+    }
+    if let Some(group) = p.group {
+        s.group = Some(group).filter(|g| !g.is_empty());
+    }
+    if let Some(itemized) = p.itemized {
+        s.itemized = itemized;
+    }
+    let values = s.values();
+    let txn = ctx.txn()?;
+    for (i, value) in values.into_iter().enumerate() {
+        let name = match i {
+            sched::field::NAME => "name",
+            sched::field::FIELDS => "fields",
+            sched::field::FILTER => "filter",
+            sched::field::SORT => "sort",
+            sched::field::GROUP => "group",
+            sched::field::ITEMIZED => "itemized",
+            _ => continue,
+        };
+        txn.modify(s.id, arc_doc::FieldPath::new(name), value)?;
+    }
+    ensure_valid(ctx)?;
+    Ok(ScheduleMade {
+        schedule: IdParam(s.id),
+    })
+}
+
+fn delete(ctx: &mut Context<'_>, p: DeleteSchedule) -> Result<()> {
+    let s = resolve(ctx, &p.schedule)?;
+    let limits = *ctx.limits();
+    let txn = ctx.txn()?;
+    txn.delete(s.id)?;
+    txn.apply_delete_rules(&limits)?;
+    ensure_valid(ctx)
+}
+
+/// The table of the schedule `reference`.
+fn table_of(ctx: &Context<'_>, reference: &str) -> Result<sched::Table> {
+    sched::table(ctx.snapshot(), &resolve(ctx, reference)?)
+}
+
+fn cell_json(cell: &sched::Cell) -> serde_json::Value {
+    match cell {
+        sched::Cell::Empty => serde_json::Value::Null,
+        sched::Cell::Text(t) => json!(t),
+        sched::Cell::Number(v) => json!(v),
+        sched::Cell::Bool(b) => json!(b),
+        sched::Cell::Error(e) => json!({ "error": e }),
+    }
+}
+
+fn measure_name(m: sched::Measure) -> &'static str {
+    match m {
+        sched::Measure::Text => "text",
+        sched::Measure::Length => "length",
+        sched::Measure::Area => "area",
+        sched::Measure::Volume => "volume",
+        sched::Measure::Count => "count",
+        sched::Measure::Number => "number",
+        sched::Measure::Bool => "boolean",
+    }
+}
+
+fn totals_json(t: &sched::Totals) -> serde_json::Value {
+    json!({ "group": t.group, "count": t.count, "sums": t.sums })
+}
+
+/// The table as the command returns it: columns, rows with the elements of each, group totals
+/// and the total.
+fn table_json(table: &sched::Table) -> serde_json::Value {
+    json!({
+        "name": table.name,
+        "category": table.category.name(),
+        "columns": table.columns.iter().map(|c| json!({
+            "key": c.key,
+            "measure": measure_name(c.measure),
+            "editable": !c.calculated && c.edit != Edit::Read,
+            "calculated": c.calculated,
+        })).collect::<Vec<_>>(),
+        "rows": table.rows.iter().map(|r| json!({
+            "elements": r.elements.iter().map(ToString::to_string).collect::<Vec<_>>(),
+            "group": r.group,
+            "cells": r.cells.iter().map(cell_json).collect::<Vec<_>>(),
+        })).collect::<Vec<_>>(),
+        "groups": table.groups.iter().map(totals_json).collect::<Vec<_>>(),
+        "total": totals_json(&table.total),
+    })
+}
+
+fn table(ctx: &mut Context<'_>, p: DeleteSchedule) -> Result<serde_json::Value> {
+    Ok(table_json(&table_of(ctx, &p.schedule)?))
+}
+
+fn select_row(ctx: &mut Context<'_>, p: SelectRow) -> Result<()> {
+    let table = table_of(ctx, &p.schedule)?;
+    let row = table.rows.get(p.row).ok_or_else(|| {
+        Error::new(codes::SCHEDULE_ROW_UNKNOWN)
+            .with_arg("row", i64::try_from(p.row).unwrap_or(i64::MAX))
+    })?;
+    select_objects(
+        ctx,
+        SelectObjects {
+            objects: row.elements.iter().copied().map(IdParam).collect(),
+            mode: p.mode,
+            gesture: None,
+        },
+    )
+}
+
+fn export_csv(ctx: &mut Context<'_>, p: ExportCsv) -> Result<CsvExported> {
+    use std::io::Write;
+    ctx.checkpoint()?;
+    let table = table_of(ctx, &p.schedule)?;
+    let text = sched::csv(&table);
+    let (rows, bytes) = (table.rows.len(), text.len());
+    let Some(path) = p.path else {
+        return Ok(CsvExported {
+            file: None,
+            rows,
+            bytes,
+            csv: Some(text),
+        });
+    };
+    let path = std::path::Path::new(&path);
+    let mut target = ctx.create_write(path)?;
+    target
+        .write_all(text.as_bytes())
+        .and_then(|()| target.flush())
+        .map_err(|e| Error::new(arc_command::error::codes::PATH_IO).with_source(e))?;
+    Ok(CsvExported {
+        file: path.file_name().and_then(|n| n.to_str()).map(str::to_owned),
+        rows,
+        bytes,
+        csv: None,
+    })
+}
+
+/// The type parameters a door or window type takes from a schedule column.
+fn type_field(field: &str) -> bool {
+    matches!(field, "width" | "height" | "frame_width" | "frame_depth")
+}
+
+fn set_cell(ctx: &mut Context<'_>, p: SetCell) -> Result<CellSet> {
+    let s = resolve(ctx, &p.schedule)?;
+    let field = s.fields.iter().find(|f| f.key == p.column).ok_or_else(|| {
+        Error::new(archbuilder_model::error::codes::SCHEDULE_FIELD_UNKNOWN)
+            .with_arg("field", p.column.as_str())
+    })?;
+    if field.calculated.is_some() {
+        return Err(Error::new(codes::SCHEDULE_CELL_COMPUTED).with_arg("column", p.column.as_str()));
+    }
+    let edit = sched::column(s.category, &p.column).map_or(Edit::Read, |c| c.edit);
+    let Edit::Field(name) = edit else {
+        return Err(Error::new(codes::SCHEDULE_CELL_DERIVED).with_arg("column", p.column.as_str()));
+    };
+    let kind = sched::type_kind(s.category);
+    let mut out = CellSet::default();
+    let mut handled: Vec<ObjectId> = Vec::new();
+    for IdParam(id) in p.elements {
+        let object = spatial::get(ctx.snapshot(), id)
+            .filter(|_| {
+                spatial::type_of(ctx.snapshot(), id).as_deref() == Some(s.category.element_key())
+            })
+            .ok_or_else(|| Error::new(codes::KIND_MISMATCH))?;
+        // A value the type decides is edited on the type, once for all the elements that share it.
+        let type_id = kind
+            .filter(|k| et::is_copied(*k, name))
+            .and_then(|k| et::type_id(k, &object.values))
+            .filter(|t| spatial::get(ctx.snapshot(), *t).is_some());
+        if let Some(t) = type_id {
+            if !type_field(name) {
+                return Err(
+                    Error::new(codes::SCHEDULE_CELL_DERIVED).with_arg("column", p.column.as_str())
+                );
+            }
+            if handled.contains(&t) {
+                continue;
+            }
+            handled.push(t);
+            let params = serde_json::from_value(json!({ "type": t.to_string(), name: p.value }))
+                .map_err(|_| Error::new(codes::VALUE_INVALID))?;
+            let done = crate::element_type::set_type(ctx, params)?;
+            out.changed += done.instances;
+            out.types.push(IdParam(t));
+        } else {
+            set_property(
+                ctx,
+                SetProperty {
+                    objects: vec![IdParam(id)],
+                    field: name.to_owned(),
+                    value: p.value.clone(),
+                },
+            )?;
+            out.changed += 1;
+        }
+    }
+    ensure_valid(ctx)?;
+    Ok(out)
+}
+
+/// Registers the commands of this module.
+///
+/// # Errors
+/// `cmd.duplicate` when an identifier is already registered.
+pub fn register(registry: &mut Registry) -> Result<()> {
+    registry.register(spec(
+        SCHEDULE_CREATE,
+        Msg {
+            message_id: "ab-cmd-schedule-create-label",
+        },
+        Msg {
+            message_id: "ab-cmd-schedule-create-description",
+        },
+        make,
+    ))?;
+    registry.register(spec(
+        SCHEDULE_UPDATE,
+        Msg {
+            message_id: "ab-cmd-schedule-update-label",
+        },
+        Msg {
+            message_id: "ab-cmd-schedule-update-description",
+        },
+        update,
+    ))?;
+    registry.register(spec(
+        SCHEDULE_DELETE,
+        Msg {
+            message_id: "ab-cmd-schedule-delete-label",
+        },
+        Msg {
+            message_id: "ab-cmd-schedule-delete-description",
+        },
+        delete,
+    ))?;
+    registry.register(spec(
+        SCHEDULE_SET_CELL,
+        Msg {
+            message_id: "ab-cmd-schedule-set-cell-label",
+        },
+        Msg {
+            message_id: "ab-cmd-schedule-set-cell-description",
+        },
+        set_cell,
+    ))?;
+    registry.register(
+        spec(
+            SCHEDULE_TABLE,
+            Msg {
+                message_id: "ab-cmd-schedule-table-label",
+            },
+            Msg {
+                message_id: "ab-cmd-schedule-table-description",
+            },
+            table,
+        )
+        .with_undo(UndoBehavior::NotUndoable)
+        .with_permissions([Permission::Read]),
+    )?;
+    registry.register(
+        spec(
+            SCHEDULE_SELECT,
+            Msg {
+                message_id: "ab-cmd-schedule-select-label",
+            },
+            Msg {
+                message_id: "ab-cmd-schedule-select-description",
+            },
+            select_row,
+        )
+        .with_undo(UndoBehavior::NotUndoable)
+        .with_permissions([Permission::Read]),
+    )?;
+    registry.register(
+        spec(
+            SCHEDULE_EXPORT_CSV,
+            Msg {
+                message_id: "ab-cmd-schedule-export-csv-label",
+            },
+            Msg {
+                message_id: "ab-cmd-schedule-export-csv-description",
+            },
+            export_csv,
+        )
+        .with_undo(UndoBehavior::NotUndoable)
+        .with_permissions([Permission::Read, Permission::FileWrite]),
+    )
+}
+
+fn spec<P, R, F>(id: &str, label: Msg, description: Msg, run: F) -> CommandSpec
+where
+    P: serde::de::DeserializeOwned + JsonSchema,
+    R: Serialize + JsonSchema,
+    F: Fn(&mut Context<'_>, P) -> Result<R> + Send + Sync + 'static,
+{
+    CommandSpec::new(id, label.message_id, description.message_id, run)
+}
