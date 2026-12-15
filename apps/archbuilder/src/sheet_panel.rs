@@ -318,6 +318,7 @@ impl SheetsBranch {
         let mut open = true;
         egui::Window::new(title)
             .open(&mut open)
+            .default_width(760.0)
             .show(ui.ctx(), |ui| {
                 let width = f64::from(ui.available_width().clamp(300.0, 900.0));
                 let k = width / data.width.max(1.0);
