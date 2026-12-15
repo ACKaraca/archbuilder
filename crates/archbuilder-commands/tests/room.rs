@@ -125,6 +125,40 @@ fn clicks_in_both_rooms_of_the_house_give_the_hand_calculated_areas_and_numbers(
 }
 
 #[test]
+fn a_room_on_another_storey_takes_the_next_number_of_the_project() {
+    let env = Env::new();
+    env.house();
+    env.run("archbuilder.room.place", json!({"points": [[5.0, 3.0]]}))
+        .unwrap();
+    let snapshot = env.document.snapshot();
+    let lowest = spatial::lowest_storey(&snapshot).unwrap().id;
+    let upper = spatial::objects(&snapshot, STOREY)
+        .into_iter()
+        .map(|s| s.id)
+        .find(|id| *id != lowest)
+        .unwrap();
+    let c = [[0.0, 0.0], [0.0, 6.0], [10.0, 6.0], [10.0, 0.0]];
+    for k in 0..4 {
+        env.run(
+            "archbuilder.wall.create",
+            json!({"start": c[k], "end": c[(k + 1) % 4], "storey": upper.to_string()}),
+        )
+        .unwrap();
+    }
+    env.run(
+        "archbuilder.room.place",
+        json!({"storey": upper.to_string(), "points": [[5.0, 3.0]]}),
+    )
+    .unwrap();
+    let snapshot = env.document.snapshot();
+    let numbers: Vec<_> = room::of_storey(&snapshot, upper)
+        .iter()
+        .map(|r| r.room.number.clone())
+        .collect();
+    assert_eq!(numbers, vec![Some("102".to_owned())]);
+}
+
+#[test]
 fn moving_the_partition_updates_both_areas() {
     let env = Env::new();
     env.house();
