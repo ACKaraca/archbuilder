@@ -163,6 +163,13 @@ fn a_view_is_on_one_sheet_and_viewports_are_numbered_in_placing_order() {
         .unwrap();
     assert_eq!(second.value["detail"], 2);
     let second = id(&second, "viewport");
+    // Drawings placed without a position do not lie on top of each other.
+    let s = env.snapshot();
+    let at = |id| {
+        let v = sheet::Viewport::from_values(&spatial::get(&s, id).unwrap().values).unwrap();
+        (v.x, v.y)
+    };
+    assert_ne!(at(viewport), at(second));
 
     // Removing the first renumbers the second; undo brings both numbers back.
     env.run(
