@@ -1190,6 +1190,7 @@ impl WallInteraction {
                 // A plan view frames its storey's elements, not everything in the scene.
                 self.habits.view = Some(match (self.habits.plan, cx.document()) {
                     (Some(view), Ok(d)) => plan_framing(&d.snapshot(), view),
+                    (None, Ok(d)) => extents_3d(&d.snapshot(), cx.camera()),
                     _ => ViewRequest::Extents,
                 });
                 Ok(())
@@ -1352,6 +1353,31 @@ impl WallInteraction {
 
 /// The window a plan view of an empty storey is framed on, in meters: about a small house.
 const EMPTY_PLAN: ([f64; 2], [f64; 2]) = ([-3.0, -3.0], [15.0, 9.0]);
+
+/// The 3D view framed on the building elements, with the camera's own direction. The scene's
+/// extents would count the level planes too, which reach far past a house; they are the
+/// fallback for a document without elements.
+fn extents_3d(snapshot: &arc_doc::Snapshot, camera: &arc_geom::view::ViewFrame) -> ViewRequest {
+    let Some((lo, hi)) = selection::element_box(snapshot) else {
+        return ViewRequest::Extents;
+    };
+    let center = arc_base::math::Point3::new(
+        (lo[0] + hi[0]) / 2.0,
+        (lo[1] + hi[1]) / 2.0,
+        (lo[2] + hi[2]) / 2.0,
+    );
+    let radius = (hi[0] - lo[0]).hypot(hi[1] - lo[1]).hypot(hi[2] - lo[2]) / 2.0;
+    // The aspect 1 fits the sphere in the narrower direction, so it fits in any viewport that is
+    // not taller than wide. The factor is the shell's own margin of its zoom extents.
+    arc_gpu::navigation::zoom_to_sphere(
+        camera,
+        &center,
+        (radius * 1.1).max(0.5),
+        1.0,
+        &arc_base::Tolerance::DEFAULT,
+    )
+    .map_or(ViewRequest::Extents, ViewRequest::Camera)
+}
 
 /// The camera of the plan view `view`: straight down at its level, framed on the elements of its
 /// storey (on [`EMPTY_PLAN`] when the storey has none, so the view still looks straight down).

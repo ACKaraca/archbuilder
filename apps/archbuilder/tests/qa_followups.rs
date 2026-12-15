@@ -151,3 +151,29 @@ fn a_dirty_document_is_asked_about_in_the_window_without_a_dialog_service() {
     assert_eq!(done, Done::Asking);
     assert!(open, "the document stays open until the person answers");
 }
+
+#[test]
+fn the_3d_extents_cover_the_elements_and_not_the_level_planes() {
+    let dir = std::env::temp_dir().join(format!("ab-qa-extents-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let mut app = app_in(&dir, 10);
+    let tab = app.new_document_in("en").unwrap();
+    let snapshot = |app: &Application| app.tab(tab).unwrap().document().snapshot();
+    // Levels and storeys only: no box, so the view frames the scene.
+    assert!(archbuilder::selection::element_box(&snapshot(&app)).is_none());
+    let by = arc_command::Session::new(
+        arc_command::Surface::Ui,
+        [arc_command::Permission::Read, arc_command::Permission::Edit],
+    );
+    let wall = arc_command::Invocation::new(
+        "archbuilder.wall.create",
+        serde_json::json!({"start": [0.0, 0.0], "end": [10.0, 0.0], "height": 3.0}),
+    );
+    app.invoke(tab, &by, wall).unwrap();
+    let (lo, hi) = archbuilder::selection::element_box(&snapshot(&app)).unwrap();
+    let _ = std::fs::remove_dir_all(&dir);
+    assert!(lo[0] <= 0.0 && hi[0] >= 10.0, "{lo:?} {hi:?}");
+    // One storey with an element: the box is that storey tall, not every level of the project.
+    assert!((hi[2] - lo[2] - 3.0).abs() < 1e-9, "{lo:?} {hi:?}");
+}
