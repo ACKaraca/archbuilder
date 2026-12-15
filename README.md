@@ -1,6 +1,12 @@
 # ArchBuilder
 
-> **Status: foundation phase.** No release builds are available. This repository contains the product definition, architecture and roadmap that implementation follows, and the first code: the spatial structure (project, site, building, storeys and levels), which can be created, edited, saved and reopened in the desktop application and through the CLI ([AGENTS.md](AGENTS.md) lists what exists).
+> **Status: early development.** There are no release builds yet; ArchBuilder is run from source
+> (`cargo run -p archbuilder --release`). The desktop application and the headless CLI cover the
+> path from an empty project to a published drawing set: spatial structure, walls, doors and
+> windows, floors, roofs, rooms, stairs, annotations, sections, schedules, sheets, and PDF and DXF
+> publishing, with IFC import and export. [Getting started](docs/guide/getting-started.md) walks
+> through drawing a small house in the window; [docs/status.md](docs/status.md) lists what is built
+> and [the roadmap](docs/roadmap.md) what is not.
 
 ArchBuilder is an open-source building information modeling application for architecture,
 structure and building services, written in Rust as part of the Arc suite. One semantic model per
