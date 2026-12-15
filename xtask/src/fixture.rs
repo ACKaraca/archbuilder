@@ -680,19 +680,41 @@ pub fn options(args: &[String]) -> Result<(PathBuf, bool, Vec<String>), Failure>
     Ok((out, ifc, positional))
 }
 
+/// The fixture `--name` names (`b` when absent) and the arguments without it.
+fn fixture_name(args: &[String]) -> Result<(String, Vec<String>), Failure> {
+    let mut name = "b".to_owned();
+    let mut rest = Vec::new();
+    let mut it = args.iter();
+    while let Some(arg) = it.next() {
+        if arg == "--name" {
+            name = it.next().ok_or("--name needs `a` or `b`")?.to_lowercase();
+        } else {
+            rest.push(arg.clone());
+        }
+    }
+    if name != "a" && name != "b" {
+        return Err(format!("unknown fixture `{name}`: use a or b"));
+    }
+    Ok((name, rest))
+}
+
 /// The task `cargo xtask fixture`: builds the fixture and checks it against its expectations.
 ///
 /// # Errors
 ///
 /// The first refused step, and every difference when `--check` finds one.
 pub fn task(args: &[String]) -> Result<(), Failure> {
-    let (out, ifc, named) = options(args)?;
+    let (name, args) = fixture_name(args)?;
+    let (out, ifc, named) = options(&args)?;
     if let Some(name) = named.first() {
         return Err(format!(
-            "`{name}`: usage: cargo xtask fixture [--out <dir>] [--ifc]"
+            "`{name}`: usage: cargo xtask fixture [--name a|b] [--out <dir>] [--ifc]"
         ));
     }
     let cli = Cli::locate(&out)?;
+    if name == "a" {
+        return crate::fixture_a::task(&cli, &out);
+    }
     let file = out.join(format!("{FIXTURE_B}.archb"));
     let _ = fs::remove_file(&file);
     build_b(&cli, &file)?;

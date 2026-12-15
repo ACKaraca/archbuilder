@@ -16,6 +16,7 @@
 mod acceptance;
 mod catalog;
 mod fixture;
+mod fixture_a;
 mod layers;
 mod mvp;
 mod workspace;

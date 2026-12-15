@@ -1,0 +1,35 @@
+{
+  "objects": {
+    "archbuilder.building": 2,
+    "archbuilder.storey": 18,
+    "archbuilder.floor": 18,
+    "archbuilder.group": 4,
+    "archbuilder.group_instance": 114,
+    "archbuilder.elevator": 2,
+    "archbuilder.roof": 2
+  },
+  "lists": {
+    "walls": 500,
+    "doors": 118,
+    "windows": 212,
+    "floors": 18,
+    "stairs": 16,
+    "rooms": 0
+  },
+  "buildings": {
+    "Block A": { "storeys": 9, "lowest": -3.5, "highest": 22.3 },
+    "Block B": { "storeys": 9, "lowest": -3.2, "highest": 22.1 }
+  },
+  "groups": {
+    "Apartment A": 48,
+    "Apartment B": 48,
+    "Core A": 9,
+    "Core B": 9
+  },
+  "curved_walls": 2,
+  "floors": {
+    "Block A slab 0": 369.8,
+    "Block B slab 0": 369.8
+  },
+  "findings": 0
+}

@@ -13,7 +13,7 @@ committed; only the recipes and their expected contents are.
 
 | Fixture | Shape | Run by | Recipe |
 |---|---|---|---|
-| A | two buildings on one site, eight storeys of different heights and a basement each, two cores per building, repeated apartment units, pitched and flat roofs, curved and straight walls | the full acceptance run, the performance targets and the export validation | not built yet ([#51](https://github.com/ACKaraca/archbuilder/issues/51)) |
+| A | two buildings on one site, eight storeys of different heights and a basement each, two cores per building, repeated apartment units, pitched and flat roofs, curved and straight walls | the full acceptance run, the performance targets and the export validation [`xtask/src/fixture_a.rs`](../xtask/src/fixture_a.rs), expectations [`fixture-a/expected.json`](fixture-a/expected.json) ([#51](https://github.com/ACKaraca/archbuilder/issues/51)) |
 | B | a two-storey duplex, 10.0 m by 7.2 m, with a stair, one curtain wall, mirrored doors and four rooms | the fast gate on every batch of changes | [`xtask/src/fixture.rs`](../xtask/src/fixture.rs), function `build_b` |
 
 A third recipe, the **MVP house**, is not a housing fixture of the release gates: a two-storey house of
@@ -24,13 +24,14 @@ are in [the acceptance runbook](../docs/engineering/acceptance-runbook.md).
 
 Fixture B is small enough to read through by hand: every room is a rectangle of the same size, the
 stair sits in one corner and the grid has five lines. Fixture A is the one that finds scale
-problems; it needs a second building, curved walls and repeated units first.
+problems.
 
 ## Building and checking
 
 ```sh
 cargo build -p archbuilder-cli        # the headless CLI the recipes drive
 cargo xtask fixture                   # builds target/fixtures/fixture-b.archb and checks it
+cargo xtask fixture --name a          # builds target/fixtures/fixture-a.archb, checks it, reopens it
 cargo xtask fixture --out target/my   # writes the document somewhere else
 cargo xtask fixture --ifc             # also writes an IFC4 file and prints its loss report
 cargo xtask acceptance                # the headless acceptance scenarios (see below)
@@ -53,6 +54,70 @@ for each:
 
 The acceptance scenarios that need a window or a person are not in the task; they are listed per
 workflow step in [the acceptance runbook](../docs/engineering/acceptance-runbook.md).
+
+## What fixture A contains
+
+Two blocks on one site, 45 m apart (`Block A` at the origin, `Block B` offset by 45 m and 6 m). Each
+block is a corridor 3 m wide with three apartments on each side and a core zone of 6 m by 6 m at its
+west end that holds a stair and an elevator. Everything is made by `archbuilder.*` commands, one
+`run` invocation per command, about 250 of them.
+
+| Content | Count | How the recipe makes it |
+|---|---|---|
+| Buildings | 2 | `archbuilder.project.new`, then `archbuilder.building.add` for Block B |
+| Storeys | 9 per building, 18 | a basement at -3.5 m (A) and -3.2 m (B), a ground storey at 0.0 m and seven levels above it; floor-to-floor heights 4.2, 3.0, 3.1, 3.0, 2.9, 3.0, 3.1 m (A) and 3.8, 3.0, 3.0, 3.2, 3.0, 3.0, 3.1 m (B); `archbuilder.storey.add` with an elevation, `archbuilder.level.set_elevation` |
+| Model groups | 4 definitions, 114 instances | `Apartment` (a corridor wall with a door, a facade wall with two windows, two party walls) and `Core` (three walls and the lobby wall with a door) per block, each drawn once on the ground storey, `archbuilder.group.create`, the originals removed with `archbuilder.wall.delete`, then `archbuilder.group.place` per storey: six apartments per storey (the north side turned by half a circle) on the eight storeys above the basement, and the core on all nine |
+| Walls | 500 in the list: 484 placed, 16 members of the four definitions | apartments 2 x 192, cores 2 x 36, basement shells 2 x 5, east ends of the corridors 2 x 8 (each with a window), curved lobby screens 2 x 1 |
+| Doors, windows | 118 and 212 | the same counts include the definitions' own members |
+| Curved walls | 2 | `archbuilder.wall.create` with `bulge` 0.3, a lobby screen in the corridor of each ground storey |
+| Floors | 18, one per storey | `archbuilder.floor.create` by points, 369.8 m² on the basement; the stair cuts its shaft out of the slab above |
+| Stairs | 16 | one U stair per storey below the top one, in each block |
+| Elevators | 2 | one per block from the basement, stopping at every level |
+| Roofs | 2 | `archbuilder.roof.create` by points: 30 degrees on Block B, the minimum slope of 1 degree on Block A (see below) |
+
+`cargo xtask fixture --name a` compares the dump with [`fixture-a/expected.json`](fixture-a/expected.json)
+(counts per kind, per list and per group, the storeys and extreme levels of each building, the curved
+walls, the basement slab area, no findings), then reads the saved file with a second process and
+checks that the dump is equal and `validate` passes.
+
+### Sizes of the first build
+
+Measured on a 4-core machine with the unoptimized `dev` profile, which is the profile the task runs.
+
+| Measure | Value |
+|---|---|
+| Objects in the document | 1059 (500 walls, 212 windows, 118 doors, 114 group instances, 18 floors, 16 stairs) |
+| File size | 1.1 MiB (1 146 880 bytes), 249 saves |
+| Build, 250 commands | 21 s (9 s for Block A, 12 s for Block B) |
+| `inspect` of the finished document | about 55 s: the per-wall net volumes and the floor cleanup lay out every storey (see below) |
+| `cargo xtask fixture --name a`, end to end | about 2 min 10 s, two thirds of it in the two `inspect` runs |
+
+The first build found a defect that the small fixtures hide: with groups in the document, reading the
+doors of each wall of a storey read every door of the document once per wall, and `inspect` took over
+five minutes. `spatial::children` now filters by owner before it tests group membership and
+`cleanup::storey_deps` reads the doors and windows once; the same `inspect` takes 55 s. The remaining
+time is geometry: layers laid out per storey and the per-wall net volumes, in an unoptimized build.
+
+### What fixture A leaves out or does differently
+
+- **Walls of the groups have one height.** A group member keeps its stored top; a wall constrained to
+  the level above would point at the wrong level on the other storeys. The wall members of the groups
+  are 2.8 m tall (the least floor-to-floor height less the slab), whatever the storey's height. The
+  east end walls are constrained to the level above as usual.
+- **The flat roof is a roof of the minimum slope.** A roof needs at least one sloped edge, from 1 degree up;
+  there is no roof of zero slope and no roof with a courtyard, which the scope of the issue lists.
+- **The curved walls are single lobby screens**, not curved facades; a roof over a curved facade is not
+  exercised.
+- **Cores have no stair or elevator enclosure beyond three walls and a lobby wall;** the elevator's
+  doors face the lobby wall and no shaft walls are drawn around the car.
+- **The buildings have no rooms, grid or curtain walls**; apartments are not divided inside.
+- **One group instance per apartment and storey**, so a storey takes six `group.place` calls; a group
+  that spans several storeys would need the level mapping with several levels and is not used.
+- **Party walls come in pairs**, 0.2 m apart; apartments are 7.8 m wide on an 8.0 m pitch.
+- **IFC export writes the first building only** (the other is reported), so `--ifc` is not offered for
+  fixture A yet.
+- **The window cannot open it yet for measurement**: the interactive and regeneration targets of the
+  overview are not recorded.
 
 ## What fixture B contains
 
