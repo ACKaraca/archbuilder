@@ -1812,12 +1812,13 @@ holds.
 
 ## Sheets, viewports and publications
 
-Three records, all additive (documents saved before them open unchanged):
+Four records, all additive (documents saved before them open unchanged):
 
 | Record | Fields | Owner |
 |---|---|---|
 | `archbuilder.sheet` | `number` (unique, folded), `name`, `paper`, `width`, `height` (millimeters), `date` | project |
 | `archbuilder.sheet_viewport` | `view` (plan view or model view; deleting the view deletes the viewport), `x`, `y` (millimeters: center of the drawn extent on the sheet), `title`, `order` | sheet |
+| `archbuilder.sheet_item` | `kind` (`schedule`, `north_arrow`, `scale_bar`), `x`, `y` (millimeters: the top left of a schedule, the center of a symbol), `schedule` (reference; deleting the schedule deletes the item), `viewport` (reference to a viewport of the same sheet; deleting it deletes the item), `size`, `order` | sheet |
 | `archbuilder.publication` | `file`, `revision`, `date`, `sheets`, `checksum` (BLAKE3) | project |
 
-A model view has at most one viewport and a 3D view has none (the commit validator refuses both). The detail number is the rank of a viewport's `order` on its sheet and is derived. A viewport draws `archbuilder_model::drawing::view_drawing` at the view's scale: 1 m of the view is `1000 / scale` mm on paper. Publication draws every sheet from one snapshot; the record stores that snapshot's revision (the record itself is the next revision).
+A model view has at most one viewport and a 3D view has none (the commit validator refuses both). The detail number is the rank of a viewport's `order` on its sheet and is derived. A viewport draws `archbuilder_model::drawing::view_drawing` at the view's scale: 1 m of the view is `1000 / scale` mm on paper. A sheet item is authored placement only. A schedule item draws `schedule::table` of the snapshot being published as a table with a total row; `size` is the tallest column in millimeters (200 by default) and rows beyond it continue in a column to the right with the header repeated. A north arrow points to the project's true north (`size` is its height in millimeters, 25 by default; a plan is drawn with project north up). A scale bar measures `size` meters of the model at the scale of its viewport, drawn in four equal parts (`size` 0: a round 1-2-5 length of 30 to 150 mm on paper). The `detail/sheet` reference beside a section or elevation marker is derived from the viewport that shows its view (detail number on its sheet, sheet number) and is drawn only while the view is placed, so it follows the viewport when it is removed and placed on another sheet. Publication draws every sheet from one snapshot; the record stores that snapshot's revision (the record itself is the next revision).

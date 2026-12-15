@@ -23,7 +23,8 @@
 //! (model health); [`annotation`]: `archbuilder.annotation.dimension`, `wall_dimension`, `text`,
 //! `tag`, `tag_all`, `set`, `reattach` and `delete` (the detail layer of plan views);
 //! [`sheet`]: `archbuilder.sheet.create`, `set`, `delete`, `place_view`, `set_view` and
-//! `remove_view` (sheets and their viewports).
+//! `remove_view`, `place_item`, `set_item` and `remove_item` (sheets, their viewports and the
+//! schedules, north arrows and scale bars on them).
 //! Every change reaches a document through one of them, in one
 //! transaction, with the model's validation rules applied.
 //!

@@ -263,3 +263,25 @@ fn the_command_writes_the_publication_and_refuses_a_bad_target() {
     assert_eq!(spatial::objects(&env.document.snapshot(), SHEET).len(), 1);
     std::fs::remove_dir_all(&dir).unwrap();
 }
+
+#[test]
+fn a_schedule_on_a_sheet_is_written_as_text_entities() {
+    let (env, _, sheet_id) = plan_set();
+    env.run(
+        "archbuilder.schedule.create",
+        json!({"name": "Doors", "category": "doors"}),
+    );
+    let schedule = archbuilder_model::schedule::all(&env.document.snapshot())
+        .remove(0)
+        .id;
+    env.run(
+        "archbuilder.sheet.place_item",
+        json!({"sheet": sheet_id.to_string(), "kind": "schedule",
+               "schedule": schedule.to_string(), "x": 20.0, "y": 560.0}),
+    );
+    let d = back(&publish(&env, Target::Sheet(sheet_id)).bytes);
+    let found = texts(&d);
+    // The header is the Turkish column name; the total row counts the door.
+    assert!(found.iter().any(|t| t == "İşaret"), "{found:?}");
+    assert!(found.iter().any(|t| t == "Toplam (1)"), "{found:?}");
+}
