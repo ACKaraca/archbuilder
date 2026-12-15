@@ -38,6 +38,7 @@ use archbuilder_commands::structure::{OBJECT_SELECT, PROJECT_NEW, STOREY_ADD, ST
 use archbuilder_commands::wall::{OBJECT_DELETE, WALL_CREATE};
 use archbuilder_model::types::{DOOR, FLOOR, LEVEL, ROOF, STAIR, WALL, WINDOW};
 
+pub mod annotation_tool;
 pub mod annotation_view;
 pub mod ceiling_view;
 pub mod chrome;

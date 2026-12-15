@@ -144,6 +144,17 @@ geometry.
   `archbuilder.annotation.reattach` rebinds one. Mixed annotation and model batches are refused.
 - Commands: `archbuilder.annotation.dimension`, `.wall_dimension`, `.text`, `.tag`, `.tag_all`,
   `.set`, `.reattach`, `.delete`; the Annotate tab starts them.
+- Interactive tools (`archbuilder::annotation_tool`, headless state machines): `hover` picks the first
+  element of the picking order the mode accepts (door and window, then wall, then grid) and takes its
+  anchor nearest the pointer, else a snapped free point; the dimension tool takes two anchors by click
+  and places the line on the third. A pointer within 30 degrees of the normal of the measured line
+  makes an aligned dimension; any other direction makes a linear one along the x or y axis whose
+  normal is nearer. `drag` moves a dimension line (offset), a note (position) or a tag (offset) with
+  `archbuilder.annotation.set`.
+- `archbuilder.view.duplicate` copies the annotations of a plan view into the copy as its own records.
+  Every model command refreshes the stored last known point (`at`) of each anchor in its own
+  transaction (`refresh_anchors`), so an annotation orphaned later draws where its element last was,
+  and undo restores both.
 - Not built: angular, radial and spot dimensions, rich text, curved-wall faces, publish blocking.
 
 ## Sheets
