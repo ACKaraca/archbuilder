@@ -669,6 +669,32 @@ fn a_section_opens_facing_its_drawing_and_a_saved_3d_view_keeps_its_camera_and_s
 }
 
 #[test]
+fn the_plan_of_an_empty_storey_looks_straight_down_too() {
+    let dir = temp_dir("empty");
+    let mut ui = Ui::new({
+        let mut a = app(&dir, 95);
+        a.new_document().unwrap();
+        a
+    });
+    let snapshot = ui.snapshot();
+    let ground = archbuilder_model::spatial::get(
+        &snapshot,
+        spatial::objects(&snapshot, archbuilder_model::types::STOREY)[0].id,
+    )
+    .unwrap()
+    .id;
+    let view = archbuilder_model::view::of_storey(&snapshot, ground)[0].id;
+    ui.menu(Intent::new(ui::OPEN_VIEW).with("view", view.to_string()));
+    let plan = ui.camera();
+    assert!((plan.forward() - arc_base::math::Vector3::new(0.0, 0.0, -1.0)).norm() < 1e-9);
+    assert!(matches!(
+        plan.projection(),
+        arc_geom::view::Projection::Orthographic { .. }
+    ));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
 fn the_plan_and_3d_words_open_the_plan_of_the_active_storey_and_the_3d_view() {
     let dir = temp_dir("words");
     let mut app = app(&dir, 90);

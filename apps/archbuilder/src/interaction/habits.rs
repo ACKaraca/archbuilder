@@ -1350,8 +1350,11 @@ impl WallInteraction {
     }
 }
 
+/// The window a plan view of an empty storey is framed on, in meters: about a small house.
+const EMPTY_PLAN: ([f64; 2], [f64; 2]) = ([-3.0, -3.0], [15.0, 9.0]);
+
 /// The camera of the plan view `view`: straight down at its level, framed on the elements of its
-/// storey (the whole scene when the storey has none).
+/// storey (on [`EMPTY_PLAN`] when the storey has none, so the view still looks straight down).
 fn plan_framing(snapshot: &arc_doc::Snapshot, view: ObjectId) -> ViewRequest {
     let Some((storey, level)) = crate::plan_state::storey_of(snapshot, view) else {
         return ViewRequest::Extents;
@@ -1362,13 +1365,12 @@ fn plan_framing(snapshot: &arc_doc::Snapshot, view: ObjectId) -> ViewRequest {
         .map(|o| o.id)
         .collect();
     let turn = super::views::plan_rotation(snapshot, view);
-    crate::warnings_panel::extent(snapshot, &ids).map_or(ViewRequest::Extents, |(a, b)| {
-        if turn.abs() < 1e-9 {
-            ViewRequest::Plan { a, b, z: level }
-        } else {
-            super::views::turned_plan(a, b, level, turn)
-        }
-    })
+    let (a, b) = crate::warnings_panel::extent(snapshot, &ids).unwrap_or(EMPTY_PLAN);
+    if turn.abs() < 1e-9 {
+        ViewRequest::Plan { a, b, z: level }
+    } else {
+        super::views::turned_plan(a, b, level, turn)
+    }
 }
 
 #[cfg(test)]
