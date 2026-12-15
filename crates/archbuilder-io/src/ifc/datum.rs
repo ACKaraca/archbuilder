@@ -1,4 +1,5 @@
-//! The grids of a building as one `IfcGrid`: every grid line is an `IfcGridAxis` tagged with its
+//! The grids of a building as one `IfcGrid` (with the `GlobalId` of the file's grid when an import
+//! made the lines from one): every grid line is an `IfcGridAxis` tagged with its
 //! label, a straight line as a polyline of two points, an arc as a trimmed circle, a line of
 //! several straight segments as a polyline and one with arcs as a composite curve. The grid is
 //! contained in the lowest storey, its axes in the storey's plane.
@@ -178,13 +179,20 @@ impl Mapper<'_> {
         }
         let rectangular =
             parallel && square && !v.iter().any(|a| !matches!(a.curve, AxisCurve::Line { .. }));
-        let mut grid = Grid::new(
-            derived_id(building.as_u128(), BUILDING_GRID, 0),
-            "Grid",
-            storey,
-            u,
-            v,
-        );
+        // The grid keeps the `GlobalId` of the file's grid when every line an import made came
+        // from one grid; lines drawn in the application do not change that. Otherwise it is
+        // derived from the building.
+        let sources = crate::import::export::grid_sources(self.snapshot);
+        let from: std::collections::BTreeSet<&String> = kept
+            .iter()
+            .filter_map(|o| sources.get(&o.id).map(|(grid, _)| grid))
+            .collect();
+        let id = match (from.len(), from.first()) {
+            (1, Some(source)) => crate::import::decode_global_id(source),
+            _ => None,
+        }
+        .unwrap_or_else(|| derived_id(building.as_u128(), BUILDING_GRID, 0));
+        let mut grid = Grid::new(id, "Grid", storey, u, v);
         grid.predefined_type = Some(
             if rectangular {
                 "RECTANGULAR"

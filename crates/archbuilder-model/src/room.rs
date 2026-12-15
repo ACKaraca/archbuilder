@@ -1286,4 +1286,47 @@ mod tests {
         assert!((height(0.0, Some(4.0), Some(3.5), -0.5, 0.0) - 3.5).abs() < 1e-12);
         assert!(height(0.0, Some(-1.0), None, 0.0, 0.0) >= 0.0);
     }
+    /// Walls come back in identifier order, and identifiers made in one millisecond are random, so
+    /// the order of a storey's walls is not fixed. A dead-end stub must not change the rooms
+    /// whatever the order (it once did, when the face walk started on the stub).
+    #[test]
+    fn rooms_do_not_depend_on_the_order_of_the_walls_around_a_dead_end_stub() {
+        let base = [
+            wall([0.0, 0.0], [10.0, 0.0]),
+            wall([10.0, 0.0], [10.0, 7.2]),
+            wall([10.0, 7.2], [0.0, 7.2]),
+            wall([0.0, 7.2], [0.0, 0.0]),
+            wall([5.0, 0.0], [5.0, 7.2]),
+            wall([7.0, 0.0], [7.0, 2.6]),
+            wall([7.0, 4.6], [7.0, 7.2]),
+        ];
+        let mut order: Vec<usize> = (0..base.len()).collect();
+        let mut state = vec![0; base.len()];
+        let (mut seen, mut at) = (0, 0);
+        // Heap's algorithm: every order of the walls once.
+        loop {
+            let walls: Vec<(ObjectId, Wall)> =
+                order.iter().map(|&i| (id(i as u64 + 1), base[i])).collect();
+            let prints = footprints(&walls, &[[2.5, 3.6], [7.5, 3.6]]);
+            for print in &prints {
+                assert_eq!(print.state, State::Enclosed, "order {order:?}");
+                assert!(
+                    (print.area().unwrap() - 4.8 * 7.0).abs() < 0.5,
+                    "order {order:?}"
+                );
+            }
+            seen += 1;
+            while at < base.len() && state[at] >= at {
+                state[at] = 0;
+                at += 1;
+            }
+            if at == base.len() {
+                break;
+            }
+            order.swap(if at % 2 == 0 { 0 } else { state[at] }, at);
+            state[at] += 1;
+            at = 0;
+        }
+        assert_eq!(seen, 5040);
+    }
 }

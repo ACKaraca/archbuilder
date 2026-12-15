@@ -21,7 +21,8 @@ create similar, match type), grids (labels, extents, snapping), reference planes
 Read in this order:
 `docs/product/vision.md`,
 `docs/product/capabilities/README.md`, `docs/architecture/overview.md`,
-`docs/architecture/domain-model.md`, `docs/roadmap.md`, `docs/adr/README.md`.
+`docs/architecture/domain-model.md`, `docs/roadmap.md`, `docs/adr/README.md`;
+to test by hand, `docs/engineering/manual-test-guide.md`.
 
 ## Repository layout
 

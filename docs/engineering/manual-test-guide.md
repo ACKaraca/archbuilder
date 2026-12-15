@@ -1,0 +1,717 @@
+# Manual test guide
+
+One document to test everything the current `main` can do by hand: in the desktop application, in
+the headless CLI and through IFC round trips. It is for a person who has not used ArchBuilder
+before. The gate that a machine runs is in [the acceptance runbook](acceptance-runbook.md); this
+guide is what a person adds to it.
+
+How to read a test: the steps are numbered, the line that starts with **Expect** is the result, and
+the line that starts with **Check** is what to look at besides the result. Every test that changes
+the model ends the same way unless it says otherwise: undo (`Ctrl+Z`), see the change go, redo
+(`Ctrl+Y`), see it return, save (`Ctrl+S`), close the project, open it again, and see the same
+state. Call that **the round**.
+
+Labels in this guide are the English labels of the window (`locales/en-US`). The window follows the
+language of the operating system; `tr-TR` has the same set of messages.
+
+What was run when this guide was written: every CLI command, every `cargo xtask` task and every
+`--params` example below was run, and the answers quoted are the ones seen. The window steps follow
+the tab layout of `apps/archbuilder/src/chrome.rs`, the prompts and labels of the message catalogs
+and the command registry; where the window differs from this text, the window is right: correct the
+guide in the same change that fixes or files it.
+
+## Contents
+
+1. [Build and run](#1-build-and-run)
+2. [Where the files and logs are](#2-where-the-files-and-logs-are)
+3. [The window in one minute](#3-the-window-in-one-minute)
+4. [Fixtures and the headless gate](#4-fixtures-and-the-headless-gate)
+5. [Feature areas in the window](#5-feature-areas-in-the-window)
+6. [The CLI](#6-the-cli)
+7. [IFC and mesh round trips](#7-ifc-and-mesh-round-trips)
+8. [Known limitations](#8-known-limitations)
+9. [Recording results and filing issues](#9-recording-results-and-filing-issues)
+
+## 1. Build and run
+
+The toolchain is pinned by `rust-toolchain.toml`; `rustup` installs it on the first build. The
+`arc-core` foundation is fetched by revision from its repository, so the first build needs network
+access and takes several minutes.
+
+**Windows (the primary target).** In a terminal in the repository folder:
+
+```sh
+cargo build -p archbuilder-cli
+cargo run -p archbuilder              # the window, debug build
+cargo run -p archbuilder --release    # faster to use, slower to build
+cargo run -p archbuilder-cli -- help
+```
+
+Files named after the program on the command line are opened at start (`archbuilder.exe my.archb`).
+A start-up failure is written to standard error and the program exits with a non-zero code.
+
+**Linux and macOS.** The same commands. The gate runs on Linux, Windows and macOS when asked, and
+the window needs a GPU and a display. A window test on these two systems is welcome and is recorded
+the same way (section 9); the guide gives paths for them in section 2.
+
+**Checks a tester may run first** (they are the developer gate, not a test of the product):
+`cargo fmt --all --check`, `cargo clippy --workspace --all-targets --all-features -- -D warnings`,
+`cargo test --workspace --all-features`, `cargo xtask catalogs`, `cargo xtask layers`.
+
+## 2. Where the files and logs are
+
+The application keeps one data directory per user: the value of the environment variable
+`ARCHBUILDER_DATA` when it is set, else `archbuilder` inside the system's application data folder.
+
+| System | Default data directory |
+|---|---|
+| Windows | `%APPDATA%\archbuilder` |
+| macOS | `~/Library/Application Support/archbuilder` |
+| Linux | `$XDG_DATA_HOME/archbuilder`, else `~/.local/share/archbuilder` |
+
+| Inside it | What |
+|---|---|
+| `settings.toml` | the user's settings (the Settings panel: snap, snap grid step, typed shortcuts) |
+| `recent.toml` | recent files, at most twenty |
+| `windows.toml` | window and panel layout |
+| `logs/` | the application's logs; attach the newest file to an issue |
+
+Projects are `.archb` files wherever the person saves them. Set `ARCHBUILDER_DATA` to an empty
+folder to test a first start, and delete that folder to start again.
+
+## 3. The window in one minute
+
+- **Panels.** Project browser (left, top), Properties, Types and Settings (left, bottom tabs), the
+  Viewport (middle), and the Command line and Warnings (bottom). Panels dock and can be rearranged;
+  `windows.toml` remembers it.
+- **Menu.** File (with an Export submenu: Export IFC, Export mesh, Export keys; and an Import
+  submenu: Import IFC, Import keys), Structure and Modify.
+- **Command tabs.** Architecture, Modify, View, Manage and Exchange are always there; a contextual
+  Selection tab appears while something is selected. The buttons are listed per feature below. A
+  button starts a command exactly as if its identifier were typed in the Command line.
+- **Quick access.** New, Open, Save, Save As, Undo, Redo, then the status line: `Storey: <name>`,
+  `<n> selected`, and the Snap toggle (`F3`).
+- **The Command line panel.** Tools ask their questions here (for example `Wall on Ground Floor:
+  specify the start point ...`). Answer by clicking in the viewport or by typing: `x,y` for a
+  point in the project's length unit (meters in a new project), a number for a distance or a
+  value, `Enter` (or `Space`) to finish, `Escape` to cancel. Any registered command can be typed by
+  its identifier (`archbuilder.model.statistics`); typing `WR` and the other two-letter words runs
+  the tool with that shortcut (`WA` wall, `DR` door, `WN` window, `FL` floor, `RM` room, `ST`
+  stair, `RF` roof, `CL` ceiling, `OP` opening, `SH` shaft, `VO` vertical opening, `MV` move, `CP`
+  copy, `RT` rotate, `MR` mirror, `AL` align, `OF` offset, `TR` trim, `TB` trim to boundary, `TM`
+  trim many, `SL` split, `MG` merge, `AR` array, `RA` radial array, `PN` pin, `UP` unpin, `WR`
+  warnings, `DL` delete, `CB` copy, `CU` cut, `PS` paste, `PT` paste to storey, `RR` repeat, `SA`
+  select all, `SK` select all of a kind, `SP` select previous, `HD` hide, `IS` isolate, `HK` hide
+  kind, `IK` isolate kind, `RV` reset visibility, `ZE` zoom extents, `SN` snap, `CS` create
+  similar, `MT` match type, `UD` undo). The full table is in `apps/archbuilder/src/shortcuts.rs`.
+- **Keys.** `Ctrl+N`, `Ctrl+O`, `Ctrl+S`, `Ctrl+Shift+S`, `Ctrl+W`, `Ctrl+Q`, `Ctrl+Z`, `Ctrl+Y`,
+  `Ctrl+C`, `Ctrl+X`, `Ctrl+V` (`Ctrl+Shift+V` pastes into the working storey), `Ctrl+A`,
+  `Delete`, `Tab`, `Space`, `F3`, `Escape`, `Enter`.
+
+**First project.** Start the application (a new project is open), then use it for section 5. A new
+project has a site, one building and storeys with their levels and plan views; the storey named
+`Ground Floor` is at 0.
+
+## 4. Fixtures and the headless gate
+
+Fixture B is a recipe, not a file: a task builds a two-storey duplex through the commands and checks
+it against `fixtures/fixture-b/expected.json`. Details: [fixtures/README.md](../../fixtures/README.md).
+
+```sh
+cargo build -p archbuilder-cli
+cargo xtask fixture                  # builds target/fixtures/fixture-b.archb and checks it
+cargo xtask fixture --ifc            # also writes target/fixtures/fixture-b.ifc
+cargo xtask fixture --out target/my  # elsewhere
+cargo xtask acceptance               # build, reopen and crash scenarios
+cargo xtask acceptance build         # one scenario: build | reopen | crash
+```
+
+**T-4.1 Fixture.** Run `cargo xtask fixture --ifc`. **Expect:** `fixture: 7 expectation groups
+hold`, then `ifc: ... 27 elements ... 0 loss entries`, then the path of `fixture-b.archb`.
+**Check:** the document opens in the window (`archbuilder target/fixtures/fixture-b.archb`): two
+storeys, twelve walls, a stair, a curtain wall facade on the first floor, four rooms (101, 102,
+201, 202).
+
+**T-4.2 Acceptance.** Run `cargo xtask acceptance`. **Expect:** `PASS build`, `PASS reopen`, `PASS
+crash`, then `acceptance: every scenario passed`. Every run passes; a failure is a defect, report it.
+
+## 5. Feature areas in the window
+
+Every test uses a project that you made new, unless it says to open fixture B. Draw in plan: open
+the plan view of the working storey (View tab, Navigate, **Plan**; **3D** goes back).
+
+### 5.1 Project and spatial structure
+
+**T-5.1.1 New and project information.** 1. `Ctrl+N` (New). 2. In the Project browser select the
+project. 3. In Properties set Name, Number, Client, Address (and Status, Author, Organization,
+Description, Long name, Occupancy type, Year of construction, Construction method) under the
+Identity aspect. **Expect:** each edit takes effect at once and shows in the title or the
+browser. **Check:** the round. The Manage tab, Project group, **Project Information** explains where
+the fields are.
+
+**T-5.1.2 Template.** Run `archbuilder.file.new_from_template` (the dialog is titled `Choose a template`)
+and pick a `.archb`. **Expect:** a new project with that file's types and settings.
+
+**T-5.1.3 Spatial tree.** In the Project browser open Site > Building > Storeys > Levels and
+Views. **Expect:** a site, one building, storeys each with a level and a plan view. Rename a
+building or storey (the browser or the Name field of Properties). **Check:** names are unique among siblings; a
+duplicate is refused with a message.
+
+**T-5.1.4 Purge and transfer.** Manage tab > Project group: **Purge** removes unused types in one
+step (`Removed n unused types: ...`, or `No unused types`). **Transfer Standards** opens a project
+file and copies its types and unit settings (`Copied n types, kept or skipped m`). **Check:** the
+round for each (one undo step).
+
+### 5.2 Levels and storeys
+
+**T-5.2.1 Add a storey.** Manage tab > Storeys > **Add Storey**. **Expect:** a storey above the
+highest one with its level and a plan view. 2. Select its level, change **Elevation** in
+Properties. **Expect:** walls constrained to that level change height in the same transaction
+(draw a wall first with Top level set to it). 3. **Delete Storey** on a storey with content.
+**Expect:** the content goes with it in one step (a notice counts doors and windows); a storey
+that a group instance maps cannot be deleted (T-5.18). **Check:** the round.
+
+### 5.3 Grids
+
+**T-5.3.1 Grid lines.** Architecture > Datum > **Grid**. Prompts: `Grid: specify the start
+point`, `... the end point`. Draw `0,-1` to `0,9`; the label is `1`, then each next grid counts on
+by itself. Draw four lines (two each way). **Expect:** labeled lines, snapped to by other tools.
+**Check:** select a line: Properties show Bulge, head at start and end, extents; curved and multi-segment
+grid lines come from `archbuilder.grid.create` (`bulge`, `bulges`, `points`). A repeated label in a building is a warning (Warnings panel, kind Grids).
+
+**T-5.3.2 Pin.** Select a grid, Modify > Element > **Pin**; try **Move**. **Expect:** the move is
+refused; **Unpin** frees it.
+
+**T-5.3.3 Per-view extent.** With the grid selected, set its view extent in the plan view
+(`archbuilder.datum.set_view_extent`), then open another storey's plan. **Expect:** the extent
+applies only to that view.
+
+### 5.4 Reference planes and work planes
+
+**T-5.4.1** Architecture > Datum > **Ref. plane**: two points. **Expect:** a named vertical
+plane that snapping finds. 2. Select a level, grid or reference plane and click **Work plane**.
+**Expect:** it becomes the work plane and is shown (Properties: Source Grid, Reference plane,
+Three points; Active; Shown). 3. Start a floor sketch; it stores the work plane (a face of an
+element is also a source). **Check:** the round.
+
+### 5.5 Walls
+
+**T-5.5.1 Straight walls.** Architecture > Build > **Wall**. Type `0,0`, `6,0`, `6,4`, `0,4`,
+`0,0`, then `Enter`. Before the first point the prompts offer thickness, height and location line
+(Center, Exterior face, Interior face, Core center, Core exterior face, Core interior face).
+**Expect:** four walls with automatic joins at the corners. **Check:** select one: Properties
+show Start X/Y, End X/Y, Thickness, Height, Base offset, Location line, Top level, Start join and
+End join (Automatic, Butt, Square, Not joined), Volume. Change Location line: the wall moves
+relative to its line. **Round.**
+
+**T-5.5.2 Layered types.** Open the Types panel, Wall types. Select a type, add a layer (Add
+layer), set Function, Material and Thickness (mm), mark a Core, and Apply. **Expect:** all walls
+of that type change thickness; `Total thickness: n mm` is shown; a core that is not one run of
+layers is refused (`The core layers must follow one another`). Also set Exterior, Load-bearing,
+Bounds rooms and the wrapping options (Wrap at free ends, Wrap at doors and windows: None,
+Exterior, Interior, Both). **Expect:** wrapped finish layers turn around the end or the opening.
+
+**T-5.5.3 Joins.** Draw two walls meeting at an angle with different types. **Expect:** the layers
+are cleaned at the join by function. Set one end join to Butt, Square, Not joined; **Expect:** the
+corner changes. **Check:** moving an end by its handle keeps the join (T-5.15).
+
+**T-5.5.4 Curved wall.** Architecture > Build > **Curved wall**: start point, end point, a point on
+the arc (`Pick a point on the arc`). **Expect:** an arc wall; Properties show Bulge (arc). Also
+set Exterior/Interior face lean, Profile and Bands on a straight wall (Properties) to see
+slanted, profiled and banded walls.
+
+**T-5.5.5 Split and merge.** Modify > Edit > **Split**: pick the point, or type a distance; type
+`G` or choose Gap for a gap. **Expect:** two walls. **Merge**: pick the wall that stays, then the
+one to merge. **Expect:** one wall again if they are collinear and touch. Do this on a curtain wall
+(T-5.5.6): grid edits and overrides go to the piece they belong to.
+
+**T-5.5.6 Curtain wall.** Architecture > Build > **Curtain wall**: draw as for a wall; it uses the
+first curtain wall type. **Expect:** a grid of glazed panels and mullions. Properties show Panels
+(count/area) and Mullions (count/length). Edit the type in the Types panel (grid rules, mullions);
+use `archbuilder.curtain.grid_add`, `grid_move`, `grid_remove`, `panel` and `schedule` from the
+Command line. A door or window can be a panel. **Check:** IFC export (T-7.2) lists panels filled by
+doors or windows as approximated.
+
+**T-5.5.7 Attach and detach top.** Selection tab > Walls and inserts: **Attach top** (select the
+walls, `Enter`, click a roof or floor, or `Enter` for the one above), **Detach top**. **Expect:**
+the wall top follows the underside; a wall that cannot follow keeps its top and is listed in
+Warnings.
+
+**T-5.5.8 Delete.** Select a wall with a door, press `Delete`. **Expect:** one step, a notice names
+the doors and windows that went; undo brings all back.
+
+### 5.6 Doors and windows
+
+**T-5.6.1 Place.** Architecture > Build > **Door**: click a wall, or select a wall and type the
+distance along it (`Door on <wall>: click a wall or type a distance (w x h)`). Do the same with
+**Window**. **Expect:** an opening cut in the wall with a frame and a leaf. Properties: Distance
+along wall, Width, Sill height, Frame, Frame depth, Operation, Hand, Opens to, Wall.
+
+**T-5.6.2 Recipes.** Set Operation to each of: Single swing, Double leaf, Sliding, Folding, Fixed,
+Casement, Awning, Hopper, Pivot (the Types panel sets the type's default). **Expect:** the
+leaf and the plan symbol follow the recipe.
+
+**T-5.6.3 Flip.** Selection tab > Walls and inserts: **Flip hand**, **Flip facing**. **Expect:**
+hinge side and swing side change.
+
+**T-5.6.4 Change of host.** Select a door and a second wall, Architecture > Openings > **Host**.
+**Expect:** the door moves to the other wall (refused with a message when it does not fit).
+
+**T-5.6.5 Rooms of an insert.** Place a room on each side of a door (T-5.10). **Expect:**
+Properties of the door show its room relations (From, To) after the rooms exist.
+
+### 5.7 Wall openings
+
+Architecture > Openings > **Opening**: click a wall or type a distance, then `Rise of the arch (0
+for a rectangle)`. **Expect:** a rectangular or arched void; with `archbuilder.opening.place`
+and a `profile` a sketched outline. **Check:** the opening appears in the section view and in IFC
+as a void.
+
+### 5.8 Floors
+
+**T-5.8.1 By walls.** Architecture > Floors and roofs > **Floor**: click a wall or click inside
+the closed loop of walls. **Expect:** a floor whose edges follow the wall faces (Associated walls
+in Properties). Move a wall: the floor follows.
+
+**T-5.8.2 Sketch.** Start **Floor** and type points `0,0`, `6,0`, `6,4`, `0,4`, then Close or
+`Enter`. A hole: the prompt `Hole in <floor>: specify the first point of the hole`. **Check:**
+Area and Volume in Properties. Edit the boundary: select the floor, context menu **Edit
+boundary** (or `EB`): drag a vertex, an edge's diamond, add or delete a vertex, make an edge an
+arc or follow a wall; `Enter` finishes, `Escape` cancels (`Boundary edit cancelled`).
+
+**T-5.8.3 Slope.** Architecture > Floors and roofs > **Floor slope**: arrow start, arrow end, then
+the slope (`2°`, `2%` or `1:50`). **Expect:** the floor rises along the arrow. Other forms:
+`archbuilder.floor.set_slope_edge` and `set_slope_points`. Typing no slope takes it away.
+
+**T-5.8.4 Floor edge.** Select a floor and its edges, **Floor edge**. **Expect:** a profile swept
+along those edges, mitered at corners.
+
+### 5.9 Roofs, ceilings
+
+**T-5.9.1 Footprint roof.** **Roof**: click walls in order or inside a loop and choose Done, or
+sketch; type the slope (`30°`, `58%`, `1:2`) and the overhang. **Expect:** a roof with sloped
+edges; Properties: Slope, Plan area, Top elevation, Edges follow walls, per-edge slope and
+overhang. Move a vertex or an edge by handle (`archbuilder.roof.move_vertex`, `move_edge`).
+
+**T-5.9.2 By extrusion.** **Roof by extrusion**: two points for the vertical plane, then the
+profile points as `u,z`, `Enter`, then the depth (negative goes the other way). **Expect:** a
+roof thickened normal to the profile.
+
+**T-5.9.3 Eave cuts.** In the Types panel, roof types: Eave cut (Plumb, Square to the slope,
+Two-cut plumb, Two-cut square) and Fascia depth (mm). **Expect:** the eave end changes.
+
+**T-5.9.4 Dormer, fascia, gutter.** **Dormer** on a roof (gable or shed); **Roof edge** on the
+sloped edges (Fascia, Gutter). **Expect:** a roof opening with its cheek and front walls and a small
+roof; a swept fascia or gutter. A dormer opening exists also as Openings > **Dormer**.
+
+**T-5.9.5 Rafter cuts.** They are the eave cuts of T-5.9.3; individual rafter elements are not built (section 8).
+
+**T-5.9.6 Ceilings.** **Ceiling**: click inside a room, on walls, or sketch; height of the
+underside above the level. **Expect:** a ceiling; Properties: Height above level, Area, Slope.
+`archbuilder.ceiling.set_slope` slopes it.
+
+### 5.10 Rooms
+
+Architecture > Rooms > **Room**: click inside a region closed by walls, `Escape` to finish.
+**All rooms** fills every enclosed region that has none. **Expect:** rooms with name, number
+(101, 102, ...), Area, Perimeter, Volume, State (Enclosed, Not enclosed, Redundant); slivers
+smaller than the least area get no room (a notice says so). Move a wall: areas update. Delete a
+wall: the room becomes Not enclosed and is in Warnings. Upper limit and offset, finishes and
+department are in Properties.
+
+### 5.11 Stairs, ramps, railings, elevators
+
+**T-5.11.1 Stair.** Architecture > Circulation > **Stair**: start point, direction, then choose
+the shape Straight, L turn or U turn (`Turn to which side, seen walking up?`), Width, Tread.
+**Expect:** a stair from this storey to the level above with its risers count, riser height,
+stride (2R + T), runs, volume; a floor opening in the floor above; railings on both sides when
+set. **Check:** Warnings (headroom). **Stair by sketch**: run lines with landings.
+
+**T-5.11.2 Ramp.** **Ramp**: foot, end of the run; further runs or a sketch boundary. **Expect:**
+slope (check against the type's largest slope %), rise, volume.
+
+**T-5.11.3 Railing.** **Railing**: path points, `Enter`; or hosted on a stair or ramp. Types
+panel: Railing types (top rail, handrail, balusters, posts, corners Miter or Fillet). **Expect:**
+posts, balusters, widest opening in Properties; extensions at the ends.
+
+**T-5.11.4 Elevator.** **Elevator**: Properties Car width and depth, Clearance, Door width, Pit
+depth, Overrun, Stops. **Expect:** a shaft that cuts the floors it passes.
+
+### 5.12 Shafts and vertical openings
+
+Architecture > Openings > **Shaft**: sketch a footprint, then Base level and Top level (names).
+**Expect:** a cut through every floor, roof and ceiling between the levels. **Vertical opening**:
+select a floor, roof or ceiling, sketch. **Check:** Properties Footprint area, Span.
+
+### 5.13 Modify tools
+
+With objects selected (or pick the command, then select and press `Enter`): Modify tab,
+Transform: **Move** (base point, second point or a typed distance, or `D` for a displacement),
+**Copy** (repeat, `Enter` ends), **Rotate** (base point, angle or `R` for a reference), **Mirror**
+(two points, then `Erase the original objects?`). Edit: **Align**, **Offset** (distance, side, `C`
+Copy or `M` Move), **Trim** (two walls to a corner), **Trim to boundary**, **Split**, **Merge**.
+Arrays: **Array** (count, base point, second point or `L` Last) and **Radial array** (count,
+center, angle). **Expect:** walls keep or reconnect joins (`... could not be reconnected` notices
+name what stayed open); doors and windows travel with their wall. **Round** each.
+
+### 5.14 Selection, clipboard, hide and isolate, pin, Tab, context menu
+
+1. Click selects; drag left to right selects what the window fully holds, right to left what it
+touches; `Ctrl+A` selects all; the status line counts. 2. `Tab` while hovering steps to the
+next candidate under the pointer; click takes the highlighted one. 3. Right-click: the context menu
+offers Move, Copy, Rotate, Mirror, Delete, Hide, Isolate, Hide this kind, Isolate this kind,
+Select all of this kind, Select all of this type, Pin, Unpin, Create Similar, Match Type, Edit
+Type, Properties, Paste, Select all, Zoom extents, Repeat last command, Unhide all, and "Keep only
+<kind>" entries. While a tool runs it offers Enter, Cancel and Undo last point. 4. `Ctrl+C`,
+then `Ctrl+V` (insertion point or `Enter` to paste in place); `Ctrl+X` cuts; `Ctrl+Shift+V` pastes
+into the working storey. **Expect:** pasting on top of the originals gives a warning notice.
+Hosted elements travel with their wall. 5. View tab > Visibility: **Hide**, **Isolate**, **Unhide
+all**. **Expect:** a banner `Hidden: n` or `Isolated: n` with `right-click, Unhide all, to end`;
+hiding does not change the model (Properties and the model statistics still count everything). **Hide in view** hides in
+the open plan only. 6. Modify > Element: **Pin** and **Unpin** (also `PN`, `UP`). **Expect:** a
+pinned element refuses move and delete through commands; its mark shows in plan.
+
+### 5.15 Temporary dimensions and handles
+
+Select a wall. **Expect:** temporary dimensions and handles appear. Click a dimension: the prompt
+`Set dimension` with the `Length` field; type `4.5` (a unit is accepted); a typo gives `That is not
+a length.`. Drag an end handle, a floor vertex or edge diamond, a roof vertex or edge, a railing
+point, a ramp end. **Expect:** one undo step per drag; joins and attached elements follow.
+
+### 5.16 Element types and the type editor
+
+Manage > Types (and Modify > Types): **Edit Type** opens the Types panel on the selected element's
+type; **Create Similar** starts the tool of the selected element with its type; **Match Type**:
+click the source object, then the targets (`Escape` ends). In the panel: Rename, Duplicate,
+Delete (with `Replace with` when in use; `Used by n objects`), Apply and Revert. Kinds: wall,
+floor, door, window, railing, ramp, roof, family types. **Expect:** a type change reaches every
+object of that type in one step; the last type of a kind cannot be deleted. **Round.**
+
+### 5.17 Families
+
+**T-5.17.1 Load.** Manage > Families > **Load family**: pick a `.archbfam` package or another
+`.archb` (make a package with T-6.5). **Expect:** the family and its types appear in the Types
+panel under Family types, grouped by family, children nested.
+
+**T-5.17.2 Place a component.** Architecture > Components > **Component**: pick a family type and
+an insertion point. **Expect:** a Component element. For a door or window family the prompt is
+`Host wall: click a wall, then the distance along it`; **Expect:** an opening cut in the wall and
+the instance a building element (picked, copied with its wall, flipped, deleted with it).
+
+**T-5.17.3 Instance values.** Select the instance: change a value or its placement in Properties
+(`archbuilder.instance.set`). **Expect:** the instance updates; a bad value is refused with the
+sub-expression named.
+
+**T-5.17.4 Family editor.** Manage > Types > **Edit family** (also in the Selection tab, and in
+the Family editor panel with **New from starter** per category: Door, Window, Furniture,
+Casework, Generic model). Edit the canonical text, **Preview** (reports `Commit makes version n:
+x types and y instances affected`, major changes, mappings needed, instances that would not
+evaluate), **Commit**, **Cancel**. **Expect:** the family and its instances update on commit;
+`Unsaved changes.` shows while editing. **Check:** the round.
+
+### 5.18 Model groups (ADR 0010)
+
+1. Draw the walls of one unit with a door and a room on the ground floor; add two storeys above
+(T-5.2.1). 2. Select the walls, door and room; Manage > Groups > **Create group**. **Expect:** a
+group definition named `Group 1`; its members leave the building views (only instances show).
+3. **Place group**: reference point, storey; the levels map by elevation. Place it on each upper
+storey. **Expect:** a Group instance per storey with generated walls, doors and rooms; IFC export
+writes each as an `IfcGroup`. 4. Exclusions and exceptions have no button: type in the Command line
+`archbuilder.group.exclude` (elements, include) and `archbuilder.group.set_exception` (element,
+kind `name`, `number` or `offset`). **Expect:** an excluded element goes from that instance only;
+a room number exception survives edits. 5. Select a generated wall and move it. **Expect:** the
+change is refused later when the instance regenerates, with `ab.cmd.group_edited` naming both
+ways out (exclude, or edit the group). 6. Edit a generated element, select the instance, **Edit
+group**. **Expect:** every instance updates. 7. Select an upper storey and **Delete Storey**.
+**Expect:** refused while an instance maps it. 8. **Separate group**. **Expect:** ordinary
+elements with new identifiers; the instance goes. **Check:** the round for each step, and
+Warnings.
+
+### 5.19 Project parameters and variables
+
+Manage > Parameters > **Variables**: name, then a value or formula (`Value or formula of the
+variable`); a later variable can use the first by its identifier. **Project parameters**: name,
+data type (length, area, volume, angle, slope, number, integer, boolean, text, enumeration,
+material, family_type), bound to the categories of the selected elements; its values show in
+Properties as `<name> (value)` and can carry a formula. **Expect:** changing a variable updates
+every dependent value; a cycle or a unit error is refused with the offending sub-expression;
+deleting or renaming an identifier rewrites the formulas. Headless equivalents are
+`archbuilder.variable.*` and `archbuilder.parameter.*`.
+
+### 5.20 Display units
+
+Manage > Project > **Units**, in Properties: Length unit (Meters, Millimeters, Centimeters, Feet,
+Inches), Area, Volume, Angle (Degrees, Radians, Gradians), Slope, each with decimals and a
+rounding step. **Expect:** Properties and notices show values in the chosen unit and precision;
+stored values do not change; typed values accept units. **Round.**
+
+### 5.21 Project location and coordinates
+
+Manage > Location: **Project Location** (Properties: Base point X, Y, elevation; Survey point;
+True north; Coordinate system; Eastings; Northings; Survey point height; Map scale factor).
+**Coordinates**: pick a point. **Expect:** `Internal ... | Project ... | Survey ... | Map ...`.
+**Recenter** moves the model so the survey point is on the internal origin (one undo step).
+**Expect:** a far-geometry warning when something lies far from the origin.
+
+### 5.22 Plan views, 3D views, sections and elevations
+
+1. View tab > Navigate: **Plan**, **3D**, **Zoom Extents**. The plan header reads `Plan: <name>
+(1:scale, detail detail)`. Select a plan view in the browser: Properties Cut height, Top of range,
+Bottom, View depth, Draw overhead, Scale, Detail level (Coarse, Medium, Fine), Underlay, Show
+walls/floors/... toggles, Elements hidden in view. 2. Views group: **New 3D view** (saves the
+camera), **Save camera**, **Section box** (crop to a box around the walls, again to remove).
+3. Visual style: Wireframe, Hidden line, Shaded, Shaded with edges, Consistent colors. 4.
+**Section**: two points in plan; the section looks to the left of the line; a marker appears in
+plan. **Elevations**: the four elevations of the building. Rename, duplicate, delete a view in
+the browser. **Expect:** views redraw after edits (`Updating` shows briefly) and carry the
+revision they were drawn from. **Round.**
+
+### 5.23 Selection sets
+
+Manage > Selection sets: select elements, **Save set** (name); clear the selection, **Select
+set** (name; `Enter` takes the first). **Expect:** the members are selected again; a deleted
+member drops out. IFC lists a set as an `IfcGroup`.
+
+### 5.24 Statistics, audit, performance, schedule
+
+Manage > Model > **Statistics**: `Model statistics: n elements (...); n types, n views, n sets`.
+The others have no button; type them in the Command line: `archbuilder.model.audit`,
+`archbuilder.model.audit.repair`, `archbuilder.model.performance`, `archbuilder.model.schedule`.
+**Check:** the same answers in the CLI (T-6.3), the audit clean on a healthy model.
+
+### 5.25 Warnings panel
+
+Manage > Checks > **Warnings** (or `WR`). **Expect:** `No warnings` or `n warnings`, a filter by
+kind (All kinds, Stairs, Rooms, Walls, Floors, Doors and windows, Types, Ceilings and openings,
+Grids, Location) and by severity; double-click a row to select its elements and zoom to them.
+Create a cause (delete a wall around a room) and watch it appear and clear on undo.
+
+### 5.26 Shortcuts
+
+Manage tab > Shortcuts group has **Export keys** and **Import keys**
+(JSON). Settings panel: `XX=command` pairs separated by `;`, snap on/off, snap grid step.
+**Expect:** a typed pair runs its command; the snap toggle (`F3`) changes snapping.
+
+### 5.27 Mesh export in the window
+
+Exchange > Mesh > **Export mesh** (or File > Export). Pick `.obj`, `.stl`, `.gltf` or `.glb`; the
+extension names the format. With a selection only the selection is written; hidden elements are
+left out. **Expect:** `Wrote n elements as a mesh to <name>`; a notice when items did not fit (see
+the loss report). Open the file in any mesh viewer: dimensions match, an OBJ has a `.mtl`.
+
+## 6. The CLI
+
+Run `archbuilder-cli` from `target/debug` (or `cargo run -p archbuilder-cli --`). Every answer is
+one line of JSON. Paths given to `run`, `play` and `batch` must be absolute and inside a root:
+`--read-root <dir>` and `--write-root <dir>` (repeatable); `--allow-edit` lets a command edit,
+`--save` writes the package, `--create` makes an empty package at a new path.
+`export-ifc`, `export-mesh`, `import-ifc` and `family` take plain paths and no roots. The examples
+use `$D` for an absolute working folder. Exit codes: 0 done, 2 usage, 3 a refused command or package.
+
+**T-6.1 Help and discovery.**
+
+```sh
+archbuilder-cli help
+archbuilder-cli commands                                   # 166 commands as JSON
+archbuilder-cli describe archbuilder.room.place            # parameters, exposure
+archbuilder-cli validate-params archbuilder.room.place --params '{"points":[[3,2]]}'
+```
+
+**Expect:** the usage text; the list; `{"valid":true,"violations":[]}`. Other subcommands:
+`play`, `batch` (a macro over one or many packages), `serve --stdio` (the automation protocol)
+and `mcp` (the Model Context Protocol), both on standard input and output.
+
+**T-6.2 Build a project headlessly.**
+
+```sh
+R="--save --allow-edit --read-root $D --write-root $D"
+archbuilder-cli run $D/duplex.archb $R --create --command archbuilder.project.new --params '{}'
+archbuilder-cli run $D/duplex.archb $R --command archbuilder.wall.create --params '{"start":[0,0],"end":[6,0],"height":2.8}'
+# ... the other three walls: [6,0]-[6,4], [6,4]-[0,4], [0,4]-[0,0]
+archbuilder-cli run $D/duplex.archb $R --command archbuilder.room.place --params '{"points":[[3,2]]}'
+archbuilder-cli validate $D/duplex.archb
+archbuilder-cli inspect $D/duplex.archb --read-root $D --check
+```
+
+**Expect:** each run answers `command`, `revision`, a `summary` (created, deleted, modified
+identifiers) and a `value`; the room has area `22.04` and number `101`; `validate` and
+`--check` answer `{"findings":[]}`. `inspect` lists `walls`, `doors`, `windows`, `floors`, `rooms`,
+`stairs`, `curtain_walls`, `types`, `selection_sets`, `statistics` and the `journal`. Open the
+file in the window: the same walls and room.
+
+**T-6.3 Model reports.** Run `archbuilder.model.statistics`, `.schedule`, `.audit` and
+`.performance` with `--params '{}'` and no `--save`. **Expect:** statistics by kind, storey and
+type; a schedule row per element (areas, volumes, height); the audit `"clean":true`; per kind cost
+in microseconds. These are headless-only reports.
+
+**T-6.4 Groups headlessly.** After T-6.2, add storeys with `archbuilder.storey.add`
+(`{"elevation":3.0,"name":"First Floor"}`; the answer names the storey identifier), create the
+definition with `archbuilder.group.create` (`{"ids":[<wall ids>],"name":"Unit","origin":[0,0]}`;
+**Expect:** `members: 4`), and place it with `archbuilder.group.place`
+(`{"group":"Unit","origin":[10,0],"storey":"<storey identifier>"}`; the storey is an identifier,
+not a name). **Expect:** `members: 4`; `inspect` shows a `group_instance` and four walls on the
+First Floor; `--check` still clean.
+
+**T-6.5 Families.** Copy a starter, for example
+`crates/archbuilder-model/src/family/templates/door.txt`, to `$D/door.txt`.
+
+```sh
+archbuilder-cli family publish --out $D/door.archbfam --name test-door --version 1.0.0 --family $D/door.txt=1.0.0
+archbuilder-cli family check $D/door.archbfam
+archbuilder-cli run $D/duplex.archb $R --command archbuilder.family.load --params "{\"path\":\"$D/door.archbfam\"}"
+```
+
+**Expect:** publish answers the package name, version and the checksum of the family; check
+answers `"ok":true,"refusals":[]` (exit 3 and a refusal list when the package is refused, for
+example when a dependency named with `--available name@version` is missing); the load creates the
+family records.
+
+**T-6.6 The fixture through the CLI.** `cargo xtask fixture` (T-4.1) is thirty `run` calls; read
+`xtask/src/fixture.rs` for a longer example.
+
+## 7. IFC and mesh round trips
+
+### 7.1 Export
+
+**T-7.1.1** `archbuilder-cli export-ifc $D/duplex.archb $D/duplex.ifc [--timestamp 2026-01-01T00:00:00]`.
+**Expect:** `"valid":true`, the number of elements, a `summary` (mapped, approximated, dropped,
+failed) and `items` for every loss. The file is IFC4; the same command in the window is
+Exchange > IFC > **Export IFC** (a notice gives the name, the element count and the loss count).
+The command `archbuilder.file.export_ifc` takes a `schema` of `ifc4` (default), `ifc4x3` or
+`ifc2x3`.
+
+**T-7.1.2 Independent validation.** From the `arc-core` repository, run
+`python3 -I tools/ifc-oracle/validate.py <folder with the .ifc files>`. **Expect:**
+`"issues": 0`. Or open the file in any IFC viewer: storeys, walls with layers, doors and windows
+in their walls, spaces for rooms, a grid.
+
+### 7.2 What to look for in a viewer
+
+Walls, doors, windows (hosted by void and fill), slabs, roofs, stairs, ramps, railings, curtain
+walls, spaces with quantities, grids, groups for selection sets and group instances, project
+information, property sets and `Qto` quantity sets. Every item the export approximated or dropped
+must be in the loss report; nothing is exported as a proxy without being listed.
+
+### 7.3 Import and round trip
+
+**T-7.3.1** Export the model as IFC4 (the default schema), import it into a new package, and
+check the package:
+
+```sh
+archbuilder-cli export-ifc $D/duplex.archb $D/duplex.ifc --timestamp 2026-01-01T00:00:00
+archbuilder-cli import-ifc $D/copy.archb $D/duplex.ifc
+archbuilder-cli inspect $D/copy.archb --check
+```
+
+**Expect:** the export answers `"valid":true`. The import answers `"schema":"IFC4"`, `native: 5`
+(four walls and one space), `foreign: 0`, `lost: 0`, and its `report` lists
+`ab.io.ifc.import_schema_fallback`: the file was read through the IFC4X3 tables, because a build
+from git has no generated IFC4 tables. A build that has them reads the file with them and lists no
+such item. Records that the IFC4X3 layout does not map are listed beside it (`io.ifc.fallback_*`);
+this model has none. `inspect` shows the four walls and the room, and `--check` answers
+`{"findings":[]}`. The window path is Import > **Import IFC**, one undo step. A file that is not IFC
+is refused and changes nothing.
+
+*Recorded on this build (arc-core 47ace3c, no generated IFC4 tables):* export `valid: true`, 5
+elements, 20 mapped; import `schema: IFC4`, `native: 5`, `foreign: 0`, `lost: 0`, one
+`ab.io.ifc.import_schema_fallback` item and no `io.ifc.fallback_*` item; `inspect --check`
+`findings: []`; the oracle reports `issues: 0` for the exported file.
+
+**T-7.3.5 IFC2X3 files.** The writer needs the generated IFC2X3 tables, so a build from git refuses the
+`archbuilder.file.export_ifc` command with `schema: ifc2x3` (`io.ifc.write_schema_unavailable`) and
+writes nothing. To test the reader, import an IFC2X3 file written by another tool, with
+`import-ifc`. **Expect:** `"schema":"IFC2X3"`; the project's site, building and storeys are read
+(`buildings` and `storeys` count them, and the storeys appear in the project browser);
+`ab.io.ifc.import_schema_fallback` is listed. Each record whose layout differs from IFC4X3 is not
+read: it is listed as not mapped (`io.ifc.fallback_*`, with its entity and count) and kept as a
+generic record. A product whose layout matches is imported like any other: a native kind becomes
+its element, any other becomes a foreign element. Nothing is read at a position that may be wrong.
+Covered headlessly by `an_ifc2x3_structure_is_imported_through_the_ifc4x3_tables` in
+`crates/archbuilder-io/tests/import.rs`, a file of the structure and one proxy (read as a foreign
+element).
+
+**T-7.3.2 Identity.** Exports write each element's identifier as its `GlobalId`, and an import of
+an exported file maps the products back to the same identifiers; importing the same file again
+does not duplicate anything (`ab.io.ifc.import_matched`). Check with a text search of the files.
+
+**T-7.3.3 Grid identity.** Create four grid lines (two per direction: A and B along y, 1 and 2
+along x), export with `ifc4x3` to `g1.ifc`, import `g1.ifc` into a new project with `import-ifc`,
+export that with `ifc4x3` to `g2.ifc`. **Expect:** `grep -o "IFCGRID('[^']*'" g1.ifc g2.ifc`
+prints the same `GlobalId` twice; importing `g1.ifc` into that project again leaves four grid lines.
+An axis has no `GlobalId` of its own, so each line keeps its grid's `GlobalId` and its tag; a
+file whose axis with the same grid and tag lies elsewhere is reported
+(`ab.io.ifc.import_grid_moved`) and the document's line stays.
+
+**T-7.3.4 Sample files.** The import test runs over a folder of `.ifc` files you name:
+
+```sh
+ARC_IFC_SAMPLES=<folder of .ifc files> ARC_IFC_OUT=<empty output folder> \
+  cargo test -p archbuilder-io --test import samples_round_trip -- --nocapture
+python3 -I <arc-core>/tools/ifc-oracle/validate.py <output folder>
+```
+
+Use the sample files that the IFC standard's maintainers (buildingSMART) publish, IFC4X3 files
+first. **Expect:** the test passes (no exported entity fails), `round-trip.txt` in the output
+folder lists, per file, products read, mapped, kept as foreign, lost, and the same after the
+round trip, and the oracle reports 0 issues. Everything that is not a native kind comes back as
+an Imported element (Properties: IFC class, Predefined type, Object type, Tag, Source schema, Plan
+extent) written again with its class, data and mesh. Do not commit sample files.
+
+### 7.4 Mesh export
+
+`archbuilder-cli export-mesh $D/duplex.archb $D/duplex.obj` (or `.stl`, `.gltf`, `.glb`;
+`--format F`, `--unit m|cm|mm|ft|in`, `--element ID` repeated, `--merge`, `--no-materials`).
+**Expect:** `bounds` of the model, a byte count, `elements: 4`, and loss items (for example
+`ab-io-loss-mesh-curves`, parameters and relations not in a mesh). An OBJ writes a `.mtl` beside
+it. Open in a mesh viewer and compare with the window.
+
+## 8. Known limitations
+
+Do not file these as defects; add a comment to the open issue if you hit one in a new way.
+
+- **No separate family document.** The family editor edits canonical text in a panel; there is no
+  separate document of definition records yet.
+- **Hosted family bodies are not drawn in the viewport**, and not written to a mesh (the loss
+  report counts them, `ab-io-loss-mesh-hosted-family`); their openings are cut in the walls and
+  they are in IFC.
+- **Curved family forms** (blend, revolve, sweep) wait for `arc-brep`.
+- **Groups:** nested groups and group packages are not built; moving or copying an instance as a
+  unit is not built; floors, stairs, shafts and family inserts are refused as members.
+- **Hosts other than walls**, callouts, view templates and view filters are specifications only.
+- **Rafters** are not elements; only the rafter cut at the eave exists.
+- **IFC4 and IFC2X3 files are read through the IFC4X3 tables** in a build without their own
+  (every build from git). The import says so (`ab.io.ifc.import_schema_fallback`) and lists each
+  record whose layout IFC4X3 does not declare (`io.ifc.fallback_*`); those records are not read.
+  Writing IFC2X3 needs the generated tables and is refused without them.
+- **IFC export is faceted:** arcs are written as chords within 2 mm, and the window or casement
+  operation, the issue date, reference planes and work planes, selection-set members that are not
+  exported, and a grid of one direction are in the loss report, not in the file.
+- **Import approximations (each is listed):** flat roof slabs become floors; the swing side of a
+  door or window is assumed; the body of a door or window is the model's own; a further building
+  of a file is merged into the one building; aggregates are flattened; a door or window that does
+  not fit its wall is kept as an Imported element.
+- **A grid line renamed after an import** no longer matches its axis tag on a re-import; it is
+  imported as a new line.
+- **One building per project** for the tools; fixture A (two buildings, eight storeys) is not
+  built.
+- **The acceptance `build` scenario is flaky** (T-4.2).
+- Not built: area plans, space program comparison, sheets, DWG and DXF, PDF, BCF, annotation and
+  tagging beyond room tags.
+
+## 9. Recording results and filing issues
+
+Record one row per test, in this table (copy it into the issue):
+
+| Test | Date | Commit | System | Result | What I saw | Issue |
+|---|---|---|---|---|---|---|
+| T-5.5.1 | | | Windows 11 | PASS / FAIL / BLOCKED | one sentence | #n |
+
+- **Result.** PASS means every Expect and Check held. FAIL means one did not. BLOCKED means the
+  step could not be run (name why).
+- **Commit.** The output of `git rev-parse --short HEAD` of the build that ran.
+- **Filing.** One issue per defect, after a search for a duplicate. Give: the test number, the
+  numbered step that failed, what you expected and what happened, the project (attach the `.archb`)
+  and the newest file in `logs/` (section 2). A crash, a lost change or a wrong undo has the
+  highest priority. Link the results issue
+  ([#50](https://github.com/ACKaraca/archbuilder/issues/50)) and the area of the failing feature.
+- **Never** attach a file that holds a client's data, or another product's sample files.

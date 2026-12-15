@@ -3,7 +3,8 @@
 How a reference workflow becomes an acceptance run on a housing fixture, which steps a machine can
 judge today, and how a run is recorded. The workflows are in
 [workflows.md](../product/workflows.md), the milestone they gate is in [roadmap.md](../roadmap.md),
-the fixtures are in [fixtures/README.md](../../fixtures/README.md), and a capability is complete
+the fixtures are in [fixtures/README.md](../../fixtures/README.md), the tests a person runs by hand are in
+[manual-test-guide.md](manual-test-guide.md), and a capability is complete
 only when its workflow steps pass on the fixtures ([ADR-0005](../adr/0005-housing-acceptance-and-independent-validation.md)).
 
 The M1 exit criteria run WF-01, WF-02, WF-04 and WF-05 on fixtures A and B, WF-06 for group

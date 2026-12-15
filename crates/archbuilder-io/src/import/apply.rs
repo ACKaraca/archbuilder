@@ -41,6 +41,9 @@ pub struct Applied {
     /// The doors and windows the model's rules refused in their walls, kept as foreign elements:
     /// the class and the `GlobalId`.
     pub refused: Vec<(String, String)>,
+    /// The grid axes whose line in the document lies elsewhere: the class, the grid's `GlobalId`
+    /// and the tag.
+    pub grid_moved: Vec<(String, String, String)>,
 }
 
 struct Writer<'c, 'a> {
@@ -56,9 +59,14 @@ struct Writer<'c, 'a> {
     used: BTreeSet<(String, ObjectId, String)>,
     next: BTreeMap<(String, ObjectId, String), usize>,
     claimed: BTreeSet<ObjectId>,
+    /// The grid axis identities bound by this import.
+    grid_keys: BTreeSet<String>,
     map: SourceMap,
     project: ObjectId,
 }
+
+/// Two coordinates of a grid axis closer than this, in meters, are the same.
+const MOVED: f64 = 1.0e-4;
 
 const ALPHABET: &str = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz_$";
 
@@ -415,14 +423,19 @@ impl Writer<'_, '_> {
         if kept.global_id.is_empty() {
             return Ok(());
         }
+        self.identify_as(id, &kept.global_id.clone(), kept)
+    }
+
+    /// As [`Self::identify`] with the source identity `source_id`: an element's `GlobalId`, or for
+    /// a grid axis its grid's `GlobalId` and its tag.
+    fn identify_as(&mut self, id: ObjectId, source_id: &str, kept: &Kept) -> Result<()> {
         let file_name = self.file_name.clone();
         let txn = self.ctx.txn()?;
-        self.map
-            .bind(txn, FORMAT, &file_name, &kept.global_id, id)?;
+        self.map.bind(txn, FORMAT, &file_name, source_id, id)?;
         txn.add_foreign(StoredForeign {
             source_format: FORMAT.to_owned(),
             source_version: Some(self.schema.clone()),
-            source_id: Some(kept.global_id.clone()),
+            source_id: Some(source_id.to_owned()),
             object: Some(id.as_u128().to_be_bytes().to_vec()),
             record_kind: KIND_ELEMENT.to_owned(),
             data: kept.to_bytes(),
@@ -692,15 +705,56 @@ impl Writer<'_, '_> {
         Ok(id)
     }
 
-    /// The grid line of `g`; `None` when the building already has a grid line of that name (a
-    /// re-import: grid lines keep no `GlobalId`, see `IMPORT_GRID_IDENTITY`).
+    /// The grid line of `g`; `None` when the building already has it. An axis is matched by the
+    /// pair of its grid's `GlobalId` and its tag (an axis has no `GlobalId` of its own), else by
+    /// its label for a line no import made. A matched line stays as the document has it; one
+    /// that lies elsewhere is listed in `Applied::grid_moved`.
     fn grid(&mut self, building: ObjectId, g: &GridPlan) -> Result<Option<ObjectId>> {
         let own = archbuilder_model::names::fold(&g.name);
+        let source =
+            (!g.kept.global_id.is_empty()).then(|| format!("{}#{}", g.kept.global_id, g.name));
+        let base = self.ctx.txn()?.base().clone();
+        let lines = spatial::children(&base, GRID, building);
+        let sources = super::export::grid_sources(&base);
+        let by_pair = (!g.kept.global_id.is_empty())
+            .then(|| {
+                lines.iter().find(|o| {
+                    sources.get(&o.id).is_some_and(|(grid, tag)| {
+                        *grid == g.kept.global_id && tag.eq_ignore_ascii_case(&g.name)
+                    })
+                })
+            })
+            .flatten();
         // The grid lines the document had before this import: a file may repeat a label.
-        if spatial::children(self.ctx.txn()?.base(), GRID, building)
-            .iter()
-            .any(|o| archbuilder_model::names::fold(types::text(&o.values, 0).unwrap_or("")) == own)
-        {
+        let found = by_pair.or_else(|| {
+            lines.iter().find(|o| {
+                !sources.contains_key(&o.id)
+                    && archbuilder_model::names::fold(types::text(&o.values, 0).unwrap_or(""))
+                        == own
+            })
+        });
+        if let Some(line) = found {
+            let same = archbuilder_model::datum::Grid::from_values(&line.values).is_some_and(|d| {
+                let points = d.points();
+                points.len() == g.points.len()
+                    && points
+                        .iter()
+                        .zip(&g.points)
+                        .all(|(a, b)| (a[0] - b[0]).abs() < MOVED && (a[1] - b[1]).abs() < MOVED)
+            });
+            if !same {
+                self.applied.grid_moved.push((
+                    g.kept.class.clone(),
+                    g.kept.global_id.clone(),
+                    g.name.clone(),
+                ));
+            }
+            if let Some(source) = &source
+                && !sources.contains_key(&line.id)
+                && self.grid_keys.insert(source.clone())
+            {
+                self.identify_as(line.id, source, &g.kept)?;
+            }
             return Ok(None);
         }
         let mut v = self.blank(GRID)?;
@@ -723,7 +777,14 @@ impl Writer<'_, '_> {
                 .collect();
             set(&mut v, types::grid::PATH, Value::List(path));
         }
-        self.create(GRID, Some(building), v).map(Some)
+        let id = self.create(GRID, Some(building), v)?;
+        // A tag repeated within one grid is the same pair: only the first keeps the identity.
+        if let Some(source) = &source
+            && self.grid_keys.insert(source.clone())
+        {
+            self.identify_as(id, source, &g.kept)?;
+        }
+        Ok(Some(id))
     }
 
     fn building(&mut self, site: ObjectId, b: &BuildingPlan) -> Result<ObjectId> {
@@ -811,6 +872,7 @@ pub fn apply(
         used: BTreeSet::new(),
         next: BTreeMap::new(),
         claimed: BTreeSet::new(),
+        grid_keys: BTreeSet::new(),
         map,
         project: ObjectId::from_u128(0),
     };
@@ -968,6 +1030,25 @@ pub fn apply(
             outcome: reason.outcome,
             severity: reason.severity,
             source_id: Some(global_id.clone()),
+            record_kind: Some(class.clone()),
+            object_id: None,
+            reason: reason.code.to_owned(),
+            message_id: reason.message_id.to_owned(),
+            arguments,
+        });
+    }
+    for (class, grid, tag) in &w.applied.grid_moved {
+        report.summary.approximated += 1;
+        let mut arguments = BTreeMap::new();
+        arguments.insert(
+            "tag".to_owned(),
+            arc_io_common::loss::Argument::Text(tag.clone()),
+        );
+        let reason = crate::error::reasons::IMPORT_GRID_MOVED;
+        report.items.push(arc_io_common::loss::LossItem {
+            outcome: reason.outcome,
+            severity: reason.severity,
+            source_id: Some(grid.clone()),
             record_kind: Some(class.clone()),
             object_id: None,
             reason: reason.code.to_owned(),

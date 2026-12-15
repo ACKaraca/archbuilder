@@ -714,3 +714,244 @@ fn a_door_that_does_not_fit_its_wall_becomes_a_foreign_element() {
     assert_eq!(window_class["native"], 0);
     assert_eq!(window_class["foreign"], 1);
 }
+
+#[test]
+fn grid_lines_keep_the_identity_of_their_file_grid_through_export_and_reimport() {
+    use archbuilder_model::types;
+    let dir = scratch("grid-identity");
+    std::fs::write(dir.join("fixture.ifc"), fixture()).unwrap();
+    let env = Env::new(&dir);
+    let import = |env: &Env, file: &str| {
+        env.run(
+            "archbuilder.file.import_ifc",
+            json!({"path": dir.join(file).to_str().unwrap()}),
+        )
+        .unwrap()
+        .value
+    };
+    import(&env, "fixture.ifc");
+    // The grid of the file has U axes only; two cross lines drawn here complete it.
+    for (label, start, end) in [
+        ("1", [1.0, -1.0], [1.0, 9.0]),
+        ("2", [5.0, -1.0], [5.0, 9.0]),
+    ] {
+        env.run(
+            "archbuilder.grid.create",
+            json!({"start": start, "end": end, "label": label}),
+        )
+        .unwrap();
+    }
+    assert_eq!(count(&env.document, types::GRID), 4);
+    let target = dir.join("out.ifc");
+    let exported = env
+        .run(
+            "archbuilder.file.export_ifc",
+            json!({"path": target.to_str().unwrap(), "schema": "ifc4x3"}),
+        )
+        .unwrap()
+        .value;
+    assert_eq!(exported["valid"], true);
+    let text = std::fs::read_to_string(&target).unwrap();
+    let source = format!("{:022}", 138);
+    assert!(
+        text.contains(&format!("IFCGRID('{source}'")),
+        "the grid is written with the GlobalId it had in the file"
+    );
+    // Re-importing the export into the same document makes no grid line again, and a fresh
+    // document that reads it writes the same GlobalId.
+    let again = import(&env, "out.ifc");
+    assert_eq!(count(&env.document, types::GRID), 4);
+    assert!(
+        !again["report"]["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|i| i["reason"] == "ab.io.ifc.import_grid_moved")
+    );
+    let other = Env::new(&dir);
+    import(&other, "out.ifc");
+    assert_eq!(count(&other.document, types::GRID), 4);
+    let second = dir.join("second.ifc");
+    other
+        .run(
+            "archbuilder.file.export_ifc",
+            json!({"path": second.to_str().unwrap(), "schema": "ifc4x3"}),
+        )
+        .unwrap();
+    assert!(
+        std::fs::read_to_string(&second)
+            .unwrap()
+            .contains(&format!("IFCGRID('{source}'"))
+    );
+    // An axis with the same grid and tag at another place is reported and the document's line
+    // stays, not skipped in silence.
+    let moved = fixture().replace(
+        "#134=IFCCARTESIANPOINT((6000.,4000.));",
+        "#134=IFCCARTESIANPOINT((6500.,4000.));",
+    );
+    std::fs::write(dir.join("moved.ifc"), moved).unwrap();
+    let report = import(&env, "moved.ifc");
+    assert_eq!(count(&env.document, types::GRID), 4);
+    let items = report["report"]["items"].as_array().unwrap();
+    let hits: Vec<_> = items
+        .iter()
+        .filter(|i| i["reason"] == "ab.io.ifc.import_grid_moved")
+        .collect();
+    assert_eq!(hits.len(), 1, "{items:?}");
+    assert_eq!(hits[0]["arguments"]["tag"], "B");
+}
+
+/// A small model of four walls, a door, a window and a floor.
+fn small_model(env: &Env) {
+    let run = |c: &str, p: Json| env.run(c, p).unwrap().value;
+    run("archbuilder.project.new", json!({}));
+    let corners = [[0.0, 0.0], [6.0, 0.0], [6.0, 4.0], [0.0, 4.0]];
+    let mut walls = Vec::new();
+    for k in 0..4 {
+        let made = run(
+            "archbuilder.wall.create",
+            json!({"start": corners[k], "end": corners[(k + 1) % 4], "height": 2.8}),
+        );
+        walls.push(made["wall"].as_str().unwrap().to_owned());
+    }
+    run(
+        "archbuilder.door.place",
+        json!({"wall": walls[0], "distance": 2.0}),
+    );
+    run(
+        "archbuilder.window.place",
+        json!({"wall": walls[1], "distance": 2.0}),
+    );
+    run(
+        "archbuilder.floor.create",
+        json!({"points": [[0.0, 0.0], [6.0, 0.0], [6.0, 4.0], [0.0, 4.0]]}),
+    );
+}
+
+/// The reader's view of an exported file: whether this build reads it through the IFC4X3 tables.
+fn read_through_fallback(path: &std::path::Path) -> bool {
+    let bytes = std::fs::read(path).unwrap();
+    let output = arc_io_ifc::read(&bytes, &mut arc_io_ifc::ReadOptions::default()).unwrap();
+    output.file.tables_source() == arc_io_ifc::TablesSource::Ifc4x3Fallback
+}
+
+fn has_reason(report: &Json, reason: &str) -> bool {
+    report["report"]["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|i| i["reason"] == reason)
+}
+
+#[test]
+fn an_ifc4_export_is_imported_through_the_ifc4x3_tables_with_a_loss_item() {
+    let dir = scratch("ifc4-round-trip");
+    let env = Env::new(&dir);
+    small_model(&env);
+    let target = dir.join("ifc4.ifc");
+    // The default schema of the export is IFC4.
+    let exported = env
+        .run(
+            "archbuilder.file.export_ifc",
+            json!({"path": target.to_str().unwrap()}),
+        )
+        .unwrap()
+        .value;
+    assert_eq!(exported["valid"], true, "{}", exported["report"]);
+    let fallback = read_through_fallback(&target);
+    let other = Env::new(&dir);
+    let imported = other
+        .run(
+            "archbuilder.file.import_ifc",
+            json!({"path": target.to_str().unwrap()}),
+        )
+        .unwrap()
+        .value;
+    // Without the file's own tables the import reads it through IFC4X3 and says so; a build
+    // with them reads it as before and reports nothing of the kind.
+    assert_eq!(
+        has_reason(&imported, "ab.io.ifc.import_schema_fallback"),
+        fallback
+    );
+    assert_eq!(count(&other.document, archbuilder_model::types::WALL), 4);
+    assert_eq!(count(&other.document, archbuilder_model::types::DOOR), 1);
+    assert_eq!(count(&other.document, archbuilder_model::types::WINDOW), 1);
+    assert_eq!(count(&other.document, archbuilder_model::types::FLOOR), 1);
+}
+
+#[test]
+fn an_ifc2x3_export_is_refused_by_a_build_without_its_tables() {
+    let dir = scratch("ifc2x3-export");
+    let env = Env::new(&dir);
+    small_model(&env);
+    let target = dir.join("ifc2x3.ifc");
+    let result = env.run(
+        "archbuilder.file.export_ifc",
+        json!({"path": target.to_str().unwrap(), "schema": "ifc2x3"}),
+    );
+    // The writer needs the IFC2X3 tables of the build; without them it refuses and writes nothing.
+    match result {
+        Err(e) => {
+            assert_eq!(e.code(), "io.ifc.write_schema_unavailable");
+            assert!(!target.exists());
+        }
+        Ok(out) => assert_eq!(out.value["valid"], true),
+    }
+}
+
+/// The spatial structure of an IFC2X3 file: a project, its site, a building and a storey, with
+/// no products. The attributes are those IFC2X3 declares.
+const IFC2X3_STRUCTURE: &str = "ISO-10303-21;
+HEADER;
+FILE_DESCRIPTION(('ViewDefinition [CoordinationView]'),'2;1');
+FILE_NAME('structure.ifc','2026-01-01T00:00:00',(''),(''),'test','test','');
+FILE_SCHEMA(('IFC2X3'));
+ENDSEC;
+DATA;
+#1=IFCPROJECT('0000000000000000000001',$,'Project',$,$,$,$,$,$);
+#2=IFCSITE('0000000000000000000002',$,'Site',$,$,$,$,$,.ELEMENT.,$,$,$,$,$);
+#3=IFCBUILDING('0000000000000000000003',$,'Building',$,$,$,$,$,.ELEMENT.,$,$,$);
+#4=IFCBUILDINGSTOREY('0000000000000000000004',$,'Storey',$,$,$,$,$,.ELEMENT.,0.);
+#5=IFCRELAGGREGATES('0000000000000000000005',$,$,$,#1,(#2));
+#6=IFCRELAGGREGATES('0000000000000000000006',$,$,$,#2,(#3));
+#7=IFCRELAGGREGATES('0000000000000000000007',$,$,$,#3,(#4));
+#8=IFCBUILDINGELEMENTPROXY('0000000000000000000008',$,'Proxy',$,$,$,$,$,$);
+#9=IFCRELCONTAINEDINSPATIALSTRUCTURE('0000000000000000000009',$,$,$,(#8),#4);
+ENDSEC;
+END-ISO-10303-21;
+";
+
+#[test]
+fn an_ifc2x3_structure_is_imported_through_the_ifc4x3_tables() {
+    let dir = scratch("ifc2x3-structure");
+    std::fs::write(dir.join("structure.ifc"), IFC2X3_STRUCTURE).unwrap();
+    let env = Env::new(&dir);
+    let path = dir.join("structure.ifc");
+    let imported = env
+        .run(
+            "archbuilder.file.import_ifc",
+            json!({"path": path.to_str().unwrap()}),
+        )
+        .unwrap()
+        .value;
+    assert_eq!(imported["schema"], "IFC2X3");
+    assert_eq!(imported["buildings"], 1);
+    assert_eq!(imported["storeys"], 1);
+    assert_eq!(count(&env.document, archbuilder_model::types::STOREY), 1);
+    // The proxy is kept as a foreign element, never read as a native one.
+    assert_eq!(imported["products"], 1);
+    assert_eq!(imported["native"], 0);
+    assert_eq!(imported["foreign"], 1);
+    let fallback = {
+        let output = arc_io_ifc::read(
+            IFC2X3_STRUCTURE.as_bytes(),
+            &mut arc_io_ifc::ReadOptions::default(),
+        )
+        .unwrap();
+        output.file.tables_source() == arc_io_ifc::TablesSource::Ifc4x3Fallback
+    };
+    assert_eq!(
+        has_reason(&imported, "ab.io.ifc.import_schema_fallback"),
+        fallback
+    );
+}

@@ -31,13 +31,16 @@ use std::path::Path;
 
 use arc_base::{Error, Result};
 use arc_command::{CommandSpec, Context, Permission, Registry};
+use arc_io_common::loss::LossLog;
+use arc_io_ifc::TablesSource;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
+pub(crate) use apply::decode_global_id;
 use map::MapOptions;
 use read::open;
 
-use crate::error::codes;
+use crate::error::{codes, reasons};
 
 /// The identifier of the import command.
 pub const IMPORT_IFC: &str = "archbuilder.file.import_ifc";
@@ -133,8 +136,11 @@ pub fn import_bytes(
             e
         }
     })?;
-    // Without the tables of the file's schema the views are empty and nothing would be mapped.
-    if source.file.tables().is_none() {
+    // Without any tables the views are empty and nothing would be mapped. The tables of IFC4X3
+    // stand in for IFC4 and IFC2X3 in a build without their own; the reader then reports the
+    // records it could not map, and the import adds the fallback item below.
+    let source_tables = source.file.tables_source();
+    if source_tables == TablesSource::Absent {
         return Err(Error::new(codes::IMPORT_TABLES_MISSING)
             .with_arg("schema", source.file.schema.identifier().to_owned()));
     }
@@ -153,6 +159,12 @@ pub fn import_bytes(
     ctx.checkpoint()?;
     let mut report = plan.report.clone();
     report.header.file_name = Some(file.to_owned());
+    if source_tables == TablesSource::Ifc4x3Fallback {
+        let mut log = LossLog::bounded();
+        log.add(reasons::IMPORT_SCHEMA_FALLBACK, "IFC", None, 1);
+        let header = report.header.clone();
+        read::merge(&mut report, log.finish(header));
+    }
     let original = (keep_source && bytes.len() <= MAX_KEPT_SOURCE).then_some(bytes);
     let applied = apply::apply(ctx, &plan, file, original, &mut report)?;
     let report_json = serde_json::to_value(&report)

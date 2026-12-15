@@ -1818,20 +1818,7 @@ pub fn regions(walls: &[(ObjectId, Wall)]) -> Option<Vec<WallRegion>> {
         if at != start {
             continue;
         }
-        // Dead-end spurs walk out and back: drop each piece followed by its reverse.
-        let mut stack: Vec<usize> = Vec::new();
-        for &k in &cycle {
-            match stack.last() {
-                Some(&top)
-                    if pieces[top].from == pieces[k].to
-                        && pieces[top].to == pieces[k].from
-                        && pieces[top].wall == pieces[k].wall =>
-                {
-                    stack.pop();
-                }
-                _ => stack.push(k),
-            }
-        }
+        let stack = without_spurs(&cycle, &pieces);
         if stack.len() < 3 {
             continue;
         }
@@ -1861,6 +1848,33 @@ pub fn regions(walls: &[(ObjectId, Wall)]) -> Option<Vec<WallRegion>> {
     }
     nest(&mut found);
     Some(found)
+}
+
+/// `cycle` (indices of `pieces`, a closed walk) without its dead-end spurs, which walk out and
+/// back: each piece followed by its reverse is dropped. The walk is closed, so a spur that
+/// straddles its start (the walk began on the spur) leaves its out piece first and its back piece
+/// last: those go too.
+fn without_spurs(cycle: &[usize], pieces: &[Piece]) -> Vec<usize> {
+    let back = |a: usize, b: usize| {
+        pieces[a].from == pieces[b].to
+            && pieces[a].to == pieces[b].from
+            && pieces[a].wall == pieces[b].wall
+    };
+    let mut stack: Vec<usize> = Vec::new();
+    for &k in cycle {
+        match stack.last() {
+            Some(&top) if back(top, k) => {
+                stack.pop();
+            }
+            _ => stack.push(k),
+        }
+    }
+    let (mut lo, mut hi) = (0, stack.len());
+    while hi - lo >= 2 && back(stack[lo], stack[hi - 1]) {
+        lo += 1;
+        hi -= 1;
+    }
+    stack[lo..hi].to_vec()
 }
 
 /// Gives each region the regions directly inside it as holes. A region is inside another when all

@@ -244,6 +244,31 @@ fn merge_qtos(into: &mut Vec<QuantitySet>, set: QuantitySet) {
     into.push(set);
 }
 
+/// The `GlobalId` of the source grid and the tag of each grid line an import made, by line.
+pub(crate) fn grid_sources(snapshot: &Snapshot) -> HashMap<ObjectId, (String, String)> {
+    let mut out = HashMap::new();
+    for row in snapshot.foreign_rows() {
+        if row.source_format != FORMAT || row.record_kind != KIND_ELEMENT {
+            continue;
+        }
+        let (Some(bytes), Some(data)) = (
+            row.object
+                .as_deref()
+                .and_then(|b| <[u8; 16]>::try_from(b).ok()),
+            Kept::from_bytes(&row.data),
+        ) else {
+            continue;
+        };
+        if data.class == "IfcGridAxis" {
+            out.insert(
+                ObjectId::from_u128(u128::from_be_bytes(bytes)),
+                (data.global_id, data.tag.unwrap_or_default()),
+            );
+        }
+    }
+    out
+}
+
 impl Hooks {
     /// The kept data of the objects of `snapshot`.
     pub(crate) fn of(snapshot: &Snapshot) -> Self {
@@ -504,11 +529,21 @@ impl Hooks {
     }
 }
 
+/// The tables of the output's own schema. A build without them reads the IFC4X3 stand-in for an
+/// IFC4 output, which must not decide what the writer writes.
+fn own_tables(file: &IfcFile) -> Option<&'static arc_io_ifc::schema::SchemaTables> {
+    if file.tables_source() == arc_io_ifc::TablesSource::Own {
+        file.tables()
+    } else {
+        None
+    }
+}
+
 /// The class a foreign element is written as, in upper case, and whether it is the proxy standing
 /// in for a class the output schema does not have.
 fn target_class(file: &IfcFile, wanted: &str) -> (String, bool) {
     let proxy = "IFCBUILDINGELEMENTPROXY".to_owned();
-    let Some(tables) = file.tables() else {
+    let Some(tables) = own_tables(file) else {
         return (wanted.to_owned(), false);
     };
     match (
@@ -542,7 +577,7 @@ fn class_parameters(file: &IfcFile, stand_in: &Record, class: &str, out: &Out) -
     {
         *slot = Parameter::Text(description.clone());
     }
-    let Some(tables) = file.tables() else {
+    let Some(tables) = own_tables(file) else {
         return parameters;
     };
     let Some(entity) = tables.entity_index(class) else {

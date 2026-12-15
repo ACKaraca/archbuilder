@@ -15,22 +15,22 @@ publish = false
 # Third-party versions follow the arc-core lock; every crate listed must also appear in
 # xtask/layers.toml.
 [workspace.dependencies]
-arc-base = { git = "https://github.com/ACKaraca/arc-core", rev = "df2157c27384683ef8b196de57c911258eea4f87" }
-arc-geom = { git = "https://github.com/ACKaraca/arc-core", rev = "df2157c27384683ef8b196de57c911258eea4f87" }
-arc-mesh = { git = "https://github.com/ACKaraca/arc-core", rev = "df2157c27384683ef8b196de57c911258eea4f87" }
-arc-doc = { git = "https://github.com/ACKaraca/arc-core", rev = "df2157c27384683ef8b196de57c911258eea4f87" }
-arc-draft = { git = "https://github.com/ACKaraca/arc-core", rev = "df2157c27384683ef8b196de57c911258eea4f87" }
-arc-view = { git = "https://github.com/ACKaraca/arc-core", rev = "df2157c27384683ef8b196de57c911258eea4f87" }
-arc-command = { git = "https://github.com/ACKaraca/arc-core", rev = "df2157c27384683ef8b196de57c911258eea4f87" }
-arc-app = { git = "https://github.com/ACKaraca/arc-core", rev = "df2157c27384683ef8b196de57c911258eea4f87" }
-arc-gpu = { git = "https://github.com/ACKaraca/arc-core", rev = "df2157c27384683ef8b196de57c911258eea4f87" }
-arc-ui = { git = "https://github.com/ACKaraca/arc-core", rev = "df2157c27384683ef8b196de57c911258eea4f87" }
-arc-io-common = { git = "https://github.com/ACKaraca/arc-core", rev = "df2157c27384683ef8b196de57c911258eea4f87" }
-arc-io-ifc = { git = "https://github.com/ACKaraca/arc-core", rev = "df2157c27384683ef8b196de57c911258eea4f87" }
-arc-io-mesh = { git = "https://github.com/ACKaraca/arc-core", rev = "df2157c27384683ef8b196de57c911258eea4f87" }
+arc-base = { git = "https://github.com/ACKaraca/arc-core", rev = "c8a4433a1f6fd478c49623aafeb5995d4f221fd4" }
+arc-geom = { git = "https://github.com/ACKaraca/arc-core", rev = "c8a4433a1f6fd478c49623aafeb5995d4f221fd4" }
+arc-mesh = { git = "https://github.com/ACKaraca/arc-core", rev = "c8a4433a1f6fd478c49623aafeb5995d4f221fd4" }
+arc-doc = { git = "https://github.com/ACKaraca/arc-core", rev = "c8a4433a1f6fd478c49623aafeb5995d4f221fd4" }
+arc-draft = { git = "https://github.com/ACKaraca/arc-core", rev = "c8a4433a1f6fd478c49623aafeb5995d4f221fd4" }
+arc-view = { git = "https://github.com/ACKaraca/arc-core", rev = "c8a4433a1f6fd478c49623aafeb5995d4f221fd4" }
+arc-command = { git = "https://github.com/ACKaraca/arc-core", rev = "c8a4433a1f6fd478c49623aafeb5995d4f221fd4" }
+arc-app = { git = "https://github.com/ACKaraca/arc-core", rev = "c8a4433a1f6fd478c49623aafeb5995d4f221fd4" }
+arc-gpu = { git = "https://github.com/ACKaraca/arc-core", rev = "c8a4433a1f6fd478c49623aafeb5995d4f221fd4" }
+arc-ui = { git = "https://github.com/ACKaraca/arc-core", rev = "c8a4433a1f6fd478c49623aafeb5995d4f221fd4" }
+arc-io-common = { git = "https://github.com/ACKaraca/arc-core", rev = "c8a4433a1f6fd478c49623aafeb5995d4f221fd4" }
+arc-io-ifc = { git = "https://github.com/ACKaraca/arc-core", rev = "c8a4433a1f6fd478c49623aafeb5995d4f221fd4" }
+arc-io-mesh = { git = "https://github.com/ACKaraca/arc-core", rev = "c8a4433a1f6fd478c49623aafeb5995d4f221fd4" }
 # The expression engine of parameters, document variables and families (ADR 0009); only
 # archbuilder-model depends on it.
-arc-solve = { git = "https://github.com/ACKaraca/arc-core", rev = "df2157c27384683ef8b196de57c911258eea4f87" }
+arc-solve = { git = "https://github.com/ACKaraca/arc-core", rev = "c8a4433a1f6fd478c49623aafeb5995d4f221fd4" }
 
 # Formats the names of the default element types from the message catalogs.
 fluent-bundle = { version = "0.16.0", default-features = false }

@@ -179,9 +179,11 @@ pub(crate) fn validate(
                     .insert("name".to_owned(), Argument::Text(id.clone()));
                 found.push(duplicate);
             }
-            // Conformance needs the schema tables, which a build may not have: then it is not
-            // checked, and nothing is reported for it.
+            // Conformance needs the schema tables of the output's own schema, which a build may
+            // not have. The IFC4X3 stand-in is not a check of IFC4, so it is not used: then
+            // conformance is not checked, and nothing is reported for it.
             if let Ok(checked) = file.conformance(&limits, cancel)
+                && checked.source == arc_io_ifc::TablesSource::Own
                 && checked.schema.is_some()
             {
                 conformance = checked.schema;

@@ -27,3 +27,4 @@ This map lists every document in the repository with one line on its purpose.
 ## Engineering
 
 - [engineering/acceptance-runbook.md](engineering/acceptance-runbook.md) — per workflow step: headless, window, tool or blocked; how a result is measured and recorded.
+- [engineering/manual-test-guide.md](engineering/manual-test-guide.md) — step-by-step manual tests of the window, the CLI and IFC round trips, known limitations, how to record results.

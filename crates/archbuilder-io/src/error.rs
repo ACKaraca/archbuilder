@@ -40,8 +40,8 @@ pub mod codes {
         category: Category::InvalidInput,
         message_id: "ab-io-import-unreadable",
     };
-    /// The build has no schema tables for the schema of the file: the import cannot read its
-    /// objects.
+    /// The build has no schema tables for the schema of the file, not even those of IFC4X3 that
+    /// stand in for IFC4 and IFC2X3: the import cannot read its objects.
     pub const IMPORT_TABLES_MISSING: ErrorCode = ErrorCode {
         code: "ab.io.import_tables_missing",
         category: Category::Unsupported,
@@ -433,13 +433,21 @@ pub mod reasons {
         severity: Severity::Info,
         message_id: "ab-io-loss-import-insert-regenerated",
     };
-    /// A grid of the file: the model's grid lines are separate objects and the export writes one
-    /// grid for the building, so the `GlobalId` of the file's grid is not kept.
-    pub const IMPORT_GRID_IDENTITY: Reason = Reason {
-        code: "ab.io.ifc.import_grid_identity",
+    /// A grid axis of the file matches a grid line of the document by its grid's `GlobalId` and
+    /// its tag, but lies elsewhere: the document's line is kept as it is.
+    pub const IMPORT_GRID_MOVED: Reason = Reason {
+        code: "ab.io.ifc.import_grid_moved",
         outcome: Outcome::Approximated,
-        severity: Severity::Info,
-        message_id: "ab-io-loss-import-grid-identity",
+        severity: Severity::Warning,
+        message_id: "ab-io-loss-import-grid-moved",
+    };
+    /// The file was read through the IFC4X3 tables, which stand in for its own schema in a build
+    /// without them. Records that could not be mapped are listed beside this item.
+    pub const IMPORT_SCHEMA_FALLBACK: Reason = Reason {
+        code: "ab.io.ifc.import_schema_fallback",
+        outcome: Outcome::Approximated,
+        severity: Severity::Warning,
+        message_id: "ab-io-loss-import-schema-fallback",
     };
     /// A product the document already has, matched by its identifier and not imported again.
     pub const IMPORT_MATCHED: Reason = Reason {
