@@ -327,54 +327,77 @@ pub fn view_of(snapshot: &arc_doc::Snapshot, viewport: ObjectId) -> Option<Objec
 /// # Errors
 /// `cmd.duplicate` when an identifier is already registered.
 pub fn register(registry: &mut Registry) -> Result<()> {
-    macro_rules! command {
-        ($id:expr, $label:literal, $description:literal, $handler:expr) => {
-            registry.register(CommandSpec::new(
-                $id,
-                MessageId { message_id: $label }.message_id,
-                MessageId {
-                    message_id: $description,
-                }
-                .message_id,
-                $handler,
-            ))?
-        };
-    }
-    command!(
+    registry.register(CommandSpec::new(
         SHEET_CREATE,
-        "ab-cmd-sheet-create-label",
-        "ab-cmd-sheet-create-description",
-        make
-    );
-    command!(
+        MessageId {
+            message_id: "ab-cmd-sheet-create-label",
+        }
+        .message_id,
+        MessageId {
+            message_id: "ab-cmd-sheet-create-description",
+        }
+        .message_id,
+        make,
+    ))?;
+    registry.register(CommandSpec::new(
         SHEET_SET,
-        "ab-cmd-sheet-set-label",
-        "ab-cmd-sheet-set-description",
-        set
-    );
-    command!(
+        MessageId {
+            message_id: "ab-cmd-sheet-set-label",
+        }
+        .message_id,
+        MessageId {
+            message_id: "ab-cmd-sheet-set-description",
+        }
+        .message_id,
+        set,
+    ))?;
+    registry.register(CommandSpec::new(
         SHEET_DELETE,
-        "ab-cmd-sheet-delete-label",
-        "ab-cmd-sheet-delete-description",
-        delete
-    );
-    command!(
+        MessageId {
+            message_id: "ab-cmd-sheet-delete-label",
+        }
+        .message_id,
+        MessageId {
+            message_id: "ab-cmd-sheet-delete-description",
+        }
+        .message_id,
+        delete,
+    ))?;
+    registry.register(CommandSpec::new(
         SHEET_PLACE_VIEW,
-        "ab-cmd-sheet-place-view-label",
-        "ab-cmd-sheet-place-view-description",
-        place_view
-    );
-    command!(
+        MessageId {
+            message_id: "ab-cmd-sheet-place-view-label",
+        }
+        .message_id,
+        MessageId {
+            message_id: "ab-cmd-sheet-place-view-description",
+        }
+        .message_id,
+        place_view,
+    ))?;
+    registry.register(CommandSpec::new(
         SHEET_SET_VIEW,
-        "ab-cmd-sheet-set-view-label",
-        "ab-cmd-sheet-set-view-description",
-        set_view
-    );
-    command!(
+        MessageId {
+            message_id: "ab-cmd-sheet-set-view-label",
+        }
+        .message_id,
+        MessageId {
+            message_id: "ab-cmd-sheet-set-view-description",
+        }
+        .message_id,
+        set_view,
+    ))?;
+    registry.register(CommandSpec::new(
         SHEET_REMOVE_VIEW,
-        "ab-cmd-sheet-remove-view-label",
-        "ab-cmd-sheet-remove-view-description",
-        remove_view
-    );
+        MessageId {
+            message_id: "ab-cmd-sheet-remove-view-label",
+        }
+        .message_id,
+        MessageId {
+            message_id: "ab-cmd-sheet-remove-view-description",
+        }
+        .message_id,
+        remove_view,
+    ))?;
     Ok(())
 }
