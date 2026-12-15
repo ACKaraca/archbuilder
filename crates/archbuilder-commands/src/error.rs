@@ -393,4 +393,16 @@ pub mod codes {
         category: Category::NotFound,
         message_id: "ab-cmd-set-unknown",
     };
+    /// A sheet size asks for an ISO paper that is not A0 to A4.
+    pub const SHEET_PAPER: ErrorCode = ErrorCode {
+        code: "ab.cmd.sheet_paper",
+        category: Category::InvalidInput,
+        message_id: "ab-cmd-sheet-paper",
+    };
+    /// A sheet size is not a width and a height within the range of sheets.
+    pub const SHEET_SIZE_INVALID: ErrorCode = ErrorCode {
+        code: "ab.cmd.sheet_size_invalid",
+        category: Category::InvalidInput,
+        message_id: "ab-cmd-sheet-size-invalid",
+    };
 }

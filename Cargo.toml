@@ -19,7 +19,8 @@ arc-base = { git = "https://github.com/ACKaraca/arc-core", rev = "c8a4433a1f6fd4
 arc-geom = { git = "https://github.com/ACKaraca/arc-core", rev = "c8a4433a1f6fd478c49623aafeb5995d4f221fd4" }
 arc-mesh = { git = "https://github.com/ACKaraca/arc-core", rev = "c8a4433a1f6fd478c49623aafeb5995d4f221fd4" }
 arc-doc = { git = "https://github.com/ACKaraca/arc-core", rev = "c8a4433a1f6fd478c49623aafeb5995d4f221fd4" }
-arc-draft = { git = "https://github.com/ACKaraca/arc-core", rev = "c8a4433a1f6fd478c49623aafeb5995d4f221fd4" }
+# `outline-text`: Noto Sans outlines for the text of sheets (Turkish characters, embedded in the PDF).
+arc-draft = { git = "https://github.com/ACKaraca/arc-core", rev = "c8a4433a1f6fd478c49623aafeb5995d4f221fd4", features = ["outline-text"] }
 arc-view = { git = "https://github.com/ACKaraca/arc-core", rev = "c8a4433a1f6fd478c49623aafeb5995d4f221fd4" }
 arc-command = { git = "https://github.com/ACKaraca/arc-core", rev = "c8a4433a1f6fd478c49623aafeb5995d4f221fd4" }
 arc-app = { git = "https://github.com/ACKaraca/arc-core", rev = "c8a4433a1f6fd478c49623aafeb5995d4f221fd4" }
@@ -28,6 +29,7 @@ arc-ui = { git = "https://github.com/ACKaraca/arc-core", rev = "c8a4433a1f6fd478
 arc-io-common = { git = "https://github.com/ACKaraca/arc-core", rev = "c8a4433a1f6fd478c49623aafeb5995d4f221fd4" }
 arc-io-ifc = { git = "https://github.com/ACKaraca/arc-core", rev = "c8a4433a1f6fd478c49623aafeb5995d4f221fd4" }
 arc-io-mesh = { git = "https://github.com/ACKaraca/arc-core", rev = "c8a4433a1f6fd478c49623aafeb5995d4f221fd4" }
+arc-io-pdf = { git = "https://github.com/ACKaraca/arc-core", rev = "c8a4433a1f6fd478c49623aafeb5995d4f221fd4" }
 # The expression engine of parameters, document variables and families (ADR 0009); only
 # archbuilder-model depends on it.
 arc-solve = { git = "https://github.com/ACKaraca/arc-core", rev = "c8a4433a1f6fd478c49623aafeb5995d4f221fd4" }

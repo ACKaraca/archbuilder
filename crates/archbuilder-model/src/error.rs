@@ -751,4 +751,16 @@ pub mod codes {
         category: Category::Conflict,
         message_id: "ab-family-evaluation-failed",
     };
+    /// A viewport shows a view that has no 2D drawing (a 3D view).
+    pub const VIEWPORT_VIEW_KIND: ErrorCode = ErrorCode {
+        code: "ab.model.viewport_view_kind",
+        category: Category::InvalidInput,
+        message_id: "ab-model-viewport-view-kind",
+    };
+    /// A view is placed on two sheets, or twice on one: a view appears in one viewport.
+    pub const VIEW_ON_TWO_SHEETS: ErrorCode = ErrorCode {
+        code: "ab.model.view_on_two_sheets",
+        category: Category::Conflict,
+        message_id: "ab-model-view-on-two-sheets",
+    };
 }

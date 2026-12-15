@@ -17,6 +17,8 @@ arc-io-common = { workspace = true }
 arc-io-ifc = { workspace = true }
 archbuilder-commands = { path = "../archbuilder-commands" }
 arc-io-mesh = { workspace = true }
+arc-io-pdf = { workspace = true }
+arc-draft = { workspace = true }
 arc-mesh = { workspace = true }
 archbuilder-model = { path = "../archbuilder-model" }
 schemars = { workspace = true }

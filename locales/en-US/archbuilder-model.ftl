@@ -136,3 +136,5 @@ ab-health-reference-dangling = The "{ $field }" reference of "{ $name }" names {
 ab-health-type-unknown = "{ $name }" is of the type "{ $type }", which this application does not know. Its content is kept unread.
 ab-health-schema-unknown = "{ $name }" was written with version { $version } of "{ $type }", which this application does not know. Its content is kept unread.
 ab-health-schema-ahead = "{ $name }" was written with a newer version of "{ $type }" (version { $version }). This application reads the fields it knows and keeps the rest.
+ab-model-viewport-view-kind = A viewport shows a plan view, a section or an elevation; a 3D view has no drawing on paper.
+ab-model-view-on-two-sheets = This view is already placed on a sheet. A view appears in one viewport only.

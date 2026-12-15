@@ -40,6 +40,16 @@ pub const PLAN_VIEW: &str = "archbuilder.plan_view";
 /// (see [`crate::model_view`]).
 pub const MODEL_VIEW: &str = "archbuilder.model_view";
 
+/// The type key of a sheet: a sheet of paper in millimeters with a number and a name, owned by the
+/// project (see [`crate::sheet`]).
+pub const SHEET: &str = "archbuilder.sheet";
+/// The type key of a viewport: a plan, section or elevation view placed on a sheet, owned by the
+/// sheet.
+pub const SHEET_VIEWPORT: &str = "archbuilder.sheet_viewport";
+/// The type key of a publication record: the document revision one publication froze, owned by the
+/// project.
+pub const PUBLICATION: &str = "archbuilder.publication";
+
 /// The type key of a selection set: a named list of elements, owned by the project.
 pub const SELECTION_SET: &str = "archbuilder.selection_set";
 
@@ -258,7 +268,10 @@ pub fn is_storey_element(key: &str) -> bool {
 }
 
 /// Every type key of the model, from the root down.
-pub const KEYS: [&str; 46] = [
+pub const KEYS: [&str; 49] = [
+    SHEET,
+    SHEET_VIEWPORT,
+    PUBLICATION,
     FOREIGN_ELEMENT,
     FAMILY,
     FAMILY_TYPE,
@@ -932,6 +945,55 @@ pub mod model_view {
     /// Whether components are drawn; appended in schema 1.1 after the other fields.
     pub const SHOW_COMPONENTS: usize = 40;
 }
+
+/// Field positions of `archbuilder.sheet`.
+pub mod sheet {
+    /// The sheet number, unique in the project (`A-101`).
+    pub const NUMBER: usize = 0;
+    /// The sheet name (`Ground floor plan`).
+    pub const NAME: usize = 1;
+    /// The name of the paper size (`A1`, or `Custom`); the width and height are the authority.
+    pub const PAPER: usize = 2;
+    /// The width of the sheet in millimeters.
+    pub const WIDTH: usize = 3;
+    /// The height of the sheet in millimeters.
+    pub const HEIGHT: usize = 4;
+    /// The sheet date, `YYYY-MM-DD`; the title block takes the project's issue date without it.
+    pub const DATE: usize = 5;
+}
+
+/// Field positions of `archbuilder.sheet_viewport`.
+pub mod sheet_viewport {
+    /// The plan, section or elevation view shown.
+    pub const VIEW: usize = 0;
+    /// The x on the sheet, in millimeters, of the center of the drawn extent.
+    pub const X: usize = 1;
+    /// The y on the sheet, in millimeters, of the center of the drawn extent.
+    pub const Y: usize = 2;
+    /// The title under the drawing; the view's name without it.
+    pub const TITLE: usize = 3;
+    /// The order of placing on the sheet; the detail number is its rank.
+    pub const ORDER: usize = 4;
+}
+
+/// Field positions of `archbuilder.publication`.
+pub mod publication {
+    /// The name of the file written.
+    pub const FILE: usize = 0;
+    /// The document revision the publication froze.
+    pub const REVISION: usize = 1;
+    /// The date of the publication, `YYYY-MM-DD`.
+    pub const DATE: usize = 2;
+    /// The numbers of the sheets published, separated by `; `.
+    pub const SHEETS: usize = 3;
+    /// The BLAKE3 checksum of the file, in hexadecimal.
+    pub const CHECKSUM: usize = 4;
+}
+
+/// The most sheets a document holds that are read.
+pub const MAX_SHEETS: usize = 10_000;
+/// The range of a sheet's width and height, in millimeters.
+pub const SHEET_SIZE_RANGE: (f64, f64) = (50.0, 5000.0);
 
 /// Field positions of `archbuilder.selection_set`.
 pub mod selection_set {
@@ -1819,6 +1881,9 @@ pub fn register(registry: &mut TypeRegistry) -> Result<()> {
     for (key, fields) in [
         (FOREIGN_ELEMENT, foreign_element_fields()),
         (PLAN_VIEW, plan_view_fields()),
+        (SHEET, sheet_fields()),
+        (SHEET_VIEWPORT, sheet_viewport_fields()),
+        (PUBLICATION, publication_fields()),
         (SELECTION_SET, selection_set_fields()),
         (VARIABLE, crate::variable::fields()),
         (FAMILY, family_fields()),
@@ -2170,6 +2235,60 @@ fn selection_set_fields() -> Vec<FieldDecl> {
         })
         .optional()
         .in_aspect("data"),
+    ]
+}
+
+fn sheet_fields() -> Vec<FieldDecl> {
+    let size = |name: &str| {
+        FieldDecl::new(name, ValueType::F64)
+            .with_bound(real(SHEET_SIZE_RANGE))
+            .in_aspect("geometry")
+    };
+    vec![
+        FieldDecl::new("number", ValueType::String)
+            .with_bound(Bound::Length { max: 64 })
+            .in_aspect("identity"),
+        text_field("name", NAME_BYTES),
+        text_field("paper", 64),
+        size("width"),
+        size("height"),
+        text_field("date", 10),
+    ]
+}
+
+fn sheet_viewport_fields() -> Vec<FieldDecl> {
+    let mut view = reference_to(PLAN_VIEW);
+    view.targets = [PLAN_VIEW, MODEL_VIEW]
+        .iter()
+        .filter_map(|k| TypeKey::new(*k).ok())
+        .collect();
+    // A view that is gone takes its viewport with it.
+    view.rule.on_delete = OnDelete::Cascade;
+    let position = |name: &str| {
+        FieldDecl::new(name, ValueType::F64)
+            .with_bound(real((-100_000.0, 100_000.0)))
+            .in_aspect("geometry")
+    };
+    vec![
+        FieldDecl::new("view", ValueType::Reference(view)).in_aspect("data"),
+        position("x"),
+        position("y"),
+        text_field("title", NAME_BYTES),
+        FieldDecl::new("order", ValueType::I64)
+            .with_default(Value::I64(0))
+            .in_aspect("data"),
+    ]
+}
+
+fn publication_fields() -> Vec<FieldDecl> {
+    vec![
+        FieldDecl::new("file", ValueType::String)
+            .with_bound(Bound::Length { max: NAME_BYTES })
+            .in_aspect("identity"),
+        FieldDecl::new("revision", ValueType::I64).in_aspect("data"),
+        text_field("date", 10),
+        text_field("sheets", 4096),
+        text_field("checksum", 128),
     ]
 }
 
