@@ -44,14 +44,11 @@ use serde::{Deserialize, Serialize};
 use crate::error::codes;
 use crate::time::iso8601;
 
-/// The distance of the sheet border from the edge of the paper, in millimeters.
-pub const BORDER: f64 = 10.0;
+pub use archbuilder_model::sheet_layout::BORDER;
 /// The width of the title block, in millimeters (less on a narrow sheet).
 pub(crate) const BLOCK_WIDTH: f64 = 180.0;
 /// The height of the title block, in millimeters.
 pub(crate) const BLOCK_HEIGHT: f64 = 36.0;
-/// The most characters of a title block value; longer text is cut (the block has no room).
-const MAX_VALUE_CHARS: usize = 48;
 
 /// The options of [`publish_pdf`].
 #[derive(Debug, Clone)]
@@ -309,9 +306,7 @@ pub(crate) fn text_block(
     Ok(items)
 }
 
-pub(crate) fn cut(text: &str) -> String {
-    text.chars().take(MAX_VALUE_CHARS).collect()
-}
+pub(crate) use archbuilder_model::sheet_layout::cut;
 
 /// The title block: the project information and the number, name and date of the sheet.
 fn title_block(
@@ -478,6 +473,25 @@ pub(crate) fn view_items(
             Ok(None) => {}
             Err(_) => failed.push(p.source),
         }
+    }
+    // The level heads and grid labels of a section or elevation, as texts.
+    let unit = spatial::unit_settings(snapshot);
+    for t in &drawing.texts {
+        let at = to_sheet.transform_point(&Point2::new(t.at[0], t.at[1]));
+        let (halign, valign) = if t.centered {
+            (HAlign::Center, VAlign::Middle)
+        } else {
+            (HAlign::Left, VAlign::Baseline)
+        };
+        items.extend(text_block(
+            fonts,
+            t.source,
+            &t.text(unit, separator),
+            t.height * k,
+            (shift(at.x, at.y), halign, valign),
+            ink(0.0, 0.1),
+            notes,
+        )?);
     }
     if spatial::type_of(snapshot, view.id).as_deref() == Some(types::PLAN_VIEW) {
         items.extend(annotation_items(

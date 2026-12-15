@@ -455,3 +455,47 @@ fn the_preview_has_the_texts_fills_and_movable_parts_of_a_sheet() {
         .unwrap();
     assert!(bar.rect[0] < 300.0 && bar.rect[2] > 300.0 && bar.rect[1] >= 49.0);
 }
+
+#[test]
+fn a_section_on_a_sheet_prints_a_head_for_every_level_in_the_project_language() {
+    use archbuilder_io::publish::preview;
+    let (env, _) = plan_set();
+    let section = env.run(
+        "archbuilder.view.create_section",
+        json!({"start": [-1.0, 1.0], "end": [11.0, 1.0], "name": "Section A"}),
+    )["view"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let sheet_object = sheet::sheets(&env.document.snapshot())[0].id;
+    env.run(
+        "archbuilder.sheet.place_view",
+        json!({"sheet": sheet_id(&env), "view": section, "x": 400.0, "y": 300.0}),
+    );
+    let s = env.document.snapshot();
+    let levels = spatial::levels(&s, spatial::buildings(&s)[0].id);
+    assert!(!levels.is_empty());
+    let (en, tr) = (
+        preview(&s, sheet_object, "en").unwrap(),
+        preview(&s, sheet_object, "tr").unwrap(),
+    );
+    let unit = spatial::unit_settings(&s);
+    for level in &levels {
+        let name =
+            archbuilder_model::types::text(&level.values, archbuilder_model::types::level::NAME)
+                .unwrap();
+        let z = archbuilder_model::types::meters(
+            &level.values,
+            archbuilder_model::types::level::ELEVATION,
+        )
+        .unwrap();
+        for (preview, separator) in [(&en, '.'), (&tr, ',')] {
+            let text = archbuilder_model::section_datums::level_text(name, z, unit, separator);
+            assert!(
+                preview.texts.iter().any(|t| t.text == text),
+                "no head {text:?} in {:?}",
+                preview.texts.iter().map(|t| &t.text).collect::<Vec<_>>()
+            );
+        }
+    }
+}

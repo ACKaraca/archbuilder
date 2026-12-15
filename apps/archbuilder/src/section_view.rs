@@ -10,6 +10,7 @@ use arc_doc::Snapshot;
 use arc_ui::{OverlayColor, ProductOverlay};
 use archbuilder_model::datum::Grid;
 use archbuilder_model::model_view::ModelView;
+use archbuilder_model::section_datums::{crossing, level_text};
 use archbuilder_model::spatial;
 use archbuilder_model::types::{self, GRID, level};
 
@@ -21,21 +22,6 @@ const GRID_RGBA: OverlayColor = OverlayColor::Rgba([217, 89, 166, 255]);
 const REACH: f64 = 1.0;
 const SEGMENTS: u32 = 24;
 const MAX_DATUMS: usize = 2_000;
-
-/// Where along the line `a`–`b` (as a length from `a`) the segment `p`–`q` crosses it; `None`
-/// when it does not cross within both.
-fn crossing(a: [f64; 2], b: [f64; 2], p: [f64; 2], q: [f64; 2]) -> Option<f64> {
-    let d = [b[0] - a[0], b[1] - a[1]];
-    let e = [q[0] - p[0], q[1] - p[1]];
-    let den = d[0] * e[1] - d[1] * e[0];
-    if den.abs() < 1e-12 {
-        return None;
-    }
-    let w = [p[0] - a[0], p[1] - a[1]];
-    let t = (w[0] * e[1] - w[1] * e[0]) / den;
-    let u = (w[0] * d[1] - w[1] * d[0]) / den;
-    ((0.0..=1.0).contains(&t) && (0.0..=1.0).contains(&u)).then(|| t * d[0].hypot(d[1]))
-}
 
 /// The overlays of the section or elevation `view` (its settings `settings`), in `language`.
 #[must_use]
@@ -54,7 +40,8 @@ pub fn overlays(
     }
     let along = [(b[0] - a[0]) / width, (b[1] - a[1]) / width];
     let at = |x: f64, z: f64| Point3::new(a[0] + along[0] * x, a[1] + along[1] * x, z);
-    let unit = spatial::length_unit(snapshot);
+    let unit = spatial::unit_settings(snapshot);
+    let separator = archbuilder_model::units::decimal_separator(language);
     let levels: Vec<_> = building
         .map(|b| spatial::levels(snapshot, b))
         .unwrap_or_default()
@@ -75,7 +62,12 @@ pub fn overlays(
         // At the start of the view, so the label stays in the framed drawing.
         out.push(ProductOverlay::Label {
             at: at(0.0, z),
-            text: crate::labels::label(l, unit, language),
+            text: level_text(
+                types::text(&l.values, level::NAME).unwrap_or_default(),
+                z,
+                unit,
+                separator,
+            ),
         });
     }
     let (low, high) = levels
@@ -127,18 +119,4 @@ pub fn overlays(
         });
     }
     out
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_grid_is_found_where_it_crosses_the_view_line() {
-        // A line along x from 0 to 10 is crossed by a north-south grid at x = 4.
-        let x = crossing([0.0, 0.0], [10.0, 0.0], [4.0, -5.0], [4.0, 5.0]);
-        assert!(x.is_some_and(|x| (x - 4.0).abs() < 1e-12));
-        assert!(crossing([0.0, 0.0], [10.0, 0.0], [12.0, -5.0], [12.0, 5.0]).is_none());
-        assert!(crossing([0.0, 0.0], [10.0, 0.0], [0.0, 1.0], [10.0, 1.0]).is_none());
-    }
 }
