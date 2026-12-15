@@ -93,10 +93,10 @@ authored settings; their drawings are derived on the extraction workers and neve
   (line, name and elevation) and the grids the line crosses (line and head) are drawn over it in
   the window, and in the view's drawing itself (`archbuilder_model::section_datums`, read through
   `view_drawing`): each level of the building is a thin line across the drawn width plus an
-  overhang, with a head at its right end (a small triangle and the text `Floor 1  +3.000`: name,
+  overhang, with a head at both ends (a small triangle and the text `Floor 1  +3.000`: name,
   then the elevation in the project's length unit, every decimal kept, no unit symbol, `±`
-  for zero), and each grid the line crosses is an upright line over the levels with a bubble and
-  its label above them. The lines are primitives of the drawing; the texts are `DatumText`s,
+  for zero), and each grid the line crosses is an upright dash-dot line over the levels with a bubble and
+  its label above them. The lines are primitives of the drawing (the dashes of a grid are separate short strokes, since the display list carries no linetype record for them, so a DXF has them as line entities on the layer of its view, not a dash-dot line type); the texts are `DatumText`s,
   written with the project's unit and the decimal separator of the language by the window, the
   sheet preview, the PDF and the DXF (as text entities). Sizes are paper millimeters times the
   scale. The head text's length is estimated, not measured, so a long level name may run past the
