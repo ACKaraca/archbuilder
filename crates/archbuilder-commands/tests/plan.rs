@@ -628,3 +628,32 @@ fn ramps_and_railings_are_drawn_under_their_own_categories_and_not_under_stairs(
         Some(settings)
     );
 }
+
+#[test]
+fn a_floor_inside_the_walls_draws_its_outline_beyond_the_cut() {
+    let env = Env::new();
+    let ground = env.ground();
+    env.house(ground);
+    // The floor's edges follow the wall faces, so its projected lines lie under the walls' cut.
+    let floor = Env::id(
+        &env.run(
+            "archbuilder.floor.create",
+            json!({"points": [[0.0, 0.0], [10.0, 0.0], [10.0, 6.0], [0.0, 6.0]]}),
+        )
+        .unwrap(),
+        "floor",
+    );
+    let built = env.built(ground);
+    let outline: Vec<_> = built
+        .geometry
+        .links
+        .iter()
+        .filter(|l| l.source == floor && l.kind == PrimitiveKind::Symbol)
+        .collect();
+    assert_eq!(outline.len(), 1, "{outline:?}");
+    assert_eq!(outline[0].class, VisibilityClass::Beyond);
+    assert_eq!(outline[0].sub_key, AREA_KEY);
+    // A slab lower than the view depth has no outline.
+    env.set(floor, "top_offset", json!(-0.3));
+    assert!(classes(&env.built(ground).geometry, floor).is_empty());
+}
