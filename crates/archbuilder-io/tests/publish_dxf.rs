@@ -261,6 +261,13 @@ fn the_command_writes_the_publication_and_refuses_a_bad_target() {
     let bad = run(json!({"path": p, "sheet": view.to_string()}));
     assert_eq!(bad.unwrap_err().code(), "ab.io.publish_sheet_unknown");
     assert_eq!(spatial::objects(&env.document.snapshot(), SHEET).len(), 1);
+    // A sheet is named by its number, whatever the case, as a person types it.
+    let by_number = dir.join("by-number.dxf");
+    run(json!({"path": by_number.display().to_string(), "sheet": "a-101", "language": "tr"}))
+        .unwrap();
+    assert_eq!(std::fs::read(&by_number).unwrap(), written);
+    let unknown = run(json!({"path": p, "sheet": "Z-9"}));
+    assert_eq!(unknown.unwrap_err().code(), "ab.io.publish_sheet_unknown");
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
