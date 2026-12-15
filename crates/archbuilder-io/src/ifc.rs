@@ -1715,6 +1715,18 @@ pub fn export_ifc(snapshot: &Snapshot, options: &ExportOptions) -> Result<Export
             mapper.lose(reasons::DATUM_NOT_WRITTEN, "IFCANNOTATION", &object);
         }
     }
+    // The annotations of a plan view are drawn from the model in that view: one item per view.
+    for view in spatial::objects(snapshot, archbuilder_model::types::PLAN_VIEW) {
+        let count = archbuilder_model::annotation::of_view(snapshot, view.id).len();
+        if count > 0 {
+            mapper.lose_n(
+                reasons::ANNOTATION_NOT_WRITTEN,
+                "IFCANNOTATION",
+                &view,
+                count,
+            );
+        }
+    }
     model.elements = std::mem::take(&mut mapper.elements);
     project::Info::of(&project, &building).apply(&mut model, project.id.as_u128());
     hooks.augment(&mut model);

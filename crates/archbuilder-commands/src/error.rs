@@ -5,6 +5,42 @@
 pub mod codes {
     use arc_base::{Category, ErrorCode};
 
+    /// A list of objects holds annotations and model elements: one edit changes one context.
+    pub const ANNOTATION_MIXED: ErrorCode = ErrorCode {
+        code: "ab.cmd.annotation_mixed",
+        category: Category::InvalidInput,
+        message_id: "ab-cmd-annotation-mixed",
+    };
+    /// An anchor names no element, or its role has no geometry on the element.
+    pub const ANNOTATION_ANCHOR_UNRESOLVED: ErrorCode = ErrorCode {
+        code: "ab.cmd.annotation_anchor_unresolved",
+        category: Category::InvalidInput,
+        message_id: "ab-cmd-annotation-anchor-unresolved",
+    };
+    /// An annotation has the wrong number of anchors, or the change does not fit its kind.
+    pub const ANNOTATION_ANCHORS: ErrorCode = ErrorCode {
+        code: "ab.cmd.annotation_anchors",
+        category: Category::InvalidInput,
+        message_id: "ab-cmd-annotation-anchors",
+    };
+    /// An anchor is on an element of another storey than the plan view's.
+    pub const ANNOTATION_OTHER_STOREY: ErrorCode = ErrorCode {
+        code: "ab.cmd.annotation_other_storey",
+        category: Category::InvalidInput,
+        message_id: "ab-cmd-annotation-other-storey",
+    };
+    /// The text of a note is empty.
+    pub const ANNOTATION_TEXT_EMPTY: ErrorCode = ErrorCode {
+        code: "ab.cmd.annotation_text_empty",
+        category: Category::InvalidInput,
+        message_id: "ab-cmd-annotation-text-empty",
+    };
+    /// A tag names something other than a door or a window.
+    pub const ANNOTATION_TAG_TARGET: ErrorCode = ErrorCode {
+        code: "ab.cmd.annotation_tag_target",
+        category: Category::InvalidInput,
+        message_id: "ab-cmd-annotation-tag-target",
+    };
     /// A new project is made in a document that already has one.
     pub const NOT_EMPTY: ErrorCode = ErrorCode {
         code: "ab.cmd.document_not_empty",

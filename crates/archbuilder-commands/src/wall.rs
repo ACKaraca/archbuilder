@@ -611,6 +611,17 @@ fn is_hosted_cut(key: &str) -> bool {
 }
 
 fn delete_selection(ctx: &mut Context<'_>, _: DeleteSelection) -> Result<Deleted> {
+    // Annotations belong to a view: a selection of them only deletes them, a mix is refused.
+    let selected = ctx.selection().to_vec();
+    crate::annotation::reject_mixed(ctx.snapshot(), &selected)?;
+    if !selected.is_empty()
+        && archbuilder_model::annotation::split(ctx.snapshot(), &selected)
+            .1
+            .is_empty()
+    {
+        crate::annotation::delete_selected(ctx)?;
+        return Ok(Deleted::default());
+    }
     // Group instances go with the elements they generated, before anything else is considered.
     let instances: Vec<ObjectId> = ctx
         .selection()

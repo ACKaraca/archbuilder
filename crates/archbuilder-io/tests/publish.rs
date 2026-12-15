@@ -207,3 +207,29 @@ fn the_command_writes_the_file_and_records_the_revision_it_froze() {
     assert_eq!(error.code(), "ab.io.publish_no_sheets");
     std::fs::remove_dir_all(&dir).unwrap();
 }
+
+/// The number of path segments the page content draws.
+fn segments(pdf: &[u8]) -> usize {
+    String::from_utf8_lossy(pdf)
+        .lines()
+        .filter(|l| l.ends_with(" l") || l.ends_with(" m"))
+        .count()
+}
+
+#[test]
+fn the_annotations_of_a_placed_plan_view_are_printed_on_its_sheet() {
+    let (env, view) = plan_set();
+    let before = publish(&env, "tr").bytes;
+    let wall = spatial::objects(&env.document.snapshot(), archbuilder_model::types::WALL)[0].id;
+    env.run(
+        "archbuilder.annotation.wall_dimension",
+        json!({"view": view.to_string(), "wall": wall.to_string()}),
+    );
+    let after = publish(&env, "tr").bytes;
+    // The dimension line, its witness lines and terminators add segments; the value adds glyphs.
+    assert!(segments(&after) > segments(&before), "no dimension drawn");
+    assert!(after.len() > before.len());
+    // The chain spans the wall, so the drawing keeps its 100 mm width at 1:100.
+    let width = drawing_extent(&after).0;
+    assert!((width - 100.0).abs() < 5.0, "{width}");
+}

@@ -1,0 +1,956 @@
+//! The commands of the detail layer of a plan view: `archbuilder.annotation.dimension`,
+//! `archbuilder.annotation.wall_dimension`, `archbuilder.annotation.text`,
+//! `archbuilder.annotation.tag`, `archbuilder.annotation.tag_all`, `archbuilder.annotation.set`,
+//! `archbuilder.annotation.reattach` and `archbuilder.annotation.delete`.
+//!
+//! An annotation belongs to a plan view and never changes the model ([`archbuilder_model::annotation`]).
+//! Every command is one transaction, so one undo step, and a command that works on a list of
+//! objects (`archbuilder.object.delete`, `archbuilder.property.set`, the modify commands) refuses a
+//! list that mixes annotations with model elements ([`reject_mixed`]): the context decides what an
+//! edit changes. Annotations are never rebound by proximity: [`reattach`] picks a new anchor
+//! explicitly and is the only way an orphaned annotation resolves again.
+
+use std::sync::Arc;
+
+use arc_base::{Error, ObjectId, Result};
+use arc_command::prompt::{
+    Accept, PointDims, Prompt, PromptInput, PromptMachine, PromptState, Step,
+};
+use arc_command::{CommandSpec, Context, IdParam, Registry};
+use arc_doc::{FieldPath, Snapshot};
+use archbuilder_model::annotation::{self as model, Anchor, Annotation, Kind, Role, Style};
+use archbuilder_model::spatial;
+use archbuilder_model::types::{self, ANNOTATION, DOOR, GRID, STOREY, WALL, WINDOW};
+use schemars::JsonSchema;
+use serde::{Deserialize, Serialize};
+
+use crate::error::codes;
+use crate::structure::{create, ensure_valid, expect};
+
+/// The identifier of the command that makes a dimension.
+pub const DIMENSION: &str = "archbuilder.annotation.dimension";
+/// The identifier of the command that dimensions a wall with its openings and crossing walls.
+pub const WALL_DIMENSION: &str = "archbuilder.annotation.wall_dimension";
+/// The identifier of the command that makes a text note.
+pub const TEXT: &str = "archbuilder.annotation.text";
+/// The identifier of the command that tags a door or window.
+pub const TAG: &str = "archbuilder.annotation.tag";
+/// The identifier of the command that tags every door and window of a view that has no tag.
+pub const TAG_ALL: &str = "archbuilder.annotation.tag_all";
+/// The identifier of the command that changes an annotation.
+pub const SET: &str = "archbuilder.annotation.set";
+/// The identifier of the command that picks a new anchor for an annotation.
+pub const REATTACH: &str = "archbuilder.annotation.reattach";
+/// The identifier of the command that deletes annotations.
+pub const DELETE: &str = "archbuilder.annotation.delete";
+
+/// The default offset of a tag from the insertion point it names, in meters.
+pub const TAG_OFFSET: [f64; 2] = [0.0, 0.8];
+/// The most annotations one call deletes or makes.
+const MAX_BATCH: usize = 10_000;
+
+/// Refuses a list that holds annotations and model elements together.
+///
+/// # Errors
+/// `ab.cmd.annotation_mixed`.
+pub(crate) fn reject_mixed(snapshot: &Snapshot, ids: &[ObjectId]) -> Result<()> {
+    let (annotations, others) = model::split(snapshot, ids);
+    if annotations.is_empty() || others.is_empty() {
+        Ok(())
+    } else {
+        Err(Error::new(codes::ANNOTATION_MIXED)
+            .with_arg("annotations", annotations.len().to_string())
+            .with_arg("others", others.len().to_string()))
+    }
+}
+
+/// Deletes the annotations among the selection: the selection holds annotations only (a mix is
+/// refused before this).
+pub(crate) fn delete_selected(ctx: &mut Context<'_>) -> Result<usize> {
+    let ids: Vec<ObjectId> = ctx.selection().to_vec();
+    reject_mixed(ctx.snapshot(), &ids)?;
+    delete_all(ctx, &ids)
+}
+
+fn delete_all(ctx: &mut Context<'_>, ids: &[ObjectId]) -> Result<usize> {
+    let mut count = 0;
+    for id in ids {
+        expect(ctx.snapshot(), *id, ANNOTATION)?;
+        ctx.txn()?.delete(*id)?;
+        count += 1;
+    }
+    ctx.set_selection_after(Vec::new());
+    Ok(count)
+}
+
+/// The names of the roles of an anchor in a command's parameters.
+#[derive(Debug, Clone, Copy, Deserialize, Serialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum RoleParam {
+    /// A point of the view.
+    Free,
+    /// The start of a wall's location line.
+    Start,
+    /// The end of a wall's location line.
+    End,
+    /// The left face of a wall at its start.
+    FaceLeftStart,
+    /// The right face of a wall at its start.
+    FaceRightStart,
+    /// The left face of a wall at its end.
+    FaceLeftEnd,
+    /// The right face of a wall at its end.
+    FaceRightEnd,
+    /// The insertion point of a door, window or opening.
+    Insertion,
+    /// Where the location line of the wall `object` crosses that of the wall `other`.
+    Crossing,
+    /// The start of a grid line.
+    GridStart,
+    /// The end of a grid line.
+    GridEnd,
+}
+
+impl From<RoleParam> for Role {
+    fn from(role: RoleParam) -> Self {
+        match role {
+            RoleParam::Free => Self::Free,
+            RoleParam::Start => Self::Start,
+            RoleParam::End => Self::End,
+            RoleParam::FaceLeftStart => Self::FaceLeftStart,
+            RoleParam::FaceRightStart => Self::FaceRightStart,
+            RoleParam::FaceLeftEnd => Self::FaceLeftEnd,
+            RoleParam::FaceRightEnd => Self::FaceRightEnd,
+            RoleParam::Insertion => Self::Insertion,
+            RoleParam::Crossing => Self::Crossing,
+            RoleParam::GridStart => Self::GridStart,
+            RoleParam::GridEnd => Self::GridEnd,
+        }
+    }
+}
+
+/// An anchor in a command's parameters.
+#[derive(Debug, Clone, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct AnchorParam {
+    /// What the anchor is on its element; `free` takes a point.
+    pub role: RoleParam,
+    /// The element (a wall, door, window, opening or grid).
+    #[serde(default)]
+    pub object: Option<IdParam>,
+    /// The host wall of a `crossing`.
+    #[serde(default)]
+    pub other: Option<IdParam>,
+    /// The point `[x, y]` in meters of a `free` anchor.
+    #[serde(default)]
+    pub at: Option<[f64; 2]>,
+}
+
+/// The session setting that holds the plan view (or storey) the application shows: what a command
+/// without a `view` annotates. The windowed application keeps it current; headless runs have none.
+pub const VIEW_SETTING: &str = "app.view";
+
+/// The plan view record a command names: a plan view, or a storey for its first view; without one,
+/// the view the application shows ([`VIEW_SETTING`]), else the first view of the lowest storey.
+fn view_of(ctx: &mut Context<'_>, view: Option<IdParam>) -> Result<ObjectId> {
+    let named = match view {
+        Some(IdParam(id)) => id,
+        None => ctx
+            .setting(VIEW_SETTING)
+            .and_then(|v| v.as_str().and_then(|s| s.parse().ok()))
+            .filter(|id| spatial::get(ctx.snapshot(), *id).is_some())
+            .or_else(|| spatial::lowest_storey(ctx.snapshot()).map(|s| s.id))
+            .ok_or_else(|| Error::new(codes::NO_BUILDING))?,
+    };
+    crate::view::real_view(ctx, named).and_then(|id| {
+        if spatial::type_of(ctx.snapshot(), id).as_deref() == Some(types::PLAN_VIEW) {
+            Ok(id)
+        } else {
+            Err(Error::new(codes::KIND_MISMATCH))
+        }
+    })
+}
+
+/// The storey an element of a plan is on; a grid has none.
+fn storey_of(snapshot: &Snapshot, id: ObjectId) -> Option<ObjectId> {
+    let object = spatial::get(snapshot, id)?;
+    let owner = object.header.owner?;
+    match spatial::type_of(snapshot, owner).as_deref() {
+        Some(STOREY) => Some(owner),
+        Some(WALL) => spatial::get(snapshot, owner)?.header.owner,
+        _ => None,
+    }
+}
+
+/// The anchor `p` names, checked against `view`: the element is on the view's storey (a grid in
+/// its building), and the role resolves to a point now.
+fn anchor(ctx: &Context<'_>, view: ObjectId, p: &AnchorParam) -> Result<Anchor> {
+    let snapshot = ctx.snapshot();
+    let role = Role::from(p.role);
+    let found = if role == Role::Free {
+        let at =
+            p.at.ok_or_else(|| Error::new(codes::ANNOTATION_ANCHOR_UNRESOLVED))?;
+        if !at
+            .iter()
+            .all(|v| v.is_finite() && v.abs() <= model::COORDINATE_RANGE.1)
+        {
+            return Err(Error::new(arc_command::error::codes::PARAMS_INVALID));
+        }
+        Anchor::free(at)
+    } else {
+        let object = p
+            .object
+            .map(|IdParam(id)| id)
+            .ok_or_else(|| Error::new(codes::ANNOTATION_ANCHOR_UNRESOLVED))?;
+        let storey = spatial::get(snapshot, view).and_then(|v| v.header.owner);
+        for id in [Some(object), p.other.map(|IdParam(id)| id)]
+            .into_iter()
+            .flatten()
+        {
+            let key =
+                spatial::type_of(snapshot, id).ok_or_else(|| Error::new(codes::KIND_MISMATCH))?;
+            let there = if key == GRID {
+                let building = storey
+                    .and_then(|s| spatial::get(snapshot, s))
+                    .and_then(|s| s.header.owner);
+                spatial::get(snapshot, id).and_then(|g| g.header.owner) == building
+            } else {
+                storey_of(snapshot, id) == storey
+            };
+            if !there {
+                return Err(Error::new(codes::ANNOTATION_OTHER_STOREY));
+            }
+        }
+        let mut made = Anchor::on(role, object, [0.0, 0.0]);
+        made.other = p.other.map(|IdParam(id)| id);
+        made.at = model::resolve(snapshot, &made)
+            .ok_or_else(|| Error::new(codes::ANNOTATION_ANCHOR_UNRESOLVED))?;
+        made
+    };
+    Ok(found)
+}
+
+fn make(ctx: &mut Context<'_>, view: ObjectId, a: &Annotation) -> Result<ObjectId> {
+    let id = create(ctx, ANNOTATION, Some(view), a.values())?;
+    ensure_valid(ctx)?;
+    ctx.set_selection_after(vec![id]);
+    Ok(id)
+}
+
+/// What the commands that make one annotation return.
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct Made {
+    /// The annotation.
+    pub annotation: IdParam,
+    /// The plan view that holds it.
+    pub view: IdParam,
+}
+
+fn offset_of(given: Option<f64>) -> Result<f64> {
+    let offset = given.unwrap_or(model::DEFAULT_OFFSET);
+    if offset.is_finite() && (model::OFFSET_RANGE.0..=model::OFFSET_RANGE.1).contains(&offset) {
+        Ok(offset)
+    } else {
+        Err(Error::new(arc_command::error::codes::PARAMS_INVALID))
+    }
+}
+
+fn clean_text(text: Option<&str>) -> Option<String> {
+    text.map(str::trim)
+        .filter(|t| !t.is_empty())
+        .map(str::to_owned)
+}
+
+/// Parameters of `archbuilder.annotation.dimension`.
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct MakeDimension {
+    /// The plan view, or a storey for its first view; else the plan view the application shows,
+    /// else the first view of the lowest storey.
+    #[serde(default)]
+    pub view: Option<IdParam>,
+    /// The anchors, two or more: more than two make a chain whose segments continue each other.
+    #[schemars(length(min = 2, max = 64))]
+    pub anchors: Vec<AnchorParam>,
+    /// Aligned (along the line from the first to the last anchor; the default) or linear (along
+    /// `rotation`).
+    #[serde(default)]
+    pub style: Option<StyleParam>,
+    /// The direction of a linear dimension, in radians from the x axis.
+    #[serde(default)]
+    pub rotation: Option<f64>,
+    /// How far the dimension line lies to the left of the measured line, in meters; 1 when absent.
+    #[serde(default)]
+    pub offset: Option<f64>,
+    /// Replacement text of a dimension of two anchors (`{}` stands for the measured value). It is
+    /// drawn marked as overridden and never changes the geometry.
+    #[serde(default)]
+    pub text: Option<String>,
+}
+
+/// How a dimension is measured, in a command's parameters.
+#[derive(Debug, Clone, Copy, Deserialize, Serialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum StyleParam {
+    /// Along the line from the first to the last anchor.
+    Aligned,
+    /// Along a given direction.
+    Linear,
+}
+
+fn dimension(ctx: &mut Context<'_>, p: MakeDimension) -> Result<Made> {
+    let view = view_of(ctx, p.view)?;
+    if !(2..=model::MAX_ANCHORS).contains(&p.anchors.len()) {
+        return Err(Error::new(codes::ANNOTATION_ANCHORS));
+    }
+    let anchors = p
+        .anchors
+        .iter()
+        .map(|a| anchor(ctx, view, a))
+        .collect::<Result<Vec<_>>>()?;
+    let text = clean_text(p.text.as_deref());
+    if text.is_some() && anchors.len() != 2 {
+        return Err(Error::new(codes::ANNOTATION_ANCHORS));
+    }
+    let style = match p.style {
+        Some(StyleParam::Linear) => Style::Linear,
+        _ => Style::Aligned,
+    };
+    let mut a = Annotation::dimension(anchors, style, offset_of(p.offset)?);
+    a.rotation = p.rotation.filter(|r| r.is_finite()).unwrap_or(0.0);
+    a.text = text;
+    let id = make(ctx, view, &a)?;
+    Ok(Made {
+        annotation: IdParam(id),
+        view: IdParam(view),
+    })
+}
+
+/// Parameters of `archbuilder.annotation.wall_dimension`.
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct WallDimension {
+    /// The plan view, or a storey for its first view; else the plan view the application shows,
+    /// else the first view of the lowest storey.
+    #[serde(default)]
+    pub view: Option<IdParam>,
+    /// The wall; it must be straight.
+    pub wall: IdParam,
+    /// Whether the chain includes the insertion points of the doors, windows and openings the wall
+    /// hosts; true when absent.
+    #[serde(default)]
+    pub openings: Option<bool>,
+    /// Whether the chain includes where other walls cross it; true when absent.
+    #[serde(default)]
+    pub walls: Option<bool>,
+    /// How far the dimension line lies to the left of the wall's direction, in meters; 1 when
+    /// absent (negative: to the right).
+    #[serde(default)]
+    pub offset: Option<f64>,
+}
+
+/// What `archbuilder.annotation.wall_dimension` returns.
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct ChainMade {
+    /// The annotation.
+    pub annotation: IdParam,
+    /// The plan view that holds it.
+    pub view: IdParam,
+    /// The number of anchors of the chain; its segments are one fewer.
+    pub anchors: usize,
+}
+
+fn wall_dimension(ctx: &mut Context<'_>, p: WallDimension) -> Result<ChainMade> {
+    let view = view_of(ctx, p.view)?;
+    let wall = p.wall.0;
+    expect(ctx.snapshot(), wall, WALL)?;
+    if storey_of(ctx.snapshot(), wall)
+        != spatial::get(ctx.snapshot(), view).and_then(|v| v.header.owner)
+    {
+        return Err(Error::new(codes::ANNOTATION_OTHER_STOREY));
+    }
+    let anchors = model::wall_chain(
+        ctx.snapshot(),
+        wall,
+        p.openings.unwrap_or(true),
+        p.walls.unwrap_or(true),
+    )
+    .ok_or_else(|| Error::new(codes::ANNOTATION_ANCHOR_UNRESOLVED))?;
+    let count = anchors.len();
+    let a = Annotation::dimension(anchors, Style::Aligned, offset_of(p.offset)?);
+    let id = make(ctx, view, &a)?;
+    Ok(ChainMade {
+        annotation: IdParam(id),
+        view: IdParam(view),
+        anchors: count,
+    })
+}
+
+/// Parameters of `archbuilder.annotation.text`.
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct MakeText {
+    /// The plan view, or a storey for its first view; else the plan view the application shows,
+    /// else the first view of the lowest storey.
+    #[serde(default)]
+    pub view: Option<IdParam>,
+    /// The text; line breaks are kept.
+    #[schemars(length(min = 1, max = 4000))]
+    pub text: String,
+    /// The top left of the text, `[x, y]` in meters.
+    pub at: [f64; 2],
+    /// The width the text wraps at, in meters; no wrapping when absent.
+    #[serde(default)]
+    pub wrap: Option<f64>,
+    /// The element or point a straight leader points to; no leader when absent.
+    #[serde(default)]
+    pub leader_to: Option<AnchorParam>,
+}
+
+fn text(ctx: &mut Context<'_>, p: MakeText) -> Result<Made> {
+    let view = view_of(ctx, p.view)?;
+    let body = clean_text(Some(&p.text)).ok_or_else(|| Error::new(codes::ANNOTATION_TEXT_EMPTY))?;
+    if !p
+        .at
+        .iter()
+        .all(|v| v.is_finite() && v.abs() <= model::COORDINATE_RANGE.1)
+        || p.wrap
+            .is_some_and(|w| !(model::WRAP_RANGE.0..=model::WRAP_RANGE.1).contains(&w))
+    {
+        return Err(Error::new(arc_command::error::codes::PARAMS_INVALID));
+    }
+    let anchors = match &p.leader_to {
+        Some(a) => vec![anchor(ctx, view, a)?],
+        None => Vec::new(),
+    };
+    let a = Annotation {
+        kind: Kind::Text,
+        leader: !anchors.is_empty(),
+        anchors,
+        style: Style::Aligned,
+        rotation: 0.0,
+        offset: 0.0,
+        text: Some(body),
+        wrap: p.wrap,
+        position: Some(p.at),
+    };
+    let id = make(ctx, view, &a)?;
+    Ok(Made {
+        annotation: IdParam(id),
+        view: IdParam(view),
+    })
+}
+
+/// Parameters of `archbuilder.annotation.tag`.
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct MakeTag {
+    /// The plan view, or a storey for its first view; else the plan view the application shows,
+    /// else the first view of the lowest storey.
+    #[serde(default)]
+    pub view: Option<IdParam>,
+    /// The door or window.
+    pub element: IdParam,
+    /// Where the tag stands relative to the insertion point, `[x, y]` in meters; 0.8 m along y
+    /// when absent.
+    #[serde(default)]
+    pub offset: Option<[f64; 2]>,
+}
+
+fn tag_anchor(ctx: &Context<'_>, view: ObjectId, element: ObjectId) -> Result<Anchor> {
+    if !matches!(
+        spatial::type_of(ctx.snapshot(), element).as_deref(),
+        Some(DOOR | WINDOW)
+    ) {
+        return Err(Error::new(codes::ANNOTATION_TAG_TARGET));
+    }
+    anchor(
+        ctx,
+        view,
+        &AnchorParam {
+            role: RoleParam::Insertion,
+            object: Some(IdParam(element)),
+            other: None,
+            at: None,
+        },
+    )
+}
+
+fn new_tag(anchor: Anchor, offset: [f64; 2]) -> Annotation {
+    Annotation {
+        kind: Kind::Tag,
+        anchors: vec![anchor],
+        style: Style::Aligned,
+        rotation: 0.0,
+        offset: 0.0,
+        text: None,
+        wrap: None,
+        position: Some(offset),
+        leader: false,
+    }
+}
+
+fn tag(ctx: &mut Context<'_>, p: MakeTag) -> Result<Made> {
+    let view = view_of(ctx, p.view)?;
+    let offset = p.offset.unwrap_or(TAG_OFFSET);
+    if !offset
+        .iter()
+        .all(|v| v.is_finite() && v.abs() <= model::COORDINATE_RANGE.1)
+    {
+        return Err(Error::new(arc_command::error::codes::PARAMS_INVALID));
+    }
+    let anchor = tag_anchor(ctx, view, p.element.0)?;
+    let id = make(ctx, view, &new_tag(anchor, offset))?;
+    Ok(Made {
+        annotation: IdParam(id),
+        view: IdParam(view),
+    })
+}
+
+/// Parameters of `archbuilder.annotation.tag_all`.
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct TagAll {
+    /// The plan view, or a storey for its first view; else the plan view the application shows,
+    /// else the first view of the lowest storey.
+    #[serde(default)]
+    pub view: Option<IdParam>,
+}
+
+/// What `archbuilder.annotation.tag_all` returns.
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct Tagged {
+    /// The tags made.
+    pub annotations: Vec<IdParam>,
+    /// The plan view.
+    pub view: IdParam,
+}
+
+fn tag_all(ctx: &mut Context<'_>, p: TagAll) -> Result<Tagged> {
+    let view = view_of(ctx, p.view)?;
+    let snapshot = ctx.snapshot().clone();
+    let storey = spatial::get(&snapshot, view).and_then(|v| v.header.owner);
+    let tagged: std::collections::BTreeSet<ObjectId> = model::of_view(&snapshot, view)
+        .iter()
+        .filter(|e| e.annotation.kind == Kind::Tag)
+        .filter_map(|e| e.annotation.anchors.first().and_then(|a| a.object))
+        .collect();
+    let mut elements: Vec<ObjectId> = [DOOR, WINDOW]
+        .iter()
+        .flat_map(|key| spatial::objects(&snapshot, key))
+        .map(|o| o.id)
+        .filter(|id| storey_of(&snapshot, *id) == storey && !tagged.contains(id))
+        .take(MAX_BATCH)
+        .collect();
+    elements.sort();
+    let mut made = Vec::new();
+    for element in elements {
+        let a = tag_anchor(ctx, view, element)?;
+        made.push(create(
+            ctx,
+            ANNOTATION,
+            Some(view),
+            new_tag(a, TAG_OFFSET).values(),
+        )?);
+    }
+    ensure_valid(ctx)?;
+    ctx.set_selection_after(made.clone());
+    Ok(Tagged {
+        annotations: made.into_iter().map(IdParam).collect(),
+        view: IdParam(view),
+    })
+}
+
+/// Parameters of `archbuilder.annotation.set`; what is absent is left as it is.
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct SetAnnotation {
+    /// The annotation.
+    pub annotation: IdParam,
+    /// A dimension's replacement text (an empty text removes it and shows the measured value
+    /// again) or a note's text.
+    #[serde(default)]
+    pub text: Option<String>,
+    /// A dimension's offset, in meters.
+    #[serde(default)]
+    pub offset: Option<f64>,
+    /// A linear dimension's direction, in radians.
+    #[serde(default)]
+    pub rotation: Option<f64>,
+    /// A note's wrap width, in meters.
+    #[serde(default)]
+    pub wrap: Option<f64>,
+    /// A note's position (top left) or a tag's offset, `[x, y]` in meters.
+    #[serde(default)]
+    pub position: Option<[f64; 2]>,
+}
+
+fn set(ctx: &mut Context<'_>, p: SetAnnotation) -> Result<()> {
+    let id = p.annotation.0;
+    let object = expect(ctx.snapshot(), id, ANNOTATION)?;
+    let mut a =
+        Annotation::from_values(&object.values).ok_or_else(|| Error::new(codes::KIND_MISMATCH))?;
+    if let Some(text) = &p.text {
+        let text = clean_text(Some(text));
+        match a.kind {
+            Kind::Dimension if a.anchors.len() == 2 || text.is_none() => a.text = text,
+            Kind::Text if text.is_some() => a.text = text,
+            Kind::Dimension => return Err(Error::new(codes::ANNOTATION_ANCHORS)),
+            _ => return Err(Error::new(codes::ANNOTATION_TEXT_EMPTY)),
+        }
+    }
+    if let Some(offset) = p.offset {
+        a.offset = offset_of(Some(offset))?;
+    }
+    if let Some(rotation) = p.rotation.filter(|r| r.is_finite()) {
+        a.rotation = rotation;
+    }
+    if let Some(wrap) = p.wrap {
+        if !(model::WRAP_RANGE.0..=model::WRAP_RANGE.1).contains(&wrap) {
+            return Err(Error::new(arc_command::error::codes::PARAMS_INVALID));
+        }
+        a.wrap = Some(wrap);
+    }
+    if let Some(position) = p.position {
+        if !position
+            .iter()
+            .all(|v| v.is_finite() && v.abs() <= model::COORDINATE_RANGE.1)
+        {
+            return Err(Error::new(arc_command::error::codes::PARAMS_INVALID));
+        }
+        a.position = Some(position);
+    }
+    for (at, value) in a.values().into_iter().enumerate() {
+        let name = ctx
+            .snapshot()
+            .registry()
+            .get(ANNOTATION)
+            .and_then(|d| d.schema.fields.get(at).map(|f| f.name.clone()))
+            .ok_or_else(|| Error::new(codes::FIELD_UNKNOWN))?;
+        if value != object.values.get(at).cloned().flatten() {
+            ctx.txn()?.modify(id, FieldPath::new(name), value)?;
+        }
+    }
+    ensure_valid(ctx)
+}
+
+/// Parameters of `archbuilder.annotation.reattach`.
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Reattach {
+    /// The annotation.
+    pub annotation: IdParam,
+    /// The position of the anchor in the annotation, from 0.
+    pub index: usize,
+    /// The new anchor.
+    pub anchor: AnchorParam,
+}
+
+fn reattach(ctx: &mut Context<'_>, p: Reattach) -> Result<()> {
+    let id = p.annotation.0;
+    let object = expect(ctx.snapshot(), id, ANNOTATION)?;
+    let view = object
+        .header
+        .owner
+        .ok_or_else(|| Error::new(codes::KIND_MISMATCH))?;
+    let mut a =
+        Annotation::from_values(&object.values).ok_or_else(|| Error::new(codes::KIND_MISMATCH))?;
+    let new = anchor(ctx, view, &p.anchor)?;
+    // The element a tag names must stay a door or a window.
+    if a.kind == Kind::Tag {
+        let element = new
+            .object
+            .ok_or_else(|| Error::new(codes::ANNOTATION_TAG_TARGET))?;
+        tag_anchor(ctx, view, element)?;
+    }
+    let slot = a
+        .anchors
+        .get_mut(p.index)
+        .ok_or_else(|| Error::new(codes::ANNOTATION_ANCHORS))?;
+    *slot = new;
+    let value = a
+        .values()
+        .into_iter()
+        .nth(types::annotation::ANCHORS)
+        .flatten();
+    ctx.txn()?.modify(id, FieldPath::new("anchors"), value)?;
+    ensure_valid(ctx)
+}
+
+/// Parameters of `archbuilder.annotation.delete`.
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct DeleteAnnotations {
+    /// The annotations; the selected annotations when absent.
+    #[serde(default)]
+    #[schemars(length(max = 10000))]
+    pub annotations: Option<Vec<IdParam>>,
+}
+
+/// What `archbuilder.annotation.delete` returns.
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct AnnotationsDeleted {
+    /// How many annotations were deleted.
+    pub deleted: usize,
+}
+
+fn delete(ctx: &mut Context<'_>, p: DeleteAnnotations) -> Result<AnnotationsDeleted> {
+    let ids: Vec<ObjectId> = match p.annotations {
+        Some(list) if list.len() > MAX_BATCH => {
+            return Err(Error::new(arc_command::error::codes::PARAMS_INVALID));
+        }
+        Some(list) => list.into_iter().map(|IdParam(id)| id).collect(),
+        None => ctx.selection().to_vec(),
+    };
+    reject_mixed(ctx.snapshot(), &ids)?;
+    if ids.is_empty() {
+        return Err(Error::new(codes::NOTHING_SELECTED));
+    }
+    Ok(AnnotationsDeleted {
+        deleted: delete_all(ctx, &ids)?,
+    })
+}
+
+/// The prompt of a command that takes one element: a click on a wall, door or window.
+#[derive(Debug)]
+struct PickPrompt {
+    key: &'static str,
+    message_id: &'static str,
+    types: &'static [&'static str],
+}
+
+impl PromptMachine for PickPrompt {
+    fn next(&self, state: &PromptState<'_>) -> Result<Step> {
+        match state.answers.first().map(|a| &a.input) {
+            Some(PromptInput::Pick(id)) => {
+                let mut params = serde_json::Map::new();
+                params.insert(self.key.into(), serde_json::Value::from(id.to_string()));
+                Ok(Step::Done(params))
+            }
+            _ => Ok(Step::Ask(Prompt::new(
+                "pick-0",
+                self.message_id,
+                Accept::Pick {
+                    types: self.types.iter().map(|t| (*t).to_owned()).collect(),
+                },
+            ))),
+        }
+    }
+}
+
+/// The prompt of `archbuilder.annotation.text`: where the text goes, then the text.
+#[derive(Debug)]
+struct TextPrompt;
+
+impl PromptMachine for TextPrompt {
+    fn next(&self, state: &PromptState<'_>) -> Result<Step> {
+        let inputs: Vec<&PromptInput> = state.answers.iter().map(|a| &a.input).collect();
+        match inputs.as_slice() {
+            [PromptInput::Point(p), PromptInput::Text(text)] => {
+                let mut params = serde_json::Map::new();
+                params.insert("at".into(), serde_json::Value::from(vec![p.x, p.y]));
+                params.insert("text".into(), serde_json::Value::from(text.clone()));
+                Ok(Step::Done(params))
+            }
+            [PromptInput::Point(_)] => Ok(Step::Ask(Prompt::new(
+                "text-1",
+                PROMPT_TEXT_BODY.message_id,
+                Accept::Text {
+                    min_chars: 1,
+                    max_chars: Some(4000),
+                },
+            ))),
+            _ => Ok(Step::Ask(Prompt::new(
+                "point-0",
+                PROMPT_TEXT_POINT.message_id,
+                Accept::Point {
+                    dims: PointDims::Two,
+                },
+            ))),
+        }
+    }
+}
+
+/// The prompt of `archbuilder.annotation.dimension`: the two points to measure between, then a
+/// point the dimension line passes through.
+#[derive(Debug)]
+struct DimensionPrompt;
+
+impl PromptMachine for DimensionPrompt {
+    fn next(&self, state: &PromptState<'_>) -> Result<Step> {
+        let points: Vec<[f64; 2]> = state
+            .answers
+            .iter()
+            .filter_map(|a| match &a.input {
+                PromptInput::Point(p) => Some([p.x, p.y]),
+                _ => None,
+            })
+            .collect();
+        let ask = |key: &str, message_id: &str| {
+            Ok(Step::Ask(Prompt::new(
+                key,
+                message_id,
+                Accept::Point {
+                    dims: PointDims::Two,
+                },
+            )))
+        };
+        match points.as_slice() {
+            [a, b, through] => {
+                let d = [b[0] - a[0], b[1] - a[1]];
+                let length = d[0].hypot(d[1]);
+                // The offset is the signed distance of the third point to the left of the line.
+                let offset = if length > 0.0 {
+                    ((through[0] - a[0]) * -d[1] + (through[1] - a[1]) * d[0]) / length
+                } else {
+                    model::DEFAULT_OFFSET
+                };
+                let free = |p: &[f64; 2]| serde_json::json!({"role": "free", "at": p});
+                let mut params = serde_json::Map::new();
+                params.insert("anchors".into(), serde_json::json!([free(a), free(b)]));
+                params.insert("offset".into(), serde_json::Value::from(offset));
+                Ok(Step::Done(params))
+            }
+            [_, _] => ask("point-2", PROMPT_DIMENSION_LINE.message_id),
+            [_] => ask("point-1", PROMPT_DIMENSION_SECOND.message_id),
+            _ => ask("point-0", PROMPT_DIMENSION_FIRST.message_id),
+        }
+    }
+}
+
+/// A message of the catalog, named by identifier.
+struct Message {
+    message_id: &'static str,
+}
+
+const PROMPT_TEXT_POINT: Message = Message {
+    message_id: "ab-prompt-annotation-text-point",
+};
+const PROMPT_TEXT_BODY: Message = Message {
+    message_id: "ab-prompt-annotation-text-body",
+};
+const PROMPT_DIMENSION_FIRST: Message = Message {
+    message_id: "ab-prompt-annotation-dimension-first",
+};
+const PROMPT_DIMENSION_SECOND: Message = Message {
+    message_id: "ab-prompt-annotation-dimension-second",
+};
+const PROMPT_DIMENSION_LINE: Message = Message {
+    message_id: "ab-prompt-annotation-dimension-line",
+};
+
+fn spec<P, R, F>(id: &str, label: Message, description: Message, run: F) -> CommandSpec
+where
+    P: serde::de::DeserializeOwned + JsonSchema,
+    R: Serialize + JsonSchema,
+    F: Fn(&mut Context<'_>, P) -> Result<R> + Send + Sync + 'static,
+{
+    CommandSpec::new(id, label.message_id, description.message_id, run)
+}
+
+/// Registers the commands of this module.
+///
+/// # Errors
+/// `cmd.duplicate` when an identifier is already registered.
+pub fn register(registry: &mut Registry) -> Result<()> {
+    registry.register(
+        spec(
+            DIMENSION,
+            Message {
+                message_id: "ab-cmd-annotation-dimension-label",
+            },
+            Message {
+                message_id: "ab-cmd-annotation-dimension-description",
+            },
+            dimension,
+        )
+        .with_prompt(Arc::new(DimensionPrompt)),
+    )?;
+    registry.register(
+        spec(
+            WALL_DIMENSION,
+            Message {
+                message_id: "ab-cmd-annotation-wall-dimension-label",
+            },
+            Message {
+                message_id: "ab-cmd-annotation-wall-dimension-description",
+            },
+            wall_dimension,
+        )
+        .with_prompt(Arc::new(PickPrompt {
+            key: "wall",
+            message_id: "ab-prompt-annotation-wall",
+            types: &[WALL],
+        })),
+    )?;
+    registry.register(
+        spec(
+            TEXT,
+            Message {
+                message_id: "ab-cmd-annotation-text-label",
+            },
+            Message {
+                message_id: "ab-cmd-annotation-text-description",
+            },
+            text,
+        )
+        .with_prompt(Arc::new(TextPrompt)),
+    )?;
+    registry.register(
+        spec(
+            TAG,
+            Message {
+                message_id: "ab-cmd-annotation-tag-label",
+            },
+            Message {
+                message_id: "ab-cmd-annotation-tag-description",
+            },
+            tag,
+        )
+        .with_prompt(Arc::new(PickPrompt {
+            key: "element",
+            message_id: "ab-prompt-annotation-tag",
+            types: &[DOOR, WINDOW],
+        })),
+    )?;
+    registry.register(spec(
+        TAG_ALL,
+        Message {
+            message_id: "ab-cmd-annotation-tag-all-label",
+        },
+        Message {
+            message_id: "ab-cmd-annotation-tag-all-description",
+        },
+        tag_all,
+    ))?;
+    registry.register(spec(
+        SET,
+        Message {
+            message_id: "ab-cmd-annotation-set-label",
+        },
+        Message {
+            message_id: "ab-cmd-annotation-set-description",
+        },
+        set,
+    ))?;
+    registry.register(spec(
+        REATTACH,
+        Message {
+            message_id: "ab-cmd-annotation-reattach-label",
+        },
+        Message {
+            message_id: "ab-cmd-annotation-reattach-description",
+        },
+        reattach,
+    ))?;
+    registry.register(spec(
+        DELETE,
+        Message {
+            message_id: "ab-cmd-annotation-delete-label",
+        },
+        Message {
+            message_id: "ab-cmd-annotation-delete-description",
+        },
+        delete,
+    ))
+}

@@ -623,6 +623,13 @@ pub mod codes {
         category: Category::InvalidInput,
         message_id: "ab-model-datum-degenerate",
     };
+    /// An annotation of a plan view has an anchor that does not resolve: its element was deleted or
+    /// no longer has the geometry the anchor names (a warning). It is never rebound by itself.
+    pub const ANNOTATION_ORPHANED: ErrorCode = ErrorCode {
+        code: "ab.model.annotation_orphaned",
+        category: Category::Conflict,
+        message_id: "ab-model-annotation-orphaned",
+    };
     /// Several grids of a building have the same label (a warning).
     pub const DATUM_LABEL_DUPLICATE: ErrorCode = ErrorCode {
         code: "ab.model.datum_label_duplicate",

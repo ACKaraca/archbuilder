@@ -130,6 +130,22 @@ geometry.
    not.
 5. Undoing the change that orphaned an annotation restores the original anchor and state.
 
+### As implemented (plan annotations)
+
+- Records `archbuilder.annotation` (`archbuilder_model::annotation`) belong to a plan view and store
+  only authored data: anchors (role, element, second element, last known point), offset, text.
+  Roles built: wall start, end and faces (straight walls), door, window, opening and family insert
+  centers, crossing wall, grid ends, free point. Linked and drafting-entity anchors are not built.
+- `archbuilder_model::annotation::drawing(snapshot, view, separator)` is the pure, headless drawing
+  function (strokes, fills and texts, no window); `primitives()` turns strokes and fills into
+  `arc-draft` display primitives. Sheets and the viewport both call it.
+- Anchor references clear on delete, so a lost anchor is an orphan; orphans draw red at their last
+  known point with `?` as value and appear in the warnings register. Only
+  `archbuilder.annotation.reattach` rebinds one. Mixed annotation and model batches are refused.
+- Commands: `archbuilder.annotation.dimension`, `.wall_dimension`, `.text`, `.tag`, `.tag_all`,
+  `.set`, `.reattach`, `.delete`; the Annotate tab starts them.
+- Not built: angular, radial and spot dimensions, rich text, curved-wall faces, publish blocking.
+
 ## Sheets
 
 - Sheets are drafting layouts in paper millimeters using `arc-draft`, the same layout and plot model

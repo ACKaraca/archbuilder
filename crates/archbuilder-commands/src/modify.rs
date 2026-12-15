@@ -250,6 +250,7 @@ pub(crate) fn gather(ctx: &Context<'_>, given: Option<Vec<IdParam>>) -> Result<S
         return Err(invalid());
     }
     let snapshot = ctx.snapshot();
+    crate::annotation::reject_mixed(snapshot, &ids)?;
     let mut set = Set::default();
     let mut skipped = false;
     let mut seen = BTreeSet::new();

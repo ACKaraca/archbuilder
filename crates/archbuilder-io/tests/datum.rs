@@ -127,3 +127,45 @@ fn a_georeferenced_project_is_written_as_a_map_conversion() {
         "x axis"
     );
 }
+
+#[test]
+fn the_annotations_of_a_plan_view_are_one_item_of_the_loss_report_per_view() {
+    let document = Document::open(
+        Snapshot::empty(Arc::new(archbuilder_commands::types().unwrap())),
+        Arc::new(Evaluators::new()),
+        DocumentConfig {
+            workers: 0,
+            ..DocumentConfig::default()
+        },
+    )
+    .unwrap();
+    archbuilder_commands::install(&document);
+    let registry = archbuilder_commands::registry().unwrap();
+    run(&document, &registry, "archbuilder.project.new", json!({}));
+    let view = archbuilder_model::spatial::objects(
+        &document.snapshot(),
+        archbuilder_model::types::PLAN_VIEW,
+    )[0]
+    .id;
+    for at in [[0.0, 0.0], [1.0, 1.0]] {
+        run(
+            &document,
+            &registry,
+            "archbuilder.annotation.text",
+            json!({"view": view, "text": "note", "at": at}),
+        );
+    }
+    let exported = export_ifc(&document.snapshot(), &ExportOptions::default()).unwrap();
+    let items: Vec<_> = exported
+        .report
+        .items
+        .iter()
+        .filter(|i| i.reason == "ab.io.ifc.annotation_not_written")
+        .collect();
+    assert_eq!(items.len(), 1);
+    assert_eq!(
+        items[0].arguments.get("count"),
+        Some(&arc_io_common::loss::Argument::Int(2))
+    );
+    assert!(!String::from_utf8_lossy(&exported.bytes).contains("IFCBUILDINGELEMENTPROXY"));
+}

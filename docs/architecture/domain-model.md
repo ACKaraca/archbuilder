@@ -1587,7 +1587,7 @@ occurrence's); a window type is `SINGLE_PANEL` or `DOUBLE_PANEL_VERTICAL`.
 | `ModelView` | Kind, definition (range, plane, camera), scale, detail level, style, phase, template, parent | Owns one `DetailLayer`; see [views-and-documentation.md](views-and-documentation.md). Stored today as `archbuilder.model_view` for saved 3D views (camera, visual style, section box, category flags, hidden elements; owned by the project) and for sections and elevations (line in plan, far clip, crop, vertical range; owned by their building) |
 | `ViewTemplate`, `ViewFilter` | Controlled properties, rule tree | Bound by views |
 | `DetailLayer` | Drafting entities, annotations | Owned by one model view |
-| `Annotation` | Kind, anchors, style, overrides, state | Owned by a detail layer, drafting view or sheet |
+| `Annotation` | Kind, anchors, style, overrides, state (record `archbuilder.annotation`, schema 1.0, owned by a plan view; fields in `types::annotation`: kind, anchors with role, object, other, point; style, rotation, offset, text, wrap, x, y, leader; refs clear on delete, state is derived) | Owned by a detail layer, drafting view or sheet |
 | `DraftingView`, `DetachedDrawing` | Drafting document; for detached: source view and revision, copied detail IDs | Independent of the model |
 | `Schedule` | Query, fields, formatting | Placed on sheets |
 | `Sheet`, `Viewport`, `Revision`, `SheetSet` | Paper geometry, sources, numbering | Publishing |

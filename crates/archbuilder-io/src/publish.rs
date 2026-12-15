@@ -35,6 +35,7 @@ use arc_draft::text_layout::{
 };
 use arc_geom::{Curve2, Polyline2, PolylineVertex};
 use arc_io_pdf::{WriteOptions, write_pdf};
+use archbuilder_model::annotation;
 use archbuilder_model::drawing::view_drawing;
 use archbuilder_model::sheet::{self, Placed, Sheet};
 use archbuilder_model::spatial;
@@ -98,6 +99,8 @@ struct Labels {
     sheet_number: &'static str,
     date: &'static str,
     issued_by: &'static str,
+    /// The decimal separator of measured values in annotations.
+    separator: char,
 }
 
 fn labels(language: &str) -> Labels {
@@ -110,6 +113,7 @@ fn labels(language: &str) -> Labels {
             sheet_number: "Pafta no",
             date: "Tarih",
             issued_by: "Hazırlayan",
+            separator: ',',
         }
     } else {
         Labels {
@@ -120,6 +124,7 @@ fn labels(language: &str) -> Labels {
             sheet_number: "Sheet no.",
             date: "Date",
             issued_by: "Issued by",
+            separator: '.',
         }
     }
 }
@@ -183,20 +188,45 @@ fn text_items(
     at: (f64, f64),
     pen: Pen,
 ) -> Result<Vec<Item>> {
-    let clean: String = text
-        .chars()
-        .map(|c| if c.is_control() { ' ' } else { c })
+    text_block(
+        fonts,
+        source,
+        text,
+        height,
+        (shift(at.0, at.1), HAlign::Left, VAlign::Baseline),
+        pen,
+    )
+}
+
+/// The outline glyph items of `text` (one paragraph per line) placed by `placement` in sheet
+/// millimeters and anchored by its alignment.
+fn text_block(
+    fonts: &Fonts,
+    source: ObjectId,
+    text: &str,
+    height: f64,
+    (placement, halign, valign): (Transform2, HAlign, VAlign),
+    pen: Pen,
+) -> Result<Vec<Item>> {
+    let paragraphs: Vec<Paragraph> = text
+        .lines()
+        .map(|line| Paragraph {
+            runs: vec![Run {
+                text: line
+                    .chars()
+                    .map(|c| if c.is_control() { ' ' } else { c })
+                    .collect(),
+                ..Run::default()
+            }],
+            ..Paragraph::default()
+        })
         .collect();
-    if clean.trim().is_empty() {
+    if paragraphs
+        .iter()
+        .all(|p| p.runs.iter().all(|r| r.text.trim().is_empty()))
+    {
         return Ok(Vec::new());
     }
-    let paragraphs = [Paragraph {
-        runs: vec![Run {
-            text: clean,
-            ..Run::default()
-        }],
-        ..Paragraph::default()
-    }];
     let style = TextStyle {
         font: Some(BUNDLED_OUTLINE_FAMILY.to_owned()),
         ..TextStyle::default()
@@ -205,8 +235,8 @@ fn text_items(
         paragraphs: &paragraphs,
         height,
         width: 0.0,
-        halign: HAlign::Left,
-        valign: VAlign::Baseline,
+        halign,
+        valign,
         columns: Columns::default(),
         style: &style,
     };
@@ -219,7 +249,6 @@ fn text_items(
             max_items: 100_000,
         },
     )?;
-    let placement = shift(at.0, at.1);
     let mut items = Vec::new();
     for run in laid.runs {
         match run.kind {
@@ -421,6 +450,7 @@ fn placed_item(p: &Primitive, to_sheet: &Transform2) -> Result<Option<Item>> {
 fn viewport_items(
     snapshot: &Snapshot,
     fonts: &Fonts,
+    separator: char,
     placed: &Placed,
     cancel: &Cancel,
     failed: &mut Vec<ObjectId>,
@@ -458,6 +488,11 @@ fn viewport_items(
             Ok(None) => {}
             Err(_) => failed.push(p.source),
         }
+    }
+    if spatial::type_of(snapshot, view.id).as_deref() == Some(types::PLAN_VIEW) {
+        items.extend(annotation_items(
+            snapshot, fonts, separator, view.id, &to_sheet, k, failed,
+        )?);
     }
     // The title line under the drawing: number, title, scale.
     let (left, right) = (
@@ -501,6 +536,50 @@ fn viewport_items(
     Ok(Some(items))
 }
 
+/// The dimensions, text notes and tags of the plan view `view`, from the same headless drawing the
+/// window shows ([`annotation::drawing`]), placed on the sheet by `to_sheet` (`k` sheet
+/// millimeters per view meter). Orphaned annotations print in gray.
+fn annotation_items(
+    snapshot: &Snapshot,
+    fonts: &Fonts,
+    separator: char,
+    view: ObjectId,
+    to_sheet: &Transform2,
+    k: f64,
+    failed: &mut Vec<ObjectId>,
+) -> Result<Vec<Item>> {
+    let notes = annotation::drawing(snapshot, view, separator);
+    let mut items = Vec::new();
+    for p in &annotation::primitives(&notes) {
+        match placed_item(p, to_sheet) {
+            Ok(Some(item)) => items.push(item),
+            Ok(None) => {}
+            Err(_) => failed.push(p.source),
+        }
+    }
+    for t in &notes.texts {
+        let at = to_sheet.transform_point(&Point2::new(t.at[0], t.at[1]));
+        let (halign, valign) = match t.align {
+            annotation::Align::Center => (HAlign::Center, VAlign::Middle),
+            annotation::Align::TopLeft => (HAlign::Left, VAlign::Top),
+        };
+        let (sin, cos) = t.rotation.sin_cos();
+        let placement = Transform2::from_matrix_unchecked(Matrix3::new(
+            cos, -sin, at.x, sin, cos, at.y, 0.0, 0.0, 1.0,
+        ));
+        let gray = if t.orphaned { 0.5 } else { 0.0 };
+        items.extend(text_block(
+            fonts,
+            t.annotation,
+            &t.text,
+            t.height * k,
+            (placement, halign, valign),
+            ink(gray, 0.1),
+        )?);
+    }
+    Ok(items)
+}
+
 /// The plot stream of one sheet: border, title block and viewports.
 fn sheet_stream(
     snapshot: &Snapshot,
@@ -514,7 +593,7 @@ fn sheet_stream(
     let mut items = Vec::new();
     let mut failed = Vec::new();
     for placed in sheet::viewports(snapshot, id) {
-        match viewport_items(snapshot, fonts, &placed, cancel, &mut failed)? {
+        match viewport_items(snapshot, fonts, l.separator, &placed, cancel, &mut failed)? {
             Some(more) => items.extend(more),
             None => *skipped += 1,
         }

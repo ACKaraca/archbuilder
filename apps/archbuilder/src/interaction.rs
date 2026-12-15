@@ -714,6 +714,12 @@ impl WallInteraction {
             let _ = session.set_setting(LANGUAGE_SETTING, serde_json::Value::from(cx.language()));
         }
         if let Ok(document) = cx.document() {
+            // The commands of annotations draw in the view the tab shows.
+            let shown = crate::plan_state::current_in(cx.tab(), &document.snapshot())
+                .map_or(serde_json::Value::Null, |v| {
+                    serde_json::Value::from(v.to_string())
+                });
+            let _ = session.set_setting(archbuilder_commands::annotation::VIEW_SETTING, shown);
             let unit = archbuilder_model::spatial::unit_settings(&document.snapshot());
             session.units = [
                 archbuilder_model::units::UnitKind::Length,
