@@ -78,6 +78,7 @@ pub mod ramp_view;
 pub mod roof_view;
 pub mod room_tool;
 pub mod room_view;
+pub mod schedule_panel;
 pub mod section_view;
 pub mod selection;
 pub mod shortcuts;
@@ -105,6 +106,8 @@ pub const SETTINGS: &str = "archbuilder.settings";
 pub const TYPES: &str = "archbuilder.types";
 /// The warnings panel.
 pub const WARNINGS: &str = "archbuilder.warnings";
+/// The schedule panel.
+pub const SCHEDULES: &str = "archbuilder.schedules";
 /// The family editor panel.
 pub const FAMILY_EDITOR: &str = "archbuilder.family_editor";
 
@@ -409,6 +412,13 @@ pub fn product(clock: Arc<dyn Clock>, owner: LockOwner) -> Result<Product> {
                 message_id: "ab-panel-warnings",
             },
             || shell::panel(warnings_panel::WarningsPanel::default()),
+        ),
+        entry(
+            SCHEDULES,
+            Message {
+                message_id: "ab-panel-schedules",
+            },
+            || shell::panel(schedule_panel::SchedulePanel::default()),
         ),
         entry(
             COMMAND_LINE,
@@ -767,7 +777,7 @@ pub fn config(seed: u64) -> Result<ShellConfig> {
         axis: Axis::Vertical,
         fraction: 0.87,
         first: Box::new(top),
-        second: Box::new(tabs(&[COMMAND_LINE, WARNINGS])),
+        second: Box::new(tabs(&[COMMAND_LINE, WARNINGS, SCHEDULES])),
     };
     let binding = |keys: &str, command: &str| Binding {
         keys: keys.into(),
