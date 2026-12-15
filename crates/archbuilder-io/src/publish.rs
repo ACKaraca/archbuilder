@@ -542,6 +542,70 @@ fn sheet_stream(
     })
 }
 
+/// What a sheet looks like on screen: the page in millimeters and its lines, flattened, each with
+/// its gray level and width (outline text and fills are left out of the preview).
+#[derive(Debug, Clone, Default)]
+pub struct Preview {
+    /// The page width in millimeters.
+    pub width: f64,
+    /// The page height in millimeters.
+    pub height: f64,
+    /// The lines: points in millimeters from the lower left corner, gray (0 black), width in mm.
+    pub lines: Vec<(Vec<[f64; 2]>, f32, f64)>,
+}
+
+/// The preview of `sheet` as the publication would draw it from `snapshot`.
+///
+/// # Errors
+/// `ab.io.publish_sheet_unknown` for an object that is not a sheet, and the errors of drawing.
+pub fn preview(snapshot: &Snapshot, sheet: ObjectId, language: &str) -> Result<Preview> {
+    use arc_geom::CurveFlatten;
+    let object = spatial::get(snapshot, sheet)
+        .filter(|o| spatial::type_of(snapshot, o.id).as_deref() == Some(types::SHEET))
+        .ok_or_else(|| Error::new(codes::PUBLISH_SHEET_UNKNOWN))?;
+    let paper =
+        Sheet::from_values(&object.values).ok_or_else(|| Error::new(codes::PUBLISH_FAILED))?;
+    let mut skipped = 0;
+    let stream = sheet_stream(
+        snapshot,
+        &Fonts::default(),
+        sheet,
+        &paper,
+        &labels(language),
+        &Cancel::new(),
+        &mut skipped,
+    )?;
+    let mut lines = Vec::new();
+    for item in &stream.items {
+        if let ItemKind::Stroke { curve, pieces, pen } = &item.kind {
+            let curves: Vec<&Curve2> = match pieces {
+                Some(pieces) => pieces
+                    .iter()
+                    .filter_map(|p| match p {
+                        arc_draft::clip::Piece::Curve(c) => Some(c),
+                        arc_draft::clip::Piece::Point(_) => None,
+                    })
+                    .collect(),
+                None => vec![curve],
+            };
+            for c in curves {
+                if let Ok(points) = c.flatten(0.05, 0.2, 4096) {
+                    lines.push((
+                        points.iter().map(|p| [p.x, p.y]).collect(),
+                        pen.color.r,
+                        pen.width,
+                    ));
+                }
+            }
+        }
+    }
+    Ok(Preview {
+        width: paper.width,
+        height: paper.height,
+        lines,
+    })
+}
+
 /// A PDF text string of `text`: UTF-16 in hexadecimal.
 fn hex_string(text: &str) -> String {
     let mut out = String::from("<FEFF");

@@ -1796,3 +1796,15 @@ Geometry beyond the precision distance (20 km when the project sets none) from t
 points of each element, is one warning of the register (kind Location) that names how many elements and how far the farthest lies;
 it clears when the model is recentered or the distance raised. Imports do not exist yet, so the check runs on whatever the document
 holds.
+
+## Sheets, viewports and publications
+
+Three records, all additive (documents saved before them open unchanged):
+
+| Record | Fields | Owner |
+|---|---|---|
+| `archbuilder.sheet` | `number` (unique, folded), `name`, `paper`, `width`, `height` (millimeters), `date` | project |
+| `archbuilder.sheet_viewport` | `view` (plan view or model view; deleting the view deletes the viewport), `x`, `y` (millimeters: center of the drawn extent on the sheet), `title`, `order` | sheet |
+| `archbuilder.publication` | `file`, `revision`, `date`, `sheets`, `checksum` (BLAKE3) | project |
+
+A model view has at most one viewport and a 3D view has none (the commit validator refuses both). The detail number is the rank of a viewport's `order` on its sheet and is derived. A viewport draws `archbuilder_model::drawing::view_drawing` at the view's scale: 1 m of the view is `1000 / scale` mm on paper. Publication draws every sheet from one snapshot; the record stores that snapshot's revision (the record itself is the next revision).
