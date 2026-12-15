@@ -530,3 +530,15 @@ fn the_sketch_modes_pick_edges_add_and_delete_vertices_and_preview_the_fill() {
     a.sketch.set_arc_through(0, [22.0, -1.5]);
     assert!(fill_points(&a) > straight + 5);
 }
+
+#[test]
+fn the_level_plane_follows_the_walls_so_a_view_that_frames_the_scene_frames_the_house() {
+    let rig = Rig::new();
+    let (lo, hi) = archbuilder_model::pick::level_plane(&rig.document.snapshot());
+    // The rig's house is 10 by 6 m (walls 0.2 thick) and the plane reaches 2 m past it.
+    assert!(
+        hi[0] - lo[0] < 15.0 && hi[1] - lo[1] < 11.0,
+        "{lo:?} {hi:?}"
+    );
+    assert!(lo[0] < -0.1 && hi[0] > 10.1 && lo[1] < -0.1 && hi[1] > 6.1);
+}

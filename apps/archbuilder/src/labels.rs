@@ -15,7 +15,6 @@ use archbuilder_model::spatial;
 use archbuilder_model::types::{self, level};
 use archbuilder_model::units::UnitSettings;
 
-use crate::extract_level::HALF;
 use crate::room_view::{PixelRect, ViewRect, label_size};
 
 const LINE_PX: f64 = 17.0;
@@ -61,7 +60,7 @@ fn placed(snapshot: &Snapshot, language: &str, view: Option<&ViewRect>) -> Vec<P
     let elevation = |o: &Object| types::meters(&o.values, level::ELEVATION).unwrap_or(0.0);
     levels.sort_by(|a, b| elevation(b).total_cmp(&elevation(a)));
     let texts: Vec<String> = levels.iter().map(|l| label(l, unit, language)).collect();
-    let anchor = HALF;
+    let anchor = archbuilder_model::pick::level_plane(snapshot).1;
     let mut shift = [0.0_f64, 0.0_f64];
     let mut origin = [0.0_f64, 0.0_f64];
     if let Some(v) = view {

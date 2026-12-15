@@ -7,27 +7,53 @@
 
 use arc_base::math::Point3;
 use arc_doc::Snapshot;
-use arc_ui::{OverlayColor, ProductOverlay};
+use arc_ui::{HAlign, LabelSize, OverlayColor, ProductOverlay, VAlign};
 use archbuilder_model::datum::Grid;
 use archbuilder_model::model_view::ModelView;
 use archbuilder_model::section_datums::{crossing, level_text};
 use archbuilder_model::spatial;
 use archbuilder_model::types::{self, GRID, level};
+use std::sync::Mutex;
 
 use crate::datum_view::HEAD;
 
 const LEVEL_RGBA: OverlayColor = OverlayColor::Rgba([90, 150, 230, 255]);
 const GRID_RGBA: OverlayColor = OverlayColor::Rgba([217, 89, 166, 255]);
-/// How far a level line reaches past the view's sides, in meters.
+/// How far the grid lines reach past the levels, in meters.
 const REACH: f64 = 1.0;
 const SEGMENTS: u32 = 24;
 const MAX_DATUMS: usize = 2_000;
+
+/// The text height and the gap beside the head, in millimeters on paper (as in the sheet).
+const TEXT_MM: f64 = 2.5;
+const GAP_MM: f64 = 2.0;
+
+type Bounds = Option<([f64; 2], [f64; 2])>;
+// shortcut: one entry, the last view asked; keep a map when several section tabs draw at once.
+static DRAWN: Mutex<Option<(arc_base::ObjectId, u64, Bounds)>> = Mutex::new(None);
+
+/// The box the view's drawing fills, cached by revision because building it is not cheap.
+fn drawn(snapshot: &Snapshot, view: &std::sync::Arc<arc_doc::Object>) -> Bounds {
+    let key = (view.id, snapshot.revision());
+    if let Ok(mut cache) = DRAWN.lock() {
+        if let Some((id, rev, b)) = *cache
+            && (id, rev) == key
+        {
+            return b;
+        }
+        let b = archbuilder_model::drawing::view_drawing(snapshot, view, &arc_base::Cancel::new())
+            .and_then(|d| d.bounds());
+        *cache = Some((key.0, key.1, b));
+        return b;
+    }
+    None
+}
 
 /// The overlays of the section or elevation `view` (its settings `settings`), in `language`.
 #[must_use]
 pub fn overlays(
     snapshot: &Snapshot,
-    building: Option<arc_base::ObjectId>,
+    view: &std::sync::Arc<arc_doc::Object>,
     settings: &ModelView,
     language: &str,
 ) -> Vec<ProductOverlay> {
@@ -38,6 +64,12 @@ pub fn overlays(
     if width <= 0.0 {
         return Vec::new();
     }
+    let building = view.header.owner;
+    // Heads sit beyond the drawn extents (as `section_datums` puts them), never over the model.
+    let m = settings.scale / 1000.0;
+    let (x0, x1) =
+        drawn(snapshot, view).map_or((0.0, width), |(lo, hi)| (lo[0].min(0.0), hi[0].max(width)));
+    let (left, right) = (x0 - GAP_MM * m, x1 + GAP_MM * m);
     let along = [(b[0] - a[0]) / width, (b[1] - a[1]) / width];
     let at = |x: f64, z: f64| Point3::new(a[0] + along[0] * x, a[1] + along[1] * x, z);
     let unit = spatial::unit_settings(snapshot);
@@ -54,7 +86,7 @@ pub fn overlays(
         let z = elevation(l);
         out.push(
             ProductOverlay::Path {
-                points: vec![at(-REACH, z), at(width + REACH, z)],
+                points: vec![at(left, z), at(right, z)],
                 dashed: true,
             }
             .colored(LEVEL_RGBA),
@@ -66,10 +98,15 @@ pub fn overlays(
             unit,
             separator,
         );
-        for x in [0.0, width] {
-            out.push(ProductOverlay::Label {
+        for (x, horizontal) in [(left, HAlign::Right), (right, HAlign::Left)] {
+            out.push(ProductOverlay::AnchoredLabel {
                 at: at(x, z),
                 text: text.clone(),
+                horizontal,
+                vertical: VAlign::Bottom,
+                rotation: 0.0,
+                size: LabelSize::World(TEXT_MM * m),
+                plate: false,
             });
         }
     }

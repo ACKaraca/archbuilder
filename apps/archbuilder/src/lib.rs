@@ -352,6 +352,7 @@ pub fn product(clock: Arc<dyn Clock>, owner: LockOwner) -> Result<Product> {
         out.extend(extract_roof_parts::dependents(snapshot, changes));
         out.extend(extract_roof_extrusion::dependents(snapshot, changes));
         out.extend(extract_datum::dependents(snapshot, changes));
+        out.extend(extract_level::dependents(snapshot, changes));
         out.extend(extract_view::dependents(snapshot, changes));
         out.extend(extract_component::dependents(snapshot, changes));
         out.sort_unstable();
@@ -478,7 +479,9 @@ pub fn product(clock: Arc<dyn Clock>, owner: LockOwner) -> Result<Product> {
         id: "archbuilder.level".into(),
         types: vec![LEVEL.to_owned()],
         factory: Arc::new(|| -> extract::Extractor {
-            shell::extractor(|_, object, cancel| extract_level::extract_level(object, cancel))
+            shell::extractor(|snapshot, object, cancel| {
+                extract_level::extract_level(snapshot, object, cancel)
+            })
         }),
     })?;
     builder.extractor(Extractor {
@@ -937,7 +940,7 @@ fn section_overlays(
     let settings = archbuilder_model::model_view::settings(&snapshot, id)?;
     settings
         .is_drawing()
-        .then(|| section_view::overlays(&snapshot, object.header.owner, &settings, language))
+        .then(|| section_view::overlays(&snapshot, &object, &settings, language))
 }
 
 /// A small pin drawn at the middle of every pinned element, so pinned elements stand out in plan:

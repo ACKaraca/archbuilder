@@ -17,6 +17,24 @@ use crate::wall::Wall;
 
 /// Half the width and depth of the level outline, in meters (the viewport draws it).
 pub const LEVEL_HALF: [f64; 2] = [12.0, 8.0];
+/// How far the level plane reaches past the walls of a model, in meters.
+const LEVEL_MARGIN: f64 = 2.0;
+
+/// The rectangle (lowest, highest corner) of the level planes: the plan extent of the walls plus a
+/// margin, so a 3D view that frames the scene frames the model; [`LEVEL_HALF`] around the origin
+/// while no wall exists.
+#[must_use]
+pub fn level_plane(snapshot: &Snapshot) -> ([f64; 2], [f64; 2]) {
+    crate::model_view::bounds(snapshot, None).map_or(
+        ([-LEVEL_HALF[0], -LEVEL_HALF[1]], LEVEL_HALF),
+        |(lo, hi)| {
+            (
+                [lo[0] - LEVEL_MARGIN, lo[1] - LEVEL_MARGIN],
+                [hi[0] + LEVEL_MARGIN, hi[1] + LEVEL_MARGIN],
+            )
+        },
+    )
+}
 /// The most objects of one kind that are looked at.
 const MAX_PER_KIND: usize = 20_000;
 
@@ -336,9 +354,10 @@ pub fn stack(
         .collect();
     ceilings.sort_by(|a, b| a.0.total_cmp(&b.0));
     out.extend(ceilings.into_iter().map(|(_, id)| id));
+    let plane = level_plane(snapshot);
     let mut levels: Vec<(f64, ObjectId)> = spatial::objects(snapshot, LEVEL)
         .iter()
-        .filter(|_| near_level_outline(at, aperture))
+        .filter(|_| near_level_outline(plane, at, aperture))
         .map(|o| {
             (
                 -crate::types::meters(&o.values, level::ELEVATION).unwrap_or(0.0),
@@ -356,11 +375,10 @@ pub fn stack(
     out
 }
 
-fn near_level_outline(at: [f64; 2], aperture: f64) -> bool {
-    let (hx, hy) = (LEVEL_HALF[0], LEVEL_HALF[1]);
-    let inside_outer = at[0].abs() <= hx + aperture && at[1].abs() <= hy + aperture;
-    let inside_inner = at[0].abs() < hx - aperture && at[1].abs() < hy - aperture;
-    inside_outer && !inside_inner
+fn near_level_outline(plane: ([f64; 2], [f64; 2]), at: [f64; 2], aperture: f64) -> bool {
+    let (lo, hi) = plane;
+    let within = |d: f64| (0..2).all(|k| at[k] >= lo[k] - d && at[k] <= hi[k] + d);
+    within(aperture) && !within(-aperture)
 }
 
 /// The distance from `p` to the segment `ab`, in meters.
@@ -552,8 +570,8 @@ pub fn outline(snapshot: &Snapshot, rooms: &[Entry], id: ObjectId) -> Vec<Vec<[f
             .unwrap_or_default(),
         Some(LEVEL) => {
             let z = crate::types::meters(&object.values, level::ELEVATION).unwrap_or(0.0);
-            let (hx, hy) = (LEVEL_HALF[0], LEVEL_HALF[1]);
-            vec![close(&[[-hx, -hy], [hx, -hy], [hx, hy], [-hx, hy]], z)]
+            let (lo, hi) = level_plane(snapshot);
+            vec![close(&[lo, [hi[0], lo[1]], hi, [lo[0], hi[1]]], z)]
         }
         Some(crate::types::ROOM) => rooms
             .iter()

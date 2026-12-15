@@ -6,12 +6,11 @@
 
 use arc_base::math::Point3;
 use arc_base::{Cancel, Color, Result};
-use arc_doc::Object;
+use arc_doc::events::Changes;
+use arc_doc::{Object, Snapshot};
 use arc_gpu::{Extraction, LineItem, LinePath, LineStyle, LineWidth, RenderItem};
-use archbuilder_model::types::{self, level};
-
-/// Half the width and depth of the level outline, in meters.
-pub const HALF: [f64; 2] = [12.0, 8.0];
+use archbuilder_model::pick::level_plane;
+use archbuilder_model::types::{self, LEVEL, STOREY, WALL, level};
 
 fn point(x: f64, y: f64) -> [f32; 3] {
     // Display coordinates are single precision relative to the item origin.
@@ -19,19 +18,20 @@ fn point(x: f64, y: f64) -> [f32; 3] {
     [x as f32, y as f32, 0.0]
 }
 
-/// The extraction of a level: the outline.
+/// The extraction of a level: the outline, around the walls of the model so that a view that
+/// frames the scene frames the model.
 ///
 /// # Errors
 /// None for this extraction; the extractor interface returns a result.
-pub fn extract_level(object: &Object, _cancel: &Cancel) -> Result<Extraction> {
+pub fn extract_level(snapshot: &Snapshot, object: &Object, _cancel: &Cancel) -> Result<Extraction> {
     let elevation = types::meters(&object.values, level::ELEVATION).unwrap_or(0.0);
-    let [hx, hy] = HALF;
+    let (lo, hi) = level_plane(snapshot);
     let outline = LinePath {
         points: vec![
-            point(-hx, -hy),
-            point(hx, -hy),
-            point(hx, hy),
-            point(-hx, hy),
+            point(lo[0], lo[1]),
+            point(hi[0], lo[1]),
+            point(hi[0], hi[1]),
+            point(lo[0], hi[1]),
         ],
         closed: true,
     };
@@ -44,4 +44,28 @@ pub fn extract_level(object: &Object, _cancel: &Cancel) -> Result<Extraction> {
         })],
         ..Extraction::default()
     })
+}
+
+/// The levels to extract again after a change: all of them when a wall, a storey or a level
+/// changed, since the outline follows the walls.
+#[must_use]
+pub fn dependents(snapshot: &Snapshot, changes: &Changes) -> Vec<arc_base::ObjectId> {
+    let Changes::Listed(by_type) = changes else {
+        return Vec::new();
+    };
+    let moved = by_type.iter().any(|(key, g)| {
+        matches!(key.as_str(), WALL | STOREY)
+            && !(g.created.is_empty()
+                && g.modified.is_empty()
+                && g.recreated.is_empty()
+                && g.deleted.is_empty())
+    });
+    if moved {
+        archbuilder_model::spatial::objects(snapshot, LEVEL)
+            .iter()
+            .map(|o| o.id)
+            .collect()
+    } else {
+        Vec::new()
+    }
 }
