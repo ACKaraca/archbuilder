@@ -522,6 +522,11 @@ fn export_line(text: &str) -> Option<Option<String>> {
     command_path(text, EXPORT_IFC)
 }
 
+/// The path a typed `archbuilder.file.export_mesh path=<file>` line names (see [`command_path`]).
+fn mesh_line(text: &str) -> Option<Option<String>> {
+    command_path(text, archbuilder_io::command::EXPORT_MESH)
+}
+
 /// The publication a typed `archbuilder.file.publish_pdf path=<file>` (or `publish_dxf`) line
 /// names, with its file; `None` for any other line and for a publication without a file, which
 /// asks for one in a dialog.
@@ -1571,6 +1576,10 @@ impl Interaction for WallInteraction {
             LineAction::Submit(text) if export_line(&text).is_some() => {
                 self.stop_all();
                 self.export_ifc(cx, export_line(&text).flatten())
+            }
+            LineAction::Submit(text) if mesh_line(&text).is_some() => {
+                self.stop_all();
+                self.export_mesh(cx, mesh_line(&text).flatten())
             }
             LineAction::Submit(text) if publish_line(&text).is_some() => {
                 self.stop_all();

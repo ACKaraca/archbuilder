@@ -298,3 +298,55 @@ impl Memory {
             .collect()
     }
 }
+
+/// The box around the building elements of the whole document, `[min, max]` in meters, for
+/// framing the 3D view: the plan extent of the elements ([`plan_points`]; grids and reference
+/// planes are datums, not elements) over the elevation of the lowest storey that has one and the
+/// highest such storey plus a storey height. `None` without elements, so a caller falls back to
+/// the levels.
+#[must_use]
+pub fn element_box(snapshot: &Snapshot) -> Option<([f64; 3], [f64; 3])> {
+    use archbuilder_model::types::{ELEMENTS, GRID, REFERENCE_PLANE, STOREY};
+    let (mut lo, mut hi) = ([f64::INFINITY; 3], [f64::NEG_INFINITY; 3]);
+    let mut storeys: BTreeSet<ObjectId> = BTreeSet::new();
+    for object in ELEMENTS
+        .iter()
+        .filter(|k| **k != GRID && **k != REFERENCE_PLANE)
+        .flat_map(|k| spatial::objects(snapshot, k))
+        .take(MAX_SELECTED)
+    {
+        let mut points = plan_points(snapshot, object.id).into_iter().peekable();
+        if points.peek().is_none() {
+            continue;
+        }
+        for p in points.filter(|p| p[0].is_finite() && p[1].is_finite()) {
+            lo = [lo[0].min(p[0]), lo[1].min(p[1]), lo[2]];
+            hi = [hi[0].max(p[0]), hi[1].max(p[1]), hi[2]];
+        }
+        // The storey of the element: its owner, or the owner's owner (a door's wall).
+        let mut at = object.header.owner;
+        for _ in 0..4 {
+            let Some(id) = at else { break };
+            if spatial::type_of(snapshot, id).as_deref() == Some(STOREY) {
+                storeys.insert(id);
+                break;
+            }
+            at = spatial::get(snapshot, id).and_then(|o| o.header.owner);
+        }
+    }
+    if !lo[0].is_finite() {
+        return None;
+    }
+    for z in storeys
+        .iter()
+        .filter_map(|s| spatial::get(snapshot, *s))
+        .map(|s| spatial::storey_elevation(snapshot, &s))
+    {
+        lo[2] = lo[2].min(z);
+        hi[2] = hi[2].max(z + archbuilder_model::defaults::STOREY_HEIGHT);
+    }
+    if !lo[2].is_finite() {
+        (lo[2], hi[2]) = (0.0, archbuilder_model::defaults::STOREY_HEIGHT);
+    }
+    Some((lo, hi))
+}
