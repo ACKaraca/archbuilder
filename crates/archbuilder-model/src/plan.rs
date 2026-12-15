@@ -100,6 +100,8 @@ pub struct Built {
     pub range: (f64, f64, Option<f64>),
     /// The scale denominator.
     pub scale: f64,
+    /// The light fill of the floors below the cut, drawn under everything else.
+    pub floors: Arc<ViewResult>,
     /// The walls, floors, roofs, ceilings, stairs, doors, windows, shafts and openings.
     pub geometry: Arc<ViewResult>,
     /// The rooms.
@@ -107,10 +109,10 @@ pub struct Built {
 }
 
 impl Built {
-    /// Both passes, geometry first (so the notes draw over it).
+    /// The passes in draw order: the floor fills, the geometry over them, the notes over that.
     #[must_use]
-    pub fn results(&self) -> [&ViewResult; 2] {
-        [&self.geometry, &self.notes]
+    pub fn results(&self) -> [&ViewResult; 3] {
+        [&self.floors, &self.geometry, &self.notes]
     }
 
     /// The diagnostics of both passes: a failed build's reason, and the elements a pass left out
@@ -159,6 +161,10 @@ fn styles(scale: f64, tone: f32) -> ClassStyles {
         .with(VisibilityClass::Overhead, Some(line(0.6 * tone, 0.18)))
         .with(VisibilityClass::Visible, Some(line(0.8 * tone, 0.25)))
 }
+
+/// The tint of a floor below the cut: a mid gray at low opacity, which prints on paper as a light
+/// gray (a fill's lightness is only softened there) and shows on screen as a faint lift.
+const FLOOR_TINT: Color = Color::new(0.5, 0.5, 0.5, 0.22);
 
 fn fill_of(function: Function, core: bool) -> CutFill {
     let v = if core {
@@ -212,6 +218,7 @@ fn curve(points: &[[f64; 2]], closed: bool) -> Option<Curve2> {
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Pass {
+    Floors,
     Geometry,
     Notes,
 }
@@ -239,6 +246,14 @@ impl PlanSource<'_> {
         let mut out: Vec<ObjectId> = Vec::new();
         if self.pass == Pass::Notes {
             out.extend(spatial::children(s, ROOM, self.storey).iter().map(|o| o.id));
+            return out;
+        }
+        if self.pass == Pass::Floors {
+            out.extend(
+                spatial::children(s, FLOOR, self.storey)
+                    .iter()
+                    .map(|o| o.id),
+            );
             return out;
         }
         let own = |key| spatial::children(s, key, self.storey);
@@ -494,6 +509,32 @@ impl PlanSource<'_> {
             }
         }
         Some(out)
+    }
+
+    /// The light fill of the top face of a floor that lies below the cut and inside the view
+    /// depth: a thin slab across the cut plane, so that the cut of `arc-view` yields the floor's
+    /// outline as a filled region. It has no line styles and sits in a pass of its own under the
+    /// others, so it hides nothing. A floor the cut crosses is filled by its own layers.
+    fn floor_fill_object(&self, object: &Object) -> Option<SourceObject> {
+        let clean = cleanup::clean_floor(self.snapshot, object)?;
+        let (z0, z1) = clean.z;
+        if z1 >= self.cut || z1 < self.bottom || z0 >= self.cut {
+            return None;
+        }
+        let solid = prism(
+            &clean.region,
+            self.cut - 0.001,
+            0.002,
+            CHORD,
+            &Tolerance::DEFAULT,
+            &Limits::DEFAULT,
+        )
+        .ok()?;
+        Some(
+            SourceObject::new(Category::Floor.key(), ClassStyles::default()).with_part(
+                Part::new(0, Geometry::Solid(solid)).with_fill(Some(CutFill::solid(FLOOR_TINT))),
+            ),
+        )
     }
 
     /// A flat ceiling gives a part per layer of its type, like a floor; a sloped one, or one whose
@@ -879,6 +920,9 @@ impl PlanSource<'_> {
     /// What `id` gives the drawing, before the parts of a cut element above the cut are dropped.
     fn made(&self, id: ObjectId, def: &ViewDef) -> Option<SourceObject> {
         let object = spatial::get(self.snapshot, id)?;
+        if self.pass == Pass::Floors {
+            return self.floor_fill_object(&object);
+        }
         let key = spatial::type_of(self.snapshot, id).unwrap_or_default();
         let detail = match def.detail {
             DetailLevel::Coarse => Detail::Coarse,
@@ -985,6 +1029,7 @@ fn without_own_overhead(mut object: SourceObject, cut: f64) -> SourceObject {
 
 // ----- building and caching ---------------------------------------------------------------------
 
+static FLOORS: Store<ViewResult> = Mutex::new(Vec::new());
 static GEOMETRY: Store<ViewResult> = Mutex::new(Vec::new());
 static NOTES: Store<ViewResult> = Mutex::new(Vec::new());
 
@@ -999,7 +1044,7 @@ fn deps(snapshot: &Snapshot, view: &Arc<Object>, pass: Pass) -> Deps {
     let keys: &[&str] = match pass {
         // The room outlines follow the walls that bound rooms, by their types.
         Pass::Notes => &[ROOM, WALL, crate::types::WALL_TYPE],
-        Pass::Geometry => &[
+        Pass::Geometry | Pass::Floors => &[
             WALL,
             DOOR,
             WINDOW,
@@ -1023,7 +1068,7 @@ fn deps(snapshot: &Snapshot, view: &Arc<Object>, pass: Pass) -> Deps {
     for key in keys {
         deps.extend(spatial::objects(snapshot, key));
     }
-    if pass == Pass::Geometry {
+    if pass != Pass::Notes {
         for key in crate::types::TYPE_KEYS {
             deps.extend(spatial::objects(snapshot, key));
         }
@@ -1100,6 +1145,7 @@ fn pass_result(
     cancel: &Cancel,
 ) -> Option<Arc<ViewResult>> {
     let store = match pass {
+        Pass::Floors => &FLOORS,
         Pass::Geometry => &GEOMETRY,
         Pass::Notes => &NOTES,
     };
@@ -1164,6 +1210,13 @@ pub fn build(
         pass,
         rooms: std::cell::OnceCell::new(),
     };
+    let floors = pass_result(
+        snapshot,
+        view,
+        (Pass::Floors, &source(Pass::Floors)),
+        (&settings, filter),
+        cancel,
+    )?;
     let geometry = pass_result(
         snapshot,
         view,
@@ -1184,6 +1237,7 @@ pub fn build(
         level,
         range,
         scale: settings.scale,
+        floors,
         geometry,
         notes,
     }))
@@ -1538,6 +1592,7 @@ pub fn peek(snapshot: &Snapshot, view: &Arc<Object>, filter: &Filter) -> Option<
         key,
         &deps(snapshot, view, Pass::Geometry),
     )?;
+    let floors = cleanup::lookup(&FLOORS, view.id, key, &deps(snapshot, view, Pass::Floors))?;
     let notes = cleanup::lookup(&NOTES, view.id, key, &deps(snapshot, view, Pass::Notes))?;
     Some(Arc::new(Built {
         source_revision: snapshot.revision(),
@@ -1545,6 +1600,7 @@ pub fn peek(snapshot: &Snapshot, view: &Arc<Object>, filter: &Filter) -> Option<
         level,
         range: settings.range(level, above),
         scale: settings.scale,
+        floors,
         geometry,
         notes,
     }))
