@@ -490,6 +490,8 @@ pub(crate) fn view_items(
         let at = to_sheet.transform_point(&Point2::new(t.at[0], t.at[1]));
         let (halign, valign) = if t.centered {
             (HAlign::Center, VAlign::Middle)
+        } else if t.right {
+            (HAlign::Right, VAlign::Baseline)
         } else {
             (HAlign::Left, VAlign::Baseline)
         };

@@ -29,6 +29,10 @@ const BUBBLE: f64 = 4.0;
 /// The lineweight of datum lines, in millimeters.
 const LINEWEIGHT: f64 = 0.13;
 const SEGMENTS: usize = 24;
+/// The dash-dot pattern of a grid line, in millimeters on paper: dash, gap, dot, gap.
+// shortcut: the dashes are separate strokes (arc-draft linetypes need a linetype record per
+// document); use a linetype record when sections are drawn from the document's own styles.
+const DASH_DOT: [f64; 4] = [6.0, 1.5, 0.5, 1.5];
 const MAX_DATUMS: usize = 1_000;
 
 /// A text of a datum: where it is, how big and what it says.
@@ -47,6 +51,9 @@ pub struct DatumText {
     /// Whether `at` is the center of the text (a grid label) rather than its baseline start (a
     /// level head).
     pub centered: bool,
+    /// Whether the text ends at `at` (the head at the left end of a level line) rather than
+    /// starting there.
+    pub right: bool,
 }
 
 impl DatumText {
@@ -129,6 +136,32 @@ fn stroke(source: ObjectId, points: &[[f64; 2]], closed: bool) -> Option<Primiti
     ))
 }
 
+/// The strokes of the dash-dot line from `a` to `b` with the pattern scaled by `m` (meters per
+/// millimeter on paper); the line is cut short at `b`.
+fn dash_dot(source: ObjectId, a: [f64; 2], b: [f64; 2], m: f64) -> Vec<Primitive> {
+    let length = (b[0] - a[0]).hypot(b[1] - a[1]);
+    let mut out = Vec::new();
+    if length <= 0.0 || m <= 0.0 {
+        return out;
+    }
+    let at = |s: f64| {
+        [
+            a[0] + (b[0] - a[0]) * s / length,
+            a[1] + (b[1] - a[1]) * s / length,
+        ]
+    };
+    let (mut s, mut k) = (0.0, 0);
+    while s < length && out.len() < MAX_DATUMS {
+        let piece = DASH_DOT[k % 4] * m;
+        if k % 2 == 0 {
+            out.extend(stroke(source, &[at(s), at((s + piece).min(length))], false));
+        }
+        s += piece;
+        k += 1;
+    }
+    out
+}
+
 /// The datums of the section or elevation record `view` with settings `settings`. `drawn` is the
 /// box of what the view already draws (min, max), so the level lines cover all of it; `None` for
 /// an empty drawing, which draws the span of the view's line.
@@ -151,7 +184,7 @@ pub fn datums(
     let m = settings.scale / 1000.0;
     let (x0, x1) = drawn.map_or((0.0, width), |(lo, hi)| (lo[0].min(0.0), hi[0].max(width)));
     let (tri, height) = (TRIANGLE * m, TEXT * m);
-    let end = x1 + OVERHANG * m;
+    let (start, end) = (x0 - OVERHANG * m, x1 + OVERHANG * m);
     let levels: Vec<_> = building
         .map(|b| spatial::levels(snapshot, b))
         .unwrap_or_default()
@@ -166,22 +199,33 @@ pub fn datums(
         // shortcut: the text's length is estimated (0.6 of its height a character, the elevation
         // as 9 characters) so the line can underline it; measure it when fonts reach the model.
         let reach = (name.chars().count() + 11) as f64 * 0.6 * height;
-        let head = [end, z];
-        let triangle = [head, [end - 0.6 * tri, z + tri], [end + 0.6 * tri, z + tri]];
+        let head = |x: f64, sign: f64| {
+            [
+                [x, z],
+                [x - sign * 0.6 * tri, z + tri],
+                [x + sign * 0.6 * tri, z + tri],
+            ]
+        };
         out.primitives.extend(stroke(
             l.id,
-            &[[x0 - OVERHANG * m, z], [end + 0.6 * tri + reach, z]],
+            &[[start - 0.6 * tri - reach, z], [end + 0.6 * tri + reach, z]],
             false,
         ));
-        out.primitives.extend(stroke(l.id, &triangle, true));
-        out.texts.push(DatumText {
-            source: l.id,
-            at: [end + 0.6 * tri + m, z + 0.8 * m],
-            height,
-            name: name.to_owned(),
-            elevation: Some(z),
-            centered: false,
-        });
+        out.primitives.extend(stroke(l.id, &head(end, 1.0), true));
+        out.primitives.extend(stroke(l.id, &head(start, 1.0), true));
+        // The same text at both ends: it starts right of the head at the right end and ends left
+        // of the head at the left end.
+        for (x, right) in [(end + 0.6 * tri + m, false), (start - 0.6 * tri - m, true)] {
+            out.texts.push(DatumText {
+                source: l.id,
+                at: [x, z + 0.8 * m],
+                height,
+                name: name.to_owned(),
+                elevation: Some(z),
+                centered: false,
+                right,
+            });
+        }
     }
     let Some(building) = building else {
         return out;
@@ -201,7 +245,7 @@ pub fn datums(
         let (low, high) = datum::grid_extent(snapshot, object);
         let (low, high) = (low - m, high.max(top) + 2.0 * m);
         out.primitives
-            .extend(stroke(object.id, &[[x, low], [x, high]], false));
+            .extend(dash_dot(object.id, [x, low], [x, high], m));
         let center = [x, high + radius];
         let ring: Vec<[f64; 2]> = (0..SEGMENTS)
             .map(|k| {
@@ -217,6 +261,7 @@ pub fn datums(
             name: grid.label.clone(),
             elevation: None,
             centered: true,
+            right: false,
         });
     }
     out
@@ -246,6 +291,7 @@ mod tests {
             name: "Floor 1".to_owned(),
             elevation: Some(z),
             centered: false,
+            right: false,
         };
         let unit = crate::units::LengthUnit::default();
         assert_eq!(head(3.0).text(unit, '.'), "Floor 1  +3.000");
