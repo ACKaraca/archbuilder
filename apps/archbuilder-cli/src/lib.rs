@@ -26,7 +26,9 @@
 //! ([`export`]) and prints the loss report; the shared `run` also has the command
 //! `archbuilder.file.export_ifc`. `export-mesh <file.archb> <out.obj|stl|gltf|glb> [options]` writes
 //! the elements as a mesh ([`export::run_mesh`]) and prints the loss report. `publish-pdf <file.archb>
-//! <out.pdf> [--sheet NUMBER]... [--language tr|en]` writes the sheets as one PDF ([`export::run_publish`]).
+//! <out.pdf> [--sheet NUMBER]... [--language tr|en]` writes the sheets as one PDF ([`export::run_publish`]);
+//! `publish-dxf <file.archb> <out.dxf> (--sheet NUMBER | --view NAME) [--language tr|en]` writes one sheet
+//! (paper space) or one plan view (model space) as DXF ([`export::run_publish_dxf`]).
 //! `schedule <file.archb> [<name>] [--out <file.csv>]` lists the saved schedules or writes one as CSV
 //! ([`schedule`]). The shared `run` also has the commands `archbuilder.file.publish_pdf` and
 //! `archbuilder.schedule.export_csv`.
@@ -117,6 +119,9 @@ where
     if args.first().and_then(|a| a.to_str()) == Some("export-mesh") {
         return export::run_mesh(&args[1..], product, stdout, stderr);
     }
+    if args.first().and_then(|a| a.to_str()) == Some("publish-dxf") {
+        return export::run_publish_dxf(&args[1..], product, stdout, stderr);
+    }
     if args.first().and_then(|a| a.to_str()) == Some("publish-pdf") {
         return export::run_publish(&args[1..], product, stdout, stderr);
     }
@@ -145,6 +150,10 @@ where
         let _ = writeln!(
             stderr,
             "  export-mesh <file> <out.obj|stl|gltf|glb> [--format F] [--unit m|cm|mm|ft|in] [--element ID]... [--merge] [--no-materials]   write meshes; prints the loss report"
+        );
+        let _ = writeln!(
+            stderr,
+            "  publish-dxf <file> <out.dxf> (--sheet NUMBER | --view NAME) [--language tr|en]   write one sheet (paper space, mm) or one plan view (model space, m) as DXF with layers; prints the revision and checksum"
         );
         let _ = writeln!(
             stderr,

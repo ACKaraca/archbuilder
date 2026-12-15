@@ -558,7 +558,36 @@ fn drawing(
         ));
     }
     tables.linetypes = Some(linetypes);
-    let mut layer_table: Table<Layer> = table(&mut h);
+    let layer_table = layer_table(&mut h, layers);
+    tables.layers = Some(layer_table);
+    let mut dimstyles: Table<DimStyle> = table(&mut h);
+    let owner = owner_of(&dimstyles);
+    dimstyles
+        .entries
+        .push(entry(&mut h, owner, "Standard", DimStyle::default()));
+    tables.dimstyles = Some(dimstyles);
+    let (records, blocks) = spaces(&mut h, (model, paper_record));
+    tables.block_records = Some(records);
+    let objects = layout_objects(&mut h, (root, model, paper_record));
+    let mut entities = entities;
+    for e in &mut entities {
+        e.head.owner = Some(if paper { paper_record } else { model });
+    }
+    let header = header(paper, extents);
+    Drawing {
+        version: Version::R2018,
+        header,
+        tables,
+        blocks,
+        entities,
+        objects,
+        ..Drawing::default()
+    }
+}
+
+/// The layer table: layer `0` and the layers in use, each with its color from [`LAYER_TABLE`].
+fn layer_table(h: &mut Handles, layers: &BTreeSet<&'static str>) -> Table<Layer> {
+    let mut layer_table: Table<Layer> = table(h);
     let owner = owner_of(&layer_table);
     let mut names = BTreeMap::new();
     names.insert("0", 7);
@@ -571,7 +600,7 @@ fn drawing(
     }
     for (name, color) in names {
         layer_table.entries.push(entry(
-            &mut h,
+            h,
             owner,
             name,
             Layer {
@@ -582,18 +611,19 @@ fn drawing(
             },
         ));
     }
-    tables.layers = Some(layer_table);
-    let mut dimstyles: Table<DimStyle> = table(&mut h);
-    let owner = owner_of(&dimstyles);
-    dimstyles
-        .entries
-        .push(entry(&mut h, owner, "Standard", DimStyle::default()));
-    tables.dimstyles = Some(dimstyles);
-    let mut records: Table<BlockRecord> = table(&mut h);
+    layer_table
+}
+
+/// The block records and the empty blocks of model space and paper space.
+fn spaces(
+    h: &mut Handles,
+    (model, paper_record): (Handle, Handle),
+) -> (Table<BlockRecord>, Vec<Block>) {
+    let mut records: Table<BlockRecord> = table(h);
     let owner = owner_of(&records);
     let mut blocks = Vec::new();
     for (name, record) in [("*Model_Space", model), ("*Paper_Space", paper_record)] {
-        let mut e = entry(&mut h, owner, name, BlockRecord::default());
+        let mut e = entry(h, owner, name, BlockRecord::default());
         e.head.handle = Some(record);
         records.entries.push(e);
         let structural = |kind| {
@@ -611,7 +641,14 @@ fn drawing(
             end: structural(EntityKind::BlockEnd(SeqEnd::default())),
         });
     }
-    tables.block_records = Some(records);
+    (records, blocks)
+}
+
+/// The dictionaries and layouts of the two spaces.
+fn layout_objects(
+    h: &mut Handles,
+    (root, model, paper_record): (Handle, Handle, Handle),
+) -> Vec<Object> {
     let layouts = h.next();
     let (model_layout, paper_layout) = (h.next(), h.next());
     let object = |handle: Handle, owner: Handle, kind: ObjectKind| {
@@ -634,7 +671,7 @@ fn drawing(
             ..Layout::default()
         })
     };
-    let objects = vec![
+    vec![
         object(
             root,
             Handle(0),
@@ -655,11 +692,14 @@ fn drawing(
         ),
         object(model_layout, layouts, layout("Model", 0, model)),
         object(paper_layout, layouts, layout("Layout1", 1, paper_record)),
-    ];
-    let mut entities = entities;
-    for e in &mut entities {
-        e.head.owner = Some(if paper { paper_record } else { model });
-    }
+    ]
+}
+
+/// The header: the unit, the measurement system and the extents of the drawing.
+fn header(
+    paper: bool,
+    extents: Option<([f64; 2], [f64; 2])>,
+) -> Vec<arc_io_dxf::model::HeaderVariable> {
     let units = if paper { MILLIMETERS } else { METERS };
     let mut header = vec![
         var("$INSUNITS", Group::int(70, units)),
@@ -682,15 +722,7 @@ fn drawing(
             });
         }
     }
-    Drawing {
-        version: Version::R2018,
-        header,
-        tables,
-        blocks,
-        entities,
-        objects,
-        ..Drawing::default()
-    }
+    header
 }
 
 fn var(name: &str, group: Group) -> arc_io_dxf::model::HeaderVariable {
@@ -746,6 +778,42 @@ fn extents_of(entities: &[Entity]) -> Option<([f64; 2], [f64; 2])> {
         }
     }
     any.then_some((lo, hi))
+}
+
+/// Adds what the file does not carry to `report`.
+fn add_losses(
+    report: &mut LossReport,
+    (counts, elements): (&Counts, usize),
+    (viewports, skipped): (usize, usize),
+) {
+    let losses = [
+        (reasons::DXF_CURVE_FLATTENED, counts.flattened),
+        (reasons::DXF_CURVE_UNBOUNDED, counts.unbounded),
+        (reasons::DXF_DASHES_SPLIT, counts.dashes),
+        (reasons::DXF_STROKE_COLOR, counts.colored),
+        (reasons::DXF_TEXT_LAYOUT, counts.texts),
+        (
+            reasons::DXF_VIEWPORT_BOUND,
+            i64::try_from(viewports.saturating_sub(skipped)).unwrap_or(i64::MAX),
+        ),
+        (
+            reasons::DXF_VIEW_SKIPPED,
+            i64::try_from(skipped).unwrap_or(i64::MAX),
+        ),
+        (
+            reasons::DXF_ELEMENT_DATA,
+            i64::try_from(elements).unwrap_or(i64::MAX),
+        ),
+    ];
+    for (reason, n) in losses {
+        if let Some(item) = loss_item(reason, n) {
+            match item.outcome {
+                arc_io_common::loss::Outcome::Approximated => report.summary.approximated += 1,
+                _ => report.summary.dropped += 1,
+            }
+            report.items.push(item);
+        }
+    }
 }
 
 /// Publishes one sheet or plan view of `snapshot` as a DXF file.
@@ -822,34 +890,7 @@ pub fn publish_dxf(snapshot: &Snapshot, options: &DxfOptions) -> Result<Publishe
     let built = drawing(entities, &layers, paper, extents);
     let written = write(&built, &mut WriteOptions::for_version(Version::R2018))?;
     let mut report = written.report;
-    let losses = [
-        (reasons::DXF_CURVE_FLATTENED, counts.flattened),
-        (reasons::DXF_CURVE_UNBOUNDED, counts.unbounded),
-        (reasons::DXF_DASHES_SPLIT, counts.dashes),
-        (reasons::DXF_STROKE_COLOR, counts.colored),
-        (reasons::DXF_TEXT_LAYOUT, counts.texts),
-        (
-            reasons::DXF_VIEWPORT_BOUND,
-            i64::try_from(viewports.saturating_sub(skipped)).unwrap_or(i64::MAX),
-        ),
-        (
-            reasons::DXF_VIEW_SKIPPED,
-            i64::try_from(skipped).unwrap_or(i64::MAX),
-        ),
-        (
-            reasons::DXF_ELEMENT_DATA,
-            i64::try_from(elements).unwrap_or(i64::MAX),
-        ),
-    ];
-    for (reason, n) in losses {
-        if let Some(item) = loss_item(reason, n) {
-            match item.outcome {
-                arc_io_common::loss::Outcome::Approximated => report.summary.approximated += 1,
-                _ => report.summary.dropped += 1,
-            }
-            report.items.push(item);
-        }
-    }
+    add_losses(&mut report, (&counts, elements), (viewports, skipped));
     let checksum = blake3::hash(&written.bytes).to_hex().to_string();
     Ok(PublishedDxf {
         bytes: written.bytes,
@@ -872,7 +913,8 @@ pub struct PublishDxfParams {
     /// The file to write, inside the session's write roots.
     #[schemars(length(min = 1, max = 4095))]
     pub path: String,
-    /// The sheet to publish in paper space at true scale; give this or `view`.
+    /// The sheet to publish in paper space at true scale; give this or `view`, or neither for the
+    /// plan view the application shows.
     #[serde(default)]
     pub sheet: Option<IdParam>,
     /// The plan view to publish in model space in meters; give this or `sheet`.
@@ -912,6 +954,13 @@ fn publish_command(ctx: &mut Context<'_>, p: PublishDxfParams) -> Result<Publish
     let target = match (p.sheet, p.view) {
         (Some(IdParam(id)), None) => Target::Sheet(id),
         (None, Some(IdParam(id))) => Target::Plan(id),
+        // Neither: the plan view the application shows, as File > Export > DXF has no choice to make.
+        (None, None) => ctx
+            .setting(archbuilder_commands::annotation::VIEW_SETTING)
+            .and_then(|v| v.as_str().and_then(|s| s.parse().ok()))
+            .filter(|id| spatial::type_of(ctx.snapshot(), *id).as_deref() == Some(types::PLAN_VIEW))
+            .map(Target::Plan)
+            .ok_or_else(|| Error::new(codes::PUBLISH_DXF_TARGET))?,
         _ => return Err(Error::new(codes::PUBLISH_DXF_TARGET)),
     };
     let path = Path::new(&p.path);
@@ -962,6 +1011,17 @@ fn publish_command(ctx: &mut Context<'_>, p: PublishDxfParams) -> Result<Publish
     })
 }
 
+struct Message {
+    message_id: &'static str,
+}
+
+const LABEL: Message = Message {
+    message_id: "ab-io-command-publish-dxf-label",
+};
+const DESCRIPTION: Message = Message {
+    message_id: "ab-io-command-publish-dxf-description",
+};
+
 /// Registers `archbuilder.file.publish_dxf`: it writes the file and records the publication in
 /// one undoable transaction (the file stays when the record is undone).
 ///
@@ -971,8 +1031,8 @@ pub fn register(registry: &mut Registry) -> Result<()> {
     registry.register(
         CommandSpec::new(
             PUBLISH_DXF,
-            "ab-io-command-publish-dxf-label",
-            "ab-io-command-publish-dxf-description",
+            LABEL.message_id,
+            DESCRIPTION.message_id,
             publish_command,
         )
         .with_permissions([Permission::Read, Permission::Edit, Permission::FileWrite]),

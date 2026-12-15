@@ -112,6 +112,45 @@ in `arc-core`. The mapping principles below apply unchanged, with these addition
 Standard property sets are written only with the value types the writer supports; a property whose
 definition asks for a count, positive length, plane angle or identifier is left out.
 
+### DXF publishing as implemented
+
+`archbuilder.file.publish_dxf` (File > Export > DXF…, the sheet list's context menu,
+`archbuilder-cli publish-dxf <file.archb> <out.dxf> (--sheet NUMBER | --view NAME)`) writes one DXF
+file (version 2018, written by `arc-io-dxf`) from one frozen revision and records a publication like the PDF
+does. The drawing is the one the PDF draws: the same sheet layout, view drawings and annotations,
+so the two never disagree.
+
+| Target | Space and unit | Content |
+|---|---|---|
+| A sheet (`sheet`) | Paper space, millimeters (`$INSUNITS` 4), true scale: a 10 m wall of a 1:100 viewport is 100 mm | Border, title block, viewport titles and the view drawings with their annotations, bound into the sheet as entities |
+| A plan view (`view`, or the plan view the window shows when neither is given) | Model space, meters (`$INSUNITS` 6), 1:1: a 10 m wall is 10 000 mm | The view drawing with its annotations |
+
+Entities are on the layer of the element category that produced them, with the line weight of the
+sheet (nearest weight the format allows) and color by layer. The default table:
+
+| Category | Layer | Category | Layer |
+|---|---|---|---|
+| wall | `A-WALL` | room | `A-ROOM` |
+| door | `A-DOOR` | grid | `A-GRID` |
+| window | `A-WINDOW` | annotation (dimensions, notes, tags) | `A-ANNO` |
+| floor | `A-FLOOR` | sheet border, title block, viewport titles | `A-TITLE` |
+| roof | `A-ROOF` | every other category | `A-OTHER` |
+| stair | `A-STAIR` | | |
+
+Only the layers in use are written, with layer `0`. Lines, arcs, circles and polylines are `LINE`,
+`ARC`, `CIRCLE` and `LWPOLYLINE`; a filled region is a solid `HATCH` in its tone; a dashed line is
+written as separate solid pieces. Texts are `TEXT` entities (`MTEXT` for several lines) in the style
+`Noto Sans`, the bundled font, with their alignment and rotation; the characters are stored as
+written, so Turkish text survives. The dimensions of plan annotations are the lines and texts the
+view draws for them, not `DIMENSION` entities.
+
+The loss report is the writer's own items plus one item per kind of loss: curves flattened (ellipses,
+splines, arcs in fill outlines), rays and infinite lines dropped, dashed lines split, lines in a
+tone other than black written in the layer color, texts written as entities whose layout is the
+reader's, viewports bound into the sheet, viewports left out because their view draws nothing, and
+the model data of the elements (properties, types, parameters, identifiers) that a drawing does not
+carry (`ab.io.dxf.*`).
+
 ### IFC import as implemented
 
 `archbuilder.file.import_ifc` (File > Import > IFC, the Exchange tab, `archbuilder-cli import-ifc`)

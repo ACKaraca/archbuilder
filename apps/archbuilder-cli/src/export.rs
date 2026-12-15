@@ -245,11 +245,14 @@ struct PublishArgs<'a> {
     file: &'a Path,
     out: &'a Path,
     sheets: Vec<&'a str>,
+    /// The plan view names of `publish-dxf --view`.
+    views: Vec<&'a str>,
     language: &'a str,
 }
 
-fn parse_publish(args: &[OsString]) -> Result<PublishArgs<'_>> {
-    let (mut paths, mut sheets, mut language) = (Vec::new(), Vec::new(), "en");
+fn parse_publish(args: &[OsString], dxf: bool) -> Result<PublishArgs<'_>> {
+    let (mut paths, mut sheets, mut views, mut language) =
+        (Vec::new(), Vec::new(), Vec::new(), "en");
     let mut iter = args.iter();
     while let Some(arg) = iter.next() {
         let mut value = |name: &str| {
@@ -259,18 +262,20 @@ fn parse_publish(args: &[OsString]) -> Result<PublishArgs<'_>> {
         };
         match arg.to_str() {
             Some("--sheet") => sheets.push(value("--sheet")?),
+            Some("--view") if dxf => views.push(value("--view")?),
             Some("--language") => language = value("--language")?,
             Some(t) if t.starts_with("--") => return Err(usage(&format!("unknown_option:{t}"))),
             _ => paths.push(Path::new(arg)),
         }
     }
     let [file, out] = paths[..] else {
-        return Err(usage("expected:<file.archb> <out.pdf>"));
+        return Err(usage("expected:<file.archb> <out>"));
     };
     Ok(PublishArgs {
         file,
         out,
         sheets,
+        views,
         language,
     })
 }
@@ -341,7 +346,79 @@ pub fn run_publish<W: Write, E: Write>(
     mut stdout: W,
     mut stderr: E,
 ) -> Exit {
-    match parse_publish(args).and_then(|a| publish_file(&a, product)) {
+    match parse_publish(args, false).and_then(|a| publish_file(&a, product)) {
+        Ok(line) => {
+            let _ = writeln!(stdout, "{line}");
+            Exit::Success
+        }
+        Err(error) => report_error(error, &mut stderr),
+    }
+}
+
+fn publish_dxf_file(args: &PublishArgs<'_>, product: &Product) -> Result<serde_json::Value> {
+    use archbuilder_io::publish_dxf::{DxfOptions, Target, publish_dxf};
+    use archbuilder_model::{names, spatial, types};
+    let limits = Limits::DEFAULT;
+    let package = Package::open(args.file, Mode::ReadOnly, &limits)?;
+    let document = package.open_document(
+        Arc::clone(&product.types),
+        Arc::clone(&product.evaluators),
+        &LoadOptions {
+            limits,
+            ..LoadOptions::default()
+        },
+        DocumentConfig::default(),
+    )?;
+    let snapshot = document.snapshot();
+    let target = match (&args.sheets[..], &args.views[..]) {
+        ([number], []) => archbuilder_model::sheet::sheets(&snapshot)
+            .iter()
+            .find(|s| {
+                names::same(
+                    types::text(&s.values, types::sheet::NUMBER).unwrap_or_default(),
+                    number,
+                )
+            })
+            .map(|s| Target::Sheet(s.id))
+            .ok_or_else(|| usage(&format!("unknown_sheet:{number}")))?,
+        ([], [name]) => spatial::objects(&snapshot, types::PLAN_VIEW)
+            .iter()
+            .find(|v| names::same(types::text(&v.values, 0).unwrap_or_default(), name))
+            .map(|v| Target::Plan(v.id))
+            .ok_or_else(|| usage(&format!("unknown_view:{name}")))?,
+        _ => return Err(usage("expected:one --sheet NUMBER or one --view NAME")),
+    };
+    let published = publish_dxf(
+        &snapshot,
+        &DxfOptions {
+            target,
+            language: args.language.to_owned(),
+        },
+    )?;
+    std::fs::write(args.out, &published.bytes)
+        .map_err(|e| Error::new(codes::PATH_IO).with_source(e))?;
+    Ok(json!({
+        "file": args.out.display().to_string(),
+        "bytes": published.bytes.len(),
+        "revision": published.revision,
+        "sheets": published.sheets,
+        "checksum": published.checksum,
+        "entities": published.entities,
+        "skipped": published.skipped,
+        "losses": published.report.items.len(),
+    }))
+}
+
+/// Runs `publish-dxf <file.archb> <out.dxf> (--sheet NUMBER | --view NAME) [--language tr|en]`: one
+/// sheet in paper space or one plan view in model space as a DXF file, with the bytes of the
+/// command `archbuilder.file.publish_dxf`. No publication record is written.
+pub fn run_publish_dxf<W: Write, E: Write>(
+    args: &[OsString],
+    product: &Product,
+    mut stdout: W,
+    mut stderr: E,
+) -> Exit {
+    match parse_publish(args, true).and_then(|a| publish_dxf_file(&a, product)) {
         Ok(line) => {
             let _ = writeln!(stdout, "{line}");
             Exit::Success
