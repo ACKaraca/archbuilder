@@ -913,10 +913,10 @@ pub struct PublishDxfParams {
     /// The file to write, inside the session's write roots.
     #[schemars(length(min = 1, max = 4095))]
     pub path: String,
-    /// The sheet to publish in paper space at true scale; give this or `view`, or neither for the
-    /// plan view the application shows.
+    /// The sheet to publish in paper space at true scale, by number, name or identifier; give
+    /// this or `view`, or neither for the plan view the application shows.
     #[serde(default)]
-    pub sheet: Option<IdParam>,
+    pub sheet: Option<String>,
     /// The plan view to publish in model space in meters; give this or `sheet`.
     #[serde(default)]
     pub view: Option<IdParam>,
@@ -952,7 +952,9 @@ pub struct PublishedDxfResult {
 fn publish_command(ctx: &mut Context<'_>, p: PublishDxfParams) -> Result<PublishedDxfResult> {
     ctx.checkpoint()?;
     let target = match (p.sheet, p.view) {
-        (Some(IdParam(id)), None) => Target::Sheet(id),
+        (Some(reference), None) => sheet::find(ctx.snapshot(), &reference)
+            .map(Target::Sheet)
+            .ok_or_else(|| Error::new(codes::PUBLISH_SHEET_UNKNOWN))?,
         (None, Some(IdParam(id))) => Target::Plan(id),
         // Neither: the plan view the application shows, as File > Export > DXF has no choice to make.
         (None, None) => ctx
@@ -961,7 +963,7 @@ fn publish_command(ctx: &mut Context<'_>, p: PublishDxfParams) -> Result<Publish
             .filter(|id| spatial::type_of(ctx.snapshot(), *id).as_deref() == Some(types::PLAN_VIEW))
             .map(Target::Plan)
             .ok_or_else(|| Error::new(codes::PUBLISH_DXF_TARGET))?,
-        _ => return Err(Error::new(codes::PUBLISH_DXF_TARGET)),
+        (Some(_), Some(_)) => return Err(Error::new(codes::PUBLISH_DXF_TARGET)),
     };
     let path = Path::new(&p.path);
     let file = path

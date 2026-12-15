@@ -668,6 +668,63 @@ fn a_section_opens_facing_its_drawing_and_a_saved_3d_view_keeps_its_camera_and_s
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// The joined fill of the walls and the slab that a section cuts has parts that touch at a corner;
+/// the display triangulation refuses it whole, and the window showed no model at all.
+#[test]
+fn a_section_through_walls_and_a_floor_draws_the_model() {
+    let dir = temp_dir("section-floor");
+    let mut app = app(&dir, 61);
+    let tab = app.new_document().unwrap();
+    let document = app.tab(tab).unwrap().document();
+    let core = app.product().headless();
+    let session = Session::new(Surface::Ui, [Permission::Read, Permission::Edit]);
+    let run = |command: &str, params: serde_json::Value| {
+        Invoker::new(&core.registry)
+            .invoke(
+                document,
+                &session,
+                Invocation {
+                    seed: 9,
+                    ..Invocation::new(command, params)
+                },
+            )
+            .unwrap()
+            .value
+    };
+    let corners = [[0.0, 0.0], [8.0, 0.0], [8.0, 6.0], [0.0, 6.0]];
+    for k in 0..4 {
+        run(
+            "archbuilder.wall.create",
+            serde_json::json!({"start": corners[k], "end": corners[(k + 1) % 4]}),
+        );
+    }
+    run(
+        "archbuilder.floor.create",
+        serde_json::json!({"picks": [[4.0, 3.0]]}),
+    );
+    let section = run(
+        "archbuilder.view.create_section",
+        serde_json::json!({"start": [5.0, -2.0], "end": [5.0, 8.0]}),
+    )["view"]
+        .as_str()
+        .unwrap()
+        .parse::<ObjectId>()
+        .unwrap();
+    let mut ui = Ui::new(app);
+    ui.menu(Intent::new(ui::OPEN_VIEW).with("view", section.to_string()));
+    let object = spatial::get(&ui.snapshot(), section).unwrap();
+    let drawn =
+        archbuilder::extract_model_view::extract(&ui.snapshot(), &object, &arc_base::Cancel::new())
+            .unwrap();
+    // The cut walls and the slab are filled, and their outlines are drawn.
+    assert!(
+        drawn.items.len() >= 3,
+        "only {} items drawn",
+        drawn.items.len()
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 #[test]
 fn the_plan_of_an_empty_storey_looks_straight_down_too() {
     let dir = temp_dir("empty");

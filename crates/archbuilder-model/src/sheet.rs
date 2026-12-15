@@ -222,6 +222,21 @@ pub fn sheets(snapshot: &Snapshot) -> Vec<Arc<Object>> {
     found
 }
 
+/// The sheet a command parameter names: an identifier, else a number or a name compared by the
+/// folded form (the number first, as it is what a person types).
+#[must_use]
+pub fn find(snapshot: &Snapshot, reference: &str) -> Option<ObjectId> {
+    let all = sheets(snapshot);
+    if let Ok(id) = reference.trim().parse::<ObjectId>() {
+        return all.iter().find(|o| o.id == id).map(|o| o.id);
+    }
+    let by = |at| {
+        all.iter()
+            .find(|o| types::text(&o.values, at).is_some_and(|t| crate::names::same(t, reference)))
+    };
+    by(sheet::NUMBER).or_else(|| by(sheet::NAME)).map(|o| o.id)
+}
+
 /// The viewports of `sheet` in the order they were placed, with their detail numbers.
 #[must_use]
 pub fn viewports(snapshot: &Snapshot, sheet: ObjectId) -> Vec<Placed> {

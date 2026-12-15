@@ -936,6 +936,7 @@ ab-schedules-new-windows = Pencere Çizelgesi
 ab-schedules-new-rooms = Oda Çizelgesi
 ab-schedules-new-walls = Duvar Çizelgesi
 ab-schedules-total = Öğe
+ab-schedules-table = Tablo
 ab-schedule-col-mark = İşaret
 ab-schedule-col-type = Tür
 ab-schedule-col-width = Genişlik

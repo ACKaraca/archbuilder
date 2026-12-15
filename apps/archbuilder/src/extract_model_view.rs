@@ -11,8 +11,9 @@
 use arc_base::math::{Point3, Vector3};
 use arc_base::{Cancel, Result};
 use arc_doc::{Object, Snapshot};
+use arc_draft::display::Primitive;
 use arc_gpu::curve::CurveShape;
-use arc_gpu::draft::{DraftOptions, PAINT_BACKGROUND, Widths, extract_primitives};
+use arc_gpu::draft::{DraftOptions, PAINT_BACKGROUND, Widths, extract_primitives_tolerant};
 use arc_gpu::{Extraction, LineItem, LinePath, RenderItem};
 use archbuilder_model::model_view::ModelView;
 use archbuilder_model::{plan, spatial};
@@ -125,6 +126,25 @@ fn stand_up(item: RenderItem, frame: &Frame) -> Option<RenderItem> {
     })
 }
 
+/// The extraction of `primitives`, in which one primitive that cannot be drawn does not blank the
+/// view: it is left out and the rest is drawn ([`extract_primitives_tolerant`]). Sections and
+/// plans both use it.
+pub(crate) fn extract_tolerant(
+    snapshot: &Snapshot,
+    primitives: &[Primitive],
+    options: &DraftOptions,
+) -> Result<Extraction> {
+    Ok(extract_primitives_tolerant(
+        snapshot,
+        primitives,
+        Widths::Screen,
+        PAINT_BACKGROUND,
+        None,
+        options,
+    )?
+    .extraction)
+}
+
 /// The extraction of a model view: the drawing of a section or elevation that a tab shows, stood
 /// up in its plane; nothing for a 3D view or a view no tab shows.
 ///
@@ -150,15 +170,7 @@ pub fn extract(snapshot: &Snapshot, object: &Object, cancel: &Cancel) -> Result<
         lineweight_px_per_mm: PX_PER_MM,
         ..DraftOptions::default()
     };
-    let mut extraction = extract_primitives(
-        snapshot,
-        &drawing.list.primitives,
-        Widths::Screen,
-        PAINT_BACKGROUND,
-        None,
-        &options,
-    )?
-    .extraction;
+    let mut extraction = extract_tolerant(snapshot, &drawing.list.primitives, &options)?;
     extraction.items = std::mem::take(&mut extraction.items)
         .into_iter()
         .filter_map(|item| stand_up(item, &frame))

@@ -202,6 +202,9 @@ fn the_command_writes_the_file_and_records_the_revision_it_froze() {
     let view = spatial::objects(&env.document.snapshot(), PLAN_VIEW)[0].id;
     let bad = run(json!({"path": path.display().to_string(), "sheets": [view.to_string()]}));
     assert_eq!(bad.unwrap_err().code(), "ab.io.publish_sheet_unknown");
+    // A sheet is named by its number as well.
+    let named = run(json!({"path": path.display().to_string(), "sheets": ["a-101"]})).unwrap();
+    assert_eq!(named.value["sheets"], json!(["A-101"]));
     let empty = Env::new();
     let error = publish_pdf(&empty.document.snapshot(), &PublishOptions::default()).unwrap_err();
     assert_eq!(error.code(), "ab.io.publish_no_sheets");

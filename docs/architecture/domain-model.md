@@ -997,8 +997,12 @@ crosses draws none of its own parts above the cut (the wall over a door head, th
 frame are not repeated as overhead lines). Besides its storey's elements a view draws the walls (with
 their doors and windows) and roofs of the storeys below that rise past its level, classified against
 its range like its own; a stair arriving from the storey below draws its treads as lines beyond the
-cut with its walking line and arrow. Line weights scale with the view scale. The drawing is built in
-two passes, the geometry and the rooms, each kept while the objects it reads are the same objects:
+cut with its walking line and arrow. Line weights scale with the view scale. A floor of the storey
+that lies below the cut and inside the view depth is also filled lightly, in a pass of its own drawn
+under the others (a thin slab across the cut plane, so that the cut yields its outline as a region;
+it has no lines). A section or elevation uses a crease angle of 12 degrees, so that the hips of a
+roof of 15 degrees are drawn. The drawing is built in three passes, the floor fills, the geometry
+and the rooms, each kept while the objects it reads are the same objects:
 the geometry reads the walls, doors, windows, wall openings, floors, roofs, ceilings, stairs, shafts,
 vertical openings, every element type, the levels and storeys; the rooms read the rooms, the walls
 and the wall types (which walls bound rooms). Renaming a room builds only the rooms again. A build that
