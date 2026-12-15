@@ -638,6 +638,71 @@ fn the_drawing_is_display_primitives_and_commands_annotate_the_view_the_applicat
             json!({"text": "here", "at": [0.0, 0.0]}),
         )
         .unwrap();
-    assert_eq!(model::of_view(&p.env.snapshot(), copy).len(), 1);
+    // The copy holds the chain it was duplicated with and the note.
+    assert_eq!(model::of_view(&p.env.snapshot(), copy).len(), 2);
     assert_eq!(p.entries().len(), 1, "the first view kept only its chain");
+}
+
+#[test]
+fn a_moved_wall_then_deleted_leaves_its_dimension_orphaned_at_its_last_position() {
+    let p = plan();
+    let made = p
+        .env
+        .run(
+            "archbuilder.annotation.dimension",
+            json!({"view": p.view, "anchors": [
+                {"role": "start", "object": p.cross}, {"role": "end", "object": p.cross}]}),
+        )
+        .unwrap()
+        .value;
+    let dimension = id(&made, "annotation");
+    p.env
+        .run(
+            "archbuilder.modify.move",
+            json!({"objects": [p.cross], "displacement": [2.0, 0.0]}),
+        )
+        .unwrap();
+    let at = |p: &Plan| {
+        let e = p.entries().into_iter().find(|e| e.id == dimension).unwrap();
+        e.annotation.anchors.iter().map(|a| a.at).collect::<Vec<_>>()
+    };
+    assert_eq!(at(&p), vec![[6.0, 0.0], [6.0, 5.0]]);
+    p.select_run("archbuilder.object.delete", json!({}), &[p.cross])
+        .unwrap();
+    let entry = p.entries().into_iter().find(|e| e.id == dimension).unwrap();
+    assert_eq!(entry.state(&p.env.snapshot()), State::Orphaned);
+    assert_eq!(at(&p), vec![[6.0, 0.0], [6.0, 5.0]]);
+    let drawing = model::drawing(&p.env.snapshot(), p.view, '.');
+    assert!(drawing.strokes.iter().all(|s| s.orphaned));
+}
+
+#[test]
+fn a_duplicated_plan_view_has_its_own_copies_of_the_annotations() {
+    let p = plan();
+    let chain = p.chain();
+    let made = p
+        .env
+        .run("archbuilder.view.duplicate", json!({"view": p.view}))
+        .unwrap()
+        .value;
+    let copy = id(&made, "view");
+    let snapshot = p.env.snapshot();
+    let copies = model::of_view(&snapshot, copy);
+    assert_eq!(copies.len(), 1);
+    assert_ne!(copies[0].id, chain);
+    assert_eq!(copies[0].annotation, p.entries()[0].annotation);
+    // Editing one leaves the other.
+    p.env
+        .run(
+            "archbuilder.annotation.set",
+            json!({"annotation": copies[0].id, "offset": 3.0}),
+        )
+        .unwrap();
+    let snapshot = p.env.snapshot();
+    assert!(close(model::of_view(&snapshot, copy)[0].annotation.offset, 3.0));
+    assert!(close(p.entries()[0].annotation.offset, 1.0));
+    // One undo step removes the copy and its annotations.
+    p.undo();
+    p.undo();
+    assert!(spatial::get(&p.env.snapshot(), copy).is_none());
 }

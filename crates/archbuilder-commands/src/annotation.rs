@@ -72,6 +72,41 @@ pub(crate) fn delete_selected(ctx: &mut Context<'_>) -> Result<usize> {
     delete_all(ctx, &ids)
 }
 
+/// Brings the last known point of every anchor of every annotation up to where its element is now,
+/// in the transaction of the model edit that moved it, so an annotation orphaned later draws where
+/// its element last was and undo restores both together. Nothing runs for a transaction that
+/// itself touches annotations, and a document without annotations costs one lookup.
+pub(crate) fn refresh_anchors(ctx: &mut Context<'_>) -> Result<()> {
+    let txn = ctx.txn()?;
+    let snapshot = txn.snapshot().clone();
+    if txn
+        .touched()
+        .keys()
+        .any(|id| spatial::type_of(&snapshot, *id).as_deref() == Some(ANNOTATION))
+    {
+        return Ok(());
+    }
+    for object in spatial::objects(&snapshot, ANNOTATION) {
+        let Some(mut a) = Annotation::from_values(&object.values) else {
+            continue;
+        };
+        let mut moved = false;
+        for anchor in &mut a.anchors {
+            if let Some(now) = model::resolve(&snapshot, anchor)
+                && now != anchor.at
+            {
+                anchor.at = now;
+                moved = true;
+            }
+        }
+        if moved {
+            let list = arc_doc::Value::List(a.anchors.iter().map(Anchor::value).collect());
+            txn.modify(object.id, FieldPath::new("anchors"), Some(list))?;
+        }
+    }
+    Ok(())
+}
+
 fn delete_all(ctx: &mut Context<'_>, ids: &[ObjectId]) -> Result<usize> {
     let mut count = 0;
     for id in ids {
