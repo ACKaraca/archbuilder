@@ -175,6 +175,25 @@ fn add_storey_puts_a_level_above_the_highest_and_selects_the_storey() {
 }
 
 #[test]
+fn add_building_makes_a_second_building_with_its_own_storey() {
+    let env = started();
+    let added = env.ok("archbuilder.building.add", json!({"name": "Tower"}));
+    let buildings = spatial::buildings(&env.snapshot());
+    assert_eq!(buildings.len(), 2);
+    let tower = Env::id(&added["building"]);
+    assert!(buildings.iter().any(|b| b.id == tower));
+    assert_eq!(spatial::storeys(&env.snapshot(), tower).len(), 1);
+    // The next unnamed one takes the next free number; a clash of names is refused.
+    env.ok("archbuilder.building.add", json!({}));
+    assert!(
+        spatial::buildings(&env.snapshot())
+            .iter()
+            .any(|b| text(&b.values, 0) == Some("Building 3"))
+    );
+    env.undoes("archbuilder.building.add", json!({"elevation": "2 m"}));
+}
+
+#[test]
 fn every_command_undoes_to_the_exact_prior_state() {
     let env = started();
     let building = env.building();

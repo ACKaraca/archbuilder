@@ -1,6 +1,6 @@
 //! The commands that change the spatial structure: `archbuilder.project.new`,
 //! `archbuilder.storey.add`, `archbuilder.storey.rename`, `archbuilder.storey.delete`,
-//! `archbuilder.building.rename`, `archbuilder.level.set_elevation`, `archbuilder.object.rename`,
+//! `archbuilder.building.add`, `archbuilder.building.rename`, `archbuilder.level.set_elevation`, `archbuilder.object.rename`,
 //! `archbuilder.object.select` (the selection command of the outliner and the viewport) and
 //! `archbuilder.property.set` (the edit command of the property grid).
 //!
@@ -33,6 +33,8 @@ pub const STOREY_ADD: &str = "archbuilder.storey.add";
 pub const STOREY_RENAME: &str = "archbuilder.storey.rename";
 /// The identifier of the delete-storey command.
 pub const STOREY_DELETE: &str = "archbuilder.storey.delete";
+/// The identifier of the add-building command.
+pub const BUILDING_ADD: &str = "archbuilder.building.add";
 /// The identifier of the rename-building command.
 pub const BUILDING_RENAME: &str = "archbuilder.building.rename";
 /// The identifier of the set-level-elevation command.
@@ -153,6 +155,30 @@ pub struct StoreyAdded {
     /// The new storey.
     pub storey: IdParam,
     /// Its level.
+    pub level: IdParam,
+}
+
+/// Parameters of `archbuilder.building.add`; all are optional.
+#[derive(Debug, Default, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct AddBuilding {
+    /// The building name; else the first free `Building <n>`.
+    #[serde(default)]
+    #[schemars(length(max = 256))]
+    pub name: Option<String>,
+    /// The elevation of the building's base point, a number in meters or a text with a unit.
+    #[serde(default)]
+    pub elevation: Option<QuantityParam>,
+}
+
+/// What `archbuilder.building.add` returns.
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct BuildingAdded {
+    /// The new building.
+    pub building: IdParam,
+    /// Its first storey, which every building has.
+    pub storey: IdParam,
+    /// The level of that storey.
     pub level: IdParam,
 }
 
@@ -491,6 +517,44 @@ fn add_storey(ctx: &mut Context<'_>, p: AddStorey) -> Result<StoreyAdded> {
     Ok(StoreyAdded {
         storey: IdParam(storey_id),
         level: IdParam(level_id),
+    })
+}
+
+fn add_building(ctx: &mut Context<'_>, p: AddBuilding) -> Result<BuildingAdded> {
+    let snapshot = ctx.snapshot();
+    let site = spatial::site(snapshot)
+        .ok_or_else(|| Error::new(codes::NO_BUILDING))?
+        .id;
+    let existing = spatial::buildings(snapshot);
+    let names = defaults::names(&language(ctx));
+    let name = match p.name.as_deref().map(str::trim).filter(|n| !n.is_empty()) {
+        Some(name) => name.to_owned(),
+        None => (existing.len() + 1..)
+            .map(|n| format!("{} {n}", names.building))
+            .find(|candidate| {
+                !existing
+                    .iter()
+                    .any(|b| types::text(&b.values, 0).is_some_and(|n| names::same(n, candidate)))
+            })
+            .unwrap_or_default(),
+    };
+    let base = match &p.elevation {
+        Some(param) => crate::length(ctx, param)?.value(),
+        None => 0.0,
+    };
+    let building = create(
+        ctx,
+        BUILDING,
+        Some(site),
+        vec![Some(named(&name)), Some(types::length(base)), None],
+    )?;
+    let (storey, level) = create_storey(ctx, building, names.storeys[0], base)?;
+    ensure_valid(ctx)?;
+    ctx.set_selection_after(vec![building]);
+    Ok(BuildingAdded {
+        building: IdParam(building),
+        storey: IdParam(storey),
+        level: IdParam(level),
     })
 }
 
@@ -1094,6 +1158,10 @@ where
 ///
 /// # Errors
 /// `cmd.duplicate` when an identifier is already registered.
+#[allow(
+    clippy::too_many_lines,
+    reason = "one entry per command of the module, in the order of the module header"
+)]
 pub fn register(registry: &mut Registry) -> Result<()> {
     let specs = [
         spec(
@@ -1115,6 +1183,16 @@ pub fn register(registry: &mut Registry) -> Result<()> {
                 message_id: "ab-cmd-storey-add-description",
             },
             add_storey,
+        ),
+        spec(
+            BUILDING_ADD,
+            Message {
+                message_id: "ab-cmd-building-add-label",
+            },
+            Message {
+                message_id: "ab-cmd-building-add-description",
+            },
+            add_building,
         ),
         spec(
             STOREY_RENAME,
