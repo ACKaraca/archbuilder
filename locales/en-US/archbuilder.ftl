@@ -984,3 +984,7 @@ ab-schedule-col-base-finish = Base finish
 ab-schedule-col-gross-area = Gross area
 ab-schedule-col-perimeter = Perimeter
 ab-outliner-schedules = Schedules
+ab-kind-annotation = Annotation
+ab-prop-annotation-text = Text
+ab-prop-annotation-override = Override text
+ab-prop-annotation-wrap = Wrap width

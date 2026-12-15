@@ -341,3 +341,206 @@ fn a_dimension_made_by_the_tool_stays_at_the_last_place_of_a_deleted_wall() {
     assert!(entry.annotation.anchors.iter().any(|a| a.at == [10.0, 3.0]));
     let _ = DOOR;
 }
+
+fn dimension_at(rig: &Rig, offset: f64) -> ObjectId {
+    id(
+        &rig.invoke(
+            "archbuilder.annotation.dimension",
+            json!({"anchors": [{"role": "free", "at": [0.0, 0.0]}, {"role": "free", "at": [4.0, 0.0]}],
+                   "offset": offset}),
+        ),
+        "annotation",
+    )
+}
+
+#[test]
+fn picking_lists_the_annotation_under_the_pointer_before_the_wall_beneath_it() {
+    use archbuilder::picker::{Picker, Probe};
+    let rig = Rig::new();
+    // The dimension line lies over the wall, from x = 0 to 4.
+    let dim = dimension_at(&rig, 0.0);
+    let snapshot = rig.snapshot();
+    let view = rig.view();
+    let pick = |at: [f64; 2]| {
+        let mut picker = Picker::default();
+        picker.set_annotation(annotation_tool::annotation_at(&snapshot, view, at, 0.05));
+        picker
+            .target(
+                &snapshot,
+                &Probe {
+                    pixel: [0.0, 0.0],
+                    at,
+                    aperture: 0.05,
+                    ray: None,
+                    now: std::time::Instant::now(),
+                    shown: &|_| true,
+                },
+            )
+            .map(|t| t.id)
+    };
+    assert_eq!(pick([3.0, 0.0]), Some(dim));
+    // Off the annotation the wall is picked again.
+    assert_eq!(pick([7.0, 0.0]), Some(rig.wall));
+    // A click selects it, and Delete removes it as an annotation.
+    Invoker::new(&rig.registry)
+        .invoke(
+            &rig.document,
+            &rig.session,
+            Invocation {
+                seed: 5,
+                selection: vec![dim],
+                ..Invocation::new("archbuilder.object.delete", json!({}))
+            },
+        )
+        .unwrap();
+    assert!(rig.annotations().is_empty());
+    assert_eq!(spatial::objects(&rig.snapshot(), WALL).len(), 1);
+}
+
+#[test]
+fn the_drag_preview_follows_the_pointer_and_the_release_runs_one_command() {
+    use archbuilder_model::annotation::Align;
+    let rig = Rig::new();
+    let dim = dimension_at(&rig, 1.0);
+    let note = id(
+        &rig.invoke(
+            "archbuilder.annotation.text",
+            json!({"text": "n", "at": [1.0, 1.0]}),
+        ),
+        "annotation",
+    );
+    let snapshot = rig.snapshot();
+    let moved = annotation_tool::dragged(&snapshot, dim, [2.0, 1.0], [2.0, 2.5]).unwrap();
+    assert!((moved.offset - 2.5).abs() < 1e-9);
+    // The preview drawing has the dimension line where the release would leave it.
+    let preview = model::preview(&snapshot, rig.view(), '.', dim, moved);
+    let ys: Vec<f64> = preview
+        .strokes
+        .iter()
+        .flat_map(|s| archbuilder_model::plan::flatten(&s.curve))
+        .map(|p| p[1])
+        .collect();
+    assert!(ys.iter().any(|y| (y - 2.5).abs() < 1e-6), "{ys:?}");
+    assert!(preview.strokes.iter().all(|s| s.annotation == dim));
+    let note_preview = annotation_tool::dragged(&snapshot, note, [1.0, 1.0], [3.0, 2.0]).unwrap();
+    assert_eq!(note_preview.position, Some([3.0, 2.0]));
+    let overlays = archbuilder::annotation_view::drag_overlays(
+        &snapshot,
+        rig.view(),
+        dim,
+        [2.0, 1.0],
+        [2.0, 2.5],
+        '.',
+    );
+    assert!(!overlays.is_empty());
+    // Nothing was stored by previewing; the release is one command.
+    assert!(
+        (rig.annotations()
+            .iter()
+            .find(|e| e.id == dim)
+            .unwrap()
+            .annotation
+            .offset
+            - 1.0)
+            .abs()
+            < 1e-9
+    );
+    let mut ran = Vec::new();
+    let invoker = Invoker::new(&rig.registry);
+    let env = Env {
+        registry: &rig.registry,
+        document: &rig.document,
+        session: &rig.session,
+        selection: &[],
+        seed: 7,
+    };
+    let (document, session) = (&rig.document, &rig.session);
+    annotation_tool::drag(
+        &env,
+        &mut |inv| {
+            ran.push(inv.command.clone());
+            invoker.invoke(document, session, inv)
+        },
+        dim,
+        [2.0, 1.0],
+        [2.0, 2.5],
+    )
+    .unwrap();
+    assert_eq!(ran, vec!["archbuilder.annotation.set".to_owned()]);
+    let _ = Align::Center;
+    assert!(
+        (rig.annotations()
+            .iter()
+            .find(|e| e.id == dim)
+            .unwrap()
+            .annotation
+            .offset
+            - 2.5)
+            .abs()
+            < 1e-9
+    );
+}
+
+#[test]
+fn typed_points_place_a_dimension_and_a_note() {
+    let mut rig = Rig::new();
+    rig.tool.begin(Mode::Dimension, None);
+    let type_line = |rig: &mut Rig, text: &str| {
+        rig.with_tool(|t, env, run| t.type_line(env, run, text, Some([9.0, 9.0])))
+    };
+    assert!(type_line(&mut rig, "1,2").unwrap().is_none());
+    // Relative to the point before it, then the line through a polar point from the second one.
+    assert!(type_line(&mut rig, "@4<0degree").unwrap().is_none());
+    assert_eq!(
+        rig.tool.anchors().iter().map(|a| a.at).collect::<Vec<_>>(),
+        vec![[1.0, 2.0], [5.0, 2.0]]
+    );
+    assert!(type_line(&mut rig, "nonsense").is_err());
+    let made = type_line(&mut rig, "3,3.5").unwrap().unwrap();
+    let dim = id(&made, "annotation");
+    let a = rig
+        .annotations()
+        .into_iter()
+        .find(|e| e.id == dim)
+        .unwrap()
+        .annotation;
+    assert_eq!((a.kind, a.style), (Kind::Dimension, Style::Aligned));
+    assert!((a.offset - 1.5).abs() < 1e-6, "{}", a.offset);
+    assert_eq!(
+        a.anchors.iter().map(|x| x.at).collect::<Vec<_>>(),
+        vec![[1.0, 2.0], [5.0, 2.0]]
+    );
+    // The note tool takes the point, then the text.
+    rig.tool.begin(Mode::Text, None);
+    assert!(type_line(&mut rig, "3,4").unwrap().is_none() && rig.tool.awaiting_text());
+    type_line(&mut rig, "Hall").unwrap().unwrap();
+    let note = rig
+        .annotations()
+        .into_iter()
+        .find(|e| e.annotation.kind == Kind::Text)
+        .unwrap();
+    assert_eq!(note.annotation.position, Some([3.0, 4.0]));
+}
+
+#[test]
+fn the_grid_edits_of_an_annotation_are_annotation_set_calls() {
+    use arc_ui::Intent;
+    let rig = Rig::new();
+    let dim = dimension_at(&rig, 1.0);
+    let edit = |field: &str, value: Value| {
+        Intent::new("archbuilder.property.set")
+            .with("objects", json!([dim.to_string()]))
+            .with("field", field)
+            .with("value", value)
+    };
+    for (field, value) in [("style", json!(1)), ("override_text", json!("{} net"))] {
+        let calls = archbuilder::properties::annotation_edits(&edit(field, value));
+        assert_eq!(calls.len(), 1);
+        assert_eq!(calls[0].command, "archbuilder.annotation.set");
+        rig.invoke(&calls[0].command, Value::Object(calls[0].params.clone()));
+    }
+    let a = &rig.annotations()[0].annotation;
+    assert_eq!(a.style, Style::Linear);
+    assert_eq!(a.text.as_deref(), Some("{} net"));
+    assert!(archbuilder::properties::annotation_edits(&edit("kind", json!(1))).is_empty());
+}

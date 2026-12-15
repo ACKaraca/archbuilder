@@ -150,7 +150,10 @@ geometry.
   and places the line on the third. A pointer within 30 degrees of the normal of the measured line
   makes an aligned dimension; any other direction makes a linear one along the x or y axis whose
   normal is nearer. `drag` moves a dimension line (offset), a note (position) or a tag (offset) with
-  `archbuilder.annotation.set`.
+  `archbuilder.annotation.set`; while the pointer drags, `dragged` gives the moved record and
+  `annotation::preview` draws it without storing anything. `type_line` reads a typed point (`x,y`,
+  `@dx,dy`, `@distance<angle`, a bare length) as the prompt of the annotation commands does and acts
+  as a click there. The picker lists the annotation under the pointer first.
 - `archbuilder.view.duplicate` copies the annotations of a plan view into the copy as its own records.
   Every model command refreshes the stored last known point (`at`) of each anchor in its own
   transaction (`refresh_anchors`), so an annotation orphaned later draws where its element last was,
