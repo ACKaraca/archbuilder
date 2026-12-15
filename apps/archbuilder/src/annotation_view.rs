@@ -110,3 +110,26 @@ pub fn overlays(
         level + RISE,
     )
 }
+
+/// The overlays of annotation `id` of the plan view `view` while it is dragged from `from` to
+/// `to`: where it would be drawn after the release; empty for something that cannot be dragged.
+#[must_use]
+pub fn drag_overlays(
+    snapshot: &Snapshot,
+    view: arc_base::ObjectId,
+    id: arc_base::ObjectId,
+    from: [f64; 2],
+    to: [f64; 2],
+    separator: char,
+) -> Vec<ProductOverlay> {
+    let (Some(moved), Some(z)) = (
+        crate::annotation_tool::dragged(snapshot, id, from, to),
+        height_of(snapshot, view),
+    ) else {
+        return Vec::new();
+    };
+    of_drawing(
+        &annotation::preview(snapshot, view, separator, id, moved),
+        z,
+    )
+}

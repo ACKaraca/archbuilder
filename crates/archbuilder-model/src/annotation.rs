@@ -949,6 +949,28 @@ impl Pen<'_> {
 /// not a plan view.
 #[must_use]
 pub fn drawing(snapshot: &Snapshot, view: ObjectId, separator: char) -> Drawing {
+    draw(snapshot, view, separator, &of_view(snapshot, view))
+}
+
+/// The drawing of the single annotation `id` of the plan view `view` as it would be with the
+/// data `moved` (a drag in progress): nothing is stored, the document is not touched.
+#[must_use]
+pub fn preview(
+    snapshot: &Snapshot,
+    view: ObjectId,
+    separator: char,
+    id: ObjectId,
+    moved: Annotation,
+) -> Drawing {
+    let entry = Entry {
+        id,
+        view,
+        annotation: moved,
+    };
+    draw(snapshot, view, separator, &[entry])
+}
+
+fn draw(snapshot: &Snapshot, view: ObjectId, separator: char, entries: &[Entry]) -> Drawing {
     let out = Drawing {
         source_revision: snapshot.revision(),
         ..Drawing::default()
@@ -981,7 +1003,7 @@ pub fn drawing(snapshot: &Snapshot, view: ObjectId, separator: char) -> Drawing 
         sizes,
         arrow: paper::ARROW * mm,
     };
-    for entry in of_view(snapshot, view) {
+    for entry in entries {
         let orphaned = entry.state(snapshot) == State::Orphaned;
         let a = &entry.annotation;
         match a.kind {

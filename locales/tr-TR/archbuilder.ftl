@@ -954,3 +954,7 @@ ab-schedule-col-base-finish = Süpürgelik
 ab-schedule-col-gross-area = Brüt alan
 ab-schedule-col-perimeter = Çevre
 ab-outliner-schedules = Çizelgeler
+ab-kind-annotation = Not
+ab-prop-annotation-text = Metin
+ab-prop-annotation-override = Değerin yerine metin
+ab-prop-annotation-wrap = Satır genişliği

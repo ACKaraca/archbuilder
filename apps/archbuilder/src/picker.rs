@@ -64,6 +64,8 @@ pub struct Picker {
     /// The objects a plan view's drawing has under the pointer, when a plan view is open: only
     /// these are candidates, in the order of the list.
     view_hits: Option<archbuilder_model::plan::Hits>,
+    /// The annotation of the open plan view under the pointer: first in the list.
+    annotation: Option<ObjectId>,
 }
 
 fn near(a: [f64; 2], b: [f64; 2]) -> bool {
@@ -151,6 +153,10 @@ impl Picker {
             }
             stack.retain(|id| shown(*id));
         }
+        if let Some(a) = self.annotation.filter(|a| shown(*a)) {
+            stack.retain(|id| *id != a);
+            stack.insert(0, a);
+        }
         self.under = Some(Under {
             pixel,
             stack: stack.clone(),
@@ -167,6 +173,12 @@ impl Picker {
     /// plan view): the next [`Picker::target`] looks only at them.
     pub fn set_view_hits(&mut self, hits: Option<archbuilder_model::plan::Hits>) {
         self.view_hits = hits;
+    }
+
+    /// Sets the annotation under the pointer (`None` when there is none or no plan view is open):
+    /// the next [`Picker::target`] lists it before the elements under it.
+    pub fn set_annotation(&mut self, annotation: Option<ObjectId>) {
+        self.annotation = annotation;
     }
 
     /// Tab: the hover moves to the next candidate under the pointer (and back to the first after

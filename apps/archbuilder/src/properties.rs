@@ -1520,6 +1520,12 @@ const LABELS: &[(&str, Message)] = &[
 /// The readable name of each kind of object, for the heading of the grid.
 const KINDS: &[(&str, Message)] = &[
     (
+        archbuilder_model::types::ANNOTATION,
+        Message {
+            message_id: "ab-kind-annotation",
+        },
+    ),
+    (
         archbuilder_model::types::COMPONENT,
         Message {
             message_id: "ab-kind-component",
@@ -1739,7 +1745,25 @@ const DEFAULT_VIEW: Message = Message {
 };
 
 /// Labels of the fields of elevators, dormers, roof edge elements and stairs by sketch.
-const ROOF_LABELS: [(&str, Message); 24] = [
+const ROOF_LABELS: [(&str, Message); 27] = [
+    (
+        "text",
+        Message {
+            message_id: "ab-prop-annotation-text",
+        },
+    ),
+    (
+        "override_text",
+        Message {
+            message_id: "ab-prop-annotation-override",
+        },
+    ),
+    (
+        "wrap",
+        Message {
+            message_id: "ab-prop-annotation-wrap",
+        },
+    ),
     (
         "car_width",
         Message {
@@ -3325,6 +3349,37 @@ fn shown(
                 ));
             }
         }
+        // An annotation shows what a person edits in the grid: a dimension its style and the text
+        // that replaces its value, a note its text and wrap width. Edits are
+        // `archbuilder.annotation.set` ([`annotation_edits`]).
+        types::ANNOTATION => {
+            use archbuilder_model::annotation::Kind;
+            let keep: &[(usize, &str)] =
+                match archbuilder_model::annotation::Annotation::from_values(&object.values)
+                    .map(|a| a.kind)
+                {
+                    Some(Kind::Dimension) => &[
+                        (types::annotation::STYLE, "style"),
+                        (types::annotation::TEXT, "override_text"),
+                    ],
+                    Some(Kind::Text) => &[
+                        (types::annotation::TEXT, "text"),
+                        (types::annotation::WRAP, "wrap"),
+                    ],
+                    _ => &[],
+                };
+            let (mut kept_fields, mut kept_values) = (Vec::new(), Vec::new());
+            for (at, name) in keep {
+                if let (Some(decl), Some(value)) = (fields.get(*at), values.get(*at)) {
+                    let mut decl = decl.clone();
+                    (*name).clone_into(&mut decl.name);
+                    kept_fields.push(decl);
+                    kept_values.push(value.clone());
+                }
+            }
+            fields = kept_fields;
+            values = kept_values;
+        }
         // The building's base elevation has no effect yet: the levels carry the elevations.
         BUILDING => read_only.push("elevation".to_owned()),
         _ => {}
@@ -3700,6 +3755,40 @@ fn text_field(name: &str) -> FieldDecl {
         .in_aspect("data")
 }
 
+/// The `archbuilder.annotation.set` calls that make the grid edit `intent` (`objects`, `field`,
+/// `value`) of annotations: one per object, none for a row the command has no parameter for.
+#[must_use]
+pub fn annotation_edits(intent: &Intent) -> Vec<Intent> {
+    use archbuilder_model::annotation::Style;
+    let params = &intent.params;
+    let value = params.get("value");
+    let (name, value) = match (params.get("field").and_then(|f| f.as_str()), value) {
+        (Some("style"), Some(v)) => {
+            let style = v
+                .as_u64()
+                .and_then(|c| u32::try_from(c).ok())
+                .and_then(|c| Style::ALL.iter().find(|s| s.code() == c))
+                .map(|s| s.name());
+            ("style", style.map(serde_json::Value::from))
+        }
+        (Some("text" | "override_text"), Some(v)) => ("text", v.is_string().then(|| v.clone())),
+        (Some("wrap"), Some(v)) => ("wrap", v.is_number().then(|| v.clone())),
+        _ => return Vec::new(),
+    };
+    let (Some(value), Some(objects)) = (value, params.get("objects").and_then(|o| o.as_array()))
+    else {
+        return Vec::new();
+    };
+    objects
+        .iter()
+        .map(|id| {
+            Intent::new(archbuilder_commands::annotation::SET)
+                .with("annotation", id.clone())
+                .with(name, value.clone())
+        })
+        .collect()
+}
+
 /// The property grid panel.
 #[derive(Default)]
 pub struct PropertiesPanel {
@@ -3869,7 +3958,12 @@ impl Panel for PropertiesPanel {
                     ),
                 None => intent,
             };
-            cx.actions.push(Action::Intent(intent));
+            if first_key == types::ANNOTATION && !mixed {
+                cx.actions
+                    .extend(annotation_edits(&intent).into_iter().map(Action::Intent));
+            } else {
+                cx.actions.push(Action::Intent(intent));
+            }
         }
     }
 }

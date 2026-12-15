@@ -3544,7 +3544,9 @@ impl WallInteraction {
 
     /// The text typed for a note whose point was clicked; a refusal is said and the tool waits.
     fn annotate_text(&mut self, cx: &InteractionContext<'_>, text: &str) -> Result<()> {
-        if let Err(error) = self.with_annotate(cx, |tool, env, run| tool.type_text(env, run, text))
+        let toward = self.cursor;
+        if let Err(error) =
+            self.with_annotate(cx, |tool, env, run| tool.type_line(env, run, text, toward))
         {
             self.notice_error(cx, &error);
         }
@@ -3646,10 +3648,21 @@ impl WallInteraction {
             PointerKind::Move => {
                 let drag = self.annotate_drag.as_mut()?;
                 drag.2 = at;
+                let (id, from) = (drag.0, drag.1);
+                // The annotation is drawn where the release would leave it.
+                self.annotate_hover = crate::annotation_view::drag_overlays(
+                    &document.snapshot(),
+                    view,
+                    id,
+                    from,
+                    at,
+                    cx.decimal_separator(),
+                );
                 Some(true)
             }
             PointerKind::Release => {
                 let (id, from, _) = self.annotate_drag.take()?;
+                self.annotate_hover.clear();
                 if from != at
                     && let Err(error) = self.with_annotate(cx, |_, env, run| {
                         crate::annotation_tool::drag(env, run, id, from, at)
@@ -3908,6 +3921,11 @@ impl WallInteraction {
             })
         });
         self.picker.set_view_hits(hits);
+        // A dimension, note or tag under the pointer comes before everything under it.
+        self.picker
+            .set_annotation(self.habits.plan.and_then(|view| {
+                crate::annotation_tool::annotation_at(&snapshot, view, [model.x, model.y], aperture)
+            }));
         let vis = &self.habits.vis;
         let target = self.picker.target(
             &snapshot,
