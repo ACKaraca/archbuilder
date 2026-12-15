@@ -318,17 +318,19 @@ impl SheetsBranch {
         let mut open = true;
         // The page is drawn as large as the window leaves room for, whole, so dragging a corner
         // zooms it.
-        let page = Vec2::new(
-            data.width.max(1.0) as f32,
-            data.height.max(1.0) as f32,
-        );
+        #[expect(clippy::cast_possible_truncation, reason = "paper millimeters")]
+        let page = Vec2::new(data.width.max(1.0) as f32, data.height.max(1.0) as f32);
         egui::Window::new(title)
             .open(&mut open)
             .resizable(true)
-            .default_size(Vec2::new(WINDOW_WIDTH, WINDOW_WIDTH * page.y / page.x + 16.0))
+            .default_size(Vec2::new(
+                WINDOW_WIDTH,
+                WINDOW_WIDTH * page.y / page.x + 16.0,
+            ))
             .min_size(Vec2::new(WINDOW_MIN, WINDOW_MIN * page.y / page.x))
-            // Below the menu bar and the ribbon, never under them.
-            .constrain_to(ui.ctx().content_rect())
+            // Opens beside the panel that lists the sheets, whose top is below the menu bar and the
+            // ribbon, not at the top left of the screen.
+            .default_pos(ui.max_rect().right_top() + Vec2::splat(12.0))
             .show(ui.ctx(), |ui| {
                 let room = ui.available_size();
                 let k = f64::from((room.x / page.x).min(room.y / page.y).max(0.01));

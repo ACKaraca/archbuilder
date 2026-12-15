@@ -43,7 +43,10 @@ fn a_typed_export_line_writes_the_file_in_its_folder() {
         mesh.display()
     ));
     let said_mesh = ui.labels();
-    ui.line(&format!("archbuilder.file.export_ifc path={}", ifc.display()));
+    ui.line(&format!(
+        "archbuilder.file.export_ifc path={}",
+        ifc.display()
+    ));
     let said = ui.labels();
     let (mesh_size, ifc_size) = (
         std::fs::metadata(&mesh).map_or(0, |m| m.len()),
