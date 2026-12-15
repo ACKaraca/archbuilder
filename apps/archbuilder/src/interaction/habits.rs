@@ -10,7 +10,7 @@ use arc_app::shell::{
     ContextEntry, Interaction, InteractionContext, KeyInput, KeyReply, ViewRequest,
 };
 use arc_base::{Error, ObjectId, Result};
-use arc_command::{Invocation, Invoker, Roots};
+use arc_command::{Invocation, Invoker};
 use arc_ui::egui::Key;
 use arc_ui::{DynamicEvent, DynamicField, Intent, LineAction, PointerEvent, PointerKind};
 use archbuilder_commands::error::codes;
@@ -23,7 +23,7 @@ use archbuilder_io::command::{EXPORT_SHORTCUTS, IMPORT_SHORTCUTS};
 use archbuilder_model::spatial;
 use archbuilder_model::types::{FLOOR, ROOM, STOREY, WALL};
 
-use super::{GRID, WallInteraction, export_base, insert_command};
+use super::{GRID, WallInteraction, insert_command};
 use crate::shortcuts::{self, Table, ui};
 use crate::visibility::{self, Lists, Visibility};
 use crate::{menu, selection};
@@ -897,7 +897,8 @@ impl WallInteraction {
     fn paste(&mut self, cx: &InteractionContext<'_>) -> Result<()> {
         let (content, base) = self.clip_content()?;
         let snapshot = cx.document()?.snapshot();
-        let (storey, _) = crate::wall_tool::storey_for(&snapshot, cx.selection())
+        let (storey, _) = self
+            .working_storey(&snapshot, cx.selection())
             .ok_or_else(|| Error::new(codes::STOREY_NOT_SELECTED))?;
         self.stop_all();
         self.with_modify(cx, |tool, env, run| {
@@ -1284,13 +1285,7 @@ impl WallInteraction {
             .and_then(serde_json::Value::as_str)
             .filter(|p| !p.trim().is_empty())
             .ok_or_else(|| Error::new(archbuilder_io::error::codes::PATH_REQUIRED))?;
-        let target = std::path::absolute(export_base(cx.document_path()).join(path.trim()))
-            .map_err(|e| Error::new(arc_command::error::codes::PATH_IO).with_source(e))?;
-        let directory = target
-            .parent()
-            .map_or_else(|| target.clone(), std::path::PathBuf::from);
-        let mut session = Self::session(cx);
-        session.roots = Roots::new([&directory], [&directory])?;
+        let (target, session) = Self::file_session(cx, path)?;
         let mut params = serde_json::json!({ "path": target.display().to_string() });
         if let (Some((key, value)), Some(map)) = (extra, params.as_object_mut()) {
             map.insert(key.to_owned(), serde_json::Value::String(value));

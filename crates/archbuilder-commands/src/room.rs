@@ -70,7 +70,7 @@ pub struct PlaceRoom {
     /// The name; `Room` (`Oda`) when absent.
     #[serde(default)]
     pub name: Option<String>,
-    /// The number; the next free whole number of the storey from 101 when absent.
+    /// The number; the next free whole number of the project from 101 when absent.
     #[serde(default)]
     pub number: Option<String>,
     /// The department.
@@ -122,7 +122,8 @@ fn add(
     let number = match number.map(str::trim).filter(|n| !n.is_empty()) {
         Some(n) => n.to_owned(),
         None => {
-            let rooms = spatial::children(&seen, ROOM, storey);
+            // Numbers run over the whole project: two rooms with one number are a warning.
+            let rooms = spatial::objects(&seen, ROOM);
             model::next_number(
                 rooms
                     .iter()

@@ -20,7 +20,7 @@ use archbuilder_commands::stair::{STAIR_CREATE, previewed};
 use archbuilder_model::stair::Stair;
 use serde_json::{Map, Value};
 
-use crate::wall_tool::{Env, Runner, storey_for};
+use crate::wall_tool::{Env, Runner};
 
 /// What the railing or ramp the tool would make looks like in plan, as the pointer is now: the
 /// lines to draw, in project coordinates.
@@ -239,7 +239,8 @@ impl StairTool {
         self.command = command;
         self.once = once;
         self.line.cancel();
-        let storey = storey_for(&env.document.snapshot(), env.selection)
+        let storey = env
+            .storey()
             .ok_or_else(|| Error::new(archbuilder_commands::error::codes::NO_BUILDING))?;
         self.line.set_last_point(None)?;
         self.storey = Some(storey);

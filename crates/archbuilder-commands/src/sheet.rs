@@ -342,6 +342,19 @@ fn delete(ctx: &mut Context<'_>, p: DeleteSheet) -> Result<()> {
     ensure_valid(ctx)
 }
 
+/// The center of the drawing placed `n`th on a sheet when none is given: the first at the center of
+/// the sheet, the next ones to its right and left, then in rows above and below, so drawings placed
+/// one after the other do not lie on top of each other. shortcut: a fixed cascade that does not
+/// measure the drawings, replace by a fit to their extents when a sheet layout assistant exists.
+fn default_center(paper: &Sheet, n: usize) -> (f64, f64) {
+    let column = [0.0, 1.0, -1.0][n % 3];
+    let row = [0.0, 1.0, -1.0][(n / 3) % 3];
+    (
+        paper.width / 2.0 + column * paper.width / 3.0,
+        paper.height / 2.0 + row * paper.height / 4.0,
+    )
+}
+
 fn place_view(ctx: &mut Context<'_>, p: PlaceView) -> Result<ViewPlaced> {
     let object = expect(ctx.snapshot(), p.sheet.0, SHEET)?;
     let paper =
@@ -353,10 +366,12 @@ fn place_view(ctx: &mut Context<'_>, p: PlaceView) -> Result<ViewPlaced> {
     if !is_view {
         return Err(Error::new(codes::KIND_MISMATCH));
     }
+    let (default_x, default_y) =
+        default_center(&paper, sheet::viewports(ctx.snapshot(), p.sheet.0).len());
     let viewport = Viewport {
         view: view.id,
-        x: p.x.unwrap_or(paper.width / 2.0),
-        y: p.y.unwrap_or(paper.height / 2.0),
+        x: p.x.unwrap_or(default_x),
+        y: p.y.unwrap_or(default_y),
         title: p.title.unwrap_or_default().trim().to_owned(),
         order: sheet::next_order(ctx.snapshot(), p.sheet.0),
     };
