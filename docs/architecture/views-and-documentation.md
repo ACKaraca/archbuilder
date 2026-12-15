@@ -90,9 +90,18 @@ authored settings; their drawings are derived on the extraction workers and neve
   within the far clip behind it is beyond, what lies in front is not drawn. With crop on, the
   drawing is cropped to the line and, when set, between the bottom and top elevations. The drawing
   stands in the vertical plane of the line and the camera faces it with rotation locked. Levels
-  (line, name and elevation) and the grids the line crosses (line and head) are drawn over it.
-  Plan symbols, rooms and railings by path are not drawn in sections yet; the extent of a level is
-  the width of the view.
+  (line, name and elevation) and the grids the line crosses (line and head) are drawn over it in
+  the window, and in the view's drawing itself (`archbuilder_model::section_datums`, read through
+  `view_drawing`): each level of the building is a thin line across the drawn width plus an
+  overhang, with a head at its right end (a small triangle and the text `Floor 1  +3.000`: name,
+  then the elevation in the project's length unit, every decimal kept, no unit symbol, `±`
+  for zero), and each grid the line crosses is an upright line over the levels with a bubble and
+  its label above them. The lines are primitives of the drawing; the texts are `DatumText`s,
+  written with the project's unit and the decimal separator of the language by the window, the
+  sheet preview, the PDF and the DXF (as text entities). Sizes are paper millimeters times the
+  scale. The head text's length is estimated, not measured, so a long level name may run past the
+  end of its line. Plan symbols, rooms and railings by path are not drawn in sections yet; the
+  extent of a level is the width of the view.
 - **Markers**: the plan views of a building draw its sections (line and a triangle at each end
   pointing where the section looks) and elevations (a circle with a triangle toward the building).
 - **North**: a plan view oriented to true north is framed turned by the true north angle, so true

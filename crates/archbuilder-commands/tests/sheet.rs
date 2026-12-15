@@ -394,3 +394,71 @@ fn a_scale_bar_length_is_round_and_fits_the_page() {
         assert!((30.0..=150.0).contains(&mm), "1:{scale} gives {mm} mm");
     }
 }
+
+#[test]
+fn an_item_never_leaves_the_frame_of_its_sheet() {
+    let env = Env::new();
+    let a1 = sheet_made(&env, "A-101");
+    env.run(
+        "archbuilder.schedule.create",
+        json!({"name": "Doors", "category": "doors"}),
+    )
+    .unwrap();
+    let schedule = spatial::objects(&env.snapshot(), archbuilder_model::types::SCHEDULE)[0].id;
+    let read = |item| {
+        sheet::Item::from_values(&spatial::get(&env.snapshot(), item).unwrap().values).unwrap()
+    };
+    let inside = |item| {
+        let frame = archbuilder_model::sheet_layout::frame(841.0, 594.0);
+        let e = archbuilder_model::sheet_layout::extent(&env.snapshot(), &read(item));
+        e[0] >= frame[0] && e[1] >= frame[1] && e[2] <= frame[2] && e[3] <= frame[3]
+    };
+    // Its top 15 mm above the bottom edge: the table would run past the frame; it is moved up.
+    let placed = env
+        .run(
+            "archbuilder.sheet.place_item",
+            json!({"sheet": a1.to_string(), "kind": "schedule",
+                "schedule": schedule.to_string(), "x": 20.0, "y": 15.0}),
+        )
+        .unwrap();
+    assert_eq!(placed.value["fit"], "moved");
+    let table = id(&placed, "item");
+    assert!(inside(table));
+    assert_eq!(read(table).x, 20.0);
+    // Inside already: left as asked.
+    let ok = env
+        .run(
+            "archbuilder.sheet.place_item",
+            json!({"sheet": a1.to_string(), "kind": "schedule",
+                "schedule": schedule.to_string(), "x": 20.0, "y": 570.0}),
+        )
+        .unwrap();
+    assert_eq!(ok.value["fit"], "inside");
+    assert_eq!(read(id(&ok, "item")).y, 570.0);
+    // A move far off the sheet stops at the frame, on both axes.
+    let set = env
+        .run(
+            "archbuilder.sheet.set_item",
+            json!({"item": table.to_string(), "x": 5000.0, "y": -300.0}),
+        )
+        .unwrap();
+    assert_eq!(set.value["fit"], "moved");
+    assert!(inside(table));
+    let arrow = id(
+        &env.run(
+            "archbuilder.sheet.place_item",
+            json!({"sheet": a1.to_string(), "kind": "north_arrow", "x": -50.0, "y": 9000.0}),
+        )
+        .unwrap(),
+        "item",
+    );
+    assert!(inside(arrow));
+    // A north arrow taller than the frame keeps its top left corner in it and says so.
+    let tall = env
+        .run(
+            "archbuilder.sheet.place_item",
+            json!({"sheet": a1.to_string(), "kind": "north_arrow", "size": 2000.0}),
+        )
+        .unwrap();
+    assert_eq!(tall.value["fit"], "too_large");
+}

@@ -19,6 +19,7 @@ use arc_view::{ViewResult, VisibilityClass};
 
 use crate::model_view::ModelView;
 use crate::plan::{self, Filter};
+use crate::section_datums::{self, DatumText};
 use crate::types::{MODEL_VIEW, PLAN_VIEW};
 
 /// The length of a dash and of its gap on the sheet, in meters of sheet at 1:1 (3 mm and 1.5 mm).
@@ -35,6 +36,9 @@ pub struct ViewDrawing {
     pub scale: f64,
     /// The primitives in draw order, in the view's coordinates in meters.
     pub primitives: Vec<Primitive>,
+    /// The texts of a section's or elevation's datums (level heads, grid labels); empty for a
+    /// plan view, whose annotations are read from [`crate::annotation`].
+    pub texts: Vec<DatumText>,
 }
 
 impl ViewDrawing {
@@ -138,17 +142,23 @@ pub fn view_drawing(
                 source_revision: built.source_revision,
                 scale: built.scale,
                 primitives,
+                texts: Vec::new(),
             })
         }
         Some(MODEL_VIEW) => {
             let settings = ModelView::from_values(&view.values).filter(ModelView::is_drawing)?;
             let result = plan::build_vertical(snapshot, view, &filter, cancel)?;
             collect(&mut primitives, &result, settings.scale);
-            Some(ViewDrawing {
+            let mut drawing = ViewDrawing {
                 source_revision: snapshot.revision(),
                 scale: settings.scale,
                 primitives,
-            })
+                texts: Vec::new(),
+            };
+            let datums = section_datums::datums(snapshot, view, &settings, drawing.bounds());
+            drawing.primitives.extend(datums.primitives);
+            drawing.texts = datums.texts;
+            Some(drawing)
         }
         _ => None,
     }
