@@ -46,10 +46,10 @@ two-letter word (`WA` wall, `DR` door, `WN` window, `FL` floor, `RF` roof, `RM` 
 In the Project browser click **Ground Floor** under Views. The viewport shows the plan with a grid.
 The same plan opens with View tab, Navigate group, **Plan**; **3D** goes back to the 3D view.
 
-Tools put new elements on the storey you have selected in the project tree, else on the lowest
-storey (Ground Floor), whichever plan is open. The prompt names the storey (`Wall on Ground
-Floor: ...`): read it before drawing, and for the first floor select **Floor 1** in the project
-tree first (section 8).
+Tools put new elements on the storey of the plan that is open, and the status line shows it
+(`Storey: Ground Floor`). With the 3D view open they use the storey you have selected in the
+project tree, else the lowest storey. The prompt names the storey (`Wall on Ground Floor: ...`):
+read it before drawing.
 
 ## 4. Walls
 
@@ -95,10 +95,9 @@ numbered 101 and its area is shown in the plan (for the house, 51.04 m²). `Esca
 
 ## 8. The first floor
 
-In the Project browser scroll to the project tree and select **Floor 1**. Choose the Architecture
-tab again (a Selection tab has appeared), click **Wall** and check that the prompt says `Wall on
-Floor 1`. Draw the same four walls and add a roof as in sections 4 and 6; open the **Floor 1** plan
-in Views to see them. The ground floor shows in grey under them.
+In the Project browser click **Floor 1** under Views to open its plan. Choose the Architecture
+tab, click **Wall** and check that the prompt says `Wall on Floor 1`. Draw the same four walls and
+add a roof as in sections 4 and 6. The ground floor shows in grey under them.
 
 ## 9. Dimension, tag and note
 

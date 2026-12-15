@@ -573,8 +573,10 @@ numbers follow the placing order, the title block shows the project name, the sh
 name; **Show sheet** opens the sheet window, which shows the sheet as the PDF will, with its text
 and filled regions. Drag a viewport or a schedule, north arrow or scale bar in it: an outline follows
 the pointer and one command moves the part on release (undo restores it); a click selects it. A view can
-sit on one sheet only: placing it on a second is refused. Door schedules and legends cannot
-be placed on a sheet yet (section 8).
+sit on one sheet only: placing it on a second is refused. A schedule goes on a sheet from the
+sheet's context menu in the browser (**Place schedule**, then the schedule's name); it is drawn as a
+table at a free default position and can be moved or removed. Legends cannot be placed yet
+(section 8).
 
 **T-5.28.6 Publish.** On a sheet in the browser: **Publish this sheet as PDF...**, pick a file name
 (`PDF (*.pdf)`); to publish every sheet run `archbuilder.file.publish_pdf` in the Command line with
@@ -781,7 +783,7 @@ Do not file these as defects; add a comment to the open issue if you hit one in 
 - **One building per project** for the tools; fixture A (two buildings, eight storeys) is not
   built.
 - **The acceptance `build` scenario is flaky** (T-4.2).
-- **Sheets and PDF:** a view goes on one sheet only; schedules, legends and viewport rotation or
+- **Sheets and PDF:** a view goes on one sheet only; legends and viewport rotation or
   clipping are not on sheets yet, there is one PDF for all sheets or one sheet, no revisions or
   title block types. Annotations are dimensions of walls and points, text notes and door and
   window tags: angular, radial and spot dimensions and rich text are not built.
