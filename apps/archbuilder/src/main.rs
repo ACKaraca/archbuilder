@@ -139,10 +139,6 @@ fn start() -> Result<(), String> {
         recent,
     };
     let mut app = Application::new(product, config);
-    // An earlier run's untouched new documents are not offered for recovery.
-    if let Err(e) = archbuilder::discard_untouched_sessions(&app) {
-        report(&e, &localizer);
-    }
     // The first document is named in the saved interface language, not the system's.
     let language = match archbuilder::startup_language(
         &mut app,

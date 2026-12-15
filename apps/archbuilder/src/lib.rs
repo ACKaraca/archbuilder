@@ -1013,25 +1013,6 @@ pub fn localizer(requested: &[String]) -> Result<arc_app::locale::Localizer> {
     arc_app::locale::Localizer::new(catalogs, requested)
 }
 
-/// Deletes the recovery sessions an earlier run left that hold only the starting content of a new
-/// document (the one record the new-document command writes, no base file), so the recovery prompt
-/// does not offer a document nobody touched; returns how many it deleted. Call it before this
-/// run opens its own documents. Sessions with an edit, a base file or an unreadable journal stay.
-///
-/// shortcut: recognized by record count; the foundation should mark the starting record instead.
-///
-/// # Errors
-/// `doc.recovery.unavailable` when the recovery directory cannot be listed.
-pub fn discard_untouched_sessions(app: &arc_app::application::Application) -> Result<usize> {
-    let mut discarded = 0;
-    for orphan in app.recoverable()? {
-        if orphan.base.is_none() && orphan.problem.is_none() && orphan.records <= 1 {
-            discarded += usize::from(app.discard_recovery(&orphan).is_ok());
-        }
-    }
-    Ok(discarded)
-}
-
 /// Loads the user settings file into `app` and returns the language of the interface it asks
 /// for (`system` and a missing setting follow `os_locales`), so the first document is named in
 /// the saved language and not the operating system's. The shell reads the same file again when
