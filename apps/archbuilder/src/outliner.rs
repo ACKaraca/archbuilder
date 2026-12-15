@@ -408,87 +408,92 @@ impl OutlinerPanel {
                             .map(|v| (v, true)),
                     )
                     .collect();
-                for (v, real) in &rows {
-                    let name = name(v);
-                    let (v_id, real_row) = (v.id, *real);
-                    let opening = || {
-                        if real_row {
-                            open(Some(v_id))
-                        } else {
-                            open_storey(v_id)
-                        }
-                    };
-                    if let Some((id, text)) = self.renaming.as_mut()
-                        && *id == v.id
-                    {
-                        let edit = ui.text_edit_singleline(text);
-                        if edit.lost_focus() {
-                            if ui.input(|i| i.key_pressed(egui::Key::Enter)) {
-                                cx.actions.push(Action::Intent(
-                                    Intent::new(vc::VIEW_RENAME)
-                                        .with("view", v.id.to_string())
-                                        .with("name", text.trim()),
-                                ));
+                // The views flow in lines (a house has a dozen of them), so the sheets below them
+                // stay in reach without scrolling.
+                ui.horizontal_wrapped(|ui| {
+                    for (v, real) in &rows {
+                        let name = name(v);
+                        let (v_id, real_row) = (v.id, *real);
+                        let opening = || {
+                            if real_row {
+                                open(Some(v_id))
+                            } else {
+                                open_storey(v_id)
                             }
-                            self.renaming = None;
-                        } else {
-                            edit.request_focus();
-                        }
-                        continue;
-                    }
-                    let r = ui.selectable_label(current == Some(v.id), &name);
-                    if r.clicked() || r.double_clicked() {
-                        cx.actions.push(opening());
-                    }
-                    r.context_menu(|ui| {
-                        let id = v.id.to_string();
-                        if ui.button(say(cx.localize, &VIEW_OPEN)).clicked() {
-                            cx.actions.push(opening());
-                            ui.close();
-                        }
-                        if ui.button(say(cx.localize, &VIEW_DUPLICATE)).clicked() {
-                            cx.actions.push(Action::Intent(
-                                Intent::new(vc::VIEW_DUPLICATE).with("view", id.clone()),
-                            ));
-                            ui.close();
-                        }
-                        if ui.button(say(cx.localize, &VIEW_RENAME)).clicked() {
-                            self.renaming = Some((v.id, name.clone()));
-                            ui.close();
-                        }
-                        // A plan, section or elevation that is on no sheet goes onto one.
-                        if *real
-                            && archbuilder_model::drawing::is_drawable(snapshot, v.id)
-                            && archbuilder_model::sheet::viewport_of_view(snapshot, v.id).is_none()
+                        };
+                        if let Some((id, text)) = self.renaming.as_mut()
+                            && *id == v.id
                         {
-                            ui.menu_button(say(cx.localize, &VIEW_PLACE), |ui| {
-                                for s in archbuilder_model::sheet::sheets(snapshot) {
-                                    let label =
-                                        archbuilder_model::sheet::Sheet::from_values(&s.values)
-                                            .map(|p| p.label())
-                                            .unwrap_or_default();
-                                    if ui.button(label).clicked() {
-                                        cx.actions.push(Action::Intent(
-                                            Intent::new(
-                                                archbuilder_commands::sheet::SHEET_PLACE_VIEW,
-                                            )
-                                            .with("sheet", s.id.to_string())
-                                            .with("view", v.id.to_string()),
-                                        ));
-                                        ui.close();
-                                    }
+                            let edit = ui.text_edit_singleline(text);
+                            if edit.lost_focus() {
+                                if ui.input(|i| i.key_pressed(egui::Key::Enter)) {
+                                    cx.actions.push(Action::Intent(
+                                        Intent::new(vc::VIEW_RENAME)
+                                            .with("view", v.id.to_string())
+                                            .with("name", text.trim()),
+                                    ));
                                 }
-                            });
+                                self.renaming = None;
+                            } else {
+                                edit.request_focus();
+                            }
+                            continue;
                         }
-                        // The last view of a storey stays; a default view is none to delete.
-                        if *real && ui.button(say(cx.localize, &VIEW_DELETE)).clicked() {
-                            cx.actions.push(Action::Intent(
-                                Intent::new(vc::VIEW_DELETE).with("view", id),
-                            ));
-                            ui.close();
+                        let r = ui.selectable_label(current == Some(v.id), &name);
+                        if r.clicked() || r.double_clicked() {
+                            cx.actions.push(opening());
                         }
-                    });
-                }
+                        r.context_menu(|ui| {
+                            let id = v.id.to_string();
+                            if ui.button(say(cx.localize, &VIEW_OPEN)).clicked() {
+                                cx.actions.push(opening());
+                                ui.close();
+                            }
+                            if ui.button(say(cx.localize, &VIEW_DUPLICATE)).clicked() {
+                                cx.actions.push(Action::Intent(
+                                    Intent::new(vc::VIEW_DUPLICATE).with("view", id.clone()),
+                                ));
+                                ui.close();
+                            }
+                            if ui.button(say(cx.localize, &VIEW_RENAME)).clicked() {
+                                self.renaming = Some((v.id, name.clone()));
+                                ui.close();
+                            }
+                            // A plan, section or elevation that is on no sheet goes onto one.
+                            if *real
+                                && archbuilder_model::drawing::is_drawable(snapshot, v.id)
+                                && archbuilder_model::sheet::viewport_of_view(snapshot, v.id)
+                                    .is_none()
+                            {
+                                ui.menu_button(say(cx.localize, &VIEW_PLACE), |ui| {
+                                    for s in archbuilder_model::sheet::sheets(snapshot) {
+                                        let label =
+                                            archbuilder_model::sheet::Sheet::from_values(&s.values)
+                                                .map(|p| p.label())
+                                                .unwrap_or_default();
+                                        if ui.button(label).clicked() {
+                                            cx.actions.push(Action::Intent(
+                                                Intent::new(
+                                                    archbuilder_commands::sheet::SHEET_PLACE_VIEW,
+                                                )
+                                                .with("sheet", s.id.to_string())
+                                                .with("view", v.id.to_string()),
+                                            ));
+                                            ui.close();
+                                        }
+                                    }
+                                });
+                            }
+                            // The last view of a storey stays; a default view is none to delete.
+                            if *real && ui.button(say(cx.localize, &VIEW_DELETE)).clicked() {
+                                cx.actions.push(Action::Intent(
+                                    Intent::new(vc::VIEW_DELETE).with("view", id),
+                                ));
+                                ui.close();
+                            }
+                        });
+                    }
+                });
             });
     }
 

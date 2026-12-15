@@ -76,9 +76,11 @@ screenshot. Move the mouse a little over the viewport before a click there (the 
 hover), click the command field before typing, and scroll the Architecture ribbon with the mouse
 wheel to reach buttons that do not fit (Room, Grid). The file dialogs do not open without a desktop
 portal; the window then says so and names the typed form, so use the commands with a path:
-`app.file.save_as path=<file>.archb`, `archbuilder.file.publish_pdf path=<file>.pdf`,
-`archbuilder.file.export_ifc path=<file>.ifc`, and start the program with the project's path to
-reopen it. A program stopped by a signal leaves its lock on the project; the next start opens it read-only
+`app.file.save_as path=<file>.archb`, `app.file.open path=<file>.archb`,
+`archbuilder.file.publish_pdf path=<file>.pdf`, `archbuilder.file.publish_dxf path=<file>.dxf` (with
+a plan open), `archbuilder.file.export_ifc path=<file>.ifc` and `archbuilder.file.import_ifc
+path=<file>.ifc` (each works in the folder of its file), or start the program with the project's
+path to reopen it. A program stopped by a signal leaves its lock on the project; the next start opens it read-only
 until "Take over the lock" is pressed.
 
 ## 2. Where the files and logs are
