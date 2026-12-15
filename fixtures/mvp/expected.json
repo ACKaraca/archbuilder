@@ -1,0 +1,42 @@
+{
+  "objects": {
+    "archbuilder.storey": 2,
+    "archbuilder.annotation": 5,
+    "archbuilder.schedule": 2,
+    "archbuilder.model_view": 1,
+    "archbuilder.sheet": 2,
+    "archbuilder.sheet_viewport": 3,
+    "archbuilder.publication": 1,
+    "archbuilder.roof": 1
+  },
+  "lists": {
+    "walls": 11,
+    "doors": 4,
+    "windows": 5,
+    "floors": 2,
+    "rooms": 5,
+    "stairs": 0,
+    "curtain_walls": 0
+  },
+  "floors": {
+    "Ground slab": 43.583,
+    "First slab": 43.583
+  },
+  "rooms": {
+    "G1": 21.528,
+    "G2": 10.458,
+    "G3": 10.458,
+    "F1": 21.528,
+    "F2": 21.528
+  },
+  "schedules": {
+    "Door schedule": 4,
+    "Room schedule": 5
+  },
+  "pdf": {
+    "sheets": 2,
+    "pages": 2,
+    "runs_mm": [90.0]
+  },
+  "findings": 0
+}
