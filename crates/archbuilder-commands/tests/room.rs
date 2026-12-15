@@ -462,3 +462,40 @@ fn a_plan_labels_each_room_of_its_storey_at_its_point_with_the_annotation_text_h
     assert_eq!(ready, labels);
     assert!(archbuilder_model::room_labels::labels(&snapshot, labels[0].room).is_empty());
 }
+
+#[test]
+fn a_room_label_moves_off_a_dimension_chain_and_stays_in_its_room() {
+    let env = Env::new();
+    env.house();
+    env.run("archbuilder.room.place", json!({"points": [[5.0, 3.0]]}))
+        .unwrap();
+    let snapshot = env.document.snapshot();
+    let view = spatial::objects(&snapshot, archbuilder_model::types::PLAN_VIEW)[0].id;
+    assert_eq!(
+        archbuilder_model::room_labels::labels(&snapshot, view)[0].at,
+        [5.0, 3.0]
+    );
+    // A chain whose line runs right through the room's point.
+    env.run(
+        "archbuilder.annotation.dimension",
+        json!({"view": view, "offset": 0.0, "anchors": [
+            {"role": "free", "at": [1.0, 3.0]}, {"role": "free", "at": [9.0, 3.0]}]}),
+    )
+    .unwrap();
+    let snapshot = env.document.snapshot();
+    let label = archbuilder_model::room_labels::labels(&snapshot, view).remove(0);
+    assert_ne!(label.at, [5.0, 3.0]);
+    // Still inside the room (interior 0.1..9.9 by 0.1..5.9) and the same on every derivation.
+    assert!(label.at[0] > 0.1 && label.at[0] < 9.9 && label.at[1] > 0.1 && label.at[1] < 5.9);
+    assert_eq!(
+        archbuilder_model::room_labels::labels_ready(&snapshot, view).unwrap()[0].at,
+        label.at
+    );
+    // Undo restores the original spot.
+    env.undo();
+    let snapshot = env.document.snapshot();
+    assert_eq!(
+        archbuilder_model::room_labels::labels(&snapshot, view)[0].at,
+        [5.0, 3.0]
+    );
+}
