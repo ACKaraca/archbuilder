@@ -370,7 +370,7 @@ do not bound.
 | `pinned` | Whether the room is pinned (schema 1.1) | Absent: unpinned |
 
 The boundary is the smallest closed loop of walls around the point (the floor's loop finding: walls
-are split where an end lies on another wall and where two walls cross, so a wall that runs past
+are split where an end lies on another wall and where two walls cross; an end inside the body of another wall, as when the pointer snapped to its face, counts as lying on its baseline; so a wall that runs past
 another still bounds on both sides, and a stub beyond a crossing is ignored), taken at the interior wall faces; the point must
 also lie inside that boundary, not in a wall's thickness. Area, perimeter and volume (area times the
 height from base to top) are derived and never stored. States: *enclosed*; *unenclosed* (no closed

@@ -1703,6 +1703,8 @@ pub fn regions(walls: &[(ObjectId, Wall)]) -> Option<Vec<WallRegion>> {
     if walls.is_empty() || walls.len() > MAX_PICKED {
         return None;
     }
+    let snapped = snap_ends_to_walls(walls);
+    let walls = snapped.as_slice();
     let tol = 1.0e-3;
     let mut nodes: Vec<[f64; 2]> = Vec::new();
     let node_of = |q: [f64; 2], nodes: &mut Vec<[f64; 2]>| -> usize {
@@ -1850,6 +1852,29 @@ pub fn regions(walls: &[(ObjectId, Wall)]) -> Option<Vec<WallRegion>> {
     Some(found)
 }
 
+/// `walls` with each end that lands in the body of another wall (not at its ends, not on its
+/// line) moved onto that wall's baseline, so a partition drawn to the face of a wall, which is
+/// where the pointer snaps, still makes a T with it. Only the topology uses the copy.
+fn snap_ends_to_walls(walls: &[(ObjectId, Wall)]) -> Vec<(ObjectId, Wall)> {
+    let tol = 1.0e-3;
+    let mut out = walls.to_vec();
+    for (k, (_, w)) in out.iter_mut().enumerate() {
+        for end in [&mut w.start, &mut w.end] {
+            let hit = walls.iter().enumerate().find_map(|(j, (_, o))| {
+                let base = Line::through(o.start, o.end).filter(|_| j != k)?;
+                let rel = sub(*end, o.start);
+                let (t, d) = (dot(rel, base.dir), cross(base.dir, rel));
+                (t > tol && t < o.length() - tol && d.abs() > tol && d.abs() <= o.thickness + tol)
+                    .then(|| [o.start[0] + base.dir[0] * t, o.start[1] + base.dir[1] * t])
+            });
+            if let Some(q) = hit {
+                *end = q;
+            }
+        }
+    }
+    out
+}
+
 /// `cycle` (indices of `pieces`, a closed walk) without its dead-end spurs, which walk out and
 /// back: each piece followed by its reverse is dropped. The walk is closed, so a spur that
 /// straddles its start (the walk began on the spur) leaves its out piece first and its back piece
@@ -1980,6 +2005,25 @@ mod tests {
         assert_eq!(wall_at(&walls, [5.0, 1.0]), Some(id(9)));
         assert_eq!(wall_at(&walls, [0.0, 3.0]), Some(id(1)));
         assert_eq!(wall_at(&walls, [3.0, 3.0]), None);
+    }
+
+    #[test]
+    fn a_partition_that_ends_at_the_face_of_a_wall_still_divides_the_house() {
+        // The pointer snaps to the face of a wall (0.1 m from its baseline), not to the baseline.
+        for end in [[5.0, 0.1], [5.0, 0.05], [5.0, -0.1]] {
+            let mut walls = house(true);
+            walls.push((id(9), wall([5.0, 6.0], end)));
+            let found = regions(&walls).unwrap();
+            assert_eq!(found.len(), 2, "{end:?}");
+            assert!(
+                (found[0].area + found[1].area - 60.0).abs() < 1e-6,
+                "{end:?}"
+            );
+        }
+        // A wall that stops short of the other wall's body stays a stub.
+        let mut walls = house(true);
+        walls.push((id(9), wall([5.0, 6.0], [5.0, 0.5])));
+        assert_eq!(regions(&walls).unwrap().len(), 1);
     }
 
     #[test]
