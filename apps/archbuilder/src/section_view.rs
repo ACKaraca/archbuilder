@@ -1,5 +1,5 @@
 //! The datums of a section or elevation, drawn as overlays in the plane of its drawing: each level
-//! of its building as a line across the view with its name and elevation at the end, and each
+//! of its building as a line across the view with its name and elevation at both ends, and each
 //! grid that the view's line crosses as an upright line with its head (a ring with the label)
 //! above the highest level. They derive each frame from the records, so they follow a level or a
 //! grid as it changes. A level's line runs the width of the view (its extent in elevations is not
@@ -59,16 +59,19 @@ pub fn overlays(
             }
             .colored(LEVEL_RGBA),
         );
-        // At the start of the view, so the label stays in the framed drawing.
-        out.push(ProductOverlay::Label {
-            at: at(0.0, z),
-            text: level_text(
-                types::text(&l.values, level::NAME).unwrap_or_default(),
-                z,
-                unit,
-                separator,
-            ),
-        });
+        // At both ends of the view, so the datum reads on either side.
+        let text = level_text(
+            types::text(&l.values, level::NAME).unwrap_or_default(),
+            z,
+            unit,
+            separator,
+        );
+        for x in [0.0, width] {
+            out.push(ProductOverlay::Label {
+                at: at(x, z),
+                text: text.clone(),
+            });
+        }
     }
     let (low, high) = levels
         .iter()

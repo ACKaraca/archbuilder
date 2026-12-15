@@ -188,7 +188,7 @@ fn a_section_draws_a_line_and_a_head_per_level_and_a_bubble_per_crossed_grid() {
         .iter()
         .filter(|t| t.elevation.is_some())
         .collect();
-    assert_eq!(heads.len(), levels.len());
+    assert_eq!(heads.len(), 2 * levels.len(), "a head at each end");
     for level in &levels {
         let z = archbuilder_model::types::meters(
             &level.values,
@@ -198,7 +198,15 @@ fn a_section_draws_a_line_and_a_head_per_level_and_a_bubble_per_crossed_grid() {
         let name =
             archbuilder_model::types::text(&level.values, archbuilder_model::types::level::NAME)
                 .unwrap();
-        let head = heads.iter().find(|t| t.source == level.id).unwrap();
+        let ends: Vec<_> = heads.iter().filter(|t| t.source == level.id).collect();
+        assert_eq!(ends.len(), 2);
+        let (left, head) = (
+            ends.iter().find(|t| t.right),
+            ends.iter().find(|t| !t.right),
+        );
+        let (left, head) = (left.unwrap(), head.unwrap());
+        assert!(left.at[0] < 0.0 && head.at[0] > 7.0, "one head at each end");
+        assert_eq!(left.at[1], head.at[1]);
         assert_eq!(head.at[1] - 0.8 * 0.1, z, "the head sits at the level");
         assert_eq!(
             head.text(unit, '.'),
@@ -224,6 +232,30 @@ fn a_section_draws_a_line_and_a_head_per_level_and_a_bubble_per_crossed_grid() {
         .map(|t| t.name.as_str())
         .collect();
     assert_eq!(grids, ["B"]);
+    // The grid line is dash-dot: several short vertical strokes, no stroke as tall as the line.
+    let grid = spatial::objects(&s, archbuilder_model::types::GRID)
+        .into_iter()
+        .find(|g| {
+            archbuilder_model::datum::Grid::from_values(&g.values).is_some_and(|g| g.label == "B")
+        })
+        .unwrap();
+    let pieces: Vec<_> = drawing
+        .primitives
+        .iter()
+        .filter(|p| p.source == grid.id)
+        .filter_map(|p| match &p.shape {
+            arc_draft::display::Shape::Stroke { curve, .. } => curve.bounding_box(),
+            _ => None,
+        })
+        .filter(|b| b.max().x - b.min().x < 1e-9 && b.max().y > b.min().y)
+        .collect();
+    assert!(pieces.len() >= 4, "{} pieces", pieces.len());
+    let total = pieces.iter().map(|b| b.max().y - b.min().y).sum::<f64>();
+    let tallest = pieces
+        .iter()
+        .map(|b| b.max().y - b.min().y)
+        .fold(0.0, f64::max);
+    assert!(tallest < total / 2.0, "a solid line: {tallest} of {total}");
 }
 
 #[test]

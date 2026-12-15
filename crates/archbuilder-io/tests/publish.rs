@@ -528,8 +528,8 @@ fn a_section_on_a_sheet_prints_a_head_for_every_level_in_the_project_language() 
         for (preview, separator) in [(&en, '.'), (&tr, ',')] {
             let text = archbuilder_model::section_datums::level_text(name, z, unit, separator);
             assert!(
-                preview.texts.iter().any(|t| t.text == text),
-                "no head {text:?} in {:?}",
+                preview.texts.iter().filter(|t| t.text == text).count() == 2,
+                "no head at both ends {text:?} in {:?}",
                 preview.texts.iter().map(|t| &t.text).collect::<Vec<_>>()
             );
         }
