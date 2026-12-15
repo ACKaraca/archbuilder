@@ -116,7 +116,10 @@ fn a_click_inside_the_walls_makes_a_roof_in_one_undo_step() {
     assert_eq!(d.roof.walls().len(), 4);
     // The tool asks for the next roof; undo takes the roof back in one step.
     assert!(rig.tool.running());
-    rig.tool.stop();
+    // Escape with nothing in progress ends the tool, as it ends the wall tool.
+    rig.step(|t, env, run| t.escape(env, run));
+    assert!(!rig.tool.running());
+    assert!(rig.tool.state().is_none());
     rig.document.undo().wait().unwrap();
     assert!(spatial::objects(&rig.document.snapshot(), ROOF).is_empty());
 }

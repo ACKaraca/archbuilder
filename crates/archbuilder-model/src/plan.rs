@@ -472,6 +472,27 @@ impl PlanSource<'_> {
                 );
             }
         }
+        // The boundary as symbols: a slab whose edges follow the wall faces has its projected
+        // lines under the walls' cut regions, which hide them, so the outline is drawn as the
+        // floor's own lines. Only a slab that reaches into the view range has them.
+        if z1 >= self.bottom && self.top.is_none_or(|t| z0 < t) {
+            let class = if z0 > self.cut {
+                VisibilityClass::Overhead
+            } else if z1 < self.cut {
+                VisibilityClass::Beyond
+            } else {
+                VisibilityClass::Cut
+            };
+            let loops = cleanup::flatten_parts(&clean.faceted)
+                .into_iter()
+                .flat_map(|(outer, holes)| std::iter::once(outer).chain(holes));
+            for (k, points) in loops.enumerate() {
+                if let Some(c) = curve(&points, true) {
+                    let key = AREA_KEY + u32::try_from(k).unwrap_or(0);
+                    out = out.with_symbol(Symbol::new(c, class, key));
+                }
+            }
+        }
         Some(out)
     }
 
