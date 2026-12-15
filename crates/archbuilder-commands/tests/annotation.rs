@@ -664,7 +664,11 @@ fn a_moved_wall_then_deleted_leaves_its_dimension_orphaned_at_its_last_position(
         .unwrap();
     let at = |p: &Plan| {
         let e = p.entries().into_iter().find(|e| e.id == dimension).unwrap();
-        e.annotation.anchors.iter().map(|a| a.at).collect::<Vec<_>>()
+        e.annotation
+            .anchors
+            .iter()
+            .map(|a| a.at)
+            .collect::<Vec<_>>()
     };
     assert_eq!(at(&p), vec![[6.0, 0.0], [6.0, 5.0]]);
     p.select_run("archbuilder.object.delete", json!({}), &[p.cross])
@@ -699,7 +703,10 @@ fn a_duplicated_plan_view_has_its_own_copies_of_the_annotations() {
         )
         .unwrap();
     let snapshot = p.env.snapshot();
-    assert!(close(model::of_view(&snapshot, copy)[0].annotation.offset, 3.0));
+    assert!(close(
+        model::of_view(&snapshot, copy)[0].annotation.offset,
+        3.0
+    ));
     assert!(close(p.entries()[0].annotation.offset, 1.0));
     // One undo step removes the copy and its annotations.
     p.undo();
