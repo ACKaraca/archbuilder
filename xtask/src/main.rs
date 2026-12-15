@@ -5,8 +5,8 @@
 //!   `locales/en-US` are the same set, and that `locales/tr-TR` defines the same identifiers.
 //! - `fixture` builds housing fixture B headlessly and checks it against
 //!   `fixtures/fixture-b/expected.json`.
-//! - `acceptance` runs the headless acceptance scenarios on fixture B: build, reopen and a process
-//!   killed while it saves.
+//! - `acceptance` runs the headless acceptance scenarios: fixture B built, reopened and a process
+//!   killed while it saves, and the `mvp` house from a template to a published PDF set.
 //! - `ci` runs every gate in order; it is the single command CI runs: format, clippy, layers,
 //!   tests (nextest and documentation tests), `cargo deny`, `cargo audit` and the catalog check.
 
@@ -17,6 +17,7 @@ mod acceptance;
 mod catalog;
 mod fixture;
 mod layers;
+mod mvp;
 mod workspace;
 
 use std::fs;

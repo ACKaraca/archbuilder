@@ -34,15 +34,60 @@ Two commands make up the gate that a batch of changes is expected to pass:
 ```sh
 cargo build -p archbuilder-cli
 cargo xtask fixture      # builds fixture B and compares it with fixtures/fixture-b/expected.json
-cargo xtask acceptance   # build, reopen and crash scenarios, PASS or FAIL each
+cargo xtask acceptance   # build, reopen, crash and mvp scenarios, PASS or FAIL each
 ```
 
 `fixture` takes ten to thirty seconds and `acceptance` about half a minute on a laptop; both write
-only under `target/`. `cargo xtask acceptance build|reopen|crash` runs one scenario. A failure names the command and the error code (for example `ab.cmd.floor_no_loop`
+only under `target/`. `cargo xtask acceptance build|reopen|crash|mvp` runs one scenario. A failure names the command and the error code (for example `ab.cmd.floor_no_loop`
 with the walls it was given) or the expectation that moved.
 
 What the gate does not cover, and no headless run can: how a view looks, whether a gesture feels
 right, undo across a batch, and anything a second program has to read.
+
+## MVP: an empty project to a published PDF set
+
+The `mvp` scenario of `cargo xtask acceptance` is the path a person takes to draw a small house,
+driven only through the command set (recipe: [`xtask/src/mvp.rs`](../../xtask/src/mvp.rs),
+expectations: [`fixtures/mvp/expected.json`](../../fixtures/mvp/expected.json); it takes under ten
+seconds). It is the headless evidence for the steps that need no window; the same path by hand is
+section 5.28 of [the manual test guide](manual-test-guide.md).
+
+| Step | Kind | Commands | Evidence the scenario checks |
+|---|---|---|---|
+| 1. A new project from the template | headless | a saved project in millimeters, then `archbuilder.file.new_from_template`, `archbuilder.object.rename` | the project's structure and type counts in `inspect` |
+| 2. Two storeys | headless | `archbuilder.storey.delete` (the template's upper two), `archbuilder.storey.add` with `"3.2 m"` | two storeys, two plan views |
+| 3. Walls with typed lengths | headless | `archbuilder.wall.create` with `height` `"3.2 m"` and `thickness` `"150 mm"`, a clockwise shell with location line `exterior` | 11 walls; the exterior type keeps its 365 mm, the 150 mm partition gets a one-layer type of that thickness |
+| 4. Doors and windows | headless | `archbuilder.door.place`, `archbuilder.window.place` | 4 doors, 5 windows |
+| 5. A floor and a roof | headless | `archbuilder.floor.create` by walls, `archbuilder.roof.create` by walls | two slabs of 43.583 m², one roof |
+| 6. Rooms with names | headless | `archbuilder.room.place` with number and name | five enclosed rooms: 21.528, 10.458, 10.458 (ground), 21.528, 21.528 m² (first) |
+| 7. Annotations in the ground plan | headless | `archbuilder.annotation.wall_dimension`, `.tag` per door, `.text` | five annotations; the chain measures 9.0 m |
+| 8. Door and room schedules | headless | `archbuilder.schedule.create` | four door rows, five room rows (and a totals line) in the CSV |
+| 9. A section | headless | `archbuilder.view.create_section` | one section view |
+| 10. Two sheets | headless | `archbuilder.sheet.create`, `archbuilder.sheet.place_view` | two sheets, three viewports (both plans on A-101, the section on A-201); the door schedule is not on a sheet (see below) |
+| 11. Publish to PDF | headless | `archbuilder.file.publish_pdf` | two pages (one per sheet), no viewport skipped, a 9.0 m line measures 90.0 mm at 1:100 |
+| 12. Save, reopen and compare | headless | a byte copy of the document opened by a second process | the lists, the objects, both schedule tables and `validate` equal; `inspect --check` has no findings |
+
+The page measurement reads the PDF's drawing operators (the middle of an A1 sheet, so the border
+and title block stay out) and merges straight segments that touch end to end; a plan at the wrong
+scale fails it.
+
+What the scenario found, and what stays open:
+
+- **Closed.** None of the steps failed on the first run; the values above were checked by hand
+  against the geometry (clear room sizes, wall thickness, slab outline) and in a rendering of the
+  PDF. Two things look like defects and are the documented convention: a counter-clockwise shell
+  with location line `exterior` puts the walls outside the baseline with their exterior faces
+  inward (the exterior face is on the left of the baseline; fixture B draws counter-clockwise, which
+  is why its rooms measure the full 4.95 m by 7.2 m), and a floor by walls follows the faces that
+  look toward its area, so a slab of the house above is smaller than its outer outline (43.583 m²
+  against 54 m²). The `mvp` recipe draws clockwise.
+- **Open: schedules on sheets.** A door schedule cannot be placed on a sheet yet (sheet items are
+  being built); the scenario's second sheet holds the section only. When schedule placement lands, add
+  its command to step 10 of the recipe, the sheet's page count stays the same, and a row count of
+  the schedule's table belongs in `expected.json`.
+- **Open: revisions count per process.** Each `run` is a new process and a document's revision
+  counts from its start, so a publication recorded by a CLI run carries revision 0; the record is
+  only a freshness stamp within one process.
 
 ## WF-01 Set up a housing project
 
