@@ -37,7 +37,7 @@ const DASH: [f64; 2] = [0.003, 0.0015];
 /// The most dashes one stroke is cut into.
 const MAX_DASHES: usize = 2_000;
 
-type Memo = (ObjectId, [usize; 3], Vec<Arc<ViewResult>>, Extraction);
+type Memo = (ObjectId, [usize; 4], Vec<Arc<ViewResult>>, Extraction);
 static MEMO: Mutex<Vec<Memo>> = Mutex::new(Vec::new());
 const MEMO_VIEWS: usize = 32;
 
@@ -206,9 +206,14 @@ pub fn extract_view(snapshot: &Snapshot, object: &Object, cancel: &Cancel) -> Re
     let held: Vec<Arc<ViewResult>> = under
         .iter()
         .cloned()
-        .chain([Arc::clone(&built.geometry), Arc::clone(&built.notes)])
+        .chain([
+            Arc::clone(&built.floors),
+            Arc::clone(&built.geometry),
+            Arc::clone(&built.notes),
+        ])
         .collect();
     let key = [
+        Arc::as_ptr(&built.floors) as usize,
         Arc::as_ptr(&built.geometry) as usize,
         Arc::as_ptr(&built.notes) as usize,
         under.as_ref().map_or(0, |u| Arc::as_ptr(u) as usize),

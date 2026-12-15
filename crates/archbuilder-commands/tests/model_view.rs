@@ -333,6 +333,39 @@ fn a_building_gets_four_elevations_that_see_it_from_outside_in_one_step() {
 }
 
 #[test]
+fn a_low_hip_roof_shows_its_hips_in_an_elevation() {
+    use arc_draft::display::Shape;
+    let env = Env::new();
+    env.room();
+    let roof = env.id(
+        "archbuilder.roof.create",
+        json!({"picks": [[3.0, 2.0]], "base_offset": 3.0, "slope": "15 deg"}),
+        "roof",
+    );
+    let made = env
+        .run("archbuilder.view.create_elevations", json!({}))
+        .unwrap();
+    let south: ObjectId = made.value["views"][2].as_str().unwrap().parse().unwrap();
+    let s = env.document.snapshot();
+    let south = spatial::get(&s, south).unwrap();
+    let drawing = plan::build_vertical(&s, &south, &Filter::default(), &Cancel::new()).unwrap();
+    // A hip of a 15 degree roof is a crease of 21 degrees: under the default 30, it was left out
+    // and the roof drew only its eave box and a detached ridge.
+    let slanted = drawing
+        .links
+        .iter()
+        .zip(&drawing.list.primitives)
+        .filter(|(l, _)| l.source == roof)
+        .filter_map(|(_, p)| match &p.shape {
+            Shape::Stroke { curve, .. } => curve.bounding_box(),
+            _ => None,
+        })
+        .filter(|b| b.max().x - b.min().x > 0.3 && b.max().y - b.min().y > 0.3)
+        .count();
+    assert!(slanted >= 2, "{slanted} slanted lines");
+}
+
+#[test]
 fn a_stair_behind_the_south_wall_is_not_drawn_in_the_south_elevation() {
     let env = Env::new();
     let walls = env.room();
