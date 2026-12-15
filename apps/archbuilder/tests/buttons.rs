@@ -136,3 +136,22 @@ fn the_statistics_button_says_the_report() {
         "{text}"
     );
 }
+
+#[test]
+fn the_section_button_takes_its_points_from_clicks_in_the_plan() {
+    let mut ui = Ui::new("section-clicks");
+    ui.draw_walls();
+    ui.invoke(ui::OPEN_VIEW, serde_json::json!({"view": "plan"}));
+    ui.line("archbuilder.view.create_section");
+    assert!(
+        ui.labels().contains("start of the cut line"),
+        "{}",
+        ui.labels()
+    );
+    ui.click_viewport();
+    assert!(
+        ui.labels().contains("end of the cut line"),
+        "{}",
+        ui.labels()
+    );
+}
