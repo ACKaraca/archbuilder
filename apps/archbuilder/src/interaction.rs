@@ -194,6 +194,11 @@ const MESH_LOSS: Message = Message {
     message_id: "ab-notice-mesh-loss",
 };
 
+/// What a publication says when it wrote the file.
+const PUBLISHED: Message = Message {
+    message_id: "ab-notice-published",
+};
+
 /// What a delete says when walls lost the roof or floor their top was attached to.
 const WALLS_DETACHED: Message = Message {
     message_id: "ab-notice-walls-detached",
@@ -498,10 +503,10 @@ fn export_base(saved: Option<&Path>) -> PathBuf {
     })
 }
 
-/// The path a typed `archbuilder.file.export_ifc path=<file>` line names: `Some(None)` for the
-/// command without a path, `None` when the line is another command.
-fn export_line(text: &str) -> Option<Option<String>> {
-    let rest = text.trim().strip_prefix(EXPORT_IFC)?;
+/// The path a typed `<command> path=<file>` line names: `Some(None)` for the command without a
+/// path, `None` when the line is another command.
+fn command_path(text: &str, command: &str) -> Option<Option<String>> {
+    let rest = text.trim().strip_prefix(command)?;
     if !rest.is_empty() && !rest.starts_with(char::is_whitespace) {
         return None;
     }
@@ -510,6 +515,23 @@ fn export_line(text: &str) -> Option<Option<String>> {
         .strip_prefix("path=")
         .map(|p| p.trim().trim_matches('"'));
     Some(path.filter(|p| !p.is_empty()).map(str::to_owned))
+}
+
+/// The path a typed `archbuilder.file.export_ifc path=<file>` line names (see [`command_path`]).
+fn export_line(text: &str) -> Option<Option<String>> {
+    command_path(text, EXPORT_IFC)
+}
+
+/// The publication a typed `archbuilder.file.publish_pdf path=<file>` (or `publish_dxf`) line
+/// names, with its file; `None` for any other line and for a publication without a file, which
+/// asks for one in a dialog.
+fn publish_line(text: &str) -> Option<(&'static str, String)> {
+    [
+        archbuilder_io::publish::PUBLISH_PDF,
+        archbuilder_io::publish_dxf::PUBLISH_DXF,
+    ]
+    .into_iter()
+    .find_map(|command| Some((command, command_path(text, command)??)))
 }
 
 /// The most notices the history keeps.
@@ -1549,6 +1571,11 @@ impl Interaction for WallInteraction {
             LineAction::Submit(text) if export_line(&text).is_some() => {
                 self.stop_all();
                 self.export_ifc(cx, export_line(&text).flatten())
+            }
+            LineAction::Submit(text) if publish_line(&text).is_some() => {
+                self.stop_all();
+                let (command, path) = publish_line(&text).unwrap_or_default();
+                self.publish_file(cx, &Intent::new(command).with("path", path))
             }
             LineAction::Submit(text)
                 if (inserting || flooring || modifying || rooming || self.tool.active())
@@ -2897,6 +2924,43 @@ impl WallInteraction {
             for line in lines {
                 self.push_notice(line);
             }
+        }
+        Ok(())
+    }
+
+    /// Runs a publication whose file name was typed (`archbuilder.file.publish_pdf path=<file>`),
+    /// as [`Self::export_ifc`] does: a relative name is taken in the folder of the saved document
+    /// (else the documents folder), and the command may write in the folder of the file only.
+    fn publish_file(&mut self, cx: &InteractionContext<'_>, intent: &Intent) -> Result<()> {
+        let path = intent
+            .params
+            .get("path")
+            .and_then(serde_json::Value::as_str)
+            .unwrap_or_default();
+        let target = std::path::absolute(export_base(cx.document_path()).join(path.trim()))
+            .map_err(|e| Error::new(arc_command::error::codes::PATH_IO).with_source(e))?;
+        let directory = target
+            .parent()
+            .map_or_else(|| target.clone(), PathBuf::from);
+        let mut session = Self::session(cx);
+        session.roots = Roots::new([&directory], [&directory])?;
+        let mut params = intent.params.clone();
+        params.insert("path".to_owned(), target.display().to_string().into());
+        let mut invocation =
+            Invocation::new(intent.command.clone(), serde_json::Value::Object(params));
+        invocation.seed = self.next_seed();
+        let (Some(registry), document) = (self.registry.as_ref(), cx.document()?) else {
+            return Ok(());
+        };
+        Invoker::new(registry).invoke(document, &session, invocation)?;
+        if let Some(localizer) = self.localizer(cx.language()) {
+            let line = localizer
+                .format(
+                    PUBLISHED.message_id,
+                    &[("name", target.display().to_string().into())],
+                )
+                .text;
+            self.push_notice(line);
         }
         Ok(())
     }

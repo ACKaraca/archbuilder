@@ -58,6 +58,29 @@ the same way (section 9); the guide gives paths for them in section 2.
 `cargo fmt --all --check`, `cargo clippy --workspace --all-targets --all-features -- -D warnings`,
 `cargo test --workspace --all-features`, `cargo xtask catalogs`, `cargo xtask layers`.
 
+**The window on a virtual display (Linux, no GPU).** A window can be driven without a screen:
+Mesa's software Vulkan (`lavapipe`), `Xvfb`, `xdotool` and ImageMagick's `import` are enough.
+
+```sh
+Xvfb :55 -screen 0 1600x1000x24 &
+export DISPLAY=:55
+ARCHBUILDER_DATA=$(mktemp -d) cargo run -p archbuilder &     # the first frame takes 15 to 20 s
+sleep 30; import -window root 00-start.png                   # the window is 1440 x 900, top left
+xdotool windowfocus "$(xdotool search --name . | head -1)"   # once, so typing reaches the window
+xdotool mousemove 1200 827 click 1                           # the command field
+xdotool type --delay 60 'archbuilder.model.statistics'; xdotool key Return
+```
+
+Frames take one to three seconds in software, so sleep two to three seconds before each
+screenshot. Move the mouse a little over the viewport before a click there (the tools use the
+hover), click the command field before typing, and scroll the Architecture ribbon with the mouse
+wheel to reach buttons that do not fit (Room, Grid). The file dialogs do not open without a desktop
+portal; the window then says so and names the typed form, so use the commands with a path:
+`app.file.save_as path=<file>.archb`, `archbuilder.file.publish_pdf path=<file>.pdf`,
+`archbuilder.file.export_ifc path=<file>.ifc`, and start the program with the project's path to
+reopen it. A program stopped by a signal leaves its lock on the project; the next start opens it read-only
+until "Take over the lock" is pressed.
+
 ## 2. Where the files and logs are
 
 The application keeps one data directory per user: the value of the environment variable

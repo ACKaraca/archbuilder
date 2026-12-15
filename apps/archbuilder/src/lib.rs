@@ -819,7 +819,7 @@ pub fn config(seed: u64) -> Result<ShellConfig> {
     };
     let root = Dock::Split {
         axis: Axis::Vertical,
-        fraction: 0.87,
+        fraction: 0.80,
         first: Box::new(top),
         second: Box::new(tabs(&[COMMAND_LINE, WARNINGS, SCHEDULES])),
     };
