@@ -5,8 +5,8 @@
 
 use arc_base::math::Point3;
 use arc_doc::Snapshot;
-use arc_ui::{OverlayColor, ProductOverlay};
-use archbuilder_model::annotation::{self, Drawing};
+use arc_ui::{HAlign, LabelSize, OverlayColor, ProductOverlay, VAlign};
+use archbuilder_model::annotation::{self, Align, Drawing};
 use archbuilder_model::plan;
 use archbuilder_model::spatial;
 
@@ -61,12 +61,21 @@ pub fn of_drawing(drawing: &Drawing, z: f64) -> Vec<ProductOverlay> {
         }
     }
     for text in &drawing.texts {
-        // The viewport's label is not centered on its point: it sits just above and to the right
-        // of it, so a note's top left and a dimension's or tag's middle both use the point itself.
+        // The same alignment, angle and height as the published sheet (`publish.rs`): the
+        // dimension text is already centered above its line and readable (never upside down).
+        let (horizontal, vertical) = match text.align {
+            Align::Center => (HAlign::Center, VAlign::Middle),
+            Align::TopLeft => (HAlign::Left, VAlign::Top),
+        };
         out.push(
-            ProductOverlay::Label {
+            ProductOverlay::AnchoredLabel {
                 at: at(text.at),
                 text: text.text.clone(),
+                horizontal,
+                vertical,
+                rotation: text.rotation,
+                size: LabelSize::World(text.height),
+                plate: false,
             }
             .colored(color(text.annotation, text.orphaned)),
         );
@@ -129,31 +138,67 @@ pub fn drag_overlays(
 mod tests {
     use super::*;
     use arc_base::id::Identifier;
-    use archbuilder_model::annotation::{Align, Text};
+    use archbuilder_model::annotation::Text;
+
+    fn label(o: &ProductOverlay) -> Option<&ProductOverlay> {
+        match o {
+            ProductOverlay::Styled { item, .. } => Some(item.as_ref()),
+            _ => None,
+        }
+    }
+
+    fn text(align: Align, at: [f64; 2], rotation: f64) -> Text {
+        Text {
+            annotation: arc_base::ObjectId::from_u128(1),
+            text: "3.20".to_owned(),
+            at,
+            align,
+            rotation,
+            height: 0.25,
+            overridden: false,
+            orphaned: false,
+        }
+    }
 
     #[test]
-    fn a_note_is_labeled_at_its_own_point() {
+    fn a_note_is_anchored_at_its_top_left() {
         let drawing = Drawing {
-            texts: vec![Text {
-                annotation: arc_base::ObjectId::from_u128(1),
-                text: "A long note on two lines\nof text".to_owned(),
-                at: [2.0, 3.0],
-                align: Align::TopLeft,
-                rotation: 0.0,
-                height: 0.25,
-                overridden: false,
-                orphaned: false,
-            }],
+            texts: vec![text(Align::TopLeft, [2.0, 3.0], 0.0)],
             ..Drawing::default()
         };
         let overlays = of_drawing(&drawing, 3.06);
         assert!(
             matches!(
-                overlays.as_slice(),
-                [ProductOverlay::Styled { item, .. }] if matches!(
-                    item.as_ref(),
-                    ProductOverlay::Label { at, .. } if (at.x - 2.0).abs() < 1e-12 && (at.y - 3.0).abs() < 1e-12
-                )
+                overlays.first().and_then(label),
+                Some(ProductOverlay::AnchoredLabel {
+                    at,
+                    horizontal: HAlign::Left,
+                    vertical: VAlign::Top,
+                    size: LabelSize::World(h),
+                    ..
+                }) if (at.x - 2.0).abs() < 1e-12 && (at.y - 3.0).abs() < 1e-12 && (h - 0.25).abs() < 1e-12
+            ),
+            "{overlays:?}"
+        );
+    }
+
+    #[test]
+    fn a_dimension_text_is_centered_on_its_point_with_the_line_angle() {
+        let drawing = Drawing {
+            texts: vec![text(Align::Center, [1.5, 0.2], 0.5)],
+            ..Drawing::default()
+        };
+        let overlays = of_drawing(&drawing, 3.06);
+        assert!(
+            matches!(
+                overlays.first().and_then(label),
+                Some(ProductOverlay::AnchoredLabel {
+                    at,
+                    horizontal: HAlign::Center,
+                    vertical: VAlign::Middle,
+                    rotation,
+                    ..
+                }) if (at.x - 1.5).abs() < 1e-12 && (at.y - 0.2).abs() < 1e-12 && (rotation - 0.5).abs() < 1e-12
             ),
             "{overlays:?}"
         );
