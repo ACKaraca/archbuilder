@@ -1,0 +1,474 @@
+//! The annotation tools of a plan view, without any windowing: the dimension tool (hover the wall
+//! face, wall end, door, window or grid end under the pointer, click to take it as an anchor,
+//! click a second one, then a third click places the dimension line), the wall dimension tool
+//! (click a wall), the tag tool (click a door or window) and the text note tool (click a point,
+//! then type the text). The window and the tests drive the same functions; every result is one
+//! command (`archbuilder.annotation.*`) run through the runner the caller gives.
+//!
+//! The pointer chooses between aligned and linear when the line is placed: a line pulled out
+//! sideways from the measured line (within [`ALIGNED_DEGREES`] of its normal) is aligned; any
+//! other direction measures along the x or y axis whose normal is nearer the pointer. The same
+//! pointer logic backs [`drag`], which moves a dimension line, a note or a tag through
+//! `archbuilder.annotation.set`.
+
+use arc_base::{Error, ObjectId, Result};
+use arc_command::Invocation;
+use arc_doc::Snapshot;
+use archbuilder_commands::annotation::{DIMENSION, SET, TAG, TEXT, WALL_DIMENSION};
+use archbuilder_model::annotation::{self as model, Anchor, Annotation, Kind, Role};
+use archbuilder_model::spatial;
+use archbuilder_model::types::{DOOR, GRID, WALL, WINDOW};
+use serde_json::{Value, json};
+
+use crate::wall_tool::{Env, Runner};
+
+/// How far from the normal of the measured line a pointer still gives an aligned dimension.
+pub const ALIGNED_DEGREES: f64 = 30.0;
+
+/// Which annotation the tool makes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Mode {
+    /// Dimension between picked anchors.
+    Dimension,
+    /// The dimension chain of a picked wall.
+    WallDimension,
+    /// The tag of a picked door or window.
+    Tag,
+    /// A text note at a clicked point.
+    Text,
+}
+
+/// What the pointer is on: the element, the anchor a click would take and the outline to
+/// highlight.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Hit {
+    /// The element (a wall, door, window or grid); `None` for a free point.
+    pub element: Option<ObjectId>,
+    /// The anchor a click takes.
+    pub anchor: Anchor,
+    /// The line to highlight: a wall's location line, a grid line, or empty.
+    pub outline: Vec<[f64; 2]>,
+}
+
+fn dist(a: [f64; 2], b: [f64; 2]) -> f64 {
+    (a[0] - b[0]).hypot(a[1] - b[1])
+}
+
+fn segment_distance(a: [f64; 2], b: [f64; 2], p: [f64; 2]) -> f64 {
+    let d = [b[0] - a[0], b[1] - a[1]];
+    let len2 = d[0] * d[0] + d[1] * d[1];
+    let t = if len2 > 0.0 {
+        (((p[0] - a[0]) * d[0] + (p[1] - a[1]) * d[1]) / len2).clamp(0.0, 1.0)
+    } else {
+        0.0
+    };
+    dist([a[0] + d[0] * t, a[1] + d[1] * t], p)
+}
+
+const WALL_ROLES: [Role; 6] = [
+    Role::Start,
+    Role::End,
+    Role::FaceLeftStart,
+    Role::FaceRightStart,
+    Role::FaceLeftEnd,
+    Role::FaceRightEnd,
+];
+
+/// What `mode` would take at `at` (meters) when `aperture` meters count as on an object: the first
+/// element of the picking order ([`archbuilder_model::pick::stack`]) the mode accepts, with its
+/// anchor nearest the pointer (a door or window: its insertion point; a wall: an end or a face
+/// corner; a grid: the nearer end). A dimension with nothing under the pointer takes a snapped
+/// free point ([`crate::snap`]).
+#[must_use]
+pub fn hover(
+    snapshot: &Snapshot,
+    mode: Mode,
+    at: [f64; 2],
+    aperture: f64,
+    pixels_per_unit: Option<f64>,
+) -> Option<Hit> {
+    let stack = archbuilder_model::pick::stack(snapshot, &[], at, aperture, None);
+    for id in stack {
+        let key = spatial::type_of(snapshot, id)?;
+        let accepted = match mode {
+            Mode::Dimension => matches!(key.as_str(), WALL | DOOR | WINDOW | GRID),
+            Mode::WallDimension => key == WALL,
+            Mode::Tag => matches!(key.as_str(), DOOR | WINDOW),
+            Mode::Text => false,
+        };
+        if !accepted {
+            continue;
+        }
+        let roles: &[Role] = match key.as_str() {
+            WALL if mode == Mode::Dimension => &WALL_ROLES,
+            WALL => &[Role::Start],
+            GRID => &[Role::GridStart, Role::GridEnd],
+            _ => &[Role::Insertion],
+        };
+        let mut best: Option<(f64, Anchor)> = None;
+        for role in roles {
+            let mut anchor = Anchor::on(*role, id, [0.0, 0.0]);
+            let Some(point) = model::resolve(snapshot, &anchor) else {
+                continue;
+            };
+            anchor.at = point;
+            let d = dist(point, at);
+            if best.as_ref().is_none_or(|(b, _)| d < *b) {
+                best = Some((d, anchor));
+            }
+        }
+        let Some((_, anchor)) = best else {
+            continue;
+        };
+        let outline = match key.as_str() {
+            WALL => {
+                let wall = archbuilder_model::wall::Wall::from_values(
+                    &spatial::get(snapshot, id)?.values,
+                )?;
+                vec![wall.start, wall.end]
+            }
+            GRID => {
+                let a = Anchor::on(Role::GridStart, id, [0.0; 2]);
+                let b = Anchor::on(Role::GridEnd, id, [0.0; 2]);
+                [a, b]
+                    .iter()
+                    .filter_map(|x| model::resolve(snapshot, x))
+                    .collect()
+            }
+            _ => Vec::new(),
+        };
+        return Some(Hit {
+            element: Some(id),
+            anchor,
+            outline,
+        });
+    }
+    if mode != Mode::Dimension {
+        return None;
+    }
+    let ends: Vec<[f64; 2]> = spatial::objects(snapshot, WALL)
+        .iter()
+        .filter_map(|o| archbuilder_model::wall::Wall::from_values(&o.values))
+        .flat_map(|w| [w.start, w.end])
+        .collect();
+    let input = crate::snap::Input::new(at, pixels_per_unit, &ends, &[], None);
+    let point = crate::snap::snap(&input).map_or(at, |s| s.point);
+    Some(Hit {
+        element: None,
+        anchor: Anchor::free(point),
+        outline: Vec::new(),
+    })
+}
+
+/// The `anchors` entry of a command's parameters for `anchor`.
+fn param(anchor: &Anchor) -> Value {
+    match anchor.object {
+        Some(object) if anchor.role != Role::Free => {
+            json!({"role": anchor.role.name(), "object": object.to_string()})
+        }
+        _ => json!({"role": "free", "at": anchor.at}),
+    }
+}
+
+/// The aligned or linear dimension the pointer `through` asks for between `a` and `b`: the style
+/// (`"aligned"` or `"linear"`), the rotation of a linear one and the offset of the line.
+#[must_use]
+pub fn placement(a: [f64; 2], b: [f64; 2], through: [f64; 2]) -> (&'static str, f64, f64) {
+    let d = [b[0] - a[0], b[1] - a[1]];
+    let length = d[0].hypot(d[1]);
+    let mid = [(a[0] + b[0]) / 2.0, (a[1] + b[1]) / 2.0];
+    let v = [through[0] - mid[0], through[1] - mid[1]];
+    let reach = v[0].hypot(v[1]);
+    if length > 0.0 && reach > 0.0 {
+        let normal = [-d[1] / length, d[0] / length];
+        let cos = ((v[0] * normal[0] + v[1] * normal[1]) / reach).abs();
+        if cos >= ALIGNED_DEGREES.to_radians().cos() {
+            let offset = (through[0] - a[0]) * normal[0] + (through[1] - a[1]) * normal[1];
+            return ("aligned", 0.0, offset);
+        }
+    }
+    // Linear along the axis whose normal the pointer is nearer: its line lies on that side.
+    if v[1].abs() >= v[0].abs() {
+        ("linear", 0.0, through[1] - a[1])
+    } else {
+        ("linear", std::f64::consts::FRAC_PI_2, a[0] - through[0])
+    }
+}
+
+/// The state of the annotation tool of one tab.
+#[derive(Debug, Default)]
+pub struct AnnotationTool {
+    mode: Option<Mode>,
+    view: Option<ObjectId>,
+    anchors: Vec<Anchor>,
+    note_at: Option<[f64; 2]>,
+}
+
+impl AnnotationTool {
+    /// An idle tool.
+    #[must_use]
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// The mode while the tool runs.
+    #[must_use]
+    pub fn mode(&self) -> Option<Mode> {
+        self.mode
+    }
+
+    /// The anchors taken so far.
+    #[must_use]
+    pub fn anchors(&self) -> &[Anchor] {
+        &self.anchors
+    }
+
+    /// Whether the tool waits for the text of a note.
+    #[must_use]
+    pub fn awaiting_text(&self) -> bool {
+        self.note_at.is_some()
+    }
+
+    /// Starts `mode` in the plan view `view` (`None`: the view the application shows).
+    pub fn begin(&mut self, mode: Mode, view: Option<ObjectId>) {
+        *self = Self {
+            mode: Some(mode),
+            view,
+            ..Self::default()
+        };
+    }
+
+    /// What a click at `at` would take, for the hover highlight.
+    #[must_use]
+    pub fn hover(
+        &self,
+        snapshot: &Snapshot,
+        at: [f64; 2],
+        aperture: f64,
+        pixels_per_unit: Option<f64>,
+    ) -> Option<Hit> {
+        if self.awaiting_text() {
+            return None;
+        }
+        hover(snapshot, self.mode?, at, aperture, pixels_per_unit)
+    }
+
+    /// The dimension a third click at `through` would place, for the rubber band: the anchors'
+    /// points, the style, the rotation and the offset.
+    #[must_use]
+    pub fn preview(&self, through: [f64; 2]) -> Option<(&'static str, f64, f64)> {
+        let [a, b] = self.anchors.as_slice() else {
+            return None;
+        };
+        Some(placement(a.at, b.at, through))
+    }
+
+    fn run(
+        &mut self,
+        env: &Env<'_>,
+        run: Runner<'_>,
+        command: &str,
+        mut params: Value,
+    ) -> Result<Value> {
+        if let (Some(view), Some(map)) = (self.view, params.as_object_mut()) {
+            map.insert("view".into(), Value::from(view.to_string()));
+        }
+        let mut invocation = Invocation::new(command, params);
+        invocation.seed = env.seed;
+        run(invocation).map(|outcome| outcome.value)
+    }
+
+    /// A click at `at`. A refusal of the command is returned and the tool keeps waiting; the returned value is what the command made, when it ran.
+    ///
+    /// # Errors
+    /// The error of the command that refused.
+    pub fn click(
+        &mut self,
+        env: &Env<'_>,
+        run: Runner<'_>,
+        at: [f64; 2],
+        aperture: f64,
+        pixels_per_unit: Option<f64>,
+    ) -> Result<Option<Value>> {
+        let Some(mode) = self.mode else {
+            return Ok(None);
+        };
+        let snapshot = env.document.snapshot();
+        let hit = hover(&snapshot, mode, at, aperture, pixels_per_unit);
+        match mode {
+            Mode::Text => {
+                if self.note_at.is_none() {
+                    self.note_at = Some(at);
+                }
+                Ok(None)
+            }
+            Mode::WallDimension | Mode::Tag => {
+                let Some(element) = hit.and_then(|h| h.element) else {
+                    return Ok(None);
+                };
+                let (command, key) = if mode == Mode::Tag {
+                    (TAG, "element")
+                } else {
+                    (WALL_DIMENSION, "wall")
+                };
+                self.run(env, run, command, json!({ key: element.to_string() }))
+                    .map(Some)
+            }
+            Mode::Dimension => {
+                if self.anchors.len() < 2 {
+                    if let Some(hit) = hit {
+                        self.anchors.push(hit.anchor);
+                    }
+                    return Ok(None);
+                }
+                let [a, b] = [self.anchors[0], self.anchors[1]];
+                let (style, rotation, offset) = placement(a.at, b.at, at);
+                let made = self.run(
+                    env,
+                    run,
+                    DIMENSION,
+                    json!({"anchors": [param(&a), param(&b)], "style": style,
+                           "rotation": rotation, "offset": offset}),
+                );
+                self.anchors.clear();
+                made.map(Some)
+            }
+        }
+    }
+
+    /// The text of a note whose point was clicked.
+    ///
+    /// # Errors
+    /// The error of the command that refused (an empty text).
+    pub fn type_text(
+        &mut self,
+        env: &Env<'_>,
+        run: Runner<'_>,
+        text: &str,
+    ) -> Result<Option<Value>> {
+        let Some(at) = self.note_at else {
+            return Ok(None);
+        };
+        let made = self.run(env, run, TEXT, json!({"text": text, "at": at}));
+        if made.is_ok() {
+            self.note_at = None;
+        }
+        made.map(Some)
+    }
+
+    /// Escape: takes back the pending anchors or note point, else ends the tool. Returns whether
+    /// the tool ended.
+    pub fn escape(&mut self) -> bool {
+        if self.anchors.is_empty() && self.note_at.is_none() {
+            self.mode = None;
+            true
+        } else {
+            self.anchors.clear();
+            self.note_at = None;
+            false
+        }
+    }
+}
+
+/// The annotation of the plan view `view` that has a line or text within `aperture` meters of
+/// `at`: what a drag would move.
+#[must_use]
+pub fn annotation_at(
+    snapshot: &Snapshot,
+    view: ObjectId,
+    at: [f64; 2],
+    aperture: f64,
+) -> Option<ObjectId> {
+    let drawing = model::drawing(snapshot, view, '.');
+    let mut found: Option<(f64, ObjectId)> = None;
+    let mut offer = |d: f64, id: ObjectId| {
+        if d <= aperture && found.as_ref().is_none_or(|(b, _)| d < *b) {
+            found = Some((d, id));
+        }
+    };
+    for stroke in &drawing.strokes {
+        let points = archbuilder_model::plan::flatten(&stroke.curve);
+        for pair in points.windows(2) {
+            offer(segment_distance(pair[0], pair[1], at), stroke.annotation);
+        }
+    }
+    for text in &drawing.texts {
+        let lines = text.text.lines().count().max(1) as f64;
+        let width = text
+            .text
+            .lines()
+            .map(|l| l.chars().count())
+            .max()
+            .unwrap_or(0) as f64
+            * 0.6
+            * text.height;
+        let height = lines * text.height;
+        let center = match text.align {
+            model::Align::Center => text.at,
+            model::Align::TopLeft => [text.at[0] + width / 2.0, text.at[1] - height / 2.0],
+        };
+        let out = [
+            ((at[0] - center[0]).abs() - width / 2.0).max(0.0),
+            ((at[1] - center[1]).abs() - height / 2.0).max(0.0),
+        ];
+        offer(out[0].hypot(out[1]), text.annotation);
+    }
+    found.map(|(_, id)| id)
+}
+
+/// The parameters of `archbuilder.annotation.set` that move annotation `id` by the pointer's move
+/// from `from` to `to`: a dimension's line (its offset changes by the part of the move across the
+/// measured direction), a note's position or a tag's offset. `None` for anything else.
+#[must_use]
+pub fn drag_params(
+    snapshot: &Snapshot,
+    id: ObjectId,
+    from: [f64; 2],
+    to: [f64; 2],
+) -> Option<Value> {
+    let a = Annotation::from_values(&spatial::get(snapshot, id)?.values)?;
+    let delta = [to[0] - from[0], to[1] - from[1]];
+    match a.kind {
+        Kind::Dimension => {
+            let points = model::points(snapshot, &a);
+            let (first, last) = (*points.first()?, *points.last()?);
+            let u = match a.style {
+                model::Style::Aligned => {
+                    let d = [last[0] - first[0], last[1] - first[1]];
+                    let l = d[0].hypot(d[1]);
+                    if l <= 0.0 {
+                        return None;
+                    }
+                    [d[0] / l, d[1] / l]
+                }
+                model::Style::Linear => [a.rotation.cos(), a.rotation.sin()],
+            };
+            let across = -u[1] * delta[0] + u[0] * delta[1];
+            Some(json!({"annotation": id.to_string(), "offset": a.offset + across}))
+        }
+        Kind::Text | Kind::Tag => {
+            let p = a.position.unwrap_or_default();
+            Some(
+                json!({"annotation": id.to_string(), "position": [p[0] + delta[0], p[1] + delta[1]]}),
+            )
+        }
+    }
+}
+
+/// Moves annotation `id` by the pointer's move from `from` to `to` (one `archbuilder.annotation.set`).
+///
+/// # Errors
+/// The error of the command; `ab.cmd.kind_mismatch` for something that cannot be dragged.
+pub fn drag(
+    env: &Env<'_>,
+    run: Runner<'_>,
+    id: ObjectId,
+    from: [f64; 2],
+    to: [f64; 2],
+) -> Result<()> {
+    let params = drag_params(&env.document.snapshot(), id, from, to)
+        .ok_or_else(|| Error::new(archbuilder_commands::error::codes::KIND_MISMATCH))?;
+    let mut invocation = Invocation::new(SET, params);
+    invocation.seed = env.seed;
+    run(invocation).map(|_| ())
+}
