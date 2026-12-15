@@ -196,6 +196,42 @@ pub fn placement(a: [f64; 2], b: [f64; 2], through: [f64; 2]) -> (&'static str, 
     }
 }
 
+/// The rubber band of a dimension through `through`: its line, the extension lines from the two
+/// anchors to it, and its length.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Rubber {
+    /// The dimension line.
+    pub line: [[f64; 2]; 2],
+    /// The extension lines, from each anchor to the end of the line above it.
+    pub extensions: [[[f64; 2]; 2]; 2],
+    /// The measured length.
+    pub length: f64,
+}
+
+/// The rubber band of the dimension that a third click at `through` would place between `a` and `b`
+/// (the style and offset are those of [`placement`]).
+#[must_use]
+pub fn rubber(a: [f64; 2], b: [f64; 2], through: [f64; 2]) -> Rubber {
+    let (style, rotation, offset) = placement(a, b, through);
+    let d = [b[0] - a[0], b[1] - a[1]];
+    let l = d[0].hypot(d[1]).max(1.0e-9);
+    let u = if style == "aligned" {
+        [d[0] / l, d[1] / l]
+    } else {
+        [rotation.cos(), rotation.sin()]
+    };
+    // The line lies `offset` from `a` along the normal of `u`; `b` is carried to it the same way.
+    let n = [-u[1], u[0]];
+    let from = [a[0] + n[0] * offset, a[1] + n[1] * offset];
+    let back = offset - (d[0] * n[0] + d[1] * n[1]);
+    let to = [b[0] + n[0] * back, b[1] + n[1] * back];
+    Rubber {
+        line: [from, to],
+        extensions: [[a, from], [b, to]],
+        length: (to[0] - from[0]).hypot(to[1] - from[1]),
+    }
+}
+
 /// The point typed as `text`, read as the point prompt of the annotation commands reads it: absolute
 /// `x,y`, relative `@dx,dy`, polar `@distance<angle`, or a bare length along `direction` from `last`.
 ///
@@ -572,4 +608,27 @@ pub fn drag(
     let mut invocation = Invocation::new(SET, params);
     invocation.seed = env.seed;
     run(invocation).map(|_| ())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::rubber;
+
+    #[test]
+    fn the_rubber_band_carries_both_anchors_to_the_dimension_line() {
+        // Aligned: pulled out sideways from a 4 m measured line.
+        let r = rubber([0.0, 0.0], [4.0, 0.0], [2.0, 1.5]);
+        assert_eq!(r.line, [[0.0, 1.5], [4.0, 1.5]]);
+        assert_eq!(
+            r.extensions,
+            [[[0.0, 0.0], [0.0, 1.5]], [[4.0, 0.0], [4.0, 1.5]]]
+        );
+        assert!((r.length - 4.0).abs() < 1.0e-9);
+        // Linear: pulled out to the side of a slanted line, the dimension is vertical.
+        let r = rubber([0.0, 0.0], [3.0, 3.0], [6.0, 0.4]);
+        assert!(
+            (r.line[0][0] - r.line[1][0]).abs() < 1.0e-9 && (r.line[0][0] - 6.0).abs() < 1.0e-9
+        );
+        assert!((r.length - 3.0).abs() < 1.0e-9);
+    }
 }

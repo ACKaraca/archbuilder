@@ -3736,22 +3736,30 @@ impl WallInteraction {
                         dashed: false,
                     });
                 }
-                if let Some((style, rotation, offset)) = self.annotate.preview(at)
-                    && let [a, b] = self.annotate.anchors()
-                {
-                    let d = [b.at[0] - a.at[0], b.at[1] - a.at[1]];
-                    let l = d[0].hypot(d[1]).max(1.0e-9);
-                    let u = if style == "aligned" {
-                        [d[0] / l, d[1] / l]
-                    } else {
-                        [rotation.cos(), rotation.sin()]
-                    };
-                    let (n, t) = ([-u[1] * offset, u[0] * offset], d[0] * u[0] + d[1] * u[1]);
-                    let from = [a.at[0] + n[0], a.at[1] + n[1]];
-                    out.push(ProductOverlay::Line {
-                        from: at3(from),
-                        to: at3([from[0] + u[0] * t, from[1] + u[1] * t]),
-                    });
+                match self.annotate.anchors() {
+                    [a] => out.push(ProductOverlay::Path {
+                        points: vec![at3(a.at), at3(at)],
+                        dashed: true,
+                    }),
+                    [a, b] => {
+                        let r = crate::annotation_tool::rubber(a.at, b.at, at);
+                        for e in r.extensions {
+                            out.push(ProductOverlay::Path {
+                                points: e.iter().map(|p| at3(*p)).collect(),
+                                dashed: true,
+                            });
+                        }
+                        let [from, to] = r.line;
+                        out.push(ProductOverlay::Line {
+                            from: at3(from),
+                            to: at3(to),
+                        });
+                        out.push(ProductOverlay::Label {
+                            at: at3([(from[0] + to[0]) / 2.0, (from[1] + to[1]) / 2.0]),
+                            text: format!("{:.3} m", r.length),
+                        });
+                    }
+                    _ => {}
                 }
                 self.annotate_hover = out;
                 false
