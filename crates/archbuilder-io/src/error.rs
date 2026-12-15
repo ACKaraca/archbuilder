@@ -178,6 +178,14 @@ pub mod reasons {
         severity: Severity::Info,
         message_id: "ab-io-loss-datum-not-written",
     };
+    /// The annotations of a plan view (dimensions, text notes, tags): they are drawn from the model
+    /// in the view, so they are not in the IFC file. One item per plan view, counting them.
+    pub const ANNOTATION_NOT_WRITTEN: Reason = Reason {
+        code: "ab.io.ifc.annotation_not_written",
+        outcome: Outcome::Dropped,
+        severity: Severity::Info,
+        message_id: "ab-io-loss-annotation-not-written",
+    };
     /// Members of a selection set that are not in the IFC file (an element that was not exported):
     /// the group is written with the members that are.
     pub const SET_MEMBER_NOT_WRITTEN: Reason = Reason {
