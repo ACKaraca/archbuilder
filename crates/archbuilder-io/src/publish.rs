@@ -35,9 +35,12 @@ use arc_geom::{Curve2, Polyline2, PolylineVertex};
 use arc_io_pdf::{OutlineEntry, WriteOptions, write_pdf};
 use archbuilder_model::annotation;
 use archbuilder_model::drawing::{ViewDrawing, view_drawing};
+use archbuilder_model::room::State;
+use archbuilder_model::room_labels;
 use archbuilder_model::sheet::{self, Placed, Sheet};
 use archbuilder_model::spatial;
 use archbuilder_model::types::{self, project};
+use archbuilder_model::units::UnitSettings;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
@@ -96,6 +99,9 @@ pub(crate) struct Labels {
     issued_by: &'static str,
     /// The decimal separator of measured values in annotations.
     pub separator: char,
+    /// The words that stand for the area of a room whose walls do not enclose it.
+    unenclosed: &'static str,
+    redundant: &'static str,
     total: &'static str,
     language: &'static str,
 }
@@ -111,6 +117,8 @@ pub(crate) fn labels(language: &str) -> Labels {
             date: "Tarih",
             issued_by: "Hazırlayan",
             separator: ',',
+            unenclosed: "(kapalı değil)",
+            redundant: "(fazla)",
             total: "Toplam",
             language: "tr",
         }
@@ -124,6 +132,8 @@ pub(crate) fn labels(language: &str) -> Labels {
             date: "Date",
             issued_by: "Issued by",
             separator: '.',
+            unenclosed: "(not enclosed)",
+            redundant: "(redundant)",
             total: "Total",
             language: "en",
         }
@@ -461,7 +471,7 @@ fn placed_item(p: &Primitive, to_sheet: &Transform2) -> Result<Option<Item>> {
 pub(crate) fn view_items(
     snapshot: &Snapshot,
     fonts: &Fonts,
-    separator: char,
+    l: &Labels,
     (view, drawing): (&Object, &ViewDrawing),
     (to_sheet, k): (&Transform2, f64),
     (notes, failed): (&mut Vec<Note>, &mut Vec<ObjectId>),
@@ -486,7 +496,7 @@ pub(crate) fn view_items(
         items.extend(text_block(
             fonts,
             t.source,
-            &t.text(unit, separator),
+            &t.text(unit, l.separator),
             t.height * k,
             (shift(at.x, at.y), halign, valign),
             ink(0.0, 0.1),
@@ -494,10 +504,19 @@ pub(crate) fn view_items(
         )?);
     }
     if spatial::type_of(snapshot, view.id).as_deref() == Some(types::PLAN_VIEW) {
+        items.extend(room_label_items(
+            snapshot,
+            fonts,
+            l,
+            (view.id, &unit),
+            k,
+            to_sheet,
+            notes,
+        )?);
         items.extend(annotation_items(
             snapshot,
             fonts,
-            separator,
+            l.separator,
             view.id,
             to_sheet,
             k,
@@ -515,7 +534,7 @@ pub(crate) fn view_items(
 fn viewport_items(
     snapshot: &Snapshot,
     fonts: &Fonts,
-    separator: char,
+    l: &Labels,
     placed: &Placed,
     cancel: &Cancel,
     (notes, failed): (&mut Vec<Note>, &mut Vec<ObjectId>),
@@ -549,7 +568,7 @@ fn viewport_items(
     let mut items = view_items(
         snapshot,
         fonts,
-        separator,
+        l,
         (&*view, &drawing),
         (&to_sheet, k),
         (&mut *notes, &mut *failed),
@@ -603,6 +622,39 @@ fn viewport_items(
         placed.viewport.y + half.1,
     ];
     Ok(Some((items, frame)))
+}
+
+/// The room labels of the plan view `view` (name and number, area or state), centered on each
+/// room's point, from the same function the window reads ([`room_labels::labels`]). They print
+/// black like the annotation texts; `k` sheet millimeters per view meter.
+fn room_label_items(
+    snapshot: &Snapshot,
+    fonts: &Fonts,
+    l: &Labels,
+    (view, unit): (ObjectId, &UnitSettings),
+    k: f64,
+    to_sheet: &Transform2,
+    notes: &mut Vec<Note>,
+) -> Result<Vec<Item>> {
+    let state_text = |s: State| match s {
+        State::Redundant => l.redundant.to_owned(),
+        State::Unenclosed => l.unenclosed.to_owned(),
+        State::Enclosed => String::new(),
+    };
+    let mut items = Vec::new();
+    for label in room_labels::labels(snapshot, view) {
+        let at = to_sheet.transform_point(&Point2::new(label.at[0], label.at[1]));
+        items.extend(text_block(
+            fonts,
+            label.room,
+            &label.text(unit, l.separator, &state_text),
+            label.height * k,
+            (shift(at.x, at.y), HAlign::Center, VAlign::Middle),
+            ink(0.0, 0.1),
+            notes,
+        )?);
+    }
+    Ok(items)
 }
 
 /// The dimensions, text notes and tags of the plan view `view`, from the same headless drawing the
@@ -676,7 +728,7 @@ pub(crate) fn sheet_stream(
         match viewport_items(
             snapshot,
             fonts,
-            l.separator,
+            l,
             &placed,
             cancel,
             (&mut notes, &mut failed),

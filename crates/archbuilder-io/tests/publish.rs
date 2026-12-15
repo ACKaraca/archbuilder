@@ -532,3 +532,26 @@ fn a_section_on_a_sheet_prints_a_head_for_every_level_in_the_project_language() 
         }
     }
 }
+
+#[test]
+fn the_rooms_of_a_placed_plan_are_labeled_on_its_sheet() {
+    let (env, _) = plan_set();
+    // The walls first, so the label glyphs are the only difference.
+    env.two_rooms_walls();
+    let before = publish(&env, "en").bytes;
+    env.two_rooms_places();
+    let after = publish(&env, "en").bytes;
+    assert!(after.len() > before.len(), "no label glyphs");
+    let snapshot = env.document.snapshot();
+    let preview =
+        archbuilder_io::publish::preview(&snapshot, sheet::sheets(&snapshot)[0].id, "en").unwrap();
+    // Name and number on the first line, the area on the second, 2.5 mm tall in black.
+    let labels: Vec<_> = preview
+        .texts
+        .iter()
+        .filter(|t| t.text.starts_with("Room  10"))
+        .collect();
+    assert_eq!(labels.len(), 2, "{:?}", preview.texts);
+    assert!(labels.iter().all(|t| t.text.ends_with("\n27.84 m²")));
+    assert!(labels.iter().all(|t| (t.height_mm - 2.5).abs() < 1e-9));
+}

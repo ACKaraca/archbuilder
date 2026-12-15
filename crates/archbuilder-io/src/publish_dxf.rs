@@ -858,7 +858,7 @@ pub fn publish_dxf(snapshot: &Snapshot, options: &DxfOptions) -> Result<Publishe
             let items = view_items(
                 snapshot,
                 &fonts,
-                l.separator,
+                &l,
                 (&view, &drawn),
                 (&identity, 1.0),
                 (&mut notes, &mut failed),

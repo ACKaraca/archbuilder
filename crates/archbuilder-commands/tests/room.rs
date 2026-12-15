@@ -396,3 +396,35 @@ fn a_partition_ending_on_one_wall_only_does_not_split_the_room() {
     assert_eq!(rooms.len(), 1);
     assert!(close(rooms[0].area().unwrap(), 9.8 * 5.8));
 }
+
+#[test]
+fn a_plan_labels_each_room_of_its_storey_at_its_point_with_the_annotation_text_height() {
+    let env = Env::new();
+    env.house();
+    env.wall([5.0, 0.0], [5.0, 6.0]);
+    for x in [2.5, 7.5] {
+        env.run("archbuilder.room.place", json!({"points": [[x, 3.0]]}))
+            .unwrap();
+    }
+    let snapshot = env.document.snapshot();
+    let view = spatial::objects(&snapshot, archbuilder_model::types::PLAN_VIEW)[0].id;
+    let mut labels = archbuilder_model::room_labels::labels(&snapshot, view);
+    labels.sort_by(|a, b| a.number.cmp(&b.number));
+    assert_eq!(labels.len(), 2);
+    let unit = spatial::unit_settings(&snapshot);
+    let no_state = |_: State| String::new();
+    for (label, (number, x)) in labels.iter().zip([("101", 2.5), ("102", 7.5)]) {
+        assert_eq!(label.at, [x, 3.0]);
+        // 2.5 mm of paper at 1:100.
+        assert!(close(label.height, 0.25));
+        assert_eq!(
+            label.text(&unit, ',', &no_state),
+            format!("Room  {number}\n27,84 m²")
+        );
+    }
+    // Derived above, so the interface's lookup finds the same labels; a room is no plan view.
+    let mut ready = archbuilder_model::room_labels::labels_ready(&snapshot, view).unwrap();
+    ready.sort_by(|a, b| a.number.cmp(&b.number));
+    assert_eq!(ready, labels);
+    assert!(archbuilder_model::room_labels::labels(&snapshot, labels[0].room).is_empty());
+}
