@@ -9,7 +9,9 @@
 use arc_base::ObjectId;
 use arc_doc::Snapshot;
 
-use crate::annotation::paper;
+use arc_geom::Curve2;
+
+use crate::annotation::{self, paper};
 use crate::room::{self, Entry, State};
 use crate::units::UnitSettings;
 use crate::{spatial, view};
@@ -87,10 +89,13 @@ pub fn labels(snapshot: &Snapshot, view: ObjectId) -> Vec<RoomLabel> {
     let Some((storey, scale)) = plan_of(snapshot, view) else {
         return Vec::new();
     };
-    room::of_storey(snapshot, storey)
+    let entries = room::of_storey(snapshot, storey);
+    let mut labels: Vec<RoomLabel> = entries
         .iter()
         .map(|e| RoomLabel::of(e, room::net_area(snapshot, e), scale))
-        .collect()
+        .collect();
+    clear_of_dimensions(snapshot, view, &entries, &mut labels);
+    labels
 }
 
 /// [`labels`] when the rooms and their areas are derived already; `None` while they are not (an
@@ -98,8 +103,148 @@ pub fn labels(snapshot: &Snapshot, view: ObjectId) -> Vec<RoomLabel> {
 #[must_use]
 pub fn labels_ready(snapshot: &Snapshot, view: ObjectId) -> Option<Vec<RoomLabel>> {
     let (storey, scale) = plan_of(snapshot, view)?;
-    room::of_storey_ready(snapshot, storey)?
+    let entries = room::of_storey_ready(snapshot, storey)?;
+    let mut labels = entries
         .iter()
         .map(|e| Some(RoomLabel::of(e, room::net_area_ready(snapshot, e)?, scale)))
-        .collect()
+        .collect::<Option<Vec<_>>>()?;
+    clear_of_dimensions(snapshot, view, &entries, &mut labels);
+    Some(labels)
+}
+
+/// An axis-aligned box `[min x, min y, max x, max y]`.
+type Box2 = [f64; 4];
+
+impl RoomLabel {
+    /// The box the label occupies, estimated like the texts of [`crate::annotation`] (a monospace
+    /// width, the area line eight characters wide), centered on `at`.
+    fn bounds(&self, at: [f64; 2]) -> Box2 {
+        let first =
+            self.name.chars().count() + self.number.as_ref().map_or(0, |n| n.chars().count() + 2);
+        let width = first.max(8) as f64 * 0.6 * self.height;
+        let (hw, hh) = (width / 2.0, self.height);
+        [at[0] - hw, at[1] - hh, at[0] + hw, at[1] + hh]
+    }
+}
+
+fn boxes_meet(a: Box2, b: Box2) -> bool {
+    a[0] < b[2] && b[0] < a[2] && a[1] < b[3] && b[1] < a[3]
+}
+
+/// Whether the segment `p`-`q` crosses or lies in `b` (slab clipping).
+fn segment_meets(p: [f64; 2], q: [f64; 2], b: Box2) -> bool {
+    let (mut t0, mut t1) = (0.0_f64, 1.0_f64);
+    for axis in 0..2 {
+        let d = q[axis] - p[axis];
+        let (lo, hi) = (b[axis], b[axis + 2]);
+        if d.abs() < 1e-12 {
+            if p[axis] < lo || p[axis] > hi {
+                return false;
+            }
+        } else {
+            let (a, c) = ((lo - p[axis]) / d, (hi - p[axis]) / d);
+            t0 = t0.max(a.min(c));
+            t1 = t1.min(a.max(c));
+        }
+    }
+    t0 <= t1
+}
+
+/// Whether `p` lies inside the region of `entry` (outer loop, holes excluded).
+fn inside(entry: &Entry, p: [f64; 2]) -> bool {
+    let crossings: usize = entry
+        .footprint
+        .loops()
+        .iter()
+        .map(|l| {
+            (0..l.len())
+                .filter(|&i| {
+                    let (a, b) = (l[i], l[(i + 1) % l.len()]);
+                    (a[1] > p[1]) != (b[1] > p[1])
+                        && p[0] < a[0] + (p[1] - a[1]) / (b[1] - a[1]) * (b[0] - a[0])
+                })
+                .count()
+        })
+        .sum();
+    crossings % 2 == 1
+}
+
+/// Moves the label of a room that overlaps a dimension (its text or its lines) in the plan `view`
+/// to the nearest of a few offsets that is clear of every dimension and still wholly inside its
+/// room; a label with no such spot stays at the room's point. Deterministic: the offsets are
+/// tried in a fixed order.
+fn clear_of_dimensions(
+    snapshot: &Snapshot,
+    view: ObjectId,
+    entries: &[Entry],
+    labels: &mut [RoomLabel],
+) {
+    let dimensions: Vec<ObjectId> = annotation::of_view(snapshot, view)
+        .iter()
+        .filter(|e| e.annotation.kind == annotation::Kind::Dimension)
+        .map(|e| e.id)
+        .collect();
+    if dimensions.is_empty() || labels.is_empty() {
+        return;
+    }
+    let drawing = annotation::drawing(snapshot, view, '.');
+    let boxes: Vec<Box2> = drawing
+        .texts
+        .iter()
+        .filter(|t| dimensions.contains(&t.annotation))
+        .map(|t| {
+            let w = t.text.chars().count() as f64 * 0.6 * t.height;
+            let (c, s) = (t.rotation.cos(), t.rotation.sin());
+            let (hw, hh) = (w / 2.0 + t.height * 0.3, t.height * 0.7);
+            let (ex, ey) = (hw * c.abs() + hh * s.abs(), hw * s.abs() + hh * c.abs());
+            [t.at[0] - ex, t.at[1] - ey, t.at[0] + ex, t.at[1] + ey]
+        })
+        .collect();
+    let segments: Vec<([f64; 2], [f64; 2])> = drawing
+        .strokes
+        .iter()
+        .filter(|s| dimensions.contains(&s.annotation))
+        .filter_map(|s| match &s.curve {
+            Curve2::Segment(g) => Some(([g.start().x, g.start().y], [g.end().x, g.end().y])),
+            _ => None,
+        })
+        .collect();
+    let blocked = |b: Box2| {
+        boxes.iter().any(|t| boxes_meet(b, *t))
+            || segments.iter().any(|(p, q)| segment_meets(*p, *q, b))
+    };
+    for label in labels.iter_mut() {
+        if !blocked(label.bounds(label.at)) {
+            continue;
+        }
+        let Some(entry) = entries.iter().find(|e| e.id == label.room) else {
+            continue;
+        };
+        let h = label.height;
+        let spot = (1..=4)
+            .flat_map(|k| {
+                let d = f64::from(k) * 1.5 * h;
+                [
+                    [0.0, d],
+                    [0.0, -d],
+                    [d, 0.0],
+                    [-d, 0.0],
+                    [d, d],
+                    [-d, d],
+                    [d, -d],
+                    [-d, -d],
+                ]
+            })
+            .map(|o| [label.at[0] + o[0], label.at[1] + o[1]])
+            .find(|&at| {
+                let b = label.bounds(at);
+                !blocked(b)
+                    && [[b[0], b[1]], [b[2], b[1]], [b[2], b[3]], [b[0], b[3]]]
+                        .iter()
+                        .all(|&c| inside(entry, c))
+            });
+        if let Some(at) = spot {
+            label.at = at;
+        }
+    }
 }
