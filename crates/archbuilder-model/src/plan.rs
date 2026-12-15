@@ -1377,6 +1377,7 @@ fn vertical_definition(
     filtered: &[ObjectId],
 ) -> Result<ViewDef> {
     let mut def = ViewDef::plan(PlanRange::new(0.0, -settings.depth, None));
+    def.crease_angle = CREASE;
     def.direction = settings.direction()?;
     def.scale = settings.scale;
     def.detail = match settings.detail {
@@ -1405,6 +1406,12 @@ fn vertical_definition(
     }
     Ok(def)
 }
+
+/// The crease angle of a section or elevation: 12 degrees. The default of 30 degrees leaves out
+/// the hips and valleys of a roof under 25 degrees (the default roof is 15), so a hip roof drew
+/// only its eave box and its ridge, detached. Arcs are polygons of 0.01 m chord, whose facets
+/// stay below it from a radius of 1.7 m.
+const CREASE: f64 = std::f64::consts::PI / 15.0;
 
 /// How far up and down an uncropped vertical range reaches, in meters.
 const VERTICAL_REACH: f64 = 10_000.0;
