@@ -101,6 +101,7 @@ struct Labels {
     issued_by: &'static str,
     /// The decimal separator of measured values in annotations.
     separator: char,
+    total: &'static str,
 }
 
 fn labels(language: &str) -> Labels {
@@ -114,6 +115,7 @@ fn labels(language: &str) -> Labels {
             date: "Tarih",
             issued_by: "Hazırlayan",
             separator: ',',
+            total: "Toplam",
         }
     } else {
         Labels {
@@ -125,11 +127,12 @@ fn labels(language: &str) -> Labels {
             date: "Date",
             issued_by: "Issued by",
             separator: '.',
+            total: "Total",
         }
     }
 }
 
-fn ink(gray: f32, width: f64) -> Pen {
+pub(crate) fn ink(gray: f32, width: f64) -> Pen {
     Pen {
         color: Color::new(gray, gray, gray, 1.0),
         width,
@@ -144,7 +147,7 @@ fn geometry_failure(source: &str) -> Error {
     Error::new(codes::PUBLISH_FAILED).with_arg("reason", source)
 }
 
-fn polyline(points: &[(f64, f64)], closed: bool) -> Result<Curve2> {
+pub(crate) fn polyline(points: &[(f64, f64)], closed: bool) -> Result<Curve2> {
     let vertices = points
         .iter()
         .map(|(x, y)| PolylineVertex::new(Point2::new(*x, *y), 0.0))
@@ -166,21 +169,21 @@ fn stroke(source: ObjectId, curve: Curve2, pen: Pen) -> Item {
     }
 }
 
-fn rectangle(source: ObjectId, x: (f64, f64), y: (f64, f64), pen: Pen) -> Result<Item> {
+pub(crate) fn rectangle(source: ObjectId, x: (f64, f64), y: (f64, f64), pen: Pen) -> Result<Item> {
     let corners = [(x.0, y.0), (x.1, y.0), (x.1, y.1), (x.0, y.1)];
     Ok(stroke(source, polyline(&corners, true)?, pen))
 }
 
-fn line(source: ObjectId, a: (f64, f64), b: (f64, f64), pen: Pen) -> Result<Item> {
+pub(crate) fn line(source: ObjectId, a: (f64, f64), b: (f64, f64), pen: Pen) -> Result<Item> {
     Ok(stroke(source, polyline(&[a, b], false)?, pen))
 }
 
-fn shift(x: f64, y: f64) -> Transform2 {
+pub(crate) fn shift(x: f64, y: f64) -> Transform2 {
     Transform2::from_matrix_unchecked(Matrix3::new(1.0, 0.0, x, 0.0, 1.0, y, 0.0, 0.0, 1.0))
 }
 
 /// The outline glyph items of `text` with its baseline start at `(x, y)` millimeters.
-fn text_items(
+pub(crate) fn text_items(
     fonts: &Fonts,
     source: ObjectId,
     text: &str,
@@ -200,7 +203,7 @@ fn text_items(
 
 /// The outline glyph items of `text` (one paragraph per line) placed by `placement` in sheet
 /// millimeters and anchored by its alignment.
-fn text_block(
+pub(crate) fn text_block(
     fonts: &Fonts,
     source: ObjectId,
     text: &str,
@@ -276,7 +279,7 @@ fn text_block(
     Ok(items)
 }
 
-fn cut(text: &str) -> String {
+pub(crate) fn cut(text: &str) -> String {
     text.chars().take(MAX_VALUE_CHARS).collect()
 }
 
@@ -493,6 +496,9 @@ fn viewport_items(
         items.extend(annotation_items(
             snapshot, fonts, separator, view.id, &to_sheet, k, failed,
         )?);
+        items.extend(crate::sheet_items::marker_items(
+            snapshot, fonts, view.id, &to_sheet,
+        )?);
     }
     // The title line under the drawing: number, title, scale.
     let (left, right) = (
@@ -598,6 +604,13 @@ fn sheet_stream(
             None => *skipped += 1,
         }
     }
+    items.extend(crate::sheet_items::sheet_item_items(
+        snapshot,
+        fonts,
+        id,
+        l.separator,
+        l.total,
+    )?);
     items.push(rectangle(
         id,
         (BORDER, paper.width - BORDER),

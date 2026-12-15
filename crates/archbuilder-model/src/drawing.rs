@@ -165,3 +165,20 @@ pub fn is_drawable(snapshot: &Snapshot, view: ObjectId) -> bool {
         _ => false,
     }
 }
+
+/// The scale denominator of `view` (100 for 1:100) without building its drawing; `None` for a
+/// view that has no 2D drawing.
+#[must_use]
+pub fn view_scale(snapshot: &arc_doc::Snapshot, view: ObjectId) -> Option<f64> {
+    let object = crate::spatial::get(snapshot, view)?;
+    let scale = match crate::spatial::type_of(snapshot, view).as_deref() {
+        Some(PLAN_VIEW) => crate::view::settings_of(snapshot, &object)?.scale,
+        Some(MODEL_VIEW) => {
+            ModelView::from_values(&object.values)
+                .filter(ModelView::is_drawing)?
+                .scale
+        }
+        _ => return None,
+    };
+    (scale.is_finite() && scale > 0.0).then_some(scale)
+}

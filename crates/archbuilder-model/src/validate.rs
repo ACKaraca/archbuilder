@@ -55,7 +55,7 @@ fn container_of(key: &str) -> Option<&'static [&'static str]> {
         | types::GROUP => Some(&[PROJECT]),
         types::MODEL_VIEW => Some(&[PROJECT, BUILDING]),
         types::SHEET | types::PUBLICATION => Some(&[PROJECT]),
-        types::SHEET_VIEWPORT => Some(&[types::SHEET]),
+        types::SHEET_VIEWPORT | types::SHEET_ITEM => Some(&[types::SHEET]),
         types::FOREIGN_ELEMENT => Some(&[STOREY, BUILDING]),
         k if types::is_storey_element(k) => Some(&[STOREY]),
         DOOR | WINDOW | WALL_OPENING | types::FAMILY_INSERT => Some(&[WALL]),
@@ -148,6 +148,9 @@ fn check_object(candidate: &Snapshot, key: &str, object: &Arc<Object>, out: &mut
     if key == types::SHEET_VIEWPORT {
         out.extend(crate::sheet::viewport_problem(candidate, object));
     }
+    if key == types::SHEET_ITEM {
+        out.extend(crate::sheet::item_problem(candidate, object));
+    }
     if key == types::SCHEDULE {
         out.extend(crate::schedule::problems(object));
     }
@@ -185,6 +188,7 @@ fn check_object(candidate: &Snapshot, key: &str, object: &Arc<Object>, out: &mut
         // An annotation has no name: its first field is its kind.
         && key != types::ANNOTATION
         && key != types::SHEET_VIEWPORT
+        && key != types::SHEET_ITEM
         && key != types::PUBLICATION
         && objects(candidate, key)
             .iter()

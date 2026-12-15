@@ -49,6 +49,8 @@ pub const SHEET: &str = "archbuilder.sheet";
 /// The type key of a viewport: a plan, section or elevation view placed on a sheet, owned by the
 /// sheet.
 pub const SHEET_VIEWPORT: &str = "archbuilder.sheet_viewport";
+/// A schedule, north arrow or scale bar placed on a sheet.
+pub const SHEET_ITEM: &str = "archbuilder.sheet_item";
 /// The type key of a publication record: the document revision one publication froze, owned by the
 /// project.
 pub const PUBLICATION: &str = "archbuilder.publication";
@@ -275,9 +277,10 @@ pub fn is_storey_element(key: &str) -> bool {
 }
 
 /// Every type key of the model, from the root down.
-pub const KEYS: [&str; 51] = [
+pub const KEYS: [&str; 52] = [
     SHEET,
     SHEET_VIEWPORT,
+    SHEET_ITEM,
     PUBLICATION,
     SCHEDULE,
     FOREIGN_ELEMENT,
@@ -1024,6 +1027,25 @@ pub mod sheet_viewport {
     pub const TITLE: usize = 3;
     /// The order of placing on the sheet; the detail number is its rank.
     pub const ORDER: usize = 4;
+}
+
+/// Field positions of `archbuilder.sheet_item`.
+pub mod sheet_item {
+    /// What it is: `schedule`, `north_arrow` or `scale_bar`.
+    pub const KIND: usize = 0;
+    /// The x on the sheet, in millimeters: the left of a schedule, else the center of the symbol.
+    pub const X: usize = 1;
+    /// The y on the sheet, in millimeters: the top of a schedule, else the center of the symbol.
+    pub const Y: usize = 2;
+    /// The schedule shown (a schedule item).
+    pub const SCHEDULE: usize = 3;
+    /// The viewport whose scale a scale bar measures (a scale bar).
+    pub const VIEWPORT: usize = 4;
+    /// A schedule's tallest column in millimeters, a north arrow's height in millimeters, a scale
+    /// bar's length in meters of the model (0 or absent: a round length that fits).
+    pub const SIZE: usize = 5;
+    /// The order of placing on the sheet.
+    pub const ORDER: usize = 6;
 }
 
 /// Field positions of `archbuilder.publication`.
@@ -1934,6 +1956,7 @@ pub fn register(registry: &mut TypeRegistry) -> Result<()> {
         (ANNOTATION, crate::annotation::fields()),
         (SHEET, sheet_fields()),
         (SHEET_VIEWPORT, sheet_viewport_fields()),
+        (SHEET_ITEM, sheet_item_fields()),
         (PUBLICATION, publication_fields()),
         (SELECTION_SET, selection_set_fields()),
         (SCHEDULE, crate::schedule::fields()),
@@ -2326,6 +2349,39 @@ fn sheet_viewport_fields() -> Vec<FieldDecl> {
         position("x"),
         position("y"),
         text_field("title", NAME_BYTES),
+        FieldDecl::new("order", ValueType::I64)
+            .with_default(Value::I64(0))
+            .in_aspect("data"),
+    ]
+}
+
+fn sheet_item_fields() -> Vec<FieldDecl> {
+    let position = |name: &str| {
+        FieldDecl::new(name, ValueType::F64)
+            .with_bound(real((-100_000.0, 100_000.0)))
+            .in_aspect("geometry")
+    };
+    // An item whose schedule or viewport is gone goes with it.
+    let mut schedule = reference_to(SCHEDULE);
+    schedule.rule.on_delete = OnDelete::Cascade;
+    schedule.rule.cardinality = Cardinality::Optional;
+    let mut viewport = reference_to(SHEET_VIEWPORT);
+    viewport.rule.on_delete = OnDelete::Cascade;
+    viewport.rule.cardinality = Cardinality::Optional;
+    vec![
+        text_field("kind", 16),
+        position("x"),
+        position("y"),
+        FieldDecl::new("schedule", ValueType::Reference(schedule))
+            .optional()
+            .in_aspect("data"),
+        FieldDecl::new("viewport", ValueType::Reference(viewport))
+            .optional()
+            .in_aspect("data"),
+        FieldDecl::new("size", ValueType::F64)
+            .optional()
+            .with_bound(real((0.0, 100_000.0)))
+            .in_aspect("data"),
         FieldDecl::new("order", ValueType::I64)
             .with_default(Value::I64(0))
             .in_aspect("data"),

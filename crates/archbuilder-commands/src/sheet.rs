@@ -1,6 +1,8 @@
 //! The commands of sheets and viewports: `archbuilder.sheet.create`, `archbuilder.sheet.set`,
 //! `archbuilder.sheet.delete`, `archbuilder.sheet.place_view`, `archbuilder.sheet.set_view` and
-//! `archbuilder.sheet.remove_view` (AB-SHEET-001, -002, -005).
+//! `archbuilder.sheet.remove_view` (AB-SHEET-001, -002, -005), and the sheet items
+//! `archbuilder.sheet.place_item`, `archbuilder.sheet.set_item` and `archbuilder.sheet.remove_item`
+//! (a schedule, a north arrow or a scale bar on a sheet: AB-SHEET-006, AB-ANNO-012).
 //!
 //! Sheet sizes and positions on a sheet are in paper millimeters. Each command is one
 //! transaction, so one undo step. A view appears in one viewport only; the detail numbers of a
@@ -9,9 +11,9 @@
 use arc_base::{Error, ObjectId, Result};
 use arc_command::{CommandSpec, Context, IdParam, Registry};
 use arc_doc::{FieldPath, Value};
-use archbuilder_model::sheet::{self, Sheet, Viewport};
+use archbuilder_model::sheet::{self, Item, ItemKind, Sheet, Viewport};
 use archbuilder_model::spatial;
-use archbuilder_model::types::{PLAN_VIEW, SHEET, SHEET_VIEWPORT};
+use archbuilder_model::types::{PLAN_VIEW, SCHEDULE, SHEET, SHEET_ITEM, SHEET_VIEWPORT};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
@@ -35,6 +37,13 @@ pub const SHEET_PLACE_VIEW: &str = "archbuilder.sheet.place_view";
 pub const SHEET_SET_VIEW: &str = "archbuilder.sheet.set_view";
 /// The identifier of the remove-viewport command.
 pub const SHEET_REMOVE_VIEW: &str = "archbuilder.sheet.remove_view";
+
+/// The identifier of the place-item command.
+pub const SHEET_PLACE_ITEM: &str = "archbuilder.sheet.place_item";
+/// The identifier of the change-item command.
+pub const SHEET_SET_ITEM: &str = "archbuilder.sheet.set_item";
+/// The identifier of the remove-item command.
+pub const SHEET_REMOVE_ITEM: &str = "archbuilder.sheet.remove_item";
 
 /// Parameters of `archbuilder.sheet.create`.
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -166,6 +175,65 @@ pub struct SetView {
 pub struct RemoveView {
     /// The viewport; the view itself stays in the project.
     pub viewport: IdParam,
+}
+
+/// Parameters of `archbuilder.sheet.place_item`.
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct PlaceItem {
+    /// The sheet.
+    pub sheet: IdParam,
+    /// `schedule`, `north_arrow` or `scale_bar`.
+    pub kind: String,
+    /// The schedule a `schedule` item shows.
+    #[serde(default)]
+    pub schedule: Option<IdParam>,
+    /// The viewport, on the same sheet, whose scale a `scale_bar` measures.
+    #[serde(default)]
+    pub viewport: Option<IdParam>,
+    /// The x in millimeters: the left of a schedule, else the center of the symbol (the sheet's
+    /// center by default).
+    #[serde(default)]
+    pub x: Option<f64>,
+    /// The y in millimeters: the top of a schedule, else the center of the symbol.
+    #[serde(default)]
+    pub y: Option<f64>,
+    /// A schedule's tallest column and a north arrow's height in millimeters, or a scale bar's
+    /// length in meters of the model; a default or a round length that fits when not given.
+    #[serde(default)]
+    pub size: Option<f64>,
+}
+
+/// What `archbuilder.sheet.place_item` returns.
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct ItemPlaced {
+    /// The new item.
+    pub item: IdParam,
+}
+
+/// Parameters of `archbuilder.sheet.set_item`; what is not given stays.
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct SetItem {
+    /// The item.
+    pub item: IdParam,
+    /// The new x on the sheet, in millimeters.
+    #[serde(default)]
+    pub x: Option<f64>,
+    /// The new y on the sheet, in millimeters.
+    #[serde(default)]
+    pub y: Option<f64>,
+    /// The new size (see `archbuilder.sheet.place_item`).
+    #[serde(default)]
+    pub size: Option<f64>,
+}
+
+/// Parameters of `archbuilder.sheet.remove_item`.
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct RemoveItem {
+    /// The item; the schedule or the viewport it shows stays.
+    pub item: IdParam,
 }
 
 /// The size a paper name or a custom size asks for; `None` when neither is given.
@@ -310,6 +378,74 @@ fn remove_view(ctx: &mut Context<'_>, p: RemoveView) -> Result<()> {
     ensure_valid(ctx)
 }
 
+fn place_item(ctx: &mut Context<'_>, p: PlaceItem) -> Result<ItemPlaced> {
+    let object = expect(ctx.snapshot(), p.sheet.0, SHEET)?;
+    let paper =
+        Sheet::from_values(&object.values).ok_or_else(|| Error::new(codes::KIND_MISMATCH))?;
+    let kind = ItemKind::of_name(&p.kind).ok_or_else(|| Error::new(codes::VALUE_INVALID))?;
+    let schedule = match (kind, p.schedule) {
+        (ItemKind::Schedule, Some(s)) => Some(expect(ctx.snapshot(), s.0, SCHEDULE)?.id),
+        (ItemKind::Schedule, None) => return Err(Error::new(codes::VALUE_INVALID)),
+        _ => None,
+    };
+    let viewport = match (kind, p.viewport) {
+        (ItemKind::ScaleBar, Some(v)) => Some(expect(ctx.snapshot(), v.0, SHEET_VIEWPORT)?.id),
+        (ItemKind::ScaleBar, None) => return Err(Error::new(codes::VALUE_INVALID)),
+        _ => None,
+    };
+    let size = p.size.unwrap_or(0.0);
+    if !size.is_finite() || size < 0.0 {
+        return Err(Error::new(codes::VALUE_INVALID));
+    }
+    let item = Item {
+        kind,
+        x: p.x.unwrap_or(paper.width / 2.0),
+        y: p.y.unwrap_or(paper.height / 2.0),
+        schedule,
+        viewport,
+        size,
+        order: sheet::next_item_order(ctx.snapshot(), p.sheet.0),
+    };
+    let id = create(ctx, SHEET_ITEM, Some(p.sheet.0), item.values())?;
+    ensure_valid(ctx)?;
+    Ok(ItemPlaced { item: IdParam(id) })
+}
+
+fn set_item(ctx: &mut Context<'_>, p: SetItem) -> Result<()> {
+    let object = expect(ctx.snapshot(), p.item.0, SHEET_ITEM)?;
+    let mut value =
+        Item::from_values(&object.values).ok_or_else(|| Error::new(codes::KIND_MISMATCH))?;
+    value.x = p.x.unwrap_or(value.x);
+    value.y = p.y.unwrap_or(value.y);
+    value.size = p.size.unwrap_or(value.size);
+    if !(value.x.is_finite() && value.y.is_finite() && value.size.is_finite() && value.size >= 0.0)
+    {
+        return Err(Error::new(codes::VALUE_INVALID));
+    }
+    let txn = ctx.txn()?;
+    for (name, v) in ["x", "y"]
+        .into_iter()
+        .zip(value.values().into_iter().skip(1))
+    {
+        txn.modify(p.item.0, FieldPath::new(name), v)?;
+    }
+    txn.modify(
+        p.item.0,
+        FieldPath::new("size"),
+        (value.size > 0.0).then_some(Value::F64(value.size)),
+    )?;
+    ensure_valid(ctx)
+}
+
+fn remove_item(ctx: &mut Context<'_>, p: RemoveItem) -> Result<()> {
+    expect(ctx.snapshot(), p.item.0, SHEET_ITEM)?;
+    let limits = *ctx.limits();
+    let txn = ctx.txn()?;
+    txn.delete(p.item.0)?;
+    txn.apply_delete_rules(&limits)?;
+    ensure_valid(ctx)
+}
+
 /// The view shown by `viewport`, for callers that list sheets.
 #[must_use]
 pub fn view_of(snapshot: &arc_doc::Snapshot, viewport: ObjectId) -> Option<ObjectId> {
@@ -398,6 +534,42 @@ pub fn register(registry: &mut Registry) -> Result<()> {
         }
         .message_id,
         remove_view,
+    ))?;
+    registry.register(CommandSpec::new(
+        SHEET_PLACE_ITEM,
+        MessageId {
+            message_id: "ab-cmd-sheet-place-item-label",
+        }
+        .message_id,
+        MessageId {
+            message_id: "ab-cmd-sheet-place-item-description",
+        }
+        .message_id,
+        place_item,
+    ))?;
+    registry.register(CommandSpec::new(
+        SHEET_SET_ITEM,
+        MessageId {
+            message_id: "ab-cmd-sheet-set-item-label",
+        }
+        .message_id,
+        MessageId {
+            message_id: "ab-cmd-sheet-set-item-description",
+        }
+        .message_id,
+        set_item,
+    ))?;
+    registry.register(CommandSpec::new(
+        SHEET_REMOVE_ITEM,
+        MessageId {
+            message_id: "ab-cmd-sheet-remove-item-label",
+        }
+        .message_id,
+        MessageId {
+            message_id: "ab-cmd-sheet-remove-item-description",
+        }
+        .message_id,
+        remove_item,
     ))?;
     Ok(())
 }
