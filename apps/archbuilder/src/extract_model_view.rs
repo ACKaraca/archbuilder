@@ -11,6 +11,8 @@
 use arc_base::math::{Point3, Vector3};
 use arc_base::{Cancel, Result};
 use arc_doc::{Object, Snapshot};
+use arc_draft::display::{Primitive, Shape};
+use arc_geom::Region;
 use arc_gpu::curve::CurveShape;
 use arc_gpu::draft::{DraftOptions, PAINT_BACKGROUND, Widths, extract_primitives};
 use arc_gpu::{Extraction, LineItem, LinePath, RenderItem};
@@ -125,6 +127,51 @@ fn stand_up(item: RenderItem, frame: &Frame) -> Option<RenderItem> {
     })
 }
 
+/// The extraction of `primitives`, in which one fill that cannot be triangulated does not blank the
+/// view. A section's joined fill of walls and a slab has parts that touch at a corner, which the
+/// triangulation refuses as a whole: the parts are then drawn one by one, and a part that still
+/// fails is left out.
+fn extract_tolerant(
+    snapshot: &Snapshot,
+    primitives: &[Primitive],
+    options: &DraftOptions,
+) -> Result<Extraction> {
+    let run = |list: &[Primitive]| {
+        extract_primitives(
+            snapshot,
+            list,
+            Widths::Screen,
+            PAINT_BACKGROUND,
+            None,
+            options,
+        )
+    };
+    if let Ok(done) = run(primitives) {
+        return Ok(done.extraction);
+    }
+    let mut kept = Vec::new();
+    for primitive in primitives {
+        let parts: Vec<Primitive> = match &primitive.shape {
+            Shape::Region(region) => region
+                .parts()
+                .iter()
+                .filter_map(|part| Region::new(vec![part.clone()]).ok())
+                .map(|one| Primitive {
+                    shape: Shape::Region(one),
+                    ..primitive.clone()
+                })
+                .collect(),
+            _ => vec![primitive.clone()],
+        };
+        kept.extend(
+            parts
+                .into_iter()
+                .filter(|part| run(std::slice::from_ref(part)).is_ok()),
+        );
+    }
+    Ok(run(&kept)?.extraction)
+}
+
 /// The extraction of a model view: the drawing of a section or elevation that a tab shows, stood
 /// up in its plane; nothing for a 3D view or a view no tab shows.
 ///
@@ -150,15 +197,7 @@ pub fn extract(snapshot: &Snapshot, object: &Object, cancel: &Cancel) -> Result<
         lineweight_px_per_mm: PX_PER_MM,
         ..DraftOptions::default()
     };
-    let mut extraction = extract_primitives(
-        snapshot,
-        &drawing.list.primitives,
-        Widths::Screen,
-        PAINT_BACKGROUND,
-        None,
-        &options,
-    )?
-    .extraction;
+    let mut extraction = extract_tolerant(snapshot, &drawing.list.primitives, &options)?;
     extraction.items = std::mem::take(&mut extraction.items)
         .into_iter()
         .filter_map(|item| stand_up(item, &frame))
