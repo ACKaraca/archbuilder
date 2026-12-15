@@ -110,7 +110,7 @@ fn start() -> Result<(), String> {
         time_unix_ms: now_millis(),
     };
     let os_locales = archbuilder::os_locales();
-    let localizer = archbuilder::localizer(&os_locales).map_err(fail)?;
+    let mut localizer = archbuilder::localizer(&os_locales).map_err(fail)?;
     let with = |e: Error| archbuilder::describe(&e, archbuilder::localizer(&[]).ok().as_ref());
     let dir = data_dir();
     std::fs::create_dir_all(&dir).map_err(|e| {
@@ -139,6 +139,28 @@ fn start() -> Result<(), String> {
         recent,
     };
     let mut app = Application::new(product, config);
+    // An earlier run's untouched new documents are not offered for recovery.
+    if let Err(e) = archbuilder::discard_untouched_sessions(&app) {
+        report(&e, &localizer);
+    }
+    // The first document is named in the saved interface language, not the system's.
+    let language = match archbuilder::startup_language(
+        &mut app,
+        &dir.join("settings.toml"),
+        &mut localizer,
+        &os_locales,
+    ) {
+        Ok((language, set_aside)) => {
+            if let Some(problem) = set_aside {
+                report(&problem, &localizer);
+            }
+            language
+        }
+        Err(e) => {
+            report(&e, &localizer);
+            localizer.active().language.as_str().to_owned()
+        }
+    };
     for file in std::env::args_os().skip(1).map(PathBuf::from) {
         // A file that cannot be opened is reported and the application still starts.
         if let Err(e) = app.open(&file) {
@@ -147,8 +169,7 @@ fn start() -> Result<(), String> {
     }
     if app.tabs().is_empty() {
         // The new document starts with its project, named in the language of the interface.
-        app.new_document_in(localizer.active().language.as_str())
-            .map_err(with)?;
+        app.new_document_in(&language).map_err(with)?;
     }
     let gpu = Gpu::new(&GpuSettings::default()).map_err(with)?;
     let title = archbuilder::title(&localizer);
