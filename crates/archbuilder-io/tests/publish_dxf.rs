@@ -292,3 +292,34 @@ fn a_schedule_on_a_sheet_is_written_as_text_entities() {
     assert!(found.iter().any(|t| t == "İşaret"), "{found:?}");
     assert!(found.iter().any(|t| t == "Toplam (1)"), "{found:?}");
 }
+
+#[test]
+fn the_rooms_of_a_plan_are_text_entities_with_their_name_number_and_area() {
+    let (env, view, sheet_id) = plan_set();
+    env.two_rooms_walls();
+    env.two_rooms_places();
+    // The Turkish project language writes the area with a comma.
+    let room_texts = |target| {
+        let d = back(&publish(&env, target).bytes);
+        let found: Vec<String> = texts(&d)
+            .into_iter()
+            .filter(|t| t.starts_with("Room  10"))
+            .collect();
+        // The rooms are on their own layer.
+        let on_layer = d
+            .entities
+            .iter()
+            .filter(|e| e.props.layer == "A-ROOM" && !matches!(e.kind, EntityKind::Line(_)))
+            .count();
+        (found, on_layer)
+    };
+    for target in [Target::Plan(view), Target::Sheet(sheet_id)] {
+        let (found, on_layer) = room_texts(target);
+        assert_eq!(found.len(), 2, "{found:?}");
+        assert!(
+            found.iter().all(|t| t.ends_with("\\P27,84 m²")),
+            "{found:?}"
+        );
+        assert!(on_layer >= 2);
+    }
+}
