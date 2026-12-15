@@ -11,10 +11,9 @@
 use arc_base::math::{Point3, Vector3};
 use arc_base::{Cancel, Result};
 use arc_doc::{Object, Snapshot};
-use arc_draft::display::{Primitive, Shape};
-use arc_geom::Region;
+use arc_draft::display::Primitive;
 use arc_gpu::curve::CurveShape;
-use arc_gpu::draft::{DraftOptions, PAINT_BACKGROUND, Widths, extract_primitives};
+use arc_gpu::draft::{DraftOptions, PAINT_BACKGROUND, Widths, extract_primitives_tolerant};
 use arc_gpu::{Extraction, LineItem, LinePath, RenderItem};
 use archbuilder_model::model_view::ModelView;
 use archbuilder_model::{plan, spatial};
@@ -127,49 +126,23 @@ fn stand_up(item: RenderItem, frame: &Frame) -> Option<RenderItem> {
     })
 }
 
-/// The extraction of `primitives`, in which one fill that cannot be triangulated does not blank the
-/// view. A section's joined fill of walls and a slab has parts that touch at a corner, which the
-/// triangulation refuses as a whole: the parts are then drawn one by one, and a part that still
-/// fails is left out. Plans use it as well: their joined cut fills can touch in the same way.
+/// The extraction of `primitives`, in which one primitive that cannot be drawn does not blank the
+/// view: it is left out and the rest is drawn ([`extract_primitives_tolerant`]). Sections and
+/// plans both use it.
 pub(crate) fn extract_tolerant(
     snapshot: &Snapshot,
     primitives: &[Primitive],
     options: &DraftOptions,
 ) -> Result<Extraction> {
-    let run = |list: &[Primitive]| {
-        extract_primitives(
-            snapshot,
-            list,
-            Widths::Screen,
-            PAINT_BACKGROUND,
-            None,
-            options,
-        )
-    };
-    if let Ok(done) = run(primitives) {
-        return Ok(done.extraction);
-    }
-    let mut kept = Vec::new();
-    for primitive in primitives {
-        let parts: Vec<Primitive> = match &primitive.shape {
-            Shape::Region(region) => region
-                .parts()
-                .iter()
-                .filter_map(|part| Region::new(vec![part.clone()]).ok())
-                .map(|one| Primitive {
-                    shape: Shape::Region(one),
-                    ..primitive.clone()
-                })
-                .collect(),
-            _ => vec![primitive.clone()],
-        };
-        kept.extend(
-            parts
-                .into_iter()
-                .filter(|part| run(std::slice::from_ref(part)).is_ok()),
-        );
-    }
-    Ok(run(&kept)?.extraction)
+    Ok(extract_primitives_tolerant(
+        snapshot,
+        primitives,
+        Widths::Screen,
+        PAINT_BACKGROUND,
+        None,
+        options,
+    )?
+    .extraction)
 }
 
 /// The extraction of a model view: the drawing of a section or elevation that a tab shows, stood
