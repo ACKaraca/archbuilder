@@ -6,6 +6,7 @@
     "archbuilder.model_view": 1,
     "archbuilder.sheet": 2,
     "archbuilder.sheet_viewport": 3,
+    "archbuilder.sheet_item": 1,
     "archbuilder.publication": 1,
     "archbuilder.roof": 1
   },
