@@ -552,9 +552,54 @@ impl Tool {
     }
 }
 
+/// The arrow that marks the exterior face of a wall from `start` to `end` while it is drawn: the
+/// exterior is on the left of that direction (see `Wall::extent`), `face` is the offset of the
+/// exterior face from the baseline measured to the left. The polyline runs from the face at the
+/// midpoint out to the tip, then back along both barbs; `None` for a segment without a length.
+#[must_use]
+pub fn exterior_cue(start: [f64; 2], end: [f64; 2], face: f64) -> Option<Vec<[f64; 2]>> {
+    const REACH: f64 = 0.8;
+    const BARB: f64 = 0.25;
+    let (dx, dy) = (end[0] - start[0], end[1] - start[1]);
+    let length = dx.hypot(dy);
+    if length <= MIN_WALL_LENGTH {
+        return None;
+    }
+    let (u, n) = ([dx / length, dy / length], [-dy / length, dx / length]);
+    let at = |along: f64, across: f64| {
+        [
+            (start[0] + end[0]) / 2.0 + u[0] * along + n[0] * across,
+            (start[1] + end[1]) / 2.0 + u[1] * along + n[1] * across,
+        ]
+    };
+    let tip = at(0.0, face + REACH);
+    Some(vec![
+        at(0.0, face),
+        tip,
+        at(-BARB, face + REACH - BARB),
+        tip,
+        at(BARB, face + REACH - BARB),
+    ])
+}
+
 /// Whether `text` names the wall command: its identifier or the word `wall` or `duvar`.
 fn is_wall_word(text: &str) -> bool {
     [WALL_CREATE, "wall", "duvar"]
         .iter()
         .any(|w| text.eq_ignore_ascii_case(w))
+}
+
+#[cfg(test)]
+mod cue_tests {
+    use super::exterior_cue;
+
+    #[test]
+    fn the_cue_points_to_the_left_of_the_direction_and_flips_with_it() {
+        let cue = exterior_cue([0.0, 0.0], [4.0, 0.0], 0.1).unwrap_or_default();
+        assert_eq!((cue[0], cue[1]), ([2.0, 0.1], [2.0, 0.9]));
+        // The reversed baseline (a flipped wall) puts the cue on the other side.
+        let flipped = exterior_cue([4.0, 0.0], [0.0, 0.0], 0.1).unwrap_or_default();
+        assert_eq!(flipped[1], [2.0, -0.9]);
+        assert!(exterior_cue([1.0, 1.0], [1.0, 1.0], 0.0).is_none());
+    }
 }
