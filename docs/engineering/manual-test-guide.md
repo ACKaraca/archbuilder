@@ -73,8 +73,8 @@ xdotool type --delay 60 'archbuilder.model.statistics'; xdotool key Return
 
 Frames take one to three seconds in software, so sleep two to three seconds before each
 screenshot. Move the mouse a little over the viewport before a click there (the tools use the
-hover), click the command field before typing, and scroll the Architecture ribbon sideways (horizontal
-wheel, `xdotool click 7`; the vertical wheel does nothing over the buttons) to reach buttons that do not fit (Room, Grid). The file dialogs do not open without a desktop
+hover), click the command field before typing, and scroll the Architecture ribbon sideways (the
+wheel over the buttons, `xdotool click 5`) to reach buttons that do not fit (Room, Grid). The file dialogs do not open without a desktop
 portal; the window then says so and names the typed form, so use the commands with a path:
 `app.file.save_as path=<file>.archb`, `app.file.open path=<file>.archb`,
 `archbuilder.file.publish_pdf path=<file>.pdf`, `archbuilder.file.publish_dxf path=<file>.dxf` (with
