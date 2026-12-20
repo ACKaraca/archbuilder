@@ -816,7 +816,7 @@ pub fn config(seed: u64) -> Result<ShellConfig> {
     };
     let top = Dock::Split {
         axis: Axis::Horizontal,
-        fraction: 0.25,
+        fraction: 0.22,
         first: Box::new(left),
         second: Box::new(tabs(&[VIEWPORT])),
     };
