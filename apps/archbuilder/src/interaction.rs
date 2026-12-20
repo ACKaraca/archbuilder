@@ -3505,6 +3505,12 @@ impl WallInteraction {
             let (low, high) = wall.extent();
             let (nx, ny) = (-(end[1] - start[1]) / length, (end[0] - start[0]) / length);
             let corner = |p: [f64; 2], side: f64| at([p[0] + nx * side, p[1] + ny * side]);
+            if let Some(cue) = crate::wall_tool::exterior_cue(start, end, high) {
+                overlays.push(ProductOverlay::Path {
+                    points: cue.into_iter().map(at).collect(),
+                    dashed: false,
+                });
+            }
             overlays.push(ProductOverlay::Path {
                 points: vec![
                     corner(start, low),

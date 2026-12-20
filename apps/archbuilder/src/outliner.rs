@@ -411,6 +411,8 @@ impl OutlinerPanel {
                 // The views flow in lines (a house has a dozen of them), so the sheets below them
                 // stay in reach without scrolling.
                 ui.horizontal_wrapped(|ui| {
+                    // Tight lines: a house's views take few rows.
+                    ui.spacing_mut().item_spacing.y = 2.0;
                     for (v, real) in &rows {
                         let name = name(v);
                         let (v_id, real_row) = (v.id, *real);
