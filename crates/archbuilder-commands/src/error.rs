@@ -41,6 +41,12 @@ pub mod codes {
         category: Category::InvalidInput,
         message_id: "ab-cmd-annotation-tag-target",
     };
+    /// An export names a project file as its target.
+    pub const EXPORT_OVER_PROJECT: ErrorCode = ErrorCode {
+        code: "ab.cmd.export_over_project",
+        category: Category::Conflict,
+        message_id: "ab-cmd-export-over-project",
+    };
     /// A new project is made in a document that already has one.
     pub const NOT_EMPTY: ErrorCode = ErrorCode {
         code: "ab.cmd.document_not_empty",

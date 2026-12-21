@@ -1,6 +1,7 @@
 # Messages of archbuilder-commands: its error codes and the labels of its commands
 # (crates/archbuilder-commands/src/error.rs and structure.rs).
 
+ab-cmd-export-over-project = “{ $file }” is an ArchBuilder project. An export does not replace a project; choose another file name.
 ab-cmd-document-not-empty = A project cannot be created in a document that already has one.
 ab-cmd-kind-mismatch = The object is not the kind of object this command works on.
 ab-cmd-no-building = The document has no building to put a storey in.

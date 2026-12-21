@@ -1,5 +1,6 @@
 # archbuilder-commands iletileri: hata kodları ve komut etiketleri. Tanımlayıcılar locales/en-US/archbuilder-commands.ftl ile aynıdır.
 
+ab-cmd-export-over-project = “{ $file }” bir ArchBuilder projesi. Dışa aktarma bir projenin üzerine yazmaz; başka bir dosya adı seçin.
 ab-cmd-document-not-empty = Zaten projesi olan bir belgede yeni proje oluşturulamaz.
 ab-cmd-kind-mismatch = Bu komut, bu türdeki bir nesne üzerinde çalışmaz.
 ab-cmd-no-building = Belgede kat eklenecek bir bina yok.
