@@ -86,9 +86,7 @@ pub fn with(values: &[Option<Value>], at: usize, key: &str, value: Option<&str>)
     (!list.is_empty()).then(|| {
         Value::List(
             list.into_iter()
-                .map(|(k, v)| {
-                    Value::Record(vec![Some(Value::String(k)), Some(Value::String(v))])
-                })
+                .map(|(k, v)| Value::Record(vec![Some(Value::String(k)), Some(Value::String(v))]))
                 .collect(),
         )
     })

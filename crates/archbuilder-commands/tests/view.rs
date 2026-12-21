@@ -368,7 +368,10 @@ fn a_named_setting_is_set_kept_by_copies_and_undone() {
     set(Json::Null).unwrap();
     assert_eq!(setting(view), None);
     assert!(env.document.undo().wait().unwrap().value);
-    env.run("archbuilder.view.rename", json!({"view": view.to_string(), "name": "R"}))
-        .unwrap();
+    env.run(
+        "archbuilder.view.rename",
+        json!({"view": view.to_string(), "name": "R"}),
+    )
+    .unwrap();
     assert_eq!(setting(view).as_deref(), Some("new"));
 }
