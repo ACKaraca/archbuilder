@@ -360,6 +360,17 @@ pub fn stack(
         .collect();
     floors.sort_by(|a, b| a.0.total_cmp(&b.0));
     out.extend(floors.into_iter().map(|(_, id)| id));
+    // Separation lines are thin: on the line, before the floors under them.
+    for o in spatial::objects(snapshot, crate::types::SEPARATION)
+        .iter()
+        .take(MAX_PER_KIND)
+    {
+        if let Some(l) = crate::separation::Separation::from_values(&o.values)
+            && segment_distance(l.start, l.end, at) <= aperture
+        {
+            out.insert(0, o.id);
+        }
+    }
     out.extend(over.into_iter().map(|(_, id)| id));
     // A ceiling hangs above the plan's cut: it never comes before what the plan cuts or fills.
     let mut ceilings: Vec<(f64, ObjectId)> = spatial::objects(snapshot, crate::types::CEILING)
@@ -385,6 +396,25 @@ pub fn stack(
         .collect();
     levels.sort_by(|a, b| a.0.total_cmp(&b.0));
     out.extend(levels.into_iter().map(|(_, id)| id));
+    // The outlines of areas, on their lines.
+    let mut storeys = std::collections::BTreeSet::new();
+    storeys.extend(
+        spatial::objects(snapshot, crate::types::AREA)
+            .iter()
+            .filter_map(|o| o.header.owner),
+    );
+    for storey in storeys {
+        for area in crate::area::of_storey(snapshot, storey, None) {
+            let near = area.loops.iter().any(|l| {
+                l.iter()
+                    .zip(l.iter().cycle().skip(1))
+                    .any(|(a, b)| segment_distance(*a, *b, at) <= aperture)
+            });
+            if near {
+                out.push(area.id);
+            }
+        }
+    }
     // Datum lines are thin: they are picked where nothing else is.
     out.extend(crate::datum::pick(snapshot, at, aperture));
     out.dedup();
@@ -514,6 +544,20 @@ pub fn outline(snapshot: &Snapshot, rooms: &[Entry], id: ObjectId) -> Vec<Vec<[f
             .unwrap_or_default(),
         Some(crate::types::SHAFT) => crate::opening::shaft_span(snapshot, &object)
             .map(|s| vec![close(&s.outline, s.z.0), close(&s.outline, s.z.1)])
+            .unwrap_or_default(),
+        Some(crate::types::SEPARATION) => {
+            crate::separation::Separation::from_values(&object.values)
+                .map(|l| {
+                    let z = storey_elevation(snapshot, object.header.owner);
+                    vec![vec![[l.start[0], l.start[1], z], [l.end[0], l.end[1], z]]]
+                })
+                .unwrap_or_default()
+        }
+        Some(crate::types::AREA) => crate::area::entry(snapshot, &object)
+            .map(|e| {
+                let z = storey_elevation(snapshot, object.header.owner);
+                e.loops.iter().map(|l| close(l, z)).collect()
+            })
             .unwrap_or_default(),
         Some(crate::types::ELEVATOR) => crate::elevator::span(snapshot, &object)
             .map(|s| vec![close(&s.outline, s.z.0), close(&s.outline, s.z.1)])

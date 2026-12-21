@@ -61,6 +61,7 @@ pub mod extract_roof;
 pub mod extract_roof_extrusion;
 pub mod extract_roof_parts;
 pub mod extract_run;
+pub mod extract_spaces;
 pub mod extract_stair;
 pub mod extract_view;
 pub mod extract_wall;
@@ -74,6 +75,7 @@ pub mod menu;
 pub mod modify_tool;
 pub mod opening_view;
 pub mod outliner;
+pub mod phase_panel;
 pub mod picker;
 pub mod plan_state;
 pub mod properties;
@@ -113,6 +115,8 @@ pub const TYPES: &str = "archbuilder.types";
 pub const WARNINGS: &str = "archbuilder.warnings";
 /// The schedule panel.
 pub const SCHEDULES: &str = "archbuilder.schedules";
+/// The identifier of the phases panel.
+pub const PHASES: &str = "archbuilder.phases";
 /// The family editor panel.
 pub const FAMILY_EDITOR: &str = "archbuilder.family_editor";
 
@@ -356,6 +360,7 @@ pub fn product(clock: Arc<dyn Clock>, owner: LockOwner) -> Result<Product> {
         out.extend(extract_datum::dependents(snapshot, changes));
         out.extend(extract_level::dependents(snapshot, changes));
         out.extend(extract_view::dependents(snapshot, changes));
+        out.extend(extract_spaces::dependents(snapshot, changes));
         out.extend(extract_component::dependents(snapshot, changes));
         out.sort_unstable();
         out.dedup();
@@ -465,6 +470,13 @@ pub fn product(clock: Arc<dyn Clock>, owner: LockOwner) -> Result<Product> {
                 message_id: "ab-panel-schedules",
             },
             || shell::panel(schedule_panel::SchedulePanel::default()),
+        ),
+        entry(
+            PHASES,
+            Message {
+                message_id: "ab-panel-phases",
+            },
+            || shell::panel(phase_panel::PhasePanel::default()),
         ),
         entry(
             COMMAND_LINE,
@@ -600,6 +612,24 @@ pub fn product(clock: Arc<dyn Clock>, owner: LockOwner) -> Result<Product> {
         factory: Arc::new(|| -> extract::Extractor {
             shell::extractor(|snapshot, object, cancel| {
                 extract_roof_parts::extract_elevator(snapshot, object, cancel)
+            })
+        }),
+    })?;
+    builder.extractor(Extractor {
+        id: "archbuilder.separation".into(),
+        types: vec![archbuilder_model::types::SEPARATION.to_owned()],
+        factory: Arc::new(|| -> extract::Extractor {
+            shell::extractor(|snapshot, object, cancel| {
+                extract_spaces::extract_separation(snapshot, object, cancel)
+            })
+        }),
+    })?;
+    builder.extractor(Extractor {
+        id: "archbuilder.area".into(),
+        types: vec![archbuilder_model::types::AREA.to_owned()],
+        factory: Arc::new(|| -> extract::Extractor {
+            shell::extractor(|snapshot, object, cancel| {
+                extract_spaces::extract_area(snapshot, object, cancel)
             })
         }),
     })?;
@@ -835,7 +865,7 @@ pub fn config(seed: u64) -> Result<ShellConfig> {
         axis: Axis::Vertical,
         fraction: 0.76,
         first: Box::new(top),
-        second: Box::new(tabs(&[COMMAND_LINE, WARNINGS, SCHEDULES])),
+        second: Box::new(tabs(&[COMMAND_LINE, WARNINGS, SCHEDULES, PHASES])),
     };
     let binding = |keys: &str, command: &str| Binding {
         keys: keys.into(),

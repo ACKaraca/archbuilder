@@ -267,6 +267,16 @@ impl Mapper<'_> {
             self.cancel.check()?;
             self.elevator(&lift, storey, level);
         }
+        // Separation lines and areas have no entity in the writer yet: named, never dropped
+        // silently.
+        for (key, entity) in [
+            (archbuilder_model::types::SEPARATION, "IFCVIRTUALELEMENT"),
+            (archbuilder_model::types::AREA, "IFCSPATIALZONE"),
+        ] {
+            for object in spatial::children(self.snapshot, key, storey) {
+                self.lose(reasons::NOT_EXPORTED, entity, &object);
+            }
+        }
         // Family instances: the entity of the category or of the family's own assignment; an
         // entity the writer cannot write is named in the loss report, never a silent proxy.
         for component in
@@ -1733,6 +1743,7 @@ pub fn export_ifc(snapshot: &Snapshot, options: &ExportOptions) -> Result<Export
     model.elements = std::mem::take(&mut mapper.elements);
     project::Info::of(&project, &building).apply(&mut model, project.id.as_u128());
     hooks.augment(&mut model);
+    psets::phase_status(snapshot, &mut model.elements);
     model.types = element_types(snapshot);
     model.types.append(&mut mapper.types);
     mapper.groups(&mut model);

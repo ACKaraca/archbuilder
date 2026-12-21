@@ -555,6 +555,12 @@ pub mod codes {
         category: Category::InvalidInput,
         message_id: "ab-model-run-invalid",
     };
+    /// A room separation line is shorter than the least length.
+    pub const SEPARATION_SHORT: ErrorCode = ErrorCode {
+        code: "ab.model.separation_short",
+        category: Category::InvalidInput,
+        message_id: "ab-model-separation-short",
+    };
     /// A dormer's sizes are out of range.
     pub const DORMER_INVALID: ErrorCode = ErrorCode {
         code: "ab.model.dormer_invalid",

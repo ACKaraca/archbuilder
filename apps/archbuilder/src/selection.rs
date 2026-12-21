@@ -206,6 +206,20 @@ pub fn plan_points(snapshot: &Snapshot, id: ObjectId) -> Vec<[f64; 2]> {
         Some(types::RUN) => archbuilder_model::run::Run::from_values(&object.values)
             .map(|r| r.plan_outline())
             .unwrap_or_default(),
+        Some(types::SEPARATION) => {
+            archbuilder_model::separation::Separation::from_values(&object.values)
+                .map(|l| vec![l.start, l.end])
+                .unwrap_or_default()
+        }
+        Some(types::AREA) => archbuilder_model::area::entry(snapshot, &object)
+            .and_then(|e| {
+                let mut points: Vec<[f64; 2]> = e.loops.into_iter().flatten().collect();
+                if points.is_empty() {
+                    points.push(e.area.point);
+                }
+                Some(points)
+            })
+            .unwrap_or_default(),
         Some(types::ELEVATOR) => archbuilder_model::elevator::span(snapshot, &object)
             .map(|s| s.outline)
             .unwrap_or_default(),

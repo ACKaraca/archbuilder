@@ -75,7 +75,7 @@ fn mixed(state: u64) -> u64 {
 }
 
 /// The commands whose button starts their prompts once, on the stair tool's machinery.
-const PROMPTED: [&str; 12] = [
+const PROMPTED: [&str; 14] = [
     archbuilder_commands::run::DUCT_CREATE,
     archbuilder_commands::run::PIPE_CREATE,
     archbuilder_commands::run::TRAY_CREATE,
@@ -85,9 +85,21 @@ const PROMPTED: [&str; 12] = [
     archbuilder_commands::family_project::COMPONENT_PLACE,
     FLOOR_SET_SLOPE,
     ROOF_EXTRUSION_CREATE,
+    archbuilder_commands::roof_parts::DORMER_CREATE,
+    archbuilder_commands::stair::STAIR_CREATE_SKETCH,
     SET_CREATE,
     SET_SELECT,
     archbuilder_commands::coordinates::COORDINATES_QUERY,
+];
+
+/// The commands whose button starts a tool that asks again after each element it made.
+const REPEATED: [&str; 6] = [
+    STAIR_CREATE,
+    archbuilder_commands::circulation::RAILING_CREATE,
+    archbuilder_commands::circulation::RAMP_CREATE,
+    archbuilder_commands::elevator::ELEVATOR_CREATE,
+    archbuilder_commands::spaces::SEPARATION_CREATE,
+    archbuilder_commands::spaces::AREA_CREATE,
 ];
 
 /// The commands whose button starts the datum tool: its points are clicked in the plan.
@@ -1647,7 +1659,10 @@ impl Interaction for WallInteraction {
             }
             // A button of these commands starts its prompts (or, for statistics, its report).
             LineAction::Submit(text)
-                if PROMPTED.contains(&text.trim()) || text.trim() == STATISTICS =>
+                if PROMPTED.contains(&text.trim())
+                    || REPEATED.contains(&text.trim())
+                    || text.trim() == archbuilder_commands::curtain::CURTAIN_WALL
+                    || text.trim() == STATISTICS =>
             {
                 self.stop_all();
                 self.intent(cx, &Intent::new(text.trim()))
@@ -2595,14 +2610,10 @@ impl WallInteraction {
         {
             return self.start_prompted(cx, command);
         }
-        if let Some(command) = [
-            STAIR_CREATE,
-            archbuilder_commands::circulation::RAILING_CREATE,
-            archbuilder_commands::circulation::RAMP_CREATE,
-        ]
-        .into_iter()
-        .find(|c| *c == command)
-        .filter(|_| intent.params.is_empty())
+        if let Some(command) = REPEATED
+            .into_iter()
+            .find(|c| *c == command)
+            .filter(|_| intent.params.is_empty())
         {
             self.stop_all();
             return self.with_stairs(cx, |tool, env, run| tool.begin(env, run, command));
@@ -2681,7 +2692,20 @@ impl WallInteraction {
                 .ok_or_else(|| Error::new(archbuilder_commands::error::codes::NO_FLOOR_SELECTED))?;
             preset.insert("floor".into(), serde_json::Value::from(floor.to_string()));
         }
+        if command == archbuilder_commands::roof_parts::DORMER_CREATE {
+            let roof = cx
+                .selection()
+                .iter()
+                .copied()
+                .find(|id| {
+                    spatial::type_of(&snapshot, *id).as_deref()
+                        == Some(archbuilder_model::types::ROOF)
+                })
+                .ok_or_else(|| Error::new(archbuilder_commands::error::codes::NO_ROOF_SELECTED))?;
+            preset.insert("roof".into(), serde_json::Value::from(roof.to_string()));
+        }
         if (command == ROOF_EXTRUSION_CREATE
+            || command == archbuilder_commands::stair::STAIR_CREATE_SKETCH
             || command == archbuilder_commands::run::DUCT_CREATE
             || command == archbuilder_commands::run::PIPE_CREATE
             || command == archbuilder_commands::run::TRAY_CREATE
