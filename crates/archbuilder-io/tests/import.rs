@@ -955,3 +955,103 @@ fn an_ifc2x3_structure_is_imported_through_the_ifc4x3_tables() {
         fallback
     );
 }
+
+/// The walls of a document by identifier: start, end and height, with the ends in a fixed order.
+fn wall_lines(snapshot: &Snapshot) -> std::collections::BTreeMap<String, [f64; 5]> {
+    archbuilder_model::spatial::objects(snapshot, archbuilder_model::types::WALL)
+        .iter()
+        .map(|o| {
+            let w = archbuilder_model::wall::Wall::of(snapshot, o).unwrap();
+            let (mut a, mut b) = (w.start, w.end);
+            if a > b {
+                std::mem::swap(&mut a, &mut b);
+            }
+            (o.id.to_string(), [a[0], a[1], b[0], b[1], w.height])
+        })
+        .collect()
+}
+
+/// Walls that a floor of the storey above, or of their own, is let into come back as walls that
+/// enclose the room, whatever their layers and however many meet in a node.
+#[test]
+fn walls_cut_by_the_floors_they_carry_come_back_as_walls() {
+    let dir = scratch("notched");
+    let square = [[0.0, 0.0], [0.0, 4.0], [6.0, 4.0], [6.0, 0.0]];
+    let mut tee: Vec<([f64; 2], [f64; 2])> =
+        (0..4).map(|k| (square[k], square[(k + 1) % 4])).collect();
+    let ring = tee.clone();
+    tee.push(([3.0, 0.0], [3.0, 4.0]));
+    for (name, lines, ty) in [
+        ("ring", &ring, None),
+        ("ring", &ring, Some("Exterior masonry cavity")),
+        ("tee", &tee, None),
+        ("tee", &tee, Some("Exterior masonry cavity")),
+    ] {
+        let env = Env::new(&dir);
+        let run = |c: &str, p: Json| env.run(c, p).unwrap_or_else(|e| panic!("{c}: {e:?}")).value;
+        run("archbuilder.project.new", json!({}));
+        let upper = run(
+            "archbuilder.storey.add",
+            json!({"name": "Upper", "elevation": 3.0}),
+        );
+        for (start, end) in lines {
+            let mut p = json!({"start": start, "end": end, "height": 3.0});
+            if let Some(t) = ty {
+                p["type"] = json!(t);
+            }
+            run("archbuilder.wall.create", p);
+        }
+        run("archbuilder.floor.create", json!({"points": square}));
+        run(
+            "archbuilder.floor.create",
+            json!({"points": square, "storey": upper["storey"]}),
+        );
+        run("archbuilder.room.place", json!({"points": [[1.5, 2.0]]}));
+        let target = dir.join("notched.ifc");
+        run(
+            "archbuilder.file.export_ifc",
+            json!({"path": target.to_str().unwrap()}),
+        );
+        let other = Env::new(&dir);
+        let imported = other
+            .run(
+                "archbuilder.file.import_ifc",
+                json!({"path": target.to_str().unwrap()}),
+            )
+            .unwrap()
+            .value;
+        let (mine, theirs) = (env.document.snapshot(), other.document.snapshot());
+        let (a, b) = (wall_lines(&mine), wall_lines(&theirs));
+        assert_eq!(
+            a.keys().collect::<Vec<_>>(),
+            b.keys().collect::<Vec<_>>(),
+            "{name} {ty:?}: {imported}"
+        );
+        // The outer walls keep their lines; the wall that ends on two of them ends at their faces.
+        for (id, line) in &a {
+            let near = |tolerance: f64| {
+                line.iter()
+                    .zip(&b[id])
+                    .all(|(x, y)| (x - y).abs() < tolerance)
+            };
+            let inner = line[0] == 3.0 && line[2] == 3.0;
+            assert!(
+                near(if inner { 0.25 } else { 1.0e-6 }),
+                "{name} {ty:?} {id}"
+            );
+        }
+        let area = |s: &Snapshot| {
+            let rooms = archbuilder_model::spatial::objects(s, archbuilder_model::types::ROOM);
+            assert_eq!(rooms.len(), 1);
+            let storey = rooms[0].header.owner.unwrap();
+            let entries = archbuilder_model::room::of_storey(s, storey);
+            archbuilder_model::quantity::room(s, &entries[0])
+                .net_area
+                .unwrap()
+        };
+        assert!(
+            (area(&mine) - area(&theirs)).abs() < 1.0e-6,
+            "{name} {ty:?}"
+        );
+    }
+}

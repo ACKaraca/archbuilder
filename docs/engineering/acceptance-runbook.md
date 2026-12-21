@@ -36,11 +36,11 @@ Two commands make up the gate that a batch of changes is expected to pass:
 cargo build -p archbuilder-cli
 cargo xtask fixture      # builds fixture B and compares it with fixtures/fixture-b/expected.json
 cargo xtask fixture --name a   # fixture A, about two minutes: build, compare, reopen, validate
-cargo xtask acceptance   # build, reopen, crash and mvp scenarios, PASS or FAIL each
+cargo xtask acceptance   # build, reopen, crash, ifc and mvp scenarios, PASS or FAIL each
 ```
 
 `fixture` takes ten to thirty seconds and `acceptance` about half a minute on a laptop; both write
-only under `target/`. `cargo xtask acceptance build|reopen|crash|mvp` runs one scenario. A failure names the command and the error code (for example `ab.cmd.floor_no_loop`
+only under `target/`. `cargo xtask acceptance build|reopen|crash|ifc|mvp` runs one scenario. A failure names the command and the error code (for example `ab.cmd.floor_no_loop`
 with the walls it was given) or the expectation that moved.
 
 What the gate does not cover, and no headless run can: how a view looks, whether a gesture feels

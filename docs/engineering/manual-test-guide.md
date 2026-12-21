@@ -147,8 +147,8 @@ cargo build -p archbuilder-cli
 cargo xtask fixture                  # builds target/fixtures/fixture-b.archb and checks it
 cargo xtask fixture --ifc            # also writes target/fixtures/fixture-b.ifc
 cargo xtask fixture --out target/my  # elsewhere
-cargo xtask acceptance               # build, reopen, crash and mvp scenarios
-cargo xtask acceptance build         # one scenario: build | reopen | crash | mvp
+cargo xtask acceptance               # build, reopen, crash, ifc and mvp scenarios
+cargo xtask acceptance build         # one scenario: build | reopen | crash | ifc | mvp
 ```
 
 **T-4.1 Fixture.** Run `cargo xtask fixture --ifc`. **Expect:** `fixture: 7 expectation groups
