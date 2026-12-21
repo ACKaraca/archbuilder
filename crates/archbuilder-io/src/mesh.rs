@@ -172,7 +172,7 @@ pub struct MeshExport {
 
 /// The materials: a stable name, the color as linear RGB and the opacity. The names are
 /// identifiers, not messages, so a file reads the same in every language.
-const MATERIALS: [(&str, [f32; 3], f32); 25] = [
+const MATERIALS: [(&str, [f32; 3], f32); 29] = [
     ("wall.core", [0.62, 0.58, 0.50], 1.0),
     ("wall.finish", [0.80, 0.77, 0.70], 1.0),
     ("wall.layer", [0.72, 0.66, 0.46], 1.0),
@@ -197,6 +197,10 @@ const MATERIALS: [(&str, [f32; 3], f32); 25] = [
     ("ramp", [0.72, 0.70, 0.66], 1.0),
     ("elevator.car", [0.55, 0.58, 0.62], 1.0),
     ("family.component", [0.7, 0.68, 0.62], 1.0),
+    ("service.duct", [0.45, 0.55, 0.65], 1.0),
+    ("service.pipe", [0.40, 0.45, 0.50], 1.0),
+    ("service.tray", [0.55, 0.50, 0.40], 1.0),
+    ("service.conduit", [0.50, 0.50, 0.55], 1.0),
     ("generic", [0.70, 0.70, 0.70], 1.0),
 ];
 
@@ -204,7 +208,8 @@ const MATERIALS: [(&str, [f32; 3], f32); 25] = [
 type Bodies = Vec<(&'static str, Polyhedron)>;
 
 /// The kinds that have a body, in the order they are written.
-const BODY_KINDS: [&str; 15] = [
+const BODY_KINDS: [&str; 16] = [
+    types::RUN,
     WALL,
     DOOR,
     WINDOW,
@@ -478,6 +483,18 @@ fn bodies(snapshot: &Snapshot, key: &str, object: &Object) -> Result<Option<Bodi
                     .filter(|s| s.shown.at(Detail::High, ViewKind::ThreeD))
                     .map(|s| ("family.component", s.solid)),
             );
+        }
+        types::RUN => {
+            let Some(d) = archbuilder_model::run::derived(snapshot, object) else {
+                return Ok(None);
+            };
+            let material = match d.run.domain {
+                archbuilder_model::run::Domain::Duct => "service.duct",
+                archbuilder_model::run::Domain::Pipe => "service.pipe",
+                archbuilder_model::run::Domain::Tray => "service.tray",
+                archbuilder_model::run::Domain::Conduit => "service.conduit",
+            };
+            out.extend(d.run.solids(d.base)?.into_iter().map(|s| (material, s)));
         }
         ELEVATOR => {
             let Some(derived) = archbuilder_model::elevator::derived(snapshot, object) else {

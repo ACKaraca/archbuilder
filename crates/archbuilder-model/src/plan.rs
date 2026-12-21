@@ -214,6 +214,8 @@ fn curve(points: &[[f64; 2]], closed: bool) -> Option<Curve2> {
     Polyline2::new(vertices, closed).ok().map(Curve2::Polyline)
 }
 
+mod services;
+
 // ----- the source -------------------------------------------------------------------------------
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -323,6 +325,7 @@ impl PlanSource<'_> {
                 })
                 .map(|o| o.id),
         );
+        self.service_ids(&mut out);
         out.truncate(MAX_OBJECTS);
         out
     }
@@ -943,6 +946,7 @@ impl PlanSource<'_> {
             RAILING => self.railing_object(&object),
             SHAFT | VERTICAL_OPENING => self.opening_object(&object, &key),
             ELEVATOR => self.elevator_object(&object),
+            crate::types::RUN => self.run_object(&object, def.detail),
             COMPONENT => self.component_object(&object, def.detail),
             ROOM => self.room_object(id),
             MODEL_VIEW => self.marker_object(&object),
@@ -1059,6 +1063,8 @@ fn deps(snapshot: &Snapshot, view: &Arc<Object>, pass: Pass) -> Deps {
             ELEVATOR,
             VERTICAL_OPENING,
             MODEL_VIEW,
+            crate::types::RUN,
+            crate::types::SYSTEM,
             crate::types::COMPONENT,
             crate::types::FAMILY,
             crate::types::FAMILY_TYPE,

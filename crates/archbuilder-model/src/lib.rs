@@ -89,6 +89,7 @@ pub mod roof;
 pub mod roof_edge;
 pub mod roof_extrusion;
 pub mod room;
+pub mod run;
 pub mod room_labels;
 pub mod schedule;
 pub mod section_datums;
@@ -398,6 +399,52 @@ pub mod defaults {
         } else {
             format!("Elevator {n}")
         }
+    }
+
+    /// The name of the run of `domain` numbered `n` in `language`: `Duct 2`, `Boru 2`.
+    #[must_use]
+    pub fn run(language: &str, domain: crate::run::Domain, n: usize) -> String {
+        use crate::run::Domain as D;
+        let word = match (domain, turkish(language)) {
+            (D::Duct, false) => "Duct",
+            (D::Duct, true) => "Hava kanalı",
+            (D::Pipe, false) => "Pipe",
+            (D::Pipe, true) => "Boru",
+            (D::Tray, false) => "Cable tray",
+            (D::Tray, true) => "Kablo tavası",
+            (D::Conduit, false) => "Conduit",
+            (D::Conduit, true) => "Kablo borusu",
+        };
+        format!("{word} {n}")
+    }
+
+    /// The name of the system of `class` numbered `n` in `language`: `Supply air 1`.
+    #[must_use]
+    pub fn system(language: &str, class: crate::run::Class, n: usize) -> String {
+        use crate::run::Class as C;
+        let (en, tr) = match class {
+            C::Supply => ("Supply air", "Besleme havası"),
+            C::Return => ("Return air", "Dönüş havası"),
+            C::Exhaust => ("Exhaust air", "Egzoz havası"),
+            C::Outside => ("Outside air", "Taze hava"),
+            C::ColdWater => ("Cold water", "Soğuk su"),
+            C::HotWater => ("Hot water", "Sıcak su"),
+            C::Circulation => ("Circulation", "Sirkülasyon"),
+            C::HeatingSupply => ("Heating flow", "Isıtma gidiş"),
+            C::HeatingReturn => ("Heating return", "Isıtma dönüş"),
+            C::ChilledSupply => ("Chilled flow", "Soğutma gidiş"),
+            C::ChilledReturn => ("Chilled return", "Soğutma dönüş"),
+            C::Soil => ("Soil and waste", "Pis su"),
+            C::Rain => ("Rainwater", "Yağmur suyu"),
+            C::Vent => ("Drain vent", "Havalık"),
+            C::Gas => ("Gas", "Gaz"),
+            C::Fire => ("Fire protection", "Yangın tesisatı"),
+            C::Power => ("Power", "Kuvvet"),
+            C::Lighting => ("Lighting", "Aydınlatma"),
+            C::Data => ("Data", "Veri"),
+            C::FireAlarm => ("Fire alarm", "Yangın algılama"),
+        };
+        format!("{} {n}", if turkish(language) { tr } else { en })
     }
 
     /// The name of the dormer numbered `n` in `language`: `Dormer 2`, `Çatı penceresi 2`.

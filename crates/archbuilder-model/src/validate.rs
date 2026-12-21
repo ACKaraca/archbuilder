@@ -555,6 +555,7 @@ pub fn check(candidate: &Snapshot, touched: &BTreeMap<ObjectId, Change>) -> Vec<
     check_openings(candidate, touched, &mut out);
     check_floor_edges(candidate, touched, &mut out);
     check_roof_elements(candidate, touched, &mut out);
+    crate::run::check(candidate, touched, &mut out);
     check_roof_extrusions(candidate, touched, &mut out);
     check_roofs(candidate, touched, &mut out);
     check_instances_of_types(candidate, touched, &mut out);
@@ -1336,6 +1337,7 @@ fn pin_free(key: &str) -> &'static [usize] {
         ],
         types::FLOOR_EDGE => &[types::floor_edge::NAME, types::floor_edge::PINNED],
         types::ELEVATOR => &[types::elevator::NAME, types::elevator::PINNED],
+        types::RUN => &[types::run::NAME, types::run::PINNED],
         types::DORMER => &[types::dormer::NAME, types::dormer::PINNED],
         types::ROOF_EDGE => &[types::roof_edge::NAME, types::roof_edge::PINNED],
         types::ROOF_EXTRUSION => &[

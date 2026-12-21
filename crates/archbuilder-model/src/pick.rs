@@ -69,6 +69,16 @@ pub fn stack(
     let mut out: Vec<ObjectId> = Vec::new();
     let ray = ray.unwrap_or(([at[0], at[1], 1.0e4], [0.0, 0.0, -1.0]));
     out.extend(crate::insert::pick(snapshot, ray));
+    // Runs hang over the storey they serve: before the walls under them.
+    for d in crate::run::all(snapshot).iter().take(MAX_PER_KIND) {
+        let reach = (d.run.outer().0 / 2.0).max(aperture);
+        let near = d.run.path.windows(2).any(|w| {
+            segment_distance([w[0][0], w[0][1]], [w[1][0], w[1][1]], at) <= reach
+        });
+        if near {
+            out.push(d.id);
+        }
+    }
     // A group instance is picked at its reference point; its elements are picked as walls.
     for instance in crate::group::instances(snapshot).iter().take(MAX_PER_KIND) {
         let d = (instance.origin[0] - at[0]).hypot(instance.origin[1] - at[1]);
@@ -563,6 +573,13 @@ pub fn outline(snapshot: &Snapshot, rooms: &[Entry], id: ObjectId) -> Vec<Vec<[f
                     .iter()
                     .map(|p| close(&p.points, p.plane.z))
                     .collect()
+            })
+            .unwrap_or_default(),
+        Some(crate::types::RUN) => crate::run::derived(snapshot, &object)
+            .map(|d| {
+                let outline = d.run.plan_outline();
+                let (lo, hi) = d.z();
+                vec![d.world_path(), close(&outline, lo), close(&outline, hi)]
             })
             .unwrap_or_default(),
         Some(crate::types::FLOOR_EDGE) => crate::floor_edge::Derived::of(snapshot, &object)

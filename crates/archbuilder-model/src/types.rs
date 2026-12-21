@@ -171,6 +171,14 @@ pub const WORK_PLANE: &str = "archbuilder.work_plane";
 /// reference element, AB-IO-018).
 pub const FOREIGN_ELEMENT: &str = "archbuilder.foreign_element";
 
+/// The type key of a service run: a duct, pipe, cable tray or conduit on a storey
+/// (see [`crate::run`]).
+pub const RUN: &str = "archbuilder.run";
+/// The type key of a run type: the material and roughness of runs; owned by the project.
+pub const RUN_TYPE: &str = "archbuilder.run_type";
+/// The type key of a building services system; owned by the project.
+pub const SYSTEM: &str = "archbuilder.system";
+
 /// The element types, in the order of [`crate::element_type::TypeKind::ALL`].
 pub const TYPE_KEYS: [&str; 6] = [
     WALL_TYPE,
@@ -183,7 +191,8 @@ pub const TYPE_KEYS: [&str; 6] = [
 
 /// The building elements: what is selected, copied, hidden, moved and deleted as an object of a
 /// storey (doors and windows through their wall). One list, so a new kind is added once.
-pub const ELEMENTS: [&str; 24] = [
+pub const ELEMENTS: [&str; 25] = [
+    RUN,
     COMPONENT,
     FAMILY_INSERT,
     WALL,
@@ -212,7 +221,8 @@ pub const ELEMENTS: [&str; 24] = [
 
 /// The physical elements: the elements that carry project parameter values in their
 /// `parameters` field (every element but grids and reference planes).
-pub const PARAMETER_HOSTS: [&str; 20] = [
+pub const PARAMETER_HOSTS: [&str; 21] = [
+    RUN,
     COMPONENT,
     FAMILY_INSERT,
     WALL,
@@ -245,7 +255,8 @@ pub fn is_datum(key: &str) -> bool {
 }
 
 /// The elements a storey owns directly.
-pub const STOREY_ELEMENTS: [&str; 13] = [
+pub const STOREY_ELEMENTS: [&str; 14] = [
+    RUN,
     COMPONENT,
     WALL,
     FLOOR,
@@ -277,7 +288,10 @@ pub fn is_storey_element(key: &str) -> bool {
 }
 
 /// Every type key of the model, from the root down.
-pub const KEYS: [&str; 52] = [
+pub const KEYS: [&str; 55] = [
+    RUN,
+    RUN_TYPE,
+    SYSTEM,
     SHEET,
     SHEET_VIEWPORT,
     SHEET_ITEM,
@@ -876,6 +890,12 @@ pub mod plan_view {
     pub const SHOW_RAMPS: usize = 22;
     /// Whether components are drawn; appended in schema 1.4.
     pub const SHOW_COMPONENTS: usize = 23;
+    /// Whether ducts are drawn; appended in schema 1.5.
+    pub const SHOW_DUCTS: usize = 24;
+    /// Whether pipes are drawn; appended in schema 1.5.
+    pub const SHOW_PIPES: usize = 25;
+    /// Whether trays, conduits and circuits are drawn; appended in schema 1.5.
+    pub const SHOW_ELECTRICAL: usize = 26;
 }
 
 /// Field positions of `archbuilder.annotation` (see [`crate::annotation::Annotation`]); the
@@ -997,6 +1017,12 @@ pub mod model_view {
     pub const TOP: usize = 39;
     /// Whether components are drawn; appended in schema 1.1 after the other fields.
     pub const SHOW_COMPONENTS: usize = 40;
+    /// Whether ducts are drawn; appended in schema 1.2.
+    pub const SHOW_DUCTS: usize = 41;
+    /// Whether pipes are drawn; appended in schema 1.2.
+    pub const SHOW_PIPES: usize = 42;
+    /// Whether trays, conduits and circuits are drawn; appended in schema 1.2.
+    pub const SHOW_ELECTRICAL: usize = 43;
 }
 
 /// Field positions of `archbuilder.sheet`.
@@ -1958,6 +1984,9 @@ pub fn register(registry: &mut TypeRegistry) -> Result<()> {
         (SHEET_VIEWPORT, sheet_viewport_fields()),
         (SHEET_ITEM, sheet_item_fields()),
         (PUBLICATION, publication_fields()),
+        (RUN, run_fields()),
+        (RUN_TYPE, run_type_fields()),
+        (SYSTEM, system_fields()),
         (SELECTION_SET, selection_set_fields()),
         (SCHEDULE, crate::schedule::fields()),
         (VARIABLE, crate::variable::fields()),
@@ -2474,7 +2503,7 @@ fn model_view_fields() -> Vec<FieldDecl> {
     fields.extend(
         crate::view::Category::ALL
             .iter()
-            .filter(|c| **c != crate::view::Category::Component)
+            .filter(|c| **c < crate::view::Category::Component)
             .map(|c| flag(c.field(), true, "graphics")),
     );
     fields.push(
@@ -2516,6 +2545,12 @@ fn model_view_fields() -> Vec<FieldDecl> {
     fields.push(optional_length("bottom", ELEVATION_RANGE).in_aspect("range"));
     fields.push(optional_length("top", ELEVATION_RANGE).in_aspect("range"));
     fields.push(flag(crate::view::Category::Component.field(), true, "graphics").since_minor(1));
+    fields.extend(
+        crate::view::Category::ALL
+            .iter()
+            .filter(|c| **c > crate::view::Category::Component)
+            .map(|c| flag(c.field(), true, "graphics").since_minor(2)),
+    );
     fields
 }
 
@@ -2633,11 +2668,12 @@ fn plan_view_fields() -> Vec<FieldDecl> {
             .iter()
             .skip(plan_view::CATEGORY_COUNT)
             .map(|c| {
-                // Components came in schema 1.4, after railings and ramps in 1.3.
-                let minor = if *c == crate::view::Category::Component {
-                    4
-                } else {
-                    3
+                // Components came in schema 1.4, after railings and ramps in 1.3; the services
+                // categories in 1.5.
+                let minor = match c {
+                    crate::view::Category::Component => 4,
+                    crate::view::Category::Railing | crate::view::Category::Ramp => 3,
+                    _ => 5,
                 };
                 flag(c.field(), c.shown_by_default()).since_minor(minor)
             }),
@@ -3494,6 +3530,145 @@ fn room_fields() -> Vec<FieldDecl> {
     ]
 }
 
+/// The field positions of a run record.
+pub mod run {
+    /// The name.
+    pub const NAME: usize = 0;
+    /// What it carries ([`crate::run::Domain`] code).
+    pub const DOMAIN: usize = 1;
+    /// The cross section ([`crate::run::Shape`] code).
+    pub const SHAPE: usize = 2;
+    /// The points of the path, each with x, y and the height above the level.
+    pub const PATH: usize = 3;
+    /// The width.
+    pub const WIDTH: usize = 4;
+    /// The height.
+    pub const HEIGHT: usize = 5;
+    /// The diameter of a round section.
+    pub const DIAMETER: usize = 6;
+    /// The insulation thickness.
+    pub const INSULATION: usize = 7;
+    /// The lining thickness.
+    pub const LINING: usize = 8;
+    /// The system.
+    pub const SYSTEM: usize = 9;
+    /// The run type.
+    pub const RUN_TYPE: usize = 10;
+    /// The spacing of hangers.
+    pub const HANGER_SPACING: usize = 11;
+    /// Whether it is pinned.
+    pub const PINNED: usize = 12;
+}
+
+/// The field positions of a run type record.
+pub mod run_type {
+    /// The name.
+    pub const NAME: usize = 0;
+    /// What it is for ([`crate::run::Domain`] code).
+    pub const DOMAIN: usize = 1;
+    /// The material.
+    pub const MATERIAL: usize = 2;
+    /// The roughness of the inside.
+    pub const ROUGHNESS: usize = 3;
+    /// The bend radius as a multiple of the size.
+    pub const ELBOW_FACTOR: usize = 4;
+}
+
+/// The field positions of a system record.
+pub mod system {
+    /// The name.
+    pub const NAME: usize = 0;
+    /// The class ([`crate::run::Class`] code).
+    pub const CLASS: usize = 1;
+}
+
+fn run_variants<T: Copy>(all: &[T], name: fn(T) -> &'static str, code: fn(T) -> u32) -> ValueType {
+    ValueType::Enum(
+        all.iter()
+            .map(|v| EnumVariant::new(name(*v), code(*v)))
+            .collect(),
+    )
+}
+
+fn run_fields() -> Vec<FieldDecl> {
+    use crate::run::{
+        COATING_RANGE, Domain, HANGER_RANGE, MAX_POINTS, SIZE_RANGE, Shape, Z_RANGE,
+    };
+    let size = |name: &str, default: f64| {
+        length_field(name, Some(real(SIZE_RANGE))).with_default(length(default))
+    };
+    let link = |name: &str, target: &str| {
+        let mut spec = reference_to(target);
+        spec.rule.on_delete = OnDelete::Clear;
+        spec.rule.cardinality = Cardinality::Optional;
+        FieldDecl::new(name, ValueType::Reference(spec))
+            .optional()
+            .in_aspect("data")
+    };
+    vec![
+        name_field("identity"),
+        FieldDecl::new(
+            "domain",
+            run_variants(&Domain::ALL, Domain::name, Domain::code),
+        )
+        .with_default(Value::Enum(Domain::Duct.code()))
+        .in_aspect("identity"),
+        FieldDecl::new("shape", run_variants(&Shape::ALL, Shape::name, Shape::code))
+            .with_default(Value::Enum(Shape::Rect.code()))
+            .in_aspect("geometry"),
+        FieldDecl::new(
+            "path",
+            ValueType::List(Box::new(ValueType::Record(vec![
+                length_field("x", Some(real(COORDINATE_RANGE))),
+                length_field("y", Some(real(COORDINATE_RANGE))),
+                length_field("z", Some(real(Z_RANGE))),
+            ]))),
+        )
+        .with_bound(Bound::Length {
+            max: MAX_POINTS as u64,
+        })
+        .in_aspect("geometry"),
+        size("width", 0.4),
+        size("height", 0.25),
+        size("diameter", 0.25),
+        length_field("insulation", Some(real(COATING_RANGE))),
+        length_field("lining", Some(real(COATING_RANGE))),
+        link("system", SYSTEM),
+        link("run_type", RUN_TYPE),
+        length_field("hanger_spacing", Some(real(HANGER_RANGE))),
+        pinned_field(0),
+    ]
+}
+
+fn run_type_fields() -> Vec<FieldDecl> {
+    use crate::run::{Domain, ROUGHNESS_RANGE};
+    vec![
+        name_field("identity"),
+        FieldDecl::new(
+            "domain",
+            run_variants(&Domain::ALL, Domain::name, Domain::code),
+        )
+        .with_default(Value::Enum(Domain::Duct.code()))
+        .in_aspect("identity"),
+        text_field("material", NAME_BYTES),
+        length_field("roughness", Some(real(ROUGHNESS_RANGE))).with_default(length(0.000_15)),
+        FieldDecl::new("elbow_factor", ValueType::F64)
+            .with_default(Value::F64(1.0))
+            .with_bound(real((0.5, 10.0)))
+            .in_aspect("geometry"),
+    ]
+}
+
+fn system_fields() -> Vec<FieldDecl> {
+    use crate::run::Class;
+    vec![
+        name_field("identity"),
+        FieldDecl::new("class", run_variants(&Class::ALL, Class::name, Class::code))
+            .with_default(Value::Enum(Class::Supply.code()))
+            .in_aspect("identity"),
+    ]
+}
+
 /// The pinned flag of an element, appended in schema 1.`minor`: optional, so older files load
 /// with every element unpinned.
 fn pinned_field(minor: u32) -> FieldDecl {
@@ -3525,6 +3700,7 @@ pub fn pinned_slot(key: &str) -> Option<usize> {
         DORMER => dormer::PINNED,
         ROOF_EDGE => roof_edge::PINNED,
         ROOF_EXTRUSION => roof_extrusion::PINNED,
+        RUN => run::PINNED,
         GRID => grid::PINNED,
         REFERENCE_PLANE => reference_plane::PINNED,
         _ => return None,

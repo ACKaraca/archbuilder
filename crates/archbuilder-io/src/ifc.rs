@@ -37,6 +37,7 @@ mod datum;
 mod family;
 mod project;
 mod psets;
+mod services;
 mod stairs;
 
 /// The role of the type of an elevator in [`derived_id`].
@@ -260,6 +261,8 @@ impl Mapper<'_> {
             self.cancel.check()?;
             self.railing(&railing, storey, level);
         }
+        self.cancel.check()?;
+        self.services(storey, level);
         for lift in spatial::children(self.snapshot, archbuilder_model::types::ELEVATOR, storey) {
             self.cancel.check()?;
             self.elevator(&lift, storey, level);

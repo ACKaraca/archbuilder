@@ -549,6 +549,12 @@ pub mod codes {
         category: Category::InvalidInput,
         message_id: "ab-model-elevator-invalid",
     };
+    /// A run's sizes or path cannot be built, or its system does not carry its domain.
+    pub const RUN_INVALID: ErrorCode = ErrorCode {
+        code: "ab.model.run_invalid",
+        category: Category::InvalidInput,
+        message_id: "ab-model-run-invalid",
+    };
     /// A dormer's sizes are out of range.
     pub const DORMER_INVALID: ErrorCode = ErrorCode {
         code: "ab.model.dormer_invalid",

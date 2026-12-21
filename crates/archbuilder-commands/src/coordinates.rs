@@ -292,6 +292,7 @@ fn movable(snapshot: &Snapshot) -> Vec<IdParam> {
         ROOF_EXTRUSION,
         GRID,
         REFERENCE_PLANE,
+        types::RUN,
     ]
     .into_iter()
     .flat_map(|key| spatial::objects(snapshot, key))

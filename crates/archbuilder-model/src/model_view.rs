@@ -108,7 +108,7 @@ pub struct ModelView {
     /// The elements hidden in this view.
     pub hidden: Vec<ObjectId>,
     /// Which categories are drawn, in the order of [`Category::ALL`].
-    pub shown: [bool; 12],
+    pub shown: [bool; 15],
     /// The camera of a 3D view; `None` frames the whole model when it opens.
     pub camera: Option<Camera>,
     /// Whether the section box crops a 3D view.
@@ -160,7 +160,7 @@ impl ModelView {
             detail: Detail::Medium,
             style: VisualStyle::Shaded,
             hidden: Vec::new(),
-            shown: [true; 12],
+            shown: [true; 15],
             camera: None,
             section_box: false,
             corners: None,
@@ -244,7 +244,7 @@ impl ModelView {
         out.extend(
             Category::ALL
                 .iter()
-                .filter(|c| **c != Category::Component)
+                .filter(|c| **c < Category::Component)
                 .map(|c| Some(Value::Bool(self.shows(*c)))),
         );
         let camera = self.camera;
@@ -271,7 +271,12 @@ impl ModelView {
         out.push(Some(Value::Bool(self.crop)));
         out.push(self.bottom.map(length));
         out.push(self.top.map(length));
-        out.push(Some(Value::Bool(self.shows(Category::Component))));
+        out.extend(
+            Category::ALL
+                .iter()
+                .filter(|c| **c >= Category::Component)
+                .map(|c| Some(Value::Bool(self.shows(*c)))),
+        );
         out
     }
 

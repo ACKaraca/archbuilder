@@ -72,11 +72,17 @@ pub enum Category {
     Ramp,
     /// Components: placed instances of families.
     Component,
+    /// Ducts.
+    Duct,
+    /// Pipes.
+    Pipe,
+    /// Cable trays, conduits and circuits.
+    Electrical,
 }
 
 impl Category {
     /// Every category, in the order of the flags of a view record.
-    pub const ALL: [Self; 12] = [
+    pub const ALL: [Self; 15] = [
         Self::Wall,
         Self::Floor,
         Self::Roof,
@@ -89,6 +95,9 @@ impl Category {
         Self::Railing,
         Self::Ramp,
         Self::Component,
+        Self::Duct,
+        Self::Pipe,
+        Self::Electrical,
     ];
 
     /// The name of the category in the drawing (the key of its graphic overrides).
@@ -107,6 +116,9 @@ impl Category {
             Self::Railing => "railing",
             Self::Ramp => "ramp",
             Self::Component => "component",
+            Self::Duct => "duct",
+            Self::Pipe => "pipe",
+            Self::Electrical => "electrical",
         }
     }
 
@@ -126,6 +138,9 @@ impl Category {
             Self::Railing => "show_railings",
             Self::Ramp => "show_ramps",
             Self::Component => "show_components",
+            Self::Duct => "show_ducts",
+            Self::Pipe => "show_pipes",
+            Self::Electrical => "show_electrical",
         }
     }
 
@@ -145,6 +160,9 @@ impl Category {
             Self::Railing => plan_view::SHOW_RAILINGS,
             Self::Ramp => plan_view::SHOW_RAMPS,
             Self::Component => plan_view::SHOW_COMPONENTS,
+            Self::Duct => plan_view::SHOW_DUCTS,
+            Self::Pipe => plan_view::SHOW_PIPES,
+            Self::Electrical => plan_view::SHOW_ELECTRICAL,
             _ => plan_view::CATEGORIES + Self::ALL.iter().position(|c| *c == self).unwrap_or(0),
         }
     }
@@ -154,10 +172,33 @@ impl Category {
     pub fn model_slot(self) -> usize {
         match self {
             Self::Component => crate::types::model_view::SHOW_COMPONENTS,
+            Self::Duct => crate::types::model_view::SHOW_DUCTS,
+            Self::Pipe => crate::types::model_view::SHOW_PIPES,
+            Self::Electrical => crate::types::model_view::SHOW_ELECTRICAL,
             _ => {
                 crate::types::model_view::CATEGORIES
                     + Self::ALL.iter().position(|c| *c == self).unwrap_or(0)
             }
+        }
+    }
+
+    /// The category of an element of type `key` with the record `values`: a run's follows its
+    /// domain.
+    #[must_use]
+    pub fn of_element(key: &str, values: &[Option<Value>]) -> Option<Self> {
+        if key == crate::types::RUN {
+            return crate::run::Run::from_values(values).map(|r| Self::of_domain(r.domain));
+        }
+        Self::of_key(key)
+    }
+
+    /// The category of runs of `domain`.
+    #[must_use]
+    pub const fn of_domain(domain: crate::run::Domain) -> Self {
+        match domain {
+            crate::run::Domain::Duct => Self::Duct,
+            crate::run::Domain::Pipe => Self::Pipe,
+            crate::run::Domain::Tray | crate::run::Domain::Conduit => Self::Electrical,
         }
     }
 
@@ -202,7 +243,7 @@ pub struct PlanView {
     /// Whether the storey below shows faint underneath.
     pub underlay: bool,
     /// Which categories are drawn, in the order of [`Category::ALL`].
-    pub shown: [bool; 12],
+    pub shown: [bool; 15],
     /// The elements hidden in this view.
     pub hidden: Vec<ObjectId>,
     /// The bottom of the range relative to the level (not above the cut).

@@ -204,9 +204,14 @@ impl WallInteraction {
         let mut hidden = drawings(snapshot);
         hidden.extend(settings.hidden.iter().copied());
         for key in ELEMENTS {
-            if Category::of_key(key).is_some_and(|c| !settings.shows(c)) {
-                hidden.extend(spatial::objects(snapshot, key).iter().map(|o| o.id));
-            }
+            hidden.extend(
+                spatial::objects(snapshot, key)
+                    .iter()
+                    .filter(|o| {
+                        Category::of_element(key, &o.values).is_some_and(|c| !settings.shows(c))
+                    })
+                    .map(|o| o.id),
+            );
         }
         self.habits.lists.hidden.extend(hidden);
         self.habits.shading = Some(shading(settings.style));
