@@ -409,6 +409,7 @@ ab-keyword-shaft-top = Top level
 ab-keyword-shaft-offset = Top offset
 
 ab-cmd-last-view = The last plan view of a storey cannot be deleted. A storey keeps at least one view.
+ab-cmd-view-setting = The view setting "{ $name }" is not valid: a key is up to 64 letters, digits, dots, hyphens and underscores, a value up to 4096 bytes, a view up to 64 settings.
 ab-cmd-view-duplicate-label = Duplicate Plan View
 ab-cmd-view-duplicate-description = Copies a plan view with its range, scale, detail level, category flags and hidden elements, under a new name.
 ab-cmd-view-rename-label = Rename Plan View
@@ -423,6 +424,8 @@ ab-cmd-view-defaults-label = Make Default Plan Views
 ab-cmd-view-defaults-description = Gives every storey without a plan view its default view.
 ab-cmd-view-set-label = Change View Setting
 ab-cmd-view-set-description = Sets one setting of a plan view; for a storey without a view, makes its view first.
+ab-cmd-view-set-setting-label = Set Named View Setting
+ab-cmd-view-set-setting-description = Sets or unsets one named setting of a view; for a storey without a view, makes its view first.
 ab-cmd-view-create-3d-label = New 3D View
 ab-cmd-view-create-3d-description = Makes a saved 3D view with its own camera, visual style, section box and visibility.
 ab-cmd-view-create-section-label = New Section

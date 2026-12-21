@@ -107,6 +107,7 @@ pub mod units;
 pub mod validate;
 pub mod variable;
 pub mod view;
+pub mod view_settings;
 pub mod wall;
 pub mod wall_shape;
 

@@ -408,6 +408,7 @@ ab-keyword-shaft-top = Tepe kotu
 ab-keyword-shaft-offset = Tepe ötelemesi
 
 ab-cmd-last-view = Bir katın son plan görünümü silinemez. Bir katta en az bir görünüm bulunur.
+ab-cmd-view-setting = "{ $name }" görünüm ayarı geçersiz: anahtar en çok 64 harf, rakam, nokta, tire ve alt çizgiden, değer en çok 4096 bayttan, bir görünüm en çok 64 ayardan oluşur.
 ab-cmd-view-duplicate-label = Plan Görünümünü Çoğalt
 ab-cmd-view-duplicate-description = Bir plan görünümünü aralığı, ölçeği, ayrıntı düzeyi, kategori işaretleri ve gizlenen öğeleriyle yeni bir adla kopyalar.
 ab-cmd-view-rename-label = Plan Görünümünü Yeniden Adlandır
@@ -422,6 +423,8 @@ ab-cmd-view-defaults-label = Varsayılan Plan Görünümlerini Oluştur
 ab-cmd-view-defaults-description = Plan görünümü olmayan her kata varsayılan görünümünü verir.
 ab-cmd-view-set-label = Görünüm Ayarını Değiştir
 ab-cmd-view-set-description = Bir plan görünümünün tek bir ayarını değiştirir; görünümü olmayan bir kat için önce görünümünü oluşturur.
+ab-cmd-view-set-setting-label = Adlandırılmış Görünüm Ayarını Değiştir
+ab-cmd-view-set-setting-description = Bir görünümün adlandırılmış bir ayarını belirler veya kaldırır; görünümü olmayan bir kat için önce görünümünü oluşturur.
 ab-cmd-view-create-3d-label = Yeni 3B Görünüm
 ab-cmd-view-create-3d-description = Kendi kamerası, görsel stili, kesit kutusu ve görünürlüğü olan kayıtlı bir 3B görünüm oluşturur.
 ab-cmd-view-create-section-label = Yeni Kesit

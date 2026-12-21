@@ -417,6 +417,12 @@ pub mod codes {
         category: Category::InvalidInput,
         message_id: "ab-cmd-no-host-selected",
     };
+    /// A named view setting is out of bounds.
+    pub const VIEW_SETTING: ErrorCode = ErrorCode {
+        code: "ab.cmd.view_setting",
+        category: Category::InvalidInput,
+        message_id: "ab-cmd-view-setting",
+    };
     /// The last plan view of a storey is deleted.
     pub const LAST_VIEW: ErrorCode = ErrorCode {
         code: "ab.cmd.last_view",

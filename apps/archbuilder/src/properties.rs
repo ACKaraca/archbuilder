@@ -2361,6 +2361,15 @@ fn shown(
     let mut fields = decl.schema.fields.clone();
     let mut values = object.values.clone();
     let mut read_only = Vec::new();
+    // Named settings are written by the features that own them, not typed here.
+    if let Some(at) = archbuilder_model::view_settings::slot(key)
+        && at < fields.len()
+    {
+        fields.remove(at);
+        if at < values.len() {
+            values.remove(at);
+        }
+    }
     match key {
         // The hidden elements of a model view are counted by the view, not listed.
         types::MODEL_VIEW
