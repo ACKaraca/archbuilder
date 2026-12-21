@@ -288,9 +288,9 @@ fn changed_by(txn: &arc_doc::Txn, id: ObjectId) -> bool {
                 let values = key
                     .as_deref()
                     .and_then(|k| archbuilder_model::parameter::field_at(base, k));
-                let phases = key.as_deref().map_or([None; 2], |k| {
-                    archbuilder_model::phase::slots(base, k)
-                });
+                let phases = key
+                    .as_deref()
+                    .map_or([None; 2], |k| archbuilder_model::phase::slots(base, k));
                 before.header.owner != after.header.owner
                     || (1..before.values.len().max(after.values.len())).any(|k| {
                         Some(k) != pin

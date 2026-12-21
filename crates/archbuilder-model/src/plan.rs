@@ -34,12 +34,12 @@ use arc_view::{
 use crate::cleanup::{Deps, Store, cached};
 use crate::element_type::{Function, Layers, TypeKind, type_of};
 use crate::insert::{Insert, Kind, Role};
+use crate::phase::{Display, Phasing};
 use crate::types::{
     AREA, CEILING, COMPONENT, DOOR, ELEVATOR, FAMILY_INSERT, FLOOR, LEVEL, MODEL_VIEW, RAILING,
     RAMP, ROOF, ROOF_EXTRUSION, ROOM, SEPARATION, SHAFT, STAIR, STOREY, VERTICAL_OPENING, WALL,
     WALL_OPENING, WINDOW,
 };
-use crate::phase::{Display, Phasing};
 use crate::view::{Category, Detail, PlanView};
 use crate::wall::Wall;
 use crate::{cleanup, spatial};
@@ -1084,11 +1084,7 @@ fn apart(mut object: SourceObject, display: Option<&Display>) -> SourceObject {
 }
 
 /// The display of every element of `ids` that the phase of `view` changes.
-fn phased(
-    snapshot: &Snapshot,
-    view: &Object,
-    ids: Vec<ObjectId>,
-) -> BTreeMap<ObjectId, Display> {
+fn phased(snapshot: &Snapshot, view: &Object, ids: Vec<ObjectId>) -> BTreeMap<ObjectId, Display> {
     let Some(phasing) = Phasing::of_view(snapshot, view) else {
         return BTreeMap::new();
     };

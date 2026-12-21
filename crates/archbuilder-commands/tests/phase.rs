@@ -7,11 +7,11 @@
 mod common;
 
 use arc_base::{Cancel, ObjectId};
+use arc_view::VisibilityClass;
 use archbuilder_model::phase::{self, Display, Phasing};
 use archbuilder_model::plan::{self, Filter};
 use archbuilder_model::spatial;
 use archbuilder_model::types::{PLAN_VIEW, WALL};
-use arc_view::VisibilityClass;
 use common::Env;
 use serde_json::{Value as Json, json};
 
@@ -83,7 +83,11 @@ fn a_renovation_draws_existing_demolished_and_new_work() {
     assert_eq!(display(old), Display::Halftone);
     assert_eq!(display(gone), Display::Dashed);
     assert_eq!(display(added), Display::Normal);
-    assert!(classes(&env, view, gone).iter().all(|c| *c == VisibilityClass::Overhead));
+    assert!(
+        classes(&env, view, gone)
+            .iter()
+            .all(|c| *c == VisibilityClass::Overhead)
+    );
     assert!(classes(&env, view, added).contains(&VisibilityClass::Cut));
 
     // The existing state: the new wall is not drawn.
@@ -180,8 +184,11 @@ fn refusals_change_nothing_and_every_command_is_undone() {
         )
         .unwrap();
     assert_eq!(id(&moved.value["phases"][1]), third);
-    env.run("archbuilder.phase.delete", json!({"phase": third.to_string()}))
-        .unwrap();
+    env.run(
+        "archbuilder.phase.delete",
+        json!({"phase": third.to_string()}),
+    )
+    .unwrap();
     assert_eq!(phases_of(&env, b), (Some(existing), None));
     assert_eq!(phase::current(&env.snapshot()), Some(existing));
     env.run(
@@ -198,8 +205,11 @@ fn refusals_change_nothing_and_every_command_is_undone() {
 fn a_pinned_element_takes_phases() {
     let env = Env::new();
     let a = wall(&env, 0.0);
-    env.run("archbuilder.element.pin", json!({"objects": [a.to_string()]}))
-        .unwrap();
+    env.run(
+        "archbuilder.element.pin",
+        json!({"objects": [a.to_string()]}),
+    )
+    .unwrap();
     env.run("archbuilder.phase.create", json!({})).unwrap();
     assert!(phases_of(&env, a).0.is_some());
 }

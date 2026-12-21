@@ -58,8 +58,8 @@ fn walls_carry_their_status_and_an_unphased_document_none() {
     let file = text();
     for status in ["'NEW'", "'EXISTING'", "'DEMOLISH'"] {
         assert!(
-            file.lines().any(|l| l.contains("IFCPROPERTYENUMERATEDVALUE('Status'")
-                && l.contains(status)),
+            file.lines()
+                .any(|l| l.contains("IFCPROPERTYENUMERATEDVALUE('Status'") && l.contains(status)),
             "{status}"
         );
     }

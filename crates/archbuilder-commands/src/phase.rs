@@ -290,8 +290,8 @@ fn set_phase(ctx: &mut Context<'_>, p: SetPhase) -> Result<Phases> {
     let (mut all, at) = find(ctx, p.phase.0)?;
     if let Some(name) = &p.name {
         let name = checked_name(&all, Some(p.phase.0), name)?;
-        let object =
-            spatial::get(ctx.snapshot(), p.phase.0).ok_or_else(|| Error::new(codes::PHASE_UNKNOWN))?;
+        let object = spatial::get(ctx.snapshot(), p.phase.0)
+            .ok_or_else(|| Error::new(codes::PHASE_UNKNOWN))?;
         if object.values.get(slot::NAME) != Some(&Some(Value::String(name.clone()))) {
             ctx.txn()?
                 .modify(p.phase.0, FieldPath::new("name"), Some(Value::String(name)))?;
@@ -422,8 +422,7 @@ fn set_element_phase(ctx: &mut Context<'_>, p: SetElementPhase) -> Result<Change
 }
 
 fn demolish(ctx: &mut Context<'_>, p: Demolish) -> Result<Changed> {
-    let current =
-        phase::current(ctx.snapshot()).ok_or_else(|| Error::new(codes::PHASE_UNKNOWN))?;
+    let current = phase::current(ctx.snapshot()).ok_or_else(|| Error::new(codes::PHASE_UNKNOWN))?;
     set_element_phase(
         ctx,
         SetElementPhase {

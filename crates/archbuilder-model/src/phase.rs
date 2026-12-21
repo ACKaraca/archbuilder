@@ -94,12 +94,11 @@ pub fn own(snapshot: &Snapshot, object: &Object) -> (Option<ObjectId>, Option<Ob
     let Some(key) = spatial::type_of(snapshot, object.id) else {
         return (None, None);
     };
-    let read = |name: &str| match field_at(snapshot, &key, name)
-        .and_then(|at| object.values.get(at))
-    {
-        Some(Some(Value::Reference(id))) => Some(*id),
-        _ => None,
-    };
+    let read =
+        |name: &str| match field_at(snapshot, &key, name).and_then(|at| object.values.get(at)) {
+            Some(Some(Value::Reference(id))) => Some(*id),
+            _ => None,
+        };
     (read("phase_created"), read("phase_demolished"))
 }
 

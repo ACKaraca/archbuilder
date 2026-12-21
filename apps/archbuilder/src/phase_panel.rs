@@ -7,8 +7,8 @@ use arc_base::ObjectId;
 use arc_ui::egui::{self, Ui};
 use arc_ui::{Intent, Localize};
 use archbuilder_commands::phase::{
-    ELEMENT_DEMOLISH, ELEMENT_SET_PHASE, PHASE_CREATE, PHASE_DELETE, PHASE_SET,
-    PHASE_SET_CURRENT, VIEW_SET_PHASE,
+    ELEMENT_DEMOLISH, ELEMENT_SET_PHASE, PHASE_CREATE, PHASE_DELETE, PHASE_SET, PHASE_SET_CURRENT,
+    VIEW_SET_PHASE,
 };
 use archbuilder_model::phase::{self, FILTER_KEY, PHASE_KEY, PhaseFilter};
 use archbuilder_model::{spatial, view_settings};
@@ -106,8 +106,7 @@ impl Panel for PhasePanel {
         if phases.is_empty() {
             ui.label(say(localize, &EMPTY));
             if ui.button(say(localize, &START)).clicked() {
-                cx.actions
-                    .push(Action::Intent(Intent::new(PHASE_CREATE)));
+                cx.actions.push(Action::Intent(Intent::new(PHASE_CREATE)));
             }
             return;
         }
@@ -129,7 +128,8 @@ impl Panel for PhasePanel {
                             Some((typed, text)) if *typed == p.id => text.clone(),
                             _ => p.name.clone(),
                         };
-                        let edit = ui.add(egui::TextEdit::singleline(&mut text).desired_width(160.0));
+                        let edit =
+                            ui.add(egui::TextEdit::singleline(&mut text).desired_width(160.0));
                         if edit.changed() {
                             self.typing = Some((p.id, text.clone()));
                         }
