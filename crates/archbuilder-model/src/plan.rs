@@ -36,6 +36,7 @@ use crate::element_type::{Function, Layers, TypeKind, type_of};
 use crate::insert::{Insert, Kind, Role};
 use crate::types::{
     CEILING, COMPONENT, DOOR, ELEVATOR, FAMILY_INSERT, FLOOR, LEVEL, MODEL_VIEW, RAILING, RAMP,
+    SEPARATION,
     ROOF, ROOM, SHAFT, STAIR, STOREY, VERTICAL_OPENING, WALL, WALL_OPENING, WINDOW,
 };
 use crate::view::{Category, Detail, PlanView};
@@ -274,6 +275,7 @@ impl PlanSource<'_> {
             );
         }
         out.extend(own(COMPONENT).iter().map(|o| o.id));
+        out.extend(own(SEPARATION).iter().map(|o| o.id));
         out.extend(own(STAIR).iter().map(|o| o.id));
         out.extend(own(RAMP).iter().map(|o| o.id));
         out.extend(own(RAILING).iter().map(|o| o.id));
@@ -783,6 +785,32 @@ impl PlanSource<'_> {
         Some(out)
     }
 
+    /// A room separation line, drawn in dashes of 3 mm with gaps of 1.5 mm on paper.
+    fn separation_object(&self, object: &Object) -> Option<SourceObject> {
+        let line = crate::separation::Separation::from_values(&object.values)?;
+        let mut out = SourceObject::new(Category::Room.key(), styles(self.scale, self.tone));
+        let length = line.length();
+        let dash = 0.003 * self.scale;
+        let step = (dash * 1.5).max(length / 500.0);
+        let at = |t: f64| {
+            let f = (t / length).min(1.0);
+            [
+                line.start[0] + (line.end[0] - line.start[0]) * f,
+                line.start[1] + (line.end[1] - line.start[1]) * f,
+            ]
+        };
+        let mut t = 0.0;
+        let mut k = 0;
+        while t < length && k < 500 {
+            if let Some(c) = curve(&[at(t), at(t + dash)], false) {
+                out = out.with_symbol(Symbol::new(c, VisibilityClass::Visible, AREA_KEY + k));
+            }
+            t += step;
+            k += 1;
+        }
+        Some(out)
+    }
+
     /// The plan symbol of an elevator: the shaft, the car with a cross corner to corner, and a
     /// mark across the landing door on every storey it stops at.
     fn elevator_object(&self, object: &Object) -> Option<SourceObject> {
@@ -943,6 +971,7 @@ impl PlanSource<'_> {
             RAILING => self.railing_object(&object),
             SHAFT | VERTICAL_OPENING => self.opening_object(&object, &key),
             ELEVATOR => self.elevator_object(&object),
+            SEPARATION => self.separation_object(&object),
             COMPONENT => self.component_object(&object, def.detail),
             ROOM => self.room_object(id),
             MODEL_VIEW => self.marker_object(&object),
@@ -1043,7 +1072,7 @@ fn deps(snapshot: &Snapshot, view: &Arc<Object>, pass: Pass) -> Deps {
     deps.extend(spatial::objects(snapshot, STOREY));
     let keys: &[&str] = match pass {
         // The room outlines follow the walls that bound rooms, by their types.
-        Pass::Notes => &[ROOM, WALL, crate::types::WALL_TYPE],
+        Pass::Notes => &[ROOM, SEPARATION, WALL, crate::types::WALL_TYPE],
         Pass::Geometry | Pass::Floors => &[
             WALL,
             DOOR,
@@ -1057,6 +1086,7 @@ fn deps(snapshot: &Snapshot, view: &Arc<Object>, pass: Pass) -> Deps {
             RAILING,
             SHAFT,
             ELEVATOR,
+            SEPARATION,
             VERTICAL_OPENING,
             MODEL_VIEW,
             crate::types::COMPONENT,

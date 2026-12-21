@@ -443,6 +443,17 @@ pub fn command_tabs() -> Vec<CommandTab> {
                             "room-all",
                             ButtonSize::Small,
                         ),
+                        icon_button(
+                            Message {
+                                message_id: "ab-tool-separation",
+                            },
+                            Some(Message {
+                                message_id: "ab-tool-separation-hint",
+                            }),
+                            archbuilder_commands::spaces::SEPARATION_CREATE,
+                            "separation",
+                            ButtonSize::Small,
+                        ),
                     ],
                 ),
                 group(
@@ -1793,6 +1804,7 @@ pub fn icons() -> Vec<(String, String)> {
         "dormer",
         "roof-edge",
         "stair-sketch",
+        "separation",
         "set",
         "statistics",
         "variables",

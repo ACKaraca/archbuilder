@@ -1676,6 +1676,24 @@ const KINDS: &[(&str, Message)] = &[
         },
     ),
     (
+        types::SEPARATION,
+        Message {
+            message_id: "ab-kind-separation",
+        },
+    ),
+    (
+        types::AREA_SCHEME,
+        Message {
+            message_id: "ab-kind-area-scheme",
+        },
+    ),
+    (
+        types::AREA,
+        Message {
+            message_id: "ab-kind-area",
+        },
+    ),
+    (
         types::GROUP_INSTANCE,
         Message {
             message_id: "ab-kind-group-instance",
@@ -1743,6 +1761,40 @@ const NOT_EDITABLE: Message = Message {
 const DEFAULT_VIEW: Message = Message {
     message_id: "ab-prop-view-default-note",
 };
+
+/// Labels of the fields of separation lines, area schemes and areas.
+const SPACE_LABELS: [(&str, Message); 5] = [
+    (
+        "scheme",
+        Message {
+            message_id: "ab-prop-area-scheme",
+        },
+    ),
+    (
+        "usage",
+        Message {
+            message_id: "ab-prop-area-usage",
+        },
+    ),
+    (
+        "rule",
+        Message {
+            message_id: "ab-prop-area-rule",
+        },
+    ),
+    (
+        "area_size",
+        Message {
+            message_id: "ab-prop-area-size",
+        },
+    ),
+    (
+        "area_perimeter",
+        Message {
+            message_id: "ab-prop-area-perimeter",
+        },
+    ),
+];
 
 /// Labels of the fields of elevators, dormers, roof edge elements and stairs by sketch.
 const ROOF_LABELS: [(&str, Message); 27] = [
@@ -2262,6 +2314,7 @@ fn label_text(localize: &dyn Localize, name: &str) -> String {
         .iter()
         .chain(CIRC_LABELS.iter())
         .chain(ROOF_LABELS.iter())
+        .chain(SPACE_LABELS.iter())
         .chain(VIEW_LABELS.iter())
         .find(|(n, _)| *n == name)
         .map_or_else(|| name.to_owned(), |(_, m)| say(localize, m))
@@ -3217,6 +3270,30 @@ fn shown(
                                 .abs()
                         )
                     }),
+                ),
+            ] {
+                fields.push(text_field(name));
+                values.push(value.map(Value::String));
+                read_only.push(name.to_owned());
+            }
+        }
+        // An area shows the size and the perimeter its boundary gives.
+        types::AREA => {
+            let entry = archbuilder_model::area::entry(snapshot, object);
+            for (name, value) in [
+                (
+                    "area_size",
+                    entry
+                        .as_ref()
+                        .and_then(archbuilder_model::area::Entry::square_meters)
+                        .map(|a| format!("{a:.2} m²")),
+                ),
+                (
+                    "area_perimeter",
+                    entry
+                        .as_ref()
+                        .and_then(archbuilder_model::area::Entry::perimeter)
+                        .map(|p| format!("{p:.2} m")),
                 ),
             ] {
                 fields.push(text_field(name));

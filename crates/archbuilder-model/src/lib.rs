@@ -55,6 +55,7 @@ macro_rules! coded {
 }
 
 pub mod annotation;
+pub mod area;
 pub mod ceiling;
 pub mod cleanup;
 pub mod coordinates;
@@ -91,6 +92,7 @@ pub mod roof_extrusion;
 pub mod room;
 pub mod room_labels;
 pub mod schedule;
+pub mod separation;
 pub mod section_datums;
 pub mod selection;
 pub mod sheet;
@@ -387,6 +389,26 @@ pub mod defaults {
             format!("Ekstrüzyon çatı {n}")
         } else {
             format!("Extruded roof {n}")
+        }
+    }
+
+    /// The name of the separation line numbered `n` in `language`.
+    #[must_use]
+    pub fn separation(language: &str, n: usize) -> String {
+        if turkish(language) {
+            format!("Oda ayırıcı {n}")
+        } else {
+            format!("Room separator {n}")
+        }
+    }
+
+    /// The name of the area numbered `n` in `language`: `Area 2`, `Alan 2`.
+    #[must_use]
+    pub fn area(language: &str, n: usize) -> String {
+        if turkish(language) {
+            format!("Alan {n}")
+        } else {
+            format!("Area {n}")
         }
     }
 

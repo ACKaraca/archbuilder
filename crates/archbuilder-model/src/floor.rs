@@ -1393,29 +1393,54 @@ pub fn vertices_of_walls(
     face: Face,
     offset: f64,
 ) -> std::result::Result<Vec<Vertex>, WallsRefusal> {
+    vertices_by(walls, offset, &|_, _| face)
+}
+
+/// [`vertices_of_walls`] with a face per wall: `want` names the face of the edge along wall `k`,
+/// given the center-line polygon of the chain. A separation line (a wall of no thickness) that
+/// continues a wall on a different line makes a step of two vertices.
+///
+/// # Errors
+/// [`WallsRefusal`].
+pub fn vertices_by(
+    walls: &[(ObjectId, Wall)],
+    offset: f64,
+    want: &dyn Fn(usize, &[[f64; 2]]) -> Face,
+) -> std::result::Result<Vec<Vertex>, WallsRefusal> {
     let n = walls.len();
     if !(3..=MAX_VERTICES).contains(&n) {
         return Err(WallsRefusal::NoLoop);
     }
-    let lines = |faces: &[Face]| -> std::result::Result<Vec<[f64; 2]>, WallsRefusal> {
+    // Vertex k is where wall k-1 meets wall k: one point, or two where a step is needed.
+    let lines = |faces: &[Face]| -> std::result::Result<Vec<Vec<[f64; 2]>>, WallsRefusal> {
         (0..n)
             .map(|k| {
                 let before = (k + n - 1) % n;
-                let a = Line::of_face(&walls[before].1, faces[before], offset);
-                let b = Line::of_face(&walls[k].1, faces[k], offset);
+                let (w0, w1) = (&walls[before].1, &walls[k].1);
+                let a = Line::of_face(w0, faces[before], offset);
+                let b = Line::of_face(w1, faces[k], offset);
                 let (a, b) = a.zip(b).ok_or(WallsRefusal::Parallel)?;
                 // Collinear neighbors (a wall split in two) meet where their ends meet.
-                a.meet(&b)
-                    .or_else(|| junction(&walls[before].1, &walls[k].1, &a, &b))
-                    .ok_or(WallsRefusal::Parallel)
+                if let Some(p) = a.meet(&b).or_else(|| junction(w0, w1, &a, &b)) {
+                    return Ok(vec![p]);
+                }
+                let open = w0.thickness == 0.0 || w1.thickness == 0.0;
+                let base = Line::through(w0.start, w0.end)
+                    .zip(Line::through(w1.start, w1.end));
+                match base.and_then(|(x, y)| junction(w0, w1, &x, &y)) {
+                    Some(m) if open => Ok(vec![a.project(m), b.project(m)]),
+                    _ => Err(WallsRefusal::Parallel),
+                }
             })
             .collect()
     };
     // The center lines give the polygon whose direction says which side the area is on.
-    let polygon = lines(&vec![Face::Center; n])?;
+    let centers = lines(&vec![Face::Center; n])?;
+    let polygon: Vec<[f64; 2]> = centers.iter().filter_map(|p| p.last().copied()).collect();
     let ccw = signed_area(&polygon) > 0.0;
     let faces: Vec<Face> = (0..n)
         .map(|k| {
+            let face = want(k, &polygon);
             if face == Face::Center {
                 return Face::Center;
             }
@@ -1446,11 +1471,18 @@ pub fn vertices_of_walls(
         .collect();
     let points = lines(&faces)?;
     Ok((0..n)
-        .map(|k| Vertex {
+        .flat_map(|k| {
+            let last = points[k].len() - 1;
+            points[k]
+                .iter()
+                .enumerate()
+                .map(move |(i, point)| (k, i == last, *point))
+        })
+        .map(|(k, along_wall, point)| Vertex {
             loop_index: 0,
-            // Vertex k is where wall k-1 meets wall k; the edge from it follows wall k.
-            point: points[k],
-            edge: Some(Association {
+            point,
+            // The edge from vertex k follows wall k; the step of a separation line follows none.
+            edge: along_wall.then_some(Association {
                 wall: walls[k].0,
                 face: faces[k],
                 offset,
@@ -1756,7 +1788,9 @@ pub fn regions(walls: &[(ObjectId, Wall)]) -> Option<Vec<WallRegion>> {
             }
             let key = (pair[0].min(pair[1]), pair[0].max(pair[1]));
             if let Some(&at) = taken.get(&key) {
-                if length > walls[pieces[at].wall].1.length() {
+                // A wall wins over a separation line on the same stretch, then the longer one.
+                let other = &walls[pieces[at].wall].1;
+                if (w.thickness > 0.0, length) > (other.thickness > 0.0, other.length()) {
                     pieces[at].wall = k;
                     pieces[at + 1].wall = k;
                 }

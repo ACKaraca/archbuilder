@@ -275,13 +275,15 @@ fn query(ctx: &mut Context<'_>, p: QueryCoordinates) -> Result<CoordinateReading
 /// Every element the recenter command moves.
 fn movable(snapshot: &Snapshot) -> Vec<IdParam> {
     use types::{
-        CEILING, FLOOR, GRID, RAILING, RAMP, REFERENCE_PLANE, ROOF, ROOF_EXTRUSION, ROOM, SHAFT,
-        STAIR, VERTICAL_OPENING, WALL,
+        AREA, CEILING, FLOOR, GRID, RAILING, RAMP, REFERENCE_PLANE, ROOF, ROOF_EXTRUSION, ROOM,
+        SEPARATION, SHAFT, STAIR, VERTICAL_OPENING, WALL,
     };
     [
         WALL,
         FLOOR,
         ROOM,
+        SEPARATION,
+        AREA,
         STAIR,
         RAMP,
         RAILING,

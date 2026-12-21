@@ -2593,6 +2593,7 @@ impl WallInteraction {
             STAIR_CREATE,
             archbuilder_commands::circulation::RAILING_CREATE,
             archbuilder_commands::circulation::RAMP_CREATE,
+            archbuilder_commands::spaces::SEPARATION_CREATE,
         ]
         .into_iter()
         .find(|c| *c == command)
