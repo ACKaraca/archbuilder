@@ -144,3 +144,4 @@ ab-model-schedule-field-unknown = Çizelgede "{ $field }" alanı yok. Kategorisi
 ab-model-schedule-field-duplicate = Çizelge "{ $field }" alanını iki kez gösteriyor.
 ab-model-schedule-formula-invalid = Hesaplanan "{ $field }" alanı bir sayı, bir metin veya bir doğruluk değeri vermelidir.
 ab-model-schedule-too-large = Çizelgede bir çizelgenin taşıyabileceğinden çok alan veya sıralama anahtarı var.
+ab-model-run-invalid = Hat geçerli değil: en az iki ayrı nokta, sınırlar içinde ölçüler ve hattın taşıdığını taşıyan bir sistem gerekir.

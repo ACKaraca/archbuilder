@@ -42,7 +42,11 @@ impl PlanSource<'_> {
 
     /// A run: both edges closed at the ends, the center line and a cross at every rise or fall.
     /// At coarse detail only the center line.
-    pub(super) fn run_object(&self, object: &Object, detail: arc_view::DetailLevel) -> Option<SourceObject> {
+    pub(super) fn run_object(
+        &self,
+        object: &Object,
+        detail: arc_view::DetailLevel,
+    ) -> Option<SourceObject> {
         let d = crate::run::derived(self.snapshot, object)?;
         let mut out = SourceObject::new(
             Category::of_domain(d.run.domain).key(),

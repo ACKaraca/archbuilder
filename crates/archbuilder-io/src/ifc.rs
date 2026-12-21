@@ -1736,6 +1736,7 @@ pub fn export_ifc(snapshot: &Snapshot, options: &ExportOptions) -> Result<Export
     model.types = element_types(snapshot);
     model.types.append(&mut mapper.types);
     mapper.groups(&mut model);
+    mapper.systems(&mut model);
     let location = archbuilder_model::coordinates::Coordinates::of(snapshot);
     model.true_north = true_north(&location);
     model.georeference = georeference(&location);

@@ -1265,7 +1265,9 @@ pub(crate) fn copy_set(
         xf,
         target,
     )?);
-    created.extend(crate::run::copy_runs(ctx, &snapshot, &set.runs, xf, target)?);
+    created.extend(crate::run::copy_runs(
+        ctx, &snapshot, &set.runs, xf, target,
+    )?);
     created.extend(crate::foreign::copy_foreign(
         ctx,
         &snapshot,

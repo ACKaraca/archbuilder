@@ -59,6 +59,8 @@ All physical elements share: `id`, `category`, `type_id` (where applicable), `st
 | `SteelPart`, `Connection`, `Fastener`, `Weld` | Geometry, profile, grade, parent parts, connection parameters | Steel assemblies; numbering |
 | `AnalyticalMember`, `AnalyticalPanel`, `Load`, `BoundaryCondition` | Analytical geometry, releases, load cases | Associated with physical elements |
 | `ServiceSegment`, `ServiceFitting`, `ServiceEquipment`, `ServiceSystem`, `ServiceSpace` | Size, route, connectors, system classification, flow | Systems connect through `Connector` records of family instances |
+| `Run` (`archbuilder.run`) | Domain (duct, pipe, tray, conduit), cross section, centerline points (z above the storey level), size, insulation, lining, hanger spacing | Owned by a storey; optional `System` and `RunType` of the project; body, plan symbol and length are derived |
+| `System` (`archbuilder.system`), `RunType` (`archbuilder.run_type`) | Name and class; domain, material, roughness, bend loss factor | Owned by the project |
 | `Mass`, `MassFloor`, `DividedSurface` | Forms, levels, UV grids | Faces referenced by face-based walls, roofs and curtain systems |
 
 #### The wall of the first slice

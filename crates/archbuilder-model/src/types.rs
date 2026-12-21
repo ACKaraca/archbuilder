@@ -2695,18 +2695,25 @@ fn plan_view_fields() -> Vec<FieldDecl> {
         crate::view::Category::ALL
             .iter()
             .skip(plan_view::CATEGORY_COUNT)
+            .filter(|c| **c <= crate::view::Category::Component)
             .map(|c| {
-                // Components came in schema 1.4, after railings and ramps in 1.3; the services
-                // categories in 1.5.
-                let minor = match c {
-                    crate::view::Category::Component => 4,
-                    crate::view::Category::Railing | crate::view::Category::Ramp => 3,
-                    _ => 5,
+                // Components came in schema 1.4, after railings and ramps in 1.3.
+                let minor = if *c == crate::view::Category::Component {
+                    4
+                } else {
+                    3
                 };
                 flag(c.field(), c.shown_by_default()).since_minor(minor)
             }),
     );
     fields.push(settings_field(5));
+    // The services categories came in schema 1.6, after the named settings.
+    fields.extend(
+        crate::view::Category::ALL
+            .iter()
+            .filter(|c| **c > crate::view::Category::Component)
+            .map(|c| flag(c.field(), c.shown_by_default()).since_minor(6)),
+    );
     fields
 }
 
@@ -3620,9 +3627,7 @@ fn run_variants<T: Copy>(all: &[T], name: fn(T) -> &'static str, code: fn(T) -> 
 }
 
 fn run_fields() -> Vec<FieldDecl> {
-    use crate::run::{
-        COATING_RANGE, Domain, HANGER_RANGE, MAX_POINTS, SIZE_RANGE, Shape, Z_RANGE,
-    };
+    use crate::run::{COATING_RANGE, Domain, HANGER_RANGE, MAX_POINTS, SIZE_RANGE, Shape, Z_RANGE};
     let size = |name: &str, default: f64| {
         length_field(name, Some(real(SIZE_RANGE))).with_default(length(default))
     };

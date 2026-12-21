@@ -548,7 +548,8 @@ impl Run {
     /// The cross sections swept along the path, each a loop of `[across, up]` points.
     fn profiles(&self) -> Vec<Vec<[f64; 2]>> {
         let (w, h) = self.outer();
-        let rect = |x0: f64, x1: f64, y0: f64, y1: f64| vec![[x0, y0], [x1, y0], [x1, y1], [x0, y1]];
+        let rect =
+            |x0: f64, x1: f64, y0: f64, y1: f64| vec![[x0, y0], [x1, y0], [x1, y1], [x0, y1]];
         let circle = |r: f64, cx: f64, from: u32, to: u32| {
             (from..to).map(move |k| {
                 let a = f64::from(k) * std::f64::consts::TAU / f64::from(SIDES);
@@ -564,7 +565,8 @@ impl Run {
                 let quarter = SIDES / 4;
                 let mut points: Vec<[f64; 2]> = (0..=2 * quarter)
                     .map(|k| {
-                        let a = (f64::from(k) / f64::from(2 * quarter) - 0.5) * std::f64::consts::PI;
+                        let a =
+                            (f64::from(k) / f64::from(2 * quarter) - 0.5) * std::f64::consts::PI;
                         [c + r * a.cos(), r * a.sin()]
                     })
                     .collect();
@@ -598,7 +600,11 @@ impl Run {
     /// # Errors
     /// The solid kernel's errors.
     pub fn solids(&self, base: f64) -> Result<Vec<Polyhedron>> {
-        let path: Vec<[f64; 3]> = self.path.iter().map(|p| [p[0], p[1], p[2] + base]).collect();
+        let path: Vec<[f64; 3]> = self
+            .path
+            .iter()
+            .map(|p| [p[0], p[1], p[2] + base])
+            .collect();
         let mut out = Vec::new();
         for profile in self.profiles() {
             match sweep(&path, &profile) {
@@ -635,7 +641,10 @@ impl Run {
                     add(c, mul(side, -w / 2.0 + TRAY_WALL)),
                     add(c, mul(side, w / 2.0 - TRAY_WALL)),
                 ];
-                if let Some(solid) = sweep(&ends, &[[-0.01, -0.01], [0.01, -0.01], [0.01, 0.01], [-0.01, 0.01]]) {
+                if let Some(solid) = sweep(
+                    &ends,
+                    &[[-0.01, -0.01], [0.01, -0.01], [0.01, 0.01], [-0.01, 0.01]],
+                ) {
                     out.push(solid?);
                 }
                 at += 0.3;
@@ -715,7 +724,11 @@ impl Run {
 #[must_use]
 pub fn riser_outline(p: [f64; 2], half: f64, round: bool) -> Vec<[f64; 2]> {
     let n: u32 = if round { SIDES } else { 4 };
-    let r = if round { half } else { half * std::f64::consts::SQRT_2 };
+    let r = if round {
+        half
+    } else {
+        half * std::f64::consts::SQRT_2
+    };
     (0..n)
         .map(|k| {
             let a = (f64::from(k) + 0.5) * std::f64::consts::TAU / f64::from(n);
@@ -806,9 +819,8 @@ pub fn sweep(path: &[[f64; 3]], profile: &[[f64; 2]]) -> Option<Result<Polyhedro
             up = unit(rotate(up));
         }
     }
-    let crossed = (0..n - 1).any(|k| {
-        (0..m).any(|j| dot(sub(rings[k + 1][j], rings[k][j]), dirs[k]) <= 1.0e-6)
-    });
+    let crossed = (0..n - 1)
+        .any(|k| (0..m).any(|j| dot(sub(rings[k + 1][j], rings[k][j]), dirs[k]) <= 1.0e-6));
     if crossed {
         return None;
     }
@@ -945,9 +957,7 @@ pub(crate) fn check(
         });
         if !ok {
             let name = types::text(&object.values, run::NAME).unwrap_or_default();
-            out.push(
-                arc_base::Error::new(crate::error::codes::RUN_INVALID).with_arg("name", name),
-            );
+            out.push(arc_base::Error::new(crate::error::codes::RUN_INVALID).with_arg("name", name));
         }
     }
 }

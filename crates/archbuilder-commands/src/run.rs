@@ -207,7 +207,7 @@ fn create_run(ctx: &mut Context<'_>, p: CreateRun, domain: Domain) -> Result<Run
         hanger_spacing: meters(ctx, p.hanger_spacing.as_ref(), 0.0)?,
     };
     if !new.sizes_ok() {
-        return Err(Error::new(archbuilder_model::error::codes::RUN_INVALID).with_arg("name", ""));
+        return Err(Error::new(archbuilder_model::error::codes::RUN_INVALID));
     }
     let name = match p.name.as_deref().map(str::trim).filter(|n| !n.is_empty()) {
         Some(name) => name.to_owned(),
@@ -274,7 +274,7 @@ pub(crate) fn run_of(ctx: &Context<'_>, given: Option<IdParam>) -> Result<(Objec
 
 fn set_path(ctx: &mut Context<'_>, id: ObjectId, run: &Run) -> Result<RunChanged> {
     if !run.sizes_ok() {
-        return Err(Error::new(archbuilder_model::error::codes::RUN_INVALID).with_arg("name", ""));
+        return Err(Error::new(archbuilder_model::error::codes::RUN_INVALID));
     }
     ctx.txn()?
         .modify(id, FieldPath::new("path"), Some(Run::path_value(&run.path)))?;
@@ -407,10 +407,7 @@ fn create_system(ctx: &mut Context<'_>, p: CreateSystem) -> Result<SystemResult>
         ctx,
         SYSTEM,
         Some(owner),
-        vec![
-            Some(Value::String(name)),
-            Some(Value::Enum(class.code())),
-        ],
+        vec![Some(Value::String(name)), Some(Value::Enum(class.code()))],
     )?;
     let runs = match p.objects {
         Some(list) => assign(ctx, Some(id), list.into_iter().map(|i| i.0).collect())?,
@@ -503,8 +500,11 @@ pub(crate) fn move_runs(
             .and_then(|o| Run::from_values(&o.values))
             .ok_or_else(kind_mismatch)?
             .moved(xf);
-        ctx.txn()?
-            .modify(*id, FieldPath::new("path"), Some(Run::path_value(&run.path)))?;
+        ctx.txn()?.modify(
+            *id,
+            FieldPath::new("path"),
+            Some(Run::path_value(&run.path)),
+        )?;
     }
     Ok(())
 }
@@ -533,7 +533,9 @@ pub(crate) fn add_copy(
     xf: &Xform,
     storey: ObjectId,
 ) -> Result<ObjectId> {
-    let mut new = Run::from_values(values).ok_or_else(kind_mismatch)?.moved(xf);
+    let mut new = Run::from_values(values)
+        .ok_or_else(kind_mismatch)?
+        .moved(xf);
     // A system or type of another document is not here.
     let seen = ctx.txn()?.snapshot().clone();
     new.system = new.system.filter(|s| spatial::get(&seen, *s).is_some());
@@ -747,9 +749,8 @@ impl PromptMachine for RunPrompts {
         } else {
             PROMPT_NEXT.message_id
         };
-        let mut keywords = vec![
-            KeywordOption::new("elevation", KEY_ELEVATION.message_id).with_shortcut('e'),
-        ];
+        let mut keywords =
+            vec![KeywordOption::new("elevation", KEY_ELEVATION.message_id).with_shortcut('e')];
         if points.len() >= 2 {
             keywords.push(KeywordOption::new("done", KEY_DONE.message_id).with_shortcut('d'));
         }
@@ -769,14 +770,10 @@ impl PromptMachine for RunPrompts {
     }
 
     fn check(&self, state: &PromptState<'_>, _: &Prompt, input: &PromptInput) -> Result<()> {
-        let last = state
-            .answers
-            .iter()
-            .rev()
-            .find_map(|a| match &a.input {
-                PromptInput::Point(p) => Some(p),
-                _ => None,
-            });
+        let last = state.answers.iter().rev().find_map(|a| match &a.input {
+            PromptInput::Point(p) => Some(p),
+            _ => None,
+        });
         if let (PromptInput::Point(p), Some(last)) = (input, last)
             && (p.x - last.x).hypot(p.y - last.y) < run::MIN_SEGMENT
         {
@@ -853,6 +850,11 @@ pub fn register(registry: &mut Registry) -> Result<()> {
         },
         Domain::Conduit,
     )?;
+    register_edits(registry)
+}
+
+/// The commands that change runs, systems and run types.
+fn register_edits(registry: &mut Registry) -> Result<()> {
     registry.register(CommandSpec::new(
         RUN_SLOPE,
         Msg {

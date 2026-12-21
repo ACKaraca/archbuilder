@@ -61,5 +61,8 @@ pub fn dependents(snapshot: &Snapshot, changes: &Changes) -> Vec<ObjectId> {
     if !any {
         return Vec::new();
     }
-    spatial::objects(snapshot, RUN).iter().map(|o| o.id).collect()
+    spatial::objects(snapshot, RUN)
+        .iter()
+        .map(|o| o.id)
+        .collect()
 }

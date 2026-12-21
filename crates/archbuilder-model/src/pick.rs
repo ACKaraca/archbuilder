@@ -53,6 +53,22 @@ fn storey_elevation(snapshot: &Snapshot, owner: Option<ObjectId>) -> f64 {
         .map_or(0.0, |s| spatial::storey_elevation(snapshot, &s))
 }
 
+/// The runs whose centerline passes within half their width (or `aperture`) of `at`.
+fn runs_near(snapshot: &Snapshot, at: [f64; 2], aperture: f64) -> Vec<ObjectId> {
+    crate::run::all(snapshot)
+        .iter()
+        .take(MAX_PER_KIND)
+        .filter(|d| {
+            let reach = (d.run.outer().0 / 2.0).max(aperture);
+            d.run
+                .path
+                .windows(2)
+                .any(|w| segment_distance([w[0][0], w[0][1]], [w[1][0], w[1][1]], at) <= reach)
+        })
+        .map(|d| d.id)
+        .collect()
+}
+
 /// The objects under `at` (project coordinates, meters) in picking order. `aperture` is how far
 /// from a wall or level outline a point still counts, in meters; `ray` is the view ray, which
 /// finds the door or window whose opening it enters first (a vertical ray through `at` without
@@ -70,15 +86,7 @@ pub fn stack(
     let ray = ray.unwrap_or(([at[0], at[1], 1.0e4], [0.0, 0.0, -1.0]));
     out.extend(crate::insert::pick(snapshot, ray));
     // Runs hang over the storey they serve: before the walls under them.
-    for d in crate::run::all(snapshot).iter().take(MAX_PER_KIND) {
-        let reach = (d.run.outer().0 / 2.0).max(aperture);
-        let near = d.run.path.windows(2).any(|w| {
-            segment_distance([w[0][0], w[0][1]], [w[1][0], w[1][1]], at) <= reach
-        });
-        if near {
-            out.push(d.id);
-        }
-    }
+    out.extend(runs_near(snapshot, at, aperture));
     // A group instance is picked at its reference point; its elements are picked as walls.
     for instance in crate::group::instances(snapshot).iter().take(MAX_PER_KIND) {
         let d = (instance.origin[0] - at[0]).hypot(instance.origin[1] - at[1]);

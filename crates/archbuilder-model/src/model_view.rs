@@ -468,9 +468,9 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_components_flag_is_written_last_and_an_older_view_shows_components() {
+    fn flags_added_later_are_written_after_the_top_and_an_older_view_shows_them() {
         let mut view = ModelView::new("3D 1", ViewKind::ThreeD);
-        view.shown[Category::ALL.len() - 1] = false;
+        view.shown[Category::Component as usize] = false;
         let values = view.values();
         assert_eq!(values.len(), crate::types::model_view::SHOW_ELECTRICAL + 1);
         assert_eq!(

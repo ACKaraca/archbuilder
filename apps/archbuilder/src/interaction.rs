@@ -75,7 +75,13 @@ fn mixed(state: u64) -> u64 {
 }
 
 /// The commands whose button starts their prompts once, on the stair tool's machinery.
-const PROMPTED: [&str; 6] = [
+const PROMPTED: [&str; 12] = [
+    archbuilder_commands::run::DUCT_CREATE,
+    archbuilder_commands::run::PIPE_CREATE,
+    archbuilder_commands::run::TRAY_CREATE,
+    archbuilder_commands::run::CONDUIT_CREATE,
+    archbuilder_commands::run::SYSTEM_CREATE,
+    archbuilder_commands::run::SYSTEM_ASSIGN,
     archbuilder_commands::family_project::COMPONENT_PLACE,
     FLOOR_SET_SLOPE,
     ROOF_EXTRUSION_CREATE,
@@ -2675,7 +2681,11 @@ impl WallInteraction {
                 .ok_or_else(|| Error::new(archbuilder_commands::error::codes::NO_FLOOR_SELECTED))?;
             preset.insert("floor".into(), serde_json::Value::from(floor.to_string()));
         }
-        if command == ROOF_EXTRUSION_CREATE
+        if (command == ROOF_EXTRUSION_CREATE
+            || command == archbuilder_commands::run::DUCT_CREATE
+            || command == archbuilder_commands::run::PIPE_CREATE
+            || command == archbuilder_commands::run::TRAY_CREATE
+            || command == archbuilder_commands::run::CONDUIT_CREATE)
             && let Some((storey, _)) = self.working_storey(&snapshot, cx.selection())
         {
             preset.insert("storey".into(), serde_json::Value::from(storey.to_string()));

@@ -144,6 +144,11 @@ impl Rig {
             &[],
         );
         self.run(
+            "archbuilder.pipe.create",
+            json!({"points": [[24.0, 8.0], [27.0, 8.0], [27.0, 10.0]]}),
+            &[],
+        );
+        self.run(
             "archbuilder.ceiling.create",
             json!({"picks": [[3.0, 2.0]]}),
             &[],
