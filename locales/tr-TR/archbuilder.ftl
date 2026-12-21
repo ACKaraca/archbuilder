@@ -983,3 +983,5 @@ ab-tool-area-plan-hint = Alanların plan görünümünü oluştur
 ab-schedules-new-areas = Alanlar
 ab-schedule-col-scheme = Alan şeması
 ab-schedule-col-usage = Kullanım
+ab-tool-library = Kitaplık
+ab-tool-library-hint = Başlangıç ailelerini yükle

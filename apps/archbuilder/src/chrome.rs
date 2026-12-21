@@ -1137,17 +1137,30 @@ pub fn command_tabs() -> Vec<CommandTab> {
                     Message {
                         message_id: "ab-group-families",
                     },
-                    vec![icon_button(
-                        Message {
-                            message_id: "ab-tool-load-family",
-                        },
-                        Some(Message {
-                            message_id: "ab-tool-load-family-hint",
-                        }),
-                        archbuilder_commands::family_project::FAMILY_LOAD,
-                        "load-family",
-                        ButtonSize::Large,
-                    )],
+                    vec![
+                        icon_button(
+                            Message {
+                                message_id: "ab-tool-library",
+                            },
+                            Some(Message {
+                                message_id: "ab-tool-library-hint",
+                            }),
+                            archbuilder_commands::family_project::FAMILY_LOAD_LIBRARY,
+                            "library",
+                            ButtonSize::Large,
+                        ),
+                        icon_button(
+                            Message {
+                                message_id: "ab-tool-load-family",
+                            },
+                            Some(Message {
+                                message_id: "ab-tool-load-family-hint",
+                            }),
+                            archbuilder_commands::family_project::FAMILY_LOAD,
+                            "load-family",
+                            ButtonSize::Large,
+                        ),
+                    ],
                 ),
                 group(
                     Message {
@@ -1834,6 +1847,7 @@ pub fn icons() -> Vec<(String, String)> {
         "variables",
         "parameters",
         "component",
+        "library",
         "load-family",
         "group-create",
         "group-place",
