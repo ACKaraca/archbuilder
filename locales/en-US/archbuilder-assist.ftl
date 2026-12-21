@@ -11,3 +11,6 @@ ab-assist-provider-busy = The provider is busy or a usage limit is reached (stat
 ab-assist-provider-error = The provider answered with an error (status { $status }). { $message }
 ab-assist-reply-invalid = The provider's answer could not be read. Check that the provider kind and the address belong together.
 ab-assist-reply-too-large = The provider's answer is too large.
+ab-assist-stale = The document changed since the proposal was made. Ask again to get a proposal for the current state.
+ab-assist-out-of-reach = The proposal may not change { $object }: it is protected or outside the scope of the request.
+ab-assist-too-many-changes = A proposal may touch at most { $limit } objects.
