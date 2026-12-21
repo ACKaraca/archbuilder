@@ -92,9 +92,9 @@ pub mod roof_extrusion;
 pub mod room;
 pub mod room_labels;
 pub mod schedule;
-pub mod separation;
 pub mod section_datums;
 pub mod selection;
+pub mod separation;
 pub mod sheet;
 pub mod sheet_layout;
 pub mod sketch;
@@ -400,6 +400,16 @@ pub mod defaults {
             format!("Oda ayırıcı {n}")
         } else {
             format!("Room separator {n}")
+        }
+    }
+
+    /// The name of the area scheme made when there is none.
+    #[must_use]
+    pub fn area_scheme(language: &str) -> &'static str {
+        if turkish(language) {
+            "Brüt alan"
+        } else {
+            "Gross area"
         }
     }
 

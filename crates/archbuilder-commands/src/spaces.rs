@@ -30,6 +30,9 @@ pub const AREA_SCHEME_CREATE: &str = "archbuilder.area_scheme.create";
 /// The identifier of the create-area command.
 pub const AREA_CREATE: &str = "archbuilder.area.create";
 
+/// The identifier of the command that makes the plan view of an area scheme.
+pub const VIEW_CREATE_AREA_PLAN: &str = "archbuilder.view.create_area_plan";
+
 /// The most points of one call.
 const MAX_POINTS: usize = 1000;
 
@@ -47,6 +50,25 @@ fn finite(points: &[[f64; 2]]) -> bool {
         .iter()
         .flatten()
         .all(|v| v.is_finite() && v.abs() <= types::COORDINATE_RANGE.1)
+}
+
+/// The first free default name of a separation line or an area on `storey`.
+pub(crate) fn next_name(ctx: &mut Context<'_>, key: &str, storey: ObjectId) -> Result<String> {
+    let tongue = language(ctx);
+    let used = spatial::children(ctx.txn()?.snapshot(), key, storey);
+    let taken = |name: &str| {
+        used.iter()
+            .any(|o| types::text(&o.values, 0).is_some_and(|n| names::same(n, name)))
+    };
+    let make = if key == SEPARATION {
+        defaults::separation
+    } else {
+        defaults::area
+    };
+    Ok((used.len() + 1..)
+        .map(|n| make(&tongue, n))
+        .find(|name| !taken(name))
+        .unwrap_or_default())
 }
 
 /// Parameters of `archbuilder.separation.create`.
@@ -81,7 +103,6 @@ fn create_separation(ctx: &mut Context<'_>, p: CreateSeparation) -> Result<Separ
     if p.closed && points.len() > 2 {
         points.push(points[0]);
     }
-    let tongue = language(ctx);
     let mut ids = Vec::new();
     for pair in points.windows(2) {
         let line = Separation {
@@ -91,8 +112,7 @@ fn create_separation(ctx: &mut Context<'_>, p: CreateSeparation) -> Result<Separ
         if line.length() < separation::MIN_LENGTH {
             return Err(invalid());
         }
-        let count = spatial::children(ctx.txn()?.snapshot(), SEPARATION, storey).len();
-        let name = defaults::separation(&tongue, count + 1);
+        let name = next_name(ctx, SEPARATION, storey)?;
         ids.push(create(ctx, SEPARATION, Some(storey), line.values(&name))?);
     }
     ensure_valid(ctx)?;
@@ -138,7 +158,9 @@ fn create_scheme(ctx: &mut Context<'_>, p: CreateScheme) -> Result<SchemeCreated
     }
     let id = create(ctx, AREA_SCHEME, None, Scheme { name, rule }.values())?;
     ensure_valid(ctx)?;
-    Ok(SchemeCreated { scheme: IdParam(id) })
+    Ok(SchemeCreated {
+        scheme: IdParam(id),
+    })
 }
 
 /// The area scheme `text`: an identifier or a name.
@@ -149,12 +171,71 @@ pub(crate) fn scheme_of(snapshot: &arc_doc::Snapshot, text: &str) -> Result<(Obj
         .ok_or_else(|| Error::new(codes::KIND_MISMATCH).with_arg("expected", AREA_SCHEME))
 }
 
+/// The scheme `given` names, else the first scheme of the document, else a new gross scheme.
+fn scheme_or_default(ctx: &mut Context<'_>, given: Option<&str>) -> Result<(ObjectId, Scheme)> {
+    if let Some(text) = given {
+        return scheme_of(ctx.snapshot(), text);
+    }
+    if let Some(first) = area::schemes(ctx.snapshot()).into_iter().next() {
+        return Ok(first);
+    }
+    let scheme = Scheme {
+        name: defaults::area_scheme(&language(ctx)).to_owned(),
+        rule: Rule::Gross,
+    };
+    let id = create(ctx, AREA_SCHEME, None, scheme.values())?;
+    Ok((id, scheme))
+}
+
+/// Parameters of `archbuilder.view.create_area_plan`.
+#[derive(Debug, Default, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct CreateAreaPlan {
+    /// The area scheme, by identifier or name; the first one (a gross scheme is made when there is
+    /// none) when absent.
+    #[serde(default)]
+    pub scheme: Option<String>,
+    /// The storey; else the storey of the selection, else the lowest storey.
+    #[serde(default)]
+    pub storey: Option<IdParam>,
+    /// The view's name; `<scheme> - <storey>` when absent.
+    #[serde(default)]
+    pub name: Option<String>,
+}
+
+/// What `archbuilder.view.create_area_plan` returns.
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct AreaPlanCreated {
+    /// The new plan view.
+    pub view: IdParam,
+    /// The scheme it shows.
+    pub scheme: IdParam,
+}
+
+fn create_area_plan(ctx: &mut Context<'_>, p: CreateAreaPlan) -> Result<AreaPlanCreated> {
+    let storey = crate::wall::storey_for(ctx, p.storey)?;
+    let (scheme, record) = scheme_or_default(ctx, p.scheme.as_deref())?;
+    let storey_name = types::text(&storey.values, 0).unwrap_or_default();
+    let name = match p.name.as_deref().map(str::trim).filter(|n| !n.is_empty()) {
+        Some(name) => name.to_owned(),
+        None => format!("{} - {storey_name}", record.name),
+    };
+    let view = crate::view::create_default(ctx, storey.id, &name)?;
+    crate::view::set_setting(ctx, view, area::VIEW_SETTING, Some(&scheme.to_string()))?;
+    Ok(AreaPlanCreated {
+        view: IdParam(view),
+        scheme: IdParam(scheme),
+    })
+}
+
 /// Parameters of `archbuilder.area.create`.
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct CreateArea {
-    /// The area scheme, by identifier or name.
-    pub scheme: String,
+    /// The area scheme, by identifier or name; the first one (a gross scheme is made when there
+    /// is none) when absent.
+    #[serde(default)]
+    pub scheme: Option<String>,
     /// The storey; else the storey of the selection, else the lowest storey.
     #[serde(default)]
     pub storey: Option<IdParam>,
@@ -179,21 +260,20 @@ pub struct AreasCreated {
 
 fn create_area(ctx: &mut Context<'_>, p: CreateArea) -> Result<AreasCreated> {
     let storey = crate::wall::storey_for(ctx, p.storey)?.id;
-    let (scheme, _) = scheme_of(ctx.snapshot(), &p.scheme)?;
     if p.points.is_empty() || p.points.len() > MAX_POINTS || !finite(&p.points) {
         return Err(invalid());
     }
-    let tongue = language(ctx);
+    let (scheme, _) = scheme_or_default(ctx, p.scheme.as_deref())?;
     let text = |t: Option<String>| t.map(|t| t.trim().to_owned()).filter(|t| !t.is_empty());
     let name = text(p.name);
     let usage = text(p.usage);
     let mut ids = Vec::new();
     for point in p.points {
-        let count = spatial::children(ctx.txn()?.snapshot(), AREA, storey).len();
         let record = Area {
-            name: name
-                .clone()
-                .unwrap_or_else(|| defaults::area(&tongue, count + 1)),
+            name: match &name {
+                Some(name) => name.clone(),
+                None => next_name(ctx, AREA, storey)?,
+            },
             scheme,
             point,
             usage: usage.clone(),
@@ -252,8 +332,8 @@ pub(crate) fn copy_marks(
         let storey = target
             .or(object.header.owner)
             .ok_or_else(|| Error::new(codes::KIND_MISMATCH))?;
-        let name = types::text(&object.values, 0).unwrap_or_default();
-        let values = moved_values(&key, &object.values, name, xf)?;
+        let name = next_name(ctx, &key, storey)?;
+        let values = moved_values(&key, &object.values, &name, xf)?;
         out.push(create(ctx, &key, Some(storey), values)?);
     }
     Ok(out)
@@ -278,7 +358,11 @@ pub(crate) fn moved_values(
         Ok(line.moved(xf).values(name))
     } else {
         let area = Area::from_values(values).ok_or_else(bad)?;
-        Ok(area.moved(xf).values())
+        let area = Area {
+            name: name.to_owned(),
+            ..area.moved(xf)
+        };
+        Ok(area.values())
     }
 }
 
@@ -325,16 +409,42 @@ pub fn register(registry: &mut Registry) -> Result<()> {
         .message_id,
         create_scheme,
     ))?;
+    registry.register(
+        CommandSpec::new(
+            AREA_CREATE,
+            Msg {
+                message_id: "ab-cmd-area-create-label",
+            }
+            .message_id,
+            Msg {
+                message_id: "ab-cmd-area-create-description",
+            }
+            .message_id,
+            create_area,
+        )
+        .with_prompt(Arc::new(PointsPrompts {
+            first: Msg {
+                message_id: "ab-prompt-area-first",
+            }
+            .message_id,
+            next: Msg {
+                message_id: "ab-prompt-area-next",
+            }
+            .message_id,
+            least: 1,
+            keep: &["storey", "scheme"],
+        })),
+    )?;
     registry.register(CommandSpec::new(
-        AREA_CREATE,
+        VIEW_CREATE_AREA_PLAN,
         Msg {
-            message_id: "ab-cmd-area-create-label",
+            message_id: "ab-cmd-area-plan-label",
         }
         .message_id,
         Msg {
-            message_id: "ab-cmd-area-create-description",
+            message_id: "ab-cmd-area-plan-description",
         }
         .message_id,
-        create_area,
+        create_area_plan,
     ))
 }

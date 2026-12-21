@@ -378,6 +378,25 @@ pub fn stack(
         .collect();
     levels.sort_by(|a, b| a.0.total_cmp(&b.0));
     out.extend(levels.into_iter().map(|(_, id)| id));
+    // The outlines of areas, on their lines.
+    let mut storeys = std::collections::BTreeSet::new();
+    storeys.extend(
+        spatial::objects(snapshot, crate::types::AREA)
+            .iter()
+            .filter_map(|o| o.header.owner),
+    );
+    for storey in storeys {
+        for area in crate::area::of_storey(snapshot, storey, None) {
+            let near = area.loops.iter().any(|l| {
+                l.iter()
+                    .zip(l.iter().cycle().skip(1))
+                    .any(|(a, b)| segment_distance(*a, *b, at) <= aperture)
+            });
+            if near {
+                out.push(area.id);
+            }
+        }
+    }
     // Datum lines are thin: they are picked where nothing else is.
     out.extend(crate::datum::pick(snapshot, at, aperture));
     out.dedup();
@@ -512,10 +531,7 @@ pub fn outline(snapshot: &Snapshot, rooms: &[Entry], id: ObjectId) -> Vec<Vec<[f
             crate::separation::Separation::from_values(&object.values)
                 .map(|l| {
                     let z = storey_elevation(snapshot, object.header.owner);
-                    vec![vec![
-                        [l.start[0], l.start[1], z],
-                        [l.end[0], l.end[1], z],
-                    ]]
+                    vec![vec![[l.start[0], l.start[1], z], [l.end[0], l.end[1], z]]]
                 })
                 .unwrap_or_default()
         }

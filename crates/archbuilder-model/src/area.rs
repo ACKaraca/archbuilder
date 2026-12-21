@@ -91,7 +91,9 @@ impl Area {
             _ => return None,
         };
         Some(Self {
-            name: types::text(values, field::NAME).unwrap_or_default().to_owned(),
+            name: types::text(values, field::NAME)
+                .unwrap_or_default()
+                .to_owned(),
             scheme,
             point: [
                 types::meters(values, field::X)?,
@@ -222,7 +224,13 @@ fn loops_of(
         .filter(|(k, l)| *k != at && !l.is_empty())
         .map(|(_, l)| l.clone())
         .collect();
-    let mut loops = vec![outline(walls, region.walls.as_ref()?, rule, &others, false)?];
+    let mut loops = vec![outline(
+        walls,
+        region.walls.as_ref()?,
+        rule,
+        &others,
+        false,
+    )?];
     for hole in &region.holes {
         loops.push(outline(walls, hole, rule, &others, true)?);
     }
@@ -288,6 +296,18 @@ pub fn entry(snapshot: &Snapshot, object: &Object) -> Option<Entry> {
     of_storey(snapshot, object.header.owner?, None)
         .into_iter()
         .find(|e| e.id == object.id)
+}
+
+/// The view setting that names the area scheme a plan view shows.
+pub const VIEW_SETTING: &str = "area_scheme";
+
+/// The area scheme the plan view `view` shows: `None` for a plan that shows rooms.
+#[must_use]
+pub fn of_view(snapshot: &Snapshot, view: ObjectId) -> Option<ObjectId> {
+    let id: ObjectId = crate::view_settings::of_view(snapshot, view, VIEW_SETTING)?
+        .parse()
+        .ok()?;
+    (spatial::type_of(snapshot, id).as_deref() == Some(AREA_SCHEME)).then_some(id)
 }
 
 /// The area schemes of the document, in identifier order.

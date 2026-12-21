@@ -724,3 +724,7 @@ ab-cmd-area-scheme-create-label = Alan şeması
 ab-cmd-area-scheme-create-description = Alan sınırları için bir kural adlandırır: brüt, aks veya net.
 ab-cmd-area-create-label = Alan
 ab-cmd-area-create-description = Her noktaya bir şemanın alanını koyar; dış hattı ve büyüklüğü çevresindeki duvarları ve ayırıcı çizgileri izler.
+ab-prompt-area-first = Alanın içinde bir nokta
+ab-prompt-area-next = Sonraki alan (şu ana kadar { $count })
+ab-cmd-area-plan-label = Alan planı
+ab-cmd-area-plan-description = Odalar yerine bir şemanın alanlarını gösteren bir plan görünümü oluşturur.

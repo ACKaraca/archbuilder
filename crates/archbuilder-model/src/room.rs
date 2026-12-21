@@ -20,8 +20,8 @@ use std::sync::Arc;
 use arc_base::{ObjectId, Tolerance};
 use arc_doc::{Object, Snapshot, Value};
 
-use crate::separation;
 use crate::floor::{self, Boundary, Face, WallRegion};
+use crate::separation;
 use crate::spatial;
 use crate::types::{self, ROOM, room};
 use crate::wall::Wall;

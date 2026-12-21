@@ -1,10 +1,10 @@
 //! The prompts of commands that take a list of plan points until Enter: room separation lines,
 //! mass outlines and boundary chains.
 
+use arc_base::Result;
 use arc_command::prompt::{
     Accept, KeywordOption, PointDims, Prompt, PromptInput, PromptMachine, PromptState, Step,
 };
-use arc_base::Result;
 use serde_json::{Map, Value as Json};
 
 /// A message of the catalog, named by identifier.
@@ -49,11 +49,7 @@ impl PromptMachine for PointsPrompts {
             }
         }
         let count = points.len();
-        let message = if count == 0 {
-            self.first
-        } else {
-            self.next
-        };
+        let message = if count == 0 { self.first } else { self.next };
         let mut prompt = Prompt::new(
             format!("point-{}", state.answers.len()),
             message,

@@ -600,8 +600,8 @@ pub(crate) fn paste_content(
         {
             continue;
         }
-        let name = types::text(&values, 0).unwrap_or_default();
-        let moved = crate::spaces::moved_values(&key, &values, name, &xf)?;
+        let name = crate::spaces::next_name(ctx, &key, storey)?;
+        let moved = crate::spaces::moved_values(&key, &values, &name, &xf)?;
         created.push(create(ctx, &key, Some(storey), moved)?);
     }
     // A component moves with the paste; its family type stays (the type must exist here).

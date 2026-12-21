@@ -725,3 +725,7 @@ ab-cmd-area-scheme-create-label = Area scheme
 ab-cmd-area-scheme-create-description = Names a rule for area boundaries: gross, center or net.
 ab-cmd-area-create-label = Area
 ab-cmd-area-create-description = Puts an area of a scheme at each point; its outline and size follow the walls and separation lines around it.
+ab-prompt-area-first = Point inside the area
+ab-prompt-area-next = Next area ({ $count } so far)
+ab-cmd-area-plan-label = Area plan
+ab-cmd-area-plan-description = Makes a plan view that shows the areas of a scheme instead of rooms.

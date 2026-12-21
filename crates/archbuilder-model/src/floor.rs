@@ -1425,8 +1425,7 @@ pub fn vertices_by(
                     return Ok(vec![p]);
                 }
                 let open = w0.thickness == 0.0 || w1.thickness == 0.0;
-                let base = Line::through(w0.start, w0.end)
-                    .zip(Line::through(w1.start, w1.end));
+                let base = Line::through(w0.start, w0.end).zip(Line::through(w1.start, w1.end));
                 match base.and_then(|(x, y)| junction(w0, w1, &x, &y)) {
                     Some(m) if open => Ok(vec![a.project(m), b.project(m)]),
                     _ => Err(WallsRefusal::Parallel),
