@@ -36,7 +36,7 @@ use crate::element_type::{Function, Layers, TypeKind, type_of};
 use crate::insert::{Insert, Kind, Role};
 use crate::types::{
     CEILING, COMPONENT, DOOR, ELEVATOR, FAMILY_INSERT, FLOOR, LEVEL, MODEL_VIEW, RAILING, RAMP,
-    ROOF, ROOM, SHAFT, STAIR, STOREY, VERTICAL_OPENING, WALL, WALL_OPENING, WINDOW,
+    ROOF, ROOF_EXTRUSION, ROOM, SHAFT, STAIR, STOREY, VERTICAL_OPENING, WALL, WALL_OPENING, WINDOW,
 };
 use crate::view::{Category, Detail, PlanView};
 use crate::wall::Wall;
@@ -277,6 +277,7 @@ impl PlanSource<'_> {
         out.extend(own(STAIR).iter().map(|o| o.id));
         out.extend(own(RAMP).iter().map(|o| o.id));
         out.extend(own(RAILING).iter().map(|o| o.id));
+        out.extend(own(ROOF_EXTRUSION).iter().map(|o| o.id));
         if let Some(level) = self.level_id {
             out.extend(
                 spatial::objects(s, STAIR)
@@ -936,6 +937,10 @@ impl PlanSource<'_> {
                 .ok()
                 .and_then(|d| d.solid_cut().ok())
                 .map(|(s, _)| self.body(Category::Roof, s, 0.62)),
+            ROOF_EXTRUSION => crate::roof_extrusion::Derived::of(self.snapshot, &object)
+                .ok()
+                .and_then(|d| d.solid().ok())
+                .map(|s| self.body(Category::Roof, s, 0.62)),
             CEILING => self.ceiling_object(&object),
             DOOR | WINDOW | WALL_OPENING | FAMILY_INSERT => self.insert_object(&object, detail),
             STAIR => self.stair_object(&object),
@@ -1055,6 +1060,7 @@ fn deps(snapshot: &Snapshot, view: &Arc<Object>, pass: Pass) -> Deps {
             STAIR,
             RAMP,
             RAILING,
+            ROOF_EXTRUSION,
             SHAFT,
             ELEVATOR,
             VERTICAL_OPENING,
