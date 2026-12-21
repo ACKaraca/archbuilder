@@ -47,6 +47,9 @@ fn container_of(key: &str) -> Option<&'static [&'static str]> {
         types::PLAN_VIEW => Some(&[STOREY]),
         types::ANNOTATION => Some(&[types::PLAN_VIEW]),
         types::SELECTION_SET
+        | types::VIEW_FILTER
+        | types::VIEW_TEMPLATE
+        | types::OBJECT_STYLE
         | types::SCHEDULE
         | types::VARIABLE
         | types::MATERIAL
@@ -143,6 +146,7 @@ fn check_object(candidate: &Snapshot, key: &str, object: &Arc<Object>, out: &mut
     if key == types::PLAN_VIEW {
         out.extend(crate::view::problem(object));
     }
+    out.extend(crate::graphics::problem(key, object));
     if key == types::MODEL_VIEW {
         out.extend(crate::model_view::problem(object));
     }

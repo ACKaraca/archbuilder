@@ -1975,7 +1975,13 @@ const ROOF_LABELS: [(&str, Message); 27] = [
 ];
 
 /// Labels of the fields and choices of model views (3D views, sections, elevations).
-const VIEW_LABELS: [(&str, Message); 26] = [
+const VIEW_LABELS: [(&str, Message); 27] = [
+    (
+        "view_template",
+        Message {
+            message_id: "ab-prop-view-template",
+        },
+    ),
     (
         "kind",
         Message {
@@ -2346,6 +2352,43 @@ struct Shown {
     read_only: Vec<String>,
 }
 
+/// The graphics rows of a view: the settings and lists are edited in the Visibility window and are
+/// not listed, the template is shown by name, and what the template sets is read-only.
+fn view_rows(
+    snapshot: &Snapshot,
+    object: &Object,
+    fields: &mut Vec<FieldDecl>,
+    values: &mut Vec<Option<Value>>,
+    read_only: &mut Vec<String>,
+) {
+    let template = fields
+        .iter()
+        .position(|f| f.name == "template")
+        .and_then(|at| match values.get(at) {
+            Some(Some(Value::Reference(id))) => spatial::get(snapshot, *id),
+            _ => None,
+        })
+        .and_then(|t| types::text(&t.values, 0).map(str::to_owned));
+    for name in ["settings", "template", "overrides", "filters"] {
+        if let Some(at) = fields.iter().position(|f| f.name == name) {
+            fields.remove(at);
+            if at < values.len() {
+                values.remove(at);
+            }
+        }
+    }
+    values.resize(fields.len(), None);
+    read_only.extend(
+        fields
+            .iter()
+            .filter(|f| archbuilder_model::graphics::controls(snapshot, object, &f.name))
+            .map(|f| f.name.clone()),
+    );
+    fields.push(text_field("view_template"));
+    values.push(Some(Value::String(template.unwrap_or_default())));
+    read_only.push("view_template".to_owned());
+}
+
 /// The elevation field of a storey, with the range of a level's elevation, so a value outside it is
 /// refused at the field with the range named.
 fn length_field() -> FieldDecl {
@@ -2373,15 +2416,6 @@ fn shown(
     let mut fields = decl.schema.fields.clone();
     let mut values = object.values.clone();
     let mut read_only = Vec::new();
-    // Named settings are written by the features that own them, not typed here.
-    if let Some(at) = archbuilder_model::view_settings::slot(key)
-        && at < fields.len()
-    {
-        fields.remove(at);
-        if at < values.len() {
-            values.remove(at);
-        }
-    }
     match key {
         // The hidden elements of a model view are counted by the view, not listed.
         types::MODEL_VIEW
@@ -3498,6 +3532,9 @@ fn shown(
     {
         fields.push(decl.clone());
         values.push(object.values.get(at).cloned().flatten());
+    }
+    if matches!(key, types::PLAN_VIEW | types::MODEL_VIEW) {
+        view_rows(snapshot, object, &mut fields, &mut values, &mut read_only);
     }
     Some(Shown {
         key: key.to_owned(),

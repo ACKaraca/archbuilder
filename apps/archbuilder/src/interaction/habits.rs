@@ -225,6 +225,7 @@ pub(super) fn typed_word(text: &str) -> Option<Intent> {
         "unhide" if rest.is_empty() => Intent::new(ui::RESET_VISIBILITY),
         "warnings" | "uyarilar" if rest.is_empty() => Intent::new(ui::WARNINGS),
         "materials" | "malzemeler" if rest.is_empty() => Intent::new(ui::MATERIALS),
+        "visibility" | "gorunurluk" if rest.is_empty() => Intent::new(ui::GRAPHICS),
         "snap" if rest.is_empty() => Intent::new(ui::SNAP),
         "repeat" if rest.is_empty() => Intent::new(ui::REPEAT),
         "cut" if rest.is_empty() => Intent::new(ui::CUT),
@@ -485,6 +486,9 @@ impl WallInteraction {
                             .map_or(ViewRequest::Extents, ViewRequest::Camera),
                     );
                 }
+                let (changed, styled) = crate::view_tint::refresh(&snapshot, None);
+                cx.ask_extraction(&changed);
+                self.habits.lists.hidden.extend(styled);
                 // The drawings are objects of their own (a storey's for its default view).
                 self.habits
                     .lists
@@ -1204,6 +1208,10 @@ impl WallInteraction {
             }
             menu::PROPERTIES => {
                 cx.ask_panel(crate::PROPERTIES);
+                Ok(())
+            }
+            ui::GRAPHICS => {
+                cx.ask_panel(crate::GRAPHICS);
                 Ok(())
             }
             ui::WARNINGS => {
