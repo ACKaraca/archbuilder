@@ -18,7 +18,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use arc_base::id::Identifier;
 use arc_base::{Cancel, Limits};
 use arc_io_common::loss::{Argument, LossItem, LossReport, Reason};
-use arc_io_ifc::write::{ElementKind, global_id};
+use arc_io_ifc::write::global_id;
 use arc_io_ifc::{Finding, Parameter, ReadOptions, WriteModel, read};
 
 use crate::error::reasons;
@@ -163,7 +163,7 @@ pub(crate) fn validate(
                     (&model.building.id, "IFCBUILDING"),
                 ])
                 .chain(model.storeys.iter().map(|s| (&s.id, "IFCBUILDINGSTOREY")))
-                .chain(model.elements.iter().map(|e| (&e.id, kind_of(e.kind))))
+                .chain(model.elements.iter().map(|e| (&e.id, e.kind.entity())))
                 .chain(model.grids.iter().map(|g| (&g.id, "IFCGRID")))
                 .chain(model.groups.iter().map(|g| (&g.id, "IFCGROUP")))
                 .chain(model.types.iter().map(|t| (&t.id, "IFCTYPEOBJECT")));
@@ -211,41 +211,12 @@ pub(crate) fn validate(
     Validation { valid, conformance }
 }
 
-fn kind_of(kind: ElementKind) -> &'static str {
-    match kind {
-        ElementKind::Wall => "IFCWALL",
-        ElementKind::Slab => "IFCSLAB",
-        ElementKind::Door => "IFCDOOR",
-        ElementKind::Window => "IFCWINDOW",
-        ElementKind::Opening => "IFCOPENINGELEMENT",
-        ElementKind::Roof => "IFCROOF",
-        ElementKind::Space => "IFCSPACE",
-        ElementKind::Covering => "IFCCOVERING",
-        ElementKind::Stair => "IFCSTAIR",
-        ElementKind::StairFlight => "IFCSTAIRFLIGHT",
-        ElementKind::Railing => "IFCRAILING",
-        ElementKind::Ramp => "IFCRAMP",
-        ElementKind::RampFlight => "IFCRAMPFLIGHT",
-        ElementKind::CurtainWall => "IFCCURTAINWALL",
-        ElementKind::Plate => "IFCPLATE",
-        ElementKind::Member => "IFCMEMBER",
-        ElementKind::TransportElement => "IFCTRANSPORTELEMENT",
-        ElementKind::PipeSegment => "IFCPIPESEGMENT",
-        ElementKind::Furniture => "IFCFURNITURE",
-        ElementKind::SanitaryTerminal => "IFCSANITARYTERMINAL",
-        ElementKind::LightFixture => "IFCLIGHTFIXTURE",
-        ElementKind::ElectricAppliance => "IFCELECTRICAPPLIANCE",
-        ElementKind::UnitaryEquipment => "IFCUNITARYEQUIPMENT",
-        ElementKind::Column => "IFCCOLUMN",
-        ElementKind::Beam => "IFCBEAM",
-        ElementKind::BuildingElementProxy => "IFCBUILDINGELEMENTPROXY",
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use arc_io_ifc::write::{Element, Spatial, Storey};
     use arc_io_ifc::{WriteOptions, write};
+
+    use arc_io_ifc::write::ElementKind;
 
     use super::*;
 
