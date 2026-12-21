@@ -1115,3 +1115,5 @@ ab-tool-area-plan-hint = Make a plan view of the areas
 ab-schedules-new-areas = Areas
 ab-schedule-col-scheme = Area scheme
 ab-schedule-col-usage = Use
+ab-tool-library = Library
+ab-tool-library-hint = Load the starter families

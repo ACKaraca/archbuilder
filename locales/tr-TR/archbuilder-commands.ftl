@@ -785,3 +785,5 @@ ab-prompt-area-first = Alanın içinde bir nokta
 ab-prompt-area-next = Sonraki alan (şu ana kadar { $count })
 ab-cmd-area-plan-label = Alan planı
 ab-cmd-area-plan-description = Odalar yerine bir şemanın alanlarını gösteren bir plan görünümü oluşturur.
+ab-cmd-family-library-label = Başlangıç kitaplığını yükle
+ab-cmd-family-library-description = Yerleşik aileleri yükler: mobilya, sağlık gereçleri, mutfak, kapı, pencere, bitki, otopark ve araçlar.

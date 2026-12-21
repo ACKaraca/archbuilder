@@ -786,3 +786,5 @@ ab-prompt-area-first = Point inside the area
 ab-prompt-area-next = Next area ({ $count } so far)
 ab-cmd-area-plan-label = Area plan
 ab-cmd-area-plan-description = Makes a plan view that shows the areas of a scheme instead of rooms.
+ab-cmd-family-library-label = Load starter library
+ab-cmd-family-library-description = Loads the built-in families: furniture, sanitary ware, kitchen, doors, windows, planting, parking and vehicles.

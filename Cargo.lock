@@ -363,6 +363,7 @@ dependencies = [
  "arc-base",
  "arc-command",
  "arc-doc",
+ "archbuilder-assist",
  "archbuilder-commands",
  "archbuilder-io",
  "archbuilder-model",

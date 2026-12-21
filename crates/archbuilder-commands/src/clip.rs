@@ -595,8 +595,8 @@ pub(crate) fn paste_content(
         }
         // An area needs its scheme, which a paste from another document does not have.
         if key == types::AREA
-            && !archbuilder_model::area::Area::from_values(&values)
-                .is_some_and(|a| spatial::get(ctx.snapshot(), a.scheme).is_some())
+            && archbuilder_model::area::Area::from_values(&values)
+                .is_none_or(|a| spatial::get(ctx.snapshot(), a.scheme).is_none())
         {
             continue;
         }
