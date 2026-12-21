@@ -5,6 +5,9 @@
 //! ([`Rules`]) and turns the plan into a list of ordinary document commands ([`steps::Step`]).
 //! [`run::run`] runs the list as one undo step. The same brief, seed and rule set give the same
 //! steps.
+//!
+//! [`provider`] speaks to a language model in one of two documented wire formats. No function in
+//! this crate panics.
 
 use arc_base::{Error, Result};
 
@@ -21,6 +24,7 @@ pub mod house;
 pub mod names;
 pub mod pair;
 pub mod plan;
+pub mod provider;
 pub mod rules;
 pub mod run;
 pub mod spine;

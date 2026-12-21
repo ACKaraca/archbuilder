@@ -275,13 +275,16 @@ fn query(ctx: &mut Context<'_>, p: QueryCoordinates) -> Result<CoordinateReading
 /// Every element the recenter command moves.
 fn movable(snapshot: &Snapshot) -> Vec<IdParam> {
     use types::{
-        CEILING, FLOOR, GRID, RAILING, RAMP, REFERENCE_PLANE, ROOF, ROOF_EXTRUSION, ROOM, SHAFT,
-        STAIR, VERTICAL_OPENING, WALL,
+        AREA, CEILING, COMPONENT, DORMER, ELEVATOR, FLOOR, FOREIGN_ELEMENT, GRID, RAILING, RAMP,
+        REFERENCE_PLANE, ROOF, ROOF_EXTRUSION, ROOM, SEPARATION, SHAFT, STAIR, VERTICAL_OPENING,
+        WALL,
     };
     [
         WALL,
         FLOOR,
         ROOM,
+        SEPARATION,
+        AREA,
         STAIR,
         RAMP,
         RAILING,
@@ -292,6 +295,10 @@ fn movable(snapshot: &Snapshot) -> Vec<IdParam> {
         ROOF_EXTRUSION,
         GRID,
         REFERENCE_PLANE,
+        ELEVATOR,
+        DORMER,
+        COMPONENT,
+        FOREIGN_ELEMENT,
     ]
     .into_iter()
     .flat_map(|key| spatial::objects(snapshot, key))
@@ -312,9 +319,20 @@ fn recenter(ctx: &mut Context<'_>, p: Recenter) -> Result<Recentered> {
     let ids = movable(&snapshot);
     let mut moved = 0;
     if !ids.is_empty() && (offset[0] != 0.0 || offset[1] != 0.0) {
+        // What a group generates moves with its instance: that is no direct edit of it.
+        let generated = crate::group::fingerprints(&snapshot, ids.iter().map(|IdParam(id)| *id));
         let set = crate::modify::gather(ctx, Some(ids))?;
         moved = set.len();
         crate::modify::transform_in_place(ctx, &set, &Xform::Translate(offset))?;
+        for instance in archbuilder_model::group::instances(&snapshot) {
+            for (name, d, v) in [
+                ("origin_x", offset[0], instance.origin[0]),
+                ("origin_y", offset[1], instance.origin[1]),
+            ] {
+                crate::modify::set_length(ctx, instance.id, name, v + d)?;
+            }
+        }
+        crate::group::accept_derived(ctx, &generated)?;
         // A work plane through three points is authored in internal coordinates too.
         for plane in spatial::objects(&snapshot, WORK_PLANE) {
             if Source::of_values(&plane.values) != Source::Points {

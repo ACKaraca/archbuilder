@@ -37,11 +37,14 @@ third_party = [
   "arc-view",
   "blake3",
   "fluent-bundle",
+  "rustls",
+  "rustls-native-certs",
   "schemars",
   "serde",
   "serde_json",
   "toml",
   "unic-langid",
+  "ureq",
 ]
 
 # Class of every workspace crate: layer(n), ffi(n), app, testkit or tool.

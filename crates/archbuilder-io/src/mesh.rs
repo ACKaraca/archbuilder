@@ -224,7 +224,9 @@ const BODY_KINDS: [&str; 15] = [
 
 /// The kinds that are not geometry, with what the report says of each: rooms are volumes of air,
 /// the others are drawing aids and lists.
-const BODYLESS: [&str; 6] = [
+const BODYLESS: [&str; 8] = [
+    types::SEPARATION,
+    types::AREA,
     types::ANNOTATION,
     ROOM,
     types::GRID,

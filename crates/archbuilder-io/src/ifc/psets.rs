@@ -3,7 +3,56 @@
 //! measure type (a positive length is greater than zero, a count is finite); a set with no
 //! property is not written.
 
+use arc_base::ObjectId;
+use arc_base::id::Identifier;
+use arc_doc::Snapshot;
 use arc_io_ifc::write::{Element, Measure, Property, PropertySet, PropertyValue};
+use archbuilder_model::phase::{self, Status};
+
+/// The `Status` of `PEnum_ElementStatus` of every element of a phased document: what it is when
+/// the work of the last phase is done. It goes into the element's common property set, or into one
+/// of its own when the element has none.
+pub(super) fn phase_status(snapshot: &Snapshot, elements: &mut [Element]) {
+    let phases = phase::all(snapshot);
+    let Some(last) = phases.len().checked_sub(1) else {
+        return;
+    };
+    // Without a setting, the phasing of a view is that of the last phase.
+    let Some(phasing) = phase::Phasing::of_values(snapshot, "", &[]) else {
+        return;
+    };
+    let items: Vec<String> = ["NEW", "EXISTING", "DEMOLISH", "TEMPORARY"]
+        .map(str::to_owned)
+        .to_vec();
+    for element in elements {
+        let id = ObjectId::from_u128(element.id);
+        let status = match phasing.status(snapshot, id) {
+            Some(Status::New) if last > 0 => "NEW",
+            Some(Status::Existing | Status::New) => "EXISTING",
+            Some(Status::Demolished | Status::Past) => "DEMOLISH",
+            Some(Status::Temporary) => "TEMPORARY",
+            Some(Status::Future) | None => continue,
+        };
+        let property = Property::new(
+            "Status",
+            PropertyValue::Enumerated {
+                enumeration: "PEnum_ElementStatus".to_owned(),
+                items: items.clone(),
+                values: vec![status.to_owned()],
+            },
+        );
+        match element
+            .property_sets
+            .iter_mut()
+            .find(|s| s.name.starts_with("Pset_") && s.name.ends_with("Common"))
+        {
+            Some(set) => set.properties.push(property),
+            None => element
+                .property_sets
+                .push(PropertySet::new("ArchBuilder_Phasing", vec![property])),
+        }
+    }
+}
 
 /// A measure property; `None` when `value` breaks the rule of `measure`.
 pub(super) fn measure(name: &str, measure: Measure, value: f64) -> Option<Property> {

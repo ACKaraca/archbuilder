@@ -55,6 +55,7 @@ macro_rules! coded {
 }
 
 pub mod annotation;
+pub mod area;
 pub mod ceiling;
 pub mod cleanup;
 pub mod coordinates;
@@ -70,6 +71,7 @@ pub mod family;
 pub mod floor;
 pub mod floor_edge;
 pub mod foreign;
+pub mod graphics;
 pub mod group;
 pub mod headroom;
 pub mod health;
@@ -80,6 +82,7 @@ pub mod model_view;
 pub mod names;
 pub mod opening;
 pub mod parameter;
+pub mod phase;
 pub mod pick;
 pub mod plan;
 pub mod quantity;
@@ -93,6 +96,7 @@ pub mod room_labels;
 pub mod schedule;
 pub mod section_datums;
 pub mod selection;
+pub mod separation;
 pub mod sheet;
 pub mod sheet_layout;
 pub mod sketch;
@@ -105,6 +109,7 @@ pub mod units;
 pub mod validate;
 pub mod variable;
 pub mod view;
+pub mod view_settings;
 pub mod wall;
 pub mod wall_shape;
 
@@ -165,6 +170,27 @@ pub mod defaults {
     #[must_use]
     pub fn names(language: &str) -> Names {
         if turkish(language) { TURKISH } else { ENGLISH }
+    }
+
+    /// The names of the two phases a project starts its phasing with: existing work and new
+    /// construction.
+    #[must_use]
+    pub fn phases(language: &str) -> [&'static str; 2] {
+        if turkish(language) {
+            ["Mevcut", "Yeni Yapım"]
+        } else {
+            ["Existing", "New Construction"]
+        }
+    }
+
+    /// The name of the phase numbered `n` in `language`: `Phase 3`, `Faz 3`.
+    #[must_use]
+    pub fn phase(language: &str, n: usize) -> String {
+        if turkish(language) {
+            format!("Faz {n}")
+        } else {
+            format!("Phase {n}")
+        }
     }
 
     /// The name of the 3D view numbered `n` in `language`: `3D View 2`, `3B Görünüm 2`.
@@ -387,6 +413,36 @@ pub mod defaults {
             format!("Ekstrüzyon çatı {n}")
         } else {
             format!("Extruded roof {n}")
+        }
+    }
+
+    /// The name of the separation line numbered `n` in `language`.
+    #[must_use]
+    pub fn separation(language: &str, n: usize) -> String {
+        if turkish(language) {
+            format!("Oda ayırıcı {n}")
+        } else {
+            format!("Room separator {n}")
+        }
+    }
+
+    /// The name of the area scheme made when there is none.
+    #[must_use]
+    pub fn area_scheme(language: &str) -> &'static str {
+        if turkish(language) {
+            "Brüt alan"
+        } else {
+            "Gross area"
+        }
+    }
+
+    /// The name of the area numbered `n` in `language`: `Area 2`, `Alan 2`.
+    #[must_use]
+    pub fn area(language: &str, n: usize) -> String {
+        if turkish(language) {
+            format!("Alan {n}")
+        } else {
+            format!("Area {n}")
         }
     }
 

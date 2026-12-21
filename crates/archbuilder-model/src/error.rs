@@ -549,6 +549,12 @@ pub mod codes {
         category: Category::InvalidInput,
         message_id: "ab-model-elevator-invalid",
     };
+    /// A room separation line is shorter than the least length.
+    pub const SEPARATION_SHORT: ErrorCode = ErrorCode {
+        code: "ab.model.separation_short",
+        category: Category::InvalidInput,
+        message_id: "ab-model-separation-short",
+    };
     /// A dormer's sizes are out of range.
     pub const DORMER_INVALID: ErrorCode = ErrorCode {
         code: "ab.model.dormer_invalid",
@@ -648,6 +654,13 @@ pub mod codes {
         code: "ab.model.view_range",
         category: Category::InvalidInput,
         message_id: "ab-model-view-range",
+    };
+    /// A view filter without a category or a rule that parses, an object style without a
+    /// category, or a color that is not `#rrggbb`.
+    pub const GRAPHICS_INVALID: ErrorCode = ErrorCode {
+        code: "ab.model.graphics_invalid",
+        category: Category::InvalidInput,
+        message_id: "ab-model-graphics-invalid",
     };
     /// A formula identifier is not an ASCII identifier, or is `true`, `false`, a function or a
     /// unit.

@@ -10,6 +10,7 @@
 //! One call is one transaction, one undo step.
 
 use arc_base::{Dimension, Error, ObjectId, Result};
+use arc_command::prompt::{Accept, PointDims, PromptSequence, PromptStep};
 use arc_command::{CommandSpec, Context, IdParam, QuantityParam, Registry};
 use archbuilder_model::elevator::{
     DEFAULT_CAR, DEFAULT_CLEARANCE, DEFAULT_DOOR_WIDTH, DEFAULT_OVERRUN, DEFAULT_PIT, Elevator,
@@ -180,16 +181,39 @@ struct Msg {
 /// # Errors
 /// `cmd.duplicate` when an identifier is already registered.
 pub fn register(registry: &mut Registry) -> Result<()> {
-    registry.register(CommandSpec::new(
-        ELEVATOR_CREATE,
-        Msg {
-            message_id: "ab-cmd-elevator-create-label",
-        }
-        .message_id,
-        Msg {
-            message_id: "ab-cmd-elevator-create-description",
-        }
-        .message_id,
-        |ctx: &mut Context<'_>, p: CreateElevator| create_elevator(ctx, p),
-    ))
+    let point = || Accept::Point {
+        dims: PointDims::Two,
+    };
+    let prompts = PromptSequence::new()
+        .step(PromptStep::new(
+            "center",
+            Msg {
+                message_id: "ab-prompt-elevator-center",
+            }
+            .message_id,
+            point(),
+        ))
+        .step(PromptStep::new(
+            "to",
+            Msg {
+                message_id: "ab-prompt-elevator-front",
+            }
+            .message_id,
+            point(),
+        ));
+    registry.register(
+        CommandSpec::new(
+            ELEVATOR_CREATE,
+            Msg {
+                message_id: "ab-cmd-elevator-create-label",
+            }
+            .message_id,
+            Msg {
+                message_id: "ab-cmd-elevator-create-description",
+            }
+            .message_id,
+            |ctx: &mut Context<'_>, p: CreateElevator| create_elevator(ctx, p),
+        )
+        .with_prompts(prompts),
+    )
 }
