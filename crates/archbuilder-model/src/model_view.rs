@@ -271,10 +271,13 @@ impl ModelView {
         out.push(Some(Value::Bool(self.crop)));
         out.push(self.bottom.map(length));
         out.push(self.top.map(length));
+        out.push(Some(Value::Bool(self.shows(Category::Component))));
+        // The named settings are not part of these values: writers leave them as they are.
+        out.push(None);
         out.extend(
             Category::ALL
                 .iter()
-                .filter(|c| **c >= Category::Component)
+                .filter(|c| **c > Category::Component)
                 .map(|c| Some(Value::Bool(self.shows(*c)))),
         );
         out
@@ -469,7 +472,7 @@ mod tests {
         let mut view = ModelView::new("3D 1", ViewKind::ThreeD);
         view.shown[Category::ALL.len() - 1] = false;
         let values = view.values();
-        assert_eq!(values.len(), crate::types::model_view::SHOW_COMPONENTS + 1);
+        assert_eq!(values.len(), crate::types::model_view::SHOW_ELECTRICAL + 1);
         assert_eq!(
             values[crate::types::model_view::SHOW_COMPONENTS],
             Some(Value::Bool(false))

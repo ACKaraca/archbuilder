@@ -449,7 +449,10 @@ impl PlanView {
         out.push(Some(crate::types::length(self.depth)));
         out.push(datum_views_value(&self.datum_views));
         out.push((self.north != North::Project).then(|| Value::Enum(self.north.code())));
-        out.extend(flags(plan_view::CATEGORY_COUNT..Category::ALL.len()));
+        out.extend(flags(plan_view::CATEGORY_COUNT..Category::Duct as usize));
+        // The named settings are not part of these values: writers leave them as they are.
+        out.push(None);
+        out.extend(flags(Category::Duct as usize..Category::ALL.len()));
         out
     }
 

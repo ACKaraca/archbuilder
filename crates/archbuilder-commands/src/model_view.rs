@@ -276,7 +276,7 @@ fn replace(ctx: &mut Context<'_>, id: ObjectId, view: &ModelView) -> Result<()> 
         .zip(&names)
         .zip(before.iter().map(Some).chain(std::iter::repeat(None)))
     {
-        if old.cloned().flatten() != value {
+        if name != "settings" && old.cloned().flatten() != value {
             txn.modify(id, arc_doc::FieldPath::new(name.as_str()), value)?;
         }
     }
