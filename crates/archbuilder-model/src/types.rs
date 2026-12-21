@@ -55,6 +55,19 @@ pub const SHEET_ITEM: &str = "archbuilder.sheet_item";
 /// project.
 pub const PUBLICATION: &str = "archbuilder.publication";
 
+/// The type key of a phase of work (see [`crate::phase`]), owned by the project.
+pub const PHASE: &str = "archbuilder.phase";
+
+/// Field positions of [`PHASE`].
+pub mod phase {
+    /// The name.
+    pub const NAME: usize = 0;
+    /// The place in the order of work, smaller first.
+    pub const SEQUENCE: usize = 1;
+    /// Whether new elements are created in the phase.
+    pub const CURRENT: usize = 2;
+}
+
 /// The type key of a selection set: a named list of elements, owned by the project.
 pub const SELECTION_SET: &str = "archbuilder.selection_set";
 
@@ -277,7 +290,8 @@ pub fn is_storey_element(key: &str) -> bool {
 }
 
 /// Every type key of the model, from the root down.
-pub const KEYS: [&str; 52] = [
+pub const KEYS: [&str; 53] = [
+    PHASE,
     SHEET,
     SHEET_VIEWPORT,
     SHEET_ITEM,
@@ -1963,6 +1977,7 @@ pub fn register(registry: &mut TypeRegistry) -> Result<()> {
         (SHEET_ITEM, sheet_item_fields()),
         (PUBLICATION, publication_fields()),
         (SELECTION_SET, selection_set_fields()),
+        (PHASE, phase_fields()),
         (SCHEDULE, crate::schedule::fields()),
         (VARIABLE, crate::variable::fields()),
         (FAMILY, family_fields()),
@@ -2016,6 +2031,12 @@ pub fn register(registry: &mut TypeRegistry) -> Result<()> {
         if PARAMETER_HOSTS.contains(&key) || TYPE_KEYS.contains(&key) {
             let field = crate::parameter::values_field(&fields);
             fields.push(field);
+        }
+        if PARAMETER_HOSTS.contains(&key) {
+            for name in ["phase_created", "phase_demolished"] {
+                let field = phase_ref(name, &fields);
+                fields.push(field);
+            }
         }
         let mut decl = declaration(key, fields)?;
         match key {
@@ -3123,6 +3144,31 @@ fn work_plane_ref(fields: &[FieldDecl]) -> FieldDecl {
         .since_minor(minor)
 }
 
+/// A reference of a physical element to a phase, appended after the latest field of `fields`;
+/// optional, so older files load unchanged. Deleting the phase clears it.
+fn phase_ref(name: &str, fields: &[FieldDecl]) -> FieldDecl {
+    let minor = fields.iter().map(|f| f.since_minor).max().unwrap_or(0) + 1;
+    let mut target = reference_to(PHASE);
+    target.rule.on_delete = OnDelete::Clear;
+    target.rule.cardinality = Cardinality::Optional;
+    FieldDecl::new(name, ValueType::Reference(target))
+        .optional()
+        .in_aspect("data")
+        .since_minor(minor)
+}
+
+fn phase_fields() -> Vec<FieldDecl> {
+    vec![
+        name_field("identity"),
+        FieldDecl::new("sequence", ValueType::I64)
+            .with_default(Value::I64(0))
+            .in_aspect("identity"),
+        FieldDecl::new("current", ValueType::Bool)
+            .with_default(Value::Bool(false))
+            .in_aspect("identity"),
+    ]
+}
+
 fn vertical_opening_fields() -> Vec<FieldDecl> {
     vec![
         name_field("identity"),
@@ -3999,9 +4045,11 @@ mod tests {
             // physical element or element type with its parameter values.
             let stored = usize::from(ON_WORK_PLANE.contains(&key));
             let values = usize::from(PARAMETER_HOSTS.contains(&key) || TYPE_KEYS.contains(&key));
+            // A physical element then names the phases it is created and demolished in.
+            let phases = 2 * usize::from(PARAMETER_HOSTS.contains(&key));
             assert_eq!(
                 decl.schema.fields.len(),
-                fields.len() + stored + values,
+                fields.len() + stored + values + phases,
                 "{key}"
             );
             if stored == 1 {
@@ -4009,7 +4057,7 @@ mod tests {
             }
             if values == 1 {
                 assert_eq!(
-                    decl.schema.fields.last().unwrap().name,
+                    decl.schema.fields[decl.schema.fields.len() - 1 - phases].name,
                     "parameters",
                     "{key}"
                 );

@@ -1371,10 +1371,12 @@ pub fn pin_refusal(
                 let free = pin_free(&key);
                 // Parameter values are data, not placement: a pinned element takes them.
                 let values = crate::parameter::field_at(base, &key);
+                let phases = crate::phase::slots(base, &key);
                 after.header.owner != before.header.owner
                     || (0..before.values.len().max(after.values.len())).any(|k| {
                         !free.contains(&k)
                             && Some(k) != values
+                            && !phases.contains(&Some(k))
                             && before.values.get(k) != after.values.get(k)
                     })
             }

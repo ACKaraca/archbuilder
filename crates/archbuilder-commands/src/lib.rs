@@ -54,6 +54,7 @@ pub mod model_view;
 pub mod modify;
 pub mod opening;
 pub mod parameter;
+pub mod phase;
 pub mod project;
 pub mod project_parameter;
 pub mod roof;
@@ -193,6 +194,7 @@ pub fn registry() -> Result<Registry> {
     element_type::register(&mut registry)?;
     curtain::register(&mut registry)?;
     view::register(&mut registry)?;
+    phase::register(&mut registry)?;
     annotation::register(&mut registry)?;
     model_view::register(&mut registry)?;
     selection::register(&mut registry)?;

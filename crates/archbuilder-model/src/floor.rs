@@ -1334,7 +1334,7 @@ pub fn storey_walls(snapshot: &Snapshot, storey: ObjectId) -> Vec<(ObjectId, Wal
 }
 
 /// The walls of `storey` that bound rooms: [`storey_walls`] without those whose type is not
-/// room-bounding.
+/// room-bounding and those a phase demolishes (rooms are those of the finished work).
 #[must_use]
 pub fn room_walls(snapshot: &Snapshot, storey: ObjectId) -> Vec<(ObjectId, Wall)> {
     use crate::element_type::{TypeKind, WallType, type_of};
@@ -1346,7 +1346,7 @@ pub fn room_walls(snapshot: &Snapshot, storey: ObjectId) -> Vec<(ObjectId, Wall)
     };
     storey_walls(snapshot, storey)
         .into_iter()
-        .filter(|(id, _)| bounding(*id))
+        .filter(|(id, _)| bounding(*id) && !crate::phase::is_demolished(snapshot, *id))
         .collect()
 }
 

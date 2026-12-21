@@ -1111,6 +1111,17 @@ definition shows at the view's detail level; the viewport draws the solids shown
 IFC export writes each family instance with the entity its family declares; a generic model or
 specialty equipment that declares none is listed in the loss report.
 
+## Phases
+
+A `Phase` record (`archbuilder.phase`, owned by the project) holds a name, its place in the order
+of work and the current flag. Every physical element carries two optional references,
+`phase_created` and `phase_demolished`; an unset creation means the first phase, and an element
+hosted by another never outlives its host. New elements take the current phase. A plan, section or
+elevation view holds its phase (`phase`, default the last) and filter (`phase.filter`: all,
+complete, existing, demolition, new) in its named view settings: existing work is drawn halftone,
+demolished work dashed without fill, and neither merges with new work. Rooms are bounded by the
+walls of the finished work. IFC export writes `Status` (`PEnum_ElementStatus`) for the last phase.
+
 ## Selection and modify commands
 
 Selection is the tab's transient state, never an undo step. A click selects, Shift adds, Ctrl toggles
