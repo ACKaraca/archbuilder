@@ -1,6 +1,139 @@
-//! Assistance for ArchBuilder, headless.
+//! Generative building design: from a brief to a building, headless.
+//!
+//! A [`Brief`] says what is wanted; every field may be left out. The planner lays out storeys as
+//! rectangular cells in integer millimetres ([`plan::Plan`]), checks them against a rule set
+//! ([`Rules`]) and turns the plan into a list of ordinary document commands ([`steps::Step`]).
+//! [`run::run`] runs the list as one undo step. The same brief, seed and rule set give the same
+//! steps.
 //!
 //! [`provider`] speaks to a language model in one of two documented wire formats. No function in
 //! this crate panics.
 
+use arc_base::{Error, Result};
+
+pub mod apartment;
+pub mod brief;
+pub mod catalog;
+pub mod check;
+pub mod core;
+pub mod docs;
+pub mod emit;
+pub mod error;
+pub mod geom;
+pub mod house;
+pub mod names;
+pub mod pair;
+pub mod plan;
 pub mod provider;
+pub mod rules;
+pub mod run;
+pub mod spine;
+pub mod stairs;
+pub mod steps;
+pub mod units;
+pub mod walls;
+
+pub use brief::{Brief, BuildingType, FullBrief};
+pub use emit::Target;
+pub use plan::Plan;
+pub use rules::Rules;
+
+/// Designs a building for `brief` with the rule set it names.
+///
+/// # Errors
+/// The errors of [`brief::complete`]; `ab.assist.no_layout` when nothing fits.
+pub fn plan(brief: &Brief) -> Result<Plan> {
+    let rules = Rules::named(brief.rules.as_deref().unwrap_or("default"))?;
+    plan_with(brief, &rules)
+}
+
+/// How many seeds are tried for a plan that keeps every rule.
+const TRIES: u64 = 12;
+
+/// Designs a building for `brief` with a given rule set. When the plan of the seed breaks a rule,
+/// the next seeds are tried; when none keeps all rules, the plan with the fewest errors is
+/// returned with its findings.
+///
+/// # Errors
+/// As [`plan`].
+pub fn plan_with(brief: &Brief, rules: &Rules) -> Result<Plan> {
+    let full = brief::complete(brief, rules)?;
+    let mut best: Option<(usize, Plan)> = None;
+    let mut refused = Error::new(error::codes::NO_LAYOUT);
+    for i in 0..TRIES {
+        let mut full = full.clone();
+        full.seed = full.seed.wrapping_add(i.wrapping_mul(7919));
+        match design(full, rules) {
+            Ok(plan) => {
+                let errors = plan
+                    .findings
+                    .iter()
+                    .filter(|f| f.severity == plan::Severity::Error)
+                    .count();
+                if errors == 0 {
+                    return Ok(plan);
+                }
+                if best.as_ref().is_none_or(|(n, _)| errors < *n) {
+                    best = Some((errors, plan));
+                }
+            }
+            Err(error) => refused = error,
+        }
+    }
+    best.map(|(_, plan)| plan).ok_or(refused)
+}
+
+/// Several designs for one brief, the best first: plans of different seeds that keep every rule
+/// and differ from each other.
+///
+/// # Errors
+/// As [`plan`], when no seed gives a plan.
+pub fn options(brief: &Brief, rules: &Rules, count: u32) -> Result<Vec<Plan>> {
+    let full = brief::complete(brief, rules)?;
+    let count = usize::try_from(count.clamp(1, 20)).unwrap_or(1);
+    let mut found: Vec<(f64, Plan)> = Vec::new();
+    for i in 0..u64::try_from(count).unwrap_or(1) * 4 {
+        let mut full = full.clone();
+        full.seed = full.seed.wrapping_add(i);
+        let Ok(plan) = design(full, rules) else {
+            continue;
+        };
+        let broken = plan
+            .findings
+            .iter()
+            .any(|f| f.severity == plan::Severity::Error);
+        if !broken && !found.iter().any(|(_, p)| p.buildings == plan.buildings) {
+            found.push((check::score(&plan).total, plan));
+        }
+    }
+    if found.is_empty() {
+        return plan_with(brief, rules).map(|p| vec![p]);
+    }
+    found.sort_by(|a, b| b.0.total_cmp(&a.0));
+    found.truncate(count);
+    Ok(found.into_iter().map(|(_, p)| p).collect())
+}
+
+/// The plan of one seed, checked and measured.
+fn design(full: FullBrief, rules: &Rules) -> Result<Plan> {
+    let mut rng = geom::Rng::new(full.seed);
+    let buildings = match full.building_type {
+        BuildingType::House => vec![house::house(&full, rules, &mut rng)?],
+        BuildingType::Apartment => vec![apartment::block(&full, rules, &mut rng)?],
+        _ => return Err(Error::new(error::codes::NO_LAYOUT)),
+    };
+    for building in &buildings {
+        plan::check_tiling(building)?;
+    }
+    let mut plan = Plan {
+        seed: full.seed,
+        rules: rules.id.clone(),
+        brief: full,
+        buildings,
+        metrics: plan::Metrics::default(),
+        findings: Vec::new(),
+    };
+    plan.metrics = check::metrics(&plan, rules);
+    plan.findings = check::check(&plan, rules);
+    Ok(plan)
+}

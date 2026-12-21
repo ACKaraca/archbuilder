@@ -76,6 +76,7 @@ ab-model-ceiling-range = The underside of the ceiling "{ $name }" leaves the hei
 ab-model-ceiling-range-element = The underside of the ceiling "{ $name }" would pass through "{ $over }" above it. Lower the ceiling or the slope.
 
 ab-model-view-range = The range of the plan view "{ $name }" is out of order: the view depth must not be above the bottom, the bottom must be below the cut height and the top above it.
+ab-model-graphics-invalid = "{ $name }" is not valid: a view filter names at least one category and has a rule that can be read, an object style names a category, and a color is written #rrggbb.
 ab-model-floor-edge-profile = The edge element "{ $name }" needs at least one floor edge and a profile that is a simple loop of at least three points.
 ab-model-floor-edge-orphan = The edge element "{ $name }" names { $count } edge(s) that its floor no longer has. Select the edges again or delete the element.
 ab-model-roof-extrusion-profile = The profile of the roof "{ $name }" needs at least two points, no segment of no length and every point within range.
@@ -144,3 +145,4 @@ ab-model-schedule-field-unknown = The schedule has no field "{ $field }". Choose
 ab-model-schedule-field-duplicate = The schedule shows the field "{ $field }" twice.
 ab-model-schedule-formula-invalid = The calculated field "{ $field }" must give a number, a text or a truth value.
 ab-model-schedule-too-large = The schedule has more fields or sort keys than a schedule can hold.
+ab-model-separation-short = A room separation line must be at least 5 cm long.

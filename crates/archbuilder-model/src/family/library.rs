@@ -1,0 +1,1423 @@
+//! The starter library: families built in code from plain dimensions, in the family's frame.
+//! The origin is the front-left floor corner, x runs along the width and y along the depth, so
+//! the side that goes against a wall is at y = Depth. Doors and windows follow the door
+//! template instead: x runs from 0 to Width, y is centered on the wall and z 0 is the sill.
+//!
+//! shortcut: the shapes are boxes and upright or level cylinders; richer forms (sweeps,
+//! revolves) can replace them later without changing a family identifier.
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use arc_base::id::Identifier;
+use arc_base::{ObjectId, Result, Unit};
+
+use super::def::{
+    Axis, Category, Definition, FormDef, FormKind, Header, Hosting, ParamDef, PlaneDef, PlaneRole,
+    ProfileDef, Role, Scope, TypeDef, Version, Vertex, Visibility, origin_key,
+};
+use super::package::{self, Published};
+use crate::expr::{DataType, Evaluated, Formula, Stored};
+
+/// The version of the library's families.
+pub const VERSION: Version = Version {
+    major: 1,
+    minor: 0,
+    patch: 0,
+};
+
+/// The categories the library is loaded by.
+pub const GROUPS: [&str; 8] = [
+    "furniture",
+    "sanitary",
+    "kitchen",
+    "door",
+    "window",
+    "planting",
+    "parking",
+    "vehicle",
+];
+
+/// The families: key, group, English name, Turkish name.
+pub const FAMILIES: [(&str, &str, &str, &str); 47] = [
+    ("bed_single", "furniture", "Single bed", "Tek kişilik yatak"),
+    (
+        "bed_double",
+        "furniture",
+        "Double bed",
+        "Çift kişilik yatak",
+    ),
+    ("nightstand", "furniture", "Nightstand", "Komodin"),
+    ("wardrobe", "furniture", "Wardrobe", "Gardırop"),
+    ("dresser", "furniture", "Dresser", "Şifonyer"),
+    ("desk", "furniture", "Desk", "Çalışma masası"),
+    ("office_chair", "furniture", "Office chair", "Ofis koltuğu"),
+    ("chair", "furniture", "Chair", "Sandalye"),
+    ("dining_table", "furniture", "Dining table", "Yemek masası"),
+    ("round_table", "furniture", "Round table", "Yuvarlak masa"),
+    ("sofa_two", "furniture", "Two-seat sofa", "İkili kanepe"),
+    ("sofa_three", "furniture", "Three-seat sofa", "Üçlü kanepe"),
+    ("armchair", "furniture", "Armchair", "Tekli koltuk"),
+    ("coffee_table", "furniture", "Coffee table", "Orta sehpa"),
+    ("tv_unit", "furniture", "TV unit", "Televizyon ünitesi"),
+    ("bookshelf", "furniture", "Bookshelf", "Kitaplık"),
+    ("wc", "sanitary", "Toilet", "Klozet"),
+    ("washbasin", "sanitary", "Washbasin", "Lavabo"),
+    ("vanity", "sanitary", "Vanity unit", "Lavabo dolabı"),
+    ("shower", "sanitary", "Shower", "Duş kabini"),
+    ("bathtub", "sanitary", "Bathtub", "Küvet"),
+    ("urinal", "sanitary", "Urinal", "Pisuar"),
+    ("base_cabinet", "kitchen", "Base cabinet", "Alt dolap"),
+    ("wall_cabinet", "kitchen", "Wall cabinet", "Üst dolap"),
+    ("sink_unit", "kitchen", "Sink unit", "Evye dolabı"),
+    ("cooker", "kitchen", "Cooker", "Ocaklı fırın"),
+    ("refrigerator", "kitchen", "Refrigerator", "Buzdolabı"),
+    ("dishwasher", "kitchen", "Dishwasher", "Bulaşık makinesi"),
+    (
+        "washing_machine",
+        "kitchen",
+        "Washing machine",
+        "Çamaşır makinesi",
+    ),
+    (
+        "kitchen_island",
+        "kitchen",
+        "Kitchen island",
+        "Mutfak adası",
+    ),
+    ("door_single", "door", "Single door", "Tek kanatlı kapı"),
+    ("door_double", "door", "Double door", "Çift kanatlı kapı"),
+    ("door_sliding", "door", "Sliding door", "Sürme kapı"),
+    ("window_fixed", "window", "Fixed window", "Sabit pencere"),
+    (
+        "window_casement",
+        "window",
+        "Casement window",
+        "Kanatlı pencere",
+    ),
+    ("window_tall", "window", "French window", "Balkon penceresi"),
+    (
+        "tree_broadleaf",
+        "planting",
+        "Broadleaf tree",
+        "Yapraklı ağaç",
+    ),
+    (
+        "tree_conifer",
+        "planting",
+        "Conifer tree",
+        "İğne yapraklı ağaç",
+    ),
+    ("shrub", "planting", "Shrub", "Çalı"),
+    ("planter", "planting", "Planter", "Saksılık"),
+    ("parking_bay", "parking", "Parking bay", "Otopark yeri"),
+    (
+        "parking_bay_accessible",
+        "parking",
+        "Accessible parking bay",
+        "Engelli otopark yeri",
+    ),
+    ("bench", "parking", "Bench", "Bank"),
+    ("bollard", "parking", "Bollard", "Sınır babası"),
+    ("car", "vehicle", "Car", "Otomobil"),
+    ("van", "vehicle", "Van", "Minibüs"),
+    ("bicycle", "vehicle", "Bicycle", "Bisiklet"),
+];
+
+/// The stable identifier of the family `key`, the same in every document and language.
+#[must_use]
+pub fn family_id(key: &str) -> ObjectId {
+    stable_id(key, "family")
+}
+
+fn stable_id(key: &str, part: &str) -> ObjectId {
+    let hash = blake3::hash(format!("archbuilder.library/{key}/{part}").as_bytes());
+    let mut bytes = [0_u8; 16];
+    bytes.copy_from_slice(&hash.as_bytes()[..16]);
+    ObjectId::from_u128(u128::from_be_bytes(bytes))
+}
+
+/// The parameters a size can depend on, by their position in a [`C`].
+const PARAMS: [(&str, &str); 3] = [
+    ("Width", "Genişlik"),
+    ("Depth", "Derinlik"),
+    ("Height", "Yükseklik"),
+];
+
+/// A coordinate: `k` times the parameter `p` plus `off` meters.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct C {
+    p: usize,
+    k: f64,
+    off: f64,
+}
+
+/// A literal coordinate.
+const fn l(off: f64) -> C {
+    C { p: 0, k: 0.0, off }
+}
+/// A share of the width plus an offset.
+const fn w(k: f64, off: f64) -> C {
+    C { p: 0, k, off }
+}
+/// A share of the depth plus an offset.
+const fn d(k: f64, off: f64) -> C {
+    C { p: 1, k, off }
+}
+/// A share of the height plus an offset.
+const fn h(k: f64, off: f64) -> C {
+    C { p: 2, k, off }
+}
+
+impl C {
+    fn shifted(self, by: f64) -> Self {
+        Self {
+            off: self.off + by,
+            ..self
+        }
+    }
+
+    fn mid(a: Self, b: Self) -> Self {
+        Self {
+            p: if a.k == 0.0 { b.p } else { a.p },
+            k: f64::midpoint(a.k, b.k),
+            off: f64::midpoint(a.off, b.off),
+        }
+    }
+}
+
+/// One solid or void: a box, or a cylinder along `axis` inside the box.
+#[derive(Debug, Clone, Copy)]
+struct Part {
+    round: bool,
+    axis: Axis,
+    x: (C, C),
+    y: (C, C),
+    z: (C, C),
+    /// A void that cuts the host wall.
+    cut: bool,
+}
+
+/// A box from `x`, `y` and `z` spans.
+const fn bx(x: (C, C), y: (C, C), z: (C, C)) -> Part {
+    Part {
+        round: false,
+        axis: Axis::Z,
+        x,
+        y,
+        z,
+        cut: false,
+    }
+}
+
+/// An upright cylinder in a square footprint.
+const fn disc(x: (C, C), y: (C, C), z: (C, C)) -> Part {
+    Part {
+        round: true,
+        axis: Axis::Z,
+        x,
+        y,
+        z,
+        cut: false,
+    }
+}
+
+/// A square span of the side `2r` about `at`.
+fn about(at: C, r: f64) -> (C, C) {
+    (at.shifted(-r), at.shifted(r))
+}
+
+/// Four legs of the side `side`, `inset` from the corners, up to `top`.
+fn legs(side: f64, inset: f64, top: C) -> Vec<Part> {
+    let xs = [
+        (l(inset), l(inset + side)),
+        (w(1.0, -inset - side), w(1.0, -inset)),
+    ];
+    let ys = [
+        (l(inset), l(inset + side)),
+        (d(1.0, -inset - side), d(1.0, -inset)),
+    ];
+    xs.iter()
+        .flat_map(|x| ys.iter().map(move |y| bx(*x, *y, (l(0.0), top))))
+        .collect()
+}
+
+/// The four walls of an open tray: `t` thick, over the footprint.
+fn walls(x: (C, C), y: (C, C), t: f64, z: (C, C)) -> [Part; 4] {
+    [
+        bx(x, (y.0, y.0.shifted(t)), z),
+        bx(x, (y.1.shifted(-t), y.1), z),
+        bx((x.0, x.0.shifted(t)), (y.0.shifted(t), y.1.shifted(-t)), z),
+        bx((x.1.shifted(-t), x.1), (y.0.shifted(t), y.1.shifted(-t)), z),
+    ]
+}
+
+/// The full width, depth and height.
+const FW: (C, C) = (l(0.0), w(1.0, 0.0));
+const FD: (C, C) = (l(0.0), d(1.0, 0.0));
+
+/// A cabinet: a carcass behind `doors` front panels, from `z0` to `z1`.
+fn cabinet(z0: C, z1: C, doors: u32) -> Vec<Part> {
+    let mut out = vec![bx(FW, (l(0.02), d(1.0, 0.0)), (z0, z1))];
+    let step = 1.0 / f64::from(doors);
+    for i in 0..doors {
+        let a = f64::from(i) * step;
+        out.push(bx(
+            (w(a, 0.003), w(a + step, -0.003)),
+            (l(0.0), l(0.02)),
+            (z0.shifted(0.005), z1.shifted(-0.005)),
+        ));
+    }
+    out
+}
+
+fn sofa(cushions: u32) -> Vec<Part> {
+    let mut out = legs(0.05, 0.03, l(0.1));
+    out.push(bx(FW, FD, (l(0.1), l(0.3))));
+    out.push(bx(FW, (d(1.0, -0.2), d(1.0, 0.0)), (l(0.3), h(1.0, 0.0))));
+    for x in [(l(0.0), l(0.18)), (w(1.0, -0.18), w(1.0, 0.0))] {
+        out.push(bx(x, (l(0.0), d(1.0, -0.2)), (l(0.3), l(0.62))));
+    }
+    // The seat between the arms, in equal cushions.
+    let step = 1.0 / f64::from(cushions);
+    for i in 0..cushions {
+        let a = f64::from(i) * step;
+        out.push(bx(
+            (
+                w(a, 0.18 - 0.36 * a + 0.005),
+                w(a + step, 0.18 - 0.36 * (a + step) - 0.005),
+            ),
+            (l(0.0), d(1.0, -0.2)),
+            (l(0.3), l(0.45)),
+        ));
+    }
+    out
+}
+
+fn bed(pillows: u32) -> Vec<Part> {
+    let mut out = legs(0.06, 0.02, l(0.15));
+    out.push(bx(FW, (l(0.0), d(1.0, -0.06)), (l(0.15), h(1.0, -0.2))));
+    out.push(bx(
+        (l(0.02), w(1.0, -0.02)),
+        (l(0.02), d(1.0, -0.06)),
+        (h(1.0, -0.2), h(1.0, 0.0)),
+    ));
+    out.push(bx(
+        FW,
+        (d(1.0, -0.06), d(1.0, 0.0)),
+        (l(0.15), h(1.0, 0.45)),
+    ));
+    let step = 1.0 / f64::from(pillows);
+    for i in 0..pillows {
+        let a = f64::from(i) * step;
+        out.push(bx(
+            (w(a, 0.1), w(a + step, -0.1)),
+            (d(1.0, -0.5), d(1.0, -0.12)),
+            (h(1.0, 0.0), h(1.0, 0.1)),
+        ));
+    }
+    out
+}
+
+fn chair(seat: f64) -> Vec<Part> {
+    let mut out = legs(0.04, 0.0, l(seat));
+    out.push(bx(FW, FD, (l(seat), l(0.47))));
+    for x in [(l(0.0), l(0.04)), (w(1.0, -0.04), w(1.0, 0.0))] {
+        out.push(bx(x, (d(1.0, -0.04), d(1.0, 0.0)), (l(0.47), h(1.0, 0.0))));
+    }
+    out.push(bx(
+        (l(0.04), w(1.0, -0.04)),
+        (d(1.0, -0.035), d(1.0, -0.01)),
+        (h(1.0, -0.25), h(1.0, -0.03)),
+    ));
+    out
+}
+
+fn table(top: f64, inset: f64) -> Vec<Part> {
+    let mut out = legs(0.06, inset, h(1.0, -top));
+    out.push(bx(FW, FD, (h(1.0, -top), h(1.0, 0.0))));
+    out
+}
+
+/// A tap at the back of a basin whose rim is at `rim`.
+fn tap(rim: C) -> [Part; 2] {
+    [
+        disc(
+            about(w(0.5, 0.0), 0.02),
+            (d(1.0, -0.08), d(1.0, -0.04)),
+            (rim, rim.shifted(0.18)),
+        ),
+        bx(
+            about(w(0.5, 0.0), 0.012),
+            (d(1.0, -0.2), d(1.0, -0.06)),
+            (rim.shifted(0.16), rim.shifted(0.18)),
+        ),
+    ]
+}
+
+/// The wheels of a vehicle: radius `r`, `t` wide, the axles `end` from both ends.
+fn wheels(r: f64, t: f64, end: f64) -> Vec<Part> {
+    let mut out = Vec::new();
+    for x in [(l(0.0), l(t)), (w(1.0, -t), w(1.0, 0.0))] {
+        for y in [
+            (l(end - r), l(end + r)),
+            (d(1.0, -end - r), d(1.0, -end + r)),
+        ] {
+            out.push(Part {
+                round: true,
+                axis: Axis::X,
+                x,
+                y,
+                z: (l(0.0), l(2.0 * r)),
+                cut: false,
+            });
+        }
+    }
+    out
+}
+
+/// The opening a door or window cuts in its wall, and its frame.
+fn opening(sill_frame: bool) -> Vec<Part> {
+    let mut cut = bx(FW, (l(-0.5), l(0.5)), (l(0.0), h(1.0, 0.0)));
+    cut.cut = true;
+    let y = (l(-0.05), l(0.05));
+    let mut out = vec![
+        cut,
+        bx((l(0.0), l(0.05)), y, (l(0.0), h(1.0, 0.0))),
+        bx((w(1.0, -0.05), w(1.0, 0.0)), y, (l(0.0), h(1.0, 0.0))),
+        bx((l(0.05), w(1.0, -0.05)), y, (h(1.0, -0.05), h(1.0, 0.0))),
+    ];
+    if sill_frame {
+        out.push(bx((l(0.05), w(1.0, -0.05)), y, (l(0.0), l(0.05))));
+    }
+    out
+}
+
+/// A pane of glass between `x`, from `z0` to `z1`.
+fn pane(x: (C, C), z: (C, C)) -> Part {
+    bx(x, (l(-0.01), l(0.01)), z)
+}
+
+/// One size of a family: the default, the least and the greatest.
+type Size = (f64, f64, f64);
+
+/// The sizes, types and parts of one family.
+struct Spec {
+    category: Category,
+    /// Width, depth, height; absent when no part depends on it.
+    sizes: [Option<Size>; 3],
+    /// Further types as (width, depth, height); the default sizes always make the first one.
+    types: &'static [[f64; 3]],
+    parts: Vec<Part>,
+}
+
+fn spec(category: Category, sizes: [Option<Size>; 3], parts: Vec<Part>) -> Spec {
+    Spec {
+        category,
+        sizes,
+        types: &[],
+        parts,
+    }
+}
+
+const fn s(default: f64, min: f64, max: f64) -> Option<Size> {
+    Some((default, min, max))
+}
+
+#[allow(
+    clippy::too_many_lines,
+    reason = "a table of families, one arm per family"
+)]
+fn of(key: &str) -> Option<Spec> {
+    use Category::{
+        Casework, Door, Furniture, GenericModel, PlumbingFixture, SpecialtyEquipment, Window,
+    };
+    let both = |w: Option<Size>, d: Option<Size>, h: Option<Size>| [w, d, h];
+    let out = match key {
+        "bed_single" => spec(
+            Furniture,
+            both(s(0.9, 0.8, 1.2), s(2.0, 1.9, 2.2), s(0.5, 0.4, 0.65)),
+            bed(1),
+        ),
+        "bed_double" => Spec {
+            types: &[[1.8, 2.0, 0.5]],
+            ..spec(
+                Furniture,
+                both(s(1.6, 1.4, 2.0), s(2.0, 1.9, 2.2), s(0.5, 0.4, 0.65)),
+                bed(2),
+            )
+        },
+        "nightstand" => {
+            let mut p = legs(0.03, 0.02, l(0.1));
+            p.extend(cabinet(l(0.1), h(1.0, 0.0), 1));
+            spec(
+                Furniture,
+                both(s(0.45, 0.35, 0.6), s(0.4, 0.3, 0.5), s(0.5, 0.4, 0.65)),
+                p,
+            )
+        }
+        "wardrobe" => Spec {
+            types: &[[1.8, 0.6, 2.1]],
+            ..spec(
+                Furniture,
+                both(s(1.2, 0.8, 2.4), s(0.6, 0.45, 0.7), s(2.1, 1.8, 2.6)),
+                cabinet(l(0.0), h(1.0, 0.0), 2),
+            )
+        },
+        "dresser" => {
+            let mut p = vec![bx(FW, (l(0.02), d(1.0, 0.0)), (l(0.0), h(1.0, 0.0)))];
+            for i in 0..3 {
+                let a = f64::from(i) / 3.0;
+                p.push(bx(
+                    (l(0.01), w(1.0, -0.01)),
+                    (l(0.0), l(0.02)),
+                    (h(a, 0.01), h(a + 1.0 / 3.0, -0.01)),
+                ));
+            }
+            spec(
+                Furniture,
+                both(s(1.0, 0.7, 1.6), s(0.45, 0.35, 0.6), s(0.8, 0.65, 1.2)),
+                p,
+            )
+        }
+        "desk" => Spec {
+            types: &[[1.6, 0.8, 0.75]],
+            ..spec(
+                Furniture,
+                both(s(1.4, 1.0, 2.0), s(0.7, 0.6, 0.9), s(0.75, 0.65, 0.85)),
+                vec![
+                    bx(FW, FD, (h(1.0, -0.03), h(1.0, 0.0))),
+                    bx((l(0.0), l(0.03)), FD, (l(0.0), h(1.0, -0.03))),
+                    bx((w(1.0, -0.43), w(1.0, -0.4)), FD, (l(0.0), h(1.0, -0.03))),
+                    bx(
+                        (w(1.0, -0.4), w(1.0, 0.0)),
+                        (l(0.02), d(1.0, 0.0)),
+                        (l(0.0), h(1.0, -0.03)),
+                    ),
+                    bx(
+                        (l(0.03), w(1.0, -0.43)),
+                        (d(1.0, -0.04), d(1.0, -0.02)),
+                        (h(1.0, -0.4), h(1.0, -0.03)),
+                    ),
+                ],
+            )
+        },
+        "office_chair" => spec(
+            Furniture,
+            both(s(0.6, 0.55, 0.7), s(0.6, 0.55, 0.7), s(1.05, 0.9, 1.25)),
+            vec![
+                disc(
+                    about(w(0.5, 0.0), 0.25),
+                    about(d(0.5, 0.0), 0.25),
+                    (l(0.0), l(0.06)),
+                ),
+                disc(
+                    about(w(0.5, 0.0), 0.04),
+                    about(d(0.5, 0.0), 0.04),
+                    (l(0.06), l(0.43)),
+                ),
+                bx(
+                    (l(0.06), w(1.0, -0.06)),
+                    (l(0.06), d(1.0, -0.06)),
+                    (l(0.43), l(0.51)),
+                ),
+                bx(
+                    about(w(0.5, 0.0), 0.03),
+                    (d(1.0, -0.07), d(1.0, -0.04)),
+                    (l(0.47), l(0.6)),
+                ),
+                bx(
+                    (l(0.08), w(1.0, -0.08)),
+                    (d(1.0, -0.08), d(1.0, -0.02)),
+                    (l(0.6), h(1.0, 0.0)),
+                ),
+            ],
+        ),
+        "chair" => spec(
+            Furniture,
+            both(s(0.45, 0.4, 0.55), s(0.5, 0.42, 0.6), s(0.9, 0.78, 1.1)),
+            chair(0.43),
+        ),
+        "dining_table" => Spec {
+            types: &[[2.0, 1.0, 0.75]],
+            ..spec(
+                Furniture,
+                both(s(1.6, 0.8, 3.0), s(0.9, 0.7, 1.2), s(0.75, 0.7, 0.8)),
+                table(0.04, 0.05),
+            )
+        },
+        "round_table" => spec(
+            Furniture,
+            both(s(1.1, 0.6, 1.8), None, s(0.75, 0.7, 0.8)),
+            vec![
+                disc(FW, FW, (h(1.0, -0.04), h(1.0, 0.0))),
+                disc(
+                    about(w(0.5, 0.0), 0.05),
+                    about(w(0.5, 0.0), 0.05),
+                    (l(0.03), h(1.0, -0.04)),
+                ),
+                disc(
+                    about(w(0.5, 0.0), 0.25),
+                    about(w(0.5, 0.0), 0.25),
+                    (l(0.0), l(0.03)),
+                ),
+            ],
+        ),
+        "sofa_two" => spec(
+            Furniture,
+            both(s(1.6, 1.4, 1.9), s(0.9, 0.8, 1.0), s(0.85, 0.75, 1.0)),
+            sofa(2),
+        ),
+        "sofa_three" => spec(
+            Furniture,
+            both(s(2.2, 1.9, 2.7), s(0.9, 0.8, 1.0), s(0.85, 0.75, 1.0)),
+            sofa(3),
+        ),
+        "armchair" => spec(
+            Furniture,
+            both(s(0.85, 0.7, 1.05), s(0.85, 0.75, 1.0), s(0.85, 0.75, 1.0)),
+            sofa(1),
+        ),
+        "coffee_table" => {
+            let mut p = table(0.035, 0.03);
+            p.push(bx(
+                (l(0.05), w(1.0, -0.05)),
+                (l(0.05), d(1.0, -0.05)),
+                (l(0.1), l(0.12)),
+            ));
+            spec(
+                Furniture,
+                both(s(1.1, 0.6, 1.5), s(0.6, 0.4, 0.9), s(0.4, 0.3, 0.5)),
+                p,
+            )
+        }
+        "tv_unit" => {
+            let mut p = legs(0.04, 0.03, l(0.1));
+            p.extend(cabinet(l(0.1), h(1.0, 0.0), 3));
+            spec(
+                Furniture,
+                both(s(1.6, 1.0, 2.6), s(0.4, 0.3, 0.55), s(0.5, 0.35, 0.7)),
+                p,
+            )
+        }
+        "bookshelf" => {
+            let mut p = vec![
+                bx((l(0.0), l(0.02)), FD, (l(0.0), h(1.0, 0.0))),
+                bx((w(1.0, -0.02), w(1.0, 0.0)), FD, (l(0.0), h(1.0, 0.0))),
+                bx(
+                    (l(0.02), w(1.0, -0.02)),
+                    (d(1.0, -0.01), d(1.0, 0.0)),
+                    (l(0.0), h(1.0, 0.0)),
+                ),
+            ];
+            for i in 0..=5 {
+                let a = f64::from(i) / 5.0;
+                p.push(bx(
+                    (l(0.02), w(1.0, -0.02)),
+                    (l(0.0), d(1.0, -0.01)),
+                    (h(a, -0.02 * a), h(a, 0.02 - 0.02 * a)),
+                ));
+            }
+            spec(
+                Furniture,
+                both(s(0.8, 0.5, 1.5), s(0.3, 0.22, 0.45), s(2.0, 1.0, 2.6)),
+                p,
+            )
+        }
+        "wc" => spec(
+            PlumbingFixture,
+            both(s(0.38, 0.34, 0.45), s(0.68, 0.6, 0.75), s(0.4, 0.38, 0.48)),
+            vec![
+                disc(FW, FW, (h(1.0, -0.12), h(1.0, 0.0))),
+                bx(
+                    FW,
+                    (w(0.5, 0.0), d(1.0, -0.18)),
+                    (h(1.0, -0.12), h(1.0, 0.0)),
+                ),
+                bx(
+                    (w(0.25, 0.0), w(0.75, 0.0)),
+                    (l(0.12), d(1.0, -0.08)),
+                    (l(0.0), h(1.0, -0.12)),
+                ),
+                bx(
+                    FW,
+                    (d(1.0, -0.18), d(1.0, 0.0)),
+                    (h(1.0, -0.05), h(1.0, 0.4)),
+                ),
+            ],
+        ),
+        "washbasin" => {
+            let z = (h(1.0, -0.12), h(1.0, 0.0));
+            let mut p = walls(FW, FD, 0.04, z).to_vec();
+            p.push(bx(FW, FD, (h(1.0, -0.16), h(1.0, -0.12))));
+            p.push(disc(
+                about(w(0.5, 0.0), 0.08),
+                about(d(0.6, 0.0), 0.08),
+                (l(0.0), h(1.0, -0.16)),
+            ));
+            p.extend(tap(h(1.0, 0.0)));
+            spec(
+                PlumbingFixture,
+                both(s(0.6, 0.45, 0.8), s(0.46, 0.4, 0.55), s(0.85, 0.75, 0.95)),
+                p,
+            )
+        }
+        "vanity" => {
+            let mut p = cabinet(l(0.1), h(1.0, -0.14), 2);
+            p.push(bx(FW, FD, (h(1.0, -0.14), h(1.0, -0.12))));
+            p.extend(walls(FW, FD, 0.06, (h(1.0, -0.12), h(1.0, 0.0))));
+            p.extend(tap(h(1.0, 0.0)));
+            p.push(bx(
+                (l(0.05), w(1.0, -0.05)),
+                (l(0.08), d(1.0, 0.0)),
+                (l(0.0), l(0.1)),
+            ));
+            Spec {
+                types: &[[1.2, 0.5, 0.85]],
+                ..spec(
+                    PlumbingFixture,
+                    both(s(0.9, 0.6, 1.6), s(0.5, 0.42, 0.6), s(0.85, 0.75, 0.95)),
+                    p,
+                )
+            }
+        }
+        "shower" => {
+            let mut p = vec![bx(FW, FD, (l(0.0), l(0.04)))];
+            p.extend(walls(FW, FD, 0.03, (l(0.04), l(0.08))));
+            p.push(bx(
+                (l(0.0), w(0.5, 0.0)),
+                (l(0.01), l(0.02)),
+                (l(0.08), h(1.0, 0.0)),
+            ));
+            p.push(bx(
+                (l(0.01), l(0.02)),
+                (l(0.03), d(1.0, -0.03)),
+                (l(0.08), h(1.0, 0.0)),
+            ));
+            p.push(disc(
+                about(w(0.5, 0.0), 0.015),
+                (d(1.0, -0.06), d(1.0, -0.03)),
+                (l(0.9), h(1.0, 0.0)),
+            ));
+            p.push(disc(
+                about(w(0.5, 0.0), 0.1),
+                (d(1.0, -0.23), d(1.0, -0.03)),
+                (h(1.0, 0.0), h(1.0, 0.03)),
+            ));
+            spec(
+                PlumbingFixture,
+                both(s(0.9, 0.8, 1.4), s(0.9, 0.8, 1.4), s(2.0, 1.8, 2.3)),
+                p,
+            )
+        }
+        "bathtub" => {
+            let mut p = vec![bx(FW, FD, (l(0.0), l(0.12)))];
+            p.extend(walls(FW, FD, 0.07, (l(0.12), h(1.0, 0.0))));
+            p.extend(tap(h(1.0, 0.0)));
+            spec(
+                PlumbingFixture,
+                both(s(1.7, 1.4, 2.0), s(0.75, 0.7, 0.9), s(0.55, 0.45, 0.65)),
+                p,
+            )
+        }
+        "urinal" => {
+            let mut p = vec![bx(
+                FW,
+                (d(1.0, -0.04), d(1.0, 0.0)),
+                (l(0.45), h(1.0, 0.45)),
+            )];
+            p.push(bx(FW, (l(0.0), d(1.0, -0.04)), (l(0.45), l(0.5))));
+            p.extend(walls(FW, (l(0.0), d(1.0, -0.04)), 0.03, (l(0.5), l(0.7))));
+            spec(
+                PlumbingFixture,
+                both(s(0.35, 0.3, 0.45), s(0.35, 0.3, 0.45), s(0.65, 0.5, 0.75)),
+                p,
+            )
+        }
+        "base_cabinet" => {
+            let mut p = cabinet(l(0.1), h(1.0, -0.04), 1);
+            p.push(bx(FW, (l(0.06), d(1.0, 0.0)), (l(0.0), l(0.1))));
+            p.push(bx(FW, FD, (h(1.0, -0.04), h(1.0, 0.0))));
+            Spec {
+                types: &[[0.4, 0.6, 0.9], [0.8, 0.6, 0.9]],
+                ..spec(
+                    Casework,
+                    both(s(0.6, 0.3, 1.2), s(0.6, 0.55, 0.7), s(0.9, 0.82, 0.95)),
+                    p,
+                )
+            }
+        }
+        "wall_cabinet" => Spec {
+            types: &[[0.8, 0.35, 0.7]],
+            ..spec(
+                Casework,
+                both(s(0.6, 0.3, 1.2), s(0.35, 0.28, 0.42), s(0.7, 0.4, 1.0)),
+                cabinet(l(1.45), h(1.0, 1.45), 1),
+            )
+        },
+        "sink_unit" => {
+            let mut p = cabinet(l(0.1), h(1.0, -0.2), 2);
+            p.push(bx(FW, (l(0.06), d(1.0, 0.0)), (l(0.0), l(0.1))));
+            let top = (h(1.0, -0.04), h(1.0, 0.0));
+            // The worktop around the basin, then the basin under it.
+            p.extend([
+                bx(FW, (l(0.0), l(0.08)), top),
+                bx(FW, (d(1.0, -0.12), d(1.0, 0.0)), top),
+                bx((l(0.0), l(0.08)), (l(0.08), d(1.0, -0.12)), top),
+                bx((w(1.0, -0.08), w(1.0, 0.0)), (l(0.08), d(1.0, -0.12)), top),
+            ]);
+            p.push(bx(
+                (l(0.08), w(1.0, -0.08)),
+                (l(0.08), d(1.0, -0.12)),
+                (h(1.0, -0.2), h(1.0, -0.18)),
+            ));
+            p.extend(walls(
+                (l(0.08), w(1.0, -0.08)),
+                (l(0.08), d(1.0, -0.12)),
+                0.01,
+                (h(1.0, -0.18), h(1.0, -0.04)),
+            ));
+            p.extend(tap(h(1.0, 0.0)));
+            spec(
+                Casework,
+                both(s(0.8, 0.6, 1.2), s(0.6, 0.55, 0.7), s(0.9, 0.82, 0.95)),
+                p,
+            )
+        }
+        "cooker" => {
+            let mut p = vec![
+                bx(FW, (l(0.03), d(1.0, 0.0)), (l(0.0), h(1.0, -0.02))),
+                bx(
+                    (l(0.04), w(1.0, -0.04)),
+                    (l(0.01), l(0.03)),
+                    (l(0.15), h(1.0, -0.2)),
+                ),
+                bx(
+                    (l(0.08), w(1.0, -0.08)),
+                    (l(-0.02), l(0.0)),
+                    (h(1.0, -0.17), h(1.0, -0.14)),
+                ),
+                bx(FW, FD, (h(1.0, -0.02), h(1.0, 0.0))),
+            ];
+            for x in [w(0.28, 0.0), w(0.72, 0.0)] {
+                for y in [d(0.3, 0.0), d(0.72, 0.0)] {
+                    p.push(disc(
+                        about(x, 0.08),
+                        about(y, 0.08),
+                        (h(1.0, 0.0), h(1.0, 0.012)),
+                    ));
+                }
+            }
+            spec(
+                SpecialtyEquipment,
+                both(s(0.6, 0.5, 0.9), s(0.6, 0.55, 0.7), s(0.9, 0.82, 0.95)),
+                p,
+            )
+        }
+        "refrigerator" => Spec {
+            types: &[[0.9, 0.7, 1.8]],
+            ..spec(
+                SpecialtyEquipment,
+                both(s(0.6, 0.55, 0.95), s(0.65, 0.55, 0.8), s(1.85, 1.4, 2.1)),
+                vec![
+                    bx(FW, (l(0.05), d(1.0, 0.0)), (l(0.0), h(1.0, 0.0))),
+                    bx(
+                        (l(0.005), w(1.0, -0.005)),
+                        (l(0.0), l(0.05)),
+                        (l(0.02), h(0.35, -0.005)),
+                    ),
+                    bx(
+                        (l(0.005), w(1.0, -0.005)),
+                        (l(0.0), l(0.05)),
+                        (h(0.35, 0.005), h(1.0, -0.01)),
+                    ),
+                    bx(
+                        (l(0.03), l(0.05)),
+                        (l(-0.03), l(0.0)),
+                        (h(0.35, 0.05), h(0.35, 0.45)),
+                    ),
+                    bx(
+                        (l(0.03), l(0.05)),
+                        (l(-0.03), l(0.0)),
+                        (h(0.35, -0.35), h(0.35, -0.05)),
+                    ),
+                ],
+            )
+        },
+        "dishwasher" => spec(
+            SpecialtyEquipment,
+            both(s(0.6, 0.45, 0.6), s(0.6, 0.55, 0.65), s(0.85, 0.8, 0.9)),
+            vec![
+                bx(FW, (l(0.02), d(1.0, 0.0)), (l(0.0), h(1.0, 0.0))),
+                bx(
+                    (l(0.004), w(1.0, -0.004)),
+                    (l(0.0), l(0.02)),
+                    (l(0.1), h(1.0, -0.12)),
+                ),
+                bx(
+                    (l(0.004), w(1.0, -0.004)),
+                    (l(0.0), l(0.02)),
+                    (h(1.0, -0.11), h(1.0, -0.005)),
+                ),
+                bx(
+                    (l(0.1), w(1.0, -0.1)),
+                    (l(-0.02), l(0.0)),
+                    (h(1.0, -0.17), h(1.0, -0.15)),
+                ),
+            ],
+        ),
+        "washing_machine" => spec(
+            SpecialtyEquipment,
+            both(s(0.6, 0.55, 0.65), s(0.6, 0.45, 0.65), s(0.85, 0.82, 0.9)),
+            vec![
+                bx(FW, (l(0.02), d(1.0, 0.0)), (l(0.0), h(1.0, 0.0))),
+                Part {
+                    axis: Axis::Y,
+                    ..disc(
+                        about(w(0.5, 0.0), 0.2),
+                        (l(0.0), l(0.02)),
+                        (l(0.18), l(0.58)),
+                    )
+                },
+                bx(
+                    (l(0.02), w(1.0, -0.02)),
+                    (l(0.0), l(0.02)),
+                    (h(1.0, -0.14), h(1.0, -0.02)),
+                ),
+            ],
+        ),
+        "kitchen_island" => spec(
+            Casework,
+            both(s(1.8, 1.2, 3.0), s(0.9, 0.7, 1.2), s(0.9, 0.82, 0.95)),
+            vec![
+                bx(
+                    (l(0.08), w(1.0, -0.08)),
+                    (l(0.08), d(1.0, -0.08)),
+                    (l(0.0), l(0.1)),
+                ),
+                bx(
+                    (l(0.02), w(1.0, -0.02)),
+                    (l(0.02), d(1.0, -0.25)),
+                    (l(0.1), h(1.0, -0.04)),
+                ),
+                bx(FW, FD, (h(1.0, -0.04), h(1.0, 0.0))),
+            ],
+        ),
+        "door_single" => {
+            let mut p = opening(false);
+            p.push(bx(
+                (l(0.05), w(1.0, -0.05)),
+                (l(-0.02), l(0.02)),
+                (l(0.0), h(1.0, -0.05)),
+            ));
+            p.push(bx(
+                (w(1.0, -0.14), w(1.0, -0.11)),
+                (l(-0.07), l(0.07)),
+                (l(1.0), l(1.03)),
+            ));
+            Spec {
+                types: &[[0.8, 0.0, 2.1], [1.0, 0.0, 2.1]],
+                ..spec(Door, both(s(0.9, 0.6, 1.2), None, s(2.1, 1.9, 2.6)), p)
+            }
+        }
+        "door_double" => {
+            let mut p = opening(false);
+            for x in [(l(0.05), w(0.5, -0.002)), (w(0.5, 0.002), w(1.0, -0.05))] {
+                p.push(bx(x, (l(-0.02), l(0.02)), (l(0.0), h(1.0, -0.05))));
+            }
+            for x in [about(w(0.5, -0.07), 0.015), about(w(0.5, 0.07), 0.015)] {
+                p.push(bx(x, (l(-0.07), l(0.07)), (l(1.0), l(1.03))));
+            }
+            Spec {
+                types: &[[1.4, 0.0, 2.1]],
+                ..spec(Door, both(s(1.6, 1.2, 2.4), None, s(2.1, 1.9, 2.8)), p)
+            }
+        }
+        "door_sliding" => {
+            let mut p = opening(true);
+            let z = (l(0.05), h(1.0, -0.05));
+            p.push(bx((l(0.05), w(0.5, 0.04)), (l(-0.035), l(-0.005)), z));
+            p.push(bx((w(0.5, -0.04), w(1.0, -0.05)), (l(0.005), l(0.035)), z));
+            Spec {
+                types: &[[2.4, 0.0, 2.2]],
+                ..spec(Door, both(s(1.8, 1.2, 3.6), None, s(2.2, 1.9, 2.8)), p)
+            }
+        }
+        "window_fixed" => {
+            let mut p = opening(true);
+            p.push(pane((l(0.05), w(1.0, -0.05)), (l(0.05), h(1.0, -0.05))));
+            Spec {
+                types: &[[0.6, 0.0, 0.6], [1.8, 0.0, 1.4]],
+                ..spec(Window, both(s(1.2, 0.3, 3.6), None, s(1.2, 0.3, 2.6)), p)
+            }
+        }
+        "window_casement" => {
+            let mut p = opening(true);
+            let z = (l(0.05), h(1.0, -0.05));
+            p.push(bx(about(w(0.5, 0.0), 0.025), (l(-0.04), l(0.04)), z));
+            p.push(pane((l(0.05), w(0.5, -0.025)), z));
+            p.push(pane((w(0.5, 0.025), w(1.0, -0.05)), z));
+            Spec {
+                types: &[[1.2, 0.0, 1.2], [1.8, 0.0, 1.4]],
+                ..spec(Window, both(s(1.5, 0.6, 2.8), None, s(1.3, 0.5, 2.2)), p)
+            }
+        }
+        "window_tall" => {
+            let mut p = opening(true);
+            p.push(bx(
+                (l(0.05), w(1.0, -0.05)),
+                (l(-0.04), l(0.04)),
+                (l(0.9), l(0.95)),
+            ));
+            p.push(pane((l(0.05), w(1.0, -0.05)), (l(0.05), l(0.9))));
+            p.push(pane((l(0.05), w(1.0, -0.05)), (l(0.95), h(1.0, -0.05))));
+            Spec {
+                types: &[[1.8, 0.0, 2.2]],
+                ..spec(Window, both(s(0.9, 0.6, 2.4), None, s(2.2, 1.8, 2.8)), p)
+            }
+        }
+        "tree_broadleaf" => {
+            let c = w(0.5, 0.0);
+            let crown = |k: f64, z0: C, z1: C| {
+                let x = (w(0.5 - k / 2.0, 0.0), w(0.5 + k / 2.0, 0.0));
+                disc(x, x, (z0, z1))
+            };
+            Spec {
+                types: &[[2.0, 0.0, 3.5], [5.0, 0.0, 8.0]],
+                ..spec(
+                    GenericModel,
+                    both(s(3.0, 1.5, 7.0), None, s(5.0, 3.0, 12.0)),
+                    vec![
+                        disc(about(c, 0.12), about(c, 0.12), (l(0.0), h(0.4, 0.0))),
+                        crown(0.7, h(0.4, 0.0), h(0.55, 0.0)),
+                        crown(1.0, h(0.55, 0.0), h(0.8, 0.0)),
+                        crown(0.6, h(0.8, 0.0), h(1.0, 0.0)),
+                    ],
+                )
+            }
+        }
+        "tree_conifer" => {
+            let c = w(0.5, 0.0);
+            let mut p = vec![disc(about(c, 0.1), about(c, 0.1), (l(0.0), h(0.15, 0.0)))];
+            for i in 0..5 {
+                let (a, k) = (f64::from(i), 1.0 - 0.19 * f64::from(i));
+                let x = (w(0.5 - k / 2.0, 0.0), w(0.5 + k / 2.0, 0.0));
+                p.push(disc(
+                    x,
+                    x,
+                    (h(0.15 + 0.17 * a, 0.0), h(0.15 + 0.17 * (a + 1.0), 0.0)),
+                ));
+            }
+            spec(
+                GenericModel,
+                both(s(2.0, 1.0, 4.0), None, s(5.0, 2.0, 12.0)),
+                p,
+            )
+        }
+        "shrub" => {
+            let crown = |k: f64, z0: f64, z1: f64| {
+                let x = (w(0.5 - k / 2.0, 0.0), w(0.5 + k / 2.0, 0.0));
+                disc(x, x, (h(z0, 0.0), h(z1, 0.0)))
+            };
+            spec(
+                GenericModel,
+                both(s(0.9, 0.4, 2.0), None, s(0.8, 0.3, 2.0)),
+                vec![
+                    crown(0.75, 0.0, 0.25),
+                    crown(1.0, 0.25, 0.7),
+                    crown(0.6, 0.7, 1.0),
+                ],
+            )
+        }
+        "planter" => {
+            let mut p = walls(FW, FD, 0.04, (l(0.0), h(1.0, 0.0))).to_vec();
+            p.push(bx(
+                (l(0.04), w(1.0, -0.04)),
+                (l(0.04), d(1.0, -0.04)),
+                (l(0.0), h(1.0, -0.05)),
+            ));
+            p.push(bx(
+                (l(0.08), w(1.0, -0.08)),
+                (l(0.08), d(1.0, -0.08)),
+                (h(1.0, -0.05), h(1.0, 0.25)),
+            ));
+            spec(
+                GenericModel,
+                both(s(1.0, 0.4, 2.5), s(0.4, 0.3, 0.8), s(0.45, 0.3, 0.8)),
+                p,
+            )
+        }
+        "parking_bay" | "parking_bay_accessible" => {
+            let z = (l(0.0), l(0.005));
+            let mut p = vec![
+                bx((l(0.0), l(0.1)), FD, z),
+                bx((w(1.0, -0.1), w(1.0, 0.0)), FD, z),
+                bx((l(0.1), w(1.0, -0.1)), (d(1.0, -0.1), d(1.0, 0.0)), z),
+            ];
+            let accessible = key == "parking_bay_accessible";
+            if accessible {
+                p.push(bx((w(1.0, -1.2), w(1.0, -1.1)), (l(0.0), d(1.0, -0.1)), z));
+            }
+            let width = if accessible {
+                s(3.6, 3.3, 4.2)
+            } else {
+                s(2.5, 2.3, 3.0)
+            };
+            spec(SpecialtyEquipment, both(width, s(5.0, 4.5, 6.0), None), p)
+        }
+        "bench" => {
+            let mut p = vec![
+                bx(
+                    (l(0.08), l(0.16)),
+                    (l(0.05), d(1.0, -0.05)),
+                    (l(0.0), l(0.42)),
+                ),
+                bx(
+                    (w(1.0, -0.16), w(1.0, -0.08)),
+                    (l(0.05), d(1.0, -0.05)),
+                    (l(0.0), l(0.42)),
+                ),
+            ];
+            for i in 0..3 {
+                let a = f64::from(i) * 0.28;
+                p.push(bx(FW, (d(a, 0.0), d(a + 0.24, 0.0)), (l(0.42), l(0.46))));
+            }
+            for x in [(l(0.08), l(0.16)), (w(1.0, -0.16), w(1.0, -0.08))] {
+                p.push(bx(
+                    x,
+                    (d(1.0, -0.09), d(1.0, -0.05)),
+                    (l(0.46), h(1.0, -0.05)),
+                ));
+            }
+            p.push(bx(
+                FW,
+                (d(1.0, -0.05), d(1.0, -0.01)),
+                (h(1.0, -0.3), h(1.0, 0.0)),
+            ));
+            spec(
+                Furniture,
+                both(s(1.6, 1.0, 2.4), s(0.6, 0.5, 0.7), s(0.85, 0.75, 1.0)),
+                p,
+            )
+        }
+        "bollard" => spec(
+            SpecialtyEquipment,
+            both(s(0.15, 0.08, 0.4), None, s(0.9, 0.5, 1.2)),
+            vec![
+                disc(FW, FW, (l(0.0), h(1.0, -0.05))),
+                disc(
+                    (w(0.15, 0.0), w(0.85, 0.0)),
+                    (w(0.15, 0.0), w(0.85, 0.0)),
+                    (h(1.0, -0.05), h(1.0, 0.0)),
+                ),
+            ],
+        ),
+        "car" => {
+            let mut p = wheels(0.32, 0.22, 0.85);
+            p.push(bx(
+                (l(0.05), w(1.0, -0.05)),
+                (l(1.2), d(1.0, -1.2)),
+                (l(0.25), l(0.65)),
+            ));
+            p.push(bx((l(0.02), w(1.0, -0.02)), FD, (l(0.65), h(0.6, 0.0))));
+            p.push(bx(
+                (l(0.12), w(1.0, -0.12)),
+                (d(0.22, 0.0), d(0.72, 0.0)),
+                (h(0.6, 0.0), h(1.0, 0.0)),
+            ));
+            spec(
+                GenericModel,
+                both(s(1.8, 1.6, 2.0), s(4.5, 3.6, 5.2), s(1.5, 1.35, 1.9)),
+                p,
+            )
+        }
+        "van" => {
+            let mut p = wheels(0.34, 0.24, 1.0);
+            p.push(bx(
+                (l(0.05), w(1.0, -0.05)),
+                (l(1.4), d(1.0, -1.4)),
+                (l(0.3), l(0.7)),
+            ));
+            p.push(bx(
+                (l(0.02), w(1.0, -0.02)),
+                (l(0.0), d(0.8, 0.0)),
+                (l(0.7), h(1.0, 0.0)),
+            ));
+            p.push(bx(
+                (l(0.02), w(1.0, -0.02)),
+                (d(0.8, 0.0), d(1.0, 0.0)),
+                (l(0.7), h(0.6, 0.0)),
+            ));
+            spec(
+                GenericModel,
+                both(s(2.0, 1.8, 2.2), s(5.2, 4.5, 6.5), s(2.2, 1.9, 2.8)),
+                p,
+            )
+        }
+        "bicycle" => {
+            let c = w(0.5, 0.0);
+            let wheel = |y: (C, C)| Part {
+                axis: Axis::X,
+                ..disc(about(c, 0.02), y, (l(0.0), l(0.66)))
+            };
+            spec(
+                GenericModel,
+                both(s(0.6, 0.45, 0.75), s(1.75, 1.5, 1.95), s(1.05, 0.9, 1.2)),
+                vec![
+                    wheel((l(0.0), l(0.66))),
+                    wheel((d(1.0, -0.66), d(1.0, 0.0))),
+                    bx(about(c, 0.02), (l(0.33), d(1.0, -0.33)), (l(0.66), l(0.7))),
+                    bx(
+                        about(c, 0.02),
+                        (d(0.38, 0.0), d(0.38, 0.04)),
+                        (l(0.7), h(0.85, 0.0)),
+                    ),
+                    bx(
+                        about(c, 0.06),
+                        (d(0.3, 0.0), d(0.45, 0.0)),
+                        (h(0.85, 0.0), h(0.9, 0.0)),
+                    ),
+                    bx(
+                        about(c, 0.02),
+                        (d(1.0, -0.37), d(1.0, -0.33)),
+                        (l(0.7), h(1.0, -0.03)),
+                    ),
+                    bx(
+                        FW,
+                        (d(1.0, -0.37), d(1.0, -0.33)),
+                        (h(1.0, -0.03), h(1.0, 0.0)),
+                    ),
+                ],
+            )
+        }
+        _ => return None,
+    };
+    Some(out)
+}
+
+/// The formula text of a coordinate that depends on a parameter.
+fn formula_text(c: C) -> String {
+    let name = PARAMS[c.p].0;
+    let mut out = if (c.k - 1.0).abs() < 1e-12 {
+        name.to_owned()
+    } else {
+        format!("{name} * {}", number(c.k))
+    };
+    if c.off.abs() >= 1e-9 {
+        out.push_str(if c.off < 0.0 { " - " } else { " + " });
+        out.push_str(&number(c.off.abs()));
+    }
+    out
+}
+
+/// A number without binary noise, to a micrometer.
+fn number(v: f64) -> String {
+    let text = format!("{v:.6}");
+    text.trim_end_matches('0').trim_end_matches('.').to_owned()
+}
+
+fn stored(c: C) -> Result<Stored> {
+    Ok(if c.k == 0.0 {
+        Stored::Literal(Evaluated::Number(c.off))
+    } else {
+        Stored::Formula(Formula::new(&formula_text(c), Unit::by_symbol("m").ok())?)
+    })
+}
+
+/// The planes of a definition, one for each distinct coordinate along each axis.
+#[derive(Default)]
+struct Planes {
+    list: Vec<PlaneDef>,
+    keys: BTreeMap<(u32, String), String>,
+}
+
+impl Planes {
+    fn key(&mut self, axis: Axis, c: C) -> Result<String> {
+        if c.k == 0.0 && c.off.abs() < 1e-9 {
+            return Ok(origin_key(axis).to_owned());
+        }
+        let text = if c.k == 0.0 {
+            number(c.off)
+        } else {
+            formula_text(c)
+        };
+        let at = (axis.code(), text);
+        if let Some(key) = self.keys.get(&at) {
+            return Ok(key.clone());
+        }
+        let key = format!("p{:03}", self.list.len());
+        self.list.push(PlaneDef {
+            key: key.clone(),
+            name: key.clone(),
+            axis,
+            offset: stored(c)?,
+            role: PlaneRole::None,
+            strong: true,
+        });
+        self.keys.insert(at, key.clone());
+        Ok(key)
+    }
+}
+
+fn length_name(at: usize, turkish: bool) -> &'static str {
+    if turkish { PARAMS[at].1 } else { PARAMS[at].0 }
+}
+
+/// The planes, profiles and forms of the parts.
+fn shapes(parts: &[Part]) -> Result<(Vec<PlaneDef>, Vec<ProfileDef>, Vec<FormDef>)> {
+    let mut planes = Planes::default();
+    let mut profiles = Vec::new();
+    let mut forms = Vec::new();
+    for (n, part) in parts.iter().enumerate() {
+        let span = |axis: Axis| match axis {
+            Axis::X => part.x,
+            Axis::Y => part.y,
+            Axis::Z => part.z,
+        };
+        let (u, v) = part.axis.plane_axes();
+        let (us, vs) = (span(u), span(v));
+        let bulge = part
+            .round
+            .then(|| Stored::Literal(Evaluated::Number(std::f64::consts::FRAC_PI_8.tan())));
+        // Counter-clockwise: the corners of a box, or the four quarter points of a circle.
+        let points = if part.round {
+            let (mu, mv) = (C::mid(us.0, us.1), C::mid(vs.0, vs.1));
+            [(mu, vs.0), (us.1, mv), (mu, vs.1), (us.0, mv)]
+        } else {
+            [(us.0, vs.0), (us.1, vs.0), (us.1, vs.1), (us.0, vs.1)]
+        };
+        let mut vertices = Vec::new();
+        for (a, b) in points {
+            vertices.push(Vertex {
+                u: Some(planes.key(u, a)?),
+                du: None,
+                v: Some(planes.key(v, b)?),
+                dv: None,
+                bulge: bulge.clone(),
+            });
+        }
+        let profile = format!("o{n:03}");
+        profiles.push(ProfileDef {
+            key: profile.clone(),
+            axis: part.axis,
+            open: false,
+            vertices,
+        });
+        let along = span(part.axis);
+        forms.push(FormDef {
+            key: format!("f{n:03}"),
+            kind: if part.cut {
+                FormKind::Void
+            } else {
+                FormKind::Solid
+            },
+            profile,
+            from: planes.key(part.axis, along.0)?,
+            to: Some(planes.key(part.axis, along.1)?),
+            depth: None,
+            material: "body".to_owned(),
+            subcategory: String::new(),
+            visibility: Visibility::default(),
+            cut_host: part.cut,
+        });
+    }
+    Ok((planes.list, profiles, forms))
+}
+
+/// The definition of the family `key`, named in Turkish or in English; `None` for an unknown key.
+///
+/// # Errors
+/// A formula of the table that does not parse (the library's test evaluates every family).
+pub fn definition(key: &str, turkish: bool) -> Result<Option<Definition>> {
+    let (Some((_, group, en, tr)), Some(spec)) =
+        (FAMILIES.into_iter().find(|f| f.0 == key), of(key))
+    else {
+        return Ok(None);
+    };
+    let hosted = matches!(group, "door" | "window");
+    let proxy = matches!(group, "planting" | "vehicle")
+        || matches!(key, "parking_bay" | "parking_bay_accessible" | "bollard");
+    let header = Header {
+        id: family_id(key),
+        version: VERSION,
+        name: if turkish { tr } else { en }.to_owned(),
+        category: spec.category,
+        hosting: if hosted { Hosting::Wall } else { Hosting::None },
+        flags: BTreeSet::new(),
+        ifc_entity: if proxy {
+            "IfcBuildingElementProxy".to_owned()
+        } else {
+            String::new()
+        },
+        ifc_type: String::new(),
+        functions: (1, 0),
+        source: "ArchBuilder starter".to_owned(),
+        license: "Apache-2.0".to_owned(),
+    };
+    let mut parameters = Vec::new();
+    for (at, size) in spec.sizes.iter().enumerate() {
+        let Some((default, minimum, maximum)) = *size else {
+            continue;
+        };
+        parameters.push(ParamDef {
+            id: stable_id(key, PARAMS[at].0),
+            key: PARAMS[at].0.to_owned(),
+            name: length_name(at, turkish).to_owned(),
+            data: DataType::Length,
+            scope: Scope::Type,
+            role: Role::Driving,
+            group: if turkish { "Boyutlar" } else { "Dimensions" }.to_owned(),
+            order: i64::try_from(at).unwrap_or(0),
+            default: Some(Stored::Literal(Evaluated::Number(default))),
+            minimum: Some(minimum),
+            maximum: Some(maximum),
+            allowed: Vec::new(),
+        });
+    }
+    let first = [0, 1, 2].map(|i| spec.sizes[i].map_or(0.0, |s| s.0));
+    let mut types = Vec::new();
+    for sizes in std::iter::once(&first).chain(spec.types) {
+        let used: Vec<usize> = (0..3).filter(|i| spec.sizes[*i].is_some()).collect();
+        let name = used
+            .iter()
+            .map(|i| format!("{:04.0}", sizes[*i] * 1000.0))
+            .collect::<Vec<_>>()
+            .join("x");
+        types.push(TypeDef {
+            id: stable_id(key, &name),
+            values: used
+                .iter()
+                .map(|i| {
+                    (
+                        PARAMS[*i].0.to_owned(),
+                        Stored::Literal(Evaluated::Number(sizes[*i])),
+                    )
+                })
+                .collect(),
+            name,
+        });
+    }
+    let (planes, profiles, forms) = shapes(&spec.parts)?;
+    Ok(Some(Definition {
+        header,
+        parameters,
+        types,
+        planes,
+        profiles,
+        forms,
+        symbols: Vec::new(),
+        tables: Vec::new(),
+        arrays: Vec::new(),
+        nested: Vec::new(),
+        tests: Vec::new(),
+    }))
+}
+
+/// The published family `key`, ready to load; `None` for an unknown key.
+///
+/// # Errors
+/// The errors of [`definition`] and of publishing it.
+pub fn published(key: &str, turkish: bool) -> Result<Option<Published>> {
+    definition(key, turkish)?
+        .map(|d| package::publish(&d, None, VERSION))
+        .transpose()
+}

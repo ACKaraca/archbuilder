@@ -76,6 +76,7 @@ ab-model-ceiling-range = "{ $name }" tavanının alt yüzü katın yüksekliğin
 ab-model-ceiling-range-element = "{ $name }" tavanının alt yüzü üstündeki "{ $over }" öğesinin içinden geçiyor. Tavanı ya da eğimi alçaltın.
 
 ab-model-view-range = "{ $name }" plan görünümünün aralığı sırasız: görünüm derinliği alt sınırın üzerinde olamaz, alt sınır kesme yüksekliğinin altında, üst sınır ise üzerinde olmalıdır.
+ab-model-graphics-invalid = "{ $name }" geçersiz: görünüm filtresi en az bir kategori ve okunabilir bir kural içerir, nesne stili bir kategori adlandırır, renk #rrggbb biçiminde yazılır.
 ab-model-floor-edge-profile = "{ $name }" kenar elemanı için en az bir döşeme kenarı ve en az üç noktalı, kendini kesmeyen bir profil gerekir.
 ab-model-floor-edge-orphan = "{ $name }" kenar elemanı, döşemesinde artık bulunmayan { $count } kenarı adlandırıyor. Kenarları yeniden seçin ya da elemanı silin.
 ab-model-roof-extrusion-profile = "{ $name }" çatısının profili en az iki nokta, sıfır uzunlukta segment içermeyen ve her noktası sınırlar içinde olmalı.
@@ -144,3 +145,4 @@ ab-model-schedule-field-unknown = Çizelgede "{ $field }" alanı yok. Kategorisi
 ab-model-schedule-field-duplicate = Çizelge "{ $field }" alanını iki kez gösteriyor.
 ab-model-schedule-formula-invalid = Hesaplanan "{ $field }" alanı bir sayı, bir metin veya bir doğruluk değeri vermelidir.
 ab-model-schedule-too-large = Çizelgede bir çizelgenin taşıyabileceğinden çok alan veya sıralama anahtarı var.
+ab-model-separation-short = Oda ayırıcı çizgi en az 5 cm uzunluğunda olmalıdır.

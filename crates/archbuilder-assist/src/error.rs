@@ -1,0 +1,61 @@
+//! The error codes owned by `archbuilder-assist`. Messages are in
+//! `locales/en-US/archbuilder-assist.ftl`.
+
+/// The error codes owned by `archbuilder-assist`.
+pub mod codes {
+    use arc_base::{Category, ErrorCode};
+
+    /// A value of the brief is outside its range.
+    pub const BRIEF_INVALID: ErrorCode = ErrorCode {
+        code: "ab.assist.brief_invalid",
+        category: Category::InvalidInput,
+        message_id: "ab-assist-brief-invalid",
+    };
+    /// The brief names a rule set that does not exist.
+    pub const RULES_UNKNOWN: ErrorCode = ErrorCode {
+        code: "ab.assist.rules_unknown",
+        category: Category::NotFound,
+        message_id: "ab-assist-rules-unknown",
+    };
+    /// A rule set file cannot be read.
+    pub const RULES_INVALID: ErrorCode = ErrorCode {
+        code: "ab.assist.rules_invalid",
+        category: Category::InvalidInput,
+        message_id: "ab-assist-rules-invalid",
+    };
+    /// The rooms asked for do not fit in the storeys asked for.
+    pub const PROGRAM_TOO_LARGE: ErrorCode = ErrorCode {
+        code: "ab.assist.program_too_large",
+        category: Category::InvalidInput,
+        message_id: "ab-assist-program-too-large",
+    };
+    /// No layout satisfies the brief.
+    pub const NO_LAYOUT: ErrorCode = ErrorCode {
+        code: "ab.assist.no_layout",
+        category: Category::InvalidInput,
+        message_id: "ab-assist-no-layout",
+    };
+    /// A command of the plan was refused; nothing of the plan stays in the document.
+    pub const STEP_FAILED: ErrorCode = ErrorCode {
+        code: "ab.assist.step_failed",
+        category: Category::Conflict,
+        message_id: "ab-assist-step-failed",
+    };
+    /// The plan breaks a rule that must hold.
+    pub const PLAN_REFUSED: ErrorCode = ErrorCode {
+        code: "ab.assist.plan_refused",
+        category: Category::InvalidInput,
+        message_id: "ab-assist-plan-refused",
+    };
+
+    /// Every code of the crate, for the registry checks.
+    pub const ALL: &[ErrorCode] = &[
+        BRIEF_INVALID,
+        RULES_UNKNOWN,
+        RULES_INVALID,
+        PROGRAM_TOO_LARGE,
+        NO_LAYOUT,
+        STEP_FAILED,
+        PLAN_REFUSED,
+    ];
+}

@@ -142,12 +142,20 @@ pub fn extract_wall(snapshot: &Snapshot, object: &Object, _cancel: &Cancel) -> R
         }));
         return Ok(extraction);
     };
+    let materials = archbuilder_model::material::Library::of(snapshot);
+    let segments = pieces.iter().map(|p| p.segment).max().map_or(0, |s| s + 1);
+    let stacks: Vec<Vec<String>> = (0..segments)
+        .map(|k| archbuilder_model::cleanup::layer_materials_in(snapshot, object, k))
+        .collect();
     for piece in &pieces {
         let color = match piece.class {
             PieceClass::Core => COLOR,
             PieceClass::Finish => FINISH_COLOR,
             PieceClass::Other => OTHER_COLOR,
         };
+        let name = stacks.get(piece.segment).and_then(|m| m.get(piece.layer));
+        let color =
+            crate::material_panel::shade(&materials, name.map_or("", String::as_str), color);
         let mesh = TriMesh::from_polyhedron(&piece.solid, &Tolerance::DEFAULT, &Limits::DEFAULT)?;
         let geometry = extraction.add_geometry(mesh, origin);
         extraction.items.push(RenderItem::Mesh(MeshItem {

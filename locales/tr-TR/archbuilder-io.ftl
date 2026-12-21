@@ -98,3 +98,4 @@ ab-io-loss-dxf-text-layout = { $count } metin, paketle gelen yazı tipini adland
 ab-io-loss-dxf-viewport-bound = { $count } görünüm penceresi, bir modele açılan pencere olarak değil, ölçeğinde çizgiler olarak pafta içine gömüldü.
 ab-io-loss-dxf-view-skipped = { $count } görünüm penceresi, görünümü bir şey çizmediği için dışarıda bırakıldı.
 ab-io-loss-dxf-element-data = { $count } öğenin özellikleri, türleri, parametreleri ve kimlikleri DXF dosyasında yok: yalnızca çizilen çizgileri taşır.
+ab-io-loss-material-data-not-written = Malzemenin rengi, taraması, fiziksel, karbon ve maliyet değerleri yazılmaz; katman kümeleri malzemeyi adıyla belirtir.

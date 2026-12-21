@@ -1,0 +1,344 @@
+id = "tr"
+title = "Planned areas zoning regulation and fire regulation (Türkiye)"
+
+[values."room.living.min_area"]
+value = 12.0
+unit = "m2"
+source = "Planlı Alanlar İmar Yönetmeliği, md. 29"
+verified = true
+
+[values."room.living.min_width"]
+value = 3.0
+unit = "m"
+source = "Planlı Alanlar İmar Yönetmeliği, md. 29"
+verified = true
+
+[values."room.bedroom.min_area"]
+value = 9.0
+unit = "m2"
+source = "Planlı Alanlar İmar Yönetmeliği, md. 29"
+verified = true
+
+[values."room.bedroom.min_width"]
+value = 2.5
+unit = "m"
+source = "Planlı Alanlar İmar Yönetmeliği, md. 29"
+verified = true
+
+[values."room.kitchen.min_area"]
+value = 3.3
+unit = "m2"
+source = "Planlı Alanlar İmar Yönetmeliği, md. 29"
+verified = true
+
+[values."room.kitchen.min_width"]
+value = 1.5
+unit = "m"
+source = "Planlı Alanlar İmar Yönetmeliği, md. 29"
+verified = true
+
+[values."room.bath.min_area"]
+value = 3.0
+unit = "m2"
+source = "Planlı Alanlar İmar Yönetmeliği, md. 29"
+verified = true
+
+[values."room.bath.min_width"]
+value = 1.5
+unit = "m"
+source = "Planlı Alanlar İmar Yönetmeliği, md. 29"
+verified = true
+
+[values."room.wc.min_area"]
+value = 1.2
+unit = "m2"
+source = "Planlı Alanlar İmar Yönetmeliği, md. 29"
+verified = true
+
+[values."room.wc.min_width"]
+value = 1.0
+unit = "m"
+source = "Planlı Alanlar İmar Yönetmeliği, md. 29"
+verified = true
+
+[values."hall.min_width"]
+value = 1.2
+unit = "m"
+source = "Planlı Alanlar İmar Yönetmeliği, md. 29"
+verified = true
+
+[values."corridor.min_width.residential"]
+value = 1.5
+unit = "m"
+source = "Planlı Alanlar İmar Yönetmeliği, md. 30"
+verified = true
+
+[values."corridor.min_width.public"]
+value = 2.2
+unit = "m"
+source = "Planlı Alanlar İmar Yönetmeliği, md. 30"
+verified = true
+
+[values."stair.min_width.dwelling"]
+value = 1.0
+unit = "m"
+source = "Planlı Alanlar İmar Yönetmeliği, md. 31"
+verified = true
+
+[values."stair.min_width.residential"]
+value = 1.2
+unit = "m"
+source = "Planlı Alanlar İmar Yönetmeliği, md. 31"
+verified = true
+
+[values."stair.min_width.public"]
+value = 1.5
+unit = "m"
+source = "Planlı Alanlar İmar Yönetmeliği, md. 31"
+verified = true
+
+[values."stair.max_riser.elevator"]
+value = 0.18
+unit = "m"
+source = "Planlı Alanlar İmar Yönetmeliği, md. 31"
+verified = true
+
+[values."stair.max_riser.no_elevator"]
+value = 0.16
+unit = "m"
+source = "Planlı Alanlar İmar Yönetmeliği, md. 31"
+verified = true
+
+[values."stair.min_tread"]
+value = 0.27
+unit = "m"
+source = "Planlı Alanlar İmar Yönetmeliği, md. 31"
+verified = true
+
+[values."elevator.min_storeys"]
+value = 4.0
+unit = "storeys"
+source = "Planlı Alanlar İmar Yönetmeliği, md. 34"
+verified = true
+
+[values."elevator.second.min_storeys"]
+value = 10.0
+unit = "storeys"
+source = "Planlı Alanlar İmar Yönetmeliği, md. 34"
+verified = true
+
+[values."elevator.second.min_units"]
+value = 21.0
+unit = "units"
+source = "Planlı Alanlar İmar Yönetmeliği, md. 34"
+verified = true
+
+[values."elevator.car.width"]
+value = 1.2
+unit = "m"
+source = "Planlı Alanlar İmar Yönetmeliği, md. 34"
+verified = true
+
+[values."elevator.car.depth"]
+value = 1.5
+unit = "m"
+source = "Planlı Alanlar İmar Yönetmeliği, md. 34"
+verified = true
+
+[values."elevator.car.door"]
+value = 0.9
+unit = "m"
+source = "Planlı Alanlar İmar Yönetmeliği, md. 34"
+verified = true
+
+[values."railing.min_height"]
+value = 1.1
+unit = "m"
+source = "Planlı Alanlar İmar Yönetmeliği, md. 38"
+verified = true
+
+[values."window.guard_sill"]
+value = 0.9
+unit = "m"
+source = "Planlı Alanlar İmar Yönetmeliği, md. 38"
+verified = true
+
+[values."setback.front"]
+value = 5.0
+unit = "m"
+source = "Planlı Alanlar İmar Yönetmeliği, md. 23"
+verified = true
+
+[values."setback.side"]
+value = 3.0
+unit = "m"
+source = "Planlı Alanlar İmar Yönetmeliği, md. 23"
+verified = true
+
+[values."setback.rear"]
+value = 3.0
+unit = "m"
+source = "Planlı Alanlar İmar Yönetmeliği, md. 23"
+verified = true
+
+[values."setback.per_storey_above_4"]
+value = 0.5
+unit = "m"
+source = "Planlı Alanlar İmar Yönetmeliği, md. 23"
+verified = true
+
+[values."clear_height.habitable"]
+value = 2.6
+unit = "m"
+source = "Planlı Alanlar İmar Yönetmeliği, md. 28"
+verified = true
+
+[values."egress.residential.single"]
+value = 15.0
+unit = "m"
+source = "Binaların Yangından Korunması Hakkında Yönetmelik, Ek-5/B"
+verified = true
+
+[values."egress.residential.two_way"]
+value = 30.0
+unit = "m"
+source = "Binaların Yangından Korunması Hakkında Yönetmelik, Ek-5/B"
+verified = true
+
+[values."egress.office.single"]
+value = 15.0
+unit = "m"
+source = "Binaların Yangından Korunması Hakkında Yönetmelik, Ek-5/B"
+verified = true
+
+[values."egress.office.two_way"]
+value = 45.0
+unit = "m"
+source = "Binaların Yangından Korunması Hakkında Yönetmelik, Ek-5/B"
+verified = true
+
+[values."egress.school.single"]
+value = 15.0
+unit = "m"
+source = "Binaların Yangından Korunması Hakkında Yönetmelik, Ek-5/B"
+verified = true
+
+[values."egress.school.two_way"]
+value = 45.0
+unit = "m"
+source = "Binaların Yangından Korunması Hakkında Yönetmelik, Ek-5/B"
+verified = true
+
+[values."egress.public.single"]
+value = 15.0
+unit = "m"
+source = "Binaların Yangından Korunması Hakkında Yönetmelik, Ek-5/B"
+verified = true
+
+[values."egress.public.two_way"]
+value = 45.0
+unit = "m"
+source = "Binaların Yangından Korunması Hakkında Yönetmelik, Ek-5/B"
+verified = true
+
+[values."egress.hotel.single"]
+value = 15.0
+unit = "m"
+source = "Binaların Yangından Korunması Hakkında Yönetmelik, Ek-5/B"
+verified = true
+
+[values."egress.hotel.two_way"]
+value = 30.0
+unit = "m"
+source = "Binaların Yangından Korunması Hakkında Yönetmelik, Ek-5/B"
+verified = true
+
+[values."egress.clinic.single"]
+value = 15.0
+unit = "m"
+source = "Binaların Yangından Korunması Hakkında Yönetmelik, Ek-5/B"
+verified = true
+
+[values."egress.clinic.two_way"]
+value = 30.0
+unit = "m"
+source = "Binaların Yangından Korunması Hakkında Yönetmelik, Ek-5/B"
+verified = true
+
+[values."egress.dead_end"]
+value = 15.0
+unit = "m"
+source = "Binaların Yangından Korunması Hakkında Yönetmelik, Ek-5/B"
+verified = true
+
+[values."load.office"]
+value = 10.0
+unit = "m2 per person"
+source = "Binaların Yangından Korunması Hakkında Yönetmelik, Ek-5/A"
+verified = true
+
+[values."load.school"]
+value = 1.5
+unit = "m2 per person"
+source = "Binaların Yangından Korunması Hakkında Yönetmelik, Ek-5/A"
+verified = true
+
+[values."load.public"]
+value = 5.0
+unit = "m2 per person"
+source = "Binaların Yangından Korunması Hakkında Yönetmelik, Ek-5/A"
+verified = true
+
+[values."load.clinic"]
+value = 20.0
+unit = "m2 per person"
+source = "Binaların Yangından Korunması Hakkında Yönetmelik, Ek-5/A"
+verified = true
+
+[values."load.hotel"]
+value = 20.0
+unit = "m2 per person"
+source = "Binaların Yangından Korunması Hakkında Yönetmelik, Ek-5/A"
+verified = true
+
+[values."load.dormitory"]
+value = 10.0
+unit = "m2 per person"
+source = "Binaların Yangından Korunması Hakkında Yönetmelik, Ek-5/A"
+verified = true
+
+[values."exit.persons_one"]
+value = 50.0
+unit = "persons"
+source = "Binaların Yangından Korunması Hakkında Yönetmelik, md. 39"
+verified = true
+
+[values."residential.one_stair.max_height"]
+value = 21.5
+unit = "m"
+source = "Binaların Yangından Korunması Hakkında Yönetmelik, md. 48"
+verified = true
+
+[values."daylight.max_depth_factor"]
+value = 2.5
+unit = "times window head height"
+source = "rule of thumb"
+verified = false
+
+[values."parking.residential.per_unit"]
+value = 1.0
+unit = "spaces per dwelling"
+source = "to be confirmed for the municipality"
+verified = false
+
+[values."parking.office.per_area"]
+value = 50.0
+unit = "m2 per space"
+source = "to be confirmed for the municipality"
+verified = false
+
+[values."egress.residential.in_dwelling"]
+value = 20.0
+unit = "m"
+source = "Binaların Yangından Korunması Hakkında Yönetmelik, m. 48"
+verified = true

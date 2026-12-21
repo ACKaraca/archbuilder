@@ -490,6 +490,10 @@ pub struct MakeTag {
     /// when absent.
     #[serde(default)]
     pub offset: Option<[f64; 2]>,
+    /// Whether the tag shows only the mark (the element's name), without the type; false when
+    /// absent.
+    #[serde(default)]
+    pub mark_only: bool,
 }
 
 fn tag_anchor(ctx: &Context<'_>, view: ObjectId, element: ObjectId) -> Result<Anchor> {
@@ -511,14 +515,14 @@ fn tag_anchor(ctx: &Context<'_>, view: ObjectId, element: ObjectId) -> Result<An
     )
 }
 
-fn new_tag(anchor: Anchor, offset: [f64; 2]) -> Annotation {
+fn new_tag(anchor: Anchor, offset: [f64; 2], mark_only: bool) -> Annotation {
     Annotation {
         kind: Kind::Tag,
         anchors: vec![anchor],
         style: Style::Aligned,
         rotation: 0.0,
         offset: 0.0,
-        text: None,
+        text: mark_only.then(|| model::TAG_MARK.to_owned()),
         wrap: None,
         position: Some(offset),
         leader: false,
@@ -535,7 +539,7 @@ fn tag(ctx: &mut Context<'_>, p: MakeTag) -> Result<Made> {
         return Err(Error::new(arc_command::error::codes::PARAMS_INVALID));
     }
     let anchor = tag_anchor(ctx, view, p.element.0)?;
-    let id = make(ctx, view, &new_tag(anchor, offset))?;
+    let id = make(ctx, view, &new_tag(anchor, offset, p.mark_only))?;
     Ok(Made {
         annotation: IdParam(id),
         view: IdParam(view),
@@ -550,6 +554,9 @@ pub struct TagAll {
     /// else the first view of the lowest storey.
     #[serde(default)]
     pub view: Option<IdParam>,
+    /// Whether the tags show only the marks, without the types; false when absent.
+    #[serde(default)]
+    pub mark_only: bool,
 }
 
 /// What `archbuilder.annotation.tag_all` returns.
@@ -585,7 +592,7 @@ fn tag_all(ctx: &mut Context<'_>, p: TagAll) -> Result<Tagged> {
             ctx,
             ANNOTATION,
             Some(view),
-            new_tag(a, TAG_OFFSET).values(),
+            new_tag(a, TAG_OFFSET, p.mark_only).values(),
         )?);
     }
     ensure_valid(ctx)?;
