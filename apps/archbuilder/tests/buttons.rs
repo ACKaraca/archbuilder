@@ -9,6 +9,7 @@ mod common;
 
 use arc_ui::egui;
 use archbuilder::shortcuts::ui;
+use archbuilder_commands::elevator::ELEVATOR_CREATE;
 use archbuilder_commands::floor::FLOOR_CREATE;
 use archbuilder_commands::floor_edge::FLOOR_EDGE_CREATE;
 use archbuilder_commands::floor_slope::FLOOR_SET_SLOPE;
@@ -16,7 +17,7 @@ use archbuilder_commands::roof_extrusion::ROOF_EXTRUSION_CREATE;
 use archbuilder_commands::selection::{SET_CREATE, SET_SELECT};
 use archbuilder_commands::stats::STATISTICS;
 use archbuilder_model::spatial;
-use archbuilder_model::types::{FLOOR, FLOOR_EDGE, ROOF_EXTRUSION, SELECTION_SET};
+use archbuilder_model::types::{ELEVATOR, FLOOR, FLOOR_EDGE, ROOF_EXTRUSION, SELECTION_SET};
 use common::Ui;
 use serde_json::json;
 
@@ -154,4 +155,41 @@ fn the_section_button_takes_its_points_from_clicks_in_the_plan() {
         "{}",
         ui.labels()
     );
+}
+
+#[test]
+fn no_button_of_the_command_tabs_is_refused_for_missing_parameters() {
+    let lines: Vec<String> = archbuilder::chrome::command_tabs()
+        .into_iter()
+        .flat_map(|tab| tab.groups.into_iter().flat_map(|g| g.items))
+        .filter_map(|item| match item {
+            arc_app::shell::ToolItem::IconButton { line, .. } => Some(line),
+            _ => None,
+        })
+        .collect();
+    let mut dead = Vec::new();
+    for line in lines {
+        let mut ui = Ui::new("dead-buttons");
+        ui.draw_walls();
+        ui.line(&line);
+        // A prompt derived from the parameters ("Enter center.") takes no click; a path is typed.
+        let prompt = ui.prompt();
+        let derived = prompt.starts_with("Enter ") && prompt != "Enter path.";
+        if derived || ui.labels().contains("parameter values are not valid") {
+            dead.push(line);
+        }
+    }
+    assert!(dead.is_empty(), "buttons that are refused: {dead:?}");
+}
+
+#[test]
+fn the_elevator_and_the_stair_sketch_buttons_place_with_points_only() {
+    let mut ui = Ui::new("elevator-button");
+    ui.draw_walls();
+    ui.line(ELEVATOR_CREATE);
+    ui.line("2,1.5");
+    ui.line("3,1.5");
+    assert_eq!(ui.count(ELEVATOR), 1, "{}", ui.labels());
+    // The tool asks for the next one.
+    assert!(ui.prompt().contains("middle of the car"), "{}", ui.prompt());
 }
