@@ -35,7 +35,6 @@ use crate::insert::Insert;
 use crate::types::{
     self, ANNOTATION, DOOR, ELEMENTS, GRID, PLAN_VIEW, WALL, WINDOW, annotation as f,
 };
-use crate::view::PlanView;
 use crate::wall::Wall;
 use crate::{datum, spatial};
 
@@ -979,7 +978,7 @@ fn draw(snapshot: &Snapshot, view: ObjectId, separator: char, entries: &[Entry])
         return out;
     };
     let Some(settings) = (spatial::type_of(snapshot, view).as_deref() == Some(PLAN_VIEW))
-        .then(|| PlanView::from_values(&object.values))
+        .then(|| crate::view::settings_of(snapshot, &object))
         .flatten()
     else {
         return out;

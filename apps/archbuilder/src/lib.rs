@@ -66,6 +66,7 @@ pub mod extract_wall;
 pub mod family_editor;
 pub mod floor_sketch;
 pub mod floor_tool;
+pub mod graphics_panel;
 pub mod insert_tool;
 pub mod interaction;
 pub mod labels;
@@ -91,6 +92,7 @@ pub mod stair_tool;
 pub mod stair_view;
 pub mod tool_type;
 pub mod type_panel;
+pub mod view_tint;
 pub mod viewport_panel;
 pub mod visibility;
 pub mod wall_tool;
@@ -108,6 +110,8 @@ pub const COMMAND_LINE: &str = "archbuilder.command_line";
 pub const SETTINGS: &str = "archbuilder.settings";
 /// The type editor.
 pub const TYPES: &str = "archbuilder.types";
+/// The visibility and graphics panel of the open view.
+pub const GRAPHICS: &str = "archbuilder.graphics";
 /// The warnings panel.
 pub const WARNINGS: &str = "archbuilder.warnings";
 /// The schedule panel.
@@ -451,6 +455,13 @@ pub fn product(clock: Arc<dyn Clock>, owner: LockOwner) -> Result<Product> {
             || shell::panel(shell::SettingsPanel::default()),
         ),
         entry(
+            GRAPHICS,
+            Message {
+                message_id: "ab-panel-graphics",
+            },
+            || shell::panel(graphics_panel::GraphicsPanel::default()),
+        ),
+        entry(
             WARNINGS,
             Message {
                 message_id: "ab-panel-warnings",
@@ -479,7 +490,7 @@ pub fn product(clock: Arc<dyn Clock>, owner: LockOwner) -> Result<Product> {
         id: "archbuilder.level".into(),
         types: vec![LEVEL.to_owned()],
         factory: Arc::new(|| -> extract::Extractor {
-            shell::extractor(|snapshot, object, cancel| {
+            view_tint::extractor(|snapshot, object, cancel| {
                 extract_level::extract_level(snapshot, object, cancel)
             })
         }),
@@ -488,7 +499,7 @@ pub fn product(clock: Arc<dyn Clock>, owner: LockOwner) -> Result<Product> {
         id: "archbuilder.wall".into(),
         types: vec![WALL.to_owned()],
         factory: Arc::new(|| -> extract::Extractor {
-            shell::extractor(|snapshot, object, cancel| {
+            view_tint::extractor(|snapshot, object, cancel| {
                 extract_wall::extract_wall(snapshot, object, cancel)
             })
         }),
@@ -497,7 +508,7 @@ pub fn product(clock: Arc<dyn Clock>, owner: LockOwner) -> Result<Product> {
         id: "archbuilder.floor".into(),
         types: vec![FLOOR.to_owned()],
         factory: Arc::new(|| -> extract::Extractor {
-            shell::extractor(|snapshot, object, cancel| {
+            view_tint::extractor(|snapshot, object, cancel| {
                 extract_floor::extract_floor(snapshot, object, cancel)
             })
         }),
@@ -506,7 +517,7 @@ pub fn product(clock: Arc<dyn Clock>, owner: LockOwner) -> Result<Product> {
         id: "archbuilder.stair".into(),
         types: vec![STAIR.to_owned()],
         factory: Arc::new(|| -> extract::Extractor {
-            shell::extractor(|snapshot, object, cancel| {
+            view_tint::extractor(|snapshot, object, cancel| {
                 extract_stair::extract_stair(snapshot, object, cancel)
             })
         }),
@@ -515,7 +526,7 @@ pub fn product(clock: Arc<dyn Clock>, owner: LockOwner) -> Result<Product> {
         id: "archbuilder.ramp".into(),
         types: vec![archbuilder_model::types::RAMP.to_owned()],
         factory: Arc::new(|| -> extract::Extractor {
-            shell::extractor(|snapshot, object, cancel| {
+            view_tint::extractor(|snapshot, object, cancel| {
                 extract_circulation::extract_ramp(snapshot, object, cancel)
             })
         }),
@@ -524,7 +535,7 @@ pub fn product(clock: Arc<dyn Clock>, owner: LockOwner) -> Result<Product> {
         id: "archbuilder.railing".into(),
         types: vec![archbuilder_model::types::RAILING.to_owned()],
         factory: Arc::new(|| -> extract::Extractor {
-            shell::extractor(|snapshot, object, cancel| {
+            view_tint::extractor(|snapshot, object, cancel| {
                 extract_circulation::extract_railing(snapshot, object, cancel)
             })
         }),
@@ -533,7 +544,7 @@ pub fn product(clock: Arc<dyn Clock>, owner: LockOwner) -> Result<Product> {
         id: "archbuilder.roof".into(),
         types: vec![ROOF.to_owned()],
         factory: Arc::new(|| -> extract::Extractor {
-            shell::extractor(|snapshot, object, cancel| {
+            view_tint::extractor(|snapshot, object, cancel| {
                 extract_roof::extract_roof(snapshot, object, cancel)
             })
         }),
@@ -542,7 +553,7 @@ pub fn product(clock: Arc<dyn Clock>, owner: LockOwner) -> Result<Product> {
         id: "archbuilder.ceiling".into(),
         types: vec![archbuilder_model::types::CEILING.to_owned()],
         factory: Arc::new(|| -> extract::Extractor {
-            shell::extractor(|snapshot, object, cancel| {
+            view_tint::extractor(|snapshot, object, cancel| {
                 extract_ceiling::extract_ceiling(snapshot, object, cancel)
             })
         }),
@@ -551,7 +562,7 @@ pub fn product(clock: Arc<dyn Clock>, owner: LockOwner) -> Result<Product> {
         id: "archbuilder.roof_extrusion".into(),
         types: vec![archbuilder_model::types::ROOF_EXTRUSION.to_owned()],
         factory: Arc::new(|| -> extract::Extractor {
-            shell::extractor(|snapshot, object, cancel| {
+            view_tint::extractor(|snapshot, object, cancel| {
                 extract_roof_extrusion::extract_roof_extrusion(snapshot, object, cancel)
             })
         }),
@@ -560,7 +571,7 @@ pub fn product(clock: Arc<dyn Clock>, owner: LockOwner) -> Result<Product> {
         id: "archbuilder.floor_edge".into(),
         types: vec![archbuilder_model::types::FLOOR_EDGE.to_owned()],
         factory: Arc::new(|| -> extract::Extractor {
-            shell::extractor(|snapshot, object, cancel| {
+            view_tint::extractor(|snapshot, object, cancel| {
                 extract_floor_edge::extract_floor_edge(snapshot, object, cancel)
             })
         }),
@@ -569,7 +580,7 @@ pub fn product(clock: Arc<dyn Clock>, owner: LockOwner) -> Result<Product> {
         id: "archbuilder.roof_edge".into(),
         types: vec![archbuilder_model::types::ROOF_EDGE.to_owned()],
         factory: Arc::new(|| -> extract::Extractor {
-            shell::extractor(|snapshot, object, cancel| {
+            view_tint::extractor(|snapshot, object, cancel| {
                 extract_roof_parts::extract_roof_edge(snapshot, object, cancel)
             })
         }),
@@ -578,7 +589,7 @@ pub fn product(clock: Arc<dyn Clock>, owner: LockOwner) -> Result<Product> {
         id: "archbuilder.dormer".into(),
         types: vec![archbuilder_model::types::DORMER.to_owned()],
         factory: Arc::new(|| -> extract::Extractor {
-            shell::extractor(|snapshot, object, cancel| {
+            view_tint::extractor(|snapshot, object, cancel| {
                 extract_roof_parts::extract_dormer(snapshot, object, cancel)
             })
         }),
@@ -587,7 +598,7 @@ pub fn product(clock: Arc<dyn Clock>, owner: LockOwner) -> Result<Product> {
         id: "archbuilder.elevator".into(),
         types: vec![archbuilder_model::types::ELEVATOR.to_owned()],
         factory: Arc::new(|| -> extract::Extractor {
-            shell::extractor(|snapshot, object, cancel| {
+            view_tint::extractor(|snapshot, object, cancel| {
                 extract_roof_parts::extract_elevator(snapshot, object, cancel)
             })
         }),
@@ -596,7 +607,7 @@ pub fn product(clock: Arc<dyn Clock>, owner: LockOwner) -> Result<Product> {
         id: "archbuilder.shaft".into(),
         types: vec![archbuilder_model::types::SHAFT.to_owned()],
         factory: Arc::new(|| -> extract::Extractor {
-            shell::extractor(|snapshot, object, cancel| {
+            view_tint::extractor(|snapshot, object, cancel| {
                 extract_ceiling::extract_shaft(snapshot, object, cancel)
             })
         }),
@@ -605,7 +616,7 @@ pub fn product(clock: Arc<dyn Clock>, owner: LockOwner) -> Result<Product> {
         id: "archbuilder.grid".into(),
         types: vec![archbuilder_model::types::GRID.to_owned()],
         factory: Arc::new(|| -> extract::Extractor {
-            shell::extractor(|snapshot, object, cancel| {
+            view_tint::extractor(|snapshot, object, cancel| {
                 extract_datum::extract_grid(snapshot, object, cancel)
             })
         }),
@@ -614,7 +625,7 @@ pub fn product(clock: Arc<dyn Clock>, owner: LockOwner) -> Result<Product> {
         id: "archbuilder.reference_plane".into(),
         types: vec![archbuilder_model::types::REFERENCE_PLANE.to_owned()],
         factory: Arc::new(|| -> extract::Extractor {
-            shell::extractor(|snapshot, object, cancel| {
+            view_tint::extractor(|snapshot, object, cancel| {
                 extract_datum::extract_reference_plane(snapshot, object, cancel)
             })
         }),
@@ -623,7 +634,7 @@ pub fn product(clock: Arc<dyn Clock>, owner: LockOwner) -> Result<Product> {
         id: "archbuilder.work_plane".into(),
         types: vec![archbuilder_model::types::WORK_PLANE.to_owned()],
         factory: Arc::new(|| -> extract::Extractor {
-            shell::extractor(|snapshot, object, cancel| {
+            view_tint::extractor(|snapshot, object, cancel| {
                 extract_datum::extract_work_plane(snapshot, object, cancel)
             })
         }),
@@ -636,7 +647,7 @@ pub fn product(clock: Arc<dyn Clock>, owner: LockOwner) -> Result<Product> {
             archbuilder_model::types::WALL_OPENING.to_owned(),
         ],
         factory: Arc::new(|| -> extract::Extractor {
-            shell::extractor(|snapshot, object, cancel| {
+            view_tint::extractor(|snapshot, object, cancel| {
                 extract_insert::extract_insert(snapshot, object, cancel)
             })
         }),
@@ -645,7 +656,7 @@ pub fn product(clock: Arc<dyn Clock>, owner: LockOwner) -> Result<Product> {
         id: "archbuilder.foreign_element".into(),
         types: vec![archbuilder_model::types::FOREIGN_ELEMENT.to_owned()],
         factory: Arc::new(|| -> extract::Extractor {
-            shell::extractor(|snapshot, object, cancel| {
+            view_tint::extractor(|snapshot, object, cancel| {
                 extract_foreign::extract_foreign(snapshot, object, cancel)
             })
         }),
@@ -654,7 +665,7 @@ pub fn product(clock: Arc<dyn Clock>, owner: LockOwner) -> Result<Product> {
         id: "archbuilder.component".into(),
         types: vec![archbuilder_model::types::COMPONENT.to_owned()],
         factory: Arc::new(|| -> extract::Extractor {
-            shell::extractor(|snapshot, object, cancel| {
+            view_tint::extractor(|snapshot, object, cancel| {
                 extract_component::extract_component(snapshot, object, cancel)
             })
         }),
@@ -667,7 +678,7 @@ pub fn product(clock: Arc<dyn Clock>, owner: LockOwner) -> Result<Product> {
             archbuilder_model::types::STOREY.to_owned(),
         ],
         factory: Arc::new(|| -> extract::Extractor {
-            shell::extractor(|snapshot, object, cancel| {
+            view_tint::extractor(|snapshot, object, cancel| {
                 extract_view::extract_view(snapshot, object, cancel)
             })
         }),
@@ -676,7 +687,7 @@ pub fn product(clock: Arc<dyn Clock>, owner: LockOwner) -> Result<Product> {
         id: "archbuilder.model_view".into(),
         types: vec![archbuilder_model::types::MODEL_VIEW.to_owned()],
         factory: Arc::new(|| -> extract::Extractor {
-            shell::extractor(|snapshot, object, cancel| {
+            view_tint::extractor(|snapshot, object, cancel| {
                 extract_model_view::extract(snapshot, object, cancel)
             })
         }),
@@ -824,7 +835,7 @@ pub fn config(seed: u64) -> Result<ShellConfig> {
         axis: Axis::Vertical,
         fraction: 0.76,
         first: Box::new(top),
-        second: Box::new(tabs(&[COMMAND_LINE, WARNINGS, SCHEDULES])),
+        second: Box::new(tabs(&[COMMAND_LINE, WARNINGS, SCHEDULES, GRAPHICS])),
     };
     let binding = |keys: &str, command: &str| Binding {
         keys: keys.into(),

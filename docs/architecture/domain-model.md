@@ -886,7 +886,7 @@ the storeys, the stairs and the openings are the same objects.
 
 #### The plan view of the first slice
 
-`archbuilder.plan_view` (schema 1.1) is the plan view of a storey, owned by it (deleting the storey
+`archbuilder.plan_view` is the plan view of a storey, owned by it (deleting the storey
 deletes its views). Its record holds authored settings only: the cut height above the storey's level
 (1.2 m by default), an optional top above the level (else the next level, else 3 m), whether the
 overhead range between the cut and the top is drawn, the scale denominator (100), the detail level
@@ -899,6 +899,14 @@ reference each; deleting an element drops its entry), the bottom of the range re
 the level is beyond the cut). Everything below the cut down to the view depth draws beyond the cut.
 Names are unique within a storey; the view depth must not lie above the bottom, the bottom must lie
 below the cut and the cut below the top.
+
+Plan and model views also carry named settings (a list of key and value, `view_settings`, written
+with `archbuilder.view.set_setting`), a view template reference, category overrides and filters with
+their overrides. `archbuilder.view_filter` (name, category keys, rule formula),
+`archbuilder.view_template` (name and, each optional, scale, detail, hidden categories, overrides,
+filters: what is present is set by the template) and `archbuilder.object_style` (category, color,
+line weight) are records of the project. What a view draws is resolved at read time: the view's
+hiding, then its filters in order, then its category overrides, then the object styles.
 
 Every storey has one default view named after it, made with the storey (`archbuilder.project.new`,
 `archbuilder.storey.add`). `archbuilder.view.duplicate` copies a view under a new name,

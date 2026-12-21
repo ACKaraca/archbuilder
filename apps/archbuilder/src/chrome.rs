@@ -44,6 +44,7 @@ pub const TYPED_WORDS: &[&str] = &[
     "edittype",
     "editfamily",
     "warnings",
+    "visibility",
     "plan",
     "3d",
     "style wireframe",
@@ -774,6 +775,22 @@ pub fn command_tabs() -> Vec<CommandTab> {
                             ButtonSize::Small,
                         ),
                     ],
+                ),
+                group(
+                    Message {
+                        message_id: "ab-group-graphics",
+                    },
+                    vec![icon_button(
+                        Message {
+                            message_id: "ab-tool-graphics",
+                        },
+                        Some(Message {
+                            message_id: "ab-tool-graphics-hint",
+                        }),
+                        "visibility",
+                        "view-graphics",
+                        ButtonSize::Small,
+                    )],
                 ),
                 group(
                     Message {
@@ -1837,6 +1854,7 @@ pub fn icons() -> Vec<(String, String)> {
         "view-3d",
         "zoom-extents",
         "view-3d-new",
+        "view-graphics",
         "save-camera",
         "section-box",
         "section",

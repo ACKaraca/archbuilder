@@ -180,7 +180,10 @@ impl WallInteraction {
         view: ObjectId,
     ) {
         self.habits.shown_plan = Some(view);
-        let Some(settings) = mv::settings(snapshot, view) else {
+        let Some(settings) = spatial::get(snapshot, view)
+            .filter(|_| mv::is_model_view(snapshot, view))
+            .and_then(|o| mv::effective(snapshot, &o))
+        else {
             return;
         };
         if settings.is_drawing() {
@@ -208,6 +211,9 @@ impl WallInteraction {
                 hidden.extend(spatial::objects(snapshot, key).iter().map(|o| o.id));
             }
         }
+        let (changed, filtered) = crate::view_tint::refresh(snapshot, Some(view));
+        cx.ask_extraction(&changed);
+        hidden.extend(filtered);
         self.habits.lists.hidden.extend(hidden);
         self.habits.shading = Some(shading(settings.style));
         self.habits.section = settings

@@ -1068,6 +1068,7 @@ fn deps(snapshot: &Snapshot, view: &Arc<Object>, pass: Pass) -> Deps {
     for key in keys {
         deps.extend(spatial::objects(snapshot, key));
     }
+    deps.extend(crate::graphics::dependencies(snapshot));
     if pass != Pass::Notes {
         for key in crate::types::TYPE_KEYS {
             deps.extend(spatial::objects(snapshot, key));
@@ -1164,12 +1165,14 @@ fn pass_result(
                 .filter(|id| !filter.shows(*id))
                 .collect()
         };
-        let def = definition(
+        let mut def = definition(
             settings,
             (source.bottom, source.cut, source.top),
             false,
             &filtered,
         );
+        // A storey shown without a view record has no graphics of its own, only object styles.
+        crate::graphics::apply(snapshot, Some(view), || source.ids(), &mut def.overrides);
         build_or_report(view.id, &def, source, cancel)
     });
     if cancel.is_cancelled() {
@@ -1427,7 +1430,7 @@ pub fn build_vertical(
     filter: &Filter,
     cancel: &Cancel,
 ) -> Option<Arc<ViewResult>> {
-    let settings = crate::model_view::ModelView::from_values(&view.values)
+    let settings = crate::model_view::effective(snapshot, view)
         .filter(crate::model_view::ModelView::is_drawing)?;
     let building = view.header.owner?;
     let source = VerticalSource {
@@ -1453,8 +1456,16 @@ pub fn build_vertical(
                     .collect()
             };
             match vertical_definition(&settings, &filtered) {
-                Ok(def) => build_view(&def, &source, &Tolerance::DEFAULT, cancel)
-                    .unwrap_or_else(|error| failed(view.id, error)),
+                Ok(mut def) => {
+                    crate::graphics::apply(
+                        snapshot,
+                        Some(view),
+                        || source.ids(),
+                        &mut def.overrides,
+                    );
+                    build_view(&def, &source, &Tolerance::DEFAULT, cancel)
+                        .unwrap_or_else(|error| failed(view.id, error))
+                }
                 Err(error) => failed(view.id, error),
             }
         },
