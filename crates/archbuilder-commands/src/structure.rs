@@ -288,10 +288,14 @@ fn changed_by(txn: &arc_doc::Txn, id: ObjectId) -> bool {
                 let values = key
                     .as_deref()
                     .and_then(|k| archbuilder_model::parameter::field_at(base, k));
+                let phases = key
+                    .as_deref()
+                    .map_or([None; 2], |k| archbuilder_model::phase::slots(base, k));
                 before.header.owner != after.header.owner
                     || (1..before.values.len().max(after.values.len())).any(|k| {
                         Some(k) != pin
                             && Some(k) != values
+                            && !phases.contains(&Some(k))
                             && before.values.get(k) != after.values.get(k)
                     })
             }
@@ -359,6 +363,7 @@ pub(crate) fn create(
     if let Some(slot) = types::pinned_slot(key).and_then(|at| values.get_mut(at)) {
         *slot = None;
     }
+    stamp_phase(ctx.snapshot(), key, &mut values);
     let id: ObjectId = ctx.new_id();
     let header = Header {
         owner,
@@ -366,6 +371,25 @@ pub(crate) fn create(
     };
     ctx.txn()?.create(key, id, header, values)?;
     Ok(id)
+}
+
+/// A new physical element is created in the current phase; a phase it brought along (a copy)
+/// stays, and one of another document (a paste) is dropped.
+fn stamp_phase(snapshot: &Snapshot, key: &str, values: &mut [Option<Value>]) {
+    let [created, demolished] = archbuilder_model::phase::slots(snapshot, key);
+    for (at, fallback) in [
+        (created, archbuilder_model::phase::current(snapshot)),
+        (demolished, None),
+    ] {
+        let Some(slot) = at.and_then(|at| values.get_mut(at)) else {
+            continue;
+        };
+        let kept = matches!(slot, Some(Value::Reference(p))
+            if spatial::type_of(snapshot, *p).as_deref() == Some(types::PHASE));
+        if !kept {
+            *slot = fallback.map(Value::Reference);
+        }
+    }
 }
 
 /// Creates a level and its storey in `building`.

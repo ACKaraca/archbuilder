@@ -82,6 +82,7 @@ pub mod model_view;
 pub mod names;
 pub mod opening;
 pub mod parameter;
+pub mod phase;
 pub mod pick;
 pub mod plan;
 pub mod quantity;
@@ -169,6 +170,27 @@ pub mod defaults {
     #[must_use]
     pub fn names(language: &str) -> Names {
         if turkish(language) { TURKISH } else { ENGLISH }
+    }
+
+    /// The names of the two phases a project starts its phasing with: existing work and new
+    /// construction.
+    #[must_use]
+    pub fn phases(language: &str) -> [&'static str; 2] {
+        if turkish(language) {
+            ["Mevcut", "Yeni Yapım"]
+        } else {
+            ["Existing", "New Construction"]
+        }
+    }
+
+    /// The name of the phase numbered `n` in `language`: `Phase 3`, `Faz 3`.
+    #[must_use]
+    pub fn phase(language: &str, n: usize) -> String {
+        if turkish(language) {
+            format!("Faz {n}")
+        } else {
+            format!("Phase {n}")
+        }
     }
 
     /// The name of the 3D view numbered `n` in `language`: `3D View 2`, `3B Görünüm 2`.

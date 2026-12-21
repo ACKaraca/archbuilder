@@ -34,6 +34,18 @@ const PENDING: &str = "…";
 /// The readable name of every field, enum variant and aspect the grid can show.
 const LABELS: &[(&str, Message)] = &[
     (
+        "phase_created",
+        Message {
+            message_id: "ab-prop-phase-created",
+        },
+    ),
+    (
+        "phase_demolished",
+        Message {
+            message_id: "ab-prop-phase-demolished",
+        },
+    ),
+    (
         "ifc_class",
         Message {
             message_id: "ab-prop-ifc-class",
@@ -3512,6 +3524,7 @@ fn shown(
         &mut values,
         &mut read_only,
     );
+    phase_rows(snapshot, &mut fields, &mut values, &mut read_only);
     // Every element shows its pinned flag last, whatever the arms above kept of its record.
     if let Some(at) = types::pinned_slot(key)
         && !fields.iter().any(|f| f.name == "pinned")
@@ -3529,6 +3542,37 @@ fn shown(
         values,
         read_only,
     })
+}
+
+/// The phases of an element as read-only names (the phases panel changes them); nothing in a
+/// document without phases.
+fn phase_rows(
+    snapshot: &Snapshot,
+    fields: &mut Vec<FieldDecl>,
+    values: &mut Vec<Option<Value>>,
+    read_only: &mut Vec<String>,
+) {
+    let phases = archbuilder_model::phase::all(snapshot);
+    for name in ["phase_created", "phase_demolished"] {
+        let Some(at) = fields.iter().position(|f| f.name == name) else {
+            continue;
+        };
+        fields.remove(at);
+        let value = (at < values.len()).then(|| values.remove(at)).flatten();
+        if phases.is_empty() {
+            continue;
+        }
+        let shown = match value {
+            Some(Value::Reference(id)) => phases
+                .iter()
+                .find(|p| p.id == id)
+                .map_or_else(String::new, |p| p.name.clone()),
+            _ => String::new(),
+        };
+        fields.push(text_field(name));
+        values.push(Some(Value::String(shown)));
+        read_only.push(name.to_owned());
+    }
 }
 
 /// The field of a parameter's value shows its formula after `=`; this one shows what it gives.

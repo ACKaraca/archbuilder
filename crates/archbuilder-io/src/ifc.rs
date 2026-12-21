@@ -1740,6 +1740,7 @@ pub fn export_ifc(snapshot: &Snapshot, options: &ExportOptions) -> Result<Export
     model.elements = std::mem::take(&mut mapper.elements);
     project::Info::of(&project, &building).apply(&mut model, project.id.as_u128());
     hooks.augment(&mut model);
+    psets::phase_status(snapshot, &mut model.elements);
     model.types = element_types(snapshot);
     model.types.append(&mut mapper.types);
     mapper.groups(&mut model);

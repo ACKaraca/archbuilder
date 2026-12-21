@@ -19,7 +19,7 @@
 //! not repeated as overhead lines. A temporary display state of the application ([`Filter`])
 //! hides elements through object overrides; it is part of the cache key, never of the document.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::hash::{Hash, Hasher};
 use std::sync::{Arc, Mutex};
 
@@ -34,6 +34,7 @@ use arc_view::{
 use crate::cleanup::{Deps, Store, cached};
 use crate::element_type::{Function, Layers, TypeKind, type_of};
 use crate::insert::{Insert, Kind, Role};
+use crate::phase::{Display, Phasing};
 use crate::types::{
     AREA, CEILING, COMPONENT, DOOR, ELEVATOR, FAMILY_INSERT, FLOOR, LEVEL, MODEL_VIEW, RAILING,
     RAMP, ROOF, ROOF_EXTRUSION, ROOM, SEPARATION, SHAFT, STAIR, STOREY, VERTICAL_OPENING, WALL,
@@ -243,6 +244,8 @@ struct PlanSource<'a> {
     scheme: Option<ObjectId>,
     /// The areas of that scheme on the storey, derived once.
     areas: std::cell::OnceCell<Vec<crate::area::Entry>>,
+    /// The elements the view's phase draws differently.
+    phased: BTreeMap<ObjectId, Display>,
 }
 
 impl PlanSource<'_> {
@@ -970,7 +973,7 @@ impl ViewSource for PlanSource<'_> {
     fn object(&self, id: ObjectId, def: &ViewDef) -> Result<Option<SourceObject>> {
         Ok(self
             .made(id, def)
-            .map(|o| without_own_overhead(o, self.cut)))
+            .map(|o| apart(without_own_overhead(o, self.cut), self.phased.get(&id))))
     }
 }
 
@@ -1066,6 +1069,54 @@ impl PlanSource<'_> {
     }
 }
 
+/// `object` with its cut regions kept apart from those of elements drawn differently because of
+/// their phase: a new wall does not merge into an existing one of the same material.
+fn apart(mut object: SourceObject, display: Option<&Display>) -> SourceObject {
+    let mark = match display {
+        Some(Display::Halftone) => 0x9e37_79b9_7f4a_7c15,
+        Some(Display::Dashed) => 0xc2b2_ae3d_27d4_eb4f,
+        _ => return object,
+    };
+    for part in &mut object.parts {
+        part.join = part.join.map(|k| k ^ mark);
+    }
+    object
+}
+
+/// The display of every element of `ids` that the phase of `view` changes.
+fn phased(snapshot: &Snapshot, view: &Object, ids: Vec<ObjectId>) -> BTreeMap<ObjectId, Display> {
+    let Some(phasing) = Phasing::of_view(snapshot, view) else {
+        return BTreeMap::new();
+    };
+    ids.into_iter()
+        .map(|id| (id, phasing.display(snapshot, id)))
+        .filter(|(_, d)| *d != Display::Normal)
+        .collect()
+}
+
+/// Lays the phase displays over `def`: hidden elements, lighter existing ones, demolished ones
+/// without fill (their lines are dashed by [`dash`]).
+fn phase_overrides(def: &mut ViewDef, phased: &BTreeMap<ObjectId, Display>) {
+    for (id, display) in phased {
+        let over = def.overrides.by_object.entry(*id).or_default();
+        match display {
+            Display::Hidden => over.visible = Some(false),
+            Display::Halftone => over.halftone = Some(true),
+            Display::Dashed => over.fill = Some(None),
+            Display::Normal => {}
+        }
+    }
+}
+
+/// Puts the lines of demolished elements in the overhead class, which every output dashes.
+fn dash(result: &mut ViewResult, phased: &BTreeMap<ObjectId, Display>) {
+    for link in &mut result.links {
+        if phased.get(&link.source) == Some(&Display::Dashed) {
+            link.class = VisibilityClass::Overhead;
+        }
+    }
+}
+
 /// `object` without its parts above the cut when the cut crosses one of its parts: an element
 /// that is cut shows its section, not overhead copies of its own upper bands (the wall above a
 /// door head, the head of a door frame).
@@ -1114,6 +1165,7 @@ fn deps(snapshot: &Snapshot, view: &Arc<Object>, pass: Pass) -> Deps {
             SEPARATION,
             WALL,
             crate::types::WALL_TYPE,
+            crate::types::PHASE,
         ],
         Pass::Geometry | Pass::Floors => &[
             WALL,
@@ -1132,6 +1184,7 @@ fn deps(snapshot: &Snapshot, view: &Arc<Object>, pass: Pass) -> Deps {
             SEPARATION,
             VERTICAL_OPENING,
             MODEL_VIEW,
+            crate::types::PHASE,
             crate::types::COMPONENT,
             crate::types::FAMILY,
             crate::types::FAMILY_TYPE,
@@ -1246,7 +1299,10 @@ fn pass_result(
         );
         // A storey shown without a view record has no graphics of its own, only object styles.
         crate::graphics::apply(snapshot, Some(view), || source.ids(), &mut def.overrides);
-        build_or_report(view.id, &def, source, cancel)
+        phase_overrides(&mut def, &source.phased);
+        let mut result = build_or_report(view.id, &def, source, cancel);
+        dash(&mut result, &source.phased);
+        result
     });
     if cancel.is_cancelled() {
         // A cancelled build is no result: it is not kept.
@@ -1287,6 +1343,12 @@ pub fn build(
         rooms: std::cell::OnceCell::new(),
         scheme: crate::area::of_view(snapshot, view.id),
         areas: std::cell::OnceCell::new(),
+        phased: BTreeMap::new(),
+    };
+    let source = |pass| {
+        let mut made = source(pass);
+        made.phased = phased(snapshot, view, made.ids());
+        made
     };
     let floors = pass_result(
         snapshot,
@@ -1340,8 +1402,8 @@ pub fn underlay(
     let below_level = below.elevation();
     let own = PlanView::new("underlay");
     let range = own.range(below_level, Some(level));
-    let def = definition(&own, range, true, &[]);
-    let source = PlanSource {
+    let mut def = definition(&own, range, true, &[]);
+    let mut source = PlanSource {
         snapshot,
         storey: below.storey.id,
         level: below_level,
@@ -1355,11 +1417,16 @@ pub fn underlay(
         rooms: std::cell::OnceCell::new(),
         scheme: None,
         areas: std::cell::OnceCell::new(),
+        phased: BTreeMap::new(),
     };
+    source.phased = phased(snapshot, view, source.ids());
+    phase_overrides(&mut def, &source.phased);
     let mut keep = deps(snapshot, view, Pass::Geometry);
     keep.extend(spatial::get(snapshot, below.storey.id));
     let stored = cached(&UNDER, view.id, 1, keep, || {
-        build_or_report(view.id, &def, &source, cancel)
+        let mut result = build_or_report(view.id, &def, &source, cancel);
+        dash(&mut result, &source.phased);
+        result
     });
     if cancel.is_cancelled() {
         cleanup::forget(&UNDER, view.id, 1);
@@ -1389,6 +1456,8 @@ struct VerticalSource<'a> {
     snapshot: &'a Snapshot,
     building: ObjectId,
     scale: f64,
+    /// The elements the view's phase draws differently.
+    phased: BTreeMap<ObjectId, Display>,
 }
 
 impl VerticalSource<'_> {
@@ -1409,6 +1478,7 @@ impl VerticalSource<'_> {
             rooms: std::cell::OnceCell::new(),
             scheme: None,
             areas: std::cell::OnceCell::new(),
+            phased: BTreeMap::new(),
         })
     }
 
@@ -1444,7 +1514,7 @@ impl ViewSource for VerticalSource<'_> {
         };
         Ok(source.made(id, def).and_then(|mut o| {
             o.symbols.clear();
-            (!o.parts.is_empty()).then_some(o)
+            (!o.parts.is_empty()).then(|| apart(o, self.phased.get(&id)))
         }))
     }
 }
@@ -1512,11 +1582,13 @@ pub fn build_vertical(
     let settings = crate::model_view::effective(snapshot, view)
         .filter(crate::model_view::ModelView::is_drawing)?;
     let building = view.header.owner?;
-    let source = VerticalSource {
+    let mut source = VerticalSource {
         snapshot,
         building,
         scale: settings.scale,
+        phased: BTreeMap::new(),
     };
+    source.phased = phased(snapshot, view, source.ids());
     let key = filter.key();
     cleanup::keep_only(&VERTICAL, view.id, key);
     let stored = cached(
@@ -1542,8 +1614,11 @@ pub fn build_vertical(
                         || source.ids(),
                         &mut def.overrides,
                     );
-                    build_view(&def, &source, &Tolerance::DEFAULT, cancel)
-                        .unwrap_or_else(|error| failed(view.id, error))
+                    phase_overrides(&mut def, &source.phased);
+                    let mut result = build_view(&def, &source, &Tolerance::DEFAULT, cancel)
+                        .unwrap_or_else(|error| failed(view.id, error));
+                    dash(&mut result, &source.phased);
+                    result
                 }
                 Err(error) => failed(view.id, error),
             }
@@ -1728,6 +1803,7 @@ mod tests {
             rooms: std::cell::OnceCell::new(),
             scheme: None,
             areas: std::cell::OnceCell::new(),
+            phased: BTreeMap::new(),
         };
         let mut def = ViewDef::plan(PlanRange::new(1.2, -0.01, Some(3.0)));
         def.scale = f64::NAN;

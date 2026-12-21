@@ -16,8 +16,8 @@ use archbuilder_model::names;
 use archbuilder_model::spatial;
 use archbuilder_model::types::{
     self, BUILDING, CEILING_TYPE, DOOR_TYPE, FAMILY_TYPE, FLOOR_TYPE, LEVEL, OBJECT_STYLE,
-    PLAN_VIEW, PROJECT, VIEW_FILTER, VIEW_TEMPLATE,
-    RAILING_TYPE, RAMP_TYPE, ROOF_TYPE, SITE, STOREY, WALL_TYPE, WINDOW_TYPE, project,
+    PLAN_VIEW, PROJECT, RAILING_TYPE, RAMP_TYPE, ROOF_TYPE, SITE, STOREY, VIEW_FILTER,
+    VIEW_TEMPLATE, WALL_TYPE, WINDOW_TYPE, project,
 };
 use schemars::JsonSchema;
 use serde::Serialize;
