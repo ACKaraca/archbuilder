@@ -220,6 +220,8 @@ pub fn capture(snapshot: &Snapshot, selected: &[ObjectId]) -> Result<Json> {
             | types::GRID
             | types::REFERENCE_PLANE
             | types::ELEVATOR
+            | types::SEPARATION
+            | types::AREA
             | types::COMPONENT
             | types::GROUP_INSTANCE
             | types::ROOF_EXTRUSION
@@ -586,6 +588,21 @@ pub(crate) fn paste_content(
             Some(storey),
             moved.values(&name),
         )?);
+    }
+    for (key, _, _, values) in decoded.iter().cloned() {
+        if key != types::SEPARATION && key != types::AREA {
+            continue;
+        }
+        // An area needs its scheme, which a paste from another document does not have.
+        if key == types::AREA
+            && !archbuilder_model::area::Area::from_values(&values)
+                .is_some_and(|a| spatial::get(ctx.snapshot(), a.scheme).is_some())
+        {
+            continue;
+        }
+        let name = crate::spaces::next_name(ctx, &key, storey)?;
+        let moved = crate::spaces::moved_values(&key, &values, &name, &xf)?;
+        created.push(create(ctx, &key, Some(storey), moved)?);
     }
     // A component moves with the paste; its family type stays (the type must exist here).
     for (key, _, _, values) in decoded.iter().cloned() {

@@ -145,3 +145,4 @@ ab-model-schedule-field-unknown = The schedule has no field "{ $field }". Choose
 ab-model-schedule-field-duplicate = The schedule shows the field "{ $field }" twice.
 ab-model-schedule-formula-invalid = The calculated field "{ $field }" must give a number, a text or a truth value.
 ab-model-schedule-too-large = The schedule has more fields or sort keys than a schedule can hold.
+ab-model-separation-short = A room separation line must be at least 5 cm long.
