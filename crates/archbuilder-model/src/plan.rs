@@ -1360,10 +1360,24 @@ impl ViewSource for VerticalSource<'_> {
         else {
             return Ok(None);
         };
-        Ok(source.made(id, def).and_then(|mut o| {
-            o.symbols.clear();
-            (!o.parts.is_empty()).then_some(o)
-        }))
+        // Seen from the side, a door or window is its frame and leaf at every level of detail but
+        // the coarse one; without them the opening shows the room behind it.
+        let fine = (def.detail == DetailLevel::Medium
+            && matches!(
+                spatial::type_of(self.snapshot, id).as_deref(),
+                Some(DOOR | WINDOW)
+            ))
+        .then(|| {
+            let mut fine = def.clone();
+            fine.detail = DetailLevel::Fine;
+            fine
+        });
+        Ok(source
+            .made(id, fine.as_ref().unwrap_or(def))
+            .and_then(|mut o| {
+                o.symbols.clear();
+                (!o.parts.is_empty()).then_some(o)
+            }))
     }
 }
 

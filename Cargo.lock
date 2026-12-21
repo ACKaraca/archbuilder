@@ -339,12 +339,28 @@ dependencies = [
 ]
 
 [[package]]
+name = "archbuilder-assist"
+version = "0.1.0"
+dependencies = [
+ "arc-base",
+ "arc-command",
+ "arc-doc",
+ "archbuilder-commands",
+ "archbuilder-model",
+ "schemars",
+ "serde",
+ "serde_json",
+ "toml",
+]
+
+[[package]]
 name = "archbuilder-cli"
 version = "0.1.0"
 dependencies = [
  "arc-base",
  "arc-command",
  "arc-doc",
+ "archbuilder-assist",
  "archbuilder-commands",
  "archbuilder-io",
  "archbuilder-model",

@@ -49,6 +49,7 @@ third_party = [
 archbuilder-model = "layer(0)"
 archbuilder-commands = "layer(1)"
 archbuilder-io = "layer(2)"
+archbuilder-assist = "layer(2)"
 archbuilder = "app"
 archbuilder-cli = "app"
 xtask = "tool"
