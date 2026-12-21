@@ -2,7 +2,8 @@
 //! `archbuilder.view.delete` (the last view of a storey stays), `archbuilder.view.hide_elements`
 //! and `archbuilder.view.show_elements` (the elements hidden in one view), and
 //! `archbuilder.view.ensure_defaults`, which gives a storey without a view its default one, and
-//! `archbuilder.view.set`, which sets one setting of a view. Duplicate, rename, delete, hide, show
+//! `archbuilder.view.set`, which sets one setting of a view, and `archbuilder.view.set_setting`,
+//! which sets one named setting ([`archbuilder_model::view_settings`]). Duplicate, rename, delete, hide, show
 //! and set also take the model views of [`crate::model_view`] (3D views, sections, elevations).
 //!
 //! Each is one transaction, so one undo step. Settings such as the cut height, the scale and the
@@ -18,6 +19,7 @@ use archbuilder_model::model_view::ModelView;
 use archbuilder_model::spatial;
 use archbuilder_model::types::{MODEL_VIEW, PLAN_VIEW, STOREY};
 use archbuilder_model::view::{self, PlanView};
+use archbuilder_model::view_settings;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
@@ -38,6 +40,9 @@ pub const VIEW_SHOW: &str = "archbuilder.view.show_elements";
 pub const VIEW_ENSURE_DEFAULTS: &str = "archbuilder.view.ensure_defaults";
 /// The identifier of the command that sets one setting of a view.
 pub const VIEW_SET: &str = "archbuilder.view.set";
+
+/// The identifier of the set-named-setting command.
+pub const VIEW_SET_SETTING: &str = "archbuilder.view.set_setting";
 
 /// The view record `id` names: a plan view itself, or for a storey its first view. A storey without
 /// a view (a document saved before plan views) shows a default view that the document does not hold;
@@ -157,15 +162,11 @@ fn duplicate(ctx: &mut Context<'_>, p: DuplicateView) -> Result<ViewMade> {
             .find(|n| !taken(n))
             .unwrap_or_default(),
     };
-    let values = if model {
-        let settings = ModelView::from_values(&source.values)
-            .ok_or_else(|| Error::new(codes::KIND_MISMATCH))?;
-        ModelView { name, ..settings }.values()
-    } else {
-        let settings = PlanView::from_values(&source.values)
-            .ok_or_else(|| Error::new(codes::KIND_MISMATCH))?;
-        PlanView { name, ..settings }.values()
-    };
+    // The record is copied as it is, so every field and setting goes with the copy.
+    let mut values = source.values.clone();
+    if let Some(slot) = values.first_mut() {
+        *slot = Some(Value::String(name));
+    }
     let source_id = source.id;
     let id = create(ctx, key, source.header.owner, values)?;
     // A plan view's detail layer is copied with it: the copies are the new view's own.
@@ -290,6 +291,63 @@ fn show(ctx: &mut Context<'_>, p: ViewElements) -> Result<()> {
     set_hidden(ctx, p.view.0, &hidden)
 }
 
+/// Parameters of `archbuilder.view.set_setting`.
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct SetViewSetting {
+    /// The view, or a storey for its default view.
+    pub view: IdParam,
+    /// The key of the setting: letters, digits, `.`, `_` and `-`.
+    #[schemars(length(min = 1, max = 64))]
+    pub key: String,
+    /// The value; absent unsets the key.
+    #[serde(default)]
+    #[schemars(length(max = 4096))]
+    pub value: Option<String>,
+}
+
+/// Sets the named setting `key` of the view `view` (or of the default view of a storey) to
+/// `value`, or unsets it, and returns the view written.
+///
+/// # Errors
+/// `ab.cmd.kind_mismatch` for what is not a view, `ab.cmd.view_setting` for a key or value out of
+/// bounds or one setting too many.
+pub fn set_setting(
+    ctx: &mut Context<'_>,
+    view: ObjectId,
+    key: &str,
+    value: Option<&str>,
+) -> Result<ObjectId> {
+    let id = real_view(ctx, view)?;
+    let type_key =
+        spatial::type_of(ctx.snapshot(), id).ok_or_else(|| Error::new(codes::KIND_MISMATCH))?;
+    let at = view_settings::slot(&type_key).ok_or_else(|| Error::new(codes::KIND_MISMATCH))?;
+    let object =
+        spatial::get(ctx.snapshot(), id).ok_or_else(|| Error::new(codes::KIND_MISMATCH))?;
+    let plain = |c: char| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-');
+    let full = view_settings::get(&object.values, at, key).is_none()
+        && view_settings::all(&object.values, at).count() >= view_settings::MAX_SETTINGS;
+    if key.is_empty()
+        || key.len() > view_settings::MAX_KEY
+        || !key.chars().all(plain)
+        || value.is_some_and(|v| v.len() > view_settings::MAX_VALUE || full)
+    {
+        return Err(Error::new(codes::VIEW_SETTING).with_arg("name", key.to_owned()));
+    }
+    let new = view_settings::with(&object.values, at, key, value);
+    if object.values.get(at).cloned().flatten() != new {
+        ctx.txn()?
+            .modify(id, FieldPath::new(view_settings::FIELD), new)?;
+    }
+    ensure_valid(ctx)?;
+    Ok(id)
+}
+
+fn set_view_setting(ctx: &mut Context<'_>, p: SetViewSetting) -> Result<ViewMade> {
+    let id = set_setting(ctx, p.view.0, &p.key, p.value.as_deref())?;
+    Ok(ViewMade { view: IdParam(id) })
+}
+
 /// Parameters of `archbuilder.view.ensure_defaults`: none.
 #[derive(Debug, Default, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
@@ -394,6 +452,16 @@ pub fn register(registry: &mut Registry) -> Result<()> {
                 message_id: "ab-cmd-view-set-description",
             },
             set,
+        ),
+        spec(
+            VIEW_SET_SETTING,
+            Message {
+                message_id: "ab-cmd-view-set-setting-label",
+            },
+            Message {
+                message_id: "ab-cmd-view-set-setting-description",
+            },
+            set_view_setting,
         ),
         spec(
             VIEW_ENSURE_DEFAULTS,
