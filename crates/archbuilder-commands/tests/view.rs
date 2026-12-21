@@ -330,3 +330,48 @@ fn rename_duplicate_and_hide_of_a_default_view_make_the_view_in_the_same_step() 
         .is_err()
     );
 }
+
+#[test]
+fn a_named_setting_is_set_kept_by_copies_and_undone() {
+    let env = Env::new();
+    let view = archbuilder_model::view::all(&env.document.snapshot())[0].id;
+    let setting = |id: ObjectId| {
+        archbuilder_model::view_settings::of_view(&env.document.snapshot(), id, "phase")
+    };
+    let set = |value: Json| {
+        env.run(
+            "archbuilder.view.set_setting",
+            json!({"view": view.to_string(), "key": "phase", "value": value}),
+        )
+    };
+    set(json!("new")).unwrap();
+    assert_eq!(setting(view).as_deref(), Some("new"));
+    // A bad key is refused and changes nothing.
+    let before = env.document.snapshot().revision();
+    let refused = env.run(
+        "archbuilder.view.set_setting",
+        json!({"view": view.to_string(), "key": "a b", "value": "x"}),
+    );
+    assert_eq!(refused.unwrap_err().code(), "ab.cmd.view_setting");
+    assert_eq!(env.document.snapshot().revision(), before);
+    env.run(
+        "archbuilder.view.duplicate",
+        json!({"view": view.to_string(), "name": "Copy"}),
+    )
+    .unwrap();
+    let copy = archbuilder_model::view::all(&env.document.snapshot())
+        .iter()
+        .find(|v| archbuilder_model::types::text(&v.values, 0) == Some("Copy"))
+        .unwrap()
+        .id;
+    assert_eq!(setting(copy).as_deref(), Some("new"));
+    set(Json::Null).unwrap();
+    assert_eq!(setting(view), None);
+    assert!(env.document.undo().wait().unwrap().value);
+    env.run(
+        "archbuilder.view.rename",
+        json!({"view": view.to_string(), "name": "R"}),
+    )
+    .unwrap();
+    assert_eq!(setting(view).as_deref(), Some("new"));
+}

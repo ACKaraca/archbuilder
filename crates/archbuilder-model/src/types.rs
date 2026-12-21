@@ -876,6 +876,8 @@ pub mod plan_view {
     pub const SHOW_RAMPS: usize = 22;
     /// Whether components are drawn; appended in schema 1.4.
     pub const SHOW_COMPONENTS: usize = 23;
+    /// Named settings of the view (see [`crate::view_settings`]); appended in schema 1.5.
+    pub const SETTINGS: usize = 24;
 }
 
 /// Field positions of `archbuilder.annotation` (see [`crate::annotation::Annotation`]); the
@@ -997,6 +999,8 @@ pub mod model_view {
     pub const TOP: usize = 39;
     /// Whether components are drawn; appended in schema 1.1 after the other fields.
     pub const SHOW_COMPONENTS: usize = 40;
+    /// Named settings of the view (see [`crate::view_settings`]); appended in schema 1.2.
+    pub const SETTINGS: usize = 41;
 }
 
 /// Field positions of `archbuilder.sheet`.
@@ -2516,7 +2520,31 @@ fn model_view_fields() -> Vec<FieldDecl> {
     fields.push(optional_length("bottom", ELEVATION_RANGE).in_aspect("range"));
     fields.push(optional_length("top", ELEVATION_RANGE).in_aspect("range"));
     fields.push(flag(crate::view::Category::Component.field(), true, "graphics").since_minor(1));
+    fields.push(settings_field(2));
     fields
+}
+
+/// The named settings of a view: a list of key and value texts that features add to without a
+/// field of their own (see [`crate::view_settings`]).
+fn settings_field(minor: u32) -> FieldDecl {
+    let text = |name: &str, max: usize| {
+        FieldDecl::new(name, ValueType::String)
+            .with_default(Value::String(String::new()))
+            .with_bound(Bound::Length { max: max as u64 })
+    };
+    FieldDecl::new(
+        "settings",
+        ValueType::List(Box::new(ValueType::Record(vec![
+            text("key", crate::view_settings::MAX_KEY),
+            text("value", crate::view_settings::MAX_VALUE),
+        ]))),
+    )
+    .with_bound(Bound::Length {
+        max: crate::view_settings::MAX_SETTINGS as u64,
+    })
+    .optional()
+    .in_aspect("graphics")
+    .since_minor(minor)
 }
 
 /// The fields of a plan view: the range, the scale, the detail level, the underlay, one flag per
@@ -2642,6 +2670,7 @@ fn plan_view_fields() -> Vec<FieldDecl> {
                 flag(c.field(), c.shown_by_default()).since_minor(minor)
             }),
     );
+    fields.push(settings_field(5));
     fields
 }
 
