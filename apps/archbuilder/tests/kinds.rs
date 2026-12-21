@@ -108,6 +108,16 @@ impl Rig {
             &[],
         );
         self.run(
+            "archbuilder.separation.create",
+            json!({"points": [[-9.0, -9.0], [-6.0, -9.0]]}),
+            &[],
+        );
+        self.run(
+            "archbuilder.area.create",
+            json!({"points": [[3.0, 2.0]]}),
+            &[],
+        );
+        self.run(
             "archbuilder.stair.create",
             json!({"start": [1.0, 1.0], "to": [4.0, 1.0]}),
             &[],

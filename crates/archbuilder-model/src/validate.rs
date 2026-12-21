@@ -862,6 +862,11 @@ fn check_roof_elements(
             continue;
         };
         let (ok, code) = match key.as_str() {
+            types::SEPARATION => (
+                crate::separation::Separation::from_values(&object.values)
+                    .is_some_and(|l| l.length() >= crate::separation::MIN_LENGTH),
+                codes::SEPARATION_SHORT,
+            ),
             types::ELEVATOR => (
                 crate::elevator::Elevator::from_values(&object.values)
                     .is_some_and(|e| e.sizes_ok()),
@@ -1337,6 +1342,8 @@ fn pin_free(key: &str) -> &'static [usize] {
         ],
         types::FLOOR_EDGE => &[types::floor_edge::NAME, types::floor_edge::PINNED],
         types::ELEVATOR => &[types::elevator::NAME, types::elevator::PINNED],
+        types::SEPARATION => &[types::separation::NAME, types::separation::PINNED],
+        types::AREA => &[types::area::NAME, types::area::PINNED],
         types::DORMER => &[types::dormer::NAME, types::dormer::PINNED],
         types::ROOF_EDGE => &[types::roof_edge::NAME, types::roof_edge::PINNED],
         types::ROOF_EXTRUSION => &[
@@ -1372,10 +1379,12 @@ pub fn pin_refusal(
                 let free = pin_free(&key);
                 // Parameter values are data, not placement: a pinned element takes them.
                 let values = crate::parameter::field_at(base, &key);
+                let phases = crate::phase::slots(base, &key);
                 after.header.owner != before.header.owner
                     || (0..before.values.len().max(after.values.len())).any(|k| {
                         !free.contains(&k)
                             && Some(k) != values
+                            && !phases.contains(&Some(k))
                             && before.values.get(k) != after.values.get(k)
                     })
             }

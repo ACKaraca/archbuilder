@@ -15,6 +15,7 @@ use arc_ui::Intent;
 use archbuilder_commands::error::codes;
 use archbuilder_commands::model_view::{VIEW_CREATE_3D, VIEW_SET_CAMERA, VIEW_SET_SECTION_BOX};
 use archbuilder_model::model_view::{self as mv, ModelView, VisualStyle};
+use archbuilder_model::phase::{Display, Phasing};
 use archbuilder_model::spatial;
 use archbuilder_model::types::{ELEMENTS, MODEL_VIEW, STOREY};
 use archbuilder_model::view::Category;
@@ -206,6 +207,20 @@ impl WallInteraction {
         for key in ELEMENTS {
             if Category::of_key(key).is_some_and(|c| !settings.shows(c)) {
                 hidden.extend(spatial::objects(snapshot, key).iter().map(|o| o.id));
+            }
+        }
+        // What the view's phase does not show. shortcut: 3D draws existing and demolished like
+        // new work; plans and elevations grey and dash them. Add 3D tints when needed.
+        if let Some(object) = spatial::get(snapshot, view)
+            && let Some(phasing) = Phasing::of_view(snapshot, &object)
+        {
+            for key in ELEMENTS {
+                hidden.extend(
+                    spatial::objects(snapshot, key)
+                        .iter()
+                        .map(|o| o.id)
+                        .filter(|id| phasing.display(snapshot, *id) == Display::Hidden),
+                );
             }
         }
         self.habits.lists.hidden.extend(hidden);

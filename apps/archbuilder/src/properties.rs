@@ -34,6 +34,18 @@ const PENDING: &str = "…";
 /// The readable name of every field, enum variant and aspect the grid can show.
 const LABELS: &[(&str, Message)] = &[
     (
+        "phase_created",
+        Message {
+            message_id: "ab-prop-phase-created",
+        },
+    ),
+    (
+        "phase_demolished",
+        Message {
+            message_id: "ab-prop-phase-demolished",
+        },
+    ),
+    (
         "ifc_class",
         Message {
             message_id: "ab-prop-ifc-class",
@@ -1676,6 +1688,24 @@ const KINDS: &[(&str, Message)] = &[
         },
     ),
     (
+        types::SEPARATION,
+        Message {
+            message_id: "ab-kind-separation",
+        },
+    ),
+    (
+        types::AREA_SCHEME,
+        Message {
+            message_id: "ab-kind-area-scheme",
+        },
+    ),
+    (
+        types::AREA,
+        Message {
+            message_id: "ab-kind-area",
+        },
+    ),
+    (
         types::GROUP_INSTANCE,
         Message {
             message_id: "ab-kind-group-instance",
@@ -1743,6 +1773,40 @@ const NOT_EDITABLE: Message = Message {
 const DEFAULT_VIEW: Message = Message {
     message_id: "ab-prop-view-default-note",
 };
+
+/// Labels of the fields of separation lines, area schemes and areas.
+const SPACE_LABELS: [(&str, Message); 5] = [
+    (
+        "scheme",
+        Message {
+            message_id: "ab-prop-area-scheme",
+        },
+    ),
+    (
+        "usage",
+        Message {
+            message_id: "ab-prop-area-usage",
+        },
+    ),
+    (
+        "rule",
+        Message {
+            message_id: "ab-prop-area-rule",
+        },
+    ),
+    (
+        "area_size",
+        Message {
+            message_id: "ab-prop-area-size",
+        },
+    ),
+    (
+        "area_perimeter",
+        Message {
+            message_id: "ab-prop-area-perimeter",
+        },
+    ),
+];
 
 /// Labels of the fields of elevators, dormers, roof edge elements and stairs by sketch.
 const ROOF_LABELS: [(&str, Message); 27] = [
@@ -2262,6 +2326,7 @@ fn label_text(localize: &dyn Localize, name: &str) -> String {
         .iter()
         .chain(CIRC_LABELS.iter())
         .chain(ROOF_LABELS.iter())
+        .chain(SPACE_LABELS.iter())
         .chain(VIEW_LABELS.iter())
         .find(|(n, _)| *n == name)
         .map_or_else(|| name.to_owned(), |(_, m)| say(localize, m))
@@ -2308,6 +2373,15 @@ fn shown(
     let mut fields = decl.schema.fields.clone();
     let mut values = object.values.clone();
     let mut read_only = Vec::new();
+    // Named settings are written by the features that own them, not typed here.
+    if let Some(at) = archbuilder_model::view_settings::slot(key)
+        && at < fields.len()
+    {
+        fields.remove(at);
+        if at < values.len() {
+            values.remove(at);
+        }
+    }
     match key {
         // The hidden elements of a model view are counted by the view, not listed.
         types::MODEL_VIEW
@@ -3224,6 +3298,30 @@ fn shown(
                 read_only.push(name.to_owned());
             }
         }
+        // An area shows the size and the perimeter its boundary gives.
+        types::AREA => {
+            let entry = archbuilder_model::area::entry(snapshot, object);
+            for (name, value) in [
+                (
+                    "area_size",
+                    entry
+                        .as_ref()
+                        .and_then(archbuilder_model::area::Entry::square_meters)
+                        .map(|a| format!("{a:.2} m²")),
+                ),
+                (
+                    "area_perimeter",
+                    entry
+                        .as_ref()
+                        .and_then(archbuilder_model::area::Entry::perimeter)
+                        .map(|p| format!("{p:.2} m")),
+                ),
+            ] {
+                fields.push(text_field(name));
+                values.push(value.map(Value::String));
+                read_only.push(name.to_owned());
+            }
+        }
         // A dormer shows its roof, the area of its opening and the volume of its parts.
         types::DORMER => {
             let host = object
@@ -3392,6 +3490,7 @@ fn shown(
         &mut values,
         &mut read_only,
     );
+    phase_rows(snapshot, &mut fields, &mut values, &mut read_only);
     // Every element shows its pinned flag last, whatever the arms above kept of its record.
     if let Some(at) = types::pinned_slot(key)
         && !fields.iter().any(|f| f.name == "pinned")
@@ -3406,6 +3505,37 @@ fn shown(
         values,
         read_only,
     })
+}
+
+/// The phases of an element as read-only names (the phases panel changes them); nothing in a
+/// document without phases.
+fn phase_rows(
+    snapshot: &Snapshot,
+    fields: &mut Vec<FieldDecl>,
+    values: &mut Vec<Option<Value>>,
+    read_only: &mut Vec<String>,
+) {
+    let phases = archbuilder_model::phase::all(snapshot);
+    for name in ["phase_created", "phase_demolished"] {
+        let Some(at) = fields.iter().position(|f| f.name == name) else {
+            continue;
+        };
+        fields.remove(at);
+        let value = (at < values.len()).then(|| values.remove(at)).flatten();
+        if phases.is_empty() {
+            continue;
+        }
+        let shown = match value {
+            Some(Value::Reference(id)) => phases
+                .iter()
+                .find(|p| p.id == id)
+                .map_or_else(String::new, |p| p.name.clone()),
+            _ => String::new(),
+        };
+        fields.push(text_field(name));
+        values.push(Some(Value::String(shown)));
+        read_only.push(name.to_owned());
+    }
 }
 
 /// The field of a parameter's value shows its formula after `=`; this one shows what it gives.

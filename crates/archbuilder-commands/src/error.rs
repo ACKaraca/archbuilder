@@ -417,6 +417,36 @@ pub mod codes {
         category: Category::InvalidInput,
         message_id: "ab-cmd-no-host-selected",
     };
+    /// A named view setting is out of bounds.
+    pub const VIEW_SETTING: ErrorCode = ErrorCode {
+        code: "ab.cmd.view_setting",
+        category: Category::InvalidInput,
+        message_id: "ab-cmd-view-setting",
+    };
+    /// The object named as a phase is not one, or the document has no phases.
+    pub const PHASE_UNKNOWN: ErrorCode = ErrorCode {
+        code: "ab.cmd.phase_unknown",
+        category: Category::NotFound,
+        message_id: "ab-cmd-phase-unknown",
+    };
+    /// An element would be demolished before it is created.
+    pub const PHASE_ORDER: ErrorCode = ErrorCode {
+        code: "ab.cmd.phase_order",
+        category: Category::InvalidInput,
+        message_id: "ab-cmd-phase-order",
+    };
+    /// A phase name is empty, too long or already used.
+    pub const PHASE_NAME: ErrorCode = ErrorCode {
+        code: "ab.cmd.phase_name",
+        category: Category::InvalidInput,
+        message_id: "ab-cmd-phase-name",
+    };
+    /// The document has the most phases it can hold.
+    pub const PHASE_LIMIT: ErrorCode = ErrorCode {
+        code: "ab.cmd.phase_limit",
+        category: Category::InvalidInput,
+        message_id: "ab-cmd-phase-limit",
+    };
     /// The last plan view of a storey is deleted.
     pub const LAST_VIEW: ErrorCode = ErrorCode {
         code: "ab.cmd.last_view",

@@ -18,8 +18,9 @@ use arc_command::prompt::{
 };
 use arc_command::{CommandSpec, Context, IdParam, Registry};
 use arc_doc::Value;
-use archbuilder_model::floor::{self, Boundary};
+use archbuilder_model::floor::Boundary;
 use archbuilder_model::room::{self as model, State};
+use archbuilder_model::separation;
 use archbuilder_model::types::{self, ROOM};
 use archbuilder_model::{defaults, spatial};
 use schemars::JsonSchema;
@@ -181,7 +182,7 @@ fn place(ctx: &mut Context<'_>, p: PlaceRoom) -> Result<RoomsPlaced> {
     if p.points.is_empty() || p.points.len() > MAX_PLACED {
         return Err(Error::new(arc_command::error::codes::PARAMS_INVALID));
     }
-    let walls = floor::room_walls(ctx.snapshot(), storey);
+    let walls = separation::room_bounds(ctx.snapshot(), storey);
     let existing: Vec<[f64; 2]> = model::of_storey(ctx.snapshot(), storey)
         .iter()
         .map(|e| e.room.point)
@@ -217,7 +218,7 @@ fn place(ctx: &mut Context<'_>, p: PlaceRoom) -> Result<RoomsPlaced> {
 
 fn place_all(ctx: &mut Context<'_>, p: PlaceAll) -> Result<RoomsPlaced> {
     let storey = crate::wall::storey_for(ctx, p.storey)?.id;
-    let walls = floor::room_walls(ctx.snapshot(), storey);
+    let walls = separation::room_bounds(ctx.snapshot(), storey);
     let existing: Vec<[f64; 2]> = model::of_storey(ctx.snapshot(), storey)
         .iter()
         .map(|e| e.room.point)

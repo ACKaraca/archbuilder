@@ -86,10 +86,17 @@ fn create_edit_rename_delete_and_undo() {
         ("archbuilder.material.delete", json!({"material": "Brick"})),
     ] {
         let state = env.dump();
-        assert!(env.run(command, params.clone()).is_err(), "{command} {params}");
+        assert!(
+            env.run(command, params.clone()).is_err(),
+            "{command} {params}"
+        );
         assert_eq!(env.dump(), state, "a refusal changes nothing");
     }
-    run(&env, "archbuilder.material.delete", json!({"material": "Oak"}));
+    run(
+        &env,
+        "archbuilder.material.delete",
+        json!({"material": "Oak"}),
+    );
     for _ in 0..3 {
         assert!(env.document.undo().wait().unwrap().value);
     }

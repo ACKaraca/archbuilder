@@ -148,7 +148,11 @@ pub fn unused_items(snapshot: &Snapshot) -> Vec<PurgeItem> {
             .flat_map(|key| spatial::objects(snapshot, key))
             .filter(|t| unused.contains(&t.id) == going)
             .filter_map(|t| archbuilder_model::element_type::Layers::from_values(&t.values))
-            .flat_map(|l| l.layers.into_iter().map(|l| archbuilder_model::names::fold(&l.material)))
+            .flat_map(|l| {
+                l.layers
+                    .into_iter()
+                    .map(|l| archbuilder_model::names::fold(&l.material))
+            })
             .collect()
     };
     let (used, going) = (names_in(false), names_in(true));
