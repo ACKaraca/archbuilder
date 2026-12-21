@@ -47,6 +47,9 @@ fn container_of(key: &str) -> Option<&'static [&'static str]> {
         types::PLAN_VIEW => Some(&[STOREY]),
         types::ANNOTATION => Some(&[types::PLAN_VIEW]),
         types::SELECTION_SET
+        | types::VIEW_FILTER
+        | types::VIEW_TEMPLATE
+        | types::OBJECT_STYLE
         | types::SCHEDULE
         | types::VARIABLE
         | types::PARAMETER
@@ -142,6 +145,7 @@ fn check_object(candidate: &Snapshot, key: &str, object: &Arc<Object>, out: &mut
     if key == types::PLAN_VIEW {
         out.extend(crate::view::problem(object));
     }
+    out.extend(crate::graphics::problem(key, object));
     if key == types::MODEL_VIEW {
         out.extend(crate::model_view::problem(object));
     }
@@ -1378,10 +1382,12 @@ pub fn pin_refusal(
                 let free = pin_free(&key);
                 // Parameter values are data, not placement: a pinned element takes them.
                 let values = crate::parameter::field_at(base, &key);
+                let phases = crate::phase::slots(base, &key);
                 after.header.owner != before.header.owner
                     || (0..before.values.len().max(after.values.len())).any(|k| {
                         !free.contains(&k)
                             && Some(k) != values
+                            && !phases.contains(&Some(k))
                             && before.values.get(k) != after.values.get(k)
                     })
             }

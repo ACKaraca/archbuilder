@@ -1,0 +1,430 @@
+//! The brief: what to design. Every field may be left out; [`complete`] fills the open ones.
+
+use arc_base::{Error, Result};
+use schemars::JsonSchema;
+use serde::{Deserialize, Serialize};
+
+use crate::error::codes;
+use crate::rules::Rules;
+
+/// What kind of building to design.
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Default, Serialize, Deserialize, JsonSchema,
+)]
+#[serde(rename_all = "snake_case")]
+pub enum BuildingType {
+    /// A detached house for one family.
+    #[default]
+    House,
+    /// A block of dwellings around stair cores.
+    Apartment,
+    /// Several apartment blocks on one site.
+    Estate,
+    /// Office floors.
+    Office,
+    /// A school with classrooms.
+    School,
+    /// A health centre with consulting rooms.
+    Clinic,
+    /// An administration building with public halls.
+    Public,
+    /// A hotel with guest rooms.
+    Hotel,
+    /// Student or staff housing with shared rooms.
+    Dormitory,
+}
+
+impl BuildingType {
+    /// Every type, in the order lists show them.
+    pub const ALL: &'static [Self] = &[
+        Self::House,
+        Self::Apartment,
+        Self::Estate,
+        Self::Office,
+        Self::School,
+        Self::Clinic,
+        Self::Public,
+        Self::Hotel,
+        Self::Dormitory,
+    ];
+
+    /// The name used in briefs and on the command line.
+    #[must_use]
+    pub fn key(self) -> &'static str {
+        match self {
+            Self::House => "house",
+            Self::Apartment => "apartment",
+            Self::Estate => "estate",
+            Self::Office => "office",
+            Self::School => "school",
+            Self::Clinic => "clinic",
+            Self::Public => "public",
+            Self::Hotel => "hotel",
+            Self::Dormitory => "dormitory",
+        }
+    }
+
+    /// The type with this [`BuildingType::key`].
+    #[must_use]
+    pub fn parse(key: &str) -> Option<Self> {
+        Self::ALL
+            .iter()
+            .copied()
+            .find(|t| t.key() == key.trim().to_ascii_lowercase())
+    }
+
+    /// Whether the building is made of dwellings.
+    #[must_use]
+    pub fn residential(self) -> bool {
+        matches!(self, Self::House | Self::Apartment | Self::Estate)
+    }
+}
+
+/// The form of the roof.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum RoofKind {
+    /// A flat roof (drawn with the smallest slope the model has).
+    Flat,
+    /// A hipped roof.
+    Pitched,
+}
+
+/// Where a wished room should be.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum StoreyWish {
+    /// The ground storey.
+    Ground,
+    /// A storey above the ground.
+    Upper,
+    /// Any storey.
+    #[default]
+    Any,
+}
+
+/// The share of dwellings with a number of bedrooms.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct UnitShare {
+    /// Bedrooms, 0 (a studio) to 4.
+    pub bedrooms: u32,
+    /// The share of all dwellings, above 0 to 1. The shares are scaled to a sum of 1.
+    pub share: f64,
+}
+
+/// The size of the site.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct SiteBrief {
+    /// The size along x in meters.
+    pub width: f64,
+    /// The size along y in meters.
+    pub depth: f64,
+}
+
+/// A room wished for in a building that is designed from a room list.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct RoomWish {
+    /// What the room is for.
+    #[serde(rename = "use")]
+    pub use_: crate::plan::Use,
+    /// The name on the drawings.
+    #[serde(default)]
+    pub name: Option<String>,
+    /// How many of them, 1 to 200.
+    #[serde(default)]
+    pub count: Option<u32>,
+    /// The area of one in square meters.
+    #[serde(default)]
+    pub area: Option<f64>,
+    /// Which storeys may take it.
+    #[serde(default)]
+    pub storey: StoreyWish,
+}
+
+/// What to design. Every field is optional; an empty brief is a two storey family house.
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize, JsonSchema)]
+#[serde(default, deny_unknown_fields)]
+pub struct Brief {
+    /// The kind of building.
+    pub building_type: BuildingType,
+    /// The name of the project.
+    pub name: Option<String>,
+    /// Storeys above the ground, 1 to 40.
+    pub storeys: Option<u32>,
+    /// The gross area of one building over all storeys, in square meters.
+    pub gross_area: Option<f64>,
+    /// Dwellings in one building.
+    pub units: Option<u32>,
+    /// The mix of dwelling sizes.
+    pub unit_mix: Vec<UnitShare>,
+    /// Buildings of an estate, 1 to 40.
+    pub buildings: Option<u32>,
+    /// Bedrooms of a house, 1 to 8.
+    pub bedrooms: Option<u32>,
+    /// Pupils of a school, staff of an office, beds of a dormitory.
+    pub occupants: Option<u32>,
+    /// Floor to floor height in meters, 2.6 to 6.
+    pub storey_height: Option<f64>,
+    /// The form of the roof.
+    pub roof: Option<RoofKind>,
+    /// Whether dwellings get balconies.
+    pub balconies: Option<bool>,
+    /// The size of the site.
+    pub site: Option<SiteBrief>,
+    /// Extra rooms for buildings designed from a room list.
+    pub rooms: Vec<RoomWish>,
+    /// The rule set: `default` or `tr`.
+    pub rules: Option<String>,
+    /// The language of names on the drawings: `en` or `tr`.
+    pub language: Option<String>,
+    /// The seed of the variations.
+    pub seed: Option<u64>,
+}
+
+/// A brief without open fields.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct FullBrief {
+    /// The kind of building.
+    pub building_type: BuildingType,
+    /// The name of the project.
+    pub name: String,
+    /// Storeys above the ground.
+    pub storeys: u32,
+    /// The gross area of one building in square meters; for dwellings 0, their size follows from
+    /// the number of units.
+    pub gross_area: f64,
+    /// Dwellings in one building.
+    pub units: u32,
+    /// The mix of dwelling sizes, with a sum of 1.
+    pub unit_mix: Vec<UnitShare>,
+    /// The number of buildings.
+    pub buildings: u32,
+    /// Bedrooms of a house.
+    pub bedrooms: u32,
+    /// Pupils, staff or beds; 0 when it follows from the area.
+    pub occupants: u32,
+    /// Floor to floor height in meters.
+    pub storey_height: f64,
+    /// The form of the roof.
+    pub roof: RoofKind,
+    /// Whether dwellings get balconies.
+    pub balconies: bool,
+    /// The size of the site, when the brief gives one.
+    pub site: Option<SiteBrief>,
+    /// Extra rooms.
+    pub rooms: Vec<RoomWish>,
+    /// The rule set.
+    pub rules: String,
+    /// Whether names are Turkish; English otherwise.
+    pub turkish: bool,
+    /// The seed.
+    pub seed: u64,
+}
+
+impl FullBrief {
+    /// The text of the brief's language.
+    #[must_use]
+    pub fn text<'a>(&self, english: &'a str, turkish: &'a str) -> &'a str {
+        if self.turkish { turkish } else { english }
+    }
+}
+
+struct Defaults {
+    storeys: u32,
+    area: f64,
+    height: f64,
+    roof: RoofKind,
+    units: u32,
+    name: (&'static str, &'static str),
+}
+
+fn defaults(kind: BuildingType) -> Defaults {
+    use BuildingType as T;
+    let d = |storeys, area, height, name| Defaults {
+        storeys,
+        area,
+        height,
+        roof: RoofKind::Flat,
+        units: 0,
+        name,
+    };
+    match kind {
+        T::House => Defaults {
+            roof: RoofKind::Pitched,
+            units: 1,
+            ..d(2, 0.0, 3.0, ("House", "Konut"))
+        },
+        T::Apartment => Defaults {
+            units: 20,
+            ..d(5, 0.0, 3.0, ("Apartment building", "Apartman"))
+        },
+        T::Estate => Defaults {
+            units: 20,
+            ..d(5, 0.0, 3.0, ("Housing estate", "Konut sitesi"))
+        },
+        T::Office => d(4, 2400.0, 3.6, ("Office building", "Ofis binası")),
+        T::School => d(3, 3600.0, 3.6, ("School", "Okul")),
+        T::Clinic => d(2, 1600.0, 3.6, ("Health centre", "Sağlık merkezi")),
+        T::Public => d(3, 2400.0, 3.9, ("Public building", "Kamu binası")),
+        T::Hotel => d(5, 3000.0, 3.2, ("Hotel", "Otel")),
+        T::Dormitory => d(4, 2400.0, 3.0, ("Student residence", "Öğrenci yurdu")),
+    }
+}
+
+fn ranged(field: &'static str, value: f64, low: f64, high: f64) -> Result<()> {
+    if value.is_finite() && (low..=high).contains(&value) {
+        Ok(())
+    } else {
+        Err(Error::new(codes::BRIEF_INVALID)
+            .with_arg("field", field)
+            .with_arg("low", low)
+            .with_arg("high", high))
+    }
+}
+
+fn mix(shares: &[UnitShare]) -> Result<Vec<UnitShare>> {
+    if shares.is_empty() {
+        return Ok([(1, 0.3), (2, 0.5), (3, 0.2)]
+            .map(|(bedrooms, share)| UnitShare { bedrooms, share })
+            .to_vec());
+    }
+    ranged("unit_mix", meters_len(shares.len()), 1.0, 5.0)?;
+    for s in shares {
+        ranged("unit_mix.bedrooms", f64::from(s.bedrooms), 0.0, 4.0)?;
+        ranged("unit_mix.share", s.share, 0.001, 100.0)?;
+    }
+    let sum: f64 = shares.iter().map(|s| s.share).sum();
+    Ok(shares
+        .iter()
+        .map(|s| UnitShare {
+            bedrooms: s.bedrooms,
+            share: s.share / sum,
+        })
+        .collect())
+}
+
+fn meters_len(n: usize) -> f64 {
+    f64::from(u32::try_from(n).unwrap_or(u32::MAX))
+}
+
+/// Fills every open field from the defaults of the building type.
+///
+/// # Errors
+/// `ab.assist.brief_invalid` with the field and its range when a value is out of range.
+pub fn complete(brief: &Brief, rules: &Rules) -> Result<FullBrief> {
+    let kind = brief.building_type;
+    let d = defaults(kind);
+    let storeys = brief.storeys.unwrap_or(d.storeys);
+    ranged("storeys", f64::from(storeys), 1.0, 40.0)?;
+    let bedrooms = brief.bedrooms.unwrap_or(3);
+    ranged("bedrooms", f64::from(bedrooms), 1.0, 8.0)?;
+    let units = brief.units.unwrap_or(d.units);
+    ranged("units", f64::from(units), 0.0, 400.0)?;
+    let buildings = brief
+        .buildings
+        .unwrap_or(if kind == BuildingType::Estate { 4 } else { 1 });
+    ranged("buildings", f64::from(buildings), 1.0, 40.0)?;
+    let occupants = brief.occupants.unwrap_or(0);
+    ranged("occupants", f64::from(occupants), 0.0, 5000.0)?;
+    let area = match (brief.gross_area, kind) {
+        (Some(a), _) => a,
+        (None, BuildingType::House) => 60.0 + 30.0 * f64::from(bedrooms),
+        (None, BuildingType::School) if occupants > 0 => 10.0 * f64::from(occupants),
+        (None, BuildingType::Office) if occupants > 0 => 16.0 * f64::from(occupants),
+        (None, BuildingType::Dormitory) if occupants > 0 => 24.0 * f64::from(occupants),
+        (None, _) => d.area,
+    };
+    ranged("gross_area", area, 0.0, 60_000.0)?;
+    if brief.gross_area.is_some() {
+        ranged("gross_area", area, 40.0, 60_000.0)?;
+    }
+    let height = brief.storey_height.unwrap_or(d.height);
+    ranged("storey_height", height, 2.6, 6.0)?;
+    if let Some(site) = brief.site {
+        ranged("site.width", site.width, 5.0, 2000.0)?;
+        ranged("site.depth", site.depth, 5.0, 2000.0)?;
+    }
+    for wish in &brief.rooms {
+        ranged(
+            "rooms.count",
+            f64::from(wish.count.unwrap_or(1)),
+            1.0,
+            200.0,
+        )?;
+        ranged("rooms.area", wish.area.unwrap_or(20.0), 2.0, 600.0)?;
+    }
+    let turkish = match brief.language.as_deref() {
+        None => rules.id == "tr",
+        Some("tr" | "tr-TR") => true,
+        Some("en" | "en-US") => false,
+        Some(_) => {
+            return Err(Error::new(codes::BRIEF_INVALID)
+                .with_arg("field", "language")
+                .with_arg("low", "en")
+                .with_arg("high", "tr"));
+        }
+    };
+    Ok(FullBrief {
+        building_type: kind,
+        name: brief
+            .name
+            .clone()
+            .filter(|n| !n.trim().is_empty())
+            .unwrap_or_else(|| (if turkish { d.name.1 } else { d.name.0 }).to_owned()),
+        storeys,
+        gross_area: area,
+        units: units.max(u32::from(kind.residential())),
+        unit_mix: mix(&brief.unit_mix)?,
+        buildings,
+        bedrooms,
+        occupants,
+        storey_height: height,
+        roof: brief.roof.unwrap_or(d.roof),
+        balconies: brief.balconies.unwrap_or(matches!(
+            kind,
+            BuildingType::Apartment | BuildingType::Estate
+        )),
+        site: brief.site,
+        rooms: brief.rooms.clone(),
+        rules: rules.id.clone(),
+        turkish,
+        seed: brief.seed.unwrap_or(1),
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_empty_brief_of_each_type_is_complete() {
+        for name in ["default", "tr"] {
+            let rules = Rules::named(name).unwrap();
+            for &building_type in BuildingType::ALL {
+                let brief = Brief {
+                    building_type,
+                    ..Brief::default()
+                };
+                let full = complete(&brief, &rules).unwrap();
+                assert!(full.storeys >= 1 && !full.name.is_empty());
+                assert!(full.gross_area > 0.0 || full.units > 0);
+                assert_eq!(
+                    BuildingType::parse(building_type.key()),
+                    Some(building_type)
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn a_value_out_of_range_names_its_field() {
+        let rules = Rules::named("default").unwrap();
+        let brief: Brief = serde_json::from_str(r#"{"storeys": 41}"#).unwrap();
+        let error = complete(&brief, &rules).unwrap_err();
+        assert_eq!(error.code(), "ab.assist.brief_invalid");
+        assert!(serde_json::from_str::<Brief>(r#"{"storey": 4}"#).is_err());
+    }
+}

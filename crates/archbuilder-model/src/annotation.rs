@@ -35,7 +35,6 @@ use crate::insert::Insert;
 use crate::types::{
     self, ANNOTATION, DOOR, ELEMENTS, GRID, PLAN_VIEW, WALL, WINDOW, annotation as f,
 };
-use crate::view::PlanView;
 use crate::wall::Wall;
 use crate::{datum, spatial};
 
@@ -740,6 +739,9 @@ pub fn wrap(text: &str, width: Option<f64>, height: f64) -> Vec<String> {
     lines
 }
 
+/// The text of a tag that shows only the mark of its door or window, without the type.
+pub const TAG_MARK: &str = "{mark}";
+
 /// The text a tag shows: the mark of the door or window (its name) and the name of its type.
 #[must_use]
 pub fn tag_text(snapshot: &Snapshot, element: ObjectId) -> Option<String> {
@@ -868,7 +870,13 @@ impl Pen<'_> {
             };
             let placement = drawn.text;
             self.add(id, drawn, orphaned);
-            if let Some(p) = placement {
+            if let Some(mut p) = placement {
+                // A text that fits between its lines stays between them, also where the arrows do
+                // not fit beside it: in a chain it would else stand on its neighbour.
+                if width <= measured {
+                    let middle = pair[0] + (pair[1] - pair[0]) * 0.5;
+                    p.center = p.center + u * u.dot(&(middle - p.center));
+                }
                 let overridden = replacement.is_some();
                 if overridden {
                     self.frame(id, p.center, p.rotation, (width, self.height), orphaned);
@@ -917,7 +925,14 @@ impl Pen<'_> {
         let off = a.position.unwrap_or_default();
         let at = [base[0] + off[0], base[1] + off[1]];
         let text = match anchor.object.filter(|_| !orphaned) {
-            Some(element) => tag_text(self.snapshot, element).unwrap_or_default(),
+            Some(element) => {
+                let text = tag_text(self.snapshot, element).unwrap_or_default();
+                if a.text.as_deref() == Some(TAG_MARK) {
+                    text.lines().next().unwrap_or_default().to_owned()
+                } else {
+                    text
+                }
+            }
             None => UNAVAILABLE.to_owned(),
         };
         let lines: Vec<&str> = text.lines().collect();
@@ -979,7 +994,7 @@ fn draw(snapshot: &Snapshot, view: ObjectId, separator: char, entries: &[Entry])
         return out;
     };
     let Some(settings) = (spatial::type_of(snapshot, view).as_deref() == Some(PLAN_VIEW))
-        .then(|| PlanView::from_values(&object.values))
+        .then(|| crate::view::settings_of(snapshot, &object))
         .flatten()
     else {
         return out;
