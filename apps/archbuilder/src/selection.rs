@@ -208,6 +208,9 @@ pub fn plan_points(snapshot: &Snapshot, id: ObjectId) -> Vec<[f64; 2]> {
                 .map(|l| vec![l.start, l.end])
                 .unwrap_or_default()
         }
+        Some(key @ (types::TERRAIN | types::PAD | types::PROPERTY_LINE)) => {
+            archbuilder_model::topo::plan_points(key, &object)
+        }
         Some(types::AREA) => archbuilder_model::area::entry(snapshot, &object)
             .and_then(|e| {
                 let mut points: Vec<[f64; 2]> = e.loops.into_iter().flatten().collect();

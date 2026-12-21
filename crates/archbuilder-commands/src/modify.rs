@@ -199,6 +199,8 @@ pub(crate) struct Set {
     pub(crate) extruded: Vec<ObjectId>,
     /// The room separation lines and areas (their points move).
     pub(crate) marks: Vec<ObjectId>,
+    /// The terrains, pads and property lines (their points move).
+    pub(crate) site: Vec<ObjectId>,
     /// The elevators (their middle and direction move).
     pub(crate) elevators: Vec<ObjectId>,
     /// The dormers, and those of the roofs in the set (their middle and direction move).
@@ -225,6 +227,7 @@ impl Set {
             + self.datums.len()
             + self.extruded.len()
             + self.marks.len()
+            + self.site.len()
             + self.elevators.len()
             + self.dormers.len()
             + self.components.len()
@@ -285,6 +288,7 @@ pub(crate) fn gather(ctx: &Context<'_>, given: Option<Vec<IdParam>>) -> Result<S
             Some(types::GRID | types::REFERENCE_PLANE) => set.datums.push(id),
             Some(types::ROOF_EXTRUSION) => set.extruded.push(id),
             Some(types::SEPARATION | types::AREA) => set.marks.push(id),
+            Some(types::TERRAIN | types::PAD | types::PROPERTY_LINE) => set.site.push(id),
             Some(types::ELEVATOR) => set.elevators.push(id),
             Some(types::DORMER) => set.dormers.push(id),
             Some(types::COMPONENT) => set.components.push(id),
@@ -988,6 +992,7 @@ pub(crate) fn transform_in_place(ctx: &mut Context<'_>, set: &Set, xf: &Xform) -
     move_stairs(ctx, &snapshot, &set.stairs, xf)?;
     crate::roof_parts::move_parts(ctx, &snapshot, &set.elevators, &set.dormers, xf)?;
     crate::spaces::move_marks(ctx, &snapshot, &set.marks, xf)?;
+    crate::site::move_site(ctx, &snapshot, &set.site, xf)?;
     crate::family_project::move_components(ctx, &snapshot, &set.components, xf)?;
     crate::foreign::move_foreign(ctx, &snapshot, &set.foreign, xf)?;
     crate::circulation::move_circulation(ctx, &snapshot, &set.ramps, &set.railings, xf)?;
@@ -1253,6 +1258,7 @@ pub(crate) fn copy_set(
     created.extend(crate::spaces::copy_marks(
         ctx, &snapshot, &set.marks, xf, target,
     )?);
+    created.extend(crate::site::copy_site(ctx, &snapshot, &set.site, xf)?);
     created.extend(crate::roof_parts::copy_parts(
         ctx,
         &snapshot,

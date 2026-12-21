@@ -172,7 +172,8 @@ pub struct MeshExport {
 
 /// The materials: a stable name, the color as linear RGB and the opacity. The names are
 /// identifiers, not messages, so a file reads the same in every language.
-const MATERIALS: [(&str, [f32; 3], f32); 25] = [
+const MATERIALS: [(&str, [f32; 3], f32); 26] = [
+    ("terrain", [0.52, 0.45, 0.32], 1.0),
     ("wall.core", [0.62, 0.58, 0.50], 1.0),
     ("wall.finish", [0.80, 0.77, 0.70], 1.0),
     ("wall.layer", [0.72, 0.66, 0.46], 1.0),
@@ -204,7 +205,8 @@ const MATERIALS: [(&str, [f32; 3], f32); 25] = [
 type Bodies = Vec<(&'static str, Polyhedron)>;
 
 /// The kinds that have a body, in the order they are written.
-const BODY_KINDS: [&str; 15] = [
+const BODY_KINDS: [&str; 16] = [
+    types::TERRAIN,
     WALL,
     DOOR,
     WINDOW,
@@ -224,7 +226,9 @@ const BODY_KINDS: [&str; 15] = [
 
 /// The kinds that are not geometry, with what the report says of each: rooms are volumes of air,
 /// the others are drawing aids and lists.
-const BODYLESS: [&str; 8] = [
+const BODYLESS: [&str; 10] = [
+    types::PAD,
+    types::PROPERTY_LINE,
     types::SEPARATION,
     types::AREA,
     types::ANNOTATION,
@@ -404,6 +408,12 @@ fn bodies(snapshot: &Snapshot, key: &str, object: &Object) -> Result<Option<Bodi
                 };
                 out.push((material, solid));
             }
+        }
+        types::TERRAIN => {
+            let Ok(solid) = archbuilder_model::topo::solid(snapshot, object) else {
+                return Ok(None);
+            };
+            out.push(("terrain", solid));
         }
         DORMER => {
             let Ok(derived) = archbuilder_model::dormer::Derived::of(snapshot, object) else {

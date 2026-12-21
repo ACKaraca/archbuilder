@@ -67,6 +67,7 @@ pub mod schedules;
 pub mod selection;
 pub mod sheet;
 pub mod spaces;
+pub mod site;
 pub mod stair;
 pub mod stats;
 pub mod structure;
@@ -198,6 +199,7 @@ pub fn registry() -> Result<Registry> {
     curtain::register(&mut registry)?;
     view::register(&mut registry)?;
     phase::register(&mut registry)?;
+    site::register(&mut registry)?;
     annotation::register(&mut registry)?;
     model_view::register(&mut registry)?;
     selection::register(&mut registry)?;

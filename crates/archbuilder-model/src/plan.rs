@@ -37,7 +37,7 @@ use crate::insert::{Insert, Kind, Role};
 use crate::phase::{Display, Phasing};
 use crate::types::{
     AREA, CEILING, COMPONENT, DOOR, ELEVATOR, FAMILY_INSERT, FLOOR, LEVEL, MODEL_VIEW, RAILING,
-    RAMP, ROOF, ROOF_EXTRUSION, ROOM, SEPARATION, SHAFT, STAIR, STOREY, VERTICAL_OPENING, WALL,
+    RAMP, ROOF, ROOF_EXTRUSION, ROOM, SEPARATION, PAD, PROPERTY_LINE, TERRAIN, SHAFT, STAIR, STOREY, VERTICAL_OPENING, WALL,
     WALL_OPENING, WINDOW,
 };
 use crate::view::{Category, Detail, PlanView};
@@ -47,6 +47,8 @@ use crate::{cleanup, spatial};
 /// The sub-key of a symbol that stands for the area of its object: a click inside it picks the
 /// object. The loops of an area are `AREA_KEY + k`.
 pub const AREA_KEY: u32 = 0xFFFF_0000;
+/// The most lines one site element draws in plan.
+const MAX_SITE_LINES: usize = 20_000;
 /// The sub-key of the first tread line of a stair arriving from below.
 pub const TREAD_KEY: u32 = 1100;
 const CHORD: f64 = 0.01;
@@ -287,6 +289,12 @@ impl PlanSource<'_> {
         }
         out.extend(own(COMPONENT).iter().map(|o| o.id));
         out.extend(own(SEPARATION).iter().map(|o| o.id));
+        // The site is drawn under the lowest storey of each building.
+        if crate::topo::draws_site(s, self.storey) {
+            for key in [TERRAIN, PAD, PROPERTY_LINE] {
+                out.extend(spatial::objects(s, key).iter().map(|o| o.id));
+            }
+        }
         out.extend(own(STAIR).iter().map(|o| o.id));
         out.extend(own(RAMP).iter().map(|o| o.id));
         out.extend(own(RAILING).iter().map(|o| o.id));
@@ -1009,12 +1017,79 @@ impl PlanSource<'_> {
             SHAFT | VERTICAL_OPENING => self.opening_object(&object, &key),
             ELEVATOR => self.elevator_object(&object),
             SEPARATION => self.separation_object(&object),
+            TERRAIN | PAD | PROPERTY_LINE => self.site_object(&object, &key),
             COMPONENT => self.component_object(&object, def.detail),
             ROOM => self.room_object(id),
             AREA => self.area_object(id),
             MODEL_VIEW => self.marker_object(&object),
             _ => None,
         }
+    }
+
+    /// The plan symbol of a terrain (its outline and contour lines, every fifth heavier), a pad
+    /// (its boundary) or a property line (dash and dot).
+    fn site_object(&self, object: &Object, key: &str) -> Option<SourceObject> {
+        let mut out = SourceObject::new("site", styles(self.scale, self.tone));
+        let mut next = 0_u32;
+        let mut line = |out: &mut SourceObject, points: &[[f64; 2]], closed, v: f32, w: f64| {
+            if let Some(c) = curve(points, closed) {
+                let style = LineStyle::solid(gray(v * self.tone))
+                    .with_lineweight(Some(weight(w, self.scale)));
+                let mut symbol = Symbol::new(c, VisibilityClass::Visible, AREA_KEY + next);
+                symbol.style = Some(style);
+                out.symbols.push(symbol);
+                next += 1;
+            }
+        };
+        let corners = crate::topo::plan_points(key, object);
+        match key {
+            TERRAIN => {
+                let terrain = crate::topo::Terrain::from_values(&object.values)?;
+                let graded = crate::topo::graded(self.snapshot, object).ok()?;
+                line(&mut out, &corners, true, 0.6, 0.18);
+                for c in crate::topo::contours(&graded.pieces, terrain.interval)
+                    .iter()
+                    .take(MAX_SITE_LINES)
+                {
+                    #[expect(clippy::cast_possible_truncation, reason = "a bounded level number")]
+                    let level = (c.z / terrain.interval).round() as i64;
+                    let (v, w) = if level % 5 == 0 {
+                        (0.6, 0.25)
+                    } else {
+                        (0.45, 0.13)
+                    };
+                    line(&mut out, &c.ends, false, v, w);
+                }
+            }
+            PAD => line(&mut out, &corners, true, 0.7, 0.25),
+            _ => {
+                let (long, dot, gap) = (
+                    0.008 * self.scale,
+                    0.001 * self.scale,
+                    0.0015 * self.scale,
+                );
+                let mut left = MAX_SITE_LINES;
+                for w in corners.windows(2) {
+                    let (a, b) = (w[0], w[1]);
+                    let length = (b[0] - a[0]).hypot(b[1] - a[1]);
+                    let at = |t: f64| {
+                        let f = (t / length).min(1.0);
+                        [a[0] + (b[0] - a[0]) * f, a[1] + (b[1] - a[1]) * f]
+                    };
+                    let mut t = 0.0;
+                    while t < length && left > 0 {
+                        line(&mut out, &[at(t), at(t + long)], false, 0.85, 0.35);
+                        let d = t + long + gap;
+                        if d < length {
+                            line(&mut out, &[at(d), at(d + dot)], false, 0.85, 0.35);
+                        }
+                        t += long + dot + 2.0 * gap;
+                        left -= 1;
+                    }
+                }
+            }
+        }
+        Some(out)
     }
 
     /// The marker of a section or elevation in plan: a section's line with a triangle at each end
@@ -1182,6 +1257,9 @@ fn deps(snapshot: &Snapshot, view: &Arc<Object>, pass: Pass) -> Deps {
             SHAFT,
             ELEVATOR,
             SEPARATION,
+            TERRAIN,
+            PAD,
+            PROPERTY_LINE,
             VERTICAL_OPENING,
             MODEL_VIEW,
             crate::types::PHASE,
@@ -1505,6 +1583,18 @@ impl ViewSource for VerticalSource<'_> {
     }
 
     fn object(&self, id: ObjectId, def: &ViewDef) -> Result<Option<SourceObject>> {
+        // The terrain stands on no storey: a section cuts its solid.
+        if spatial::type_of(self.snapshot, id).as_deref() == Some(TERRAIN) {
+            return Ok(spatial::get(self.snapshot, id)
+                .and_then(|o| crate::topo::solid(self.snapshot, &o).ok())
+                .map(|solid| {
+                    let earth = SourceObject::new("site", styles(self.scale, 1.0)).with_part(
+                        Part::new(0, Geometry::Solid(solid))
+                            .with_fill(Some(CutFill::solid(Color::new(0.45, 0.38, 0.3, 1.0)))),
+                    );
+                    apart(earth, self.phased.get(&id))
+                }));
+        }
         let Some(source) = storey_of_element(self.snapshot, id).and_then(|s| self.storey_source(s))
         else {
             return Ok(None);

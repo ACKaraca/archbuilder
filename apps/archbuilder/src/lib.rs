@@ -62,6 +62,7 @@ pub mod extract_roof_extrusion;
 pub mod extract_roof_parts;
 pub mod extract_spaces;
 pub mod extract_stair;
+pub mod extract_topo;
 pub mod extract_view;
 pub mod extract_wall;
 pub mod family_editor;
@@ -359,6 +360,7 @@ pub fn product(clock: Arc<dyn Clock>, owner: LockOwner) -> Result<Product> {
         out.extend(extract_level::dependents(snapshot, changes));
         out.extend(extract_view::dependents(snapshot, changes));
         out.extend(extract_spaces::dependents(snapshot, changes));
+        out.extend(extract_topo::dependents(snapshot, changes));
         out.extend(extract_component::dependents(snapshot, changes));
         out.sort_unstable();
         out.dedup();
@@ -619,6 +621,27 @@ pub fn product(clock: Arc<dyn Clock>, owner: LockOwner) -> Result<Product> {
         factory: Arc::new(|| -> extract::Extractor {
             shell::extractor(|snapshot, object, cancel| {
                 extract_spaces::extract_area(snapshot, object, cancel)
+            })
+        }),
+    })?;
+    builder.extractor(Extractor {
+        id: "archbuilder.terrain".into(),
+        types: vec![archbuilder_model::types::TERRAIN.to_owned()],
+        factory: Arc::new(|| -> extract::Extractor {
+            shell::extractor(|snapshot, object, cancel| {
+                extract_topo::extract_terrain(snapshot, object, cancel)
+            })
+        }),
+    })?;
+    builder.extractor(Extractor {
+        id: "archbuilder.site_line".into(),
+        types: vec![
+            archbuilder_model::types::PAD.to_owned(),
+            archbuilder_model::types::PROPERTY_LINE.to_owned(),
+        ],
+        factory: Arc::new(|| -> extract::Extractor {
+            shell::extractor(|snapshot, object, cancel| {
+                extract_topo::extract_line(snapshot, object, cancel)
             })
         }),
     })?;

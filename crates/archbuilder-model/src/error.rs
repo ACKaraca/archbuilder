@@ -5,6 +5,18 @@
 pub mod codes {
     use arc_base::{Category, ErrorCode};
 
+    /// A terrain's points do not make a surface.
+    pub const TERRAIN_INVALID: ErrorCode = ErrorCode {
+        code: "ab.model.terrain_invalid",
+        category: Category::InvalidInput,
+        message_id: "ab-model-terrain-invalid",
+    };
+    /// A pad or property line boundary crosses itself or encloses nothing.
+    pub const BOUNDARY_INVALID: ErrorCode = ErrorCode {
+        code: "ab.model.boundary_invalid",
+        category: Category::InvalidInput,
+        message_id: "ab-model-boundary-invalid",
+    };
     /// A name is empty or only white space.
     pub const NAME_EMPTY: ErrorCode = ErrorCode {
         code: "ab.model.name_empty",

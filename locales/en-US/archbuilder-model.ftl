@@ -145,3 +145,5 @@ ab-model-schedule-field-duplicate = The schedule shows the field "{ $field }" tw
 ab-model-schedule-formula-invalid = The calculated field "{ $field }" must give a number, a text or a truth value.
 ab-model-schedule-too-large = The schedule has more fields or sort keys than a schedule can hold.
 ab-model-separation-short = A room separation line must be at least 5 cm long.
+ab-model-terrain-invalid = The terrain points do not make a surface: at least three are needed, not on one line.
+ab-model-boundary-invalid = The boundary crosses itself or encloses nothing.

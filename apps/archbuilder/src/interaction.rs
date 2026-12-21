@@ -87,13 +87,16 @@ const PROMPTED: [&str; 8] = [
 ];
 
 /// The commands whose button starts a tool that asks again after each element it made.
-const REPEATED: [&str; 6] = [
+const REPEATED: [&str; 9] = [
     STAIR_CREATE,
     archbuilder_commands::circulation::RAILING_CREATE,
     archbuilder_commands::circulation::RAMP_CREATE,
     archbuilder_commands::elevator::ELEVATOR_CREATE,
     archbuilder_commands::spaces::SEPARATION_CREATE,
     archbuilder_commands::spaces::AREA_CREATE,
+    archbuilder_commands::site::TERRAIN_CREATE,
+    archbuilder_commands::site::PAD_CREATE,
+    archbuilder_commands::site::PROPERTY_LINE_CREATE,
 ];
 
 /// The commands whose button starts the datum tool: its points are clicked in the plan.
