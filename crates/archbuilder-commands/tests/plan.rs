@@ -150,6 +150,11 @@ fn classes(result: &ViewResult, source: ObjectId) -> Vec<VisibilityClass> {
         .collect()
 }
 
+/// A cut region is a plain fill, or the lines of its material's hatch.
+fn is_fill(kind: PrimitiveKind) -> bool {
+    matches!(kind, PrimitiveKind::Fill | PrimitiveKind::Pattern)
+}
+
 #[test]
 fn walls_give_one_part_per_layer_and_same_material_layers_join_across_an_l() {
     let env = Env::new();
@@ -163,15 +168,18 @@ fn walls_give_one_part_per_layer_and_same_material_layers_join_across_an_l() {
     let keys: std::collections::BTreeSet<u32> = result
         .links
         .iter()
-        .filter(|l| l.kind == PrimitiveKind::Fill && walls.contains(&l.source))
+        .filter(|l| is_fill(l.kind) && walls.contains(&l.source))
         .map(|l| l.sub_key)
         .collect();
     assert!(keys.len() >= 4, "{keys:?}");
     // At the corners the regions of one material of two walls were united into one fill: the
     // joined fill names the other wall, so no seam is drawn inside the material.
-    assert!(result.links.iter().any(
-        |l| l.kind == PrimitiveKind::Fill && l.joined.iter().any(|(id, _)| walls.contains(id))
-    ));
+    assert!(
+        result
+            .links
+            .iter()
+            .any(|l| is_fill(l.kind) && l.joined.iter().any(|(id, _)| walls.contains(id)))
+    );
     // Materials that differ make seams: more cut lines than the two outlines of one material.
     assert!(result.count(VisibilityClass::Cut) > 8);
 }

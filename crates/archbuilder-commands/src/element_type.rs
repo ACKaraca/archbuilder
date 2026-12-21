@@ -507,7 +507,9 @@ pub(crate) fn create_defaults(ctx: &mut Context<'_>) -> Result<()> {
         create_type(ctx, kind, t.values(&n.text(name, &[])))?;
     }
     create_roof_defaults(ctx, &n)?;
-    create_ceiling_defaults(ctx, &n)
+    create_ceiling_defaults(ctx, &n)?;
+    crate::material::create_missing(ctx)?;
+    Ok(())
 }
 
 /// The two ceiling types of a new project: a generic board of 20 mm, and a suspended grid of

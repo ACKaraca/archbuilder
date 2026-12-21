@@ -140,6 +140,35 @@ pub fn unused_items(snapshot: &Snapshot) -> Vec<PurgeItem> {
     }
     let by_id: BTreeMap<ObjectId, &(ObjectId, &str, String)> =
         candidates.iter().map(|c| (c.0, c)).collect();
+    // Layers name materials by text, so no reference shows their use: the names do. A material
+    // named only by types that go is unused with them.
+    let names_in = |going: bool| -> BTreeSet<String> {
+        types::TYPE_KEYS
+            .iter()
+            .flat_map(|key| spatial::objects(snapshot, key))
+            .filter(|t| unused.contains(&t.id) == going)
+            .filter_map(|t| archbuilder_model::element_type::Layers::from_values(&t.values))
+            .flat_map(|l| l.layers.into_iter().map(|l| archbuilder_model::names::fold(&l.material)))
+            .collect()
+    };
+    let (used, going) = (names_in(false), names_in(true));
+    let materials = archbuilder_model::material::Library::of(snapshot);
+    let spare: Vec<PurgeItem> = materials
+        .iter()
+        .map(|(id, m)| (id, m, archbuilder_model::names::fold(&m.name)))
+        .filter(|(_, _, name)| !used.contains(name))
+        .map(|(id, m, name)| PurgeItem {
+            id: IdParam(id),
+            kind: types::MATERIAL.to_owned(),
+            name: m.name.clone(),
+            reason: if going.contains(&name) {
+                "used_only_by_unused"
+            } else {
+                "unused"
+            }
+            .to_owned(),
+        })
+        .collect();
     unused
         .into_iter()
         .filter_map(|id| by_id.get(&id))
@@ -154,6 +183,7 @@ pub fn unused_items(snapshot: &Snapshot) -> Vec<PurgeItem> {
             }
             .to_owned(),
         })
+        .chain(spare)
         .collect()
 }
 

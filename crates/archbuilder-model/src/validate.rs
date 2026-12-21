@@ -49,6 +49,7 @@ fn container_of(key: &str) -> Option<&'static [&'static str]> {
         types::SELECTION_SET
         | types::SCHEDULE
         | types::VARIABLE
+        | types::MATERIAL
         | types::PARAMETER
         | types::FAMILY
         | types::FAMILY_TYPE

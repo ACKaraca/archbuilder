@@ -201,6 +201,14 @@ pub mod reasons {
         severity: Severity::Info,
         message_id: "ab-io-loss-issue-date-not-written",
     };
+    /// The color, hatch and physical, carbon and cost values given to a material: the file names
+    /// the material in its layer sets and holds nothing else of it.
+    pub const MATERIAL_DATA_NOT_WRITTEN: Reason = Reason {
+        code: "ab.io.ifc.material_data_not_written",
+        outcome: Outcome::Dropped,
+        severity: Severity::Info,
+        message_id: "ab-io-loss-material-data-not-written",
+    };
     /// A reference plane or work plane: a drawing aid with no IFC building element, left out.
     pub const DATUM_NOT_WRITTEN: Reason = Reason {
         code: "ab.io.ifc.datum_not_written",

@@ -34,6 +34,7 @@ use arc_view::{
 use crate::cleanup::{Deps, Store, cached};
 use crate::element_type::{Function, Layers, TypeKind, type_of};
 use crate::insert::{Insert, Kind, Role};
+use crate::material::Library;
 use crate::types::{
     CEILING, COMPONENT, DOOR, ELEVATOR, FAMILY_INSERT, FLOOR, LEVEL, MODEL_VIEW, RAILING, RAMP,
     ROOF, ROOM, SHAFT, STAIR, STOREY, VERTICAL_OPENING, WALL, WALL_OPENING, WINDOW,
@@ -238,9 +239,21 @@ struct PlanSource<'a> {
     pass: Pass,
     /// The rooms of the storey, derived once for the whole pass.
     rooms: std::cell::OnceCell<Vec<crate::room::Entry>>,
+    /// The materials of the document, read once for the whole pass.
+    materials: std::cell::OnceCell<Arc<Library>>,
 }
 
 impl PlanSource<'_> {
+    /// The cut fill of a layer of `material`: the material's pattern, or the gray of its
+    /// function when there is no such material or it has no pattern.
+    fn layer_fill(&self, material: &str, function: Function, core: bool) -> CutFill {
+        self.materials
+            .get_or_init(|| Arc::new(Library::of(self.snapshot)))
+            .get(material)
+            .and_then(|m| m.cut_fill(self.scale))
+            .unwrap_or_else(|| fill_of(function, core))
+    }
+
     fn ids(&self) -> Vec<ObjectId> {
         let s = self.snapshot;
         let mut out: Vec<ObjectId> = Vec::new();
@@ -436,7 +449,10 @@ impl PlanSource<'_> {
             let (fill, join) = if detail == Detail::Coarse {
                 (fill_of(Function::Structure, true), join_key("wall"))
             } else {
-                (fill_of(function, core), join_key(material))
+                (
+                    self.layer_fill(material, function, core),
+                    join_key(material),
+                )
             };
             out = out.with_part(
                 Part::new(piece.key, Geometry::Solid(piece.solid))
@@ -471,7 +487,11 @@ impl PlanSource<'_> {
                     {
                         out = out.with_part(
                             Part::new(u32::try_from(k).unwrap_or(0), Geometry::Solid(solid))
-                                .with_fill(Some(fill_of(layer.function, core)))
+                                .with_fill(Some(self.layer_fill(
+                                    &layer.material,
+                                    layer.function,
+                                    core,
+                                )))
                                 .with_join(Some(join_key(&layer.material))),
                         );
                     }
@@ -563,7 +583,7 @@ impl PlanSource<'_> {
             if let Ok(solid) = derived.boundary.solid(top, layer.thickness) {
                 out = out.with_part(
                     Part::new(u32::try_from(k).unwrap_or(0), Geometry::Solid(solid))
-                        .with_fill(Some(fill_of(layer.function, core)))
+                        .with_fill(Some(self.layer_fill(&layer.material, layer.function, core)))
                         .with_join(Some(join_key(&layer.material))),
                 );
             }
@@ -1063,6 +1083,7 @@ fn deps(snapshot: &Snapshot, view: &Arc<Object>, pass: Pass) -> Deps {
             crate::types::FAMILY,
             crate::types::FAMILY_TYPE,
             crate::types::VARIABLE,
+            crate::types::MATERIAL,
         ],
     };
     for key in keys {
@@ -1209,6 +1230,7 @@ pub fn build(
         tone: 1.0,
         pass,
         rooms: std::cell::OnceCell::new(),
+        materials: std::cell::OnceCell::new(),
     };
     let floors = pass_result(
         snapshot,
@@ -1275,6 +1297,7 @@ pub fn underlay(
         tone: 0.7,
         pass: Pass::Geometry,
         rooms: std::cell::OnceCell::new(),
+        materials: std::cell::OnceCell::new(),
     };
     let mut keep = deps(snapshot, view, Pass::Geometry);
     keep.extend(spatial::get(snapshot, below.storey.id));
@@ -1309,6 +1332,7 @@ struct VerticalSource<'a> {
     snapshot: &'a Snapshot,
     building: ObjectId,
     scale: f64,
+    materials: std::cell::OnceCell<Arc<Library>>,
 }
 
 impl VerticalSource<'_> {
@@ -1327,6 +1351,10 @@ impl VerticalSource<'_> {
             tone: 1.0,
             pass: Pass::Geometry,
             rooms: std::cell::OnceCell::new(),
+            materials: std::cell::OnceCell::from(Arc::clone(
+                self.materials
+                    .get_or_init(|| Arc::new(Library::of(self.snapshot))),
+            )),
         })
     }
 
@@ -1434,6 +1462,7 @@ pub fn build_vertical(
         snapshot,
         building,
         scale: settings.scale,
+        materials: std::cell::OnceCell::new(),
     };
     let key = filter.key();
     cleanup::keep_only(&VERTICAL, view.id, key);
@@ -1636,6 +1665,7 @@ mod tests {
             tone: 1.0,
             pass: Pass::Geometry,
             rooms: std::cell::OnceCell::new(),
+            materials: std::cell::OnceCell::new(),
         };
         let mut def = ViewDef::plan(PlanRange::new(1.2, -0.01, Some(3.0)));
         def.scale = f64::NAN;

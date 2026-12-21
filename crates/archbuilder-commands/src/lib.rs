@@ -50,6 +50,7 @@ pub mod floor_slope;
 pub mod foreign;
 pub mod group;
 pub mod insert;
+pub mod material;
 pub mod model_view;
 pub mod modify;
 pub mod opening;
@@ -200,6 +201,7 @@ pub fn registry() -> Result<Registry> {
     schedule::register(&mut registry)?;
     schedules::register(&mut registry)?;
     stats::register(&mut registry)?;
+    material::register(&mut registry)?;
     project::register(&mut registry)?;
     parameter::register(&mut registry)?;
     project_parameter::register(&mut registry)?;
