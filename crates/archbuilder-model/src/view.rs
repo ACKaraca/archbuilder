@@ -167,14 +167,14 @@ impl Category {
         use crate::types as t;
         Some(match key {
             t::WALL => Self::Wall,
-            t::FLOOR => Self::Floor,
-            t::ROOF => Self::Roof,
+            t::FLOOR | t::FLOOR_EDGE => Self::Floor,
+            t::ROOF | t::ROOF_EXTRUSION => Self::Roof,
             t::CEILING => Self::Ceiling,
             t::DOOR => Self::Door,
             t::WINDOW => Self::Window,
             t::STAIR => Self::Stair,
             t::RAMP => Self::Ramp,
-            t::COMPONENT => Self::Component,
+            t::COMPONENT | t::FAMILY_INSERT | t::FOREIGN_ELEMENT => Self::Component,
             t::RAILING => Self::Railing,
             t::ROOM => Self::Room,
             t::SHAFT | t::ELEVATOR | t::WALL_OPENING | t::VERTICAL_OPENING => Self::Opening,

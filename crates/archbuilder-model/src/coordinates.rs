@@ -232,6 +232,18 @@ pub fn anchors(object: &arc_doc::Object, key: &str) -> Vec<[f64; 2]> {
         types::REFERENCE_PLANE => crate::datum::RefPlane::from_values(v)
             .map(|r| vec![r.start, r.end])
             .unwrap_or_default(),
+        types::ELEVATOR => crate::elevator::Elevator::from_values(v)
+            .map(|e| vec![e.center])
+            .unwrap_or_default(),
+        types::DORMER => crate::dormer::Dormer::from_values(v)
+            .map(|d| vec![d.center])
+            .unwrap_or_default(),
+        types::COMPONENT => crate::family::loaded::Component::of(object)
+            .map(|c| vec![c.origin])
+            .unwrap_or_default(),
+        types::GROUP_INSTANCE => crate::group::Instance::of(object)
+            .map(|i| vec![i.origin])
+            .unwrap_or_default(),
         types::FOREIGN_ELEMENT => crate::foreign::bounds(v)
             .map(|(lo, hi)| vec![[lo[0], lo[1]], [hi[0], hi[1]]])
             .unwrap_or_default(),
