@@ -89,6 +89,9 @@ pub fn labels(snapshot: &Snapshot, view: ObjectId) -> Vec<RoomLabel> {
     let Some((storey, scale)) = plan_of(snapshot, view) else {
         return Vec::new();
     };
+    if let Some(scheme) = crate::area::of_view(snapshot, view) {
+        return area_labels(snapshot, storey, scheme, scale);
+    }
     let entries = room::of_storey(snapshot, storey);
     let mut labels: Vec<RoomLabel> = entries
         .iter()
@@ -103,6 +106,9 @@ pub fn labels(snapshot: &Snapshot, view: ObjectId) -> Vec<RoomLabel> {
 #[must_use]
 pub fn labels_ready(snapshot: &Snapshot, view: ObjectId) -> Option<Vec<RoomLabel>> {
     let (storey, scale) = plan_of(snapshot, view)?;
+    if let Some(scheme) = crate::area::of_view(snapshot, view) {
+        return Some(area_labels(snapshot, storey, scheme, scale));
+    }
     let entries = room::of_storey_ready(snapshot, storey)?;
     let mut labels = entries
         .iter()
@@ -110,6 +116,27 @@ pub fn labels_ready(snapshot: &Snapshot, view: ObjectId) -> Option<Vec<RoomLabel
         .collect::<Option<Vec<_>>>()?;
     clear_of_dimensions(snapshot, view, &entries, &mut labels);
     Some(labels)
+}
+
+/// The labels of an area plan: the name and size of each area of `scheme` on `storey`.
+fn area_labels(
+    snapshot: &Snapshot,
+    storey: ObjectId,
+    scheme: ObjectId,
+    scale: f64,
+) -> Vec<RoomLabel> {
+    crate::area::of_storey(snapshot, storey, Some(scheme))
+        .into_iter()
+        .map(|e| RoomLabel {
+            room: e.id,
+            area: e.square_meters(),
+            state: e.state,
+            at: e.area.point,
+            name: e.area.name,
+            number: None,
+            height: paper::TEXT * scale / 1000.0,
+        })
+        .collect()
 }
 
 /// An axis-aligned box `[min x, min y, max x, max y]`.

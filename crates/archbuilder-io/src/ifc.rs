@@ -264,6 +264,16 @@ impl Mapper<'_> {
             self.cancel.check()?;
             self.elevator(&lift, storey, level);
         }
+        // Separation lines and areas have no entity in the writer yet: named, never dropped
+        // silently.
+        for (key, entity) in [
+            (archbuilder_model::types::SEPARATION, "IFCVIRTUALELEMENT"),
+            (archbuilder_model::types::AREA, "IFCSPATIALZONE"),
+        ] {
+            for object in spatial::children(self.snapshot, key, storey) {
+                self.lose(reasons::NOT_EXPORTED, entity, &object);
+            }
+        }
         // Family instances: the entity of the category or of the family's own assignment; an
         // entity the writer cannot write is named in the loss report, never a silent proxy.
         for component in

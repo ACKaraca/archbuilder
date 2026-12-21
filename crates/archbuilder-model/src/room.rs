@@ -21,6 +21,7 @@ use arc_base::{ObjectId, Tolerance};
 use arc_doc::{Object, Snapshot, Value};
 
 use crate::floor::{self, Boundary, Face, WallRegion};
+use crate::separation;
 use crate::spatial;
 use crate::types::{self, ROOM, room};
 use crate::wall::Wall;
@@ -574,6 +575,7 @@ static ROOMS: Rooms = std::sync::Mutex::new(Vec::new());
 fn rooms_deps(snapshot: &Snapshot, storey: ObjectId) -> crate::cleanup::Deps {
     let mut deps = crate::cleanup::storey_deps(snapshot, storey, false);
     deps.extend(spatial::children(snapshot, ROOM, storey));
+    deps.extend(spatial::children(snapshot, types::SEPARATION, storey));
     deps.extend(spatial::objects(snapshot, types::STOREY));
     deps.extend(spatial::objects(snapshot, types::LEVEL));
     deps
@@ -610,7 +612,7 @@ fn derive_storey(snapshot: &Snapshot, storey: ObjectId) -> Vec<Entry> {
         .iter()
         .map(|(_, r)| (r.point, r.number.as_deref()))
         .collect();
-    let prints = footprints_ranked(&floor::room_walls(snapshot, storey), &items);
+    let prints = footprints_ranked(&separation::room_bounds(snapshot, storey), &items);
     let level = spatial::storey_elevation(snapshot, &owner);
     let above = spatial::level_above(snapshot, &owner)
         .and_then(|l| types::meters(&l.values, types::level::ELEVATION));
@@ -1035,6 +1037,7 @@ fn shape_deps(snapshot: &Snapshot, entry: &Entry) -> Option<(Arc<Object>, crate:
         deps.extend(spatial::objects(snapshot, key));
     }
     for key in [
+        types::SEPARATION,
         types::LEVEL,
         types::STOREY,
         types::SHAFT,

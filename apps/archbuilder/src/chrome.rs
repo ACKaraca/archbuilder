@@ -443,6 +443,39 @@ pub fn command_tabs() -> Vec<CommandTab> {
                             "room-all",
                             ButtonSize::Small,
                         ),
+                        icon_button(
+                            Message {
+                                message_id: "ab-tool-separation",
+                            },
+                            Some(Message {
+                                message_id: "ab-tool-separation-hint",
+                            }),
+                            archbuilder_commands::spaces::SEPARATION_CREATE,
+                            "separation",
+                            ButtonSize::Small,
+                        ),
+                        icon_button(
+                            Message {
+                                message_id: "ab-tool-area",
+                            },
+                            Some(Message {
+                                message_id: "ab-tool-area-hint",
+                            }),
+                            archbuilder_commands::spaces::AREA_CREATE,
+                            "area",
+                            ButtonSize::Small,
+                        ),
+                        icon_button(
+                            Message {
+                                message_id: "ab-tool-area-plan",
+                            },
+                            Some(Message {
+                                message_id: "ab-tool-area-plan-hint",
+                            }),
+                            archbuilder_commands::spaces::VIEW_CREATE_AREA_PLAN,
+                            "area-plan",
+                            ButtonSize::Small,
+                        ),
                     ],
                 ),
                 group(
@@ -1793,6 +1826,9 @@ pub fn icons() -> Vec<(String, String)> {
         "dormer",
         "roof-edge",
         "stair-sketch",
+        "separation",
+        "area",
+        "area-plan",
         "set",
         "statistics",
         "variables",

@@ -35,8 +35,9 @@ use crate::cleanup::{Deps, Store, cached};
 use crate::element_type::{Function, Layers, TypeKind, type_of};
 use crate::insert::{Insert, Kind, Role};
 use crate::types::{
-    CEILING, COMPONENT, DOOR, ELEVATOR, FAMILY_INSERT, FLOOR, LEVEL, MODEL_VIEW, RAILING, RAMP,
-    ROOF, ROOM, SHAFT, STAIR, STOREY, VERTICAL_OPENING, WALL, WALL_OPENING, WINDOW,
+    AREA, CEILING, COMPONENT, DOOR, ELEVATOR, FAMILY_INSERT, FLOOR, LEVEL, MODEL_VIEW, RAILING,
+    RAMP, ROOF, ROOF_EXTRUSION, ROOM, SEPARATION, SHAFT, STAIR, STOREY, VERTICAL_OPENING, WALL,
+    WALL_OPENING, WINDOW,
 };
 use crate::phase::{Display, Phasing};
 use crate::view::{Category, Detail, PlanView};
@@ -239,6 +240,10 @@ struct PlanSource<'a> {
     pass: Pass,
     /// The rooms of the storey, derived once for the whole pass.
     rooms: std::cell::OnceCell<Vec<crate::room::Entry>>,
+    /// The area scheme an area plan shows instead of rooms.
+    scheme: Option<ObjectId>,
+    /// The areas of that scheme on the storey, derived once.
+    areas: std::cell::OnceCell<Vec<crate::area::Entry>>,
     /// The elements the view's phase draws differently.
     phased: BTreeMap<ObjectId, Display>,
 }
@@ -248,6 +253,10 @@ impl PlanSource<'_> {
         let s = self.snapshot;
         let mut out: Vec<ObjectId> = Vec::new();
         if self.pass == Pass::Notes {
+            if self.scheme.is_some() {
+                out.extend(self.areas().iter().map(|a| a.id));
+                return out;
+            }
             out.extend(spatial::children(s, ROOM, self.storey).iter().map(|o| o.id));
             return out;
         }
@@ -277,9 +286,11 @@ impl PlanSource<'_> {
             );
         }
         out.extend(own(COMPONENT).iter().map(|o| o.id));
+        out.extend(own(SEPARATION).iter().map(|o| o.id));
         out.extend(own(STAIR).iter().map(|o| o.id));
         out.extend(own(RAMP).iter().map(|o| o.id));
         out.extend(own(RAILING).iter().map(|o| o.id));
+        out.extend(own(ROOF_EXTRUSION).iter().map(|o| o.id));
         if let Some(level) = self.level_id {
             out.extend(
                 spatial::objects(s, STAIR)
@@ -786,6 +797,53 @@ impl PlanSource<'_> {
         Some(out)
     }
 
+    fn areas(&self) -> &[crate::area::Entry] {
+        self.areas
+            .get_or_init(|| crate::area::of_storey(self.snapshot, self.storey, self.scheme))
+    }
+
+    /// The outline of an area in an area plan.
+    fn area_object(&self, id: ObjectId) -> Option<SourceObject> {
+        let entry = self.areas().iter().find(|a| a.id == id)?;
+        let mut out = SourceObject::new(Category::Room.key(), styles(self.scale, self.tone));
+        for (k, l) in entry.loops.iter().enumerate() {
+            if let Some(c) = curve(l, true) {
+                out = out.with_symbol(Symbol::new(
+                    c,
+                    VisibilityClass::Visible,
+                    AREA_KEY + u32::try_from(k).unwrap_or(0),
+                ));
+            }
+        }
+        Some(out)
+    }
+
+    /// A room separation line, drawn in dashes of 3 mm with gaps of 1.5 mm on paper.
+    fn separation_object(&self, object: &Object) -> Option<SourceObject> {
+        let line = crate::separation::Separation::from_values(&object.values)?;
+        let mut out = SourceObject::new(Category::Room.key(), styles(self.scale, self.tone));
+        let length = line.length();
+        let dash = 0.003 * self.scale;
+        let step = (dash * 1.5).max(length / 500.0);
+        let at = |t: f64| {
+            let f = (t / length).min(1.0);
+            [
+                line.start[0] + (line.end[0] - line.start[0]) * f,
+                line.start[1] + (line.end[1] - line.start[1]) * f,
+            ]
+        };
+        let mut t = 0.0;
+        let mut k = 0;
+        while t < length && k < 500 {
+            if let Some(c) = curve(&[at(t), at(t + dash)], false) {
+                out = out.with_symbol(Symbol::new(c, VisibilityClass::Visible, AREA_KEY + k));
+            }
+            t += step;
+            k += 1;
+        }
+        Some(out)
+    }
+
     /// The plan symbol of an elevator: the shaft, the car with a cross corner to corner, and a
     /// mark across the landing door on every storey it stops at.
     fn elevator_object(&self, object: &Object) -> Option<SourceObject> {
@@ -939,6 +997,10 @@ impl PlanSource<'_> {
                 .ok()
                 .and_then(|d| d.solid_cut().ok())
                 .map(|(s, _)| self.body(Category::Roof, s, 0.62)),
+            ROOF_EXTRUSION => crate::roof_extrusion::Derived::of(self.snapshot, &object)
+                .ok()
+                .and_then(|d| d.solid().ok())
+                .map(|s| self.body(Category::Roof, s, 0.62)),
             CEILING => self.ceiling_object(&object),
             DOOR | WINDOW | WALL_OPENING | FAMILY_INSERT => self.insert_object(&object, detail),
             STAIR => self.stair_object(&object),
@@ -946,8 +1008,10 @@ impl PlanSource<'_> {
             RAILING => self.railing_object(&object),
             SHAFT | VERTICAL_OPENING => self.opening_object(&object, &key),
             ELEVATOR => self.elevator_object(&object),
+            SEPARATION => self.separation_object(&object),
             COMPONENT => self.component_object(&object, def.detail),
             ROOM => self.room_object(id),
+            AREA => self.area_object(id),
             MODEL_VIEW => self.marker_object(&object),
             _ => None,
         }
@@ -1098,7 +1162,15 @@ fn deps(snapshot: &Snapshot, view: &Arc<Object>, pass: Pass) -> Deps {
     deps.extend(spatial::objects(snapshot, STOREY));
     let keys: &[&str] = match pass {
         // The room outlines follow the walls that bound rooms, by their types.
-        Pass::Notes => &[ROOM, WALL, crate::types::WALL_TYPE, crate::types::PHASE],
+        Pass::Notes => &[
+            ROOM,
+            AREA,
+            crate::types::AREA_SCHEME,
+            SEPARATION,
+            WALL,
+            crate::types::WALL_TYPE,
+            crate::types::PHASE,
+        ],
         Pass::Geometry | Pass::Floors => &[
             WALL,
             DOOR,
@@ -1110,8 +1182,10 @@ fn deps(snapshot: &Snapshot, view: &Arc<Object>, pass: Pass) -> Deps {
             STAIR,
             RAMP,
             RAILING,
+            ROOF_EXTRUSION,
             SHAFT,
             ELEVATOR,
+            SEPARATION,
             VERTICAL_OPENING,
             MODEL_VIEW,
             crate::types::PHASE,
@@ -1268,6 +1342,8 @@ pub fn build(
         tone: 1.0,
         pass,
         rooms: std::cell::OnceCell::new(),
+        scheme: crate::area::of_view(snapshot, view.id),
+        areas: std::cell::OnceCell::new(),
         phased: BTreeMap::new(),
     };
     let source = |pass| {
@@ -1340,6 +1416,8 @@ pub fn underlay(
         tone: 0.7,
         pass: Pass::Geometry,
         rooms: std::cell::OnceCell::new(),
+        scheme: None,
+        areas: std::cell::OnceCell::new(),
         phased: BTreeMap::new(),
     };
     source.phased = phased(snapshot, view, source.ids());
@@ -1399,6 +1477,8 @@ impl VerticalSource<'_> {
             tone: 1.0,
             pass: Pass::Geometry,
             rooms: std::cell::OnceCell::new(),
+            scheme: None,
+            areas: std::cell::OnceCell::new(),
             phased: BTreeMap::new(),
         })
     }
@@ -1716,6 +1796,8 @@ mod tests {
             tone: 1.0,
             pass: Pass::Geometry,
             rooms: std::cell::OnceCell::new(),
+            scheme: None,
+            areas: std::cell::OnceCell::new(),
             phased: BTreeMap::new(),
         };
         let mut def = ViewDef::plan(PlanRange::new(1.2, -0.01, Some(3.0)));

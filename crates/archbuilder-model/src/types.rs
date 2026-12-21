@@ -148,6 +148,12 @@ pub const FLOOR_EDGE: &str = "archbuilder.floor_edge";
 /// An elevator on its base storey: a car in a shaft that passes the floors between its base and
 /// its top level and stops at the levels it serves.
 pub const ELEVATOR: &str = "archbuilder.elevator";
+/// A room separation line on a storey: it bounds rooms and areas without a body.
+pub const SEPARATION: &str = "archbuilder.separation";
+/// An area scheme: the rule that draws area boundaries.
+pub const AREA_SCHEME: &str = "archbuilder.area_scheme";
+/// An area of a scheme on a storey.
+pub const AREA: &str = "archbuilder.area";
 /// A dormer: a gable or shed dormer on one roof, which cuts the roof and owns its walls and its
 /// small roof as derived geometry; the roof owns the record.
 pub const DORMER: &str = "archbuilder.dormer";
@@ -196,7 +202,7 @@ pub const TYPE_KEYS: [&str; 6] = [
 
 /// The building elements: what is selected, copied, hidden, moved and deleted as an object of a
 /// storey (doors and windows through their wall). One list, so a new kind is added once.
-pub const ELEMENTS: [&str; 24] = [
+pub const ELEMENTS: [&str; 26] = [
     COMPONENT,
     FAMILY_INSERT,
     WALL,
@@ -221,6 +227,8 @@ pub const ELEMENTS: [&str; 24] = [
     ROOF_EDGE,
     GROUP_INSTANCE,
     FOREIGN_ELEMENT,
+    SEPARATION,
+    AREA,
 ];
 
 /// The physical elements: the elements that carry project parameter values in their
@@ -258,7 +266,7 @@ pub fn is_datum(key: &str) -> bool {
 }
 
 /// The elements a storey owns directly.
-pub const STOREY_ELEMENTS: [&str; 13] = [
+pub const STOREY_ELEMENTS: [&str; 15] = [
     COMPONENT,
     WALL,
     FLOOR,
@@ -272,6 +280,8 @@ pub const STOREY_ELEMENTS: [&str; 13] = [
     ROOF_EXTRUSION,
     ELEVATOR,
     GROUP_INSTANCE,
+    SEPARATION,
+    AREA,
 ];
 
 /// The elements that host a vertical opening.
@@ -290,8 +300,11 @@ pub fn is_storey_element(key: &str) -> bool {
 }
 
 /// Every type key of the model, from the root down.
-pub const KEYS: [&str; 53] = [
+pub const KEYS: [&str; 56] = [
     PHASE,
+    SEPARATION,
+    AREA_SCHEME,
+    AREA,
     SHEET,
     SHEET_VIEWPORT,
     SHEET_ITEM,
@@ -1444,6 +1457,46 @@ pub mod elevator {
     pub const PINNED: usize = 12;
 }
 
+/// Field positions of `archbuilder.separation`.
+pub mod separation {
+    /// The name.
+    pub const NAME: usize = 0;
+    /// The x of the start, in meters.
+    pub const START_X: usize = 1;
+    /// The y of the start, in meters.
+    pub const START_Y: usize = 2;
+    /// The x of the end, in meters.
+    pub const END_X: usize = 3;
+    /// The y of the end, in meters.
+    pub const END_Y: usize = 4;
+    /// Whether the line is pinned.
+    pub const PINNED: usize = 5;
+}
+
+/// Field positions of `archbuilder.area_scheme`.
+pub mod area_scheme {
+    /// The name.
+    pub const NAME: usize = 0;
+    /// The boundary rule.
+    pub const RULE: usize = 1;
+}
+
+/// Field positions of `archbuilder.area`.
+pub mod area {
+    /// The name.
+    pub const NAME: usize = 0;
+    /// The area scheme.
+    pub const SCHEME: usize = 1;
+    /// The x of the point of the area, in meters.
+    pub const X: usize = 2;
+    /// The y of the point of the area, in meters.
+    pub const Y: usize = 3;
+    /// What the area is used for.
+    pub const USAGE: usize = 4;
+    /// Whether the area is pinned.
+    pub const PINNED: usize = 5;
+}
+
 /// Field positions of `archbuilder.dormer`.
 pub mod dormer {
     /// The name.
@@ -1997,6 +2050,9 @@ pub fn register(registry: &mut TypeRegistry) -> Result<()> {
         (VERTICAL_OPENING, vertical_opening_fields()),
         (FLOOR_EDGE, floor_edge_fields()),
         (ELEVATOR, elevator_fields()),
+        (SEPARATION, separation_fields()),
+        (AREA_SCHEME, area_scheme_fields()),
+        (AREA, area_fields()),
         (DORMER, dormer_fields()),
         (ROOF_EDGE, roof_edge_fields()),
         (ROOF_EXTRUSION, roof_extrusion_fields()),
@@ -2900,6 +2956,43 @@ fn elevator_fields() -> Vec<FieldDecl> {
     ]
 }
 
+fn separation_fields() -> Vec<FieldDecl> {
+    let at = |name| length_field(name, Some(real(COORDINATE_RANGE)));
+    vec![
+        name_field("identity"),
+        at("start_x"),
+        at("start_y"),
+        at("end_x"),
+        at("end_y"),
+        pinned_field(0),
+    ]
+}
+
+fn area_scheme_fields() -> Vec<FieldDecl> {
+    use crate::area::Rule;
+    vec![
+        name_field("identity"),
+        coded_field(
+            "rule",
+            Rule::ALL.map(|r| (r.name(), r.code())),
+            Rule::Gross.code(),
+        ),
+    ]
+}
+
+fn area_fields() -> Vec<FieldDecl> {
+    let mut scheme = reference_to(AREA_SCHEME);
+    scheme.rule.on_delete = OnDelete::Cascade;
+    vec![
+        name_field("identity"),
+        FieldDecl::new("scheme", ValueType::Reference(scheme)).in_aspect("geometry"),
+        length_field("x", Some(real(COORDINATE_RANGE))),
+        length_field("y", Some(real(COORDINATE_RANGE))),
+        text_field("usage", NAME_BYTES),
+        pinned_field(0),
+    ]
+}
+
 fn dormer_fields() -> Vec<FieldDecl> {
     use crate::dormer as d;
     vec![
@@ -3583,6 +3676,8 @@ fn pinned_field(minor: u32) -> FieldDecl {
 #[must_use]
 pub fn pinned_slot(key: &str) -> Option<usize> {
     Some(match key {
+        SEPARATION => separation::PINNED,
+        AREA => area::PINNED,
         WALL => wall::PINNED,
         DOOR | WINDOW => insert::PINNED,
         FLOOR => floor::PINNED,
@@ -3771,7 +3866,7 @@ mod tests {
             ("insert_type", insert::INSERT_TYPE),
             ("pinned", insert::PINNED),
         ];
-        let expect: [(&str, &[(&str, usize)]); 17] = [
+        let expect: [(&str, &[(&str, usize)]); 20] = [
             (
                 ROOF,
                 &[
@@ -3821,6 +3916,32 @@ mod tests {
                     ("top_level", elevator::TOP_LEVEL),
                     ("stops", elevator::STOPS),
                     ("pinned", elevator::PINNED),
+                ],
+            ),
+            (
+                SEPARATION,
+                &[
+                    ("name", separation::NAME),
+                    ("start_x", separation::START_X),
+                    ("start_y", separation::START_Y),
+                    ("end_x", separation::END_X),
+                    ("end_y", separation::END_Y),
+                    ("pinned", separation::PINNED),
+                ],
+            ),
+            (
+                AREA_SCHEME,
+                &[("name", area_scheme::NAME), ("rule", area_scheme::RULE)],
+            ),
+            (
+                AREA,
+                &[
+                    ("name", area::NAME),
+                    ("scheme", area::SCHEME),
+                    ("x", area::X),
+                    ("y", area::Y),
+                    ("usage", area::USAGE),
+                    ("pinned", area::PINNED),
                 ],
             ),
             (
