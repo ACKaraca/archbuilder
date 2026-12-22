@@ -3,8 +3,8 @@
 //! result is one JSON line: the answer, the assumptions, the cited objects, the proposal with its
 //! findings, and the tokens used.
 //!
-//! The provider comes from `--provider`, `--url`, `--model` and `--key-env`, or from the variables
-//! `ARCHBUILDER_ASSIST_PROVIDER`, `_URL`, `_MODEL` and `_KEY_ENV`. The key is read from the
+//! The provider comes from `--provider`, `--url`, `--model`, `--key-env` and `--effort`, or from the
+//! variables `ARCHBUILDER_ASSIST_PROVIDER`, `_URL`, `_MODEL`, `_KEY_ENV` and `_EFFORT`. The key is read from the
 //! variable that `--key-env` names and appears nowhere else. `--show-request` prints what would be
 //! sent and sends nothing. Without a provider the common edits and questions are read without a
 //! model, and a description of a building is designed.
@@ -33,7 +33,7 @@ use archbuilder_model::{spatial, types};
 use serde_json::{Value, json};
 
 /// The help line of the subcommand.
-pub const USAGE: &str = "  assist <file.archb> (--prompt <text> | --calls <[{\"name\":…,\"input\":{…}}] or @file.json>) [--provider chat|messages] [--url U] [--model M] [--key-env NAME] [--language en|tr] [--seed N] [--log <file.jsonl>] [--apply] [--show-request]   ask the assistant about a document or for changes; prints the answer and the proposal, and applies it only with --apply; without a provider common edits and questions work as well; --calls runs the tools of the assistant without a model";
+pub const USAGE: &str = "  assist <file.archb> (--prompt <text> | --calls <[{\"name\":…,\"input\":{…}}] or @file.json>) [--provider chat|messages] [--url U] [--model M] [--key-env NAME] [--effort LEVEL] [--language en|tr] [--seed N] [--log <file.jsonl>] [--apply] [--show-request]   ask the assistant about a document or for changes; prints the answer and the proposal, and applies it only with --apply; without a provider common edits and questions work as well; --calls runs the tools of the assistant without a model";
 
 #[derive(Default)]
 struct Args {
@@ -43,6 +43,7 @@ struct Args {
     url: Option<String>,
     model: Option<String>,
     key_env: Option<String>,
+    effort: Option<String>,
     language: Option<String>,
     seed: Option<u64>,
     log: Option<PathBuf>,
@@ -78,6 +79,7 @@ fn parse(args: &[OsString]) -> Result<Args> {
                     "--url" => parsed.url = Some(value),
                     "--model" => parsed.model = Some(value),
                     "--key-env" => parsed.key_env = Some(value),
+                    "--effort" => parsed.effort = Some(value),
                     "--language" => parsed.language = Some(value),
                     "--log" => parsed.log = Some(value.into()),
                     "--seed" => {
@@ -134,6 +136,9 @@ fn provider(args: &Args) -> Result<ProviderConfig> {
     }
     if args.key_env.is_some() {
         config.key_env.clone_from(&args.key_env);
+    }
+    if args.effort.is_some() {
+        config.effort.clone_from(&args.effort);
     }
     Ok(config)
 }
