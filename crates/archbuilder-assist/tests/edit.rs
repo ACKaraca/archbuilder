@@ -4,7 +4,7 @@
 
 #![allow(clippy::unwrap_used, clippy::panic, reason = "test code")]
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, OnceLock};
 
 use arc_base::{Cancel, ObjectId};
@@ -722,7 +722,11 @@ fn openings_change_where_they_fit() {
     let changed = answer["openings"].as_array().unwrap().len();
     let wide = |list: &[f64]| list.iter().filter(|w| (**w - 1.8).abs() < 1e-6).count();
     assert_eq!(wide(&widths(&m)), wide(&before) + changed);
-    // The window of the small WC cannot be that wide, and the answer says so.
+    // Not every room has a wall for a wider one, and the answer says so.
+    let answer = m.edit(
+        "edit_openings",
+        json!({ "action": "change", "side": "south", "width": 2.6 }),
+    );
     assert!(
         answer["left_out"][0].as_str().unwrap().contains("room for"),
         "{answer:#}"
@@ -923,14 +927,67 @@ fn heights_in_sections_and_elevations_follow_the_roof_and_the_facade() {
     // One section and the elevations of two sides look at the longer way.
     assert_eq!(wider, [0.0, 0.0, 0.0, 3.0, 3.0, 3.0]);
 
+    let note = |starts: &str| {
+        let now = m.document.snapshot();
+        let views = spatial::objects(&now, types::PLAN_VIEW);
+        let all = views.iter().flat_map(|v| annotation::of_view(&now, v.id));
+        let mut texts = all.filter_map(|e| e.annotation.text);
+        texts.find(|t| t.starts_with(starts))
+    };
+    assert!(note("Roof slope 25°").is_some());
     m.edit("replace_roof", json!({ "shape": "flat" }));
+    assert_eq!(note("Roof slope"), None);
+    assert_eq!(
+        note("Flat roof").as_deref(),
+        Some("Flat roof, falls 1° to the edges\nRoof level +6.000\nTop of parapet +6.700")
+    );
     let flat = marked(&m);
     m.edit("replace_roof", json!({ "shape": "hip", "pitch": 40 }));
+    assert_eq!(
+        note("Roof slope").as_deref(),
+        Some("Roof slope 40° on all sides\nTop of slab +6.000")
+    );
     let top = roofs(&m)[0].surface.top();
     for (hip, flat) in marked(&m).iter().zip(&flat) {
         near(hip[1], top);
         near(flat[1], 6.7);
     }
+}
+
+#[test]
+fn heights_of_a_flat_roof_follow_the_storeys() {
+    let m = Model::apartments();
+    let tops = || -> Vec<f64> { marked(&m).iter().map(|far| far[1]).collect() };
+    let before = tops();
+    near(before[0], 6.7);
+    m.edit("add_storey", json!({ "copy_of": "Floor 1", "count": 2 }));
+    let higher: Vec<f64> = before.iter().map(|top| top + 6.0).collect();
+    assert_eq!(tops(), higher);
+    let height = json!({ "storey": "Floor 1", "height": 3.5 });
+    m.edit("set_storey_height", height);
+    m.edit("remove_storey", json!({ "storey": "Floor 3" }));
+    assert_eq!(tops(), before.iter().map(|t| t + 3.5).collect::<Vec<_>>());
+}
+
+#[test]
+fn the_roof_of_a_garage_stays_when_that_of_the_house_goes_up() {
+    let text = "A single storey house with 3 bedrooms, 90 m2";
+    let m = Model::of(Model::generated(text));
+    m.edit("add_outbuilding", json!({ "kind": "garage" }));
+    let roof = || {
+        let roofs = beside(&m, "Garage", types::ROOF);
+        assert_eq!(roofs.len(), 1);
+        let now = m.document.snapshot();
+        let object = spatial::get(&now, roofs[0]).unwrap();
+        (roofs[0], object.header.owner, object.values.clone())
+    };
+    let was = roof();
+    let ground = json!({ "storey": "Ground floor", "height": 3.4 });
+    m.edit("set_storey_height", ground);
+    m.edit("add_storey", json!({ "copy_of": "Ground floor" }));
+    m.edit("remove_storey", json!({ "storey": "Floor 1" }));
+    m.edit("replace_roof", json!({ "shape": "gable" }));
+    assert_eq!(roof(), was);
 }
 
 #[test]
@@ -2155,6 +2212,28 @@ fn the_figures_are_those_of_the_model_before_and_after_an_edit() {
 }
 
 #[test]
+fn the_net_area_is_that_of_the_room_schedule() {
+    let m = Model::drawn();
+    let net = || facts(&m)["whole_building"]["net_area_of_rooms_m2"].as_f64();
+    let whole = net().unwrap();
+    m.run(
+        "archbuilder.shaft.create",
+        json!({
+            "points": [[1.0, 6.0], [2.0, 6.0], [2.0, 7.0], [1.0, 7.0]],
+            "base_offset": -0.5, "top_offset": 3.0,
+        }),
+    );
+    let now = m.document.snapshot();
+    let storey = spatial::objects(&now, types::STOREY)[0].id;
+    let listed: f64 = room::of_storey(&now, storey)
+        .iter()
+        .filter_map(|r| room::net_area(&now, r))
+        .sum();
+    assert!((whole - listed - 1.0).abs() < 0.006, "{whole} {listed}");
+    assert!((net().unwrap() - listed).abs() < 0.006);
+}
+
+#[test]
 fn a_new_storey_says_how_one_gets_there() {
     let m = Model::house();
     let answer = m.edit("add_storey", json!({ "copy_of": "Floor 1" }));
@@ -2220,4 +2299,74 @@ fn a_wardrobe_in_front_of_a_door_is_refused_with_places_that_work() {
     let (answers, outcome) = m.ask_about("at 3.9, 2.0", &calls);
     assert!(answers[1].is_ok(), "{answers:#?}");
     assert_eq!(outcome.proposal.unwrap().items.len(), 1);
+}
+
+#[test]
+fn the_way_to_a_side_door_goes_along_when_the_building_gets_longer() {
+    let plan = Model::generated("A three storey office with 1200 m2");
+    for (side, distance) in [("east", 1.0), ("west", 1.0), ("east", 3.0)] {
+        let m = Model::of(plan.clone());
+        let before_door = spatial::objects(&m.document.snapshot(), types::FLOOR)
+            .iter()
+            .filter(|f| !paved(&m.document.snapshot(), f))
+            .filter_map(|f| {
+                let floor = archbuilder_model::floor::Floor::from_values(&f.values)?;
+                Some(floor.boundary_in(&m.document.snapshot())?.loops.concat())
+            })
+            .map(|l| {
+                let of =
+                    |k: usize, f: fn(f64, f64) -> f64, s: f64| l.iter().map(|p| p[k]).fold(s, f);
+                let x = if side == "east" {
+                    of(0, f64::max, f64::MIN) + distance + 0.5
+                } else {
+                    of(0, f64::min, f64::MAX) - distance - 0.5
+                };
+                let y = (of(1, f64::min, f64::MAX) + of(1, f64::max, f64::MIN)) / 2.0;
+                [x, y]
+            })
+            .next()
+            .unwrap();
+        m.edit(
+            "extend_building",
+            json!({ "side": side, "distance": distance }),
+        );
+        if distance < 2.0 {
+            let now = m.document.snapshot();
+            let there = spatial::objects(&now, types::FLOOR).iter().any(|f| {
+                let floor = archbuilder_model::floor::Floor::from_values(&f.values).unwrap();
+                paved(&now, f) && floor.boundary_in(&now).unwrap().contains(before_door)
+            });
+            assert!(there, "no way to the door in the {side}");
+        }
+    }
+}
+
+#[test]
+fn chains_of_a_facade_take_new_openings_in() {
+    use archbuilder_model::annotation::Kind;
+    let m = Model::house();
+    let measured = |m: &Model| -> (BTreeSet<ObjectId>, usize) {
+        let now = m.document.snapshot();
+        let views = spatial::objects(&now, types::PLAN_VIEW);
+        let all: Vec<_> = views
+            .iter()
+            .flat_map(|v| annotation::of_view(&now, v.id))
+            .filter(|e| e.annotation.kind == Kind::Dimension)
+            .collect();
+        let objects = all.iter().flat_map(|e| &e.annotation.anchors);
+        (objects.filter_map(|a| a.object).collect(), all.len())
+    };
+    let windows = |m: &Model| -> BTreeSet<ObjectId> {
+        let all = spatial::objects(&m.document.snapshot(), types::WINDOW);
+        all.iter().map(|o| o.id).collect()
+    };
+    let (old, (_, count)) = (windows(&m), measured(&m));
+    m.edit(
+        "edit_openings",
+        json!({ "action": "add", "rooms": ["Living room"], "count": 1 }),
+    );
+    let (objects, now) = measured(&m);
+    let new: Vec<ObjectId> = windows(&m).difference(&old).copied().collect();
+    assert!(!new.is_empty() && new.iter().all(|w| objects.contains(w)));
+    assert_eq!(now, count);
 }

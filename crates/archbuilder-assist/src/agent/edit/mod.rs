@@ -161,7 +161,7 @@ fn sizes(snapshot: &Snapshot) -> BTreeMap<ObjectId, Size> {
                 Size {
                     label: label(&entry.room),
                     name: entry.room.name.clone(),
-                    area: entry.area().unwrap_or(0.0),
+                    area: room::net_area(snapshot, &entry).unwrap_or(0.0),
                     width: x.min(y),
                     storey: storey.id,
                     home: entry.room.department.clone(),
@@ -299,6 +299,7 @@ impl Toolbox<'_> {
             let mut answer = work(t)?;
             t.tag_new(&base)?;
             t.loose_dimensions(&base)?;
+            t.whole_chains(&base)?;
             let dropped = t.drop_orphans(&base);
             if dropped > 0 {
                 answer.insert(

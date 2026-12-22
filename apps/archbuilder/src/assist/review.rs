@@ -64,7 +64,7 @@ const DESKS: Message = Message {
     message_id: "ab-assist-count-desks",
 };
 /// The remarks a design can be built with, by the key of the rule.
-const REMARKS: [(&str, Message); 13] = [
+const REMARKS: [(&str, Message); 14] = [
     (
         "fire.lobby.area",
         Message {

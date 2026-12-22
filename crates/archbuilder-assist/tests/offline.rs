@@ -131,15 +131,15 @@ fn plain_house() -> &'static Snapshot {
             ("add_storey", json!({ "copy_of": storey, "name": "1. kat" })),
             (
                 "change_room",
-                json!({ "storey": "1. kat", "room": "Salon", "name": "Ebeveyn yatak odası" }),
+                json!({ "storey": "1. kat", "room": "201", "name": "Ebeveyn yatak odası" }),
             ),
             (
                 "change_room",
-                json!({ "storey": "1. kat", "room": "Mutfak", "name": "Yatak odası 2" }),
+                json!({ "storey": "1. kat", "room": "202", "name": "Yatak odası 2" }),
             ),
             (
                 "change_room",
-                json!({ "storey": "1. kat", "room": "Çalışma odası", "name": "Banyo" }),
+                json!({ "storey": "1. kat", "room": "204", "name": "Banyo" }),
             ),
         ]
         .map(|(name, input)| (name.to_owned(), input));
@@ -1988,4 +1988,32 @@ fn rooms_of_a_clinic_are_named_as_people_say_them() {
     assert!(!new.starts_with("Muayene odası 1 "), "{}", done.answer);
     let done = Talk::new(clinic).say("Binayı doğuya 3 metre uzat").unwrap();
     assert!(!done.answer.contains(" the "), "{}", done.answer);
+}
+
+#[test]
+fn one_flat_of_several_is_asked_and_rooms_without_windows_are_named() {
+    let block = Box::leak(Box::new(generated("3 katlı apartman, 6 daire", "tr")));
+    let mut talk = Talk::new(block);
+    let asked = talk.say("Zemin kattaki daireyi dükkana çevir").unwrap();
+    assert!(
+        asked.proposal.is_none() && asked.answer.contains("Daire 1, Daire 2"),
+        "{}",
+        asked.answer
+    );
+    let done = talk.say("Daire 2").unwrap();
+    assert!(
+        done.proposal.is_some() && !done.answer.contains("Daire 1 artık"),
+        "{}",
+        done.answer
+    );
+
+    let said = Talk::new(block)
+        .say("Hangi odaların penceresi yok?")
+        .unwrap()
+        .answer;
+    assert!(
+        said.contains("Penceresi olmayan mahal") && said.contains("Hol"),
+        "{said}"
+    );
+    assert!(!said.contains("Salon"), "{said}");
 }

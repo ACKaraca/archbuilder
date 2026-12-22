@@ -1319,15 +1319,25 @@ impl Toolbox<'_> {
         if !rects.iter().any(|r| cut.iter().any(|c| c.overlaps(*r))) {
             return Ok(false);
         }
-        let rest = cut.iter().fold(rects.to_vec(), |rest, c| {
+        let rest: Vec<Rect> = cut.iter().fold(rects.to_vec(), |rest, c| {
             rest.into_iter().flat_map(|r| r.without(*c)).collect()
         });
+        self.lay_paving(storey, id, &rest).map(|()| true)
+    }
+
+    /// Gives a paving the shape of `rects`; a part that hangs on nothing is one of its own.
+    pub(super) fn lay_paving(
+        &mut self,
+        storey: ObjectId,
+        id: ObjectId,
+        rects: &[Rect],
+    ) -> Result<(), String> {
         // A strip that is left over is no paving to stand on.
-        let mut parts = site::united(&rest);
+        let mut parts = site::united(rects);
         parts.retain(|(outline, _)| floor::signed_area(outline).abs() > 1.0);
         let mut parts = parts.into_iter();
         let Some((outline, holes)) = parts.next() else {
-            return self.erase(vec![id]).map(|()| true);
+            return self.erase(vec![id]);
         };
         let vertices: Vec<Value> = std::iter::once(&outline)
             .chain(&holes)
@@ -1350,7 +1360,7 @@ impl Toolbox<'_> {
             strip(&mut params);
             self.act("archbuilder.floor.create", params)?;
         }
-        Ok(true)
+        Ok(())
     }
 
     /// The floor plans of the house would no longer fit their sheets with the whole garden on them.

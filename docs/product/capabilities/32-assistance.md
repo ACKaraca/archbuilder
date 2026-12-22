@@ -33,7 +33,7 @@ answer says where less than the usual distance to its boundary is left. Paving, 
 plants make room for it; only buildings, walls and the plot line refuse, and an entrance keeps its
 path. A garage takes the parking space beside the house and counts as one. A storey on a house without
 a stair comes with one, in a room that is given up when no other place is large enough, and the house
-keeps one kitchen and one living room. A garage has a door into the
+keeps one kitchen and one living room; the roof of a garage or a porch stays where it is. A garage has a door into the
 hall, utility room or kitchen behind it, of the fire door type where the project has one; the wall
 around the plot has gates at the drive and the path. Areas, counts, window sides
 and the entrance are quoted from one list of figures read from the model. A room with a new use is

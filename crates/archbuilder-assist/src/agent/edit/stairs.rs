@@ -3,6 +3,7 @@
 //! made here.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::OnceLock;
 
 use arc_base::ObjectId;
 use arc_doc::Snapshot;
@@ -23,6 +24,7 @@ use crate::Rules;
 use crate::agent::Answer;
 use crate::agent::tools::{Toolbox, read, tool};
 use crate::catalog::Catalog;
+use crate::complete::site::Rect;
 use crate::plan::Use;
 use crate::provider::Tool;
 
@@ -260,6 +262,9 @@ pub(super) struct Search {
 }
 
 /// Whether a room of this use can be given up for the first stair of a building.
+/// The largest room that is given up for a stair, in square meters.
+const SMALL_ROOM: f64 = 16.0;
+
 fn spared(use_: Option<Use>) -> bool {
     matches!(
         use_,
@@ -305,15 +310,20 @@ impl Toolbox<'_> {
                         .group(building, Kind::Stair, None)
                         .is_err_and(|e| e.starts_with("the building has no")) =>
             {
-                self.edit(|t| t.first_stair(building))
+                self.edit(|t| t.first_stair(building, true))
             }
             _ => self.edit(|t| t.settle(building, &ask, group, false)),
         }
     }
 
     /// A stair for a building that has none: where there is space for it, else in the hall with a
-    /// room beside it, the smallest first, that becomes part of the hall on every storey.
-    pub(super) fn first_stair(&mut self, building: ObjectId) -> Result<Map<String, Value>, String> {
+    /// small room beside it, the smallest first, that becomes part of the hall on every storey.
+    /// `anywhere`: else also where it takes much of a room, for a person who asks for a stair.
+    pub(super) fn first_stair(
+        &mut self,
+        building: ObjectId,
+        anywhere: bool,
+    ) -> Result<Map<String, Value>, String> {
         let ask: EditStairs = read(&json!({ "action": "add" }))?;
         if let Ok(done) = self.attempt(|t| t.settle(building, &ask, Vec::new(), true)) {
             return Ok(done);
@@ -329,6 +339,7 @@ impl Toolbox<'_> {
         let mut rooms: Vec<&Region> = all
             .filter(|k| spared(uses(k)) && (uses(k) != Some(Use::Bedroom) || beds > 1))
             .map(|k| &ground.regions[k])
+            .filter(|r| r.area <= SMALL_ROOM)
             .collect();
         rooms.sort_by(|a, b| a.area.total_cmp(&b.area));
         for room in rooms {
@@ -346,7 +357,7 @@ impl Toolbox<'_> {
                 return done;
             }
         }
-        self.settle(building, &ask, Vec::new(), false)
+        self.settle(building, &ask, Vec::new(), !anywhere)
     }
 
     /// Makes the room at a place part of the hall beside it, on every storey. Says which.
@@ -1331,6 +1342,32 @@ pub(super) fn places(
     out
 }
 
+/// Whether the room beside a stair well in it still has the least width and area of its use.
+fn leaves_enough(room: &Region, use_: Option<Use>, body: &Body) -> bool {
+    static RULES: OnceLock<Option<Rules>> = OnceLock::new();
+    let rules = RULES.get_or_init(|| Rules::named("default").ok());
+    let Some((rules, key)) = rules.as_ref().zip(use_.and_then(uses::rule_key)) else {
+        return true;
+    };
+    let u = axis(&room.polygon);
+    let turned = |points: &[P]| Rect::of(points.iter().map(|p| local(*p, u)));
+    let (Some(all), Some(well)) = (turned(&room.polygon), turned(&body.corners())) else {
+        return true;
+    };
+    let width = rules.num(&format!("room.{key}.min_width"));
+    let area = rules.num(&format!("room.{key}.min_area"));
+    let wide = |r: Rect| r.width().min(r.depth()) >= width - 0.005;
+    // The strips along the whole room on each side of the well.
+    let strips = [
+        Rect { x1: well.x0, ..all },
+        Rect { x0: well.x1, ..all },
+        Rect { y1: well.y0, ..all },
+        Rect { y0: well.y1, ..all },
+    ];
+    let taken = 4.0 * body.half[0] * body.half[1];
+    room.area - taken >= area && strips.into_iter().any(wide)
+}
+
 #[allow(clippy::too_many_lines, reason = "a list of conditions")]
 /// Where a body stands on every storey, and what that costs.
 fn spots(
@@ -1446,7 +1483,7 @@ fn spots(
                 }
                 None => takes > room.area * 0.6 && (part || !spare && !named),
             };
-            if small {
+            if small || wish.roomy && part && !named && !leaves_enough(room, use_, body) {
                 return Err(format!("{} would get too small", label()));
             }
             if part {
