@@ -103,8 +103,8 @@ pub fn task(args: &[String]) -> Result<(), Failure> {
     }
 }
 
-/// Fixture B exported to IFC and imported into a new document: the walls, doors, windows and
-/// floors come back under their identifiers, and the rooms of the ground floor with their areas.
+/// Fixture B exported to IFC and imported into a new document: the walls, curtain walls, doors,
+/// windows and floors come back under their identifiers, and the rooms with their areas.
 fn ifc(cli: &Cli, out: &Path) -> Verdict {
     let mut verdict = Verdict::new();
     let back = out.join(format!("{FIXTURE_B}-back.archb"));
@@ -129,9 +129,8 @@ fn ifc(cli: &Cli, out: &Path) -> Verdict {
             .filter_map(|r| r.get("id").and_then(Value::as_str).map(str::to_owned))
             .collect()
     };
-    let curtain = ids(&before, "curtain_walls");
-    for key in ["walls", "doors", "windows", "floors"] {
-        let mine: BTreeSet<_> = ids(&before, key).difference(&curtain).cloned().collect();
+    for key in ["walls", "curtain_walls", "doors", "windows", "floors"] {
+        let mine = ids(&before, key);
         let theirs = ids(&after, key);
         if mine.is_empty() || mine != theirs {
             verdict.problem(format!("{key}: {} became {}", mine.len(), theirs.len()));
@@ -139,12 +138,10 @@ fn ifc(cli: &Cli, out: &Path) -> Verdict {
             verdict.note(format!("{key}: {}", mine.len()));
         }
     }
-    // The rooms upstairs are bounded by the curtain wall, which comes back as a foreign element.
     let areas = |dump: &Value| -> Vec<f64> {
         rows(dump, "rooms")
             .unwrap_or_default()
             .iter()
-            .filter(|r| r.get("storey").and_then(Value::as_str) == Some("Ground Floor"))
             .filter_map(|r| r.get("area").and_then(Value::as_f64))
             .collect()
     };

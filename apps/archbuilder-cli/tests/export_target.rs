@@ -35,6 +35,7 @@ impl Drop for Folder {
 }
 
 #[test]
+#[allow(clippy::too_many_lines, reason = "every export against every name")]
 fn no_export_replaces_a_project() {
     let folder =
         Folder(std::env::temp_dir().join(format!("archbuilder-cli-target-{}", std::process::id())));

@@ -3395,7 +3395,7 @@ impl WallInteraction {
             let sway = value.get("max_displacement");
             let sway = sway.and_then(serde_json::Value::as_f64).unwrap_or(0.0);
             let sway = format!("{:.1}", sway * 1000.0);
-            let arguments = [("displacement", arc_base::error::Value::Text(sway.into()))];
+            let arguments = [("displacement", arc_base::error::Value::Text(sway))];
             if let Some(text) = l.message(FRAME_SOLVED.message_id, &arguments) {
                 let mut lines = vec![text];
                 lines.extend(frame_table(value));

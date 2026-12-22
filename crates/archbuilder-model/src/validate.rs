@@ -1669,6 +1669,10 @@ pub fn register(snapshot: &Snapshot) -> Vec<Warning> {
 
 /// The [`register`] without the drawings on the sheets, which are all made to be measured.
 #[must_use]
+#[allow(
+    clippy::too_many_lines,
+    reason = "one list: the findings of every kind, in order"
+)]
 pub fn register_of_model(snapshot: &Snapshot) -> Vec<Warning> {
     let mut touched = BTreeMap::new();
     for key in types::ELEMENTS {

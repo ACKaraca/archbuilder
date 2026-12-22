@@ -369,12 +369,28 @@ pub fn pages(pdf: &[u8]) -> usize {
     text.matches("/Type /Page").count() - text.matches("/Type /Pages").count()
 }
 
+/// The compressed streams of a PDF as text, one after the other; a stream that is not deflated is
+/// left out.
+#[must_use]
+pub fn content(pdf: &[u8]) -> String {
+    const START: &[u8] = b"\nstream\n";
+    let mut text = String::new();
+    let mut rest = pdf;
+    while let Some(at) = rest.windows(START.len()).position(|w| w == START) {
+        rest = &rest[at + START.len()..];
+        if let Ok(data) = miniz_oxide::inflate::decompress_to_vec_zlib(rest) {
+            text.push_str(&String::from_utf8_lossy(&data));
+            text.push('\n');
+        }
+    }
+    text
+}
+
 /// The lengths in millimeters of the horizontal runs of the page content that lies in the middle
 /// of the sheet (the drawing; the border and the title block lie outside it): straight segments
 /// on one line that touch end to end make one run, so a dimension chain is measured whole.
 #[must_use]
-pub fn horizontal_runs(pdf: &[u8]) -> Vec<f64> {
-    let text = String::from_utf8_lossy(pdf);
+pub fn horizontal_runs(text: &str) -> Vec<f64> {
     let mut previous: Option<(f64, f64)> = None;
     // The segments by their height in hundredths of a millimeter (positive, so the bits order).
     let mut rows: std::collections::BTreeMap<u64, Vec<(f64, f64)>> =
@@ -460,14 +476,14 @@ pub fn check(cli: &Cli, built: &Built, notes: &mut Vec<String>) -> Result<Vec<St
         let found = csv
             .lines()
             .skip(1)
-            .filter(|line| !line.starts_with("total,"))
+            .filter(|line| !line.starts_with("Total,"))
             .count();
         if Some(found as u64) != rows.as_u64() {
             problems.push(format!("{name}: {found} rows, expected {rows}"));
         }
     }
     let pdf = fs::read(&built.pdf).map_err(|e| format!("{}: {e}", built.pdf.display()))?;
-    let (pages, runs) = (pages(&pdf), horizontal_runs(&pdf));
+    let (pages, runs) = (pages(&pdf), horizontal_runs(&content(&pdf)));
     if let Some(want) = expected.pointer("/pdf/pages").and_then(Value::as_u64)
         && pages as u64 != want
     {
