@@ -329,6 +329,7 @@ impl Toolbox<'_> {
             demand,
             rules: rules.as_ref(),
             obstacles: &obstacles,
+            across_dwellings: self.across_dwellings,
         };
         let mut out = Vec::new();
         for run in runs(&layout.regions[at]) {
@@ -493,6 +494,8 @@ struct Field<'a> {
     demand: Demand,
     rules: Option<&'a Rules>,
     obstacles: &'a [Obstacle],
+    /// Whether the walls between dwellings may move.
+    across_dwellings: bool,
 }
 
 impl Field<'_> {
@@ -605,6 +608,11 @@ impl Field<'_> {
             let Some(wall) = layout.wall(edge.wall).filter(|w| !w.is_arc()) else {
                 return (0.0, "there is no straight wall".to_owned());
             };
+            if let Some(why) = layout.border(self.at, edge)
+                && !self.across_dwellings
+            {
+                return (0.0, why);
+            }
             let across = layout.across(self.at, edge);
             for a in &across {
                 let Some(next) = a.region else {

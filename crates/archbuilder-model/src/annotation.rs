@@ -1098,6 +1098,9 @@ pub fn units_hidden(snapshot: &Snapshot, view: ObjectId) -> bool {
 /// The most hatch lines of one region and direction.
 const MAX_HATCH_LINES: usize = 2_000;
 
+/// How far from its element a tag stands before a leader ties them, in meters.
+const TAG_LEADER: f64 = 1.2;
+
 fn point(p: [f64; 2]) -> Point2 {
     Point2::new(p[0], p[1])
 }
@@ -1614,6 +1617,16 @@ impl Pen<'_> {
             self.height * lines.len().max(1) as f64,
         );
         self.frame(id, point(at), 0.0, block, orphaned);
+        // A tag that stands away from its element is tied to it by a line.
+        let far = off[0].hypot(off[1]);
+        if far > TAG_LEADER {
+            let keep = 1.0 - (block.1.max(self.height) / far).min(1.0);
+            let end = point([base[0] + off[0] * keep, base[1] + off[1] * keep]);
+            let mut drawn = Drawn::default();
+            if drawn.polyline(Part::Frame, &[point(base), end]).is_ok() {
+                self.add(id, drawn, orphaned);
+            }
+        }
         self.out.texts.push(Text {
             annotation: id,
             text,

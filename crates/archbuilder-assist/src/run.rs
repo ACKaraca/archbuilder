@@ -11,7 +11,7 @@ use serde::Serialize;
 use serde_json::Value;
 
 use crate::catalog::Catalog;
-use crate::complete::{Done, Finish, Scene, complete};
+use crate::complete::{Done, Finish, Part, Scene, complete, drawings, tidy};
 use crate::error::codes;
 use crate::steps::Step;
 
@@ -225,6 +225,15 @@ impl<'a> Runner<'a> {
                 self.step(index, step, group)?;
                 index += 1;
             }
+            if *part == Part::Drawings {
+                // Laid out and numbered from what the steps before have drawn.
+                let steps = drawings::clear_tags(&self.document.snapshot());
+                index = self.more(index, &steps, group)?;
+                let (steps, closed) = tidy::lay_out(&self.document.snapshot());
+                index = self.more(index, &steps, group)?;
+                let steps = tidy::number(&self.document.snapshot(), &closed);
+                index = self.more(index, &steps, group)?;
+            }
             self.report.parts.push(Done {
                 part: *part,
                 report: part_of.report,
@@ -232,6 +241,15 @@ impl<'a> Runner<'a> {
             });
         }
         Ok(())
+    }
+
+    fn more(&mut self, mut index: usize, steps: &[Step], group: Option<&str>) -> Result<usize> {
+        self.total += steps.len();
+        for step in steps {
+            self.step(index, step, group)?;
+            index += 1;
+        }
+        Ok(index)
     }
 
     fn step(&mut self, index: usize, step: &Step, group: Option<&str>) -> Result<()> {

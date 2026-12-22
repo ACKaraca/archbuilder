@@ -200,6 +200,16 @@ fn an_apartment_block_gets_an_aligned_frame() {
 }
 
 #[test]
+fn a_block_with_shops_gets_an_aligned_frame() {
+    structure(&built(&Brief {
+        building_type: BuildingType::Apartment,
+        storeys: Some(4),
+        shops: Some(true),
+        ..Brief::default()
+    }));
+}
+
+#[test]
 fn an_office_gets_an_aligned_frame() {
     structure(&built(&Brief {
         building_type: BuildingType::Office,

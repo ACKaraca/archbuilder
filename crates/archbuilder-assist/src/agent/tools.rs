@@ -12,7 +12,7 @@ use archbuilder_model::{health, spatial, types, validate};
 use schemars::{JsonSchema, Schema, schema_for};
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
-use serde_json::{Value, json};
+use serde_json::{Map, Value, json};
 
 use super::design::{self, Design};
 use super::edit;
@@ -300,6 +300,8 @@ pub struct Toolbox<'a> {
     pub(super) steps: Vec<(usize, String)>,
     /// Set by `finish`.
     pub finished: Option<Finished>,
+    /// Whether the running tool may move the walls between dwellings.
+    pub(super) across_dwellings: bool,
 }
 
 use super::Answer;
@@ -631,6 +633,31 @@ impl Toolbox<'_> {
         }
     }
 
+    /// Brings a drawing set up to date after an edit that changed what it shows: how large the
+    /// building is, its storeys, or what the schedules list.
+    pub(super) fn redraw(&mut self, base: &Snapshot, answer: &mut Map<String, Value>) {
+        let drawn = !spatial::objects(base, types::SHEET_VIEWPORT).is_empty();
+        if !drawn
+            || complete::drawings::shape(base)
+                == complete::drawings::shape(&self.workspace.snapshot())
+        {
+            return;
+        }
+        let ask = CompleteProject {
+            building: None,
+            parts: vec![Part::Drawings],
+            rules: None,
+            site: None,
+        };
+        let said = match self.complete(&ask) {
+            Ok(_) => "brought up to date: plans, sheets, numbering and schedules".to_owned(),
+            Err(error) => {
+                format!("not brought up to date ({error}); try `complete_project` with `drawings`")
+            }
+        };
+        answer.insert("drawings".into(), json!(said));
+    }
+
     fn locate(&self, ask: &Locate) -> Answer {
         let snapshot = self.workspace.snapshot();
         let (base, direction) = match (&ask.object, ask.point) {
@@ -772,8 +799,12 @@ fn list_problems(snapshot: &Snapshot) -> Vec<(String, &'static str, String, Vec<
         .findings
         .into_iter()
         .map(|f| (f.severity, f.error, f.objects));
+    let ways = super::walk::problems(snapshot)
+        .into_iter()
+        .map(|(error, objects)| (Severity::Warning, error, objects));
     warnings
         .chain(audit)
+        .chain(ways)
         .map(|(s, error, objects)| {
             (
                 error.code().to_owned(),

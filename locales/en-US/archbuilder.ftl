@@ -1448,6 +1448,11 @@ ab-assist-remark-units = { $value ->
     [one] A building has 1 dwelling, not { $limit }: every storey has the same number, each near enough to a stair.
    *[other] A building has { $value } dwellings, not { $limit }: every storey has the same number, each near enough to a stair.
 }
+ab-assist-remark-shops = { $value ->
+    [0] The building has no shops: only a block of dwellings has them, on the street side of its ground storey.
+    [one] The building has 1 shop, not { $limit }: there is no more room for them on the street side.
+   *[other] The building has { $value } shops, not { $limit }: there is no more room for them on the street side.
+}
 ab-assist-remark-main-rooms = There are { $value } of the main rooms, not { $limit }.
 ab-assist-remark-gross-area = The area is { $value } m², not { $limit } m².
 ab-assist-remark-proportion = { $room } is narrow: { $value } times as long as it is wide.

@@ -13,6 +13,7 @@ use archbuilder_assist::complete::{Finish, Part, Scene, complete, drawings};
 use archbuilder_assist::run::{RunOptions, run};
 use archbuilder_assist::{Brief, BuildingType, Rules, Target, emit, plan};
 use archbuilder_model::annotation::{self, Kind};
+use archbuilder_model::element_type::{self, TypeKind};
 use archbuilder_model::family::loaded::Component;
 use archbuilder_model::sheet::{self, ItemKind, Viewport};
 use archbuilder_model::wall::Wall;
@@ -340,6 +341,51 @@ fn an_office_and_an_apartment_block_get_their_parking() {
         env.check();
         assert!(env.count(types::COMPONENT) > 5, "{kind:?}");
     }
+}
+
+#[test]
+fn a_block_with_shops_gets_everything() {
+    let env = Env::generate(BuildingType::Apartment, |b| {
+        b.storeys = Some(3);
+        b.shops = Some(true);
+    });
+    env.finish(None);
+    env.check();
+    // One surface of paving with one pavement for all shops, and the figures beside the plan.
+    let snapshot = env.document.snapshot();
+    let paving = spatial::objects(&snapshot, types::FLOOR)
+        .iter()
+        .filter(|f| {
+            element_type::type_of(&snapshot, TypeKind::Floor, &f.values)
+                .is_some_and(|t| element_type::name(&t) == "Paving")
+        })
+        .count();
+    assert!(paving <= 3, "{paving} pieces of paving");
+    let texts = |env: &Env| -> Vec<String> {
+        let view = env.view_named("Site plan").id;
+        annotation::of_view(&env.document.snapshot(), view)
+            .into_iter()
+            .filter_map(|a| a.annotation.text)
+            .collect()
+    };
+    let written = texts(&env);
+    for word in ["STREET", "PARKING", "Entrance", "Shop"] {
+        assert!(written.iter().any(|t| t == word), "{word}: {written:?}");
+    }
+    let figures = |all: &[String]| {
+        let mut own = all.iter().filter(|t| t.starts_with("Plot area"));
+        let one = own.next().unwrap().clone();
+        assert!(own.next().is_none());
+        one
+    };
+    assert!(figures(&written).contains("Storeys: 3"), "{written:?}");
+    // Figures that are out of date are brought up to date when the project is completed again.
+    env.command(
+        "archbuilder.annotation.replace_text",
+        json!({"find": "Storeys: 3", "replace": "Storeys: 2"}),
+    );
+    env.finish(None);
+    assert!(figures(&texts(&env)).contains("Storeys: 3"));
 }
 
 #[test]

@@ -547,6 +547,22 @@ fn joints(key: &str) -> Vec<Joint> {
                 0.032,
                 "heating_return",
             ),
+            (
+                "pipe",
+                "in",
+                "z+",
+                [w(0.4, 0.0), my, h(1.0, 0.0)],
+                0.022,
+                "cold_water",
+            ),
+            (
+                "pipe",
+                "out",
+                "z+",
+                [w(0.6, 0.0), my, h(1.0, 0.0)],
+                0.022,
+                "hot_water",
+            ),
         ],
         "pump" | "valve" => vec![
             ("pipe", "in", "x-", left, 0.022, ""),

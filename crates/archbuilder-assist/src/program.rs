@@ -834,7 +834,7 @@ fn arrange(
             || storeys > 1,
     ) + i64::from(count >= 6.0 && brief.gross_area > 5000.0);
     let stair = program.stair.max(rules.mm("stair.min_width.public"));
-    let core = (storeys > 1).then(|| Core::new(brief, rules, stair, 900, elevators));
+    let core = (storeys > 1).then(|| Core::new(brief, rules, stair, stair, elevators));
     // Small rooms in a deep row would be corridors themselves.
     let shallow = if is_small(brief) {
         let list = room_list(brief, brief.gross_area * program.efficiency, storeys);
