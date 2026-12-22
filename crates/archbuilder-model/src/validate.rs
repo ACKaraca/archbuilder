@@ -54,6 +54,9 @@ fn container_of(key: &str) -> Option<&'static [&'static str]> {
         | types::VARIABLE
         | types::MATERIAL
         | types::PARAMETER
+        | types::CIRCUIT
+        | types::SYSTEM
+        | types::RUN_TYPE
         | types::FAMILY
         | types::FAMILY_TYPE
         | types::GROUP => Some(&[PROJECT]),

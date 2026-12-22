@@ -55,6 +55,8 @@ pub enum CategoryParam {
     Rooms,
     /// Walls.
     Walls,
+    /// Electrical circuits.
+    Circuits,
 }
 
 impl From<CategoryParam> for Category {
@@ -64,6 +66,7 @@ impl From<CategoryParam> for Category {
             CategoryParam::Windows => Self::Windows,
             CategoryParam::Rooms => Self::Rooms,
             CategoryParam::Walls => Self::Walls,
+            CategoryParam::Circuits => Self::Circuits,
         }
     }
 }

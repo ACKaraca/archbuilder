@@ -218,6 +218,9 @@ impl Category {
         if key == crate::types::RUN {
             return crate::run::Run::from_values(values).map(|r| Self::of_domain(r.domain));
         }
+        if key == crate::types::CIRCUIT {
+            return Some(Self::Electrical);
+        }
         Self::of_key(key)
     }
 

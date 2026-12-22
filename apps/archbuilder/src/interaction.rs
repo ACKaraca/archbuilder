@@ -1699,6 +1699,7 @@ impl Interaction for WallInteraction {
                     || text.trim() == archbuilder_commands::curtain::CURTAIN_WALL
                     || text.trim() == STATISTICS
                     || text.trim() == archbuilder_commands::run::SYSTEM_CHECK
+                    || text.trim() == archbuilder_commands::circuit::CIRCUIT_CREATE
                     || text.trim()
                         == archbuilder_commands::family_project::FAMILY_LOAD_SERVICES =>
             {

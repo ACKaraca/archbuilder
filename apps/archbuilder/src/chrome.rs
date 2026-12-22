@@ -211,6 +211,22 @@ fn services_tab() -> CommandTab {
             ),
             group(
                 Message {
+                    message_id: "ab-group-circuits",
+                },
+                vec![icon_button(
+                    Message {
+                        message_id: "ab-tool-circuit",
+                    },
+                    Some(Message {
+                        message_id: "ab-tool-circuit-hint",
+                    }),
+                    archbuilder_commands::circuit::CIRCUIT_CREATE,
+                    "system",
+                    ButtonSize::Large,
+                )],
+            ),
+            group(
+                Message {
                     message_id: "ab-group-equipment",
                 },
                 vec![icon_button(

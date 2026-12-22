@@ -24,7 +24,13 @@ struct Message {
 const NONE: Message = Message {
     message_id: "ab-schedules-none",
 };
-const NEW: [(Category, Message); 5] = [
+const NEW: [(Category, Message); 6] = [
+    (
+        Category::Circuits,
+        Message {
+            message_id: "ab-schedules-new-circuits",
+        },
+    ),
     (
         Category::Areas,
         Message {
@@ -66,7 +72,61 @@ const LEFT_COLUMN: f32 = 330.0;
 const TOTAL: Message = Message {
     message_id: "ab-schedules-total",
 };
-const COLUMNS: [(&str, Message); 26] = [
+const COLUMNS: [(&str, Message); 35] = [
+    (
+        "panel",
+        Message {
+            message_id: "ab-schedule-col-panel",
+        },
+    ),
+    (
+        "slot",
+        Message {
+            message_id: "ab-schedule-col-slot",
+        },
+    ),
+    (
+        "phase",
+        Message {
+            message_id: "ab-schedule-col-phase",
+        },
+    ),
+    (
+        "load",
+        Message {
+            message_id: "ab-schedule-col-load",
+        },
+    ),
+    (
+        "voltage",
+        Message {
+            message_id: "ab-schedule-col-voltage",
+        },
+    ),
+    (
+        "current",
+        Message {
+            message_id: "ab-schedule-col-current",
+        },
+    ),
+    (
+        "breaker",
+        Message {
+            message_id: "ab-schedule-col-breaker",
+        },
+    ),
+    (
+        "wire",
+        Message {
+            message_id: "ab-schedule-col-wire",
+        },
+    ),
+    (
+        "drop",
+        Message {
+            message_id: "ab-schedule-col-drop",
+        },
+    ),
     (
         "scheme",
         Message {
