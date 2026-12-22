@@ -300,7 +300,7 @@ fn free_number(taken: &mut BTreeSet<String>, after: &str) -> String {
     while !taken.insert(format!("{prefix}{n}")) {
         n += 1;
     }
-    format!("{prefix}{}", n)
+    format!("{prefix}{n}")
 }
 
 fn new_sheet(out: &mut Vec<Step>, number: &str, name: &str, paper: &str) -> serde_json::Value {
@@ -419,12 +419,96 @@ fn drawings(
     }
 }
 
+type Table<'a> = (&'a Page, ObjectId, Item);
+
+/// A paper for tables: its name and size, the room in its frame, and how wide each table is in
+/// columns as tall as that room.
+struct ForTables {
+    name: &'static str,
+    size: [f64; 2],
+    room: [f64; 2],
+    widths: Vec<f64>,
+}
+
+/// The smallest paper from `from` up to A0 that takes the widest of `tables`.
+fn paper_for(snapshot: &Snapshot, tables: &[Table<'_>], from: usize) -> ForTables {
+    let measured = |paper: usize| {
+        let p = Paper::of(paper);
+        let (width, height) = sheet::paper(p.name).unwrap_or((841.0, 594.0));
+        let room = [
+            width - 2.0 * (layout::BORDER + AROUND),
+            height - 2.0 * (layout::BORDER + AROUND) - layout::BLOCK_HEIGHT,
+        ];
+        let widths = tables
+            .iter()
+            .map(|(_, _, item)| {
+                let item = Item {
+                    size: room[1],
+                    ..item.clone()
+                };
+                let [x0, _, x1, _] = layout::extent(snapshot, &item);
+                x1 - x0
+            })
+            .collect();
+        ForTables {
+            name: p.name,
+            size: [width, height],
+            room,
+            widths,
+        }
+    };
+    (from..=LARGEST)
+        .map(measured)
+        .find(|m| m.widths.iter().all(|w| *w <= m.room[0]))
+        .unwrap_or_else(|| measured(LARGEST))
+}
+
+/// Puts a table at `(x, y)` with columns `size` tall, on its own sheet or on `other`.
+fn move_table(
+    out: &mut Vec<Step>,
+    (id, item): (ObjectId, &Item),
+    other: Option<serde_json::Value>,
+    (x, y): (f64, f64),
+    size: f64,
+) {
+    let Some(sheet) = other else {
+        out.push(
+            Step::new(
+                "archbuilder.sheet.set_item",
+                json!({"item": id.to_string(), "x": x, "y": y, "size": size}),
+            )
+            .optional(),
+        );
+        return;
+    };
+    let Some(schedule) = item.schedule else {
+        return;
+    };
+    out.push(
+        Step::new(
+            "archbuilder.sheet.remove_item",
+            json!({"item": id.to_string()}),
+        )
+        .optional(),
+    );
+    out.push(
+        Step::new(
+            "archbuilder.sheet.place_item",
+            json!({
+                "sheet": sheet, "kind": "schedule", "schedule": schedule.to_string(),
+                "x": x, "y": y, "size": size,
+            }),
+        )
+        .optional(),
+    );
+}
+
 /// The sheets of tables of one name: from the left, in columns as tall as the paper takes, and on
 /// further sheets when one is full.
 ///
 /// shortcut: a table wider than an A0 sheet runs off it; split it by storey when one does.
 fn tables(out: &mut Vec<Step>, snapshot: &Snapshot, pages: &[&Page], taken: &mut BTreeSet<String>) {
-    let tables: Vec<(&Page, ObjectId, Item)> = pages
+    let tables: Vec<Table<'_>> = pages
         .iter()
         .flat_map(|p| {
             p.items
@@ -436,96 +520,44 @@ fn tables(out: &mut Vec<Step>, snapshot: &Snapshot, pages: &[&Page], taken: &mut
     let (Some(first), Some(last)) = (pages.first(), pages.last()) else {
         return;
     };
-    let from = first.paper_index().unwrap_or(0);
-    // The smallest paper from the one in use that takes the widest table.
-    let measured = |paper: usize| {
-        let p = Paper::of(paper);
-        let size = |name: &str| sheet::paper(name).unwrap_or((841.0, 594.0));
-        let (width, height) = size(p.name);
-        let room = [
-            width - 2.0 * (layout::BORDER + AROUND),
-            height - 2.0 * (layout::BORDER + AROUND) - layout::BLOCK_HEIGHT,
-        ];
-        let widths: Vec<f64> = tables
-            .iter()
-            .map(|(_, _, item)| {
-                let item = Item {
-                    size: room[1],
-                    ..item.clone()
-                };
-                let [x0, _, x1, _] = layout::extent(snapshot, &item);
-                x1 - x0
-            })
-            .collect();
-        (p.name, width, height, room, widths)
-    };
-    let fits = |m: &(&str, f64, f64, [f64; 2], Vec<f64>)| m.4.iter().all(|w| *w <= m.3[0]);
-    let (name, width, height, room, widths) = (from..=LARGEST)
-        .map(measured)
-        .find(fits)
-        .unwrap_or_else(|| measured(LARGEST));
+    let fit = paper_for(snapshot, &tables, first.paper_index().unwrap_or(0));
     let mut sheets: Vec<(Option<&Page>, serde_json::Value)> = pages
         .iter()
         .map(|p| (Some(*p), json!(p.id.to_string())))
         .collect();
     let (mut at, mut used) = (0, 0.0);
     let mut kept = BTreeSet::new();
-    for ((page, id, item), wide) in tables.iter().zip(widths) {
-        if used > 0.0 && used + wide > room[0] {
+    for ((page, id, item), wide) in tables.iter().zip(&fit.widths) {
+        if used > 0.0 && used + wide > fit.room[0] {
             (at, used) = (at + 1, 0.0);
         }
         if at >= sheets.len() {
             let number = free_number(taken, &last.paper.number);
-            let made = new_sheet(out, &number, &last.paper.name, name);
+            let made = new_sheet(out, &number, &last.paper.name, fit.name);
             sheets.push((None, made));
         }
-        let Some((on, target)) = sheets.get(at).map(|s| (s.0, s.1.clone())) else {
+        let Some((on, target)) = sheets.get(at) else {
             return;
         };
-        let (x, y) = (
+        let place = (
             layout::BORDER + AROUND + used,
-            height - layout::BORDER - AROUND,
+            fit.size[1] - layout::BORDER - AROUND,
         );
         used += wide + AROUND;
         kept.insert(at);
-        if on.is_some_and(|p| p.id == page.id) {
-            out.push(
-                Step::new(
-                    "archbuilder.sheet.set_item",
-                    json!({"item": id.to_string(), "x": x, "y": y, "size": room[1]}),
-                )
-                .optional(),
-            );
-        } else if let Some(schedule) = item.schedule {
-            out.push(
-                Step::new(
-                    "archbuilder.sheet.remove_item",
-                    json!({"item": id.to_string()}),
-                )
-                .optional(),
-            );
-            out.push(
-                Step::new(
-                    "archbuilder.sheet.place_item",
-                    json!({
-                        "sheet": target, "kind": "schedule", "schedule": schedule.to_string(),
-                        "x": x, "y": y, "size": room[1],
-                    }),
-                )
-                .optional(),
-            );
-        }
+        let other = (!on.is_some_and(|p| p.id == page.id)).then(|| target.clone());
+        move_table(out, (*id, item), other, place, fit.room[1]);
     }
     for (i, page) in pages.iter().enumerate() {
         #[expect(clippy::float_cmp, reason = "the sizes of the papers as stored")]
-        let other = page.paper.width != width || page.paper.height != height;
+        let other = [page.paper.width, page.paper.height] != fit.size;
         if !kept.contains(&i) && page.views.is_empty() {
             out.push(delete(page.id));
         } else if other {
             out.push(
                 Step::new(
                     "archbuilder.sheet.set",
-                    json!({"sheet": page.id.to_string(), "paper": name}),
+                    json!({"sheet": page.id.to_string(), "paper": fit.name}),
                 )
                 .optional(),
             );
