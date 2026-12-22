@@ -535,13 +535,6 @@ pub mod reasons {
         severity: Severity::Info,
         message_id: "ab-io-loss-import-storey-assumed",
     };
-    /// A building beyond the first of the file, merged into the document's building.
-    pub const IMPORT_BUILDING_MERGED: Reason = Reason {
-        code: "ab.io.ifc.import_building_merged",
-        outcome: Outcome::Approximated,
-        severity: Severity::Warning,
-        message_id: "ab-io-loss-import-building-merged",
-    };
     /// The body of a door or window is the model's own frame and leaf, not the source's.
     pub const IMPORT_INSERT_REGENERATED: Reason = Reason {
         code: "ab.io.ifc.import_insert_regenerated",
