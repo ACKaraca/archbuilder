@@ -313,6 +313,10 @@ fn beam_systems_and_trusses_regenerate_their_members() {
     close(body(&env, system).length, 6.0);
     assert!(env.document.undo().wait().unwrap().value);
     assert_eq!(env.dump(), dump);
+    // Too many members or bars to show are refused, not cut off.
+    let huge = json!({"points": [[0.0, 0.0], [99.0, 0.0], [99.0, 99.0], [0.0, 99.0]],
+        "spacing": 0.1});
+    assert!(env.run("archbuilder.beam_system.create", huge).is_err());
     let truss = id(&run(
         &env,
         "archbuilder.truss.create",
