@@ -156,8 +156,9 @@ in a lower building.
 
 The assistant's `check`, and the answer to every edit, walk through the building as it stands in the
 document, whoever drew it. Reported are a room that no way leads to, because it has no door or a stair
-cuts the way; a main room that is reached only through a bedroom, a bathroom or a store; a door with a
-stair in front of it; and an elevator inside a room of another use. The walk begins at the doors to the
+cuts the way; a main room that is reached only through a bedroom, a bathroom, a sauna or a
+store, or, in a dwelling entered by its hall, only from outside; a door with a stair or furniture in
+front of it; and an elevator inside a room of another use. The walk begins at the doors to the
 outside on the lowest storey and at the stairs on the others. Under a flight one can walk where it is
 2 m high or more.
 

@@ -363,6 +363,7 @@ ab-assist-assume-ground-shops = Only the dwellings on the ground storey, because
 ab-assist-room-not-reached = { $room } cannot be reached: no door leads to it, or a stair is in the way.
 ab-assist-room-through-private = { $room } can only be reached through { $through }.
 ab-assist-door-at-stair = The stair in { $room } is in front of the door { $door }.
+ab-assist-door-behind-furniture = { $what } stands in front of the door { $door }.
 ab-assist-elevator-in-room = The elevator stands in { $room }.
 ab-assist-also-behind-outbuilding = gone, because it was behind it: { $a } of { $b }
 ab-assist-also-boundary-open = the wall around the plot is open where the driveway crosses it

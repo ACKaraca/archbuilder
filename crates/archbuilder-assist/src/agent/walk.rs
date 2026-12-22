@@ -1,18 +1,19 @@
 //! Whether people can walk through a building: every room is reached from an entrance or a stair,
-//! no main room only through a bedroom or a bathroom, no door opens onto a stair, and no elevator
-//! stands in a room of another use.
+//! no main room only through a bedroom or a bathroom or from outside, no stair and no furniture is in
+//! front of a door, and no elevator stands in a room of another use.
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 use arc_base::{Error, ObjectId};
 use arc_doc::Snapshot;
 use archbuilder_model::insert::{self, Kind};
+use archbuilder_model::names::fold;
 use archbuilder_model::separation::Separation;
 use archbuilder_model::stair::{Layout, Placed};
 use archbuilder_model::wall::Wall;
 use archbuilder_model::{elevator, room, spatial, types};
 
-use super::edit::uses::of_name;
+use super::edit::{standing, uses::of_name};
 use crate::error::codes;
 use crate::plan::Use;
 
@@ -37,6 +38,8 @@ struct Space {
     id: ObjectId,
     label: String,
     use_: Option<Use>,
+    /// A room others do not walk through.
+    private: bool,
     entry: room::Entry,
     /// The part of each free point; none for a room without a stair.
     parts: Option<BTreeMap<(i64, i64), usize>>,
@@ -128,6 +131,10 @@ struct Floor {
     doors_out: BTreeSet<Node>,
     /// The doors with a stair in front of them, and the room it stands in.
     shut: Vec<(ObjectId, String, String)>,
+    /// The furniture on the storey: its name and what it covers.
+    furniture: Vec<(ObjectId, String, Vec<P>)>,
+    /// The doors with furniture in front of them: the door, its name and the piece.
+    behind: Vec<(ObjectId, String, usize)>,
 }
 
 impl Floor {
@@ -156,10 +163,16 @@ impl Floor {
             .filter(|e| e.state() == room::State::Enclosed)
             .map(|entry| {
                 let number = entry.room.number.as_deref().unwrap_or_default();
+                let use_ = of_name(&entry.room.name);
+                let private = matches!(
+                    use_,
+                    Some(Use::Bedroom | Use::GuestRoom | Use::Bath | Use::Wc | Use::Storage)
+                );
                 Space {
                     id: entry.id,
                     label: format!("{} {number}", entry.room.name).trim().to_owned(),
-                    use_: of_name(&entry.room.name),
+                    use_,
+                    private: private || fold(&entry.room.name).contains("sauna"),
                     parts: parts(&entry, &taken),
                     entry,
                 }
@@ -172,6 +185,8 @@ impl Floor {
             links: BTreeMap::new(),
             doors_out: BTreeSet::new(),
             shut: Vec::new(),
+            furniture: standing(snapshot, storey),
+            behind: Vec::new(),
         };
         floor.walls(snapshot, storey);
         for line in spatial::children(snapshot, types::SEPARATION, storey) {
@@ -242,6 +257,18 @@ impl Floor {
                     if front.iter().any(on_stair) {
                         blocked = self.spaces.get(room).map(|s| s.label.clone());
                     }
+                    let near = |p: &Vec<P>| {
+                        [0.15, 0.3, FRONT].iter().any(|by| {
+                            [-0.35, 0.0, 0.35]
+                                .iter()
+                                .any(|u| inside(p, to(face + by, u * item.width)))
+                        })
+                    };
+                    let piece = self.furniture.iter().position(|(.., p)| near(p));
+                    if let Some(piece) = piece {
+                        let name = types::text(&hosted.values, 0).unwrap_or_default();
+                        self.behind.push((hosted.id, name.to_owned(), piece));
+                    }
                     *side = part.map(|part| (room, part));
                 }
                 if let Some(room) = blocked {
@@ -298,11 +325,40 @@ impl Floor {
                 .with_arg("room", room.clone());
             out.push((error, vec![*door]));
         }
+        for (door, name, piece) in &self.behind {
+            let Some((id, what, _)) = self.furniture.get(*piece) else {
+                continue;
+            };
+            let error = Error::new(codes::DOOR_BEHIND_FURNITURE)
+                .with_arg("door", name.clone())
+                .with_arg("what", what.clone());
+            out.push((error, vec![*door, *id]));
+        }
         let mut starts: BTreeSet<Node> = if lowest {
             self.doors_out.clone()
         } else {
             BTreeSet::new()
         };
+        let use_of = |node: &Node| self.spaces.get(node.0).and_then(|s| s.use_);
+        let entrance = |node: &Node| {
+            matches!(
+                use_of(node),
+                Some(Use::Hall | Use::Corridor | Use::Lobby | Use::Stair)
+            )
+        };
+        // A dwelling is entered by its hall: a door to the terrace does not make up for one inside.
+        if starts.iter().any(entrance) {
+            let halls = starts.iter().copied().filter(entrance).collect();
+            let inside = self.reached(&halls, |_| false);
+            starts.retain(|node| {
+                let home = matches!(
+                    use_of(node),
+                    Some(Use::Living | Use::Kitchen | Use::Bedroom)
+                );
+                let alone = self.links.get(node).is_none_or(BTreeSet::is_empty);
+                entrance(node) || !(home && (alone || inside.contains(node)))
+            });
+        }
         if starts.is_empty() {
             starts = self.stairs.iter().filter_map(|p| self.node(*p)).collect();
         }
@@ -310,13 +366,7 @@ impl Floor {
         if starts.is_empty() {
             return;
         }
-        let private = |i: usize| {
-            let use_ = self.spaces.get(i).and_then(|s| s.use_);
-            matches!(
-                use_,
-                Some(Use::Bedroom | Use::GuestRoom | Use::Bath | Use::Wc | Use::Storage)
-            )
-        };
+        let private = |i: usize| self.spaces.get(i).is_some_and(|s| s.private);
         let all = self.reached(&starts, |_| false);
         let common = self.reached(&starts, private);
         let holds = |set: &BTreeSet<Node>, i: usize| set.iter().any(|n| n.0 == i);

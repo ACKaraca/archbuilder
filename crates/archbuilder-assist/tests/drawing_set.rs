@@ -15,6 +15,9 @@ use archbuilder_assist::agent::design::from_brief;
 use archbuilder_assist::agent::sentence::brief_from_text;
 use archbuilder_assist::agent::{Reach, Task, run_tools};
 use archbuilder_assist::complete::{Part, Scene, complete, tidy};
+use archbuilder_model::annotation::{self, Role};
+use archbuilder_model::model_view::ModelView;
+use archbuilder_model::wall::Wall;
 use archbuilder_model::{sheet, sheet_layout, spatial, types, view};
 use serde_json::{Value, json};
 
@@ -161,4 +164,93 @@ fn the_drawings_of_a_house_stay_in_order_through_edits() {
 #[test]
 fn the_drawings_of_an_apartment_block_stay_in_order_through_edits() {
     stays_in_order("2 katlı 4 daireli apartman");
+}
+
+#[test]
+fn no_outer_chain_or_mark_lies_over_a_garage_beside_the_house() {
+    let registry = archbuilder_commands::registry().unwrap();
+    let now = generated(&registry, "Bahçeli iki katlı 3 yatak odalı ev");
+    let input = json!({"kind": "garage", "side": "east"});
+    let now = edited(&registry, &now, "add_outbuilding", input);
+    let building = spatial::buildings(&now).remove(0);
+    let storey = spatial::storeys(&now, building.id).remove(0).storey.id;
+    let walls: Vec<Wall> = spatial::walls(&now, storey)
+        .iter()
+        .filter_map(|o| Wall::of(&now, o))
+        .collect();
+    let boxes: Vec<[f64; 4]> = walls
+        .iter()
+        .map(|w| {
+            let points = w.plain_footprint();
+            points.iter().fold(
+                [f64::MAX, f64::MAX, f64::MIN, f64::MIN],
+                |[a, b, c, d], p| [a.min(p[0]), b.min(p[1]), c.max(p[0]), d.max(p[1])],
+            )
+        })
+        .collect();
+    let east = boxes.iter().map(|b| b[2]).fold(f64::MIN, f64::max);
+    let views = view::of_storey(&now, storey);
+    let mut farthest = f64::MIN;
+    let mut chains = 0;
+    for entry in views.iter().flat_map(|v| annotation::of_view(&now, v.id)) {
+        let a = &entry.annotation;
+        let Some(anchor) = a.anchors.first().filter(|p| p.role == Role::Start) else {
+            continue;
+        };
+        let Some(wall) = anchor
+            .object
+            .and_then(|id| Wall::of(&now, spatial::get(&now, id)?.as_ref()))
+        else {
+            continue;
+        };
+        // The garage measures itself on its own, thinner walls.
+        if wall.thickness < 0.3 {
+            continue;
+        }
+        let d = [wall.end[0] - wall.start[0], wall.end[1] - wall.start[1]];
+        let length = d[0].hypot(d[1]);
+        let out = [-d[1] / length * a.offset, d[0] / length * a.offset];
+        let ends = [wall.start, wall.end].map(|p| [p[0] + out[0], p[1] + out[1]]);
+        let line = [
+            ends[0][0].min(ends[1][0]),
+            ends[0][1].min(ends[1][1]),
+            ends[0][0].max(ends[1][0]),
+            ends[0][1].max(ends[1][1]),
+        ];
+        chains += 1;
+        for b in &boxes {
+            assert!(
+                line[2] <= b[0] + 0.01
+                    || line[0] >= b[2] - 0.01
+                    || line[3] <= b[1] + 0.01
+                    || line[1] >= b[3] - 0.01,
+                "a chain at {line:?} runs over a wall at {b:?}"
+            );
+        }
+        if out[0] > 0.0 {
+            farthest = farthest.max(line[2]);
+        }
+    }
+    assert!(chains >= 8 && farthest > east, "{chains} {farthest} {east}");
+    // The grid heads, section ends and the elevation's mark on that side stand past the chains.
+    let datums = [types::GRID, types::MODEL_VIEW]
+        .iter()
+        .flat_map(|k| spatial::children(&now, k, building.id));
+    for object in datums {
+        let line = ModelView::from_values(&object.values)
+            .and_then(|v| v.line)
+            .or_else(|| {
+                archbuilder_model::datum::Grid::from_values(&object.values)
+                    .map(|g| (g.start, g.end))
+            });
+        let Some((a, b)) = line else {
+            continue;
+        };
+        for x in [a[0], b[0]] {
+            assert!(
+                x <= east || x > farthest,
+                "a head or mark at {x} within the chains, which end at {farthest}"
+            );
+        }
+    }
 }
