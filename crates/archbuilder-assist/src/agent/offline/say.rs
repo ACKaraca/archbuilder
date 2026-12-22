@@ -129,6 +129,7 @@ const SAID: &[Said] = said! {
     "no stair leads to the upper storeys now" => M { message_id: "ab-assist-also-no-stair-left" },
     "a wall or a door of {} is now in the way of {}" => M { message_id: "ab-assist-also-in-the-way" },
     "its place is now {}" => M { message_id: "ab-assist-also-its-place" },
+    "the house keeps its one kitchen and living room: {} is now {}, and {} is now {}" => M { message_id: "ab-assist-also-one-kitchen" },
     "{} is now {}" => M { message_id: "ab-assist-did-renamed" },
     "{} joins {} and {}" => M { message_id: "ab-assist-did-joined" },
     "{} removed: {}" => M { message_id: "ab-assist-did-removed" },

@@ -995,27 +995,7 @@ impl Toolbox<'_> {
         }
         let rules = Rules::named(if self.turkish() { "tr" } else { "default" })
             .map_err(|_| "the plot has no outline")?;
-        let (mut plants, mut bays) = (Vec::new(), Vec::new());
-        for id in self.elements(storey, |k| k == types::COMPONENT) {
-            let Some(piece) = spatial::get(&snapshot, id)
-                .as_deref()
-                .and_then(Component::of)
-            else {
-                continue;
-            };
-            let points = footprint(&snapshot, &piece);
-            match site::family_key(&snapshot, &piece) {
-                Some("tree_broadleaf" | "tree_conifer" | "shrub") => plants.push((id, points)),
-                Some(key @ ("parking_bay" | "parking_bay_accessible" | "car")) => {
-                    let x = site::bay_width(key == "parking_bay_accessible") / 2.0;
-                    let y = -site::AISLE / 2.0;
-                    let (sin, cos) = piece.rotation.sin_cos();
-                    let front = plus(piece.origin, [x * cos - y * sin, x * sin + y * cos], 1.0);
-                    bays.extend(Rect::of(points).map(|rect| Bay { id, rect, front }));
-                }
-                _ => {}
-            }
-        }
+        let (plants, bays) = self.planted(storey);
         let (mut closed, mut fence) = (Vec::new(), Vec::new());
         for (kind, name, points) in outlines(&snapshot, but) {
             if kind == Kind::BoundaryWall {
@@ -1054,6 +1034,33 @@ impl Toolbox<'_> {
             yards: plot::yards(&rules, street, above.count()),
             founded: !self.elements(storey, |k| k == types::FOUNDATION).is_empty(),
         })
+    }
+
+    /// The plants on a storey, and the places for cars.
+    fn planted(&self, storey: ObjectId) -> (Vec<(ObjectId, Vec<P>)>, Vec<Bay>) {
+        let snapshot = self.workspace.snapshot();
+        let (mut plants, mut bays) = (Vec::new(), Vec::new());
+        for id in self.elements(storey, |k| k == types::COMPONENT) {
+            let Some(piece) = spatial::get(&snapshot, id)
+                .as_deref()
+                .and_then(Component::of)
+            else {
+                continue;
+            };
+            let points = footprint(&snapshot, &piece);
+            match site::family_key(&snapshot, &piece) {
+                Some("tree_broadleaf" | "tree_conifer" | "shrub") => plants.push((id, points)),
+                Some(key @ ("parking_bay" | "parking_bay_accessible" | "car")) => {
+                    let x = site::bay_width(key == "parking_bay_accessible") / 2.0;
+                    let y = -site::AISLE / 2.0;
+                    let (sin, cos) = piece.rotation.sin_cos();
+                    let front = plus(piece.origin, [x * cos - y * sin, x * sin + y * cos], 1.0);
+                    bays.extend(Rect::of(points).map(|rect| Bay { id, rect, front }));
+                }
+                _ => {}
+            }
+        }
+        (plants, bays)
     }
 
     fn openings_of(&self, layout: &Layout) -> Vec<Opening> {

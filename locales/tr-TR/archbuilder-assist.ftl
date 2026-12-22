@@ -186,6 +186,7 @@ ab-assist-also-roof-over-boundary = { $a } cephesi artık arsa sınırına { $b 
 ab-assist-also-plants-gone = Yolda kalan { $a } ağaç ve çalı kaldırıldı.
 ab-assist-also-parking-taken = { $a } otopark yerine geldi; araba artık onun içine giriyor.
 ab-assist-also-paving-cut = Kaplama, { $a } için kesildi.
+ab-assist-also-one-kitchen = Evde bir mutfak ve bir salon yeter: { $a } artık { $b }, { $c } artık { $d }.
 ab-assist-why-free-up-to = orada { $a } var; önünde { $b } m boşluk kalıyor.
 ab-assist-also-way-up = Merdiven { $a } katına devam ediyor: { $b } katında { $c } içinden başlıyor, { $d } içine çıkıyor.
 ab-assist-also-near-boundary = { $a } cephesi artık arsa sınırına { $b } m uzaklıkta; orada en az { $c } m bırakmak olağandır.

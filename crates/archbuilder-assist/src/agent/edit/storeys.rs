@@ -14,12 +14,13 @@ use serde_json::{Map, Value, json};
 
 use super::layout::{P, axis, bounds, inside, local, plus, sub, unit};
 use super::stairs::Kind;
-use super::{id_of, ids, round};
+use super::{id_of, ids, round, uses};
 use crate::agent::Answer;
 use crate::agent::query::stored_fields;
 use crate::agent::tools::{Toolbox, read, tool};
 use crate::complete::{services, site};
 use crate::outside;
+use crate::plan::Use;
 use crate::provider::Tool;
 
 /// Heights this close are the same.
@@ -615,7 +616,22 @@ impl Toolbox<'_> {
             .map(|k| now[k].id)
             .find(|s| has(self, *s));
         let Some(model) = model else {
-            notes.insert("the building has no stair, so none leads to the new storey".to_owned());
+            let building = self.building_of(new)?;
+            match self.attempt(|t| t.first_stair(building)) {
+                Ok(made) => {
+                    let also = made.get("also").and_then(Value::as_array);
+                    let told = made
+                        .get("done")
+                        .into_iter()
+                        .chain(also.into_iter().flatten());
+                    notes.extend(told.filter_map(Value::as_str).map(str::to_owned));
+                }
+                Err(_) => {
+                    notes.insert(
+                        "the building has no stair, so none leads to the new storey".to_owned(),
+                    );
+                }
+            }
             return Ok(());
         };
         let (stairs, _) = self.stairs_and_guards(model, model);
@@ -674,6 +690,8 @@ impl Toolbox<'_> {
                 }
             }
         }
+        self.number_like(source, new)?;
+        // The windows get the marks after those of the others.
         if ground && self.close_doors(new, None)? > 0 {
             notes.insert(
                 "outer doors of the copied ground floor became windows, because there is no \
@@ -681,7 +699,58 @@ impl Toolbox<'_> {
                     .to_owned(),
             );
         }
-        self.number_like(source, new)
+        notes.extend(self.one_kitchen(source, new)?);
+        Ok(())
+    }
+
+    /// A house for one family has one kitchen and one living room: those of the copy become a
+    /// study and a family room.
+    fn one_kitchen(&mut self, source: ObjectId, new: ObjectId) -> Result<Option<String>, String> {
+        let snapshot = self.workspace.snapshot();
+        let stack = self.stack(self.building_of(new)?);
+        let rooms = |storey: ObjectId| -> Vec<(ObjectId, Option<Use>)> {
+            let all = room::of_storey(&snapshot, storey).into_iter();
+            all.map(|r| (r.id, uses::of_name(&r.room.name))).collect()
+        };
+        let several = stack.iter().any(|f| {
+            let homes = room::of_storey(&snapshot, f.id);
+            homes.iter().any(|r| r.room.department.is_some())
+                || rooms(f.id).iter().any(|r| r.1 == Some(Use::Corridor))
+                || f.id != source
+                    && f.id != new
+                    && rooms(f.id).iter().any(|r| r.1 == Some(Use::Kitchen))
+        });
+        let copied = rooms(new);
+        let only = |wanted: Use| {
+            let mut found = copied.iter().filter(|r| r.1 == Some(wanted));
+            found.next().filter(|_| found.next().is_none()).map(|r| r.0)
+        };
+        let (Some(kitchen), Some(living)) = (only(Use::Kitchen), only(Use::Living)) else {
+            return Ok(None);
+        };
+        if several {
+            return Ok(None);
+        }
+        let furnished = !spatial::children(&snapshot, types::COMPONENT, new).is_empty();
+        let [study, family] = if self.turkish() {
+            ["Çalışma odası", "Aile odası"]
+        } else {
+            ["Study", "Family room"]
+        };
+        let mut told = Vec::new();
+        for (id, name, use_) in [(kitchen, study, Use::Office), (living, family, Use::Living)] {
+            told.push(self.name_of(id));
+            self.set(&[id], "name", json!(name))?;
+            told.push(self.name_of(id));
+            if furnished {
+                // What stands there stays where nothing of the new use has a place.
+                let _ = self.attempt(|t| t.furnish_room(new, id, Some(use_)));
+            }
+        }
+        Ok(Some(format!(
+            "the house keeps its one kitchen and living room: {} is now {}, and {} is now {}",
+            told[0], told[1], told[2], told[3]
+        )))
     }
 
     /// A window takes the place of each outer door of a storey, or of one room, that leads

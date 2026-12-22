@@ -186,6 +186,7 @@ ab-assist-also-roof-over-boundary = The { $a } side is now { $b } m from the bou
 ab-assist-also-plants-gone = { $a } trees and shrubs were in the way and are gone.
 ab-assist-also-parking-taken = { $a } stands at the place of the parking space, and the car goes into it.
 ab-assist-also-paving-cut = The paving is cut where { $a } stands.
+ab-assist-also-one-kitchen = The house keeps its one kitchen and living room: { $a } is now { $b }, and { $c } is now { $d }.
 ab-assist-why-free-up-to = { $a } is in the way; { $b } m are free up to it.
 ab-assist-also-way-up = The stair goes on up to { $a }: it starts on { $b } in { $c } and ends in { $d }.
 ab-assist-also-near-boundary = The { $a } side is now { $b } m from the boundary of the plot; { $c } m are usual there at least.
