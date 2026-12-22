@@ -18,6 +18,7 @@ workflow; each has a manual and scripted path.
 | Design brief | Site, envelope limits, program lines (use, count, area range), adjacency requirements, locks, units | Input of the layout and massing option engines |
 | Layout candidate | Room polygons per storey, measured areas, violations, assumptions, status (feasible, unknown, invalid), engine version | Produced for a design brief; previewed in temporary views; converted by proposal |
 | Rule draft | Rules in the project's rule-set form, source clause citations, test results | Saved as a rule set (AB-AUTO-013) after review |
+| Building plan | Storeys of cells, doors, stairs, elevators, shafts, metrics, findings, seed | Made from a design brief and a rule set; becomes command steps |
 | Provenance mark | Origin, proposal, revision | On elements created or changed by an applied proposal until reviewed |
 
 ## Questions and guidance
@@ -70,6 +71,27 @@ workflow; each has a manual and scripted path.
 | AB-ASSIST-024 | Massing options from a brief | From a site with property lines, setbacks and height envelopes (AB-SITE-007, AB-SITE-008) and a program, the assistant proposes massing options as mass commands with mass floors (AB-MASS-036 to AB-MASS-045); envelope containment and program comparison (AB-MASS-044) check every option, and options are stored as design options (AB-PHASE-006). | T3 | 4 |
 | AB-ASSIST-025 | Repeated unit placement | The assistant proposes placements of the project's verified apartment and core groups across storeys and buildings to meet a unit mix, with shaft alignment between storeys and locked placements kept; overlap, room-area and alignment checks run on the full resulting model before apply. | T3 | 4 |
 | AB-ASSIST-026 | Energy and daylight pre-check | The assistant prepares the analysis model (AB-PERF-001, AB-PERF-005), runs energy and daylight analyses with the project's weather and material data, explains the results, and proposes variants (glazing ratio, shading depth) as design options whose metrics come from re-running the same analyses. | T3 | 4 |
+
+## Whole-building generation
+
+The engine is described in [generative design](../../architecture/generative-design.md). Rows
+AB-ASSIST-020 to AB-ASSIST-025 cover options inside a given model; the rows below create a project.
+
+| ID | Capability | Behavior | Tier | Phase |
+|---|---|---|---|---|
+| AB-ASSIST-035 | Project from an empty brief | The user picks a building type, or nothing, and gets a complete project: storeys, grids, walls with types, doors, windows, floors, stairs, elevators, shafts, roof, named and numbered rooms, and railings. Every open field of the brief has a default for the type. No provider, network or account is needed. | T3 | 4 |
+| AB-ASSIST-036 | Building types | House, apartment block, estate, office, school, clinic, public building, hotel and dormitory each have a default brief and a room program as editable data. A brief that cannot be built is refused with the limit it breaks and the nearest size that fits. | T3 | 4 |
+| AB-ASSIST-037 | Repeatable generation | The same brief, rule set and seed give the same commands in the same order. The report states all three, and another seed gives another option. | T3 | 4 |
+| AB-ASSIST-038 | Rule sets for generation | Room sizes, corridors, stairs, railings, elevators, setbacks, travel distances, occupant loads, daylight and parking come from a selectable rule set. Each value shows its unit, its source and whether it was checked against that source; a project can use its own file. Unconfirmed values are listed in every report that used them. | T3 | 4 |
+| AB-ASSIST-039 | Checks and ranking of generated plans | Each option shows its findings, metrics (gross and net area, efficiency, unit mix, travel distance, parking need) and a score. Hard rules are never outweighed by the score. After building, rooms are measured in the document and differences are reported. The result is a pre-check and never a statement of compliance. | T3 | 4 |
+| AB-ASSIST-040 | Drawing set of a generated project | Generation adds dimensions, tags, two sections, four elevations, a 3D view, door, window and room schedules, and numbered sheets at a scale that fits, and can publish the PDF and the IFC file in the same run. | T3 | 4 |
+| AB-ASSIST-041 | Generated estates | Several apartment blocks, or detached, twin or row houses, are placed on a site with the gaps and setbacks of the rule set, each with its own storeys. The kinds of buildings are drawn once, with their count. Plot, planting and parking are added as far as the site commands exist, and the parking spaces needed are reported in any case. | T3 | 5 |
+| AB-ASSIST-042 | One undoable generation | Building runs in one undo group. A failed step or a cancellation leaves the document as it was. Applying a proposal to a document that has changed since the preview is refused. | T3 | 4 |
+| AB-ASSIST-043 | Brief from a sentence | A written request ("five storeys, 20 apartments, mostly two bedrooms") becomes a brief that the user can edit before any option is made. Without a provider, a keyword reader understands types, storeys, areas and counts of dwellings and main rooms in English and Turkish and names the words it did not understand; with one, the assistant writes the brief and states its assumptions. | T3 | 4 |
+| AB-ASSIST-044 | Steering and editing a generated project | The assistant compares options, explains findings, chooses with the user and changes the result through commands. Only undoable document commands are open to it, and a coordinate that no tool returned in the same run is refused. | T3 | 4 |
+| AB-ASSIST-045 | Provider connection | The user sets the format (chat-completions or Messages), address, model and the name of the environment variable with the key. Local runtimes work without a key. The key is never stored or shown, the request can be inspected before it is sent, and turns, tokens and changes have limits. | T3 | 4 |
+| AB-ASSIST-046 | Headless generation | The command line makes a project from flags or a brief file and prints the brief, metrics, findings and skipped steps as JSON, with optional PDF and IFC output. A dry run writes nothing. | T3 | 4 |
+| AB-ASSIST-047 | Furnishing generated rooms | Bedrooms, living rooms, kitchens, wet rooms and workplaces get furniture and fixtures from the family library, clear of doors and of each other. What does not fit is left out and counted. | T3 | 5 |
 
 ## Content and data
 
@@ -136,10 +158,23 @@ Readiness classes are defined in
 | R1 | AB-ASSIST-028 | Type table validation, user confirmation of flagged values | AB-FAM-019 |
 | R2 | AB-ASSIST-029 | Quantity rules, estimate engine | AB-SCHED-014, AB-SCHED-015, AB-PERF-025, cost and carbon data |
 | R2 | AB-ASSIST-030 | Room closure, joins | AB-ANNO-026, AB-LINK-007 |
+| R2 | AB-ASSIST-039 | Its own checks of plan and document | AB-ASSIST-038 |
+| R2 | AB-ASSIST-041 | Overlap and setback checks | AB-ASSIST-036, AB-SITE-007 |
+| R2 | AB-ASSIST-047 | Overlap and door clearance checks | The family library |
 | R3 | AB-ASSIST-031 | Deviation from source | AB-LINK-006, segmentation of point clouds |
 | R3 | AB-ASSIST-032 | Sizing, interference check | AB-HVAC-041, pipe sizing, AB-LINK-012 |
 | R3 | AB-ASSIST-033 | Analytical model checks | AB-ANALYT-001, AB-ANALYT-009 |
 | R1 | AB-ASSIST-034 | Provenance query | Provenance marks in `arc-core` |
+| R1 | AB-ASSIST-035 | Tiling check of the plan, room enclosure, integrity audit | Modeling commands of the element kinds |
+| R1 | AB-ASSIST-036 | Brief validation, program check | AB-ASSIST-035 |
+| R1 | AB-ASSIST-037 | Comparison of the command lists | AB-ASSIST-035 |
+| R1 | AB-ASSIST-038 | Rule file validation | Rule values with sources |
+| R1 | AB-ASSIST-040 | Sheet fit, export self-validation | View, schedule, sheet and publishing commands |
+| R1 | AB-ASSIST-042 | Revision check, undo test | Undo groups in `arc-core` |
+| R1 | AB-ASSIST-043 | Brief validation | AB-ASSIST-035 |
+| R1 | AB-ASSIST-044 | Command schemas, permission filter, document checks | AB-ASSIST-042, AB-ASSIST-045 |
+| R1 | AB-ASSIST-045 | Recorded requests and replies | An HTTP client on the licence allowlist |
+| R1 | AB-ASSIST-046 | Exit status and report | AB-ASSIST-035 |
 
 ## Evaluation
 

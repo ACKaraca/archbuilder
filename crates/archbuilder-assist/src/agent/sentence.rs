@@ -572,7 +572,8 @@ impl Reader {
                 && match token {
                     Token::Mark(_) => true,
                     Token::Word(w) => FILLERS.contains(&w.as_str()),
-                    Token::Number(_) => false,
+                    // "bir" is a number and an article.
+                    Token::Number(_) => FILLERS.contains(&text.to_lowercase().as_str()),
                 };
             if *mark != used || filler {
                 open = false;
@@ -1027,6 +1028,9 @@ mod tests {
             assert_eq!(r.ignored, Vec::<String>::new(), "{text}");
             assert_eq!(r.understood.len(), 1, "{text}");
         }
+        let r = read("Bana 3 katlı 40 odalı bir otel tasarla lütfen", "en");
+        assert_eq!((r.brief.storeys, r.brief.main_rooms), (Some(3), Some(40)));
+        assert_eq!(r.ignored, Vec::<String>::new());
         // A clinic is not designed after its beds.
         assert_eq!(read("clinic with 20 beds", "en").ignored, ["20 beds"]);
     }

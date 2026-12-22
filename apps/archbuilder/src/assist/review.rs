@@ -137,6 +137,33 @@ struct Floor {
     rooms: Vec<([f64; 2], String)>,
 }
 
+impl Floor {
+    /// The lowest and highest corner of the space around `point` up to the next walls; `None`
+    /// where a side is open.
+    fn free_around(&self, point: [f64; 2]) -> Option<[[f64; 2]; 2]> {
+        let [x, y] = point;
+        let (mut low, mut high) = ([f64::MIN; 2], [f64::MAX; 2]);
+        let mut meet = |axis: usize, at: f64, half: f64| {
+            if at < point[axis] {
+                low[axis] = low[axis].max(at + half);
+            } else {
+                high[axis] = high[axis].min(at - half);
+            }
+        };
+        for (start, end, thickness, _) in &self.walls {
+            let [dx, dy] = [end[0] - start[0], end[1] - start[1]];
+            if (start[1] - y) * (end[1] - y) <= 0.0 && dy.abs() > 1e-6 {
+                meet(0, start[0] + dx * (y - start[1]) / dy, thickness / 2.0);
+            }
+            if (start[0] - x) * (end[0] - x) <= 0.0 && dx.abs() > 1e-6 {
+                meet(1, start[1] + dy * (x - start[0]) / dx, thickness / 2.0);
+            }
+        }
+        let closed = (0..2).all(|i| low[i] > f64::MIN && high[i] < f64::MAX && low[i] < high[i]);
+        closed.then_some([low, high])
+    }
+}
+
 /// A proposal, or an answer with objects to look at.
 pub struct Review {
     outcome: Outcome,
@@ -495,15 +522,22 @@ impl Review {
             painter.line_segment([at(*start), at(*end)], stroke);
             painter.line_segment([at(*start), at(*end)], Stroke::new(1.0, cx.colors.text));
         }
-        // Names that would cover each other are left out.
-        let mut taken: Vec<egui::Rect> = Vec::new();
+        // A name stands inside its room, in smaller letters or on two lines where the room is
+        // small, and is left out where even that does not fit.
+        let usual = pixels(scale * 0.35).clamp(9.0, 14.0);
         for (point, name) in &floor.rooms {
-            let font = egui::FontId::proportional(pixels(scale * 0.35).clamp(9.0, 14.0));
-            let text = painter.layout_no_wrap(name.clone(), font, cx.colors.text);
-            let rect = egui::Rect::from_center_size(at(*point), text.size());
-            if taken.iter().all(|t| !t.intersects(rect)) {
+            let Some([low, high]) = floor.free_around(*point) else {
+                continue;
+            };
+            let space = egui::Rect::from_two_pos(at(low), at(high)).shrink(2.0);
+            let text = [usual, 9.0, 7.5].into_iter().find_map(|size| {
+                let font = egui::FontId::proportional(size);
+                let text = painter.layout(name.clone(), font, cx.colors.text, space.width());
+                (text.size().x <= space.width() && text.size().y <= space.height()).then_some(text)
+            });
+            if let Some(text) = text {
+                let rect = egui::Rect::from_center_size(space.center(), text.size());
                 painter.galley(rect.min, text, cx.colors.text);
-                taken.push(rect);
             }
         }
     }

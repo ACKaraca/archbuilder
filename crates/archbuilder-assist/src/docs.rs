@@ -3,8 +3,8 @@
 use serde_json::{Value, json};
 
 use crate::brief::RoofKind;
-use crate::emit::{Target, storey_name, wall_name};
-use crate::geom::{Mm, Side, meters};
+use crate::emit::{PARAPET, Target, roof_name, storey_name, wall_name};
+use crate::geom::{Mm, Rect, Side, meters, millimetres};
 use crate::plan::{BuildingPlan, Plan, StoreyPlan};
 use crate::steps::{Step, plan_view, reference};
 use crate::walls::{self, WallClass, WallRun};
@@ -36,17 +36,23 @@ const SHEETS: [(Mm, usize); 9] = [
 const GAP: Mm = 12;
 /// How far outside the building or its balconies the elevation marks stand on a plan, in
 /// millimetres of paper, and the space for a mark and its reference.
-const ELEVATION: Mm = 44;
+const ELEVATION: Mm = 41;
 /// How far outside the building the two chains of dimensions and the ends of the grid lines are,
 /// in millimetres of paper.
-const CHAINS: [Mm; 2] = [17, 24];
-const GRID: Mm = 28;
+const CHAINS: [Mm; 2] = [17, 23];
+const GRID: Mm = 26;
 /// How far the lines of the sections go past the building, in millimetres of paper.
-const SECTION: Mm = 32;
-const MARK: [Mm; 2] = [18, 5];
+const SECTION: Mm = 30;
+const MARK: [Mm; 2] = [18, 8];
 /// The space for the level marks beside a section or an elevation, in millimetres of paper, and
 /// for what is under the lowest level.
 const LEVELS: [Mm; 2] = [92, 8];
+/// How far from a section or an elevation its two chains of heights are, inside the marks of the
+/// levels, and how long the line of an elevation is past the building, in millimetres of paper.
+const HEIGHTS: [Mm; 2] = [4, 9];
+const PAST: Mm = 14;
+/// Half the length of a dimension text, in millimetres of paper.
+const FIGURE: Mm = 6;
 /// The space for the title under a drawing.
 const TITLE: Mm = 18;
 /// The scales drawings are made at.
@@ -119,8 +125,14 @@ pub fn steps(plan: &Plan, built: &[Step], target: &Target) -> Vec<Step> {
         for (k, storey) in building.storeys.iter().enumerate() {
             dimensions(&mut out, b, k, storey, plan_scale(building));
         }
-        views(&mut out, plan, b, building, set.is_some());
-        sheets(&mut out, plan, b, building, set);
+        views(&mut out, plan, b, (building, built), set.is_some());
+        // The names of the levels are longer where they have the building's before them.
+        let longer = match target {
+            Target::Existing { .. } => building.name.chars().count() + 5,
+            _ => 0,
+        };
+        let marks = LEVELS[0] + 3 * Mm::try_from(longer).unwrap_or(0);
+        sheets(&mut out, plan, b, (building, built), (set, marks));
     }
     // Schedules that are there list the new buildings too.
     if !scheduled {
@@ -184,13 +196,19 @@ fn height(building: &BuildingPlan) -> Mm {
     building.storeys.iter().map(|s| s.height).sum::<Mm>()
 }
 
-fn views(out: &mut Vec<Step>, plan: &Plan, b: usize, building: &BuildingPlan, many: bool) {
+fn views(
+    out: &mut Vec<Step>,
+    plan: &Plan,
+    b: usize,
+    (building, built): (&BuildingPlan, &[Step]),
+    many: bool,
+) {
     let f = building.footprint;
     let [ox, oy] = building.origin;
     let at = |x: Mm, y: Mm| json!([meters(x + ox), meters(y + oy)]);
     let id = reference(format!("b{b}"));
     let middle = [f.x0 + f.width() / 2, f.y0 + f.depth() / 2];
-    let [x, y] = cuts(building);
+    let [x, y] = cuts(building, b, built);
     let past = SECTION * plan_scale(building) + projection(building);
     for (letter, start, end) in [
         ("A", at(x, f.y0 - past), at(x, f.y1 + past)),
@@ -220,8 +238,9 @@ fn views(out: &mut Vec<Step>, plan: &Plan, b: usize, building: &BuildingPlan, ma
     out.push(elevations);
     // Close to the building, past the dimensions.
     let away = ELEVATION * plan_scale(building) + projection(building);
-    let (west, east) = (f.x0 - 1000 + ox, f.x1 + 1000 + ox);
-    let (south, north) = (f.y0 - 1000 + oy, f.y1 + 1000 + oy);
+    let past = |side| PAST * 100 + overhang(building, side, |_| true);
+    let (west, east) = (f.x0 - past(Side::West) + ox, f.x1 + past(Side::East) + ox);
+    let (south, north) = (f.y0 - past(Side::South) + oy, f.y1 + past(Side::North) + oy);
     let (left, right) = (f.x0 - away + ox, f.x1 + away + ox);
     let (below, above) = (f.y0 - away + oy, f.y1 + away + oy);
     for (i, start, end) in [
@@ -272,15 +291,281 @@ fn views(out: &mut Vec<Step>, plan: &Plan, b: usize, building: &BuildingPlan, ma
     }
 }
 
-/// Where the sections cut: one along the flights of the stair, one across the rooms.
+/// Where the sections cut: one along a flight of the stair, one across the rooms, both clear of
+/// the texts of the dimensions and not along a wall. `built` places the windows and doors.
 #[must_use]
-pub fn cuts(building: &BuildingPlan) -> [Mm; 2] {
+pub fn cuts(building: &BuildingPlan, b: usize, built: &[Step]) -> [Mm; 2] {
     let f = building.footprint;
-    let x = building
+    let (x, reach) = building
         .stairs
         .first()
-        .map_or(f.x0 + f.width() / 2 + 700, |s| s.start[0]);
-    [x, f.y0 + f.depth() / 4]
+        .map_or((f.x0 + f.width() / 2 + 700, 600), |s| {
+            (s.start[0], s.width / 2 - 80)
+        });
+    [
+        clear_cut(building, b, built, true, (x, reach)),
+        clear_cut(
+            building,
+            b,
+            built,
+            false,
+            (f.y0 + f.depth() / 4, f.depth() / 7),
+        ),
+    ]
+}
+
+/// The place nearest to `at`, at most `reach` from it, where a vertical or a horizontal section
+/// line meets no text of the dimensions and lies in no wall; `at` when there is none.
+fn clear_cut(
+    building: &BuildingPlan,
+    b: usize,
+    built: &[Step],
+    vertical: bool,
+    (at, reach): (Mm, Mm),
+) -> Mm {
+    let half = FIGURE * plan_scale(building);
+    let along = |p: [Mm; 2]| if vertical { p[0] } else { p[1] };
+    // The middle of what is kept clear, and how far to both sides.
+    let mut taken: Vec<(Mm, Mm)> = Vec::new();
+    for (k, storey) in building.storeys.iter().enumerate() {
+        let runs = walls::walls(storey);
+        for (w, run) in runs.iter().enumerate() {
+            if run.vertical() == vertical {
+                taken.push((along(run.start), 250));
+                continue;
+            }
+            if run.class != WallClass::Exterior {
+                continue;
+            }
+            let (from, to) = (along(run.start), along(run.end));
+            let name = reference(wall_name(b, k, w));
+            let mut marks: Vec<Mm> = built
+                .iter()
+                .filter(|s| s.params.get("wall") == Some(&name))
+                .filter_map(|s| s.params.get("distance")?.as_f64())
+                .map(|d| from + (to - from).signum() * millimetres(d))
+                .collect();
+            marks.extend([from, to]);
+            let fixed = |p: [Mm; 2]| if vertical { p[1] } else { p[0] };
+            for other in runs.iter().filter(|o| o.vertical() == vertical) {
+                let near = |p: [Mm; 2]| (fixed(p) - fixed(run.start)).abs() <= walls::EXTERIOR;
+                if near(other.start) || near(other.end) {
+                    marks.push(along(other.start));
+                }
+            }
+            marks.sort_unstable();
+            marks.dedup();
+            taken.push((Mm::midpoint(from, to), half));
+            let pairs = marks.windows(2);
+            taken.extend(pairs.filter_map(|p| Some((Mm::midpoint(*p.first()?, *p.get(1)?), half))));
+        }
+    }
+    (0..=reach / 50)
+        .flat_map(|i| [at + i * 50, at - i * 50])
+        .find(|x| taken.iter().all(|(m, half)| (x - m).abs() >= *half))
+        .unwrap_or(at)
+}
+
+/// How far the eaves and the balconies that are `seen` stand out of a side of the building.
+fn overhang(building: &BuildingPlan, side: Side, seen: impl Fn(&Rect) -> bool) -> Mm {
+    let balconies = building.storeys.iter().flat_map(|s| &s.balconies);
+    let deepest = balconies
+        .filter(|c| c.side == side && seen(&c.rect))
+        .map(|c| {
+            if side.vertical() {
+                c.rect.width()
+            } else {
+                c.rect.depth()
+            }
+        })
+        .max();
+    let eave = match building.roof {
+        RoofKind::Pitched => 500,
+        RoofKind::Flat => 0,
+    };
+    deepest.unwrap_or(0).max(eave)
+}
+
+/// The sides of the building at the left and the right of each elevation.
+const ENDS: [[Side; 2]; 4] = [
+    [Side::East, Side::West],
+    [Side::South, Side::North],
+    [Side::West, Side::East],
+    [Side::North, Side::South],
+];
+
+/// The heights on a section or an elevation, whose left and right ends are the sides `ends` of
+/// the building with what stands out of them, `start` from the start of the view: the storeys, the whole, and marks for the
+/// ground and the top.
+fn heights(
+    out: &mut Vec<Step>,
+    b: usize,
+    building: &BuildingPlan,
+    view: &Value,
+    (start, ends, scale): (Mm, [(Side, Mm); 2], Mm),
+) {
+    let f = building.footprint;
+    let [(left, before), (_, after)] = ends;
+    let length = if left.vertical() {
+        f.width()
+    } else {
+        f.depth()
+    };
+    let (near, far) = (start, start + length);
+    let top = building.storeys.len();
+    let level = |k: usize| {
+        json!({
+            "role": "level",
+            "object": crate::steps::level_of(storey_name(b, k)),
+            "at": [meters(near), 0.0],
+        })
+    };
+    // The top of the roof, or of the low wall around a flat one.
+    let highest = |x: Mm| match building.roof {
+        RoofKind::Pitched => json!({
+            "role": "head",
+            "object": reference(roof_name(b)),
+            "at": [meters(x), 0.0],
+        }),
+        RoofKind::Flat => json!({
+            "role": "free",
+            "at": [meters(x), meters(height(building) + PARAPET)],
+        }),
+    };
+    let [inner, outer] = HEIGHTS;
+    let storeys: Vec<Value> = (0..=top).map(level).collect();
+    for (anchors, at) in [(storeys, inner), (vec![level(0), highest(near)], outer)] {
+        out.push(
+            Step::new(
+                "archbuilder.annotation.dimension",
+                json!({
+                    "view": view,
+                    "style": "linear",
+                    "rotation": std::f64::consts::FRAC_PI_2,
+                    "anchors": anchors,
+                    "offset": meters(before + at * scale),
+                }),
+            )
+            .optional(),
+        );
+    }
+    let beside = far + after + scale;
+    let peak = match building.roof {
+        RoofKind::Pitched => near + length / 2,
+        RoofKind::Flat => beside,
+    };
+    let ground = json!({"role": "free", "at": [meters(beside), 0.0]});
+    let mut points = vec![ground, highest(peak)];
+    if building.roof == RoofKind::Pitched {
+        points.push(json!({
+            "role": "sill",
+            "object": reference(roof_name(b)),
+            "at": [meters(beside), 0.0],
+        }));
+    }
+    for point in points {
+        out.push(
+            Step::new(
+                "archbuilder.annotation.spot_elevation",
+                json!({"view": view, "point": point}),
+            )
+            .optional(),
+        );
+    }
+}
+
+/// The heights on the sections and the elevations of a building, each group with its scale.
+fn all_heights(
+    out: &mut Vec<Step>,
+    b: usize,
+    (building, built): (&BuildingPlan, &[Step]),
+    (sections, cut): (&[Drawing], Mm),
+    (elevations, seen): (&[Drawing], Mm),
+) {
+    let past = SECTION * plan_scale(building) + projection(building);
+    // Section A looks west, section B north; what is behind the cut is not drawn.
+    let [x, y] = cuts(building, b, built);
+    let ends = [
+        [Side::South, Side::North].map(|side| (side, overhang(building, side, |r| r.x0 < x))),
+        [Side::West, Side::East].map(|side| (side, overhang(building, side, |r| r.y1 > y))),
+    ];
+    for (drawing, ends) in sections.iter().zip(ends) {
+        heights(out, b, building, &drawing.view, (past, ends, cut));
+    }
+    for (drawing, sides) in elevations.iter().zip(ENDS) {
+        let ends = sides.map(|side| (side, overhang(building, side, |_| true)));
+        let start = PAST * 100 + ends[0].1;
+        heights(out, b, building, &drawing.view, (start, ends, seen));
+    }
+}
+
+/// How many sheets of the `paper` the drawings take at `scale`.
+fn sheets_of(drawings: &[Drawing], scale: Mm, paper: Paper) -> usize {
+    let sizes: Vec<_> = drawings.iter().map(|d| d.on_paper(scale)).collect();
+    arrange(&sizes, paper)
+        .and_then(|places| places.last().map(|(n, _)| n + 1))
+        .unwrap_or(0)
+}
+
+/// The size of the roof, its slope and its height on the plan of the roof.
+fn roof_plan(out: &mut Vec<Step>, plan: &Plan, b: usize, building: &BuildingPlan) {
+    let f = building.footprint;
+    let [ox, oy] = building.origin;
+    let at = |x: Mm, y: Mm| [meters(x + ox), meters(y + oy)];
+    let scale = plan_scale(building);
+    let view = plan_view(storey_name(b, building.storeys.len()));
+    let [near, _] = CHAINS;
+    let offset = meters(near * scale + projection(building));
+    let corner = at(f.x0, f.y0);
+    for (end, offset) in [(at(f.x1, f.y0), -offset), (at(f.x0, f.y1), offset)] {
+        out.push(
+            Step::new(
+                "archbuilder.annotation.dimension",
+                json!({
+                    "view": view,
+                    "anchors": [{"role": "free", "at": corner}, {"role": "free", "at": end}],
+                    "offset": offset,
+                }),
+            )
+            .optional(),
+        );
+    }
+    let t = |en: &'static str, tr: &'static str| plan.brief.text(en, tr);
+    let metres = |value: Mm| {
+        let text = format!("{:+.3}", meters(value));
+        text.replace('.', t(".", ","))
+    };
+    let roof = height(building);
+    let text = match building.roof {
+        RoofKind::Pitched => format!(
+            "{}\n{} {}",
+            t("Roof slope 25° on all sides", "Çatı eğimi dört yönde 25°"),
+            t("Top of slab", "Döşeme üst kotu"),
+            metres(roof)
+        ),
+        RoofKind::Flat => format!(
+            "{}\n{} {}\n{} {}",
+            t(
+                "Flat roof, falls 1° to the edges",
+                "Teras çatı, kenarlara 1° eğimli"
+            ),
+            t("Roof level", "Çatı kotu"),
+            metres(roof),
+            t("Top of parapet", "Parapet üst kotu"),
+            metres(roof + PARAPET)
+        ),
+    };
+    out.push(
+        Step::new(
+            "archbuilder.annotation.text",
+            json!({
+                "view": view,
+                "text": text,
+                "at": at(f.x0 + f.width() * 9 / 25, f.y0 + f.depth() / 6),
+            }),
+        )
+        .optional(),
+    );
 }
 
 /// How far the grid lines go past the building.
@@ -387,7 +672,13 @@ fn arrange(sizes: &[[Mm; 2]], paper: Paper) -> Option<Vec<(usize, [Mm; 2])>> {
     Some(out)
 }
 
-fn sheets(out: &mut Vec<Step>, plan: &Plan, b: usize, building: &BuildingPlan, set: Option<usize>) {
+fn sheets(
+    out: &mut Vec<Step>,
+    plan: &Plan,
+    b: usize,
+    (building, built): (&BuildingPlan, &[Step]),
+    (set, marks): (Option<usize>, Mm),
+) {
     let f = building.footprint;
     // The roof rises 25 degrees from the longer sides; a flat one ends in a low wall.
     let rise = match building.roof {
@@ -413,16 +704,22 @@ fn sheets(out: &mut Vec<Step>, plan: &Plan, b: usize, building: &BuildingPlan, s
             view: reference(format!("b{b}.section.{letter}")),
             width: width + 2000,
             height: tall,
-            around: LEVELS,
+            around: [marks, LEVELS[1]],
         })
         .collect();
     // South and north show the length, east and west the depth.
-    let elevations: Vec<Drawing> = (0..4)
-        .map(|i| Drawing {
+    let elevations: Vec<Drawing> = ENDS
+        .iter()
+        .enumerate()
+        .map(|(i, ends)| Drawing {
             view: reference(format!("b{b}.elevation.{i}")),
-            width: 2000 + if i % 2 == 0 { f.width() } else { f.depth() },
+            width: ends
+                .iter()
+                .map(|side| PAST * 100 + overhang(building, *side, |_| true))
+                .sum::<Mm>()
+                + if i % 2 == 0 { f.width() } else { f.depth() },
             height: tall,
-            around: LEVELS,
+            around: [marks, LEVELS[1]],
         })
         .collect();
     let prefix = set.map_or_else(|| "A-".to_owned(), |before| format!("A{}-", before + b + 1));
@@ -452,8 +749,25 @@ fn sheets(out: &mut Vec<Step>, plan: &Plan, b: usize, building: &BuildingPlan, s
         }
     }
     let (cut, seen) = (scale_for(&sections, paper), scale_for(&elevations, paper));
+    all_heights(
+        out,
+        b,
+        (building, built),
+        (&sections, cut),
+        (&elevations, seen),
+    );
+    roof_plan(out, plan, b, building);
+    // The roof has a sheet of its own unless it fits beside a storey.
+    let mut plans = plans;
+    let all = sheets_of(&plans, plan_scale, paper);
+    let mut roof = plans.split_off(building.storeys.len());
+    let below = sheets_of(&plans, plan_scale, paper);
+    if below == all {
+        plans.append(&mut roof);
+    }
     for (first, name, scale, drawings) in [
         (101, t("Floor plans", "Kat planları"), plan_scale, plans),
+        (101 + below, t("Roof plan", "Çatı planı"), plan_scale, roof),
         (201, t("Sections", "Kesitler"), cut, sections),
         (301, t("Elevations", "Görünüşler"), seen, elevations),
     ] {
