@@ -1324,16 +1324,10 @@ impl PlanSource<'_> {
                 ));
             }
         }
+        let solids = placed.solids.iter();
+        let shown = solids.filter(|s| s.shown.at(level, ViewKind::Plan));
         if lo[0].is_finite()
-            && let Some(c) = curve(
-                &[
-                    [lo[0], lo[1]],
-                    [hi[0], lo[1]],
-                    [hi[0], hi[1]],
-                    [lo[0], hi[1]],
-                ],
-                true,
-            )
+            && let Some(c) = curve(&around(shown.map(|s| &s.solid), lo, hi), true)
         {
             out = out.with_symbol(Symbol::new(c, VisibilityClass::Visible, AREA_KEY));
         }
@@ -1370,6 +1364,33 @@ impl PlanSource<'_> {
         }
         Some(out)
     }
+}
+
+/// The outline in plan of solids with the box `lo` to `hi`: that of the one that fills the box
+/// without reaching its corners (a crown, a round table, a turned cabinet), else the box.
+fn around<'a>(
+    solids: impl Iterator<Item = &'a arc_geom::Polyhedron>,
+    lo: [f64; 2],
+    hi: [f64; 2],
+) -> Vec<[f64; 2]> {
+    let near = |a: f64, b: f64| (a - b).abs() < 1e-6;
+    let corner = |p: &[f64; 2]| (0..2).all(|i| near(p[i], lo[i]) || near(p[i], hi[i]));
+    for solid in solids {
+        let b = solid.bounding_box();
+        if !(0..2).all(|i| near(b.min()[i], lo[i]) && near(b.max()[i], hi[i])) {
+            continue;
+        }
+        let mut points: Vec<[f64; 2]> = solid.vertices().iter().map(|p| [p.x, p.y]).collect();
+        if points.iter().any(corner) {
+            break;
+        }
+        let mid = [0, 1].map(|i| f64::midpoint(lo[i], hi[i]));
+        let angle = |p: &[f64; 2]| (p[1] - mid[1]).atan2(p[0] - mid[0]);
+        points.sort_by(|a, b| angle(a).total_cmp(&angle(b)));
+        points.dedup_by(|a, b| near(a[0], b[0]) && near(a[1], b[1]));
+        return points;
+    }
+    vec![lo, [hi[0], lo[1]], hi, [lo[0], hi[1]]]
 }
 
 impl ViewSource for PlanSource<'_> {
