@@ -1,0 +1,416 @@
+//! The rooms of a storey with what is on each of their sides, read from the walls.
+
+use std::collections::BTreeMap;
+
+use arc_base::ObjectId;
+use arc_doc::Snapshot;
+use archbuilder_model::floor::{self, Face};
+use archbuilder_model::insert::{self, Insert};
+use archbuilder_model::wall::Wall;
+use archbuilder_model::{room, separation, spatial, types};
+use schemars::JsonSchema;
+use serde::Deserialize;
+
+/// A point or a vector in meters.
+pub(super) type P = [f64; 2];
+
+/// The part of a side that must be free of rooms to count as a facade.
+const FACADE: f64 = 0.4;
+/// The least length in which two rooms are neighbors.
+const SHARED: f64 = 0.05;
+
+pub(super) fn sub(a: P, b: P) -> P {
+    [a[0] - b[0], a[1] - b[1]]
+}
+
+pub(super) fn plus(a: P, b: P, by: f64) -> P {
+    [a[0] + b[0] * by, a[1] + b[1] * by]
+}
+
+pub(super) fn dot(a: P, b: P) -> f64 {
+    a[0] * b[0] + a[1] * b[1]
+}
+
+pub(super) fn length(a: P) -> f64 {
+    a[0].hypot(a[1])
+}
+
+/// The direction of a vector; none for a very short one.
+pub(super) fn unit(a: P) -> Option<P> {
+    let l = length(a);
+    (l > 1e-9).then(|| [a[0] / l, a[1] / l])
+}
+
+/// The corners of the rectangle around points.
+pub(super) fn bounds(points: &[P]) -> (P, P) {
+    if points.is_empty() {
+        return ([0.0; 2], [0.0; 2]);
+    }
+    points
+        .iter()
+        .fold(([f64::MAX; 2], [f64::MIN; 2]), |(l, h), p| {
+            (
+                [l[0].min(p[0]), l[1].min(p[1])],
+                [h[0].max(p[0]), h[1].max(p[1])],
+            )
+        })
+}
+
+/// Whether `p` is inside the polygon.
+pub(super) fn inside(polygon: &[P], p: P) -> bool {
+    floor::Boundary {
+        loops: vec![polygon.to_vec()],
+        bulges: Vec::new(),
+    }
+    .contains(p)
+}
+
+/// A side of the plan.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub(super) enum Side {
+    /// Toward +y.
+    North,
+    /// Toward -y.
+    South,
+    /// Toward +x.
+    East,
+    /// Toward -x.
+    West,
+}
+
+impl Side {
+    pub(super) const ALL: [Self; 4] = [Self::North, Self::East, Self::South, Self::West];
+
+    /// The side a direction points to.
+    pub(super) fn of(d: P) -> Self {
+        if d[0].abs() > d[1].abs() {
+            if d[0] > 0.0 { Self::East } else { Self::West }
+        } else if d[1] > 0.0 {
+            Self::North
+        } else {
+            Self::South
+        }
+    }
+
+    pub(super) fn name(self) -> &'static str {
+        match self {
+            Self::North => "north",
+            Self::South => "south",
+            Self::East => "east",
+            Self::West => "west",
+        }
+    }
+
+    /// The direction the side is in.
+    pub(super) fn direction(self) -> P {
+        match self {
+            Self::North => [0.0, 1.0],
+            Self::South => [0.0, -1.0],
+            Self::East => [1.0, 0.0],
+            Self::West => [-1.0, 0.0],
+        }
+    }
+
+    /// Whether the side lies along x from the middle.
+    pub(super) fn along_x(self) -> bool {
+        matches!(self, Self::East | Self::West)
+    }
+}
+
+/// A stretch of the boundary of a region, on the face of a wall. The region is on its left.
+#[derive(Debug, Clone, Copy)]
+pub(super) struct Edge {
+    pub(super) wall: ObjectId,
+    pub(super) a: P,
+    pub(super) b: P,
+}
+
+impl Edge {
+    pub(super) fn direction(&self) -> P {
+        unit(sub(self.b, self.a)).unwrap_or([1.0, 0.0])
+    }
+
+    /// Away from the region.
+    pub(super) fn outward(&self) -> P {
+        let d = self.direction();
+        [d[1], -d[0]]
+    }
+
+    pub(super) fn length(&self) -> f64 {
+        length(sub(self.b, self.a))
+    }
+
+    pub(super) fn side(&self) -> Side {
+        Side::of(self.outward())
+    }
+}
+
+/// The room of a region.
+#[derive(Debug, Clone)]
+pub(super) struct Named {
+    pub(super) id: ObjectId,
+    pub(super) label: String,
+    pub(super) name: String,
+    pub(super) point: P,
+}
+
+/// A space closed by walls.
+#[derive(Debug, Clone)]
+pub(super) struct Region {
+    /// The room placed in it.
+    pub(super) room: Option<Named>,
+    /// The corners at the faces of the walls, counterclockwise.
+    pub(super) polygon: Vec<P>,
+    /// The net area.
+    pub(super) area: f64,
+    pub(super) edges: Vec<Edge>,
+}
+
+impl Region {
+    pub(super) fn label(&self) -> String {
+        match &self.room {
+            Some(room) => room.label.clone(),
+            None => format!("a space without a room ({:.1} m²)", self.area),
+        }
+    }
+
+    /// The size along x and y of the rectangle around it.
+    pub(super) fn size(&self) -> P {
+        let (low, high) = bounds(&self.polygon);
+        sub(high, low)
+    }
+
+    /// The clear distance from `from`, on its boundary, to the boundary across in direction `d`.
+    pub(super) fn depth(&self, from: P, d: P) -> f64 {
+        let n = self.polygon.len();
+        (0..n)
+            .filter_map(|k| {
+                let (a, b) = (self.polygon[k], self.polygon[(k + 1) % n]);
+                let along = unit(sub(b, a))?;
+                let normal = [along[1], -along[0]];
+                let speed = dot(d, normal);
+                if speed < 1e-6 {
+                    return None;
+                }
+                let far = dot(sub(a, from), normal) / speed;
+                let at = dot(sub(plus(from, d, far), a), along);
+                (far > 1e-3 && at > -1e-6 && at < length(sub(b, a)) + 1e-6).then_some(far)
+            })
+            .fold(f64::INFINITY, f64::min)
+    }
+}
+
+/// What is on the other side of a stretch of an edge.
+#[derive(Debug, Clone, Copy)]
+pub(super) struct Across {
+    /// The region; none is the outside.
+    pub(super) region: Option<usize>,
+    /// The stretch, from the start of the edge.
+    pub(super) span: (f64, f64),
+}
+
+/// A door, a window or an opening in a wall.
+#[derive(Debug, Clone)]
+pub(super) struct Hosted {
+    pub(super) id: ObjectId,
+    pub(super) wall: ObjectId,
+    pub(super) kind: &'static str,
+    pub(super) name: String,
+    pub(super) item: Insert,
+    /// Its middle on the baseline of the wall.
+    pub(super) at: P,
+}
+
+/// A storey with its walls and the spaces between them.
+pub(super) struct Layout {
+    pub(super) storey: ObjectId,
+    pub(super) walls: BTreeMap<ObjectId, (String, Wall)>,
+    pub(super) regions: Vec<Region>,
+    pub(super) hosted: Vec<Hosted>,
+}
+
+impl Layout {
+    pub(super) fn read(snapshot: &Snapshot, storey: ObjectId) -> Self {
+        let mut walls = BTreeMap::new();
+        let mut hosted = Vec::new();
+        for object in spatial::walls(snapshot, storey) {
+            let Some(wall) = Wall::of(snapshot, &object) else {
+                continue;
+            };
+            for (item, data) in insert::hosted(snapshot, object.id) {
+                let key = spatial::type_of(snapshot, item.id).unwrap_or_default();
+                hosted.push(Hosted {
+                    id: item.id,
+                    wall: object.id,
+                    kind: match data.kind {
+                        insert::Kind::Window => "window",
+                        _ if key == types::DOOR || key == types::FAMILY_INSERT => "door",
+                        _ => "opening",
+                    },
+                    name: types::text(&item.values, 0).unwrap_or_default().to_owned(),
+                    at: wall.point_at(data.distance),
+                    item: data,
+                });
+            }
+            let name = types::text(&object.values, 0).unwrap_or_default();
+            walls.insert(object.id, (name.to_owned(), wall));
+        }
+        let bounds = separation::room_bounds(snapshot, storey);
+        let found = floor::regions(&bounds).unwrap_or_default();
+        let by_id: BTreeMap<ObjectId, Wall> = bounds.iter().copied().collect();
+        let mut regions: Vec<Region> = found
+            .iter()
+            .map(|r| {
+                let chain: Vec<(ObjectId, Wall)> = r
+                    .walls
+                    .iter()
+                    .flatten()
+                    .filter_map(|id| by_id.get(id).map(|w| (*id, *w)))
+                    .collect();
+                let corners =
+                    floor::vertices_of_walls(&chain, Face::Interior, 0.0).unwrap_or_default();
+                let n = corners.len();
+                let edges = (0..n)
+                    .filter_map(|k| {
+                        Some(Edge {
+                            wall: corners[k].edge?.wall,
+                            a: corners[k].point,
+                            b: corners[(k + 1) % n].point,
+                        })
+                    })
+                    .filter(|e| e.length() > 1e-6)
+                    .collect();
+                let polygon: Vec<P> = if n == 0 {
+                    r.polygon.clone()
+                } else {
+                    corners.iter().map(|v| v.point).collect()
+                };
+                Region {
+                    room: None,
+                    area: floor::signed_area(&polygon),
+                    polygon,
+                    edges,
+                }
+            })
+            .collect();
+        for entry in room::of_storey(snapshot, storey) {
+            let Some(at) = floor::smallest_around(&found, entry.room.point) else {
+                continue;
+            };
+            let region = &mut regions[at];
+            region.area = entry.area().unwrap_or(region.area);
+            // Of two rooms in one space the first counts.
+            region.room.get_or_insert_with(|| Named {
+                id: entry.id,
+                label: super::label(&entry.room),
+                name: entry.room.name.clone(),
+                point: entry.room.point,
+            });
+        }
+        Self {
+            storey,
+            walls,
+            regions,
+            hosted,
+        }
+    }
+
+    /// The region of a room.
+    pub(super) fn of_room(&self, id: ObjectId) -> Result<usize, String> {
+        let at = self
+            .regions
+            .iter()
+            .position(|r| r.room.as_ref().is_some_and(|n| n.id == id))
+            .ok_or("the room is not closed by walls, so its shape is not known")?;
+        if self.regions[at].edges.is_empty() {
+            return Err("the shape of the room cannot be read from its walls".to_owned());
+        }
+        Ok(at)
+    }
+
+    pub(super) fn wall(&self, id: ObjectId) -> Option<&Wall> {
+        self.walls.get(&id).map(|(_, w)| w)
+    }
+
+    pub(super) fn wall_name(&self, id: ObjectId) -> String {
+        self.walls
+            .get(&id)
+            .map_or_else(|| "a room separation line".to_owned(), |(n, _)| n.clone())
+    }
+
+    /// What is on the other side of an edge of the region `at`, in order.
+    pub(super) fn across(&self, at: usize, edge: &Edge) -> Vec<Across> {
+        let (d, l) = (edge.direction(), edge.length());
+        let mut out: Vec<Across> = Vec::new();
+        for (j, other) in self.regions.iter().enumerate() {
+            for f in other.edges.iter().filter(|f| f.wall == edge.wall) {
+                if (j == at && f.a == edge.a) || dot(d, f.direction()) > -0.9 {
+                    continue;
+                }
+                let span = (
+                    dot(sub(f.b, edge.a), d).max(0.0),
+                    dot(sub(f.a, edge.a), d).min(l),
+                );
+                if span.1 - span.0 > SHARED {
+                    out.push(Across {
+                        region: Some(j),
+                        span,
+                    });
+                }
+            }
+        }
+        out.sort_by(|a, b| a.span.0.total_cmp(&b.span.0));
+        let mut free = Vec::new();
+        let mut at = 0.0;
+        for span in out.iter().map(|a| a.span).chain([(l, l)]) {
+            if span.0 - at > FACADE {
+                free.push(Across {
+                    region: None,
+                    span: (at, span.0),
+                });
+            }
+            at = span.1.max(at);
+        }
+        out.extend(free);
+        out.sort_by(|a, b| a.span.0.total_cmp(&b.span.0));
+        out
+    }
+
+    /// The openings along a stretch of an edge.
+    pub(super) fn along(&self, edge: &Edge, span: (f64, f64)) -> Vec<&Hosted> {
+        let d = edge.direction();
+        self.hosted
+            .iter()
+            .filter(|h| h.wall == edge.wall)
+            .filter(|h| {
+                let t = dot(sub(h.at, edge.a), d);
+                t > span.0 && t < span.1
+            })
+            .collect()
+    }
+
+    /// What is on the two sides of a wall: on the left of its direction, and on the right.
+    pub(super) fn sides(&self, wall: ObjectId) -> [Vec<String>; 2] {
+        let mut out = [Vec::new(), Vec::new()];
+        let Some(w) = self.wall(wall) else { return out };
+        let Some(d) = unit(sub(w.end, w.start)) else {
+            return out;
+        };
+        for region in &self.regions {
+            for edge in region.edges.iter().filter(|e| e.wall == wall) {
+                let list = &mut out[usize::from(dot(edge.direction(), d) < 0.0)];
+                let label = region.label();
+                if !list.contains(&label) {
+                    list.push(label);
+                }
+            }
+        }
+        for list in &mut out {
+            if list.is_empty() {
+                list.push("outside".to_owned());
+            }
+        }
+        out
+    }
+}

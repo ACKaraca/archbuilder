@@ -1419,7 +1419,8 @@ pub(crate) fn copy_insert(
     };
     put(types::insert::NAME, Value::String(name));
     put(types::insert::DISTANCE, types::length(distance));
-    if let Some(code) = hand {
+    // A wall opening has no hand.
+    if let Some(code) = hand.filter(|_| kind != Kind::Opening) {
         put(types::insert::HAND, Value::Enum(code));
     }
     create(ctx, &key, Some(host), values)

@@ -7,7 +7,9 @@
 
 pub mod codes;
 pub mod design;
+mod edit;
 pub mod log;
+pub mod offline;
 pub mod policy;
 pub mod query;
 pub mod sentence;
@@ -318,6 +320,7 @@ fn toolbox<'a>(
         found: BTreeMap::new(),
         language: task.language,
         design: None,
+        steps: Vec::new(),
         finished: None,
     })
 }
