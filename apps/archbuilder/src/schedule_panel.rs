@@ -24,7 +24,25 @@ struct Message {
 const NONE: Message = Message {
     message_id: "ab-schedules-none",
 };
-const NEW: [(Category, Message); 6] = [
+const NEW: [(Category, Message); 9] = [
+    (
+        Category::StructuralColumns,
+        Message {
+            message_id: "ab-schedules-new-structural-columns",
+        },
+    ),
+    (
+        Category::Framing,
+        Message {
+            message_id: "ab-schedules-new-framing",
+        },
+    ),
+    (
+        Category::Rebar,
+        Message {
+            message_id: "ab-schedules-new-rebar",
+        },
+    ),
     (
         Category::Circuits,
         Message {
@@ -72,7 +90,7 @@ const LEFT_COLUMN: f32 = 330.0;
 const TOTAL: Message = Message {
     message_id: "ab-schedules-total",
 };
-const COLUMNS: [(&str, Message); 35] = [
+const COLUMNS: [(&str, Message); 40] = [
     (
         "panel",
         Message {
@@ -173,6 +191,36 @@ const COLUMNS: [(&str, Message); 35] = [
         "area",
         Message {
             message_id: "ab-schedule-col-area",
+        },
+    ),
+    (
+        "section",
+        Message {
+            message_id: "ab-schedule-col-section",
+        },
+    ),
+    (
+        "mass",
+        Message {
+            message_id: "ab-schedule-col-mass",
+        },
+    ),
+    (
+        "host",
+        Message {
+            message_id: "ab-schedule-col-host",
+        },
+    ),
+    (
+        "diameter",
+        Message {
+            message_id: "ab-schedule-col-diameter",
+        },
+    ),
+    (
+        "bars",
+        Message {
+            message_id: "ab-schedule-col-bars",
         },
     ),
     (

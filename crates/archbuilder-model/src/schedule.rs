@@ -71,6 +71,12 @@ coded! {
         Areas = 4, "areas";
         /// Electrical circuits of the panels.
         Circuits = 5, "circuits";
+        /// Structural columns, the column schedule.
+        StructuralColumns = 6, "structural_columns";
+        /// Beams and braces, the framing schedule.
+        Framing = 7, "framing";
+        /// Reinforcement sets, the bending totals.
+        Rebar = 8, "rebar";
     }
 }
 
@@ -85,6 +91,9 @@ impl Category {
             Self::Walls => WALL,
             Self::Areas => AREA,
             Self::Circuits => CIRCUIT,
+            Self::StructuralColumns => crate::types::COLUMN,
+            Self::Framing => crate::types::BEAM,
+            Self::Rebar => crate::types::REBAR,
         }
     }
 
@@ -103,6 +112,8 @@ impl Category {
             Self::Walls => &WALL_COLUMNS,
             Self::Areas => &AREA_COLUMNS,
             Self::Circuits => &CIRCUIT_COLUMNS,
+            Self::StructuralColumns | Self::Framing => &MEMBER_COLUMNS,
+            Self::Rebar => &REBAR_COLUMNS,
         }
     }
 
@@ -114,6 +125,10 @@ impl Category {
             Self::Rooms => &["number", "name", "area", "perimeter"],
             Self::Walls => &["mark", "type", "length", "height"],
             Self::Areas => &["name", "scheme", "usage", "area"],
+            Self::StructuralColumns | Self::Framing => {
+                &["mark", "section", "storey", "length", "volume", "mass"]
+            }
+            Self::Rebar => &["mark", "host", "diameter", "bars", "length", "mass"],
             Self::Circuits => &[
                 "panel", "slot", "name", "load", "current", "breaker", "wire",
             ],
@@ -193,6 +208,38 @@ impl Source<'_> {
             .map(str::trim)
             .filter(|t| !t.is_empty())
             .map_or(Cell::Empty, |t| Cell::Text(t.to_owned()))
+    }
+
+    /// The name of the record the element's section or host field refers to.
+    fn named(&self, field: &str) -> Cell {
+        let at = match field {
+            "host" => types::rebar::HOST,
+            _ if self.is(crate::types::COLUMN) => types::column::SECTION,
+            _ => types::beam::SECTION,
+        };
+        match self.object.values.get(at) {
+            Some(Some(arc_doc::Value::Reference(id))) => crate::spatial::get(self.snapshot, *id)
+                .and_then(|o| types::text(&o.values, 0).map(str::to_owned))
+                .map_or(Cell::Empty, Cell::Text),
+            _ => Cell::Empty,
+        }
+    }
+
+    fn is(&self, key: &str) -> bool {
+        crate::spatial::type_of(self.snapshot, self.object.id).as_deref() == Some(key)
+    }
+
+    /// The mass in kilograms: the net volume at the material's density.
+    fn mass(&self) -> Cell {
+        let density = if self.is(crate::types::REBAR) {
+            Some(crate::rebar::DENSITY)
+        } else {
+            crate::structural::body(self.snapshot, self.object).map(|b| b.section.class.density())
+        };
+        match (density, self.quantities.as_ref().and_then(|q| q.net_volume)) {
+            (Some(d), Some(v)) => Cell::Number((d * v * 10.0).round() / 10.0),
+            _ => Cell::Empty,
+        }
     }
 
     fn type_name(&self) -> Cell {
@@ -321,6 +368,45 @@ const INSERT_COLUMNS: [Column; 10] = [
         crate::insert::Insert::of(s.snapshot, s.object)
             .map_or(Cell::Empty, |i| Cell::Text(i.operation.name().to_owned()))
     }),
+];
+
+const MEMBER_COLUMNS: [Column; 7] = [
+    col("mark", Measure::Text, Edit::Field("name"), false, |s| {
+        s.text(0)
+    }),
+    col("section", Measure::Text, Edit::Read, false, |s| {
+        s.named("section")
+    }),
+    col("storey", Measure::Text, Edit::Read, false, |s| s.storey()),
+    col("length", Measure::Length, Edit::Read, true, |s| {
+        s.q(|q| q.length)
+    }),
+    col("volume", Measure::Volume, Edit::Read, true, |s| {
+        s.q(|q| q.net_volume)
+    }),
+    col("mass", Measure::Number, Edit::Read, true, |s| s.mass()),
+    COUNT_COLUMN,
+];
+
+const REBAR_COLUMNS: [Column; 7] = [
+    col("mark", Measure::Text, Edit::Field("name"), false, |s| {
+        s.text(0)
+    }),
+    col("host", Measure::Text, Edit::Read, false, |s| {
+        s.named("host")
+    }),
+    col("diameter", Measure::Length, Edit::Read, false, |s| {
+        s.q(|q| q.width)
+    }),
+    col("bars", Measure::Number, Edit::Read, true, |s| {
+        let n = u32::try_from(crate::rebar::bars(s.snapshot, s.object).len());
+        Cell::Number(f64::from(n.unwrap_or(0)))
+    }),
+    col("length", Measure::Length, Edit::Read, true, |s| {
+        s.q(|q| q.length)
+    }),
+    col("mass", Measure::Number, Edit::Read, true, |s| s.mass()),
+    COUNT_COLUMN,
 ];
 
 const WALL_COLUMNS: [Column; 10] = [
