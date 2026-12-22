@@ -34,6 +34,10 @@ struct MoveWall {
     /// several dwellings. Only when the person asks for that: the neighbors lose or get the area.
     #[serde(default, rename = "from_neighbor_dwelling")]
     _across: bool,
+    /// Rooms that must keep their size, by number, name or identifier; a name means every room
+    /// of that name on the storey.
+    #[serde(default, rename = "keep")]
+    _keep: Vec<String>,
 }
 
 /// The walls of a storey by what they do.
@@ -71,7 +75,9 @@ pub(super) fn tools() -> Vec<Tool> {
         tool::<MoveWall>(
             "move_wall",
             "Moves an inner wall sideways. Walls, doors, windows and rooms joined to it follow, \
-             and furniture in its way is set out again. A facade is moved with `extend_building`.",
+             and furniture in its way is set out again. The answer names the rooms that gave \
+             space first; rooms the person does not want smaller go in `keep`. A facade is moved \
+             with `extend_building`.",
         ),
         tool::<ChangeWalls>(
             "change_walls",
@@ -180,20 +186,13 @@ impl Toolbox<'_> {
             );
             let mut notes = t.slide_side(&layout, from, &run, by)?;
             notes.extend(t.refit(storey, &before)?);
-            let mut answer = Map::new();
-            answer.insert(
-                "done".into(),
-                json!(format!(
-                    "the wall between {} and {} moved {} m",
-                    layout.regions[from].label(),
-                    layout.regions[to].label(),
-                    round(by.abs())
-                )),
+            let done = format!(
+                "the wall between {} and {} moved {} m",
+                layout.regions[from].label(),
+                layout.regions[to].label(),
+                round(by.abs())
             );
-            if !notes.is_empty() {
-                answer.insert("also".into(), json!(notes));
-            }
-            Ok(answer)
+            t.gave(&layout, None, &done, notes)
         })
     }
 
@@ -288,20 +287,13 @@ impl Toolbox<'_> {
             let by = t.way(&layout, ask, id, d)?;
             let mut notes = t.slide_whole(&layout, id, by)?;
             notes.extend(t.refit(storey, &before)?);
-            let mut answer = Map::new();
-            answer.insert(
-                "done".into(),
-                json!(format!(
-                    "{} moved {} m {}",
-                    layout.wall_name(id),
-                    round(ask.distance.abs()),
-                    Side::of(by).name()
-                )),
+            let done = format!(
+                "{} moved {} m {}",
+                layout.wall_name(id),
+                round(ask.distance.abs()),
+                Side::of(by).name()
             );
-            if !notes.is_empty() {
-                answer.insert("also".into(), json!(notes));
-            }
-            Ok(answer)
+            t.gave(&layout, None, &done, notes)
         })
     }
 

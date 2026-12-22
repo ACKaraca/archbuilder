@@ -1,16 +1,21 @@
 # Messages of archbuilder-assist: error codes and command labels.
 
 ab-assist-brief-invalid = The value of { $field } must be from { $low } to { $high }.
+ab-assist-cut-short = I stopped at the limit for one request before the work was complete.
+ab-assist-cut-short-design = a building with { $storeys } storeys and { $area } m² gross area
+ab-assist-cut-short-done = Changed so far: { $list }.
+ab-assist-cut-short-nothing = Nothing was changed.
+ab-assist-cut-short-open = What else you asked for is open and not checked: “{ $request }”. Say “go on” to continue from here.
+ab-assist-cut-short-others = other steps: { $count }
+ab-assist-cut-short-refused = The last step was not possible: { $reason }.
+ab-assist-did-gave = { $a } gave { $b } m²
 ab-assist-rules-unknown = There is no rule set named { $name }.
 ab-assist-rules-invalid = The rule set cannot be read.
 ab-assist-program-too-large = The rooms do not fit. Allow more storeys or ask for less area.
 ab-assist-no-layout = No layout fits these values. Change the area, the storeys or the rooms.
 ab-assist-step-failed = The building was not made: { $command } was refused ({ $reason }). Nothing was changed.
 ab-assist-plan-refused = The plan breaks a rule that must hold, so it was not built.
-ab-assist-plot-exceeded = The plot of { $plot } m leaves { $room } m to build on with { $storeys } storeys: { $front } m are kept free toward the street, { $rear } m behind and { $sides } m at the sides. What was asked for does not fit there. { $largest ->
-        [none] No building of this kind fits between these distances.
-       *[other] The largest building found between these distances: { $largest }.
-    } With `attached` twin or row there is no distance at one side or at both. The same brief fits with one of these changes, each with the size of its building: { $briefs }
+ab-assist-plot-exceeded = The plot of { $plot } m leaves { $room } m to build on with { $storeys } storeys: { $front } m are kept free toward the street, { $rear } m behind and { $sides } m at the sides. What was asked for does not fit there. The largest building of this kind found between these distances: { $largest }. With `attached` twin or row there is no distance at one side or at both. The same brief fits with one of these changes, each with the size of its building: { $briefs }
 ab-assist-plot-unfit = The plot of { $plot } m leaves { $room } m to build on with { $storeys } storeys: { $front } m are kept free toward the street, { $rear } m behind and { $sides } m at the sides. No building of this kind was found that fits there.
 
 # Messages owned by archbuilder-assist: the model providers and the assistant
@@ -164,6 +169,11 @@ ab-assist-did-added = Added: { $a }.
 ab-assist-also-moved = { $a } moved { $b } m
 ab-assist-also-in-the-way = a wall or a door of { $a } is now in the way of: { $b }
 ab-assist-also-furniture-stays = the furniture stays: { $a }
+ab-assist-also-garage-way = { $a } leads from { $b } into the garage
+ab-assist-why-loses-much = { $a } would lose too much
+ab-assist-why-works-there = { $a }. What works there: { $b }
+ab-assist-word-point-turned = at { $a }, { $b }, turned by { $c } degrees
+ab-assist-why-keeps-size = { $a } keeps its size
 ab-assist-why-other-dwelling = { $a } is not of the same dwelling
 ab-assist-why-no-room-changes = no room changes
 ab-assist-furniture-placed = placed: { $a }
@@ -178,6 +188,16 @@ ab-assist-also-narrow = { $a } is { $b } m wide, { $c } m are usual at least
 ab-assist-also-doors-to-windows = outer doors of the copied ground floor became windows, because there is no ground in front of them
 ab-assist-also-new-plans = the new plans have no dimensions, tags or sheets yet; "complete the drawings" makes them
 ab-assist-also-no-stair = the building has no stair, so none leads to the new storey
+ab-assist-also-roof-over-boundary = The { $a } side is now { $b } m from the boundary of the plot, and the roof reaches { $c } m over it; { $d } m are usual there at least.
+ab-assist-also-plants-gone = { $a } trees and shrubs were in the way and are gone.
+ab-assist-why-parking-in-the-way = a parking space is in the way; { $a } m are free up to it.
+ab-assist-why-free-up-to = { $a } is in the way; { $b } m are free up to it.
+ab-assist-also-way-up = The stair goes on up to { $a }: it starts on { $b } in { $c } and ends in { $d }.
+ab-assist-also-near-boundary = The { $a } side is now { $b } m from the boundary of the plot; { $c } m are usual there at least.
+ab-assist-also-stands-near-boundary = { $a } is { $b } m from the boundary of the plot on the { $c } side; { $d } m are usual there at least.
+ab-assist-why-leaves-plot = the { $a } side would leave the plot. Up to its boundary { $b } m are free there, and { $c } m with the usual distance of { $d } m from it.
+ab-assist-why-no-wall-clear = { $a }; no wall there has space for it clear of the doors.
+ab-assist-why-front-of-door = { $a } would stand in front of the door { $b } in { $c }.
 ab-assist-also-not-copied = { $a } of kind { $b } could not be copied
 
 # Why a tool did not do it.
@@ -375,10 +395,11 @@ ab-assist-assume-ground-shops = Only the dwellings on the ground storey, because
 ab-assist-room-not-reached = { $room } cannot be reached: no door leads to it, or a stair is in the way.
 ab-assist-room-through-private = { $room } can only be reached through { $through }.
 ab-assist-door-at-stair = The stair in { $room } is in front of the door { $door }.
+ab-assist-beyond-plot = { $element } reaches { $by } m over the boundary of the plot.
 ab-assist-door-behind-furniture = { $what } stands in front of the door { $door }.
 ab-assist-elevator-in-room = The elevator stands in { $room }.
 ab-assist-also-behind-outbuilding = gone, because it was behind it: { $a } of { $b }
-ab-assist-also-boundary-open = the wall around the plot is open where the driveway crosses it
+ab-assist-also-boundary-open = the wall around the plot opens where the driveway crosses it
 ab-assist-why-outbuilding-leaves-plot = { $a } would leave the plot; make it smaller, put it elsewhere or remove it first
 ab-assist-why-outbuilding-what-fits = it does not fit there; in the way: { $a }. What fits, width × length in metres: { $b }
 ab-assist-why-outbuilding-no-space = there is no space for it on the plot, not even for { $a } × { $b } m; in the way: { $c }. A larger plot or something else would help

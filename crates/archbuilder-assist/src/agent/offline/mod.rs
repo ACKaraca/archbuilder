@@ -10,7 +10,7 @@ mod edits;
 mod outside;
 mod parse;
 mod questions;
-mod say;
+pub(in crate::agent) mod say;
 mod words;
 
 use std::collections::BTreeMap;
@@ -176,14 +176,8 @@ pub fn edit_without_model(
     let tools = |earlier| {
         let mut known = Known::default();
         known.learn_text(text);
-        toolbox(
-            registry,
-            task,
-            earlier,
-            Budget::default().objects,
-            known,
-            cancel,
-        )
+        let most = Budget::default().objects;
+        toolbox(registry, task, earlier, most, known, cancel)
     };
     let mut first = match tools(earlier) {
         // The document changed since the proposal was made: the work starts without it.
@@ -226,6 +220,8 @@ pub fn edit_without_model(
             outcome: Outcome::empty(),
             calls: 0,
             revisions: 0,
+            request: task.text,
+            refused: None,
             on,
         },
         turkish,
@@ -410,6 +406,8 @@ fn finish(toolbox: super::Toolbox<'_>, answer: String, on: &mut dyn FnMut(Event)
         outcome: Outcome::empty(),
         calls: 0,
         revisions: 0,
+        request: "",
+        refused: None,
         on,
     };
     Outcome {
@@ -1507,8 +1505,8 @@ impl Work<'_, '_> {
             },
             |t| told(t, turkish),
         );
-        // Each wall that moved is a text of its own.
-        if tool == "resize_room"
+        // Each wall that moved, and each room that gave space, is a text of its own.
+        if matches!(tool, "resize_room" | "move_wall")
             && let Some(text) = value["done"].as_str()
         {
             let parts: Vec<String> = text.split("; ").map(|t| told(t, turkish)).collect();

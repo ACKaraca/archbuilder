@@ -318,12 +318,14 @@ pub struct Toolbox<'a> {
     pub language: &'a str,
     /// The building of `design_building`.
     pub design: Option<Design>,
-    /// The calls there were before each tool that changed something, and its name.
-    pub(super) steps: Vec<(usize, String)>,
+    /// Each tool that changed something.
+    pub(super) steps: Vec<Step>,
     /// Set by `finish`.
     pub finished: Option<Finished>,
     /// Whether the running tool may move the walls between dwellings.
     pub(super) across_dwellings: bool,
+    /// The rooms the running tool may not make smaller.
+    pub(super) keep: Vec<ObjectId>,
     /// The applied proposals of the conversation.
     pub(super) applied: History,
     /// How many of them this run took back.
@@ -331,6 +333,20 @@ pub struct Toolbox<'a> {
 }
 
 use super::Answer;
+
+/// A tool that changed something.
+pub(super) struct Step {
+    /// The calls there were before it.
+    pub(super) before: usize,
+    pub(super) tool: String,
+    /// What it said it did.
+    pub(super) done: Vec<String>,
+}
+
+/// Whether a tool changes the model when it is not refused.
+pub(super) fn edits(name: &str) -> bool {
+    super::edit::tools().iter().any(|t| t.name == name) && name != "storey_plan"
+}
 
 pub(super) fn read<T: DeserializeOwned>(input: &Value) -> Result<T, String> {
     serde_json::from_value(input.clone()).map_err(|e| format!("the input does not fit: {e}"))
@@ -352,7 +368,15 @@ impl Toolbox<'_> {
         let answer = self.answer(name, input)?;
         // What one tool did is taken back as one.
         if name != "take_back" && name != "design_building" && self.workspace.calls.len() > before {
-            self.steps.push((before, name.to_owned()));
+            let said = &answer["done"];
+            let one = said.as_str().map(str::to_owned);
+            let many = said.as_array().into_iter().flatten();
+            let many = many.filter_map(|t| Some(t.as_str()?.to_owned()));
+            self.steps.push(Step {
+                before,
+                tool: name.to_owned(),
+                done: one.into_iter().chain(many).collect(),
+            });
         }
         self.known.learn(&answer);
         Ok(answer)
@@ -362,7 +386,9 @@ impl Toolbox<'_> {
         Ok(match name {
             "model_overview" => {
                 read::<Nothing>(input)?;
-                query::overview(&self.workspace.snapshot())
+                let mut overview = query::overview(&self.workspace.snapshot());
+                overview["facts"] = self.facts();
+                overview
             }
             "find_objects" => self.find(&read(input)?)?,
             "object_details" => {
@@ -407,12 +433,18 @@ impl Toolbox<'_> {
         Ok(json!({
             "taken_back": gone,
             "applied_proposals_left": self.applied.len(),
+            "facts": self.facts(),
             "model_now": query::overview(&before),
         }))
     }
 
     fn take_back(&mut self) -> Answer {
-        let Some((count, tool)) = self.steps.pop() else {
+        let Some(Step {
+            before: count,
+            tool,
+            ..
+        }) = self.steps.pop()
+        else {
             if self.design.take().is_none() {
                 return Err("there is no change to take back".to_owned());
             }
@@ -559,6 +591,11 @@ impl Toolbox<'_> {
             .map_err(|e| texts::explain(&e))?;
         let mut answer = json!({ "result": value });
         let deletes = call.is_some_and(|c| !c.deleted.is_empty());
+        let touched: Vec<ObjectId> = call
+            .into_iter()
+            .flat_map(|c| c.created.iter().chain(&c.changed))
+            .map(|t| t.id)
+            .collect();
         if let Some(call) = call {
             let brief = |list: &[super::work::Touched]| {
                 json!({
@@ -575,6 +612,11 @@ impl Toolbox<'_> {
                     answer[key] = brief(list);
                 }
             }
+        }
+        if let Some((why, points)) = self.in_front_of_a_door(&snapshot, &touched) {
+            self.workspace.take_back().map_err(|e| texts::explain(&e))?;
+            self.known.learn(&json!(points));
+            return Err(why);
         }
         if !diagnostics.is_empty() {
             answer["warnings"] = diagnostics
@@ -625,6 +667,7 @@ impl Toolbox<'_> {
         match done {
             Ok(design) => {
                 let answer = json!({
+                    "facts": self.facts(),
                     "brief": design.brief,
                     "metrics": design.metrics,
                     "rooms": design.rooms,
@@ -852,6 +895,7 @@ fn list_problems(snapshot: &Snapshot) -> Vec<(String, &'static str, String, Vec<
         .map(|f| (f.severity, f.error, f.objects));
     let ways = super::walk::problems(snapshot)
         .into_iter()
+        .chain(edit::plot::problems(snapshot))
         .map(|(error, objects)| (Severity::Warning, error, objects));
     warnings
         .chain(audit)

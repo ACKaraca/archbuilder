@@ -605,10 +605,16 @@ fn a_run_ends_at_its_budget_and_keeps_what_is_ready() {
         budget(2, 80),
     );
     assert_eq!(outcome.stopped, Some(Stopped::Turns));
+    assert!(outcome.answer.contains("Nothing was changed"));
     let mut replies = annex();
     replies.push(look());
     let (outcome, answers) = house.ask_within(replies, Reach::default(), budget(24, 3));
     assert_eq!(outcome.stopped, Some(Stopped::ToolCalls));
+    assert!(
+        outcome.answer.contains("other steps: 2"),
+        "{}",
+        outcome.answer
+    );
     assert_eq!(outcome.proposal.unwrap().items.len(), 2);
     assert!(
         answers[4]["error"]
