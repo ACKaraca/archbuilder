@@ -1614,6 +1614,7 @@ ab-tool-check-ids = Check IDS
 ab-ids-open-title = Choose a requirements file
 ab-ids-filter = IDS files
 ab-sheet-add-single-line = Single-line diagram
+ab-sheet-add-legend = Add legend
 ab-prompt-point-format = (a point as 3,5;4,2 — a distance as 3,5)
 ab-settings-language = Language
 ab-settings-theme = Theme

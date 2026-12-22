@@ -227,6 +227,7 @@ fn curve(points: &[[f64; 2]], closed: bool) -> Option<Curve2> {
     Polyline2::new(vertices, closed).ok().map(Curve2::Polyline)
 }
 
+pub mod legend;
 mod services;
 pub mod symbols;
 

@@ -384,8 +384,17 @@ fn a_block_with_shops_gets_everything() {
         "archbuilder.annotation.replace_text",
         json!({"find": "Storeys: 3", "replace": "Storeys: 2"}),
     );
+    env.command(
+        "archbuilder.annotation.replace_text",
+        json!({"find": "3 storeys", "replace": "2 storeys"}),
+    );
     env.finish(None);
-    assert!(figures(&texts(&env)).contains("Storeys: 3"));
+    let written = texts(&env);
+    assert!(figures(&written).contains("Storeys: 3"));
+    assert!(
+        written.iter().any(|t| t.ends_with("\n3 storeys")),
+        "{written:?}"
+    );
 }
 
 #[test]

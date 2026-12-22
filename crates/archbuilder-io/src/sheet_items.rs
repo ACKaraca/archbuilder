@@ -7,19 +7,22 @@
 //! column to the right and each column repeats the header.
 
 use arc_base::math::{Point2, Transform2, Vector2};
-use arc_base::{ObjectId, Result};
+use arc_base::{Color, ObjectId, Result, Tolerance};
 use arc_doc::Snapshot;
 use arc_draft::fonts::Fonts;
 use arc_draft::plot::{Item, ItemKind};
 use arc_draft::text_layout::{HAlign, VAlign};
+use archbuilder_model::plan::legend;
 use archbuilder_model::schedule::Cell;
 use archbuilder_model::schedule::{self, Schedule};
 use archbuilder_model::sheet::{self, ItemKind as Kind};
 use archbuilder_model::sheet_layout::{GAP, PAD, ROW, TEXT, TITLE, cell_text, cut};
 pub use archbuilder_model::sheet_layout::{Grid, grid, rows_per_block};
-use archbuilder_model::{drawing, spatial};
+use archbuilder_model::{drawing, sheet_layout, spatial};
 
-use crate::publish::{Note, ink, line, polyline, rectangle, shift, text_block, text_items};
+use crate::publish::{
+    Note, ink, line, polyline, printed, rectangle, shift, text_block, text_items,
+};
 
 /// The items of the schedule `item` placed on a sheet: its name, then each column of the table
 /// with the repeated header.
@@ -228,6 +231,52 @@ fn single_line_items(
     Ok(items)
 }
 
+/// The legend with its top left corner at `item.x, item.y`.
+fn legend_items(
+    snapshot: &Snapshot,
+    fonts: &Fonts,
+    source: ObjectId,
+    item: &sheet::Item,
+    language: &str,
+    notes: &mut Vec<Note>,
+) -> Result<Vec<Item>> {
+    let Some(viewport) = item.viewport else {
+        return Ok(Vec::new());
+    };
+    let drawn = legend::legend(&legend::keys(snapshot, viewport), language);
+    let to_sheet = shift(item.x, item.y);
+    let mut items = Vec::new();
+    for (curve, color, width) in drawn.strokes {
+        let mut pen = ink(0.0, width);
+        if color != Color::BLACK {
+            pen.color = printed(color);
+        }
+        items.push(Item {
+            source,
+            part: 0,
+            layer: None,
+            clip: None,
+            kind: ItemKind::Stroke {
+                curve: curve.transformed(&to_sheet, &Tolerance::DEFAULT)?,
+                pieces: None,
+                pen,
+            },
+        });
+    }
+    for ([x, y], text, height) in drawn.texts {
+        items.extend(text_block(
+            fonts,
+            source,
+            text,
+            height,
+            (shift(item.x + x, item.y + y), HAlign::Left, VAlign::Middle),
+            ink(0.0, 0.1),
+            notes,
+        )?);
+    }
+    Ok(items)
+}
+
 /// A graphic scale bar centered at `item.x, item.y` that measures true length at the scale of the
 /// viewport it names: `length` meters of the model are `length * 1000 / scale` millimeters.
 pub(crate) fn scale_bar_items(
@@ -372,6 +421,7 @@ pub(crate) fn sheet_item_items(
             Kind::NorthArrow => north_arrow_items(snapshot, fonts, object.id, &item, notes)?,
             Kind::ScaleBar => scale_bar_items(snapshot, fonts, object.id, &item, separator, notes)?,
             Kind::SingleLine => single_line_items(snapshot, fonts, object.id, &item, notes)?,
+            Kind::Legend => legend_items(snapshot, fonts, object.id, &item, texts.0, notes)?,
         });
     }
     Ok(out)
@@ -407,6 +457,12 @@ pub fn default_position(
             BORDER + BLOCK_HEIGHT + sheet::DEFAULT_ARROW_HEIGHT,
         ),
         Kind::SingleLine => (BORDER + 5.0, height - BORDER - 5.0),
+        Kind::Legend => spatial::get(snapshot, sheet_id)
+            .and_then(|o| sheet::Sheet::from_values(&o.values))
+            .zip(viewport)
+            .map_or((BORDER + 5.0, height - BORDER - 5.0), |(paper, v)| {
+                sheet_layout::legend_place(snapshot, sheet_id, &paper, v)
+            }),
         Kind::ScaleBar => {
             let at = viewport
                 .and_then(|v| spatial::get(snapshot, v))

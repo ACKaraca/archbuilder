@@ -60,6 +60,8 @@ pub struct DatumText {
     pub right: bool,
     /// The turn of the text about `at`, in radians.
     pub rotation: f64,
+    /// Whether it steps back: printed and shown gray (a room name on a services plan).
+    pub muted: bool,
 }
 
 impl DatumText {
@@ -240,6 +242,7 @@ pub fn datums(
                 centered: false,
                 right,
                 rotation: 0.0,
+                muted: false,
             });
         }
     }
@@ -279,6 +282,7 @@ pub fn datums(
             centered: true,
             right: false,
             rotation: 0.0,
+            muted: false,
         });
     }
     out
@@ -383,6 +387,7 @@ pub fn plan_grids(
                 centered: true,
                 right: false,
                 rotation: 0.0,
+                muted: false,
             });
         }
     }
@@ -415,6 +420,7 @@ mod tests {
             centered: false,
             right: false,
             rotation: 0.0,
+            muted: false,
         };
         let unit = crate::units::LengthUnit::default();
         assert_eq!(head(3.0).text(unit, '.'), "Floor 1  +3.000");
