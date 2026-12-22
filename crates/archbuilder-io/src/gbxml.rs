@@ -191,11 +191,12 @@ fn document(snapshot: &arc_doc::Snapshot) -> (String, GbxmlExported) {
         count: 0,
         openings: 0,
     };
-    let (mut spaces, mut skipped, mut area) = (0, 0, 0.0);
+    let (mut spaces, mut skipped) = (0, 0);
     let mut buildings = String::new();
     for building in spatial::buildings(snapshot) {
         let storeys = spatial::storeys(snapshot, building.id);
         let mut body = String::new();
+        let mut area = 0.0;
         let mut levels = String::new();
         for (level, storey) in storeys.iter().enumerate() {
             let id = storey.storey.id;

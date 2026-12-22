@@ -1684,6 +1684,128 @@ fn brep<'a>(
     Some(Body::Brep { vertices, faces })
 }
 
+/// `text` as the content of a STEP string.
+fn step_text(text: &str) -> String {
+    let mut out = String::new();
+    for c in text.chars() {
+        match c {
+            '\'' => out.push_str("''"),
+            '\\' => out.push_str("\\\\"),
+            ' '..='~' => out.push(c),
+            _ => {
+                out.push_str("\\X2\\");
+                for unit in c.encode_utf16(&mut [0; 2]) {
+                    out.push_str(&format!("{unit:04X}"));
+                }
+                out.push_str("\\X0\\");
+            }
+        }
+    }
+    out
+}
+
+/// Gives each building of `others` (identifier, name, storeys) its own `IfcBuilding` under the
+/// site and moves its storeys there from the building the writer made. The file is the writer's
+/// own, one record per line.
+fn split_buildings(bytes: Vec<u8>, others: &[(u128, String, Vec<u128>)]) -> Vec<u8> {
+    if others.is_empty() {
+        return bytes;
+    }
+    let Ok(text) = std::str::from_utf8(&bytes) else {
+        return bytes;
+    };
+    let mut lines: Vec<String> = text.split('\n').map(str::to_owned).collect();
+    let number =
+        |line: &str| -> Option<u64> { line.strip_prefix('#')?.split('=').next()?.parse().ok() };
+    let of_class = |lines: &[String], class: &str| -> Option<(u64, String)> {
+        let marker = format!("={class}(");
+        let line = lines.iter().find(|l| l.contains(&marker))?;
+        Some((number(line)?, line.clone()))
+    };
+    let (Some((first, template)), Some((site, _))) =
+        (of_class(&lines, "IFCBUILDING"), of_class(&lines, "IFCSITE"))
+    else {
+        return bytes;
+    };
+    let storey_numbers: std::collections::BTreeMap<String, u64> = lines
+        .iter()
+        .filter(|l| l.contains("=IFCBUILDINGSTOREY("))
+        .filter_map(|l| Some((l.split('\'').nth(1)?.to_owned(), number(l)?)))
+        .collect();
+    let mut next = lines.iter().filter_map(|l| number(l)).max().unwrap_or(0);
+    let mut added = Vec::new();
+    let mut buildings = Vec::new();
+    let mut moved = std::collections::BTreeSet::new();
+    for (id, name, storeys) in others {
+        next += 1;
+        let building = next;
+        buildings.push(building);
+        // `#n=IFCBUILDING('guid',$,'name',…`: the identifier and the name are replaced.
+        let rest = template
+            .split_once(",$,'")
+            .and_then(|(_, after)| after.split_once("',$,$,#"))
+            .map(|(_, rest)| rest);
+        let Some(rest) = rest else {
+            return bytes;
+        };
+        added.push(format!(
+            "#{building}=IFCBUILDING('{}',$,'{}',$,$,#{rest}",
+            arc_io_ifc::write::global_id(*id),
+            step_text(name)
+        ));
+        let refs: Vec<u64> = storeys
+            .iter()
+            .filter_map(|s| {
+                storey_numbers
+                    .get(&arc_io_ifc::write::global_id(*s))
+                    .copied()
+            })
+            .collect();
+        moved.extend(refs.iter().copied());
+        if !refs.is_empty() {
+            next += 1;
+            let list: Vec<String> = refs.iter().map(|n| format!("#{n}")).collect();
+            added.push(format!(
+                "#{next}=IFCRELAGGREGATES('{}',$,$,$,#{building},({}));",
+                arc_io_ifc::write::global_id(*id ^ 0xB11D_1D6A_66E6),
+                list.join(",")
+            ));
+        }
+    }
+    let of_first = format!(",$,$,$,#{first},(");
+    let of_site = format!(",$,$,$,#{site},(");
+    for line in &mut lines {
+        if !line.contains("=IFCRELAGGREGATES(") {
+            continue;
+        }
+        let Some((head, list)) = line.rsplit_once(",(") else {
+            continue;
+        };
+        let mut refs: Vec<String> = list
+            .trim_end_matches([')', ';', '\r'])
+            .split(',')
+            .map(str::to_owned)
+            .collect();
+        if line.contains(&of_first) {
+            refs.retain(|r| {
+                r.strip_prefix('#')
+                    .and_then(|n| n.parse::<u64>().ok())
+                    .is_none_or(|n| !moved.contains(&n))
+            });
+        } else if line.contains(&of_site) {
+            refs.extend(buildings.iter().map(|n| format!("#{n}")));
+        } else {
+            continue;
+        }
+        *line = format!("{head},({}));", refs.join(","));
+    }
+    let Some(end) = lines.iter().rposition(|l| l.starts_with("ENDSEC;")) else {
+        return bytes;
+    };
+    lines.splice(end..end, added);
+    lines.join("\n").into_bytes()
+}
+
 /// Writes the document of `snapshot` as an IFC4 file.
 ///
 /// The first building of the document is exported. Walls, floors, doors and windows that cannot
@@ -1721,32 +1843,41 @@ pub fn export_ifc(snapshot: &Snapshot, options: &ExportOptions) -> Result<Export
         exported: 0,
         opening_pad: [0.0; 2],
     };
-    for other in spatial::buildings(snapshot).into_iter().skip(1) {
-        mapper.lose(reasons::NOT_EXPORTED, "IFCBUILDING", &other);
-    }
     let mut hooks = crate::import::export::Hooks::of(snapshot);
-    for entry in spatial::storeys(snapshot, building.id) {
-        let elevation = entry.elevation();
-        model.storeys.push(Storey::new(
-            entry.storey.id.as_u128(),
-            &name_of(&entry.storey),
-            elevation,
-        ));
-        mapper.storey(entry.storey.id, elevation)?;
-        // The foreign elements of an import in this storey, and the imported rooms that no wall
-        // encloses (written without a body, so that their identity and data are kept).
-        let present: std::collections::BTreeSet<u128> =
-            mapper.elements.iter().map(|e| e.id).collect();
-        let (foreign, kept_rooms) = hooks.elements(
-            snapshot,
-            entry.storey.id,
-            elevation,
-            &options.limits,
-            &present,
-        );
-        mapper.losses.retain(|l| !kept_rooms.contains(&l.object));
-        mapper.exported += foreign.len();
-        mapper.elements.extend(foreign);
+    // The writer takes one building: every storey is written into the first, and the storeys of
+    // the others are moved under their own building afterwards (`split_buildings`).
+    let mut others = Vec::new();
+    for each in spatial::buildings(snapshot) {
+        let mut storeys = Vec::new();
+        for entry in spatial::storeys(snapshot, each.id) {
+            let elevation = entry.elevation();
+            if each.id != building.id {
+                storeys.push(entry.storey.id.as_u128());
+            }
+            model.storeys.push(Storey::new(
+                entry.storey.id.as_u128(),
+                &name_of(&entry.storey),
+                elevation,
+            ));
+            mapper.storey(entry.storey.id, elevation)?;
+            // The foreign elements of an import in this storey, and the imported rooms that no wall
+            // encloses (written without a body, so that their identity and data are kept).
+            let present: std::collections::BTreeSet<u128> =
+                mapper.elements.iter().map(|e| e.id).collect();
+            let (foreign, kept_rooms) = hooks.elements(
+                snapshot,
+                entry.storey.id,
+                elevation,
+                &options.limits,
+                &present,
+            );
+            mapper.losses.retain(|l| !kept_rooms.contains(&l.object));
+            mapper.exported += foreign.len();
+            mapper.elements.extend(foreign);
+        }
+        if each.id != building.id {
+            others.push((each.id.as_u128(), name_of(&each), storeys));
+        }
     }
     mapper.grids(&mut model, building.id);
     mapper.site(&mut model);
@@ -1830,8 +1961,9 @@ pub fn export_ifc(snapshot: &Snapshot, options: &ExportOptions) -> Result<Export
         &foreign_ids,
     );
     report.items.extend(hooks.take_losses());
+    let bytes = split_buildings(written.bytes, &others);
     // The way back of our own files (see `import::own`).
-    let bytes = crate::import::own::append(written.bytes, snapshot, &options.limits)?;
+    let bytes = crate::import::own::append(bytes, snapshot, &options.limits)?;
     Ok(Export {
         bytes,
         elements: mapper.exported,

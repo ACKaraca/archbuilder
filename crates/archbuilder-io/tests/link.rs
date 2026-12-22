@@ -315,3 +315,83 @@ fn a_room_is_written_as_a_space_with_its_surfaces_and_window() {
     assert!(text.contains("openingType=\"FixedWindow\""));
     std::fs::remove_dir_all(&dir).unwrap();
 }
+
+#[test]
+fn every_building_is_exported_and_comes_back() {
+    let dir = std::env::temp_dir().join(format!("archbuilder-buildings-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let env = Env::new(&dir);
+    let second = env
+        .run("archbuilder.building.add", json!({"name": "Blok B"}))
+        .unwrap();
+    let first = {
+        let snapshot = env.document.snapshot();
+        let buildings = spatial::buildings(&snapshot);
+        let original = buildings
+            .iter()
+            .find(|b| archbuilder_model::types::text(&b.values, 0) != Some("Blok B"))
+            .unwrap();
+        spatial::storeys(&snapshot, original.id)[0].storey.id
+    };
+    env.run(
+        "archbuilder.wall.create",
+        json!({"start": [0.0, 0.0], "end": [6.0, 0.0], "storey": first.to_string()}),
+    )
+    .unwrap();
+    for y in [10.0, 14.0] {
+        env.run(
+            "archbuilder.wall.create",
+            json!({"start": [0.0, y], "end": [6.0, y], "storey": second["storey"]}),
+        )
+        .unwrap();
+    }
+    // Walls per building, by the building's name.
+    let walls = |env: &Env| {
+        let snapshot = env.document.snapshot();
+        let mut out: Vec<(String, usize)> = spatial::buildings(&snapshot)
+            .iter()
+            .map(|b| {
+                let n = spatial::storeys(&snapshot, b.id)
+                    .iter()
+                    .map(|s| spatial::walls(&snapshot, s.storey.id).len())
+                    .sum();
+                let name = archbuilder_model::types::text(&b.values, 0).unwrap_or_default();
+                (name.to_owned(), n)
+            })
+            .filter(|(_, n)| *n > 0)
+            .collect();
+        out.sort();
+        out
+    };
+    let source = walls(&env);
+    assert_eq!(source.len(), 2, "{source:?}");
+    let file = dir.join("two.ifc");
+    env.run(
+        "archbuilder.file.export_ifc",
+        json!({"path": file.to_str().unwrap()}),
+    )
+    .unwrap();
+    let text = std::fs::read_to_string(&file).unwrap();
+    assert_eq!(text.matches("=IFCBUILDING(").count(), 2);
+    let read = || {
+        let other = Env::new(&dir);
+        other
+            .run(
+                "archbuilder.file.import_ifc",
+                json!({"path": file.to_str().unwrap()}),
+            )
+            .unwrap();
+        walls(&other)
+    };
+    let counts = |w: &[(String, usize)]| {
+        let mut n: Vec<usize> = w.iter().map(|(_, n)| *n).collect();
+        n.sort_unstable();
+        n
+    };
+    // The records of the file, into a new project.
+    assert_eq!(counts(&read()), counts(&source));
+    // The same file as any IFC file: the records no longer match it.
+    std::fs::write(&file, text.replacen("IFCWALL", "IFCWALL ", 1)).unwrap();
+    assert_eq!(counts(&read()), counts(&source));
+    std::fs::remove_dir_all(&dir).unwrap();
+}
