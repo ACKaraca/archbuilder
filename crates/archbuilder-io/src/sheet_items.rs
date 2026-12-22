@@ -6,7 +6,7 @@
 //! When the table is taller than the tallest column the item allows, its rows continue in a next
 //! column to the right and each column repeats the header.
 
-use arc_base::math::{Point2, Transform2};
+use arc_base::math::{Point2, Transform2, Vector2};
 use arc_base::{ObjectId, Result};
 use arc_doc::Snapshot;
 use arc_draft::fonts::Fonts;
@@ -309,6 +309,10 @@ pub fn bar_length(size: f64, scale: f64) -> (f64, u32) {
     (length, 4)
 }
 
+/// The distance from a marker to its label on paper, in millimeters: past the 4 mm circle of an
+/// elevation.
+const LABEL_GAP: f64 = 5.0;
+
 /// The marker labels of the plan view `view`: `detail/sheet` next to each section or elevation
 /// marker whose view is placed on a sheet.
 pub(crate) fn marker_items(
@@ -321,21 +325,28 @@ pub(crate) fn marker_items(
     let mut items = Vec::new();
     for label in sheet::marker_labels(snapshot, view) {
         let p = to_sheet.transform_point(&Point2::new(label.at[0], label.at[1]));
-        let [dx, dy] = label.away;
-        let align = if dx > 0.5 {
-            HAlign::Left
-        } else if dx < -0.5 {
-            HAlign::Right
-        } else {
-            HAlign::Center
+        let away = to_sheet
+            .transform_vector(&Vector2::new(label.away[0], label.away[1]))
+            .normalize()
+            * LABEL_GAP;
+        // The side of the label that looks at the marker.
+        let side = |v: f64| (v / LABEL_GAP * 2.0).trunc();
+        let h = match side(away.x) {
+            s if s > 0.0 => HAlign::Left,
+            s if s < 0.0 => HAlign::Right,
+            _ => HAlign::Center,
+        };
+        let v = match side(away.y) {
+            s if s > 0.0 => VAlign::Baseline,
+            s if s < 0.0 => VAlign::Top,
+            _ => VAlign::Middle,
         };
         items.extend(text_block(
             fonts,
             label.view,
             &label.text,
             2.5,
-            // Clear of the circle or the arrow of the mark.
-            (shift(p.x + 6.0 * dx, p.y + 6.0 * dy), align, VAlign::Middle),
+            (shift(p.x + away.x, p.y + away.y), h, v),
             ink(0.0, 0.1),
             notes,
         )?);

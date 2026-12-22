@@ -157,6 +157,12 @@ pub mod codes {
         category: Category::Conflict,
         message_id: "ab-cmd-storey-elevation-taken",
     };
+    /// The storey a stair rises to is deleted: the stair would rise to the next level instead.
+    pub const STOREY_HAS_STAIR: ErrorCode = ErrorCode {
+        code: "ab.cmd.storey_has_stair",
+        category: Category::Conflict,
+        message_id: "ab-cmd-storey-has-stair",
+    };
     /// A storey that walls stand on is deleted. The walls are not deleted with it.
     pub const STOREY_HAS_WALLS: ErrorCode = ErrorCode {
         code: "ab.cmd.storey_has_walls",

@@ -26,7 +26,7 @@
 //! thickness (up to the middle of the core when both sides wrap), and the core stops short of the
 //! end by the total of the feet. The length of the wall and the clear opening do not change.
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 
 use arc_geom::{BooleanOp, Region};
 
@@ -438,12 +438,27 @@ fn tee_ends(r: &Ray, spec: &Spec, through: &Through, near_left: &Stack) -> Optio
 
 /// The layer polygons of `walls` with the joins cleaned: see the module notes.
 #[must_use]
+pub fn layout(walls: &[Wall], specs: &[Spec]) -> Layout {
+    let (done, patchy) = layout_with(walls, specs, &[]);
+    if patchy.is_empty() {
+        return done;
+    }
+    layout_with(walls, specs, &patchy).0
+}
+
+/// [`layout`], in which the layers of the stars `plain_stars` (each named by its first wall end)
+/// end square on the closed middle of the node. When the cleaned layers of other stars leave
+/// patches, the second value names those stars and the layout is not finished.
 #[allow(
     clippy::too_many_lines,
     clippy::cognitive_complexity,
     reason = "one pass over the nodes of the walls"
 )]
-pub fn layout(walls: &[Wall], specs: &[Spec]) -> Layout {
+fn layout_with(
+    walls: &[Wall],
+    specs: &[Spec],
+    plain_stars: &[(usize, bool)],
+) -> (Layout, Vec<(usize, bool)>) {
     let feet = join::footprints(walls);
     let n = walls.len();
     let mut ends: Vec<[EndPoints; 2]> = walls
@@ -455,6 +470,7 @@ pub fn layout(walls: &[Wall], specs: &[Spec]) -> Layout {
     let base_ends = ends.clone();
     let mut nodes_walls: Vec<Vec<usize>> = Vec::new();
     let mut centers: Vec<Poly> = Vec::new();
+    let mut stars: Vec<Vec<Ray>> = Vec::new();
     let mut free = vec![[true; 2]; n];
     let valid: Vec<bool> = walls
         .iter()
@@ -479,6 +495,10 @@ pub fn layout(walls: &[Wall], specs: &[Spec]) -> Layout {
         }
         if through.is_none() && members.len() >= 3 && join::straight(&members).is_none() {
             centers.extend(star_center(&members, walls, specs, &feet));
+            if plain_stars.contains(&(first.wall, first.at_end)) {
+                continue;
+            }
+            stars.push(members.clone());
         }
         let trimmed = |r: &Ray| matches!(r.style, JoinStyle::Butt | JoinStyle::Square);
         let plain = members.iter().all(|r| r.style == JoinStyle::Auto);
@@ -631,6 +651,14 @@ pub fn layout(walls: &[Wall], specs: &[Spec]) -> Layout {
     let proportional_polys = polys_from(specs, &valid, &base_ends);
     let resolved = resolve(refined);
     let mut polys = fill_gaps(resolved, &proportional_polys, &nodes_walls);
+    let patchy: Vec<(usize, bool)> = stars
+        .iter()
+        .filter(|members| leaves_patches(&polys, members, &feet))
+        .filter_map(|members| members.first().map(|r| (r.wall, r.at_end)))
+        .collect();
+    if !patchy.is_empty() {
+        return (Layout { polys, free }, patchy);
+    }
     // What the closed star leaves in its middle belongs to the strongest wall of the node: what
     // the layers do not cover of it.
     for c in centers {
@@ -656,7 +684,7 @@ pub fn layout(walls: &[Wall], specs: &[Spec]) -> Layout {
                 }),
         );
     }
-    Layout { polys, free }
+    (Layout { polys, free }, Vec::new())
 }
 
 /// The polygon in the middle of a star of three or more walls, which the ends of the walls
@@ -873,6 +901,58 @@ fn fill_gaps(mut polys: Vec<Poly>, base: &[Poly], groups: &[Vec<usize>]) -> Vec<
     }
     polys.retain(|p| p.points.len() >= 3 && area(&p.points) > AREA_EPS);
     polys
+}
+
+/// Whether the cleanup of the star of `members` cut a piece of a layer outside the core off from
+/// the rest of its layer: a patch of insulation alone in the masonry is no layer, and its outline
+/// would be a stray mark in the drawing. A piece that reaches past the corners of the node is part
+/// of the wall, cut by something else.
+fn leaves_patches(polys: &[Poly], members: &[Ray], feet: &[[P; 4]]) -> bool {
+    let Some(node) = members.first().map(|r| r.point) else {
+        return false;
+    };
+    let from_node = |p: &P| (p[0] - node[0]).hypot(p[1] - node[1]);
+    let reach = members
+        .iter()
+        .filter_map(|r| {
+            let f = feet.get(r.wall)?;
+            Some(if r.at_end { [f[1], f[2]] } else { [f[3], f[0]] })
+        })
+        .flatten()
+        .map(|p| from_node(&p))
+        .fold(0.0, f64::max);
+    let ours = |p: &Poly| members.iter().any(|r| r.wall == p.wall);
+    let mut layers: BTreeMap<(usize, usize), Vec<usize>> = BTreeMap::new();
+    for (i, p) in polys.iter().enumerate() {
+        if !p.core && ours(p) {
+            layers.entry((p.wall, p.layer)).or_default().push(i);
+        }
+    }
+    for pieces in layers.into_values() {
+        // The pieces that run on along the wall, then all that touch them.
+        let (mut inner, mut found): (Vec<usize>, Vec<usize>) = pieces.into_iter().partition(|&i| {
+            polys
+                .get(i)
+                .is_some_and(|p| p.points.iter().all(|q| from_node(q) <= reach + 1.0e-6))
+        });
+        if found.is_empty() {
+            continue;
+        }
+        while let Some(at) = found.pop() {
+            let Some(from) = polys.get(at) else { continue };
+            let (near, rest) = inner.into_iter().partition(|&i| {
+                polys.get(i).is_none_or(|p| {
+                    combine(&from.points, &p.points, BooleanOp::Union).is_none_or(|u| u.len() == 1)
+                })
+            });
+            found.extend::<Vec<usize>>(near);
+            inner = rest;
+        }
+        if !inner.is_empty() {
+            return true;
+        }
+    }
+    false
 }
 
 // ----- regions ------------------------------------------------------------------------------
@@ -1895,6 +1975,63 @@ mod tests {
                             polys.iter().any(|p| inside(&p.points, at)),
                             "{what}: empty at {at:?}"
                         );
+                    }
+                }
+            }
+        }
+    }
+
+    /// Two masonry walls and a partition in a Y: no patch of a layer is left apart from the rest
+    /// of its layer in the middle, whichever way the walls are drawn.
+    #[test]
+    fn a_y_of_two_masonry_walls_and_a_partition_leaves_no_stray_patch() {
+        let specs = [cavity(), cavity(), partition()];
+        for angles in [
+            [90.0, 210.0, 330.0],
+            [0.0, 120.0, 250.0],
+            [10.0, 170.0, 270.0],
+            [45.0, 135.0, 270.0],
+            [0.0, 90.0, 225.0],
+            [30.0, 150.0, 275.0],
+        ] {
+            for mask in 0_u32..8 {
+                let walls: Vec<Wall> = angles
+                    .iter()
+                    .zip(&specs)
+                    .enumerate()
+                    .map(|(i, (a, s))| {
+                        let far = polar(*a, 4.0);
+                        if mask >> i & 1 == 1 {
+                            spec_wall(far, [0.0, 0.0], s)
+                        } else {
+                            spec_wall([0.0, 0.0], far, s)
+                        }
+                    })
+                    .collect();
+                assert_tiles(&walls, &specs, "Y");
+                let polys = layout(&walls, &specs).polys;
+                for (w, spec) in specs.iter().enumerate() {
+                    for k in (0..spec.layers.len()).filter(|k| !spec.layers[*k].core) {
+                        let of: Vec<&Poly> = polys
+                            .iter()
+                            .filter(|p| (p.wall, p.layer) == (w, k))
+                            .collect();
+                        // A finish that turns the corner may touch the rest in one point.
+                        let meet = |a: &Poly, b: &Poly| {
+                            a.points
+                                .iter()
+                                .any(|p| b.points.iter().any(|q| near(*p, *q)))
+                                || combine(&a.points, &b.points, BooleanOp::Union)
+                                    .is_some_and(|u| u.len() == 1)
+                        };
+                        for (n, a) in of.iter().enumerate() {
+                            assert!(
+                                of.len() == 1
+                                    || of.iter().enumerate().any(|(m, b)| m != n && meet(a, b)),
+                                "{angles:?} drawn {mask:b}: wall {w} layer {k}: {:?}",
+                                a.points
+                            );
+                        }
                     }
                 }
             }

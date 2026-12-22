@@ -32,6 +32,7 @@ ab-cmd-object-select-description = Nesneleri seçer; bir seviye çizgisi, katın
 ab-cmd-property-set-label = Özelliği değiştir
 ab-cmd-property-set-description = Mekânsal yapıdaki nesnelerin bir alanını değiştirir; Özellikler panelinin komutudur.
 
+ab-cmd-storey-has-stair = Kat silinemez, çünkü "{ $name }" merdiveni bu kata çıkıyor. Önce merdiveni silin ya da üst seviyesini değiştirin.
 ab-cmd-storey-has-walls = Kat silinemez, çünkü üzerinde duvar ya da döşeme var (adet: { $count }). Önce onları silin.
 ab-cmd-wall-end-same = Bitiş noktası başlangıç noktasıyla aynı. Duvarın bir uzunluğu olmalı.
 ab-cmd-wall-create-label = Duvar
