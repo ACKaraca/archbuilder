@@ -21,10 +21,12 @@ use crate::provider::Tool;
 
 mod furnish;
 mod layout;
+mod openings;
 mod orphans;
 mod plan;
 mod rooms;
 mod slide;
+mod storeys;
 mod uses;
 mod walls;
 
@@ -39,6 +41,8 @@ pub(super) fn tools() -> Vec<Tool> {
         plan::tools(),
         rooms::tools(),
         walls::tools(),
+        openings::tools(),
+        storeys::tools(),
         furnish::tools(),
     ]
     .concat()
@@ -64,6 +68,7 @@ struct Size {
     area: f64,
     /// The smaller side of the rectangle around it.
     width: f64,
+    storey: ObjectId,
 }
 
 /// What an answer says about a room.
@@ -98,6 +103,7 @@ fn sizes(snapshot: &Snapshot) -> BTreeMap<ObjectId, Size> {
                     name: entry.room.name.clone(),
                     area: entry.area().unwrap_or(0.0),
                     width: (high[0] - low[0]).min(high[1] - low[1]).max(0.0),
+                    storey: storey.id,
                 },
             );
         }
@@ -122,6 +128,10 @@ impl Toolbox<'_> {
             "connect_rooms" => self.connect_rooms(input),
             "move_wall" => self.move_wall(input),
             "change_walls" => self.change_walls(input),
+            "edit_openings" => self.edit_openings(input),
+            "add_storey" => self.add_storey(input),
+            "remove_storey" => self.remove_storey(input),
+            "set_storey_height" => self.set_storey_height(input),
             "furnish_rooms" => self.furnish_rooms(input),
             _ => return None,
         })
@@ -189,7 +199,7 @@ impl Toolbox<'_> {
     ) -> Answer {
         let base = self.workspace.snapshot();
         let calls = self.workspace.calls.len();
-        let old = sizes(&base);
+        let mut old = sizes(&base);
         let mut answer = self.attempt(|t| {
             let mut answer = work(t)?;
             let dropped = t.drop_orphans(&base);
@@ -207,7 +217,10 @@ impl Toolbox<'_> {
             Ok(answer)
         })?;
         let after = self.workspace.snapshot();
-        let new = sizes(&after);
+        let mut new = sizes(&after);
+        // The rooms of a storey that is new or gone say nothing by themselves.
+        old.retain(|_, s| spatial::get(&after, s.storey).is_some());
+        new.retain(|_, s| spatial::get(&base, s.storey).is_some());
         let (rooms, small) = self.compare(&old, &new);
         if !rooms.is_empty() {
             if rooms.len() > LISTED {

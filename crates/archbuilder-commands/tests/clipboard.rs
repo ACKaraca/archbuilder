@@ -181,6 +181,22 @@ fn a_railing_by_path_pastes_moved_and_a_hosted_one_only_with_its_host() {
 }
 
 #[test]
+fn a_wall_takes_its_opening_in_a_paste() {
+    let env = Env::new();
+    let wall = json!({"start": [0.0, 0.0], "end": [4.0, 0.0]});
+    let wall = env.run("archbuilder.wall.create", wall).unwrap().value["wall"].clone();
+    env.run(
+        "archbuilder.opening.place",
+        json!({"wall": wall, "distance": 1.5}),
+    )
+    .unwrap();
+    let made = env.paste(&[wall.as_str().unwrap().parse().unwrap()]);
+    let s = env.snapshot();
+    let kinds: Vec<String> = made.iter().map(|id| kind(&s, *id)).collect();
+    assert_eq!(kinds, [WALL, archbuilder_model::types::WALL_OPENING]);
+}
+
+#[test]
 fn a_stair_takes_its_hosted_railings_in_a_paste_and_in_a_copy() {
     let env = Env::new();
     let made = env

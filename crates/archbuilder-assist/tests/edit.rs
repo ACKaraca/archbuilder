@@ -13,6 +13,8 @@ use arc_doc::{Document, DocumentConfig, Snapshot};
 use archbuilder_assist::agent::design::from_brief;
 use archbuilder_assist::agent::sentence::brief_from_text;
 use archbuilder_assist::agent::{ApplyOptions, Outcome, Reach, Task, apply, run_tools};
+use archbuilder_model::insert::Insert;
+use archbuilder_model::wall::Wall;
 use archbuilder_model::{annotation, room, spatial, types};
 use serde_json::{Value, json};
 
@@ -446,5 +448,127 @@ fn a_deleted_window_takes_its_tag_and_its_place_in_a_chain_along() {
     assert!(
         answers[1].is_ok() && outcome.proposal.is_none(),
         "{answers:?}"
+    );
+}
+
+fn elevations(m: &Model) -> Vec<(String, f64)> {
+    let snapshot = m.document.snapshot();
+    let mut out: Vec<(String, f64)> = spatial::objects(&snapshot, types::STOREY)
+        .iter()
+        .map(|s| {
+            let name = types::text(&s.values, 0).unwrap().to_owned();
+            (name, spatial::storey_elevation(&snapshot, s))
+        })
+        .collect();
+    out.sort_by(|a, b| a.1.total_cmp(&b.1));
+    out
+}
+
+#[test]
+fn openings_change_where_they_fit() {
+    let m = Model::house();
+    let widths = |m: &Model| -> Vec<f64> {
+        let snapshot = m.document.snapshot();
+        spatial::objects(&snapshot, types::WINDOW)
+            .iter()
+            .map(|o| Insert::of(&snapshot, o).unwrap().width)
+            .collect()
+    };
+    let before = widths(&m);
+    let answer = m.edit(
+        "edit_openings",
+        json!({ "action": "change", "side": "south", "width": 1.8 }),
+    );
+    let changed = answer["openings"].as_array().unwrap().len();
+    let wide = |list: &[f64]| list.iter().filter(|w| (**w - 1.8).abs() < 1e-6).count();
+    assert_eq!(wide(&widths(&m)), wide(&before) + changed);
+    // The window of the small WC cannot be that wide, and the answer says so.
+    assert!(
+        answer["left_out"][0].as_str().unwrap().contains("room for"),
+        "{answer:#}"
+    );
+
+    let m = Model::drawn();
+    m.edit(
+        "edit_openings",
+        json!({ "action": "add", "rooms": ["Bathroom"], "side": "east", "count": 2 }),
+    );
+    assert_eq!(m.count(types::WINDOW), 5);
+    m.edit(
+        "edit_openings",
+        json!({ "action": "change", "storey": "Ground Floor", "sill": 1.0, "operation": "fixed" }),
+    );
+    let answer = m.edit(
+        "edit_openings",
+        json!({ "action": "remove", "kind": "door", "rooms": ["Bedroom"] }),
+    );
+    assert_eq!(answer["rooms_without_a_door_now"], json!(["Bedroom 104"]));
+    for (input, reason) in [
+        (json!({ "action": "change", "width": 1 }), "say which"),
+        (
+            json!({ "action": "change", "side": "west", "width": 1 }),
+            "there is no window",
+        ),
+        (
+            json!({ "action": "change", "openings": ["Window 1"], "height": 2.9 }),
+            "3 m high",
+        ),
+        (
+            json!({ "action": "add", "rooms": ["Hall"], "side": "east" }),
+            "no outer wall",
+        ),
+    ] {
+        let said = m.refused("edit_openings", input.clone());
+        assert!(said.contains(reason), "{input}: {said}");
+    }
+}
+
+#[test]
+fn a_storey_is_copied_on_top_raised_and_removed() {
+    let m = Model::apartments();
+    let (rooms, stairs) = (m.count(types::ROOM), m.count(types::STAIR));
+    m.edit("add_storey", json!({ "copy_of": "Floor 1" }));
+    let names: Vec<String> = elevations(&m).into_iter().map(|(n, _)| n).collect();
+    assert_eq!(names, ["Ground floor", "Floor 1", "Floor 2", "Roof"]);
+    near(elevations(&m)[3].1, 9.0);
+    assert_eq!(m.count(types::STAIR), stairs + 1);
+    near(m.area("204"), m.area("304"));
+
+    m.edit(
+        "set_storey_height",
+        json!({ "storey": "Floor 1", "height": 3.5 }),
+    );
+    near(elevations(&m)[3].1, 9.5);
+    let snapshot = m.document.snapshot();
+    let first = spatial::objects(&snapshot, types::STOREY)
+        .into_iter()
+        .find(|s| types::text(&s.values, 0) == Some("Floor 1"))
+        .unwrap();
+    for wall in spatial::walls(&snapshot, first.id) {
+        near(Wall::of(&snapshot, &wall).unwrap().height, 3.5);
+    }
+
+    m.edit("remove_storey", json!({ "storey": "Floor 1" }));
+    near(elevations(&m)[2].1, 6.0);
+    assert_eq!(m.count(types::ROOM), rooms);
+    assert_eq!(m.count(types::STAIR), stairs);
+    m.edit("remove_storey", json!({ "storey": "Floor 2" }));
+    assert_eq!(m.count(types::STAIR), 0);
+    let said = m.refused("remove_storey", json!({ "storey": "Ground floor" }));
+    assert!(said.contains("lowest"), "{said}");
+}
+
+#[test]
+fn a_drawn_house_gets_a_storey_under_its_roof() {
+    let m = Model::drawn();
+    m.edit("add_storey", json!({ "copy_of": "Ground Floor" }));
+    let snapshot = m.document.snapshot();
+    let roof = &spatial::objects(&snapshot, types::ROOF)[0];
+    let on = spatial::get(&snapshot, roof.header.owner.unwrap()).unwrap();
+    near(spatial::storey_elevation(&snapshot, &on), 3.0);
+    // The entrance of the ground floor is a window upstairs.
+    assert_eq!(
+        (m.count(types::DOOR), m.count(types::WINDOW)),
+        (5 + 4, 3 + 4)
     );
 }
