@@ -207,6 +207,30 @@ pub struct Placed {
     pub detail: usize,
 }
 
+/// The sheet set named `name`, and the sheets it still has, in its order.
+#[must_use]
+pub fn set_of(snapshot: &Snapshot, name: &str) -> Option<(ObjectId, Vec<ObjectId>)> {
+    let set = spatial::objects(snapshot, crate::types::SHEET_SET)
+        .into_iter()
+        .find(|o| {
+            crate::types::text(&o.values, 0).is_some_and(|n| crate::names::same(n, name.trim()))
+        })?;
+    let members = match set.values.get(1) {
+        Some(Some(Value::List(items))) => items
+            .iter()
+            .filter_map(|item| match item {
+                Value::Record(fields) => match fields.first() {
+                    Some(Some(Value::Reference(id))) => Some(*id),
+                    _ => None,
+                },
+                _ => None,
+            })
+            .collect(),
+        _ => Vec::new(),
+    };
+    Some((set.id, members))
+}
+
 /// Every sheet of the document in number order (by the folded number, then by identifier).
 #[must_use]
 pub fn sheets(snapshot: &Snapshot) -> Vec<Arc<Object>> {
@@ -284,6 +308,8 @@ pub enum ItemKind {
     NorthArrow,
     /// A graphic scale that measures true length at the scale of a viewport.
     ScaleBar,
+    /// The single-line diagram of the panels and their circuits.
+    SingleLine,
 }
 
 impl ItemKind {
@@ -294,15 +320,21 @@ impl ItemKind {
             Self::Schedule => "schedule",
             Self::NorthArrow => "north_arrow",
             Self::ScaleBar => "scale_bar",
+            Self::SingleLine => "single_line",
         }
     }
 
     /// The kind stored as `name`.
     #[must_use]
     pub fn of_name(name: &str) -> Option<Self> {
-        [Self::Schedule, Self::NorthArrow, Self::ScaleBar]
-            .into_iter()
-            .find(|k| k.name() == name)
+        [
+            Self::Schedule,
+            Self::NorthArrow,
+            Self::ScaleBar,
+            Self::SingleLine,
+        ]
+        .into_iter()
+        .find(|k| k.name() == name)
     }
 }
 
@@ -398,7 +430,7 @@ pub(crate) fn item_problem(snapshot: &Snapshot, object: &Object) -> Option<Error
     let item = Item::from_values(&object.values)?;
     let ok = match item.kind {
         ItemKind::Schedule => item.schedule.is_some(),
-        ItemKind::NorthArrow => true,
+        ItemKind::NorthArrow | ItemKind::SingleLine => true,
         ItemKind::ScaleBar => item
             .viewport
             .and_then(|v| spatial::get(snapshot, v))

@@ -627,3 +627,64 @@ fn a_sheet_lists_the_revisions_it_has_clouds_of_and_an_issued_one_is_locked() {
     );
     assert!(refused.is_err());
 }
+
+#[test]
+fn many_sheets_are_made_at_once_and_a_set_publishes_its_own() {
+    let (env, _) = plan_set();
+    env.run(
+        "archbuilder.sheet.create_many",
+        json!({"sheets": [{"number": "A-102", "name": "Kesitler"}, {"number": "A-103"}]}),
+    );
+    env.run(
+        "archbuilder.sheet_set.save",
+        json!({"name": "Ruhsat", "sheets": ["A-103", "A-101"]}),
+    );
+    let snapshot = env.document.snapshot();
+    let (_, members) = sheet::set_of(&snapshot, "ruhsat").unwrap();
+    assert_eq!(members.len(), 2);
+    let snapshot = env.document.snapshot();
+    let options = PublishOptions {
+        sheets: Some(sheet::set_of(&snapshot, "Ruhsat").unwrap().1),
+        ..PublishOptions::default()
+    };
+    let published = publish_pdf(&snapshot, &options).unwrap();
+    assert_eq!(published.sheets, ["A-103", "A-101"]);
+}
+
+#[test]
+fn a_viewport_aligns_with_the_same_plan_on_another_sheet() {
+    let (env, view) = plan_set();
+    let part = env.run(
+        "archbuilder.view.create_dependent",
+        json!({"view": view.to_string()}),
+    )["view"]
+        .clone();
+    let sheet_two =
+        env.run("archbuilder.sheet.create", json!({"number": "A-102"}))["sheet"].clone();
+    let moved = env.run(
+        "archbuilder.sheet.place_view",
+        json!({"sheet": sheet_two, "view": part, "x": 100.0, "y": 100.0}),
+    )["viewport"]
+        .clone();
+    let viewports = |id: &Json| {
+        let snapshot = env.document.snapshot();
+        let object = spatial::get(&snapshot, id.as_str().unwrap().parse().unwrap()).unwrap();
+        let value = sheet::Viewport::from_values(&object.values).unwrap();
+        (value.x, value.y)
+    };
+    let first = sheet::sheets(&env.document.snapshot())[0].id;
+    let fixed = sheet::viewports(&env.document.snapshot(), first)[0]
+        .object
+        .id;
+    let fixed = json!(fixed.to_string());
+    env.run(
+        "archbuilder.sheet.align_view",
+        json!({"viewport": moved, "with": fixed}),
+    );
+    // The same view drawn the same way lands on the same place of the paper.
+    let (a, b) = (viewports(&moved), viewports(&fixed));
+    assert!(
+        (a.0 - b.0).abs() < 1.0e-6 && (a.1 - b.1).abs() < 1.0e-6,
+        "{a:?} {b:?}"
+    );
+}
