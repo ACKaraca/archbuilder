@@ -132,6 +132,7 @@ impl House {
             reach,
             language: "en",
             seed: 11,
+            earlier: None,
         };
         let outcome = agent
             .run(&mut conversation, &task, &Cancel::new(), &mut |_| {})
@@ -574,6 +575,7 @@ fn a_conversation_goes_on_and_only_grows() {
             reach: Reach::default(),
             language: "en",
             seed: 1,
+            earlier: None,
         };
         agent.run(conversation, &task, &Cancel::new(), &mut |e| events.push(e))
     };
@@ -606,6 +608,7 @@ fn a_conversation_goes_on_and_only_grows() {
         reach: Reach::default(),
         language: "en",
         seed: 1,
+        earlier: None,
     };
     let error = agent
         .run(&mut conversation, &task, &cancel, &mut |_| {})

@@ -12,7 +12,9 @@ use schemars::JsonSchema;
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
 
-use super::layout::{Edge, Layout, P, Region, Side, bounds, dot, inside, plus, sub};
+use super::layout::{
+    Edge, Layout, P, Region, Side, axis, bounds, dot, inside, local, plus, sub, world,
+};
 use super::uses;
 use crate::agent::Answer;
 use crate::agent::tools::{Toolbox, read, tool};
@@ -69,8 +71,24 @@ fn against(polygon: &[P], (low, high): (P, P)) -> [bool; 4] {
     .map(|p| !inside(polygon, p))
 }
 
-fn outline(snapshot: &Snapshot, component: &Component) -> (P, P) {
-    bounds(&loaded::outline(snapshot, component))
+/// The rectangle a piece covers, turned as the piece is.
+pub(super) fn footprint(snapshot: &Snapshot, component: &Component) -> Vec<P> {
+    let straight = Component {
+        origin: [0.0; 2],
+        rotation: 0.0,
+        ..component.clone()
+    };
+    let (sin, cos) = component.rotation.sin_cos();
+    loaded::outline(snapshot, &straight)
+        .iter()
+        .map(|p| plus(component.origin, world(*p, [cos, sin]), 1.0))
+        .collect()
+}
+
+/// The rectangle around a piece along the axis `u` of its room.
+fn outline(snapshot: &Snapshot, component: &Component, u: P) -> (P, P) {
+    let points = footprint(snapshot, component);
+    bounds(&points.iter().map(|p| local(*p, u)).collect::<Vec<_>>())
 }
 
 /// Whether the component is furniture, sanitary ware or a kitchen unit of the library.
@@ -92,17 +110,18 @@ fn rect_of((low, high): (P, P)) -> Rect {
     Rect::new(mm(low[0]), mm(low[1]), mm(high[0]), mm(high[1]))
 }
 
-/// The largest rectangle in a region whose edges run along x and y.
-fn clear_rect(region: &Region) -> Option<(P, P)> {
+/// The largest rectangle in a region with right angles, along its axis `u`.
+fn clear_rect(region: &Region, u: P) -> Option<(P, P)> {
     let square = region.edges.iter().all(|e| {
-        let d = e.direction();
+        let d = local(e.direction(), u);
         d[0].abs() < 1e-3 || d[1].abs() < 1e-3
     });
     if !square {
         return None;
     }
+    let polygon: Vec<P> = region.polygon.iter().map(|p| local(*p, u)).collect();
     let lines = |axis: usize| {
-        let mut out: Vec<f64> = region.polygon.iter().map(|p| p[axis]).collect();
+        let mut out: Vec<f64> = polygon.iter().map(|p| p[axis]).collect();
         out.sort_by(f64::total_cmp);
         out.dedup_by(|a, b| (*a - *b).abs() < 1e-4);
         out
@@ -110,7 +129,7 @@ fn clear_rect(region: &Region) -> Option<(P, P)> {
     let (xs, ys) = (lines(0), lines(1));
     let free = |i: usize, j: usize| {
         inside(
-            &region.polygon,
+            &polygon,
             [(xs[i] + xs[i + 1]) / 2.0, (ys[j] + ys[j + 1]) / 2.0],
         )
     };
@@ -132,22 +151,15 @@ fn clear_rect(region: &Region) -> Option<(P, P)> {
     best.map(|(_, r)| r)
 }
 
-/// The space on both sides of the doors and openings of a layout.
-fn door_space(layout: &Layout, only: impl Fn(&ObjectId) -> bool) -> Vec<(P, P)> {
+/// The space on both sides of the doors and openings of a layout, along the axis `u`.
+fn door_space(layout: &Layout, u: P, only: impl Fn(&ObjectId) -> bool) -> Vec<(P, P)> {
     layout
         .hosted
         .iter()
         .filter(|h| h.kind != "window" && only(&h.id))
         .filter_map(|h| {
-            let wall = layout.wall(h.wall)?;
-            let u = wall.tangent_at(h.item.distance);
-            let n = [-u[1], u[0]];
-            let half = h.item.width / 2.0 + 0.05;
-            let reach = geom::meters(DOOR);
-            Some(bounds(&[
-                plus(plus(h.at, u, half), n, reach),
-                plus(plus(h.at, u, -half), n, -reach),
-            ]))
+            let floor = layout.door_floor(h, geom::meters(DOOR))?;
+            Some(bounds(&floor.map(|p| local(p, u))))
         })
         .collect()
 }
@@ -157,7 +169,7 @@ fn overlap(a: (P, P), b: (P, P), slack: f64) -> bool {
 }
 
 /// The sides of the clear space with a window or without a wall behind.
-fn outer(layout: &Layout, at: usize, (low, high): (P, P)) -> BTreeSet<geom::Side> {
+fn outer(layout: &Layout, at: usize, (low, high): (P, P), u: P) -> BTreeSet<geom::Side> {
     let region = &layout.regions[at];
     let middle = [(low[0] + high[0]) / 2.0, (low[1] + high[1]) / 2.0];
     let on = |side: Side, edge: &&Edge| {
@@ -169,7 +181,8 @@ fn outer(layout: &Layout, at: usize, (low, high): (P, P)) -> BTreeSet<geom::Side
                 if side == Side::North { high[1] } else { low[1] },
             ]
         };
-        edge.side() == side && dot(sub(edge.a, face), side.direction()).abs() < 1e-3
+        Side::of(local(edge.outward(), u)) == side
+            && dot(sub(local(edge.a, u), face), side.direction()).abs() < 1e-3
     };
     Side::ALL
         .into_iter()
@@ -209,7 +222,7 @@ impl Toolbox<'_> {
             let Some(component) = Component::of(&object) else {
                 continue;
             };
-            let (low, high) = outline(&snapshot, &component);
+            let (low, high) = outline(&snapshot, &component, [1.0, 0.0]);
             let middle = [(low[0] + high[0]) / 2.0, (low[1] + high[1]) / 2.0];
             let room = layout
                 .regions
@@ -240,11 +253,14 @@ impl Toolbox<'_> {
     ) -> Result<Vec<String>, String> {
         let snapshot = self.workspace.snapshot();
         let layout = self.layout(storey);
-        let doors = door_space(&layout, |id| !before.doors.contains(id));
         let mut out = Vec::new();
         for (at, region) in layout.regions.iter().enumerate() {
             let Some(room) = &region.room else { continue };
-            let shape = before.shapes.get(&room.id);
+            let u = axis(&region.polygon);
+            let own = |p: &[P]| -> Vec<P> { p.iter().map(|p| local(*p, u)).collect() };
+            let polygon = own(&region.polygon);
+            let doors = door_space(&layout, u, |id| !before.doors.contains(id));
+            let shape = before.shapes.get(&room.id).map(|s| own(s));
             let mut hit = Vec::new();
             let mut alone = false;
             for (id, _) in before.pieces.iter().filter(|(_, r)| **r == room.id) {
@@ -254,22 +270,22 @@ impl Toolbox<'_> {
                 else {
                     continue;
                 };
-                let (low, high) = outline(&snapshot, &component);
+                let (low, high) = outline(&snapshot, &component, u);
                 let corners = [
                     [low[0] + SLACK, low[1] + SLACK],
                     [high[0] - SLACK, low[1] + SLACK],
                     [high[0] - SLACK, high[1] - SLACK],
                     [low[0] + SLACK, high[1] - SLACK],
                 ];
-                if corners.iter().any(|c| !inside(&region.polygon, *c))
+                if corners.iter().any(|c| !inside(&polygon, *c))
                     || doors.iter().any(|d| overlap(*d, (low, high), SLACK))
                 {
                     hit.push((*id, is_furniture(&snapshot, &component)));
                 }
                 // A piece that stood against a wall that is gone.
                 alone = alone
-                    || shape.is_some_and(|old| {
-                        let now = against(&region.polygon, (low, high));
+                    || shape.as_ref().is_some_and(|old| {
+                        let now = against(&polygon, (low, high));
                         let was = against(old, (low, high));
                         was.iter().zip(now).any(|(was, now)| *was && !now)
                     }) && is_furniture(&snapshot, &component);
@@ -308,15 +324,16 @@ impl Toolbox<'_> {
         before: &Contents,
     ) -> Result<Option<usize>, String> {
         let region = &layout.regions[at];
-        let Some(clear) = clear_rect(region) else {
+        let u = axis(&region.polygon);
+        let Some(clear) = clear_rect(region, u) else {
             return Ok(None);
         };
         self.empty(region, before)?;
-        let free: Vec<Rect> = door_space(layout, |_| true)
+        let free: Vec<Rect> = door_space(layout, u, |_| true)
             .into_iter()
             .map(rect_of)
             .collect();
-        let pieces = furniture::of_room(rect_of(clear), outer(layout, at, clear), free, use_);
+        let pieces = furniture::of_room(rect_of(clear), outer(layout, at, clear, u), free, use_);
         if pieces.is_empty() {
             return Ok(Some(0));
         }
@@ -333,7 +350,7 @@ impl Toolbox<'_> {
                 .find(|f| f["key"] == key)
                 .map(|f| f["types"][0]["id"].clone())
         };
-        let point = |p: [Mm; 2]| p.map(geom::meters);
+        let point = |p: [Mm; 2]| world(p.map(geom::meters), u);
         for piece in &pieces {
             self.act(
                 "archbuilder.component.place",
@@ -341,7 +358,7 @@ impl Toolbox<'_> {
                     "storey": layout.storey.to_string(),
                     "type": type_of(piece.family),
                     "point": point(piece.at),
-                    "rotation": f64::from(piece.turns) * std::f64::consts::FRAC_PI_2,
+                    "rotation": f64::from(piece.turns) * std::f64::consts::FRAC_PI_2 + u[1].atan2(u[0]),
                 }),
             )?;
         }

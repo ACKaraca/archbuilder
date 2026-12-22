@@ -9,14 +9,14 @@ use arc_base::{Cancel, ObjectId};
 use arc_command::{Invocation, Invoker, Permission, Registry, Session, Surface};
 use arc_doc::graph::Evaluators;
 use arc_doc::{Document, DocumentConfig, Snapshot};
-use archbuilder_assist::complete::{Finish, Part, Scene, complete};
+use archbuilder_assist::complete::{Finish, Part, Scene, complete, drawings};
 use archbuilder_assist::run::{RunOptions, run};
 use archbuilder_assist::{Brief, BuildingType, Rules, Target, emit, plan};
 use archbuilder_model::annotation::{self, Kind};
 use archbuilder_model::family::loaded::Component;
-use archbuilder_model::sheet::{self, Viewport};
+use archbuilder_model::sheet::{self, ItemKind, Viewport};
 use archbuilder_model::wall::Wall;
-use archbuilder_model::{drawing, spatial, topo, types, view};
+use archbuilder_model::{drawing, sheet_layout, spatial, topo, types, view};
 use serde_json::{Value, json};
 
 const PARTS: [Part; 2] = [Part::Site, Part::Drawings];
@@ -162,6 +162,23 @@ impl Env {
                 "an empty sheet"
             );
         }
+        // Lists stand beside each other, inside the frame.
+        for s in sheet::sheets(&snapshot) {
+            let paper = sheet::Sheet::from_values(&s.values).unwrap();
+            let frame = sheet_layout::frame(paper.width, paper.height);
+            let lists: Vec<[f64; 4]> = sheet::items(&snapshot, s.id)
+                .iter()
+                .filter(|(_, i)| i.kind == ItemKind::Schedule)
+                .map(|(_, i)| sheet_layout::extent(&snapshot, i))
+                .collect();
+            for (i, a) in lists.iter().enumerate() {
+                assert!(a[0] >= frame[0] && a[1] >= frame[1], "{a:?} {frame:?}");
+                assert!(a[2] <= frame[2] && a[3] <= frame[3], "{a:?} {frame:?}");
+                for b in &lists[..i] {
+                    assert!(a[0] >= b[2] || b[0] >= a[2], "{a:?} over {b:?}");
+                }
+            }
+        }
         let mut names = BTreeSet::new();
         for v in view::all(&snapshot) {
             let name = types::text(&v.values, 0).unwrap().to_owned();
@@ -175,6 +192,12 @@ impl Env {
             .into_iter()
             .find(|v| types::text(&v.values, 0) == Some(name))
             .unwrap()
+    }
+
+    fn has_view(&self, start: &str) -> bool {
+        view::all(&self.document.snapshot())
+            .iter()
+            .any(|v| types::text(&v.values, 0).is_some_and(|n| n.starts_with(start)))
     }
 
     fn width_of(&self, view: &Arc<arc_doc::Object>) -> f64 {
@@ -244,6 +267,57 @@ fn a_drawn_two_room_building_gets_a_site_and_drawings_once() {
 }
 
 #[test]
+fn no_inner_figure_of_a_house_or_an_apartment_block_runs_over_anything() {
+    for kind in [BuildingType::House, BuildingType::Apartment] {
+        let env = Env::generate(kind, |b| b.storeys = Some(3));
+        env.finish(None);
+        let snapshot = env.document.snapshot();
+        let (mut figures, mut found) = (0, Vec::new());
+        for v in view::all(&snapshot) {
+            figures += annotation::of_view(&snapshot, v.id)
+                .iter()
+                .filter(|e| e.annotation.kind == Kind::Dimension)
+                .count();
+            found.extend(drawings::clashes(&snapshot, v.id));
+        }
+        assert!(figures > 20, "{kind:?}");
+        assert!(found.is_empty(), "{kind:?} {}: {found:#?}", found.len());
+    }
+}
+
+#[test]
+fn what_stands_of_structure_and_services_gets_its_plans_once() {
+    let env = Env::generate(BuildingType::House, |_| {});
+    env.finish(None);
+    assert!(!env.has_view("Structural plan"), "nothing stands yet");
+    let storey = spatial::storeys(
+        &env.document.snapshot(),
+        spatial::buildings(&env.document.snapshot())[0].id,
+    )[0]
+    .storey
+    .id
+    .to_string();
+    env.command(
+        "archbuilder.column.create",
+        json!({"storey": storey, "at": [1.0, 1.0]}),
+    );
+    env.command(
+        "archbuilder.pipe.create",
+        json!({"storey": storey, "diameter": 0.1,
+               "points": [[1.0, 2.0, 2.5], [4.0, 2.0, 2.5]]}),
+    );
+    env.finish(None);
+    env.check();
+    assert!(env.has_view("Structural plan") && env.has_view("Mechanical plan"));
+    assert!(!env.has_view("Electrical plan"));
+    let numbers: Vec<String> = sheet::sheets(&env.document.snapshot())
+        .iter()
+        .map(|s| sheet::Sheet::from_values(&s.values).unwrap().number)
+        .collect();
+    assert!(numbers.contains(&"S-101".to_owned()) && numbers.contains(&"M-101".to_owned()));
+}
+
+#[test]
 fn a_house_keeps_the_given_site_size() {
     for site in [None, Some([22.0, 34.0])] {
         let env = Env::generate(BuildingType::House, |_| {});
@@ -276,6 +350,10 @@ fn every_kind_of_an_estate_is_drawn_and_a_plan_shows_its_own_block() {
     });
     env.finish(None);
     env.check();
+    assert!(
+        env.count(types::SCHEDULE) >= 6,
+        "a list of each kind of block"
+    );
     let site = env.view_named("Site plan");
     let ground = env.view_named("Ground floor");
     // The site plan is not marked on the plan it was made from.

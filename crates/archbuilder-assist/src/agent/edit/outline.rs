@@ -4,7 +4,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use arc_base::ObjectId;
 use arc_doc::Snapshot;
-use archbuilder_model::family::loaded::{self, Component};
+use archbuilder_model::family::loaded::Component;
 use archbuilder_model::floor::{self, Face, Floor};
 use archbuilder_model::railing::Railing;
 use archbuilder_model::roof::Roof;
@@ -13,6 +13,7 @@ use schemars::JsonSchema;
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
 
+use super::furnish::footprint;
 use super::layout::{Layout, P, Side, dot, plus, sub, unit};
 use super::roof::footprints;
 use super::round;
@@ -103,7 +104,7 @@ fn shape(snapshot: &Snapshot, id: ObjectId) -> Option<Shape> {
             )
         }
         types::COLUMN => Shape::Block(vec![structural::Column::from_values(values)?.at]),
-        types::COMPONENT => Shape::Block(loaded::outline(snapshot, &Component::of(&object)?)),
+        types::COMPONENT => Shape::Block(footprint(snapshot, &Component::of(&object)?)),
         types::STAIR => Shape::Block(stair::Placed::of(snapshot, &object)?.outline()),
         types::RAMP => Shape::Block(ramp::Placed::of(snapshot, &object)?.outline()),
         _ => return None,
@@ -166,10 +167,13 @@ impl Toolbox<'_> {
         for front in &fronts {
             let storey = front.layout.storey;
             let contents = self.contents(storey);
+            let mut homeless = Vec::new();
             for (at, run) in &front.sides {
                 self.may_slide(&front.layout, *at, run, by, true)?;
                 if by < 0.0 {
-                    for note in self.carry_openings(&front.layout, run, by)? {
+                    let (moved, doors) = self.carry_openings(&front.layout, run, by)?;
+                    homeless.extend(doors);
+                    for note in moved {
                         if !notes.contains(&note) {
                             notes.push(note);
                         }
@@ -180,6 +184,7 @@ impl Toolbox<'_> {
             for (at, run) in &front.sides {
                 self.seat_rooms(&front.layout, *at, run, by)?;
             }
+            notes.extend(self.rehang(storey, homeless)?);
             notes.extend(self.refit(storey, &contents)?);
         }
 
@@ -243,7 +248,7 @@ impl Toolbox<'_> {
                         .edges
                         .iter()
                         .any(|e| layout.across(at, e).iter().any(|a| a.region.is_none()));
-                    if !outer || dot(n, side.direction()) < 0.75 {
+                    if !outer || Side::of(n) != side {
                         continue;
                     }
                     let out = run

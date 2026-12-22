@@ -7,7 +7,7 @@ use archbuilder_model::wall::Wall;
 use archbuilder_model::{elevator, opening, room, spatial, stair, structural, types};
 use serde_json::json;
 
-use super::layout::{Edge, Layout, P, Region, Side, bounds, dot, inside, length, plus, sub, unit};
+use super::layout::{Edge, Layout, P, Region, Side, dot, extents, inside, length, plus, sub, unit};
 use super::{id_of, round};
 use crate::agent::tools::Toolbox;
 
@@ -17,16 +17,45 @@ const KEEP: f64 = 0.5;
 const CLEAR: f64 = 0.1;
 /// Half the space a column takes.
 const COLUMN: f64 = 0.15;
+/// How deep the free floor at the foot and at the top of a stair is.
+const FOOT: f64 = 0.8;
+/// How the free floor beside a stair is called.
+const FLOOR: &str = "the floor";
 /// Walls within this distance of a line of a side are part of it: they differ in thickness.
 pub(super) const ONE_LINE: f64 = 0.35;
+
+/// Something no wall can move over.
+pub(super) struct Obstacle {
+    pub(super) name: String,
+    /// Its outline.
+    pub(super) points: Vec<P>,
+    /// Whether nobody can walk there: not the free floor beside a stair.
+    pub(super) solid: bool,
+}
+
+impl Obstacle {
+    pub(super) fn refusal(&self) -> String {
+        let verb = if self.solid { "stands" } else { "is" };
+        format!("{} {verb} where the wall would go", self.name)
+    }
+}
+
+/// A door that lost its place in its wall, with the rooms it joins.
+pub(super) struct Homeless {
+    name: String,
+    width: f64,
+    kind: Option<ObjectId>,
+    rooms: [Option<ObjectId>; 2],
+    opening: bool,
+}
 
 /// A straight side of a region: edges one after the other on one line.
 #[derive(Debug, Clone)]
 pub(super) struct Run {
     pub(super) edges: Vec<Edge>,
-    /// The walls at its start and its end.
-    pub(super) before: ObjectId,
-    pub(super) after: ObjectId,
+    /// The walls at its start and its end; none where it is cut out of a longer side.
+    pub(super) before: Option<ObjectId>,
+    pub(super) after: Option<ObjectId>,
 }
 
 impl Run {
@@ -34,8 +63,41 @@ impl Run {
         self.edges.iter().map(Edge::length).sum()
     }
 
+    /// From its start to its end, with the ends of walls between its edges.
+    pub(super) fn long(&self) -> f64 {
+        match (self.edges.first(), self.edges.last()) {
+            (Some(first), Some(last)) => dot(sub(last.b, first.a), first.direction()),
+            _ => 0.0,
+        }
+    }
+
     pub(super) fn side(&self) -> Side {
         self.edges.first().map_or(Side::North, Edge::side)
+    }
+
+    /// The stretch between two distances from its start.
+    pub(super) fn part(&self, (from, to): (f64, f64)) -> Self {
+        let Some(first) = self.edges.first() else {
+            return self.clone();
+        };
+        let (origin, u) = (first.a, first.direction());
+        let along = |p: P| dot(sub(p, origin), u);
+        let end = self.edges.last().map_or(0.0, |e| along(e.b));
+        let edges = self
+            .edges
+            .iter()
+            .filter(|e| along(e.b) > from + 1e-6 && along(e.a) < to - 1e-6)
+            .map(|e| Edge {
+                a: plus(e.a, u, (from - along(e.a)).max(0.0)),
+                b: plus(e.b, u, (to - along(e.b)).min(0.0)),
+                ..*e
+            })
+            .collect();
+        Self {
+            edges,
+            before: self.before.filter(|_| from < 1e-6),
+            after: self.after.filter(|_| to > end - 1e-6),
+        }
     }
 
     /// The walls, each once.
@@ -68,8 +130,8 @@ pub(super) fn runs(region: &Region) -> Vec<Run> {
     (0..count)
         .filter_map(|k| {
             Some(Run {
-                before: out[(k + count - 1) % count].last()?.wall,
-                after: out[(k + 1) % count].first()?.wall,
+                before: Some(out[(k + count - 1) % count].last()?.wall),
+                after: Some(out[(k + 1) % count].first()?.wall),
                 edges: out[k].clone(),
             })
         })
@@ -172,23 +234,56 @@ impl Toolbox<'_> {
         Ok(piece)
     }
 
-    /// What stands on a storey that no wall can move over: stairs, elevators, shafts, columns.
-    pub(super) fn obstacles(&self, storey: ObjectId) -> Vec<(String, P, P)> {
+    /// What stands on a storey that no wall can move over: stairs with the floor in front of
+    /// them and the openings above them, elevators, shafts, columns.
+    pub(super) fn obstacles(&self, storey: ObjectId) -> Vec<Obstacle> {
         let snapshot = self.workspace.snapshot();
         let Some(object) = spatial::get(&snapshot, storey) else {
             return Vec::new();
         };
         let level = spatial::storey_elevation(&snapshot, &object);
         let mut out = Vec::new();
-        let mut add = |id: ObjectId, points: &[P]| {
+        let mut add = |name: String, points: Vec<P>| {
             if !points.is_empty() {
-                let (low, high) = bounds(points);
-                out.push((self.name_of(id), low, high));
+                let solid = !name.starts_with(FLOOR);
+                out.push(Obstacle {
+                    name,
+                    points,
+                    solid,
+                });
             }
         };
-        for stair in spatial::children(&snapshot, types::STAIR, storey) {
-            if let Some(placed) = stair::Placed::of(&snapshot, &stair) {
-                add(stair.id, &placed.outline());
+        // The floor a person needs before the first step or after the last one.
+        let floor = |at: P, d: P, width: f64| {
+            let across = [-d[1] * width / 2.0, d[0] * width / 2.0];
+            [(1.0, 0.0), (1.0, FOOT), (-1.0, FOOT), (-1.0, 0.0)]
+                .map(|(k, far)| plus(plus(at, across, k), d, far))
+                .to_vec()
+        };
+        for stair in spatial::objects(&snapshot, types::STAIR) {
+            let Some(placed) = stair::Placed::of(&snapshot, &stair) else {
+                continue;
+            };
+            let name = self.name_of(stair.id);
+            let here = stair.header.owner == Some(storey);
+            let Ok(run) = &placed.layout else {
+                if here {
+                    add(name, placed.outline());
+                }
+                continue;
+            };
+            if here {
+                add(name.clone(), run.footprint());
+                if let Some(first) = run.runs.first() {
+                    let back = [-first.dir[0], -first.dir[1]];
+                    let foot = floor(first.start, back, placed.stair.width);
+                    add(format!("{FLOOR} in front of {name}"), foot);
+                }
+            } else if (placed.base + run.height - level).abs() < 0.1 {
+                let (at, d) = run.arrival();
+                add(format!("the opening above {name}"), run.opening());
+                let head = floor(at, d, placed.stair.width);
+                add(format!("{FLOOR} at the top of {name}"), head);
             }
         }
         for span in elevator::spans(&snapshot)
@@ -196,15 +291,21 @@ impl Toolbox<'_> {
             .chain(opening::shafts(&snapshot))
         {
             if span.z.0 < level + 0.5 && span.z.1 > level - 0.5 {
-                add(span.id, &span.outline);
+                add(self.name_of(span.id), span.outline);
             }
         }
         for column in spatial::children(&snapshot, types::COLUMN, storey) {
             if let Some(c) = structural::Column::from_values(&column.values) {
                 let [x, y] = c.at;
+                let k = COLUMN;
                 add(
-                    column.id,
-                    &[[x - COLUMN, y - COLUMN], [x + COLUMN, y + COLUMN]],
+                    self.name_of(column.id),
+                    vec![
+                        [x - k, y - k],
+                        [x + k, y - k],
+                        [x + k, y + k],
+                        [x - k, y + k],
+                    ],
                 );
             }
         }
@@ -273,7 +374,7 @@ impl Toolbox<'_> {
     ) -> Result<(), String> {
         self.room_to_move(layout, at, run, by, whole)?;
         let u = run.edges.first().map_or([1.0, 0.0], Edge::direction);
-        for id in [run.before, run.after] {
+        for id in [run.before, run.after].into_iter().flatten() {
             if dot(direction(straight(layout, id)?), u).abs() > 1e-3 {
                 return Err(format!(
                     "{} does not meet the wall that would move at a right angle",
@@ -299,19 +400,26 @@ impl Toolbox<'_> {
         };
         let (u, n) = (first.direction(), first.outward());
         self.may_slide(layout, at, run, by, false)?;
-        let notes = self.carry_openings(layout, run, by)?;
+        let (mut notes, homeless) = self.carry_openings(layout, run, by)?;
         // The corners on the baseline of the walls that move, and the walls that go on there.
-        let corner = |edge: &Edge, at: ObjectId| -> Result<P, String> {
+        let corner = |edge: &Edge, end: P, at: Option<ObjectId>| -> Result<P, String> {
             let wall = straight(layout, edge.wall)?;
-            Ok(plus(
-                wall.start,
-                direction(wall),
-                meets(layout, edge.wall, at)?,
-            ))
+            let d = direction(wall);
+            let t = match at {
+                Some(at) => meets(layout, edge.wall, at)?,
+                None => dot(sub(end, wall.start), d),
+            };
+            Ok(plus(wall.start, d, t))
         };
         let corners = [
-            (corner(first, run.before)?, run.before),
-            (corner(last, run.after)?, run.after),
+            (
+                corner(first, first.a, run.before)?,
+                run.before.unwrap_or(first.wall),
+            ),
+            (
+                corner(last, last.b, run.after)?,
+                run.after.unwrap_or(last.wall),
+            ),
         ];
         let mut pieces = run.walls();
         for (k, (point, _)) in corners.iter().enumerate() {
@@ -334,19 +442,26 @@ impl Toolbox<'_> {
             self.close_step(storey, point, plus(point, n, by), side)?;
         }
         self.seat_rooms(layout, at, run, by)?;
+        notes.extend(self.rehang(storey, homeless)?);
         Ok(notes)
     }
 
+    #[allow(
+        clippy::too_many_lines,
+        reason = "one pass over the openings: reached, moved, taken out"
+    )]
     /// Doors and windows in the walls that end at a moving side stay in their rooms: those the
-    /// side would reach move along. A door that has no other place refuses the move.
+    /// side would reach move along. A door without another place in its wall is taken out and
+    /// given back, for [`Self::rehang`] once the walls stand.
     pub(super) fn carry_openings(
         &mut self,
         layout: &Layout,
         run: &Run,
         by: f64,
-    ) -> Result<Vec<String>, String> {
+    ) -> Result<(Vec<String>, Vec<Homeless>), String> {
+        let mut homeless = Vec::new();
         let (Some(first), Some(last)) = (run.edges.first(), run.edges.last()) else {
-            return Ok(Vec::new());
+            return Ok((Vec::new(), homeless));
         };
         let (u, n) = (first.direction(), first.outward());
         let thick = run
@@ -372,7 +487,12 @@ impl Toolbox<'_> {
             .collect();
         hosted.sort_by(|a, b| (place(b.at) * by).total_cmp(&(place(a.at) * by)));
         let mut placed: Vec<(ObjectId, f64, f64)> = Vec::new();
-        for h in hosted {
+        let here = self.workspace.snapshot();
+        // Another side of the same edit may have taken one out already.
+        for h in hosted
+            .into_iter()
+            .filter(|h| spatial::get(&here, h.id).is_some())
+        {
             let (at, half) = (place(h.at), h.item.width / 2.0);
             // Beyond the wall for a side that moves outward, before it for one that moves inward.
             let (reached, to) = if by > 0.0 {
@@ -386,16 +506,16 @@ impl Toolbox<'_> {
                 placed.push((h.wall, at - half, at + half));
                 continue;
             }
+            let rooms = |p: P| -> Vec<Option<usize>> {
+                let reach = layout.wall(h.wall).map_or(0.2, |w| w.thickness) + 0.1;
+                [-half, half]
+                    .iter()
+                    .flat_map(|e| [-reach, reach].map(|r| plus(plus(p, n, *e), u, r)))
+                    .map(|q| layout.regions.iter().position(|r| inside(&r.polygon, q)))
+                    .collect()
+            };
             let same = |to: f64| {
                 let p = plus(h.at, n, to - at);
-                let rooms = |p: P| -> Vec<Option<usize>> {
-                    let reach = layout.wall(h.wall).map_or(0.2, |w| w.thickness) + 0.1;
-                    [-half, half]
-                        .iter()
-                        .flat_map(|e| [-reach, reach].map(|r| plus(plus(p, n, *e), u, r)))
-                        .map(|q| layout.regions.iter().position(|r| inside(&r.polygon, q)))
-                        .collect()
-                };
                 let free = placed
                     .iter()
                     .chain(
@@ -414,20 +534,78 @@ impl Toolbox<'_> {
                     });
                 free && rooms(p) == rooms(h.at)
             };
-            if same(to) {
+            // The nearest place beyond the side, between the other doors of the wall.
+            let next = (0..80)
+                .map(|k| to + f64::from(k) * 0.05 * by.signum())
+                .find(|to| same(*to));
+            if let Some(to) = next {
                 let wall = straight(layout, h.wall)?;
                 let step = (to - at) * dot(direction(wall), n);
                 self.set(&[h.id], "distance", json!(h.item.distance + step))?;
                 notes.push(format!("{} moved {} m", h.name, round((to - at).abs())));
                 placed.push((h.wall, to - half, to + half));
             } else if h.kind != "window" {
+                let on = rooms(h.at);
+                let room = |k: usize| -> Option<ObjectId> {
+                    Some(layout.regions[on[k]?].room.as_ref()?.id)
+                };
+                let snapshot = self.workspace.snapshot();
+                homeless.push(Homeless {
+                    name: h.name.clone(),
+                    width: h.item.width,
+                    kind: spatial::get(&snapshot, h.id)
+                        .and_then(|o| {
+                            archbuilder_model::element_type::type_of_object(&snapshot, &o)
+                        })
+                        .map(|(_, t)| t.id),
+                    rooms: [room(0), room(1)],
+                    opening: h.kind == "opening",
+                });
+                self.erase(vec![h.id])?;
+            } else {
                 return Err(format!(
-                    "{} would no longer open into its room and has no other place in its wall",
+                    "{} would stand in the wall and has no other place",
                     h.name
                 ));
-            } else {
-                placed.push((h.wall, at - half, at + half));
             }
+        }
+        Ok((notes, homeless))
+    }
+
+    /// Gives doors that lost their place another one in a wall between the same two rooms.
+    pub(super) fn rehang(
+        &mut self,
+        storey: ObjectId,
+        doors: Vec<Homeless>,
+    ) -> Result<Vec<String>, String> {
+        let mut notes = Vec::new();
+        for door in doors {
+            let none = |why: &str| {
+                format!(
+                    "{} would no longer open into its room and has no other place{why}",
+                    door.name
+                )
+            };
+            let [a, b] = door.rooms;
+            let Some((a, b)) = a.or(b).zip(Some(b.filter(|_| a.is_some()))) else {
+                return Err(none(""));
+            };
+            let now = self.layout(storey);
+            let (at, to) = (now.of_room(a)?, b.map(|b| now.of_room(b)).transpose()?);
+            let made = self
+                .hang(&now, at, to, door.opening, door.width)
+                .map_err(|e| none(&format!(": {e}")))?;
+            if let Some(kind) = door.kind {
+                self.act(
+                    "archbuilder.type.assign",
+                    json!({ "type": kind.to_string(), "objects": [made.to_string()] }),
+                )?;
+            }
+            self.set(&[made], "name", json!(door.name))?;
+            notes.push(format!(
+                "{} is now at another place between the same rooms",
+                door.name
+            ));
         }
         Ok(notes)
     }
@@ -443,17 +621,12 @@ impl Toolbox<'_> {
             } else {
                 (by, 0.0)
             };
-            let (low, high) = bounds(&[
-                plus(edge.a, n, near),
-                plus(edge.a, n, far),
-                plus(edge.b, n, near),
-                plus(edge.b, n, far),
-            ]);
-            if let Some((name, ..)) = obstacles
-                .iter()
-                .find(|(_, l, h)| (0..2).all(|i| l[i] + 0.02 < high[i] && low[i] + 0.02 < h[i]))
-            {
-                return Err(format!("{name} stands where the wall would go"));
+            let long = edge.length();
+            if let Some(o) = obstacles.iter().find(|o| {
+                let [(l, r), (low, high)] = extents(&o.points, edge.a, edge.direction(), n);
+                l + 0.02 < long && r > 0.02 && low + 0.02 < far && high > near + 0.02
+            }) {
+                return Err(o.refusal());
             }
         }
         Ok(())

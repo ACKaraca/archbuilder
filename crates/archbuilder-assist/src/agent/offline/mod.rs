@@ -1,0 +1,1207 @@
+//! Edits of the open building and questions about it from a sentence, without a model.
+//!
+//! [`words`] gives every word its meaning, [`parse`] cuts the sentence into requests, and
+//! [`edits`] and [`questions`] turn a request into calls of the tools a model would use. What is
+//! not clear is asked, never guessed: the open question stays in the conversation, and a short
+//! answer such as `104` or `ilki` goes on from it.
+
+mod edits;
+mod parse;
+mod questions;
+mod say;
+mod words;
+
+use std::collections::BTreeMap;
+
+use arc_base::{Cancel, ObjectId, Result};
+use arc_command::Registry;
+use arc_doc::Snapshot;
+use archbuilder_model::{room, spatial, types};
+use serde_json::{Value, json};
+
+use super::policy::Known;
+use super::tools::Citation;
+use super::{Budget, Conversation, Event, Outcome, Run, Task, toolbox};
+use parse::{Clause, Named, Names, RoomRef, StoreyRef, sentence};
+use say::{Message, number, say, told};
+use words::{Act, Floor, Lex, Thing, plain};
+
+/// Longer texts are not a request of this kind.
+const MAX_TEXT: usize = 2_000;
+/// The rooms a question or an answer lists.
+const LISTED: usize = 24;
+
+/// What a conversation without a model remembers.
+#[derive(Debug, Clone, Default)]
+pub(super) struct Memory {
+    open: Option<Open>,
+    /// The last request, for "one meter more".
+    last: Option<Clause>,
+    /// The rooms it was about.
+    rooms: Vec<ObjectId>,
+    /// The room it made.
+    made: Option<ObjectId>,
+    /// The commands of the open proposal before and after each sentence.
+    marks: Vec<(usize, usize)>,
+}
+
+/// A question that waits for its answer.
+#[derive(Debug, Clone)]
+struct Open {
+    text: String,
+    turkish: bool,
+    /// The question as it was asked.
+    question: String,
+    choices: Vec<Place>,
+    /// The rooms and the words of the answers so far.
+    rooms: Vec<Vec<ObjectId>>,
+    words: Vec<String>,
+}
+
+/// A room and where it is.
+#[derive(Debug, Clone)]
+struct Place {
+    id: ObjectId,
+    name: String,
+    number: String,
+    area: Option<f64>,
+    storey: ObjectId,
+    storey_name: String,
+    dwelling: String,
+}
+
+impl Place {
+    fn label(&self) -> String {
+        format!("{} {}", self.name, self.number).trim().to_owned()
+    }
+
+    /// The label with the storey and the dwelling.
+    fn whole(&self) -> String {
+        let at = [self.storey_name.as_str(), self.dwelling.as_str()]
+            .into_iter()
+            .filter(|t| !t.is_empty())
+            .collect::<Vec<_>>()
+            .join(", ");
+        format!("{} ({at})", self.label())
+    }
+}
+
+/// A storey with rooms or walls.
+#[derive(Debug, Clone)]
+struct Level {
+    id: ObjectId,
+    name: String,
+    building: Option<ObjectId>,
+    elevation: f64,
+    height: f64,
+}
+
+/// Why a request was not carried out.
+#[derive(Debug)]
+enum Stop {
+    /// The person has to choose; nothing of the sentence is done before that.
+    Ask(String, Vec<Place>),
+    /// This request cannot be done; the others can.
+    Refuse(String),
+    /// It says nothing that can be done.
+    Unread,
+    /// The run was stopped.
+    Error(arc_base::Error),
+}
+
+/// How the run of a sentence ended.
+enum End {
+    Done,
+    Unread,
+    Asked(String, Vec<Place>),
+}
+
+type Step<T> = std::result::Result<T, Stop>;
+
+/// The run of one sentence.
+struct Work<'a, 'e> {
+    run: Run<'a, 'e>,
+    turkish: bool,
+    memory: Memory,
+    answers: (Vec<Vec<ObjectId>>, Vec<String>),
+    /// How many answers with rooms were used.
+    used: usize,
+    lines: Vec<String>,
+    assumptions: Vec<String>,
+    citations: Vec<Citation>,
+    unknown: Vec<String>,
+    /// The words without a meaning of the last request have been dealt with.
+    explained: bool,
+    cancel: Cancel,
+}
+
+/// What `text` asks for, as an outcome with an answer in its language and a proposal when
+/// something would change. `None` when the sentence is not one that can be carried out without a
+/// model. An open question and the last request stay in `conversation`.
+///
+/// # Errors
+/// The errors of making the copy, and `base.cancelled`.
+pub fn edit_without_model(
+    registry: &Registry,
+    conversation: &mut Conversation,
+    task: &Task<'_>,
+    cancel: &Cancel,
+    on: &mut dyn FnMut(Event),
+) -> Result<Option<Outcome>> {
+    let text = task.text.trim();
+    if text.is_empty() || text.len() > MAX_TEXT {
+        return Ok(None);
+    }
+    let memory = conversation.offline.clone();
+    let mut earlier = task.earlier;
+    let tools = |earlier| {
+        let mut known = Known::default();
+        known.learn_text(text);
+        toolbox(
+            registry,
+            task,
+            earlier,
+            Budget::default().objects,
+            known,
+            cancel,
+        )
+    };
+    let first = match tools(earlier) {
+        // The document changed since the proposal was made: the work starts without it.
+        Err(_) if earlier.is_some() && !cancel.is_cancelled() => {
+            earlier = None;
+            tools(None)?
+        }
+        made => made?,
+    };
+    let kept = first.workspace.calls.len();
+    let names = names(&first.workspace.snapshot());
+    let mut open = memory.open.clone();
+    let mut read = None;
+    if let Some(asked) = &mut open {
+        match answer(asked, text, &names) {
+            Reply::Chosen => read = Some(asked.text.clone()),
+            Reply::Still(question) => {
+                conversation.offline = Memory { open, ..memory };
+                return Ok(Some(finish(first, question, on)));
+            }
+            Reply::Dropped(line) => {
+                conversation.offline = Memory {
+                    open: None,
+                    ..memory
+                };
+                return Ok(Some(finish(first, line, on)));
+            }
+            Reply::Another => open = None,
+        }
+    }
+    let text = read.unwrap_or_else(|| text.to_owned());
+    let turkish = open
+        .as_ref()
+        .map_or_else(|| task.language.starts_with("tr"), |o| o.turkish);
+    let sentence = sentence(&text, turkish, &names);
+    let turkish = sentence.turkish;
+    let answers = open.map(|o| (o.rooms, o.words)).unwrap_or_default();
+    let mut work = Work {
+        run: Run {
+            toolbox: first,
+            budget: Budget::default(),
+            outcome: Outcome::empty(),
+            calls: 0,
+            revisions: 0,
+            on,
+        },
+        turkish,
+        memory: Memory {
+            open: None,
+            ..memory.clone()
+        },
+        answers: answers.clone(),
+        used: 0,
+        lines: Vec::new(),
+        assumptions: Vec::new(),
+        citations: Vec::new(),
+        unknown: Vec::new(),
+        explained: false,
+        cancel: cancel.clone(),
+    };
+    match work.sentence(&sentence.clauses, &names)? {
+        End::Done => {
+            let (outcome, memory) = work.outcome(kept);
+            conversation.offline = memory;
+            Ok(Some(outcome))
+        }
+        End::Unread => Ok(None),
+        End::Asked(question, choices) => {
+            conversation.offline = Memory {
+                open: Some(Open {
+                    text,
+                    turkish,
+                    question: question.clone(),
+                    choices,
+                    rooms: answers.0,
+                    words: answers.1,
+                }),
+                ..memory
+            };
+            // What the sentence did before the question is dropped with its copy.
+            Ok(Some(finish(tools(earlier)?, question, work.run.on)))
+        }
+    }
+}
+
+/// Whether `text` asks to change or to tell something, in words this module knows.
+#[must_use]
+pub fn asks_for_an_edit(text: &str) -> bool {
+    text.len() <= MAX_TEXT
+        && [false, true].into_iter().any(|turkish| {
+            parse::in_language(text, turkish, &Names::default())
+                .clauses
+                .iter()
+                .any(|c| {
+                    c.asks()
+                        || c.act()
+                            .is_some_and(|a| c.dos.contains(&a) && !c.new_building(a))
+                })
+        })
+}
+
+/// An outcome that only says something and leaves the open proposal as it is.
+fn finish(toolbox: super::Toolbox<'_>, answer: String, on: &mut dyn FnMut(Event)) -> Outcome {
+    let run = Run {
+        toolbox,
+        budget: Budget::default(),
+        outcome: Outcome::empty(),
+        calls: 0,
+        revisions: 0,
+        on,
+    };
+    Outcome {
+        answer,
+        ..run.finish()
+    }
+}
+
+/// The names of the document a sentence can have.
+fn names(snapshot: &Snapshot) -> Names {
+    let mut list: BTreeMap<(String, u8), (Named, String)> = BTreeMap::new();
+    for (key, kind) in [
+        (types::ROOM, Named::Room),
+        (types::STOREY, Named::Storey),
+        (types::WALL_TYPE, Named::Type),
+        (types::WINDOW, Named::Opening),
+        (types::DOOR, Named::Opening),
+        (types::BUILDING, Named::Building),
+    ] {
+        for object in spatial::objects(snapshot, key) {
+            let mut add = |kind: Named, text: Option<&str>| {
+                if let Some(text) = text.map(str::trim).filter(|t| !t.is_empty()) {
+                    list.entry((plain(text), kind as u8))
+                        .or_insert((kind, text.to_owned()));
+                }
+            };
+            add(kind, types::text(&object.values, 0));
+            if key == types::ROOM {
+                add(
+                    Named::RoomNumber,
+                    types::text(&object.values, types::room::NUMBER),
+                );
+            }
+        }
+    }
+    Names::new(list.into_values().collect())
+}
+
+/// What an answer to a question was.
+enum Reply {
+    /// It chose; the answer is in the open question.
+    Chosen,
+    /// Several are left.
+    Still(String),
+    Dropped(String),
+    /// It was no answer but another request.
+    Another,
+}
+
+/// Takes `text` in as the answer to `open`.
+fn answer(open: &mut Open, text: &str, names: &Names) -> Reply {
+    let read = sentence(text, open.turkish, names);
+    let whole = Clause::join(&read.clauses);
+    if whole.has(Lex::Never) || whole.act() == Some(Act::Undo) {
+        let dropped = Message {
+            message_id: "ab-assist-say-dropped",
+        };
+        return Reply::Dropped(say(open.turkish, &dropped, &[]));
+    }
+    if whole.act().is_some() && whole.has_target() || whole.asks() {
+        return Reply::Another;
+    }
+    if let (true, [one]) = (whole.has(Lex::Yes), open.choices.as_slice()) {
+        open.rooms.push(vec![one.id]);
+        return Reply::Chosen;
+    }
+    if open.choices.is_empty() {
+        open.words.push(text.to_owned());
+        return Reply::Chosen;
+    }
+    let left = choose(&open.choices, &whole);
+    match left {
+        Some(left) if left.len() == 1 || whole.all() => {
+            open.rooms.push(left.iter().map(|p| p.id).collect());
+            Reply::Chosen
+        }
+        Some(left) if left.len() < open.choices.len() && !left.is_empty() => {
+            open.question = which_room(open.turkish, text, &left);
+            open.choices = left;
+            Reply::Still(open.question.clone())
+        }
+        _ => {
+            let other = sentence(text, open.turkish, names);
+            if other.clauses.iter().any(|c| c.act().is_some() || c.asks()) {
+                Reply::Another
+            } else {
+                Reply::Still(open.question.clone())
+            }
+        }
+    }
+}
+
+/// The choices an answer leaves; none when it says nothing about them.
+fn choose(choices: &[Place], said: &Clause) -> Option<Vec<Place>> {
+    if said.all() {
+        return Some(choices.to_vec());
+    }
+    let keep = |f: &dyn Fn(&Place) -> bool| -> Vec<Place> {
+        choices.iter().filter(|p| f(p)).cloned().collect()
+    };
+    // A number is that of a room; a small one that no room has is the place in the list.
+    let place = |n: usize| n.checked_sub(1).and_then(|k| choices.get(k)).cloned();
+    if let Some(number) = said.rooms.iter().find_map(|r| r.number.clone()) {
+        return Some(keep(&|p| plain(&p.number) == plain(&number)));
+    }
+    let nth = said.nth().or_else(|| {
+        said.rooms
+            .iter()
+            .find_map(|r| r.nth.filter(|_| r.name.is_none()))
+    });
+    if let Some(n) = nth {
+        return Some(place(usize::try_from(n).ok()?).into_iter().collect());
+    }
+    if let Some(measure) = said.measures.first() {
+        let numbered = keep(&|p| p.number == measure.text);
+        if !numbered.is_empty() {
+            return Some(numbered);
+        }
+        let nth = measure.text.parse().ok().and_then(place);
+        return Some(nth.into_iter().collect());
+    }
+    if said.has(Lex::Last) {
+        return Some(choices.last().cloned().into_iter().collect());
+    }
+    let mut left = choices.to_vec();
+    let mut said_any = false;
+    if let Some((storey, _)) = said.storeys.first() {
+        let mut storeys: Vec<Level> = Vec::new();
+        for p in choices {
+            if !storeys.iter().any(|s| s.id == p.storey) {
+                storeys.push(Level {
+                    id: p.storey,
+                    name: p.storey_name.clone(),
+                    building: None,
+                    // The choices stand in the order of the storeys.
+                    elevation: f64::from(u32::try_from(storeys.len()).unwrap_or(0)),
+                    height: 0.0,
+                });
+            }
+        }
+        let found = storeys_of(&storeys, storey, &[]);
+        left.retain(|p| found.iter().any(|s| s.id == p.storey));
+        said_any = true;
+    }
+    if !said.dwellings.is_empty() {
+        left.retain(|p| in_dwelling(p, &said.dwellings));
+        said_any = true;
+    }
+    if let Some(room) = said.rooms.first() {
+        left.retain(|p| fits(p, room));
+        said_any = true;
+    }
+    said_any.then_some(left)
+}
+
+fn in_dwelling(place: &Place, dwellings: &[u32]) -> bool {
+    let digits: String = place
+        .dwelling
+        .chars()
+        .filter(char::is_ascii_digit)
+        .collect();
+    digits.parse::<u32>().is_ok_and(|n| dwellings.contains(&n))
+}
+
+/// Whether a room is one of those a sentence names, without the place in an order.
+fn fits(place: &Place, wanted: &RoomRef) -> bool {
+    let name = plain(&place.name);
+    wanted.name.as_ref().is_none_or(|n| plain(n) == name)
+        && wanted
+            .use_
+            .is_none_or(|u| super::edit::uses::of_name(&place.name) == Some(u))
+        && wanted
+            .which
+            .iter()
+            .all(|words| words.iter().any(|w| name.contains(&plain(w))))
+        && wanted
+            .number
+            .as_ref()
+            .is_none_or(|n| plain(n) == plain(&place.number))
+}
+
+/// The storeys of `levels`, from the lowest up, that `wanted` names; one of each building.
+fn storeys_of(levels: &[Level], wanted: &StoreyRef, selection: &[ObjectId]) -> Vec<Level> {
+    if let StoreyRef::This = wanted {
+        return levels
+            .iter()
+            .filter(|l| selection.contains(&l.id))
+            .cloned()
+            .collect();
+    }
+    let mut buildings: Vec<Option<ObjectId>> = levels.iter().map(|l| l.building).collect();
+    buildings.sort();
+    buildings.dedup();
+    let one = |stack: Vec<&Level>| -> Option<Level> {
+        let count = stack.len();
+        let ground = || {
+            stack
+                .iter()
+                .find(|l| {
+                    let name = plain(&l.name);
+                    ["zemin", "ground", "giris"]
+                        .iter()
+                        .any(|w| name.contains(w))
+                })
+                .or_else(|| {
+                    stack
+                        .iter()
+                        .min_by(|a, b| a.elevation.abs().total_cmp(&b.elevation.abs()))
+                })
+                .copied()
+        };
+        match wanted {
+            StoreyRef::Named(name) => stack
+                .iter()
+                .find(|l| plain(&l.name) == plain(name))
+                .copied(),
+            StoreyRef::Number(n) => stack
+                .iter()
+                .find(|l| {
+                    let digits: String = l.name.chars().filter(char::is_ascii_digit).collect();
+                    digits.parse() == Ok(*n)
+                })
+                .copied(),
+            StoreyRef::Place(Floor::Ground) => ground(),
+            StoreyRef::Place(Floor::Top) => stack.last().copied(),
+            StoreyRef::Place(Floor::Bottom) => stack.first().copied(),
+            StoreyRef::Place(Floor::Basement) => stack
+                .iter()
+                .find(|l| l.elevation < -0.5 || plain(&l.name).contains("bodrum"))
+                .copied(),
+            // With two storeys the upper one is the top one; with more it could be any.
+            StoreyRef::Place(Floor::Upper) => stack.last().filter(|_| count == 2).copied(),
+            StoreyRef::Place(Floor::Lower) => stack.first().filter(|_| count == 2).copied(),
+            StoreyRef::This => None,
+        }
+        .cloned()
+    };
+    buildings
+        .into_iter()
+        .filter_map(|b| one(levels.iter().filter(|l| l.building == b).collect()))
+        .collect()
+}
+
+/// The question which of several rooms is meant.
+fn which_room(turkish: bool, text: &str, choices: &[Place]) -> String {
+    let mut list: Vec<String> = choices
+        .iter()
+        .take(LISTED)
+        .map(|p| format!("- {}", p.whole()))
+        .collect();
+    if choices.len() > LISTED {
+        list.push(format!("- … (+{})", choices.len() - LISTED));
+    }
+    say(
+        turkish,
+        &Message {
+            message_id: "ab-assist-ask-which-room",
+        },
+        &[("room", text), ("count", &choices.len().to_string())],
+    ) + "\n\n"
+        + &list.join("\n")
+}
+
+impl Work<'_, '_> {
+    /// Carries out the requests of a sentence one after the other.
+    fn sentence(&mut self, clauses: &[Clause], names: &Names) -> Result<End> {
+        let mut words = self.answers.1.clone().into_iter();
+        let mut read = false;
+        for (k, clause) in clauses.iter().enumerate() {
+            self.cancel.check()?;
+            let mut clause = clause.clone();
+            let used = self.used;
+            loop {
+                let done = self.clause(&clause, k > 0);
+                let explained = std::mem::take(&mut self.explained);
+                match done {
+                    Ok(()) | Err(Stop::Refuse(_)) if !explained => {
+                        self.unknown.extend(clause.unknown.clone());
+                    }
+                    _ => {}
+                }
+                match done {
+                    Ok(()) => read = true,
+                    Err(Stop::Refuse(line)) => {
+                        read = true;
+                        self.lines.push(line);
+                    }
+                    Err(Stop::Unread) => self.unknown.push(clause.text()),
+                    Err(Stop::Error(error)) => return Err(error),
+                    Err(Stop::Ask(question, choices)) => {
+                        // The words of an answer belong to the request that asked.
+                        let Some(more) = words.next() else {
+                            return Ok(End::Asked(question, choices));
+                        };
+                        clause = clause.with(&more, names);
+                        self.used = used;
+                        continue;
+                    }
+                }
+                break;
+            }
+        }
+        Ok(if read { End::Done } else { End::Unread })
+    }
+
+    /// The answer, the proposal and what to remember; `kept` commands were there before.
+    fn outcome(mut self, kept: usize) -> (Outcome, Memory) {
+        let now = self.run.toolbox.workspace.calls.len();
+        if now != kept {
+            self.memory
+                .marks
+                .retain(|(_, after)| *after <= kept.min(now));
+            if now > kept {
+                self.memory.marks.push((kept, now));
+            }
+        }
+        self.unknown
+            .retain(|w| w.chars().any(char::is_alphanumeric));
+        if !self.unknown.is_empty() {
+            let words = self.unknown.join(" · ");
+            self.lines.push(self.say(
+                &Message {
+                    message_id: "ab-assist-say-not-understood",
+                },
+                &[("words", &words)],
+            ));
+        }
+        let mut outcome = self.run.finish();
+        outcome.answer = self.lines.join("\n\n");
+        outcome.assumptions = self.assumptions;
+        outcome.citations = self.citations;
+        if let Some(preview) = &outcome.preview {
+            for citation in &mut outcome.citations {
+                citation
+                    .objects
+                    .retain(|id| spatial::get(preview, *id).is_some());
+            }
+            outcome.citations.retain(|c| !c.objects.is_empty());
+        }
+        (outcome, self.memory)
+    }
+
+    fn snapshot(&self) -> Snapshot {
+        self.run.toolbox.workspace.snapshot()
+    }
+
+    fn selection(&self) -> &[ObjectId] {
+        &self.run.toolbox.selection
+    }
+
+    fn say(&self, message: &Message, args: &[(&str, &str)]) -> String {
+        say(self.turkish, message, args)
+    }
+
+    fn refuse<T>(&self, message: &Message, args: &[(&str, &str)]) -> Step<T> {
+        Err(Stop::Refuse(self.say(message, args)))
+    }
+
+    /// Asks for words that are missing in the request.
+    fn ask<T>(&self, message: &Message, args: &[(&str, &str)]) -> Step<T> {
+        Err(Stop::Ask(self.say(message, args), Vec::new()))
+    }
+
+    fn number(&self, value: f64) -> String {
+        number(value, self.turkish)
+    }
+
+    fn assume(&mut self, message: &Message, args: &[(&str, &str)]) {
+        let line = self.say(message, args);
+        if !self.assumptions.contains(&line) {
+            self.assumptions.push(line);
+        }
+    }
+
+    /// One request. `goes_on` says whether another one stands before it in the sentence.
+    fn clause(&mut self, clause: &Clause, goes_on: bool) -> Step<()> {
+        if clause.has(Lex::Except) {
+            return if clause.act().is_some() || clause.asks() {
+                let text = clause.text();
+                self.refuse(
+                    &Message {
+                        message_id: "ab-assist-say-exception",
+                    },
+                    &[("text", &text)],
+                )
+            } else {
+                Err(Stop::Unread)
+            };
+        }
+        if clause.act() == Some(Act::Undo) {
+            return self.undo();
+        }
+        let mut clause = clause.clone();
+        if clause.asks() {
+            // "how large are they": the rooms of the answer before.
+            if !clause.has_target() {
+                clause.lean(&self.memory.rooms);
+            }
+            return self.question(&clause);
+        }
+        if !clause.has_target() {
+            // "one meter more", "make it wider": the last request again.
+            let more = clause.has(Lex::More) || clause.has(Lex::It) || goes_on;
+            let says = clause
+                .act()
+                .is_some_and(|a| a != Act::Make || !clause.measures.is_empty())
+                || clause.has(Lex::More);
+            match self.memory.last.clone() {
+                Some(last) if more && says => clause = clause.over(&last, &self.memory.rooms),
+                // "delete", "50 cm north": what is selected.
+                _ if says && !self.selection().is_empty() => clause.pick(),
+                _ if says && clause.has(Lex::It) => {
+                    return self.ask(
+                        &Message {
+                            message_id: "ab-assist-ask-what",
+                        },
+                        &[],
+                    );
+                }
+                _ => return Err(Stop::Unread),
+            }
+        } else if clause.rooms.is_empty() && (goes_on || clause.has(Lex::It)) && !clause.all() {
+            clause.lean(&self.memory.rooms);
+        }
+        if clause.act().is_none() {
+            return Err(Stop::Unread);
+        }
+        clause.drop_old_size();
+        if clause.act().is_some_and(|act| clause.has_condition(act)) {
+            let text = clause.text();
+            return self.refuse(
+                &Message {
+                    message_id: "ab-assist-say-exception",
+                },
+                &[("text", &text)],
+            );
+        }
+        let before = std::mem::take(&mut self.memory.rooms);
+        self.edit(&clause, &before)?;
+        self.memory.last = Some(clause);
+        Ok(())
+    }
+
+    /// Takes the last sentence of the open proposal back, or all of it.
+    fn undo(&mut self) -> Step<()> {
+        let now = self.run.toolbox.workspace.calls.len();
+        let initial = self
+            .run
+            .toolbox
+            .workspace
+            .calls
+            .iter()
+            .take_while(|c| c.initial)
+            .count();
+        if now <= initial {
+            return self.refuse(
+                &Message {
+                    message_id: "ab-assist-say-nothing-open",
+                },
+                &[],
+            );
+        }
+        let to = self
+            .memory
+            .marks
+            .pop()
+            .filter(|(before, after)| *after == now && *before >= initial)
+            .map_or(initial, |(before, _)| before);
+        self.run.toolbox.back_to(to).map_err(Stop::Refuse)?;
+        self.memory.last = None;
+        self.memory.rooms.clear();
+        let message = if to > initial {
+            Message {
+                message_id: "ab-assist-say-taken-back-last",
+            }
+        } else {
+            Message {
+                message_id: "ab-assist-say-taken-back",
+            }
+        };
+        self.lines.push(self.say(&message, &[]));
+        Ok(())
+    }
+
+    /// The storeys that have rooms, or walls when none has rooms, from the lowest up.
+    fn levels(&self) -> Vec<Level> {
+        let snapshot = self.snapshot();
+        let mut out: Vec<Level> = Vec::new();
+        for building in spatial::buildings(&snapshot) {
+            let storeys = spatial::storeys(&snapshot, building.id);
+            let has = |key: &str, id| !spatial::children(&snapshot, key, id).is_empty();
+            let roomy = storeys.iter().any(|s| has(types::ROOM, s.storey.id));
+            for (k, s) in storeys.iter().enumerate() {
+                let id = s.storey.id;
+                if !has(if roomy { types::ROOM } else { types::WALL }, id) {
+                    continue;
+                }
+                let height = storeys.get(k + 1).map_or_else(
+                    || spatial::default_wall_height(&snapshot, &s.storey),
+                    |next| next.elevation() - s.elevation(),
+                );
+                out.push(Level {
+                    id,
+                    name: types::text(&s.storey.values, 0)
+                        .unwrap_or_default()
+                        .to_owned(),
+                    building: Some(building.id),
+                    elevation: s.elevation(),
+                    height,
+                });
+            }
+        }
+        out.sort_by(|a, b| a.elevation.total_cmp(&b.elevation));
+        out
+    }
+
+    /// Every room, by storey and number.
+    fn places(&self) -> Vec<Place> {
+        let snapshot = self.snapshot();
+        let mut out = Vec::new();
+        for level in self.levels() {
+            let mut rooms: Vec<Place> = room::of_storey(&snapshot, level.id)
+                .into_iter()
+                .map(|entry| Place {
+                    id: entry.id,
+                    area: entry.area(),
+                    name: entry.room.name.clone(),
+                    number: entry.room.number.clone().unwrap_or_default(),
+                    storey: level.id,
+                    storey_name: level.name.clone(),
+                    dwelling: entry.room.department.clone().unwrap_or_default(),
+                })
+                .collect();
+            rooms.sort_by(|a, b| {
+                (a.number.len(), &a.number, &a.name).cmp(&(b.number.len(), &b.number, &b.name))
+            });
+            out.extend(rooms);
+        }
+        out
+    }
+
+    /// The storeys the request names; none when it names none.
+    fn storeys(&self, clause: &Clause) -> Step<Vec<Level>> {
+        let levels = self.levels();
+        let selected: Vec<ObjectId> = {
+            let snapshot = self.snapshot();
+            self.selection()
+                .iter()
+                .filter_map(|id| super::query::storey_of(&snapshot, *id).map(|s| s.id))
+                .collect()
+        };
+        let mut out: Vec<Level> = Vec::new();
+        for (wanted, _) in &clause.storeys {
+            let found = storeys_of(&levels, wanted, &selected);
+            if found.is_empty() {
+                let list: Vec<&str> = levels.iter().map(|l| l.name.as_str()).collect();
+                let list = list.join(", ");
+                let args = [("list", list.as_str())];
+                return if matches!(
+                    wanted,
+                    StoreyRef::Place(Floor::Upper | Floor::Lower) | StoreyRef::This
+                ) {
+                    self.ask(
+                        &Message {
+                            message_id: "ab-assist-ask-which-storey",
+                        },
+                        &args,
+                    )
+                } else {
+                    self.refuse(
+                        &Message {
+                            message_id: "ab-assist-say-no-storey",
+                        },
+                        &args,
+                    )
+                };
+            }
+            for level in found {
+                if !out.iter().any(|l| l.id == level.id) {
+                    out.push(level);
+                }
+            }
+        }
+        Ok(out)
+    }
+
+    /// The rooms each reference of the request means.
+    fn rooms(&mut self, clause: &Clause) -> Step<Vec<Vec<Place>>> {
+        let mut out: Vec<Vec<Place>> = Vec::new();
+        // Rooms that share a wall or a door stand side by side, so one tells the other apart.
+        let pair = clause.rooms.len() > 1
+            && (clause.has(Lex::Between)
+                || matches!(clause.act(), Some(Act::Merge | Act::Connect))
+                || (clause.act() == Some(Act::Add) && clause.thing(Thing::Door)));
+        for k in 0..clause.rooms.len() {
+            let mut found = self.fitting(clause, k)?;
+            if pair && found.len() > 1 {
+                let others = match k.checked_sub(1) {
+                    Some(before) => out[before].clone(),
+                    None => self.fitting(clause, 1)?,
+                };
+                let near = |p: &Place| {
+                    others.iter().any(|o| {
+                        o.storey == p.storey
+                            && (o.dwelling == p.dwelling
+                                || o.dwelling.is_empty()
+                                || p.dwelling.is_empty())
+                    })
+                };
+                if found.iter().any(near) {
+                    found.retain(near);
+                }
+                if let ([_, _, ..], [one]) = (found.as_slice(), others.as_slice()) {
+                    let beside = self.beside(one, None);
+                    if found.iter().any(|p| beside.iter().any(|b| b.id == p.id)) {
+                        found.retain(|p| beside.iter().any(|b| b.id == p.id));
+                    }
+                }
+            }
+            out.push(self.pick(clause, k, found)?);
+        }
+        Ok(out)
+    }
+
+    fn rooms_of(&mut self, clause: &Clause, k: usize) -> Step<Vec<Place>> {
+        let found = self.fitting(clause, k)?;
+        self.pick(clause, k, found)
+    }
+
+    /// The rooms that fit the reference `k` of the request.
+    fn fitting(&self, clause: &Clause, k: usize) -> Step<Vec<Place>> {
+        let wanted = &clause.rooms[k];
+        let all = self.places();
+        if !wanted.ids.is_empty() {
+            let list: Vec<Place> = wanted
+                .ids
+                .iter()
+                .filter_map(|id| all.iter().find(|p| p.id == *id).cloned())
+                .collect();
+            return if list.is_empty() {
+                self.refuse(
+                    &Message {
+                        message_id: "ab-assist-say-room-gone",
+                    },
+                    &[],
+                )
+            } else {
+                Ok(list)
+            };
+        }
+        let levels = self.storeys(clause)?;
+        // "the kitchen on floor 1 and the hall on floor 2": each room has its own storey.
+        let levels: Vec<Level> = if levels.len() > 1 && levels.len() == clause.rooms.len() {
+            vec![levels[k].clone()]
+        } else {
+            levels
+        };
+        let here: Vec<&Place> = all
+            .iter()
+            .filter(|p| levels.is_empty() || levels.iter().any(|l| l.id == p.storey))
+            .filter(|p| clause.dwellings.is_empty() || in_dwelling(p, &clause.dwellings))
+            .collect();
+        if wanted.picked {
+            let list: Vec<Place> = here
+                .iter()
+                .filter(|p| self.selection().contains(&p.id))
+                .map(|p| (*p).clone())
+                .collect();
+            return if list.is_empty() {
+                self.ask(
+                    &Message {
+                        message_id: "ab-assist-ask-nothing-selected",
+                    },
+                    &[],
+                )
+            } else {
+                Ok(list)
+            };
+        }
+        let mut found: Vec<Place> = here
+            .iter()
+            .filter(|p| fits(p, wanted))
+            .map(|p| (*p).clone())
+            .collect();
+        if let Some(n) = wanted.nth {
+            let ends =
+                |p: &Place| p.name.rsplit(' ').next().and_then(|w| w.parse().ok()) == Some(n);
+            if found.iter().any(ends) {
+                found.retain(ends);
+            } else {
+                let at = usize::try_from(n).unwrap_or(0).checked_sub(1);
+                found = at.and_then(|k| found.get(k)).cloned().into_iter().collect();
+            }
+        }
+        if found.is_empty() {
+            let mut list: Vec<String> = here.iter().map(|p| p.label()).collect();
+            let more = list.len().saturating_sub(LISTED);
+            list.truncate(LISTED);
+            if more > 0 {
+                list.push(format!("… (+{more})"));
+            }
+            return self.refuse(
+                &Message {
+                    message_id: "ab-assist-say-no-room",
+                },
+                &[("room", &wanted.text), ("list", &list.join(", "))],
+            );
+        }
+        Ok(found)
+    }
+
+    /// The rooms of `found` the reference `k` means: one, or several when it says so.
+    fn pick(&mut self, clause: &Clause, k: usize, found: Vec<Place>) -> Step<Vec<Place>> {
+        let wanted = &clause.rooms[k];
+        let several = wanted.case.plural || wanted.picked || !wanted.ids.is_empty();
+        if found.len() == 1 || several || clause.all_rooms() {
+            return Ok(found);
+        }
+        // A selected room, the storey on the screen, or the room of the request before.
+        let snapshot = self.snapshot();
+        let shown = self
+            .selection()
+            .iter()
+            .any(|id| spatial::type_of(&snapshot, *id).as_deref() == Some(types::STOREY));
+        for narrow in [
+            found
+                .iter()
+                .filter(|p| self.selection().contains(&p.id))
+                .collect::<Vec<_>>(),
+            found
+                .iter()
+                .filter(|p| shown && self.selection().contains(&p.storey))
+                .collect(),
+            found
+                .iter()
+                .filter(|p| self.memory.rooms.contains(&p.id))
+                .collect(),
+        ] {
+            if let [one] = narrow.as_slice() {
+                let one = (*one).clone();
+                let label = one.whole();
+                self.assume(
+                    &Message {
+                        message_id: "ab-assist-assume-room",
+                    },
+                    &[("room", &wanted.text), ("chosen", &label)],
+                );
+                return Ok(vec![one]);
+            }
+        }
+        self.choice(&wanted.text, found)
+    }
+
+    /// The rooms the person chose among `found`; asks when that is still open.
+    fn choice(&mut self, text: &str, found: Vec<Place>) -> Step<Vec<Place>> {
+        let question = which_room(self.turkish, text, &found);
+        self.choice_with(question, found)
+    }
+
+    fn choice_with(&mut self, question: String, found: Vec<Place>) -> Step<Vec<Place>> {
+        if let [_] = found.as_slice() {
+            return Ok(found);
+        }
+        let Some(chosen) = self.answers.0.get(self.used) else {
+            return Err(Stop::Ask(question, found));
+        };
+        let list: Vec<Place> = found
+            .iter()
+            .filter(|p| chosen.contains(&p.id))
+            .cloned()
+            .collect();
+        if list.is_empty() {
+            return Err(Stop::Ask(question, found));
+        }
+        self.used += 1;
+        Ok(list)
+    }
+
+    /// Runs a tool and adds what it did, or why it did not, to the answer.
+    fn call(&mut self, tool: &str, input: Value) -> Step<Option<Value>> {
+        match self.run_tool(tool, &input)? {
+            Ok(value) => {
+                let line = self.told_done(&value);
+                self.lines.push(line);
+                Ok(Some(value))
+            }
+            Err(reason) => {
+                let line = self.told_refused(&reason);
+                self.lines.push(line);
+                Ok(None)
+            }
+        }
+    }
+
+    fn run_tool(&mut self, tool: &str, input: &Value) -> Step<std::result::Result<Value, String>> {
+        self.cancel.check().map_err(Stop::Error)?;
+        let answer = self.run.call(tool, input);
+        self.cancel.check().map_err(Stop::Error)?;
+        Ok(answer)
+    }
+
+    fn told_refused(&self, reason: &str) -> String {
+        let reason = told(reason, self.turkish);
+        self.say(
+            &Message {
+                message_id: "ab-assist-say-refused",
+            },
+            &[("reason", reason.trim_end_matches('.'))],
+        )
+    }
+
+    /// The answer of a tool as text: what it did, the rooms that changed, and what else happened.
+    fn told_done(&mut self, value: &Value) -> String {
+        let turkish = self.turkish;
+        let mut out = value["done"].as_str().map_or_else(
+            || {
+                self.say(
+                    &Message {
+                        message_id: "ab-assist-say-done",
+                    },
+                    &[],
+                )
+            },
+            |t| told(t, turkish),
+        );
+        if let Some(text) = edits::capital(&out, turkish) {
+            out = text;
+        }
+        let mut list: Vec<String> = Vec::new();
+        let rooms = value["rooms"].as_array().cloned().unwrap_or_default();
+        for room in rooms.iter().filter(|r| r["room"].is_string()).take(8) {
+            let name = room["room"].as_str().unwrap_or_default();
+            let area = |key: &str| room[key].as_f64().map(|a| number(a, turkish));
+            let line = match (area("area_before"), area("area_after")) {
+                (Some(a), Some(b)) => format!("{name}: {a} → {b} m²"),
+                (None, Some(b)) => self.say(
+                    &Message {
+                        message_id: "ab-assist-say-new-room",
+                    },
+                    &[("room", name), ("area", &b)],
+                ),
+                _ => self.say(
+                    &Message {
+                        message_id: "ab-assist-say-gone-room",
+                    },
+                    &[("room", name)],
+                ),
+            };
+            list.push(line);
+        }
+        if rooms.len() > 8 {
+            list.push(format!("… (+{})", rooms.len() - 8));
+        }
+        for (key, heading) in [
+            ("also", None),
+            ("notes", None),
+            ("furniture", None),
+            ("below_the_usual_minimum", None),
+            (
+                "left_out",
+                Some(Message {
+                    message_id: "ab-assist-say-left-out",
+                }),
+            ),
+            (
+                "rooms_without_a_door_now",
+                Some(Message {
+                    message_id: "ab-assist-say-no-door-now",
+                }),
+            ),
+        ] {
+            let texts: Vec<String> = match &value[key] {
+                Value::String(text) => vec![told(text, turkish)],
+                Value::Array(all) => all
+                    .iter()
+                    .filter_map(Value::as_str)
+                    .map(|t| told(t, turkish))
+                    .collect(),
+                _ => continue,
+            };
+            let Some(heading) = heading.filter(|_| !texts.is_empty()) else {
+                list.extend(texts);
+                continue;
+            };
+            list.push(self.say(&heading, &[("list", &texts.join("; "))]));
+        }
+        for line in list {
+            out.push_str("\n- ");
+            out.push_str(line.trim_end_matches('.'));
+        }
+        let ids: Vec<ObjectId> = rooms
+            .iter()
+            .filter_map(|r| r["id"].as_str()?.parse().ok())
+            .chain(
+                ["opening", "new_room"]
+                    .iter()
+                    .filter_map(|k| value[*k].as_str()?.parse().ok()),
+            )
+            .collect();
+        if !ids.is_empty() {
+            self.cite(
+                &Message {
+                    message_id: "ab-assist-cite-changed",
+                },
+                ids,
+            );
+        }
+        out
+    }
+
+    fn cite(&mut self, label: &Message, objects: Vec<ObjectId>) {
+        if objects.is_empty() {
+            return;
+        }
+        let label = self.say(label, &[]);
+        match self.citations.iter_mut().find(|c| c.label == label) {
+            Some(citation) => {
+                for id in objects {
+                    if !citation.objects.contains(&id) {
+                        citation.objects.push(id);
+                    }
+                }
+            }
+            None => self.citations.push(Citation { label, objects }),
+        }
+    }
+}
+
+fn text_of(ids: &[ObjectId]) -> Value {
+    json!(ids.iter().map(ToString::to_string).collect::<Vec<_>>())
+}

@@ -55,10 +55,10 @@ pub struct Budget {
 impl Default for Budget {
     fn default() -> Self {
         Self {
-            turns: 24,
-            tool_calls: 80,
-            tokens: 400_000,
-            objects: 20_000,
+            turns: 60,
+            tool_calls: 200,
+            tokens: 1_500_000,
+            objects: 50_000,
             revisions: 3,
         }
     }
@@ -112,6 +112,8 @@ pub struct Conversation {
     messages: Vec<Message>,
     known: Known,
     notes: Vec<String>,
+    /// What the answers without a model need of the ones before.
+    offline: offline::Memory,
     /// What the last run used and sent, also when it failed.
     pub last: Trace,
 }
@@ -143,6 +145,9 @@ pub struct Task<'a> {
     pub language: &'a str,
     /// The seed of new identifiers.
     pub seed: u64,
+    /// The last proposal when it is still open: the run goes on from it, and the new proposal
+    /// holds its changes and the new ones.
+    pub earlier: Option<&'a Proposal>,
 }
 
 /// What a run gave.
@@ -223,7 +228,11 @@ impl Agent<'_> {
     #[must_use]
     pub fn request(&self, conversation: &Conversation, task: &Task<'_>) -> Request {
         let mut messages = conversation.messages.clone();
-        messages.push(Message::User(opening(conversation, task)));
+        messages.push(Message::User(opening(conversation, task, true)));
+        self.asking(messages)
+    }
+
+    fn asking(&self, messages: Vec<Message>) -> Request {
         Request {
             system: PROMPT.to_owned(),
             messages,
@@ -244,15 +253,35 @@ impl Agent<'_> {
         on: &mut dyn FnMut(Event),
     ) -> Result<Outcome> {
         let mark = conversation.messages.len();
-        let mut request = self.request(conversation, task);
         let mut known = conversation.known.clone();
         known.learn_text(task.text);
+        let tools = |earlier| {
+            let known = known.clone();
+            toolbox(
+                self.registry,
+                task,
+                earlier,
+                self.budget.objects,
+                known,
+                cancel,
+            )
+        };
+        let (toolbox, kept) = match tools(task.earlier) {
+            // The document changed since the proposal was made: the run starts without it.
+            Err(_) if task.earlier.is_some() && !cancel.is_cancelled() => (tools(None)?, false),
+            made => (made?, true),
+        };
+        let opening = opening(conversation, task, kept);
+        let sent_bytes = opening.len() + PROMPT.len();
+        let mut messages = conversation.messages.clone();
+        messages.push(Message::User(opening));
+        let mut request = self.asking(messages);
         let mut run = Run {
-            toolbox: toolbox(self.registry, task, self.budget.objects, known, cancel)?,
+            toolbox,
             budget: self.budget,
             outcome: Outcome {
                 trace: Trace {
-                    sent_bytes: opening(conversation, task).len() + PROMPT.len(),
+                    sent_bytes,
                     ..Trace::default()
                 },
                 ..Outcome::empty()
@@ -277,7 +306,7 @@ impl Agent<'_> {
         if let Some(stopped) = &run.outcome.stopped {
             conversation.note(format!("The run before was stopped early: {stopped:?}."));
         }
-        Ok(run.finish(task.language))
+        Ok(run.finish())
     }
 
     /// Takes turns until the model is done or the budget is spent.
@@ -298,18 +327,31 @@ impl Agent<'_> {
     }
 }
 
-/// The tools on a fresh copy of the document of `task`.
+/// The tools on a fresh copy of the document of `task` with the changes of `earlier`.
 fn toolbox<'a>(
     registry: &'a Registry,
     task: &Task<'a>,
+    earlier: Option<&'a Proposal>,
     objects: usize,
     known: Known,
     cancel: &Cancel,
 ) -> Result<Toolbox<'a>> {
+    // The commands of the open proposal run again in the language they ran in.
+    let language = earlier.map_or(task.language, |p| &p.language);
+    let session = work::session(language)?;
+    let mut workspace = Workspace::new(task.snapshot, task.seed)?;
+    let mut steps = Vec::new();
+    if let Some(earlier) = earlier {
+        workspace.replay(registry, &session, earlier, cancel)?;
+        let initial = workspace.calls.iter().take_while(|c| c.initial).count();
+        if initial < workspace.calls.len() {
+            steps.push((initial, "the last proposal".to_owned()));
+        }
+    }
     Ok(Toolbox {
         registry,
-        session: work::session(task.language)?,
-        workspace: Workspace::new(task.snapshot, task.seed)?,
+        session,
+        workspace,
         reach: Reach {
             objects,
             ..task.reach.clone()
@@ -318,9 +360,9 @@ fn toolbox<'a>(
         cancel: cancel.clone(),
         known,
         found: BTreeMap::new(),
-        language: task.language,
+        language,
         design: None,
-        steps: Vec::new(),
+        steps,
         finished: None,
     })
 }
@@ -333,7 +375,7 @@ pub type Answer = std::result::Result<Value, String>;
 /// be used, as with a model.
 ///
 /// # Errors
-/// The errors of making the copy; `base.cancelled`.
+/// The errors of making the copy and of the earlier proposal; `base.cancelled`.
 pub fn run_tools(
     registry: &Registry,
     task: &Task<'_>,
@@ -342,7 +384,8 @@ pub fn run_tools(
 ) -> Result<(Vec<Answer>, Outcome)> {
     let mut known = Known::default();
     known.learn_text(task.text);
-    let toolbox = toolbox(registry, task, Budget::default().objects, known, cancel)?;
+    let objects = Budget::default().objects;
+    let toolbox = toolbox(registry, task, task.earlier, objects, known, cancel)?;
     let mut run = Run {
         toolbox,
         budget: Budget::default(),
@@ -356,12 +399,27 @@ pub fn run_tools(
         cancel.check()?;
         answers.push(run.call(name, input));
     }
-    Ok((answers, run.finish(task.language)))
+    Ok((answers, run.finish()))
 }
 
 /// The request with the state the model has to know.
-fn opening(conversation: &Conversation, task: &Task<'_>) -> String {
+/// `kept` says whether the open proposal of `task` is in the working copy.
+fn opening(conversation: &Conversation, task: &Task<'_>, kept: bool) -> String {
     let mut facts = conversation.notes.clone();
+    match task.earlier {
+        Some(earlier) if kept => facts.push(format!(
+            "The last proposal is still open: its {} changes are in the working copy, and the \
+             next proposal holds them and what you change now. When the person wants something \
+             else in its place, `take_back` removes them.",
+            earlier.items.len()
+        )),
+        Some(_) => facts.push(
+            "The last proposal was not applied and does not fit the model any more; the working \
+             copy is without it."
+                .to_owned(),
+        ),
+        None => {}
+    }
     facts.push(format!(
         "Revision {} of the model is open; the working copy starts from it.",
         task.snapshot.revision()
@@ -506,8 +564,8 @@ impl Run<'_, '_> {
         answer
     }
 
-    fn finish(mut self, language: &str) -> Outcome {
-        self.outcome.proposal = self.toolbox.workspace.proposal(language);
+    fn finish(mut self) -> Outcome {
+        self.outcome.proposal = self.toolbox.workspace.proposal(self.toolbox.language);
         if self.outcome.proposal.is_some() {
             self.outcome.design = self.toolbox.design.take();
             self.outcome.preview = Some(self.toolbox.workspace.snapshot());

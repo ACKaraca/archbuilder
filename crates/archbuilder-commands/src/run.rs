@@ -908,6 +908,14 @@ fn snap_ends(
     z: f64,
     storey_z: f64,
 ) -> Vec<Vec<f64>> {
+    // Only a point given in plan is put on a connector, and reading every connector of a building
+    // takes long.
+    if [points.first(), points.last()]
+        .iter()
+        .all(|p| p.is_none_or(|p| p.len() != 2))
+    {
+        return points.to_vec();
+    }
     let class = system
         .and_then(|id| spatial::get(snapshot, id))
         .and_then(|o| run::System::of(&o))

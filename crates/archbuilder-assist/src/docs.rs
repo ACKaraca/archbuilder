@@ -136,7 +136,15 @@ pub fn steps(plan: &Plan, built: &[Step], target: &Target) -> Vec<Step> {
     }
     // Schedules that are there list the new buildings too.
     if !scheduled {
-        schedules(&mut out, plan, built);
+        let text = |en, tr| plan.brief.text(en, tr);
+        if set.is_some() {
+            for (b, building) in plan.buildings.iter().enumerate().take(drawn) {
+                let of = Some((before + b + 1, building.name.as_str()));
+                out.push(schedule_step(text, of, |_| true));
+            }
+        } else {
+            out.push(schedule_step(text, None, |_| true));
+        }
     }
     out
 }
@@ -236,36 +244,14 @@ fn views(
         elevations = elevations.bind(format!("b{b}.elevation.{i}"), &format!("views/{i}"));
     }
     out.push(elevations);
-    // Close to the building, past the dimensions.
-    let away = ELEVATION * plan_scale(building) + projection(building);
     let past = |side| PAST * 100 + overhang(building, side, |_| true);
-    let (west, east) = (f.x0 - past(Side::West) + ox, f.x1 + past(Side::East) + ox);
-    let (south, north) = (f.y0 - past(Side::South) + oy, f.y1 + past(Side::North) + oy);
-    let (left, right) = (f.x0 - away + ox, f.x1 + away + ox);
-    let (below, above) = (f.y0 - away + oy, f.y1 + away + oy);
-    for (i, start, end) in [
-        (0, [east, above], [west, above]),
-        (1, [right, south], [right, north]),
-        (2, [west, below], [east, below]),
-        (3, [left, north], [left, south]),
-    ] {
-        for (field, value) in ["start_x", "start_y", "end_x", "end_y"]
-            .into_iter()
-            .zip(start.into_iter().chain(end))
-        {
-            out.push(
-                Step::new(
-                    "archbuilder.view.set",
-                    json!({
-                        "view": reference(format!("b{b}.elevation.{i}")),
-                        "field": field,
-                        "value": meters(value),
-                    }),
-                )
-                .optional(),
-            );
-        }
-    }
+    close_elevations(
+        out,
+        &std::array::from_fn(|i| reference(format!("b{b}.elevation.{i}"))),
+        [f.x0 + ox, f.y0 + oy, f.x1 + ox, f.y1 + oy],
+        [Side::West, Side::East, Side::South, Side::North].map(past),
+        ELEVATION * plan_scale(building) + projection(building),
+    );
     if b == 0 {
         let size = meters(f.width().max(f.depth()).max(height(building)));
         let (cx, cy) = (meters(middle[0] + ox), meters(middle[1] + oy));
@@ -365,6 +351,45 @@ fn clear_cut(
         .find(|x| taken.iter().all(|(m, half)| (x - m).abs() >= *half))
         .unwrap_or(at)
 }
+
+/// Moves the four elevations (north, east, south, west) close to the building, past its
+/// dimensions: `past` is how far each line goes beyond the west, east, south and north ends, and
+/// `away` how far it stands from the face it looks at.
+pub(crate) fn close_elevations(
+    out: &mut Vec<Step>,
+    views: &[Value; 4],
+    [x0, y0, x1, y1]: [Mm; 4],
+    [w, e, s, n]: [Mm; 4],
+    away: Mm,
+) {
+    let (west, east) = (x0 - w, x1 + e);
+    let (south, north) = (y0 - s, y1 + n);
+    let lines = [
+        ([east, y1 + away], [west, y1 + away]),
+        ([x1 + away, south], [x1 + away, north]),
+        ([west, y0 - away], [east, y0 - away]),
+        ([x0 - away, north], [x0 - away, south]),
+    ];
+    for (view, (start, end)) in views.iter().zip(lines) {
+        for (field, value) in ["start_x", "start_y", "end_x", "end_y"]
+            .into_iter()
+            .zip(start.into_iter().chain(end))
+        {
+            out.push(
+                Step::new(
+                    "archbuilder.view.set",
+                    json!({"view": view, "field": field, "value": meters(value)}),
+                )
+                .optional(),
+            );
+        }
+    }
+}
+
+/// How far the roof reaches past the walls, when nothing tells it.
+pub(crate) const EAVE: Mm = 500;
+
+pub(crate) const PAST_DIMENSIONS: [Mm; 2] = [ELEVATION, PAST];
 
 /// How far the eaves and the balconies that are `seen` stand out of a side of the building.
 fn overhang(building: &BuildingPlan, side: Side, seen: impl Fn(&Rect) -> bool) -> Mm {
@@ -854,101 +879,36 @@ pub(crate) fn place(
     }
 }
 
-/// The lists of rooms, doors and windows, side by side.
-fn schedules(out: &mut Vec<Step>, plan: &Plan, built: &[Step]) {
-    let t = |en, tr| plan.brief.text(en, tr);
-    let names = plan.buildings.iter().flat_map(|b| &b.storeys);
-    let names = names.flat_map(|s| &s.cells).map(|c| c.name.chars().count());
-    let name = Mm::try_from(names.max().unwrap_or(0)).unwrap_or(0).max(4);
-    let mut lists = Vec::new();
-    for (category, title, command, characters) in [
-        (
-            "rooms",
-            t("Room schedule", "Mahal listesi"),
-            "archbuilder.room.place",
-            name + 30,
-        ),
-        (
-            "doors",
-            t("Door schedule", "Kapı listesi"),
-            "archbuilder.door.place",
-            52,
-        ),
-        (
-            "windows",
-            t("Window schedule", "Pencere listesi"),
-            "archbuilder.window.place",
-            52,
-        ),
-    ] {
-        let rows = built.iter().filter(|s| s.command == command).count();
-        if rows == 0 {
-            continue;
-        }
-        // The total is a row too, and a character is 1.6 mm wide.
-        let rows = Mm::try_from(rows).unwrap_or(0) + 1;
-        lists.push((category, title, rows, characters * 8 / 5 + 12));
-    }
-    schedule_sheets(out, &lists, t("Schedules", "Listeler"), 601);
-}
-
-/// Makes the schedules of `lists` (category, title, rows with the total, width in millimetres) and
-/// puts them side by side on sheets numbered from `first`.
-pub(crate) fn schedule_sheets(
-    out: &mut Vec<Step>,
-    lists: &[(&str, &str, Mm, Mm)],
-    name: &str,
-    first: usize,
-) {
-    let on = |paper: Paper| {
-        let [free, tall] = paper.free();
-        // A row is 5 mm high, and the name and the header of a table take 12.
-        let most = (tall - 12) / 5;
-        let sizes = lists.iter().map(|(_, _, rows, width)| {
-            let columns = (rows + most - 1) / most;
-            [(columns * (width + 6) - 6).min(free), tall]
-        });
-        arrange(&sizes.collect::<Vec<_>>(), paper).unwrap_or_default()
+/// The step that lists rooms, doors and windows on sheets: of `building` alone, or of all.
+pub(crate) fn schedule_step(
+    text: impl Fn(&'static str, &'static str) -> &'static str,
+    building: Option<(usize, &str)>,
+    wanted: impl Fn(&str) -> bool,
+) -> Step {
+    let lists = [
+        ("rooms", text("Room schedule", "Mahal listesi")),
+        ("doors", text("Door schedule", "Kapı listesi")),
+        ("windows", text("Window schedule", "Pencere listesi")),
+    ];
+    let name = text("Schedules", "Listeler");
+    let lists: Vec<_> = lists
+        .iter()
+        .filter(|(category, _)| wanted(category))
+        .map(|(category, title)| match building {
+            Some((_, building)) => json!({
+                "category": category,
+                "name": format!("{title} - {building}"),
+                "building": building,
+            }),
+            None => json!({"category": category, "name": title}),
+        })
+        .collect();
+    let (prefix, sheet_name) = match building {
+        Some((n, building)) => (format!("A{n}-"), format!("{building} - {name}")),
+        None => ("A-".to_owned(), name.to_owned()),
     };
-    // The smallest paper that takes them all on one sheet.
-    let (paper, places) = (0..PAPERS.len())
-        .map(|i| (Paper::of(i), on(Paper::of(i))))
-        .find(|(_, places)| places.last().is_none_or(|(sheet, _)| *sheet == 0))
-        .unwrap_or_else(|| (Paper::of(3), on(Paper::of(3))));
-    let tall = paper.free()[1];
-    let mut made = None;
-    for (&(category, title, ..), (n, [left, top])) in lists.iter().zip(places) {
-        let sheet = format!("A-{}", first + n);
-        if made != Some(n) {
-            made = Some(n);
-            out.push(
-                Step::new(
-                    "archbuilder.sheet.create",
-                    json!({"number": sheet, "name": name, "paper": paper.name}),
-                )
-                .bind(format!("sheet.{sheet}"), "sheet"),
-            );
-        }
-        out.push(
-            Step::new(
-                "archbuilder.schedule.create",
-                json!({"name": title, "category": category}),
-            )
-            .bind(format!("schedule.{category}"), "schedule"),
-        );
-        out.push(
-            Step::new(
-                "archbuilder.sheet.place_item",
-                json!({
-                    "sheet": reference(format!("sheet.{sheet}")),
-                    "kind": "schedule",
-                    "schedule": reference(format!("schedule.{category}")),
-                    "x": left,
-                    "y": top,
-                    "size": tall,
-                }),
-            )
-            .optional(),
-        );
-    }
+    Step::new(
+        "archbuilder.schedule.place_all",
+        json!({"lists": lists, "sheet_name": sheet_name, "prefix": prefix, "first": 601}),
+    )
 }

@@ -93,7 +93,7 @@ const WORDS: &[(Use, &[&str])] = &[
 ];
 
 /// The use a room's name tells.
-pub(super) fn of_name(name: &str) -> Option<Use> {
+pub(in crate::agent) fn of_name(name: &str) -> Option<Use> {
     let name = fold(name);
     WORDS
         .iter()
@@ -102,7 +102,7 @@ pub(super) fn of_name(name: &str) -> Option<Use> {
 }
 
 /// The name of a room of this use.
-pub(super) fn name(use_: Use, turkish: bool) -> &'static str {
+pub(in crate::agent) fn name(use_: Use, turkish: bool) -> &'static str {
     let (english, other) = match use_ {
         Use::Living => ("Living room", "Salon"),
         Use::Kitchen => ("Kitchen", "Mutfak"),
@@ -135,7 +135,7 @@ pub(super) fn name(use_: Use, turkish: bool) -> &'static str {
 }
 
 /// The part of the rule keys `room.<key>.min_area` and `.min_width`.
-pub(super) fn rule_key(use_: Use) -> Option<&'static str> {
+pub(in crate::agent) fn rule_key(use_: Use) -> Option<&'static str> {
     Some(match use_ {
         Use::Living => "living",
         Use::Bedroom => "bedroom",

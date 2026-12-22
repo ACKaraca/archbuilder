@@ -1,4 +1,5 @@
-//! English texts of the commands and findings for the model, read from the message catalogs.
+//! Texts of the commands and findings, read from the message catalogs: in English for the model,
+//! in both languages for the answers without one.
 
 use std::collections::BTreeMap;
 use std::sync::OnceLock;
@@ -6,18 +7,27 @@ use std::sync::OnceLock;
 use arc_base::Error;
 use arc_base::error::Value;
 
-const CATALOGS: [&str; 3] = [
-    include_str!("../../../../locales/en-US/archbuilder-commands.ftl"),
-    include_str!("../../../../locales/en-US/archbuilder-model.ftl"),
-    include_str!("../../../../locales/en-US/archbuilder-assist.ftl"),
+/// The catalogs in English and in Turkish.
+const CATALOGS: [[&str; 3]; 2] = [
+    [
+        include_str!("../../../../locales/en-US/archbuilder-commands.ftl"),
+        include_str!("../../../../locales/en-US/archbuilder-model.ftl"),
+        include_str!("../../../../locales/en-US/archbuilder-assist.ftl"),
+    ],
+    [
+        include_str!("../../../../locales/tr-TR/archbuilder-commands.ftl"),
+        include_str!("../../../../locales/tr-TR/archbuilder-model.ftl"),
+        include_str!("../../../../locales/tr-TR/archbuilder-assist.ftl"),
+    ],
 ];
 
 /// The messages of the catalogs by identifier. Selectors are kept as they are written.
-fn messages() -> &'static BTreeMap<&'static str, String> {
-    static MESSAGES: OnceLock<BTreeMap<&'static str, String>> = OnceLock::new();
-    MESSAGES.get_or_init(|| {
+pub(super) fn messages(turkish: bool) -> &'static BTreeMap<&'static str, String> {
+    static MESSAGES: [OnceLock<BTreeMap<&'static str, String>>; 2] = [const { OnceLock::new() }; 2];
+    let at = usize::from(turkish);
+    MESSAGES[at].get_or_init(|| {
         let mut out: BTreeMap<&'static str, String> = BTreeMap::new();
-        for catalog in CATALOGS {
+        for catalog in CATALOGS[at] {
             let mut last: Option<&'static str> = None;
             for line in catalog.lines() {
                 if line.starts_with([' ', '\t']) {
@@ -43,7 +53,7 @@ fn messages() -> &'static BTreeMap<&'static str, String> {
 /// The English text of the message `id`; the identifier itself when there is none.
 #[must_use]
 pub fn text(id: &str) -> &str {
-    messages().get(id).map_or(id, String::as_str)
+    messages(false).get(id).map_or(id, String::as_str)
 }
 
 fn shown(value: &Value) -> String {
@@ -59,7 +69,7 @@ fn shown(value: &Value) -> String {
 /// details, for example the parameter that was refused.
 #[must_use]
 pub fn explain(error: &Error) -> String {
-    let mut out = match messages().get(error.message_id()) {
+    let mut out = match messages(false).get(error.message_id()) {
         Some(message) => {
             let mut message = message.clone();
             for (name, value) in error.arguments() {

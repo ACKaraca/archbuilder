@@ -114,7 +114,7 @@ pub(super) fn tools() -> Vec<Tool> {
 pub(super) struct Site {
     stretch: (f64, f64),
     pub(super) facade: Option<Side>,
-    rooms: Vec<usize>,
+    pub(super) rooms: Vec<usize>,
 }
 
 /// The distance from the start of the wall of both ends of a stretch of an edge, in order.

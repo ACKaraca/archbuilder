@@ -23,8 +23,14 @@ pub struct Env {
 }
 
 pub fn env() -> Env {
+    open(Snapshot::empty(Arc::new(
+        archbuilder_commands::types().unwrap(),
+    )))
+}
+
+pub fn open(snapshot: Snapshot) -> Env {
     let document = Document::open(
-        Snapshot::empty(Arc::new(archbuilder_commands::types().unwrap())),
+        snapshot,
         Arc::new(Evaluators::new()),
         DocumentConfig {
             workers: 0,

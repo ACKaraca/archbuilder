@@ -241,6 +241,17 @@ enum Pass {
 /// The view setting that makes a plan view a site plan.
 pub const SITE_VIEW: &str = "site";
 
+/// The view setting that makes a plan view the structural (`structure`), mechanical
+/// (`mechanical`) or electrical (`electrical`) plan of its storey.
+pub const DISCIPLINE_VIEW: &str = "discipline";
+
+/// Whether a callout is a drawing of its own, not marked on the plan it was made from.
+pub(crate) fn unmarked(snapshot: &Snapshot, view: ObjectId) -> bool {
+    [SITE_VIEW, DISCIPLINE_VIEW]
+        .iter()
+        .any(|key| crate::view_settings::of_view(snapshot, view, key).is_some())
+}
+
 struct PlanSource<'a> {
     snapshot: &'a Snapshot,
     storey: ObjectId,
@@ -294,14 +305,12 @@ impl PlanSource<'_> {
         }
         let mut out = self.ids();
         if self.pass != Pass::Notes {
-            // A site plan is made as a callout and is not marked on the plan it came from.
+            // Site and discipline plans are made as callouts and are not marked on the plan.
             let callouts = crate::crop::children(self.snapshot, view, false);
             out.extend(
                 callouts
                     .iter()
-                    .filter(|v| {
-                        crate::view_settings::of_view(self.snapshot, v.id, SITE_VIEW).is_none()
-                    })
+                    .filter(|v| !unmarked(self.snapshot, v.id))
                     .map(|v| v.id),
             );
         }
@@ -449,8 +458,10 @@ impl PlanSource<'_> {
             );
         }
         out.extend(self.rising_from_below());
-        // The markers of the building's sections and elevations.
-        if let Some(building) = spatial::get(s, self.storey).and_then(|o| o.header.owner) {
+        // The markers of the building's sections and elevations, not on a discipline plan.
+        if !self.view.is_some_and(|v| unmarked(s, v))
+            && let Some(building) = spatial::get(s, self.storey).and_then(|o| o.header.owner)
+        {
             out.extend(
                 crate::model_view::markers(s, building)
                     .iter()

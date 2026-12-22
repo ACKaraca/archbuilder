@@ -399,7 +399,7 @@ const TURKISH: &[&str] = &[
     "planlı",
 ];
 
-const NUMBERS: &[(&str, f64)] = &[
+pub(super) const NUMBERS: &[(&str, f64)] = &[
     ("tek", 1.0),
     ("bir", 1.0),
     ("iki", 2.0),
@@ -443,7 +443,7 @@ fn lower(text: &str) -> String {
 }
 
 /// A number with its thousands and decimal marks: `1.200` and `1,200` are 1200, `3,5` is 3.5.
-fn number(text: &str) -> Option<f64> {
+pub(super) fn number(text: &str) -> Option<f64> {
     let mut groups = text.split(['.', ',']);
     let first = groups.next()?;
     let rest: Vec<&str> = groups.collect();

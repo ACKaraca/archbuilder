@@ -29,6 +29,7 @@ fn project(w: &Wall, p: P) -> (f64, f64) {
     (v[0] * d[0] + v[1] * d[1], (v[0] * d[1] - v[1] * d[0]).abs())
 }
 
+#[allow(clippy::too_many_lines, reason = "one walk over the storeys")]
 fn check(env: &Env) -> usize {
     let s = env.document.snapshot();
     let mut all = 0;

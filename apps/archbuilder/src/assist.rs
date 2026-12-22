@@ -33,7 +33,7 @@ use archbuilder_assist::agent::log::Entry;
 use archbuilder_assist::agent::offline::edit_without_model;
 use archbuilder_assist::agent::sentence::{Reading, read};
 use archbuilder_assist::agent::{
-    Agent, Budget, Conversation, Event, Outcome, Reach, Stopped, Task,
+    Agent, Budget, Conversation, Event, Outcome, Proposal, Reach, Stopped, Task,
 };
 use archbuilder_assist::provider::http::{Http, Timeouts};
 use archbuilder_assist::provider::{Client, Provider, ProviderConfig};
@@ -187,6 +187,51 @@ const STEP_DESIGN: Message = Message {
 };
 const STEP_COMPLETE: Message = Message {
     message_id: "ab-assist-step-complete",
+};
+const STEP_ROOM_SIZE: Message = Message {
+    message_id: "ab-assist-step-room-size",
+};
+const STEP_ROOM_SPLIT: Message = Message {
+    message_id: "ab-assist-step-room-split",
+};
+const STEP_ROOM_MERGE: Message = Message {
+    message_id: "ab-assist-step-room-merge",
+};
+const STEP_ROOM_CHANGE: Message = Message {
+    message_id: "ab-assist-step-room-change",
+};
+const STEP_ROOM_DOOR: Message = Message {
+    message_id: "ab-assist-step-room-door",
+};
+const STEP_WALL_MOVE: Message = Message {
+    message_id: "ab-assist-step-wall-move",
+};
+const STEP_WALLS: Message = Message {
+    message_id: "ab-assist-step-walls",
+};
+const STEP_OPENINGS: Message = Message {
+    message_id: "ab-assist-step-openings",
+};
+const STEP_STOREY_ADD: Message = Message {
+    message_id: "ab-assist-step-storey-add",
+};
+const STEP_STOREY_REMOVE: Message = Message {
+    message_id: "ab-assist-step-storey-remove",
+};
+const STEP_STOREY_HEIGHT: Message = Message {
+    message_id: "ab-assist-step-storey-height",
+};
+const STEP_ROOF: Message = Message {
+    message_id: "ab-assist-step-roof",
+};
+const STEP_BALCONY: Message = Message {
+    message_id: "ab-assist-step-balcony",
+};
+const STEP_OUTLINE: Message = Message {
+    message_id: "ab-assist-step-outline",
+};
+const STEP_FURNISH: Message = Message {
+    message_id: "ab-assist-step-furnish",
 };
 const STEP_TAKE_BACK: Message = Message {
     message_id: "ab-assist-step-take-back",
@@ -342,7 +387,7 @@ fn step_text(
     let text = |key: &str| input.get(key).and_then(serde_json::Value::as_str);
     let message = match name {
         "model_overview" => &STEP_OVERVIEW,
-        "find_objects" => {
+        "find_objects" | "storey_plan" => {
             if let Some(storey) = text("storey") {
                 let named = storey.parse::<ObjectId>().ok().and_then(|id| {
                     let object = spatial::get(snapshot?, id)?;
@@ -367,6 +412,21 @@ fn step_text(
         }
         "design_building" => &STEP_DESIGN,
         "complete_project" => &STEP_COMPLETE,
+        "resize_room" => &STEP_ROOM_SIZE,
+        "split_room" => &STEP_ROOM_SPLIT,
+        "merge_rooms" => &STEP_ROOM_MERGE,
+        "change_room" => &STEP_ROOM_CHANGE,
+        "connect_rooms" => &STEP_ROOM_DOOR,
+        "move_wall" => &STEP_WALL_MOVE,
+        "change_walls" => &STEP_WALLS,
+        "edit_openings" => &STEP_OPENINGS,
+        "add_storey" => &STEP_STOREY_ADD,
+        "remove_storey" => &STEP_STOREY_REMOVE,
+        "set_storey_height" => &STEP_STOREY_HEIGHT,
+        "replace_roof" => &STEP_ROOF,
+        "add_balcony" => &STEP_BALCONY,
+        "extend_building" => &STEP_OUTLINE,
+        "furnish_rooms" => &STEP_FURNISH,
         "take_back" => &STEP_TAKE_BACK,
         "check" => &STEP_CHECK,
         "finish" => &STEP_FINISH,
@@ -395,6 +455,8 @@ struct Talk {
     dirty: bool,
     job: Option<Job>,
     review: Option<Review>,
+    /// The proposal the running request goes on from; it is open again when the request fails.
+    held: Option<Review>,
     /// The layouts to choose from.
     options: Option<Options>,
     /// What was read from the sentence of the design.
@@ -464,6 +526,8 @@ struct Ask {
     language: String,
     seed: u64,
     conversation: Conversation,
+    /// The proposal that was open; the answer goes on from it.
+    earlier: Option<Proposal>,
     clock: Arc<dyn arc_command::Clock>,
     /// The log and whether it holds the texts.
     log: Option<(PathBuf, bool)>,
@@ -503,6 +567,7 @@ impl Ask {
             reach: std::mem::take(&mut self.reach),
             language: &self.language,
             seed: self.seed,
+            earlier: self.earlier.as_ref(),
         };
         agent.run(&mut self.conversation, &task, cancel, &mut |event| {
             let _ = send.send(News::Event(event));
@@ -581,6 +646,9 @@ fn design(snapshot: Snapshot, brief: Brief, language: String, seed: u64) -> Job 
     })
 }
 
+/// What a model is told about a proposal that was left.
+const NOT_APPLIED: &str = "The last proposal was not applied; the model is as before it.";
+
 impl Talk {
     fn push(&mut self, line: Line) {
         self.lines.push(line);
@@ -648,14 +716,20 @@ impl Talk {
                 }
                 Ok(News::NeedsModel) => {
                     self.job = None;
+                    self.review = self.held.take();
                     let mut line = Line::new(Who::Assistant, say(localize, &HELP, &[]));
                     line.connect = true;
                     self.push(line);
                     return;
                 }
                 Ok(News::Done(done, conversation, problems)) => {
-                    if let Some(conversation) = conversation {
-                        self.conversation = conversation;
+                    match conversation {
+                        Some(conversation) => self.conversation = conversation,
+                        // A new design does not go on from the open proposal.
+                        None if done.is_ok() && self.held.is_some() => {
+                            self.conversation.note(NOT_APPLIED);
+                        }
+                        None => {}
                     }
                     let steps = std::mem::take(&mut job.steps);
                     self.job = None;
@@ -667,6 +741,7 @@ impl Talk {
                 // The thread ended without an answer.
                 Err(TryRecvError::Disconnected) => {
                     self.job = None;
+                    self.review = self.held.take();
                     self.note(say(localize, &EARLY, &[]));
                     return;
                 }
@@ -704,9 +779,11 @@ impl Talk {
     ) {
         self.dirty = true;
         self.scroll = true;
+        let held = self.held.take();
         let outcome = match done {
             Ok(outcome) => outcome,
             Err(error) => {
+                self.review = held;
                 let text = if error.category() == arc_base::Category::Cancelled {
                     say(localize, &CANCELLED, &[])
                 } else {
@@ -753,12 +830,17 @@ impl Talk {
         self.hidden = false;
     }
 
-    /// The proposal that is open when the next request is written; it is not applied.
+    /// Hands the chosen part of the open proposal to the next request, which goes on from it.
+    fn hold_proposal(&mut self) -> Option<Proposal> {
+        self.held = self.review.take();
+        self.options = None;
+        self.held.as_ref()?.chosen()
+    }
+
+    /// The proposal that is open when something else begins; it is not applied.
     fn leave_proposal(&mut self) {
         if self.review.take().is_some() {
-            // One place to hand the open proposal to the next request.
-            self.conversation
-                .note("The last proposal was not applied; the model is as before it.");
+            self.conversation.note(NOT_APPLIED);
         }
         self.options = None;
     }
@@ -932,9 +1014,9 @@ impl AssistPanel {
         let log = settings::log(cx.app);
         let language = cx.language.to_owned();
         let talk = self.talk(tab);
-        talk.leave_proposal();
         talk.push(Line::new(Who::Person, text.clone()));
         talk.job = Some(if let (Route::Model, Some(config)) = (to, config) {
+            let earlier = talk.hold_proposal();
             let ask = Ask {
                 config,
                 text,
@@ -944,17 +1026,34 @@ impl AssistPanel {
                 language,
                 seed,
                 conversation: talk.conversation.clone(),
+                earlier,
                 clock,
                 log,
             };
             Job::start(move |send, cancel| ask.run(send, cancel))
         } else {
-            Job::start(move |send, _| {
-                let news = match edit_without_model(&text, &snapshot, &selection, &language) {
-                    Some(outcome) => {
-                        let done = Ok(outcome);
+            let earlier = talk.hold_proposal();
+            let mut conversation = talk.conversation.clone();
+            Job::start(move |send, cancel| {
+                let task = Task {
+                    text: &text,
+                    snapshot: &snapshot,
+                    selection: &selection,
+                    reach,
+                    language: &language,
+                    seed,
+                    earlier: earlier.as_ref(),
+                };
+                let mut on = |event| {
+                    let _ = send.send(News::Event(event));
+                };
+                let done = archbuilder_commands::registry().and_then(|registry| {
+                    edit_without_model(&registry, &mut conversation, &task, cancel, &mut on)
+                });
+                let news = match done.transpose() {
+                    Some(done) => {
                         let problems = new_problems(&snapshot, &done);
-                        News::Done(Box::new(done), None, problems)
+                        News::Done(Box::new(done), Some(conversation), problems)
                     }
                     None => News::NeedsModel,
                 };
@@ -1157,6 +1256,8 @@ impl AssistPanel {
         ScrollArea::vertical()
             .id_salt("archbuilder-assist")
             .auto_shrink(false)
+            // In a low dock it would else lie over the buttons of the proposal.
+            .min_scrolled_height(0.0)
             .stick_to_bottom(true)
             .show(ui, |ui| {
                 let talk = self.talk(tab);
@@ -1339,5 +1440,60 @@ impl Panel for AssistPanel {
             .resizable(false)
             .show(ui, |ui| self.input(ui, cx, tab));
         self.conversation(ui, cx, tab);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use archbuilder_assist::agent::design::from_brief;
+    use archbuilder_assist::agent::sentence::brief_from_text;
+
+    use super::*;
+
+    #[test]
+    fn every_example_works_without_a_model() {
+        let registry = archbuilder_commands::registry().unwrap();
+        let empty = Snapshot::empty(Arc::new(archbuilder_commands::types().unwrap()));
+        let brief = brief_from_text("120 m² house", "en");
+        let house = from_brief(&registry, &empty, &brief, "en", 1, &Cancel::new(), None)
+            .unwrap()
+            .preview
+            .unwrap();
+        let window = spatial::objects(&house, types::WINDOW)[0].id;
+        for language in ["en-US", "tr-TR"] {
+            let localizer = crate::localizer(&[language.to_owned()]).unwrap();
+            for message in &EMPTY_EXAMPLES {
+                let text = say(&localizer, message, &[]);
+                assert_eq!(
+                    route(&text, language, false, false),
+                    Route::Design,
+                    "{text}"
+                );
+            }
+            for message in BUILDING_EXAMPLES.iter().chain(&SELECTION_EXAMPLES) {
+                let text = say(&localizer, message, &[]);
+                assert_eq!(route(&text, language, true, false), Route::Edit, "{text}");
+                let task = Task {
+                    text: &text,
+                    snapshot: &house,
+                    selection: &[window],
+                    reach: Reach::default(),
+                    language,
+                    seed: 1,
+                    earlier: None,
+                };
+                let mut conversation = Conversation::default();
+                let done = edit_without_model(
+                    &registry,
+                    &mut conversation,
+                    &task,
+                    &Cancel::new(),
+                    &mut |_| {},
+                )
+                .unwrap()
+                .unwrap_or_else(|| panic!("{text}: not read"));
+                assert!(!done.answer.is_empty(), "{text}");
+            }
+        }
     }
 }
