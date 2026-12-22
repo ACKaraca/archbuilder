@@ -218,6 +218,22 @@ pub fn command_tabs() -> Vec<CommandTab> {
             groups: vec![
                 group(
                     Message {
+                        message_id: "ab-group-assist",
+                    },
+                    vec![icon_button(
+                        Message {
+                            message_id: "ab-panel-assist",
+                        },
+                        Some(Message {
+                            message_id: "ab-tool-assist-hint",
+                        }),
+                        "assistant",
+                        "assist",
+                        ButtonSize::Large,
+                    )],
+                ),
+                group(
+                    Message {
                         message_id: "ab-group-build",
                     },
                     vec![
@@ -620,22 +636,6 @@ pub fn command_tabs() -> Vec<CommandTab> {
                         message_id: "ab-group-type",
                     },
                     vec![crate::tool_type::toolbar_item()],
-                ),
-                group(
-                    Message {
-                        message_id: "ab-group-assist",
-                    },
-                    vec![icon_button(
-                        Message {
-                            message_id: "ab-panel-assist",
-                        },
-                        Some(Message {
-                            message_id: "ab-tool-assist-hint",
-                        }),
-                        "assistant",
-                        "assist",
-                        ButtonSize::Large,
-                    )],
                 ),
             ],
             context: None,
