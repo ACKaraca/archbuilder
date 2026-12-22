@@ -1311,7 +1311,7 @@ fn around(center: [Mm; 2], size: [Mm; 2]) -> Rect {
     )
 }
 
-/// The size of a room on paper in square millimetres below which its number stands for it, like
+/// The size of a room on paper in square millimetres below which its area is left out, like
 /// [`archbuilder_model::room_labels::SMALL`].
 const SMALL: Mm = 500;
 
@@ -1322,7 +1322,9 @@ fn label(cell: &Cell, room: &Rect, taken: &[Rect], scale: Mm) -> Rect {
     let (name, number) = (cell.name.chars().count(), cell.number.chars().count());
     let mut size = [wide((name + number + 2).max(8)), 8 * scale];
     if room.area() / (scale * scale) < SMALL {
-        size = [wide(number + 1), 5 * scale];
+        let word = cell.name.split_whitespace().map(|w| w.chars().count());
+        let longest = word.max().unwrap_or(0).max(number + 1);
+        size = [wide(longest).min(room.width()), 8 * scale];
     } else if size[0] > room.width() {
         // The number is on a line of its own, and in a very narrow room it is alone.
         let longest = name.max(number).max(8);

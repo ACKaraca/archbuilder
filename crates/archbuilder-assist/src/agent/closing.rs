@@ -7,9 +7,13 @@ use super::offline::say::{Message, number, say, told};
 /// The most of the request that is quoted.
 const QUOTED: usize = 200;
 
-pub(super) fn cut_short(tools: &Toolbox<'_>, request: &str, refused: Option<&str>) -> String {
-    let turkish =
-        tools.language.starts_with("tr") || request.contains(['ı', 'ğ', 'ş', 'İ', 'Ğ', 'Ş']);
+pub(super) fn cut_short(
+    tools: &Toolbox<'_>,
+    turkish: bool,
+    request: &str,
+    refused: Option<&str>,
+) -> String {
+    let turkish = turkish || request.contains(['ı', 'ğ', 'ş', 'İ', 'Ğ', 'Ş']);
     let mut done: Vec<String> = Vec::new();
     if let Some(design) = &tools.design {
         let [storeys, area] = [f64::from(design.metrics.storeys), design.metrics.gross_area]

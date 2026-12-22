@@ -6,14 +6,17 @@ use std::collections::BTreeSet;
 use arc_base::{Cancel, Error, ObjectId, Result};
 use arc_command::{Registry, Session};
 use arc_doc::Snapshot;
+use archbuilder_commands::element_type::standard_names;
 use archbuilder_model::{spatial, types};
 use serde::Serialize;
+use serde_json::json;
 
 use super::offline::differences;
 use super::work::{Reach, Workspace, session};
 use super::{Outcome, Trace, findings_of};
 use crate::plan::{Finding, Metrics, Severity};
 use crate::run::{RunOptions, Skipped};
+use crate::steps::Step;
 use crate::{Brief, FullBrief, Rules, Target, emit};
 
 /// The building of a proposal.
@@ -70,7 +73,11 @@ pub(super) fn design(
     };
     let standing = walls(&workspace.snapshot());
     let target = Target::of(&workspace.snapshot());
-    let steps = emit::steps(&plan, &target);
+    let mut steps = Vec::new();
+    if matches!(target, Target::Untouched { .. }) {
+        steps = in_language(&workspace.snapshot(), plan.brief.turkish);
+    }
+    steps.extend(emit::steps(&plan, &target));
     let options = RunOptions {
         cancel: cancel.clone(),
         progress,
@@ -99,6 +106,30 @@ pub(super) fn design(
         parts: report.parts,
         skipped: report.skipped,
     })
+}
+
+/// The types and materials of a new project that was begun in the other language get the names of
+/// this one: schedules and legends show them.
+fn in_language(snapshot: &Snapshot, turkish: bool) -> Vec<Step> {
+    let [from, to] = if turkish { ["en", "tr"] } else { ["tr", "en"] }.map(standard_names);
+    let kinds = [
+        types::WALL_TYPE,
+        types::FLOOR_TYPE,
+        types::CEILING_TYPE,
+        types::ROOF_TYPE,
+        types::DOOR_TYPE,
+        types::WINDOW_TYPE,
+        types::MATERIAL,
+    ];
+    let objects = kinds.iter().flat_map(|k| spatial::objects(snapshot, k));
+    objects
+        .filter_map(|o| {
+            let name = types::text(&o.values, 0)?;
+            let at = from.iter().position(|f| f == name)?;
+            let params = json!({"object": o.id.to_string(), "name": to.get(at)?});
+            Some(Step::new("archbuilder.object.rename", params).optional())
+        })
+        .collect()
 }
 
 /// Adds the parts of `finish` to standing buildings. On an error the calls before it stay.

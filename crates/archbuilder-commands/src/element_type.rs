@@ -231,6 +231,51 @@ impl Names {
     }
 }
 
+/// The names a new project gives its types and materials in `language`, always in the same order.
+#[must_use]
+pub fn standard_names(language: &str) -> Vec<String> {
+    const ALL: [&Msg; 36] = [
+        &GENERIC_WALL,
+        &CURTAIN_WALL,
+        &STACKED_WALL,
+        &CAVITY_WALL,
+        &PARTITION_WALL,
+        &GENERIC_FLOOR,
+        &SLAB_FLOOR,
+        &GENERIC_CEILING,
+        &GRID_CEILING,
+        &M_BOARD,
+        &M_TILE,
+        &GENERIC_ROOF,
+        &RAFTER_ROOF,
+        &M_TILES,
+        &M_BATTENS,
+        &M_UNDERLAY,
+        &M_RAFTERS,
+        &SINGLE_DOOR,
+        &DOUBLE_DOOR,
+        &LARGE_WINDOW,
+        &SLIDING_DOOR,
+        &SLIDING_WINDOW,
+        &SMALL_WINDOW,
+        &M_GENERIC,
+        &M_BRICK,
+        &M_AIR,
+        &M_INSULATION,
+        &M_BARRIER,
+        &M_BLOCK,
+        &M_PLASTER,
+        &M_GYPSUM,
+        &M_STUD,
+        &M_FINISH,
+        &M_SCREED,
+        &M_SEPARATION,
+        &M_CONCRETE,
+    ];
+    let names = Names::new(language);
+    ALL.iter().map(|m| names.text(m, &[])).collect()
+}
+
 fn mm(meters: f64) -> FluentValue<'static> {
     FluentValue::from(format!("{:.0}", meters * 1000.0))
 }

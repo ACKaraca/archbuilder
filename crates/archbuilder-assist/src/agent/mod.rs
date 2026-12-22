@@ -29,6 +29,7 @@ use serde::Serialize;
 use serde_json::Value;
 
 use crate::provider::{Message, Provider, Reply, Request, Stop, ToolResult, Usage};
+use archbuilder_model::spatial;
 use design::Design;
 use history::History;
 pub use history::{UndoStep, Undone};
@@ -152,7 +153,8 @@ pub struct Task<'a> {
     pub selection: &'a [ObjectId],
     /// What may be changed; the number of objects comes from the budget.
     pub reach: Reach,
-    /// The interface language (`en`, `tr`), in which new objects are named.
+    /// The interface language (`en`, `tr`), in which new objects are named when the project has
+    /// none yet.
     pub language: &'a str,
     /// The seed of new identifiers.
     pub seed: u64,
@@ -236,6 +238,8 @@ struct Run<'a, 'e> {
     calls: u32,
     revisions: u32,
     request: &'a str,
+    /// Whether the interface is in Turkish.
+    turkish: bool,
     /// Why the last edit was refused, until one succeeds.
     refused: Option<String>,
     on: &'e mut dyn FnMut(Event),
@@ -308,6 +312,7 @@ impl Agent<'_> {
             calls: 0,
             revisions: 0,
             request: task.text,
+            turkish: task.language.starts_with("tr"),
             refused: None,
             on,
         };
@@ -358,7 +363,11 @@ fn toolbox<'a>(
     cancel: &Cancel,
 ) -> Result<Toolbox<'a>> {
     // The commands of the open proposal run again in the language they ran in.
-    let language = earlier.map_or(task.language, |p| &p.language);
+    // Else new objects are named as those of the project are, whoever asks.
+    let language = earlier.map_or_else(
+        || spatial::language(task.snapshot).unwrap_or(task.language),
+        |p| &p.language,
+    );
     let session = work::session(language)?;
     let mut workspace = Workspace::new(task.snapshot, task.seed)?;
     let mut steps = Vec::new();
@@ -422,6 +431,7 @@ pub fn run_tools(
         calls: 0,
         revisions: 0,
         request: task.text,
+        turkish: task.language.starts_with("tr"),
         refused: None,
         on: &mut |_| {},
     };
@@ -628,8 +638,12 @@ impl Run<'_, '_> {
             Some(Stopped::Turns | Stopped::ToolCalls | Stopped::Tokens)
         );
         if limit && self.toolbox.finished.is_none() {
-            self.outcome.answer =
-                closing::cut_short(&self.toolbox, self.request, self.refused.as_deref());
+            self.outcome.answer = closing::cut_short(
+                &self.toolbox,
+                self.turkish,
+                self.request,
+                self.refused.as_deref(),
+            );
         }
         if let Some(end) = self.toolbox.finished {
             self.outcome.answer = end.summary;

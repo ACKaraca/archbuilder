@@ -221,6 +221,7 @@ pub fn edit_without_model(
             calls: 0,
             revisions: 0,
             request: task.text,
+            turkish,
             refused: None,
             on,
         },
@@ -422,6 +423,7 @@ fn finish(toolbox: super::Toolbox<'_>, answer: String, on: &mut dyn FnMut(Event)
         calls: 0,
         revisions: 0,
         request: "",
+        turkish: false,
         refused: None,
         on,
     };
