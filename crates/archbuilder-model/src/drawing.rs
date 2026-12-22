@@ -47,6 +47,13 @@ impl ViewDrawing {
     pub fn bounds(&self) -> Option<([f64; 2], [f64; 2])> {
         let mut boxed = Aabb2::EMPTY;
         for p in &self.primitives {
+            // A translucent tint (a shadow, a room colour) takes no room on a sheet.
+            let tint = matches!(p.shape, Shape::Fill(_) | Shape::Region(_))
+                && (p.color.as_ref().is_some_and(|c| c.value.rgba.a < 1.0)
+                    || p.transparency.as_ref().is_some_and(|t| t.value > 0.0));
+            if tint {
+                continue;
+            }
             match &p.shape {
                 Shape::Point(q) => boxed = boxed.union(&Aabb2::from_points([q])),
                 Shape::Stroke { curve, .. } => {
