@@ -19,11 +19,14 @@ use super::tools::{Toolbox, problems};
 use crate::Rules;
 use crate::provider::Tool;
 
+mod balcony;
 mod furnish;
 mod layout;
 mod openings;
 mod orphans;
+mod outline;
 mod plan;
+mod roof;
 mod rooms;
 mod slide;
 mod storeys;
@@ -43,6 +46,9 @@ pub(super) fn tools() -> Vec<Tool> {
         walls::tools(),
         openings::tools(),
         storeys::tools(),
+        roof::tools(),
+        balcony::tools(),
+        outline::tools(),
         furnish::tools(),
     ]
     .concat()
@@ -132,6 +138,9 @@ impl Toolbox<'_> {
             "add_storey" => self.add_storey(input),
             "remove_storey" => self.remove_storey(input),
             "set_storey_height" => self.set_storey_height(input),
+            "replace_roof" => self.replace_roof(input),
+            "add_balcony" => self.add_balcony(input),
+            "extend_building" => self.extend_building(input),
             "furnish_rooms" => self.furnish_rooms(input),
             _ => return None,
         })

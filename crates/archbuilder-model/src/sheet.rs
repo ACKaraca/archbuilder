@@ -476,6 +476,9 @@ pub struct MarkerLabel {
 /// no room name lies, and one behind an elevation marker.
 #[must_use]
 pub fn marker_labels(snapshot: &Snapshot, plan: ObjectId) -> Vec<MarkerLabel> {
+    if crate::view_settings::of_view(snapshot, plan, crate::plan::SITE_VIEW).is_some() {
+        return Vec::new();
+    }
     let Some(building) = spatial::get(snapshot, plan)
         .and_then(|p| p.header.owner)
         .and_then(|storey| spatial::get(snapshot, storey))

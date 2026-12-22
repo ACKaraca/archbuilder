@@ -19,7 +19,7 @@ use crate::plan::Use;
 use crate::provider::Tool;
 
 /// The space an opening keeps to a wall or another opening.
-const JAMB: f64 = 0.1;
+pub(super) const JAMB: f64 = 0.1;
 /// The space above an opening.
 const HEAD: f64 = 0.1;
 /// The openings an answer lists.
@@ -118,7 +118,7 @@ pub(super) struct Site {
 }
 
 /// The distance from the start of the wall of both ends of a stretch of an edge, in order.
-fn along_wall(layout: &Layout, edge: &Edge, span: (f64, f64)) -> Option<(f64, f64)> {
+pub(super) fn along_wall(layout: &Layout, edge: &Edge, span: (f64, f64)) -> Option<(f64, f64)> {
     let wall = layout.wall(edge.wall).filter(|w| !w.is_arc())?;
     let d = unit(sub(wall.end, wall.start))?;
     let (at, sign) = (dot(sub(edge.a, wall.start), d), dot(edge.direction(), d));
@@ -156,7 +156,7 @@ pub(super) fn site(layout: &Layout, hosted: &Hosted) -> Site {
 }
 
 /// The free parts of a stretch of a wall between its openings.
-fn gaps(
+pub(super) fn gaps(
     layout: &Layout,
     wall: ObjectId,
     stretch: (f64, f64),
@@ -345,6 +345,10 @@ impl Toolbox<'_> {
         Ok(answer)
     }
 
+    #[allow(
+        clippy::too_many_lines,
+        reason = "one pass: what fits, the type, the change, what is left out"
+    )]
     fn change_openings(
         &mut self,
         ask: &EditOpenings,
@@ -586,6 +590,10 @@ impl Toolbox<'_> {
         Ok(id)
     }
 
+    #[allow(
+        clippy::too_many_lines,
+        reason = "one pass: the free walls of a room, the size, the places"
+    )]
     fn add_openings(
         &mut self,
         ask: &EditOpenings,

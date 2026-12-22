@@ -134,6 +134,9 @@ impl RoomLabel {
 
 /// The storey of the plan view `view` and its scale denominator.
 fn plan_of(snapshot: &Snapshot, view: ObjectId) -> Option<(ObjectId, f64)> {
+    if crate::view_settings::of_view(snapshot, view, crate::plan::SITE_VIEW).is_some() {
+        return None;
+    }
     if crate::crop::is_drafting(snapshot, view) {
         return None;
     }

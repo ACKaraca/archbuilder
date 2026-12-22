@@ -572,3 +572,155 @@ fn a_drawn_house_gets_a_storey_under_its_roof() {
         (5 + 4, 3 + 4)
     );
 }
+
+fn roofs(m: &Model) -> Vec<archbuilder_model::roof::Derived> {
+    let snapshot = m.document.snapshot();
+    spatial::objects(&snapshot, types::ROOF)
+        .iter()
+        .map(|r| archbuilder_model::roof::Derived::of(&snapshot, r).unwrap())
+        .collect()
+}
+
+#[test]
+fn a_roof_gets_another_shape_with_its_walls() {
+    let m = Model::house();
+    let walls = m.count(types::WALL);
+    m.edit("replace_roof", json!({ "shape": "gable", "pitch": 40 }));
+    assert_eq!((roofs(&m).len(), m.count(types::WALL)), (1, walls + 2));
+    let high = |m: &Model| roofs(m)[0].surface.top();
+    let gable = high(&m);
+    m.edit("replace_roof", json!({ "shape": "hip", "pitch": 20 }));
+    assert_eq!(m.count(types::WALL), walls);
+    assert!(high(&m) < gable - 1.0);
+    // The gables and the high side.
+    m.edit("replace_roof", json!({ "shape": "shed", "side": "north" }));
+    assert_eq!(m.count(types::WALL), walls + 3);
+    m.edit("replace_roof", json!({ "shape": "flat" }));
+    assert_eq!(m.count(types::WALL), walls + 4);
+
+    // The gables of an L are at the ends of its wings.
+    let m = Model::drawn();
+    let walls = m.count(types::WALL);
+    m.edit("replace_roof", json!({ "shape": "gable" }));
+    assert_eq!(m.count(types::WALL), walls + 2);
+    let said = m.refused("replace_roof", json!({ "shape": "shed", "side": "west" }));
+    assert!(said.contains("another side"), "{said}");
+}
+
+#[test]
+fn a_balcony_comes_with_a_railing_and_a_door() {
+    let m = Model::drawn();
+    let (doors, windows) = (m.count(types::DOOR), m.count(types::WINDOW));
+    m.edit(
+        "add_balcony",
+        json!({ "rooms": ["Living room"], "side": "south", "depth": 1.2 }),
+    );
+    assert_eq!((m.count(types::FLOOR), m.count(types::RAILING)), (2, 1));
+    // The window became the door.
+    assert_eq!(
+        (m.count(types::DOOR), m.count(types::WINDOW)),
+        (doors + 1, windows - 1)
+    );
+    let said = m.refused(
+        "add_balcony",
+        json!({ "rooms": ["Living room"], "side": "south" }),
+    );
+    assert!(said.contains("already in front"), "{said}");
+    let said = m.refused("add_balcony", json!({ "rooms": ["Hall"], "side": "east" }));
+    assert!(said.contains("no outer wall"), "{said}");
+}
+
+#[test]
+fn a_building_gets_longer_and_shorter_on_a_side() {
+    let floors = |m: &Model| -> Vec<f64> {
+        let snapshot = m.document.snapshot();
+        spatial::objects(&snapshot, types::FLOOR)
+            .iter()
+            .map(|f| {
+                archbuilder_model::floor::Derived::of(&snapshot, f)
+                    .unwrap()
+                    .area()
+            })
+            .collect()
+    };
+    for m in [Model::house(), Model::apartments(), Model::drawn()] {
+        let (slabs, top) = (floors(&m), roofs(&m)[0].surface.top());
+        let answer = m.edit(
+            "extend_building",
+            json!({ "side": "south", "distance": 1.0 }),
+        );
+        let gross = |k: &str| answer[k].as_f64().unwrap();
+        let grown = gross("gross_area_after") - gross("gross_area_before");
+        let rooms: f64 = answer["rooms"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|r| r["area_after"].as_f64().unwrap() - r["area_before"].as_f64().unwrap())
+            .sum();
+        assert!(rooms > grown * 0.85 && rooms < grown, "{answer:#}");
+        // Each slab over the whole building grew; balconies kept their size.
+        for (old, new) in slabs.iter().zip(floors(&m)) {
+            assert!(new > old + 5.0 || ((new - old).abs() < 1e-6 && *old < 20.0));
+        }
+        assert!(roofs(&m)[0].surface.top() >= top - 1e-6);
+        m.edit(
+            "extend_building",
+            json!({ "side": "south", "distance": -1.0 }),
+        );
+        for (old, new) in slabs.iter().zip(floors(&m)) {
+            near(new, *old);
+        }
+    }
+    let m = Model::house();
+    let said = m.refused(
+        "extend_building",
+        json!({ "side": "north", "distance": -2 }),
+    );
+    assert!(
+        said.contains("stands where") || said.contains("only"),
+        "{said}"
+    );
+}
+
+/// A building of one room with these corners.
+fn one_room(corners: &[[f64; 2]]) -> Model {
+    let m = Model::empty();
+    m.run("archbuilder.project.new", json!({}));
+    for (k, end) in corners.iter().enumerate() {
+        let start = corners[(k + 1) % corners.len()];
+        m.run(
+            "archbuilder.wall.create",
+            json!({ "start": start, "end": end }),
+        );
+    }
+    let sum = corners
+        .iter()
+        .fold([0.0, 0.0], |s, p| [s[0] + p[0], s[1] + p[1]]);
+    let n = corners.len() as f64;
+    let room = json!({ "points": [[sum[0] / n, sum[1] / n]], "name": "Hall", "number": "101" });
+    m.run("archbuilder.room.place", room);
+    m
+}
+
+#[test]
+fn a_turned_building_moves_its_side_and_a_bent_facade_is_refused() {
+    let (s, c) = 0.3_f64.sin_cos();
+    let turned = |x: f64, y: f64| [x * c - y * s, x * s + y * c];
+    let m = one_room(&[
+        turned(0.0, 0.0),
+        turned(8.0, 0.0),
+        turned(8.0, 6.0),
+        turned(0.0, 6.0),
+    ]);
+    let before = m.area("101");
+    m.edit(
+        "extend_building",
+        json!({ "side": "south", "distance": 1.0 }),
+    );
+    let grown = m.area("101") - before;
+    assert!(grown > 7.5 && grown < 8.0, "{grown}");
+
+    let m = one_room(&[[0.0, 0.0], [6.0, 0.0], [9.0, 1.5], [9.0, 6.0], [0.0, 6.0]]);
+    let said = m.refused("extend_building", json!({ "side": "south", "distance": 1 }));
+    assert!(said.contains("at an angle"), "{said}");
+}
