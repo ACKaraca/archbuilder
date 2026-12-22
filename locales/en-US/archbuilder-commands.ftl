@@ -1016,3 +1016,5 @@ ab-prompt-mass-first = First corner of the mass
 ab-prompt-mass-next = Next corner ({ $count } so far), Enter to finish
 ab-cmd-no-mass-selected = Select a mass first.
 ab-cmd-mass-no-storey = No storey lies inside the height of the mass.
+ab-cmd-view-sun-label = Shadows
+ab-cmd-view-sun-description = Shows the shadows of a place, date and time in a plan view; called again with nothing, turns them off.

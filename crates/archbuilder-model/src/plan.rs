@@ -173,6 +173,8 @@ fn styles(scale: f64, tone: f32) -> ClassStyles {
 /// The tint of a floor below the cut: a dark gray at low opacity, which prints on paper as a light
 /// gray (a fill's lightness is only softened there) and shows on screen as a faint lift.
 const FLOOR_TINT: Color = Color::new(0.3, 0.3, 0.3, 0.22);
+/// The tint of a shadow; overlapping shadows read darker.
+const SHADOW_TINT: Color = Color::new(0.2, 0.22, 0.3, 0.3);
 
 fn fill_of(function: Function, core: bool) -> CutFill {
     let v = if core {
@@ -254,6 +256,8 @@ struct PlanSource<'a> {
     scheme: Option<ObjectId>,
     /// The areas of that scheme on the storey, derived once.
     areas: std::cell::OnceCell<Vec<crate::area::Entry>>,
+    /// The move of a shadow per meter of height, in a view with shadows while the sun is up.
+    sun: Option<[f64; 2]>,
     /// The elements the view's phase draws differently.
     phased: BTreeMap<ObjectId, Display>,
     /// The plan view drawn, whose callouts are marked; `None` where no callout is.
@@ -305,6 +309,9 @@ impl PlanSource<'_> {
                     .iter()
                     .map(|o| o.id),
             );
+            if self.sun.is_some() {
+                out.extend(crate::sun::casters(s));
+            }
             return out;
         }
         let own = |key| spatial::children(s, key, self.storey);
@@ -923,6 +930,22 @@ impl PlanSource<'_> {
         Some(out)
     }
 
+    /// The shadow an element throws on the level of the view, a flat tint.
+    fn shadow_object(&self, object: &Object, throw: [f64; 2]) -> Option<SourceObject> {
+        let outline = crate::sun::shadow(self.snapshot, object, self.level, throw);
+        if outline.len() < 3 {
+            return None;
+        }
+        let solid = crate::floor::Boundary::polygons(vec![outline])
+            .solid(self.cut - 0.002, 0.002)
+            .ok()?;
+        Some(
+            SourceObject::new(Category::Floor.key(), ClassStyles::default()).with_part(
+                Part::new(0, Geometry::Solid(solid)).with_fill(Some(CutFill::solid(SHADOW_TINT))),
+            ),
+        )
+    }
+
     /// The outline of a mass.
     fn mass_object(&self, object: &Object) -> Option<SourceObject> {
         let mass = crate::mass::Mass::from_values(&object.values)?;
@@ -1070,7 +1093,10 @@ impl PlanSource<'_> {
     fn made(&self, id: ObjectId, def: &ViewDef) -> Option<SourceObject> {
         let object = spatial::get(self.snapshot, id)?;
         if self.pass == Pass::Floors {
-            return self.floor_fill_object(&object);
+            if spatial::type_of(self.snapshot, id).as_deref() == Some(FLOOR) {
+                return self.floor_fill_object(&object);
+            }
+            return self.shadow_object(&object, self.sun?);
         }
         let key = spatial::type_of(self.snapshot, id).unwrap_or_default();
         let detail = match def.detail {
@@ -1381,6 +1407,8 @@ fn deps(snapshot: &Snapshot, view: &Arc<Object>, pass: Pass) -> Deps {
             crate::types::PHASE,
         ],
         Pass::Geometry | Pass::Floors => &[
+            crate::types::MASS,
+            crate::types::PROJECT,
             WALL,
             DOOR,
             WINDOW,
@@ -1601,6 +1629,8 @@ pub fn build(
         materials: std::cell::OnceCell::new(),
         scheme: crate::area::of_view(snapshot, view.id),
         areas: std::cell::OnceCell::new(),
+        sun: crate::sun::of_view(snapshot, view.id)
+            .and_then(|sun| crate::sun::throw(snapshot, &sun)),
         phased: BTreeMap::new(),
         view: Some(view.id),
     };
@@ -1681,6 +1711,7 @@ pub fn underlay(
         materials: std::cell::OnceCell::new(),
         scheme: None,
         areas: std::cell::OnceCell::new(),
+        sun: None,
         phased: BTreeMap::new(),
         view: None,
     };
@@ -1753,6 +1784,7 @@ impl VerticalSource<'_> {
             )),
             scheme: None,
             areas: std::cell::OnceCell::new(),
+            sun: None,
             phased: BTreeMap::new(),
             view: None,
         })
@@ -2405,6 +2437,7 @@ mod tests {
             materials: std::cell::OnceCell::new(),
             scheme: None,
             areas: std::cell::OnceCell::new(),
+            sun: None,
             phased: BTreeMap::new(),
             view: None,
         };

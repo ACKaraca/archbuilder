@@ -248,6 +248,22 @@ fn cobie_dialog() -> PathDialog {
     }
 }
 
+/// The save dialog of the gbXML export.
+fn gbxml_dialog() -> PathDialog {
+    let title = Message {
+        message_id: "ab-gbxml-save-title",
+    };
+    PathDialog {
+        mode: PathMode::Save,
+        title: title.message_id.into(),
+        filters: vec![PathFilter {
+            message_id: "ab-gbxml-filter".into(),
+            extensions: vec!["xml".into()],
+        }],
+        default_name: Some("energy.xml".into()),
+    }
+}
+
 /// The dialogs of the BCF buttons.
 fn bcf_dialog(mode: PathMode) -> PathDialog {
     let title = if mode == PathMode::Save {
@@ -549,6 +565,7 @@ pub fn product_with(clock: Arc<dyn Clock>, owner: LockOwner, notices: Notices) -
     builder.path_dialog(archbuilder_io::issue::ISSUE_FROM_IDS, ids_dialog());
     builder.path_dialog(archbuilder_io::issue::ISSUE_FROM_COMPARE, compare_dialog());
     builder.path_dialog(archbuilder_io::cobie::EXPORT_COBIE, cobie_dialog());
+    builder.path_dialog(archbuilder_io::gbxml::EXPORT_GBXML, gbxml_dialog());
     builder.path_dialog(
         archbuilder_io::issue::EXPORT_BCF,
         bcf_dialog(PathMode::Save),
