@@ -6,13 +6,15 @@ use std::sync::Arc;
 use arc_base::ObjectId;
 use arc_doc::Object;
 use archbuilder_model::elevator::Elevator;
+use archbuilder_model::roof::Roof;
 use archbuilder_model::wall::Wall;
-use archbuilder_model::{railing, room, spatial, stair, structural, types};
+use archbuilder_model::{annotation, railing, room, spatial, stair, structural, types};
 use schemars::JsonSchema;
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
 
 use super::layout::{P, axis, bounds, inside, local, plus, sub, unit};
+use super::roof::footprints;
 use super::stairs::Kind;
 use super::{id_of, ids, round, uses};
 use crate::agent::Answer;
@@ -235,6 +237,85 @@ impl Toolbox<'_> {
             .collect()
     }
 
+    /// The roofs of the house on a storey. That of a garage, a veranda or a porch, which covers
+    /// nothing of the storey `over` with rooms, stays with what it belongs to.
+    pub(super) fn roofs(&self, storey: ObjectId, over: ObjectId) -> Vec<ObjectId> {
+        let snapshot = self.workspace.snapshot();
+        let (beside, house) = (outside::parts(&snapshot), footprints(self, over));
+        let covers = |id: ObjectId| {
+            let outline = spatial::get(&snapshot, id)
+                .and_then(|o| Roof::from_values(&o.values))
+                .and_then(|r| r.footprint_in(&snapshot))
+                .and_then(|l| room::pole_of(&[l]));
+            outline.is_none_or(|p| house.is_empty() || house.iter().any(|h| inside(h, p)))
+        };
+        let mut found = self.elements(storey, |k| k == types::ROOF || k == types::ROOF_EXTRUSION);
+        found.retain(|id| !beside.contains(id) && covers(*id));
+        found
+    }
+
+    /// The levels of a building with their heights, and the top of its highest storey.
+    fn heights(&self, building: ObjectId) -> Vec<(Option<ObjectId>, f64)> {
+        let stack = self.stack(building);
+        let mut out: Vec<_> = spatial::levels(&self.workspace.snapshot(), building)
+            .iter()
+            .filter_map(|l| {
+                let height = types::meters(&l.values, types::level::ELEVATION)?;
+                Some((Some(l.id), height))
+            })
+            .collect();
+        if let Some(last) = stack.last() {
+            out.push((
+                None,
+                last.elevation + self.height_of(&stack, stack.len() - 1),
+            ));
+        }
+        out.sort_by(|a, b| a.1.total_cmp(&b.1));
+        out
+    }
+
+    /// Points of dimensions and height marks in sections and elevations that belong to no element
+    /// move with the level below them, which was where `was` tells.
+    fn marks_follow(
+        &mut self,
+        building: ObjectId,
+        was: &[(Option<ObjectId>, f64)],
+    ) -> Result<(), String> {
+        let is: BTreeMap<_, _> = self.heights(building).into_iter().collect();
+        let snapshot = self.workspace.snapshot();
+        for view in spatial::children(&snapshot, types::MODEL_VIEW, building) {
+            for entry in annotation::of_view(&snapshot, view.id) {
+                let a = &entry.annotation;
+                if !matches!(
+                    a.kind,
+                    annotation::Kind::Dimension | annotation::Kind::SpotElevation
+                ) {
+                    continue;
+                }
+                let free = a.anchors.iter().enumerate();
+                for (index, anchor) in free.filter(|(_, p)| p.role == annotation::Role::Free) {
+                    let [x, z] = anchor.at;
+                    let by = was
+                        .iter()
+                        .rev()
+                        .filter(|(_, old)| *old < z + 0.01)
+                        .find_map(|(level, old)| Some(is.get(level)? - old));
+                    let Some(by) = by.filter(|by| by.abs() > 1e-6) else {
+                        continue;
+                    };
+                    let anchor = json!({ "role": "free", "at": [x, z + by] });
+                    self.act(
+                        "archbuilder.annotation.reattach",
+                        json!({
+                            "annotation": entry.id.to_string(), "index": index, "anchor": anchor,
+                        }),
+                    )?;
+                }
+            }
+        }
+        Ok(())
+    }
+
     /// Elements of `storeys` that end at the level `from` end at `to` from now on.
     fn retarget(
         &mut self,
@@ -336,9 +417,12 @@ impl Toolbox<'_> {
         next: Option<ObjectId>,
     ) -> Result<(), String> {
         let snapshot = self.workspace.snapshot();
+        // A garage keeps its height.
+        let beside = outside::parts(&snapshot);
         let full: Vec<ObjectId> = self
             .elements(storey, |k| k == types::WALL || k == types::COLUMN)
             .into_iter()
+            .filter(|id| !beside.contains(id))
             .filter(|id| {
                 spatial::get(&snapshot, *id).is_some_and(|o| {
                     let fields = stored_fields(&snapshot, &o);
@@ -440,6 +524,7 @@ impl Toolbox<'_> {
             return Err("a name fits one storey only".to_owned());
         }
         self.edit(|t| {
+            let heights = t.heights(building);
             let mut made = Vec::new();
             let mut notes: BTreeSet<String> = BTreeSet::new();
             for _ in 0..count {
@@ -451,6 +536,7 @@ impl Toolbox<'_> {
                 above = new;
                 made.push(new);
             }
+            t.marks_follow(building, &heights)?;
             t.act("archbuilder.view.ensure_defaults", json!({}))?;
             let mut answer = Map::new();
             let from = t.name_of(source);
@@ -591,7 +677,7 @@ impl Toolbox<'_> {
             self.act(&step.command, step.params)?;
         }
         if on_top {
-            let roofs = self.elements(above, |k| k == types::ROOF || k == types::ROOF_EXTRUSION);
+            let roofs = self.roofs(above, above);
             self.paste(&roofs, new)?;
             self.erase(roofs)?;
         }
@@ -986,6 +1072,7 @@ impl Toolbox<'_> {
             );
         }
         self.edit(|t| {
+            let heights = t.heights(building);
             let gone = stack[at].clone();
             let below = stack[at - 1].clone();
             let height = t.height_of(&stack, at);
@@ -1017,7 +1104,7 @@ impl Toolbox<'_> {
             t.retarget(&others, gone.level, end, lifts)?;
             let (stairs, _) = t.stairs_and_guards(below.id, below.id);
             if top {
-                let roofs = t.elements(id, |k| k == types::ROOF || k == types::ROOF_EXTRUSION);
+                let roofs = t.roofs(id, id);
                 t.paste(&roofs, below.id)?;
                 // The railing at the end of the stair comes down to the new end.
                 let (_, guards) = t.stairs_and_guards(below.id, id);
@@ -1040,6 +1127,7 @@ impl Toolbox<'_> {
             if let Some(next) = &next {
                 t.raise(building, next.elevation, -height)?;
             }
+            t.marks_follow(building, &heights)?;
             let mut answer = Map::new();
             answer.insert(
                 "done".into(),
@@ -1061,7 +1149,9 @@ impl Toolbox<'_> {
         let id = self.storey(Some(&ask.storey))?;
         let building = self.building_of(id)?;
         self.edit(|t| {
+            let heights = t.heights(building);
             let old = t.set_height(building, id, ask.height)?;
+            t.marks_follow(building, &heights)?;
             let mut answer = Map::new();
             answer.insert(
                 "done".into(),
@@ -1100,6 +1190,7 @@ impl Toolbox<'_> {
         self.fit_height(id, (old, height), next)?;
         // A roof or a ceiling at the top of the storey stays there.
         let snapshot = self.workspace.snapshot();
+        let beside = outside::parts(&snapshot);
         for (kind, field) in [
             (types::ROOF, "base_offset"),
             (types::CEILING, "height_offset"),
@@ -1108,7 +1199,7 @@ impl Toolbox<'_> {
             for id in self.elements(id, |k| k == kind) {
                 let now = spatial::get(&snapshot, id)
                     .and_then(|o| stored_fields(&snapshot, &o).get(field)?.as_f64());
-                if let Some(now) = now.filter(|v| *v > old / 2.0) {
+                if let Some(now) = now.filter(|v| *v > old / 2.0 && !beside.contains(&id)) {
                     self.set(&[id], field, json!(now + by))?;
                 }
             }

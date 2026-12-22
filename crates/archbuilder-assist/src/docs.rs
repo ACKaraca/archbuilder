@@ -553,6 +553,70 @@ fn sheets_of(drawings: &[Drawing], scale: Mm, paper: Paper) -> usize {
         .unwrap_or(0)
 }
 
+/// What the note on the plan of a roof says of its shape.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum RoofNote {
+    Flat,
+    Gables,
+    GablesAtNeighbors,
+    AllSides,
+    OneSide,
+}
+
+impl RoofNote {
+    /// What the lines of the note start with, in English and in Turkish.
+    pub(crate) const STARTS: [[&'static str; 5]; 2] = [
+        [
+            "Roof slope ",
+            "Flat roof, falls ",
+            "Top of slab ",
+            "Roof level ",
+            "Top of parapet ",
+        ],
+        [
+            "Çatı eğimi ",
+            "Teras çatı, kenarlara ",
+            "Döşeme üst kotu ",
+            "Çatı kotu ",
+            "Parapet üst kotu ",
+        ],
+    ];
+
+    /// The note: the shape with its pitch in degrees, and the heights of a roof on `level`.
+    pub(crate) fn text(self, turkish: bool, pitch: f64, level: f64) -> String {
+        let point = |text: String| {
+            if turkish {
+                text.replace('.', ",")
+            } else {
+                text
+            }
+        };
+        let p = point(pitch.to_string());
+        let shape = match (self, turkish) {
+            (Self::Flat, false) => format!("Flat roof, falls {p}° to the edges"),
+            (Self::Flat, true) => format!("Teras çatı, kenarlara {p}° eğimli"),
+            (Self::Gables, false) => format!("Roof slope {p}°, gables at the ends"),
+            (Self::Gables, true) => format!("Çatı eğimi {p}°, uçlarda kalkan duvar"),
+            (Self::GablesAtNeighbors, false) => {
+                format!("Roof slope {p}°, gable walls at the neighbors")
+            }
+            (Self::GablesAtNeighbors, true) => {
+                format!("Çatı eğimi {p}°, komşu sınırında kalkan duvar")
+            }
+            (Self::AllSides, false) => format!("Roof slope {p}° on all sides"),
+            (Self::AllSides, true) => format!("Çatı eğimi dört yönde {p}°"),
+            (Self::OneSide, false) => format!("Roof slope {p}° to one side"),
+            (Self::OneSide, true) => format!("Çatı eğimi tek yönde {p}°"),
+        };
+        let [.., slab, roof, parapet] = Self::STARTS[usize::from(turkish)];
+        let height = |label: &str, z: f64| format!("\n{label}{}", point(format!("{z:+.3}")));
+        match self {
+            Self::Flat => shape + &height(roof, level) + &height(parapet, level + meters(PARAPET)),
+            _ => shape + &height(slab, level),
+        }
+    }
+}
+
 /// The size of the roof, its slope and its height on the plan of the roof.
 fn roof_plan(out: &mut Vec<Step>, plan: &Plan, b: usize, building: &BuildingPlan) {
     let f = building.footprint;
@@ -576,43 +640,14 @@ fn roof_plan(out: &mut Vec<Step>, plan: &Plan, b: usize, building: &BuildingPlan
             .optional(),
         );
     }
-    let t = |en: &'static str, tr: &'static str| plan.brief.text(en, tr);
-    let metres = |value: Mm| {
-        let text = format!("{:+.3}", meters(value));
-        text.replace('.', t(".", ","))
+    let slope = match building.roof {
+        RoofKind::Gable => RoofNote::Gables,
+        RoofKind::Pitched if plan.brief.borders() > 0 => RoofNote::GablesAtNeighbors,
+        RoofKind::Pitched => RoofNote::AllSides,
+        RoofKind::Flat => RoofNote::Flat,
     };
-    let roof = height(building);
-    let text = match building.roof {
-        RoofKind::Pitched | RoofKind::Gable => format!(
-            "{}\n{} {}",
-            if building.roof == RoofKind::Gable {
-                t(
-                    "Roof slope 25°, gables at the ends",
-                    "Çatı eğimi 25°, uçlarda kalkan duvar",
-                )
-            } else if plan.brief.borders() > 0 {
-                t(
-                    "Roof slope 25°, gable walls at the neighbors",
-                    "Çatı eğimi 25°, komşu sınırında kalkan duvar",
-                )
-            } else {
-                t("Roof slope 25° on all sides", "Çatı eğimi dört yönde 25°")
-            },
-            t("Top of slab", "Döşeme üst kotu"),
-            metres(roof)
-        ),
-        RoofKind::Flat => format!(
-            "{}\n{} {}\n{} {}",
-            t(
-                "Flat roof, falls 1° to the edges",
-                "Teras çatı, kenarlara 1° eğimli"
-            ),
-            t("Roof level", "Çatı kotu"),
-            metres(roof),
-            t("Top of parapet", "Parapet üst kotu"),
-            metres(roof + PARAPET)
-        ),
-    };
+    let pitch = if slope == RoofNote::Flat { 1.0 } else { 25.0 };
+    let text = slope.text(plan.brief.turkish, pitch, meters(height(building)));
     out.push(
         Step::new(
             "archbuilder.annotation.text",

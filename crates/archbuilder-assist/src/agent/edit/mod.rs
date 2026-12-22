@@ -161,7 +161,7 @@ fn sizes(snapshot: &Snapshot) -> BTreeMap<ObjectId, Size> {
                 Size {
                     label: label(&entry.room),
                     name: entry.room.name.clone(),
-                    area: entry.area().unwrap_or(0.0),
+                    area: room::net_area(snapshot, &entry).unwrap_or(0.0),
                     width: x.min(y),
                     storey: storey.id,
                     home: entry.room.department.clone(),
