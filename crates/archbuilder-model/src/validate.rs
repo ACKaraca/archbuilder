@@ -1092,6 +1092,11 @@ fn structure_overlaps(candidate: &Snapshot, touched: &BTreeMap<ObjectId, Change>
                     types::column::Y,
                     types::column::BASE_OFFSET,
                 ],
+                types::CONNECTION => vec![
+                    types::connection::HOST,
+                    types::connection::KIND,
+                    types::connection::END,
+                ],
                 types::REBAR => vec![types::rebar::HOST, types::rebar::LAYOUT, types::rebar::FACE],
                 _ => (1..values.len().saturating_sub(1)).collect(),
             };
@@ -1475,6 +1480,7 @@ fn pin_free(key: &str) -> &'static [usize] {
         types::BEAM_SYSTEM => &[types::beam_system::NAME, types::beam_system::PINNED],
         types::TRUSS => &[types::truss::NAME, types::truss::PINNED],
         types::REBAR => &[types::rebar::NAME, types::rebar::PINNED],
+        types::CONNECTION => &[types::connection::NAME, types::connection::PINNED],
         types::RUN => &[types::run::NAME, types::run::PINNED],
         types::SEPARATION => &[types::separation::NAME, types::separation::PINNED],
         types::TERRAIN => &[types::terrain::NAME, types::terrain::PINNED],
@@ -1557,11 +1563,13 @@ pub enum WarningKind {
     Location,
     /// An annotation whose anchor no longer resolves.
     Annotation,
+    /// A viewport whose drawing reaches over the frame of its sheet.
+    Sheet,
 }
 
 impl WarningKind {
     /// Every kind, in the order the panel lists them.
-    pub const ALL: [Self; 10] = [
+    pub const ALL: [Self; 11] = [
         Self::Stair,
         Self::Room,
         Self::Wall,
@@ -1572,6 +1580,7 @@ impl WarningKind {
         Self::Datum,
         Self::Location,
         Self::Annotation,
+        Self::Sheet,
     ];
 
     /// The kind of a finding, by its code.
@@ -1594,6 +1603,8 @@ impl WarningKind {
             Self::Datum
         } else if code == codes::ANNOTATION_ORPHANED.code {
             Self::Annotation
+        } else if code == codes::SHEET_VIEWPORT_OUTSIDE.code {
+            Self::Sheet
         } else if code.starts_with("ab.model.location") {
             Self::Location
         } else if code.starts_with("ab.model.type") {
@@ -1697,6 +1708,20 @@ pub fn register(snapshot: &Snapshot) -> Vec<Warning> {
     for error in ceiling_range_findings(snapshot) {
         let found = ids(&error);
         push(Severity::Warning, error, found);
+    }
+    for roof in objects(snapshot, ROOF) {
+        let uncut = crate::roof::Derived::of(snapshot, &roof)
+            .is_ok_and(|d| !d.cuts.is_empty() && d.solid_cut().is_ok_and(|(_, cut)| !cut));
+        if uncut {
+            let error = Error::new(codes::OPENING_ROOF_UNCUT).with_arg("name", display_name(&roof));
+            push(Severity::Warning, error, vec![roof.id]);
+        }
+    }
+    for (sheet, viewport, view) in crate::sheet_layout::outside_frame(snapshot) {
+        let error = Error::new(codes::SHEET_VIEWPORT_OUTSIDE)
+            .with_arg("name", view)
+            .with_arg("sheet", sheet);
+        push(Severity::Warning, error, vec![viewport]);
     }
     for (label, found) in crate::datum::duplicate_labels(snapshot) {
         let error = Error::new(codes::DATUM_LABEL_DUPLICATE)

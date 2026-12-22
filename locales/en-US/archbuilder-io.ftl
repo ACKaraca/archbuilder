@@ -129,3 +129,7 @@ ab-cmd-issue-from-ids-label = Check requirements
 ab-cmd-issue-from-ids-description = Records an issue for each requirement the model fails.
 ab-io-link-self = This file is the open model, or a copy of it; a model cannot be linked into itself.
 ab-io-loss-object-not-supported = The IFC export does not carry this kind of object.
+ab-cmd-schedule-export-xlsx-label = Export schedule to XLSX
+ab-cmd-schedule-export-xlsx-description = Writes a schedule as a spreadsheet workbook in the project units.
+ab-io-command-export-svg-label = Export sheet to SVG
+ab-io-command-export-svg-description = Writes one sheet as an SVG drawing of its paper size.

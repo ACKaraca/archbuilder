@@ -2830,10 +2830,22 @@ impl WallInteraction {
             self.stop_all();
             return self.with_datums(cx, |tool, env, run| tool.begin(env, run, made));
         }
+        // A choice of the component list: its type is preset, the point is asked.
+        if command == archbuilder_commands::family_project::COMPONENT_PLACE
+            && intent.params.len() == 1
+            && let Some(pick) = intent
+                .params
+                .get("type")
+                .and_then(serde_json::Value::as_str)
+        {
+            return self.place_chosen(cx, pick);
+        }
         // A component of a family hosted by walls goes into a wall: the insert tool asks for it.
         if command == archbuilder_commands::family_project::COMPONENT_PLACE
             && intent.params.is_empty()
         {
+            // The list of types opens beside the prompt, which still takes a typed name.
+            crate::component_picker::open();
             let snapshot = cx.document()?.snapshot();
             let picked = crate::tool_type::current_param(
                 &snapshot,
@@ -2968,6 +2980,49 @@ impl WallInteraction {
         }
         self.with_stairs(cx, |tool, env, run| {
             tool.begin_once(env, run, command, preset)
+        })
+    }
+
+    /// Starts placing the family type the component list sent: a library family is loaded
+    /// first, a family hosted by walls goes to the insert tool.
+    fn place_chosen(&mut self, cx: &InteractionContext<'_>, pick: &str) -> Result<()> {
+        use archbuilder_commands::family_project::{
+            COMPONENT_PLACE, FAMILY_LOAD_LIBRARY, hosted_by_walls,
+        };
+        self.stop_all();
+        let family = if let Some(key) = pick.strip_prefix(crate::component_picker::LIBRARY) {
+            let Some(registry) = self.registry.as_ref() else {
+                return Ok(());
+            };
+            if cx.read_only() {
+                return Ok(());
+            }
+            self.seed = self.seed.wrapping_add(0x9E37_79B9_7F4A_7C15);
+            let loaded = invoke_in_folder(
+                cx,
+                registry,
+                Invocation {
+                    seed: mixed(self.seed),
+                    ..Invocation::new(FAMILY_LOAD_LIBRARY, serde_json::json!({"families": [key]}))
+                },
+            )?;
+            let id = loaded.value["families"][0]["types"][0]["id"].as_str();
+            id.map(str::to_owned)
+                .ok_or_else(|| Error::new(archbuilder_commands::error::codes::KIND_MISMATCH))?
+        } else {
+            pick.to_owned()
+        };
+        if let Ok(id) = family.parse() {
+            crate::tool_type::choose(archbuilder_model::element_type::TypeKind::Family, id);
+        }
+        let snapshot = cx.document()?.snapshot();
+        if hosted_by_walls(&snapshot, &family) {
+            return self.with_inserts(cx, |tool, env, run| tool.begin_family(env, run, family));
+        }
+        let mut preset = serde_json::Map::new();
+        preset.insert("type".into(), family.into());
+        self.with_stairs(cx, |tool, env, run| {
+            tool.begin_once(env, run, COMPONENT_PLACE, preset)
         })
     }
 

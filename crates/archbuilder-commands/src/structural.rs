@@ -20,14 +20,14 @@ use arc_command::{CommandSpec, Context, IdParam, QuantityParam, Registry};
 use arc_doc::{FieldPath, Snapshot, Value};
 use archbuilder_model::foundation;
 use archbuilder_model::profile::{Material, Section, Shape, designation};
-use archbuilder_model::rebar::Rebar;
 use archbuilder_model::structural::{
     self, Beam, BeamUsage, Column, ColumnUsage, DEFAULT_HEIGHT, Justification,
     LateralJustification, VerticalJustification,
 };
 use archbuilder_model::transform::Xform;
 use archbuilder_model::types::{
-    BEAM, BEAM_SYSTEM, COLUMN, FLOOR, FOUNDATION, GRID, LEVEL, REBAR, SECTION_TYPE, TRUSS,
+    BEAM, BEAM_SYSTEM, COLUMN, CONNECTION, FLOOR, FOUNDATION, GRID, LEVEL, REBAR, SECTION_TYPE,
+    TRUSS,
 };
 use archbuilder_model::{defaults, names, spatial, types};
 use schemars::JsonSchema;
@@ -283,6 +283,7 @@ pub(crate) fn next_name(snapshot: &Snapshot, key: &str, storey: ObjectId, tongue
         BEAM_SYSTEM => defaults::beam_system(tongue, n),
         TRUSS => defaults::truss(tongue, n),
         REBAR => defaults::rebar(tongue, n),
+        CONNECTION => defaults::connection(tongue, n),
         _ => defaults::foundation(tongue, n),
     };
     (used.len() + 1..)
@@ -855,7 +856,7 @@ pub(crate) fn copy_elements(
     for id in ids {
         let object = spatial::get(snapshot, *id).ok_or_else(invalid)?;
         let key = spatial::type_of(snapshot, *id).ok_or_else(invalid)?;
-        if key == REBAR {
+        if HOSTED.contains(&key.as_str()) {
             continue;
         }
         let storey = target.or(object.header.owner).ok_or_else(invalid)?;
@@ -888,16 +889,43 @@ pub(crate) fn copy_elements(
         let new = create(ctx, &key, Some(storey), values)?;
         out.push(new);
         // The reinforcement goes along with its column or beam.
-        for set in spatial::objects(snapshot, REBAR) {
-            let Some(mut bars) = Rebar::from_values(&set.values).filter(|r| r.host == *id) else {
-                continue;
-            };
-            bars.host = new;
-            let name = next_name(ctx.txn()?.snapshot(), REBAR, storey, &tongue);
-            create(ctx, REBAR, Some(storey), bars.values(&name))?;
+        for kind in HOSTED {
+            for set in spatial::objects(snapshot, kind) {
+                if set.values.get(1) != Some(&Some(Value::Reference(*id))) {
+                    continue;
+                }
+                let mut values = set.values.clone();
+                if let Some(slot) = values.get_mut(1) {
+                    *slot = Some(Value::Reference(new));
+                }
+                let name = next_name(ctx.txn()?.snapshot(), kind, storey, &tongue);
+                if let Some(slot) = values.first_mut() {
+                    *slot = Some(Value::String(name));
+                }
+                create(ctx, kind, Some(storey), values)?;
+            }
         }
     }
     Ok(out)
+}
+
+/// The records that belong to a column or beam, naming it in their second field: they are copied
+/// with it.
+pub(crate) const HOSTED: [&str; 2] = [REBAR, CONNECTION];
+
+/// Creates a pasted record of a [`HOSTED`] kind in `storey` under a new name.
+pub(crate) fn paste_hosted(
+    ctx: &mut Context<'_>,
+    key: &str,
+    mut values: Vec<Option<Value>>,
+    storey: ObjectId,
+) -> Result<ObjectId> {
+    let tongue = language(ctx);
+    let name = next_name(ctx.txn()?.snapshot(), key, storey, &tongue);
+    if let Some(slot) = values.first_mut() {
+        *slot = Some(Value::String(name));
+    }
+    create(ctx, key, Some(storey), values)
 }
 
 /// The positions of the section references in the record of type `key`.
