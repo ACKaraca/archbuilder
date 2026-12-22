@@ -198,6 +198,9 @@ pub struct Brief {
     pub furnished: Option<bool>,
     /// The size of the site.
     pub site: Option<SiteBrief>,
+    /// The parts added to the bare building: site, structure, services and drawings. All of them
+    /// when it is left out; an empty list for none.
+    pub parts: Option<Vec<crate::complete::Part>>,
     /// Extra rooms for buildings designed from a room list.
     pub rooms: Vec<RoomWish>,
     /// The rule set: `default` or `tr`.
@@ -246,6 +249,8 @@ pub struct FullBrief {
     pub furnished: bool,
     /// The size of the site, when the brief gives one.
     pub site: Option<SiteBrief>,
+    /// The parts added to the bare building.
+    pub parts: Vec<crate::complete::Part>,
     /// Extra rooms.
     pub rooms: Vec<RoomWish>,
     /// The rule set.
@@ -257,6 +262,18 @@ pub struct FullBrief {
 }
 
 impl FullBrief {
+    /// The parts to add after the building stands.
+    #[must_use]
+    pub fn finish<'a>(&'a self, rules: &'a Rules) -> crate::complete::Finish<'a> {
+        crate::complete::Finish {
+            parts: &self.parts,
+            rules,
+            turkish: self.turkish,
+            site: self.site.map(|s| [s.width, s.depth]),
+            buildings: None,
+        }
+    }
+
     /// The text of the brief's language.
     #[must_use]
     pub fn text<'a>(&self, english: &'a str, turkish: &'a str) -> &'a str {
@@ -435,6 +452,10 @@ pub fn complete(brief: &Brief, rules: &Rules) -> Result<FullBrief> {
         )),
         furnished: brief.furnished.unwrap_or(true),
         site: brief.site,
+        parts: crate::complete::Part::ALL
+            .into_iter()
+            .filter(|p| brief.parts.as_ref().is_none_or(|parts| parts.contains(p)))
+            .collect(),
         rooms: brief.rooms.clone(),
         rules: rules.id.clone(),
         turkish,

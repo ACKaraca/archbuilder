@@ -19,8 +19,9 @@ use super::policy::{Known, allowed, invented};
 use super::query::{self, Find};
 use super::texts;
 use super::work::{Reach, Workspace};
-use crate::Brief;
+use crate::complete::{self, Part};
 use crate::provider::Tool;
+use crate::{Brief, Rules};
 
 /// The most a tool answers, in bytes.
 pub const MAX_ANSWER: usize = 20_000;
@@ -162,6 +163,22 @@ pub struct Finished {
     pub citations: Vec<Citation>,
 }
 
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct CompleteProject {
+    /// The parts to add.
+    parts: Vec<Part>,
+    /// The building; every building when absent.
+    #[serde(default)]
+    building: Option<String>,
+    /// The size of the site along x and y in meters, when the request gives it.
+    #[serde(default)]
+    site: Option<[f64; 2]>,
+    /// The rule set: `default` or `tr`.
+    #[serde(default)]
+    rules: Option<String>,
+}
+
 fn tool<T: JsonSchema>(name: &str, description: &str) -> Tool {
     let schema: Schema = schema_for!(T);
     let mut schema = schema.to_value();
@@ -225,6 +242,14 @@ pub fn all() -> Vec<Tool> {
              done in this run before. Answers with the completed brief, the figures and the \
              findings of the rule set.",
         ),
+        tool::<CompleteProject>(
+            "complete_project",
+            "Adds what a standing building still needs for a complete project: `site` (plot, \
+             terrain, access, parking, planting), `structure` (columns, beams, foundations), \
+             `services` (water, waste water, heating or air, electricity) and `drawings` (views, \
+             dimensions, tags, schedules, sheets). It works for any building, also one that was \
+             drawn by hand, and keeps what is there. `design_building` adds these parts by itself.",
+        ),
         tool::<Nothing>(
             "take_back",
             "Undoes the last command that changed the working copy and removes it from the proposal.",
@@ -265,7 +290,7 @@ pub struct Toolbox<'a> {
     pub finished: Option<Finished>,
 }
 
-type Answer = Result<Value, String>;
+use super::Answer;
 
 fn read<T: DeserializeOwned>(input: &Value) -> Result<T, String> {
     serde_json::from_value(input.clone()).map_err(|e| format!("the input does not fit: {e}"))
@@ -299,6 +324,7 @@ impl Toolbox<'_> {
             "describe_command" => self.describe(&read::<DescribeCommand>(input)?.command)?,
             "run_command" => self.run(read(input)?)?,
             "design_building" => self.design(read(input)?)?,
+            "complete_project" => self.complete(&read(input)?)?,
             "take_back" => {
                 read::<Nothing>(input)?;
                 if self.design.is_some() {
@@ -502,6 +528,7 @@ impl Toolbox<'_> {
                     "brief": design.brief,
                     "metrics": design.metrics,
                     "findings": design.findings,
+                    "parts": design.parts,
                     "skipped": design.skipped.len(),
                     "commands": self.workspace.calls.len(),
                 });
@@ -511,6 +538,45 @@ impl Toolbox<'_> {
             Err(error) => {
                 self.workspace.restart().map_err(|e| texts::explain(&e))?;
                 Err(texts::explain(&error))
+            }
+        }
+    }
+
+    fn complete(&mut self, ask: &CompleteProject) -> Answer {
+        let explain = |e: arc_base::Error| texts::explain(&e);
+        let snapshot = self.workspace.snapshot();
+        let buildings: Vec<ObjectId> = match &ask.building {
+            Some(id) => vec![object_id(id)?],
+            None => spatial::buildings(&snapshot).iter().map(|b| b.id).collect(),
+        };
+        let rules = Rules::named(ask.rules.as_deref().unwrap_or("default")).map_err(explain)?;
+        let finish = complete::Finish {
+            parts: &ask.parts,
+            rules: &rules,
+            turkish: self.language.starts_with("tr"),
+            site: ask.site,
+            buildings: Some(&buildings),
+        };
+        let before = self.workspace.calls.len();
+        let report = design::finish(
+            &mut self.workspace,
+            self.registry,
+            &self.session,
+            &self.reach,
+            finish,
+            &self.cancel,
+        );
+        match report {
+            Ok(report) => Ok(json!({
+                "parts": report.parts,
+                "skipped": report.skipped,
+                "commands": self.workspace.calls.len() - before,
+            })),
+            Err(error) => {
+                while self.workspace.calls.len() > before {
+                    self.workspace.take_back().map_err(explain)?;
+                }
+                Err(explain(error))
             }
         }
     }

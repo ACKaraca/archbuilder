@@ -167,6 +167,22 @@ pub struct Outcome {
     pub trace: Trace,
 }
 
+impl Outcome {
+    fn empty() -> Self {
+        Self {
+            answer: String::new(),
+            assumptions: Vec::new(),
+            citations: Vec::new(),
+            proposal: None,
+            findings: None,
+            design: None,
+            preview: None,
+            stopped: None,
+            trace: Trace::default(),
+        }
+    }
+}
+
 /// What a run used and sent.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
 pub struct Trace {
@@ -230,36 +246,14 @@ impl Agent<'_> {
         let mut known = conversation.known.clone();
         known.learn_text(task.text);
         let mut run = Run {
-            toolbox: Toolbox {
-                registry: self.registry,
-                session: work::session(task.language)?,
-                workspace: Workspace::new(task.snapshot, task.seed)?,
-                reach: Reach {
-                    objects: self.budget.objects,
-                    ..task.reach.clone()
-                },
-                selection: task.selection.to_vec(),
-                cancel: cancel.clone(),
-                known,
-                found: BTreeMap::new(),
-                language: task.language,
-                design: None,
-                finished: None,
-            },
+            toolbox: toolbox(self.registry, task, self.budget.objects, known, cancel)?,
             budget: self.budget,
             outcome: Outcome {
-                answer: String::new(),
-                assumptions: Vec::new(),
-                citations: Vec::new(),
-                proposal: None,
-                findings: None,
-                design: None,
-                preview: None,
-                stopped: None,
                 trace: Trace {
                     sent_bytes: opening(conversation, task).len() + PROMPT.len(),
                     ..Trace::default()
                 },
+                ..Outcome::empty()
             },
             calls: 0,
             revisions: 0,
@@ -300,6 +294,66 @@ impl Agent<'_> {
         }
         Ok(())
     }
+}
+
+/// The tools on a fresh copy of the document of `task`.
+fn toolbox<'a>(
+    registry: &'a Registry,
+    task: &Task<'a>,
+    objects: usize,
+    known: Known,
+    cancel: &Cancel,
+) -> Result<Toolbox<'a>> {
+    Ok(Toolbox {
+        registry,
+        session: work::session(task.language)?,
+        workspace: Workspace::new(task.snapshot, task.seed)?,
+        reach: Reach {
+            objects,
+            ..task.reach.clone()
+        },
+        selection: task.selection.to_vec(),
+        cancel: cancel.clone(),
+        known,
+        found: BTreeMap::new(),
+        language: task.language,
+        design: None,
+        finished: None,
+    })
+}
+
+/// What a tool answered: its result, or the sentence that says what was wrong.
+pub type Answer = std::result::Result<Value, String>;
+
+/// Runs tools by name without a model, as a script or a test does. A refused call is an answer and
+/// the next one still runs. Coordinates written in the text of `task` or in an earlier answer may
+/// be used, as with a model.
+///
+/// # Errors
+/// The errors of making the copy; `base.cancelled`.
+pub fn run_tools(
+    registry: &Registry,
+    task: &Task<'_>,
+    calls: &[(String, Value)],
+    cancel: &Cancel,
+) -> Result<(Vec<Answer>, Outcome)> {
+    let mut known = Known::default();
+    known.learn_text(task.text);
+    let toolbox = toolbox(registry, task, Budget::default().objects, known, cancel)?;
+    let mut run = Run {
+        toolbox,
+        budget: Budget::default(),
+        outcome: Outcome::empty(),
+        calls: 0,
+        revisions: 0,
+        on: &mut |_| {},
+    };
+    let mut answers = Vec::with_capacity(calls.len());
+    for (name, input) in calls {
+        cancel.check()?;
+        answers.push(run.call(name, input));
+    }
+    Ok((answers, run.finish(task.language)))
 }
 
 /// The request with the state the model has to know.

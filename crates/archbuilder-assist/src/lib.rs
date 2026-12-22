@@ -16,6 +16,7 @@ pub mod apartment;
 pub mod brief;
 pub mod catalog;
 pub mod check;
+pub mod complete;
 pub mod core;
 pub mod docs;
 pub mod emit;

@@ -23,6 +23,8 @@ pub struct Design {
     pub findings: Vec<Finding>,
     /// Whether the document has a building, so that the new one stands beside it.
     pub beside: bool,
+    /// The parts added to the bare building.
+    pub parts: Vec<crate::complete::Done>,
     /// Drawings and equipment that could not be made.
     pub skipped: Vec<Skipped>,
 }
@@ -50,6 +52,7 @@ pub(super) fn design(
         cancel: cancel.clone(),
         progress,
         bound: target.bound(),
+        finish: Some(plan.brief.finish(&rules)),
         ..RunOptions::new(plan.seed, "assist")
     };
     let reach = Reach {
@@ -67,7 +70,30 @@ pub(super) fn design(
         metrics: plan.metrics,
         findings: plan.findings,
         beside: matches!(target, Target::Existing { .. }),
+        parts: report.parts,
         skipped: report.skipped,
+    })
+}
+
+/// Adds the parts of `finish` to standing buildings. On an error the calls before it stay.
+pub(super) fn finish(
+    workspace: &mut Workspace,
+    registry: &Registry,
+    session: &Session,
+    reach: &Reach,
+    finish: crate::complete::Finish<'_>,
+    cancel: &Cancel,
+) -> Result<crate::run::RunReport> {
+    let options = RunOptions {
+        cancel: cancel.clone(),
+        finish: Some(finish),
+        ..RunOptions::new(workspace.snapshot().revision(), "assist")
+    };
+    let document = workspace.document();
+    crate::run::drive(registry, &document, &[], &options, &mut |invocation| {
+        workspace
+            .run(registry, session, reach, invocation)
+            .map(|(value, ..)| value)
     })
 }
 

@@ -18,6 +18,7 @@ use arc_command::{Invocation, Invoker, Permission, Roots, Session, Surface};
 use arc_doc::package::{self, Contents, Metadata, Mode, Package};
 use arc_doc::{Document, DocumentConfig, LoadOptions};
 use archbuilder_assist::agent::sentence;
+use archbuilder_assist::complete::Part;
 use archbuilder_assist::plan::Severity;
 use archbuilder_assist::run::{RunOptions, run as run_steps};
 use archbuilder_assist::{Brief, BuildingType, Plan, Rules, Target};
@@ -27,7 +28,7 @@ use serde_json::{Value, json};
 const MAX_FILE: u64 = 1 << 20;
 
 /// The help line of the subcommand.
-pub const USAGE: &str = "  generate <file.archb> [--type house|apartment|estate|office|school|clinic|public|hotel|dormitory] [--storeys N] [--area M2] [--units N] [--buildings N] [--bedrooms N] [--rooms N] [--occupants N] [--rules default|tr|<file.toml>] [--brief <file.json>] [--text <sentence>] [--language en|tr] [--seed N] [--options N] [--pdf <out.pdf>] [--ifc <out.ifc>] [--dry-run] [--force] [--read-root <dir>]... [--write-root <dir>]...   design a building and write it as a document; every option may be left out";
+pub const USAGE: &str = "  generate <file.archb> [--type house|apartment|estate|office|school|clinic|public|hotel|dormitory] [--storeys N] [--area M2] [--units N] [--buildings N] [--bedrooms N] [--rooms N] [--occupants N] [--rules default|tr|<file.toml>] [--brief <file.json>] [--text <sentence>] [--language en|tr] [--seed N] [--options N] [--pdf <out.pdf>] [--ifc <out.ifc>] [--parts site,structure,services,drawings|none] [--dry-run] [--force] [--read-root <dir>]... [--write-root <dir>]...   design a building and write it as a document; every option may be left out";
 
 #[derive(Default)]
 struct Args {
@@ -119,6 +120,20 @@ fn parse(args: &[OsString]) -> Result<Args> {
     Ok(parsed)
 }
 
+/// The parts named in a list, or none of them for `none`.
+pub fn parts(text: &str) -> Result<Vec<Part>> {
+    let word = |w: &str| {
+        Part::ALL
+            .into_iter()
+            .find(|p| p.key() == w)
+            .ok_or_else(|| usage(&format!("unknown_part:{w}")))
+    };
+    match text {
+        "none" => Ok(Vec::new()),
+        _ => text.split(',').map(|w| word(w.trim())).collect(),
+    }
+}
+
 fn option(parsed: &mut Args, name: &str, value: &str) -> Result<()> {
     let brief = &mut parsed.brief;
     match name {
@@ -142,6 +157,7 @@ fn option(parsed: &mut Args, name: &str, value: &str) -> Result<()> {
         "--read-root" => parsed.read_roots.push(value.into()),
         "--write-root" => parsed.write_roots.push(value.into()),
         "--ifc" => parsed.ifc = Some(value.into()),
+        "--parts" => brief.parts = Some(parts(value)?),
         "--rules" if Rules::NAMES.contains(&value) => brief.rules = Some(value.to_owned()),
         "--rules" => parsed.rules = Some(value.into()),
         _ => return Err(usage(&format!("unknown_option:{name}"))),
@@ -205,7 +221,7 @@ fn generate(args: &Args, product: &Product) -> Result<Value> {
     if !args.force && plan.findings.iter().any(|f| f.severity == Severity::Error) {
         return Err(Error::new(archbuilder_assist::error::codes::PLAN_REFUSED));
     }
-    let built = build(args, product, &plan)?;
+    let built = build(args, product, &plan, &rules)?;
     if let (Some(report), Value::Object(built)) = (report.as_object_mut(), built) {
         report.extend(built);
         if let Some(Value::Object(seconds)) = report.get_mut("seconds") {
@@ -216,7 +232,7 @@ fn generate(args: &Args, product: &Product) -> Result<Value> {
 }
 
 /// Builds the plan in the file, and the exports that were asked for.
-fn build(args: &Args, product: &Product, plan: &Plan) -> Result<Value> {
+fn build(args: &Args, product: &Product, plan: &Plan, rules: &Rules) -> Result<Value> {
     if args.file.exists() && !args.force {
         return Err(Error::new(codes::PATH_IO).with_detail("reason", "exists"));
     }
@@ -226,7 +242,7 @@ fn build(args: &Args, product: &Product, plan: &Plan) -> Result<Value> {
     let folder = work_folder(&args.file)?;
     let file = folder.join(args.file.file_name().ok_or_else(|| usage("path"))?);
     let result = write_empty(&file, product)
-        .and_then(|()| build_in(args, &file, product, plan))
+        .and_then(|()| build_in(args, &file, product, plan, rules))
         .and_then(|built| {
             std::fs::rename(&file, &args.file).map_err(io)?;
             Ok(built)
@@ -242,7 +258,13 @@ fn work_folder(file: &Path) -> Result<PathBuf> {
     Ok(path)
 }
 
-fn build_in(args: &Args, file: &Path, product: &Product, plan: &Plan) -> Result<Value> {
+fn build_in(
+    args: &Args,
+    file: &Path,
+    product: &Product,
+    plan: &Plan,
+    rules: &Rules,
+) -> Result<Value> {
     let limits = Limits::DEFAULT;
     let mut package = Package::open(file, Mode::Edit(&product.owner), &limits)?;
     let document = package.open_document(
@@ -260,6 +282,7 @@ fn build_in(args: &Args, file: &Path, product: &Product, plan: &Plan) -> Result<
     let steps = archbuilder_assist::emit::steps(plan, &target);
     let options = RunOptions {
         bound: target.bound(),
+        finish: Some(plan.brief.finish(rules)),
         // The design follows the plan's seed; the identifiers are this run's own unless a seed
         // was named, so two projects never share them.
         ..RunOptions::new(args.brief.seed.unwrap_or_else(crate::os_seed), "generate")
@@ -302,6 +325,7 @@ fn build_in(args: &Args, file: &Path, product: &Product, plan: &Plan) -> Result<
         map.insert("seconds".into(), seconds);
         map.insert("steps".into(), json!(done.steps));
         map.insert("skipped".into(), json!(done.skipped));
+        map.insert("parts".into(), json!(done.parts));
     }
     Ok(files)
 }

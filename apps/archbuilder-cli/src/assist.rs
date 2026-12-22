@@ -20,13 +20,15 @@ use arc_command::{Permission, Session, Surface};
 use arc_doc::package::{Mode, Package};
 use arc_doc::{Document, DocumentConfig, LoadOptions};
 use archbuilder_assist::agent::log::{Decision, Entry};
-use archbuilder_assist::agent::{Agent, ApplyOptions, Budget, Conversation, Reach, Task, apply};
+use archbuilder_assist::agent::{
+    Agent, ApplyOptions, Budget, Conversation, Outcome, Reach, Task, apply, run_tools,
+};
 use archbuilder_assist::provider::http::{Http, Timeouts};
 use archbuilder_assist::provider::{Client, Kind, Provider, ProviderConfig};
 use serde_json::{Value, json};
 
 /// The help line of the subcommand.
-pub const USAGE: &str = "  assist <file.archb> --prompt <text> [--provider chat|messages] [--url U] [--model M] [--key-env NAME] [--language en|tr] [--seed N] [--log <file.jsonl>] [--apply] [--show-request]   ask the assistant about a document or for changes; prints the answer and the proposal, and applies it only with --apply";
+pub const USAGE: &str = "  assist <file.archb> (--prompt <text> | --calls <[{\"name\":…,\"input\":{…}}] or @file.json>) [--provider chat|messages] [--url U] [--model M] [--key-env NAME] [--language en|tr] [--seed N] [--log <file.jsonl>] [--apply] [--show-request]   ask the assistant about a document or for changes; prints the answer and the proposal, and applies it only with --apply; --calls runs the tools of the assistant without a model";
 
 #[derive(Default)]
 struct Args {
@@ -41,6 +43,8 @@ struct Args {
     log: Option<PathBuf>,
     apply: bool,
     show: bool,
+    /// Tools to run without a model.
+    calls: Vec<(String, Value)>,
 }
 
 fn usage(reason: &str) -> Error {
@@ -64,6 +68,7 @@ fn parse(args: &[OsString]) -> Result<Args> {
                     .to_owned();
                 match name {
                     "--prompt" => parsed.prompt = value,
+                    "--calls" => parsed.calls = calls(&value)?,
                     "--provider" => parsed.provider = Some(value),
                     "--url" => parsed.url = Some(value),
                     "--model" => parsed.model = Some(value),
@@ -84,10 +89,28 @@ fn parse(args: &[OsString]) -> Result<Args> {
         return Err(usage("expected:<file.archb>"));
     };
     parsed.file.clone_from(file);
-    if parsed.prompt.trim().is_empty() {
+    if parsed.prompt.trim().is_empty() && parsed.calls.is_empty() {
         return Err(usage("missing_value:--prompt"));
     }
     Ok(parsed)
+}
+
+/// The tool calls of a JSON list, or of the file named after `@`.
+fn calls(text: &str) -> Result<Vec<(String, Value)>> {
+    let list = match text.strip_prefix('@') {
+        Some(path) => {
+            std::fs::read_to_string(path).map_err(|e| Error::new(codes::PATH_IO).with_source(e))?
+        }
+        None => text.to_owned(),
+    };
+    let list: Vec<Value> = serde_json::from_str(&list).map_err(|e| usage(&e.to_string()))?;
+    list.into_iter()
+        .map(|call| {
+            let name = call["name"].as_str().ok_or_else(|| usage("calls:name"))?;
+            let input = call.get("input").cloned().unwrap_or_else(|| json!({}));
+            Ok((name.to_owned(), input))
+        })
+        .collect()
 }
 
 /// The provider of the options, else of the environment.
@@ -141,7 +164,6 @@ fn open(package: &Package, product: &Product) -> Result<Document> {
 }
 
 fn assist(args: &Args, product: &Product) -> Result<Value> {
-    let client = Client::new(provider(args)?, Http::new(Timeouts::default()))?;
     let mode = if args.apply {
         Mode::Edit(&product.owner)
     } else {
@@ -149,11 +171,6 @@ fn assist(args: &Args, product: &Product) -> Result<Value> {
     };
     let mut package = Package::open(&args.file, mode, &Limits::DEFAULT)?;
     let document = open(&package, product)?;
-    let agent = Agent {
-        provider: &client,
-        registry: &product.registry,
-        budget: Budget::default(),
-    };
     let snapshot = document.snapshot();
     let task = Task {
         text: &args.prompt,
@@ -162,6 +179,21 @@ fn assist(args: &Args, product: &Product) -> Result<Value> {
         reach: Reach::default(),
         language: args.language.as_deref().unwrap_or("en"),
         seed: args.seed.unwrap_or_else(crate::os_seed),
+    };
+    if !args.calls.is_empty() {
+        let (answers, outcome) = run_tools(&product.registry, &task, &args.calls, &Cancel::new())?;
+        let answers: Vec<Value> = answers
+            .into_iter()
+            .map(|a| a.map_or_else(|e| json!({ "refused": e }), |v| json!({ "ok": v })))
+            .collect();
+        let report = json!({ "answers": answers, "outcome": outcome });
+        return settle(args, product, &mut package, &document, &outcome, report);
+    }
+    let client = Client::new(provider(args)?, Http::new(Timeouts::default()))?;
+    let agent = Agent {
+        provider: &client,
+        registry: &product.registry,
+        budget: Budget::default(),
     };
     let mut conversation = Conversation::default();
     if args.show {
@@ -176,7 +208,19 @@ fn assist(args: &Args, product: &Product) -> Result<Value> {
     };
     log(args.log.as_deref(), &entry)?;
     let outcome = done?;
-    let mut report = json!({ "outcome": outcome });
+    let report = json!({ "outcome": outcome });
+    settle(args, product, &mut package, &document, &outcome, report)
+}
+
+/// Applies the proposal when that was asked for, and gives the report.
+fn settle(
+    args: &Args,
+    product: &Product,
+    package: &mut Package,
+    document: &Document,
+    outcome: &Outcome,
+    mut report: Value,
+) -> Result<Value> {
     if let (true, Some(proposal)) = (args.apply, &outcome.proposal) {
         let mut session = Session::new(Surface::Automation, [Permission::Read, Permission::Edit]);
         session.clock = Arc::clone(&product.clock);
@@ -186,8 +230,8 @@ fn assist(args: &Args, product: &Product) -> Result<Value> {
             review_set: Some("Assistant changes"),
             cancel: Cancel::new(),
         };
-        let applied = apply(&product.registry, &document, &session, proposal, &options)?;
-        package.save_document(&document, &[], None, &mut |_| Ok(()))?;
+        let applied = apply(&product.registry, document, &session, proposal, &options)?;
+        package.save_document(document, &[], None, &mut |_| Ok(()))?;
         let entry = Entry::Decision {
             time: product.clock.now_unix_millis(),
             proposal: proposal.id.clone(),

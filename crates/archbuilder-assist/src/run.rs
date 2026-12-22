@@ -3,7 +3,7 @@
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
-use arc_base::{Cancel, Error, Result};
+use arc_base::{Cancel, Error, ObjectId, Result};
 use arc_command::{Invocation, Invoker, Registry, Session};
 use arc_doc::graph::Evaluators;
 use arc_doc::{Document, DocumentConfig, Snapshot};
@@ -11,6 +11,7 @@ use serde::Serialize;
 use serde_json::Value;
 
 use crate::catalog::Catalog;
+use crate::complete::{Done, Finish, Scene, complete};
 use crate::error::codes;
 use crate::steps::Step;
 
@@ -28,6 +29,8 @@ pub struct RunOptions<'a> {
     pub progress: Option<&'a dyn Fn(usize, usize)>,
     /// Names that already stand for identifiers.
     pub bound: BTreeMap<String, String>,
+    /// The parts of a complete project to add after the steps, in the same undo step.
+    pub finish: Option<Finish<'a>>,
 }
 
 impl RunOptions<'_> {
@@ -41,6 +44,7 @@ impl RunOptions<'_> {
             expected_revision: None,
             progress: None,
             bound: BTreeMap::new(),
+            finish: None,
         }
     }
 }
@@ -57,7 +61,7 @@ pub struct Skipped {
 }
 
 /// What a run did.
-#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize)]
+#[derive(Debug, Clone, PartialEq, Default, Serialize)]
 pub struct RunReport {
     /// The number of steps that ran.
     pub steps: usize,
@@ -66,6 +70,9 @@ pub struct RunReport {
     /// The identifiers by the names the steps gave them.
     #[serde(skip)]
     pub bound: BTreeMap<String, String>,
+    /// The parts added after the steps.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub parts: Vec<Done>,
     /// The document's revision afterwards.
     pub revision: u64,
 }
@@ -98,7 +105,8 @@ pub fn run(
     let outcome = rest
         .iter()
         .enumerate()
-        .try_for_each(|(i, step)| runner.step(initial + i, step, Some(options.group)));
+        .try_for_each(|(i, step)| runner.step(initial + i, step, Some(options.group)))
+        .and_then(|()| runner.finish(steps.len(), Some(options.group)));
     if let Err(error) = outcome {
         document.fail_group().wait()?;
         return Err(error);
@@ -122,6 +130,7 @@ pub(crate) fn drive(
     for (index, step) in steps.iter().enumerate() {
         runner.step(index, step, None)?;
     }
+    runner.finish(steps.len(), None)?;
     Ok(runner.report)
 }
 
@@ -188,6 +197,41 @@ impl<'a> Runner<'a> {
                 ..RunReport::default()
             },
         }
+    }
+
+    /// Adds the parts of a complete project to the buildings that stand now. `index` is the number
+    /// of the first step.
+    fn finish(&mut self, mut index: usize, group: Option<&str>) -> Result<()> {
+        let Some(finish) = self.options.finish else {
+            return Ok(());
+        };
+        let made: Vec<ObjectId> = (0..)
+            .map_while(|b| self.report.bound.get(&format!("b{b}"))?.parse().ok())
+            .collect();
+        for part in finish.parts {
+            let snapshot = self.document.snapshot();
+            let part_of = complete(
+                *part,
+                &Scene {
+                    snapshot: &snapshot,
+                    buildings: finish.buildings.unwrap_or(&made),
+                    rules: finish.rules,
+                    turkish: finish.turkish,
+                    site: finish.site,
+                },
+            )?;
+            self.total += part_of.steps.len();
+            for step in &part_of.steps {
+                self.step(index, step, group)?;
+                index += 1;
+            }
+            self.report.parts.push(Done {
+                part: *part,
+                report: part_of.report,
+                findings: part_of.findings,
+            });
+        }
+        Ok(())
     }
 
     fn step(&mut self, index: usize, step: &Step, group: Option<&str>) -> Result<()> {
