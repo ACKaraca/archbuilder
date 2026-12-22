@@ -85,6 +85,8 @@ pub enum CategoryParam {
     Runs,
     /// The material takeoff.
     Materials,
+    /// Concept masses.
+    Masses,
 }
 
 impl From<CategoryParam> for Category {
@@ -109,6 +111,7 @@ impl From<CategoryParam> for Category {
             CategoryParam::Foundations => Self::Foundations,
             CategoryParam::Runs => Self::Runs,
             CategoryParam::Materials => Self::Materials,
+            CategoryParam::Masses => Self::Masses,
         }
     }
 }

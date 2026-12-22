@@ -706,7 +706,7 @@ const RUN_COLUMNS: [Column; 8] = [
 ];
 
 /// The columns of the material takeoff; their values come from [`takeoff`], not one element.
-const MATERIAL_COLUMNS: [Column; 8] = [
+const MATERIAL_COLUMNS: [Column; 10] = [
     col("material", Measure::Text, Edit::Read, false, |_| {
         Cell::Empty
     }),
@@ -717,6 +717,11 @@ const MATERIAL_COLUMNS: [Column; 8] = [
     col("cost", Measure::Number, Edit::Read, true, |_| Cell::Empty),
     col("carbon", Measure::Number, Edit::Read, true, |_| Cell::Empty),
     col(COUNT, Measure::Count, Edit::Read, true, |_| Cell::Empty),
+    // With the material as the first field, these two make a keynote legend.
+    col("keynote", Measure::Text, Edit::Read, false, |_| Cell::Empty),
+    col("description", Measure::Text, Edit::Read, false, |_| {
+        Cell::Empty
+    }),
 ];
 
 /// What one material takes of the layered elements.
@@ -829,6 +834,8 @@ impl Takeoff {
                 Cell::Number(cents(mass * self.record.carbon_factor)),
             ),
             (COUNT, Cell::Number(count_f64(self.elements.len()))),
+            ("keynote", Cell::Text(self.record.keynote.clone())),
+            ("description", Cell::Text(self.record.description.clone())),
         ])
     }
 }
