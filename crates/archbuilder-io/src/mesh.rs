@@ -918,15 +918,15 @@ fn measure(scene: &MeshScene) -> (usize, [[f64; 3]; 2]) {
     (triangles, [lo, hi])
 }
 
+/// An element, its kind and the meshes of its parts.
+pub(crate) type ElementMeshes = (std::sync::Arc<Object>, &'static str, Vec<TriMesh>);
+
 /// Each element of `snapshot` that has a shape, with its kind and the closed meshes of its
 /// parts in meters. An element whose body fails is left out.
 ///
 /// # Errors
 /// The mesh's limits.
-pub(crate) fn element_meshes(
-    snapshot: &Snapshot,
-    limits: &Limits,
-) -> Result<Vec<(std::sync::Arc<Object>, &'static str, Vec<TriMesh>)>> {
+pub(crate) fn element_meshes(snapshot: &Snapshot, limits: &Limits) -> Result<Vec<ElementMeshes>> {
     let mut out = Vec::new();
     for key in BODY_KINDS {
         for object in spatial::objects(snapshot, key) {
