@@ -32,11 +32,30 @@ fn plan_set() -> (Env, arc_base::ObjectId) {
     (env, view)
 }
 
+/// The text of a PDF with its deflated streams inflated.
+fn text_of(pdf: &[u8]) -> String {
+    let find = |from: usize, what: &[u8]| {
+        pdf[from..]
+            .windows(what.len())
+            .position(|w| w == what)
+            .map(|at| from + at)
+    };
+    let (mut text, mut at) = (String::new(), 0);
+    while let Some(start) = find(at, b">>\nstream\n").map(|s| s + 10) {
+        let end = find(start, b"\nendstream").unwrap();
+        text += &String::from_utf8_lossy(&pdf[at..start]);
+        let data = miniz_oxide::inflate::decompress_to_vec_zlib(&pdf[start..end]).unwrap();
+        text += &String::from_utf8_lossy(&data);
+        at = end;
+    }
+    text + &String::from_utf8_lossy(&pdf[at..])
+}
+
 /// The x and y extents in millimeters of the path points of the page content that lie in the
 /// middle of an A1 sheet (the drawing and its title line; the border and the title block lie
 /// outside it).
 fn drawing_extent(pdf: &[u8]) -> (f64, f64) {
-    let text = String::from_utf8_lossy(pdf);
+    let text = text_of(pdf);
     let (mut x, mut y) = ((f64::MAX, f64::MIN), (f64::MAX, f64::MIN));
     for line in text.lines() {
         let parts: Vec<&str> = line.split_whitespace().collect();
@@ -97,7 +116,7 @@ fn the_file_embeds_its_fonts_and_maps_the_turkish_letters() {
         std::fs::write(std::path::Path::new(&dir).join("plan-set.pdf"), &out.bytes).unwrap();
     }
     assert!(out.bytes.starts_with(b"%PDF-1.7"));
-    let text = String::from_utf8_lossy(&out.bytes);
+    let text = text_of(&out.bytes);
     for needle in ["/FontFile2", "/Type0", "/ToUnicode"] {
         assert!(text.contains(needle), "{needle}");
     }
@@ -115,7 +134,7 @@ fn every_sheet_is_a_page_with_a_bookmark_and_the_bytes_depend_on_the_document_on
     );
     let out = publish(&env, "en");
     assert_eq!(out.sheets, ["A-101", "A-102"]);
-    let text = String::from_utf8_lossy(&out.bytes);
+    let text = text_of(&out.bytes);
     assert_eq!(
         text.matches("/Type /Page ").count()
             + text.matches("/Type /Page\n").count()
@@ -213,7 +232,7 @@ fn the_command_writes_the_file_and_records_the_revision_it_froze() {
 
 /// The number of path segments the page content draws.
 fn segments(pdf: &[u8]) -> usize {
-    String::from_utf8_lossy(pdf)
+    text_of(pdf)
         .lines()
         .filter(|l| l.ends_with(" l") || l.ends_with(" m"))
         .count()

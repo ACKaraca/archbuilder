@@ -33,6 +33,7 @@ ab-cmd-object-select-description = Selects objects; the outline of a level selec
 ab-cmd-property-set-label = Set Property
 ab-cmd-property-set-description = Sets a field of objects of the spatial structure; the command of the property grid.
 
+ab-cmd-storey-has-stair = The storey cannot be deleted because the stair "{ $name }" rises to it. Delete the stair or change its top level first.
 ab-cmd-storey-has-walls = The storey cannot be deleted because walls or floors stand on it (count: { $count }). Delete them first.
 ab-cmd-wall-end-same = The end point is the same as the start point. A wall needs a length.
 ab-cmd-wall-create-label = Wall

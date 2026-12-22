@@ -360,7 +360,7 @@ fn a_marker_shows_detail_and_sheet_of_its_view_and_follows_the_viewport() {
     let labels = |env: &Env| -> Vec<String> {
         sheet::marker_labels(&env.snapshot(), plan)
             .into_iter()
-            .map(|(_, _, l)| l)
+            .map(|l| l.text)
             .collect()
     };
     assert!(labels(&env).is_empty(), "unplaced: no reference");
@@ -378,7 +378,13 @@ fn a_marker_shows_detail_and_sheet_of_its_view_and_follows_the_viewport() {
     };
     place(a2, plan);
     let viewport = place(a2, section);
-    assert_eq!(labels(&env), ["2/A-102"]);
+    assert_eq!(labels(&env), ["2/A-102", "2/A-102"]);
+    // One label past each end of the line, none on it.
+    let ends: Vec<_> = sheet::marker_labels(&env.snapshot(), plan)
+        .into_iter()
+        .map(|l| (l.at, l.away))
+        .collect();
+    assert_eq!(ends, [([5.0, -2.0], [0.0, -1.0]), ([5.0, 2.0], [0.0, 1.0])]);
     // Moving the viewport to another sheet changes the reference.
     env.run(
         "archbuilder.sheet.remove_view",
@@ -387,10 +393,10 @@ fn a_marker_shows_detail_and_sheet_of_its_view_and_follows_the_viewport() {
     .unwrap();
     assert!(labels(&env).is_empty());
     place(a1, section);
-    assert_eq!(labels(&env), ["1/A-101"]);
+    assert_eq!(labels(&env), ["1/A-101", "1/A-101"]);
     undo(&env);
     undo(&env);
-    assert_eq!(labels(&env), ["2/A-102"]);
+    assert_eq!(labels(&env), ["2/A-102", "2/A-102"]);
 }
 
 #[test]

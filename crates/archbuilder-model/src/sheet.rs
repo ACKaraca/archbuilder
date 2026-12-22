@@ -458,10 +458,24 @@ pub fn reference_label(snapshot: &Snapshot, view: ObjectId) -> Option<String> {
     reference_of(snapshot, view).map(|(detail, number)| format!("{detail}/{number}"))
 }
 
-/// The markers of the sections and elevations of the building of the plan view `plan` that are
-/// placed on a sheet: where each is (the middle of its line, in plan meters) and its label.
+/// The label of a section or elevation marker that is placed on a sheet.
+#[derive(Debug, Clone, PartialEq)]
+pub struct MarkerLabel {
+    /// The section or elevation.
+    pub view: ObjectId,
+    /// The end of the section line or the middle of the elevation marker, in plan meters.
+    pub at: [f64; 2],
+    /// The unit direction in which the label stands off `at`, clear of the marker.
+    pub away: [f64; 2],
+    /// `detail/sheet`.
+    pub text: String,
+}
+
+/// The labels of the markers of the sections and elevations of the building of the plan view
+/// `plan` that are placed on a sheet: one past each end of a section line, by its arrows, where
+/// no room name lies, and one behind an elevation marker.
 #[must_use]
-pub fn marker_labels(snapshot: &Snapshot, plan: ObjectId) -> Vec<(ObjectId, [f64; 2], String)> {
+pub fn marker_labels(snapshot: &Snapshot, plan: ObjectId) -> Vec<MarkerLabel> {
     let Some(building) = spatial::get(snapshot, plan)
         .and_then(|p| p.header.owner)
         .and_then(|storey| spatial::get(snapshot, storey))
@@ -474,9 +488,24 @@ pub fn marker_labels(snapshot: &Snapshot, plan: ObjectId) -> Vec<(ObjectId, [f64
         .filter_map(|o| {
             let view = crate::model_view::ModelView::from_values(&o.values)?;
             let (a, b) = view.line?;
-            let label = reference_label(snapshot, o.id)?;
-            Some((o.id, [(a[0] + b[0]) / 2.0, (a[1] + b[1]) / 2.0], label))
+            let text = reference_label(snapshot, o.id)?;
+            let label = |at, away| MarkerLabel {
+                view: o.id,
+                at,
+                away,
+                text: text.clone(),
+            };
+            let look = view.looking();
+            Some(if view.kind == crate::model_view::ViewKind::Section {
+                let length = (b[0] - a[0]).hypot(b[1] - a[1]).max(f64::MIN_POSITIVE);
+                let along = [(b[0] - a[0]) / length, (b[1] - a[1]) / length];
+                vec![label(a, [-along[0], -along[1]]), label(b, along)]
+            } else {
+                let middle = [(a[0] + b[0]) / 2.0, (a[1] + b[1]) / 2.0];
+                vec![label(middle, [-look[0], -look[1]])]
+            })
         })
+        .flatten()
         .collect()
 }
 
