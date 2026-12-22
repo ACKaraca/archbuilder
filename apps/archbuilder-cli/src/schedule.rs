@@ -77,7 +77,11 @@ fn produce<'a>(args: &'a [OsString], product: &Product) -> Result<(String, Optio
         .iter()
         .find(|s| s.id.to_string() == name || names::same(&s.name, name))
         .ok_or_else(|| usage(&format!("unknown_schedule:{name}")))?;
-    Ok((schedule::csv(&schedule::table(&snapshot, found)?), out))
+    let units = archbuilder_model::spatial::unit_settings(&snapshot);
+    Ok((
+        schedule::csv(&schedule::table(&snapshot, found)?, &units),
+        out,
+    ))
 }
 
 /// Runs the subcommand with the arguments after its name.
