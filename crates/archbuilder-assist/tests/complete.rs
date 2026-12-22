@@ -9,7 +9,7 @@ use arc_base::{Cancel, ObjectId};
 use arc_command::{Invocation, Invoker, Permission, Registry, Session, Surface};
 use arc_doc::graph::Evaluators;
 use arc_doc::{Document, DocumentConfig, Snapshot};
-use archbuilder_assist::complete::{Finish, Part, Scene, complete};
+use archbuilder_assist::complete::{Finish, Part, Scene, complete, drawings};
 use archbuilder_assist::run::{RunOptions, run};
 use archbuilder_assist::{Brief, BuildingType, Rules, Target, emit, plan};
 use archbuilder_model::annotation::{self, Kind};
@@ -258,6 +258,25 @@ fn a_drawn_two_room_building_gets_a_site_and_drawings_once() {
         })
         .count();
     assert_eq!(inner, 3);
+}
+
+#[test]
+fn no_inner_figure_of_a_house_or_an_apartment_block_runs_over_anything() {
+    for kind in [BuildingType::House, BuildingType::Apartment] {
+        let env = Env::generate(kind, |b| b.storeys = Some(3));
+        env.finish(None);
+        let snapshot = env.document.snapshot();
+        let (mut figures, mut found) = (0, Vec::new());
+        for v in view::all(&snapshot) {
+            figures += annotation::of_view(&snapshot, v.id)
+                .iter()
+                .filter(|e| e.annotation.kind == Kind::Dimension)
+                .count();
+            found.extend(drawings::clashes(&snapshot, v.id));
+        }
+        assert!(figures > 20, "{kind:?}");
+        assert!(found.is_empty(), "{kind:?} {}: {found:#?}", found.len());
+    }
 }
 
 #[test]

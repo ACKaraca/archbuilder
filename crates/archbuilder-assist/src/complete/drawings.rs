@@ -7,14 +7,15 @@ use std::collections::BTreeSet;
 
 use arc_base::{ObjectId, Result};
 use arc_doc::Snapshot;
-use archbuilder_model::annotation::{self, Kind, Role};
+use archbuilder_model::annotation::{self, Align, Kind, Role};
 use archbuilder_model::family::loaded::Component;
 use archbuilder_model::model_view::{ModelView, ViewKind};
 use archbuilder_model::plan::SITE_VIEW;
 use archbuilder_model::sheet::{self, Sheet};
+use archbuilder_model::stair::Placed;
 use archbuilder_model::view::PlanView;
 use archbuilder_model::wall::Wall;
-use archbuilder_model::{room, schedule, spatial, topo, types, view, view_settings};
+use archbuilder_model::{room, room_labels, schedule, spatial, topo, types, view, view_settings};
 use serde_json::{Value, json};
 
 use super::site::{self, Rect, outward, walls_of};
@@ -229,34 +230,203 @@ impl Face<'_> {
     }
 }
 
+/// A box of the plan: min x, min y, max x, max y.
+type Area = [f64; 4];
+
+fn meets(a: &Area, b: &Area) -> bool {
+    a[0] < b[2] && b[0] < a[2] && a[1] < b[3] && b[1] < a[3]
+}
+
+/// The box of `text` of `height` around `at`, or right and down of it.
+fn text_box(text: &str, at: [f64; 2], height: f64, rotation: f64, centred: bool) -> Area {
+    let widest = text.lines().map(|l| l.chars().count()).max().unwrap_or(0);
+    let lines = text.lines().count().max(1);
+    #[expect(clippy::cast_precision_loss, reason = "counts of characters and lines")]
+    let (w, h) = (widest as f64 * 0.55 * height, lines as f64 * 1.2 * height);
+    let (w, h) = if rotation.sin().abs() > 0.7 {
+        (h, w)
+    } else {
+        (w, h)
+    };
+    if centred {
+        [
+            at[0] - w / 2.0,
+            at[1] - h / 2.0,
+            at[0] + w / 2.0,
+            at[1] + h / 2.0,
+        ]
+    } else {
+        [at[0], at[1] - h, at[0] + w, at[1]]
+    }
+}
+
+/// The plan boxes of the furniture and the stairs of a storey.
+fn solids(snapshot: &Snapshot, storey: ObjectId) -> Vec<Area> {
+    let components = spatial::children(snapshot, types::COMPONENT, storey)
+        .into_iter()
+        .filter_map(|o| Component::of(&o))
+        .map(|c| archbuilder_model::family::loaded::outline(snapshot, &c));
+    let stairs = spatial::children(snapshot, types::STAIR, storey)
+        .into_iter()
+        .filter_map(|o| Placed::of(snapshot, &o))
+        .map(|s| s.outline());
+    components
+        .chain(stairs)
+        .filter_map(|points| Rect::of(points.into_iter()))
+        .map(|r| [r.x0, r.y0, r.x1, r.y1])
+        .collect()
+}
+
+/// The texts a plan view draws: the annotation each belongs to and its box.
+fn texts(snapshot: &Snapshot, view: ObjectId) -> Vec<(ObjectId, Area)> {
+    annotation::drawing(snapshot, view, '.')
+        .texts
+        .iter()
+        .map(|t| {
+            let centred = t.align != Align::TopLeft;
+            let area = text_box(&t.text, t.at, t.height, t.rotation, centred);
+            (t.annotation, area)
+        })
+        .collect()
+}
+
+/// The boxes of the room names a plan view draws.
+fn names(snapshot: &Snapshot, view: ObjectId) -> Vec<Area> {
+    let units = spatial::unit_settings(snapshot);
+    room_labels::labels(snapshot, view)
+        .iter()
+        .map(|l| {
+            let text = l.text(&units, '.', &|_| String::new());
+            text_box(&text, l.at, l.height, 0.0, true)
+        })
+        .collect()
+}
+
+/// Whether a dimension measures between two wall faces: a clear size inside.
+fn inside(a: &annotation::Annotation) -> bool {
+    a.kind == Kind::Dimension
+        && a.anchors
+            .iter()
+            .all(|p| format!("{:?}", p.role).starts_with("Face"))
+}
+
+/// The inner dimension figures of the plan view `view` that run over a room name, a tag,
+/// another figure, furniture or a stair.
+#[must_use]
+pub fn clashes(snapshot: &Snapshot, view: ObjectId) -> Vec<String> {
+    let Some(storey) = spatial::get(snapshot, view).and_then(|v| v.header.owner) else {
+        return Vec::new();
+    };
+    let figures: BTreeSet<ObjectId> = annotation::of_view(snapshot, view)
+        .iter()
+        .filter(|e| inside(&e.annotation))
+        .map(|e| e.id)
+        .collect();
+    let written = texts(snapshot, view);
+    let names = names(snapshot, view);
+    let solids = solids(snapshot, storey);
+    let mut out = Vec::new();
+    for (i, (id, area)) in written.iter().enumerate() {
+        if !figures.contains(id) {
+            continue;
+        }
+        let other = written
+            .iter()
+            .enumerate()
+            .any(|(k, (o, b))| k != i && (k > i || !figures.contains(o)) && meets(area, b));
+        for (hit, what) in [
+            (other, "a text"),
+            (names.iter().any(|b| meets(area, b)), "a room name"),
+            (
+                solids.iter().any(|b| meets(area, b)),
+                "furniture or a stair",
+            ),
+        ] {
+            if hit {
+                out.push(format!("{area:?} over {what}"));
+            }
+        }
+    }
+    out
+}
+
 /// One clear width and one clear depth chain through each row of rooms: a line that crosses as
-/// many rooms as it can measures each, and two walls are measured once.
+/// many rooms as it can without a figure over anything measures each, and two walls are measured
+/// once.
 #[allow(clippy::too_many_lines, reason = "one line per step of the chain")]
-fn inner_dimensions(out: &mut Vec<Step>, snapshot: &Snapshot, storey: ObjectId, view: &Value) {
+fn inner_dimensions(
+    out: &mut Vec<Step>,
+    snapshot: &Snapshot,
+    storey: ObjectId,
+    view: &Value,
+    scale: Mm,
+) {
     let walls = walls_of(snapshot, storey);
-    let rooms: Vec<Rect> = room::of_storey(snapshot, storey)
+    // A scale of 1:N draws the paper's text N times as tall in the model.
+    #[expect(clippy::cast_precision_loss, reason = "a drawing scale")]
+    let height = annotation::paper::TEXT * scale as f64 / 1000.0;
+    let mut solid = solids(snapshot, storey);
+    let stairs: Vec<[f64; 2]> = spatial::children(snapshot, types::STAIR, storey)
+        .into_iter()
+        .filter_map(|o| Placed::of(snapshot, &o))
+        .filter_map(|s| Rect::of(s.outline().into_iter()))
+        .map(|r| r.middle())
+        .collect();
+    let entries = room::of_storey(snapshot, storey);
+    // A room with a stair in it is measured by the walls around it.
+    let rooms: Vec<Rect> = entries
         .iter()
         .filter_map(|r| Rect::of(r.footprint.polygon.iter().copied()))
+        .filter(|r| !stairs.iter().any(|s| r.contains(*s)))
         .collect();
-    // Where the tags stand, and then the figures of the first direction.
-    let mut avoid: Vec<[f64; 2]> = Vec::new();
+    let existing = plan_of(snapshot, storey);
+    let written = existing.map(|v| texts(snapshot, v)).unwrap_or_default();
+    // A figure that stands takes the room a new one would, or more: what was in the way of a
+    // figure in one run is then in its way in the next.
+    let figures: BTreeSet<ObjectId> = existing
+        .map(|v| annotation::of_view(snapshot, v))
+        .unwrap_or_default()
+        .iter()
+        .filter(|e| inside(&e.annotation))
+        .map(|e| e.id)
+        .collect();
+    solid.extend(written.iter().map(|(id, [x0, y0, x1, y1])| {
+        if !figures.contains(id) {
+            return [*x0, *y0, *x1, *y1];
+        }
+        let middle = [f64::midpoint(*x0, *x1), f64::midpoint(*y0, *y1)];
+        let turned = if y1 - y0 > x1 - x0 {
+            std::f64::consts::FRAC_PI_2
+        } else {
+            0.0
+        };
+        let [x0, y0, x1, y1] = text_box("00.000 m", middle, height, turned, true);
+        [x0 - 0.001, y0 - 0.001, x1 + 0.001, y1 + 0.001]
+    }));
+    // Room names and tags are kept clear where the rooms and the doors are, whatever has been
+    // written since: what is in the way of a figure in one run is in its way in the next.
+    solid.extend(entries.iter().map(|e| {
+        let name = format!("{}  000\n00.00 m2", e.room.name);
+        text_box(&name, e.room.point, height, 0.0, true)
+    }));
     for (id, wall) in &walls {
         for key in [types::DOOR, types::WINDOW] {
             for o in spatial::children(snapshot, key, *id) {
                 if let Some(insert) = archbuilder_model::insert::Insert::of(snapshot, &o) {
-                    avoid.push(wall.point_at(insert.distance));
+                    let at = wall.point_at(insert.distance);
+                    solid.push(text_box("W000", at, height, 0.0, true));
                 }
             }
         }
     }
     // The pairs of walls a dimension of the view measures already.
-    let mut done: BTreeSet<[ObjectId; 2]> = plan_of(snapshot, storey)
+    let mut done: BTreeSet<[ObjectId; 2]> = existing
         .map(|v| annotation::of_view(snapshot, v))
         .unwrap_or_default()
         .iter()
-        .filter(|e| e.annotation.kind == Kind::Dimension)
+        .filter(|e| inside(&e.annotation))
         .filter_map(|e| match e.annotation.anchors.as_slice() {
-            [a, b] if format!("{:?}", a.role).starts_with("Face") => {
+            [a, b] => {
                 let mut pair = [a.object?, b.object?];
                 pair.sort_unstable();
                 Some(pair)
@@ -268,9 +438,9 @@ fn inner_dimensions(out: &mut Vec<Step>, snapshot: &Snapshot, storey: ObjectId, 
         let v = 1 - u;
         let low = |r: &Rect, axis: usize| [r.x0, r.y0][axis];
         let high = |r: &Rect, axis: usize| [r.x1, r.y1][axis];
-        // The rooms a line at `c` can measure, with their two faces.
+        // The rooms a line at `c` can measure, with their two faces and the figure's box.
         let at = |c: f64, done: &BTreeSet<[ObjectId; 2]>| {
-            let mut found: Vec<([ObjectId; 2], Face<'_>, Face<'_>, f64)> = Vec::new();
+            let mut found: Vec<([ObjectId; 2], Face<'_>, Face<'_>, Area, &Rect)> = Vec::new();
             for r in &rooms {
                 if high(r, u) - low(r, u) < 0.6 || c <= low(r, v) || c >= high(r, v) {
                     continue;
@@ -295,37 +465,58 @@ fn inner_dimensions(out: &mut Vec<Step>, snapshot: &Snapshot, storey: ObjectId, 
                 let mut pair = [a.wall, b.wall];
                 pair.sort_unstable();
                 if !done.contains(&pair) && !found.iter().any(|f| f.0 == pair) {
-                    found.push((pair, a, b, f64::midpoint(low(r, u), high(r, u))));
+                    // The figure reads above a level line and left of an upright one.
+                    let middle = f64::midpoint(low(r, u), high(r, u));
+                    let figure = if u == 0 {
+                        text_box("00.000 m", [middle, c + 0.82 * height], height, 0.0, true)
+                    } else {
+                        let turned = std::f64::consts::FRAC_PI_2;
+                        text_box(
+                            "00.000 m",
+                            [c - 0.82 * height, middle],
+                            height,
+                            turned,
+                            true,
+                        )
+                    };
+                    found.push((pair, a, b, figure, r));
                 }
             }
             found
         };
-        // Lines near the low and the high wall of each room, clear of its name.
-        let lines: Vec<f64> = rooms
-            .iter()
-            .flat_map(|r| {
-                let size = high(r, v) - low(r, v);
-                [0.22, 0.8, 0.63].map(|k| low(r, v) + k * size)
-            })
-            .collect();
-        loop {
-            let score = |c: f64| {
-                let near = avoid.iter().filter(|p| (p[v] - c).abs() < 0.5).count();
-                (at(c, &done).len(), usize::MAX - near)
-            };
-            let Some(c) = lines
-                .iter()
-                .copied()
-                .max_by_key(|c| score(*c))
-                .filter(|c| !at(*c, &done).is_empty())
-            else {
-                break;
-            };
-            for (pair, a, b, middle) in at(c, &done) {
-                done.insert(pair);
-                if u == 0 {
-                    avoid.push([middle, c]);
+        // Room by room, so that the cost grows with the rooms and not with their cube.
+        for room in &rooms {
+            let size = high(room, v) - low(room, v);
+            let clear = |solid: &[Area], figure: &Area| !solid.iter().any(|a| meets(a, figure));
+            // Of the lines that measure this room with a clear figure, the one that measures
+            // the most rooms so.
+            let mut best: Option<(usize, f64)> = None;
+            for k in 1..20 {
+                let c = low(room, v) + f64::from(k) * size / 20.0;
+                let found = at(c, &done);
+                if !found
+                    .iter()
+                    .any(|f| std::ptr::eq(f.4, room) && clear(&solid, &f.3))
+                {
+                    continue;
                 }
+                let count = found.iter().filter(|f| clear(&solid, &f.3)).count();
+                if best.is_none_or(|(n, _)| count > n) {
+                    best = Some((count, c));
+                }
+            }
+            // shortcut: a room with no clear place for its figure is left without it; move the
+            // figure along the line when the product can.
+            let Some((_, c)) = best else {
+                continue;
+            };
+            let found = at(c, &done);
+            for (pair, a, b, figure, _) in found {
+                if !clear(&solid, &figure) {
+                    continue;
+                }
+                done.insert(pair);
+                solid.push(figure);
                 // Where the line lies from the first point, to its left.
                 let (first, rotation, sign) = if u == 0 {
                     (a, 0.0, 1.0)
@@ -436,7 +627,7 @@ fn building(
         let view = json!(existing.unwrap_or(storey).to_string());
         if walled {
             outer_dimensions(out, snapshot, (storey, &view), scale);
-            inner_dimensions(out, snapshot, storey, &view);
+            inner_dimensions(out, snapshot, storey, &view, scale);
             tags(out, snapshot, storey, &view);
         }
         if existing.is_none_or(|v| !placed(snapshot, v)) {
