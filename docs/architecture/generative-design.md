@@ -285,8 +285,11 @@ is sent.
   walls around stairs and elevators become concrete shear walls.
 - Services are a preliminary layout read from the rooms and sanitary objects (risers, radiators or
   supply and exhaust air, devices, panels, circuits); nothing is sized, waste has no fall, what cannot be
-  reached is a finding. Runs stay inside the outline of their storey: air mains follow the corridor of
-  each wing, and circuits serve one wing. Panels are named by storey and number.
+  reached is a finding. Runs stay inside the outline of their storey and out of lift shafts and
+  stairs: air mains follow the corridor of each wing, and circuits serve one wing. Where radiators
+  heat, each dwelling has a boiler that also makes its hot water, and its heating stays in its own
+  rooms; a building that is not one to live in has one boiler in its technical room. Panels are named
+  by storey and number and stand by the entrance of a dwelling or in a technical room or corridor.
 - Rooms inside the plan have no dimensions of their own.
 - Rule sets are partial. The report names what was checked and which values are unconfirmed.
 - The site part reads the walls that stand: one street side, parking in straight rows (accessible bays
