@@ -318,5 +318,8 @@ is sent.
 - The set follows the building. After an edit through the tools that changes footprints, storeys,
   openings or the roof, the drawings part runs again. It then lays out only the sheets that no longer
   fit (positions, scale, paper, a further sheet; schedules over columns and sheets), removes empty
-  ones, numbers the plans by storey and moves tags off dimensions. A sheet with no free place for a
+  ones, numbers the plans by storey and moves tags off dimensions. Storeys share a services plan only
+  when their walls, openings and rooms are alike. A copied storey gets circuits for its devices. What is
+  built beside a house is on the plan of its own storey, and the outer dimension chains, grid heads and
+  marks of that side stand past it. A sheet with no free place for a
   drawing on any paper is left as it is.

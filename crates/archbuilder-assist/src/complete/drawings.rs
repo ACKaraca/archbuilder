@@ -13,8 +13,10 @@ use archbuilder_model::datum::Grid;
 use archbuilder_model::family::loaded;
 use archbuilder_model::family::loaded::Component;
 use archbuilder_model::floor::Floor;
+use archbuilder_model::insert;
 use archbuilder_model::model_view::{ModelView, ViewKind};
 use archbuilder_model::plan::{DISCIPLINE_VIEW, SITE_VIEW, outside_discipline};
+use archbuilder_model::room::Room;
 use archbuilder_model::run::Run;
 use archbuilder_model::sheet::{self, Sheet};
 use archbuilder_model::stair::Placed;
@@ -1886,8 +1888,86 @@ fn arrangement(snapshot: &Snapshot, storey: ObjectId, discipline: &str) -> (Vec<
             );
         }
     }
+    // The sheet shows the walls and rooms too, so storeys are alike only when these are.
+    if !out.is_empty() {
+        for object in spatial::walls(snapshot, storey) {
+            if let Some(wall) = Wall::of(snapshot, &object) {
+                out.push(format!("wall {:.2?}", wall.plain_footprint()));
+                for (_, door) in insert::hosted(snapshot, object.id) {
+                    let spot = (door.distance, door.width, door.sill);
+                    out.push(format!("opening {:.2?} {spot:.2?}", wall.start));
+                }
+            }
+        }
+        for object in spatial::children(snapshot, types::ROOM, storey) {
+            if let Some(room) = Room::from_values(&object.values) {
+                out.push(format!("room {} {:.1?}", room.name, room.point));
+            }
+        }
+    }
     out.sort();
     (out, footed)
+}
+
+/// The disciplines that get plans of their own.
+const SERVICE_PLANS: [&str; 3] = ["structure", "mechanical", "electrical"];
+
+/// What is built beside a house is on the plan of the storey it stands on: the storeys above and
+/// the plans of the services leave it out.
+// shortcut: a lamp or socket out there is left off the services plans too; draw outbuildings
+// whole on them when they get services of their own.
+fn hide_beside(out: &mut Vec<Step>, snapshot: &Snapshot, houses: &[House]) {
+    let parts = outside::parts(snapshot);
+    if parts.is_empty() {
+        return;
+    }
+    let storeys: BTreeSet<ObjectId> = houses
+        .iter()
+        .flat_map(|h| h.storeys.iter().map(|s| s.0))
+        .collect();
+    let stands: BTreeSet<ObjectId> = parts
+        .iter()
+        .filter_map(|id| spatial::get(snapshot, *id)?.header.owner)
+        .collect();
+    let mut views: Vec<(Value, Vec<ObjectId>)> = view::all(snapshot)
+        .iter()
+        .filter(|v| {
+            v.header.owner.is_some_and(|s| {
+                storeys.contains(&s)
+                    && (!stands.contains(&s)
+                        || view_settings::of_view(snapshot, v.id, DISCIPLINE_VIEW)
+                            .is_some_and(|d| SERVICE_PLANS.contains(&d.as_str())))
+            })
+        })
+        .filter_map(|v| {
+            let hidden = PlanView::from_values(&v.values)?.hidden;
+            Some((json!(v.id.to_string()), hidden))
+        })
+        .collect();
+    // The plans of the services this completion makes.
+    views.extend(
+        out.iter()
+            .filter(|s| s.command == "archbuilder.view.create_callout")
+            .flat_map(|s| s.bind.iter())
+            .filter(|b| b.0.starts_with("drawings."))
+            .map(|b| (reference(b.0.clone()), Vec::new())),
+    );
+    for (view, hidden) in views {
+        let objects: Vec<String> = parts
+            .iter()
+            .filter(|id| !hidden.contains(id))
+            .map(ToString::to_string)
+            .collect();
+        if !objects.is_empty() {
+            out.push(
+                Step::new(
+                    "archbuilder.view.hide_elements",
+                    json!({"view": view, "objects": objects}),
+                )
+                .optional(),
+            );
+        }
+    }
 }
 
 /// Keeps the site out of the floor plans, sections and elevations: the terrain, the pads, the
@@ -1917,9 +1997,10 @@ fn hide_site(out: &mut Vec<Step>, snapshot: &Snapshot, houses: &[House], made: &
     }
     let mut views: Vec<(Value, Vec<ObjectId>)> = Vec::new();
     for h in houses {
-        if let Some(v) = h.storeys.first().and_then(|s| plan_of(snapshot, s.0))
-            && let Some(object) = spatial::get(snapshot, v)
-        {
+        for v in h.storeys.iter().filter_map(|s| plan_of(snapshot, s.0)) {
+            let Some(object) = spatial::get(snapshot, v) else {
+                continue;
+            };
             let hidden = PlanView::from_values(&object.values).map_or_else(Vec::new, |p| p.hidden);
             views.push((json!(v.to_string()), hidden));
         }
@@ -2188,6 +2269,7 @@ pub fn complete(scene: &Scene<'_>) -> Result<Completion> {
         .flat_map(|s| s.bind.iter().map(|b| reference(b.0.clone())))
         .collect();
     hide_site(&mut out, snapshot, &houses, &made);
+    hide_beside(&mut out, snapshot, &houses);
     docs::plain_dimensions(&mut out);
     let sheets = out
         .iter()
