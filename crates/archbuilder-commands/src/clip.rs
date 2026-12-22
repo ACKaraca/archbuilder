@@ -225,6 +225,7 @@ pub fn capture(snapshot: &Snapshot, selected: &[ObjectId]) -> Result<Json> {
             | types::TERRAIN
             | types::PAD
             | types::PROPERTY_LINE
+            | types::LINK
             | types::COMPONENT
             | types::GROUP_INSTANCE
             | types::ROOF_EXTRUSION
@@ -236,7 +237,7 @@ pub fn capture(snapshot: &Snapshot, selected: &[ObjectId]) -> Result<Json> {
                 Json::Array(object.values.iter().map(encode).collect()),
                 &key,
             ),
-            types::COLUMN | types::BEAM | types::FOUNDATION => {
+            types::COLUMN | types::BEAM | types::FOUNDATION | types::BEAM_SYSTEM | types::TRUSS => {
                 let mut values = if key == types::FOUNDATION {
                     archbuilder_model::foundation::detached(snapshot, &object)
                         .unwrap_or_else(|| object.values.clone())
@@ -264,22 +265,19 @@ pub fn capture(snapshot: &Snapshot, selected: &[ObjectId]) -> Result<Json> {
                     Json::Array(values.iter().map(encode).collect()),
                     &key,
                 );
-                // The section goes along, for a document that does not have it.
-                let section = object
-                    .values
-                    .get(crate::structural::section_slot(&key))
-                    .and_then(|v| match v {
-                        Some(Value::Reference(s)) => spatial::get(snapshot, *s),
+                // The sections go along, for a document that does not have them.
+                let sections: Vec<Json> = crate::structural::section_slots(&key)
+                    .iter()
+                    .filter_map(|slot| match object.values.get(*slot) {
+                        Some(Some(Value::Reference(s))) => spatial::get(snapshot, *s),
                         _ => None,
-                    });
-                if let Some(section) = section
-                    && let Some(item) = items.last_mut().and_then(Json::as_object_mut)
+                    })
+                    .map(|s| Json::Array(s.values.iter().map(encode).collect()))
+                    .collect();
+                if let Some(item) = items.last_mut().and_then(Json::as_object_mut)
                     && item.get("id").and_then(Json::as_str) == Some(id.to_string().as_str())
                 {
-                    item.insert(
-                        "section".into(),
-                        Json::Array(section.values.iter().map(encode).collect()),
-                    );
+                    item.insert("sections".into(), Json::Array(sections));
                 }
             }
             _ => {}
@@ -368,6 +366,26 @@ pub fn capture(snapshot: &Snapshot, selected: &[ObjectId]) -> Result<Json> {
                 Some(host),
                 Json::Array(object.values.iter().map(encode).collect()),
                 &key,
+            );
+        }
+    }
+    // The reinforcement of the captured columns and beams goes along; a set alone is not copied.
+    for set in spatial::objects(snapshot, types::REBAR) {
+        let Some(d) = archbuilder_model::rebar::Rebar::from_values(&set.values) else {
+            continue;
+        };
+        if ids.iter().take(MAX_ITEMS).any(|id| *id == d.host)
+            && matches!(
+                spatial::type_of(snapshot, d.host).as_deref(),
+                Some(types::COLUMN | types::BEAM)
+            )
+        {
+            push(
+                &mut items,
+                set.id,
+                Some(d.host),
+                Json::Array(set.values.iter().map(encode).collect()),
+                types::REBAR,
             );
         }
     }
@@ -639,6 +657,8 @@ pub(crate) fn paste_content(
             moved.values(&name),
         )?);
     }
+    // Pasted columns and beams by the identifier they were copied from.
+    let mut members: BTreeMap<String, ObjectId> = BTreeMap::new();
     for item in content
         .get("items")
         .and_then(Json::as_array)
@@ -650,20 +670,41 @@ pub(crate) fn paste_content(
         if !archbuilder_model::structural::KINDS.contains(&key) {
             continue;
         }
-        let decode_all = |name: &str| -> Vec<Option<Value>> {
-            item.get(name)
-                .and_then(Json::as_array)
+        let decode_all = |json: Option<&Json>| -> Vec<Option<Value>> {
+            json.and_then(Json::as_array)
                 .map(|v| v.iter().map(decode).collect())
                 .unwrap_or_default()
         };
-        created.push(crate::structural::paste(
+        let sections: Vec<_> = item
+            .get("sections")
+            .and_then(Json::as_array)
+            .into_iter()
+            .flatten()
+            .map(|s| decode_all(Some(s)))
+            .collect();
+        if key == types::REBAR {
+            // Its host was pasted before it.
+            let text = |name: &str| item.get(name).and_then(Json::as_str);
+            let host = text("host").and_then(|h| members.get(h).copied());
+            let set = archbuilder_model::rebar::Rebar::from_values(&decode_all(item.get("values")));
+            if let (Some(host), Some(mut set)) = (host, set) {
+                set.host = host;
+                created.push(crate::rebar::paste(ctx, &set, storey)?);
+            }
+            continue;
+        }
+        let new = crate::structural::paste(
             ctx,
             key,
-            &decode_all("values"),
-            &decode_all("section"),
+            &decode_all(item.get("values")),
+            &sections,
             &xf,
             storey,
-        )?);
+        )?;
+        if let Some(old) = item.get("id").and_then(Json::as_str) {
+            members.insert(old.to_owned(), new);
+        }
+        created.push(new);
     }
     for (key, _, _, values) in decoded.iter().cloned() {
         if key != types::RUN {
@@ -958,6 +999,16 @@ pub fn outlines(content: &Json) -> Vec<Vec<[f64; 2]>> {
                 } else {
                     f.path
                 });
+            }
+        } else if key == types::TRUSS {
+            if let Some(d) = archbuilder_model::framing::Truss::from_values(&values) {
+                out.push(vec![d.start, d.end]);
+            }
+        } else if key == types::BEAM_SYSTEM {
+            if let Some(d) = archbuilder_model::framing::BeamSystem::from_values(&values) {
+                let mut l = d.points;
+                l.extend(l.first().copied());
+                out.push(l);
             }
         } else if key == types::BEAM {
             if let Some(b) = archbuilder_model::structural::Beam::from_values(&values) {

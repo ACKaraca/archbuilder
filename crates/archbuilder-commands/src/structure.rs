@@ -344,6 +344,22 @@ pub(crate) fn ensure_valid(ctx: &mut Context<'_>) -> Result<()> {
     Ok(())
 }
 
+/// Creates a record of `key` under `owner` and checks the model, for the commands of other
+/// crates.
+///
+/// # Errors
+/// The model's rules.
+pub fn create_record(
+    ctx: &mut Context<'_>,
+    key: &str,
+    owner: ObjectId,
+    values: Vec<Option<Value>>,
+) -> Result<ObjectId> {
+    let id = create(ctx, key, Some(owner), values)?;
+    ensure_valid(ctx)?;
+    Ok(id)
+}
+
 pub(crate) fn create(
     ctx: &mut Context<'_>,
     key: &str,

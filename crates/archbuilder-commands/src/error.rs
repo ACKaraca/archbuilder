@@ -447,6 +447,18 @@ pub mod codes {
         category: Category::Conflict,
         message_id: "ab-cmd-view-controlled",
     };
+    /// An issued revision is locked.
+    pub const REVISION_ISSUED: ErrorCode = ErrorCode {
+        code: "ab.cmd.revision_issued",
+        category: Category::Conflict,
+        message_id: "ab-error-revision-issued",
+    };
+    /// A revision with clouds is not deleted.
+    pub const REVISION_HAS_CLOUDS: ErrorCode = ErrorCode {
+        code: "ab.cmd.revision_has_clouds",
+        category: Category::Conflict,
+        message_id: "ab-error-revision-has-clouds",
+    };
     /// A crop needs two corners or elements drawn in the view.
     pub const VIEW_CROP: ErrorCode = ErrorCode {
         code: "ab.cmd.view_crop",

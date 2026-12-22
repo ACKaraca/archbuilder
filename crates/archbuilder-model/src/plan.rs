@@ -37,9 +37,9 @@ use crate::insert::{Insert, Kind, Role};
 use crate::material::Library;
 use crate::phase::{Display, Phasing};
 use crate::types::{
-    AREA, CEILING, COMPONENT, DOOR, ELEVATOR, FAMILY_INSERT, FLOOR, LEVEL, MODEL_VIEW, PAD,
-    PLAN_VIEW, PROPERTY_LINE, RAILING, RAMP, ROOF, ROOF_EXTRUSION, ROOM, SEPARATION, SHAFT, STAIR,
-    STOREY, TERRAIN, VERTICAL_OPENING, WALL, WALL_OPENING, WINDOW,
+    AREA, CEILING, COMPONENT, DOOR, ELEVATOR, FAMILY_INSERT, FLOOR, FOREIGN_ELEMENT, LEVEL, LINK,
+    MODEL_VIEW, PAD, PLAN_VIEW, PROPERTY_LINE, RAILING, RAMP, ROOF, ROOF_EXTRUSION, ROOM,
+    SEPARATION, SHAFT, STAIR, STOREY, TERRAIN, VERTICAL_OPENING, WALL, WALL_OPENING, WINDOW,
 };
 use crate::view::{Category, Detail, PlanView};
 use crate::wall::Wall;
@@ -268,6 +268,23 @@ impl PlanSource<'_> {
             .unwrap_or_else(|| fill_of(function, core))
     }
 
+    /// What the view draws: the model of its storey and the marks of its callouts; nothing in a
+    /// drafting view.
+    fn drawn_ids(&self) -> Vec<ObjectId> {
+        let Some(view) = self.view else {
+            return self.ids();
+        };
+        if crate::crop::is_drafting(self.snapshot, view) {
+            return Vec::new();
+        }
+        let mut out = self.ids();
+        if self.pass != Pass::Notes {
+            let callouts = crate::crop::children(self.snapshot, view, false);
+            out.extend(callouts.iter().map(|v| v.id));
+        }
+        out
+    }
+
     fn ids(&self) -> Vec<ObjectId> {
         let s = self.snapshot;
         let mut out: Vec<ObjectId> = Vec::new();
@@ -306,6 +323,8 @@ impl PlanSource<'_> {
         }
         out.extend(own(COMPONENT).iter().map(|o| o.id));
         out.extend(own(SEPARATION).iter().map(|o| o.id));
+        out.extend(own(FOREIGN_ELEMENT).iter().map(|o| o.id));
+        out.extend(spatial::objects(s, LINK).iter().map(|o| o.id));
         // The site is drawn under the lowest storey of each building.
         if crate::topo::draws_site(s, self.storey) {
             for key in [TERRAIN, PAD, PROPERTY_LINE] {
@@ -342,9 +361,6 @@ impl PlanSource<'_> {
             );
         }
         out.extend(self.rising_from_below());
-        if let Some(view) = self.view {
-            out.extend(crate::crop::children(s, view, false).iter().map(|v| v.id));
-        }
         // The markers of the building's sections and elevations.
         if let Some(building) = spatial::get(s, self.storey).and_then(|o| o.header.owner) {
             out.extend(
@@ -1017,7 +1033,7 @@ impl PlanSource<'_> {
 
 impl ViewSource for PlanSource<'_> {
     fn objects(&self, _: &ViewDef) -> Result<Vec<ObjectId>> {
-        Ok(self.ids())
+        Ok(self.drawn_ids())
     }
 
     fn object(&self, id: ObjectId, def: &ViewDef) -> Result<Option<SourceObject>> {
@@ -1062,6 +1078,10 @@ impl PlanSource<'_> {
             crate::types::CIRCUIT => self.circuit_object(&object),
             SEPARATION => self.separation_object(&object),
             TERRAIN | PAD | PROPERTY_LINE => self.site_object(&object, &key),
+            LINK => crate::link::placed(&object.values).map(|m| self.reference(m, 0.5)),
+            FOREIGN_ELEMENT => {
+                crate::foreign::mesh(&object.values).map(|m| self.reference(m, 0.62))
+            }
             COMPONENT => self.component_object(&object, def.detail),
             ROOM => self.room_object(id),
             AREA => self.area_object(id),
@@ -1070,6 +1090,15 @@ impl PlanSource<'_> {
             k if crate::structural::KINDS.contains(&k) => self.structural_object(&object),
             _ => None,
         }
+    }
+
+    /// Reference geometry (a link or an imported element): its mesh, cut and projected.
+    fn reference(&self, mesh: arc_mesh::TriMesh, v: f32) -> SourceObject {
+        SourceObject::new(
+            Category::Component.key(),
+            styles(self.scale, 0.7 * self.tone),
+        )
+        .with_part(Part::new(0, Geometry::Mesh(mesh)).with_fill(Some(CutFill::solid(gray(v)))))
     }
 
     /// The dashed rectangle of a callout in the plan it was made from.
@@ -1161,7 +1190,7 @@ impl PlanSource<'_> {
                     .with_fill(Some(CutFill::solid(gray(tone)))),
             );
         }
-        for (k, outline) in body.outlines.iter().enumerate().take(40) {
+        for (k, outline) in body.outlines.iter().enumerate().take(600) {
             if let Some(c) = curve(outline, true) {
                 let key = AREA_KEY + u32::try_from(k).unwrap_or(0);
                 out = out.with_symbol(Symbol::new(c, VisibilityClass::Visible, key));
@@ -1169,7 +1198,7 @@ impl PlanSource<'_> {
         }
         for (k, line) in body.lines.iter().enumerate() {
             if let Some(c) = curve(line, false) {
-                let key = 40 + u32::try_from(k).unwrap_or(0);
+                let key = AREA_KEY + 10_000 + u32::try_from(k).unwrap_or(0);
                 out = out.with_symbol(Symbol::new(c, VisibilityClass::Overhead, key));
             }
         }
@@ -1343,6 +1372,9 @@ fn deps(snapshot: &Snapshot, view: &Arc<Object>, pass: Pass) -> Deps {
             crate::types::COLUMN,
             crate::types::BEAM,
             crate::types::FOUNDATION,
+            crate::types::BEAM_SYSTEM,
+            crate::types::TRUSS,
+            crate::types::REBAR,
             crate::types::SECTION_TYPE,
             SHAFT,
             ELEVATOR,
@@ -1350,6 +1382,8 @@ fn deps(snapshot: &Snapshot, view: &Arc<Object>, pass: Pass) -> Deps {
             TERRAIN,
             PAD,
             PROPERTY_LINE,
+            LINK,
+            FOREIGN_ELEMENT,
             VERTICAL_OPENING,
             MODEL_VIEW,
             crate::types::RUN,
@@ -1724,8 +1758,13 @@ impl ViewSource for VerticalSource<'_> {
                     apart(earth, self.phased.get(&id))
                 }));
         }
-        let Some(source) = storey_of_element(self.snapshot, id).and_then(|s| self.storey_source(s))
-        else {
+        // A link stands on no storey either.
+        let link = spatial::type_of(self.snapshot, id).as_deref() == Some(LINK);
+        let storey = storey_of_element(self.snapshot, id).or_else(|| {
+            link.then(|| spatial::storeys(self.snapshot, self.building))
+                .and_then(|s| s.first().map(|s| s.storey.id))
+        });
+        let Some(source) = storey.and_then(|s| self.storey_source(s)) else {
             return Ok(None);
         };
         // Seen from the side, a door or window is its frame and leaf at every level of detail but

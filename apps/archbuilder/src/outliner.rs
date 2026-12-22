@@ -134,7 +134,12 @@ impl<'a> Structure<'a> {
             for site in sites {
                 let buildings = spatial::children(snapshot, BUILDING, site.id);
                 let mut under: Vec<_> = buildings.iter().map(|b| (b.id, name(b))).collect();
-                for key in [types::TERRAIN, types::PAD, types::PROPERTY_LINE] {
+                for key in [
+                    types::TERRAIN,
+                    types::PAD,
+                    types::PROPERTY_LINE,
+                    types::LINK,
+                ] {
                     let mut found: Vec<_> = spatial::children(snapshot, key, site.id)
                         .iter()
                         .map(|o| (o.id, name(o)))
@@ -206,6 +211,9 @@ impl<'a> Structure<'a> {
                             archbuilder_model::types::COLUMN,
                             archbuilder_model::types::BEAM,
                             archbuilder_model::types::FOUNDATION,
+                            archbuilder_model::types::BEAM_SYSTEM,
+                            archbuilder_model::types::TRUSS,
+                            archbuilder_model::types::REBAR,
                             archbuilder_model::types::SEPARATION,
                             archbuilder_model::types::AREA,
                             archbuilder_model::types::COMPONENT,

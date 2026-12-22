@@ -14,9 +14,11 @@ use arc_draft::display::{Primitive, Shape};
 use arc_geom::{Curve2, Polyline2, PolylineVertex};
 
 use crate::annotation::primitive;
+use crate::crop::Crop;
 use crate::model_view::ModelView;
 use crate::types::{self, level};
 use crate::units::{UnitKind, UnitSettings};
+use crate::view::PlanView;
 use crate::{datum, spatial};
 
 /// How far a level line reaches past the sides of the drawing, in millimeters on paper.
@@ -264,6 +266,110 @@ pub fn datums(
             centered: true,
             right: false,
         });
+    }
+    out
+}
+
+/// The part of the segment from `a` to `b` inside `crop`, and whether each end was cut off.
+fn clipped(a: [f64; 2], b: [f64; 2], crop: Crop) -> Option<([f64; 2], [f64; 2], bool, bool)> {
+    let d = [b[0] - a[0], b[1] - a[1]];
+    let (mut t0, mut t1) = (0.0_f64, 1.0_f64);
+    for axis in 0..2 {
+        for (p, q) in [
+            (-d[axis], a[axis] - crop.min[axis]),
+            (d[axis], crop.max[axis] - a[axis]),
+        ] {
+            if p.abs() < 1e-12 {
+                if q < 0.0 {
+                    return None;
+                }
+            } else if p < 0.0 {
+                t0 = t0.max(q / p);
+            } else {
+                t1 = t1.min(q / p);
+            }
+        }
+    }
+    let at = |t: f64| [a[0] + d[0] * t, a[1] + d[1] * t];
+    (t0 < t1).then(|| (at(t0), at(t1), t0 > 0.0, t1 < 1.0))
+}
+
+/// The grids of the plan view record `view` of a storey at `level`: each grid that reaches the
+/// level as a dash-dot line with its bubbles and labels, with the view's own extents and heads,
+/// cut at its crop.
+#[must_use]
+pub fn plan_grids(
+    snapshot: &Snapshot,
+    view: &arc_doc::Object,
+    settings: &PlanView,
+    level: f64,
+) -> Datums {
+    let mut out = Datums::default();
+    let building = view
+        .header
+        .owner
+        .and_then(|s| spatial::get(snapshot, s))
+        .and_then(|s| s.header.owner);
+    let Some(building) = building.filter(|_| !crate::crop::is_drafting(snapshot, view.id)) else {
+        return out;
+    };
+    let crop = crate::crop::of(&view.values);
+    let m = settings.scale / 1000.0;
+    let (radius, height) = (BUBBLE * m, TEXT * m);
+    for object in datum::grids(snapshot, building).iter().take(MAX_DATUMS) {
+        if settings.hidden.contains(&object.id) || !datum::shows_at(snapshot, object, level) {
+            continue;
+        }
+        let Some(grid) = datum::Grid::from_values(&object.values) else {
+            continue;
+        };
+        let over = settings.datum_views.iter().find(|d| d.datum == object.id);
+        let Some(shown) = grid.in_view(over) else {
+            continue;
+        };
+        // The first and last points drawn, each with the direction that leaves the line there.
+        let mut ends: [Option<([f64; 2], [f64; 2])>; 2] = [None, None];
+        for w in shown.line.windows(2) {
+            let (Some(&a), Some(&b)) = (w.first(), w.get(1)) else {
+                continue;
+            };
+            let part = match crop {
+                Some(crop) => clipped(a, b, crop),
+                None => Some((a, b, false, false)),
+            };
+            let Some((p, q, _, _)) = part else {
+                continue;
+            };
+            out.primitives.extend(dash_dot(object.id, p, q, m));
+            let length = (q[0] - p[0]).hypot(q[1] - p[1]);
+            if length > 0.0 {
+                let u = [(q[0] - p[0]) / length, (q[1] - p[1]) / length];
+                ends[0].get_or_insert((p, [-u[0], -u[1]]));
+                ends[1] = Some((q, u));
+            }
+        }
+        for (on, end) in [shown.head_start, shown.head_end].into_iter().zip(ends) {
+            let Some((at, outward)) = end.filter(|_| on) else {
+                continue;
+            };
+            let center = [at[0] + outward[0] * radius, at[1] + outward[1] * radius];
+            let ring: Vec<[f64; 2]> = (0..SEGMENTS)
+                .map(|k| {
+                    let t = std::f64::consts::TAU * k as f64 / SEGMENTS as f64;
+                    [center[0] + radius * t.cos(), center[1] + radius * t.sin()]
+                })
+                .collect();
+            out.primitives.extend(stroke(object.id, &ring, true));
+            out.texts.push(DatumText {
+                source: object.id,
+                at: center,
+                height,
+                name: grid.label.clone(),
+                elevation: None,
+                centered: true,
+                right: false,
+            });
+        }
     }
     out
 }

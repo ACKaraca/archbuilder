@@ -105,6 +105,15 @@ pub fn is_dependent(values: &[Option<Value>]) -> bool {
     matches!(values.get(f::DEPENDENT), Some(Some(Value::Bool(true))))
 }
 
+/// Whether `view` is a drafting view: a sheet of detail items and annotations without the model.
+#[must_use]
+pub fn is_drafting(snapshot: &Snapshot, view: ObjectId) -> bool {
+    spatial::get(snapshot, view).is_some_and(|v| {
+        spatial::type_of(snapshot, view).as_deref() == Some(PLAN_VIEW)
+            && matches!(v.values.get(f::DRAFTING), Some(Some(Value::Bool(true))))
+    })
+}
+
 /// `view` with the settings it shows: its own, or for a dependent view those of its parent with
 /// its own name and crop.
 #[must_use]

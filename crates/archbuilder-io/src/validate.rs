@@ -50,6 +50,8 @@ fn is_product(entity: &str) -> bool {
         "IFCCOLUMN",
         "IFCBEAM",
         "IFCFOOTING",
+        "IFCELEMENTASSEMBLY",
+        "IFCREINFORCINGBAR",
         "IFCPILE",
         "IFCBUILDINGELEMENTPROXY",
         "IFCDUCTSEGMENT",

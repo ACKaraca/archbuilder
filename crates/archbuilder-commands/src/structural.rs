@@ -20,12 +20,15 @@ use arc_command::{CommandSpec, Context, IdParam, QuantityParam, Registry};
 use arc_doc::{FieldPath, Snapshot, Value};
 use archbuilder_model::foundation;
 use archbuilder_model::profile::{Material, Section, Shape, designation};
+use archbuilder_model::rebar::Rebar;
 use archbuilder_model::structural::{
     self, Beam, BeamUsage, Column, ColumnUsage, DEFAULT_HEIGHT, Justification,
     LateralJustification, VerticalJustification,
 };
 use archbuilder_model::transform::Xform;
-use archbuilder_model::types::{BEAM, COLUMN, FLOOR, FOUNDATION, GRID, LEVEL, SECTION_TYPE};
+use archbuilder_model::types::{
+    BEAM, BEAM_SYSTEM, COLUMN, FLOOR, FOUNDATION, GRID, LEVEL, REBAR, SECTION_TYPE, TRUSS,
+};
 use archbuilder_model::{defaults, names, spatial, types};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -277,6 +280,9 @@ pub(crate) fn next_name(snapshot: &Snapshot, key: &str, storey: ObjectId, tongue
     let of = |n| match key {
         COLUMN => defaults::column(tongue, n),
         BEAM => defaults::beam(tongue, n),
+        BEAM_SYSTEM => defaults::beam_system(tongue, n),
+        TRUSS => defaults::truss(tongue, n),
+        REBAR => defaults::rebar(tongue, n),
         _ => defaults::foundation(tongue, n),
     };
     (used.len() + 1..)
@@ -378,7 +384,7 @@ pub struct MemberCreated {
     pub mass: f64,
 }
 
-fn made(ctx: &mut Context<'_>, id: ObjectId) -> Result<MemberCreated> {
+pub(crate) fn made(ctx: &mut Context<'_>, id: ObjectId) -> Result<MemberCreated> {
     let snapshot = ctx.txn()?.snapshot();
     let body = spatial::get(snapshot, id)
         .and_then(|o| structural::body(snapshot, &o))
@@ -849,6 +855,9 @@ pub(crate) fn copy_elements(
     for id in ids {
         let object = spatial::get(snapshot, *id).ok_or_else(invalid)?;
         let key = spatial::type_of(snapshot, *id).ok_or_else(invalid)?;
+        if key == REBAR {
+            continue;
+        }
         let storey = target.or(object.header.owner).ok_or_else(invalid)?;
         let own = if key == FOUNDATION {
             foundation::detached(snapshot, &object).ok_or_else(invalid)?
@@ -876,37 +885,53 @@ pub(crate) fn copy_elements(
         if let Some(slot) = values.first_mut() {
             *slot = Some(Value::String(name));
         }
-        out.push(create(ctx, &key, Some(storey), values)?);
+        let new = create(ctx, &key, Some(storey), values)?;
+        out.push(new);
+        // The reinforcement goes along with its column or beam.
+        for set in spatial::objects(snapshot, REBAR) {
+            let Some(mut bars) = Rebar::from_values(&set.values).filter(|r| r.host == *id) else {
+                continue;
+            };
+            bars.host = new;
+            let name = next_name(ctx.txn()?.snapshot(), REBAR, storey, &tongue);
+            create(ctx, REBAR, Some(storey), bars.values(&name))?;
+        }
     }
     Ok(out)
 }
 
-/// The position of the section reference in the record of type `key`.
-pub(crate) fn section_slot(key: &str) -> usize {
+/// The positions of the section references in the record of type `key`.
+pub(crate) fn section_slots(key: &str) -> &'static [usize] {
     match key {
-        COLUMN => types::column::SECTION,
-        BEAM => types::beam::SECTION,
-        // No section: past the record.
-        _ => usize::MAX,
+        COLUMN => &[types::column::SECTION],
+        BEAM => &[types::beam::SECTION],
+        BEAM_SYSTEM => &[types::beam_system::SECTION],
+        TRUSS => &[types::truss::SECTION, types::truss::WEB_SECTION],
+        _ => &[],
     }
 }
 
-/// Creates a column or beam from clipboard values in `storey`, moved by `xf`. A section this
-/// document does not have is taken by name, else made from the values that came along.
+/// Creates a structural element from clipboard values in `storey`, moved by `xf`. A section this
+/// document does not have is taken by name, else made from the values that came along (`sections`,
+/// in the order of [`section_slots`]).
 pub(crate) fn paste(
     ctx: &mut Context<'_>,
     key: &str,
     values: &[Option<Value>],
-    section: &[Option<Value>],
+    sections: &[Vec<Option<Value>>],
     xf: &Xform,
     storey: ObjectId,
 ) -> Result<ObjectId> {
     let mut values = structural::moved_values(key, values, xf).ok_or_else(invalid)?;
-    let slot = section_slot(key);
-    let known = matches!(values.get(slot), Some(Some(Value::Reference(id)))
-        if structural::section(ctx.txn()?.snapshot(), *id).is_some());
-    if !known && key != FOUNDATION {
-        let section = Section::from_values(section)
+    for (k, slot) in section_slots(key).iter().enumerate() {
+        let known = matches!(values.get(*slot), Some(Some(Value::Reference(id)))
+            if structural::section(ctx.txn()?.snapshot(), *id).is_some());
+        if known {
+            continue;
+        }
+        let section = sections
+            .get(k)
+            .and_then(|v| Section::from_values(v))
             .filter(Section::sizes_ok)
             .ok_or_else(invalid)?;
         let id = match find_section(ctx.txn()?.snapshot(), &section.name) {
@@ -916,7 +941,7 @@ pub(crate) fn paste(
                 create(ctx, SECTION_TYPE, Some(owner), section.values())?
             }
         };
-        if let Some(v) = values.get_mut(slot) {
+        if let Some(v) = values.get_mut(*slot) {
             *v = Some(Value::Reference(id));
         }
     }
@@ -940,7 +965,7 @@ pub(crate) fn set_property(
     let refused = || Error::new(crate::error::codes::VALUE_INVALID);
     let key = spatial::type_of(ctx.snapshot(), id);
     let value = match (key.as_deref(), field) {
-        (Some(COLUMN | BEAM), "section") => {
+        (Some(COLUMN | BEAM | BEAM_SYSTEM | TRUSS), "section") | (Some(TRUSS), "web_section") => {
             let text = value.as_str().ok_or_else(refused)?;
             Some(ensure_section(ctx, text)?)
         }

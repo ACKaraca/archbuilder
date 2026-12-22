@@ -315,6 +315,92 @@ pub(crate) fn text_block(
 pub(crate) use archbuilder_model::sheet_layout::cut;
 
 /// The title block: the project information and the number, name and date of the sheet.
+/// The room of a title block value, below its label, in millimeters.
+const VALUE_ROOM: f64 = 6.6;
+/// The text height under which a value is wrapped onto one more line instead of shrunk.
+const READABLE: f64 = 2.2;
+
+/// `text` in at most `lines` lines of about the same length, broken at spaces where one is near.
+fn wrapped(text: &str, lines: usize) -> Vec<String> {
+    let chars: Vec<char> = text.chars().collect();
+    let mut out = Vec::new();
+    let mut at = 0;
+    for left in (1..=lines).rev() {
+        let want = (chars.len() - at).div_ceil(left);
+        let mut end = at + want;
+        if left > 1
+            && end < chars.len()
+            && let Some(space) = chars[at..=end].iter().rposition(|c| *c == ' ')
+            && space > want / 2
+        {
+            end = at + space + 1;
+        }
+        let line: String = chars[at..end.min(chars.len())].iter().collect();
+        if !line.trim().is_empty() {
+            out.push(line.trim().to_owned());
+        }
+        at = end.min(chars.len());
+    }
+    out
+}
+
+/// The width of one line of `text` for a text height of 1, as it is laid out.
+fn unit_width(fonts: &Fonts, text: &str) -> Result<f64> {
+    let paragraphs = [Paragraph {
+        runs: vec![Run {
+            text: text.chars().filter(|c| !c.is_control()).collect(),
+            ..Run::default()
+        }],
+        ..Paragraph::default()
+    }];
+    let style = TextStyle {
+        font: Some(BUNDLED_OUTLINE_FAMILY.to_owned()),
+        ..TextStyle::default()
+    };
+    let laid = layout(
+        &TextInput {
+            paragraphs: &paragraphs,
+            height: 1.0,
+            width: 0.0,
+            halign: HAlign::Left,
+            valign: VAlign::Baseline,
+            columns: Columns::default(),
+            style: &style,
+        },
+        &Substitutions::default(),
+        fonts,
+        &LayoutOptions {
+            tolerance: Tolerance::DEFAULT,
+            max_items: 100_000,
+        },
+    )?;
+    Ok(laid.bounds.map_or(0.0, |(lo, hi)| hi.x - lo.x))
+}
+
+/// All of `text` in a cell `width` wide: at `height` when it fits, else smaller and on up to three
+/// lines. Nothing is cut off.
+fn fitted(fonts: &Fonts, text: &str, height: f64, width: f64) -> Result<(String, f64)> {
+    let mut best = (text.to_owned(), 0.0);
+    for count in 1..=3_u8 {
+        let lines = wrapped(text, usize::from(count));
+        let mut widest = 0.0_f64;
+        for line in &lines {
+            widest = widest.max(unit_width(fonts, line)?);
+        }
+        let mut size = height.min(width / widest.max(f64::EPSILON));
+        if lines.len() > 1 {
+            size = size.min(VALUE_ROOM / (1.6 * f64::from(count)));
+        }
+        if size > best.1 {
+            best = (lines.join("\n"), size);
+        }
+        if best.1 >= READABLE {
+            break;
+        }
+    }
+    Ok(best)
+}
+
 fn title_block(
     snapshot: &Snapshot,
     fonts: &Fonts,
@@ -378,6 +464,31 @@ fn title_block(
     ];
     let label_pen = ink(0.35, 0.1);
     let value_pen = ink(0.0, 0.1);
+    // The revisions with a cloud on this sheet, the latest on top, above the block.
+    let mut foot = top;
+    for r in archbuilder_model::revision::on_sheet(snapshot, id) {
+        if foot + 6.0 > paper.height - BORDER {
+            break;
+        }
+        items.push(rectangle(id, (left, right), (foot, foot + 6.0), thin)?);
+        for (value, at, wide) in [
+            (r.number, left, 16.0),
+            (r.date, left + 16.0, 24.0),
+            (r.description, left + 40.0, width - 40.0),
+        ] {
+            let (value, height) = fitted(fonts, &value, 3.0, wide - 3.0)?;
+            items.extend(text_block(
+                fonts,
+                id,
+                &value,
+                height,
+                (shift(at + 1.5, foot + 1.0), HAlign::Left, VAlign::Bottom),
+                value_pen,
+                notes,
+            )?);
+        }
+        foot += 6.0;
+    }
     for (label, value, x, from_top, height) in cells {
         let row_bottom = bottom + (2.0 - f64::from(u8::try_from(from_top).unwrap_or(0))) * row;
         items.extend(text_items(
@@ -389,12 +500,20 @@ fn title_block(
             label_pen,
             notes,
         )?);
-        items.extend(text_items(
+        let cell = if x < split { split } else { right } - x - 3.0;
+        let (value, height) = fitted(fonts, &value, height, cell)?;
+        // One line stands on its baseline; several are stacked from the foot of the cell.
+        let (anchor, y) = if value.contains('\n') {
+            (VAlign::Bottom, row_bottom + 1.0)
+        } else {
+            (VAlign::Baseline, row_bottom + 2.0)
+        };
+        items.extend(text_block(
             fonts,
             id,
-            &cut(&value),
+            &value,
             height,
-            (x + 1.5, row_bottom + 2.0),
+            (shift(x + 1.5, y), HAlign::Left, anchor),
             value_pen,
             notes,
         )?);
@@ -543,7 +662,10 @@ fn viewport_items(
     let Some(drawing) = view_drawing(snapshot, &view, cancel) else {
         return Ok(None);
     };
-    let Some((lo, hi)) = drawing.bounds() else {
+    let Some((lo, hi)) = drawing
+        .bounds()
+        .or_else(|| annotation_bounds(snapshot, view.id))
+    else {
         return Ok(None);
     };
     if !(drawing.scale.is_finite() && drawing.scale > 0.0) {
@@ -620,6 +742,18 @@ fn viewport_items(
         placed.viewport.y + half.1,
     ];
     Ok(Some((items, frame)))
+}
+
+/// The box of the annotations of a view that draws nothing else (a drafting view).
+fn annotation_bounds(snapshot: &Snapshot, view: ObjectId) -> Option<([f64; 2], [f64; 2])> {
+    let notes = annotation::drawing(snapshot, view, '.');
+    ViewDrawing {
+        source_revision: 0,
+        scale: 1.0,
+        primitives: annotation::primitives(&notes),
+        texts: Vec::new(),
+    }
+    .bounds()
 }
 
 /// The room labels of the plan view `view` (name and number, area or state), centered on each
@@ -1086,6 +1220,9 @@ pub struct PublishParams {
     #[serde(default)]
     #[schemars(length(max = 16))]
     pub language: Option<String>,
+    /// Writes one file per sheet, each named after `path` and the sheet's number.
+    #[serde(default)]
+    pub separate: bool,
 }
 
 /// What `archbuilder.file.publish_pdf` returns.
@@ -1093,6 +1230,8 @@ pub struct PublishParams {
 pub struct PublishedPdf {
     /// The name of the file written, without its directory.
     pub file: String,
+    /// The names of every file written: one, or one per sheet.
+    pub files: Vec<String>,
     /// The bytes written.
     pub bytes: u64,
     /// The document revision the sheets were drawn from, recorded in the publication.
@@ -1134,11 +1273,45 @@ fn publish_command(ctx: &mut Context<'_>, p: PublishParams) -> Result<PublishedP
                 .ok_or_else(|| Error::new(codes::PUBLISH_SHEET_UNKNOWN))
         })
         .transpose()?;
-    let options = PublishOptions {
+    let mut options = PublishOptions {
         sheets,
         language,
         limits: *ctx.limits(),
     };
+    // One file per sheet: each is drawn and written by itself, after the whole set was drawn.
+    let mut singles = Vec::new();
+    if p.separate {
+        let all = options
+            .sheets
+            .clone()
+            .unwrap_or_else(|| sheet::sheets(ctx.snapshot()).iter().map(|s| s.id).collect());
+        let stem = path
+            .file_stem()
+            .and_then(|n| n.to_str())
+            .unwrap_or_default();
+        for id in &all {
+            options.sheets = Some(vec![*id]);
+            let one = publish_pdf(ctx.snapshot(), &options)?;
+            let number: String = one
+                .sheets
+                .iter()
+                .flat_map(|n| n.chars())
+                .map(|c| {
+                    if c.is_alphanumeric() || "-_.".contains(c) {
+                        c
+                    } else {
+                        '_'
+                    }
+                })
+                .collect();
+            let name = format!("{stem}-{number}.pdf");
+            if singles.iter().any(|(n, _)| *n == name) {
+                return Err(Error::new(codes::PUBLISH_FAILED));
+            }
+            singles.push((name, one.bytes));
+        }
+        options.sheets = Some(all);
+    }
     let mut published = publish_pdf(ctx.snapshot(), &options)?;
     // The command's own snapshot is a candidate one revision above the document it started from;
     // the publication froze the document's revision.
@@ -1159,9 +1332,19 @@ fn publish_command(ctx: &mut Context<'_>, p: PublishParams) -> Result<PublishedP
     };
     ctx.txn()?
         .create(types::PUBLICATION, id, header, record.values())?;
-    archbuilder_commands::export_file::write(ctx, path, &published.bytes)?;
+    let mut files = Vec::new();
+    if p.separate {
+        for (name, bytes) in singles {
+            archbuilder_commands::export_file::write(ctx, &path.with_file_name(&name), &bytes)?;
+            files.push(name);
+        }
+    } else {
+        archbuilder_commands::export_file::write(ctx, path, &published.bytes)?;
+        files.push(file.clone());
+    }
     Ok(PublishedPdf {
         file,
+        files,
         bytes: u64::try_from(published.bytes.len()).unwrap_or(u64::MAX),
         revision: published.revision,
         sheets: published.sheets,
