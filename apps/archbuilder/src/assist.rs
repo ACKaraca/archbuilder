@@ -238,6 +238,9 @@ const STEP_BALCONY: Message = Message {
 const STEP_BALCONY_CHANGE: Message = Message {
     message_id: "ab-assist-step-balcony-change",
 };
+const STEP_SHOPS: Message = Message {
+    message_id: "ab-assist-step-shops",
+};
 const STEP_STAIRS: Message = Message {
     message_id: "ab-assist-step-stairs",
 };
@@ -442,6 +445,7 @@ fn step_text(
         "split_room" => &STEP_ROOM_SPLIT,
         "merge_rooms" => &STEP_ROOM_MERGE,
         "change_room" => &STEP_ROOM_CHANGE,
+        "convert_to_shops" => &STEP_SHOPS,
         "connect_rooms" => &STEP_ROOM_DOOR,
         "move_wall" => &STEP_WALL_MOVE,
         "change_walls" => &STEP_WALLS,

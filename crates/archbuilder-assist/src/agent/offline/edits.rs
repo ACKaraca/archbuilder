@@ -7,12 +7,13 @@ use archbuilder_model::{spatial, types};
 use serde_json::{Map, Value, json};
 
 use super::climbs::climbs;
-use super::parse::{Clause, Measure, Named, RoomRef};
+use super::parse::{Clause, Measure, Named, RoomRef, StoreyRef};
 use super::say::Message;
-use super::words::{Act, Case, Dim, Lex, Mean, Thing, Unit, plain};
+use super::words::{Act, Case, Dim, Floor, Lex, Mean, Thing, Unit, plain};
 use super::{Level, Place, Step, Stop, Work, text_of};
 use crate::agent::edit::{ask, uses};
 use crate::complete::Part;
+use crate::plan::Use;
 
 /// How much wider or higher a door or a window gets when nobody says how much, in meters.
 const STEP: f64 = 0.3;
@@ -187,6 +188,42 @@ pub(super) fn round(value: f64) -> f64 {
 }
 
 impl Work<'_, '_> {
+    /// "turn the flats on the ground floor into shops".
+    fn flats_to_shops(&mut self, clause: &Clause) -> Step<()> {
+        let mut dwellings: Vec<String> = clause.dwellings.iter().map(ToString::to_string).collect();
+        if dwellings.is_empty() && clause.storeys.is_empty() {
+            let snapshot = self.snapshot();
+            let rooms = self
+                .selection()
+                .iter()
+                .filter(|id| spatial::type_of(&snapshot, **id).as_deref() == Some(types::ROOM));
+            dwellings = rooms.map(ToString::to_string).collect();
+        }
+        let mut storeys = self.storeys(clause)?;
+        if dwellings.is_empty() && storeys.is_empty() {
+            self.assume(
+                &Message {
+                    message_id: "ab-assist-assume-ground-shops",
+                },
+                &[],
+            );
+            let mut ground = clause.clone();
+            ground.storeys = vec![(StoreyRef::Place(Floor::Ground), Case::default())];
+            storeys = self.storeys(&ground)?;
+        }
+        if storeys.is_empty() {
+            self.call("convert_to_shops", json!({ "dwellings": dwellings }))?;
+        }
+        for level in storeys {
+            let mut input = json!({ "storey": level.id.to_string() });
+            if !dwellings.is_empty() {
+                input["dwellings"] = json!(dwellings);
+            }
+            self.call("convert_to_shops", input)?;
+        }
+        Ok(())
+    }
+
     pub(super) fn edit(&mut self, clause: &Clause, before: &[ObjectId]) -> Step<()> {
         let Some(act) = clause.act() else {
             return Err(Stop::Unread);
@@ -195,6 +232,10 @@ impl Work<'_, '_> {
             return Err(Stop::Unread);
         }
         if converts_flats(clause, act) {
+            let shop = |r: &RoomRef| r.use_ == Some(Use::Shop);
+            if !clause.rooms.is_empty() && clause.rooms.iter().all(shop) {
+                return self.flats_to_shops(clause);
+            }
             self.explained = true;
             return self.refuse(
                 &Message {
@@ -636,15 +677,7 @@ impl Work<'_, '_> {
         let rooms = self.rooms(clause)?;
         let side = self.side(clause)?;
         let levels = self.storeys(clause)?;
-        let mut input = Map::new();
-        for measure in clause.measures.iter().filter(|m| m.is_length()) {
-            let key = match measure.dim {
-                Some(Dim::Height) => "height",
-                Some(Dim::Sill) => "sill",
-                _ => "width",
-            };
-            input.insert(key.to_owned(), json!(measure.value));
-        }
+        let mut input = sizes_of(clause);
         // "bahçeye kapı": a garden is outside.
         let outside = clause.has(Lex::Outside)
             || clause.has(Lex::Outward)
@@ -1850,4 +1883,19 @@ pub(super) fn capital(text: &str, turkish: bool) -> Option<String> {
     };
     out.push_str(chars.as_str());
     Some(out)
+}
+
+/// The sizes of a window or door that a clause names.
+fn sizes_of(clause: &Clause) -> Map<String, Value> {
+    let lengths = clause.measures.iter().filter(|m| m.is_length());
+    lengths
+        .map(|measure| {
+            let key = match measure.dim {
+                Some(Dim::Height) => "height",
+                Some(Dim::Sill) => "sill",
+                _ => "width",
+            };
+            (key.to_owned(), json!(measure.value))
+        })
+        .collect()
 }

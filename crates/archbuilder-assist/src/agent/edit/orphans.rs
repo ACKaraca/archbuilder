@@ -1,13 +1,17 @@
-//! Tags and dimensions that lost the element they belong to.
+//! Tags and dimensions that lost the element they belong to, and the marks and tags of new doors
+//! and windows.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use arc_base::ObjectId;
 use arc_doc::Snapshot;
 use archbuilder_model::annotation::{self, Anchor, Annotation, Kind, Role, Style};
+use archbuilder_model::view::{self, PlanView};
+use archbuilder_model::{spatial, types};
 use serde_json::{Value, json};
 
 use super::ids;
+use super::layout::{Layout, P, inside, length, plus, sub, unit};
 use crate::agent::tools::Toolbox;
 
 /// The anchor as a parameter; none for one on the outline of an element in a section or elevation.
@@ -59,7 +63,107 @@ fn rest(snapshot: &Snapshot, view: ObjectId, a: &Annotation) -> Option<Value> {
     })
 }
 
+/// How far the middle of a mark of a door or a window stands from it, across and along the wall,
+/// in meters of the sheet.
+const PLACES: [P; 4] = [
+    [0.009, 0.004],
+    [0.009, -0.004],
+    [0.014, 0.0],
+    [0.014, 0.008],
+];
+
+/// The mark after the last of the doors or windows on the storey of `wall`, as `D108` after
+/// `D107`; none where they have no such marks.
+pub(super) fn next_mark(snapshot: &Snapshot, wall: ObjectId, key: &str) -> Option<String> {
+    let storey = spatial::get(snapshot, wall)?.header.owner?;
+    let mut last: BTreeMap<String, (usize, u32, usize)> = BTreeMap::new();
+    for wall in spatial::children(snapshot, types::WALL, storey) {
+        for item in spatial::children(snapshot, key, wall.id) {
+            let name = types::text(&item.values, 0).unwrap_or_default();
+            let digits = name.trim_start_matches(char::is_alphabetic);
+            let head = &name[..name.len() - digits.len()];
+            let Some(number) = digits.parse().ok().filter(|_| digits.len() >= 3) else {
+                continue;
+            };
+            let series = last.entry(head.to_owned()).or_insert((0, 0, 0));
+            *series = (series.0 + 1, series.1.max(number), digits.len());
+        }
+    }
+    let (head, (_, number, digits)) = last.into_iter().max_by_key(|(_, s)| s.0)?;
+    Some(format!("{head}{:0digits$}", number.checked_add(1)?))
+}
+
 impl Toolbox<'_> {
+    /// Tags the doors and windows that are new since `before` in the plans that tag the others.
+    pub(super) fn tag_new(&mut self, before: &Snapshot) -> Result<(), String> {
+        let now = self.workspace.snapshot();
+        let opening = |s: &Snapshot, id| {
+            matches!(
+                spatial::type_of(s, id).as_deref(),
+                Some(types::DOOR | types::WINDOW)
+            )
+        };
+        for object in spatial::objects(before, types::PLAN_VIEW) {
+            let tags: Vec<_> = annotation::of_view(before, object.id)
+                .into_iter()
+                .filter(|e| e.annotation.kind == Kind::Tag)
+                .filter_map(|e| Some((e.annotation.anchors.first()?.object?, e.annotation)))
+                .filter(|(of, _)| opening(before, *of))
+                .collect();
+            let (Some((_, like)), Some((storey, ..)), Some(scale)) = (
+                tags.first(),
+                view::levels_of(&now, &object),
+                PlanView::from_values(&object.values).map(|v| v.scale),
+            ) else {
+                continue;
+            };
+            let layout = Layout::without(&now, storey, &BTreeSet::new());
+            let mut taken: Vec<P> = tags
+                .iter()
+                .filter_map(|(_, a)| {
+                    Some(plus(
+                        annotation::resolve(&now, a.anchors.first()?)?,
+                        a.position?,
+                        1.0,
+                    ))
+                })
+                .collect();
+            for item in &layout.hosted {
+                if spatial::get(before, item.id).is_some() || !opening(&now, item.id) {
+                    continue;
+                }
+                let wall = layout.wall(item.wall);
+                let Some((wall, [x, y])) = wall.and_then(|w| Some((w, unit(sub(w.end, w.start))?)))
+                else {
+                    continue;
+                };
+                // Outside when it is in a facade.
+                let mut away = [-y, x];
+                let beyond = plus(item.at, away, wall.thickness + 0.3);
+                if layout.regions.iter().any(|r| inside(&r.polygon, beyond)) {
+                    away = [y, -x];
+                }
+                let to = |[a, b]: P| plus(plus([0.0; 2], away, a * scale), [x, y], b * scale);
+                let free = |o: &P| {
+                    let at = plus(item.at, *o, 1.0);
+                    taken.iter().all(|t| length(sub(*t, at)) > 0.008 * scale)
+                };
+                let offset = PLACES.map(to).into_iter().find(free);
+                let offset = offset.unwrap_or_else(|| to(PLACES[0]));
+                taken.push(plus(item.at, offset, 1.0));
+                self.act(
+                    "archbuilder.annotation.tag",
+                    json!({
+                        "view": object.id.to_string(), "element": item.id.to_string(),
+                        "offset": offset,
+                        "mark_only": like.text.as_deref() == Some(annotation::TAG_MARK),
+                    }),
+                )?;
+            }
+        }
+        Ok(())
+    }
+
     /// Removes the tags and dimensions whose element is gone since `before`; a chain keeps the
     /// points that are still there. Those that were orphaned before stay, and so do those out of
     /// reach. Gives how many were removed or shortened.

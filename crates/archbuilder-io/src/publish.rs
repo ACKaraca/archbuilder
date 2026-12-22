@@ -204,6 +204,12 @@ pub(crate) fn shift(x: f64, y: f64) -> Transform2 {
     Transform2::from_matrix_unchecked(Matrix3::new(1.0, 0.0, x, 0.0, 1.0, y, 0.0, 0.0, 1.0))
 }
 
+/// A text placed at `at` and turned about it by `rotation` radians.
+fn turned(at: Point2, rotation: f64) -> Transform2 {
+    let (sin, cos) = rotation.sin_cos();
+    Transform2::from_matrix_unchecked(Matrix3::new(cos, -sin, at.x, sin, cos, at.y, 0.0, 0.0, 1.0))
+}
+
 /// The outline glyph items of `text` with its baseline start at `(x, y)` millimeters.
 pub(crate) fn text_items(
     fonts: &Fonts,
@@ -424,7 +430,18 @@ fn scales(snapshot: &Snapshot, sheet: ObjectId) -> String {
     scales.sort_by(f64::total_cmp);
     scales.dedup();
     let scales: Vec<String> = scales.iter().map(|s| format!("1:{s}")).collect();
-    scales.join(", ")
+    let mut out = scales.join(", ");
+    // Dimensions written without their unit have it named here.
+    let plain = archbuilder_model::sheet::viewports(snapshot, sheet)
+        .iter()
+        .any(|v| annotation::units_hidden(snapshot, v.viewport.view));
+    if plain {
+        let unit = spatial::unit_settings(snapshot).length;
+        if let Some(symbol) = unit.unit().map(|u| u.symbol) {
+            out = format!("{out} ({symbol})");
+        }
+    }
+    out
 }
 
 /// The revisions with a cloud on this sheet, the latest on top, above the title block.
@@ -586,15 +603,30 @@ fn paper_gray(color: Color, fill: bool) -> f32 {
     }
 }
 
+/// A line reads darker on paper than on a dark screen: the values of its hue taken as printed.
+pub(crate) fn printed(color: Color) -> Color {
+    let byte = |v: f32| {
+        #[expect(
+            clippy::cast_possible_truncation,
+            clippy::cast_sign_loss,
+            reason = "a color channel in [0, 1]"
+        )]
+        let out = (v.clamp(0.0, 1.0) * 255.0).round() as u8;
+        out
+    };
+    Color::from_srgb8([byte(color.r), byte(color.g), byte(color.b), 255])
+}
+
 fn pen_of(p: &Primitive, fill: bool) -> Pen {
     let base = p.color.as_ref().map_or(Color::WHITE, |c| c.value.rgba);
     let transparency = p.transparency.as_ref().map_or(0.0, |t| t.value);
     let gray = paper_gray(base, fill);
     let mut pen = ink(gray, 0.0);
-    // A tint with a hue of its own (a room colour scheme) prints as it is; the rest in gray.
+    // What has a hue of its own (a room colour scheme, the line of a system) prints as it is;
+    // the rest in gray.
     let spread = base.r.max(base.g).max(base.b) - base.r.min(base.g).min(base.b);
-    if fill && spread > 0.12 {
-        pen.color = base;
+    if spread > 0.12 {
+        pen.color = if fill { base } else { printed(base) };
     }
     // Narrowing to the file's precision is the intent: an opacity needs no more.
     #[expect(clippy::cast_possible_truncation, reason = "an opacity in [0, 1]")]
@@ -675,8 +707,8 @@ pub(crate) fn view_items(
             t.source,
             &t.text(unit, l.separator),
             t.height * k,
-            (shift(at.x, at.y), halign, valign),
-            ink(0.0, 0.1),
+            (turned(at, t.rotation), halign, valign),
+            ink(if t.muted { 0.35 } else { 0.0 }, 0.1),
             notes,
         )?);
     }
@@ -937,10 +969,7 @@ fn annotation_items(
             annotation::Align::Center => (HAlign::Center, VAlign::Middle),
             annotation::Align::TopLeft => (HAlign::Left, VAlign::Top),
         };
-        let (sin, cos) = t.rotation.sin_cos();
-        let placement = Transform2::from_matrix_unchecked(Matrix3::new(
-            cos, -sin, at.x, sin, cos, at.y, 0.0, 0.0, 1.0,
-        ));
+        let placement = turned(at, t.rotation);
         let gray = if t.orphaned { 0.5 } else { 0.0 };
         items.extend(text_block(
             fonts,

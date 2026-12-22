@@ -195,6 +195,10 @@ impl Toolbox<'_> {
         if !stairs.is_empty() {
             answer["stairs"] = json!(stairs);
         }
+        let beside = self.outbuildings_on(storey);
+        if !beside.is_empty() {
+            answer["outbuildings"] = json!(beside);
+        }
         for (key, name) in [
             (types::ELEVATOR, "elevators"),
             (types::SHAFT, "shafts"),

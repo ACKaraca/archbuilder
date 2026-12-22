@@ -109,6 +109,30 @@ fn vertical_range(snapshot: &Snapshot, object: &arc_doc::Object, view: &ModelVie
     (view.bottom.unwrap_or(lo), view.top.unwrap_or(hi))
 }
 
+/// The request that shows a view again with the camera it was left with; a `flat` one, a plan,
+/// section or elevation, keeps facing its drawing.
+pub(super) fn again(camera: &ViewFrame, flat: bool) -> ViewRequest {
+    match camera.projection() {
+        Projection::Orthographic { height } if flat => {
+            let v = |v: Vector3| [v.x, v.y, v.z];
+            ViewRequest::Facing {
+                center: v(camera.target().coords),
+                forward: v(camera.forward()),
+                up: v(camera.up()),
+                // The shell adds its margin to the height; without a width the height decides.
+                size: [0.0, height / FACING_MARGIN],
+            }
+        }
+        _ => ViewRequest::Camera(*camera),
+    }
+}
+
+/// The margin the shell puts around a view it frames, as a factor on its height.
+const FACING_MARGIN: f64 = arc_app::shell::FACING_MARGIN;
+
+/// The room beside a section or elevation for the names of its levels, in millimeters on paper.
+const NAMES_MM: f64 = 45.0;
+
 /// How a model view opens: a 3D view with its camera (or framed on everything without one), a
 /// section or elevation facing its drawing, which fills the viewport.
 pub(super) fn framing(snapshot: &Snapshot, id: ObjectId) -> ViewRequest {
@@ -132,7 +156,7 @@ pub(super) fn framing(snapshot: &Snapshot, id: ObjectId) -> ViewRequest {
         center: [(a[0] + b[0]) / 2.0, (a[1] + b[1]) / 2.0, (lo + hi) / 2.0],
         forward: [look[0], look[1], 0.0],
         up: [0.0, 0.0, 1.0],
-        size: [view.width(), hi - lo],
+        size: [view.width() + 2.0 * NAMES_MM * view.scale / 1000.0, hi - lo],
     }
 }
 

@@ -56,6 +56,33 @@ pub(crate) fn head_label(at: Point3, text: String, turn: f64, roomy: bool) -> Pr
     .colored(OverlayColor::Datum)
 }
 
+/// The outer points of the grid heads a plan at `level` shows, with the view's `overrides`.
+pub(crate) fn heads(
+    snapshot: &Snapshot,
+    level: f64,
+    overrides: &[archbuilder_model::view::DatumView],
+) -> Vec<[f64; 2]> {
+    spatial::objects(snapshot, GRID)
+        .iter()
+        .take(MAX_DATUMS)
+        .filter(|o| datum::shows_at(snapshot, o, level))
+        .filter_map(|o| {
+            let over = overrides.iter().find(|d| d.datum == o.id);
+            Grid::from_values(&o.values)?.in_view(over)
+        })
+        .flat_map(|g| {
+            [
+                (g.head_start, g.start, g.toward_start),
+                (g.head_end, g.end, g.toward_end),
+            ]
+        })
+        .map(|(on, end, dir)| {
+            let reach = if on { 2.0 * HEAD } else { 0.0 };
+            [end[0] + dir[0] * reach, end[1] + dir[1] * reach]
+        })
+        .collect()
+}
+
 /// The overlays of the datums of `snapshot`. `plan` is the view's storey and whether it is a plan
 /// view; `hidden` says what is hidden; `overrides` are the grid extents and heads the plan view
 /// sets itself.

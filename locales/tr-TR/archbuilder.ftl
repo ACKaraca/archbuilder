@@ -960,6 +960,7 @@ ab-sheet-remove-item = Paftadan kaldır
 ab-sheet-item-north-arrow = Kuzey oku
 ab-sheet-item-scale-bar = Ölçek çubuğu
 ab-sheet-item-single-line = Tek hat şeması
+ab-sheet-item-legend = Lejant
 ab-sheet-new-many = Toplu pafta
 ab-sheet-sets = Pafta takımı
 ab-sheet-set-new = Bu paftayla yeni takım
@@ -1390,6 +1391,7 @@ ab-assist-step-storey-height = Kat yüksekliği değiştiriliyor
 ab-assist-step-roof = Çatı yenileniyor
 ab-assist-step-balcony = Balkon ekleniyor
 ab-assist-step-balcony-change = Balkon değiştiriliyor
+ab-assist-step-shops = Daireler dükkana çevriliyor
 ab-assist-step-stairs = Merdivenler ve asansörler değiştiriliyor
 ab-assist-step-outline = Binanın dış hatları değiştiriliyor
 ab-assist-step-furnish = Odalar döşeniyor
@@ -1435,6 +1437,10 @@ ab-assist-count-consulting-rooms = { $count } muayene odası
 ab-assist-count-offices = { $count } ofis
 ab-assist-remark-storeys = Bina { $limit } değil { $value } katlı: odalar sığmadı.
 ab-assist-remark-units = Bir binada { $limit } değil { $value } konut var: katlardaki konut sayısı eşittir ve her konut merdivene yeterince yakındır.
+ab-assist-remark-shops = { $value ->
+    [0] Binada dükkan yok: dükkanlar yalnızca apartmanların zemin katında, sokak tarafında yapılır.
+   *[other] Binada { $limit } değil { $value } dükkan var: sokak tarafında daha fazlasına yer yok.
+}
 ab-assist-remark-main-rooms = Ana mahal sayısı { $limit } değil { $value }.
 ab-assist-remark-gross-area = Alan { $limit } m² değil { $value } m².
 ab-assist-remark-proportion = { $room } dar: uzunluğu genişliğinin { $value } katı.
@@ -1599,6 +1605,7 @@ ab-tool-check-ids = IDS denetimi
 ab-ids-open-title = Gereksinim dosyası seç
 ab-ids-filter = IDS dosyaları
 ab-sheet-add-single-line = Tek hat şeması
+ab-sheet-add-legend = Lejant ekle
 ab-prompt-point-format = (nokta: 3,5;4,2 — uzaklık: 3,5)
 ab-settings-language = Dil
 ab-settings-theme = Tema

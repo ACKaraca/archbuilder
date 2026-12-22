@@ -1055,6 +1055,8 @@ struct Pen<'a> {
     height: f64,
     sizes: Sizes,
     arrow: f64,
+    /// Dimensions without their unit ([`units_hidden`]).
+    plain: bool,
 }
 
 /// The segments of the parallel lines at `angle`, `spacing` apart, inside the loop `points`.
@@ -1084,8 +1086,20 @@ fn hatch(points: &[Point2], angle: f64, spacing: f64) -> Vec<[Point2; 2]> {
     out
 }
 
+/// The view setting under which dimensions are written without their unit: `hidden`.
+pub const DIMENSION_UNITS: &str = "dimension_units";
+
+/// Whether the dimensions of `view` leave their unit to the title block.
+#[must_use]
+pub fn units_hidden(snapshot: &Snapshot, view: ObjectId) -> bool {
+    crate::view_settings::of_view(snapshot, view, DIMENSION_UNITS).as_deref() == Some("hidden")
+}
+
 /// The most hatch lines of one region and direction.
 const MAX_HATCH_LINES: usize = 2_000;
+
+/// How far from its element a tag stands before a leader ties them, in meters.
+const TAG_LEADER: f64 = 1.2;
 
 fn point(p: [f64; 2]) -> Point2 {
     Point2::new(p[0], p[1])
@@ -1362,6 +1376,15 @@ impl Pen<'_> {
         }
     }
 
+    /// A measured length as this view writes it.
+    fn length(&self, units: crate::units::UnitSettings, meters: f64) -> String {
+        if self.plain {
+            units.dimension_text(meters, self.separator)
+        } else {
+            units.length_text(meters, self.separator)
+        }
+    }
+
     fn dimension(&mut self, id: ObjectId, a: &Annotation, orphaned: bool) {
         let points: Vec<Point2> = a
             .anchors
@@ -1402,7 +1425,7 @@ impl Pen<'_> {
             let value = if orphaned {
                 UNAVAILABLE.to_owned()
             } else {
-                units.length_text(measured, self.separator)
+                self.length(units, measured)
             };
             let text: String = dimension::text_runs(&value, replacement, &ToleranceText::None)
                 .iter()
@@ -1471,12 +1494,12 @@ impl Pen<'_> {
             match kind {
                 dimension::Kind::AngularPoints => units.angle_text(measured, self.separator),
                 dimension::Kind::Radial => {
-                    format!("R {}", units.length_text(measured, self.separator))
+                    format!("R {}", self.length(units, measured))
                 }
                 dimension::Kind::Diameter => {
-                    format!("\u{d8} {}", units.length_text(measured, self.separator))
+                    format!("\u{d8} {}", self.length(units, measured))
                 }
-                _ => format!("\u{2312} {}", units.length_text(measured, self.separator)),
+                _ => format!("\u{2312} {}", self.length(units, measured)),
             }
         };
         let text: String = dimension::text_runs(&value, a.text.as_deref(), &ToleranceText::None)
@@ -1594,6 +1617,16 @@ impl Pen<'_> {
             self.height * lines.len().max(1) as f64,
         );
         self.frame(id, point(at), 0.0, block, orphaned);
+        // A tag that stands away from its element is tied to it by a line.
+        let far = off[0].hypot(off[1]);
+        if far > TAG_LEADER {
+            let keep = 1.0 - (block.1.max(self.height) / far).min(1.0);
+            let end = point([base[0] + off[0] * keep, base[1] + off[1] * keep]);
+            let mut drawn = Drawn::default();
+            if drawn.polyline(Part::Frame, &[point(base), end]).is_ok() {
+                self.add(id, drawn, orphaned);
+            }
+        }
         self.out.texts.push(Text {
             annotation: id,
             text,
@@ -1853,6 +1886,7 @@ fn draw(snapshot: &Snapshot, view: ObjectId, separator: char, entries: &[Entry])
         height,
         sizes,
         arrow: paper::ARROW * mm,
+        plain: units_hidden(snapshot, view),
     };
     for entry in entries {
         let orphaned = entry.state(snapshot) == State::Orphaned;

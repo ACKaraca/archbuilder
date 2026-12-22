@@ -17,7 +17,6 @@ use archbuilder_assist::agent::{
 };
 use archbuilder_assist::provider::{Replay, Reply};
 use archbuilder_model::insert::Insert;
-use archbuilder_model::view::PlanView;
 use archbuilder_model::wall::Wall;
 use archbuilder_model::{annotation, room, spatial, types};
 use serde_json::{Value, json};
@@ -377,25 +376,153 @@ fn a_new_storey_counts_on_in_the_words_of_the_others() {
 }
 
 #[test]
-fn new_furniture_is_not_in_the_structural_plan() {
+fn what_edits_make_is_in_the_floor_plan_and_furniture_not_in_the_structural_plan() {
     let m = Model::house();
-    let snapshot = m.document.snapshot();
-    let ground = spatial::objects(&snapshot, types::PLAN_VIEW)
-        .into_iter()
-        .find(|v| types::text(&v.values, 0) == Some("Ground floor"))
-        .unwrap();
-    let view = ground.id.to_string();
-    let setting = json!({ "view": view, "key": "discipline", "value": "structure" });
-    m.run("archbuilder.view.set_setting", setting);
+    let old = m.document.snapshot();
+    let of = |view: &arc_doc::Object, discipline: &str| {
+        archbuilder_model::view_settings::of_view(&old, view.id, "discipline").as_deref()
+            == Some(discipline)
+    };
+    m.edit("edit_stairs", json!({ "action": "move" }));
     m.edit("furnish_rooms", json!({ "rooms": ["Living room"] }));
-    let after = m.document.snapshot();
-    let object = spatial::get(&after, ground.id).unwrap();
-    let hidden = PlanView::from_values(&object.values).unwrap().hidden;
-    let new = spatial::children(&after, types::COMPONENT, ground.header.owner.unwrap());
-    let new = new
-        .iter()
-        .filter(|c| spatial::get(&snapshot, c.id).is_none());
-    assert!(new.clone().count() > 2 && new.clone().all(|c| hidden.contains(&c.id)));
+    m.edit(
+        "edit_openings",
+        json!({ "action": "add", "kind": "window", "rooms": ["Living room"] }),
+    );
+    m.edit(
+        "edit_openings",
+        json!({ "action": "add", "kind": "door", "rooms": ["Living room"] }),
+    );
+    m.edit("split_room", json!({ "room": "Living room" }));
+    let now = m.document.snapshot();
+    let views = spatial::objects(&now, types::PLAN_VIEW);
+    let drawn = |view: &Arc<arc_doc::Object>| {
+        archbuilder_model::plan::build(&now, view, &Default::default(), &Cancel::new()).unwrap()
+    };
+    let storey_of = |object: &arc_doc::Object| {
+        let mut owner = object.header.owner;
+        while let Some(o) = owner.and_then(|id| spatial::get(&now, id)) {
+            if spatial::type_of(&now, o.id).as_deref() == Some(types::STOREY) {
+                return Some(o.id);
+            }
+            owner = o.header.owner;
+        }
+        None
+    };
+    let whole = |v: &&Arc<arc_doc::Object>| {
+        of(v, "architecture") && archbuilder_model::crop::parent(&now, v).is_none()
+    };
+    for view in views.iter().filter(whole) {
+        let built = drawn(view);
+        let tagged: Vec<ObjectId> = annotation::of_view(&now, view.id)
+            .iter()
+            .filter(|e| e.annotation.kind == annotation::Kind::Tag)
+            .filter_map(|e| e.annotation.anchors[0].object)
+            .collect();
+        for key in [
+            types::COMPONENT,
+            types::WALL,
+            types::DOOR,
+            types::WINDOW,
+            types::STAIR,
+            types::ROOM,
+        ] {
+            let made: Vec<_> = spatial::objects(&now, key)
+                .into_iter()
+                .filter(|o| storey_of(o) == view.header.owner)
+                .filter(|o| key == types::STAIR || spatial::get(&old, o.id).is_none())
+                .collect();
+            let ground = types::text(&view.values, 0) == Some("Ground floor");
+            assert!(!ground || !made.is_empty(), "{key}");
+            for new in made {
+                assert!(!built.primitives_of(new.id).is_empty(), "{key}");
+                if matches!(key, types::DOOR | types::WINDOW) {
+                    assert!(tagged.contains(&new.id), "{key}");
+                    let mark = types::text(&new.values, 0).unwrap();
+                    assert!(mark.starts_with(['D', 'W']) && mark.len() == 4, "{mark}");
+                }
+            }
+        }
+    }
+    let structural = views.iter().find(|v| of(v, "structure")).unwrap();
+    let built = drawn(structural);
+    let furniture = spatial::children(&now, types::COMPONENT, structural.header.owner.unwrap());
+    assert!(
+        furniture
+            .iter()
+            .all(|c| built.primitives_of(c.id).is_empty())
+    );
+}
+
+/// The rooms of a storey by department: the name and the use of each.
+fn dwellings_of(m: &Model, storey: &str) -> std::collections::BTreeMap<String, Vec<String>> {
+    let snapshot = m.document.snapshot();
+    let id = spatial::objects(&snapshot, types::STOREY)
+        .into_iter()
+        .find(|s| types::text(&s.values, 0) == Some(storey))
+        .unwrap()
+        .id;
+    let mut out = std::collections::BTreeMap::<String, Vec<String>>::new();
+    for entry in room::of_storey(&snapshot, id) {
+        assert!(entry.area().is_some_and(|a| a > 0.5), "{}", entry.room.name);
+        out.entry(entry.room.department.clone().unwrap_or_default())
+            .or_default()
+            .push(entry.room.name.clone());
+    }
+    out
+}
+
+#[test]
+fn dwellings_of_the_ground_storey_become_shops() {
+    for text in [
+        "A 2 storey apartment building with 4 units",
+        "A 4 storey apartment building with 8 units",
+    ] {
+        let m = Model::of(Model::generated(text));
+        let walls = m.count(types::WALL);
+        let before = dwellings_of(&m, "Ground floor");
+        let answer = m.edit("convert_to_shops", json!({ "storey": "Ground floor" }));
+        let after = dwellings_of(&m, "Ground floor");
+        let made = answer["done"].as_array().unwrap().len();
+        assert_eq!(
+            made,
+            before.keys().filter(|k| !k.is_empty()).count(),
+            "{answer:#}"
+        );
+        for n in 1..=made {
+            let shop = format!("Shop {n}");
+            let mut rooms = after[&shop].clone();
+            rooms.sort();
+            assert_eq!(rooms, [shop.as_str(), "WC"], "{text}: {answer:#}");
+        }
+        assert_eq!(after[""], before[""], "the hall and the stair stay");
+        assert!(answer["new_warnings"].is_null(), "{answer:#}");
+        assert!(answer["rooms_without_a_door_now"].is_null(), "{answer:#}");
+        assert!(m.count(types::WALL) < walls);
+        assert!(m.count(types::DOOR) >= 2 * made);
+    }
+}
+
+#[test]
+fn one_dwelling_becomes_a_shop_and_the_others_stay() {
+    let m = Model::apartments();
+    let before = dwellings_of(&m, "Ground floor");
+    let name = before.keys().find(|k| k.ends_with('1')).unwrap().clone();
+    m.edit(
+        "convert_to_shops",
+        json!({ "dwellings": ["1"], "storey": "Ground floor" }),
+    );
+    let after = dwellings_of(&m, "Ground floor");
+    assert!(after.contains_key("Shop 1") && !after.contains_key(&name));
+    assert_eq!(after.len(), before.len());
+
+    let above = m.refused("convert_to_shops", json!({ "storey": "Floor 1" }));
+    assert!(
+        above.contains("only a dwelling on the ground storey"),
+        "{above}"
+    );
+    let none = m.refused("convert_to_shops", json!({ "dwellings": ["99"] }));
+    assert!(none.contains("no dwelling 99"), "{none}");
 }
 
 #[test]
@@ -1288,4 +1415,235 @@ fn a_roof_leaves_the_court_of_a_building_open() {
     }
     m.edit("remove_storey", json!({ "storey": "Floor 1" }));
     assert_eq!(m.count(types::ELEVATOR), 0, "it would lead nowhere");
+}
+
+/// `placed 2 × Chair, Table` counts 3.
+fn told_pieces(answer: &Value, part: &str) -> usize {
+    let lines = answer["furniture"].as_array().cloned().unwrap_or_default();
+    lines
+        .iter()
+        .filter_map(|l| l.as_str()?.split_once(": "))
+        .flat_map(|(_, l)| l.split("; ").filter_map(|l| l.strip_prefix(part)))
+        .flat_map(|l| l.split(", "))
+        .map(|n| {
+            n.split_once(" × ")
+                .map_or(1, |(n, _)| n.trim().parse().unwrap())
+        })
+        .sum()
+}
+
+#[test]
+fn a_stair_changes_places_with_a_room_and_a_refusal_names_what_works() {
+    let m = Model::house();
+    let pieces = m.count(types::COMPONENT);
+    let answer = m.edit("edit_stairs", json!({ "action": "move" }));
+    assert!(
+        answer["done"]
+            .as_str()
+            .unwrap()
+            .contains("changed places with")
+    );
+    assert_eq!(
+        m.count(types::COMPONENT) + told_pieces(&answer, "taken away "),
+        pieces + told_pieces(&answer, "placed ")
+    );
+    let m = Model::house();
+    let why = m.refused("edit_stairs", json!({ "action": "move", "side": "south" }));
+    let room = why.split_once("without `side`: \"").unwrap().1;
+    let room = room.split_once('"').unwrap().0;
+    m.edit("edit_stairs", json!({ "action": "move", "room": room }));
+    let why = m.refused(
+        "edit_stairs",
+        json!({ "action": "move", "side": "east", "distance": 3 }),
+    );
+    assert!(
+        why.contains(" works") || why.contains("Without `distance`"),
+        "{why}"
+    );
+}
+
+#[test]
+fn a_wall_between_dwellings_moves_only_when_the_call_says_so() {
+    let m = Model::apartments();
+    let homes = |answer: &Value| -> std::collections::BTreeSet<String> {
+        let rooms = answer["rooms"].as_array().unwrap();
+        rooms.iter().map(|r| r["dwelling"].to_string()).collect()
+    };
+    let storey = &storeys(&m)[0];
+    let (plan, _) = m.ask(&[("storey_plan", json!({ "storey": storey }))]);
+    let plan = plan[0].clone().unwrap();
+    let mut crossed = 0;
+    for room in plan["rooms"].as_array().unwrap() {
+        let name = room["room"].as_str().unwrap();
+        if !name.starts_with("Living") {
+            continue;
+        }
+        for (key, value) in [("add_area", 2.0), ("add_area", -2.0), ("width", 4.0)] {
+            let (answers, _) = m.ask(&[("resize_room", json!({ "room": name, key: value }))]);
+            if let Ok(answer) = &answers[0] {
+                assert_eq!(homes(answer).len(), 1, "{answer:#}");
+            }
+        }
+        for side in ["north", "south", "east", "west"] {
+            let mut input = json!({ "room": name, "side": side, "distance": 0.3 });
+            let (answers, _) = m.ask(&[("resize_room", input.clone())]);
+            if answers[0]
+                .as_ref()
+                .is_err_and(|why| why.contains("from_neighbor_dwelling"))
+            {
+                input["from_neighbor_dwelling"] = json!(true);
+                let (answers, _) = m.ask(&[("resize_room", input)]);
+                if let Ok(answer) = &answers[0] {
+                    assert!(homes(answer).len() > 1, "{answer:#}");
+                    crossed += 1;
+                }
+            }
+        }
+    }
+    assert!(crossed > 0);
+}
+
+#[test]
+fn furniture_without_space_gets_smaller_or_goes_and_is_told() {
+    let m = Model::house();
+    let pieces = m.count(types::COMPONENT);
+    let answer = m.edit(
+        "extend_building",
+        json!({ "side": "east", "distance": -1.0 }),
+    );
+    assert_eq!(
+        m.count(types::COMPONENT) + told_pieces(&answer, "taken away "),
+        pieces + told_pieces(&answer, "placed ")
+    );
+    let snapshot = m.document.snapshot();
+    let walls = spatial::objects(&snapshot, types::WALL);
+    let east = walls.iter().filter_map(|w| Wall::from_values(&w.values));
+    let east = east.map(|w| w.start[0].max(w.end[0])).fold(0.0, f64::max);
+    for object in spatial::objects(&snapshot, types::COMPONENT) {
+        let piece = archbuilder_model::family::loaded::Component::of(&object).unwrap();
+        // The trees stand in front of the building.
+        let outside = piece.origin[1] < 0.0;
+        assert!(
+            outside || !(east - 0.1..east + 0.4).contains(&piece.origin[0]),
+            "{piece:?}"
+        );
+    }
+}
+
+#[test]
+fn a_smaller_bedroom_keeps_its_furniture_and_new_windows_face_the_asked_side() {
+    let m = Model::apartments();
+    let storey = &storeys(&m)[0];
+    let (plan, _) = m.ask(&[("storey_plan", json!({ "storey": storey }))]);
+    let plan = plan[0].clone().unwrap();
+    let rooms = plan["rooms"].as_array().unwrap();
+    let bedroom = rooms
+        .iter()
+        .filter_map(|r| r["room"].as_str())
+        .find(|r| r.starts_with("Main bedroom"))
+        .unwrap();
+    let pieces = m.count(types::COMPONENT);
+    let answer = m.edit("resize_room", json!({ "room": bedroom, "add_area": -0.5 }));
+    assert_eq!(m.count(types::COMPONENT), pieces, "{answer:#}");
+    let answer = m.edit("edit_openings", json!({ "action": "add", "side": "west" }));
+    let made = answer["openings"].as_array().unwrap();
+    assert!(!made.is_empty() && made.iter().all(|o| o["side"] == "west"));
+    assert_eq!(answer["sides"]["west"], made.len());
+}
+
+/// Whether the first floor plan and the site plan draw an object.
+fn in_plan_and_site_plan(m: &Model, id: ObjectId) -> [bool; 2] {
+    let now = m.document.snapshot();
+    ["Ground floor", "Site plan"].map(|name| {
+        let view = spatial::objects(&now, types::PLAN_VIEW)
+            .into_iter()
+            .find(|v| types::text(&v.values, 0) == Some(name))
+            .unwrap();
+        let built =
+            archbuilder_model::plan::build(&now, &view, &Default::default(), &Cancel::new());
+        !built.unwrap().primitives_of(id).is_empty()
+    })
+}
+
+#[test]
+fn what_stands_beside_a_house_is_added_drawn_changed_and_taken_away() {
+    let m = Model::house();
+    let parts = |name: &str| -> Vec<ObjectId> {
+        let all = archbuilder_assist::outside::all(&m.document.snapshot());
+        let one = all.into_iter().find(|o| o.name == name);
+        one.map(|o| o.parts.into_iter().collect())
+            .unwrap_or_default()
+    };
+    let of = |name: &str, key: &str| -> Vec<ObjectId> {
+        let now = m.document.snapshot();
+        let mut all = parts(name);
+        all.retain(|p| spatial::type_of(&now, *p).as_deref() == Some(key));
+        all
+    };
+    for (kind, name, key, shown) in [
+        ("boundary_wall", "Boundary wall", types::WALL, [false, true]),
+        ("garage", "Garage", types::WALL, [true, false]),
+        ("veranda", "Veranda", types::COLUMN, [true, false]),
+        ("pool", "Pool", types::FLOOR, [false, true]),
+    ] {
+        m.edit("add_outbuilding", json!({ "kind": kind }));
+        let made = of(name, key);
+        assert!(!made.is_empty(), "{kind}");
+        assert_eq!(in_plan_and_site_plan(&m, made[0]), shown, "{kind}");
+    }
+    let roof = of("Garage", types::ROOF)[0];
+    assert!(in_plan_and_site_plan(&m, roof)[1]);
+
+    // Another size is the same garage; the others and the rooms of the house stay.
+    let area = m.area("Kitchen");
+    let doors = m.count(types::DOOR);
+    let pool = parts("Pool");
+    let answer = m.edit(
+        "change_outbuilding",
+        json!({ "outbuilding": "Garage", "length": 5.2 }),
+    );
+    assert!(answer["size"].as_str().unwrap().ends_with("× 5.2 m"));
+    assert_eq!(m.count(types::DOOR), doors);
+    near(m.area("Kitchen"), area);
+    assert_eq!(parts("Pool"), pool);
+
+    // The garage is not a room of the house for the edits of the building.
+    let garage = of("Garage", types::WALL).len();
+    m.edit(
+        "extend_building",
+        json!({ "side": "north", "distance": 0.3 }),
+    );
+    m.edit("add_storey", json!({ "copy_of": "Ground floor" }));
+    assert_eq!(of("Garage", types::WALL).len(), garage);
+    assert_eq!(m.count(types::ROOF), 3, "house, garage, veranda");
+
+    for name in ["Garage", "Veranda", "Pool", "Boundary wall"] {
+        let old = parts(name);
+        m.edit(
+            "change_outbuilding",
+            json!({ "outbuilding": name, "remove": true }),
+        );
+        let now = m.document.snapshot();
+        assert!(
+            old.iter().all(|p| spatial::get(&now, *p).is_none()),
+            "{name}"
+        );
+    }
+    assert!(archbuilder_assist::outside::all(&m.document.snapshot()).is_empty());
+}
+
+#[test]
+fn a_garage_that_does_not_fit_is_refused_with_places_that_work() {
+    let m = Model::house();
+    let why = m.refused(
+        "add_outbuilding",
+        json!({ "kind": "garage", "width": 9, "length": 20 }),
+    );
+    let place = why.split("What fits: ").nth(1).unwrap();
+    let mut input = json!({ "kind": "garage" });
+    for part in place.split("; ").next().unwrap().split(", ") {
+        let (key, value) = part.split_once(' ').unwrap();
+        input[key] = value.parse().map_or(json!(value), |v: f64| json!(v));
+    }
+    m.edit("add_outbuilding", input);
 }

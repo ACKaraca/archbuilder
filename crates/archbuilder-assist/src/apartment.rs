@@ -15,6 +15,7 @@ use crate::names;
 use crate::plan::{BuildingPlan, DoorKind, StoreyPlan, Use};
 use crate::program;
 use crate::rules::Rules;
+use crate::shops;
 use crate::spine::{Bay, fill};
 use crate::units::{self, DEPTH, Row, apportion, dwelling};
 use crate::walls::{At, EXTERIOR, PARTY};
@@ -39,11 +40,82 @@ const GRID: Mm = 250;
 /// The most storeys added when a storey cannot take its share of the dwellings.
 const MORE_STOREYS: u32 = 4;
 
-/// Lays out one block; with more storeys when the dwellings do not fit in those asked for.
+/// The most dwellings a storey gets more, for those that shops take on the ground.
+const MORE_ON_A_FLOOR: u32 = 8;
+
+/// Lays out one block; with more storeys when the dwellings do not fit in those asked for, and
+/// with the shops of the brief on the ground storey.
 ///
 /// # Errors
 /// `ab.assist.program_too_large` when a storey cannot take its share of the dwellings.
 pub fn block(brief: &FullBrief, rules: &Rules, rng: &mut Rng) -> Result<BuildingPlan> {
+    if !brief.shops {
+        return dwellings(brief, rules, rng);
+    }
+    let above = brief.storeys.saturating_sub(1).max(1);
+    let (least, most) = if brief.units_asked {
+        // The number that is just too small, or the next one.
+        let least = (brief.units / above).max(2);
+        (least, least + 1)
+    } else {
+        let least = brief.units.div_ceil(brief.storeys).max(2);
+        (least, least + MORE_ON_A_FLOOR)
+    };
+    let mut refused = too_large(brief);
+    let mut best: Option<((bool, u32, bool, u32), BuildingPlan)> = None;
+    for on_floor in least..=most {
+        let more = FullBrief {
+            units: on_floor * brief.storeys,
+            ..brief.clone()
+        };
+        let mut plan = match dwellings(&more, rules, rng) {
+            Ok(plan) => plan,
+            Err(error) => {
+                refused = error;
+                break;
+            }
+        };
+        let shops = shops::on_the_ground(brief, &mut plan, None);
+        let (upper, ground) = shops::dwellings(&plan);
+        let keep = if brief.units_asked {
+            brief.units.saturating_sub(upper).min(ground)
+        } else if brief.shop_count == 0 {
+            0
+        } else {
+            ground
+        };
+        shops::store(brief, &mut plan, keep);
+        let made = upper + keep;
+        let key = if brief.units_asked {
+            let off = made.abs_diff(brief.units);
+            (
+                made > brief.units + 1,
+                off,
+                made < brief.units,
+                ground - keep,
+            )
+        } else {
+            let shops = u32::try_from(shops).unwrap_or(0);
+            (
+                false,
+                brief.shop_count.saturating_sub(shops),
+                false,
+                on_floor,
+            )
+        };
+        let done = key.1 == 0 && !key.0;
+        if best.as_ref().is_none_or(|(k, _)| key < *k) {
+            best = Some((key, plan));
+        }
+        if done {
+            break;
+        }
+    }
+    best.map(|(_, plan)| plan).ok_or(refused)
+}
+
+/// Lays out a block of dwellings only.
+fn dwellings(brief: &FullBrief, rules: &Rules, rng: &mut Rng) -> Result<BuildingPlan> {
     wings::choose(brief, rules, rng, |shape, limit, rng| {
         formed(brief, rules, shape, limit, rng)
     })
@@ -90,9 +162,23 @@ fn fitted(brief: &FullBrief, rules: &Rules, reverse: bool) -> Option<BuildingPla
         let one = if per_floor == 2 {
             crate::pair::pair(brief, rules).ok()
         } else {
-            corridor(brief, rules, per_floor, reverse, false)
-                .ok()
-                .filter(|p| longest_way(p) <= rules.mm("egress.residential.single"))
+            let single = |brief: &FullBrief| {
+                corridor(brief, rules, per_floor, reverse, false)
+                    .ok()
+                    .filter(|p| longest_way(p) <= rules.mm("egress.residential.single"))
+            };
+            // Two stairs want four dwellings on a floor: fewer keep their number, not their mix.
+            let mut alike = brief.unit_mix.clone();
+            alike.sort_by(|a, b| b.share.total_cmp(&a.share));
+            alike.retain(|_| per_floor < 4);
+            single(brief).or_else(|| {
+                alike.into_iter().find_map(|share| {
+                    single(&FullBrief {
+                        unit_mix: vec![share],
+                        ..brief.clone()
+                    })
+                })
+            })
         };
         if one.is_some() {
             return one;
@@ -220,7 +306,7 @@ fn corridor(
 fn core(brief: &FullBrief, rules: &Rules) -> Core {
     let width = rules.mm("stair.min_width.residential").max(1200);
     let storeys = usize::try_from(brief.storeys).unwrap_or(1);
-    Core::new(brief, rules, width, 900, elevators(brief, rules)).guarded(
+    Core::new(brief, rules, width, width, elevators(brief, rules)).guarded(
         brief,
         rules,
         storeys,

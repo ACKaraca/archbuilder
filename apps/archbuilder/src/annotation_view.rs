@@ -13,6 +13,7 @@ use archbuilder_model::spatial;
 /// How far above the level the annotations are drawn, in meters.
 const RISE: f64 = 3.06;
 const INK: OverlayColor = OverlayColor::Ink;
+const MUTED: OverlayColor = OverlayColor::Muted;
 const OVERRIDDEN: OverlayColor = OverlayColor::Warning;
 const ORPHANED: OverlayColor = OverlayColor::Error;
 
@@ -189,6 +190,30 @@ pub fn room_labels(
                 plate: false,
             }
             .colored(INK)
+        })
+        .collect()
+}
+
+/// The circuit numbers and sizes of a mechanical or electrical plan view
+/// ([`plan::service_labels`]), as the published sheet prints them.
+#[must_use]
+pub fn service_labels(snapshot: &Snapshot, view: arc_base::ObjectId) -> Vec<ProductOverlay> {
+    let (Some(object), Some(z)) = (spatial::get(snapshot, view), height_of(snapshot, view)) else {
+        return Vec::new();
+    };
+    plan::service_labels(snapshot, &object)
+        .iter()
+        .map(|t| {
+            ProductOverlay::AnchoredLabel {
+                at: Point3::new(t.at[0], t.at[1], z),
+                text: t.name.clone(),
+                horizontal: HAlign::Center,
+                vertical: VAlign::Middle,
+                rotation: t.rotation,
+                size: LabelSize::World(t.height),
+                plate: false,
+            }
+            .colored(if t.muted { MUTED } else { INK })
         })
         .collect()
 }

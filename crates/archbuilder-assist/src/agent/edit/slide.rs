@@ -389,6 +389,12 @@ impl Toolbox<'_> {
         by: f64,
         along: Option<&[ObjectId]>,
     ) -> Result<(), String> {
+        if along.is_none() && !self.across_dwellings {
+            let mut stays = run.edges.iter().filter_map(|e| layout.border(at, e));
+            if let Some(why) = stays.next() {
+                return Err(why);
+            }
+        }
         self.room_to_move(layout, at, run, by, along.is_some())?;
         let u = run.edges.first().map_or([1.0, 0.0], Edge::direction);
         for id in [run.before, run.after].into_iter().flatten() {

@@ -53,13 +53,15 @@ crate; PDF and IFC export are commands of the registry that the host passes in.
 | `storeys`, `storey_height`, `gross_area`, `roof` | Size of one building, and a `flat`, `pitched` or `gable` roof |
 | `shape` | Form of the plan: `automatic`, `bar`, `l`, `u`, `courtyard`, `t`; a house is a bar or an L |
 | `units`, `unit_mix`, `bedrooms` | Dwellings and their sizes |
+| `shops`, `shop_count` | Shops on the ground storey of a block, in the place of the dwellings toward the street |
 | `main_rooms` | How many of the rooms the building is for: classrooms, guest rooms, offices, examination rooms |
-| `attached` | Houses of an estate: detached, twin or in rows |
+| `attached` | Houses of an estate: detached, twin or in rows; one building: free, or built up to one or both side borders of its plot |
 | `protected_stairs` | Fire doors and lobbies also where the height does not ask for them |
 | `balconies`, `furnished` | Whether balconies and furniture are made |
 | `occupants` | Pupils or staff, where the program depends on them |
-| `buildings`, `site` | Number of buildings and the plot |
-| `rooms` | Extra rooms or changed counts and areas |
+| `buildings`, `site` | Number of buildings and the plot, which is a limit for the building |
+| `rooms` | Rooms of a building with a room list; one with the name or the kind of a usual room takes its place |
+| `only_these_rooms` | `rooms` is the whole list: only an entrance hall, corridors, stairs and toilets are added, and the size follows from the rooms |
 | `rules`, `language`, `seed` | Rule set, language of names, repeatability |
 
 Unknown fields and values out of range are refused with a message that names the field. A sentence in
@@ -122,12 +124,26 @@ when the brief leaves the form open.
 | Office, school, clinic, public, hotel, dormitory | Rooms of a program table | Counts from the wanted rooms, area shares or occupants; storeys are balanced by width |
 | Estate | Buildings | Apartment blocks, or detached, twin or row houses, whose gaps follow the setback rules; two mirrored variants in turn |
 
+Shops take the place of the dwellings toward the street, the side of the ground storey where most
+dwellings look. The walls inside such a dwelling go, one wet room stays as the toilet, the door to
+the corridor is left out, and the shop gets its entrance and wide windows on the street. When more
+are asked for, a wide dwelling makes two or more.
+
+When the usual plans do not fit the plot, compact ones are tried: point blocks with one or two
+dwellings on a floor, narrow houses with the stair in the middle, and small office blocks with a
+stair at an end or at both (`plot`, `point`, `terrace`). What the brief leaves open is chosen so that
+the building fits. A side at a border has no distance, no opening and no eaves. The assistant's
+`design_building` refuses what cannot fit and gives the ground that is left and up to three changes
+to the brief, each of them tried.
+
 A dwelling is three strips behind the corridor: wet rooms and entry, a hall, and the rooms at the
 facade. Neighboring dwellings are mirrored so that wet rooms meet.
 
 Cores hold the stair, elevators and a service room with a riser shaft. The number of stairs follows
 the building height, the occupants and the travel distance. The two flights of a stair have equal
-length, and the tread grows when risers are low so that the stride stays comfortable.
+length, the landing they arrive on is as deep as a flight is wide, and the tread grows when risers are
+low so that the stride stays comfortable. The service room has its door to the corridor or to the hall
+in front of the stair, never beside the flights.
 
 The height of the building (storeys times storey height) decides how the stairs are protected, by the
 `fire.*` rule values: from the first limit the stair doors are of a type that withstands fire, from
@@ -135,6 +151,15 @@ the second there is a lobby with a pressurization shaft between the corridor and
 the third the first elevator opens to that lobby for the fire service. Doors open the way people
 leave, and the services are reached from the corridor only. `protected_stairs` asks for the first two
 in a lower building.
+
+### Ways through a building
+
+The assistant's `check`, and the answer to every edit, walk through the building as it stands in the
+document, whoever drew it. Reported are a room that no way leads to, because it has no door or a stair
+cuts the way; a main room that is reached only through a bedroom, a bathroom or a store; a door with a
+stair in front of it; and an elevator inside a room of another use. The walk begins at the doors to the
+outside on the lowest storey and at the stairs on the others. Under a flight one can walk where it is
+2 m high or more.
 
 ### From cells to walls
 
@@ -204,6 +229,8 @@ explicit confirmation applies it.
 Edits of a standing building have tools of their own (`agent/edit`): they read a storey as rooms,
 walls, openings and neighbors (`storey_plan`), compute the new geometry and run ordinary commands on
 the private copy. An edit that fails half way or adds an error to the document check is taken back.
+A garage, terrace or pool is ordinary elements held together by a selection set named "Outbuilding: …"
+(`outside`); edits of the building, its roof and its storeys leave those elements out.
 Tags and dimensions that lost what they show through a change of the run go with it. A proposal that is
 still open can be given to the next request: its commands run again first, with the same new
 identifiers, so the next proposal holds both and stays one undo step.
@@ -267,7 +294,11 @@ is sent.
   walls around stairs and elevators become concrete shear walls.
 - Services are a preliminary layout read from the rooms and sanitary objects (risers, radiators or
   supply and exhaust air, devices, panels, circuits); nothing is sized, waste has no fall, what cannot be
-  reached is a finding, and there are no services plans yet.
+  reached is a finding. Runs stay inside the outline of their storey and out of lift shafts and
+  stairs: air mains follow the corridor of each wing, and circuits serve one wing. Where radiators
+  heat, each dwelling has a boiler that also makes its hot water, and its heating stays in its own
+  rooms; a building that is not one to live in has one boiler in its technical room. Panels are named
+  by storey and number and stand by the entrance of a dwelling or in a technical room or corridor.
 - Rooms inside the plan have no dimensions of their own.
 - Rule sets are partial. The report names what was checked and which values are unconfirmed.
 - The site part reads the walls that stand: one street side, parking in straight rows (accessible bays
@@ -276,5 +307,11 @@ is sent.
   foundations or runs stand, each arrangement of them gets a plan of its own (S, M and E sheets, equal storeys
   drawn once) and circuits a panel schedule. What a plan leaves out follows the view's
   `discipline` setting by rule, so what is added later is left out or drawn too;
-  there is no reflected ceiling plan. Schedules are laid out by `archbuilder.schedule.place_all`,
+  there is no reflected ceiling plan. How services look (symbols, wiring, system lines, sizes) is
+  drawn by the model's plan view, so hand-drawn projects get the same. Services sheets get a legend item beside the plan, and dimensions are written without units, which the title block names. Schedules are laid out by `archbuilder.schedule.place_all`,
   on as many sheets as they need.
+- The set follows the building. After an edit through the tools that changes footprints, storeys,
+  openings or the roof, the drawings part runs again. It then lays out only the sheets that no longer
+  fit (positions, scale, paper, a further sheet; schedules over columns and sheets), removes empty
+  ones, numbers the plans by storey and moves tags off dimensions. A sheet with no free place for a
+  drawing on any paper is left as it is.

@@ -59,6 +59,9 @@ const SHEET_NORTH_ARROW: Message = Message {
 const SHEET_SINGLE_LINE: Message = Message {
     message_id: "ab-sheet-add-single-line",
 };
+const SHEET_LEGEND: Message = Message {
+    message_id: "ab-sheet-add-legend",
+};
 const SHEET_SCALE_BAR: Message = Message {
     message_id: "ab-sheet-add-scale-bar",
 };
@@ -70,6 +73,9 @@ const ITEM_SCALE_BAR: Message = Message {
 };
 const ITEM_SINGLE_LINE: Message = Message {
     message_id: "ab-sheet-item-single-line",
+};
+const ITEM_LEGEND: Message = Message {
+    message_id: "ab-sheet-item-legend",
 };
 const SHEET_REMOVE_ITEM: Message = Message {
     message_id: "ab-sheet-remove-item",
@@ -446,6 +452,18 @@ impl SheetsBranch {
                         )));
                         ui.close();
                     }
+                    if let Some(first) = placed_views.first()
+                        && ui.button(say(cx.localize, &SHEET_LEGEND)).clicked()
+                    {
+                        cx.actions.push(Action::Intent(place_intent(
+                            snapshot,
+                            object.id,
+                            ItemKind::Legend,
+                            None,
+                            Some(first.object.id),
+                        )));
+                        ui.close();
+                    }
                     ui.menu_button(say(cx.localize, &SHEET_SCALE_BAR), |ui| {
                         for placed in sheet::viewports(snapshot, object.id) {
                             let label =
@@ -543,12 +561,14 @@ impl SheetsBranch {
                         ItemKind::NorthArrow => say(cx.localize, &ITEM_NORTH_ARROW),
                         ItemKind::ScaleBar => say(cx.localize, &ITEM_SCALE_BAR),
                         ItemKind::SingleLine => say(cx.localize, &ITEM_SINGLE_LINE),
+                        ItemKind::Legend => say(cx.localize, &ITEM_LEGEND),
                     };
                     let icon = match item.kind {
                         ItemKind::Schedule => "schedule",
                         ItemKind::NorthArrow => "recenter",
                         ItemKind::ScaleBar => "units",
                         ItemKind::SingleLine => "circuit",
+                        ItemKind::Legend => "legend",
                     };
                     let row = kit::row(ui, &part(&name, icon), |_| {});
                     row.context_menu(|ui| {

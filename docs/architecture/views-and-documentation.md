@@ -104,6 +104,10 @@ authored settings; their drawings are derived on the extraction workers and neve
   extent of a level is the width of the view.
 - **Markers**: the plan views of a building draw its sections (line and a triangle at each end
   pointing where the section looks) and elevations (a circle with a triangle toward the building).
+- **First camera**: a plan opens framed on what it draws, the elements of its storey with their
+  annotations and the grid heads; a section or elevation leaves room beside it for the level names.
+  Going back to a view shows it as it was left in the session; opening the open view again, or
+  zoom extents, frames it again. These cameras are not stored in the document.
 - **North**: a plan view oriented to true north is framed turned by the true north angle, so true
   north points up.
 - The project browser lists the 3D view, the plan views, then the saved 3D views, sections and

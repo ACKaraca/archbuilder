@@ -384,8 +384,9 @@ impl SettingsPanel {
         let mut set = None;
         kit::field(ui, &named(localize, &LABELS, row.key), |ui, label| {
             let m = arc_ui::theme::tokens(ui).metrics;
+            let gap = ui.spacing().item_spacing.x;
             // Every field leaves the place of the button that resets it.
-            let wide = ui.available_width().min(m.row_height * 9.0) - m.row_height - m.spacing;
+            let wide = ui.available_width().min(m.row_height * 9.0) - m.row_height - gap;
             ui.add_enabled_ui(editable, |ui| {
                 let choices: Option<&[&str]> = match &setting.ty {
                     SettingType::Choice(choices) => Some(choices),

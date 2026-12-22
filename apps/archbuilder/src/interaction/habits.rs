@@ -108,6 +108,8 @@ pub(super) struct Habits {
     pub(super) model: Option<ObjectId>,
     /// The camera of the 3D view while a plan view is shown: switching back restores it.
     pub(super) camera_3d: Option<arc_geom::view::ViewFrame>,
+    /// The cameras of the views shown before, by view.
+    cameras: std::collections::BTreeMap<ObjectId, arc_geom::view::ViewFrame>,
     /// The plan or model view the last frame showed, to notice when it is gone.
     pub(super) shown_plan: Option<ObjectId>,
     /// The visual style of the default 3D view (a session setting; a saved view keeps its own).
@@ -158,6 +160,7 @@ impl Default for Habits {
             plan: None,
             model: None,
             camera_3d: None,
+            cameras: std::collections::BTreeMap::new(),
             shown_plan: None,
             style_3d: archbuilder_model::model_view::VisualStyle::ShadedEdges,
             shading: None,
@@ -1070,6 +1073,14 @@ impl WallInteraction {
         };
         // The default 3D view's camera is kept while another view is shown.
         let was = self.habits.plan.or(self.habits.model);
+        // So is that of every other view: going back to one shows it as it was left, and opening
+        // the view that is open already frames it again.
+        if let Some(left) = was.filter(|w| Some(*w) != view) {
+            if self.habits.cameras.len() >= MAX_CAMERAS {
+                self.habits.cameras.clear();
+            }
+            self.habits.cameras.insert(left, *cx.camera());
+        }
         crate::plan_state::set(cx.tab(), view);
         self.habits.plan = view;
         self.habits.shown_plan = view;
@@ -1084,15 +1095,15 @@ impl WallInteraction {
                 let snapshot = document.snapshot();
                 self.habits.model =
                     archbuilder_model::model_view::is_model_view(&snapshot, id).then_some(id);
-                self.habits.view = Some(if self.habits.model.is_some() {
-                    super::views::framing(&snapshot, id)
-                } else {
-                    self.habits.plan = Some(id);
-                    plan_framing(&snapshot, id)
+                let kept = self.habits.cameras.remove(&id).filter(|_| was != view);
+                let flat = archbuilder_model::model_view::settings(&snapshot, id)
+                    .is_none_or(|v| v.is_drawing());
+                self.habits.view = Some(match (kept, self.habits.model) {
+                    (Some(camera), _) => super::views::again(&camera, flat),
+                    (None, Some(_)) => super::views::framing(&snapshot, id),
+                    (None, None) => plan_framing(&snapshot, id),
                 });
-                if self.habits.model.is_some() {
-                    self.habits.plan = None;
-                }
+                self.habits.plan = view.filter(|_| self.habits.model.is_none());
                 // A view is drawn only while it is open: it is built now.
                 cx.ask_extraction(&[id]);
             }
@@ -1447,6 +1458,9 @@ impl WallInteraction {
     }
 }
 
+/// The most views whose camera is kept.
+const MAX_CAMERAS: usize = 256;
+
 /// The window a plan view of an empty storey is framed on, in meters: about a small house.
 const EMPTY_PLAN: ([f64; 2], [f64; 2]) = ([-3.0, -3.0], [15.0, 9.0]);
 
@@ -1488,19 +1502,64 @@ fn padded((a, b): ([f64; 2], [f64; 2])) -> ([f64; 2], [f64; 2]) {
     ([a[0] - pad, a[1] - pad], [b[0] + pad, b[1] + pad])
 }
 
+/// What the plan view `view` of `storey` shows, as a rectangle: the elements of the storey that the
+/// view draws, its annotations and the heads of its grids. `None` when there is nothing.
+fn plan_content(
+    snapshot: &arc_doc::Snapshot,
+    view: ObjectId,
+    storey: ObjectId,
+) -> Option<([f64; 2], [f64; 2])> {
+    use archbuilder_model::plan::{DISCIPLINE_VIEW, outside_discipline};
+    use archbuilder_model::view::{Category, settings_of};
+    let settings = spatial::get(snapshot, view).and_then(|v| settings_of(snapshot, &v));
+    let outside = archbuilder_model::view_settings::of_view(snapshot, view, DISCIPLINE_VIEW)
+        .map(|d| outside_discipline(snapshot, &d))
+        .unwrap_or_default();
+    let drawn = |key: &str| {
+        let at = Category::of_key(key).and_then(|c| Category::ALL.iter().position(|a| *a == c));
+        at.zip(settings.as_ref())
+            .and_then(|(at, s)| s.shown.get(at).copied())
+            .unwrap_or(true)
+    };
+    let ids: Vec<ObjectId> = archbuilder_model::types::ELEMENTS
+        .iter()
+        .filter(|key| drawn(key))
+        .flat_map(|key| spatial::children(snapshot, key, storey))
+        .map(|o| o.id)
+        .filter(|id| !outside.contains(id))
+        .filter(|id| settings.as_ref().is_none_or(|s| !s.hidden.contains(id)))
+        .collect();
+    let elements = crate::warnings_panel::extent(snapshot, &ids)?;
+    // The annotations and the grid heads stand around the elements.
+    let notes = archbuilder_model::annotation::drawing(snapshot, view, '.');
+    let mut around: Vec<[f64; 2]> = notes.texts.iter().map(|t| t.at).collect();
+    for stroke in &notes.strokes {
+        around.extend(archbuilder_model::plan::flatten(&stroke.curve));
+    }
+    let level = crate::plan_state::storey_of(snapshot, view).map_or(0.0, |(_, level)| level);
+    let over = settings.as_ref().map_or(&[][..], |s| &s.datum_views);
+    around.extend(crate::datum_view::heads(snapshot, level, over));
+    Some(
+        around
+            .into_iter()
+            .filter(|p| p[0].is_finite() && p[1].is_finite())
+            .fold(elements, |(lo, hi), p| {
+                (
+                    [lo[0].min(p[0]), lo[1].min(p[1])],
+                    [hi[0].max(p[0]), hi[1].max(p[1])],
+                )
+            }),
+    )
+}
+
 /// The camera of the plan view `view`: straight down at its level, framed on the elements of its
 /// storey (on [`EMPTY_PLAN`] when the storey has none, so the view still looks straight down).
 fn plan_framing(snapshot: &arc_doc::Snapshot, view: ObjectId) -> ViewRequest {
     let Some((storey, level)) = crate::plan_state::storey_of(snapshot, view) else {
         return ViewRequest::Extents;
     };
-    let ids: Vec<ObjectId> = archbuilder_model::types::ELEMENTS
-        .iter()
-        .flat_map(|k| spatial::children(snapshot, k, storey))
-        .map(|o| o.id)
-        .collect();
     let turn = super::views::plan_rotation(snapshot, view);
-    let (a, b) = crate::warnings_panel::extent(snapshot, &ids).map_or(EMPTY_PLAN, padded);
+    let (a, b) = plan_content(snapshot, view, storey).map_or(EMPTY_PLAN, padded);
     if turn.abs() < 1e-9 {
         ViewRequest::Plan { a, b, z: level }
     } else {

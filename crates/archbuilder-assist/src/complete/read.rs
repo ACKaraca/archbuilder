@@ -7,6 +7,7 @@ use archbuilder_model::wall::Wall;
 use archbuilder_model::{elevator, insert, network, opening, phase, room, spatial, stair, types};
 
 use super::Scene;
+use crate::outside;
 use crate::plan::Use;
 
 /// A point in the turned frame, in meters.
@@ -105,6 +106,14 @@ pub(super) struct Area {
     /// The dwelling or department.
     pub unit: Option<String>,
     pub polygon: Vec<P>,
+    /// Courts and other closed loops of walls inside the outline.
+    pub holes: Vec<Vec<P>>,
+}
+
+impl Area {
+    pub(super) fn contains(&self, p: P) -> bool {
+        inside(&self.polygon, p) && !self.holes.iter().any(|h| inside(h, p))
+    }
 }
 
 pub(super) struct Level {
@@ -132,7 +141,10 @@ impl Level {
 
     /// Whether the storey reaches the point.
     pub(super) fn covers(&self, p: P) -> bool {
-        if self.wall_gap(p) < 0.3 || self.rooms.iter().any(|r| inside(&r.polygon, p)) {
+        if self.wall_gap(p) < 0.3
+            || self.rooms.iter().any(|r| r.contains(p))
+            || self.voids.iter().any(|v| inside(&v.1, p))
+        {
             return true;
         }
         if !self.rooms.is_empty() {
@@ -209,11 +221,11 @@ fn crosses(a: P, b: P, c: P, d: P) -> bool {
 }
 
 /// The use of a room by its name, in either language.
-fn use_of(name: &str) -> Use {
+pub(super) fn use_of(name: &str) -> Use {
     let n = archbuilder_model::names::fold(name);
     let has = |words: &[&str]| words.iter().any(|w| n.contains(w));
     let word = |w: &str| n.split(|c: char| !c.is_alphanumeric()).any(|p| p == w);
-    let table: [(Use, &[&str]); 17] = [
+    let table: [(Use, &[&str]); 18] = [
         (Use::Corridor, &["corridor", "koridor"]),
         (Use::Stair, &["stair", "merdiven"]),
         (Use::Elevator, &["elevator", "asansor", "asansör"]),
@@ -271,6 +283,7 @@ fn use_of(name: &str) -> Use {
                 "çamaşır",
             ],
         ),
+        (Use::Shop, &["shop", "dükkan", "mağaza"]),
         (Use::Lobby, &["lobby", "lobi"]),
         (Use::Hall, &["hall", "antre", "entrance", "giriş"]),
         (
@@ -328,7 +341,8 @@ pub(super) fn blocks(scene: &Scene<'_>) -> Vec<Block> {
 fn block(scene: &Scene<'_>, id: ObjectId) -> Option<Block> {
     let s = scene.snapshot;
     let storeys = spatial::storeys(s, id);
-    let standing = |o: ObjectId| !phase::is_demolished(s, o);
+    let beside = outside::parts(s);
+    let standing = |o: ObjectId| !phase::is_demolished(s, o) && !beside.contains(&o);
     let walls: Vec<Vec<(ObjectId, Wall)>> = storeys
         .iter()
         .map(|storey| {
@@ -377,6 +391,12 @@ fn block(scene: &Scene<'_>, id: ObjectId) -> Option<Block> {
                     .iter()
                     .map(|p| frame.local(*p))
                     .collect(),
+                holes: e
+                    .footprint
+                    .holes
+                    .iter()
+                    .map(|h| h.iter().map(|p| frame.local(*p)).collect())
+                    .collect(),
             })
             .collect();
         let fixtures = pipes
@@ -419,7 +439,7 @@ fn facades(level: &mut Level) {
                     if level.rooms.is_empty() {
                         level.covers(p)
                     } else {
-                        level.rooms.iter().any(|r| inside(&r.polygon, p))
+                        level.rooms.iter().any(|r| r.contains(p))
                     }
                 })
             };

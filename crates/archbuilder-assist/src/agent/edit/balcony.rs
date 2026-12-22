@@ -30,7 +30,7 @@ struct AddBalcony {
     /// The storey, when a name or a number stands on several.
     #[serde(default)]
     storey: Option<String>,
-    /// The side of the room it is on; its longest outer wall when absent.
+    /// The outer wall it is on: `north`, `south`, `east` or `west`; the longest when absent.
     #[serde(default)]
     side: Option<Side>,
     /// The length along the facade in meters; up to 3 m when absent.
@@ -65,9 +65,9 @@ struct ChangeBalcony {
 }
 
 /// A balcony that stands.
-struct Standing {
-    floor: ObjectId,
-    guards: Vec<ObjectId>,
+pub(super) struct Standing {
+    pub(super) floor: ObjectId,
+    pub(super) guards: Vec<ObjectId>,
     side: Side,
     middle: P,
     /// Along the facade and out of it.
@@ -170,7 +170,7 @@ impl Toolbox<'_> {
         })
     }
 
-    fn ground_of(&self, storey: ObjectId) -> Result<ObjectId, String> {
+    pub(super) fn ground_of(&self, storey: ObjectId) -> Result<ObjectId, String> {
         let stack = self.stack(self.building_of(storey)?);
         let ground = stack
             .iter()
@@ -180,7 +180,7 @@ impl Toolbox<'_> {
     }
 
     /// The balcony in front of a room: a floor slab at its facade with no room on it.
-    fn balcony_of(
+    pub(super) fn balcony_of(
         &self,
         room: ObjectId,
         storey: ObjectId,
@@ -405,7 +405,7 @@ impl Toolbox<'_> {
     }
 
     /// A door in the stretch a balcony lies on; the window there gives way.
-    fn balcony_door(
+    pub(super) fn balcony_door(
         &mut self,
         storey: ObjectId,
         edge: &Edge,

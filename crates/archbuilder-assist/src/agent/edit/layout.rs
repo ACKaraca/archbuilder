@@ -1,6 +1,6 @@
 //! The rooms of a storey with what is on each of their sides, read from the walls.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use arc_base::ObjectId;
 use arc_doc::Snapshot;
@@ -12,6 +12,7 @@ use schemars::JsonSchema;
 use serde::Deserialize;
 
 use super::uses;
+use crate::outside;
 use crate::plan::Use;
 
 /// A point or a vector in meters.
@@ -102,6 +103,25 @@ pub(super) fn size(polygon: &[P]) -> P {
     let u = axis(polygon);
     let (low, high) = bounds(&polygon.iter().map(|p| local(*p, u)).collect::<Vec<_>>());
     sub(high, low)
+}
+
+/// The distance from `from` to the boundary of the polygon in direction `d`.
+pub(super) fn depth(polygon: &[P], from: P, d: P) -> f64 {
+    let n = polygon.len();
+    (0..n)
+        .filter_map(|k| {
+            let (a, b) = (polygon[k], polygon[(k + 1) % n]);
+            let along = unit(sub(b, a))?;
+            let normal = [along[1], -along[0]];
+            let speed = dot(d, normal);
+            if speed < 1e-6 {
+                return None;
+            }
+            let far = dot(sub(a, from), normal) / speed;
+            let at = dot(sub(plus(from, d, far), a), along);
+            (far > 1e-3 && at > -1e-6 && at < length(sub(b, a)) + 1e-6).then_some(far)
+        })
+        .fold(f64::INFINITY, f64::min)
 }
 
 /// Whether `p` is inside the polygon.
@@ -203,6 +223,8 @@ pub(super) struct Named {
     pub(super) label: String,
     pub(super) name: String,
     pub(super) point: P,
+    /// The dwelling, in a building with several.
+    pub(super) home: Option<String>,
 }
 
 /// A space closed by walls.
@@ -232,21 +254,7 @@ impl Region {
 
     /// The clear distance from `from`, on its boundary, to the boundary across in direction `d`.
     pub(super) fn depth(&self, from: P, d: P) -> f64 {
-        let n = self.polygon.len();
-        (0..n)
-            .filter_map(|k| {
-                let (a, b) = (self.polygon[k], self.polygon[(k + 1) % n]);
-                let along = unit(sub(b, a))?;
-                let normal = [along[1], -along[0]];
-                let speed = dot(d, normal);
-                if speed < 1e-6 {
-                    return None;
-                }
-                let far = dot(sub(a, from), normal) / speed;
-                let at = dot(sub(plus(from, d, far), a), along);
-                (far > 1e-3 && at > -1e-6 && at < length(sub(b, a)) + 1e-6).then_some(far)
-            })
-            .fold(f64::INFINITY, f64::min)
+        depth(&self.polygon, from, d)
     }
 }
 
@@ -279,11 +287,57 @@ pub(super) struct Layout {
     pub(super) hosted: Vec<Hosted>,
 }
 
+/// A closed space, before its room is known.
+fn closed(r: &floor::WallRegion, by_id: &BTreeMap<ObjectId, Wall>) -> Region {
+    let chain: Vec<(ObjectId, Wall)> = r
+        .walls
+        .iter()
+        .flatten()
+        .filter_map(|id| by_id.get(id).map(|w| (*id, *w)))
+        .collect();
+    let corners = floor::vertices_of_walls(&chain, Face::Interior, 0.0).unwrap_or_default();
+    let n = corners.len();
+    let edges = (0..n)
+        .filter_map(|k| {
+            Some(Edge {
+                wall: corners[k].edge?.wall,
+                a: corners[k].point,
+                b: corners[(k + 1) % n].point,
+            })
+        })
+        .filter(|e| e.length() > 1e-6)
+        .collect();
+    let polygon: Vec<P> = if n == 0 {
+        r.polygon.clone()
+    } else {
+        corners.iter().map(|v| v.point).collect()
+    };
+    Region {
+        room: None,
+        area: floor::signed_area(&polygon),
+        polygon,
+        edges,
+    }
+}
+
 impl Layout {
     pub(super) fn read(snapshot: &Snapshot, storey: ObjectId) -> Self {
+        // A garage or a garden wall is not of the house: to its rooms it is outside.
+        Self::without(snapshot, storey, &outside::parts(snapshot))
+    }
+
+    /// The storey as if the walls and rooms in `beside` were not there.
+    pub(super) fn without(
+        snapshot: &Snapshot,
+        storey: ObjectId,
+        beside: &BTreeSet<ObjectId>,
+    ) -> Self {
         let mut walls = BTreeMap::new();
         let mut hosted = Vec::new();
         for object in spatial::walls(snapshot, storey) {
+            if beside.contains(&object.id) {
+                continue;
+            }
             let Some(wall) = Wall::of(snapshot, &object) else {
                 continue;
             };
@@ -305,45 +359,15 @@ impl Layout {
             let name = types::text(&object.values, 0).unwrap_or_default();
             walls.insert(object.id, (name.to_owned(), wall));
         }
-        let bounds = separation::room_bounds(snapshot, storey);
+        let mut bounds = separation::room_bounds(snapshot, storey);
+        bounds.retain(|(id, _)| !beside.contains(id));
         let found = floor::regions(&bounds).unwrap_or_default();
         let by_id: BTreeMap<ObjectId, Wall> = bounds.iter().copied().collect();
-        let mut regions: Vec<Region> = found
-            .iter()
-            .map(|r| {
-                let chain: Vec<(ObjectId, Wall)> = r
-                    .walls
-                    .iter()
-                    .flatten()
-                    .filter_map(|id| by_id.get(id).map(|w| (*id, *w)))
-                    .collect();
-                let corners =
-                    floor::vertices_of_walls(&chain, Face::Interior, 0.0).unwrap_or_default();
-                let n = corners.len();
-                let edges = (0..n)
-                    .filter_map(|k| {
-                        Some(Edge {
-                            wall: corners[k].edge?.wall,
-                            a: corners[k].point,
-                            b: corners[(k + 1) % n].point,
-                        })
-                    })
-                    .filter(|e| e.length() > 1e-6)
-                    .collect();
-                let polygon: Vec<P> = if n == 0 {
-                    r.polygon.clone()
-                } else {
-                    corners.iter().map(|v| v.point).collect()
-                };
-                Region {
-                    room: None,
-                    area: floor::signed_area(&polygon),
-                    polygon,
-                    edges,
-                }
-            })
-            .collect();
+        let mut regions: Vec<Region> = found.iter().map(|r| closed(r, &by_id)).collect();
         for entry in room::of_storey(snapshot, storey) {
+            if beside.contains(&entry.id) {
+                continue;
+            }
             let Some(at) = floor::smallest_around(&found, entry.room.point) else {
                 continue;
             };
@@ -355,7 +379,21 @@ impl Layout {
                 label: super::label(&entry.room),
                 name: entry.room.name.clone(),
                 point: entry.room.point,
+                home: entry.room.department,
             });
+        }
+        // Departments are dwellings where people live in them.
+        let lived = regions.iter().filter_map(|r| r.room.as_ref()).any(|r| {
+            r.home.is_some()
+                && matches!(
+                    uses::of_name(&r.name),
+                    Some(Use::Living | Use::Bedroom | Use::Kitchen)
+                )
+        });
+        if !lived {
+            for room in regions.iter_mut().filter_map(|r| r.room.as_mut()) {
+                room.home = None;
+            }
         }
         Self {
             storey,
@@ -376,6 +414,22 @@ impl Layout {
             return Err("the shape of the room cannot be read from its walls".to_owned());
         }
         Ok(at)
+    }
+
+    /// Why the wall at an edge stays: a room behind it is of another dwelling, or of all.
+    pub(super) fn border(&self, at: usize, edge: &Edge) -> Option<String> {
+        let home = |k: usize| self.regions[k].room.as_ref().map(|r| &r.home);
+        let own = home(at)?;
+        let other = self
+            .across(at, edge)
+            .into_iter()
+            .filter_map(|a| a.region)
+            .find(|k| home(*k).is_some_and(|h| h != own))?;
+        Some(format!(
+            "{} is not of the same dwelling, and the wall to it moves only with \
+             `from_neighbor_dwelling`",
+            self.regions[other].label()
+        ))
     }
 
     pub(super) fn wall(&self, id: ObjectId) -> Option<&Wall> {

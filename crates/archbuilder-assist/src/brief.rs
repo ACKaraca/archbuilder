@@ -180,16 +180,18 @@ pub struct UnitShare {
     pub share: f64,
 }
 
-/// How the houses of a site stand beside each other.
+/// How the houses of a site stand beside each other, or how one building stands on its plot.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum Attached {
     /// Free on all sides.
     #[default]
     Detached,
-    /// In pairs with a wall in common.
+    /// In pairs with a wall in common; one building: built up to one side border of its plot
+    /// (Turkish: ikiz nizam).
     Twin,
-    /// In rows.
+    /// In rows; one building: between two neighbors, built up to both side borders of its plot
+    /// (Turkish: bitişik nizam).
     Row,
 }
 
@@ -238,11 +240,16 @@ pub struct Brief {
     pub gross_area: Option<f64>,
     /// Dwellings in one building.
     pub units: Option<u32>,
+    /// Whether an apartment block has shops on its ground storey, in the place of the dwellings
+    /// toward the street: each with its own entrance from there, wide shop windows and a toilet.
+    pub shops: Option<bool>,
+    /// How many shops, 1 to 40; without it each of those dwellings makes one.
+    pub shop_count: Option<u32>,
     /// The mix of dwelling sizes.
     pub unit_mix: Vec<UnitShare>,
     /// Buildings of an estate, or houses on a site, 1 to 40.
     pub buildings: Option<u32>,
-    /// How several houses stand beside each other.
+    /// How several houses stand beside each other, or how one building stands on its plot.
     pub attached: Option<Attached>,
     /// How many of the rooms the building is for, 1 to 400: classrooms of a school, guest rooms
     /// of a hotel or a student residence, consulting rooms of a clinic, single offices of an
@@ -269,8 +276,12 @@ pub struct Brief {
     /// The parts added to the bare building: site, structure, services and drawings. All of them
     /// when it is left out; an empty list for none.
     pub parts: Option<Vec<crate::complete::Part>>,
-    /// Extra rooms for buildings designed from a room list.
+    /// Rooms of an office, school, clinic, public building, hotel or student residence. One
+    /// with the name or the use of a usual room takes its place; others are added.
     pub rooms: Vec<RoomWish>,
+    /// Whether `rooms` is the whole room list. Only an entrance hall, corridors, stairs and
+    /// toilets are added then, and the size of the building follows from the rooms.
+    pub only_these_rooms: Option<bool>,
     /// The rule set: `default` or `tr`.
     pub rules: Option<String>,
     /// The language of names on the drawings: `en` or `tr`.
@@ -295,11 +306,17 @@ pub struct FullBrief {
     pub area_asked: bool,
     /// Dwellings in one building.
     pub units: u32,
+    /// Whether the brief gives their number.
+    pub units_asked: bool,
+    /// Whether a block has shops on its ground storey.
+    pub shops: bool,
+    /// How many shops; 0 when it follows from the dwellings they replace.
+    pub shop_count: u32,
     /// The mix of dwelling sizes, with a sum of 1.
     pub unit_mix: Vec<UnitShare>,
     /// The number of buildings.
     pub buildings: u32,
-    /// How several houses stand beside each other.
+    /// How several houses stand beside each other, or how one building stands on its plot.
     pub attached: Attached,
     /// How many of the main rooms the building has; 0 when it follows from the area.
     pub main_rooms: u32,
@@ -325,6 +342,8 @@ pub struct FullBrief {
     pub parts: Vec<crate::complete::Part>,
     /// Extra rooms.
     pub rooms: Vec<RoomWish>,
+    /// Whether `rooms` is the whole room list.
+    pub only_these_rooms: bool,
     /// The rule set.
     pub rules: String,
     /// Whether names are Turkish; English otherwise.
@@ -343,6 +362,18 @@ impl FullBrief {
             turkish: self.turkish,
             site: self.site.map(|s| [s.width, s.depth]),
             buildings: None,
+        }
+    }
+
+    /// At how many sides one building is built up to the border of its plot. For several houses
+    /// the brief says how they stand beside each other.
+    #[must_use]
+    pub fn borders(&self) -> usize {
+        match self.attached {
+            _ if self.buildings > 1 => 0,
+            Attached::Detached => 0,
+            Attached::Twin => 1,
+            Attached::Row => 2,
         }
     }
 
@@ -431,10 +462,40 @@ fn meters_len(n: usize) -> f64 {
     f64::from(u32::try_from(n).unwrap_or(u32::MAX))
 }
 
+/// How many shops the brief asks for, 0 when that is open; `None` without shops.
+fn shops(brief: &Brief, storeys: u32) -> Result<Option<u32>> {
+    let count = brief.shop_count.unwrap_or(1);
+    ranged("shop_count", f64::from(count), 1.0, 40.0)?;
+    if !brief.shops.unwrap_or(brief.shop_count.is_some()) {
+        return Ok(None);
+    }
+    if matches!(
+        brief.building_type,
+        BuildingType::Apartment | BuildingType::Estate
+    ) {
+        // The dwellings stand above them.
+        ranged("storeys", f64::from(storeys), 2.0, 40.0)?;
+    }
+    Ok(Some(brief.shop_count.unwrap_or(0)))
+}
+
+fn is_turkish(brief: &Brief, rules: &Rules) -> Result<bool> {
+    match brief.language.as_deref() {
+        None => Ok(rules.id == "tr"),
+        Some("tr" | "tr-TR") => Ok(true),
+        Some("en" | "en-US") => Ok(false),
+        Some(_) => Err(Error::new(codes::BRIEF_INVALID)
+            .with_arg("field", "language")
+            .with_arg("low", "en")
+            .with_arg("high", "tr")),
+    }
+}
+
 /// Fills every open field from the defaults of the building type.
 ///
 /// # Errors
 /// `ab.assist.brief_invalid` with the field and its range when a value is out of range.
+#[allow(clippy::too_many_lines, reason = "one line per field of the brief")]
 pub fn complete(brief: &Brief, rules: &Rules) -> Result<FullBrief> {
     let kind = brief.building_type;
     let d = defaults(kind);
@@ -444,18 +505,23 @@ pub fn complete(brief: &Brief, rules: &Rules) -> Result<FullBrief> {
     ranged("bedrooms", f64::from(bedrooms), 1.0, 8.0)?;
     let units = brief.units.unwrap_or(d.units);
     ranged("units", f64::from(units), 0.0, 400.0)?;
+    let shops = shops(brief, storeys)?;
     let buildings = brief
         .buildings
         .unwrap_or(if kind == BuildingType::Estate { 4 } else { 1 });
     ranged("buildings", f64::from(buildings), 1.0, 40.0)?;
     let occupants = brief.occupants.unwrap_or(0);
     ranged("occupants", f64::from(occupants), 0.0, 5000.0)?;
+    let only = brief.only_these_rooms.unwrap_or(false) && !brief.rooms.is_empty();
     let mut main_rooms = brief.main_rooms.unwrap_or(0);
     ranged("main_rooms", f64::from(main_rooms), 0.0, 400.0)?;
-    if main_rooms == 0 {
+    if only {
+        main_rooms = 0;
+    } else if main_rooms == 0 {
         main_rooms = occupants.div_ceil(program::people_in_a_room(kind).unwrap_or(u32::MAX));
     }
     let area = match (brief.gross_area, kind) {
+        _ if only && !kind.residential() => program::area_of(kind, &brief.rooms, storeys),
         (Some(a), _) => a,
         (None, BuildingType::House) => 60.0 + 30.0 * f64::from(bedrooms),
         (None, BuildingType::Apartment | BuildingType::Estate) => d.area,
@@ -488,17 +554,7 @@ pub fn complete(brief: &Brief, rules: &Rules) -> Result<FullBrief> {
         )?;
         ranged("rooms.area", wish.area.unwrap_or(20.0), 2.0, 600.0)?;
     }
-    let turkish = match brief.language.as_deref() {
-        None => rules.id == "tr",
-        Some("tr" | "tr-TR") => true,
-        Some("en" | "en-US") => false,
-        Some(_) => {
-            return Err(Error::new(codes::BRIEF_INVALID)
-                .with_arg("field", "language")
-                .with_arg("low", "en")
-                .with_arg("high", "tr"));
-        }
-    };
+    let turkish = is_turkish(brief, rules)?;
     Ok(FullBrief {
         building_type: kind,
         name: brief
@@ -508,8 +564,11 @@ pub fn complete(brief: &Brief, rules: &Rules) -> Result<FullBrief> {
             .unwrap_or_else(|| (if turkish { names.1 } else { names.0 }).to_owned()),
         storeys,
         gross_area: area,
-        area_asked: brief.gross_area.is_some(),
+        area_asked: brief.gross_area.is_some() && !only,
         units: units.max(u32::from(kind.residential())),
+        units_asked: brief.units.is_some(),
+        shops: shops.is_some(),
+        shop_count: shops.unwrap_or(0),
         unit_mix: mix(&brief.unit_mix)?,
         buildings,
         attached: brief.attached.unwrap_or_default(),
@@ -531,6 +590,7 @@ pub fn complete(brief: &Brief, rules: &Rules) -> Result<FullBrief> {
             .filter(|p| brief.parts.as_ref().is_none_or(|parts| parts.contains(p)))
             .collect(),
         rooms: brief.rooms.clone(),
+        only_these_rooms: only,
         rules: rules.id.clone(),
         turkish,
         seed: brief.seed.unwrap_or(1),

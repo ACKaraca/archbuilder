@@ -64,6 +64,8 @@ pub enum Use {
     Archive,
     /// Technical room.
     Technical,
+    /// Shop, entered from the street.
+    Shop,
     /// The lobby in front of a protected stair.
     FireLobby,
     /// The well that brings air into a fire lobby.
@@ -311,6 +313,8 @@ pub struct Metrics {
     pub efficiency: f64,
     /// Dwellings.
     pub units: u32,
+    /// Shops.
+    pub shops: u32,
     /// The mix of dwelling sizes reached.
     pub mix: Vec<UnitShare>,
     /// Rooms.
@@ -348,6 +352,9 @@ pub struct Plan {
     pub fire_door_minutes: f64,
     /// The buildings.
     pub buildings: Vec<BuildingPlan>,
+    /// The border of the plot, when the first building has its place on it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub plot: Option<Rect>,
     /// The figures.
     pub metrics: Metrics,
     /// What the checks found.
@@ -583,6 +590,9 @@ impl BuildingPlan {
             *shaft = rect(*shaft);
         }
         self.court = self.court.map(rect);
+        for blind in &mut self.blind {
+            *blind = side(*blind);
+        }
         let grid = if across_x {
             &mut self.grid_x
         } else {
