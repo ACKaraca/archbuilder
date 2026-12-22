@@ -410,6 +410,11 @@ impl Clause {
         if self.act().is_some() {
             out.dos.clone_from(&self.dos);
             out.adjectives.clone_from(&self.adjectives);
+            // The old size is no part of "delete it".
+            if self.act() == Some(Act::Delete) {
+                out.measures.clear();
+                out.dims.clear();
+            }
         } else if out.act() == Some(Act::Make) {
             // "10 cm daha" after "90 cm yap" is a difference.
             out.dos = vec![Act::Grow];
@@ -434,6 +439,66 @@ impl Clause {
         out.unknown.clone_from(&self.unknown);
         out.lean(rooms);
         out
+    }
+
+    /// Whether the last request is meant, done to the rooms or openings this one names.
+    pub(super) fn repeats(&self) -> bool {
+        // "bu katın aynısını ekle" copies something.
+        let same = |i: &Item| i.is(Lex::Like) && plain(&i.text) == "aynisini";
+        self.has(Lex::Same)
+            || (self.act() == Some(Act::Make)
+                && self.items.iter().any(same)
+                && !self.rooms.is_empty())
+    }
+
+    /// The last request on what this one names; none where that says nothing: a name, two rooms
+    /// that become one.
+    pub(super) fn again(&self, last: &Self) -> Option<Self> {
+        let act = last.act()?;
+        let one = !matches!(act, Act::Rename | Act::Merge | Act::Connect);
+        let named = !self.rooms.is_empty() || !self.named.is_empty();
+        if !one || !named || last.thing(Thing::Name) || last.thing(Thing::Number) {
+            return None;
+        }
+        // "çalışma odasını yatak odası yap": the last room is the new use.
+        let becomes = matches!(act, Act::Make | Act::Change) && last.measures.is_empty();
+        let kept = last.rooms.iter().skip(1).filter(|_| becomes).cloned();
+        let rooms = self.rooms.iter().cloned().chain(kept).collect();
+        let mut out = Self {
+            rooms,
+            storeys: self.storeys.clone(),
+            dwellings: self.dwellings.clone(),
+            named: self.named.clone(),
+            unknown: self.unknown.clone(),
+            without: self.without.clone(),
+            ..last.clone()
+        };
+        if !self.sides.is_empty() {
+            out.sides.clone_from(&self.sides);
+        }
+        out.flags.retain(|f| !matches!(f, Lex::It | Lex::Picked));
+        Some(out)
+    }
+
+    /// Whether it adds one more of what stands in or at a room and does not say where.
+    pub(super) fn one_more(&self) -> bool {
+        let in_a_room = |(t, _): &(Thing, Case)| {
+            matches!(
+                t,
+                Thing::Window | Thing::Door | Thing::Opening | Thing::Balcony | Thing::Furniture
+            )
+        };
+        self.has(Lex::More)
+            && self.act() == Some(Act::Add)
+            && !self.things.is_empty()
+            && self.things.iter().all(in_a_room)
+            && self.storeys.is_empty()
+            && self.dwellings.is_empty()
+    }
+
+    /// Makes the door or window of the request before the target.
+    pub(super) fn same_opening(&mut self) {
+        self.flags.push(Lex::It);
     }
 
     /// The rooms of the request before in place of those it names.

@@ -192,9 +192,28 @@ fn without_a_provider_common_requests_are_read_by_rules() {
     assert_eq!(std::fs::read(&file).unwrap(), before);
     let (exit, report) = ask("çatıyı düz yap", &["--apply"]);
     assert_eq!(exit, Exit::Success, "{report}");
+    let before_kitchen = dir.join("before.archb").to_str().unwrap().to_owned();
+    std::fs::copy(&file, &before_kitchen).unwrap();
     let (_, report) = ask("çatının eğimi kaç derece", &[]);
     let answer = report["outcome"]["answer"].as_str().unwrap();
     assert!(answer.contains("düz"), "{answer}");
+
+    // A request takes back what the one before it applied, in the file as well.
+    let more = ["--prompt", "geri al, eskisi daha iyiydi", "--apply"];
+    let (exit, report) = ask("mutfağı 1 m2 büyüt", &more);
+    assert_eq!(exit, Exit::Success, "{report}");
+    assert!(report["turns"][0]["applied"].is_object(), "{report}");
+    assert_eq!(report["turns"][1]["outcome"]["undone"]["steps"], 1);
+    let (_, grown) = ask("mutfak kaç m2", &[]);
+    let (_, same) = cli(&[
+        "assist",
+        &before_kitchen,
+        "--language",
+        "tr",
+        "--prompt",
+        "mutfak kaç m2",
+    ]);
+    assert_eq!(grown["outcome"]["answer"], same["outcome"]["answer"]);
 
     // No second building beside the one that is to be changed.
     let (exit, report) = ask("Bu evi iki daireye çevir", &["--apply"]);

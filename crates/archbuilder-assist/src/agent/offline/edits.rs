@@ -507,6 +507,14 @@ impl Work<'_, '_> {
         if !scoped {
             self.wide(clause)?;
         }
+        // "it" is the one of the request before.
+        if found.len() > 1 && !all && clause.has(Lex::It) {
+            let last = |f: &ask::Found| self.memory.openings.contains(&f.id);
+            if found.iter().any(last) {
+                found.retain(last);
+                return Ok(found);
+            }
+        }
         // "the window" of a wall with three windows is not one of them.
         if found.len() > 1 && !all && !picked && named.is_empty() {
             let list: Vec<String> = found.iter().take(12).map(|f| f.name.clone()).collect();
