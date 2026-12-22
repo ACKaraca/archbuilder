@@ -237,7 +237,7 @@ pub fn capture(snapshot: &Snapshot, selected: &[ObjectId]) -> Result<Json> {
                 Json::Array(object.values.iter().map(encode).collect()),
                 &key,
             ),
-            types::COLUMN | types::BEAM | types::FOUNDATION => {
+            types::COLUMN | types::BEAM | types::FOUNDATION | types::BEAM_SYSTEM | types::TRUSS => {
                 let mut values = if key == types::FOUNDATION {
                     archbuilder_model::foundation::detached(snapshot, &object)
                         .unwrap_or_else(|| object.values.clone())
@@ -265,22 +265,19 @@ pub fn capture(snapshot: &Snapshot, selected: &[ObjectId]) -> Result<Json> {
                     Json::Array(values.iter().map(encode).collect()),
                     &key,
                 );
-                // The section goes along, for a document that does not have it.
-                let section = object
-                    .values
-                    .get(crate::structural::section_slot(&key))
-                    .and_then(|v| match v {
-                        Some(Value::Reference(s)) => spatial::get(snapshot, *s),
+                // The sections go along, for a document that does not have them.
+                let sections: Vec<Json> = crate::structural::section_slots(&key)
+                    .iter()
+                    .filter_map(|slot| match object.values.get(*slot) {
+                        Some(Some(Value::Reference(s))) => spatial::get(snapshot, *s),
                         _ => None,
-                    });
-                if let Some(section) = section
-                    && let Some(item) = items.last_mut().and_then(Json::as_object_mut)
+                    })
+                    .map(|s| Json::Array(s.values.iter().map(encode).collect()))
+                    .collect();
+                if let Some(item) = items.last_mut().and_then(Json::as_object_mut)
                     && item.get("id").and_then(Json::as_str) == Some(id.to_string().as_str())
                 {
-                    item.insert(
-                        "section".into(),
-                        Json::Array(section.values.iter().map(encode).collect()),
-                    );
+                    item.insert("sections".into(), Json::Array(sections));
                 }
             }
             _ => {}
@@ -651,17 +648,23 @@ pub(crate) fn paste_content(
         if !archbuilder_model::structural::KINDS.contains(&key) {
             continue;
         }
-        let decode_all = |name: &str| -> Vec<Option<Value>> {
-            item.get(name)
-                .and_then(Json::as_array)
+        let decode_all = |json: Option<&Json>| -> Vec<Option<Value>> {
+            json.and_then(Json::as_array)
                 .map(|v| v.iter().map(decode).collect())
                 .unwrap_or_default()
         };
+        let sections: Vec<_> = item
+            .get("sections")
+            .and_then(Json::as_array)
+            .into_iter()
+            .flatten()
+            .map(|s| decode_all(Some(s)))
+            .collect();
         created.push(crate::structural::paste(
             ctx,
             key,
-            &decode_all("values"),
-            &decode_all("section"),
+            &decode_all(item.get("values")),
+            &sections,
             &xf,
             storey,
         )?);
@@ -959,6 +962,16 @@ pub fn outlines(content: &Json) -> Vec<Vec<[f64; 2]>> {
                 } else {
                     f.path
                 });
+            }
+        } else if key == types::TRUSS {
+            if let Some(d) = archbuilder_model::framing::Truss::from_values(&values) {
+                out.push(vec![d.start, d.end]);
+            }
+        } else if key == types::BEAM_SYSTEM {
+            if let Some(d) = archbuilder_model::framing::BeamSystem::from_values(&values) {
+                let mut l = d.points;
+                l.extend(l.first().copied());
+                out.push(l);
             }
         } else if key == types::BEAM {
             if let Some(b) = archbuilder_model::structural::Beam::from_values(&values) {

@@ -293,3 +293,49 @@ fn footings_follow_their_columns_and_walls_and_a_copy_stands_alone() {
         );
     }
 }
+
+#[test]
+fn beam_systems_and_trusses_regenerate_their_members() {
+    let env = Env::new();
+    let system = id(&run(
+        &env,
+        "archbuilder.beam_system.create",
+        json!({"points": [[0.0, 0.0], [6.0, 0.0], [6.0, 4.0], [0.0, 4.0]], "spacing": 1.0}),
+    )["member"]);
+    close(body(&env, system).length, 3.0 * 6.0);
+    let dump = env.dump();
+    run(
+        &env,
+        "archbuilder.property.set",
+        json!({"objects": [system.to_string()], "field": "spacing", "value": 2.0}),
+    );
+    close(body(&env, system).length, 6.0);
+    assert!(env.document.undo().wait().unwrap().value);
+    assert_eq!(env.dump(), dump);
+    let truss = id(&run(
+        &env,
+        "archbuilder.truss.create",
+        json!({"start": [0.0, 8.0], "end": [12.0, 8.0], "height": 1.5}),
+    )["member"]);
+    assert_eq!(body(&env, truss).solids.len(), 21);
+    // Both sections travel with a paste into another document.
+    let content = archbuilder_commands::clip::capture(&env.snapshot(), &[truss, system]).unwrap();
+    let other = Env::new();
+    let storey = spatial::lowest_storey(&other.snapshot()).unwrap().id;
+    run(
+        &other,
+        "archbuilder.clipboard.paste_to_storey",
+        json!({"content": content, "storey": storey.to_string()}),
+    );
+    assert_eq!(spatial::objects(&other.snapshot(), SECTION_TYPE).len(), 2);
+    for bad in [
+        json!({"start": [0.0, 0.0], "end": [0.0, 0.0]}),
+        json!({"start": [0.0, 0.0], "end": [5.0, 0.0], "panels": 1}),
+        json!({"start": [0.0, 0.0], "end": [5.0, 0.0], "kind": "nothing"}),
+    ] {
+        assert!(
+            env.run("archbuilder.truss.create", bad.clone()).is_err(),
+            "{bad}"
+        );
+    }
+}

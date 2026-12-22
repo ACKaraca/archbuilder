@@ -43,6 +43,11 @@ pub const BEAM: &str = "archbuilder.beam";
 /// A foundation: a footing, a strip, a raft, a pile cap or a pile.
 pub const FOUNDATION: &str = "archbuilder.foundation";
 
+/// Parallel beams filling a boundary.
+pub const BEAM_SYSTEM: &str = "archbuilder.beam_system";
+/// A truss between two points.
+pub const TRUSS: &str = "archbuilder.truss";
+
 /// The type key of the plan view of a storey.
 pub const PLAN_VIEW: &str = "archbuilder.plan_view";
 
@@ -240,7 +245,9 @@ pub const TYPE_KEYS: [&str; 6] = [
 
 /// The building elements: what is selected, copied, hidden, moved and deleted as an object of a
 /// storey (doors and windows through their wall). One list, so a new kind is added once.
-pub const ELEMENTS: [&str; 34] = [
+pub const ELEMENTS: [&str; 36] = [
+    BEAM_SYSTEM,
+    TRUSS,
     LINK,
     FOUNDATION,
     COLUMN,
@@ -279,7 +286,9 @@ pub const ELEMENTS: [&str; 34] = [
 
 /// The physical elements: the elements that carry project parameter values in their
 /// `parameters` field (every element but grids and reference planes).
-pub const PARAMETER_HOSTS: [&str; 28] = [
+pub const PARAMETER_HOSTS: [&str; 30] = [
+    BEAM_SYSTEM,
+    TRUSS,
     LINK,
     FOUNDATION,
     COLUMN,
@@ -320,7 +329,9 @@ pub fn is_datum(key: &str) -> bool {
 }
 
 /// The elements a storey owns directly.
-pub const STOREY_ELEMENTS: [&str; 19] = [
+pub const STOREY_ELEMENTS: [&str; 21] = [
+    BEAM_SYSTEM,
+    TRUSS,
     FOUNDATION,
     COLUMN,
     BEAM,
@@ -358,8 +369,10 @@ pub fn is_storey_element(key: &str) -> bool {
 }
 
 /// Every type key of the model, from the root down.
-pub const KEYS: [&str; 73] = [
+pub const KEYS: [&str; 75] = [
     SPACE,
+    BEAM_SYSTEM,
+    TRUSS,
     LINK,
     CIRCUIT,
     FOUNDATION,
@@ -1261,6 +1274,56 @@ pub mod foundation {
     pub const PILE_LENGTH: usize = 16;
     /// The field `pinned`.
     pub const PINNED: usize = 17;
+}
+
+/// Field positions of `archbuilder.beam_system`.
+pub mod beam_system {
+    /// The field `name`.
+    pub const NAME: usize = 0;
+    /// The field `boundary`.
+    pub const BOUNDARY: usize = 1;
+    /// The field `direction`.
+    pub const DIRECTION: usize = 2;
+    /// The field `rule`.
+    pub const RULE: usize = 3;
+    /// The field `spacing`.
+    pub const SPACING: usize = 4;
+    /// The field `count`.
+    pub const COUNT: usize = 5;
+    /// The field `z`.
+    pub const Z: usize = 6;
+    /// The field `section`.
+    pub const SECTION: usize = 7;
+    /// The field `pinned`.
+    pub const PINNED: usize = 8;
+}
+
+/// Field positions of `archbuilder.truss`.
+pub mod truss {
+    /// The field `name`.
+    pub const NAME: usize = 0;
+    /// The field `start_x`.
+    pub const START_X: usize = 1;
+    /// The field `start_y`.
+    pub const START_Y: usize = 2;
+    /// The field `end_x`.
+    pub const END_X: usize = 3;
+    /// The field `end_y`.
+    pub const END_Y: usize = 4;
+    /// The field `z`.
+    pub const Z: usize = 5;
+    /// The field `height`.
+    pub const HEIGHT: usize = 6;
+    /// The field `panels`.
+    pub const PANELS: usize = 7;
+    /// The field `kind`.
+    pub const KIND: usize = 8;
+    /// The field `section`.
+    pub const SECTION: usize = 9;
+    /// The field `web_section`.
+    pub const WEB_SECTION: usize = 10;
+    /// The field `pinned`.
+    pub const PINNED: usize = 11;
 }
 
 /// Field positions of `archbuilder.sheet`.
@@ -2321,6 +2384,8 @@ pub fn register(registry: &mut TypeRegistry) -> Result<()> {
         (COLUMN, crate::structural::column_fields()),
         (BEAM, crate::structural::beam_fields()),
         (FOUNDATION, crate::foundation::fields()),
+        (BEAM_SYSTEM, crate::framing::beam_system_fields()),
+        (TRUSS, crate::framing::truss_fields()),
         (FOREIGN_ELEMENT, foreign_element_fields()),
         (PLAN_VIEW, plan_view_fields()),
         (VIEW_FILTER, view_filter_fields()),
@@ -4435,6 +4500,8 @@ pub fn pinned_slot(key: &str) -> Option<usize> {
         COLUMN => column::PINNED,
         BEAM => beam::PINNED,
         FOUNDATION => foundation::PINNED,
+        BEAM_SYSTEM => beam_system::PINNED,
+        TRUSS => truss::PINNED,
         SEPARATION => separation::PINNED,
         TERRAIN => terrain::PINNED,
         PAD => pad::PINNED,
