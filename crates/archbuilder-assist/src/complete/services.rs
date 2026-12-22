@@ -16,7 +16,7 @@ use archbuilder_model::{network, phase, spatial, structural, types};
 use serde_json::{Value, json};
 
 use self::route::{Obstacles, Spot};
-use super::read::{self, Area, Block, Level, P, dist, inside};
+use super::read::{self, Area, Block, Level, P, dist};
 use super::{Completion, Scene};
 use crate::plan::{Finding, Severity, Use};
 use crate::steps::{Step, reference};
@@ -25,6 +25,8 @@ use crate::steps::{Step, reference};
 const WET_REACH: f64 = 3.5;
 /// How far a radiator may be from its riser.
 const HEAT_REACH: f64 = 9.0;
+/// How far a shaft may be from the middle of a corridor wing before the wing gets its own riser.
+const WING_REACH: f64 = 60.0;
 /// The most devices on a circuit of lights and of sockets.
 const LIGHTS: usize = 12;
 const SOCKETS: usize = 8;
@@ -462,6 +464,9 @@ impl<'p, 'a> Job<'p, 'a> {
         let below = usize::from(z < 0.0 && level > 0);
         let o = self.obstacles.get(level - below)?;
         let from = lead.last()?;
+        // A column the fixture itself stands against does not stop its own pipe.
+        let at = lead.first()?;
+        let o = &o.without([at[0], at[1]]);
         lead.windows(2)
             .all(|w| o.clear(l, [w[0][0], w[0][1]], [w[1][0], w[1][1]], w[0][2]))
             .then(|| o.way(l, [from[0], from[1]], to, z))?
@@ -481,9 +486,14 @@ impl<'p, 'a> Job<'p, 'a> {
         let step = |p: [f64; 3], v: [f64; 2], f: f64| [p[0] + v[0] * f, p[1] + v[1] * f, p[2]];
         let mut leads = vec![vec![at, out], vec![at, step(at, toward, -0.25)]];
         // `toward` is 0.2 m long, so these are jogs of 0.35 and 0.6 m along the wall.
-        for f in [1.75, -1.75, 3.0, -3.0] {
+        for f in [1.75, -1.75, 3.0, -3.0, 4.5, -4.5] {
             let aside = step(at, [-toward[1], toward[0]], f);
             leads.push(vec![at, aside, step(aside, toward, -1.0)]);
+        }
+        // Out from the wall first, where a column stands against it.
+        for f in [1.75, -1.75, 3.0, -3.0, 4.5, -4.5] {
+            let off = step(at, toward, -1.0);
+            leads.push(vec![at, off, step(off, [-toward[1], toward[0]], f)]);
         }
         let mut order: Vec<usize> = (0..stacks.len()).collect();
         order.sort_by(|a, b| {
@@ -619,8 +629,7 @@ impl<'p, 'a> Job<'p, 'a> {
                             && connectors.get(id).is_some_and(|c| {
                                 c.iter().any(|c| {
                                     c.domain == "pipe"
-                                        && inside(
-                                            &r.polygon,
+                                        && r.contains(
                                             self.block.frame.local([c.point[0], c.point[1]]),
                                         )
                                 })
@@ -707,7 +716,11 @@ impl<'p, 'a> Job<'p, 'a> {
                 if !(room.use_.is_habitable() || matches!(room.use_, Use::Bath | Use::Kitchen)) {
                     continue;
                 }
-                for spot in route::under_windows(level, room) {
+                let mut spots = route::under_windows(level, room);
+                if let (Use::Shop, Some(obstacles)) = (room.use_, self.obstacles.get(k)) {
+                    spots = inner_radiators(level, room, obstacles, spots.len());
+                }
+                for spot in spots {
                     if self.obstacles.get(k).is_some_and(|o| o.hits(spot.at, 0.62)) {
                         continue;
                     }
@@ -820,16 +833,8 @@ impl<'p, 'a> Job<'p, 'a> {
         // The height each riser reaches, by place and side.
         let mut reach: BTreeMap<(usize, usize), f64> = BTreeMap::new();
         for (k, level) in self.block.levels.iter().enumerate() {
-            let Some(main) = route::Main::of(level) else {
-                continue;
-            };
-            let place = self.stack(&mut places, k, main.start(), 1.0e4, 0.0);
-            while risers.len() < places.len() {
-                let at = places[risers.len()].at;
-                let pair = [-0.3, 0.3].map(|a| self.upright([at[0] + a, at[1]]).at);
-                risers.push(pair);
-            }
-            let riser = risers[place];
+            let mains = route::Main::of(level);
+            let (group, served) = self.wing_risers(k, &mains, &mut places, &mut risers);
             // terminal, its offset, the main's height, its place across the corridor.
             let sides = [
                 (
@@ -848,10 +853,11 @@ impl<'p, 'a> Job<'p, 'a> {
                 ),
             ];
             for (side, &(family, offset, z, across, system)) in sides.iter().enumerate() {
-                let mut taken = Vec::new();
+                // Where branches, junctions and risers meet each main.
+                let mut taken: Vec<Vec<f64>> = vec![Vec::new(); mains.len()];
                 for room in &level.rooms {
                     let wet = matches!(room.use_, Use::Bath | Use::Wc | Use::Kitchen);
-                    if !(room.use_.is_habitable() || (side == 1 && wet)) {
+                    if !(room.use_.is_habitable() || (side == 1 && wet)) || mains.is_empty() {
                         continue;
                     }
                     let Some(at) = self
@@ -861,49 +867,118 @@ impl<'p, 'a> Job<'p, 'a> {
                     else {
                         continue;
                     };
-                    let tee = main.tee(at, across, &mut taken);
-                    let Some(way) = self.obstacles.get(k).and_then(|o| o.way(level, at, tee, z))
-                    else {
-                        taken.pop();
+                    let Some((i, path, along)) = self.onto(k, &mains, at, z, across, &taken) else {
                         self.add("unconnected", 1);
                         continue;
                     };
-                    let spot = Spot { at, turn: 0.0 };
-                    self.component(family, k, spot, offset);
+                    taken[i].push(along);
+                    self.component(family, k, Spot { at, turn: 0.0 }, offset);
                     self.add("terminal", 1);
-                    let mut path = vec![[at[0], at[1], offset + 0.25]];
-                    path.extend(way.iter().map(|p| [p[0], p[1], z]));
-                    self.run(k, &path, Size::Duct(0.2), system, None);
+                    let mut run = vec![[at[0], at[1], offset + 0.25]];
+                    run.extend(path.iter().map(|p| [p[0], p[1], z]));
+                    self.run(k, &run, Size::Duct(0.2), system, None);
                 }
-                // The main from the first branch to the last, and its link to the riser.
-                if taken.is_empty() {
-                    continue;
-                }
-                let riser_at = riser[side];
-                let tee = main.tee(riser_at, across, &mut taken);
-                let (first, last) = main.ends(&taken, across);
-                self.run(
-                    k,
-                    &[[first[0], first[1], z], [last[0], last[1], z]],
-                    Size::Main(0.4, 0.2),
-                    system,
-                    None,
-                );
-                if let Some(way) = self
-                    .obstacles
-                    .get(k)
-                    .and_then(|o| o.way(level, riser_at, tee, z))
-                {
-                    let path: Vec<[f64; 3]> = way.iter().map(|p| [p[0], p[1], z]).collect();
-                    self.run(k, &path, Size::Main(0.4, 0.2), system, None);
+                // The link of each group of wings to its riser.
+                for (&g, &place) in &served {
+                    if !(0..mains.len()).any(|i| group[i] == g && !taken[i].is_empty()) {
+                        continue;
+                    }
+                    let from = risers[place][side];
+                    let found = self.onto(k, &mains, from, z, across, &taken);
+                    let Some((i, path, along)) = found.filter(|f| group[f.0] == g) else {
+                        self.add("unconnected", 1);
+                        continue;
+                    };
+                    taken[i].push(along);
+                    let run: Vec<[f64; 3]> = path.iter().map(|p| [p[0], p[1], z]).collect();
+                    self.run(k, &run, Size::Main(0.4, 0.2), system, None);
                     let top = reach.entry((place, side)).or_insert(0.0);
                     *top = top.max(level.elevation - ground + z);
-                } else {
-                    self.add("unconnected", 1);
+                }
+                // Mains in use reach to where they meet the next.
+                let used: Vec<bool> = taken.iter().map(|t| !t.is_empty()).collect();
+                for i in 0..mains.len() {
+                    for j in 0..mains.len() {
+                        if used[i]
+                            && used[j]
+                            && let Some(p) = mains[i].meets(&mains[j], across)
+                        {
+                            taken[i].push(p[mains[i].axis]);
+                            taken[j].push(p[mains[j].axis]);
+                        }
+                    }
+                }
+                for (main, taken) in mains.iter().zip(&taken) {
+                    let first = taken.iter().copied().fold(f64::INFINITY, f64::min);
+                    let last = taken.iter().copied().fold(f64::NEG_INFINITY, f64::max);
+                    if last - first > 0.05 {
+                        let (a, b) = (main.point(first, across), main.point(last, across));
+                        let run = [[a[0], a[1], z], [b[0], b[1], z]];
+                        self.run(k, &run, Size::Main(0.4, 0.2), system, None);
+                    }
                 }
             }
         }
         self.air_risers(reach, &risers, [&supply, &exhaust]);
+    }
+
+    /// The group of each corridor wing, those that meet being one, and by group the place of its
+    /// riser.
+    fn wing_risers(
+        &mut self,
+        k: usize,
+        mains: &[route::Main],
+        places: &mut Vec<Stack>,
+        risers: &mut Vec<[P; 2]>,
+    ) -> (Vec<usize>, BTreeMap<usize, usize>) {
+        // Corridor wings that meet share a riser.
+        let mut group: Vec<usize> = (0..mains.len()).collect();
+        for _ in 0..mains.len() {
+            for i in 0..mains.len() {
+                for j in 0..mains.len() {
+                    if mains[i].meets(&mains[j], 0.0).is_some() {
+                        group[i] = group[i].min(group[j]);
+                        group[j] = group[i];
+                    }
+                }
+            }
+        }
+        // By group: the place of its riser.
+        let mut served: BTreeMap<usize, usize> = BTreeMap::new();
+        for (i, main) in mains.iter().enumerate() {
+            if served.contains_key(&group[i]) {
+                continue;
+            }
+            let place = self.stack(places, k, main.centre(), WING_REACH, 0.0);
+            while risers.len() < places.len() {
+                let at = places[risers.len()].at;
+                let pair = [-0.3, 0.3].map(|a| self.upright([at[0] + a, at[1]]).at);
+                risers.push(pair);
+            }
+            served.insert(group[i], place);
+        }
+        (group, served)
+    }
+
+    /// The branch from `p` onto the nearest main it can reach: which main, the path and where
+    /// along the main it ends.
+    fn onto(
+        &self,
+        level: usize,
+        mains: &[route::Main],
+        p: P,
+        z: f64,
+        across: f64,
+        taken: &[Vec<f64>],
+    ) -> Option<(usize, Vec<P>, f64)> {
+        let l = self.block.levels.get(level)?;
+        let o = self.obstacles.get(level)?;
+        let mut order: Vec<usize> = (0..mains.len()).collect();
+        order.sort_by(|a, b| mains[*a].distance(p).total_cmp(&mains[*b].distance(p)));
+        order.into_iter().find_map(|i| {
+            let (path, along) = mains[i].branch(o, l, p, z, across, &taken[i])?;
+            Some((i, path, along))
+        })
     }
 
     /// A panel for each dwelling or storey, lights, switches and sockets in the rooms, and their
@@ -916,23 +991,68 @@ impl<'p, 'a> Job<'p, 'a> {
             let Some(level) = self.block.levels.get(k) else {
                 continue;
             };
-            let mut units: BTreeMap<Option<&str>, Vec<&Area>> = BTreeMap::new();
-            for room in &level.rooms {
+            let mains = route::Main::of(level);
+            // A dwelling or department has its own panel; else each corridor wing has one, so
+            // that no circuit runs from one wing into another.
+            let mut units: BTreeMap<(Option<&str>, usize), Vec<&Area>> = BTreeMap::new();
+            // A corridor round a corner counts as one room for each wing.
+            let pieces: Vec<Area> = level
+                .rooms
+                .iter()
+                .filter(|r| r.use_ == Use::Corridor && mains.len() > 1)
+                .flat_map(|r| {
+                    mains.iter().map(|m| Area {
+                        use_: Use::Corridor,
+                        unit: r.unit.clone(),
+                        polygon: m.outline(),
+                        holes: Vec::new(),
+                    })
+                })
+                .collect();
+            let whole = level
+                .rooms
+                .iter()
+                .filter(|r| r.use_ != Use::Corridor || mains.len() < 2);
+            for room in whole.chain(&pieces) {
                 if !matches!(room.use_, Use::Services | Use::Elevator) {
-                    units.entry(room.unit.as_deref()).or_default().push(room);
+                    let at = route::middle(&room.polygon);
+                    let unit = room.unit.as_deref();
+                    let wing = (0..mains.len())
+                        .filter(|_| unit.is_none())
+                        .min_by(|a, b| mains[*a].distance(at).total_cmp(&mains[*b].distance(at)))
+                        .unwrap_or(0);
+                    units.entry((unit, wing)).or_default().push(room);
                 }
             }
-            for rooms in units.values() {
-                self.unit(k, level, rooms);
+            // Neighbours along the wing share circuits.
+            for ((_, wing), rooms) in &mut units {
+                if let Some(main) = mains.get(*wing) {
+                    let along = |r: &Area| route::middle(&r.polygon)[main.axis];
+                    rooms.sort_by(|a, b| along(a).total_cmp(&along(b)));
+                }
+            }
+            for (n, rooms) in units.values().enumerate() {
+                let mark = format!("P-{}{}.{}", self.letter(), k + 1, n + 1);
+                self.unit(k, level, rooms, mark);
             }
         }
     }
 
-    fn unit(&mut self, k: usize, level: &Level, rooms: &[&Area]) {
+    /// The letter of the building in the marks of its panels, when there are several.
+    fn letter(&self) -> String {
+        let all = spatial::buildings(self.plan.scene.snapshot);
+        let found = all.iter().position(|b| b.id == self.block.id);
+        match found.and_then(|i| u8::try_from(i % 26).ok()) {
+            Some(i) if all.len() > 1 => char::from(b'A' + i).to_string(),
+            _ => String::new(),
+        }
+    }
+
+    fn unit(&mut self, k: usize, level: &Level, rooms: &[&Area], mark: String) {
         let Some(obstacles) = self.obstacles.get(k) else {
             return;
         };
-        let entry = [Use::Hall, Use::Lobby, Use::Corridor]
+        let entry = [Use::Hall, Use::Lobby, Use::Corridor, Use::Shop]
             .iter()
             .find_map(|u| rooms.iter().find(|r| r.use_ == *u))
             .or_else(|| rooms.first());
@@ -944,6 +1064,7 @@ impl<'p, 'a> Job<'p, 'a> {
             return;
         };
         let mut lights = Vec::new();
+        let mut switches = Vec::new();
         let mut sockets = Vec::new();
         let mut kitchen = Vec::new();
         let mut devices: Vec<(&'static str, Spot, f64, u8)> = Vec::new();
@@ -960,6 +1081,7 @@ impl<'p, 'a> Job<'p, 'a> {
                 Use::Living | Use::Kitchen => 4,
                 Use::Bedroom | Use::Office | Use::Consulting | Use::Meeting => 3,
                 Use::Classroom | Use::Laboratory | Use::Library | Use::MultiPurpose => 4,
+                Use::Shop => 6,
                 Use::Stair => 0,
                 _ => 1,
             };
@@ -973,9 +1095,17 @@ impl<'p, 'a> Job<'p, 'a> {
             return;
         }
         let panel = self.component("panel_board", k, panel_spot, 1.2);
+        // The schedules tell the panels apart by their marks.
+        if let Some(step) = self.plan.steps.last_mut()
+            && let Value::Object(params) = &mut step.params
+        {
+            params.insert("name".into(), json!(mark));
+        }
         for (family, spot, offset, group) in devices {
             let made = self.component(family, k, spot, offset);
             match group {
+                // A switch loads nothing: it goes with a luminaire before it.
+                0 if family == "light_switch" => switches.push((lights.len(), made)),
                 0 => lights.push(made),
                 1 => sockets.push(made),
                 _ => kitchen.push(made),
@@ -983,8 +1113,23 @@ impl<'p, 'a> Job<'p, 'a> {
         }
         // A panel has room for some eighty circuits; a large storey puts more on each.
         let all = lights.len() + sockets.len() + kitchen.len();
-        for (list, most) in [(lights, LIGHTS), (sockets, SOCKETS), (kitchen, SOCKETS)] {
-            for chunk in list.chunks(most.max(all / 60)) {
+        for (list, most, with_switches) in [
+            (lights, LIGHTS, true),
+            (sockets, SOCKETS, false),
+            (kitchen, SOCKETS, false),
+        ] {
+            let size = most.max(all / 60);
+            for (n, chunk) in list.chunks(size).enumerate() {
+                let mut chunk = chunk.to_vec();
+                if with_switches {
+                    let last = list.len().div_ceil(size) - 1;
+                    chunk.extend(
+                        switches
+                            .iter()
+                            .filter(|s| (s.0.saturating_sub(1) / size).min(last) == n)
+                            .map(|s| s.1.clone()),
+                    );
+                }
                 self.plan.steps.push(
                     Step::new(
                         "archbuilder.circuit.create",
@@ -996,6 +1141,20 @@ impl<'p, 'a> Job<'p, 'a> {
             }
         }
     }
+}
+
+/// Radiators of a shop, not in front of its windows: up to `most`, along the inner walls.
+fn inner_radiators(level: &Level, room: &Area, obstacles: &Obstacles, most: usize) -> Vec<Spot> {
+    let free = route::wall_spots(level, room, obstacles, 0.16, 1.2);
+    // The places are 0.3 m apart.
+    let most = most.min(free.len() / 5);
+    (0..most)
+        .filter_map(|i| free.get((2 * i + 1) * free.len() / (2 * most)))
+        .map(|s| Spot {
+            turn: s.turn + std::f64::consts::PI,
+            ..*s
+        })
+        .collect()
 }
 
 /// The path without pieces too short to sweep and without turning back on itself; the ends

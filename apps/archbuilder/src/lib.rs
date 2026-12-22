@@ -1309,6 +1309,7 @@ pub fn config(seed: u64) -> Result<ShellConfig> {
                         language,
                         &|id| room_view::shared().is_hidden(id),
                     ));
+                    out.extend(annotation_view::service_labels(&snapshot, view));
                     out.extend(annotation_view::overlays(
                         &snapshot,
                         view,

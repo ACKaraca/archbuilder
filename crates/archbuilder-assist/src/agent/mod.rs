@@ -15,6 +15,7 @@ pub mod query;
 pub mod sentence;
 pub mod texts;
 pub mod tools;
+mod walk;
 pub mod work;
 
 use std::collections::BTreeMap;
@@ -364,6 +365,7 @@ fn toolbox<'a>(
         design: None,
         steps,
         finished: None,
+        across_dwellings: false,
     })
 }
 

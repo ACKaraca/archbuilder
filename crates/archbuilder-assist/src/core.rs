@@ -14,7 +14,7 @@ const LOBBY: Mm = 1500;
 /// The width of the well that brings air into a fire lobby.
 const AIR: Mm = 800;
 /// The width of the way to the building services beside the elevators: their doors may be neither
-/// in a protected stair nor in its lobby.
+/// beside the flights of a stair, nor in a protected stair, nor in its lobby.
 const PASSAGE: Mm = 1200;
 
 /// The width of the doors that withstand fire.
@@ -78,7 +78,8 @@ pub struct Core {
 }
 
 impl Core {
-    /// A core for a storey height, with flights `width` wide and a landing inside the stair cell.
+    /// A core for a storey height, with flights `width` wide and a `landing` inside the stair cell, where the
+    /// stair arrives: as deep as a flight is wide, or 0 when the floor in front serves as one.
     #[must_use]
     pub fn new(brief: &FullBrief, rules: &Rules, width: Mm, landing: Mm, elevators: Mm) -> Self {
         let riser = if elevators > 0 {
@@ -141,7 +142,8 @@ impl Core {
             fire_elevator: needs.elevator && lobby > 0 && self.elevators > 0,
             ..self
         };
-        if core.protected && core.elevators > 0 && !core.behind(depth) {
+        // The room behind the elevators begins beside the flights, so its door cannot be there.
+        if core.elevators > 0 && !core.behind(depth) {
             core.passage = PASSAGE;
         }
         if core.fire_elevator {
@@ -279,6 +281,8 @@ impl Core {
                 None,
                 None,
             );
+            // Without the way beside the elevators there is a hall in front of the stair, or its
+            // landing is as deep as they are.
             let from = if self.behind(depth) { front } else { stair };
             let near = if axes.facade.upward() {
                 At::Low

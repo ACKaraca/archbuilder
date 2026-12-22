@@ -739,17 +739,42 @@ impl Emitter<'_> {
         let (_, clear_lo, clear_hi) = clear.side(side);
         let (lo, hi) = (lo.max(clear_lo), hi.min(clear_hi));
         let (fixed, _, _) = cell.rect.side(side);
-        let Some(spec) = window_spec(cell, storey.height, side, hi - lo) else {
+        let front = storey.shop_front(cell, side);
+        let mut door = false;
+        let spec = if front {
+            door = f.taken.iter().zip(&f.runs).any(|(taken, run)| {
+                run.vertical() == side.vertical()
+                    && run.span().0 == fixed
+                    && taken.iter().any(|(a, b)| *a < hi && *b > lo)
+            });
+            shop_window(storey.height, hi - lo, door)
+        } else {
+            window_spec(cell, storey.height, side, hi - lo)
+        };
+        let Some(spec) = spec else {
             return;
         };
-        let (width, height, sill) = (spec.width, spec.height, spec.sill);
+        let (height, sill) = (spec.height, spec.sill);
+        // Beside the entrance a shop window is as wide as there is room for.
+        let widths: Vec<Mm> = SHOP_WINDOWS
+            .into_iter()
+            .filter(|w| front && *w < spec.width)
+            .collect();
         for i in 0..spec.count {
-            let from = lo + (hi - lo) * i / spec.count;
-            let to = lo + (hi - lo) * (i + 1) / spec.count;
+            // Beside a shop door: in the widest part that is left.
+            let (part, parts) = if door { (0, 1) } else { (i, spec.count) };
+            let from = lo + (hi - lo) * part / parts;
+            let to = lo + (hi - lo) * (part + 1) / parts;
             for wall in walls::on_line(&f.runs, side.vertical(), fixed, from, to) {
                 let taken = f.taken.get(wall).map_or(&[][..], Vec::as_slice);
-                let at = At::Near((from + to) / 2);
-                let Some(at) = walls::place(&f.runs, wall, (from, to), width, at, taken) else {
+                let at = if door {
+                    At::Middle
+                } else {
+                    At::Near((from + to) / 2)
+                };
+                let place = |w: Mm| walls::place(&f.runs, wall, (from, to), w, at, taken);
+                let seat = std::iter::once(spec.width).chain(widths.iter().copied());
+                let Some((width, at)) = seat.into_iter().find_map(|w| Some((w, place(w)?))) else {
                     continue;
                 };
                 let Some(run) = f.runs.get(wall).copied() else {
@@ -1050,11 +1075,14 @@ impl Emitter<'_> {
             if let (Some(unit), true, Some(map)) =
                 (cell.unit, self.plan.brief.units > 1, params.as_object_mut())
             {
+                let mut cells = storey.cells.iter();
+                let shop = cells.find(|c| c.unit == Some(unit) && c.use_ == Use::Shop);
                 let label = self.plan.brief.text("Apartment", "Daire");
-                map.insert(
-                    "department".into(),
-                    json!(names::numbered(label, unit as usize + 1)),
+                let label = shop.map_or_else(
+                    || names::numbered(label, unit as usize + 1),
+                    |shop| shop.name.clone(),
                 );
+                map.insert("department".into(), json!(label));
             }
             self.push("archbuilder.room.place", params);
         }
@@ -1209,6 +1237,32 @@ struct WindowSpec {
     height: Mm,
     sill: Mm,
     operation: &'static str,
+}
+
+/// The widths of shop windows.
+const SHOP_WINDOWS: [Mm; 7] = [3000, 2700, 2400, 2100, 1800, 1500, 1200];
+
+/// The windows of a shop toward the street, from a low sill to under the ceiling: on both sides
+/// of a `door`, else as wide as can be.
+fn shop_window(storey: Mm, length: Mm, door: bool) -> Option<WindowSpec> {
+    let sill = 300;
+    let count = if door {
+        2
+    } else {
+        1.max((length + 1600) / 3300)
+    };
+    let most = if door {
+        length - 2200
+    } else {
+        length / count - 200
+    };
+    Some(WindowSpec {
+        count,
+        width: SHOP_WINDOWS.into_iter().find(|w| *w <= most)?,
+        height: storey - LINTEL - sill,
+        sill,
+        operation: "fixed",
+    })
 }
 
 /// Windows by the use of the room and the clear length of the facade; `None` for a room or a

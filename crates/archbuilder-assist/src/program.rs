@@ -8,7 +8,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use arc_base::{Error, Result};
 
-use crate::brief::{BuildingType, FullBrief, Shape, StoreyWish};
+use crate::brief::{BuildingType, FullBrief, RoomWish, Shape, StoreyWish};
 use crate::check::{corridor_rule, dead_end, egress_rules, load_rule, longest_way};
 use crate::core::Core;
 use crate::error::codes;
@@ -509,6 +509,30 @@ fn whole_number(n: usize) -> f64 {
 /// The widths of the toilets beside the stair, the same on every storey.
 fn toilets(brief: &FullBrief) -> Vec<Bay> {
     let t = |en, tr| brief.text(en, tr);
+    if is_small(brief) {
+        let asked = wishes(brief).into_iter().filter(|w| w.use_ == Use::Wc);
+        let asked: Vec<Bay> = asked
+            .flat_map(|w| {
+                // A row is so deep that a toilet is no wider than its door and basin need.
+                let name = w.name.to_lowercase();
+                let wide = ["accessible", "engelli"].iter().any(|a| name.contains(a));
+                let width = match w.area {
+                    a if a > 12.0 => 2600,
+                    _ if wide => 2000,
+                    _ => 1500,
+                };
+                std::iter::repeat_n(Bay::fixed(Use::Wc, &w.name, width), w.count)
+            })
+            .take(6)
+            .collect();
+        if !asked.is_empty() {
+            return asked;
+        }
+        return vec![
+            Bay::fixed(Use::Wc, "WC", 1500),
+            Bay::fixed(Use::Wc, t("Accessible WC", "Engelli WC"), 2000),
+        ];
+    }
     let mut bays = vec![
         Bay::fixed(Use::Wc, t("WC women", "WC kadın"), 2600),
         Bay::fixed(Use::Wc, t("WC men", "WC erkek"), 2600),
@@ -810,10 +834,20 @@ fn arrange(
             || storeys > 1,
     ) + i64::from(count >= 6.0 && brief.gross_area > 5000.0);
     let stair = program.stair.max(rules.mm("stair.min_width.public"));
-    let core = (storeys > 1).then(|| Core::new(brief, rules, stair, 900, elevators));
-    let deep = |c: &Core| (c.lobby + c.stair.cell_depth).max(program.band);
+    let core = (storeys > 1).then(|| Core::new(brief, rules, stair, stair, elevators));
+    // Small rooms in a deep row would be corridors themselves.
+    let shallow = if is_small(brief) {
+        let list = room_list(brief, brief.gross_area * program.efficiency, storeys);
+        let count: usize = list.iter().map(|e| e.count).sum();
+        let sum: f64 = list.iter().map(|e| e.area * whole_number(e.count)).sum();
+        let side = mm((sum / whole_number(count.max(1))).sqrt() * 1.1) + EXTERIOR;
+        round_up(side, 100).clamp(4500, program.band)
+    } else {
+        program.band
+    };
+    let deep = |c: &Core| (c.lobby + c.stair.cell_depth).max(shallow);
     let core = core.map(|c| c.guarded(brief, rules, storeys, (deep(&c), true)));
-    let band = core.as_ref().map_or(program.band, deep);
+    let band = core.as_ref().map_or(shallow, deep);
     let width = program
         .corridor
         .max(rules.mm(corridor_rule(brief.building_type)));
@@ -955,30 +989,86 @@ impl Frame {
     }
 }
 
-/// The rooms of every storey, without the toilets.
-fn share_out(brief: &FullBrief, frame: &Frame, storeys: usize) -> Vec<Vec<Bay>> {
-    let program = frame.program;
-    let rooms = brief.gross_area * program.efficiency;
-    let mut lists: Vec<Vec<Bay>> = vec![Vec::new(); storeys];
-    let mut loose: Vec<(Bay, bool)> = Vec::new();
-    let wishes = brief.rooms.iter().map(|wish| {
-        let name = wish.name.clone();
-        let name = name.unwrap_or_else(|| brief.text("Room", "Mahal").to_owned());
-        let count = usize::try_from(wish.count.unwrap_or(1)).unwrap_or(1);
-        (
-            wish.use_,
-            name,
-            wish.storey,
-            count,
-            wish.area.unwrap_or(20.0),
-        )
-    });
-    let lines = program.lines.iter().map(|l| {
-        let shared = |share: f64| whole(share * rooms / l.area);
+/// Rooms of a kind that a building gets.
+struct Entry {
+    use_: Use,
+    name: String,
+    storey: StoreyWish,
+    count: usize,
+    /// The area of one, m².
+    area: f64,
+}
+
+/// The rooms the brief names. One without a name is called as the list of the type calls it.
+fn wishes(brief: &FullBrief) -> Vec<Entry> {
+    let lines = program(brief.building_type).lines;
+    let entry = |wish: &RoomWish| {
+        let same = |l: &&Line| match &wish.name {
+            Some(name) => is_called(l, name),
+            None => l.use_ == wish.use_,
+        };
+        let line = lines.iter().find(same);
+        let usual = line.map_or(brief.text("Room", "Mahal"), |l| {
+            brief.text(l.name.0, l.name.1)
+        });
+        Entry {
+            use_: wish.use_,
+            name: wish.name.clone().unwrap_or_else(|| usual.to_owned()),
+            storey: match (wish.storey, line) {
+                (Any, Some(l)) if l.storey != Upper => l.storey,
+                (storey, _) => storey,
+            },
+            count: usize::try_from(wish.count.unwrap_or(1)).unwrap_or(1),
+            area: wish.area.unwrap_or_else(|| {
+                let like = lines.iter().find(|l| l.use_ == wish.use_);
+                line.or(like).map_or(20.0, |l| l.area)
+            }),
+        }
+    };
+    brief.rooms.iter().map(entry).collect()
+}
+
+fn is_called(line: &Line, name: &str) -> bool {
+    let name = name.trim().to_lowercase();
+    [line.name.0, line.name.1]
+        .iter()
+        .any(|n| n.to_lowercase() == name)
+}
+
+/// Whether a wish stands for a usual room: one of that name, or of a kind there is one of.
+fn takes_the_place(wish: &Entry, line: &Line) -> bool {
+    let once = matches!(
+        wish.use_,
+        Use::Lobby | Use::MultiPurpose | Use::Library | Use::Waiting | Use::OpenOffice
+    );
+    let kitchen = wish.use_ == Use::Kitchen && line.name.0.to_lowercase().contains("kitchen");
+    is_called(line, &wish.name) || kitchen || (once && wish.use_ == line.use_)
+}
+
+/// The room list of a building with `rooms` m² of rooms: the usual one with the wishes in the
+/// place of what they name, or the wishes alone. Toilets have their own place.
+fn room_list(brief: &FullBrief, rooms: f64, storeys: usize) -> Vec<Entry> {
+    let wishes = wishes(brief);
+    let kind = brief.building_type;
+    let small = is_small(brief);
+    let halls = if small {
+        (rooms / 1800.0).sqrt().clamp(0.25, 1.0)
+    } else {
+        hall_size(rooms)
+    };
+    let mut list = Vec::new();
+    // What a small building does without: the special rooms, once they take too much of it.
+    let mut fixed = 0.0;
+    for l in program(kind).lines {
+        let taken = |w: &Entry| takes_the_place(w, l);
+        if wishes.iter().any(taken) || (brief.only_these_rooms && l.use_ != Use::Lobby) {
+            continue;
+        }
+        let main = is_main(kind, l);
         let count = match l.count {
-            _ if brief.main_rooms > 0 && is_main(brief.building_type, l) => {
+            _ if brief.main_rooms > 0 && main => {
                 // Above the ground storey of a hotel one stands in the place of the toilets.
-                let beside = match brief.building_type {
+                let beside = match kind {
                     BuildingType::Hotel => storeys.saturating_sub(1),
                     _ => 0,
                 };
@@ -986,17 +1076,56 @@ fn share_out(brief: &FullBrief, frame: &Frame, storeys: usize) -> Vec<Vec<Bay>> 
                 all.saturating_sub(beside)
             }
             Count::Fixed(n) => n,
-            Count::Share(share) => shared(share),
+            Count::Share(share) if small && !main && share * rooms < l.area * 0.7 => 0,
+            Count::Share(share) => whole(share * rooms / l.area),
         };
-        let name = brief.text(l.name.0, l.name.1).to_owned();
         let hall = l.area > 40.0 && matches!(l.count, Count::Fixed(_));
-        let area = l.area * if hall { hall_size(rooms) } else { 1.0 };
-        (l.use_, name, l.storey, count, area)
-    });
-    for (use_, name, storey, count, area) in lines.chain(wishes) {
-        for _ in 0..count {
-            let bay = frame.bay(use_, &name, area);
-            match storey {
+        let area = l.area * if hall { halls } else { 1.0 };
+        if small && !main && matches!(l.count, Count::Fixed(_)) {
+            if l.use_ != Use::Lobby && fixed + area > 0.4 * rooms {
+                continue;
+            }
+            fixed += area;
+        }
+        list.push(Entry {
+            use_: l.use_,
+            name: brief.text(l.name.0, l.name.1).to_owned(),
+            storey: l.storey,
+            count,
+            area,
+        });
+    }
+    list.extend(wishes.into_iter().filter(|w| w.use_ != Use::Wc));
+    list
+}
+
+/// Whether the usual special rooms would take most of the area that was asked for.
+fn is_small(brief: &FullBrief) -> bool {
+    brief.only_these_rooms || (brief.area_asked && brief.gross_area < 400.0)
+}
+
+/// The gross area, m², of a building with these rooms alone.
+#[must_use]
+pub fn area_of(kind: BuildingType, rooms: &[RoomWish], storeys: u32) -> f64 {
+    let sum: f64 = rooms
+        .iter()
+        .map(|r| {
+            let times = if r.storey == All { storeys } else { 1 };
+            r.area.unwrap_or(20.0) * f64::from(r.count.unwrap_or(1)) * f64::from(times)
+        })
+        .sum();
+    (sum + 12.0) / program(kind).efficiency
+}
+
+/// The rooms of every storey, without the toilets.
+fn share_out(brief: &FullBrief, frame: &Frame, storeys: usize) -> Vec<Vec<Bay>> {
+    let rooms = brief.gross_area * frame.program.efficiency;
+    let mut lists: Vec<Vec<Bay>> = vec![Vec::new(); storeys];
+    let mut loose: Vec<(Bay, bool)> = Vec::new();
+    for entry in room_list(brief, rooms, storeys) {
+        for _ in 0..entry.count {
+            let bay = frame.bay(entry.use_, &entry.name, entry.area);
+            match entry.storey {
                 StoreyWish::Ground => lists
                     .first_mut()
                     .into_iter()
@@ -1056,11 +1185,16 @@ fn rows(
         rows.get_mut(pick)?.push(bay.clone());
         *left.get_mut(pick)? -= bay.want;
     }
-    let spare = f.program.spare.get(usize::from(!ground))?;
+    let spare = if is_small(brief) {
+        &[]
+    } else {
+        *f.program.spare.get(usize::from(!ground))?
+    };
     // More of the main rooms, when their number is open.
     let more = f.program.lines.iter().find(|l| {
         let there = l.storey != Upper || !ground || g.shape != Shape::Bar;
-        brief.main_rooms == 0 && there && is_main(brief.building_type, l)
+        let open = brief.main_rooms == 0 && !brief.only_these_rooms;
+        open && there && is_main(brief.building_type, l)
     });
     let mut out: Rows = vec![Vec::new(); rows.len()];
     for ((row, &(_, length)), done) in rows.iter_mut().zip(&g.free).zip(&mut out) {

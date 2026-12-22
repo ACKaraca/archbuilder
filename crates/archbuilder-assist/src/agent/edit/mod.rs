@@ -9,8 +9,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use arc_base::ObjectId;
 use arc_command::Invocation;
 use arc_doc::Snapshot;
-use archbuilder_model::plan::DISCIPLINE_VIEW;
-use archbuilder_model::{room, spatial, types, view_settings};
+use archbuilder_model::{room, spatial, types};
 use serde::Serialize;
 use serde_json::{Map, Value, json};
 
@@ -34,6 +33,7 @@ mod rooms;
 mod slide;
 mod stairs;
 mod storeys;
+mod swap;
 pub(super) mod uses;
 mod walls;
 
@@ -80,12 +80,16 @@ struct Size {
     /// The smaller side of the rectangle around it.
     width: f64,
     storey: ObjectId,
+    home: Option<String>,
 }
 
 /// What an answer says about a room.
 #[derive(Serialize)]
 struct Changed {
     room: String,
+    /// The dwelling, or the department.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    dwelling: Option<String>,
     id: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     area_before: Option<f64>,
@@ -132,6 +136,7 @@ fn sizes(snapshot: &Snapshot) -> BTreeMap<ObjectId, Size> {
                     area: entry.area().unwrap_or(0.0),
                     width: x.min(y),
                     storey: storey.id,
+                    home: entry.room.department.clone(),
                 },
             );
         }
@@ -147,6 +152,7 @@ impl Toolbox<'_> {
             Err(reason) => return Some(Err(reason)),
         };
         let input = &input;
+        self.across_dwellings = input["from_neighbor_dwelling"] == json!(true);
         Some(match name {
             "storey_plan" => self.storey_plan(input),
             "resize_room" => self.resize_room(input),
@@ -171,7 +177,19 @@ impl Toolbox<'_> {
     }
 
     /// Runs a command of an edit.
-    fn act(&mut self, command: &str, params: Value) -> Result<Value, String> {
+    fn act(&mut self, command: &str, mut params: Value) -> Result<Value, String> {
+        let key = match command {
+            "archbuilder.door.place" => types::DOOR,
+            "archbuilder.window.place" => types::WINDOW,
+            _ => return self.act_on(command, params, Vec::new()),
+        };
+        // It gets the next mark of its storey.
+        if params.get("name").is_none()
+            && let Ok(wall) = id_of(&params, "wall")
+            && let Some(mark) = orphans::next_mark(&self.workspace.snapshot(), wall, key)
+        {
+            params["name"] = json!(mark);
+        }
         self.act_on(command, params, Vec::new())
     }
 
@@ -235,7 +253,7 @@ impl Toolbox<'_> {
         let mut old = sizes(&base);
         let mut answer = self.attempt(|t| {
             let mut answer = work(t)?;
-            t.hide_new(&base)?;
+            t.tag_new(&base)?;
             let dropped = t.drop_orphans(&base);
             if dropped > 0 {
                 answer.insert(
@@ -260,6 +278,10 @@ impl Toolbox<'_> {
             }
             Ok(answer)
         })?;
+        let furniture = self.furnished(&base);
+        if !furniture.is_empty() {
+            answer.insert("furniture".into(), json!(furniture));
+        }
         let after = self.workspace.snapshot();
         let mut new = sizes(&after);
         // The rooms of a storey that is new or gone say nothing by themselves.
@@ -300,29 +322,6 @@ impl Toolbox<'_> {
         Ok(Value::Object(answer))
     }
 
-    /// Keeps new furniture out of the structural and services plans, as the old is.
-    fn hide_new(&mut self, base: &Snapshot) -> Result<(), String> {
-        let now = self.workspace.snapshot();
-        for view in spatial::objects(&now, types::PLAN_VIEW) {
-            let Some(storey) = view.header.owner else {
-                continue;
-            };
-            if view_settings::of_view(&now, view.id, DISCIPLINE_VIEW).is_none() {
-                continue;
-            }
-            let new: Vec<ObjectId> = spatial::children(&now, types::COMPONENT, storey)
-                .iter()
-                .map(|o| o.id)
-                .filter(|id| spatial::get(base, *id).is_none())
-                .collect();
-            if !new.is_empty() {
-                let params = json!({ "view": view.id.to_string(), "objects": ids(&new) });
-                self.act("archbuilder.view.hide_elements", params)?;
-            }
-        }
-        Ok(())
-    }
-
     /// The rooms whose size changed, and those that are now smaller than the rule set wants.
     fn compare(
         &self,
@@ -344,6 +343,7 @@ impl Toolbox<'_> {
             };
             rooms.push(Changed {
                 room: shown.label.clone(),
+                dwelling: shown.home.clone(),
                 id: id.to_string(),
                 area_before: before.map(|s| round(s.area)),
                 area_after: after.map(|s| round(s.area)),
@@ -377,7 +377,18 @@ impl Toolbox<'_> {
     }
 
     fn turkish(&self) -> bool {
-        self.language.starts_with("tr")
+        // As the rooms are named; the person can ask in another language.
+        let snapshot = self.workspace.snapshot();
+        let names = spatial::objects(&snapshot, types::ROOM);
+        names
+            .iter()
+            .filter_map(|o| types::text(&o.values, 0))
+            .find_map(|name| {
+                let use_ = uses::of_name(name)?;
+                let is = |turkish| name.starts_with(uses::name(use_, turkish));
+                (is(true) != is(false)).then(|| is(true))
+            })
+            .unwrap_or_else(|| self.language.starts_with("tr"))
     }
 
     /// The rooms and walls of a storey as they are now.

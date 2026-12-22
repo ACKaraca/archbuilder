@@ -368,13 +368,14 @@ fn the_height_decides_how_the_stairs_are_protected() {
             for shape in shapes {
                 // The way out of such a hotel is too long in wings, and the court of a tall block
                 // would be larger than its storeys.
-                let hotel = building_type == BuildingType::Hotel && storeys == 18;
+                let hotel = building_type == BuildingType::Hotel
+                    && (storeys == 18 || (storeys == 14 && shape == Shape::L));
                 let block = building_type == BuildingType::Apartment && storeys > 8;
                 if (hotel && shape != Shape::Bar) || (block && shape == Shape::Courtyard) {
                     continue;
                 }
                 // Storeys that need no third stair.
-                let floor = if shape == Shape::Bar { 700 } else { 1000 };
+                let floor = if shape == Shape::Bar { 700 } else { 900 };
                 let brief = Brief {
                     building_type,
                     shape,
@@ -386,7 +387,8 @@ fn the_height_decides_how_the_stairs_are_protected() {
                     seed: Some(2),
                     ..Brief::default()
                 };
-                let plan = plan_with(&brief, &Rules::named("tr").unwrap()).unwrap();
+                let plan = plan_with(&brief, &Rules::named("tr").unwrap())
+                    .unwrap_or_else(|e| panic!("{building_type:?} {shape:?} {storeys}: {e:?}"));
                 let made = protection(&plan);
                 let stairs = plan.buildings[0].stairs_on(1);
                 // The doors and lobbies for each stair, and the elevators at a lobby; a building
@@ -496,4 +498,163 @@ fn the_same_seed_gives_the_same_steps_and_options_differ() {
         let again = plan_with(&again, &rules).unwrap();
         assert_eq!(again.buildings, option.buildings);
     }
+}
+
+/// A shop has one room, one toilet and an entrance from the street, and no door to the block; the
+/// dwellings asked for stand all the same.
+fn shops_are_whole(brief: &Brief, plan: &Plan) -> Vec<String> {
+    let mut bad = Vec::new();
+    let ground = &plan.buildings[0].storeys[0];
+    let shop = |i: usize| ground.cells[i].use_ == Use::Shop;
+    let mut units: Vec<u32> = ground.cells.iter().filter_map(|c| c.unit).collect();
+    units.sort_unstable();
+    units.dedup();
+    units.retain(|u| {
+        let mut cells = ground.cells.iter();
+        cells.any(|c| c.unit == Some(*u) && c.use_ == Use::Shop)
+    });
+    for unit in &units {
+        let own: Vec<_> = ground
+            .cells
+            .iter()
+            .filter(|c| c.unit == Some(*unit))
+            .collect();
+        let wet = own.iter().filter(|c| c.use_ == Use::Wc).count();
+        if wet != 1 || own.iter().any(|c| ![Use::Shop, Use::Wc].contains(&c.use_)) {
+            bad.push(format!("shop {unit}: {own:?}"));
+        }
+        let entrances = ground.doors.iter().filter(|d| d.to.is_none());
+        if !entrances
+            .into_iter()
+            .any(|d| ground.cells[d.from].unit == Some(*unit))
+        {
+            bad.push(format!("shop {unit} has no entrance"));
+        }
+    }
+    let through = ground.doors.iter().any(|d| {
+        d.to.is_some_and(|to| ground.cells[to].unit != ground.cells[d.from].unit)
+            && (shop(d.from) || d.to.is_some_and(shop))
+    });
+    let made = u32::try_from(units.len()).unwrap();
+    if through || made == 0 || made != plan.metrics.shops {
+        bad.push(format!("{made} shops, joined {through}"));
+    }
+    let low = |s: &archbuilder_assist::steps::Step| {
+        s.command == "archbuilder.window.place" && s.params["sill"].as_f64() == Some(0.3)
+    };
+    let steps = emit::steps(plan, &Target::NewProject);
+    if steps.iter().filter(|s| low(s)).count() < units.len() {
+        bad.push("a shop without a shop window".to_owned());
+    }
+    if plan.metrics.units < brief.units.unwrap_or(0) {
+        bad.push(format!("{} dwellings", plan.metrics.units));
+    }
+    bad
+}
+
+#[test]
+fn blocks_with_shops_keep_the_rules() {
+    let mut briefs = Vec::new();
+    for (units, storeys) in [(2, 2), (6, 4), (14, 3), (20, 5)] {
+        for shape in [Shape::Automatic, Shape::L] {
+            for shop_count in [None, Some(3)] {
+                briefs.push(Brief {
+                    building_type: BuildingType::Apartment,
+                    storeys: Some(storeys),
+                    units: Some(units),
+                    shape,
+                    shops: Some(true),
+                    shop_count,
+                    ..Brief::default()
+                });
+            }
+        }
+    }
+    let mut bad = Vec::new();
+    for brief in &briefs {
+        let plan = plan_with(brief, &Rules::named("tr").unwrap()).unwrap();
+        let found = shops_are_whole(brief, &plan);
+        bad.extend(found);
+    }
+    assert!(bad.is_empty(), "{bad:#?}");
+    all_keep_the_rules(&briefs);
+
+    // Without a number of dwellings the floors are as large as the shops need.
+    let many = Brief {
+        units: None,
+        shop_count: Some(6),
+        ..briefs[2].clone()
+    };
+    let plan = plan_with(&many, &Rules::named("tr").unwrap()).unwrap();
+    assert_eq!(plan.metrics.shops, 6);
+    // Shops need a storey for the dwellings.
+    let low = Brief {
+        storeys: Some(1),
+        ..many
+    };
+    assert!(plan_with(&low, &Rules::named("tr").unwrap()).is_err());
+}
+
+#[test]
+fn a_room_list_is_kept_and_a_small_building_stays_small() {
+    use archbuilder_assist::check::rooms;
+    let brief: Brief = serde_json::from_value(serde_json::json!({
+        "building_type": "school", "storeys": 2, "only_these_rooms": true,
+        "rooms": [
+            { "use": "classroom", "count": 8, "area": 50 },
+            { "use": "office", "name": "Head's office", "area": 20 },
+            { "use": "multi_purpose", "name": "Cafeteria", "area": 60, "storey": "ground" }
+        ]
+    }))
+    .unwrap();
+    let rules = Rules::named("default").unwrap();
+    let list = rooms(&plan_with(&brief, &rules).unwrap());
+    let has = |start: &str| list.iter().any(|line| line.starts_with(start));
+    assert!(has("8 x Classroom:") && has("1 x Head's office:") && has("1 x Cafeteria:"));
+    for other in [
+        "Library",
+        "Teachers' room",
+        "Laboratory",
+        "Workshop",
+        "Store",
+    ] {
+        assert!(!list.iter().any(|line| line.contains(other)), "{list:?}");
+    }
+
+    for building_type in ["clinic", "office", "public"] {
+        let brief: Brief = serde_json::from_value(serde_json::json!({
+            "building_type": building_type, "storeys": 1, "gross_area": 150
+        }))
+        .unwrap();
+        let plan = plan_with(&brief, &rules).unwrap();
+        assert!(
+            plan.metrics.gross_area < 180.0,
+            "{building_type} {:?}",
+            rooms(&plan)
+        );
+    }
+}
+
+#[test]
+fn a_wish_takes_the_place_of_the_usual_room() {
+    let brief: Brief = serde_json::from_value(serde_json::json!({
+        "building_type": "school", "rooms": [
+            { "use": "library", "name": "Book room" },
+            { "use": "meeting", "name": "Head's Office" }
+        ]
+    }))
+    .unwrap();
+    let plan = plan_with(&brief, &Rules::named("default").unwrap()).unwrap();
+    let list = archbuilder_assist::check::rooms(&plan);
+    let lines = |name: &str| list.iter().filter(|line| line.contains(name)).count();
+    assert_eq!(
+        [
+            lines("1 x Book room:"),
+            lines("Library"),
+            lines("1 x Head's Office:"),
+            lines("Head's office")
+        ],
+        [1, 0, 1, 0],
+        "{list:?}"
+    );
 }

@@ -49,6 +49,10 @@ struct ResizeRoom {
     /// The side whose wall moves; the best one when absent.
     #[serde(default)]
     side: Option<Side>,
+    /// Whether a wall to another dwelling or to the common corridor may move, in a building with
+    /// several dwellings. Only when the person asks for that: the neighbors lose or get the area.
+    #[serde(default, rename = "from_neighbor_dwelling")]
+    _across: bool,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -92,6 +96,9 @@ struct MergeRooms {
     /// A new name for the room.
     #[serde(default)]
     name: Option<String>,
+    /// Whether the two may be of different dwellings. Only when the person asks for that.
+    #[serde(default, rename = "from_neighbor_dwelling")]
+    _across: bool,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -547,7 +554,7 @@ impl Toolbox<'_> {
             let furnished =
                 !spatial::children(&t.workspace.snapshot(), types::COMPONENT, storey).is_empty();
             if furnished {
-                notes.extend(t.furnish_room(storey, placed.id, ask.use_).ok());
+                notes.extend(t.furnish_room(storey, placed.id, ask.use_).err());
             }
             if !notes.is_empty() {
                 answer.insert("also".into(), json!(notes));
@@ -625,6 +632,14 @@ impl Toolbox<'_> {
         self.edit(|t| {
             let layout = t.layout(storey);
             let (a, b) = (layout.of_room(id)?, layout.of_room(other)?);
+            let home = |k: usize| layout.regions[k].room.as_ref().and_then(|r| r.home.clone());
+            if home(a) != home(b) && !t.across_dwellings {
+                return Err(format!(
+                    "{} is not of the same dwelling, and the two become one only with \
+                     `from_neighbor_dwelling`",
+                    layout.regions[b].label()
+                ));
+            }
             let opened = t.open_between(&layout, a, b)?;
             let gone = layout.regions[b].label();
             t.erase(vec![other])?;
@@ -671,12 +686,12 @@ impl Toolbox<'_> {
             );
             let furnished =
                 !spatial::children(&t.workspace.snapshot(), types::COMPONENT, storey).is_empty();
-            if ask.use_.is_some() && furnished {
-                let note = match t.attempt(|t| t.furnish_room(storey, id, ask.use_)) {
-                    Ok(text) => text,
-                    Err(reason) => format!("the furniture stays: {reason}"),
-                };
-                answer.insert("furniture".into(), json!(note));
+            if ask.use_.is_some()
+                && furnished
+                && let Err(reason) = t.attempt(|t| t.furnish_room(storey, id, ask.use_))
+            {
+                let note = format!("the furniture stays: {reason}");
+                answer.insert("also".into(), json!([note]));
             }
             Ok(answer)
         })

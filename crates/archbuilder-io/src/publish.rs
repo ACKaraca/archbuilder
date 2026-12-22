@@ -205,6 +205,12 @@ pub(crate) fn shift(x: f64, y: f64) -> Transform2 {
 }
 
 /// The outline glyph items of `text` with its baseline start at `(x, y)` millimeters.
+/// A text placed at `at` and turned about it by `rotation` radians.
+fn turned(at: Point2, rotation: f64) -> Transform2 {
+    let (sin, cos) = rotation.sin_cos();
+    Transform2::from_matrix_unchecked(Matrix3::new(cos, -sin, at.x, sin, cos, at.y, 0.0, 0.0, 1.0))
+}
+
 pub(crate) fn text_items(
     fonts: &Fonts,
     source: ObjectId,
@@ -591,10 +597,25 @@ fn pen_of(p: &Primitive, fill: bool) -> Pen {
     let transparency = p.transparency.as_ref().map_or(0.0, |t| t.value);
     let gray = paper_gray(base, fill);
     let mut pen = ink(gray, 0.0);
-    // A tint with a hue of its own (a room colour scheme) prints as it is; the rest in gray.
+    // What has a hue of its own (a room colour scheme, the line of a system) prints as it is;
+    // the rest in gray.
     let spread = base.r.max(base.g).max(base.b) - base.r.min(base.g).min(base.b);
-    if fill && spread > 0.12 {
-        pen.color = base;
+    if spread > 0.12 {
+        pen.color = if fill {
+            base
+        } else {
+            // A line reads darker on paper than on a dark screen: its values taken as printed.
+            let byte = |v: f32| {
+                #[expect(
+                    clippy::cast_possible_truncation,
+                    clippy::cast_sign_loss,
+                    reason = "a color channel in [0, 1]"
+                )]
+                let out = (v.clamp(0.0, 1.0) * 255.0).round() as u8;
+                out
+            };
+            Color::from_srgb8([byte(base.r), byte(base.g), byte(base.b), 255])
+        };
     }
     // Narrowing to the file's precision is the intent: an opacity needs no more.
     #[expect(clippy::cast_possible_truncation, reason = "an opacity in [0, 1]")]
@@ -675,7 +696,7 @@ pub(crate) fn view_items(
             t.source,
             &t.text(unit, l.separator),
             t.height * k,
-            (shift(at.x, at.y), halign, valign),
+            (turned(at, t.rotation), halign, valign),
             ink(0.0, 0.1),
             notes,
         )?);
@@ -937,10 +958,7 @@ fn annotation_items(
             annotation::Align::Center => (HAlign::Center, VAlign::Middle),
             annotation::Align::TopLeft => (HAlign::Left, VAlign::Top),
         };
-        let (sin, cos) = t.rotation.sin_cos();
-        let placement = Transform2::from_matrix_unchecked(Matrix3::new(
-            cos, -sin, at.x, sin, cos, at.y, 0.0, 0.0, 1.0,
-        ));
+        let placement = turned(at, t.rotation);
         let gray = if t.orphaned { 0.5 } else { 0.0 };
         items.extend(text_block(
             fonts,
