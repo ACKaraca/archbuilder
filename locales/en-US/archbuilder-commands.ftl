@@ -814,3 +814,7 @@ ab-cmd-area-plan-label = Area plan
 ab-cmd-area-plan-description = Makes a plan view that shows the areas of a scheme instead of rooms.
 ab-cmd-family-library-label = Load starter library
 ab-cmd-family-library-description = Loads the built-in families: furniture, sanitary ware, kitchen, doors, windows, planting, parking and vehicles.
+ab-cmd-system-check-label = Check systems
+ab-cmd-system-check-description = Reports open ends, runs without a system and class conflicts, and counts the fittings.
+ab-cmd-family-services-label = Load services families
+ab-cmd-family-services-description = Loads the terminal, equipment, sprinkler and electrical device families.

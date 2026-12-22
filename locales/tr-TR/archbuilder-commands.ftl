@@ -813,3 +813,7 @@ ab-cmd-area-plan-label = Alan planı
 ab-cmd-area-plan-description = Odalar yerine bir şemanın alanlarını gösteren bir plan görünümü oluşturur.
 ab-cmd-family-library-label = Başlangıç kitaplığını yükle
 ab-cmd-family-library-description = Yerleşik aileleri yükler: mobilya, sağlık gereçleri, mutfak, kapı, pencere, bitki, otopark ve araçlar.
+ab-cmd-system-check-label = Sistemleri denetle
+ab-cmd-system-check-description = Açık uçları, sistemsiz hatları ve sınıf çakışmalarını bildirir, bağlantı parçalarını sayar.
+ab-cmd-family-services-label = Tesisat ailelerini yükle
+ab-cmd-family-services-description = Menfez, ekipman, yağmurlama ve elektrik cihazı ailelerini yükler.

@@ -195,7 +195,34 @@ fn services_tab() -> CommandTab {
                         "system",
                         ButtonSize::Small,
                     ),
+                    icon_button(
+                        Message {
+                            message_id: "ab-tool-system-check",
+                        },
+                        Some(Message {
+                            message_id: "ab-tool-system-check-hint",
+                        }),
+                        archbuilder_commands::run::SYSTEM_CHECK,
+                        "system",
+                        ButtonSize::Small,
+                    ),
                 ],
+            ),
+            group(
+                Message {
+                    message_id: "ab-group-equipment",
+                },
+                vec![icon_button(
+                    Message {
+                        message_id: "ab-tool-services-families",
+                    },
+                    Some(Message {
+                        message_id: "ab-tool-services-families-hint",
+                    }),
+                    archbuilder_commands::family_project::FAMILY_LOAD_SERVICES,
+                    "component",
+                    ButtonSize::Large,
+                )],
             ),
         ],
         context: None,
