@@ -55,6 +55,8 @@ pub enum CategoryParam {
     Rooms,
     /// Walls.
     Walls,
+    /// Areas of area schemes.
+    Areas,
     /// Electrical circuits.
     Circuits,
     /// Structural columns.
@@ -63,6 +65,26 @@ pub enum CategoryParam {
     Framing,
     /// Reinforcement sets.
     Rebar,
+    /// Floors.
+    Floors,
+    /// Roofs drawn by their footprint.
+    Roofs,
+    /// Ceilings.
+    Ceilings,
+    /// Stairs.
+    Stairs,
+    /// Ramps.
+    Ramps,
+    /// Railings.
+    Railings,
+    /// Components.
+    Components,
+    /// Foundations.
+    Foundations,
+    /// Ducts, pipes and trays.
+    Runs,
+    /// The material takeoff.
+    Materials,
 }
 
 impl From<CategoryParam> for Category {
@@ -72,10 +94,21 @@ impl From<CategoryParam> for Category {
             CategoryParam::Windows => Self::Windows,
             CategoryParam::Rooms => Self::Rooms,
             CategoryParam::Walls => Self::Walls,
+            CategoryParam::Areas => Self::Areas,
             CategoryParam::Circuits => Self::Circuits,
             CategoryParam::StructuralColumns => Self::StructuralColumns,
             CategoryParam::Framing => Self::Framing,
             CategoryParam::Rebar => Self::Rebar,
+            CategoryParam::Floors => Self::Floors,
+            CategoryParam::Roofs => Self::Roofs,
+            CategoryParam::Ceilings => Self::Ceilings,
+            CategoryParam::Stairs => Self::Stairs,
+            CategoryParam::Ramps => Self::Ramps,
+            CategoryParam::Railings => Self::Railings,
+            CategoryParam::Components => Self::Components,
+            CategoryParam::Foundations => Self::Foundations,
+            CategoryParam::Runs => Self::Runs,
+            CategoryParam::Materials => Self::Materials,
         }
     }
 }
@@ -360,7 +393,11 @@ fn delete(ctx: &mut Context<'_>, p: DeleteSchedule) -> Result<()> {
 }
 
 /// The table of the schedule `reference`.
-fn table_of(ctx: &Context<'_>, reference: &str) -> Result<sched::Table> {
+/// The table of the schedule named or identified by `schedule`.
+///
+/// # Errors
+/// The schedule is not in the document, or its table cannot be derived.
+pub fn table_of(ctx: &Context<'_>, reference: &str) -> Result<sched::Table> {
     sched::table(ctx.snapshot(), &resolve(ctx, reference)?)
 }
 

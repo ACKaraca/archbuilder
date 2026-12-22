@@ -33,6 +33,9 @@ pub const ISSUE_DELETE: &str = "archbuilder.issue.delete";
 pub const ISSUE_FROM_CLASHES: &str = "archbuilder.issue.from_clashes";
 /// Records an issue for each information requirement the model fails.
 pub const ISSUE_FROM_IDS: &str = "archbuilder.issue.from_ids";
+/// Records what differs from another saved model as issues, one each for added, changed and
+/// removed objects.
+pub const ISSUE_FROM_COMPARE: &str = "archbuilder.issue.from_compare";
 /// Writes the issues as a BCF file.
 pub const EXPORT_BCF: &str = "archbuilder.file.export_bcf";
 /// Reads a BCF file into issues.
@@ -311,7 +314,48 @@ fn from_ids(ctx: &mut Context<'_>, p: BcfFile) -> Result<Issued> {
     Ok(Issued { issues: made })
 }
 
-fn escape(text: &str) -> String {
+fn from_compare(ctx: &mut Context<'_>, p: BcfFile) -> Result<Issued> {
+    ctx.checkpoint()?;
+    let found = crate::compare::compare(ctx, &p.path)?;
+    let file = std::path::Path::new(&p.path)
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    let mut made = Vec::new();
+    for (what, list, here) in [
+        ("+", &found.added, true),
+        ("~", &found.changed, true),
+        ("-", &found.removed, false),
+    ] {
+        if list.is_empty() {
+            continue;
+        }
+        // The note names each object; a removed one has nothing left to point at.
+        let note = list
+            .iter()
+            .map(|d| format!("{} {} {}", d.kind, d.name, d.fields.join(", ")))
+            .collect::<Vec<_>>()
+            .join("\n");
+        let elements = list
+            .iter()
+            .filter(|d| here && types::is_element(&d.kind))
+            .take(MAX_ELEMENTS)
+            .map(|d| d.element.0)
+            .collect();
+        let record = Record {
+            title: clip(&format!("{what}{} {file}", list.len()), MAX_TITLE),
+            note: clip(&note, MAX_NOTE),
+            status: "open".to_owned(),
+            elements,
+            point: None,
+            guid: None,
+        };
+        made.push(IdParam(create_record(ctx, &record)?));
+    }
+    Ok(Issued { issues: made })
+}
+
+pub(crate) fn escape(text: &str) -> String {
     text.chars()
         .filter(|c| !c.is_control() || matches!(c, '\n' | '\t'))
         .map(|c| match c {
@@ -672,6 +716,21 @@ pub fn register(registry: &mut Registry) -> Result<()> {
             }
             .message_id,
             from_ids,
+        )
+        .with_permissions([Permission::Read, Permission::Edit, Permission::FileRead]),
+    )?;
+    registry.register(
+        CommandSpec::new(
+            ISSUE_FROM_COMPARE,
+            Msg {
+                message_id: "ab-cmd-issue-from-compare-label",
+            }
+            .message_id,
+            Msg {
+                message_id: "ab-cmd-issue-from-compare-description",
+            }
+            .message_id,
+            from_compare,
         )
         .with_permissions([Permission::Read, Permission::Edit, Permission::FileRead]),
     )?;

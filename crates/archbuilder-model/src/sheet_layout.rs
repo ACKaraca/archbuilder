@@ -46,7 +46,12 @@ pub struct Grid {
 
 /// The headers of the built-in columns on paper: key, English, Turkish (the texts of the schedule
 /// panel's catalog; the file writer has no catalog of its own).
-const HEADERS: [(&str, &str, &str); 35] = [
+const HEADERS: [(&str, &str, &str); 40] = [
+    ("material", "Material", "Malzeme"),
+    ("class", "Class", "Sınıf"),
+    ("mass", "Mass (kg)", "Kütle (kg)"),
+    ("cost", "Cost", "Maliyet"),
+    ("carbon", "Carbon (kg CO2e)", "Karbon (kg CO2e)"),
     ("scheme", "Area scheme", "Alan şeması"),
     ("usage", "Use", "Kullanım"),
     ("area", "Area", "Alan"),
@@ -389,8 +394,9 @@ pub fn extent(snapshot: &Snapshot, item: &Item) -> [f64; 4] {
             };
             let units = spatial::unit_settings(snapshot);
             let (en, tr) = (
-                grid(&table, height, '.', "en", "", &units),
-                grid(&table, height, ',', "tr", "", &units),
+                // With the labels of the total row, which can be the widest cell of its column.
+                grid(&table, height, '.', "en", "Total", &units),
+                grid(&table, height, ',', "tr", "Toplam", &units),
             );
             let width = |g: &Grid| g.widths.iter().sum::<f64>();
             let g = if width(&tr) > width(&en) { tr } else { en };

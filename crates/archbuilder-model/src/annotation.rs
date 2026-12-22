@@ -121,7 +121,61 @@ coded! {
         Aligned = 0, "aligned";
         /// Along a given direction (the rotation).
         Linear = 1, "linear";
+        /// The angle at the first anchor between the second and the third.
+        Angular = 2, "angular";
+        /// The radius from the first anchor (the center) to the second.
+        Radial = 3, "radial";
+        /// The diameter of the circle about the first anchor through the second.
+        Diameter = 4, "diameter";
+        /// The length of the counterclockwise arc about the first anchor from the second anchor
+        /// to the direction of the third.
+        ArcLength = 5, "arc_length";
     }
+}
+
+impl Style {
+    /// The number of anchors a dimension of this style needs; `None` for a chain of any
+    /// number from two up.
+    #[must_use]
+    pub const fn anchors(self) -> Option<usize> {
+        match self {
+            Self::Aligned | Self::Linear => None,
+            Self::Radial | Self::Diameter => Some(2),
+            Self::Angular | Self::ArcLength => Some(3),
+        }
+    }
+
+    const fn round_kind(self) -> Option<dimension::Kind> {
+        match self {
+            Self::Aligned | Self::Linear => None,
+            Self::Angular => Some(dimension::Kind::AngularPoints),
+            Self::Radial => Some(dimension::Kind::Radial),
+            Self::Diameter => Some(dimension::Kind::Diameter),
+            Self::ArcLength => Some(dimension::Kind::ArcLength),
+        }
+    }
+}
+
+/// The definition of an angle, radius, diameter or arc length over `points`, its line or arc
+/// `offset` away: from the vertex for an angle, beyond the curve for the others.
+fn round_definition(kind: dimension::Kind, points: &[Point2], offset: f64) -> Option<Definition> {
+    let (first, second) = (*points.first()?, *points.get(1)?);
+    let toward = match points.get(2) {
+        Some(third) => unit((second - first).normalize() + (third - first).normalize())
+            .or_else(|| unit(second - first).map(perp))?,
+        None => unit(second - first)?,
+    };
+    let reach = match kind {
+        dimension::Kind::AngularPoints => offset.abs(),
+        _ => (second - first).norm() + offset.abs(),
+    };
+    Some(Definition {
+        kind,
+        points: points.to_vec(),
+        line_position: first + toward * reach,
+        text_position: None,
+        rotation: 0.0,
+    })
 }
 
 coded! {
@@ -454,7 +508,7 @@ pub fn resolve(snapshot: &Snapshot, anchor: &Anchor) -> Option<[f64; 2]> {
                 key.as_str(),
                 DOOR | WINDOW | types::WALL_OPENING | types::FAMILY_INSERT
             ) {
-                return None;
+                return taggable(&key).then(|| middle_of(snapshot, id)).flatten();
             }
             let object = spatial::get(snapshot, id)?;
             let (_, wall) = wall_of(snapshot, object.header.owner?)?;
@@ -774,24 +828,102 @@ pub fn wrap(text: &str, width: Option<f64>, height: f64) -> Vec<String> {
 /// The text of a tag that shows only the mark of its door or window, without the type.
 pub const TAG_MARK: &str = "{mark}";
 
-/// The text a tag shows: the mark of the door or window (its name) and the name of its type.
+/// The middle of the plan extent of the element `id`, where its tag stands.
+fn middle_of(snapshot: &Snapshot, id: ObjectId) -> Option<[f64; 2]> {
+    let points: Vec<[f64; 3]> = crate::pick::outline(snapshot, &[], id).concat();
+    let first = points.first()?;
+    let (low, high) = points.iter().fold((*first, *first), |(l, h), p| {
+        (
+            [l[0].min(p[0]), l[1].min(p[1]), l[2]],
+            [h[0].max(p[0]), h[1].max(p[1]), h[2]],
+        )
+    });
+    Some([
+        f64::midpoint(low[0], high[0]),
+        f64::midpoint(low[1], high[1]),
+    ])
+}
+
+/// The element types a tag can name. Rooms carry their own labels.
+pub const TAGGABLE: &[&str] = &[
+    DOOR,
+    WINDOW,
+    crate::types::WALL_OPENING,
+    crate::types::FAMILY_INSERT,
+    WALL,
+    crate::types::FLOOR,
+    crate::types::ROOF,
+    crate::types::ROOF_EXTRUSION,
+    crate::types::CEILING,
+    crate::types::STAIR,
+    crate::types::RAMP,
+    crate::types::RAILING,
+    crate::types::COMPONENT,
+    crate::types::COLUMN,
+    crate::types::BEAM,
+    crate::types::FOUNDATION,
+    crate::types::RUN,
+];
+
+/// Whether a tag can name an element of the type `key`.
 #[must_use]
-pub fn tag_text(snapshot: &Snapshot, element: ObjectId) -> Option<String> {
+pub fn taggable(key: &str) -> bool {
+    TAGGABLE.contains(&key)
+}
+
+/// The text a tag shows. Without a `template`: the mark of the element (its name) and the name
+/// of its type. A template is that text with `{mark}`, `{type}`, `{width}`, `{height}`,
+/// `{material}` and `{keynote}` (of the outer layer's material) filled in.
+#[must_use]
+pub fn tag_text(
+    snapshot: &Snapshot,
+    element: ObjectId,
+    template: Option<&str>,
+    separator: char,
+) -> Option<String> {
     let object = spatial::get(snapshot, element)?;
-    if !matches!(
-        spatial::type_of(snapshot, element).as_deref(),
-        Some(DOOR | WINDOW)
-    ) {
+    if !spatial::type_of(snapshot, element).is_some_and(|k| taggable(&k)) {
         return None;
     }
-    let mark = types::text(&object.values, 0)?.to_owned();
-    Some(
-        match crate::element_type::type_of_object(snapshot, &object)
-            .and_then(|(_, t)| types::text(&t.values, 0).map(str::to_owned))
-        {
+    let mark = types::text(&object.values, 0)
+        .unwrap_or_default()
+        .to_owned();
+    let element_type = crate::element_type::type_of_object(snapshot, &object).map(|(_, t)| t);
+    let kind = element_type
+        .as_ref()
+        .and_then(|t| types::text(&t.values, 0).map(str::to_owned));
+    let Some(template) = template else {
+        return Some(match kind {
             Some(kind) => format!("{mark}\n{kind}"),
             None => mark,
-        },
+        });
+    };
+    let q = crate::quantity::of(snapshot, &object);
+    let units = spatial::unit_settings(snapshot);
+    let length = |v: Option<f64>| {
+        v.map(|v| {
+            crate::schedule::number_text(&units, crate::schedule::Measure::Length, v, separator)
+        })
+        .unwrap_or_default()
+    };
+    let material = element_type
+        .and_then(|t| crate::element_type::Layers::from_values(&t.values))
+        .and_then(|l| l.layers.into_iter().find(|l| l.thickness > 1.0e-9))
+        .map(|l| l.material)
+        .unwrap_or_default();
+    let keynote = crate::material::Library::of(snapshot)
+        .get(&material)
+        .map(|m| m.keynote.clone())
+        .unwrap_or_default();
+    Some(
+        template
+            .replace("{mark}", &mark)
+            .replace("{type}", kind.as_deref().unwrap_or_default())
+            .replace("{width}", &length(q.as_ref().and_then(|q| q.width)))
+            .replace("{height}", &length(q.as_ref().and_then(|q| q.height)))
+            .replace("{material}", &material)
+            .replace("{keynote}", &keynote)
+            .replace("\\n", "\n"),
     )
 }
 
@@ -1118,9 +1250,13 @@ impl Pen<'_> {
         let (Some(first), Some(last)) = (points.first().copied(), points.last().copied()) else {
             return;
         };
+        if let Some(kind) = a.style.round_kind() {
+            self.round_dimension(id, a, kind, &points, orphaned);
+            return;
+        }
         let along = match a.style {
-            Style::Aligned => unit(last - first),
             Style::Linear => Some(direction(a.rotation)),
+            _ => unit(last - first),
         };
         let Some(u) = along else {
             return;
@@ -1193,6 +1329,60 @@ impl Pen<'_> {
         }
     }
 
+    fn round_dimension(
+        &mut self,
+        id: ObjectId,
+        a: &Annotation,
+        kind: dimension::Kind,
+        points: &[Point2],
+        orphaned: bool,
+    ) {
+        let Some(definition) = round_definition(kind, points, a.offset) else {
+            return;
+        };
+        let Ok(measured) = dimension::measure(&definition, &Tolerance::DEFAULT) else {
+            return;
+        };
+        let units = spatial::unit_settings(self.snapshot);
+        let value = if orphaned {
+            UNAVAILABLE.to_owned()
+        } else {
+            match kind {
+                dimension::Kind::AngularPoints => units.angle_text(measured, self.separator),
+                dimension::Kind::Radial => {
+                    format!("R {}", units.length_text(measured, self.separator))
+                }
+                dimension::Kind::Diameter => {
+                    format!("\u{d8} {}", units.length_text(measured, self.separator))
+                }
+                _ => format!("\u{2312} {}", units.length_text(measured, self.separator)),
+            }
+        };
+        let text: String = dimension::text_runs(&value, a.text.as_deref(), &ToleranceText::None)
+            .iter()
+            .map(|r| r.text.as_str())
+            .collect();
+        let width = text_width(text.chars().count(), self.height);
+        let Ok(drawn) = dimension::geometry(&definition, &self.sizes, width, &Tolerance::DEFAULT)
+        else {
+            return;
+        };
+        let placement = drawn.text;
+        self.add(id, drawn, orphaned);
+        if let Some(p) = placement {
+            self.out.texts.push(Text {
+                annotation: id,
+                text,
+                at: [p.center.x, p.center.y],
+                align: Align::Center,
+                rotation: p.rotation,
+                height: self.height,
+                overridden: a.text.is_some(),
+                orphaned,
+            });
+        }
+    }
+
     fn note(&mut self, id: ObjectId, a: &Annotation, orphaned: bool) {
         let at = a.position.unwrap_or_default();
         let lines = wrap(a.text.as_deref().unwrap_or_default(), a.wrap, self.height);
@@ -1224,12 +1414,9 @@ impl Pen<'_> {
         let at = [base[0] + off[0], base[1] + off[1]];
         let text = match anchor.object.filter(|_| !orphaned) {
             Some(element) => {
-                let text = tag_text(self.snapshot, element).unwrap_or_default();
-                if a.text.as_deref() == Some(TAG_MARK) {
-                    text.lines().next().unwrap_or_default().to_owned()
-                } else {
-                    text
-                }
+                // The mark-only template is the first line of the plain text.
+                tag_text(self.snapshot, element, a.text.as_deref(), self.separator)
+                    .unwrap_or_default()
             }
             None => UNAVAILABLE.to_owned(),
         };
@@ -1497,9 +1684,15 @@ pub fn measured(snapshot: &Snapshot, annotation: &Annotation) -> Vec<f64> {
     let (Some(first), Some(last)) = (points.first().copied(), points.last().copied()) else {
         return Vec::new();
     };
+    if let Some(kind) = annotation.style.round_kind() {
+        return round_definition(kind, &points, annotation.offset)
+            .and_then(|d| dimension::measure(&d, &Tolerance::DEFAULT).ok())
+            .into_iter()
+            .collect();
+    }
     let Some(u) = (match annotation.style {
-        Style::Aligned => unit(last - first),
         Style::Linear => Some(direction(annotation.rotation)),
+        _ => unit(last - first),
     }) else {
         return Vec::new();
     };

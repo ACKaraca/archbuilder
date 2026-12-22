@@ -240,11 +240,7 @@ impl PromptMachine for PathPrompt {
     }
 }
 
-/// Registers the commands of this module.
-///
-/// # Errors
-/// `cmd.duplicate` when an identifier is already registered.
-pub fn register(registry: &mut Registry) -> Result<()> {
+fn register_legends(registry: &mut Registry) -> Result<()> {
     let legends = [
         (
             LEGENDS[0],
@@ -291,6 +287,15 @@ pub fn register(registry: &mut Registry) -> Result<()> {
             .with_prompt(Arc::new(PathPrompt { least: 1, most: 1 })),
         )?;
     }
+    Ok(())
+}
+
+/// Registers the commands of this module.
+///
+/// # Errors
+/// `cmd.duplicate` when an identifier is already registered.
+pub fn register(registry: &mut Registry) -> Result<()> {
+    register_legends(registry)?;
     let commands = [
         (
             DETAIL_LINE,

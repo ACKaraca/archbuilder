@@ -22,8 +22,8 @@ pub const SPACING_RANGE: (f64, f64) = (0.05, 1.0);
 pub const END_LENGTH_RANGE: (f64, f64) = (0.0, 10.0);
 /// The most longitudinal bars on one face.
 pub const MAX_PER_FACE: i64 = 12;
-/// The most bars of one set.
-pub const MAX_BARS: usize = 1000;
+/// The bars a set stays under: one that reaches this is refused, as bars would be missing.
+pub const MAX_BARS: usize = 5000;
 /// The density of reinforcing steel, in kilograms per cubic meter.
 pub const DENSITY: f64 = 7850.0;
 

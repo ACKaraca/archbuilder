@@ -307,8 +307,9 @@ pub struct MakeDimension {
     /// The anchors, two or more: more than two make a chain whose segments continue each other.
     #[schemars(length(min = 2, max = 64))]
     pub anchors: Vec<AnchorParam>,
-    /// Aligned (along the line from the first to the last anchor; the default) or linear (along
-    /// `rotation`).
+    /// Aligned (along the line from the first to the last anchor; the default), linear (along
+    /// `rotation`), angular (vertex and two points), radial or diameter (center and a point) or
+    /// arc length (center, start and end).
     #[serde(default)]
     pub style: Option<StyleParam>,
     /// The direction of a linear dimension, in radians from the x axis.
@@ -331,6 +332,27 @@ pub enum StyleParam {
     Aligned,
     /// Along a given direction.
     Linear,
+    /// The angle at a vertex.
+    Angular,
+    /// A radius.
+    Radial,
+    /// A diameter.
+    Diameter,
+    /// The length of an arc.
+    ArcLength,
+}
+
+impl From<StyleParam> for Style {
+    fn from(s: StyleParam) -> Self {
+        match s {
+            StyleParam::Aligned => Self::Aligned,
+            StyleParam::Linear => Self::Linear,
+            StyleParam::Angular => Self::Angular,
+            StyleParam::Radial => Self::Radial,
+            StyleParam::Diameter => Self::Diameter,
+            StyleParam::ArcLength => Self::ArcLength,
+        }
+    }
 }
 
 fn dimension(ctx: &mut Context<'_>, p: MakeDimension) -> Result<Made> {
@@ -344,13 +366,13 @@ fn dimension(ctx: &mut Context<'_>, p: MakeDimension) -> Result<Made> {
         .map(|a| anchor(ctx, view, a))
         .collect::<Result<Vec<_>>>()?;
     let text = clean_text(p.text.as_deref());
-    if text.is_some() && anchors.len() != 2 {
+    let style = p.style.map_or(Style::Aligned, Style::from);
+    // Replacement text is for one value: two anchors of a line, or any round dimension.
+    if style.anchors().is_some_and(|n| n != anchors.len())
+        || (text.is_some() && style.anchors().is_none() && anchors.len() != 2)
+    {
         return Err(Error::new(codes::ANNOTATION_ANCHORS));
     }
-    let style = match p.style {
-        Some(StyleParam::Linear) => Style::Linear,
-        _ => Style::Aligned,
-    };
     let mut a = Annotation::dimension(anchors, style, offset_of(p.offset)?);
     a.rotation = p.rotation.filter(|r| r.is_finite()).unwrap_or(0.0);
     a.text = text;
@@ -484,7 +506,8 @@ pub struct MakeTag {
     /// else the first view of the lowest storey.
     #[serde(default)]
     pub view: Option<IdParam>,
-    /// The door or window.
+    /// The element: a door, window, opening, wall, floor, roof, ceiling, stair, ramp,
+    /// railing, component, structural member or run.
     pub element: IdParam,
     /// Where the tag stands relative to the insertion point, `[x, y]` in meters; 0.8 m along y
     /// when absent.
@@ -494,13 +517,15 @@ pub struct MakeTag {
     /// absent.
     #[serde(default)]
     pub mark_only: bool,
+    /// What the tag says, with `{mark}`, `{type}`, `{width}`, `{height}`, `{material}` and
+    /// `{keynote}` filled from the element; `\\n` starts a line.
+    #[serde(default)]
+    #[schemars(length(min = 1, max = 256))]
+    pub template: Option<String>,
 }
 
 fn tag_anchor(ctx: &Context<'_>, view: ObjectId, element: ObjectId) -> Result<Anchor> {
-    if !matches!(
-        spatial::type_of(ctx.snapshot(), element).as_deref(),
-        Some(DOOR | WINDOW)
-    ) {
+    if !spatial::type_of(ctx.snapshot(), element).is_some_and(|k| model::taggable(&k)) {
         return Err(Error::new(codes::ANNOTATION_TAG_TARGET));
     }
     anchor(
@@ -515,14 +540,14 @@ fn tag_anchor(ctx: &Context<'_>, view: ObjectId, element: ObjectId) -> Result<An
     )
 }
 
-fn new_tag(anchor: Anchor, offset: [f64; 2], mark_only: bool) -> Annotation {
+fn new_tag(anchor: Anchor, offset: [f64; 2], text: Option<String>) -> Annotation {
     Annotation {
         kind: Kind::Tag,
         anchors: vec![anchor],
         style: Style::Aligned,
         rotation: 0.0,
         offset: 0.0,
-        text: mark_only.then(|| model::TAG_MARK.to_owned()),
+        text,
         wrap: None,
         position: Some(offset),
         leader: false,
@@ -539,7 +564,10 @@ fn tag(ctx: &mut Context<'_>, p: MakeTag) -> Result<Made> {
         return Err(Error::new(arc_command::error::codes::PARAMS_INVALID));
     }
     let anchor = tag_anchor(ctx, view, p.element.0)?;
-    let id = make(ctx, view, &new_tag(anchor, offset, p.mark_only))?;
+    let text = p
+        .template
+        .or_else(|| p.mark_only.then(|| model::TAG_MARK.to_owned()));
+    let id = make(ctx, view, &new_tag(anchor, offset, text))?;
     Ok(Made {
         annotation: IdParam(id),
         view: IdParam(view),
@@ -557,6 +585,11 @@ pub struct TagAll {
     /// Whether the tags show only the marks, without the types; false when absent.
     #[serde(default)]
     pub mark_only: bool,
+    /// The elements to tag, as a schedule category (`walls`, `floors`, `stairs`, ...); doors
+    /// and windows when absent.
+    #[serde(default)]
+    #[schemars(length(max = 64))]
+    pub category: Option<String>,
 }
 
 /// What `archbuilder.annotation.tag_all` returns.
@@ -577,7 +610,16 @@ fn tag_all(ctx: &mut Context<'_>, p: TagAll) -> Result<Tagged> {
         .filter(|e| e.annotation.kind == Kind::Tag)
         .filter_map(|e| e.annotation.anchors.first().and_then(|a| a.object))
         .collect();
-    let mut elements: Vec<ObjectId> = [DOOR, WINDOW]
+    let keys = match p.category.as_deref() {
+        None => vec![DOOR, WINDOW],
+        Some(name) => vec![
+            archbuilder_model::schedule::Category::of_name(name)
+                .map(|c| c.element_key())
+                .filter(|k| model::taggable(k))
+                .ok_or_else(|| Error::new(codes::ANNOTATION_TAG_TARGET))?,
+        ],
+    };
+    let mut elements: Vec<ObjectId> = keys
         .iter()
         .flat_map(|key| spatial::objects(&snapshot, key))
         .map(|o| o.id)
@@ -592,7 +634,12 @@ fn tag_all(ctx: &mut Context<'_>, p: TagAll) -> Result<Tagged> {
             ctx,
             ANNOTATION,
             Some(view),
-            new_tag(a, TAG_OFFSET, p.mark_only).values(),
+            new_tag(
+                a,
+                TAG_OFFSET,
+                p.mark_only.then(|| model::TAG_MARK.to_owned()),
+            )
+            .values(),
         )?);
     }
     ensure_valid(ctx)?;
@@ -642,7 +689,11 @@ fn set(ctx: &mut Context<'_>, p: SetAnnotation) -> Result<()> {
     if let Some(text) = &p.text {
         let text = clean_text(Some(text));
         match a.kind {
-            Kind::Dimension if a.anchors.len() == 2 || text.is_none() => a.text = text,
+            Kind::Dimension
+                if a.anchors.len() == 2 || a.style.anchors().is_some() || text.is_none() =>
+            {
+                a.text = text;
+            }
             Kind::Text if text.is_some() => a.text = text,
             Kind::Region if text.as_deref().is_some_and(crate::detail::is_pattern) => a.text = text,
             Kind::Dimension => return Err(Error::new(codes::ANNOTATION_ANCHORS)),
@@ -653,10 +704,10 @@ fn set(ctx: &mut Context<'_>, p: SetAnnotation) -> Result<()> {
         if a.kind != Kind::Dimension {
             return Err(Error::new(codes::KIND_MISMATCH));
         }
-        a.style = match style {
-            StyleParam::Linear => Style::Linear,
-            StyleParam::Aligned => Style::Aligned,
-        };
+        a.style = style.into();
+        if a.style.anchors().is_some_and(|n| n != a.anchors.len()) {
+            return Err(Error::new(codes::ANNOTATION_ANCHORS));
+        }
     }
     if let Some(offset) = p.offset {
         a.offset = offset_of(Some(offset))?;

@@ -255,6 +255,7 @@ impl Category {
             t::COLUMN => Self::Column,
             t::BEAM | t::BEAM_SYSTEM | t::TRUSS => Self::Framing,
             t::REBAR => Self::Rebar,
+            t::CONNECTION => Self::Framing,
             t::FOUNDATION => Self::Foundation,
             _ => return None,
         })

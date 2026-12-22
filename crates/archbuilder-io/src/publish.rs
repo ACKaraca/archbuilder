@@ -31,7 +31,7 @@ use arc_draft::text_layout::{
     Columns, HAlign, LayoutOptions, RunKind, TextInput, TextStyle, VAlign, layout,
 };
 use arc_geom::{Curve2, Polyline2, PolylineVertex};
-use arc_io_pdf::{OutlineEntry, WriteOptions, write_pdf};
+use arc_io_pdf::{OutlineEntry, WriteOptions, write_pdf, write_svg};
 use archbuilder_model::annotation;
 use archbuilder_model::drawing::{ViewDrawing, view_drawing};
 use archbuilder_model::room::State;
@@ -1201,6 +1201,84 @@ pub fn publish_pdf(snapshot: &Snapshot, options: &PublishOptions) -> Result<Publ
     })
 }
 
+/// One sheet of `snapshot` as an SVG drawing of its paper size.
+///
+/// # Errors
+/// `ab.io.publish_sheet_unknown` for an identifier that is not a sheet, `ab.io.publish_failed`
+/// when it cannot be drawn, and the limit errors of `arc-io-pdf`.
+pub fn publish_svg(
+    snapshot: &Snapshot,
+    sheet: ObjectId,
+    language: &str,
+    limits: Limits,
+) -> Result<Vec<u8>> {
+    let object = spatial::get(snapshot, sheet)
+        .filter(|o| spatial::type_of(snapshot, o.id).as_deref() == Some(types::SHEET))
+        .ok_or_else(|| Error::new(codes::PUBLISH_SHEET_UNKNOWN))?;
+    let paper =
+        Sheet::from_values(&object.values).ok_or_else(|| Error::new(codes::PUBLISH_FAILED))?;
+    let stream = sheet_stream(
+        snapshot,
+        &Fonts::default(),
+        object.id,
+        &paper,
+        &labels(language),
+        &Cancel::new(),
+        &mut 0,
+    )?
+    .stream;
+    let mut write = WriteOptions {
+        limits,
+        title: Some(paper.number).filter(|n| !n.chars().any(char::is_control)),
+        ..WriteOptions::default()
+    };
+    Ok(write_svg(&stream, &mut write)?.bytes)
+}
+
+/// The identifier of the SVG export.
+pub const EXPORT_SVG: &str = "archbuilder.file.export_svg";
+
+/// Parameters of `archbuilder.file.export_svg`.
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct SvgParams {
+    /// The file to write, inside the session's write roots.
+    #[schemars(length(min = 1, max = 4095))]
+    pub path: String,
+    /// The sheet, by number, name or identifier; the first in number order by default.
+    #[serde(default)]
+    #[schemars(length(max = 256))]
+    pub sheet: Option<String>,
+    /// The language of the title block labels; the interface language by default.
+    #[serde(default)]
+    #[schemars(length(max = 16))]
+    pub language: Option<String>,
+}
+
+/// What `archbuilder.file.export_svg` returns.
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct ExportedSvg {
+    /// The bytes written.
+    pub bytes: usize,
+}
+
+fn svg_command(ctx: &mut Context<'_>, p: SvgParams) -> Result<ExportedSvg> {
+    ctx.checkpoint()?;
+    let id = match &p.sheet {
+        Some(name) => sheet::find(ctx.snapshot(), name),
+        None => sheet::sheets(ctx.snapshot()).first().map(|s| s.id),
+    }
+    .ok_or_else(|| Error::new(codes::PUBLISH_SHEET_UNKNOWN))?;
+    let language = p.language.unwrap_or_else(|| {
+        ctx.setting("app.language")
+            .and_then(|v| v.as_str().map(str::to_owned))
+            .unwrap_or_default()
+    });
+    let bytes = publish_svg(ctx.snapshot(), id, &language, *ctx.limits())?;
+    archbuilder_commands::export_file::write(ctx, Path::new(&p.path), &bytes)?;
+    Ok(ExportedSvg { bytes: bytes.len() })
+}
+
 /// The identifier of the publish command.
 pub const PUBLISH_PDF: &str = "archbuilder.file.publish_pdf";
 
@@ -1254,6 +1332,47 @@ struct Message {
     message_id: &'static str,
 }
 
+/// One file per sheet, named after `path` and the sheet's number; `options` is left naming
+/// every one of those sheets.
+fn one_per_sheet(
+    snapshot: &Snapshot,
+    path: &Path,
+    options: &mut PublishOptions,
+) -> Result<Vec<(String, Vec<u8>)>> {
+    let all = options
+        .sheets
+        .clone()
+        .unwrap_or_else(|| sheet::sheets(snapshot).iter().map(|s| s.id).collect());
+    let stem = path
+        .file_stem()
+        .and_then(|n| n.to_str())
+        .unwrap_or_default();
+    let mut singles: Vec<(String, Vec<u8>)> = Vec::new();
+    for id in &all {
+        options.sheets = Some(vec![*id]);
+        let one = publish_pdf(snapshot, options)?;
+        let number: String = one
+            .sheets
+            .iter()
+            .flat_map(|n| n.chars())
+            .map(|c| {
+                if c.is_alphanumeric() || "-_.".contains(c) {
+                    c
+                } else {
+                    '_'
+                }
+            })
+            .collect();
+        let name = format!("{stem}-{number}.pdf");
+        if singles.iter().any(|(n, _)| *n == name) {
+            return Err(Error::new(codes::PUBLISH_FAILED));
+        }
+        singles.push((name, one.bytes));
+    }
+    options.sheets = Some(all);
+    Ok(singles)
+}
+
 fn publish_command(ctx: &mut Context<'_>, p: PublishParams) -> Result<PublishedPdf> {
     ctx.checkpoint()?;
     let path = Path::new(&p.path);
@@ -1291,40 +1410,11 @@ fn publish_command(ctx: &mut Context<'_>, p: PublishParams) -> Result<PublishedP
         language,
         limits: *ctx.limits(),
     };
-    // One file per sheet: each is drawn and written by itself, after the whole set was drawn.
-    let mut singles = Vec::new();
-    if p.separate {
-        let all = options
-            .sheets
-            .clone()
-            .unwrap_or_else(|| sheet::sheets(ctx.snapshot()).iter().map(|s| s.id).collect());
-        let stem = path
-            .file_stem()
-            .and_then(|n| n.to_str())
-            .unwrap_or_default();
-        for id in &all {
-            options.sheets = Some(vec![*id]);
-            let one = publish_pdf(ctx.snapshot(), &options)?;
-            let number: String = one
-                .sheets
-                .iter()
-                .flat_map(|n| n.chars())
-                .map(|c| {
-                    if c.is_alphanumeric() || "-_.".contains(c) {
-                        c
-                    } else {
-                        '_'
-                    }
-                })
-                .collect();
-            let name = format!("{stem}-{number}.pdf");
-            if singles.iter().any(|(n, _)| *n == name) {
-                return Err(Error::new(codes::PUBLISH_FAILED));
-            }
-            singles.push((name, one.bytes));
-        }
-        options.sheets = Some(all);
-    }
+    let singles = if p.separate {
+        one_per_sheet(ctx.snapshot(), path, &mut options)?
+    } else {
+        Vec::new()
+    };
     let mut published = publish_pdf(ctx.snapshot(), &options)?;
     // The command's own snapshot is a candidate one revision above the document it started from;
     // the publication froze the document's revision.
@@ -1387,5 +1477,21 @@ pub fn register(registry: &mut Registry) -> Result<()> {
             publish_command,
         )
         .with_permissions([Permission::Read, Permission::Edit, Permission::FileWrite]),
+    )?;
+    registry.register(
+        CommandSpec::new(
+            EXPORT_SVG,
+            Message {
+                message_id: "ab-io-command-export-svg-label",
+            }
+            .message_id,
+            Message {
+                message_id: "ab-io-command-export-svg-description",
+            }
+            .message_id,
+            svg_command,
+        )
+        .with_undo(arc_command::UndoBehavior::NotUndoable)
+        .with_permissions([Permission::Read, Permission::FileWrite]),
     )
 }
