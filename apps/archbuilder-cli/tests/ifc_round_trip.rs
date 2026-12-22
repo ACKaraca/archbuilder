@@ -38,6 +38,7 @@ fn cli(args: &[&str]) -> Value {
 fn drawing(key: &str) -> bool {
     [
         "model_view",
+        "plan_view",
         "schedule",
         "sheet",
         "sheet_item",
