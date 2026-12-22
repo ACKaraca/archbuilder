@@ -14,7 +14,9 @@ use archbuilder_assist::complete::{Part, Scene, complete};
 use archbuilder_assist::run::{RunOptions, run};
 use archbuilder_assist::{Brief, Rules, Target, emit, plan};
 use archbuilder_model::datum::Grid;
+use archbuilder_model::model_view::{ModelView, ViewKind};
 use archbuilder_model::structural::{self, Beam, Column};
+use archbuilder_model::view::{self, PlanView};
 use archbuilder_model::wall::Wall;
 use archbuilder_model::{elevator, insert, opening, room, spatial, stair, types};
 use common::*;
@@ -331,6 +333,38 @@ fn beam_faults(
     out
 }
 
+/// Heads of axes that lie on each other or on the mark of a section, on a plan at `scale`.
+fn heads(s: &Snapshot, building: ObjectId, scale: f64) -> Vec<String> {
+    let radius = 0.004 * scale;
+    let grids = spatial::children(s, types::GRID, building);
+    let mut marks: Vec<(String, [f64; 2])> = Vec::new();
+    for grid in grids.iter().filter_map(|o| Grid::from_values(&o.values)) {
+        let d = [grid.end[0] - grid.start[0], grid.end[1] - grid.start[1]];
+        let out = |k: f64| k * radius / d[0].hypot(d[1]);
+        for (p, k) in [(grid.start, out(-1.0)), (grid.end, out(1.0))] {
+            marks.push((grid.label.clone(), [p[0] + d[0] * k, p[1] + d[1] * k]));
+        }
+    }
+    let axes = marks.len();
+    for view in spatial::children(s, types::MODEL_VIEW, building) {
+        let view = ModelView::from_values(&view.values).unwrap();
+        if let Some((a, b)) = view.line.filter(|_| view.kind == ViewKind::Section) {
+            marks.extend([a, b].map(|p| ("a section".to_owned(), p)));
+        }
+    }
+    let mut out = Vec::new();
+    for (i, (name, p)) in marks.iter().take(axes).enumerate() {
+        for (other, q) in &marks[i + 1..] {
+            if (p[0] - q[0]).hypot(p[1] - q[1]) < 2.0 * radius {
+                out.push(format!(
+                    "the head of axis {name} lies on {other} at {p:.2?}"
+                ));
+            }
+        }
+    }
+    out
+}
+
 /// What an architect would send back: columns free in rooms, before windows and doors or off the
 /// axes, axes without columns, skewed beams and spans that are too wide.
 #[allow(clippy::too_many_lines, reason = "one walk over the storeys")]
@@ -482,7 +516,12 @@ fn sound(brief: Brief) {
     let env = shell(&brief).unwrap();
     let report = env.add(&[Part::Structure]);
     assert!(report.skipped.is_empty(), "{:?}", report.skipped);
-    let found = faults(&env, widest);
+    let mut found = faults(&env, widest);
+    let s = env.document.snapshot();
+    let building = spatial::buildings(&s)[0].id;
+    let ground = spatial::storeys(&s, building)[0].storey.id;
+    let scale = PlanView::from_values(&view::of_storey(&s, ground)[0].values).map(|v| v.scale);
+    found.extend(heads(&s, building, scale.unwrap()));
     assert!(
         found.is_empty(),
         "{} faults\n{}",

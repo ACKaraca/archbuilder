@@ -12,7 +12,9 @@ use archbuilder_model::datum::Grid;
 use archbuilder_model::element_type::{self, TypeKind};
 use archbuilder_model::floor::Derived as FloorOutline;
 use archbuilder_model::foundation::{Foundation, FoundationKind};
+use archbuilder_model::model_view::{ModelView, ViewKind};
 use archbuilder_model::structural::{self, Beam, Column};
+use archbuilder_model::view::PlanView;
 use archbuilder_model::{phase, spatial, types};
 use serde_json::{Value, json};
 
@@ -26,6 +28,10 @@ use frame::{Axis, Frame, Post, Spec, Standing};
 pub(crate) const BEARING: f64 = 0.15;
 /// How far the axes go past the building when there are none to measure it from.
 const PAST: f64 = 2.6;
+/// How near the head of an axis may be to another or to the mark of a section, and how far it moves
+/// out past them; meters on paper.
+const MARK: f64 = 0.008;
+const HEAD: f64 = 0.01;
 /// An axis that stands is the one of the scheme within this distance.
 const SAME_AXIS: f64 = 0.35;
 
@@ -320,6 +326,20 @@ impl Job<'_> {
             let step = Step::new("archbuilder.object.delete", json!({}));
             self.out.steps.push(step.on(old).optional());
         }
+        // Where heads of axes and marks of sections are, for the lines along either direction.
+        let snapshot = self.scene.snapshot;
+        let mut marks: [Vec<P>; 2] = [Vec::new(), Vec::new()];
+        for view in spatial::children(snapshot, types::MODEL_VIEW, self.block.id) {
+            let view = ModelView::from_values(&view.values);
+            let section = view.filter(|v| v.kind == ViewKind::Section);
+            if let Some((p, q)) = section.and_then(|v| v.line) {
+                let line = [p, q].map(|p| self.block.frame.local(p));
+                marks[usize::from((line[0][1] - line[1][1]).abs() < 0.01)].extend(line);
+            }
+        }
+        let scale = super::drawings::plan_of(snapshot, ground.id)
+            .and_then(|v| PlanView::from_values(&spatial::get(snapshot, v)?.values))
+            .map_or(100.0, |v| v.scale);
         for (a, list) in axes.iter().enumerate() {
             let o = 1 - a;
             for (i, axis) in list.iter().enumerate() {
@@ -338,6 +358,15 @@ impl Job<'_> {
                 let mut ends = [[axis.at; 2]; 2];
                 ends[0][o] = if heads[0] { far[0][o] } else { from - 0.8 };
                 ends[1][o] = if heads[1] { far[1][o] } else { to + 0.8 };
+                for (e, end) in ends.iter_mut().enumerate().filter(|(e, _)| heads[*e]) {
+                    let near = |p: &P, end: &P| {
+                        (p[a] - end[a]).abs() < MARK * scale && (p[o] - end[o]).abs() < HEAD * scale
+                    };
+                    while marks[a].iter().any(|p| near(p, end)) {
+                        end[o] += [-HEAD, HEAD][e] * scale * 1.01;
+                    }
+                    marks[a].push(*end);
+                }
                 let label = if a == 0 {
                     (i + 1).to_string()
                 } else {
