@@ -65,6 +65,7 @@ pub mod roof;
 pub mod roof_extrusion;
 pub mod roof_parts;
 pub mod room;
+pub mod run;
 pub mod schedule;
 pub mod schedules;
 pub mod selection;
@@ -72,6 +73,7 @@ pub mod sheet;
 pub mod spaces;
 pub mod stair;
 pub mod stats;
+pub mod structural;
 pub mod structure;
 pub mod transfer;
 pub mod view;
@@ -176,6 +178,7 @@ pub fn types() -> Result<TypeRegistry> {
 pub fn registry() -> Result<Registry> {
     let mut registry = Registry::new();
     structure::register(&mut registry)?;
+    structural::register(&mut registry)?;
     wall::register(&mut registry)?;
     group::register(&mut registry)?;
     wall_shape::register(&mut registry)?;
@@ -190,6 +193,7 @@ pub fn registry() -> Result<Registry> {
     room::register(&mut registry)?;
     spaces::register(&mut registry)?;
     stair::register(&mut registry)?;
+    run::register(&mut registry)?;
     circulation::register(&mut registry)?;
     roof::register(&mut registry)?;
     roof_extrusion::register(&mut registry)?;

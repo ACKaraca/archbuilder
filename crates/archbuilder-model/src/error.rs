@@ -549,6 +549,18 @@ pub mod codes {
         category: Category::InvalidInput,
         message_id: "ab-model-elevator-invalid",
     };
+    /// A section, column or beam has a size out of range, no section, or no height.
+    pub const STRUCTURE_INVALID: ErrorCode = ErrorCode {
+        code: "ab.model.structure_invalid",
+        category: Category::InvalidInput,
+        message_id: "ab-model-structure-invalid",
+    };
+    /// A run's sizes or path cannot be built, or its system does not carry its domain.
+    pub const RUN_INVALID: ErrorCode = ErrorCode {
+        code: "ab.model.run_invalid",
+        category: Category::InvalidInput,
+        message_id: "ab-model-run-invalid",
+    };
     /// A room separation line is shorter than the least length.
     pub const SEPARATION_SHORT: ErrorCode = ErrorCode {
         code: "ab.model.separation_short",

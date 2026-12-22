@@ -238,6 +238,10 @@ pub fn anchors(object: &arc_doc::Object, key: &str) -> Vec<[f64; 2]> {
         types::REFERENCE_PLANE => crate::datum::RefPlane::from_values(v)
             .map(|r| vec![r.start, r.end])
             .unwrap_or_default(),
+        k if crate::structural::KINDS.contains(&k) => crate::structural::anchors(k, v),
+        types::RUN => crate::run::Run::from_values(v)
+            .map(|r| r.plan_path())
+            .unwrap_or_default(),
         types::ELEVATOR => crate::elevator::Elevator::from_values(v)
             .map(|e| vec![e.center])
             .unwrap_or_default(),

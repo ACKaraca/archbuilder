@@ -32,7 +32,8 @@
 //! `publish-dxf <file.archb> <out.dxf> (--sheet NUMBER | --view NAME) [--language tr|en]` writes one sheet
 //! (paper space) or one plan view (model space) as DXF ([`export::run_publish_dxf`]).
 //! `schedule <file.archb> [<name>] [--out <file.csv>]` lists the saved schedules or writes one as CSV
-//! ([`schedule`]). The shared `run` also has the commands `archbuilder.file.publish_pdf` and
+//! ([`schedule`]). `assist <file.archb> --prompt <text> [options]` asks the assistant about a document
+//! or for changes to it ([`assist`]). The shared `run` also has the commands `archbuilder.file.publish_pdf` and
 //! `archbuilder.schedule.export_csv`.
 //! `generate <file.archb> [--type T] [--storeys N] [--area M2] ... [--pdf F] [--ifc F]` designs a
 //! building and writes it as a document ([`generate`]).
@@ -45,6 +46,7 @@ use arc_command::headless::{self, Exit, Product};
 use archbuilder_model::insert::Kind;
 use serde_json::Value;
 
+pub mod assist;
 pub mod check;
 pub mod export;
 pub mod family;
@@ -118,6 +120,9 @@ where
     if args.first().and_then(|a| a.to_str()) == Some("family") {
         return family::run(&args[1..], product, stdout, stderr);
     }
+    if args.first().and_then(|a| a.to_str()) == Some("assist") {
+        return assist::run(&args[1..], product, stdout, stderr);
+    }
     if args.first().and_then(|a| a.to_str()) == Some("generate") {
         return generate::run(&args[1..], product, stdout, stderr);
     }
@@ -149,6 +154,7 @@ where
             stdout,
             &mut stderr,
         );
+        let _ = writeln!(stderr, "{}", assist::USAGE);
         let _ = writeln!(
             stderr,
             "  import-ifc <file.archb> <in.ifc>   read an IFC file into the document (created when missing); prints the result and the loss report"

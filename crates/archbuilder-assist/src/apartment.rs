@@ -4,6 +4,7 @@
 use arc_base::{Error, Result};
 
 use crate::brief::FullBrief;
+use crate::check::longest_way;
 use crate::core::Core;
 use crate::error::codes;
 use crate::geom::{Mm, Rect, Rng, Side, mm};
@@ -21,25 +22,55 @@ const MAX_PER_FLOOR: u32 = 12;
 /// Grid lines run in the inner leaf of the outer walls.
 const GRID: Mm = 250;
 
-/// Lays out one block.
+/// The most storeys added when a storey cannot take its share of the dwellings.
+const MORE_STOREYS: u32 = 4;
+
+/// Lays out one block; with more storeys when the dwellings do not fit in those asked for.
 ///
 /// # Errors
-/// `ab.assist.no_layout` when a storey cannot take its share of the dwellings.
+/// `ab.assist.program_too_large` when a storey cannot take its share of the dwellings.
 pub fn block(brief: &FullBrief, rules: &Rules, rng: &mut Rng) -> Result<BuildingPlan> {
-    let per_floor = brief.units.div_ceil(brief.storeys).max(2);
-    if per_floor > MAX_PER_FLOOR {
-        return Err(too_large(brief));
-    }
-    let plan = if per_floor == 2 {
-        crate::pair::pair(brief, rules)?
-    } else {
-        corridor(brief, rules, per_floor, rng)?
-    };
+    let reverse = rng.flip();
+    let plan = (0..=MORE_STOREYS)
+        .find_map(|more| {
+            let brief = FullBrief {
+                storeys: brief.storeys + more,
+                ..brief.clone()
+            };
+            fitted(&brief, rules, reverse)
+        })
+        .ok_or_else(|| too_large(brief))?;
     Ok(if rng.flip() {
         plan.mirrored(true)
     } else {
         plan
     })
+}
+
+/// A block of the storeys of the brief; `None` when the dwellings do not fit.
+fn fitted(brief: &FullBrief, rules: &Rules, reverse: bool) -> Option<BuildingPlan> {
+    let per_floor = brief.units.div_ceil(brief.storeys).max(2);
+    let tall = mm(brief.storey_height) * i64::from(brief.storeys)
+        > rules.mm("residential.one_stair.max_height");
+    if per_floor > MAX_PER_FLOOR {
+        return None;
+    }
+    if !tall {
+        // With one stair the last doors of a long corridor are too far from it.
+        let one = if per_floor == 2 {
+            crate::pair::pair(brief, rules).ok()
+        } else {
+            corridor(brief, rules, per_floor, reverse, false)
+                .ok()
+                .filter(|p| longest_way(p) <= rules.mm("egress.residential.single"))
+        };
+        if one.is_some() {
+            return one;
+        }
+    }
+    // Two stairs need a corridor, and a corridor needs more than two dwellings.
+    (per_floor.max(4)..=per_floor.max(6))
+        .find_map(|n| corridor(brief, rules, n, reverse, true).ok())
 }
 
 fn too_large(brief: &FullBrief) -> Error {
@@ -81,7 +112,8 @@ fn corridor(
     brief: &FullBrief,
     rules: &Rules,
     per_floor: u32,
-    rng: &mut Rng,
+    reverse: bool,
+    two: bool,
 ) -> Result<BuildingPlan> {
     let count = usize::try_from(brief.storeys).unwrap_or(1);
     let height = mm(brief.storey_height);
@@ -92,9 +124,6 @@ fn corridor(
         900,
         elevators(brief, rules),
     );
-    let tall = height * i64::from(brief.storeys) > rules.mm("residential.one_stair.max_height");
-    // From five dwellings on a floor the last doors are too far from one stair.
-    let two = tall || per_floor > 4;
     let second = if two { core.stair.cell_width } else { 0 };
     let counts = apportion(per_floor, &brief.unit_mix);
     let mut sizes: Vec<u32> = counts
@@ -102,7 +131,7 @@ fn corridor(
         .zip(&brief.unit_mix)
         .flat_map(|(n, share)| std::iter::repeat_n(share.bedrooms, *n as usize))
         .collect();
-    if rng.flip() {
+    if reverse {
         sizes.reverse();
     }
     let floor = split(&sizes, core.width() + second, two).ok_or_else(|| too_large(brief))?;

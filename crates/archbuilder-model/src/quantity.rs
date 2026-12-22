@@ -288,6 +288,22 @@ pub fn railing(snapshot: &Snapshot, object: &Object) -> Option<Quantities> {
     })
 }
 
+/// The base quantities of a run: its length, its size, its outside surface and the volume of
+/// its clear section. `None` when the record is not a readable run.
+#[must_use]
+pub fn run(object: &Object) -> Option<Quantities> {
+    let r = crate::run::Run::from_values(&object.values)?;
+    let (width, height) = r.outer();
+    Some(Quantities {
+        length: Some(r.length()),
+        width: Some(width),
+        height: Some(height),
+        side_area: Some(r.surface_area()),
+        net_volume: Some(r.section_area() * r.length()),
+        ..Quantities::default()
+    })
+}
+
 /// The base quantities of the door, window or wall opening `object`: the measures of its
 /// opening. `None` when the record is not a readable insert.
 #[must_use]
@@ -328,9 +344,25 @@ pub fn of(snapshot: &Snapshot, object: &Object) -> Option<Quantities> {
         STAIR => stair(snapshot, object),
         RAMP => ramp(snapshot, object),
         RAILING => railing(snapshot, object),
+        crate::types::RUN => run(object),
         DOOR | WINDOW | WALL_OPENING => insert(snapshot, object),
+        k if crate::structural::KINDS.contains(&k) => structural(snapshot, object),
         _ => None,
     }
+}
+
+/// The base quantities of a structural element: its length along the axis (a beam's cut length)
+/// and its volume.
+fn structural(snapshot: &Snapshot, object: &Object) -> Option<Quantities> {
+    let body = crate::structural::body(snapshot, object)?;
+    Some(Quantities {
+        length: Some(body.length),
+        width: Some(body.section.width),
+        height: Some(body.section.depth),
+        net_volume: Some(body.volume),
+        gross_volume: Some(body.volume),
+        ..Quantities::default()
+    })
 }
 
 /// The derived entry of the room record `object`, from the storey that owns it.

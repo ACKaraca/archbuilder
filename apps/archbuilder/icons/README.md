@@ -13,3 +13,4 @@ Vector icons for the command tabs, outliner and panels of the ArchBuilder applic
 - Group icons (`group-create`, `group-place`, `group-edit`, `group-separate`): drawn for this
   project from scratch in the same style; no third-party artwork was used.
 - View graphics icon (`view-graphics`): drawn for this project from scratch in the same style.
+- Assistance icon (`assist`): drawn for this project from scratch in the same style.

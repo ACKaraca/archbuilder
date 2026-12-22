@@ -223,6 +223,7 @@ pub(super) fn typed_word(text: &str) -> Option<Intent> {
         "plan" if rest.is_empty() => Intent::new(ui::OPEN_VIEW).with("view", "plan"),
         "3d" | "3b" if rest.is_empty() => Intent::new(ui::OPEN_VIEW).with("view", "3d"),
         "unhide" if rest.is_empty() => Intent::new(ui::RESET_VISIBILITY),
+        "assistant" | "asistan" if rest.is_empty() => Intent::new(ui::ASSIST),
         "warnings" | "uyarilar" if rest.is_empty() => Intent::new(ui::WARNINGS),
         "materials" | "malzemeler" if rest.is_empty() => Intent::new(ui::MATERIALS),
         "visibility" | "gorunurluk" if rest.is_empty() => Intent::new(ui::GRAPHICS),
@@ -1212,6 +1213,10 @@ impl WallInteraction {
             }
             ui::GRAPHICS => {
                 cx.ask_panel(crate::GRAPHICS);
+                Ok(())
+            }
+            ui::ASSIST => {
+                cx.ask_panel(crate::ASSIST);
                 Ok(())
             }
             ui::WARNINGS => {

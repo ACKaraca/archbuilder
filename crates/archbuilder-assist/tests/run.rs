@@ -10,7 +10,7 @@ use arc_doc::graph::Evaluators;
 use arc_doc::{Document, DocumentConfig, Snapshot};
 use archbuilder_assist::run::{RunOptions, preview, run};
 use archbuilder_assist::steps::Step;
-use archbuilder_assist::{Brief, Target, emit, plan};
+use archbuilder_assist::{Brief, Target, emit, plan, walls};
 use archbuilder_model::types::{DOOR, ROOM, STAIR, STOREY, WALL, WINDOW};
 use archbuilder_model::{room, spatial};
 use serde_json::json;
@@ -108,4 +108,60 @@ fn a_cancelled_run_leaves_nothing() {
     let steps = house_steps();
     assert!(run(&env.registry, &env.document, &env.session, &steps, &options).is_err());
     assert_eq!(spatial::objects(&env.document.snapshot(), WALL).len(), 0);
+}
+
+/// Builds the plan of a brief without its drawings and checks that the document has every room of
+/// the plan, closed by walls and of the planned size.
+fn rooms_are_as_planned(brief: &str) {
+    let env = env();
+    let plan = plan(&serde_json::from_str(brief).unwrap()).unwrap();
+    let steps: Vec<Step> = emit::steps(&plan, &Target::NewProject)
+        .into_iter()
+        .filter(|s| {
+            let c = s.command.trim_start_matches("archbuilder.");
+            let drawn = ["annotation.", "sheet.", "schedule.", "view."];
+            !drawn.iter().any(|d| c.starts_with(d))
+        })
+        .collect();
+    let options = RunOptions::new(1, "generate");
+    let report = run(&env.registry, &env.document, &env.session, &steps, &options)
+        .unwrap_or_else(|e| panic!("{brief}: {:?}", e.details()));
+    assert_eq!(report.skipped, Vec::new());
+    let snapshot = env.document.snapshot();
+    for (b, building) in plan.buildings.iter().enumerate() {
+        for (k, storey) in building.storeys.iter().enumerate() {
+            let id = report.bound[&emit::storey_name(b, k)].parse().unwrap();
+            for entry in room::of_storey(&snapshot, id) {
+                let planned: i64 = storey
+                    .cells
+                    .iter()
+                    .filter(|c| Some(&c.number) == entry.room.number.as_ref())
+                    .map(|c| walls::clear_rect(storey, c).area())
+                    .sum();
+                let planned = planned as f64 / 1e6;
+                let area = entry.area().unwrap_or(0.0);
+                assert!(
+                    (area - planned).abs() < 0.05 * planned + 0.3,
+                    "{brief} {:?} {:?}: {area} {planned}",
+                    entry.room.number,
+                    entry.room.name
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn the_rooms_of_every_kind_of_building_are_closed() {
+    for brief in [
+        r#"{"building_type":"apartment","units":6,"storeys":3}"#,
+        r#"{"building_type":"apartment","units":8,"storeys":4}"#,
+        r#"{"building_type":"apartment","units":9,"storeys":3}"#,
+        r#"{"building_type":"apartment","units":8,"storeys":2,"unit_mix":[{"bedrooms":0,"share":1},{"bedrooms":4,"share":1}]}"#,
+        r#"{"building_type":"office","storeys":2,"gross_area":900}"#,
+        r#"{"building_type":"hotel","storeys":2,"gross_area":1200}"#,
+        r#"{"building_type":"estate","buildings":2,"units":4,"storeys":2}"#,
+    ] {
+        rooms_are_as_planned(brief);
+    }
 }

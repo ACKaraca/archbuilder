@@ -76,7 +76,13 @@ fn mixed(state: u64) -> u64 {
 }
 
 /// The commands whose button starts their prompts once, on the stair tool's machinery.
-const PROMPTED: [&str; 8] = [
+const PROMPTED: [&str; 14] = [
+    archbuilder_commands::run::DUCT_CREATE,
+    archbuilder_commands::run::PIPE_CREATE,
+    archbuilder_commands::run::TRAY_CREATE,
+    archbuilder_commands::run::CONDUIT_CREATE,
+    archbuilder_commands::run::SYSTEM_CREATE,
+    archbuilder_commands::run::SYSTEM_ASSIGN,
     archbuilder_commands::family_project::COMPONENT_PLACE,
     FLOOR_SET_SLOPE,
     ROOF_EXTRUSION_CREATE,
@@ -88,7 +94,10 @@ const PROMPTED: [&str; 8] = [
 ];
 
 /// The commands whose button starts a tool that asks again after each element it made.
-const REPEATED: [&str; 6] = [
+const REPEATED: [&str; 9] = [
+    archbuilder_commands::structural::COLUMN_CREATE,
+    archbuilder_commands::structural::BEAM_CREATE,
+    archbuilder_commands::structural::BRACE_CREATE,
     STAIR_CREATE,
     archbuilder_commands::circulation::RAILING_CREATE,
     archbuilder_commands::circulation::RAMP_CREATE,
@@ -2747,7 +2756,11 @@ impl WallInteraction {
             preset.insert("roof".into(), serde_json::Value::from(roof.to_string()));
         }
         if (command == ROOF_EXTRUSION_CREATE
-            || command == archbuilder_commands::stair::STAIR_CREATE_SKETCH)
+            || command == archbuilder_commands::stair::STAIR_CREATE_SKETCH
+            || command == archbuilder_commands::run::DUCT_CREATE
+            || command == archbuilder_commands::run::PIPE_CREATE
+            || command == archbuilder_commands::run::TRAY_CREATE
+            || command == archbuilder_commands::run::CONDUIT_CREATE)
             && let Some((storey, _)) = self.working_storey(&snapshot, cx.selection())
         {
             preset.insert("storey".into(), serde_json::Value::from(storey.to_string()));

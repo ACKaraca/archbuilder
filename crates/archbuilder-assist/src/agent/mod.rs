@@ -1,0 +1,464 @@
+//! The assistant: a model that works on a copy of the document with a fixed set of tools.
+//!
+//! [`Agent::run`] sends a request to a [`Provider`], runs the tools the model calls and returns an
+//! [`Outcome`]: an answer, and a [`Proposal`] when something would change. The document itself is
+//! untouched until a person has [`apply`] run the proposal. What the model may do is decided in
+//! `policy` and in [`Reach`], not in the instructions.
+
+pub mod codes;
+pub mod design;
+pub mod log;
+pub mod policy;
+pub mod query;
+pub mod sentence;
+pub mod texts;
+pub mod tools;
+pub mod work;
+
+use std::collections::BTreeMap;
+
+use arc_base::{Cancel, ObjectId, Result};
+use arc_command::Registry;
+use arc_doc::Snapshot;
+use serde::Serialize;
+use serde_json::Value;
+
+use crate::provider::{Message, Provider, Reply, Request, Stop, ToolResult, Usage};
+use design::Design;
+use policy::Known;
+use tools::{Citation, MAX_ANSWER, Toolbox, problems};
+use work::Workspace;
+pub use work::{Applied, ApplyOptions, Call, Proposal, Reach, Touched, apply, review_set};
+
+/// The instructions of the assistant.
+const PROMPT: &str = include_str!("prompt.md");
+
+/// Where a run ends by itself.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Budget {
+    /// The turns of the model.
+    pub turns: u32,
+    /// The tool calls.
+    pub tool_calls: u32,
+    /// The tokens read and written.
+    pub tokens: u64,
+    /// The objects a proposal touches.
+    pub objects: usize,
+    /// How often a finished proposal with new errors goes back to the model.
+    pub revisions: u32,
+}
+
+impl Default for Budget {
+    fn default() -> Self {
+        Self {
+            turns: 24,
+            tool_calls: 80,
+            tokens: 400_000,
+            objects: 20_000,
+            revisions: 3,
+        }
+    }
+}
+
+/// Why a run ended before the model was done.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Stopped {
+    /// The most turns.
+    Turns,
+    /// The most tool calls.
+    ToolCalls,
+    /// The most tokens.
+    Tokens,
+    /// The answer was cut at its length limit.
+    Length,
+    /// The provider declined to answer.
+    Refused,
+    /// Another reason the provider gave.
+    Other(String),
+}
+
+/// What happens during a run.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Event {
+    /// A piece of the answer.
+    Text(String),
+    /// A tool starts.
+    Tool {
+        /// Its name.
+        name: String,
+        /// Its input.
+        input: Value,
+    },
+    /// The tool is done.
+    Result {
+        /// Its name.
+        name: String,
+        /// Whether it worked.
+        ok: bool,
+    },
+    /// The tokens so far.
+    Usage(Usage),
+}
+
+/// The conversation with the model. It only grows, except that a request that failed leaves no
+/// trace.
+#[derive(Debug, Clone, Default)]
+pub struct Conversation {
+    messages: Vec<Message>,
+    known: Known,
+    notes: Vec<String>,
+    /// What the last run used and sent, also when it failed.
+    pub last: Trace,
+}
+
+impl Conversation {
+    /// Tells the model with the next request what became of its last proposal.
+    pub fn note(&mut self, text: impl Into<String>) {
+        self.notes.push(text.into());
+    }
+
+    /// Whether nothing was said yet.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.messages.is_empty()
+    }
+}
+
+/// A request with the state it is about.
+pub struct Task<'a> {
+    /// What the person wrote.
+    pub text: &'a str,
+    /// The document.
+    pub snapshot: &'a Snapshot,
+    /// The selected objects.
+    pub selection: &'a [ObjectId],
+    /// What may be changed; the number of objects comes from the budget.
+    pub reach: Reach,
+    /// The interface language (`en`, `tr`), in which new objects are named.
+    pub language: &'a str,
+    /// The seed of new identifiers.
+    pub seed: u64,
+}
+
+/// What a run gave.
+#[derive(Debug, Clone, Serialize)]
+pub struct Outcome {
+    /// The answer.
+    pub answer: String,
+    /// What the model assumed.
+    pub assumptions: Vec<String>,
+    /// The objects the answer is about.
+    pub citations: Vec<Citation>,
+    /// The changes, when there are any.
+    pub proposal: Option<Proposal>,
+    /// The problems of the model with the changes, as the tool `check` reports them.
+    pub findings: Option<Value>,
+    /// The building, when the run designed one.
+    pub design: Option<Design>,
+    /// The document as it would be with every change.
+    #[serde(skip)]
+    pub preview: Option<Snapshot>,
+    /// Why the run ended early.
+    pub stopped: Option<Stopped>,
+    /// What it took.
+    pub trace: Trace,
+}
+
+/// What a run used and sent.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+pub struct Trace {
+    /// The tokens.
+    pub usage: Usage,
+    /// The turns.
+    pub turns: u32,
+    /// How often each tool was called.
+    pub tools: BTreeMap<String, u32>,
+    /// The bytes of the request, the instructions and the tool answers.
+    pub sent_bytes: usize,
+}
+
+/// Runs requests.
+pub struct Agent<'a> {
+    /// The model.
+    pub provider: &'a dyn Provider,
+    /// The commands.
+    pub registry: &'a Registry,
+    /// Where a run ends.
+    pub budget: Budget,
+}
+
+/// The state of one run.
+struct Run<'a, 'e> {
+    toolbox: Toolbox<'a>,
+    budget: Budget,
+    outcome: Outcome,
+    calls: u32,
+    revisions: u32,
+    on: &'e mut dyn FnMut(Event),
+}
+
+impl Agent<'_> {
+    /// The first request of a run as it would be sent.
+    #[must_use]
+    pub fn request(&self, conversation: &Conversation, task: &Task<'_>) -> Request {
+        let mut messages = conversation.messages.clone();
+        messages.push(Message::User(opening(conversation, task)));
+        Request {
+            system: PROMPT.to_owned(),
+            messages,
+            tools: tools::all(),
+        }
+    }
+
+    /// Runs a request to its end.
+    ///
+    /// # Errors
+    /// The errors of the provider, `base.cancelled` when it was stopped, and the errors of making
+    /// the copy. The conversation is then as it was before.
+    pub fn run(
+        &self,
+        conversation: &mut Conversation,
+        task: &Task<'_>,
+        cancel: &Cancel,
+        on: &mut dyn FnMut(Event),
+    ) -> Result<Outcome> {
+        let mark = conversation.messages.len();
+        let mut request = self.request(conversation, task);
+        let mut known = conversation.known.clone();
+        known.learn_text(task.text);
+        let mut run = Run {
+            toolbox: Toolbox {
+                registry: self.registry,
+                session: work::session(task.language)?,
+                workspace: Workspace::new(task.snapshot, task.seed)?,
+                reach: Reach {
+                    objects: self.budget.objects,
+                    ..task.reach.clone()
+                },
+                selection: task.selection.to_vec(),
+                cancel: cancel.clone(),
+                known,
+                found: BTreeMap::new(),
+                language: task.language,
+                design: None,
+                finished: None,
+            },
+            budget: self.budget,
+            outcome: Outcome {
+                answer: String::new(),
+                assumptions: Vec::new(),
+                citations: Vec::new(),
+                proposal: None,
+                findings: None,
+                design: None,
+                preview: None,
+                stopped: None,
+                trace: Trace {
+                    sent_bytes: opening(conversation, task).len() + PROMPT.len(),
+                    ..Trace::default()
+                },
+            },
+            calls: 0,
+            revisions: 0,
+            on,
+        };
+        let done = self.turns(&mut run, &mut request, cancel);
+        conversation.last = run.outcome.trace.clone();
+        done?;
+        // A declined request is not kept: the provider would decline the next one as well.
+        if matches!(
+            run.outcome.stopped,
+            Some(Stopped::Refused | Stopped::Other(_))
+        ) {
+            request.messages.truncate(mark);
+        }
+        conversation.messages = request.messages;
+        conversation.known = std::mem::take(&mut run.toolbox.known);
+        conversation.notes.clear();
+        if let Some(stopped) = &run.outcome.stopped {
+            conversation.note(format!("The run before was stopped early: {stopped:?}."));
+        }
+        Ok(run.finish(task.language))
+    }
+
+    /// Takes turns until the model is done or the budget is spent.
+    fn turns(&self, run: &mut Run<'_, '_>, request: &mut Request, cancel: &Cancel) -> Result<()> {
+        while run.outcome.stopped.is_none() && run.toolbox.finished.is_none() {
+            if let Some(limit) = run.spent() {
+                run.outcome.stopped = Some(limit);
+                break;
+            }
+            let reply = self.provider.complete(request, cancel, &mut |text| {
+                (run.on)(Event::Text(text.to_owned()));
+            })?;
+            if !run.turn(reply, &mut request.messages, cancel)? {
+                break;
+            }
+        }
+        Ok(())
+    }
+}
+
+/// The request with the state the model has to know.
+fn opening(conversation: &Conversation, task: &Task<'_>) -> String {
+    let mut facts = conversation.notes.clone();
+    facts.push(format!(
+        "Revision {} of the model is open; the working copy starts from it.",
+        task.snapshot.revision()
+    ));
+    if !task.selection.is_empty() {
+        facts.push(format!(
+            "{} objects are selected; `selection` names them in `within` and `$found`.",
+            task.selection.len()
+        ));
+    }
+    if let Some(scope) = &task.reach.scope {
+        facts.push(format!(
+            "Only {} objects and what stands on them may change; other changes are refused.",
+            scope.len()
+        ));
+    }
+    if !task.reach.protected.is_empty() {
+        facts.push(format!(
+            "{} objects are protected; changes to them are refused.",
+            task.reach.protected.len()
+        ));
+    }
+    format!(
+        "<state>\n{}\n</state>\n\n{}",
+        facts.join("\n"),
+        task.text.trim()
+    )
+}
+
+/// The problems of the working copy, compared with the document.
+fn findings_of(workspace: &Workspace) -> Value {
+    problems(workspace.base(), &workspace.snapshot())
+}
+
+/// The answer as text, cut when it is too long.
+fn cut(answer: &Value) -> String {
+    let mut text = answer.to_string();
+    if text.len() > MAX_ANSWER {
+        let mut at = MAX_ANSWER;
+        while !text.is_char_boundary(at) {
+            at -= 1;
+        }
+        text.truncate(at);
+        text.push_str("\n[cut: the answer was longer; ask for less]");
+    }
+    text
+}
+
+impl Run<'_, '_> {
+    fn spent(&self) -> Option<Stopped> {
+        if self.outcome.trace.turns >= self.budget.turns {
+            Some(Stopped::Turns)
+        } else if self.calls >= self.budget.tool_calls {
+            Some(Stopped::ToolCalls)
+        } else if self.outcome.trace.usage.total() >= self.budget.tokens {
+            Some(Stopped::Tokens)
+        } else {
+            None
+        }
+    }
+
+    /// Takes a reply in and runs its tools. False when the model is done.
+    fn turn(&mut self, reply: Reply, messages: &mut Vec<Message>, cancel: &Cancel) -> Result<bool> {
+        self.outcome.trace.turns += 1;
+        self.outcome.trace.usage.add(reply.usage);
+        (self.on)(Event::Usage(self.outcome.trace.usage));
+        match &reply.stop {
+            Stop::Refused => self.outcome.stopped = Some(Stopped::Refused),
+            Stop::Other(reason) => self.outcome.stopped = Some(Stopped::Other(reason.clone())),
+            Stop::Length => self.outcome.stopped = Some(Stopped::Length),
+            Stop::Done | Stop::Tools => {}
+        }
+        if matches!(reply.stop, Stop::Refused | Stop::Other(_)) {
+            return Ok(false);
+        }
+        if !reply.text.trim().is_empty() {
+            self.outcome.answer.clone_from(&reply.text);
+        }
+        let runs = reply.stop == Stop::Tools;
+        let calls = reply.calls.clone();
+        messages.push(Message::Assistant(reply));
+        if calls.is_empty() {
+            return Ok(false);
+        }
+        let mut results = Vec::with_capacity(calls.len());
+        for call in &calls {
+            cancel.check()?;
+            let answer = if !runs {
+                Err("not run: the turn was cut at the length limit".to_owned())
+            } else if let Some(reason) = &call.malformed {
+                Err(reason.clone())
+            } else if self.toolbox.finished.is_some() {
+                Err("not run: the work was finished before".to_owned())
+            } else if self.calls >= self.budget.tool_calls {
+                Err("not run: no tool calls are left".to_owned())
+            } else {
+                self.call(&call.name, &call.input)
+            };
+            cancel.check()?;
+            let (content, is_error) = match answer {
+                Ok(value) => (cut(&value), false),
+                Err(text) => (cut(&Value::String(text)), true),
+            };
+            self.outcome.trace.sent_bytes += content.len();
+            results.push(ToolResult {
+                id: call.id.clone(),
+                content,
+                is_error,
+            });
+        }
+        messages.push(Message::Results(results));
+        Ok(true)
+    }
+
+    fn call(&mut self, name: &str, input: &Value) -> std::result::Result<Value, String> {
+        self.calls += 1;
+        *self.outcome.trace.tools.entry(name.to_owned()).or_default() += 1;
+        (self.on)(Event::Tool {
+            name: name.to_owned(),
+            input: input.clone(),
+        });
+        let mut answer = self.toolbox.call(name, input);
+        // A proposal that breaks the model goes back a few times before a person sees it.
+        if self.toolbox.finished.is_some()
+            && !self.toolbox.workspace.calls.is_empty()
+            && self.revisions < self.budget.revisions
+        {
+            let found = findings_of(&self.toolbox.workspace);
+            if found["new_errors"].as_u64().unwrap_or(0) > 0 {
+                self.revisions += 1;
+                self.toolbox.finished = None;
+                answer = Err(format!(
+                    "the changes cause new errors; correct them or take them back, then finish: {}",
+                    found["problems"]
+                ));
+            }
+        }
+        (self.on)(Event::Result {
+            name: name.to_owned(),
+            ok: answer.is_ok(),
+        });
+        answer
+    }
+
+    fn finish(mut self, language: &str) -> Outcome {
+        self.outcome.proposal = self.toolbox.workspace.proposal(language);
+        if self.outcome.proposal.is_some() {
+            self.outcome.design = self.toolbox.design.take();
+            self.outcome.preview = Some(self.toolbox.workspace.snapshot());
+            self.outcome.findings = Some(findings_of(&self.toolbox.workspace));
+        }
+        if let Some(end) = self.toolbox.finished {
+            self.outcome.answer = end.summary;
+            self.outcome.assumptions = end.assumptions;
+            self.outcome.citations = end.citations;
+        }
+        self.outcome
+    }
+}

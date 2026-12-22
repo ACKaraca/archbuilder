@@ -37,7 +37,9 @@ mod datum;
 mod family;
 mod project;
 mod psets;
+mod services;
 mod stairs;
+mod structural;
 
 /// The role of the type of an elevator in [`derived_id`].
 const ELEVATOR_TYPE: u32 = role::CALLER_FIRST + 7;
@@ -260,6 +262,9 @@ impl Mapper<'_> {
             self.cancel.check()?;
             self.railing(&railing, storey, level);
         }
+        self.structure(storey, level);
+        self.cancel.check()?;
+        self.services(storey, level);
         for lift in spatial::children(self.snapshot, archbuilder_model::types::ELEVATOR, storey) {
             self.cancel.check()?;
             self.elevator(&lift, storey, level);
@@ -1744,6 +1749,7 @@ pub fn export_ifc(snapshot: &Snapshot, options: &ExportOptions) -> Result<Export
     model.types = element_types(snapshot);
     model.types.append(&mut mapper.types);
     mapper.groups(&mut model);
+    mapper.systems(&mut model);
     let location = archbuilder_model::coordinates::Coordinates::of(snapshot);
     model.true_north = true_north(&location);
     model.georeference = georeference(&location);
