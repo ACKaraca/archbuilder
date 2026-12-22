@@ -8,7 +8,7 @@ use arc_base::ObjectId;
 use arc_command::{Invocation, Invoker};
 use archbuilder_model::rebar;
 use archbuilder_model::structural::{self, Beam, Column};
-use archbuilder_model::types::{BEAM, COLUMN, REBAR, SECTION_TYPE};
+use archbuilder_model::types::{self, BEAM, COLUMN, LEVEL, REBAR, SECTION_TYPE};
 use archbuilder_model::{quantity, spatial};
 use common::Env;
 use serde_json::{Value as Json, json};
@@ -501,4 +501,37 @@ fn a_two_bay_frame_has_its_nodes_reports_a_floating_end_and_carries_its_loads() 
             "{bad}"
         );
     }
+}
+
+#[test]
+fn levels_keep_columns_piles_stay_under_their_cap_and_doubles_warn() {
+    let env = Env::new();
+    let levels = spatial::objects(&env.snapshot(), LEVEL);
+    let upper = levels
+        .iter()
+        .find(|l| {
+            let at = types::meters(&l.values, types::level::ELEVATION);
+            at.is_some_and(|e| (e - 3.0).abs() < 1.0e-9)
+        })
+        .unwrap()
+        .id
+        .to_string();
+    let at = json!({"at": [0.0, 0.0], "top_level": upper});
+    run(&env, "archbuilder.column.create", at.clone());
+    let dump = env.dump();
+    let below = json!({"level": upper, "elevation": -2.0});
+    assert!(env.run("archbuilder.level.set_elevation", below).is_err());
+    assert_eq!(env.dump(), dump);
+    let cap = json!({"at": [9.0, 0.0], "width": 1.0, "length": 1.0,
+        "piles_x": 3, "piles_y": 3, "spacing": 1.0});
+    let refused = env.run("archbuilder.pile_cap.create", cap);
+    assert_eq!(refused.unwrap_err().code(), "ab.model.piles_outside_cap");
+    run(&env, "archbuilder.column.create", at);
+    let listed = archbuilder_model::validate::register(&env.snapshot());
+    assert!(
+        listed
+            .iter()
+            .any(|w| w.error.code() == "ab.model.element_overlap"),
+        "no overlap listed"
+    );
 }
