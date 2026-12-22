@@ -34,7 +34,20 @@ fn cli(args: &[&str]) -> Value {
     serde_json::from_slice(out.split(|b| *b == b'\n').next().unwrap()).unwrap_or(Value::Null)
 }
 
-/// The number of objects of each model kind; drawing content is not part of an exchange.
+/// Drawing content is not part of an exchange.
+fn drawing(key: &str) -> bool {
+    [
+        "model_view",
+        "schedule",
+        "sheet",
+        "sheet_item",
+        "sheet_viewport",
+        "annotation",
+    ]
+    .contains(&key.trim_start_matches("archbuilder."))
+}
+
+/// The number of objects of each model kind.
 fn counts(file: &Path) -> BTreeMap<String, usize> {
     let mut out = BTreeMap::new();
     for object in cli(&["inspect", file.to_str().unwrap()])["objects"]
@@ -42,16 +55,7 @@ fn counts(file: &Path) -> BTreeMap<String, usize> {
         .unwrap()
     {
         let key = object["type_key"].as_str().unwrap();
-        if ![
-            "model_view",
-            "schedule",
-            "sheet",
-            "sheet_item",
-            "sheet_viewport",
-            "annotation",
-        ]
-        .contains(&key.trim_start_matches("archbuilder."))
-        {
+        if !drawing(key) {
             *out.entry(key.to_owned()).or_default() += 1;
         }
     }

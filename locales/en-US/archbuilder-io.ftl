@@ -71,7 +71,6 @@ ab-io-loss-import-type-unused = A type object that no product uses is not carrie
 ab-io-loss-import-site-data = The reference latitude and longitude of a site are not carried.
 ab-io-loss-import-aggregation-flattened = A part of an aggregate is imported as an element of its own: the aggregation is not kept.
 ab-io-loss-import-storey-assumed = A product that no storey holds is placed in the lowest storey of its building.
-ab-io-loss-import-building-merged = The document has one building for export: a further building of the file is merged into it, with its storeys.
 ab-io-loss-import-schema-fallback = The file was read through the IFC4X3 schema tables, which stand in for its own schema in this build. Records that could not be mapped are listed beside this item.
 ab-io-loss-import-matched = A product the document already has is matched by its identifier and not imported again.
 ab-io-loss-room-body-missing = An imported room that no loop of walls encloses is written as a space without a body.
