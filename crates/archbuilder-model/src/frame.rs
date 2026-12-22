@@ -234,12 +234,48 @@ impl Skyline {
         for i in (0..n).rev() {
             b[i] /= self.get(i, i);
             let x = b[i];
-            for k in self.first[i]..i {
-                b[k] -= self.get(i, k) * x;
+            for (k, value) in b.iter_mut().enumerate().take(i).skip(self.first[i]) {
+                *value -= self.get(i, k) * x;
             }
         }
         Some(b)
     }
+}
+
+/// The forces the members need at the degrees of freedom, and the forces of each member.
+fn member_forces(elements: &[Element], u: &[f64], size: usize) -> (Vec<f64>, Vec<MemberForces>) {
+    let mut internal = vec![0.0; size];
+    let mut members = Vec::with_capacity(elements.len());
+    for e in elements {
+        let mut d = [0.0; 12];
+        for (slot, at) in d.iter_mut().zip(e.dof) {
+            *slot = u[at];
+        }
+        let d = turn(&e.r, &d, false);
+        let mut f = [0.0; 12];
+        for ((slot, row), q) in f.iter_mut().zip(&e.k).zip(e.q) {
+            *slot = row.iter().zip(d).map(|(k, d)| k * d).sum::<f64>() - q;
+        }
+        for (at, value) in e.dof.iter().zip(turn(&e.r, &f, true)) {
+            internal[*at] += value;
+        }
+        let largest = |a: f64, b: f64| if a.abs() >= b.abs() { a } else { b };
+        // The moment halfway: that of the start end and the load on the half.
+        let eighth = e.length * e.length / 8.0;
+        let middle_y = -f[4] - f[2] * e.length / 2.0 - e.w[2] * eighth;
+        let middle_z = -f[5] + f[1] * e.length / 2.0 + e.w[1] * eighth;
+        let moment = [
+            f[4].hypot(f[5]),
+            f[10].hypot(f[11]),
+            middle_y.hypot(middle_z),
+        ];
+        members.push(MemberForces {
+            axial: largest(-f[0], f[6]),
+            shear: f[1].hypot(f[2]).max(f[7].hypot(f[8])),
+            moment: moment.into_iter().fold(0.0, f64::max),
+        });
+    }
+    (internal, members)
 }
 
 /// Solves `frame`; `None` when it is empty, too large, or can move as a mechanism.
@@ -311,37 +347,7 @@ pub fn solve(frame: &Frame) -> Option<Solution> {
         }
     }
     let u = matrix.solve(right)?;
-    let mut internal = vec![0.0; size];
-    let mut members = Vec::with_capacity(elements.len());
-    for e in &elements {
-        let mut d = [0.0; 12];
-        for (slot, at) in d.iter_mut().zip(e.dof) {
-            *slot = u[at];
-        }
-        let d = turn(&e.r, &d, false);
-        let mut f = [0.0; 12];
-        for ((slot, row), q) in f.iter_mut().zip(&e.k).zip(e.q) {
-            *slot = row.iter().zip(d).map(|(k, d)| k * d).sum::<f64>() - q;
-        }
-        for (at, value) in e.dof.iter().zip(turn(&e.r, &f, true)) {
-            internal[*at] += value;
-        }
-        let largest = |a: f64, b: f64| if a.abs() >= b.abs() { a } else { b };
-        // The moment halfway: that of the start end and the load on the half.
-        let eighth = e.length * e.length / 8.0;
-        let middle_y = -f[4] - f[2] * e.length / 2.0 - e.w[2] * eighth;
-        let middle_z = -f[5] + f[1] * e.length / 2.0 + e.w[1] * eighth;
-        let moment = [
-            f[4].hypot(f[5]),
-            f[10].hypot(f[11]),
-            middle_y.hypot(middle_z),
-        ];
-        members.push(MemberForces {
-            axial: largest(-f[0], f[6]),
-            shear: f[1].hypot(f[2]).max(f[7].hypot(f[8])),
-            moment: moment.into_iter().fold(0.0, f64::max),
-        });
-    }
+    let (internal, members) = member_forces(&elements, &u, size);
     let at = |v: &[f64], node: usize| {
         let base = order[node] * 6;
         Vector3::new(v[base], v[base + 1], v[base + 2])
