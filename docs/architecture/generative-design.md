@@ -231,6 +231,7 @@ walls, openings and neighbors (`storey_plan`), compute the new geometry and run 
 the private copy. An edit that fails half way or adds an error to the document check is taken back.
 A garage, terrace or pool is ordinary elements held together by a selection set named "Outbuilding: …"
 (`outside`); edits of the building, its roof and its storeys leave those elements out.
+Dimensions of a slab beside the house stand on free points, and follow the corners of that slab.
 Edits that change the outline or the storeys, the design of a building and the overview carry a block
 `facts` with sizes, areas, counts, rooms and window sides read from the working copy; the instructions
 allow no other source for such figures. A run that ends at its budget gets its answer from the steps

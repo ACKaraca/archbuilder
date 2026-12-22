@@ -17,10 +17,11 @@ use crate::plan::Use;
 const ROOMS: usize = 120;
 
 /// A room without its number, to compare storeys, and as it is listed.
-fn room_lines(layout: &Layout) -> Vec<(String, String)> {
+fn room_lines(layout: &Layout, beside: &BTreeSet<ObjectId>) -> Vec<(String, String)> {
     let sites: Vec<_> = layout
         .hosted
         .iter()
+        .filter(|h| !beside.contains(&h.id))
         .map(|h| (h.kind, openings::site(layout, h)))
         .collect();
     let mut out: Vec<(String, String)> = layout
@@ -170,6 +171,8 @@ impl Toolbox<'_> {
     ) -> Option<Value> {
         let turkish = self.turkish();
         let mut doors: BTreeSet<&str> = BTreeSet::new();
+        // The door into a garage is no way in from outside.
+        let beside = crate::outside::parts(&self.workspace.snapshot());
         let mut layouts: Vec<(Layout, f64)> = Vec::new();
         let mut storeys: Vec<Value> = Vec::new();
         let mut before: Option<(Vec<String>, String)> = None;
@@ -192,7 +195,11 @@ impl Toolbox<'_> {
                             json!({ "length_m": x.max(y), "width_m": x.min(y) })
                         }
                     });
-                for hosted in layout.hosted.iter().filter(|h| h.kind == "door") {
+                for hosted in layout
+                    .hosted
+                    .iter()
+                    .filter(|h| h.kind == "door" && !beside.contains(&h.id))
+                {
                     let site = openings::site(&layout, hosted);
                     let into = site.rooms.iter().any(|at| {
                         let room = layout.regions[*at].room.as_ref();
@@ -206,7 +213,7 @@ impl Toolbox<'_> {
                 .chain(self.courts(storey.id))
                 .map(|l| floor::signed_area(&l))
                 .sum();
-            let (plain, lines): (Vec<_>, Vec<_>) = room_lines(&layout).into_iter().unzip();
+            let (plain, lines): (Vec<_>, Vec<_>) = room_lines(&layout, &beside).into_iter().unzip();
             let mut line = json!({ "storey": storey.name, "gross_area_m2": round(area) });
             match &before {
                 Some((same, name)) if k > 0 && *same == plain => {

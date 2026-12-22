@@ -53,13 +53,14 @@ use Message as M;
 /// The texts of the tools, more special ones first.
 const SAID: &[Said] = said! {
     "{} gave {} m²" => M { message_id: "ab-assist-did-gave" },
+    "{} leads from {} into the garage" => M { message_id: "ab-assist-also-garage-way" },
     "{} would lose too much" => M { message_id: "ab-assist-why-loses-much" },
     "{}. What works there: {}" => M { message_id: "ab-assist-why-works-there" },
     "point [{}, {}] with rotation \"{} deg\"" => M { message_id: "ab-assist-word-point-turned" },
     "{} keeps its size" => M { message_id: "ab-assist-why-keeps-size" },
     // What stands beside the building.
     "{} of {} was behind it and is gone" => M { message_id: "ab-assist-also-behind-outbuilding" },
-    "the wall around the plot is open where the driveway crosses it" => M { message_id: "ab-assist-also-boundary-open" },
+    "the wall around the plot opens where the driveway crosses it" => M { message_id: "ab-assist-also-boundary-open" },
     "{} would leave the plot; make it smaller, put it elsewhere or remove it first with `change_outbuilding`" => M { message_id: "ab-assist-why-outbuilding-leaves-plot" },
     "it does not fit there; in the way is {}. What fits: {}" => M { message_id: "ab-assist-why-outbuilding-what-fits" },
     "there is no space for it on the plot; in the way is {}. Give a smaller width and length, or take another kind" => M { message_id: "ab-assist-why-outbuilding-no-space" },

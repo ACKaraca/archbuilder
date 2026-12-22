@@ -29,6 +29,7 @@ use super::{Completion, Scene};
 use crate::docs::{self, Drawing};
 use crate::emit::PARAPET;
 use crate::geom::{Mm, meters, millimetres};
+use crate::outside;
 use crate::steps::{Step, reference};
 
 /// A building with what its drawings need.
@@ -1265,6 +1266,10 @@ fn yards_follow(
     let mut wanted = yards(plot, union);
     let on =
         |axis: usize, at: f64, ends: &[[f64; 2]]| ends.iter().all(|p| (p[axis] - at).abs() < 0.005);
+    let slabs: Vec<Vec<[f64; 2]>> = outside::parts(snapshot)
+        .into_iter()
+        .filter_map(|p| outside::floor_outline(snapshot, p))
+        .collect();
     let mut offset = None;
     let mut old = Vec::new();
     for entry in annotation::of_view(snapshot, view) {
@@ -1273,7 +1278,11 @@ fn yards_follow(
         let ends: Vec<[f64; 2]> = a.anchors.iter().map(|a| a.at).collect();
         let [p, q] = ends[..] else { continue };
         let whole = near(p, [plot.x0, plot.y1]) && near(q, [plot.x1, plot.y1]);
-        if !free || whole || !(on(0, plot.x1, &ends) || on(1, plot.y1, &ends)) {
+        // The size of a terrace that ends at the plot line.
+        let slab = slabs
+            .iter()
+            .any(|s| ends.iter().all(|e| s.iter().any(|c| near(*c, *e))));
+        if !free || whole || slab || !(on(0, plot.x1, &ends) || on(1, plot.y1, &ends)) {
             continue;
         }
         offset = Some(a.offset.abs());

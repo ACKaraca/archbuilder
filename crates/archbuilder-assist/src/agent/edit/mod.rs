@@ -291,6 +291,7 @@ impl Toolbox<'_> {
         let mut answer = self.attempt(|t| {
             let mut answer = work(t)?;
             t.tag_new(&base)?;
+            t.loose_dimensions(&base)?;
             let dropped = t.drop_orphans(&base);
             if dropped > 0 {
                 answer.insert(

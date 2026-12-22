@@ -145,7 +145,7 @@ fn stays_in_order(text: &str) {
         &registry,
         &now,
         "extend_building",
-        json!({"side": "east", "distance": 6.0, "building": building}),
+        json!({"side": "east", "distance": 3.0, "building": building}),
     );
     in_order(&now, "after extend_building");
     let (highest, _) = top(&now);

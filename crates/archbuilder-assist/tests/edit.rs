@@ -1672,6 +1672,105 @@ fn what_stands_beside_a_house_is_added_drawn_changed_and_taken_away() {
     assert!(archbuilder_assist::outside::all(&m.document.snapshot()).is_empty());
 }
 
+/// The parts of an outbuilding of a type.
+fn beside(m: &Model, name: &str, key: &str) -> Vec<ObjectId> {
+    let now = m.document.snapshot();
+    let all = archbuilder_assist::outside::all(&now);
+    let one = all.into_iter().find(|o| o.name == name);
+    let parts = one.map(|o| o.parts).unwrap_or_default().into_iter();
+    parts
+        .filter(|p| spatial::type_of(&now, *p).as_deref() == Some(key))
+        .collect()
+}
+
+#[test]
+fn a_garage_has_a_way_into_the_house_and_the_wall_around_the_plot_has_gates() {
+    let m = Model::house();
+    let doors = m.count(types::DOOR);
+    let answer = m.edit("add_outbuilding", json!({ "kind": "boundary_wall" }));
+    let gates = answer["gates"].as_array().map_or(0, Vec::len);
+    assert!(gates > 0, "{answer:#}");
+    assert_eq!(m.count(types::DOOR), doors + gates);
+
+    // The type of a protected stair is taken where the document has it.
+    let kind = spatial::objects(&m.document.snapshot(), types::DOOR_TYPE)[0].id;
+    let fire = json!({ "type": kind.to_string(), "name": "Fire door 30 min" });
+    let fire = m.run("archbuilder.type.duplicate", fire)["type"].clone();
+    let answer = m.edit("add_outbuilding", json!({ "kind": "garage" }));
+    let told = answer["also"].to_string();
+    assert!(told.contains(" into the garage"), "{told}");
+    let host = |m: &Model, door: ObjectId| {
+        let now = m.document.snapshot();
+        spatial::get(&now, door).unwrap().header.owner.unwrap()
+    };
+    let walls = beside(&m, "Garage", types::WALL);
+    let way = beside(&m, "Garage", types::DOOR);
+    assert_eq!(way.len(), 1);
+    assert!(!walls.contains(&host(&m, way[0])));
+    let now = m.document.snapshot();
+    let door = spatial::get(&now, way[0]).unwrap();
+    let kind = archbuilder_model::element_type::type_id(
+        archbuilder_model::element_type::TypeKind::Door,
+        &door.values,
+    );
+    assert_eq!(json!(kind.map(|k| k.to_string())), fire);
+    assert_eq!(m.count(types::DOOR), doors + gates + 2);
+
+    // The kitchen keeps its furniture when the garage gets another size, and when it goes.
+    assert!(beside(&m, "Garage", types::COMPONENT).is_empty());
+    let pieces = m.count(types::COMPONENT);
+    let longer = json!({ "outbuilding": "Garage", "length": 5.2 });
+    m.edit("change_outbuilding", longer);
+    assert_eq!(beside(&m, "Garage", types::DOOR).len(), 1);
+    for name in ["Garage", "Boundary wall"] {
+        let gone = json!({ "outbuilding": name, "remove": true });
+        m.edit("change_outbuilding", gone);
+    }
+    assert_eq!(m.count(types::COMPONENT), pieces);
+    assert_eq!(m.count(types::DOOR), doors);
+}
+
+#[test]
+fn a_terrace_and_a_pool_have_their_sizes_in_the_site_plan() {
+    let m = Model::house();
+    let lengths = || -> Vec<String> {
+        let now = m.document.snapshot();
+        let view = spatial::objects(&now, types::PLAN_VIEW)
+            .into_iter()
+            .find(|v| types::text(&v.values, 0) == Some("Site plan"))
+            .unwrap();
+        let mut out: Vec<String> = archbuilder_model::annotation::of_view(&now, view.id)
+            .into_iter()
+            .filter(|e| e.annotation.kind == archbuilder_model::annotation::Kind::Dimension)
+            .map(|e| {
+                let [a, b] = [0, 1].map(|k| e.annotation.anchors[k].at);
+                format!("{:.3}", (a[0] - b[0]).hypot(a[1] - b[1]))
+            })
+            .collect();
+        out.sort_unstable();
+        out
+    };
+    let old = lengths();
+    let terrace = json!({ "kind": "terrace", "side": "north", "width": 4.1, "length": 2.1 });
+    m.edit("add_outbuilding", terrace);
+    let pool = json!({ "kind": "pool", "width": 2.3, "length": 4.3 });
+    m.edit("add_outbuilding", pool);
+    let sizes = ["4.100", "2.100", "2.300", "4.300"];
+    let count = |of: &str| lengths().iter().filter(|l| *l == of).count();
+    assert_eq!(sizes.map(count), [1; 4], "{:?}", lengths());
+    // They go along with the terrace.
+    let out = json!({ "side": "north", "distance": 0.3 });
+    m.edit("extend_building", out);
+    assert_eq!(sizes.map(count), [1; 4], "{:?}", lengths());
+    let back = json!({ "side": "north", "distance": -0.3 });
+    m.edit("extend_building", back);
+    for name in ["Terrace", "Pool"] {
+        let gone = json!({ "outbuilding": name, "remove": true });
+        m.edit("change_outbuilding", gone);
+    }
+    assert_eq!(lengths(), old);
+}
+
 #[test]
 fn a_garage_that_does_not_fit_is_refused_with_places_that_work() {
     let m = Model::house();

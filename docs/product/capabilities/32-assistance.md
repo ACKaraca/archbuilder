@@ -29,7 +29,9 @@ walls in the garden or around the plot. The tools compute the geometry, run ordi
 areas before and after and the warnings that are new. What does not fit is refused or left out with
 its reason. "A little larger" without a figure is about 15 % more for the room, taken inside the building,
 and rooms the person names keep their size. What is built onto the house keeps to the plot, and the
-answer says where less than the usual distance to its boundary is left. Areas, counts, window sides
+answer says where less than the usual distance to its boundary is left. A garage has a door into the
+hall, utility room or kitchen behind it, of the fire door type where the project has one; the wall
+around the plot has gates at the drive and the path. Areas, counts, window sides
 and the entrance are quoted from one list of figures read from the model. A room with a new use is
 furnished for it, and no piece stands in front of a door. A request that ends at its limits closes
 with what was changed and what is open. A message written

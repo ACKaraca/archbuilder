@@ -13,6 +13,7 @@ use serde_json::{Value, json};
 use super::ids;
 use super::layout::{Layout, P, inside, length, plus, sub, unit};
 use crate::agent::tools::Toolbox;
+use crate::outside::{self, floor_outline};
 
 /// The anchor as a parameter; none for one on the outline of an element in a section or elevation.
 pub(super) fn anchor(a: &Anchor) -> Option<Value> {
@@ -103,6 +104,12 @@ impl Toolbox<'_> {
                 Some(types::DOOR | types::WINDOW)
             )
         };
+        // The wall around the plot is not in the plans that have tags.
+        let fence: BTreeSet<ObjectId> = outside::all(&now)
+            .into_iter()
+            .filter(|o| o.kind == outside::Kind::BoundaryWall)
+            .flat_map(|o| o.parts)
+            .collect();
         for object in spatial::objects(before, types::PLAN_VIEW) {
             let tags: Vec<_> = annotation::of_view(before, object.id)
                 .into_iter()
@@ -129,7 +136,10 @@ impl Toolbox<'_> {
                 })
                 .collect();
             for item in &layout.hosted {
-                if spatial::get(before, item.id).is_some() || !opening(&now, item.id) {
+                if spatial::get(before, item.id).is_some()
+                    || !opening(&now, item.id)
+                    || fence.contains(&item.wall)
+                {
                     continue;
                 }
                 let wall = layout.wall(item.wall);
@@ -162,6 +172,67 @@ impl Toolbox<'_> {
             }
         }
         Ok(())
+    }
+
+    /// Dimensions between free points on the corners of a slab beside the house follow the slab,
+    /// and go with it.
+    pub(super) fn loose_dimensions(&mut self, before: &Snapshot) -> Result<(), String> {
+        let now = self.workspace.snapshot();
+        let slabs: Vec<(Vec<P>, Option<Vec<P>>)> = outside::parts(before)
+            .into_iter()
+            .filter_map(|id| Some((floor_outline(before, id)?, floor_outline(&now, id))))
+            .filter(|(was, is)| is.as_ref() != Some(was))
+            .collect();
+        if slabs.is_empty() {
+            return Ok(());
+        }
+        let mut gone = Vec::new();
+        let views = spatial::objects(before, types::PLAN_VIEW);
+        let entries = views.iter().flat_map(|v| annotation::of_view(before, v.id));
+        for entry in entries {
+            let a = &entry.annotation;
+            let free = a.anchors.iter().all(|a| a.role == Role::Free);
+            if a.kind != Kind::Dimension || !free || spatial::get(&now, entry.id).is_none() {
+                continue;
+            }
+            let corners = |slab: &[P]| -> Option<Vec<usize>> {
+                let on = |p: P| slab.iter().position(|q| length(sub(*q, p)) < 1e-3);
+                a.anchors.iter().map(|a| on(a.at)).collect()
+            };
+            let found = slabs
+                .iter()
+                .find_map(|(was, is)| Some((corners(was)?, is.as_ref())));
+            let Some((corners, slab)) = found else {
+                continue;
+            };
+            let points: Option<Vec<Value>> = slab.and_then(|s| {
+                let at = |k: &usize| s.get(*k).map(|p| json!({ "role": "free", "at": p }));
+                corners.iter().map(at).collect()
+            });
+            if let Some(points) = points {
+                let style = if a.style == Style::Linear {
+                    "linear"
+                } else {
+                    "aligned"
+                };
+                self.act(
+                    "archbuilder.annotation.dimension",
+                    json!({
+                        "view": entry.view.to_string(), "anchors": points, "style": style,
+                        "rotation": a.rotation, "offset": a.offset,
+                    }),
+                )?;
+            }
+            gone.push(entry.id);
+        }
+        if gone.is_empty() {
+            return Ok(());
+        }
+        self.act(
+            "archbuilder.annotation.delete",
+            json!({ "annotations": ids(&gone) }),
+        )
+        .map(|_| ())
     }
 
     /// Removes the tags and dimensions whose element is gone since `before`; a chain keeps the
