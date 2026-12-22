@@ -6,14 +6,15 @@ use arc_base::id::Identifier;
 use arc_base::math::{Point2, Point3, Vector3};
 use arc_doc::Object;
 use arc_io_ifc::write::{
-    Body, Element, ElementKind, ElementType, Placement, Profile, ProfileShape, Quantity,
-    QuantitySet, QuantityValue, derived_id, role,
+    BarDimensions, Body, Element, ElementKind, ElementType, Placement, Profile, ProfileShape,
+    Quantity, QuantitySet, QuantityValue, derived_id, role,
 };
 use archbuilder_model::foundation::{Foundation, FoundationKind};
 use archbuilder_model::framing::{self, Role};
 use archbuilder_model::profile::{Section, Shape};
+use archbuilder_model::rebar::{self, BarLayout, Rebar};
 use archbuilder_model::structural::{self, Beam, BeamUsage};
-use archbuilder_model::types::{BEAM_SYSTEM, COLUMN, FOUNDATION, TRUSS};
+use archbuilder_model::types::{BEAM_SYSTEM, COLUMN, FOUNDATION, REBAR, TRUSS};
 
 use super::{Mapper, WORLD, brep, name_of, profile, psets};
 use crate::error::reasons;
@@ -25,6 +26,8 @@ const SECTION_TYPE: u32 = role::CALLER_FIRST + 16;
 const PILE: u32 = role::CALLER_FIRST + 17;
 /// The role of a member of a beam system or truss in [`derived_id`].
 const PIECE: u32 = role::CALLER_FIRST + 18;
+/// The role of a bar of a set in [`derived_id`].
+const BAR: u32 = role::CALLER_FIRST + 19;
 const FOOTING_SET: &str = "Qto_FootingBaseQuantities";
 
 /// The section as a profile of the exchange format.
@@ -70,7 +73,9 @@ impl Mapper<'_> {
                 if self.cancel.is_cancelled() {
                     return;
                 }
-                if key == BEAM_SYSTEM || key == TRUSS {
+                if key == REBAR {
+                    self.reinforcement(&object, storey, level);
+                } else if key == BEAM_SYSTEM || key == TRUSS {
                     self.framing(&object, storey, level);
                 } else if key == FOUNDATION {
                     self.footing(&object, storey, level);
@@ -134,6 +139,50 @@ impl Mapper<'_> {
             );
             element.predefined_type = Some("BORED".to_owned());
             element.body = Some(solid);
+            self.elements.push(element);
+            self.exported += 1;
+        }
+    }
+
+    /// Each bar of a set as an `IfcReinforcingBar` with its diameter and cut length.
+    fn reinforcement(&mut self, object: &Object, storey: ObjectId, level: f64) {
+        let set = Rebar::from_values(&object.values);
+        let list = rebar::bars(self.snapshot, object);
+        let Some(set) = set.filter(|_| !list.is_empty()) else {
+            return self.lose(reasons::NOT_EXPORTED, "IFCREINFORCINGBAR", object);
+        };
+        let area = std::f64::consts::PI * set.diameter * set.diameter / 4.0;
+        for (k, bar) in list.iter().enumerate() {
+            let segments = rebar::bar_solids(bar, set.diameter);
+            let solids: Vec<_> = segments.iter().flat_map(|s| &s.solids).collect();
+            let Some(solid) = brep(solids, &WORLD, level) else {
+                return self.lose(reasons::BODY_NOT_EXPORTED, "IFCREINFORCINGBAR", object);
+            };
+            let index = u32::try_from(k).unwrap_or(0);
+            let mut element = Element::new(
+                derived_id(object.id.as_u128(), BAR, index),
+                ElementKind::ReinforcingBar,
+                &format!("{} {}", name_of(object), k + 1),
+                storey.as_u128(),
+            );
+            let predefined = if set.layout == BarLayout::Ties {
+                "LIGATURE"
+            } else {
+                "MAIN"
+            };
+            element.predefined_type = Some(predefined.to_owned());
+            element.body = Some(solid);
+            element.bar = Some(BarDimensions::new(set.diameter, area, bar.length));
+            element.quantity_sets.push(QuantitySet::new(
+                "Qto_ReinforcingElementBaseQuantities",
+                vec![
+                    Quantity::new("Length", QuantityValue::Length(bar.length)),
+                    Quantity::new(
+                        "Weight",
+                        QuantityValue::Weight(bar.length * area * rebar::DENSITY),
+                    ),
+                ],
+            ));
             self.elements.push(element);
             self.exported += 1;
         }

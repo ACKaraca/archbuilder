@@ -960,6 +960,35 @@ pub fn command_tabs() -> Vec<CommandTab> {
                         ),
                     ],
                 ),
+                group(
+                    Message {
+                        message_id: "ab-group-reinforcement",
+                    },
+                    vec![
+                        icon_button(
+                            Message {
+                                message_id: "ab-tool-rebar-cage",
+                            },
+                            Some(Message {
+                                message_id: "ab-tool-rebar-cage-hint",
+                            }),
+                            archbuilder_commands::rebar::REBAR_CAGE,
+                            "rebar-cage",
+                            ButtonSize::Large,
+                        ),
+                        icon_button(
+                            Message {
+                                message_id: "ab-tool-rebar-area",
+                            },
+                            Some(Message {
+                                message_id: "ab-tool-rebar-area-hint",
+                            }),
+                            archbuilder_commands::rebar::REBAR_AREA,
+                            "rebar-area",
+                            ButtonSize::Large,
+                        ),
+                    ],
+                ),
             ],
             context: None,
         },
@@ -1444,6 +1473,119 @@ pub fn command_tabs() -> Vec<CommandTab> {
                             archbuilder_commands::annotation::WALL_DIMENSION,
                             "wall-dimension",
                             ButtonSize::Large,
+                        ),
+                    ],
+                ),
+                group(
+                    Message {
+                        message_id: "ab-group-detail",
+                    },
+                    vec![
+                        icon_button(
+                            Message {
+                                message_id: "ab-tool-detail-line",
+                            },
+                            Some(Message {
+                                message_id: "ab-tool-detail-line-hint",
+                            }),
+                            archbuilder_commands::detail::DETAIL_LINE,
+                            "detail-line",
+                            ButtonSize::Small,
+                        ),
+                        icon_button(
+                            Message {
+                                message_id: "ab-tool-detail-region",
+                            },
+                            Some(Message {
+                                message_id: "ab-tool-detail-region-hint",
+                            }),
+                            archbuilder_commands::detail::DETAIL_REGION,
+                            "detail-region",
+                            ButtonSize::Small,
+                        ),
+                        icon_button(
+                            Message {
+                                message_id: "ab-tool-detail-mask",
+                            },
+                            Some(Message {
+                                message_id: "ab-tool-detail-mask-hint",
+                            }),
+                            archbuilder_commands::detail::DETAIL_MASK,
+                            "detail-mask",
+                            ButtonSize::Small,
+                        ),
+                        icon_button(
+                            Message {
+                                message_id: "ab-tool-detail-insulation",
+                            },
+                            Some(Message {
+                                message_id: "ab-tool-detail-insulation-hint",
+                            }),
+                            archbuilder_commands::detail::DETAIL_INSULATION,
+                            "detail-insulation",
+                            ButtonSize::Small,
+                        ),
+                        icon_button(
+                            Message {
+                                message_id: "ab-tool-detail-break",
+                            },
+                            Some(Message {
+                                message_id: "ab-tool-detail-break-hint",
+                            }),
+                            archbuilder_commands::detail::DETAIL_BREAK,
+                            "detail-break",
+                            ButtonSize::Small,
+                        ),
+                        icon_button(
+                            Message {
+                                message_id: "ab-tool-drafting",
+                            },
+                            Some(Message {
+                                message_id: "ab-tool-drafting-hint",
+                            }),
+                            archbuilder_commands::crop::VIEW_CREATE_DRAFTING,
+                            "view-drafting",
+                            ButtonSize::Small,
+                        ),
+                    ],
+                ),
+                group(
+                    Message {
+                        message_id: "ab-group-revision",
+                    },
+                    vec![
+                        icon_button(
+                            Message {
+                                message_id: "ab-tool-revision-new",
+                            },
+                            Some(Message {
+                                message_id: "ab-tool-revision-new-hint",
+                            }),
+                            archbuilder_commands::revision::REVISION_CREATE,
+                            "revision-new",
+                            ButtonSize::Small,
+                        ),
+                        icon_button(
+                            Message {
+                                message_id: "ab-tool-revision-cloud",
+                            },
+                            Some(Message {
+                                message_id: "ab-tool-revision-cloud-hint",
+                            }),
+                            archbuilder_commands::revision::REVISION_CLOUD,
+                            "revision-cloud",
+                            ButtonSize::Small,
+                        ),
+                        icon_button(
+                            Message {
+                                message_id: "ab-tool-revision-issue",
+                            },
+                            Some(Message {
+                                message_id: "ab-tool-revision-issue-hint",
+                            }),
+                            archbuilder_commands::revision::REVISION_ISSUE,
+                            "revision-issue",
+                            ButtonSize::Small,
                         ),
                     ],
                 ),
@@ -2346,6 +2488,8 @@ pub fn icons() -> Vec<(String, String)> {
         };
     }
     icons![
+        "rebar-cage",
+        "rebar-area",
         "clash",
         "beam-system",
         "truss",
@@ -2451,6 +2595,15 @@ pub fn icons() -> Vec<(String, String)> {
         "zoom-extents",
         "view-3d-new",
         "view-graphics",
+        "revision-new",
+        "revision-cloud",
+        "revision-issue",
+        "detail-line",
+        "detail-region",
+        "detail-mask",
+        "detail-insulation",
+        "detail-break",
+        "view-drafting",
         "save-camera",
         "section-box",
         "section",

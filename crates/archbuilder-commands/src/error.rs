@@ -127,6 +127,12 @@ pub mod codes {
         category: Category::Conflict,
         message_id: "ab-cmd-last-storey",
     };
+    /// A storey is given the elevation of another storey of its building.
+    pub const STOREY_ELEVATION_TAKEN: ErrorCode = ErrorCode {
+        code: "ab.cmd.storey_elevation_taken",
+        category: Category::Conflict,
+        message_id: "ab-cmd-storey-elevation-taken",
+    };
     /// A storey that walls stand on is deleted. The walls are not deleted with it.
     pub const STOREY_HAS_WALLS: ErrorCode = ErrorCode {
         code: "ab.cmd.storey_has_walls",
@@ -446,6 +452,18 @@ pub mod codes {
         code: "ab.cmd.view_controlled",
         category: Category::Conflict,
         message_id: "ab-cmd-view-controlled",
+    };
+    /// An issued revision is locked.
+    pub const REVISION_ISSUED: ErrorCode = ErrorCode {
+        code: "ab.cmd.revision_issued",
+        category: Category::Conflict,
+        message_id: "ab-error-revision-issued",
+    };
+    /// A revision with clouds is not deleted.
+    pub const REVISION_HAS_CLOUDS: ErrorCode = ErrorCode {
+        code: "ab.cmd.revision_has_clouds",
+        category: Category::Conflict,
+        message_id: "ab-error-revision-has-clouds",
     };
     /// A crop needs two corners or elements drawn in the view.
     pub const VIEW_CROP: ErrorCode = ErrorCode {

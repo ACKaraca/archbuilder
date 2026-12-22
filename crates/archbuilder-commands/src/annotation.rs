@@ -187,7 +187,7 @@ pub const VIEW_SETTING: &str = "app.view";
 
 /// The plan view record a command names: a plan view, or a storey for its first view; without one,
 /// the view the application shows ([`VIEW_SETTING`]), else the first view of the lowest storey.
-fn view_of(ctx: &mut Context<'_>, view: Option<IdParam>) -> Result<ObjectId> {
+pub(crate) fn view_of(ctx: &mut Context<'_>, view: Option<IdParam>) -> Result<ObjectId> {
     let named = match view {
         Some(IdParam(id)) => id,
         None => ctx
@@ -265,7 +265,7 @@ fn anchor(ctx: &Context<'_>, view: ObjectId, p: &AnchorParam) -> Result<Anchor> 
     Ok(found)
 }
 
-fn make(ctx: &mut Context<'_>, view: ObjectId, a: &Annotation) -> Result<ObjectId> {
+pub(crate) fn make(ctx: &mut Context<'_>, view: ObjectId, a: &Annotation) -> Result<ObjectId> {
     let id = create(ctx, ANNOTATION, Some(view), a.values())?;
     ensure_valid(ctx)?;
     ctx.set_selection_after(vec![id]);
@@ -628,6 +628,10 @@ pub struct SetAnnotation {
     /// A note's position (top left) or a tag's offset, `[x, y]` in meters.
     #[serde(default)]
     pub position: Option<[f64; 2]>,
+    /// How far a detail item (line, region, mask, insulation, break line) moves, `[x, y]` in
+    /// meters.
+    #[serde(default)]
+    pub shift: Option<[f64; 2]>,
 }
 
 fn set(ctx: &mut Context<'_>, p: SetAnnotation) -> Result<()> {
@@ -640,6 +644,7 @@ fn set(ctx: &mut Context<'_>, p: SetAnnotation) -> Result<()> {
         match a.kind {
             Kind::Dimension if a.anchors.len() == 2 || text.is_none() => a.text = text,
             Kind::Text if text.is_some() => a.text = text,
+            Kind::Region if text.as_deref().is_some_and(crate::detail::is_pattern) => a.text = text,
             Kind::Dimension => return Err(Error::new(codes::ANNOTATION_ANCHORS)),
             _ => return Err(Error::new(codes::ANNOTATION_TEXT_EMPTY)),
         }
@@ -664,6 +669,27 @@ fn set(ctx: &mut Context<'_>, p: SetAnnotation) -> Result<()> {
             return Err(Error::new(arc_command::error::codes::PARAMS_INVALID));
         }
         a.wrap = Some(wrap);
+    }
+    if a.kind == Kind::RevisionCloud
+        && archbuilder_model::revision::of_cloud(ctx.snapshot(), a.text.as_deref())
+            .is_some_and(|r| r.issued)
+    {
+        return Err(Error::new(codes::REVISION_ISSUED));
+    }
+    if let Some([dx, dy]) = p.shift {
+        if matches!(a.kind, Kind::Dimension | Kind::Text | Kind::Tag) {
+            return Err(Error::new(codes::KIND_MISMATCH));
+        }
+        for anchor in &mut a.anchors {
+            anchor.at = [anchor.at[0] + dx, anchor.at[1] + dy];
+            if !anchor
+                .at
+                .iter()
+                .all(|v| v.is_finite() && v.abs() <= model::COORDINATE_RANGE.1)
+            {
+                return Err(Error::new(arc_command::error::codes::PARAMS_INVALID));
+            }
+        }
     }
     if let Some(position) = p.position {
         if !position

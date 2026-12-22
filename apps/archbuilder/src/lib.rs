@@ -1077,6 +1077,19 @@ pub fn config(seed: u64) -> Result<ShellConfig> {
             if let Some(out) = section_overlays(app, tab, language) {
                 return out;
             }
+            // A drafting view shows its own items and nothing of the model.
+            if let Ok(t) = app.tab(tab) {
+                let snapshot = t.document().snapshot();
+                if let Some(view) = plan_state::current_in(tab, &snapshot)
+                    .filter(|v| archbuilder_model::crop::is_drafting(&snapshot, *v))
+                {
+                    return annotation_view::overlays(
+                        &snapshot,
+                        view,
+                        archbuilder_model::units::decimal_separator(language),
+                    );
+                }
+            }
             let planned = app
                 .tab(tab)
                 .is_ok_and(|t| plan_state::current_in(tab, &t.document().snapshot()).is_some());
@@ -1087,7 +1100,13 @@ pub fn config(seed: u64) -> Result<ShellConfig> {
             };
             if let Ok(t) = app.tab(tab) {
                 let snapshot = t.document().snapshot();
-                out.extend(room_view::shared().overlays_with(&snapshot, language, !planned));
+                let extras = plan_state::extras_shown(tab, &snapshot);
+                let marks = match (planned, extras.rooms) {
+                    (true, _) => room_view::Marks::Fills,
+                    (false, true) => room_view::Marks::All,
+                    (false, false) => room_view::Marks::Selected,
+                };
+                out.extend(room_view::shared().overlays_with(&snapshot, language, marks));
                 if planned {
                     // The roofs are in the drawing (overhead when above the cut): no tint here.
                     out.extend(stair_view::labels(&snapshot, language));
@@ -1100,7 +1119,9 @@ pub fn config(seed: u64) -> Result<ShellConfig> {
                     out.extend(stair_view::overlays(&snapshot, language));
                     out.extend(roof_view::overlays(&snapshot, language));
                     out.extend(ceiling_view::overlays(&snapshot, language));
-                    out.extend(opening_view::overlays(&snapshot));
+                    if room_view::shared().view().is_some() {
+                        out.extend(opening_view::overlays(&snapshot));
+                    }
                 }
                 let level = planned
                     .then(|| room_view::shared().active())
@@ -1112,10 +1133,15 @@ pub fn config(seed: u64) -> Result<ShellConfig> {
                     .and_then(|o| archbuilder_model::view::PlanView::from_values(&o.values))
                     .map(|v| v.datum_views)
                     .unwrap_or_default();
-                out.extend(datum_view::overlays(&snapshot, level, &overrides, &|id| {
-                    room_view::shared().is_hidden(id)
-                }));
-                out.extend(pin_marks(&snapshot));
+                if planned || extras.grids {
+                    out.extend(datum_view::overlays(&snapshot, level, &overrides, &|id| {
+                        room_view::shared().is_hidden(id)
+                    }));
+                }
+                // The marks lie flat at the storey: seen from the side they float before the walls.
+                if planned || room_view::shared().view().is_some() {
+                    out.extend(pin_marks(&snapshot));
+                }
                 if planned && let Some(view) = plan_state::current_in(tab, &snapshot) {
                     out.extend(annotation_view::room_labels(
                         &snapshot,

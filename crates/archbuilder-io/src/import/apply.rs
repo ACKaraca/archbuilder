@@ -787,7 +787,13 @@ impl Writer<'_, '_> {
         Ok(Some(id))
     }
 
-    fn building(&mut self, site: ObjectId, b: &BuildingPlan) -> Result<ObjectId> {
+    /// The building of `b`; its address is stored when it is not the project's.
+    fn building(
+        &mut self,
+        site: ObjectId,
+        b: &BuildingPlan,
+        project_address: Option<&str>,
+    ) -> Result<ObjectId> {
         if let Some(id) = self.matched(&b.kept, BUILDING, site)? {
             return Ok(id);
         }
@@ -799,6 +805,9 @@ impl Writer<'_, '_> {
             types::building::ELEVATION,
             types::length(b.elevation),
         );
+        if let Some(address) = b.address.as_deref().filter(|a| Some(*a) != project_address) {
+            set(&mut v, types::building::ADDRESS, text(address));
+        }
         let id = self.create_for(&b.kept, BUILDING, Some(site), v)?;
         self.applied.buildings += 1;
         self.identify(id, &b.kept)?;
@@ -932,7 +941,28 @@ pub fn apply(
             project::DESCRIPTION,
             plan.project.description.as_ref(),
         )?;
-        fill("status", project::STATUS, plan.project.phase.as_ref())?;
+        let p = &plan.project;
+        for (field, at, value) in [
+            ("status", project::STATUS, &p.phase),
+            ("number", project::NUMBER, &p.number),
+            ("client", project::CLIENT, &p.client),
+            ("address", project::ADDRESS, &p.address),
+            ("author", project::AUTHOR, &p.author),
+            ("organization", project::ORGANIZATION, &p.organization),
+            ("occupancy_type", project::OCCUPANCY_TYPE, &p.occupancy_type),
+            (
+                "year_of_construction",
+                project::YEAR_OF_CONSTRUCTION,
+                &p.year_of_construction,
+            ),
+            (
+                "construction_method",
+                project::CONSTRUCTION_METHOD,
+                &p.construction_method,
+            ),
+        ] {
+            fill(field, at, value.as_ref())?;
+        }
         if let Some(geo) = &plan.project.geo
             && types::text(&project_object.values, project::CRS).is_none()
         {
@@ -955,7 +985,7 @@ pub fn apply(
         if building.storeys.is_empty() && building.grids.is_empty() && building.foreign.is_empty() {
             continue;
         }
-        let building_id = w.building(site_id, building)?;
+        let building_id = w.building(site_id, building, plan.project.address.as_deref())?;
         let mut storey_ids: Vec<ObjectId> = Vec::new();
         for storey in &building.storeys {
             let storey_id = w.storey(building_id, storey)?;

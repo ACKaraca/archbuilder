@@ -76,6 +76,9 @@ impl RoomLabel {
 
 /// The storey of the plan view `view` and its scale denominator.
 fn plan_of(snapshot: &Snapshot, view: ObjectId) -> Option<(ObjectId, f64)> {
+    if crate::crop::is_drafting(snapshot, view) {
+        return None;
+    }
     let object = spatial::get(snapshot, view)?;
     let scale = view::settings_of(snapshot, &object)?.scale;
     let (storey, _, _) = view::levels_of(snapshot, &object)?;

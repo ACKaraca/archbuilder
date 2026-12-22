@@ -268,6 +268,23 @@ impl PlanSource<'_> {
             .unwrap_or_else(|| fill_of(function, core))
     }
 
+    /// What the view draws: the model of its storey and the marks of its callouts; nothing in a
+    /// drafting view.
+    fn drawn_ids(&self) -> Vec<ObjectId> {
+        let Some(view) = self.view else {
+            return self.ids();
+        };
+        if crate::crop::is_drafting(self.snapshot, view) {
+            return Vec::new();
+        }
+        let mut out = self.ids();
+        if self.pass != Pass::Notes {
+            let callouts = crate::crop::children(self.snapshot, view, false);
+            out.extend(callouts.iter().map(|v| v.id));
+        }
+        out
+    }
+
     fn ids(&self) -> Vec<ObjectId> {
         let s = self.snapshot;
         let mut out: Vec<ObjectId> = Vec::new();
@@ -344,9 +361,6 @@ impl PlanSource<'_> {
             );
         }
         out.extend(self.rising_from_below());
-        if let Some(view) = self.view {
-            out.extend(crate::crop::children(s, view, false).iter().map(|v| v.id));
-        }
         // The markers of the building's sections and elevations.
         if let Some(building) = spatial::get(s, self.storey).and_then(|o| o.header.owner) {
             out.extend(
@@ -1019,7 +1033,7 @@ impl PlanSource<'_> {
 
 impl ViewSource for PlanSource<'_> {
     fn objects(&self, _: &ViewDef) -> Result<Vec<ObjectId>> {
-        Ok(self.ids())
+        Ok(self.drawn_ids())
     }
 
     fn object(&self, id: ObjectId, def: &ViewDef) -> Result<Option<SourceObject>> {
@@ -1360,6 +1374,7 @@ fn deps(snapshot: &Snapshot, view: &Arc<Object>, pass: Pass) -> Deps {
             crate::types::FOUNDATION,
             crate::types::BEAM_SYSTEM,
             crate::types::TRUSS,
+            crate::types::REBAR,
             crate::types::SECTION_TYPE,
             SHAFT,
             ELEVATOR,

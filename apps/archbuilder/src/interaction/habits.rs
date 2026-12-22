@@ -460,6 +460,11 @@ impl WallInteraction {
             && let Some(view) = self.habits.model
         {
             self.model_frame(cx, &snapshot, view);
+            if !archbuilder_model::model_view::settings(&snapshot, view)
+                .is_some_and(|s| s.is_drawing())
+            {
+                self.hide_datums(cx, &snapshot);
+            }
             self.habits.banner = self.banner(cx);
             return;
         }
@@ -502,10 +507,33 @@ impl WallInteraction {
                     .lists
                     .hidden
                     .extend(super::views::drawings(&snapshot));
+                self.hide_datums(cx, &snapshot);
                 self.habits.shading = Some(super::views::shading(self.habits.style_3d));
             }
         }
         self.habits.banner = self.banner(cx);
+    }
+
+    /// Leaves the datums a 3D view does not draw ([`crate::plan_state::Extras`]) out of the frame;
+    /// a selected one is drawn.
+    fn hide_datums(&mut self, cx: &InteractionContext<'_>, snapshot: &arc_doc::Snapshot) {
+        use archbuilder_model::types::{GRID as GRID_KIND, LEVEL, REFERENCE_PLANE};
+        let extras = crate::plan_state::extras_shown(cx.tab(), snapshot);
+        for (key, on) in [
+            (LEVEL, extras.levels),
+            (GRID_KIND, extras.grids),
+            (REFERENCE_PLANE, extras.grids),
+        ] {
+            if on {
+                continue;
+            }
+            self.habits.lists.hidden.extend(
+                spatial::objects(snapshot, key)
+                    .iter()
+                    .map(|o| o.id)
+                    .filter(|id| !cx.selection().contains(id)),
+            );
+        }
     }
 
     /// The text of the banner while something is hidden or isolated.

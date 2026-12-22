@@ -369,6 +369,26 @@ pub fn capture(snapshot: &Snapshot, selected: &[ObjectId]) -> Result<Json> {
             );
         }
     }
+    // The reinforcement of the captured columns and beams goes along; a set alone is not copied.
+    for set in spatial::objects(snapshot, types::REBAR) {
+        let Some(d) = archbuilder_model::rebar::Rebar::from_values(&set.values) else {
+            continue;
+        };
+        if ids.iter().take(MAX_ITEMS).any(|id| *id == d.host)
+            && matches!(
+                spatial::type_of(snapshot, d.host).as_deref(),
+                Some(types::COLUMN | types::BEAM)
+            )
+        {
+            push(
+                &mut items,
+                set.id,
+                Some(d.host),
+                Json::Array(set.values.iter().map(encode).collect()),
+                types::REBAR,
+            );
+        }
+    }
     if items.is_empty() {
         return Err(Error::new(codes::NOTHING_SELECTED));
     }
@@ -637,6 +657,8 @@ pub(crate) fn paste_content(
             moved.values(&name),
         )?);
     }
+    // Pasted columns and beams by the identifier they were copied from.
+    let mut members: BTreeMap<String, ObjectId> = BTreeMap::new();
     for item in content
         .get("items")
         .and_then(Json::as_array)
@@ -660,14 +682,29 @@ pub(crate) fn paste_content(
             .flatten()
             .map(|s| decode_all(Some(s)))
             .collect();
-        created.push(crate::structural::paste(
+        if key == types::REBAR {
+            // Its host was pasted before it.
+            let text = |name: &str| item.get(name).and_then(Json::as_str);
+            let host = text("host").and_then(|h| members.get(h).copied());
+            let set = archbuilder_model::rebar::Rebar::from_values(&decode_all(item.get("values")));
+            if let (Some(host), Some(mut set)) = (host, set) {
+                set.host = host;
+                created.push(crate::rebar::paste(ctx, &set, storey)?);
+            }
+            continue;
+        }
+        let new = crate::structural::paste(
             ctx,
             key,
             &decode_all(item.get("values")),
             &sections,
             &xf,
             storey,
-        )?);
+        )?;
+        if let Some(old) = item.get("id").and_then(Json::as_str) {
+            members.insert(old.to_owned(), new);
+        }
+        created.push(new);
     }
     for (key, _, _, values) in decoded.iter().cloned() {
         if key != types::RUN {
