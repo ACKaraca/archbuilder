@@ -80,6 +80,20 @@ pub fn set_name(name: &str, turkish: bool) -> String {
     format!("{}{name}", MARK[usize::from(turkish)])
 }
 
+/// Whether `name` is one that an outbuilding gets, with or without a number.
+pub(crate) fn is_name(name: &str) -> bool {
+    kind_of(name).is_some()
+}
+
+fn kind_of(name: &str) -> Option<Kind> {
+    let bare = name
+        .trim_end_matches(|c: char| c.is_ascii_digit())
+        .trim_end();
+    Kind::ALL
+        .into_iter()
+        .find(|k| [false, true].iter().any(|t| k.name(*t) == bare))
+}
+
 /// The outbuildings of the document, by name.
 #[must_use]
 pub fn all(snapshot: &Snapshot) -> Vec<Outbuilding> {
@@ -88,15 +102,10 @@ pub fn all(snapshot: &Snapshot) -> Vec<Outbuilding> {
         .filter_map(|set| {
             let name = types::text(&set.values, types::selection_set::NAME)?;
             let name = MARK.iter().find_map(|m| name.strip_prefix(m))?;
-            let bare = name
-                .trim_end_matches(|c: char| c.is_ascii_digit())
-                .trim_end();
             Some(Outbuilding {
                 id: set.id,
                 name: name.to_owned(),
-                kind: Kind::ALL
-                    .into_iter()
-                    .find(|k| [false, true].iter().any(|t| k.name(*t) == bare))?,
+                kind: kind_of(name)?,
                 parts: selection::members(&set.values),
             })
         })

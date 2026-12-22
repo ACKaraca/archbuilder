@@ -2094,6 +2094,43 @@ fn a_terrace_and_a_pool_have_their_sizes_in_the_site_plan() {
 }
 
 #[test]
+fn the_site_plan_names_what_stands_beside_the_house() {
+    use archbuilder_model::annotation;
+    let m = Model::house();
+    let shown = || -> (Vec<String>, usize) {
+        let now = m.document.snapshot();
+        let view = spatial::objects(&now, types::PLAN_VIEW)
+            .into_iter()
+            .find(|v| types::text(&v.values, 0) == Some("Site plan"))
+            .unwrap();
+        let mut names: Vec<String> = annotation::of_view(&now, view.id)
+            .into_iter()
+            .filter_map(|e| e.annotation.text)
+            .filter(|t| ["Pool", "Terrace", "Terrace 2"].contains(&t.as_str()))
+            .collect();
+        names.sort_unstable();
+        let colored = archbuilder_model::graphics::read_elements(&view.values);
+        let stands = |id| spatial::get(&now, id).is_some();
+        (names, colored.iter().filter(|(e, _)| stands(*e)).count())
+    };
+    m.edit("add_outbuilding", json!({ "kind": "pool" }));
+    let terrace = json!({ "kind": "terrace", "side": "north", "width": 4, "length": 2 });
+    m.edit("add_outbuilding", terrace);
+    assert_eq!(shown(), (vec!["Pool".to_owned(), "Terrace".to_owned()], 2));
+    // A larger one keeps its name once, and one that goes takes it away.
+    m.edit(
+        "change_outbuilding",
+        json!({ "outbuilding": "Terrace", "width": 4.6 }),
+    );
+    assert_eq!(shown(), (vec!["Pool".to_owned(), "Terrace".to_owned()], 2));
+    m.edit(
+        "change_outbuilding",
+        json!({ "outbuilding": "Pool", "remove": true }),
+    );
+    assert_eq!(shown(), (vec!["Terrace".to_owned()], 1));
+}
+
+#[test]
 fn a_garage_that_does_not_fit_is_refused_with_places_that_work() {
     let m = Model::house();
     let why = m.refused(
