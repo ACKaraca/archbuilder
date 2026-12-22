@@ -184,6 +184,10 @@ impl Rig {
             json!({"points": [[46.0, 8.0], [50.0, 8.0], [50.0, 12.0], [46.0, 12.0]]}),
             &[],
         );
+        let column = archbuilder_model::spatial::objects(&self.snapshot(), "archbuilder.column")
+            .first()
+            .map(|o| o.id.to_string());
+        self.run("archbuilder.rebar.cage", json!({"hosts": [column]}), &[]);
         self.run(
             "archbuilder.beam.create",
             json!({"start": [24.0, 8.0], "end": [28.0, 8.0]}),
@@ -431,6 +435,10 @@ fn with_host(s: &Snapshot, key: &str) -> (ObjectId, Vec<ObjectId>) {
         .filter(|h| spatial::type_of(s, *h).as_deref() != Some(types::BUILDING));
     let mut ids = vec![object.id];
     ids.extend(host);
+    // Reinforcement names its host in a field.
+    if key == types::REBAR {
+        ids.extend(archbuilder_model::rebar::Rebar::from_values(&object.values).map(|r| r.host));
+    }
     (object.id, ids)
 }
 

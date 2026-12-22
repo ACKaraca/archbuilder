@@ -938,6 +938,35 @@ pub fn command_tabs() -> Vec<CommandTab> {
                         ),
                     ],
                 ),
+                group(
+                    Message {
+                        message_id: "ab-group-reinforcement",
+                    },
+                    vec![
+                        icon_button(
+                            Message {
+                                message_id: "ab-tool-rebar-cage",
+                            },
+                            Some(Message {
+                                message_id: "ab-tool-rebar-cage-hint",
+                            }),
+                            archbuilder_commands::rebar::REBAR_CAGE,
+                            "rebar-cage",
+                            ButtonSize::Large,
+                        ),
+                        icon_button(
+                            Message {
+                                message_id: "ab-tool-rebar-area",
+                            },
+                            Some(Message {
+                                message_id: "ab-tool-rebar-area-hint",
+                            }),
+                            archbuilder_commands::rebar::REBAR_AREA,
+                            "rebar-area",
+                            ButtonSize::Large,
+                        ),
+                    ],
+                ),
             ],
             context: None,
         },
@@ -2290,6 +2319,8 @@ pub fn icons() -> Vec<(String, String)> {
         };
     }
     icons![
+        "rebar-cage",
+        "rebar-area",
         "beam-system",
         "truss",
         "link",

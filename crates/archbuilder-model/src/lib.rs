@@ -97,6 +97,7 @@ pub mod profile;
 pub mod quantity;
 pub mod railing;
 pub mod ramp;
+pub mod rebar;
 pub mod roof;
 pub mod roof_edge;
 pub mod roof_extrusion;
@@ -544,6 +545,16 @@ pub mod defaults {
             format!("Makas {n}")
         } else {
             format!("Truss {n}")
+        }
+    }
+
+    /// The name of the reinforcement set numbered `n` in `language`.
+    #[must_use]
+    pub fn rebar(language: &str, n: usize) -> String {
+        if turkish(language) {
+            format!("Donatı {n}")
+        } else {
+            format!("Rebar {n}")
         }
     }
 

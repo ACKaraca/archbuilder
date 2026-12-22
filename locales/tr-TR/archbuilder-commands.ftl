@@ -904,3 +904,7 @@ ab-cmd-system-size-label = Sistemleri boyutlandır
 ab-cmd-system-size-description = Kanal ve borulara debilerinin gerektirdiği boyutu verir.
 ab-cmd-circuit-size-label = Devreyi boyutlandır
 ab-cmd-circuit-size-description = Bir devrenin sigortasını ve kesitini yüke ve gerilim düşümüne göre seçer.
+ab-cmd-rebar-cage-label = Donatı Kafesi
+ab-cmd-rebar-cage-description = Seçili kolon ve kirişlere boyuna donatı ve etriye yerleştirir.
+ab-cmd-rebar-area-label = Alan Donatısı
+ab-cmd-rebar-area-description = Seçili döşeme ve duvarlara hasır donatı yerleştirir.
