@@ -154,3 +154,4 @@ ab-model-terrain-invalid = The terrain points do not make a surface: at least th
 ab-model-boundary-invalid = The boundary crosses itself or encloses nothing.
 ab-model-piles-outside-cap = The piles of "{ $name }" reach past the pile cap. Make the cap larger, or use fewer or closer piles.
 ab-model-element-overlap = "{ $name }" and "{ $other }" lie on top of each other. Delete one of them.
+ab-model-column-exists = "{ $name }" already stands at this point.

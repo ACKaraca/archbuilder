@@ -504,6 +504,21 @@ fn a_document_with_every_element_kind_exports_and_validates() {
     ] {
         assert!(reasons.contains(&reason), "{reason} not reported");
     }
+    // A steel connection loses its bolts, a warning; its plate is in the file.
+    assert!(
+        reasons.contains(&"ab.io.ifc.bolts_not_exported"),
+        "{reasons:?}"
+    );
+    let unread: Vec<_> = out
+        .report
+        .items
+        .iter()
+        .filter(|i| {
+            i.reason == "ab.io.ifc.object_not_exported"
+                && format!("{:?}", i.arguments).contains("Connection ")
+        })
+        .collect();
+    assert!(unread.is_empty(), "{unread:?}");
     // The standard property sets of the kinds the model knows values for.
     for set in [
         "Pset_StairCommon",

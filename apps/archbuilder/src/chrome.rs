@@ -1024,17 +1024,30 @@ pub fn command_tabs() -> Vec<CommandTab> {
                     Message {
                         message_id: "ab-group-analysis",
                     },
-                    vec![icon_button(
-                        Message {
-                            message_id: "ab-tool-analytical-check",
-                        },
-                        Some(Message {
-                            message_id: "ab-tool-analytical-check-hint",
-                        }),
-                        archbuilder_commands::analytical::ANALYTICAL_CHECK,
-                        "analytical",
-                        ButtonSize::Large,
-                    )],
+                    vec![
+                        icon_button(
+                            Message {
+                                message_id: "ab-tool-analytical-check",
+                            },
+                            Some(Message {
+                                message_id: "ab-tool-analytical-check-hint",
+                            }),
+                            archbuilder_commands::analytical::ANALYTICAL_CHECK,
+                            "analytical",
+                            ButtonSize::Large,
+                        ),
+                        icon_button(
+                            Message {
+                                message_id: "ab-tool-analytical-solve",
+                            },
+                            Some(Message {
+                                message_id: "ab-tool-analytical-solve-hint",
+                            }),
+                            archbuilder_commands::analytical::ANALYTICAL_SOLVE,
+                            "analytical",
+                            ButtonSize::Large,
+                        ),
+                    ],
                 ),
                 group(
                     Message {

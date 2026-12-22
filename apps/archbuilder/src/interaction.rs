@@ -144,6 +144,61 @@ const LOADS_SAID: Message = Message {
 const SYSTEMS_SIZED: Message = Message {
     message_id: "ab-systems-sized",
 };
+const FRAME_SOLVED: Message = Message {
+    message_id: "ab-frame-solved",
+};
+
+/// The rows of the report of a solved frame that are listed.
+const FRAME_ROWS: usize = 20;
+
+/// One line per element of a solved frame, the largest values of its pieces, the most bent first.
+fn frame_table(value: &serde_json::Value) -> Vec<String> {
+    let mut rows: std::collections::BTreeMap<(&str, &str), [f64; 4]> =
+        std::collections::BTreeMap::new();
+    let members = value.get("members").and_then(serde_json::Value::as_array);
+    for m in members.into_iter().flatten() {
+        let text = |key| m.get(key).and_then(serde_json::Value::as_str);
+        let row = rows
+            .entry((
+                text("name").unwrap_or_default(),
+                text("element").unwrap_or_default(),
+            ))
+            .or_default();
+        for (slot, key) in row
+            .iter_mut()
+            .zip(["moment", "shear", "axial", "deflection"])
+        {
+            let n = m
+                .get(key)
+                .and_then(serde_json::Value::as_f64)
+                .unwrap_or(0.0);
+            if n.abs() >= slot.abs() {
+                *slot = n;
+            }
+        }
+    }
+    let mut rows: Vec<_> = rows.into_iter().collect();
+    rows.sort_by(|a, b| b.1[0].total_cmp(&a.1[0]));
+    let more = rows.len().saturating_sub(FRAME_ROWS);
+    let mut out: Vec<String> = rows
+        .into_iter()
+        .take(FRAME_ROWS)
+        .map(|((name, _), [moment, shear, axial, sag])| {
+            format!(
+                "{name}: M {:.1} kNm, V {:.1} kN, N {:.1} kN, f {:.1} mm",
+                moment / 1000.0,
+                shear / 1000.0,
+                axial / 1000.0,
+                sag * 1000.0
+            )
+        })
+        .collect();
+    if more > 0 {
+        out.push(format!("+{more}"));
+    }
+    out
+}
+
 const SYSTEMS_CHECKED: Message = Message {
     message_id: "ab-systems-checked",
 };
@@ -3330,6 +3385,19 @@ impl WallInteraction {
         {
             self.push_notice(text);
         }
+        if command == archbuilder_commands::analytical::ANALYTICAL_SOLVE
+            && let Some(l) = self.localizer(cx.language())
+        {
+            let sway = value.get("max_displacement");
+            let sway = sway.and_then(serde_json::Value::as_f64).unwrap_or(0.0);
+            let sway = format!("{:.1}", sway * 1000.0);
+            let arguments = [("displacement", arc_base::error::Value::Text(sway.into()))];
+            if let Some(text) = l.message(FRAME_SOLVED.message_id, &arguments) {
+                let mut lines = vec![text];
+                lines.extend(frame_table(value));
+                self.push_notice(lines.join("\n"));
+            }
+        }
         if command == archbuilder_commands::run::SYSTEM_CHECK
             && let Some(l) = self.localizer(cx.language())
         {
@@ -5153,5 +5221,25 @@ mod tests {
         assert_eq!(line("archbuilder.file.export_ifc path="), Some(None));
         assert_eq!(line("archbuilder.file.export_ifcx"), None);
         assert_eq!(line("wall"), None);
+    }
+}
+
+#[cfg(test)]
+mod frame_report {
+    #[test]
+    fn pieces_of_one_element_share_a_row_and_the_most_bent_comes_first() {
+        let piece = |name: &str, moment: f64| {
+            serde_json::json!({"element": name, "name": name, "moment": moment,
+                "shear": 0.0, "axial": -2000.0, "deflection": 0.001})
+        };
+        let value = serde_json::json!({"members":
+            [piece("A", 1000.0), piece("B", 5000.0), piece("A", 3000.0)]});
+        assert_eq!(
+            super::frame_table(&value),
+            [
+                "B: M 5.0 kNm, V 0.0 kN, N -2.0 kN, f 1.0 mm",
+                "A: M 3.0 kNm, V 0.0 kN, N -2.0 kN, f 1.0 mm",
+            ]
+        );
     }
 }
