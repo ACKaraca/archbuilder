@@ -1278,8 +1278,14 @@ impl AssistPanel {
                         }
                     }
                 }
+                let asked = talk.lines.iter().rposition(|l| l.who == Who::Person);
+                let mut asked_at = None;
                 for (index, said) in talk.lines.iter().enumerate() {
-                    connect |= ui.push_id(index, |ui| line(ui, cx, said)).inner;
+                    let shown = ui.push_id(index, |ui| line(ui, cx, said));
+                    connect |= shown.inner;
+                    if Some(index) == asked && index + 1 < talk.lines.len() {
+                        asked_at = Some(shown.response.rect);
+                    }
                 }
                 if let Some(job) = &talk.job {
                     ui.add_space(6.0);
@@ -1294,7 +1300,11 @@ impl AssistPanel {
                     });
                 }
                 if std::mem::take(&mut talk.scroll) {
-                    ui.scroll_to_cursor(Some(Align::BOTTOM));
+                    // An open proposal stands under the answer and is often higher than the panel.
+                    match asked_at.filter(|_| talk.job.is_none() && talk.review.is_some()) {
+                        Some(rect) => ui.scroll_to_rect(rect, Some(Align::TOP)),
+                        None => ui.scroll_to_cursor(Some(Align::BOTTOM)),
+                    }
                 }
             });
         self.settings_open |= connect;

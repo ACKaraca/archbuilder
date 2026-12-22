@@ -721,10 +721,21 @@ impl Work<'_, '_> {
         } else {
             levels
         };
+        // Each storey answers for itself: what was done comes first.
+        let several = levels.len() > 1;
+        let mut refused = Vec::new();
         for level in levels {
             input.insert("storey".into(), json!(level.id.to_string()));
-            self.call("edit_openings", Value::Object(input.clone()))?;
+            let at = self.lines.len();
+            let done = self.call("edit_openings", Value::Object(input.clone()))?;
+            if several && let Some(line) = self.lines.get_mut(at) {
+                *line = format!("{}: {line}", level.name);
+            }
+            if done.is_none() {
+                refused.extend(self.lines.drain(at..));
+            }
         }
+        self.lines.extend(refused);
         Ok(())
     }
 
