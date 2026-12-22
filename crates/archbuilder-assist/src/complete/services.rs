@@ -8,11 +8,12 @@ mod route;
 use std::collections::{BTreeMap, BTreeSet};
 
 use arc_base::{ObjectId, Result};
+use arc_doc::Snapshot;
 use archbuilder_model::family::library;
 use archbuilder_model::family::loaded::{self, Component};
 use archbuilder_model::run::{self, System};
 use archbuilder_model::view::{self, Category, PlanView};
-use archbuilder_model::{network, phase, spatial, structural, types};
+use archbuilder_model::{circuit, network, phase, spatial, structural, types};
 use serde_json::{Value, json};
 
 use self::route::{Obstacles, Spot};
@@ -102,6 +103,75 @@ pub fn complete(scene: &Scene<'_>) -> Result<Completion> {
         report: json!({ "buildings": reports }),
         findings,
     })
+}
+
+/// Circuits for the devices of the storey `new`, a copy of `source`, like those of `source`: each
+/// on the copy of its panel, which gets a mark of its own.
+pub(crate) fn circuits_like(snapshot: &Snapshot, source: ObjectId, new: ObjectId) -> Vec<Step> {
+    let all = loaded::components(snapshot);
+    let at = |id: ObjectId| all.iter().find(|c| c.id == id);
+    let twin = |c: &Component| {
+        all.iter().find(|n| {
+            n.storey == Some(new)
+                && n.family_type == c.family_type
+                && dist(n.origin, c.origin) < 0.01
+                && (n.offset - c.offset).abs() < 0.01
+        })
+    };
+    let mut steps = Vec::new();
+    let mut marked = BTreeSet::new();
+    // Panel marks are "P-2.1": the storey's number, then the panel's.
+    let number = |name: &str| -> Option<(String, u32, String)> {
+        let (before, panel) = name.rsplit_once('.')?;
+        let digits = before.len() - before.trim_end_matches(|c: char| c.is_ascii_digit()).len();
+        let (letters, storey) = before.split_at(before.len() - digits);
+        Some((letters.to_owned(), storey.parse().ok()?, panel.to_owned()))
+    };
+    let next = all
+        .iter()
+        .filter_map(|c| number(&c.name).map(|n| n.1))
+        .max()
+        .map(|n| n + 1);
+    for circuit in circuit::all(snapshot) {
+        let loads: Vec<String> = circuit
+            .loads
+            .iter()
+            .filter_map(|id| at(*id).filter(|c| c.storey == Some(source)))
+            .filter_map(twin)
+            .map(|c| c.id.to_string())
+            .collect();
+        let Some(panel) = circuit.panel.and_then(at) else {
+            continue;
+        };
+        if loads.is_empty() {
+            continue;
+        }
+        let copy = (panel.storey == Some(source))
+            .then(|| twin(panel))
+            .flatten();
+        if let (Some(copy), Some((letters, _, n)), Some(next)) = (copy, number(&panel.name), next)
+            && marked.insert(copy.id)
+        {
+            steps.push(Step::new(
+                "archbuilder.property.set",
+                json!({
+                    "objects": [copy.id.to_string()], "field": "name",
+                    "value": format!("{letters}{next}.{n}"),
+                }),
+            ));
+        }
+        steps.push(
+            Step::new(
+                "archbuilder.circuit.create",
+                json!({
+                    "panel": copy.unwrap_or(panel).id.to_string(), "objects": loads,
+                    "breaker": circuit.breaker, "wire_size": circuit.wire,
+                }),
+            )
+            .optional(),
+        );
+    }
+    steps
 }
 
 /// Wires, pipes and ducts are not drawn on the architectural plans of the storeys.

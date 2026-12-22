@@ -98,7 +98,8 @@ pub fn exceeds(plan: &Plan) -> bool {
 /// Whether a plan keeps the rules, its plot and the number of storeys that was asked for.
 #[must_use]
 pub fn suits(asked: &Brief, plan: &Plan) -> bool {
-    let broken = |f: &plan::Finding| f.severity == Severity::Error;
+    let broken =
+        |f: &plan::Finding| f.severity == Severity::Error || f.rule.starts_with("brief.shops");
     !exceeds(plan) && !taller(asked, plan) && !plan.findings.iter().any(broken)
 }
 

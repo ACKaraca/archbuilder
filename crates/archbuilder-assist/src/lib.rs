@@ -215,7 +215,7 @@ fn design(full: FullBrief, rules: &Rules) -> Result<Plan> {
         BuildingType::Estate => estate::estate(&full, rules, &mut rng)?,
         _ => vec![program::building(&full, rules, &mut rng)?],
     };
-    if let ([building], true) = (buildings.as_mut_slice(), full.street != geom::Side::South) {
+    if let ([building], true) = (buildings.as_mut_slice(), full.street_asked) {
         let doors = |side| {
             let ground = building.storeys.first().into_iter().flat_map(|s| &s.doors);
             let ways = [plan::DoorKind::Single, plan::DoorKind::Double];

@@ -370,7 +370,10 @@ impl Toolbox<'_> {
                         f64::midpoint(low[1], high[1]),
                     ];
                     let region = layout.regions.iter().find(|r| inside(&r.polygon, middle));
-                    let room = region.map_or_else(|| "outside".to_owned(), Region::label);
+                    let room = region.map_or_else(
+                        || if turkish { "Bahçe" } else { "Garden" }.to_owned(),
+                        Region::label,
+                    );
                     let name = names.get(&piece.family_type).cloned().unwrap_or_default();
                     rooms.entry(room).or_default()[part].push(name);
                 }
