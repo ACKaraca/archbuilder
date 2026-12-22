@@ -1550,6 +1550,7 @@ ab-tool-check-ids = IDS denetimi
 ab-ids-open-title = Gereksinim dosyası seç
 ab-ids-filter = IDS dosyaları
 ab-sheet-add-single-line = Tek hat şeması
+ab-sheet-add-legend = Lejant ekle
 ab-prompt-point-format = (nokta: 3,5;4,2 — uzaklık: 3,5)
 ab-settings-language = Dil
 ab-settings-theme = Tema

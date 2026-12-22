@@ -585,21 +585,26 @@ fn free_number(taken: &BTreeSet<String>, prefix: &str, from: usize, count: usize
         .unwrap_or(from)
 }
 
-/// Puts `drawings` on new sheets numbered from the first free number at or after `from`.
+/// Puts `drawings` on new sheets numbered from the first free number at or after `from`, and
+/// returns those numbers.
 fn new_sheets(
     out: &mut Vec<Step>,
     taken: &mut BTreeSet<String>,
     (prefix, from, scale, paper): (&str, usize, Mm, docs::Paper),
     name: &str,
     drawings: &[Drawing],
-) {
+) -> Vec<String> {
     let sizes: Vec<_> = drawings.iter().map(|d| d.on_paper(scale)).collect();
     let Some(last) = docs::arrange(&sizes, paper).and_then(|p| p.last().map(|p| p.0)) else {
-        return;
+        return Vec::new();
     };
     let first = free_number(taken, prefix, from, last + 1);
-    taken.extend((first..=first + last).map(|n| format!("{prefix}{n}")));
+    let numbers: Vec<_> = (first..=first + last)
+        .map(|n| format!("{prefix}{n}"))
+        .collect();
+    taken.extend(numbers.iter().cloned());
     docs::place(out, prefix, (first, scale, paper), name, drawings);
+    numbers
 }
 
 /// Plans, sections and elevations of a building: the views it lacks and sheets for those that are
@@ -1108,12 +1113,19 @@ fn discipline_plans(
                     );
                 }
             }
+            // The bubbles of the grids stand outside the crop.
+            let width = mm(shown.width()) + 3000;
+            // Room for the legend beside a services plan, where the paper has it.
+            let legend = if discipline == "structure" {
+                0
+            } else {
+                (paper.width - 40 - width / scale).clamp(0, 90)
+            };
             drawings.push(Drawing {
                 view,
-                // The bubbles of the grids stand outside the crop.
-                width: mm(shown.width()) + 3000,
+                width,
                 height: mm(shown.depth()) + 3000,
-                around: [0, 0],
+                around: [legend, 0],
             });
         }
         if !drawings.is_empty() {
@@ -1127,7 +1139,24 @@ fn discipline_plans(
             } else {
                 title.to_owned()
             };
-            new_sheets(out, taken, (&prefix, 101, scale, paper), &name, &drawings);
+            let numbers = new_sheets(out, taken, (&prefix, 101, scale, paper), &name, &drawings);
+            // The structural plan has its marks in the schedules; services plans are read with a
+            // legend beside them.
+            if discipline != "structure" {
+                for number in numbers {
+                    out.push(
+                        Step::new(
+                            "archbuilder.sheet.place_item",
+                            json!({
+                                "sheet": reference(format!("sheet.{number}")),
+                                "kind": "legend",
+                                "viewport": reference(format!("viewport.{number}")),
+                            }),
+                        )
+                        .optional(),
+                    );
+                }
+            }
         }
     }
 }
@@ -1313,6 +1342,7 @@ pub fn complete(scene: &Scene<'_>) -> Result<Completion> {
         .flat_map(|s| s.bind.iter().map(|b| reference(b.0.clone())))
         .collect();
     hide_site(&mut out, snapshot, &houses, &made);
+    docs::plain_dimensions(&mut out);
     let sheets = out
         .iter()
         .filter(|s| s.command == "archbuilder.sheet.create")
