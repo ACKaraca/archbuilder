@@ -462,11 +462,14 @@ impl Toolbox<'_> {
             );
             answer.insert("new".into(), json!(list));
             answer.insert("storeys".into(), t.levels(building));
-            notes.insert(
-                "the new plans have no dimensions, tags or sheets yet: `complete_project` with \
-                 `drawings` makes them"
-                    .to_owned(),
-            );
+            let snapshot = t.workspace.snapshot();
+            if spatial::objects(&snapshot, types::SHEET_VIEWPORT).is_empty() {
+                notes.insert(
+                    "the new plans have no dimensions, tags or sheets yet: `complete_project` \
+                     with `drawings` makes them"
+                        .to_owned(),
+                );
+            }
             answer.insert("notes".into(), json!(notes));
             Ok(answer)
         })

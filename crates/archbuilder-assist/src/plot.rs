@@ -243,11 +243,12 @@ fn blocks(asked: &Brief, full: &FullBrief, rules: &Rules) -> Vec<Candidate> {
                 0
             };
             brief.units = per_floor * n - shops;
-            // Beside the shops a dwelling more on the ground is no harm.
+            // Beside the shops a dwelling more on the ground becomes a storage room.
             let more = asked.units.map_or(0, |u| brief.units.abs_diff(u));
             if more > 0 && (!full.shops || more > 1 || asked.units > Some(brief.units)) {
                 continue;
             }
+            brief.units = asked.units.unwrap_or(brief.units);
             brief.unit_mix = shares(sketch.beds());
             let area = sketch.area() / 1_000_000;
             let wish: Mm = sketch
@@ -277,6 +278,8 @@ fn blocks(asked: &Brief, full: &FullBrief, rules: &Rules) -> Vec<Candidate> {
                     let mut plan = sketch.build(brief, rules)?;
                     if brief.shops {
                         shops::on_the_ground(brief, &mut plan, Some(Side::South));
+                        let (above, _) = shops::dwellings(&plan);
+                        shops::store(brief, &mut plan, brief.units.saturating_sub(above));
                     }
                     Some(plan)
                 }),

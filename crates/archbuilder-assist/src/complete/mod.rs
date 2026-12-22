@@ -12,6 +12,9 @@ mod read;
 pub mod services;
 pub mod site;
 pub mod structure;
+pub mod tidy;
+
+pub(crate) use structure::BEARING;
 
 use arc_base::{ObjectId, Result};
 use arc_doc::Snapshot;

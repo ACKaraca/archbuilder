@@ -5,15 +5,19 @@
 
 mod common;
 
+use arc_base::ObjectId;
 use archbuilder_assist::Brief;
 use archbuilder_assist::brief::BuildingType;
 use archbuilder_assist::complete::Part;
+use archbuilder_model::family::library;
+use archbuilder_model::family::loaded::{self, Component};
 use archbuilder_model::network::{Issue, Network};
 use archbuilder_model::structural::{self, Column};
 use archbuilder_model::types::{COLUMN, COMPONENT, LEVEL, SYSTEM};
 use archbuilder_model::view::{self, Category, PlanView};
-use archbuilder_model::{circuit, run, spatial};
+use archbuilder_model::{circuit, room, run, spatial};
 use common::*;
+use std::collections::{BTreeMap, BTreeSet};
 
 /// The half sizes along x and y of a column, which may be turned a quarter.
 fn half_sizes(c: &Column, width: f64, depth: f64) -> [f64; 2] {
@@ -161,6 +165,152 @@ fn shops_get_a_panel_and_water_of_their_own() {
     assert!(count(&report, "panels") >= 9, "{report}");
 }
 
+/// What a plumber looks for: nothing in a lift or a stair, a radiator in every heated room, a
+/// boiler for every dwelling and none where people sleep or wash, the panel out of the living
+/// rooms, and the heating of a dwelling in its own rooms.
+#[allow(clippy::too_many_lines, reason = "one list of checks")]
+fn sound(env: &Env) {
+    let s = env.document.snapshot();
+    let rooms: Vec<(ObjectId, room::Entry)> = spatial::buildings(&s)
+        .iter()
+        .flat_map(|b| spatial::storeys(&s, b.id))
+        .flat_map(|l| {
+            let id = l.storey.id;
+            room::of_storey(&s, id).into_iter().map(move |r| (id, r))
+        })
+        .collect();
+    let at = |storey: ObjectId, p: [f64; 2]| {
+        rooms
+            .iter()
+            .find(|(k, r)| *k == storey && within(&r.footprint.polygon, p))
+            .map(|(_, r)| &r.room)
+    };
+    let named = |r: &str, words: &[&str]| words.iter().any(|w| r.to_lowercase().contains(w));
+    let mut placed: BTreeMap<&str, Vec<(ObjectId, [f64; 2])>> = BTreeMap::new();
+    let keys: BTreeMap<ObjectId, &str> = library::FAMILIES
+        .iter()
+        .map(|f| (library::family_id(f.0), f.0))
+        .collect();
+    let families: BTreeMap<ObjectId, &str> = loaded::families(&s)
+        .iter()
+        .filter_map(|f| Some((f.record, *keys.get(&f.definition().ok()?.header.id)?)))
+        .collect();
+    let types: BTreeMap<ObjectId, &str> = loaded::family_types(&s)
+        .iter()
+        .filter_map(|t| Some((t.id, *families.get(&t.family)?)))
+        .collect();
+    for storey in rooms.iter().map(|r| r.0).collect::<BTreeSet<_>>() {
+        for o in spatial::children(&s, COMPONENT, storey) {
+            let c = Component::of(&o).unwrap();
+            if let Some(key) = types.get(&c.family_type) {
+                // The origin is a corner of the family.
+                let [w, d] = match *key {
+                    "radiator" => [1.0, 0.1],
+                    "boiler" => [0.6, 0.45],
+                    _ => [0.5, 0.15],
+                };
+                let (sin, cos) = c.rotation.sin_cos();
+                let middle = [
+                    c.origin[0] + (cos * w - sin * d) / 2.0,
+                    c.origin[1] + (sin * w + cos * d) / 2.0,
+                ];
+                placed.entry(key).or_default().push((storey, middle));
+            }
+        }
+    }
+    for d in run::all(&s) {
+        let storey = spatial::get(&s, d.id).unwrap().header.owner.unwrap();
+        let heating = d
+            .system
+            .as_ref()
+            .is_some_and(|y| y.class.name().starts_with("heating"));
+        let mut units = BTreeSet::new();
+        for w in d.world_path().windows(2) {
+            for i in 0..=40 {
+                let t = f64::from(i) / 40.0;
+                let p = [0, 1].map(|a| w[0][a] + (w[1][a] - w[0][a]) * t);
+                if let Some(r) = at(storey, p) {
+                    assert!(
+                        !named(&r.name, &["elevator", "stair"]),
+                        "a run in {}: {p:?}",
+                        r.name
+                    );
+                    units.extend(r.department.clone());
+                }
+            }
+        }
+        assert!(!heating || units.len() <= 1, "heating through {units:?}");
+    }
+    let centers = |key: &str| -> Vec<(&str, Option<&str>)> {
+        placed
+            .get(key)
+            .into_iter()
+            .flatten()
+            .filter_map(|(k, p)| at(*k, *p))
+            .map(|r| (r.name.as_str(), r.department.as_deref()))
+            .collect()
+    };
+    for (name, _) in centers("panel_board") {
+        assert!(
+            !named(name, &["living", "bed", "bath", "stair"]),
+            "panel in {name}"
+        );
+    }
+    for (name, _) in centers("boiler") {
+        assert!(!named(name, &["bed", "bath", "stair"]), "boiler in {name}");
+    }
+    let units: BTreeSet<&str> = rooms
+        .iter()
+        .filter_map(|r| r.1.room.department.as_deref())
+        .collect();
+    assert!(centers("boiler").len() >= units.len().max(1), "{units:?}");
+    let radiators = placed.get("radiator").cloned().unwrap_or_default();
+    for (storey, r) in &rooms {
+        if named(&r.room.name, &["living", "bed", "bath", "kitchen"]) {
+            assert!(
+                radiators
+                    .iter()
+                    .any(|(k, p)| k == storey && within(&r.footprint.polygon, *p)),
+                "no radiator in {}",
+                r.room.name
+            );
+        }
+    }
+}
+
+/// Whether the point is inside the outline.
+fn within(polygon: &[[f64; 2]], p: [f64; 2]) -> bool {
+    let next = polygon.iter().cycle().skip(1);
+    let crossed = polygon.iter().zip(next).filter(|(a, b)| {
+        (a[1] > p[1]) != (b[1] > p[1])
+            && p[0] < a[0] + (p[1] - a[1]) / (b[1] - a[1]) * (b[0] - a[0])
+    });
+    crossed.count() % 2 == 1
+}
+
+#[test]
+fn houses_and_shop_blocks_are_piped_as_a_plumber_would() {
+    for brief in [
+        Brief {
+            storeys: Some(2),
+            ..Brief::default()
+        },
+        Brief {
+            building_type: BuildingType::Apartment,
+            storeys: Some(4),
+            units: Some(12),
+            shops: Some(true),
+            ..Brief::default()
+        },
+    ] {
+        let env = built(&brief);
+        let report = services(&env);
+        assert_eq!(count(&report, "unconnected"), 0, "{}", report);
+        assert!(count(&report, "boilers") > 0);
+        sound(&env);
+    }
+}
+
 #[test]
 fn an_office_is_ventilated_from_the_corridor() {
     let report = services(&built(&Brief {
@@ -185,8 +335,11 @@ fn a_school_is_ventilated() {
 #[test]
 fn two_rooms_drawn_by_hand_get_radiators_and_power() {
     let report = services(&drawn());
-    assert_eq!(count(&report, "radiators"), 1);
+    // Each of the two rooms: one under its window, one on a wall of the room without.
+    assert_eq!(count(&report, "radiators"), 2);
     assert_eq!(count(&report, "panels"), 1);
-    // There is no sanitary object, so no water is piped to nothing.
-    assert_eq!(count(&report, "risers"), 2);
+    // There is no sanitary object, so no water is piped to nothing; the boiler feeds the radiator
+    // straight, with no riser between them.
+    assert_eq!(count(&report, "boilers"), 1);
+    assert_eq!(count(&report, "risers"), 0);
 }

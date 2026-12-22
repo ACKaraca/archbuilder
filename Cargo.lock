@@ -347,6 +347,7 @@ dependencies = [
  "arc-base",
  "arc-command",
  "arc-doc",
+ "arc-geom",
  "archbuilder-commands",
  "archbuilder-model",
  "rustls",

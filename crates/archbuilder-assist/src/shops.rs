@@ -136,6 +136,56 @@ pub fn on_the_ground(brief: &FullBrief, plan: &mut BuildingPlan, street: Option<
     shops
 }
 
+/// The number of dwellings above the ground storey, and on it.
+pub(crate) fn dwellings(plan: &BuildingPlan) -> (u32, u32) {
+    let count = |storeys: &[StoreyPlan]| {
+        let on = storeys.iter().map(|s| s.dwellings().len()).sum::<usize>();
+        u32::try_from(on).unwrap_or(0)
+    };
+    match plan.storeys.split_first() {
+        Some((ground, above)) => (count(above), count(std::slice::from_ref(ground))),
+        None => (0, 0),
+    }
+}
+
+/// Makes storage rooms for all of the dwellings of the ground storey after the first `keep`.
+pub(crate) fn store(brief: &FullBrief, plan: &mut BuildingPlan, keep: u32) {
+    let keep = usize::try_from(keep).unwrap_or(usize::MAX);
+    let Some(s) = plan.storeys.first_mut() else {
+        return;
+    };
+    let units: Vec<u32> = s.dwellings().into_iter().skip(keep).collect();
+    if units.is_empty() {
+        return;
+    }
+    for (n, unit) in units.iter().enumerate() {
+        let own = |s: &StoreyPlan, i: usize| s.cells.get(i).is_some_and(|c| c.unit == Some(*unit));
+        let doors = std::mem::take(&mut s.doors);
+        // Only the way in from the corridor stays.
+        let stays = |s: &StoreyPlan, d: &crate::plan::Door| match d.to {
+            Some(to) => !(own(s, d.from) && own(s, to)),
+            None => !own(s, d.from),
+        };
+        s.doors = doors.into_iter().filter(|d| stays(s, d)).collect();
+        let balconies = std::mem::take(&mut s.balconies);
+        s.balconies = balconies.into_iter().filter(|b| !own(s, b.cell)).collect();
+        let room = s.cells.iter().map(|c| c.room + 1).max().unwrap_or(0);
+        let name = brief.text("Storage", "Depo");
+        let name = if units.len() > 1 {
+            names::numbered(name, n + 1)
+        } else {
+            name.to_owned()
+        };
+        for cell in s.cells.iter_mut().filter(|c| c.unit == Some(*unit)) {
+            (cell.use_, cell.room, cell.unit) = (Use::Storage, room, None);
+            cell.name.clone_from(&name);
+        }
+        unite(s, room, false);
+    }
+    s.number_rooms(101);
+    count_dwellings(plan);
+}
+
 /// Makes `n` shops of a dwelling; `None` when one of them would have no toilet.
 fn shop(s: &mut StoreyPlan, slot: &Slot, street: Side, n: Mm) -> Option<usize> {
     let vertical = street.vertical();
@@ -194,7 +244,6 @@ fn shop(s: &mut StoreyPlan, slot: &Slot, street: Side, n: Mm) -> Option<usize> {
             };
         }
         unite(s, room, vertical);
-        unite(s, room, !vertical);
         let cells: Vec<usize> = (0..s.cells.len())
             .filter(|i| s.cells.get(*i).is_some_and(|c| c.unit == Some(unit)))
             .collect();
@@ -251,20 +300,24 @@ fn back_door(s: &mut StoreyPlan, cells: &[usize], wet: usize, street: Side, line
     }
 }
 
-/// Makes one cell of those of a room that lie side by side along y (`vertical`) or x, so that the
-/// rooms that were there leave no trace in the windows and the furniture.
+/// Makes one cell of those of a room that make a rectangle together, first of those side by side
+/// along y (`vertical`) or x, so that the rooms that were there leave no trace in the windows and
+/// the furniture.
 fn unite(s: &mut StoreyPlan, room: u32, vertical: bool) {
-    let meet = |a: &crate::plan::Cell, b: &crate::plan::Cell| {
-        let (a_long, b_long) = (across(&a.rect, vertical), across(&b.rect, vertical));
-        a.room == room
-            && b.room == room
-            && across(&a.rect, !vertical) == across(&b.rect, !vertical)
-            && a_long.1 == b_long.0
-    };
     let next = |s: &StoreyPlan| {
-        (0..s.cells.len())
-            .flat_map(|a| (0..s.cells.len()).map(move |b| (a, b)))
-            .find(|(a, b)| matches!((s.cells.get(*a), s.cells.get(*b)), (Some(a), Some(b)) if meet(a, b)))
+        let own: Vec<(usize, Rect)> = (s.cells.iter().enumerate())
+            .filter(|(_, c)| c.room == room)
+            .map(|(i, c)| (i, c.rect))
+            .collect();
+        [vertical, !vertical].into_iter().find_map(|v| {
+            own.iter().find_map(|(a, one)| {
+                let meets = |r: &Rect| {
+                    across(one, !v) == across(r, !v) && across(one, v).1 == across(r, v).0
+                };
+                let (b, _) = own.iter().find(|(_, r)| meets(r))?;
+                Some((*a, *b))
+            })
+        })
     };
     while let Some((a, b)) = next(s) {
         let gone = s.cells.remove(b);
@@ -394,6 +447,14 @@ impl StoreyPlan {
     pub(crate) fn shops(&self) -> impl Iterator<Item = u32> {
         let shops = self.cells.iter().filter(|c| c.use_ == Use::Shop);
         shops.filter_map(|c| c.unit)
+    }
+
+    /// The numbers of the dwellings, in order.
+    fn dwellings(&self) -> Vec<u32> {
+        let shops: Vec<u32> = self.shops().collect();
+        let units = self.cells.iter().filter_map(|c| c.unit);
+        let units: std::collections::BTreeSet<u32> = units.filter(|u| !shops.contains(u)).collect();
+        units.into_iter().collect()
     }
 
     /// Whether the side `side` of a cell looks to the street of its shop: where its entrance is.
