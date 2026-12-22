@@ -268,3 +268,33 @@ fn a_file_that_could_not_be_opened_at_the_start_is_said_in_the_history() {
         "{labels}"
     );
 }
+
+#[test]
+fn the_round_dimension_buttons_ask_for_walls_and_find_and_replace_takes_two_lines() {
+    use archbuilder_commands::annotation as a;
+    for (command, asked) in [
+        (a::ANGLE_DIMENSION, "first wall"),
+        (a::RADIUS_DIMENSION, "curved wall"),
+        (a::DIAMETER_DIMENSION, "curved wall"),
+        (a::ARC_DIMENSION, "curved wall"),
+    ] {
+        let mut ui = Ui::new("round-dimension-buttons");
+        ui.draw_walls();
+        ui.line(command);
+        assert!(ui.prompt().contains(asked), "{command}: {}", ui.prompt());
+    }
+    let mut ui = Ui::new("replace-button");
+    ui.draw_walls();
+    ui.invoke(a::TEXT, json!({"at": [1.0, 1.0], "text": "old sill"}));
+    ui.line(a::REPLACE_TEXT);
+    assert!(ui.prompt().contains("text to find"), "{}", ui.prompt());
+    ui.line("old");
+    ui.line("new");
+    let tab = ui.app.active().unwrap();
+    let snapshot = ui.app.tab(tab).unwrap().document().snapshot();
+    let notes: Vec<String> = spatial::objects(&snapshot, archbuilder_model::types::ANNOTATION)
+        .iter()
+        .filter_map(|o| archbuilder_model::annotation::Annotation::from_values(&o.values)?.text)
+        .collect();
+    assert_eq!(notes, ["new sill"], "{}", ui.labels());
+}

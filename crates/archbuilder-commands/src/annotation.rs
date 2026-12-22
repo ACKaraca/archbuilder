@@ -154,12 +154,15 @@ pub enum RoleParam {
     Head,
     /// In a section or elevation: the middle of an element.
     Center,
+    /// The center of the circle of an arc wall.
+    ArcCenter,
 }
 
 impl From<RoleParam> for Role {
     fn from(role: RoleParam) -> Self {
         match role {
             RoleParam::Free => Self::Free,
+            RoleParam::ArcCenter => Self::ArcCenter,
             RoleParam::Start => Self::Start,
             RoleParam::End => Self::End,
             RoleParam::FaceLeftStart => Self::FaceLeftStart,
@@ -1077,6 +1080,174 @@ const PROMPT_DIMENSION_LINE: Message = Message {
     message_id: "ab-prompt-annotation-dimension-line",
 };
 
+/// The identifier of the command that dimensions the angle between two walls.
+pub const ANGLE_DIMENSION: &str = "archbuilder.annotation.angle_dimension";
+/// The identifier of the command that dimensions the radius of an arc wall.
+pub const RADIUS_DIMENSION: &str = "archbuilder.annotation.radius_dimension";
+/// The identifier of the command that dimensions the diameter of an arc wall.
+pub const DIAMETER_DIMENSION: &str = "archbuilder.annotation.diameter_dimension";
+/// The identifier of the command that dimensions the length of an arc wall.
+pub const ARC_DIMENSION: &str = "archbuilder.annotation.arc_length_dimension";
+
+/// Parameters of `archbuilder.annotation.angle_dimension`.
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct MakeAngle {
+    /// The plan view, as for a dimension.
+    #[serde(default)]
+    pub view: Option<IdParam>,
+    /// The two walls.
+    pub walls: [IdParam; 2],
+    /// Where the arc of the dimension goes, `[x, y]` in meters.
+    pub at: [f64; 2],
+}
+
+/// Parameters of the radius, diameter and arc length dimensions of an arc wall.
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct MakeArcDimension {
+    /// The plan view, as for a dimension.
+    #[serde(default)]
+    pub view: Option<IdParam>,
+    /// The arc wall.
+    pub wall: IdParam,
+    /// Where the dimension line goes, `[x, y]` in meters.
+    pub at: [f64; 2],
+}
+
+fn wall_anchor(
+    ctx: &Context<'_>,
+    view: ObjectId,
+    role: RoleParam,
+    wall: IdParam,
+    other: Option<IdParam>,
+) -> Result<Anchor> {
+    anchor(
+        ctx,
+        view,
+        &AnchorParam {
+            role,
+            object: Some(wall),
+            other,
+            at: None,
+        },
+    )
+}
+
+fn distance(a: [f64; 2], b: [f64; 2]) -> f64 {
+    (a[0] - b[0]).hypot(a[1] - b[1])
+}
+
+fn angle_dimension(ctx: &mut Context<'_>, p: MakeAngle) -> Result<Made> {
+    let view = view_of(ctx, p.view)?;
+    let [IdParam(first), IdParam(second)] = p.walls;
+    let vertex = wall_anchor(
+        ctx,
+        view,
+        RoleParam::Crossing,
+        IdParam(first),
+        Some(IdParam(second)),
+    )?;
+    let mut anchors = vec![vertex];
+    for wall in [first, second] {
+        // The end of each wall away from the corner gives its side of the angle.
+        let start = wall_anchor(ctx, view, RoleParam::Start, IdParam(wall), None)?;
+        let end = wall_anchor(ctx, view, RoleParam::End, IdParam(wall), None)?;
+        anchors.push(
+            if distance(start.at, vertex.at) > distance(end.at, vertex.at) {
+                start
+            } else {
+                end
+            },
+        );
+    }
+    let offset = offset_of(Some(distance(p.at, vertex.at)))?;
+    let id = make(
+        ctx,
+        view,
+        &Annotation::dimension(anchors, Style::Angular, offset),
+    )?;
+    Ok(Made {
+        annotation: IdParam(id),
+        view: IdParam(view),
+    })
+}
+
+fn arc_dimension(ctx: &mut Context<'_>, p: MakeArcDimension, style: Style) -> Result<Made> {
+    let view = view_of(ctx, p.view)?;
+    let wall = p.wall.0;
+    let center = wall_anchor(ctx, view, RoleParam::ArcCenter, IdParam(wall), None)?;
+    let start = wall_anchor(ctx, view, RoleParam::Start, IdParam(wall), None)?;
+    let end = wall_anchor(ctx, view, RoleParam::End, IdParam(wall), None)?;
+    let mut anchors = vec![center, start];
+    if style == Style::ArcLength {
+        // The length runs counterclockwise, from whichever end that starts at.
+        let clockwise = spatial::get(ctx.snapshot(), wall)
+            .and_then(|o| archbuilder_model::wall::Wall::from_values(&o.values))
+            .is_some_and(|w| w.bulge < 0.0);
+        anchors = if clockwise {
+            vec![center, end, start]
+        } else {
+            vec![center, start, end]
+        };
+    }
+    let beyond = (distance(p.at, center.at) - distance(start.at, center.at)).max(0.0);
+    let mut a = Annotation::dimension(anchors, style, offset_of(Some(beyond))?);
+    if style != Style::ArcLength {
+        // Zero means "toward the start"; a full turn is the same direction.
+        let turn = (p.at[1] - center.at[1])
+            .atan2(p.at[0] - center.at[0])
+            .rem_euclid(std::f64::consts::TAU);
+        a.rotation = if turn == 0.0 {
+            std::f64::consts::TAU
+        } else {
+            turn
+        };
+    }
+    let id = make(ctx, view, &a)?;
+    Ok(Made {
+        annotation: IdParam(id),
+        view: IdParam(view),
+    })
+}
+
+/// The prompt of `archbuilder.annotation.replace_text`: what to find, then what to write.
+#[derive(Debug)]
+struct ReplacePrompt;
+
+impl PromptMachine for ReplacePrompt {
+    fn next(&self, state: &PromptState<'_>) -> Result<Step> {
+        let inputs: Vec<&PromptInput> = state.answers.iter().map(|a| &a.input).collect();
+        let ask = |key: &str, message_id: &str| {
+            Ok(Step::Ask(Prompt::new(
+                key,
+                message_id,
+                Accept::Text {
+                    min_chars: 1,
+                    max_chars: Some(256),
+                },
+            )))
+        };
+        match inputs.as_slice() {
+            [PromptInput::Text(find), PromptInput::Text(with)] => {
+                let mut params = serde_json::Map::new();
+                params.insert("find".into(), serde_json::Value::from(find.clone()));
+                params.insert("replace".into(), serde_json::Value::from(with.clone()));
+                Ok(Step::Done(params))
+            }
+            [_] => ask("text-1", PROMPT_REPLACE_WITH.message_id),
+            _ => ask("text-0", PROMPT_REPLACE_FIND.message_id),
+        }
+    }
+}
+
+const PROMPT_REPLACE_FIND: Message = Message {
+    message_id: "ab-prompt-annotation-replace-find",
+};
+const PROMPT_REPLACE_WITH: Message = Message {
+    message_id: "ab-prompt-annotation-replace-with",
+};
+
 /// The identifier of the command that replaces words in the text notes.
 pub const REPLACE_TEXT: &str = "archbuilder.annotation.replace_text";
 
@@ -1199,15 +1370,58 @@ where
 /// # Errors
 /// `cmd.duplicate` when an identifier is already registered.
 pub fn register(registry: &mut Registry) -> Result<()> {
+    registry.register(
+        spec(
+            REPLACE_TEXT,
+            Message {
+                message_id: "ab-cmd-annotation-replace-label",
+            },
+            Message {
+                message_id: "ab-cmd-annotation-replace-description",
+            },
+            replace_text,
+        )
+        .with_prompt(Arc::new(ReplacePrompt)),
+    )?;
     registry.register(spec(
-        REPLACE_TEXT,
+        ANGLE_DIMENSION,
         Message {
-            message_id: "ab-cmd-annotation-replace-label",
+            message_id: "ab-cmd-annotation-angle-label",
         },
         Message {
-            message_id: "ab-cmd-annotation-replace-description",
+            message_id: "ab-cmd-annotation-angle-description",
         },
-        replace_text,
+        angle_dimension,
+    ))?;
+    registry.register(spec(
+        RADIUS_DIMENSION,
+        Message {
+            message_id: "ab-cmd-annotation-radius-label",
+        },
+        Message {
+            message_id: "ab-cmd-annotation-radius-description",
+        },
+        |ctx: &mut Context<'_>, p| arc_dimension(ctx, p, Style::Radial),
+    ))?;
+    registry.register(spec(
+        DIAMETER_DIMENSION,
+        Message {
+            message_id: "ab-cmd-annotation-diameter-label",
+        },
+        Message {
+            message_id: "ab-cmd-annotation-diameter-description",
+        },
+        |ctx: &mut Context<'_>, p| arc_dimension(ctx, p, Style::Diameter),
+    ))?;
+    registry.register(spec(
+        ARC_DIMENSION,
+        Message {
+            message_id: "ab-cmd-annotation-arc-label",
+        },
+        Message {
+            message_id: "ab-cmd-annotation-arc-description",
+        },
+        |ctx: &mut Context<'_>, p| arc_dimension(ctx, p, Style::ArcLength),
     ))?;
     registry.register(
         spec(

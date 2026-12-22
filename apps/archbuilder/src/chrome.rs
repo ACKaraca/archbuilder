@@ -1576,6 +1576,50 @@ pub fn command_tabs() -> Vec<CommandTab> {
                         ),
                         icon_button(
                             Message {
+                                message_id: "ab-tool-angle-dimension",
+                            },
+                            Some(Message {
+                                message_id: "ab-tool-angle-dimension-hint",
+                            }),
+                            archbuilder_commands::annotation::ANGLE_DIMENSION,
+                            "dimension",
+                            ButtonSize::Small,
+                        ),
+                        icon_button(
+                            Message {
+                                message_id: "ab-tool-radius-dimension",
+                            },
+                            Some(Message {
+                                message_id: "ab-tool-radius-dimension-hint",
+                            }),
+                            archbuilder_commands::annotation::RADIUS_DIMENSION,
+                            "dimension",
+                            ButtonSize::Small,
+                        ),
+                        icon_button(
+                            Message {
+                                message_id: "ab-tool-diameter-dimension",
+                            },
+                            Some(Message {
+                                message_id: "ab-tool-diameter-dimension-hint",
+                            }),
+                            archbuilder_commands::annotation::DIAMETER_DIMENSION,
+                            "dimension",
+                            ButtonSize::Small,
+                        ),
+                        icon_button(
+                            Message {
+                                message_id: "ab-tool-arc-dimension",
+                            },
+                            Some(Message {
+                                message_id: "ab-tool-arc-dimension-hint",
+                            }),
+                            archbuilder_commands::annotation::ARC_DIMENSION,
+                            "dimension",
+                            ButtonSize::Small,
+                        ),
+                        icon_button(
+                            Message {
                                 message_id: "ab-tool-wall-dimension",
                             },
                             Some(Message {
@@ -1748,6 +1792,17 @@ pub fn command_tabs() -> Vec<CommandTab> {
                             archbuilder_commands::annotation::TEXT,
                             "text-note",
                             ButtonSize::Large,
+                        ),
+                        icon_button(
+                            Message {
+                                message_id: "ab-tool-replace-text",
+                            },
+                            Some(Message {
+                                message_id: "ab-tool-replace-text-hint",
+                            }),
+                            archbuilder_commands::annotation::REPLACE_TEXT,
+                            "text-note",
+                            ButtonSize::Small,
                         ),
                         icon_button(
                             Message {
