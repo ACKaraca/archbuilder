@@ -1610,3 +1610,5 @@ ab-kind-mass = Mass
 ab-prop-mass-floors = Floors
 ab-prop-mass-area = Gross floor area
 ab-schedules-new-masses = Masses
+ab-schedule-col-keynote = Keynote
+ab-schedule-col-description = Description
