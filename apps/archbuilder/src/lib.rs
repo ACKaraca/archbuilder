@@ -299,6 +299,13 @@ fn family_dialog() -> PathDialog {
     }
 }
 
+const SVG_TITLE: Message = Message {
+    message_id: "ab-svg-title",
+};
+const SVG_FILTER: Message = Message {
+    message_id: "ab-svg-filter",
+};
+
 const PUBLISH_PDF_TITLE: Message = Message {
     message_id: "ab-publish-pdf-title",
 };
@@ -500,6 +507,18 @@ pub fn product(clock: Arc<dyn Clock>, owner: LockOwner) -> Result<Product> {
     );
     builder.path_dialog(archbuilder_io::command::EXPORT_MESH, export_mesh_dialog());
     builder.path_dialog(archbuilder_io::publish::PUBLISH_PDF, publish_pdf_dialog());
+    builder.path_dialog(
+        archbuilder_io::publish::EXPORT_SVG,
+        PathDialog {
+            mode: PathMode::Save,
+            title: SVG_TITLE.message_id.into(),
+            filters: vec![PathFilter {
+                message_id: SVG_FILTER.message_id.into(),
+                extensions: vec!["svg".into()],
+            }],
+            default_name: Some("{document}.svg".into()),
+        },
+    );
     builder.path_dialog(
         archbuilder_io::publish_dxf::PUBLISH_DXF,
         publish_dxf_dialog(),

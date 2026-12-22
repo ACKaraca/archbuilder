@@ -1648,3 +1648,6 @@ ab-graphics-element-clear = Öğe grafiklerini temizle
 ab-components-title = Bileşenler
 ab-components-search = Ara
 ab-components-none = Eşleşen yok.
+ab-svg-title = Paftayı SVG olarak dışa aktar
+ab-svg-filter = SVG çizimi
+ab-sheet-export-svg = SVG olarak yaz

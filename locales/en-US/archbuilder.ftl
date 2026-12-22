@@ -1571,3 +1571,6 @@ ab-graphics-element-clear = Clear element graphics
 ab-components-title = Components
 ab-components-search = Search
 ab-components-none = Nothing matches.
+ab-svg-title = Export sheet to SVG
+ab-svg-filter = SVG drawing
+ab-sheet-export-svg = Export SVG

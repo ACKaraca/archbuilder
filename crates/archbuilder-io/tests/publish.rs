@@ -741,3 +741,22 @@ fn a_schedule_is_written_as_a_workbook() {
     );
     std::fs::remove_dir_all(&folder).unwrap();
 }
+
+#[test]
+fn a_sheet_is_written_as_svg() {
+    let (env, _) = plan_set();
+    let snapshot = env.document.snapshot();
+    let bytes = archbuilder_io::publish::publish_svg(
+        &snapshot,
+        sheet_id(&env).parse().unwrap(),
+        "en",
+        arc_base::Limits::default(),
+    )
+    .unwrap();
+    let svg = String::from_utf8(bytes).unwrap();
+    assert!(
+        svg.contains("<svg") && svg.contains("<path"),
+        "{}",
+        &svg[..200]
+    );
+}

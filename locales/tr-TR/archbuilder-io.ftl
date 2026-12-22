@@ -131,3 +131,5 @@ ab-io-link-self = Bu dosya açık model veya onun bir kopyası; bir model kendis
 ab-io-loss-object-not-supported = IFC dışa aktarımı bu tür nesneleri taşımaz.
 ab-cmd-schedule-export-xlsx-label = Çizelgeyi XLSX olarak yaz
 ab-cmd-schedule-export-xlsx-description = Bir çizelgeyi proje birimleriyle bir elektronik tablo dosyasına yazar.
+ab-io-command-export-svg-label = Paftayı SVG olarak yaz
+ab-io-command-export-svg-description = Bir paftayı kâğıt boyutunda bir SVG çizimi olarak yazar.
