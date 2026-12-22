@@ -17,6 +17,7 @@ use serde_json::{Map, Value, json};
 use super::design::{self, Design};
 use super::edit;
 use super::history::History;
+use super::offline::differences;
 use super::policy::{Known, allowed, invented};
 use super::query::{self, Find};
 use super::texts;
@@ -627,6 +628,7 @@ impl Toolbox<'_> {
                     "brief": design.brief,
                     "metrics": design.metrics,
                     "rooms": design.rooms,
+                    "not_as_asked": differences(design.brief.turkish, &design),
                     "findings": design.findings,
                     "parts": design.parts,
                     "skipped": design.skipped.len(),

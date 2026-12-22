@@ -122,6 +122,8 @@ pub struct Conversation {
     history: History,
     /// The brief of the last design and its walls.
     designed: Option<(crate::Brief, BTreeSet<ObjectId>)>,
+    /// What was taken back for the open proposal.
+    taken: Option<history::Taken>,
     /// What the last run used and sent, also when it failed.
     pub last: Trace,
 }

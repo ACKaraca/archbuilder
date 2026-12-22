@@ -41,6 +41,17 @@ pub struct Undone {
     pub base: Snapshot,
 }
 
+/// Applied proposals that were taken back for a new one, which the person may still refuse.
+#[derive(Debug, Clone)]
+pub(super) struct Taken {
+    /// The proposals, the oldest first.
+    kept: Vec<Kept>,
+    /// The revision of the document without them.
+    revision: u64,
+    /// The last design before the new one.
+    designed: Option<(Brief, BTreeSet<ObjectId>)>,
+}
+
 /// The applied proposals of a conversation, the oldest first.
 #[derive(Debug, Clone, Default)]
 pub(super) struct History(Vec<Kept>);
@@ -113,9 +124,9 @@ fn label(text: &str) -> String {
 
 impl Conversation {
     /// Remembers the building `outcome` designed, for a later request for the same with another
-    /// number; call it with the outcome of each design.
+    /// number; call it with the outcome of each design, after [`Self::take_back`].
     pub fn designed(&mut self, outcome: &Outcome) {
-        if let Some(design) = &outcome.design {
+        if let (Some(design), true) = (&outcome.design, outcome.proposal.is_some()) {
             self.designed = Some((design.asked.clone(), design.walls.clone()));
         }
     }
@@ -130,6 +141,7 @@ impl Conversation {
     /// Remembers that `proposal` was applied, and tells the model `note` with the next request.
     pub fn applied(&mut self, proposal: &Proposal, step: Option<&UndoStep>, note: &str) {
         self.note(note);
+        self.taken = None;
         let Some(step) = step else { return };
         let mut commands: Vec<&str> = proposal.items.iter().map(|c| c.command.as_str()).collect();
         commands.sort_unstable();
@@ -173,7 +185,8 @@ impl Conversation {
     }
 
     /// Takes back in the document what the run of `outcome` took back, and gives how many
-    /// proposals. The new proposal then fits the document as it is after that.
+    /// proposals. The new proposal then fits the document as it is after that. When the person
+    /// does not take that one, [`Self::give_back`] brings the old ones back.
     ///
     /// # Errors
     /// `ab.assist.stale` when the document changed during the run, and the errors of the undo. The
@@ -183,6 +196,7 @@ impl Conversation {
             return Ok(0);
         };
         self.look_at(document);
+        let revision = document.snapshot().revision();
         let there = steps <= self.history.len() && self.history.own(steps).is_empty();
         let done = if there {
             document.undo_many(steps).wait().map(|_| ())
@@ -196,10 +210,54 @@ impl Conversation {
             return Err(error);
         }
         let left = self.history.len() - steps;
-        self.history.0.truncate(left);
+        let mut kept = self.history.0.split_off(left);
+        let mut designed = self.designed.clone();
+        // An open proposal that this one replaces may have taken some back before.
+        if let Some(earlier) = self.taken.take().filter(|t| t.revision == revision) {
+            kept.extend(earlier.kept);
+            designed = earlier.designed;
+        }
+        let revision = document.snapshot().revision();
+        // Without a new building or change, taking back was the request.
+        if outcome.proposal.is_some() || outcome.trace.tools.contains_key("design_building") {
+            self.taken = Some(Taken {
+                kept,
+                revision,
+                designed,
+            });
+        }
         if let Some(proposal) = &mut outcome.proposal {
-            proposal.base_revision = document.snapshot().revision();
+            proposal.base_revision = revision;
         }
         Ok(steps)
+    }
+
+    /// Brings back in the document what was taken back for a proposal that is not open any more,
+    /// and gives how many proposals; call it when one was discarded or left, or none was made.
+    ///
+    /// # Errors
+    /// `ab.assist.stale` when the document changed since, which then stays as it is, and the
+    /// errors of the redo.
+    pub fn give_back(&mut self, document: &Document) -> Result<usize> {
+        let Some(taken) = self.taken.take() else {
+            return Ok(0);
+        };
+        if document.snapshot().revision() != taken.revision {
+            self.note(
+                "The document changed meanwhile, so the applied proposals that were taken back \
+                 for the last proposal stay out of it; read the model before you go on.",
+            );
+            return Err(Error::new(codes::STALE));
+        }
+        let count = taken.kept.len();
+        for mut kept in taken.kept {
+            document.redo().wait()?;
+            let step = document.undo_step_list(1).into_iter().next();
+            kept.step.last = step.ok_or_else(|| Error::new(codes::STALE))?.last;
+            self.history.0.push(kept);
+        }
+        self.designed = taken.designed;
+        self.note("The applied proposals that were taken back for it are in the model again.");
+        Ok(count)
     }
 }
