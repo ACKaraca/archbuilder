@@ -52,6 +52,7 @@ ab-assist-ask-which-walls = Hangi duvarlar: dış duvarlar mı, iç duvarlar mı
 
 # Varsayılanlar.
 
+ab-assist-assume-all-storeys = Merdiven ve asansör her zaman geçtiği bütün katlarda değişir.
 ab-assist-assume-area = Ölçü verilmedi; { $size } m² alındı.
 ab-assist-assume-depth = Derinlik güney-kuzey yönünde ölçülür.
 ab-assist-assume-like = Yeni kat "{ $storey }" gibi yapıldı.
@@ -70,8 +71,7 @@ ab-assist-part-structure = taşıyıcı sistem
 
 # Yanıtlar.
 
-ab-assist-say-balcony-size = Balkonun ölçüsü yazıyla değiştirilemiyor. Döşemesini ve korkuluğunu seçerek değiştirin.
-ab-assist-say-balcony-stays = Balkon yazıyla kaldırılamıyor. Döşemesini ve korkuluğunu seçip silin.
+ab-assist-say-no-balcony = Böyle bir balkon yok.
 ab-assist-say-below-rules = Alışılmış en küçük alanın altında kalan mahal sayısı: { $count }.
 ab-assist-say-building-stays = Binanın tamamı yazıyla silinmez. Bunun yerine yeni bir belge açın.
 ab-assist-say-count-columns = Kolon sayısı: { $count }.
@@ -81,6 +81,7 @@ ab-assist-say-count-furniture = Mobilya ve donatı sayısı: { $count }.
 ab-assist-say-count-openings = Açıklık sayısı: { $count }.
 ab-assist-say-count-rooms = Mahal sayısı: { $count }.
 ab-assist-say-count-stairs = Merdiven sayısı: { $count }.
+ab-assist-say-count-elevators = Asansör sayısı: { $count }.
 ab-assist-say-count-storeys = Kat sayısı: { $count }.
 ab-assist-say-count-walls = Duvar sayısı: { $count }.
 ab-assist-say-count-windows = Pencere sayısı: { $count }.
@@ -278,7 +279,7 @@ ab-assist-word-floor-top = { $a } üst başındaki geçiş alanı
 ab-assist-word-opening-above = { $a } üstündeki boşluk
 ab-assist-offer-facade = "Öyle yap" derseniz { $side } cephesinin tamamı { $distance } m dışarı alınır.
 ab-assist-offer-area = "Öyle yap" derseniz { $area } m² değişiklik yapılır.
-ab-assist-say-not-yet = Merdiven ve kolonlar yazıyla henüz eklenemiyor, taşınamıyor ya da silinemiyor; bunun için şeritteki araçları kullanın. Buradan mahaller, duvarlar, kapılar, pencereler, katlar, çatı ve balkonlar değiştirilebilir.
+ab-assist-say-not-yet = Kolonlar, merdiven ve asansörün ölçüsü ve balkonun yeri yazıyla henüz değiştirilemiyor; bunun için şeritteki araçları kullanın. Buradan merdiven ve asansör eklenebilir, taşınabilir, kaldırılabilir; balkon eklenebilir, ölçüsü değiştirilebilir, kaldırılabilir.
 ab-assist-say-what-can-be-asked = Yalnızca bu proje için yardımcı olabilirim. Model olmadan kısa istekleri okurum; örneğin "mutfağı 3 metrekare büyüt", "salona bir pencere ekle", "çatıyı düz yap" ya da "yatak odaları kaç metrekare?". Yeni bir binanın tarifini de okurum; örneğin "140 metrekare iki katlı bir ev tasarla". Bağlı bir model serbest anlatımı da okur.
 ab-assist-did-balcony-changed = Değişen balkon: { $a }.
 ab-assist-did-balcony-removed = Kaldırılan balkon: { $a }.
@@ -292,7 +293,7 @@ ab-assist-also-balcony-doors = pencereye dönüşen balkon kapısı: { $a }
 ab-assist-also-no-stair-left = üst katlara çıkan merdiven kalmadı
 ab-assist-also-its-place = yeri artık { $a }
 ab-assist-also-gave-way = { $b } içinden { $a } mobilya kaldırıldı
-ab-assist-why-no-place-for-stair = { $a } × { $b } m boyutunda, { $c } katın hepsinde boş bir yer yok. { $d }. Başka bir mahal ya da cephe söyleyin veya önce bir mahalli büyütün
+ab-assist-why-no-place-for-stair = { $a } × { $b } m boyutunda, { $c } katın hepsinde boş bir yer yok: { $d }. Başka bir mahal ya da cephe söyleyin veya önce bir mahalli büyütün
 ab-assist-why-no-space-there = { $a } içinde orada yer yok
 ab-assist-why-stays-whole = { $a } bölünemez
 ab-assist-why-one-storey = binada mahalli yalnızca bir kat var
@@ -314,3 +315,10 @@ ab-assist-why-has-no-stair = binada merdiven yok
 ab-assist-why-has-no-elevator = binada asansör yok
 ab-assist-why-which-stair = hangi merdiven: { $a }
 ab-assist-why-which-elevator = hangi asansör: { $a }
+ab-assist-say-convert = Duran bir bina yazıyla başka türde bir binaya dönüştürülmüyor. Mahalleri bölünebilir, birleştirilebilir ya da kullanımı değiştirilebilir, kat eklenebilir: "salonu ikiye böl", "bir kat ekle". Yeni bir bina için tasarım isteyin: "iki daireli bir ev tasarla".
+ab-assist-say-stair = { $name }: { $storeys }, { $place }. { $steps } basamak, rıht { $riser } cm, basamak derinliği { $tread } cm, genişlik { $width } m.
+ab-assist-say-elevator = { $name }: { $storeys }, { $place }. { $stops } durak, kabin { $car } m, kapı { $door } m.
+ab-assist-word-in-room = { $a } içinde
+ab-assist-word-beside-room = { $a } yanında
+ab-assist-word-side-of-building = binanın { $a } tarafında
+ab-assist-word-middle-of-building = binanın ortasında
