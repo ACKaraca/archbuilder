@@ -278,6 +278,20 @@ impl PlanSource<'_> {
         out.extend(own(RAMP).iter().map(|o| o.id));
         out.extend(own(RAILING).iter().map(|o| o.id));
         out.extend(own(ROOF_EXTRUSION).iter().map(|o| o.id));
+        for key in crate::structural::KINDS {
+            out.extend(own(key).iter().map(|o| o.id));
+        }
+        // Columns of the storeys below that reach past this level.
+        out.extend(
+            spatial::objects(s, crate::types::COLUMN)
+                .iter()
+                .filter(|o| o.header.owner != Some(self.storey))
+                .filter(|o| {
+                    crate::structural::body(s, o)
+                        .is_some_and(|b| crate::opening::passes_level(b.z, self.level))
+                })
+                .map(|o| o.id),
+        );
         if let Some(level) = self.level_id {
             out.extend(
                 spatial::objects(s, STAIR)
@@ -951,8 +965,41 @@ impl PlanSource<'_> {
             COMPONENT => self.component_object(&object, def.detail),
             ROOM => self.room_object(id),
             MODEL_VIEW => self.marker_object(&object),
+            k if crate::structural::KINDS.contains(&k) => self.structural_object(&object),
             _ => None,
         }
+    }
+
+    /// A structural element: its solids, cut and projected like any body, its axis, and its
+    /// outline so that a click inside picks it.
+    fn structural_object(&self, object: &Object) -> Option<SourceObject> {
+        let body = crate::structural::body(self.snapshot, object)?;
+        let category = Category::of_key(&spatial::type_of(self.snapshot, object.id)?)?;
+        let tone = match body.section.class {
+            crate::profile::Material::Steel | crate::profile::Material::Aluminium => 0.45,
+            crate::profile::Material::Timber => 0.7,
+            crate::profile::Material::Concrete => 0.55,
+        };
+        let mut out = SourceObject::new(category.key(), styles(self.scale, self.tone));
+        for (k, solid) in body.solids.into_iter().enumerate() {
+            out = out.with_part(
+                Part::new(u32::try_from(k).unwrap_or(0), Geometry::Solid(solid))
+                    .with_fill(Some(CutFill::solid(gray(tone)))),
+            );
+        }
+        for (k, outline) in body.outlines.iter().enumerate().take(1) {
+            if let Some(c) = curve(outline, true) {
+                let key = AREA_KEY + u32::try_from(k).unwrap_or(0);
+                out = out.with_symbol(Symbol::new(c, VisibilityClass::Visible, key));
+            }
+        }
+        for (k, line) in body.lines.iter().enumerate() {
+            if let Some(c) = curve(line, false) {
+                let key = 40 + u32::try_from(k).unwrap_or(0);
+                out = out.with_symbol(Symbol::new(c, VisibilityClass::Overhead, key));
+            }
+        }
+        Some(out)
     }
 
     /// The marker of a section or elevation in plan: a section's line with a triangle at each end
@@ -1061,6 +1108,9 @@ fn deps(snapshot: &Snapshot, view: &Arc<Object>, pass: Pass) -> Deps {
             RAMP,
             RAILING,
             ROOF_EXTRUSION,
+            crate::types::COLUMN,
+            crate::types::BEAM,
+            crate::types::SECTION_TYPE,
             SHAFT,
             ELEVATOR,
             VERTICAL_OPENING,
@@ -1092,6 +1142,17 @@ fn faint() -> GraphicOverride {
     let mut o = GraphicOverride::default();
     o.halftone = Some(true);
     o
+}
+
+/// Hides the structural categories the settings of the view record `view` turn off.
+fn hide_structure(def: &mut ViewDef, view_type: &str, view: &Object) {
+    for category in Category::STRUCTURAL {
+        if category.hidden_by_setting(view_type, &view.values) {
+            def.overrides
+                .by_category
+                .insert(category.key().to_owned(), hide());
+        }
+    }
 }
 
 fn definition(
@@ -1170,12 +1231,13 @@ fn pass_result(
                 .filter(|id| !filter.shows(*id))
                 .collect()
         };
-        let def = definition(
+        let mut def = definition(
             settings,
             (source.bottom, source.cut, source.top),
             false,
             &filtered,
         );
+        hide_structure(&mut def, crate::types::PLAN_VIEW, view);
         build_or_report(view.id, &def, source, cancel)
     });
     if cancel.is_cancelled() {
@@ -1459,8 +1521,11 @@ pub fn build_vertical(
                     .collect()
             };
             match vertical_definition(&settings, &filtered) {
-                Ok(def) => build_view(&def, &source, &Tolerance::DEFAULT, cancel)
-                    .unwrap_or_else(|error| failed(view.id, error)),
+                Ok(mut def) => {
+                    hide_structure(&mut def, MODEL_VIEW, view);
+                    build_view(&def, &source, &Tolerance::DEFAULT, cancel)
+                        .unwrap_or_else(|error| failed(view.id, error))
+                }
                 Err(error) => failed(view.id, error),
             }
         },

@@ -82,6 +82,7 @@ pub mod opening;
 pub mod parameter;
 pub mod pick;
 pub mod plan;
+pub mod profile;
 pub mod quantity;
 pub mod railing;
 pub mod ramp;
@@ -98,6 +99,7 @@ pub mod sheet_layout;
 pub mod sketch;
 pub mod spatial;
 pub mod stair;
+pub mod structural;
 pub mod terrain;
 pub mod transform;
 pub mod types;
@@ -398,6 +400,26 @@ pub mod defaults {
             format!("Asansör {n}")
         } else {
             format!("Elevator {n}")
+        }
+    }
+
+    /// The name of the column numbered `n` in `language`: `Column 2`, `Kolon 2`.
+    #[must_use]
+    pub fn column(language: &str, n: usize) -> String {
+        if turkish(language) {
+            format!("Kolon {n}")
+        } else {
+            format!("Column {n}")
+        }
+    }
+
+    /// The name of the beam numbered `n` in `language`: `Beam 2`, `Kiriş 2`.
+    #[must_use]
+    pub fn beam(language: &str, n: usize) -> String {
+        if turkish(language) {
+            format!("Kiriş {n}")
+        } else {
+            format!("Beam {n}")
         }
     }
 

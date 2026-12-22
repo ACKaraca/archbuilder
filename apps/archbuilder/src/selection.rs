@@ -206,6 +206,11 @@ pub fn plan_points(snapshot: &Snapshot, id: ObjectId) -> Vec<[f64; 2]> {
         Some(types::ELEVATOR) => archbuilder_model::elevator::span(snapshot, &object)
             .map(|s| s.outline)
             .unwrap_or_default(),
+        Some(k) if archbuilder_model::structural::KINDS.contains(&k) => {
+            archbuilder_model::structural::body(snapshot, &object)
+                .map(|b| b.outlines.into_iter().flatten().collect())
+                .unwrap_or_default()
+        }
         // An annotation is framed by its anchors and its text position.
         Some(types::ANNOTATION) => {
             archbuilder_model::annotation::Annotation::from_values(&object.values)

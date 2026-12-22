@@ -72,6 +72,14 @@ pub enum Category {
     Ramp,
     /// Components: placed instances of families.
     Component,
+    /// Structural columns.
+    Column,
+    /// Structural beams, braces and trusses.
+    Framing,
+    /// Footings and piles.
+    Foundation,
+    /// Reinforcement.
+    Rebar,
 }
 
 impl Category {
@@ -91,6 +99,21 @@ impl Category {
         Self::Component,
     ];
 
+    /// The structural categories. A view record has no flag for them: a view hides one by the
+    /// setting `hide.<key>` = `true` ([`Self::hidden_by_setting`]).
+    pub const STRUCTURAL: [Self; 4] = [Self::Column, Self::Framing, Self::Foundation, Self::Rebar];
+
+    /// Whether the settings of the view record `values` of type `view_type` hide the structural
+    /// category.
+    #[must_use]
+    pub fn hidden_by_setting(self, view_type: &str, values: &[Option<Value>]) -> bool {
+        Self::STRUCTURAL.contains(&self)
+            && crate::view_settings::slot(view_type).is_some_and(|at| {
+                crate::view_settings::get(values, at, &format!("hide.{}", self.key()))
+                    == Some("true")
+            })
+    }
+
     /// The name of the category in the drawing (the key of its graphic overrides).
     #[must_use]
     pub const fn key(self) -> &'static str {
@@ -107,6 +130,10 @@ impl Category {
             Self::Railing => "railing",
             Self::Ramp => "ramp",
             Self::Component => "component",
+            Self::Column => "column",
+            Self::Framing => "framing",
+            Self::Foundation => "foundation",
+            Self::Rebar => "rebar",
         }
     }
 
@@ -126,6 +153,8 @@ impl Category {
             Self::Railing => "show_railings",
             Self::Ramp => "show_ramps",
             Self::Component => "show_components",
+            // Not fields of a view record.
+            Self::Column | Self::Framing | Self::Foundation | Self::Rebar => "",
         }
     }
 
@@ -179,6 +208,8 @@ impl Category {
             t::ROOM => Self::Room,
             t::SHAFT | t::ELEVATOR | t::WALL_OPENING | t::VERTICAL_OPENING => Self::Opening,
             t::DORMER | t::ROOF_EDGE => Self::Roof,
+            t::COLUMN => Self::Column,
+            t::BEAM => Self::Framing,
             _ => return None,
         })
     }

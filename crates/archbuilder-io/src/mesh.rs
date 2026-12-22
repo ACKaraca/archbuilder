@@ -26,8 +26,9 @@ use archbuilder_model::cleanup::{self, PieceClass};
 use archbuilder_model::family::def::{Detail, ViewKind};
 use archbuilder_model::insert::{self, Insert, Role};
 use archbuilder_model::types::{
-    CEILING, COMPONENT, DOOR, DORMER, ELEVATOR, FLOOR, FLOOR_EDGE, RAILING, RAMP, REFERENCE_PLANE,
-    ROOF, ROOF_EDGE, ROOF_EXTRUSION, ROOM, SELECTION_SET, STAIR, WALL, WINDOW, WORK_PLANE,
+    BEAM, CEILING, COLUMN, COMPONENT, DOOR, DORMER, ELEVATOR, FLOOR, FLOOR_EDGE, RAILING, RAMP,
+    REFERENCE_PLANE, ROOF, ROOF_EDGE, ROOF_EXTRUSION, ROOM, SELECTION_SET, STAIR, WALL, WINDOW,
+    WORK_PLANE,
 };
 use archbuilder_model::wall::Wall;
 use archbuilder_model::{spatial, types};
@@ -172,7 +173,10 @@ pub struct MeshExport {
 
 /// The materials: a stable name, the color as linear RGB and the opacity. The names are
 /// identifiers, not messages, so a file reads the same in every language.
-const MATERIALS: [(&str, [f32; 3], f32); 25] = [
+const MATERIALS: [(&str, [f32; 3], f32); 28] = [
+    ("structure.concrete", [0.55, 0.55, 0.53], 1.0),
+    ("structure.steel", [0.35, 0.40, 0.48], 1.0),
+    ("structure.timber", [0.60, 0.42, 0.22], 1.0),
     ("wall.core", [0.62, 0.58, 0.50], 1.0),
     ("wall.finish", [0.80, 0.77, 0.70], 1.0),
     ("wall.layer", [0.72, 0.66, 0.46], 1.0),
@@ -204,7 +208,9 @@ const MATERIALS: [(&str, [f32; 3], f32); 25] = [
 type Bodies = Vec<(&'static str, Polyhedron)>;
 
 /// The kinds that have a body, in the order they are written.
-const BODY_KINDS: [&str; 15] = [
+const BODY_KINDS: [&str; 17] = [
+    COLUMN,
+    BEAM,
     WALL,
     DOOR,
     WINDOW,
@@ -478,6 +484,18 @@ fn bodies(snapshot: &Snapshot, key: &str, object: &Object) -> Result<Option<Bodi
                     .filter(|s| s.shown.at(Detail::High, ViewKind::ThreeD))
                     .map(|s| ("family.component", s.solid)),
             );
+        }
+        COLUMN | BEAM => {
+            use archbuilder_model::profile::Material;
+            let Some(body) = archbuilder_model::structural::body(snapshot, object) else {
+                return Ok(None);
+            };
+            let material = match body.section.class {
+                Material::Concrete => "structure.concrete",
+                Material::Steel | Material::Aluminium => "structure.steel",
+                Material::Timber => "structure.timber",
+            };
+            out.extend(body.solids.into_iter().map(|s| (material, s)));
         }
         ELEVATOR => {
             let Some(derived) = archbuilder_model::elevator::derived(snapshot, object) else {

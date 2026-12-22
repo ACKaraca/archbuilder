@@ -33,6 +33,13 @@ pub const STOREY: &str = "archbuilder.storey";
 /// The type key of the level.
 pub const LEVEL: &str = "archbuilder.level";
 
+/// A structural cross section, shared by columns, beams and the members built from them.
+pub const SECTION_TYPE: &str = "archbuilder.section_type";
+/// A structural column standing on a storey.
+pub const COLUMN: &str = "archbuilder.column";
+/// A structural beam or brace spanning between two plan points of a storey.
+pub const BEAM: &str = "archbuilder.beam";
+
 /// The type key of the plan view of a storey.
 pub const PLAN_VIEW: &str = "archbuilder.plan_view";
 
@@ -183,7 +190,9 @@ pub const TYPE_KEYS: [&str; 6] = [
 
 /// The building elements: what is selected, copied, hidden, moved and deleted as an object of a
 /// storey (doors and windows through their wall). One list, so a new kind is added once.
-pub const ELEMENTS: [&str; 24] = [
+pub const ELEMENTS: [&str; 26] = [
+    COLUMN,
+    BEAM,
     COMPONENT,
     FAMILY_INSERT,
     WALL,
@@ -212,7 +221,9 @@ pub const ELEMENTS: [&str; 24] = [
 
 /// The physical elements: the elements that carry project parameter values in their
 /// `parameters` field (every element but grids and reference planes).
-pub const PARAMETER_HOSTS: [&str; 20] = [
+pub const PARAMETER_HOSTS: [&str; 22] = [
+    COLUMN,
+    BEAM,
     COMPONENT,
     FAMILY_INSERT,
     WALL,
@@ -245,7 +256,9 @@ pub fn is_datum(key: &str) -> bool {
 }
 
 /// The elements a storey owns directly.
-pub const STOREY_ELEMENTS: [&str; 13] = [
+pub const STOREY_ELEMENTS: [&str; 15] = [
+    COLUMN,
+    BEAM,
     COMPONENT,
     WALL,
     FLOOR,
@@ -277,7 +290,10 @@ pub fn is_storey_element(key: &str) -> bool {
 }
 
 /// Every type key of the model, from the root down.
-pub const KEYS: [&str; 52] = [
+pub const KEYS: [&str; 55] = [
+    SECTION_TYPE,
+    COLUMN,
+    BEAM,
     SHEET,
     SHEET_VIEWPORT,
     SHEET_ITEM,
@@ -1003,6 +1019,94 @@ pub mod model_view {
     pub const SETTINGS: usize = 41;
 }
 
+/// Field positions of `archbuilder.section_type`.
+pub mod section_type {
+    /// The name.
+    pub const NAME: usize = 0;
+    /// The shape ([`crate::profile::Shape`] code).
+    pub const SHAPE: usize = 1;
+    /// The overall depth.
+    pub const DEPTH: usize = 2;
+    /// The overall width.
+    pub const WIDTH: usize = 3;
+    /// The web, wall or leg thickness.
+    pub const WEB: usize = 4;
+    /// The flange thickness.
+    pub const FLANGE: usize = 5;
+    /// The root radius.
+    pub const RADIUS: usize = 6;
+    /// The material's name.
+    pub const MATERIAL: usize = 7;
+    /// The material class ([`crate::profile::Material`] code).
+    pub const CLASS: usize = 8;
+}
+
+/// Field positions of `archbuilder.column`.
+pub mod column {
+    /// The name (a mark).
+    pub const NAME: usize = 0;
+    /// The x of the insertion point.
+    pub const X: usize = 1;
+    /// The y of the insertion point.
+    pub const Y: usize = 2;
+    /// The rotation of the section.
+    pub const ROTATION: usize = 3;
+    /// The base above the storey's level.
+    pub const BASE_OFFSET: usize = 4;
+    /// The level the column goes up to.
+    pub const TOP_LEVEL: usize = 5;
+    /// The top above that level.
+    pub const TOP_OFFSET: usize = 6;
+    /// The height without a top level or floor.
+    pub const HEIGHT: usize = 7;
+    /// The section type.
+    pub const SECTION: usize = 8;
+    /// The justification.
+    pub const JUSTIFICATION: usize = 9;
+    /// The usage.
+    pub const USAGE: usize = 10;
+    /// The floor whose underside the column reaches.
+    pub const TOP_HOST: usize = 11;
+    /// Whether the column is pinned.
+    pub const PINNED: usize = 12;
+}
+
+/// Field positions of `archbuilder.beam`.
+pub mod beam {
+    /// The name (a mark).
+    pub const NAME: usize = 0;
+    /// The x of the start.
+    pub const START_X: usize = 1;
+    /// The y of the start.
+    pub const START_Y: usize = 2;
+    /// The x of the end.
+    pub const END_X: usize = 3;
+    /// The y of the end.
+    pub const END_Y: usize = 4;
+    /// The height of the start above the storey's level.
+    pub const START_Z: usize = 5;
+    /// The height of the end above the storey's level.
+    pub const END_Z: usize = 6;
+    /// The roll of the section.
+    pub const ROTATION: usize = 7;
+    /// The vertical justification.
+    pub const JUSTIFY_Z: usize = 8;
+    /// The lateral justification.
+    pub const JUSTIFY_Y: usize = 9;
+    /// The extension of the start.
+    pub const START_EXTENSION: usize = 10;
+    /// The extension of the end.
+    pub const END_EXTENSION: usize = 11;
+    /// The usage.
+    pub const USAGE: usize = 12;
+    /// The section type.
+    pub const SECTION: usize = 13;
+    /// Whether ends on columns are cut back.
+    pub const CUT_BACK: usize = 14;
+    /// Whether the beam is pinned.
+    pub const PINNED: usize = 15;
+}
+
 /// Field positions of `archbuilder.sheet`.
 pub mod sheet {
     /// The sheet number, unique in the project (`A-101`).
@@ -1633,7 +1737,7 @@ pub(crate) fn real((min, max): (f64, f64)) -> Bound {
 }
 
 /// An optional reference to a level that is dropped when the level is deleted.
-fn optional_level() -> ReferenceSpec {
+pub(crate) fn optional_level() -> ReferenceSpec {
     let mut spec = reference_to(LEVEL);
     spec.rule.on_delete = OnDelete::Clear;
     spec.rule.cardinality = Cardinality::Optional;
@@ -1955,6 +2059,9 @@ pub fn register(registry: &mut TypeRegistry) -> Result<()> {
         optional_length("end_height", BASE_OFFSET_RANGE).since_minor(4),
     ];
     for (key, fields) in [
+        (SECTION_TYPE, crate::structural::section_type_fields()),
+        (COLUMN, crate::structural::column_fields()),
+        (BEAM, crate::structural::beam_fields()),
         (FOREIGN_ELEMENT, foreign_element_fields()),
         (PLAN_VIEW, plan_view_fields()),
         (ANNOTATION, crate::annotation::fields()),
@@ -2718,7 +2825,7 @@ fn lean_field(name: &str) -> FieldDecl {
         .since_minor(6)
 }
 
-fn angle_field(name: &str) -> FieldDecl {
+pub(crate) fn angle_field(name: &str) -> FieldDecl {
     FieldDecl::new(name, ValueType::Quantity(Dimension::ANGLE))
         .with_default(Value::Quantity(Quantity::new(0.0, Dimension::ANGLE)))
         .with_bound(real((-1000.0, 1000.0)))
@@ -3198,7 +3305,7 @@ fn stair_fields() -> Vec<FieldDecl> {
     ]
 }
 
-fn coded_field<const N: usize>(
+pub(crate) fn coded_field<const N: usize>(
     name: &str,
     variants: [(&'static str, u32); N],
     default: u32,
@@ -3525,7 +3632,7 @@ fn room_fields() -> Vec<FieldDecl> {
 
 /// The pinned flag of an element, appended in schema 1.`minor`: optional, so older files load
 /// with every element unpinned.
-fn pinned_field(minor: u32) -> FieldDecl {
+pub(crate) fn pinned_field(minor: u32) -> FieldDecl {
     FieldDecl::new("pinned", ValueType::Bool)
         .optional()
         .in_aspect("identity")
@@ -3537,6 +3644,8 @@ fn pinned_field(minor: u32) -> FieldDecl {
 #[must_use]
 pub fn pinned_slot(key: &str) -> Option<usize> {
     Some(match key {
+        COLUMN => column::PINNED,
+        BEAM => beam::PINNED,
         WALL => wall::PINNED,
         DOOR | WINDOW => insert::PINNED,
         FLOOR => floor::PINNED,

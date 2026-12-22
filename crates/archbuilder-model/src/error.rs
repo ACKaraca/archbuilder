@@ -549,6 +549,12 @@ pub mod codes {
         category: Category::InvalidInput,
         message_id: "ab-model-elevator-invalid",
     };
+    /// A section, column or beam has a size out of range, no section, or no height.
+    pub const STRUCTURE_INVALID: ErrorCode = ErrorCode {
+        code: "ab.model.structure_invalid",
+        category: Category::InvalidInput,
+        message_id: "ab-model-structure-invalid",
+    };
     /// A dormer's sizes are out of range.
     pub const DORMER_INVALID: ErrorCode = ErrorCode {
         code: "ab.model.dormer_invalid",

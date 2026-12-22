@@ -205,6 +205,8 @@ pub(crate) struct Set {
     pub(crate) components: Vec<ObjectId>,
     /// The foreign elements (their mesh moves; they cannot be mirrored).
     pub(crate) foreign: Vec<ObjectId>,
+    /// The columns and beams (their plan points move).
+    pub(crate) structural: Vec<ObjectId>,
 }
 
 impl Set {
@@ -226,6 +228,7 @@ impl Set {
             + self.dormers.len()
             + self.components.len()
             + self.foreign.len()
+            + self.structural.len()
     }
 }
 
@@ -285,6 +288,9 @@ pub(crate) fn gather(ctx: &Context<'_>, given: Option<Vec<IdParam>>) -> Result<S
             Some(types::DORMER) => set.dormers.push(id),
             Some(types::COMPONENT) => set.components.push(id),
             Some(types::FOREIGN_ELEMENT) => set.foreign.push(id),
+            Some(k) if archbuilder_model::structural::KINDS.contains(&k) => {
+                set.structural.push(id);
+            }
             Some(DOOR | WINDOW | types::WALL_OPENING | types::FAMILY_INSERT) => inserts.push(id),
             // Storeys and levels are skipped in a selection; naming one is an error.
             Some(_) if !explicit => skipped = true,
@@ -985,6 +991,7 @@ pub(crate) fn transform_in_place(ctx: &mut Context<'_>, set: &Set, xf: &Xform) -
     crate::roof_parts::move_parts(ctx, &snapshot, &set.elevators, &set.dormers, xf)?;
     crate::family_project::move_components(ctx, &snapshot, &set.components, xf)?;
     crate::foreign::move_foreign(ctx, &snapshot, &set.foreign, xf)?;
+    crate::structural::move_elements(ctx, &snapshot, &set.structural, xf)?;
     crate::circulation::move_circulation(ctx, &snapshot, &set.ramps, &set.railings, xf)?;
     dissociated += crate::roof::move_roofs(ctx, &snapshot, &set.roofs, xf, &walls)?;
     dissociated += crate::ceiling::move_ceilings(ctx, &snapshot, &set.ceilings, xf, &walls)?;
@@ -1257,6 +1264,13 @@ pub(crate) fn copy_set(
         ctx,
         &snapshot,
         &set.components,
+        xf,
+        target,
+    )?);
+    created.extend(crate::structural::copy_elements(
+        ctx,
+        &snapshot,
+        &set.structural,
         xf,
         target,
     )?);

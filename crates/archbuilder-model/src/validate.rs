@@ -557,8 +557,29 @@ pub fn check(candidate: &Snapshot, touched: &BTreeMap<ObjectId, Change>) -> Vec<
     check_roof_elements(candidate, touched, &mut out);
     check_roof_extrusions(candidate, touched, &mut out);
     check_roofs(candidate, touched, &mut out);
+    check_structure(candidate, touched, &mut out);
     check_instances_of_types(candidate, touched, &mut out);
     out
+}
+
+/// The sections and structural elements that changed need sizes in their ranges, a section and,
+/// for a column, a top above its base ([`crate::structural::valid`]).
+fn check_structure(
+    candidate: &Snapshot,
+    touched: &BTreeMap<ObjectId, Change>,
+    out: &mut Vec<Error>,
+) {
+    for (id, change) in touched {
+        if *change == Change::Deleted {
+            continue;
+        }
+        let (Some(key), Some(object)) = (type_of(candidate, *id), get(candidate, *id)) else {
+            continue;
+        };
+        if !crate::structural::valid(candidate, &key, &object) {
+            out.push(Error::new(codes::STRUCTURE_INVALID).with_arg("name", display_name(&object)));
+        }
+    }
 }
 
 /// The roofs a change can break: those that changed, and those with an edge that follows a wall
@@ -1336,6 +1357,8 @@ fn pin_free(key: &str) -> &'static [usize] {
         ],
         types::FLOOR_EDGE => &[types::floor_edge::NAME, types::floor_edge::PINNED],
         types::ELEVATOR => &[types::elevator::NAME, types::elevator::PINNED],
+        types::COLUMN => &[types::column::NAME, types::column::PINNED],
+        types::BEAM => &[types::beam::NAME, types::beam::PINNED],
         types::DORMER => &[types::dormer::NAME, types::dormer::PINNED],
         types::ROOF_EDGE => &[types::roof_edge::NAME, types::roof_edge::PINNED],
         types::ROOF_EXTRUSION => &[

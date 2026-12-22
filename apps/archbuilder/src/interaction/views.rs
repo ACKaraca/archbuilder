@@ -203,8 +203,15 @@ impl WallInteraction {
         }
         let mut hidden = drawings(snapshot);
         hidden.extend(settings.hidden.iter().copied());
+        let record = spatial::get(snapshot, view);
         for key in ELEMENTS {
-            if Category::of_key(key).is_some_and(|c| !settings.shows(c)) {
+            let off = |c: Category| {
+                !settings.shows(c)
+                    || record.as_ref().is_some_and(|v| {
+                        c.hidden_by_setting(archbuilder_model::types::MODEL_VIEW, &v.values)
+                    })
+            };
+            if Category::of_key(key).is_some_and(off) {
                 hidden.extend(spatial::objects(snapshot, key).iter().map(|o| o.id));
             }
         }

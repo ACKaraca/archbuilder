@@ -496,6 +496,96 @@ pub fn command_tabs() -> Vec<CommandTab> {
         },
         CommandTab {
             label: Message {
+                message_id: "ab-tab-structure",
+            }
+            .message_id
+            .to_owned(),
+            groups: vec![
+                group(
+                    Message {
+                        message_id: "ab-group-columns",
+                    },
+                    vec![
+                        icon_button(
+                            Message {
+                                message_id: "ab-tool-column",
+                            },
+                            Some(Message {
+                                message_id: "ab-tool-column-hint",
+                            }),
+                            archbuilder_commands::structural::COLUMN_CREATE,
+                            "column",
+                            ButtonSize::Large,
+                        ),
+                        icon_button(
+                            Message {
+                                message_id: "ab-tool-columns-grids",
+                            },
+                            Some(Message {
+                                message_id: "ab-tool-columns-grids-hint",
+                            }),
+                            archbuilder_commands::structural::COLUMN_AT_GRIDS,
+                            "column-grid",
+                            ButtonSize::Small,
+                        ),
+                        icon_button(
+                            Message {
+                                message_id: "ab-tool-column-top",
+                            },
+                            Some(Message {
+                                message_id: "ab-tool-column-top-hint",
+                            }),
+                            archbuilder_commands::structural::COLUMN_ATTACH_TOP,
+                            "column-top",
+                            ButtonSize::Small,
+                        ),
+                    ],
+                ),
+                group(
+                    Message {
+                        message_id: "ab-group-framing",
+                    },
+                    vec![
+                        icon_button(
+                            Message {
+                                message_id: "ab-tool-beam",
+                            },
+                            Some(Message {
+                                message_id: "ab-tool-beam-hint",
+                            }),
+                            archbuilder_commands::structural::BEAM_CREATE,
+                            "beam",
+                            ButtonSize::Large,
+                        ),
+                        icon_button(
+                            Message {
+                                message_id: "ab-tool-beams-grids",
+                            },
+                            Some(Message {
+                                message_id: "ab-tool-beams-grids-hint",
+                            }),
+                            archbuilder_commands::structural::BEAM_ON_GRIDS,
+                            "beam-grid",
+                            ButtonSize::Small,
+                        ),
+                        icon_button(
+                            Message {
+                                message_id: "ab-tool-brace",
+                            },
+                            Some(Message {
+                                message_id: "ab-tool-brace-hint",
+                            }),
+                            archbuilder_commands::structural::BRACE_CREATE,
+                            "brace",
+                            ButtonSize::Small,
+                        ),
+                    ],
+                ),
+            ],
+            context: None,
+        },
+        CommandTab {
+            label: Message {
                 message_id: "ab-tab-modify",
             }
             .message_id
@@ -1760,6 +1850,12 @@ pub fn icons() -> Vec<(String, String)> {
         };
     }
     icons![
+        "column",
+        "column-grid",
+        "column-top",
+        "beam",
+        "beam-grid",
+        "brace",
         "dimension",
         "wall-dimension",
         "text-note",

@@ -76,6 +76,37 @@ pub fn stack(
             out.push(instance.id);
         }
     }
+    // Structural elements are small and lie inside walls and floors: picked before them.
+    for key in crate::structural::KINDS {
+        for object in spatial::objects(snapshot, key).iter().take(MAX_PER_KIND) {
+            // Cheap rejection before the body is derived.
+            let near = crate::structural::anchors(key, &object.values)
+                .iter()
+                .fold(None, |b: Option<([f64; 2], [f64; 2])>, p| {
+                    let (lo, hi) = b.unwrap_or((*p, *p));
+                    Some((
+                        [lo[0].min(p[0]), lo[1].min(p[1])],
+                        [hi[0].max(p[0]), hi[1].max(p[1])],
+                    ))
+                })
+                .is_some_and(|(lo, hi)| {
+                    (0..2).all(|k| at[k] >= lo[k] - 6.0 && at[k] <= hi[k] + 6.0)
+                });
+            if !near {
+                continue;
+            }
+            let hit = crate::structural::body(snapshot, object).is_some_and(|b| {
+                b.lines
+                    .iter()
+                    .any(|l| segment_distance(l[0], l[1], at) <= aperture)
+                    || crate::floor::Boundary::polygons(b.outlines.into_iter().take(1).collect())
+                        .contains(at)
+            });
+            if hit {
+                out.push(object.id);
+            }
+        }
+    }
     let mut walls: Vec<(f64, f64, ObjectId)> = spatial::objects(snapshot, WALL)
         .iter()
         .take(MAX_PER_KIND)
@@ -497,6 +528,16 @@ pub fn outline(snapshot: &Snapshot, rooms: &[Entry], id: ObjectId) -> Vec<Vec<[f
         Some(crate::types::SHAFT) => crate::opening::shaft_span(snapshot, &object)
             .map(|s| vec![close(&s.outline, s.z.0), close(&s.outline, s.z.1)])
             .unwrap_or_default(),
+        Some(k) if crate::structural::KINDS.contains(&k) => {
+            crate::structural::body(snapshot, &object)
+                .map(|b| {
+                    b.outlines
+                        .iter()
+                        .flat_map(|o| [close(o, b.z.0), close(o, b.z.1)])
+                        .collect()
+                })
+                .unwrap_or_default()
+        }
         Some(crate::types::ELEVATOR) => crate::elevator::span(snapshot, &object)
             .map(|s| vec![close(&s.outline, s.z.0), close(&s.outline, s.z.1)])
             .unwrap_or_default(),

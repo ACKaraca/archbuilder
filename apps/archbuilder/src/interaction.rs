@@ -87,7 +87,10 @@ const PROMPTED: [&str; 8] = [
 ];
 
 /// The commands whose button starts a tool that asks again after each element it made.
-const REPEATED: [&str; 4] = [
+const REPEATED: [&str; 7] = [
+    archbuilder_commands::structural::COLUMN_CREATE,
+    archbuilder_commands::structural::BEAM_CREATE,
+    archbuilder_commands::structural::BRACE_CREATE,
     STAIR_CREATE,
     archbuilder_commands::circulation::RAILING_CREATE,
     archbuilder_commands::circulation::RAMP_CREATE,

@@ -38,6 +38,7 @@ mod family;
 mod project;
 mod psets;
 mod stairs;
+mod structural;
 
 /// The role of the type of an elevator in [`derived_id`].
 const ELEVATOR_TYPE: u32 = role::CALLER_FIRST + 7;
@@ -260,6 +261,8 @@ impl Mapper<'_> {
             self.cancel.check()?;
             self.railing(&railing, storey, level);
         }
+        self.structure(storey, level);
+        self.cancel.check()?;
         for lift in spatial::children(self.snapshot, archbuilder_model::types::ELEVATOR, storey) {
             self.cancel.check()?;
             self.elevator(&lift, storey, level);

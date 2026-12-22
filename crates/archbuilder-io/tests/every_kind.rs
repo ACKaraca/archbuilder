@@ -152,6 +152,11 @@ fn a_document_with_every_element_kind_exports_and_validates() {
         "archbuilder.elevator.create",
         json!({"center": [-8.0, 3.0]}),
     );
+    r("archbuilder.column.create", json!({"at": [30.0, 3.0]}));
+    r(
+        "archbuilder.beam.create",
+        json!({"start": [30.0, 3.0], "end": [34.0, 3.0]}),
+    );
     r(
         "archbuilder.roof_extrusion.create",
         json!({"plane": [[40.0, 0.0], [41.0, 0.0]], "profile": [[0.0, 2.5], [6.0, 3.5]],
@@ -439,6 +444,8 @@ fn a_document_with_every_element_kind_exports_and_validates() {
     assert_eq!(count("IFCTRANSPORTELEMENT"), 1);
     assert_eq!(count("IFCTRANSPORTELEMENTTYPE"), 1);
     assert!(text.contains(".ELEVATOR."));
+    assert!(text.contains("IFCCOLUMN(") && text.contains("IFCBEAM("));
+    assert!(text.contains("IFCRECTANGLEPROFILEDEF("));
     assert_eq!(count("IFCPIPESEGMENT"), 1);
     assert!(text.contains(".GUTTER."));
     assert_eq!(count("IFCGROUP"), 2);
