@@ -253,7 +253,9 @@ is sent.
 - Protected stairs, lobbies and stretcher-size elevators of tall buildings are not planned; a finding
   names them.
 - The structure is a preliminary scheme read from the walls (grid lines at sensible spans, columns out
-  of openings, sizes by rule of thumb, `structure.*` rule values); it is not calculated.
+  of openings, sizes by rule of thumb, `structure.*` rule values); it is not calculated. A span stays within 7.5 m where people live and 9 m elsewhere by columns
+  added along the grid lines (some free in a room or behind glazing), and above 10 storeys the inner
+  walls around stairs and elevators become concrete shear walls.
 - Services are a preliminary layout read from the rooms and sanitary objects (risers, radiators or
   supply and exhaust air, devices, panels, circuits); nothing is sized, waste has no fall, what cannot be
   reached is a finding, and there are no services plans yet.

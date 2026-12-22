@@ -15,6 +15,15 @@ use archbuilder_model::view::{self, Category, PlanView};
 use archbuilder_model::{circuit, run, spatial};
 use common::*;
 
+/// The half sizes along x and y of a column, which may be turned a quarter.
+fn half_sizes(c: &Column, width: f64, depth: f64) -> [f64; 2] {
+    if c.rotation.sin().abs() > 0.7 {
+        [depth / 2.0, width / 2.0]
+    } else {
+        [width / 2.0, depth / 2.0]
+    }
+}
+
 /// Checks the systems and columns; the number of elements made. A connection counted as not made
 /// may show as an open end.
 fn check(env: &Env, unconnected: usize) -> usize {
@@ -28,7 +37,7 @@ fn check(env: &Env, unconnected: usize) -> usize {
             let level = structural::level_of(&s, o).unwrap();
             (
                 c.center(&section),
-                [section.width / 2.0, section.depth / 2.0],
+                half_sizes(&c, section.width, section.depth),
                 level,
             )
         })
