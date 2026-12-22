@@ -96,7 +96,7 @@ const REMARKS: [(&str, Message); 5] = [
 const SUMMARY: Message = Message {
     message_id: "ab-assist-changes",
 };
-const ASSUMPTIONS: Message = Message {
+pub(super) const ASSUMPTIONS: Message = Message {
     message_id: "ab-assist-assumptions",
 };
 const NEW_PROBLEMS: Message = Message {
@@ -105,7 +105,7 @@ const NEW_PROBLEMS: Message = Message {
 const RULES: Message = Message {
     message_id: "ab-assist-rule-findings",
 };
-const SHOW_OBJECTS: Message = Message {
+pub(super) const SHOW_OBJECTS: Message = Message {
     message_id: "ab-assist-show-objects",
 };
 const ITEMS: Message = Message {
@@ -132,6 +132,10 @@ struct Floor {
     name: String,
     /// Walls: start, end, thickness, and whether they are new or changed.
     walls: Vec<([f64; 2], [f64; 2], f64, bool)>,
+    /// How many of its objects the proposal touches.
+    touched: usize,
+    /// Walls and openings that the proposal deletes.
+    removed: Vec<([f64; 2], [f64; 2])>,
     /// Openings, drawn over their wall.
     openings: Vec<([f64; 2], [f64; 2])>,
     rooms: Vec<([f64; 2], String)>,
@@ -164,9 +168,11 @@ impl Floor {
     }
 }
 
-/// A proposal, or an answer with objects to look at.
+/// A proposal to decide on.
 pub struct Review {
     outcome: Outcome,
+    /// The new problems, in the interface language.
+    problems: Vec<String>,
     floors: Vec<Floor>,
     floor: usize,
     /// The items to apply.
@@ -230,20 +236,25 @@ impl Verdict {
 }
 
 impl Review {
-    /// `None` when there is nothing to review.
-    pub fn of(outcome: Outcome) -> Option<Self> {
-        if outcome.proposal.is_none() && outcome.citations.is_empty() {
-            return None;
-        }
+    /// `None` when there is nothing to review. `base` is the document without the changes,
+    /// `problems` are those the changes would add.
+    pub fn of(outcome: Outcome, base: &Snapshot, problems: Vec<String>) -> Option<Self> {
+        outcome.proposal.as_ref()?;
         let floors = match (&outcome.preview, &outcome.proposal) {
-            (Some(preview), Some(proposal)) => floors(preview, proposal),
+            (Some(preview), Some(proposal)) => floors(base, preview, proposal),
             _ => Vec::new(),
         };
         let items = outcome.proposal.as_ref().map_or(0, |p| p.items.len());
+        // The storey most affected comes into view.
+        let floor = (0..floors.len())
+            .rev()
+            .max_by_key(|i| floors[*i].touched)
+            .unwrap_or(0);
         Some(Self {
             outcome,
+            problems,
             floors,
-            floor: 0,
+            floor,
             chosen: (0..items).collect(),
             applying: None,
         })
@@ -254,16 +265,14 @@ impl Review {
         self.outcome.design.is_some()
     }
 
-    /// The review in the panel: small changes to a building that is there.
-    pub fn show(&mut self, ui: &mut Ui, cx: &mut PanelContext<'_>, tab: TabId) -> Option<Verdict> {
-        self.citations(ui, cx);
-        self.outcome.proposal.as_ref()?;
+    /// The review in the conversation: small changes to a building that is there.
+    pub fn details(&mut self, ui: &mut Ui, cx: &PanelContext<'_>) {
         ui.strong(say(cx.localize, &PROPOSAL, &[]));
-        // The decision comes before the drawing, so it is in sight in a low panel too.
-        let verdict = self.choices(ui, cx, tab);
+        self.facts(ui, cx);
+        self.items(ui, cx.localize);
         self.storeys(ui);
         self.plan(ui, cx, 360.0);
-        verdict
+        ui.weak(say(cx.localize, &NOT_CERTIFIED, &[]));
     }
 
     /// The decision and what it is about, without the drawing.
@@ -287,7 +296,13 @@ impl Review {
         self.plan(ui, cx, tall);
     }
 
-    fn decide(&mut self, ui: &mut Ui, cx: &mut PanelContext<'_>, tab: TabId) -> Option<Verdict> {
+    /// The buttons that apply and discard.
+    pub fn decide(
+        &mut self,
+        ui: &mut Ui,
+        cx: &mut PanelContext<'_>,
+        tab: TabId,
+    ) -> Option<Verdict> {
         let localize = cx.localize;
         let proposal = self.outcome.proposal.as_ref()?;
         let mut verdict = None;
@@ -402,26 +417,6 @@ impl Review {
         Ok((applying, cancel))
     }
 
-    /// The objects an answer is about.
-    fn citations(&self, ui: &mut Ui, cx: &mut PanelContext<'_>) {
-        for citation in &self.outcome.citations {
-            let label = say(
-                cx.localize,
-                &SHOW_OBJECTS,
-                &[
-                    ("label", Value::from(citation.label.clone())),
-                    ("count", count(citation.objects.len())),
-                ],
-            );
-            if ui.button(label).clicked() {
-                let ids: Vec<String> = citation.objects.iter().map(ToString::to_string).collect();
-                cx.actions.push(Action::Line(arc_ui::LineAction::Invoke(
-                    Intent::new(crate::shortcuts::ui::ZOOM_TO).with("objects", ids),
-                )));
-            }
-        }
-    }
-
     fn facts(&self, ui: &mut Ui, cx: &PanelContext<'_>) {
         let localize = cx.localize;
         let Some(proposal) = &self.outcome.proposal else {
@@ -474,6 +469,9 @@ impl Review {
                 cx.colors.warning,
                 say(localize, &NEW_PROBLEMS, &[("count", Value::from(new))]),
             );
+            for problem in self.problems.iter().take(8) {
+                ui.label(format!("• {problem}"));
+            }
         }
     }
 
@@ -493,7 +491,10 @@ impl Review {
         let Some(floor) = self.floors.get(self.floor) else {
             return;
         };
-        let ends = || floor.walls.iter().flat_map(|w| [w.0, w.1]);
+        let ends = || {
+            let walls = floor.walls.iter().flat_map(|w| [w.0, w.1]);
+            walls.chain(floor.removed.iter().flat_map(|r| [r.0, r.1]))
+        };
         let low = ends().fold([f64::MAX; 2], |a, p| [a[0].min(p[0]), a[1].min(p[1])]);
         let high = ends().fold([f64::MIN; 2], |a, p| [a[0].max(p[0]), a[1].max(p[1])]);
         let (width, depth) = (high[0] - low[0] + 1.0, high[1] - low[1] + 1.0);
@@ -521,6 +522,10 @@ impl Review {
             let stroke = Stroke::new(pixels(0.45 * scale).max(1.5), cx.colors.surface);
             painter.line_segment([at(*start), at(*end)], stroke);
             painter.line_segment([at(*start), at(*end)], Stroke::new(1.0, cx.colors.text));
+        }
+        for (start, end) in &floor.removed {
+            let stroke = Stroke::new(pixels(0.3 * scale).max(2.0), cx.colors.error);
+            painter.line_segment([at(*start), at(*end)], stroke);
         }
         // A name stands inside its room, in smaller letters or on two lines where the room is
         // small, and is left out where even that does not fit.
@@ -666,8 +671,25 @@ fn pixels(value: f64) -> f32 {
     value as f32
 }
 
+/// The two ends of an opening on its wall.
+fn opening(snapshot: &Snapshot, object: &Object) -> Option<([f64; 2], [f64; 2])> {
+    let insert = Insert::of(snapshot, object)?;
+    let host = spatial::get(snapshot, object.header.owner?)?;
+    let wall = Wall::of(snapshot, &host)?;
+    let d = [wall.end[0] - wall.start[0], wall.end[1] - wall.start[1]];
+    let length = d[0].hypot(d[1]).max(f64::MIN_POSITIVE);
+    let at = |s: f64| {
+        [
+            wall.start[0] + d[0] / length * s,
+            wall.start[1] + d[1] / length * s,
+        ]
+    };
+    let half = insert.width / 2.0;
+    Some((at(insert.distance - half), at(insert.distance + half)))
+}
+
 /// The storeys with walls that the proposal touches, the lowest first.
-fn floors(snapshot: &Snapshot, proposal: &Proposal) -> Vec<Floor> {
+fn floors(base: &Snapshot, snapshot: &Snapshot, proposal: &Proposal) -> Vec<Floor> {
     let touched: BTreeSet<ObjectId> = proposal
         .items
         .iter()
@@ -698,6 +720,8 @@ fn floors(snapshot: &Snapshot, proposal: &Proposal) -> Vec<Floor> {
             let floor = Floor {
                 name,
                 walls: Vec::new(),
+                touched: 0,
+                removed: Vec::new(),
                 openings: Vec::new(),
                 rooms: Vec::new(),
             };
@@ -705,6 +729,7 @@ fn floors(snapshot: &Snapshot, proposal: &Proposal) -> Vec<Floor> {
         });
         put(floor);
         *any |= touched.contains(&id);
+        floor.touched += usize::from(touched.contains(&id));
     };
     for object in spatial::objects(snapshot, types::WALL) {
         if let Some(wall) = Wall::of(snapshot, &object) {
@@ -718,20 +743,7 @@ fn floors(snapshot: &Snapshot, proposal: &Proposal) -> Vec<Floor> {
     }
     for kind in [types::DOOR, types::WINDOW] {
         for object in spatial::objects(snapshot, kind) {
-            let line = Insert::of(snapshot, &object).and_then(|insert| {
-                let host = spatial::get(snapshot, object.header.owner?)?;
-                let wall = Wall::of(snapshot, &host)?;
-                let d = [wall.end[0] - wall.start[0], wall.end[1] - wall.start[1]];
-                let length = d[0].hypot(d[1]).max(f64::MIN_POSITIVE);
-                let at = |s: f64| {
-                    [
-                        wall.start[0] + d[0] / length * s,
-                        wall.start[1] + d[1] / length * s,
-                    ]
-                };
-                let half = insert.width / 2.0;
-                Some((at(insert.distance - half), at(insert.distance + half)))
-            });
+            let line = opening(snapshot, &object);
             if let Some(line) = line {
                 place(object.id, &mut |floor| floor.openings.push(line));
             }
@@ -744,9 +756,26 @@ fn floors(snapshot: &Snapshot, proposal: &Proposal) -> Vec<Floor> {
             });
         }
     }
+    // What is deleted is only in the document without the changes.
+    for item in proposal.items.iter().flat_map(|i| &i.deleted) {
+        let Some(object) = spatial::get(base, item.id) else {
+            continue;
+        };
+        let line = match Wall::of(base, &object) {
+            Some(wall) => Some((wall.start, wall.end)),
+            None => opening(base, &object),
+        };
+        if let (Some(line), Some(storey)) = (line, storey_of(base, item.id))
+            && let Some((floor, any)) = found.get_mut(&storey.id)
+        {
+            floor.removed.push(line);
+            floor.touched += 1;
+            *any = true;
+        }
+    }
     let mut out: Vec<(String, f64, Floor)> = found
         .into_iter()
-        .filter(|(_, (floor, any))| *any && !floor.walls.is_empty())
+        .filter(|(_, (floor, any))| *any && !(floor.walls.is_empty() && floor.removed.is_empty()))
         .map(|(id, (floor, _))| {
             let height = spatial::get(snapshot, id)
                 .and_then(|s| spatial::level_of(snapshot, &s))

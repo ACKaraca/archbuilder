@@ -8,6 +8,7 @@
 pub mod codes;
 pub mod design;
 pub mod log;
+pub mod offline;
 pub mod policy;
 pub mod query;
 pub mod sentence;

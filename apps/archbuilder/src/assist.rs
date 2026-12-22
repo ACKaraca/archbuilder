@@ -1,54 +1,55 @@
-//! The assistance panel: a building from a sentence or from nothing, a conversation with a
-//! connected model about the open document, and the settings of the provider.
+//! The assistance panel: one conversation in which a building is designed and edited, with a
+//! model when one is connected and without one for what works without it.
 //!
 //! Requests run on a thread of their own ([`Job`]) against a snapshot. What comes back is a
 //! proposal that a person reviews ([`review::Review`]); only Apply changes the document, as one
 //! undo step.
 
 mod form;
+mod markdown;
 mod review;
+mod route;
 mod settings;
+mod store;
 
+use std::collections::BTreeSet;
 use std::error::Error as _;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::mpsc::{Receiver, Sender, TryRecvError, channel};
 
 use arc_app::application::TabId;
-use arc_app::shell::{Panel, PanelContext};
+use arc_app::shell::{Action, Panel, PanelContext};
 use arc_base::error::Value;
 use arc_base::{Cancel, Error, ObjectId, Result};
+use arc_command::Registry;
 use arc_doc::Snapshot;
-use arc_ui::Localize;
-use arc_ui::egui::{self, RichText, ScrollArea, TextEdit, Ui};
+use arc_ui::egui::{self, Align, ComboBox, Key, Modifiers, RichText, ScrollArea, TextEdit, Ui};
 use arc_ui::quantity::error_text;
+use arc_ui::{Intent, Localize};
 use archbuilder_assist::Brief;
 use archbuilder_assist::agent::design::from_brief;
 use archbuilder_assist::agent::log::Entry;
+use archbuilder_assist::agent::offline::edit_without_model;
 use archbuilder_assist::agent::sentence::{Reading, read};
 use archbuilder_assist::agent::{
     Agent, Budget, Conversation, Event, Outcome, Reach, Stopped, Task,
 };
 use archbuilder_assist::provider::http::{Http, Timeouts};
 use archbuilder_assist::provider::{Client, Provider, ProviderConfig};
+use archbuilder_model::{health, spatial, types, validate};
 
 use form::{Form, Options};
 use review::{Review, Verdict};
+use route::{Route, route};
 pub use settings::register;
+use store::{Cite, Line, Step, Who};
 
 /// A message of the application.
 struct Message {
     message_id: &'static str,
 }
 
-const TAB_DESIGN: Message = Message {
-    message_id: "ab-assist-tab-design",
-};
-const TAB_CHAT: Message = Message {
-    message_id: "ab-assist-tab-chat",
-};
-const TAB_SETTINGS: Message = Message {
-    message_id: "ab-assist-tab-settings",
-};
 const DESIGN_HINT: Message = Message {
     message_id: "ab-assist-design-hint",
 };
@@ -76,14 +77,8 @@ const STOP: Message = Message {
 const NEW_TALK: Message = Message {
     message_id: "ab-assist-new-conversation",
 };
-const NO_MODEL: Message = Message {
-    message_id: "ab-assist-no-model",
-};
 const CONNECT: Message = Message {
     message_id: "ab-assist-connect",
-};
-const ONLY_SELECTION: Message = Message {
-    message_id: "ab-assist-only-selection",
 };
 const WORKING: Message = Message {
     message_id: "ab-assist-working",
@@ -96,9 +91,6 @@ const STEPS: Message = Message {
 };
 const TOKENS: Message = Message {
     message_id: "ab-assist-tokens",
-};
-const YOU: Message = Message {
-    message_id: "ab-assist-you",
 };
 const ASSISTANT: Message = Message {
     message_id: "ab-assist-assistant",
@@ -133,9 +125,117 @@ const SHOW_DESIGN: Message = Message {
 const DESIGN_WINDOW: Message = Message {
     message_id: "ab-assist-proposal",
 };
+const DESIGN_FORM: Message = Message {
+    message_id: "ab-assist-design-form",
+};
+const DESIGNED: Message = Message {
+    message_id: "ab-assist-designed",
+};
 const LOG_FAILED: Message = Message {
     message_id: "ab-assist-log-failed",
 };
+const KEEP_FAILED: Message = Message {
+    message_id: "ab-assist-keep-failed",
+};
+const SETTINGS: Message = Message {
+    message_id: "ab-assist-settings",
+};
+const BACK: Message = Message {
+    message_id: "ab-assist-back",
+};
+const HELP: Message = Message {
+    message_id: "ab-assist-without-model",
+};
+const SCOPE: Message = Message {
+    message_id: "ab-assist-scope",
+};
+const SCOPE_ALL: Message = Message {
+    message_id: "ab-assist-scope-all",
+};
+const SCOPE_SELECTION: Message = Message {
+    message_id: "ab-assist-scope-selection",
+};
+const SCOPE_STOREY: Message = Message {
+    message_id: "ab-assist-scope-storey",
+};
+const EMPTY: Message = Message {
+    message_id: "ab-assist-empty",
+};
+const STEPS_TAKEN: Message = Message {
+    message_id: "ab-assist-steps-taken",
+};
+const STEP_OVERVIEW: Message = Message {
+    message_id: "ab-assist-step-overview",
+};
+const STEP_PLAN: Message = Message {
+    message_id: "ab-assist-step-plan",
+};
+const STEP_FIND: Message = Message {
+    message_id: "ab-assist-step-find",
+};
+const STEP_OBJECT: Message = Message {
+    message_id: "ab-assist-step-object",
+};
+const STEP_LOCATE: Message = Message {
+    message_id: "ab-assist-step-locate",
+};
+const STEP_COMMANDS: Message = Message {
+    message_id: "ab-assist-step-commands",
+};
+const STEP_DESIGN: Message = Message {
+    message_id: "ab-assist-step-design",
+};
+const STEP_COMPLETE: Message = Message {
+    message_id: "ab-assist-step-complete",
+};
+const STEP_TAKE_BACK: Message = Message {
+    message_id: "ab-assist-step-take-back",
+};
+const STEP_CHECK: Message = Message {
+    message_id: "ab-assist-step-check",
+};
+const STEP_FINISH: Message = Message {
+    message_id: "ab-assist-step-finish",
+};
+const STEP_OTHER: Message = Message {
+    message_id: "ab-assist-step-other",
+};
+const EMPTY_EXAMPLES: [Message; 3] = [
+    Message {
+        message_id: "ab-assist-example-house",
+    },
+    Message {
+        message_id: "ab-assist-example-apartment",
+    },
+    Message {
+        message_id: "ab-assist-example-school",
+    },
+];
+const BUILDING_EXAMPLES: [Message; 4] = [
+    Message {
+        message_id: "ab-assist-example-storey",
+    },
+    Message {
+        message_id: "ab-assist-example-windows",
+    },
+    Message {
+        message_id: "ab-assist-example-small-rooms",
+    },
+    Message {
+        message_id: "ab-assist-example-drawings",
+    },
+];
+const SELECTION_EXAMPLES: [Message; 3] = [
+    Message {
+        message_id: "ab-assist-example-describe",
+    },
+    Message {
+        message_id: "ab-assist-example-move",
+    },
+    Message {
+        message_id: "ab-assist-example-delete",
+    },
+];
 
 fn say(localize: &dyn Localize, message: &Message, args: &[(&str, Value)]) -> String {
     localize
@@ -153,8 +253,10 @@ enum News {
     Progress(usize, usize),
     /// What the run of a model does.
     Event(Event),
-    /// The end, with the conversation it went on with.
-    Done(Box<Result<Outcome>>, Option<Conversation>),
+    /// The end, with the conversation it went on with and the problems the changes would cause.
+    Done(Box<Result<Outcome>>, Option<Conversation>, Vec<Error>),
+    /// The sentence needs a model.
+    NeedsModel,
     /// The log could not be written.
     LogFailed,
 }
@@ -164,8 +266,7 @@ struct Job {
     news: Receiver<News>,
     cancel: Cancel,
     progress: Option<(usize, usize)>,
-    /// The tool that runs, for the working line.
-    tool: Option<String>,
+    steps: Vec<Step>,
     tokens: u64,
 }
 
@@ -185,15 +286,14 @@ impl Job {
             news,
             cancel,
             progress: None,
-            tool: None,
+            steps: Vec::new(),
             tokens: 0,
         }
     }
-}
 
-impl Job {
-    /// What runs, how far it is, and the button that stops it.
+    /// The steps so far, what runs, how far it is, and the button that stops it.
     fn show(&self, ui: &mut Ui, localize: &dyn Localize) {
+        steps(ui, &self.steps);
         ui.horizontal_wrapped(|ui| {
             ui.spinner();
             ui.label(match self.progress {
@@ -210,9 +310,6 @@ impl Job {
                 let tokens = i64::try_from(self.tokens).unwrap_or(i64::MAX);
                 ui.weak(say(localize, &TOKENS, &[("count", Value::from(tokens))]));
             }
-            if let Some(tool) = &self.tool {
-                ui.weak(tool.replace('_', " "));
-            }
             if ui.button(say(localize, &STOP, &[])).clicked() {
                 self.cancel.cancel();
             }
@@ -223,20 +320,79 @@ impl Job {
     }
 }
 
-/// Who said a line of the conversation.
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Who {
-    Person,
-    Assistant,
-    /// The application: what became of a request or a proposal.
-    Note,
+fn steps(ui: &mut Ui, steps: &[Step]) {
+    for step in steps {
+        let mark = match step.ok {
+            Some(true) => "✔",
+            Some(false) => "✖",
+            None => "…",
+        };
+        ui.weak(format!("{mark} {}", step.text));
+    }
+}
+
+/// A step of the model in plain words.
+fn step_text(
+    name: &str,
+    input: &serde_json::Value,
+    registry: &Registry,
+    snapshot: Option<&Snapshot>,
+    localize: &dyn Localize,
+) -> String {
+    let text = |key: &str| input.get(key).and_then(serde_json::Value::as_str);
+    let message = match name {
+        "model_overview" => &STEP_OVERVIEW,
+        "find_objects" => {
+            if let Some(storey) = text("storey") {
+                let named = storey.parse::<ObjectId>().ok().and_then(|id| {
+                    let object = spatial::get(snapshot?, id)?;
+                    types::text(&object.values, 0).map(str::to_owned)
+                });
+                let storey = Value::from(named.unwrap_or_else(|| storey.to_owned()));
+                return say(localize, &STEP_PLAN, &[("storey", storey)]);
+            }
+            &STEP_FIND
+        }
+        "object_details" => &STEP_OBJECT,
+        "locate" => &STEP_LOCATE,
+        "list_commands" | "describe_command" => &STEP_COMMANDS,
+        "run_command" => {
+            let label = text("command")
+                .and_then(|id| registry.get(id))
+                .and_then(|spec| localize.message(spec.label(), &[]));
+            match label {
+                Some(label) => return label,
+                None => &STEP_OTHER,
+            }
+        }
+        "design_building" => &STEP_DESIGN,
+        "complete_project" => &STEP_COMPLETE,
+        "take_back" => &STEP_TAKE_BACK,
+        "check" => &STEP_CHECK,
+        "finish" => &STEP_FINISH,
+        _ => &STEP_OTHER,
+    };
+    say(localize, message, &[])
+}
+
+/// What the request may change.
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+enum Scope {
+    #[default]
+    All,
+    Selection,
+    Storey,
 }
 
 /// What belongs to one document.
 #[derive(Default)]
 struct Talk {
     conversation: Conversation,
-    lines: Vec<(Who, String)>,
+    lines: Vec<Line>,
+    /// The file the lines are kept for.
+    file: Option<PathBuf>,
+    /// Whether the lines changed since they were kept.
+    dirty: bool,
     job: Option<Job>,
     review: Option<Review>,
     /// The layouts to choose from.
@@ -245,59 +401,57 @@ struct Talk {
     reading: Option<Reading>,
     /// Whether the window of a designed building was closed without a decision.
     hidden: bool,
-}
-
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Page {
-    Design,
-    Chat,
-    Settings,
+    /// Scroll to the newest line.
+    scroll: bool,
 }
 
 /// The panel.
+#[derive(Default)]
 pub struct AssistPanel {
-    page: Page,
-    /// What to design; empty for the usual house.
+    /// What to design in the form; empty for the usual house.
     sentence: String,
     form: Form,
+    /// Whether the design form is open.
+    designing: bool,
     /// The request being written.
     question: String,
-    only_selection: bool,
+    scope: Scope,
     talks: Vec<(TabId, Talk)>,
+    /// Whether the settings are shown instead of the conversation.
+    settings_open: bool,
     settings: settings::Form,
     /// Gives every request other identifiers.
     asked: u64,
 }
 
-impl Default for AssistPanel {
-    fn default() -> Self {
-        Self {
-            page: Page::Design,
-            sentence: String::new(),
-            form: Form::default(),
-            question: String::new(),
-            only_selection: false,
-            talks: Vec::new(),
-            settings: settings::Form::default(),
-            asked: 0,
-        }
+/// Which words of the sentence are in the design, and which are not.
+fn understood(ui: &mut Ui, cx: &PanelContext<'_>, reading: &Reading, usual: bool) {
+    for (colour, line) in readings(cx.localize, reading, usual) {
+        let colour = if colour {
+            cx.colors.info
+        } else {
+            cx.colors.warning
+        };
+        ui.colored_label(colour, line);
     }
 }
 
-/// Which words of the sentence are in the design, and which are not.
-fn understood(ui: &mut Ui, cx: &PanelContext<'_>, reading: &Reading, usual: bool) {
+/// The lines about what was read, and whether each is good news.
+fn readings(localize: &dyn Localize, reading: &Reading, usual: bool) -> Vec<(bool, String)> {
     let list = |words: &[String]| [("words", Value::from(words.join(" · ")))];
+    let mut out = Vec::new();
     if !reading.understood.is_empty() {
-        let line = say(cx.localize, &UNDERSTOOD, &list(&reading.understood));
-        ui.colored_label(cx.colors.info, line);
+        let line = say(localize, &UNDERSTOOD, &list(&reading.understood));
+        out.push((true, line));
     }
     if !reading.ignored.is_empty() {
-        let line = say(cx.localize, &NOT_UNDERSTOOD, &list(&reading.ignored));
-        ui.colored_label(cx.colors.warning, line);
+        let line = say(localize, &NOT_UNDERSTOOD, &list(&reading.ignored));
+        out.push((false, line));
         if reading.understood.is_empty() && usual {
-            ui.colored_label(cx.colors.warning, say(cx.localize, &USUAL_HOUSE, &[]));
+            out.push((false, say(localize, &USUAL_HOUSE, &[])));
         }
     }
+    out
 }
 
 /// A request to a model with everything its thread needs.
@@ -312,7 +466,7 @@ struct Ask {
     conversation: Conversation,
     clock: Arc<dyn arc_command::Clock>,
     /// The log and whether it holds the texts.
-    log: Option<(std::path::PathBuf, bool)>,
+    log: Option<(PathBuf, bool)>,
 }
 
 impl Ask {
@@ -329,7 +483,9 @@ impl Ask {
                 let _ = send.send(News::LogFailed);
             }
         }
-        let _ = send.send(News::Done(Box::new(done), Some(self.conversation)));
+        let problems = new_problems(&self.snapshot, &done);
+        let news = News::Done(Box::new(done), Some(self.conversation), problems);
+        let _ = send.send(news);
     }
 
     fn answer(&mut self, send: &Sender<News>, cancel: &Cancel) -> Result<Outcome> {
@@ -354,6 +510,55 @@ impl Ask {
     }
 }
 
+/// The warnings and defects the changes of `done` would add to `base`.
+fn new_problems(base: &Snapshot, done: &Result<Outcome>) -> Vec<Error> {
+    let Ok(outcome) = done else { return Vec::new() };
+    let new = outcome.findings.as_ref().and_then(|f| f["new"].as_i64());
+    let (Some(after), Some(1..)) = (&outcome.preview, new) else {
+        return Vec::new();
+    };
+    let list = |snapshot: &Snapshot| {
+        let warnings = validate::register_of_model(snapshot)
+            .into_iter()
+            .map(|w| (w.error, w.objects));
+        let audit = health::audit(snapshot)
+            .findings
+            .into_iter()
+            .map(|f| (f.error, f.objects));
+        warnings
+            .chain(audit)
+            .map(|(error, mut objects)| {
+                objects.sort();
+                ((error.code(), objects), error)
+            })
+            .collect::<Vec<_>>()
+    };
+    let before: BTreeSet<_> = list(base).into_iter().map(|(key, _)| key).collect();
+    list(after)
+        .into_iter()
+        .filter(|(key, _)| !before.contains(key))
+        .map(|(_, error)| error)
+        .collect()
+}
+
+/// Equal texts once, with how often they come.
+fn counted(texts: impl Iterator<Item = String>) -> Vec<String> {
+    let mut found: Vec<(String, usize)> = Vec::new();
+    for text in texts {
+        match found.iter_mut().find(|(t, _)| *t == text) {
+            Some((_, n)) => *n += 1,
+            None => found.push((text, 1)),
+        }
+    }
+    found
+        .into_iter()
+        .map(|(text, n)| match n {
+            1 => text,
+            n => format!("{text} (×{n})"),
+        })
+        .collect()
+}
+
 /// The job that makes a building without a model.
 fn design(snapshot: Snapshot, brief: Brief, language: String, seed: u64) -> Job {
     Job::start(move |send, cancel| {
@@ -371,49 +576,98 @@ fn design(snapshot: Snapshot, brief: Brief, language: String, seed: u64) -> Job 
                 Some(&progress),
             )
         });
-        let _ = send.send(News::Done(Box::new(outcome), None));
+        let problems = new_problems(&snapshot, &outcome);
+        let _ = send.send(News::Done(Box::new(outcome), None, problems));
     })
 }
 
 impl Talk {
+    fn push(&mut self, line: Line) {
+        self.lines.push(line);
+        self.dirty = true;
+        self.scroll = true;
+    }
+
+    fn note(&mut self, text: String) {
+        self.push(Line::new(Who::Note, text));
+    }
+
+    /// Brings back the conversation of the file the document is in, and keeps it there.
+    fn keep(&mut self, data: &Path, path: Option<&Path>, localize: &dyn Localize) {
+        let Some(path) = path else { return };
+        if self.file.as_deref() != Some(path) {
+            if self.file.is_none() && self.lines.is_empty() {
+                self.lines = store::load(data, path);
+                self.scroll = true;
+                if let Some(said) = said_before(&self.lines) {
+                    self.conversation.note(said);
+                }
+            } else {
+                self.dirty = true;
+            }
+            self.file = Some(path.to_owned());
+        }
+        if std::mem::take(&mut self.dirty) && store::save(data, path, &self.lines).is_err() {
+            let line = say(localize, &KEEP_FAILED, &[]);
+            self.lines.push(Line::new(Who::Note, line));
+        }
+    }
+
     /// Takes in what the job sent.
-    fn listen(&mut self, localize: &dyn Localize) {
+    fn listen(&mut self, localize: &dyn Localize, registry: &Registry, snapshot: &Snapshot) {
         let Some(job) = &mut self.job else { return };
         loop {
             match job.news.try_recv() {
                 Ok(News::Progress(done, all)) => job.progress = Some((done, all)),
                 Ok(News::Event(Event::Text(text))) => match self.lines.last_mut() {
-                    Some((Who::Assistant, line)) => line.push_str(&text),
-                    _ => self.lines.push((Who::Assistant, text)),
+                    Some(line) if line.who == Who::Assistant => line.text.push_str(&text),
+                    _ => self.lines.push(Line::new(Who::Assistant, text)),
                 },
-                Ok(News::Event(Event::Tool { name, .. })) => {
+                Ok(News::Event(Event::Tool { name, input })) => {
                     // Text after a tool is a new paragraph.
-                    if let Some((Who::Assistant, line)) = self.lines.last_mut()
-                        && !line.ends_with('\n')
+                    if let Some(line) = self.lines.last_mut()
+                        && line.who == Who::Assistant
+                        && !line.text.ends_with('\n')
                     {
-                        line.push('\n');
+                        line.text.push_str("\n\n");
                     }
-                    job.tool = Some(name);
+                    job.steps.push(Step {
+                        text: step_text(&name, &input, registry, Some(snapshot), localize),
+                        ok: None,
+                    });
                 }
-                Ok(News::Event(Event::Result { .. })) => job.tool = None,
+                Ok(News::Event(Event::Result { ok, .. })) => {
+                    if let Some(step) = job.steps.last_mut() {
+                        step.ok = Some(ok);
+                    }
+                }
                 Ok(News::Event(Event::Usage(usage))) => job.tokens = usage.total(),
                 Ok(News::LogFailed) => {
-                    self.lines
-                        .push((Who::Note, say(localize, &LOG_FAILED, &[])));
+                    let line = say(localize, &LOG_FAILED, &[]);
+                    self.lines.push(Line::new(Who::Note, line));
                 }
-                Ok(News::Done(done, conversation)) => {
+                Ok(News::NeedsModel) => {
+                    self.job = None;
+                    let mut line = Line::new(Who::Assistant, say(localize, &HELP, &[]));
+                    line.connect = true;
+                    self.push(line);
+                    return;
+                }
+                Ok(News::Done(done, conversation, problems)) => {
                     if let Some(conversation) = conversation {
                         self.conversation = conversation;
                     }
+                    let steps = std::mem::take(&mut job.steps);
                     self.job = None;
-                    self.done(*done, localize);
+                    let problems = counted(problems.iter().map(|e| error_text(e, localize)));
+                    self.done(*done, snapshot, steps, problems, localize);
                     return;
                 }
                 Err(TryRecvError::Empty) => return,
                 // The thread ended without an answer.
                 Err(TryRecvError::Disconnected) => {
                     self.job = None;
-                    self.lines.push((Who::Note, say(localize, &EARLY, &[])));
+                    self.note(say(localize, &EARLY, &[]));
                     return;
                 }
             }
@@ -424,7 +678,7 @@ impl Talk {
     fn settle(&mut self, verdict: &Verdict, cx: &PanelContext<'_>) {
         let Some(review) = &self.review else { return };
         let (line, note, entry) = verdict.tell(review, cx, cx.localize);
-        self.lines.push((Who::Note, line));
+        self.note(line);
         if let Some(note) = note {
             self.conversation.note(note);
         }
@@ -432,8 +686,7 @@ impl Talk {
             (&entry, settings::log(cx.app), self.conversation.is_empty())
             && entry.append(&path).is_err()
         {
-            self.lines
-                .push((Who::Note, say(cx.localize, &LOG_FAILED, &[])));
+            self.note(say(cx.localize, &LOG_FAILED, &[]));
         }
         if entry.is_some() {
             self.review = None;
@@ -441,36 +694,100 @@ impl Talk {
         }
     }
 
-    fn done(&mut self, done: Result<Outcome>, localize: &dyn Localize) {
-        match done {
-            Ok(outcome) => {
-                if !outcome.answer.is_empty()
-                    && self.lines.last().is_none_or(|(who, line)| {
-                        *who != Who::Assistant || line.trim() != outcome.answer.trim()
-                    })
-                {
-                    self.lines.push((Who::Assistant, outcome.answer.clone()));
-                }
-                match &outcome.stopped {
-                    None => {}
-                    Some(Stopped::Refused) => {
-                        self.lines.push((Who::Note, say(localize, &REFUSED, &[])));
-                    }
-                    Some(_) => self.lines.push((Who::Note, say(localize, &EARLY, &[]))),
-                }
-                self.review = Review::of(outcome);
-                self.hidden = false;
-            }
+    fn done(
+        &mut self,
+        done: Result<Outcome>,
+        base: &Snapshot,
+        steps: Vec<Step>,
+        problems: Vec<String>,
+        localize: &dyn Localize,
+    ) {
+        self.dirty = true;
+        self.scroll = true;
+        let outcome = match done {
+            Ok(outcome) => outcome,
             Err(error) => {
                 let text = if error.category() == arc_base::Category::Cancelled {
                     say(localize, &CANCELLED, &[])
                 } else {
                     error_line(&error, localize)
                 };
-                self.lines.push((Who::Note, text));
+                let mut line = Line::new(Who::Note, text);
+                line.steps = steps;
+                self.push(line);
+                return;
             }
+        };
+        let answer = if outcome.answer.is_empty() && outcome.design.is_some() {
+            say(localize, &DESIGNED, &[])
+        } else {
+            outcome.answer.clone()
+        };
+        let said = self
+            .lines
+            .last()
+            .is_some_and(|l| l.who == Who::Assistant && l.text.trim() == answer.trim());
+        let more =
+            !steps.is_empty() || !outcome.citations.is_empty() || !outcome.assumptions.is_empty();
+        if !said && (!answer.is_empty() || more) {
+            self.push(Line::new(Who::Assistant, answer));
         }
+        if let Some(line) = self.lines.last_mut().filter(|l| l.who == Who::Assistant) {
+            line.steps = steps;
+            line.assumptions.clone_from(&outcome.assumptions);
+            line.cites = outcome
+                .citations
+                .iter()
+                .map(|c| Cite {
+                    label: c.label.clone(),
+                    objects: c.objects.iter().map(ToString::to_string).collect(),
+                })
+                .collect();
+        }
+        match &outcome.stopped {
+            None => {}
+            Some(Stopped::Refused) => self.note(say(localize, &REFUSED, &[])),
+            Some(_) => self.note(say(localize, &EARLY, &[])),
+        }
+        self.review = Review::of(outcome, base, problems);
+        self.hidden = false;
     }
+
+    /// The proposal that is open when the next request is written; it is not applied.
+    fn leave_proposal(&mut self) {
+        if self.review.take().is_some() {
+            // One place to hand the open proposal to the next request.
+            self.conversation
+                .note("The last proposal was not applied; the model is as before it.");
+        }
+        self.options = None;
+    }
+}
+
+/// What a model is told about a conversation that was kept from before.
+fn said_before(lines: &[Line]) -> Option<String> {
+    let mut said: Vec<String> = lines
+        .iter()
+        .rev()
+        .filter(|l| l.who != Who::Note)
+        .take(6)
+        .map(|l| {
+            let who = if l.who == Who::Person {
+                "The person"
+            } else {
+                "You"
+            };
+            let text: String = l.text.chars().take(400).collect();
+            format!("{who} said: {text}")
+        })
+        .collect();
+    said.reverse();
+    (!said.is_empty()).then(|| {
+        format!(
+            "This conversation is older than this session of the application. {}",
+            said.join("\n")
+        )
+    })
 }
 
 /// The text of an error; for a building that could not be made, with the reason.
@@ -480,6 +797,85 @@ fn error_line(error: &Error, localize: &dyn Localize) -> String {
         Some(cause) => format!("{text} {}", error_text(cause, localize)),
         None => text,
     }
+}
+
+fn zoom(cx: &mut PanelContext<'_>, objects: &[String]) {
+    cx.actions.push(Action::Line(arc_ui::LineAction::Invoke(
+        Intent::new(crate::shortcuts::ui::ZOOM_TO).with("objects", objects.to_vec()),
+    )));
+}
+
+/// One line of the conversation; true when its button to connect a model was clicked.
+fn line(ui: &mut Ui, cx: &mut PanelContext<'_>, line: &Line) -> bool {
+    let localize = cx.localize;
+    let mut connect = false;
+    ui.add_space(6.0);
+    if !line.steps.is_empty() {
+        let title = say(
+            localize,
+            &STEPS_TAKEN,
+            &[("count", count(line.steps.len()))],
+        );
+        egui::CollapsingHeader::new(RichText::new(title).weak())
+            .id_salt(ui.next_auto_id())
+            .show(ui, |ui| steps(ui, &line.steps));
+    }
+    match line.who {
+        Who::Person => {
+            egui::Frame::new()
+                .fill(ui.visuals().faint_bg_color)
+                .stroke(egui::Stroke::new(1.0, cx.colors.accent))
+                .corner_radius(6)
+                .inner_margin(6)
+                .show(ui, |ui| {
+                    ui.set_width(ui.available_width());
+                    ui.label(&line.text);
+                });
+        }
+        Who::Assistant => {
+            ui.label(RichText::new(say(localize, &ASSISTANT, &[])).small().weak());
+            markdown::show(ui, line.text.trim());
+        }
+        Who::Note => {
+            ui.label(RichText::new(&line.text).italics().color(cx.colors.info));
+        }
+    }
+    if !line.assumptions.is_empty() {
+        ui.weak(say(localize, &review::ASSUMPTIONS, &[]));
+        for assumption in &line.assumptions {
+            ui.weak(format!("• {assumption}"));
+        }
+    }
+    for cite in &line.cites {
+        let label = say(
+            localize,
+            &review::SHOW_OBJECTS,
+            &[
+                ("label", Value::from(cite.label.clone())),
+                ("count", count(cite.objects.len())),
+            ],
+        );
+        if ui.button(label).clicked() {
+            zoom(cx, &cite.objects);
+        }
+    }
+    if line.connect && ui.button(say(localize, &CONNECT, &[])).clicked() {
+        connect = true;
+    }
+    connect
+}
+
+fn selected(cx: &PanelContext<'_>) -> Vec<ObjectId> {
+    cx.view
+        .as_deref()
+        .map(|v| v.selection().to_vec())
+        .unwrap_or_default()
+}
+
+/// The storey of the plan view the tab shows.
+fn active_storey(tab: TabId, snapshot: &Snapshot) -> Option<ObjectId> {
+    let view = crate::plan_state::current_in(tab, snapshot)?;
+    crate::plan_state::storey_of(snapshot, view).map(|(storey, _)| storey)
 }
 
 impl AssistPanel {
@@ -500,118 +896,169 @@ impl AssistPanel {
         cx.app.product().headless().clock.now_unix_millis() ^ (self.asked << 48)
     }
 
-    /// Sends `text` to the connected model.
-    fn ask(&mut self, tab: TabId, cx: &PanelContext<'_>, text: String) {
+    /// Answers `text`: with the model, with a new design or with an edit without a model.
+    fn send(&mut self, tab: TabId, cx: &mut PanelContext<'_>, text: String) {
         let Ok(document) = cx.app.tab(tab).map(|t| t.document()) else {
             return;
         };
+        let snapshot = document.snapshot();
         let config = match settings::provider(cx.app) {
-            Ok(Some(config)) => config,
-            Ok(None) => return,
+            Ok(config) => config,
             Err(error) => {
                 let line = error_line(&error, cx.localize);
-                self.talk(tab).lines.push((Who::Note, line));
-                return;
+                self.talk(tab).note(line);
+                None
             }
         };
-        let selection: Vec<ObjectId> = cx
-            .view
-            .as_deref()
-            .map(|v| v.selection().to_vec())
-            .unwrap_or_default();
+        let built = !spatial::objects(&snapshot, types::WALL).is_empty();
+        let to = route(&text, cx.language, built, config.is_some());
+        if to == Route::Design {
+            let reading = read(&text, cx.language);
+            let brief = reading.brief.clone();
+            self.start_design(tab, cx, text, reading, brief);
+            return;
+        }
+        let selection = match self.scope {
+            Scope::Storey => active_storey(tab, &snapshot).into_iter().collect(),
+            _ => selected(cx),
+        };
         let reach = Reach {
-            scope: (self.only_selection && !selection.is_empty())
+            scope: (self.scope != Scope::All && !selection.is_empty())
                 .then(|| selection.iter().copied().collect()),
             ..Reach::default()
         };
-        let snapshot = document.snapshot();
         let seed = self.seed(cx);
         let clock = Arc::clone(&cx.app.product().headless().clock);
         let log = settings::log(cx.app);
+        let language = cx.language.to_owned();
         let talk = self.talk(tab);
-        if talk.review.take().is_some() {
-            talk.conversation
-                .note("The last proposal was not applied; the model is as before it.");
-        }
-        talk.lines.push((Who::Person, text.clone()));
-        let ask = Ask {
-            config,
-            text,
-            snapshot,
-            selection,
-            reach,
-            language: cx.language.to_owned(),
-            seed,
-            conversation: talk.conversation.clone(),
-            clock,
-            log,
-        };
-        talk.job = Some(Job::start(move |send, cancel| ask.run(send, cancel)));
+        talk.leave_proposal();
+        talk.push(Line::new(Who::Person, text.clone()));
+        talk.job = Some(if let (Route::Model, Some(config)) = (to, config) {
+            let ask = Ask {
+                config,
+                text,
+                snapshot,
+                selection,
+                reach,
+                language,
+                seed,
+                conversation: talk.conversation.clone(),
+                clock,
+                log,
+            };
+            Job::start(move |send, cancel| ask.run(send, cancel))
+        } else {
+            Job::start(move |send, _| {
+                let news = match edit_without_model(&text, &snapshot, &selection, &language) {
+                    Some(outcome) => {
+                        let done = Ok(outcome);
+                        let problems = new_problems(&snapshot, &done);
+                        News::Done(Box::new(done), None, problems)
+                    }
+                    None => News::NeedsModel,
+                };
+                let _ = send.send(news);
+            })
+        });
     }
 
-    fn design_page(&mut self, ui: &mut Ui, cx: &mut PanelContext<'_>, tab: TabId) {
+    /// Designs a building for `brief` without a model; `text` is what the person asked.
+    fn start_design(
+        &mut self,
+        tab: TabId,
+        cx: &PanelContext<'_>,
+        text: String,
+        reading: Reading,
+        brief: Brief,
+    ) {
+        let Ok(document) = cx.app.tab(tab).map(|t| t.document()) else {
+            return;
+        };
         let localize = cx.localize;
-        ui.label(say(localize, &DESIGN_HINT, &[]));
-        ui.add(
-            TextEdit::multiline(&mut self.sentence)
-                .hint_text(say(localize, &DESIGN_EXAMPLE, &[]))
-                .desired_rows(3)
-                .desired_width(f32::INFINITY),
-        );
-        let reading = read(&self.sentence, cx.language);
-        let words = reading.clone();
+        let seed = self.seed(cx);
+        let brief = Brief {
+            seed: brief.seed.or(Some(seed % 1_000_000)),
+            language: brief.language.clone().or(Some(cx.language.to_owned())),
+            ..brief
+        };
+        let snapshot = document.snapshot();
+        let found = Options::of(brief);
+        let talk = self.talk(tab);
+        talk.leave_proposal();
+        talk.push(Line::new(Who::Person, text));
+        for (_, line) in readings(localize, &reading, true) {
+            talk.note(line);
+        }
+        talk.reading = Some(reading);
+        talk.hidden = false;
+        match found {
+            Ok(options) => {
+                let brief = options.brief();
+                talk.options = Some(options);
+                talk.job = Some(design(snapshot, brief, cx.language.to_owned(), seed));
+            }
+            Err(error) => talk.note(error_line(&error, localize)),
+        }
+    }
+
+    /// The window in which a building is described with words and fields.
+    fn design_form(&mut self, ui: &Ui, cx: &mut PanelContext<'_>, tab: TabId) {
+        if !self.designing {
+            return;
+        }
+        let localize = cx.localize;
         let busy = self.talk(tab).job.is_some();
         let connected = matches!(settings::provider(cx.app), Ok(Some(_)));
-        ui.horizontal_wrapped(|ui| {
-            let button = egui::Button::new(RichText::new(say(localize, &DESIGN, &[])).strong());
-            if ui.add_enabled(!busy, button).clicked()
-                && let Ok(document) = cx.app.tab(tab).map(|t| t.document())
-            {
-                let brief = self.form.over(reading.brief);
-                let seed = self.seed(cx);
-                let brief = Brief {
-                    seed: brief.seed.or(Some(seed % 1_000_000)),
-                    language: brief.language.clone().or(Some(cx.language.to_owned())),
-                    ..brief
-                };
-                let snapshot = document.snapshot();
-                let found = Options::of(brief);
-                let talk = self.talk(tab);
-                talk.review = None;
-                talk.reading = Some(words.clone());
-                talk.hidden = false;
-                match found {
-                    Ok(options) => {
-                        let brief = options.brief();
-                        talk.options = Some(options);
-                        talk.job = Some(design(snapshot, brief, cx.language.to_owned(), seed));
+        let screen = ui.ctx().content_rect();
+        let mut open = true;
+        let (mut design, mut with_model) = (false, false);
+        egui::Window::new(say(localize, &DESIGN_FORM, &[]))
+            .id(egui::Id::unique("archbuilder-assist-form"))
+            .open(&mut open)
+            .collapsible(false)
+            .default_width(380.0)
+            .default_pos(screen.center() - egui::vec2(190.0, 160.0))
+            .show(ui.ctx(), |ui| {
+                ui.label(say(localize, &DESIGN_HINT, &[]));
+                ui.add(
+                    TextEdit::multiline(&mut self.sentence)
+                        .hint_text(say(localize, &DESIGN_EXAMPLE, &[]))
+                        .desired_rows(3)
+                        .desired_width(f32::INFINITY),
+                );
+                let words = read(&self.sentence, cx.language);
+                self.form.show(ui, localize);
+                ui.horizontal_wrapped(|ui| {
+                    let button =
+                        egui::Button::new(RichText::new(say(localize, &DESIGN, &[])).strong());
+                    design = ui.add_enabled(!busy, button).clicked();
+                    if connected {
+                        let button = egui::Button::new(say(localize, &DESIGN_WITH_MODEL, &[]));
+                        with_model = ui.add_enabled(!busy, button).clicked();
                     }
-                    Err(error) => {
-                        talk.options = None;
-                        talk.lines.push((Who::Note, error_line(&error, localize)));
-                    }
-                }
-            }
-            if connected
-                && ui
-                    .add_enabled(
-                        !busy,
-                        egui::Button::new(say(localize, &DESIGN_WITH_MODEL, &[])),
-                    )
-                    .clicked()
-            {
-                let text = if self.sentence.trim().is_empty() {
-                    say(localize, &ANY_BUILDING, &[])
-                } else {
-                    self.sentence.trim().to_owned()
-                };
-                self.ask(tab, cx, text);
-            }
-        });
-        // Below the buttons, so that these stay in place while the sentence is written.
-        understood(ui, cx, &words, self.form.is_open());
-        // Below the buttons: the panel can be low, and one click without input is enough.
-        self.form.show(ui, localize);
+                });
+                understood(ui, cx, &words, self.form.is_open());
+            });
+        let text = self.sentence.trim().to_owned();
+        if design {
+            let reading = read(&text, cx.language);
+            let brief = self.form.over(reading.brief.clone());
+            let text = if text.is_empty() {
+                say(localize, &DESIGN, &[])
+            } else {
+                text
+            };
+            self.start_design(tab, cx, text, reading, brief);
+        } else if with_model {
+            let text = if text.is_empty() {
+                say(localize, &ANY_BUILDING, &[])
+            } else {
+                text
+            };
+            self.send(tab, cx, text);
+        }
+        self.designing = open && !design && !with_model;
     }
 
     /// A designed building in a window over the drawing: the layouts and the decision at the
@@ -691,85 +1138,143 @@ impl AssistPanel {
         }
     }
 
-    fn chat_page(&mut self, ui: &mut Ui, cx: &mut PanelContext<'_>, tab: TabId) {
+    /// The conversation, the newest at the bottom, and the open proposal below it.
+    fn conversation(&mut self, ui: &mut Ui, cx: &mut PanelContext<'_>, tab: TabId) {
         let localize = cx.localize;
-        if !matches!(settings::provider(cx.app), Ok(Some(_))) {
-            ui.label(say(localize, &NO_MODEL, &[]));
-            if ui.button(say(localize, &CONNECT, &[])).clicked() {
-                self.page = Page::Settings;
-            }
-            return;
+        let built = cx
+            .app
+            .tab(tab)
+            .is_ok_and(|t| !spatial::objects(&t.document().snapshot(), types::WALL).is_empty());
+        let examples: &[Message] = if !selected(cx).is_empty() {
+            &SELECTION_EXAMPLES
+        } else if built {
+            &BUILDING_EXAMPLES
+        } else {
+            &EMPTY_EXAMPLES
+        };
+        let mut example = None;
+        let mut connect = false;
+        ScrollArea::vertical()
+            .id_salt("archbuilder-assist")
+            .auto_shrink(false)
+            .stick_to_bottom(true)
+            .show(ui, |ui| {
+                let talk = self.talk(tab);
+                if talk.lines.is_empty() && talk.job.is_none() {
+                    ui.weak(say(localize, &EMPTY, &[]));
+                    for message in examples {
+                        let text = say(localize, message, &[]);
+                        if ui.add(egui::Button::new(&text).wrap()).clicked() {
+                            example = Some(text);
+                        }
+                    }
+                }
+                for (index, said) in talk.lines.iter().enumerate() {
+                    connect |= ui.push_id(index, |ui| line(ui, cx, said)).inner;
+                }
+                if let Some(job) = &talk.job {
+                    ui.add_space(6.0);
+                    job.show(ui, localize);
+                } else if let Some(review) = &mut talk.review
+                    && !review.is_design()
+                {
+                    ui.add_space(6.0);
+                    egui::Frame::group(ui.style()).show(ui, |ui| {
+                        ui.set_width(ui.available_width());
+                        review.details(ui, cx);
+                    });
+                }
+                if std::mem::take(&mut talk.scroll) {
+                    ui.scroll_to_cursor(Some(Align::BOTTOM));
+                }
+            });
+        self.settings_open |= connect;
+        if let Some(text) = example {
+            self.send(tab, cx, text);
         }
-        let field = ui.add(
-            TextEdit::multiline(&mut self.question)
-                .hint_text(say(localize, &ASK_EXAMPLE, &[]))
-                .desired_rows(2)
-                .desired_width(f32::INFINITY),
-        );
-        let entered = field.has_focus()
-            && ui.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, egui::Key::Enter));
-        ui.checkbox(
-            &mut self.only_selection,
-            say(localize, &ONLY_SELECTION, &[]),
-        );
-        let busy = self.talk(tab).job.is_some();
-        let ready = !busy && !self.question.trim().is_empty();
-        ui.horizontal_wrapped(|ui| {
-            let sent = ui
-                .add_enabled(ready, egui::Button::new(say(localize, &SEND, &[])))
-                .clicked();
-            if sent || (entered && ready) {
-                let text = std::mem::take(&mut self.question).trim().to_owned();
-                self.ask(tab, cx, text);
-            }
-            let fresh = egui::Button::new(say(localize, &NEW_TALK, &[]));
-            if ui.add_enabled(!busy, fresh).clicked() {
-                *self.talk(tab) = Talk::default();
-            }
-        });
     }
 
-    /// What runs and the proposal.
-    fn progress_and_result(&mut self, ui: &mut Ui, cx: &mut PanelContext<'_>, tab: TabId) {
+    /// The decision on the open proposal, the scope and the field to write in.
+    fn input(&mut self, ui: &mut Ui, cx: &mut PanelContext<'_>, tab: TabId) {
         let localize = cx.localize;
         let talk = self.talk(tab);
+        let busy = talk.job.is_some();
         let designed = talk.review.as_ref().is_some_and(Review::is_design);
         if designed || talk.options.is_some() {
             if talk.hidden && ui.button(say(localize, &SHOW_DESIGN, &[])).clicked() {
                 talk.hidden = false;
             }
-            return;
+        } else if let Some(review) = &mut talk.review
+            && let Some(verdict) = review.decide(ui, cx, tab)
+        {
+            talk.settle(&verdict, cx);
         }
-        if let Some(job) = &talk.job {
-            job.show(ui, localize);
+        let snapshot = cx.app.tab(tab).ok().map(|t| t.document().snapshot());
+        let storey = snapshot.and_then(|s| active_storey(tab, &s));
+        let picked = selected(cx).len();
+        if (self.scope == Scope::Selection && picked == 0)
+            || (self.scope == Scope::Storey && storey.is_none())
+        {
+            self.scope = Scope::All;
         }
-        if let Some(review) = &mut talk.review {
-            if let Some(decision) = review.show(ui, cx, tab) {
-                talk.settle(&decision, cx);
-            }
-            ui.separator();
-        }
-    }
-
-    fn lines(&mut self, ui: &mut Ui, cx: &PanelContext<'_>, tab: TabId) {
-        let localize = cx.localize;
-        let talk = self.talk(tab);
-        // The newest line first: it is what the person waits for.
-        for (who, line) in talk.lines.iter().rev() {
-            ui.add_space(4.0);
-            match who {
-                Who::Person => {
-                    ui.weak(say(localize, &YOU, &[]));
-                    ui.label(line);
-                }
-                Who::Assistant => {
-                    ui.weak(say(localize, &ASSISTANT, &[]));
-                    ui.label(line.trim());
-                }
-                Who::Note => {
-                    ui.colored_label(cx.colors.info, line);
-                }
-            }
+        let name = |scope: Scope| match scope {
+            Scope::All => say(localize, &SCOPE_ALL, &[]),
+            Scope::Selection => say(localize, &SCOPE_SELECTION, &[("count", count(picked))]),
+            Scope::Storey => say(localize, &SCOPE_STOREY, &[]),
+        };
+        let field = egui::Id::unique("archbuilder-assist-question");
+        // Enter sends; with Shift the field takes it as a new line. The keys of the event count:
+        // Shift can be up again when the frame is drawn.
+        let entered = ui.memory(|m| m.has_focus(field))
+            && ui.input_mut(|i| {
+                let before = i.events.len();
+                i.events.retain(|event| {
+                !matches!(event, egui::Event::Key { key: Key::Enter, pressed: true, modifiers, .. }
+                        if modifiers.is_none())
+            });
+                i.events.len() < before
+            });
+        let mut sent = false;
+        ui.horizontal_wrapped(|ui| {
+            let label = ui.label(say(localize, &SCOPE, &[]));
+            ComboBox::from_id_salt("archbuilder-assist-scope")
+                .selected_text(name(self.scope))
+                .show_ui(ui, |ui| {
+                    for (scope, there) in [
+                        (Scope::All, true),
+                        (Scope::Selection, picked > 0),
+                        (Scope::Storey, storey.is_some()),
+                    ] {
+                        if there {
+                            ui.selectable_value(&mut self.scope, scope, name(scope));
+                        }
+                    }
+                })
+                .response
+                .labelled_by(label.id);
+            let ready = !busy && !self.question.trim().is_empty();
+            sent = ui
+                .add_enabled(ready, egui::Button::new(say(localize, &SEND, &[])))
+                .clicked()
+                || (entered && ready);
+        });
+        ScrollArea::vertical()
+            .id_salt("archbuilder-assist-question")
+            .max_height(96.0)
+            .show(ui, |ui| {
+                ui.add(
+                    TextEdit::multiline(&mut self.question)
+                        .id(field)
+                        .hint_text(say(localize, &ASK_EXAMPLE, &[]))
+                        .return_key(egui::KeyboardShortcut::new(Modifiers::SHIFT, Key::Enter))
+                        .desired_rows(2)
+                        .desired_width(f32::INFINITY),
+                );
+            });
+        if sent {
+            let text = std::mem::take(&mut self.question).trim().to_owned();
+            self.send(tab, cx, text);
+            ui.memory_mut(|m| m.request_focus(field));
         }
     }
 }
@@ -778,43 +1283,61 @@ impl Panel for AssistPanel {
     fn show(&mut self, ui: &mut Ui, cx: &mut PanelContext<'_>) {
         let localize = cx.localize;
         self.talks.retain(|(tab, _)| cx.app.tab(*tab).is_ok());
+        if let Some(tab) = cx.tab {
+            self.talk(tab);
+        }
+        let data = crate::data_dir();
+        let registry = &cx.app.product().headless().registry;
         for (tab, talk) in &mut self.talks {
-            talk.listen(localize);
+            let Ok(open) = cx.app.tab(*tab) else { continue };
+            talk.keep(&data, open.path(), localize);
+            talk.listen(localize, registry, &open.document().snapshot());
             let review = talk.review.as_mut();
             if let Some(verdict) = review.and_then(|r| r.advance(ui, cx, *tab)) {
                 talk.settle(&verdict, cx);
             }
+            talk.keep(&data, open.path(), localize);
         }
         if let Some(tab) = cx.tab {
             self.window(ui, cx, tab);
+            self.design_form(ui, cx, tab);
         }
         ui.horizontal_wrapped(|ui| {
-            for (page, name) in [
-                (Page::Design, &TAB_DESIGN),
-                (Page::Chat, &TAB_CHAT),
-                (Page::Settings, &TAB_SETTINGS),
-            ] {
-                ui.selectable_value(&mut self.page, page, say(localize, name, &[]));
+            if self.settings_open {
+                if ui.button(say(localize, &BACK, &[])).clicked() {
+                    self.settings_open = false;
+                }
+                return;
+            }
+            let Some(tab) = cx.tab else { return };
+            if ui.button(say(localize, &DESIGN_FORM, &[])).clicked() {
+                self.designing = true;
+            }
+            let talk = self.talk(tab);
+            let fresh = egui::Button::new(say(localize, &NEW_TALK, &[]));
+            if ui.add_enabled(talk.job.is_none(), fresh).clicked() {
+                *talk = Talk {
+                    file: talk.file.take(),
+                    dirty: true,
+                    ..Talk::default()
+                };
+            }
+            if ui.button(say(localize, &SETTINGS, &[])).clicked() {
+                self.settings_open = true;
             }
         });
         ui.separator();
-        ScrollArea::vertical()
-            .id_salt("archbuilder-assist")
-            .auto_shrink(false)
-            .show(ui, |ui| {
-                if self.page == Page::Settings {
-                    self.settings.show(ui, cx);
-                    return;
-                }
-                let Some(tab) = cx.tab else { return };
-                // What waits for a decision comes first: the panel can be low.
-                self.progress_and_result(ui, cx, tab);
-                if self.page == Page::Design {
-                    self.design_page(ui, cx, tab);
-                } else {
-                    self.chat_page(ui, cx, tab);
-                }
-                self.lines(ui, cx, tab);
-            });
+        if self.settings_open {
+            ScrollArea::vertical()
+                .id_salt("archbuilder-assist-settings")
+                .auto_shrink(false)
+                .show(ui, |ui| self.settings.show(ui, cx));
+            return;
+        }
+        let Some(tab) = cx.tab else { return };
+        egui::Panel::bottom("archbuilder-assist-input")
+            .resizable(false)
+            .show(ui, |ui| self.input(ui, cx, tab));
+        self.conversation(ui, cx, tab);
     }
 }

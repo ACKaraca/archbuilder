@@ -2,15 +2,22 @@
 //! the environment variable that holds the key. The key itself is never entered, kept or shown.
 
 use std::path::PathBuf;
+use std::sync::mpsc::{Receiver, TryRecvError, channel};
+use std::time::Duration;
 
 use arc_app::application::Application;
 use arc_app::product::ProductBuilder;
 use arc_app::settings::{Scope, Setting, SettingType, SettingValue};
 use arc_app::shell::{Action, PanelContext};
-use arc_base::Result;
-use arc_ui::egui::{ComboBox, TextEdit, Ui};
+use arc_base::error::Value;
+use arc_base::{Cancel, Error, Result};
+use arc_ui::Localize;
+use arc_ui::egui::{Button, ComboBox, TextEdit, Ui};
 use arc_ui::quantity::error_text;
-use archbuilder_assist::provider::{Kind, ProviderConfig};
+use archbuilder_assist::provider::http::{Http, Timeouts};
+use archbuilder_assist::provider::{
+    Client, Kind, Message as Said, Provider, ProviderConfig, Request,
+};
 
 use super::{Message, say};
 
@@ -63,6 +70,92 @@ const LOG_ON: Message = Message {
 const LOG_WITH_TEXTS: Message = Message {
     message_id: "ab-setting-assist-log-texts",
 };
+
+const PRESET: Message = Message {
+    message_id: "ab-assist-preset",
+};
+const PRESET_LOCAL: Message = Message {
+    message_id: "ab-assist-preset-local",
+};
+const PRESET_SERVICE: Message = Message {
+    message_id: "ab-assist-preset-service",
+};
+const TEST: Message = Message {
+    message_id: "ab-assist-test",
+};
+const TESTING: Message = Message {
+    message_id: "ab-assist-testing",
+};
+const TEST_OK: Message = Message {
+    message_id: "ab-assist-test-ok",
+};
+const TEST_UNKNOWN: Message = Message {
+    message_id: "ab-assist-test-unknown-model",
+};
+const TEST_NO_NETWORK: Message = Message {
+    message_id: "ab-assist-test-unreachable",
+};
+
+/// The ports local model runtimes usually listen on.
+const LOCAL_PORTS: [u16; 3] = [11434, 1234, 8080];
+
+/// Why the test did not work, in plain words.
+fn problem(error: &Error, localize: &dyn Localize) -> String {
+    let not_found = error.arguments().get("status") == Some(&Value::Int(404));
+    match error.code() {
+        "ab.assist.provider_error" if not_found => say(localize, &TEST_UNKNOWN, &[]),
+        "ab.assist.unreachable" => say(localize, &TEST_NO_NETWORK, &[]),
+        // A missing variable, a refused key and the rest say it themselves.
+        _ => error_text(error, localize),
+    }
+}
+
+/// One tiny request on a thread of its own. Dropping it stops the request.
+struct Test {
+    /// The fields it is about.
+    fields: [String; 4],
+    cancel: Cancel,
+    answer: Receiver<Result<()>>,
+    done: Option<Result<()>>,
+}
+
+impl Drop for Test {
+    fn drop(&mut self) {
+        self.cancel.cancel();
+    }
+}
+
+impl Test {
+    fn start(config: ProviderConfig, fields: [String; 4]) -> Self {
+        let (send, answer) = channel();
+        let cancel = Cancel::new();
+        let stop = cancel.clone();
+        std::thread::spawn(move || {
+            let config = ProviderConfig {
+                max_tokens: 64,
+                ..config
+            };
+            let timeouts = Timeouts {
+                total: Duration::from_secs(60),
+                ..Timeouts::default()
+            };
+            let done = Client::new(config, Http::new(timeouts)).and_then(|client| {
+                let request = Request {
+                    messages: vec![Said::User("Answer with OK.".to_owned())],
+                    ..Request::default()
+                };
+                client.complete(&request, &stop, &mut |_| {}).map(|_| ())
+            });
+            let _ = send.send(done);
+        });
+        Self {
+            fields,
+            cancel,
+            answer,
+            done: None,
+        }
+    }
+}
 
 /// Registers the settings.
 ///
@@ -152,12 +245,46 @@ pub fn log(app: &Application) -> Option<(PathBuf, bool)> {
     })
 }
 
+/// Fills the fields with those of a usual provider.
+fn presets(ui: &mut Ui, localize: &dyn Localize, fields: &mut [String; 4]) {
+    let label = ui.label(say(localize, &PRESET, &[]));
+    ComboBox::from_id_salt("archbuilder-assist-preset")
+        .selected_text("…")
+        .show_ui(ui, |ui| {
+            let mut preset = |ui: &mut Ui, text: String, kind: Kind, url: Option<String>| {
+                if ui.selectable_label(false, text).clicked() {
+                    let usual = ProviderConfig::new(kind);
+                    fields[0] = if kind == Kind::Chat {
+                        "chat"
+                    } else {
+                        "messages"
+                    }
+                    .to_owned();
+                    fields[1] = url.unwrap_or(usual.base_url);
+                    fields[2] = usual.model;
+                    fields[3] = usual.key_env.unwrap_or_default();
+                }
+            };
+            for port in LOCAL_PORTS {
+                let args = [("port", Value::Int(port.into()))];
+                let url = format!("http://localhost:{port}/v1");
+                let text = say(localize, &PRESET_LOCAL, &args);
+                preset(ui, text, Kind::Chat, Some(url));
+            }
+            let text = say(localize, &PRESET_SERVICE, &[]);
+            preset(ui, text, Kind::Messages, None);
+        })
+        .response
+        .labelled_by(label.id);
+}
+
 /// The fields while they are edited. They are written to the settings only when they are valid, so
 /// a key that was entered in place of a name never gets into the settings file.
 #[derive(Default)]
 pub struct Form {
     /// The kind, address, model and variable; `None` until the settings are read.
     fields: Option<[String; 4]>,
+    test: Option<Test>,
 }
 
 impl Form {
@@ -184,6 +311,7 @@ impl Form {
             fields[2] = usual.model;
             fields[3] = usual.key_env.unwrap_or_default();
         }
+        presets(ui, localize, fields);
         let custom = Kind::parse(&fields[0]).ok();
         if custom.is_some() {
             for (message, field) in [&ADDRESS, &MODEL_NAME, &VARIABLE]
@@ -223,10 +351,14 @@ impl Form {
             }
             (None, _) => {}
         }
+        let ready = config.filter(|_| checked.is_ok());
+        let edited = fields.clone();
+        self.test_ui(ui, cx, ready, &edited);
+        let fields = &edited;
         let changed = *fields != stored;
-        let save = arc_ui::egui::Button::new(say(localize, &SAVE, &[]));
+        let save = Button::new(say(localize, &SAVE, &[]));
         if ui.add_enabled(changed && checked.is_ok(), save).clicked() {
-            for (key, value) in [PROVIDER, URL, MODEL, KEY_ENV].into_iter().zip(&*fields) {
+            for (key, value) in [PROVIDER, URL, MODEL, KEY_ENV].into_iter().zip(fields) {
                 cx.actions.push(Action::Setting {
                     key: key.to_owned(),
                     value: Some(SettingValue::Text(value.trim().to_owned())),
@@ -252,6 +384,53 @@ impl Form {
                 .display()
                 .to_string(),
         );
+    }
+
+    /// The button that tries the settings, and what came of it.
+    fn test_ui(
+        &mut self,
+        ui: &mut Ui,
+        cx: &PanelContext<'_>,
+        ready: Option<ProviderConfig>,
+        fields: &[String; 4],
+    ) {
+        let localize = cx.localize;
+        if self.test.as_ref().is_some_and(|t| t.fields != *fields) {
+            self.test = None;
+        }
+        if let Some(test) = &mut self.test
+            && test.done.is_none()
+        {
+            match test.answer.try_recv() {
+                Ok(done) => test.done = Some(done),
+                Err(TryRecvError::Empty) => ui.ctx().request_repaint(),
+                Err(TryRecvError::Disconnected) => self.test = None,
+            }
+        }
+        let running = self.test.as_ref().is_some_and(|t| t.done.is_none());
+        let button = Button::new(say(localize, &TEST, &[]));
+        if ui
+            .add_enabled(!running && ready.is_some(), button)
+            .clicked()
+            && let Some(config) = ready
+        {
+            self.test = Some(Test::start(config, fields.clone()));
+        }
+        match self.test.as_ref().map(|t| &t.done) {
+            Some(None) => {
+                ui.horizontal(|ui| {
+                    ui.spinner();
+                    ui.label(say(localize, &TESTING, &[]));
+                });
+            }
+            Some(Some(Ok(()))) => {
+                ui.colored_label(cx.colors.info, say(localize, &TEST_OK, &[]));
+            }
+            Some(Some(Err(error))) => {
+                ui.colored_label(cx.colors.error, problem(error, localize));
+            }
+            None => {}
+        }
     }
 }
 
