@@ -475,8 +475,8 @@ fn ways(storey: &StoreyPlan, ground: bool) -> Vec<(usize, Way)> {
     let mut out = Vec::new();
     let mut done = BTreeSet::new();
     for (i, cell) in storey.cells.iter().enumerate() {
-        // People do not stay in corridors; what counts is the way from the rooms.
-        if cell.use_.is_common() || !done.insert(cell.room) {
+        // People do not stay in corridors and stores; what counts is the way from the rooms.
+        if cell.use_.is_common() || cell.use_ == Use::Storage || !done.insert(cell.room) {
             continue;
         }
         let corners: Vec<[Mm; 2]> = storey
@@ -546,7 +546,7 @@ pub fn metrics(plan: &Plan, rules: &Rules) -> Metrics {
     m.main_rooms = count(program::main_rooms(plan));
     for building in &plan.buildings {
         m.storeys = m.storeys.max(count(building.storeys.len()));
-        m.stairs = m.stairs.max(count(building.stairs_on(0)));
+        m.stairs += count(building.stairs_on(0));
         m.elevators += count(building.elevators.len());
         let mut bedrooms: BTreeMap<(usize, u32), u32> = BTreeMap::new();
         for (k, storey) in building.storeys.iter().enumerate() {

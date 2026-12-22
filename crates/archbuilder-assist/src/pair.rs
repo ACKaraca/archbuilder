@@ -167,7 +167,7 @@ fn stair_hall(
             None,
             None,
         );
-        s.door(hall, lift, core.car[2], DoorKind::Opening, At::Middle);
+        s.door(hall, lift, core.car[2], DoorKind::Sliding, At::Middle);
         s.add(
             Rect::new(stair_end, back, end, depth),
             Use::Services,
