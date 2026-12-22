@@ -1605,3 +1605,5 @@ ab-kind-mass = Mass
 ab-prop-mass-floors = Floors
 ab-prop-mass-area = Gross floor area
 ab-schedules-new-masses = Masses
+ab-tool-shadows = Shadows
+ab-tool-shadows-hint = Shadows of the sun in this plan, on or off

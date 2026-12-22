@@ -1682,3 +1682,5 @@ ab-kind-mass = Kütle
 ab-prop-mass-floors = Kat sayısı
 ab-prop-mass-area = Brüt kat alanı
 ab-schedules-new-masses = Kütleler
+ab-tool-shadows = Gölgeler
+ab-tool-shadows-hint = Bu plandaki güneş gölgelerini aç veya kapat
