@@ -38,8 +38,8 @@ use arc_command::prompt::Accept;
 use arc_command::{Invocation, Invoker, Registry, Roots, Session};
 use arc_ui::egui::PointerButton;
 use arc_ui::{
-    DynamicEvent, Intent, LineAction, LineStatus, OptionControl, PointerEvent, PointerKind,
-    ProductOverlay, PromptControls, WorkPlane,
+    DynamicEvent, Intent, LineAction, LineStatus, Localize, OptionControl, PointerEvent,
+    PointerKind, ProductOverlay, PromptControls, WorkPlane,
 };
 use archbuilder_commands::floor::{FLOOR_ADD_HOLE, FLOOR_CREATE};
 use archbuilder_commands::floor_slope::FLOOR_SET_SLOPE;
@@ -94,7 +94,12 @@ const PROMPTED: [&str; 14] = [
 ];
 
 /// The commands whose button starts a tool that asks again after each element it made.
-const REPEATED: [&str; 12] = [
+const REPEATED: [&str; 17] = [
+    archbuilder_commands::framing::TRUSS_CREATE,
+    archbuilder_commands::foundation::FOOTING_CREATE,
+    archbuilder_commands::foundation::FOOTING_STRIP,
+    archbuilder_commands::foundation::PILE_CREATE,
+    archbuilder_commands::foundation::PILE_CAP_CREATE,
     archbuilder_commands::structural::COLUMN_CREATE,
     archbuilder_commands::structural::BEAM_CREATE,
     archbuilder_commands::structural::BRACE_CREATE,
@@ -109,12 +114,35 @@ const REPEATED: [&str; 12] = [
     archbuilder_commands::site::PROPERTY_LINE_CREATE,
 ];
 
+/// The detail commands, whose points are clicked in the plan.
+const DETAILS: [&str; 6] = [
+    archbuilder_commands::revision::REVISION_CLOUD,
+    archbuilder_commands::detail::DETAIL_LINE,
+    archbuilder_commands::detail::DETAIL_REGION,
+    archbuilder_commands::detail::DETAIL_MASK,
+    archbuilder_commands::detail::DETAIL_INSULATION,
+    archbuilder_commands::detail::DETAIL_BREAK,
+];
+
 /// The commands whose button starts the datum tool: its points are clicked in the plan.
 const DATUM_COMMANDS: [&str; 3] = [
     archbuilder_commands::datum::GRID_CREATE,
     archbuilder_commands::datum::REFERENCE_PLANE_CREATE,
     archbuilder_commands::model_view::VIEW_CREATE_SECTION,
 ];
+
+const OPENINGS_SAID: Message = Message {
+    message_id: "ab-openings-said",
+};
+const LOADS_SAID: Message = Message {
+    message_id: "ab-loads-said",
+};
+const SYSTEMS_SIZED: Message = Message {
+    message_id: "ab-systems-sized",
+};
+const SYSTEMS_CHECKED: Message = Message {
+    message_id: "ab-systems-checked",
+};
 
 /// The report of `archbuilder.model.statistics` as one line: the elements by kind, then the
 /// types, views and selection sets.
@@ -399,6 +427,23 @@ pub fn work_plane(app: &Application, tab: TabId, selection: &[ObjectId]) -> Opti
     crate::chrome::publish(
         tab,
         selection.len(),
+        selection.iter().any(|id| {
+            use archbuilder_model::types;
+            spatial::type_of(&snapshot, *id).is_some_and(|k| {
+                ![
+                    types::PROJECT,
+                    types::SITE,
+                    types::BUILDING,
+                    types::STOREY,
+                    types::LEVEL,
+                    types::PLAN_VIEW,
+                    types::MODEL_VIEW,
+                    types::SHEET,
+                    types::SCHEDULE,
+                ]
+                .contains(&k.as_str())
+            })
+        }),
         found
             .and_then(|(id, _)| spatial::get(&snapshot, id))
             .and_then(|o| archbuilder_model::types::text(&o.values, 0).map(str::to_owned)),
@@ -1691,9 +1736,19 @@ impl Interaction for WallInteraction {
             // A button of these commands starts its prompts (or, for statistics, its report).
             LineAction::Submit(text)
                 if PROMPTED.contains(&text.trim())
+                    || habits::OPENS_PROPERTIES.contains(&text.trim())
+                    || text.trim() == archbuilder_commands::structure::STOREY_DELETE
                     || REPEATED.contains(&text.trim())
+                    || DETAILS.contains(&text.trim())
                     || text.trim() == archbuilder_commands::curtain::CURTAIN_WALL
-                    || text.trim() == STATISTICS =>
+                    || text.trim() == STATISTICS
+                    || text.trim() == archbuilder_commands::run::SYSTEM_CHECK
+                    || text.trim() == archbuilder_commands::circuit::CIRCUIT_CREATE
+                    || text.trim() == archbuilder_commands::sizing::SYSTEM_SIZE
+                    || text.trim() == archbuilder_commands::loads::SPACE_LOADS
+                    || text.trim() == archbuilder_commands::run::RUN_OPENINGS
+                    || text.trim()
+                        == archbuilder_commands::family_project::FAMILY_LOAD_SERVICES =>
             {
                 self.stop_all();
                 self.intent(cx, &Intent::new(text.trim()))
@@ -1946,6 +2001,7 @@ impl Interaction for WallInteraction {
                 .chain(self.datum_ghost.iter().cloned())
                 .chain(self.annotate_hover.iter().cloned())
                 .chain(self.band_overlay())
+                .chain(self.section_box_edges())
                 .chain(self.pick_hover.iter().cloned())
                 .chain(self.ghost.iter().cloned())
                 .chain(self.direct_overlays.iter().cloned())
@@ -2672,6 +2728,14 @@ impl WallInteraction {
             self.stop_all();
             return self.with_stairs(cx, |tool, env, run| tool.begin(env, run, command));
         }
+        if let Some(command) = DETAILS
+            .into_iter()
+            .find(|c| *c == command)
+            .filter(|_| intent.params.is_empty())
+        {
+            self.stop_all();
+            return self.with_stairs(cx, |tool, env, run| tool.begin(env, run, command));
+        }
         if command == archbuilder_commands::floor::FLOOR_EDIT_BOUNDARY && intent.params.is_empty() {
             return self.start_sketch(cx, None);
         }
@@ -2903,6 +2967,81 @@ impl WallInteraction {
             && let Some(text) = self.coordinates_text(cx, value)
         {
             self.push_notice(text);
+        }
+        if command == archbuilder_commands::run::SYSTEM_CHECK
+            && let Some(l) = self.localizer(cx.language())
+        {
+            let number = |key: &str| {
+                let n = value.get(key).and_then(serde_json::Value::as_i64);
+                arc_base::error::Value::Int(n.unwrap_or(0))
+            };
+            let arguments = [
+                ("open", number("open_ends")),
+                ("unassigned", number("unassigned")),
+                ("conflicts", number("class_conflicts")),
+                ("elbows", number("elbows")),
+                ("tees", number("tees")),
+                ("transitions", number("transitions")),
+            ];
+            if let Some(text) = l.message(SYSTEMS_CHECKED.message_id, &arguments) {
+                self.push_notice(text);
+            }
+        }
+        if command == archbuilder_commands::sizing::SYSTEM_SIZE
+            && let Some(l) = self.localizer(cx.language())
+        {
+            let number = |n: Option<u64>| {
+                arc_base::error::Value::Int(i64::try_from(n.unwrap_or(0)).unwrap_or(0))
+            };
+            let runs = value.get("runs").and_then(serde_json::Value::as_array);
+            let arguments = [
+                ("runs", number(runs.map(|r| r.len() as u64))),
+                (
+                    "changed",
+                    number(value.get("changed").and_then(serde_json::Value::as_u64)),
+                ),
+            ];
+            if let Some(text) = l.message(SYSTEMS_SIZED.message_id, &arguments) {
+                self.push_notice(text);
+            }
+        }
+        if command == archbuilder_commands::loads::SPACE_LOADS
+            && let Some(l) = self.localizer(cx.language())
+        {
+            let number = |key: &str| {
+                #[allow(clippy::cast_possible_truncation, reason = "whole watts of a building")]
+                let n = value
+                    .get(key)
+                    .and_then(serde_json::Value::as_f64)
+                    .unwrap_or(0.0)
+                    .round() as i64;
+                arc_base::error::Value::Int(n)
+            };
+            let rooms = value.get("rooms").and_then(serde_json::Value::as_array);
+            let count = i64::try_from(rooms.map_or(0, Vec::len)).unwrap_or(0);
+            let arguments = [
+                ("rooms", arc_base::error::Value::Int(count)),
+                ("heating", number("heating")),
+                ("cooling", number("cooling")),
+            ];
+            if let Some(text) = l.message(LOADS_SAID.message_id, &arguments) {
+                self.push_notice(text);
+            }
+        }
+        if command == archbuilder_commands::run::RUN_OPENINGS
+            && let Some(l) = self.localizer(cx.language())
+        {
+            let count = |key: &str| {
+                let n = value.get(key).and_then(serde_json::Value::as_array);
+                arc_base::error::Value::Int(i64::try_from(n.map_or(0, Vec::len)).unwrap_or(0))
+            };
+            let arguments = [
+                ("openings", count("openings")),
+                ("blocked", count("blocked")),
+            ];
+            if let Some(text) = l.message(OPENINGS_SAID.message_id, &arguments) {
+                self.push_notice(text);
+            }
         }
         self.say_project_outcome(cx, command, value);
         if command == STATISTICS
@@ -3221,6 +3360,10 @@ impl WallInteraction {
     /// A click with no tool running: an insert whose opening the view ray enters first is selected,
     /// in plan (where the wall's top hides it) and in 3D alike, ahead of its own wall.
     fn pick_insert(&mut self, cx: &InteractionContext<'_>, event: &PointerEvent) -> bool {
+        if event.kind == PointerKind::Press && event.button == Some(PointerButton::Secondary) {
+            self.select_for_menu(cx, event);
+            return false;
+        }
         if event.kind != PointerKind::Click || event.button != Some(PointerButton::Primary) {
             return false;
         }
@@ -3252,6 +3395,31 @@ impl WallInteraction {
                 .unwrap_or_default();
         cx.ask(intent);
         true
+    }
+
+    /// A secondary press in a 3D view on an element that is not selected selects it, so the menu
+    /// that opens is the menu of what is under the pointer.
+    fn select_for_menu(&self, cx: &InteractionContext<'_>, event: &PointerEvent) {
+        let (Some(model), Ok(document)) = (event.model, cx.document()) else {
+            return;
+        };
+        let Some((origin, direction)) = view_ray(cx, model) else {
+            return;
+        };
+        let snapshot = document.snapshot();
+        let hidden: std::collections::BTreeSet<ObjectId> =
+            self.habits.lists.hidden.iter().copied().collect();
+        let only = self.habits.lists.isolated.as_ref();
+        let shown: Vec<ObjectId> = crate::visibility::KINDS
+            .into_iter()
+            .flat_map(|key| spatial::objects(&snapshot, key))
+            .map(|o| o.id)
+            .filter(|id| !hidden.contains(id) && only.is_none_or(|l| l.contains(id)))
+            .collect();
+        let hit = archbuilder_io::mesh::first_hit(&snapshot, &shown, origin, direction);
+        if let Some((id, _)) = hit.filter(|(id, _)| !cx.selection().contains(id)) {
+            cx.ask(habits::select_intent(&[id], "replace"));
+        }
     }
 
     /// The outlines that mark the selected doors and windows, which the wall's body hides in plan.
@@ -4249,9 +4417,10 @@ impl WallInteraction {
                 cx.ask(intent);
                 true
             }
-            // A secondary click on an object that is not selected selects it, so the menu that
-            // opens is the menu of what is under the pointer.
-            PointerKind::Click if event.button == Some(PointerButton::Secondary) => {
+            // A secondary press on an object that is not selected selects it, so the menu that
+            // opens is the menu of what is under the pointer (the viewport reports no click of
+            // this button).
+            PointerKind::Press if event.button == Some(PointerButton::Secondary) => {
                 if let Some(t) = target.filter(|t| !cx.selection().contains(&t.id)) {
                     cx.ask(habits::select_intent(&[t.id], "replace"));
                 }

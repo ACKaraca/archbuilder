@@ -86,6 +86,18 @@ const TEMPLATE_NEW: Message = Message {
 const TEMPLATE_DELETE: Message = Message {
     message_id: "ab-graphics-template-delete",
 };
+const EXTRAS: Message = Message {
+    message_id: "ab-graphics-extras",
+};
+const EXTRA_ROOMS: Message = Message {
+    message_id: "ab-graphics-extra-rooms",
+};
+const EXTRA_GRIDS: Message = Message {
+    message_id: "ab-graphics-extra-grids",
+};
+const EXTRA_LEVELS: Message = Message {
+    message_id: "ab-graphics-extra-levels",
+};
 const CONTROLLED: Message = Message {
     message_id: "ab-graphics-controlled",
 };
@@ -132,6 +144,28 @@ const FILTER_RULE: Message = Message {
 };
 const FILTER_CREATE: Message = Message {
     message_id: "ab-graphics-filter-create",
+};
+
+const PARTS: Message = Message {
+    message_id: "ab-graphics-parts",
+};
+const PARTS_HINT: Message = Message {
+    message_id: "ab-graphics-parts-hint",
+};
+const CROP: Message = Message {
+    message_id: "ab-graphics-crop",
+};
+const CROP_REMOVE: Message = Message {
+    message_id: "ab-graphics-crop-remove",
+};
+const CALLOUT: Message = Message {
+    message_id: "ab-graphics-callout",
+};
+const DEPENDENT: Message = Message {
+    message_id: "ab-graphics-dependent",
+};
+const INTERIOR: Message = Message {
+    message_id: "ab-graphics-interior",
 };
 
 /// The panel.
@@ -491,18 +525,122 @@ impl GraphicsPanel {
     }
 }
 
+/// The crop of a plan view and the views made from it, each from the selected elements.
+fn parts(
+    ui: &mut Ui,
+    localize: &dyn Localize,
+    snapshot: &Snapshot,
+    view: &Object,
+    selection: &[ObjectId],
+    actions: &mut Vec<Intent>,
+) {
+    if spatial::type_of(snapshot, view.id).as_deref() != Some(types::PLAN_VIEW) {
+        return;
+    }
+    let elements: Vec<String> = selection
+        .iter()
+        .filter(|id| {
+            spatial::type_of(snapshot, **id).is_some_and(|k| types::ELEMENTS.contains(&k.as_str()))
+        })
+        .map(ToString::to_string)
+        .collect();
+    let fitted = |command: &str| {
+        Intent::new(command)
+            .with("view", view.id.to_string())
+            .with("elements", elements.clone())
+    };
+    let room = selection
+        .iter()
+        .find(|id| spatial::type_of(snapshot, **id).as_deref() == Some(types::ROOM));
+    ui.separator();
+    ui.strong(say(localize, PARTS.message_id));
+    ui.label(say(localize, PARTS_HINT.message_id));
+    ui.horizontal_wrapped(|ui| {
+        let some = !elements.is_empty();
+        let button = |ui: &mut Ui, on: bool, label: &Message| {
+            ui.add_enabled(on, egui::Button::new(say(localize, label.message_id)))
+                .clicked()
+        };
+        if button(ui, some, &CROP) {
+            actions.push(fitted(archbuilder_commands::crop::VIEW_SET_CROP));
+        }
+        let cropped = archbuilder_model::crop::of(&view.values).is_some();
+        if button(ui, cropped, &CROP_REMOVE) {
+            actions.push(
+                Intent::new(archbuilder_commands::crop::VIEW_SET_CROP)
+                    .with("view", view.id.to_string())
+                    .with("remove", true),
+            );
+        }
+        if button(ui, some, &CALLOUT) {
+            actions.push(fitted(archbuilder_commands::crop::VIEW_CREATE_CALLOUT));
+        }
+        if button(
+            ui,
+            !archbuilder_model::crop::is_dependent(&view.values),
+            &DEPENDENT,
+        ) {
+            actions.push(if some {
+                fitted(archbuilder_commands::crop::VIEW_CREATE_DEPENDENT)
+            } else {
+                Intent::new(archbuilder_commands::crop::VIEW_CREATE_DEPENDENT)
+                    .with("view", view.id.to_string())
+            });
+        }
+        if button(ui, room.is_some(), &INTERIOR)
+            && let Some(room) = room
+        {
+            actions.push(
+                Intent::new(archbuilder_commands::crop::VIEW_CREATE_INTERIOR)
+                    .with("room", room.to_string()),
+            );
+        }
+    });
+}
+
+/// The boxes for what a 3D view draws beside the elements. They belong to the tab, not to the
+/// document.
+fn extras(ui: &mut Ui, localize: &dyn Localize, tab: arc_app::application::TabId) {
+    let before = crate::plan_state::extras(tab);
+    let mut now = before;
+    ui.horizontal_wrapped(|ui| {
+        ui.strong(say(localize, EXTRAS.message_id));
+        ui.checkbox(&mut now.rooms, say(localize, EXTRA_ROOMS.message_id));
+        ui.checkbox(&mut now.grids, say(localize, EXTRA_GRIDS.message_id));
+        ui.checkbox(&mut now.levels, say(localize, EXTRA_LEVELS.message_id));
+    });
+    if now != before {
+        crate::plan_state::set_extras(tab, now);
+        ui.ctx().request_repaint();
+    }
+}
+
 impl Panel for GraphicsPanel {
     fn show(&mut self, ui: &mut Ui, cx: &mut PanelContext<'_>) {
         let Some(tab) = cx.tab.and_then(|t| cx.app.tab(t).ok()) else {
             return;
         };
         let snapshot = tab.document().snapshot();
-        let Some(view) = open_view(cx, &snapshot) else {
+        let view = open_view(cx, &snapshot);
+        if let Some(tab) = cx.tab
+            && view.as_ref().is_none_or(|v| {
+                archbuilder_model::model_view::settings(&snapshot, v.id)
+                    .is_some_and(|s| !s.is_drawing())
+            })
+        {
+            extras(ui, cx.localize, tab);
+        }
+        let Some(view) = view else {
             ui.label(say(cx.localize, NO_VIEW.message_id));
             return;
         };
         let mut actions = Vec::new();
         let localize = cx.localize;
+        let selection = cx
+            .view
+            .as_deref()
+            .map(|v| v.selection().to_vec())
+            .unwrap_or_default();
         egui::ScrollArea::both()
             .id_salt("ab-graphics")
             .auto_shrink([false, false])
@@ -513,6 +651,7 @@ impl Panel for GraphicsPanel {
                     .unwrap_or(name);
                 ui.strong(heading);
                 Self::template(ui, localize, &snapshot, &view, &mut actions);
+                parts(ui, localize, &snapshot, &view, &selection, &mut actions);
                 Self::categories(ui, localize, &snapshot, &view, &mut actions);
                 ui.separator();
                 self.filters(ui, localize, &snapshot, &view, &mut actions);

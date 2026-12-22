@@ -1000,3 +1000,51 @@ fn distant(env: &Env) -> Option<(String, Vec<ObjectId>)> {
             (count, w.objects)
         })
 }
+
+#[test]
+fn two_storeys_of_a_building_do_not_share_an_elevation() {
+    let env = Env::new();
+    let storeys = env.storeys();
+    let code = |r: arc_base::Result<Outcome>| r.err().map(|e| e.code().to_owned());
+    let taken = Some("ab.cmd.storey_elevation_taken".to_owned());
+    let ground = spatial::storey_elevation(
+        &env.snapshot(),
+        &spatial::get(&env.snapshot(), storeys[0]).unwrap(),
+    );
+    assert_eq!(
+        code(env.run("archbuilder.storey.add", json!({"elevation": ground}))),
+        taken
+    );
+    assert_eq!(
+        code(env.run(
+            "archbuilder.property.set",
+            json!({"objects": [storeys[1].to_string()], "field": "elevation", "value": ground}),
+        )),
+        taken
+    );
+    assert_eq!(env.storeys(), storeys);
+    // Its own elevation, and one between two storeys, are free.
+    for elevation in [ground, ground - 0.5] {
+        env.run(
+            "archbuilder.property.set",
+            json!({"objects": [storeys[0].to_string()], "field": "elevation", "value": elevation}),
+        )
+        .unwrap();
+    }
+    env.run("archbuilder.storey.add", json!({"elevation": 1.5}))
+        .unwrap();
+}
+
+#[test]
+fn a_wall_thinner_than_a_centimeter_is_refused_with_the_allowed_range() {
+    let env = Env::new();
+    let wall = |thickness: f64| {
+        env.run(
+            "archbuilder.wall.create",
+            json!({"start": [0.0, 0.0], "end": [4.0, 0.0], "thickness": thickness}),
+        )
+    };
+    let refused = wall(0.001).unwrap_err();
+    assert_eq!(refused.code(), "ab.model.type_total");
+    wall(0.01).unwrap();
+}

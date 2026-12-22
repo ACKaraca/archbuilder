@@ -38,6 +38,34 @@ impl PlanSource<'_> {
                 })
                 .map(|o| o.id),
         );
+        // The home runs of the panels of this storey.
+        out.extend(
+            crate::circuit::all(s)
+                .into_iter()
+                .filter(|c| {
+                    c.panel
+                        .and_then(|p| spatial::get(s, p))
+                        .is_some_and(|p| p.header.owner == Some(self.storey))
+                })
+                .map(|c| c.id),
+        );
+    }
+
+    /// A circuit: the line from its panel through its devices.
+    pub(super) fn circuit_object(&self, object: &Object) -> Option<SourceObject> {
+        let circuit = crate::circuit::Circuit::of(object)?;
+        let totals = crate::circuit::totals(self.snapshot, &circuit);
+        let points: Vec<[f64; 2]> = totals.path.iter().map(|p| [p[0], p[1]]).collect();
+        let color = crate::run::domain_color(crate::run::Domain::Conduit);
+        let out = SourceObject::new(
+            Category::Electrical.key(),
+            service_styles(color, self.scale),
+        );
+        Some(out.with_symbol(Symbol::new(
+            curve(&points, false)?,
+            VisibilityClass::Visible,
+            1,
+        )))
     }
 
     /// A run: both edges closed at the ends, the center line and a cross at every rise or fall.

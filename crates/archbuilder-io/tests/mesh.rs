@@ -411,3 +411,33 @@ fn an_edited_material_color_is_the_color_of_a_glb() {
     assert_ne!(before, after);
     assert!((after[0] - 1.0).abs() < 1e-3 && after[1] < 1e-3 && after[2] < 1e-3);
 }
+
+/// What a ray meets first: the near wall before the far one, the far one when the near one is no
+/// candidate, and nothing beside them.
+#[test]
+fn a_ray_finds_the_element_it_enters_first() {
+    let model = Model::new();
+    for y in [20.0, 23.0] {
+        model.run(
+            "archbuilder.wall.create",
+            json!({"start": [100.0, y], "end": [106.0, y], "height": 3.0, "thickness": 0.2}),
+        );
+    }
+    let s = model.snapshot();
+    let mut walls = model.ids(WALL);
+    walls.retain(|id| {
+        let w = spatial::get(&s, *id).unwrap();
+        archbuilder_model::wall::Wall::from_values(&w.values)
+            .unwrap()
+            .start[0]
+            == 100.0
+    });
+    let hit = |ids: &[ObjectId], x: f64| {
+        archbuilder_io::mesh::first_hit(&s, ids, [x, 0.0, 1.0], [0.0, 1.0, 0.0])
+    };
+    let (near, at) = hit(&walls, 103.0).unwrap();
+    assert!((at - 19.9).abs() < 1e-6);
+    let others: Vec<ObjectId> = walls.iter().copied().filter(|w| *w != near).collect();
+    assert!((hit(&others, 103.0).unwrap().1 - 22.9).abs() < 1e-6);
+    assert_eq!(hit(&walls, 110.0), None);
+}

@@ -13,15 +13,17 @@ use arc_base::{Error, ObjectId, Result};
 use arc_command::{Invocation, Invoker};
 use arc_ui::egui::Key;
 use arc_ui::{DynamicEvent, DynamicField, Intent, LineAction, PointerEvent, PointerKind};
+use archbuilder_commands::coordinates::COORDINATES_SET;
 use archbuilder_commands::error::codes;
 use archbuilder_commands::floor::FLOOR_CREATE;
 use archbuilder_commands::modify::{CLIPBOARD_PASTE, CLIPBOARD_PASTE_TO_STOREY};
+use archbuilder_commands::project::{PROJECT_SET_INFO, PROJECT_SET_UNITS};
 use archbuilder_commands::room::ROOM_PLACE;
-use archbuilder_commands::structure::{OBJECT_SELECT, PROPERTY_SET};
+use archbuilder_commands::structure::{OBJECT_SELECT, PROPERTY_SET, STOREY_DELETE};
 use archbuilder_commands::wall::WALL_CREATE;
 use archbuilder_io::command::{EXPORT_SHORTCUTS, IMPORT_SHORTCUTS};
 use archbuilder_model::spatial;
-use archbuilder_model::types::{FLOOR, ROOM, STOREY, WALL};
+use archbuilder_model::types::{FLOOR, LEVEL, ROOM, STOREY, WALL};
 
 use super::{GRID, WallInteraction, insert_command};
 use crate::shortcuts::{self, Table, ui};
@@ -303,6 +305,11 @@ fn repeatable(command: &str) -> bool {
     .contains(&command)
 }
 
+/// Commands that change nothing without values: their buttons open the project in the properties
+/// panel, where its information, units and location are edited.
+pub(super) const OPENS_PROPERTIES: [&str; 3] =
+    [PROJECT_SET_INFO, PROJECT_SET_UNITS, COORDINATES_SET];
+
 impl WallInteraction {
     /// Whether an empty Enter only confirms the typed shortcut `mark` remembers: no input and
     /// no view change came between, the command still waits at the prompt it started with, and
@@ -453,6 +460,11 @@ impl WallInteraction {
             && let Some(view) = self.habits.model
         {
             self.model_frame(cx, &snapshot, view);
+            if !archbuilder_model::model_view::settings(&snapshot, view)
+                .is_some_and(|s| s.is_drawing())
+            {
+                self.hide_datums(cx, &snapshot);
+            }
             self.habits.banner = self.banner(cx);
             return;
         }
@@ -495,10 +507,33 @@ impl WallInteraction {
                     .lists
                     .hidden
                     .extend(super::views::drawings(&snapshot));
+                self.hide_datums(cx, &snapshot);
                 self.habits.shading = Some(super::views::shading(self.habits.style_3d));
             }
         }
         self.habits.banner = self.banner(cx);
+    }
+
+    /// Leaves the datums a 3D view does not draw ([`crate::plan_state::Extras`]) out of the frame;
+    /// a selected one is drawn.
+    fn hide_datums(&mut self, cx: &InteractionContext<'_>, snapshot: &arc_doc::Snapshot) {
+        use archbuilder_model::types::{GRID as GRID_KIND, LEVEL, REFERENCE_PLANE};
+        let extras = crate::plan_state::extras_shown(cx.tab(), snapshot);
+        for (key, on) in [
+            (LEVEL, extras.levels),
+            (GRID_KIND, extras.grids),
+            (REFERENCE_PLANE, extras.grids),
+        ] {
+            if on {
+                continue;
+            }
+            self.habits.lists.hidden.extend(
+                spatial::objects(snapshot, key)
+                    .iter()
+                    .map(|o| o.id)
+                    .filter(|id| !cx.selection().contains(id)),
+            );
+        }
     }
 
     /// The text of the banner while something is hidden or isolated.
@@ -1211,6 +1246,37 @@ impl WallInteraction {
                 cx.ask_panel(crate::PROPERTIES);
                 Ok(())
             }
+            // With a plan open and no storey picked, the storey of the plan is meant.
+            STOREY_DELETE if plain => {
+                let snapshot = match cx.document() {
+                    Ok(d) => d.snapshot(),
+                    Err(error) => return Some(Err(error)),
+                };
+                let picked = cx.selection().iter().any(|id| {
+                    matches!(
+                        spatial::type_of(&snapshot, *id).as_deref(),
+                        Some(STOREY | LEVEL)
+                    )
+                });
+                let shown = self
+                    .habits
+                    .plan
+                    .filter(|_| !picked)
+                    .and_then(|v| crate::plan_state::storey_of(&snapshot, v));
+                let (storey, _) = shown?;
+                self.run(
+                    cx,
+                    STOREY_DELETE,
+                    serde_json::json!({"storey": storey.to_string()}),
+                )
+                .map(drop)
+            }
+            _ if plain && OPENS_PROPERTIES.contains(&command) => cx.document().map(|d| {
+                if let Some(project) = spatial::project(&d.snapshot()) {
+                    cx.ask(select_intent(&[project.id], "replace"));
+                }
+                cx.ask_panel(crate::PROPERTIES);
+            }),
             ui::GRAPHICS => {
                 cx.ask_panel(crate::GRAPHICS);
                 Ok(())

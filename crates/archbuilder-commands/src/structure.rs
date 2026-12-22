@@ -290,7 +290,7 @@ fn changed_by(txn: &arc_doc::Txn, id: ObjectId) -> bool {
                     .and_then(|k| archbuilder_model::parameter::field_at(base, k));
                 let phases = key
                     .as_deref()
-                    .map_or([None; 2], |k| archbuilder_model::phase::slots(base, k));
+                    .map_or([None; 3], |k| archbuilder_model::phase::slots(base, k));
                 before.header.owner != after.header.owner
                     || (1..before.values.len().max(after.values.len())).any(|k| {
                         Some(k) != pin
@@ -344,6 +344,22 @@ pub(crate) fn ensure_valid(ctx: &mut Context<'_>) -> Result<()> {
     Ok(())
 }
 
+/// Creates a record of `key` under `owner` and checks the model, for the commands of other
+/// crates.
+///
+/// # Errors
+/// The model's rules.
+pub fn create_record(
+    ctx: &mut Context<'_>,
+    key: &str,
+    owner: ObjectId,
+    values: Vec<Option<Value>>,
+) -> Result<ObjectId> {
+    let id = create(ctx, key, Some(owner), values)?;
+    ensure_valid(ctx)?;
+    Ok(id)
+}
+
 pub(crate) fn create(
     ctx: &mut Context<'_>,
     key: &str,
@@ -376,7 +392,15 @@ pub(crate) fn create(
 /// A new physical element is created in the current phase; a phase it brought along (a copy)
 /// stays, and one of another document (a paste) is dropped.
 fn stamp_phase(snapshot: &Snapshot, key: &str, values: &mut [Option<Value>]) {
-    let [created, demolished] = archbuilder_model::phase::slots(snapshot, key);
+    let [created, demolished, option] = archbuilder_model::phase::slots(snapshot, key);
+    // A new element goes into the option being edited; a copy keeps its own.
+    if let Some(slot) = option.and_then(|at| values.get_mut(at)) {
+        let kept = matches!(slot, Some(Value::Reference(o))
+            if spatial::type_of(snapshot, *o).as_deref() == Some(types::OPTION));
+        if !kept {
+            *slot = archbuilder_model::design_option::editing(snapshot).map(Value::Reference);
+        }
+    }
     for (at, fallback) in [
         (created, archbuilder_model::phase::current(snapshot)),
         (demolished, None),
@@ -519,6 +543,35 @@ fn next_free_name(used: &[StoreyLevel], language: &str) -> String {
         .unwrap_or_default()
 }
 
+/// The least distance between two storeys of a building, in meters.
+const STOREY_APART: f64 = 0.01;
+
+/// Refuses `meters` as the elevation of a storey of `building` when a storey other than the one on
+/// `level` lies there.
+fn elevation_free(
+    snapshot: &Snapshot,
+    building: ObjectId,
+    level: Option<ObjectId>,
+    meters: f64,
+) -> Result<()> {
+    let taken = spatial::storeys(snapshot, building).into_iter().find(|s| {
+        s.level.as_ref().is_some_and(|l| {
+            Some(l.id) != level
+                && types::meters(&l.values, level::ELEVATION)
+                    .is_some_and(|e| (e - meters).abs() < STOREY_APART)
+        })
+    });
+    match taken {
+        Some(s) => Err(Error::new(codes::STOREY_ELEVATION_TAKEN).with_arg(
+            "name",
+            types::text(&s.storey.values, storey::NAME)
+                .unwrap_or_default()
+                .to_owned(),
+        )),
+        None => Ok(()),
+    }
+}
+
 fn add_storey(ctx: &mut Context<'_>, p: AddStorey) -> Result<StoreyAdded> {
     let building = building_for(ctx, p.building)?;
     let existing = spatial::storeys(ctx.snapshot(), building);
@@ -533,6 +586,7 @@ fn add_storey(ctx: &mut Context<'_>, p: AddStorey) -> Result<StoreyAdded> {
             .and_then(|l| types::meters(&l.values, level::ELEVATION))
             .map_or(0.0, |top| top + defaults::STOREY_HEIGHT),
     };
+    elevation_free(ctx.snapshot(), building, None, meters)?;
     let (storey_id, level_id) = create_storey(ctx, building, &name, meters)?;
     ensure_valid(ctx)?;
     ctx.set_selection_after(vec![storey_id]);
@@ -639,6 +693,16 @@ fn set_level_elevation(
 ) -> Result<ElevationSet> {
     let level_id = level_of(ctx.snapshot(), id)?;
     let meters = crate::length(ctx, elevation)?.value();
+    let snapshot = ctx.txn()?.snapshot().clone();
+    for building in spatial::buildings(&snapshot) {
+        // Only a level that carries a storey is held apart from the others.
+        if spatial::storeys(&snapshot, building.id)
+            .iter()
+            .any(|s| s.level.as_ref().is_some_and(|l| l.id == level_id))
+        {
+            elevation_free(&snapshot, building.id, Some(level_id), meters)?;
+        }
+    }
     ctx.txn()?.modify(
         level_id,
         FieldPath::new("elevation"),

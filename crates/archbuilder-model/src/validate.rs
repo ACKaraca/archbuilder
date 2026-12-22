@@ -50,10 +50,15 @@ fn container_of(key: &str) -> Option<&'static [&'static str]> {
         | types::VIEW_FILTER
         | types::VIEW_TEMPLATE
         | types::OBJECT_STYLE
+        | types::REVISION
         | types::SCHEDULE
         | types::VARIABLE
         | types::MATERIAL
         | types::PARAMETER
+        | types::CIRCUIT
+        | types::SPACE
+        | types::SYSTEM
+        | types::RUN_TYPE
         | types::FAMILY
         | types::FAMILY_TYPE
         | types::GROUP => Some(&[PROJECT]),
@@ -1385,10 +1390,15 @@ fn pin_free(key: &str) -> &'static [usize] {
         types::ELEVATOR => &[types::elevator::NAME, types::elevator::PINNED],
         types::COLUMN => &[types::column::NAME, types::column::PINNED],
         types::BEAM => &[types::beam::NAME, types::beam::PINNED],
+        types::FOUNDATION => &[types::foundation::NAME, types::foundation::PINNED],
+        types::BEAM_SYSTEM => &[types::beam_system::NAME, types::beam_system::PINNED],
+        types::TRUSS => &[types::truss::NAME, types::truss::PINNED],
+        types::REBAR => &[types::rebar::NAME, types::rebar::PINNED],
         types::RUN => &[types::run::NAME, types::run::PINNED],
         types::SEPARATION => &[types::separation::NAME, types::separation::PINNED],
         types::TERRAIN => &[types::terrain::NAME, types::terrain::PINNED],
         types::PAD => &[types::pad::NAME, types::pad::PINNED],
+        types::LINK => &[types::link::NAME, types::link::PINNED],
         types::PROPERTY_LINE => &[types::property_line::NAME, types::property_line::PINNED],
         types::AREA => &[types::area::NAME, types::area::PINNED],
         types::DORMER => &[types::dormer::NAME, types::dormer::PINNED],

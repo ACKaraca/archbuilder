@@ -45,7 +45,7 @@ pub struct Grid {
 
 /// The headers of the built-in columns on paper: key, English, Turkish (the texts of the schedule
 /// panel's catalog; the file writer has no catalog of its own).
-const HEADERS: [(&str, &str, &str); 26] = [
+const HEADERS: [(&str, &str, &str); 35] = [
     ("scheme", "Area scheme", "Alan şeması"),
     ("usage", "Use", "Kullanım"),
     ("area", "Area", "Alan"),
@@ -72,6 +72,15 @@ const HEADERS: [(&str, &str, &str); 26] = [
     ("wall", "Wall", "Duvar"),
     ("wall_finish", "Wall finish", "Duvar kaplaması"),
     ("width", "Width", "Genişlik"),
+    ("panel", "Panel", "Pano"),
+    ("slot", "Slot", "Göz"),
+    ("phase", "Phase", "Faz"),
+    ("load", "Load (VA)", "Güç (VA)"),
+    ("voltage", "Voltage (V)", "Gerilim (V)"),
+    ("current", "Current (A)", "Akım (A)"),
+    ("breaker", "Breaker (A)", "Sigorta (A)"),
+    ("wire", "Wire (mm2)", "Kesit (mm2)"),
+    ("drop", "Voltage drop (%)", "Gerilim düşümü (%)"),
 ];
 
 /// The header of the column `key` in `language` (`tr` for Turkish, else English).

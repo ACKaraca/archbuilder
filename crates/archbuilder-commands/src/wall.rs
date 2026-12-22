@@ -1134,7 +1134,7 @@ impl WallPrompts {
                             "thickness" => Prompt::new(
                                 format!("value-{at}"),
                                 PROMPT_THICKNESS.message_id,
-                                distance(THICKNESS_RANGE),
+                                distance((types::MIN_WALL_THICKNESS, THICKNESS_RANGE.1)),
                             )
                             .with_default(PromptInput::Distance(shown.meters.0)),
                             "height" => Prompt::new(

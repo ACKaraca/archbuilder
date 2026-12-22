@@ -169,7 +169,17 @@ fn a_document_with_every_element_kind_exports_and_validates() {
         "archbuilder.elevator.create",
         json!({"center": [-8.0, 3.0]}),
     );
-    r("archbuilder.column.create", json!({"at": [30.0, 3.0]}));
+    let column = r("archbuilder.column.create", json!({"at": [30.0, 3.0]}))["member"].clone();
+    r("archbuilder.rebar.cage", json!({"hosts": [column]}));
+    r("archbuilder.pile_cap.create", json!({"at": [36.0, 3.0]}));
+    r(
+        "archbuilder.truss.create",
+        json!({"start": [40.0, 20.0], "end": [52.0, 20.0]}),
+    );
+    r(
+        "archbuilder.beam_system.create",
+        json!({"points": [[60.0, 20.0], [66.0, 20.0], [66.0, 24.0], [60.0, 24.0]]}),
+    );
     r(
         "archbuilder.beam.create",
         json!({"start": [30.0, 3.0], "end": [34.0, 3.0]}),
@@ -410,6 +420,33 @@ fn a_document_with_every_element_kind_exports_and_validates() {
         })
         .wait()
         .unwrap();
+    // A link: a record under the site, as `archbuilder.link.add` writes one.
+    let site = spatial::site(&document.snapshot()).unwrap().id;
+    let mut values: Vec<Option<arc_doc::Value>> = vec![None; types::link::PINNED + 5];
+    values[types::link::NAME] = Some(arc_doc::Value::String("Neighbor".to_owned()));
+    values[types::link::PATH] = Some(arc_doc::Value::String("neighbor.ifc".to_owned()));
+    values[types::link::KIND] = Some(arc_doc::Value::String("ifc".to_owned()));
+    values[types::link::HASH] = Some(arc_doc::Value::String("0".to_owned()));
+    for at in [types::link::X, types::link::Y, types::link::Z] {
+        values[at] = Some(types::length(0.0));
+    }
+    values[types::link::ROTATION] = Some(archbuilder_model::link::angle(0.0));
+    values[types::link::MESH] =
+        archbuilder_model::foreign::box_value([40.0, 0.0, 0.0], [41.0, 1.0, 3.0]);
+    document
+        .submit(move |txn| {
+            txn.create(
+                types::LINK,
+                arc_base::ObjectId::from_u128(0xF1),
+                arc_doc::Header {
+                    owner: Some(site),
+                    ..Default::default()
+                },
+                values,
+            )
+        })
+        .wait()
+        .unwrap();
     let s = document.snapshot();
     for key in ELEMENTS
         .iter()
@@ -479,6 +516,10 @@ fn a_document_with_every_element_kind_exports_and_validates() {
     assert!(text.contains(".ELEVATOR."));
     assert!(text.contains("IFCCOLUMN(") && text.contains("IFCBEAM("));
     assert!(text.contains("IFCRECTANGLEPROFILEDEF("));
+    assert_eq!(count("IFCFOOTING"), 1);
+    assert_eq!(count("IFCPILE"), 4);
+    assert_eq!(count("IFCELEMENTASSEMBLY"), 1);
+    assert!(count("IFCREINFORCINGBAR") > 8);
     // The gutter and the pipe run.
     assert_eq!(count("IFCPIPESEGMENT"), 2);
     assert!(text.contains(".GUTTER."));

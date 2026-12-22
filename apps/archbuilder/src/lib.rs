@@ -74,6 +74,7 @@ pub mod floor_tool;
 pub mod graphics_panel;
 pub mod insert_tool;
 pub mod interaction;
+pub mod issue_panel;
 pub mod labels;
 pub mod material_panel;
 pub mod menu;
@@ -125,6 +126,8 @@ pub const WARNINGS: &str = "archbuilder.warnings";
 pub const SCHEDULES: &str = "archbuilder.schedules";
 /// The materials panel.
 pub const MATERIALS: &str = "archbuilder.materials";
+/// The identifier of the coordination issues panel.
+pub const ISSUES: &str = "archbuilder.issues";
 /// The identifier of the phases panel.
 pub const PHASES: &str = "archbuilder.phases";
 /// The assistance panel.
@@ -190,6 +193,45 @@ fn import_ifc_dialog() -> PathDialog {
         filters: vec![PathFilter {
             message_id: "ab-import-ifc-filter".into(),
             extensions: vec!["ifc".into(), "ifczip".into()],
+        }],
+        default_name: None,
+    }
+}
+
+/// The dialogs of the BCF buttons.
+fn bcf_dialog(mode: PathMode) -> PathDialog {
+    let title = if mode == PathMode::Save {
+        Message {
+            message_id: "ab-bcf-save-title",
+        }
+    } else {
+        Message {
+            message_id: "ab-bcf-open-title",
+        }
+    };
+    PathDialog {
+        default_name: (mode == PathMode::Save).then(|| "{document}.bcf".into()),
+        mode,
+        title: title.message_id.into(),
+        filters: vec![PathFilter {
+            message_id: "ab-bcf-filter".into(),
+            extensions: vec!["bcf".into(), "bcfzip".into()],
+        }],
+    }
+}
+
+/// The open dialog of the link button.
+fn link_dialog() -> PathDialog {
+    PathDialog {
+        mode: PathMode::Open,
+        title: Message {
+            message_id: "ab-link-add-title",
+        }
+        .message_id
+        .into(),
+        filters: vec![PathFilter {
+            message_id: "ab-link-filter".into(),
+            extensions: vec!["archb".into(), "ifc".into()],
         }],
         default_name: None,
     }
@@ -421,6 +463,15 @@ pub fn product(clock: Arc<dyn Clock>, owner: LockOwner) -> Result<Product> {
     // File > Export > IFC asks for the file in a save dialog that starts with the document's name.
     builder.path_dialog(archbuilder_io::command::EXPORT_IFC, export_ifc_dialog());
     builder.path_dialog(archbuilder_io::import::IMPORT_IFC, import_ifc_dialog());
+    builder.path_dialog(archbuilder_io::link::LINK_ADD, link_dialog());
+    builder.path_dialog(
+        archbuilder_io::issue::EXPORT_BCF,
+        bcf_dialog(PathMode::Save),
+    );
+    builder.path_dialog(
+        archbuilder_io::issue::IMPORT_BCF,
+        bcf_dialog(PathMode::Open),
+    );
     builder.path_dialog(archbuilder_io::command::EXPORT_MESH, export_mesh_dialog());
     builder.path_dialog(archbuilder_io::publish::PUBLISH_PDF, publish_pdf_dialog());
     builder.path_dialog(
@@ -541,6 +592,13 @@ pub fn product(clock: Arc<dyn Clock>, owner: LockOwner) -> Result<Product> {
                 message_id: "ab-panel-schedules",
             },
             || shell::panel(schedule_panel::SchedulePanel::default()),
+        ),
+        entry(
+            ISSUES,
+            Message {
+                message_id: "ab-panel-issues",
+            },
+            || shell::panel(issue_panel::IssuePanel::default()),
         ),
         entry(
             PHASES,
@@ -737,6 +795,15 @@ pub fn product(clock: Arc<dyn Clock>, owner: LockOwner) -> Result<Product> {
         }),
     })?;
     builder.extractor(Extractor {
+        id: "archbuilder.link".into(),
+        types: vec![archbuilder_model::types::LINK.to_owned()],
+        factory: Arc::new(|| -> extract::Extractor {
+            shell::extractor(|snapshot, object, cancel| {
+                extract_topo::extract_link(snapshot, object, cancel)
+            })
+        }),
+    })?;
+    builder.extractor(Extractor {
         id: "archbuilder.shaft".into(),
         types: vec![archbuilder_model::types::SHAFT.to_owned()],
         factory: Arc::new(|| -> extract::Extractor {
@@ -863,6 +930,7 @@ fn menu() -> Result<Menu> {
                 items: [
                     archbuilder_io::command::EXPORT_IFC,
                     archbuilder_io::command::EXPORT_MESH,
+                    archbuilder_io::publish::PUBLISH_PDF,
                     archbuilder_io::publish_dxf::PUBLISH_DXF,
                     archbuilder_io::command::EXPORT_SHORTCUTS,
                 ]
@@ -968,7 +1036,14 @@ pub fn config(seed: u64) -> Result<ShellConfig> {
         axis: Axis::Vertical,
         fraction: 0.76,
         first: Box::new(top),
-        second: Box::new(tabs(&[COMMAND_LINE, WARNINGS, SCHEDULES, PHASES, GRAPHICS])),
+        second: Box::new(tabs(&[
+            COMMAND_LINE,
+            WARNINGS,
+            SCHEDULES,
+            PHASES,
+            ISSUES,
+            GRAPHICS,
+        ])),
     };
     let binding = |keys: &str, command: &str| Binding {
         keys: keys.into(),
@@ -1002,6 +1077,19 @@ pub fn config(seed: u64) -> Result<ShellConfig> {
             if let Some(out) = section_overlays(app, tab, language) {
                 return out;
             }
+            // A drafting view shows its own items and nothing of the model.
+            if let Ok(t) = app.tab(tab) {
+                let snapshot = t.document().snapshot();
+                if let Some(view) = plan_state::current_in(tab, &snapshot)
+                    .filter(|v| archbuilder_model::crop::is_drafting(&snapshot, *v))
+                {
+                    return annotation_view::overlays(
+                        &snapshot,
+                        view,
+                        archbuilder_model::units::decimal_separator(language),
+                    );
+                }
+            }
             let planned = app
                 .tab(tab)
                 .is_ok_and(|t| plan_state::current_in(tab, &t.document().snapshot()).is_some());
@@ -1012,7 +1100,13 @@ pub fn config(seed: u64) -> Result<ShellConfig> {
             };
             if let Ok(t) = app.tab(tab) {
                 let snapshot = t.document().snapshot();
-                out.extend(room_view::shared().overlays_with(&snapshot, language, !planned));
+                let extras = plan_state::extras_shown(tab, &snapshot);
+                let marks = match (planned, extras.rooms) {
+                    (true, _) => room_view::Marks::Fills,
+                    (false, true) => room_view::Marks::All,
+                    (false, false) => room_view::Marks::Selected,
+                };
+                out.extend(room_view::shared().overlays_with(&snapshot, language, marks));
                 if planned {
                     // The roofs are in the drawing (overhead when above the cut): no tint here.
                     out.extend(stair_view::labels(&snapshot, language));
@@ -1025,7 +1119,9 @@ pub fn config(seed: u64) -> Result<ShellConfig> {
                     out.extend(stair_view::overlays(&snapshot, language));
                     out.extend(roof_view::overlays(&snapshot, language));
                     out.extend(ceiling_view::overlays(&snapshot, language));
-                    out.extend(opening_view::overlays(&snapshot));
+                    if room_view::shared().view().is_some() {
+                        out.extend(opening_view::overlays(&snapshot));
+                    }
                 }
                 let level = planned
                     .then(|| room_view::shared().active())
@@ -1037,10 +1133,15 @@ pub fn config(seed: u64) -> Result<ShellConfig> {
                     .and_then(|o| archbuilder_model::view::PlanView::from_values(&o.values))
                     .map(|v| v.datum_views)
                     .unwrap_or_default();
-                out.extend(datum_view::overlays(&snapshot, level, &overrides, &|id| {
-                    room_view::shared().is_hidden(id)
-                }));
-                out.extend(pin_marks(&snapshot));
+                if planned || extras.grids {
+                    out.extend(datum_view::overlays(&snapshot, level, &overrides, &|id| {
+                        room_view::shared().is_hidden(id)
+                    }));
+                }
+                // The marks lie flat at the storey: seen from the side they float before the walls.
+                if planned || room_view::shared().view().is_some() {
+                    out.extend(pin_marks(&snapshot));
+                }
                 if planned && let Some(view) = plan_state::current_in(tab, &snapshot) {
                     out.extend(annotation_view::room_labels(
                         &snapshot,

@@ -12,8 +12,8 @@ use arc_base::id::Identifier;
 use arc_base::{ObjectId, Result, Unit};
 
 use super::def::{
-    Axis, Category, Definition, FormDef, FormKind, Header, Hosting, ParamDef, PlaneDef, PlaneRole,
-    ProfileDef, Role, Scope, TypeDef, Version, Vertex, Visibility, origin_key,
+    Axis, Category, ConnectorDef, Definition, FormDef, FormKind, Header, Hosting, ParamDef,
+    PlaneDef, PlaneRole, ProfileDef, Role, Scope, TypeDef, Version, Vertex, Visibility, origin_key,
 };
 use super::package::{self, Published};
 use crate::expr::{DataType, Evaluated, Formula, Stored};
@@ -26,7 +26,7 @@ pub const VERSION: Version = Version {
 };
 
 /// The categories the library is loaded by.
-pub const GROUPS: [&str; 8] = [
+pub const GROUPS: [&str; 9] = [
     "furniture",
     "sanitary",
     "kitchen",
@@ -35,10 +35,11 @@ pub const GROUPS: [&str; 8] = [
     "planting",
     "parking",
     "vehicle",
+    "services",
 ];
 
 /// The families: key, group, English name, Turkish name.
-pub const FAMILIES: [(&str, &str, &str, &str); 47] = [
+pub const FAMILIES: [(&str, &str, &str, &str); 62] = [
     ("bed_single", "furniture", "Single bed", "Tek kişilik yatak"),
     (
         "bed_double",
@@ -121,6 +122,36 @@ pub const FAMILIES: [(&str, &str, &str, &str); 47] = [
     ("car", "vehicle", "Car", "Otomobil"),
     ("van", "vehicle", "Van", "Minibüs"),
     ("bicycle", "vehicle", "Bicycle", "Bisiklet"),
+    (
+        "supply_diffuser",
+        "services",
+        "Supply diffuser",
+        "Üfleme menfezi",
+    ),
+    ("return_grille", "services", "Return grille", "Emiş menfezi"),
+    (
+        "air_handling_unit",
+        "services",
+        "Air handling unit",
+        "Klima santrali",
+    ),
+    ("fan_coil", "services", "Fan coil unit", "Fan coil cihazı"),
+    ("radiator", "services", "Radiator", "Radyatör"),
+    ("boiler", "services", "Boiler", "Kazan"),
+    ("pump", "services", "Pump", "Pompa"),
+    ("floor_drain", "services", "Floor drain", "Yer süzgeci"),
+    ("valve", "services", "Valve", "Vana"),
+    (
+        "sprinkler",
+        "services",
+        "Sprinkler head",
+        "Yağmurlama başlığı",
+    ),
+    ("socket", "services", "Socket outlet", "Priz"),
+    ("light_switch", "services", "Light switch", "Anahtar"),
+    ("luminaire", "services", "Luminaire", "Armatür"),
+    ("panel_board", "services", "Panelboard", "Elektrik panosu"),
+    ("junction_box", "services", "Junction box", "Buat"),
 ];
 
 /// The stable identifier of the family `key`, the same in every document and language.
@@ -421,6 +452,187 @@ fn spec(category: Category, sizes: [Option<Size>; 3], parts: Vec<Part>) -> Spec 
 
 const fn s(default: f64, min: f64, max: f64) -> Option<Size> {
     Some((default, min, max))
+}
+
+/// The building services families: boxes sized like the real thing, joined by their connectors.
+fn services_of(key: &str) -> Option<Spec> {
+    use Category::{
+        AirTerminal, ElectricalEquipment, ElectricalFixture, LightingDevice, LightingFixture,
+        MechanicalEquipment, PipeAccessory, PlumbingFixture, Sprinkler,
+    };
+    let (category, [width, depth, height]) = match key {
+        "supply_diffuser" | "return_grille" => (AirTerminal, [0.6, 0.6, 0.25]),
+        "air_handling_unit" => (MechanicalEquipment, [2.4, 1.2, 1.4]),
+        "fan_coil" => (MechanicalEquipment, [1.0, 0.6, 0.25]),
+        "radiator" => (MechanicalEquipment, [1.0, 0.1, 0.6]),
+        "boiler" => (MechanicalEquipment, [0.6, 0.45, 0.85]),
+        "pump" => (MechanicalEquipment, [0.35, 0.25, 0.25]),
+        "floor_drain" => (PlumbingFixture, [0.15, 0.15, 0.08]),
+        "valve" => (PipeAccessory, [0.12, 0.08, 0.1]),
+        "sprinkler" => (Sprinkler, [0.06, 0.06, 0.08]),
+        "socket" => (ElectricalFixture, [0.08, 0.04, 0.08]),
+        "light_switch" => (LightingDevice, [0.08, 0.04, 0.08]),
+        "luminaire" => (LightingFixture, [0.6, 0.6, 0.08]),
+        "panel_board" => (ElectricalEquipment, [0.5, 0.15, 0.7]),
+        "junction_box" => (ElectricalEquipment, [0.1, 0.06, 0.1]),
+        _ => return None,
+    };
+    let size = |v: f64| s(v, v / 2.0, v * 2.0);
+    Some(spec(
+        category,
+        [size(width), size(depth), size(height)],
+        vec![bx(FW, FD, (l(0.0), h(1.0, 0.0)))],
+    ))
+}
+
+/// A connector of a library family: domain, flow, direction, position, size and system class.
+type Joint = (
+    &'static str,
+    &'static str,
+    &'static str,
+    [C; 3],
+    f64,
+    &'static str,
+);
+
+/// Where runs join the library family `key`.
+fn joints(key: &str) -> Vec<Joint> {
+    let (mx, my, mz) = (w(0.5, 0.0), d(0.5, 0.0), h(0.5, 0.0));
+    let top = [mx, my, h(1.0, 0.0)];
+    let under = [mx, my, l(0.0)];
+    let left = [l(0.0), my, mz];
+    let right = [w(1.0, 0.0), my, mz];
+    let back = [mx, d(1.0, 0.0), mz];
+    let upper_left = [l(0.0), my, h(0.75, 0.0)];
+    let lower_left = [l(0.0), my, h(0.25, 0.0)];
+    match key {
+        "supply_diffuser" => vec![("duct", "in", "z+", top, 0.2, "supply")],
+        "return_grille" => vec![("duct", "out", "z+", top, 0.2, "return")],
+        "air_handling_unit" => vec![
+            ("duct", "out", "x+", right, 0.4, "supply"),
+            ("duct", "in", "x-", left, 0.4, "return"),
+        ],
+        "fan_coil" => vec![
+            ("duct", "out", "x+", right, 0.2, "supply"),
+            ("pipe", "in", "x-", upper_left, 0.022, "chilled_supply"),
+            ("pipe", "out", "x-", lower_left, 0.022, "chilled_return"),
+        ],
+        "radiator" => vec![
+            ("pipe", "in", "x-", upper_left, 0.015, "heating_supply"),
+            ("pipe", "out", "x-", lower_left, 0.015, "heating_return"),
+        ],
+        "boiler" => vec![
+            (
+                "pipe",
+                "out",
+                "z+",
+                [w(0.25, 0.0), my, h(1.0, 0.0)],
+                0.032,
+                "heating_supply",
+            ),
+            (
+                "pipe",
+                "in",
+                "z+",
+                [w(0.75, 0.0), my, h(1.0, 0.0)],
+                0.032,
+                "heating_return",
+            ),
+        ],
+        "pump" | "valve" => vec![
+            ("pipe", "in", "x-", left, 0.022, ""),
+            ("pipe", "out", "x+", right, 0.022, ""),
+        ],
+        "floor_drain" => vec![("pipe", "out", "z-", under, 0.07, "soil")],
+        "sprinkler" => vec![("pipe", "in", "z+", top, 0.015, "fire")],
+        "wc" => vec![
+            ("pipe", "out", "z-", under, 0.1, "soil"),
+            ("pipe", "in", "y+", back, 0.015, "cold_water"),
+        ],
+        "washbasin" | "sink_unit" | "shower" | "bathtub" | "urinal" => vec![
+            ("pipe", "out", "z-", under, 0.05, "soil"),
+            (
+                "pipe",
+                "in",
+                "y+",
+                [w(0.35, 0.0), d(1.0, 0.0), h(0.5, 0.0)],
+                0.015,
+                "cold_water",
+            ),
+            (
+                "pipe",
+                "in",
+                "y+",
+                [w(0.65, 0.0), d(1.0, 0.0), h(0.5, 0.0)],
+                0.015,
+                "hot_water",
+            ),
+        ],
+        "socket" => vec![("cable", "in", "z+", top, 0.02, "power")],
+        "light_switch" | "luminaire" => vec![("cable", "in", "z+", top, 0.02, "lighting")],
+        "panel_board" => vec![("cable", "out", "z+", top, 0.05, "")],
+        "junction_box" => vec![("cable", "both", "z+", top, 0.02, "")],
+        _ => Vec::new(),
+    }
+}
+
+/// The values of a services family a person edits per instance: air or water flow in litres per
+/// second, or the electrical load in volt-amperes with its voltage and poles.
+fn ratings(key: &str) -> &'static [(&'static str, &'static str, &'static str, f64)] {
+    macro_rules! flow {
+        ($v:literal) => {
+            &[("flow", "Flow (l/s)", "Debi (l/s)", $v)]
+        };
+    }
+    macro_rules! load {
+        ($va:literal, $v:literal, $p:literal) => {
+            &[
+                (
+                    "apparent_load",
+                    "Apparent load (VA)",
+                    "Görünür güç (VA)",
+                    $va,
+                ),
+                ("voltage", "Voltage (V)", "Gerilim (V)", $v),
+                ("poles", "Poles", "Kutup sayısı", $p),
+            ]
+        };
+    }
+    macro_rules! sanitary {
+        ($loading:literal, $drainage:literal) => {
+            &[
+                ("loading_units", "Loading units", "Yükleme birimi", $loading),
+                (
+                    "drainage_units",
+                    "Drainage units",
+                    "Boşaltma birimi",
+                    $drainage,
+                ),
+            ]
+        };
+    }
+    match key {
+        "supply_diffuser" | "return_grille" => flow!(50.0),
+        "air_handling_unit" => flow!(1000.0),
+        "fan_coil" => &[
+            ("flow", "Flow (l/s)", "Debi (l/s)", 150.0),
+            ("water_flow", "Water flow (l/s)", "Su debisi (l/s)", 0.15),
+        ],
+        "radiator" => &[("water_flow", "Water flow (l/s)", "Su debisi (l/s)", 0.03)],
+        "sprinkler" => &[("water_flow", "Water flow (l/s)", "Su debisi (l/s)", 1.0)],
+        "wc" => sanitary!(2.2, 2.0),
+        "washbasin" => sanitary!(0.7, 0.5),
+        "sink_unit" => sanitary!(1.4, 0.8),
+        "shower" => sanitary!(1.4, 0.6),
+        "bathtub" => sanitary!(1.4, 0.8),
+        "urinal" => sanitary!(3.0, 0.5),
+        "floor_drain" => &[("drainage_units", "Drainage units", "Boşaltma birimi", 0.8)],
+        "socket" => load!(200.0, 230.0, 1.0),
+        "luminaire" => load!(40.0, 230.0, 1.0),
+        "light_switch" => load!(0.0, 230.0, 1.0),
+        "pump" => load!(150.0, 230.0, 1.0),
+        _ => &[],
+    }
 }
 
 #[allow(
@@ -1323,14 +1535,56 @@ fn shapes(parts: &[Part]) -> Result<(Vec<PlaneDef>, Vec<ProfileDef>, Vec<FormDef
     Ok((planes.list, profiles, forms))
 }
 
+/// The parameters of [`ratings`].
+fn rating_parameters(key: &str, turkish: bool) -> Vec<ParamDef> {
+    ratings(key)
+        .iter()
+        .enumerate()
+        .map(|(at, (param, en, tr, value))| ParamDef {
+            id: stable_id(key, param),
+            key: (*param).to_owned(),
+            name: if turkish { *tr } else { *en }.to_owned(),
+            data: DataType::Number,
+            scope: Scope::Instance,
+            role: Role::Driving,
+            group: if turkish { "Tesisat" } else { "Services" }.to_owned(),
+            order: i64::try_from(at + 3).unwrap_or(0),
+            default: Some(Stored::Literal(Evaluated::Number(*value))),
+            minimum: Some(0.0),
+            maximum: Some(1.0e6),
+            allowed: Vec::new(),
+        })
+        .collect()
+}
+
+/// The [`joints`] as connectors of a definition.
+fn connector_defs(key: &str) -> Result<Vec<ConnectorDef>> {
+    joints(key)
+        .into_iter()
+        .enumerate()
+        .map(|(at, (domain, flow, direction, [x, y, z], size, class))| {
+            Ok(ConnectorDef {
+                key: format!("c{at}"),
+                domain: domain.to_owned(),
+                flow: flow.to_owned(),
+                direction: direction.to_owned(),
+                at: [stored(x)?, stored(y)?, stored(z)?],
+                size: Stored::Literal(Evaluated::Number(size)),
+                class: class.to_owned(),
+            })
+        })
+        .collect()
+}
+
 /// The definition of the family `key`, named in Turkish or in English; `None` for an unknown key.
 ///
 /// # Errors
 /// A formula of the table that does not parse (the library's test evaluates every family).
 pub fn definition(key: &str, turkish: bool) -> Result<Option<Definition>> {
-    let (Some((_, group, en, tr)), Some(spec)) =
-        (FAMILIES.into_iter().find(|f| f.0 == key), of(key))
-    else {
+    let (Some((_, group, en, tr)), Some(spec)) = (
+        FAMILIES.into_iter().find(|f| f.0 == key),
+        of(key).or_else(|| services_of(key)),
+    ) else {
         return Ok(None);
     };
     let hosted = matches!(group, "door" | "window");
@@ -1396,6 +1650,8 @@ pub fn definition(key: &str, turkish: bool) -> Result<Option<Definition>> {
             name,
         });
     }
+    parameters.extend(rating_parameters(key, turkish));
+    let connectors = connector_defs(key)?;
     let (planes, profiles, forms) = shapes(&spec.parts)?;
     Ok(Some(Definition {
         header,
@@ -1408,6 +1664,7 @@ pub fn definition(key: &str, turkish: bool) -> Result<Option<Definition>> {
         tables: Vec::new(),
         arrays: Vec::new(),
         nested: Vec::new(),
+        connectors,
         tests: Vec::new(),
     }))
 }

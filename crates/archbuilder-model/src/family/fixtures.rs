@@ -137,6 +137,7 @@ fn empty(header: Header) -> Definition {
         tables: Vec::new(),
         arrays: Vec::new(),
         nested: Vec::new(),
+        connectors: Vec::new(),
         tests: Vec::new(),
     }
 }

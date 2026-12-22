@@ -47,3 +47,86 @@ fn the_middle_of_a_star_of_walls_is_solid_whichever_way_they_are_drawn() {
         );
     }
 }
+
+/// A wall barely longer than the corner it makes still joins: the run beside it stays closed, and
+/// nothing stands out of the walls.
+#[test]
+fn a_short_arm_joins_the_node_of_two_longer_walls() {
+    let run = |arm: f64| {
+        let env = Env::new();
+        let k = arm * std::f64::consts::FRAC_1_SQRT_2;
+        let made: Vec<arc_base::ObjectId> = [([3.0, 0.0], 0.2), ([k, k], 0.2), ([-3.0, 0.0], 0.3)]
+            .into_iter()
+            .map(|(end, thickness)| {
+                env.run(
+                    "archbuilder.wall.create",
+                    json!({"start": [0.0, 0.0], "end": end, "height": 3.0, "thickness": thickness}),
+                )
+                .unwrap()
+                .value["wall"]
+                    .as_str()
+                    .unwrap()
+                    .parse()
+                    .unwrap()
+            })
+            .collect();
+        let s = env.document.snapshot();
+        made.iter()
+            .map(|id| {
+                let wall = archbuilder_model::spatial::get(&s, *id).unwrap();
+                archbuilder_model::join::footprint_of(&s, &wall).unwrap()
+            })
+            .collect::<Vec<_>>()
+    };
+    for arm in [0.3, 0.6, 3.0] {
+        let feet = run(arm);
+        // The corner between the right wall and the arm is one point of both, on the upper face.
+        let shared = |a: &[[f64; 2]; 4], b: &[[f64; 2]; 4]| {
+            a.iter()
+                .any(|p| b.iter().any(|q| (p[0] - q[0]).hypot(p[1] - q[1]) < 1e-6))
+        };
+        assert!(shared(&feet[0], &feet[1]), "{arm}: {feet:?}");
+        assert!(shared(&feet[1], &feet[2]), "{arm}: {feet:?}");
+    }
+    // An arm that ends within the others leaves their own join as it is without the arm.
+    let feet = run(0.15);
+    for p in &feet[0] {
+        assert!(p[0] > -1e-6, "{feet:?}");
+    }
+}
+
+/// Walls of different heights close their node to the top of the tallest.
+#[test]
+fn a_star_of_different_heights_is_closed_to_the_top_of_the_tallest() {
+    let env = Env::new();
+    for (end, height) in [
+        ([0.0, 3.0], 3.0),
+        ([-2.598_076, -1.5], 2.0),
+        ([2.598_076, -1.5], 4.0),
+    ] {
+        env.run(
+            "archbuilder.wall.create",
+            json!({"start": [0.0, 0.0], "end": end, "height": height, "thickness": 0.3}),
+        )
+        .unwrap();
+    }
+    let s = env.document.snapshot();
+    for z in [0.5, 2.5, 3.5] {
+        // The middle of the node, at each height, is within a solid of some wall.
+        let covered = walls(&env).iter().any(|w| {
+            archbuilder_model::cleanup::wall_pieces(&s, w)
+                .unwrap()
+                .unwrap()
+                .iter()
+                .any(|p| {
+                    let b = p.solid.bounding_box();
+                    b.min().z < z
+                        && b.max().z > z
+                        && [b.min().x, b.min().y].iter().all(|v| *v < -0.01)
+                        && [b.max().x, b.max().y].iter().all(|v| *v > 0.01)
+                        && p.solid.volume() < 0.5
+                })
+        });
+        assert!(covered, "open at {z}");
+    }
+}

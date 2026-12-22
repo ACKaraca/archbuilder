@@ -101,7 +101,13 @@ fn another_kind_of_building_has_layouts_to_choose_from_and_stop_takes_all_back()
     wait(&mut ui, "Proposal");
 
     click(&mut ui, "Apply");
-    assert!(ui.walls() > 0, "the commands run between the frames");
+    // The commands run between the frames.
+    let mut frames = 0;
+    while ui.walls() == 0 {
+        ui.frame(Vec::new(), Vec::new());
+        frames += 1;
+        assert!(frames < 100);
+    }
     click(&mut ui, "Stop");
     wait(&mut ui, "Apply");
     assert_eq!((ui.walls(), ui.count(types::ROOM)), (0, 0));

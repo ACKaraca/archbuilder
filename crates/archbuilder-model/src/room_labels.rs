@@ -76,6 +76,9 @@ impl RoomLabel {
 
 /// The storey of the plan view `view` and its scale denominator.
 fn plan_of(snapshot: &Snapshot, view: ObjectId) -> Option<(ObjectId, f64)> {
+    if crate::crop::is_drafting(snapshot, view) {
+        return None;
+    }
     let object = spatial::get(snapshot, view)?;
     let scale = view::settings_of(snapshot, &object)?.scale;
     let (storey, _, _) = view::levels_of(snapshot, &object)?;
@@ -90,7 +93,7 @@ pub fn labels(snapshot: &Snapshot, view: ObjectId) -> Vec<RoomLabel> {
         return Vec::new();
     };
     if let Some(scheme) = crate::area::of_view(snapshot, view) {
-        return area_labels(snapshot, storey, scheme, scale);
+        return cropped(snapshot, view, area_labels(snapshot, storey, scheme, scale));
     }
     let entries = room::of_storey(snapshot, storey);
     let mut labels: Vec<RoomLabel> = entries
@@ -98,6 +101,15 @@ pub fn labels(snapshot: &Snapshot, view: ObjectId) -> Vec<RoomLabel> {
         .map(|e| RoomLabel::of(e, room::net_area(snapshot, e), scale))
         .collect();
     clear_of_dimensions(snapshot, view, &entries, &mut labels);
+    cropped(snapshot, view, labels)
+}
+
+/// The labels that lie inside the crop of `view`.
+fn cropped(snapshot: &Snapshot, view: ObjectId, mut labels: Vec<RoomLabel>) -> Vec<RoomLabel> {
+    if let Some(crop) = crate::spatial::get(snapshot, view).and_then(|v| crate::crop::of(&v.values))
+    {
+        labels.retain(|l| crop.contains(l.at));
+    }
     labels
 }
 
@@ -107,7 +119,8 @@ pub fn labels(snapshot: &Snapshot, view: ObjectId) -> Vec<RoomLabel> {
 pub fn labels_ready(snapshot: &Snapshot, view: ObjectId) -> Option<Vec<RoomLabel>> {
     let (storey, scale) = plan_of(snapshot, view)?;
     if let Some(scheme) = crate::area::of_view(snapshot, view) {
-        return Some(area_labels(snapshot, storey, scheme, scale));
+        let labels = area_labels(snapshot, storey, scheme, scale);
+        return Some(cropped(snapshot, view, labels));
     }
     let entries = room::of_storey_ready(snapshot, storey)?;
     let mut labels = entries
@@ -115,7 +128,7 @@ pub fn labels_ready(snapshot: &Snapshot, view: ObjectId) -> Option<Vec<RoomLabel
         .map(|e| Some(RoomLabel::of(e, room::net_area_ready(snapshot, e)?, scale)))
         .collect::<Option<Vec<_>>>()?;
     clear_of_dimensions(snapshot, view, &entries, &mut labels);
-    Some(labels)
+    Some(cropped(snapshot, view, labels))
 }
 
 /// The labels of an area plan: the name and size of each area of `scheme` on `storey`.

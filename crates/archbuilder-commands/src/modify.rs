@@ -294,7 +294,9 @@ pub(crate) fn gather(ctx: &Context<'_>, given: Option<Vec<IdParam>>) -> Result<S
             Some(types::GRID | types::REFERENCE_PLANE) => set.datums.push(id),
             Some(types::ROOF_EXTRUSION) => set.extruded.push(id),
             Some(types::SEPARATION | types::AREA) => set.marks.push(id),
-            Some(types::TERRAIN | types::PAD | types::PROPERTY_LINE) => set.site.push(id),
+            Some(types::TERRAIN | types::PAD | types::PROPERTY_LINE | types::LINK) => {
+                set.site.push(id);
+            }
             Some(types::ELEVATOR) => set.elevators.push(id),
             Some(types::RUN) => set.runs.push(id),
             Some(types::DORMER) => set.dormers.push(id),

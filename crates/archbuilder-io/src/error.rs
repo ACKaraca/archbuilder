@@ -34,6 +34,36 @@ pub mod codes {
         category: Category::InvalidInput,
         message_id: "ab-io-mesh-format-unknown",
     };
+    /// A tolerance or clearance is out of range, or a kind is unknown.
+    pub const CLASH_PARAMETER: ErrorCode = ErrorCode {
+        code: "ab.io.clash_parameter",
+        category: Category::InvalidInput,
+        message_id: "ab-io-clash-parameter",
+    };
+    /// An issue needs a title, a status of `open` or `closed` and an issue to change.
+    pub const ISSUE_INVALID: ErrorCode = ErrorCode {
+        code: "ab.io.issue_invalid",
+        category: Category::InvalidInput,
+        message_id: "ab-io-issue-invalid",
+    };
+    /// The file is not a BCF file that can be read.
+    pub const BCF_UNREADABLE: ErrorCode = ErrorCode {
+        code: "ab.io.bcf_unreadable",
+        category: Category::InvalidInput,
+        message_id: "ab-io-bcf-unreadable",
+    };
+    /// A linked file cannot be read as a project or IFC file.
+    pub const LINK_UNREADABLE: ErrorCode = ErrorCode {
+        code: "ab.io.link_unreadable",
+        category: Category::InvalidInput,
+        message_id: "ab-io-link-unreadable",
+    };
+    /// A linked file holds nothing that has a shape.
+    pub const LINK_EMPTY: ErrorCode = ErrorCode {
+        code: "ab.io.link_empty",
+        category: Category::InvalidInput,
+        message_id: "ab-io-link-empty",
+    };
     /// The file given to the import is not an IFC file the reader can read.
     pub const IMPORT_UNREADABLE: ErrorCode = ErrorCode {
         code: "ab.io.import_unreadable",

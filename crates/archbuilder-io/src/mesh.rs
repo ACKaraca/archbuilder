@@ -13,7 +13,7 @@
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 
-use arc_base::math::Point3;
+use arc_base::math::{Point3, Vector3};
 use arc_base::{Cancel, Error, Limits, ObjectId, Result, Tolerance};
 use arc_doc::{Object, Snapshot};
 use arc_geom::Polyhedron;
@@ -29,9 +29,9 @@ use archbuilder_model::family::def::{Detail, ViewKind};
 use archbuilder_model::insert::{self, Insert, Role};
 use archbuilder_model::material::Library;
 use archbuilder_model::types::{
-    BEAM, CEILING, COLUMN, COMPONENT, DOOR, DORMER, ELEVATOR, FLOOR, FLOOR_EDGE, RAILING, RAMP,
-    REFERENCE_PLANE, ROOF, ROOF_EDGE, ROOF_EXTRUSION, ROOM, SELECTION_SET, STAIR, WALL, WINDOW,
-    WORK_PLANE,
+    BEAM, BEAM_SYSTEM, CEILING, COLUMN, COMPONENT, DOOR, DORMER, ELEVATOR, FLOOR, FLOOR_EDGE,
+    FOUNDATION, RAILING, RAMP, REBAR, REFERENCE_PLANE, ROOF, ROOF_EDGE, ROOF_EXTRUSION, ROOM,
+    SELECTION_SET, STAIR, TRUSS, WALL, WINDOW, WORK_PLANE,
 };
 use archbuilder_model::wall::Wall;
 use archbuilder_model::{spatial, types};
@@ -216,7 +216,11 @@ const MATERIALS: [(&str, [f32; 3], f32); 33] = [
 type Bodies = Vec<(Cow<'static, str>, Polyhedron)>;
 
 /// The kinds that have a body, in the order they are written.
-const BODY_KINDS: [&str; 19] = [
+const BODY_KINDS: [&str; 23] = [
+    REBAR,
+    BEAM_SYSTEM,
+    TRUSS,
+    FOUNDATION,
     types::TERRAIN,
     COLUMN,
     BEAM,
@@ -240,7 +244,8 @@ const BODY_KINDS: [&str; 19] = [
 
 /// The kinds that are not geometry, with what the report says of each: rooms are volumes of air,
 /// the others are drawing aids and lists.
-const BODYLESS: [&str; 10] = [
+const BODYLESS: [&str; 11] = [
+    types::LINK,
     types::PAD,
     types::PROPERTY_LINE,
     types::SEPARATION,
@@ -319,6 +324,84 @@ fn storey_elevation(snapshot: &Snapshot, object: &Object) -> f64 {
         .owner
         .and_then(|id| spatial::get(snapshot, id))
         .map_or(0.0, |s| spatial::storey_elevation(snapshot, &s))
+}
+
+/// Whether the ray meets the box between `lo` and `hi`.
+fn enters(lo: [f64; 3], hi: [f64; 3], origin: [f64; 3], direction: [f64; 3]) -> bool {
+    let (mut near, mut far) = (0.0_f64, f64::INFINITY);
+    for k in 0..3 {
+        if direction[k] == 0.0 {
+            if origin[k] < lo[k] || origin[k] > hi[k] {
+                return false;
+            }
+            continue;
+        }
+        let (a, b) = (
+            (lo[k] - origin[k]) / direction[k],
+            (hi[k] - origin[k]) / direction[k],
+        );
+        near = near.max(a.min(b));
+        far = far.min(a.max(b));
+    }
+    near <= far
+}
+
+/// Where the ray crosses a triangle, as a multiple of `direction`; `None` when it misses it.
+fn crossing([a, b, c]: [Point3; 3], origin: Point3, direction: Vector3) -> Option<f64> {
+    let (u, v) = (b - a, c - a);
+    let p = direction.cross(&v);
+    let det = u.dot(&p);
+    if det == 0.0 {
+        return None;
+    }
+    let s = origin - a;
+    let q = s.cross(&u);
+    let (x, y, t) = (s.dot(&p) / det, direction.dot(&q) / det, v.dot(&q) / det);
+    (x >= 0.0 && y >= 0.0 && x + y <= 1.0 && t >= 0.0).then_some(t)
+}
+
+/// The element of `candidates` whose body the ray from `origin` along `direction` enters first,
+/// with the distance as a multiple of `direction`. A candidate without a body is passed over.
+#[must_use]
+pub fn first_hit(
+    snapshot: &Snapshot,
+    candidates: &[ObjectId],
+    origin: [f64; 3],
+    direction: [f64; 3],
+) -> Option<(ObjectId, f64)> {
+    let mut best: Option<(ObjectId, f64)> = None;
+    for id in candidates {
+        let (Some(object), Some(key)) =
+            (spatial::get(snapshot, *id), spatial::type_of(snapshot, *id))
+        else {
+            continue;
+        };
+        let Ok(Some(found)) = bodies(snapshot, &key, &object) else {
+            continue;
+        };
+        for (_, solid) in &found {
+            let b = solid.bounding_box();
+            let (lo, hi) = (b.min(), b.max());
+            if !enters([lo.x, lo.y, lo.z], [hi.x, hi.y, hi.z], origin, direction) {
+                continue;
+            }
+            let Ok(mesh) = mesh_of(solid, 1.0, &Limits::DEFAULT) else {
+                continue;
+            };
+            let points = mesh.positions();
+            for t in mesh.triangles() {
+                let [Some(a), Some(b), Some(c)] = t.map(|k| points.get(k as usize)) else {
+                    continue;
+                };
+                if let Some(at) = crossing([*a, *b, *c], origin.into(), direction.into())
+                    && best.is_none_or(|(_, d)| at < d)
+                {
+                    best = Some((*id, at));
+                }
+            }
+        }
+    }
+    best
 }
 
 /// The solids of `object`, which is of the kind `key`. `Ok(None)` for a record that is not
@@ -505,7 +588,7 @@ fn bodies(snapshot: &Snapshot, key: &str, object: &Object) -> Result<Option<Bodi
                     .map(|s| ("family.component".into(), s.solid)),
             );
         }
-        COLUMN | BEAM => {
+        COLUMN | BEAM | FOUNDATION | BEAM_SYSTEM | TRUSS | REBAR => {
             use archbuilder_model::profile::Material;
             let Some(body) = archbuilder_model::structural::body(snapshot, object) else {
                 return Ok(None);
@@ -527,12 +610,9 @@ fn bodies(snapshot: &Snapshot, key: &str, object: &Object) -> Result<Option<Bodi
                 archbuilder_model::run::Domain::Tray => "service.tray",
                 archbuilder_model::run::Domain::Conduit => "service.conduit",
             };
-            out.extend(
-                d.run
-                    .solids(d.base)?
-                    .into_iter()
-                    .map(|s| (material.into(), s)),
-            );
+            let mut solids = d.run.solids(d.base)?;
+            solids.extend(archbuilder_model::fabrication::rods(snapshot, &d)?);
+            out.extend(solids.into_iter().map(|s| (material.into(), s)));
         }
         ELEVATOR => {
             let Some(derived) = archbuilder_model::elevator::derived(snapshot, object) else {
@@ -834,6 +914,54 @@ fn measure(scene: &MeshScene) -> (usize, [[f64; 3]; 2]) {
         }
     }
     (triangles, [lo, hi])
+}
+
+/// Each element of `snapshot` that has a shape, with its kind and the closed meshes of its
+/// parts in meters. An element whose body fails is left out.
+///
+/// # Errors
+/// The mesh's limits.
+pub(crate) fn element_meshes(
+    snapshot: &Snapshot,
+    limits: &Limits,
+) -> Result<Vec<(std::sync::Arc<Object>, &'static str, Vec<TriMesh>)>> {
+    let mut out = Vec::new();
+    for key in BODY_KINDS {
+        for object in spatial::objects(snapshot, key) {
+            if let Ok(Some(parts)) = bodies(snapshot, key, &object) {
+                let meshes = parts
+                    .into_iter()
+                    .map(|(_, solid)| mesh_of(&solid, 1.0, limits))
+                    .collect::<Result<Vec<_>>>()?;
+                out.push((object, static_key(key), meshes));
+            }
+        }
+    }
+    for object in spatial::objects(snapshot, types::FOREIGN_ELEMENT) {
+        if let Some(mesh) = archbuilder_model::foreign::mesh(&object.values) {
+            out.push((object, types::FOREIGN_ELEMENT, vec![mesh]));
+        }
+    }
+    for object in spatial::objects(snapshot, types::LINK) {
+        if let Some(mesh) = archbuilder_model::link::placed(&object.values) {
+            out.push((object, types::LINK, vec![mesh]));
+        }
+    }
+    Ok(out)
+}
+
+/// Everything of `snapshot` that has a shape but its links, as one mesh in meters.
+///
+/// # Errors
+/// The mesh's limits.
+pub(crate) fn model_mesh(snapshot: &Snapshot, limits: &Limits) -> Result<TriMesh> {
+    let all = element_meshes(snapshot, limits)?;
+    let meshes: Vec<&TriMesh> = all
+        .iter()
+        .filter(|(_, key, _)| *key != types::LINK)
+        .flat_map(|(_, _, m)| m)
+        .collect();
+    join(&meshes, limits)
 }
 
 /// Writes the elements of `snapshot` as a mesh file.

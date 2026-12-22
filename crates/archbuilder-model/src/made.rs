@@ -25,42 +25,18 @@ pub(crate) type Memo<K, V> = Mutex<HashMap<K, V>>;
 /// What bounds rooms from above.
 pub(crate) type Surfaces = Vec<(room::Bound, Vec<terrain::Piece>)>;
 
-/// The objects of one type.
+/// The objects of one type, each list in identifier order. The lists after the first are made
+/// when they are asked for: the groups and design options that decide them are lists too.
+#[derive(Default)]
 pub(crate) struct Listed {
-    /// All in identifier order.
     pub all: Vec<Arc<Object>>,
-    /// Those outside of group definitions, in the same order, when there are groups.
-    pub placed: Option<Vec<Arc<Object>>>,
+    /// Those outside of group definitions; `None` when there are no groups.
+    pub outside: OnceLock<Option<Vec<Arc<Object>>>>,
+    /// Those outside of group definitions and of hidden design options; `None` when there are no
+    /// options.
+    pub shown: OnceLock<Option<Vec<Arc<Object>>>>,
     /// The places of the objects of each owner in the list of those outside of definitions.
-    owned: OnceLock<HashMap<ObjectId, Vec<usize>>>,
-}
-
-impl Listed {
-    pub fn new(all: Vec<Arc<Object>>, placed: Option<Vec<Arc<Object>>>) -> Self {
-        Self {
-            all,
-            placed,
-            owned: OnceLock::new(),
-        }
-    }
-
-    pub fn placed(&self) -> &[Arc<Object>] {
-        self.placed.as_ref().unwrap_or(&self.all)
-    }
-
-    pub fn of_owner(&self, owner: ObjectId) -> impl Iterator<Item = &Arc<Object>> {
-        let owned = self.owned.get_or_init(|| {
-            let mut owned: HashMap<ObjectId, Vec<usize>> = HashMap::new();
-            for (at, object) in self.placed().iter().enumerate() {
-                if let Some(owner) = object.header.owner {
-                    owned.entry(owner).or_default().push(at);
-                }
-            }
-            owned
-        });
-        let places = owned.get(&owner).into_iter().flatten();
-        places.filter_map(|at| self.placed().get(*at))
-    }
+    pub owned: OnceLock<HashMap<ObjectId, Vec<usize>>>,
 }
 
 /// The results of one snapshot.

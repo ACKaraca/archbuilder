@@ -127,6 +127,12 @@ pub mod codes {
         category: Category::Conflict,
         message_id: "ab-cmd-last-storey",
     };
+    /// A storey is given the elevation of another storey of its building.
+    pub const STOREY_ELEVATION_TAKEN: ErrorCode = ErrorCode {
+        code: "ab.cmd.storey_elevation_taken",
+        category: Category::Conflict,
+        message_id: "ab-cmd-storey-elevation-taken",
+    };
     /// A storey that walls stand on is deleted. The walls are not deleted with it.
     pub const STOREY_HAS_WALLS: ErrorCode = ErrorCode {
         code: "ab.cmd.storey_has_walls",
@@ -235,6 +241,12 @@ pub mod codes {
         code: "ab.cmd.mirror_axis",
         category: Category::InvalidInput,
         message_id: "ab-cmd-mirror-axis",
+    };
+    /// The primary option of a set cannot be deleted.
+    pub const OPTION_PRIMARY: ErrorCode = ErrorCode {
+        code: "ab.option.primary",
+        category: Category::InvalidInput,
+        message_id: "ab-option-primary",
     };
     /// A foreign element (an imported shape) cannot be mirrored: nothing is changed.
     pub const FOREIGN_MIRROR: ErrorCode = ErrorCode {
@@ -429,6 +441,12 @@ pub mod codes {
         category: Category::InvalidInput,
         message_id: "ab-cmd-no-line",
     };
+    /// No panel and devices are named or selected to make a circuit of.
+    pub const NO_CIRCUIT_SELECTED: ErrorCode = ErrorCode {
+        code: "ab.cmd.no_circuit_selected",
+        category: Category::InvalidInput,
+        message_id: "ab-cmd-no-circuit-selected",
+    };
     /// No floor, roof or ceiling is named or selected to host a vertical opening.
     pub const NO_HOST_SELECTED: ErrorCode = ErrorCode {
         code: "ab.cmd.no_host_selected",
@@ -440,6 +458,30 @@ pub mod codes {
         code: "ab.cmd.view_controlled",
         category: Category::Conflict,
         message_id: "ab-cmd-view-controlled",
+    };
+    /// An issued revision is locked.
+    pub const REVISION_ISSUED: ErrorCode = ErrorCode {
+        code: "ab.cmd.revision_issued",
+        category: Category::Conflict,
+        message_id: "ab-error-revision-issued",
+    };
+    /// A revision with clouds is not deleted.
+    pub const REVISION_HAS_CLOUDS: ErrorCode = ErrorCode {
+        code: "ab.cmd.revision_has_clouds",
+        category: Category::Conflict,
+        message_id: "ab-error-revision-has-clouds",
+    };
+    /// A crop needs two corners or elements drawn in the view.
+    pub const VIEW_CROP: ErrorCode = ErrorCode {
+        code: "ab.cmd.view_crop",
+        category: Category::InvalidInput,
+        message_id: "ab-error-view-crop",
+    };
+    /// Interior elevations need an enclosed room.
+    pub const ROOM_NOT_ENCLOSED: ErrorCode = ErrorCode {
+        code: "ab.cmd.room_not_enclosed",
+        category: Category::InvalidInput,
+        message_id: "ab-error-room-not-enclosed",
     };
     /// A named view setting is out of bounds.
     pub const VIEW_SETTING: ErrorCode = ErrorCode {

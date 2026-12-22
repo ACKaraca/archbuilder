@@ -37,9 +37,9 @@ use crate::insert::{Insert, Kind, Role};
 use crate::material::Library;
 use crate::phase::{Display, Phasing};
 use crate::types::{
-    AREA, CEILING, COMPONENT, DOOR, ELEVATOR, FAMILY_INSERT, FLOOR, LEVEL, MODEL_VIEW, PAD,
-    PROPERTY_LINE, RAILING, RAMP, ROOF, ROOF_EXTRUSION, ROOM, SEPARATION, SHAFT, STAIR, STOREY,
-    TERRAIN, VERTICAL_OPENING, WALL, WALL_OPENING, WINDOW,
+    AREA, CEILING, COMPONENT, DOOR, ELEVATOR, FAMILY_INSERT, FLOOR, FOREIGN_ELEMENT, LEVEL, LINK,
+    MODEL_VIEW, PAD, PLAN_VIEW, PROPERTY_LINE, RAILING, RAMP, ROOF, ROOF_EXTRUSION, ROOM,
+    SEPARATION, SHAFT, STAIR, STOREY, TERRAIN, VERTICAL_OPENING, WALL, WALL_OPENING, WINDOW,
 };
 use crate::view::{Category, Detail, PlanView};
 use crate::wall::Wall;
@@ -253,6 +253,8 @@ struct PlanSource<'a> {
     areas: std::cell::OnceCell<Vec<crate::area::Entry>>,
     /// The elements the view's phase draws differently.
     phased: BTreeMap<ObjectId, Display>,
+    /// The plan view drawn, whose callouts are marked; `None` where no callout is.
+    view: Option<ObjectId>,
 }
 
 impl PlanSource<'_> {
@@ -264,6 +266,23 @@ impl PlanSource<'_> {
             .get(material)
             .and_then(|m| m.cut_fill(self.scale))
             .unwrap_or_else(|| fill_of(function, core))
+    }
+
+    /// What the view draws: the model of its storey and the marks of its callouts; nothing in a
+    /// drafting view.
+    fn drawn_ids(&self) -> Vec<ObjectId> {
+        let Some(view) = self.view else {
+            return self.ids();
+        };
+        if crate::crop::is_drafting(self.snapshot, view) {
+            return Vec::new();
+        }
+        let mut out = self.ids();
+        if self.pass != Pass::Notes {
+            let callouts = crate::crop::children(self.snapshot, view, false);
+            out.extend(callouts.iter().map(|v| v.id));
+        }
+        out
     }
 
     fn ids(&self) -> Vec<ObjectId> {
@@ -304,6 +323,8 @@ impl PlanSource<'_> {
         }
         out.extend(own(COMPONENT).iter().map(|o| o.id));
         out.extend(own(SEPARATION).iter().map(|o| o.id));
+        out.extend(own(FOREIGN_ELEMENT).iter().map(|o| o.id));
+        out.extend(spatial::objects(s, LINK).iter().map(|o| o.id));
         // The site is drawn under the lowest storey of each building.
         if crate::topo::draws_site(s, self.storey) {
             for key in [TERRAIN, PAD, PROPERTY_LINE] {
@@ -1012,7 +1033,7 @@ impl PlanSource<'_> {
 
 impl ViewSource for PlanSource<'_> {
     fn objects(&self, _: &ViewDef) -> Result<Vec<ObjectId>> {
-        Ok(self.ids())
+        Ok(self.drawn_ids())
     }
 
     fn object(&self, id: ObjectId, def: &ViewDef) -> Result<Option<SourceObject>> {
@@ -1054,15 +1075,39 @@ impl PlanSource<'_> {
             SHAFT | VERTICAL_OPENING => self.opening_object(&object, &key),
             ELEVATOR => self.elevator_object(&object),
             crate::types::RUN => self.run_object(&object, def.detail),
+            crate::types::CIRCUIT => self.circuit_object(&object),
             SEPARATION => self.separation_object(&object),
             TERRAIN | PAD | PROPERTY_LINE => self.site_object(&object, &key),
+            LINK => crate::link::placed(&object.values).map(|m| self.reference(m, 0.5)),
+            FOREIGN_ELEMENT => {
+                crate::foreign::mesh(&object.values).map(|m| self.reference(m, 0.62))
+            }
             COMPONENT => self.component_object(&object, def.detail),
             ROOM => self.room_object(id),
             AREA => self.area_object(id),
             MODEL_VIEW => self.marker_object(&object),
+            PLAN_VIEW => self.callout_object(&object),
             k if crate::structural::KINDS.contains(&k) => self.structural_object(&object),
             _ => None,
         }
+    }
+
+    /// Reference geometry (a link or an imported element): its mesh, cut and projected.
+    fn reference(&self, mesh: arc_mesh::TriMesh, v: f32) -> SourceObject {
+        SourceObject::new(
+            Category::Component.key(),
+            styles(self.scale, 0.7 * self.tone),
+        )
+        .with_part(Part::new(0, Geometry::Mesh(mesh)).with_fill(Some(CutFill::solid(gray(v)))))
+    }
+
+    /// The dashed rectangle of a callout in the plan it was made from.
+    fn callout_object(&self, object: &Object) -> Option<SourceObject> {
+        let crop = crate::crop::of(&object.values)?;
+        let (a, b) = (crop.min, crop.max);
+        let corners = [a, [b[0], a[1]], b, [a[0], b[1]]];
+        let symbol = Symbol::new(curve(&corners, true)?, VisibilityClass::Overhead, AREA_KEY);
+        Some(SourceObject::new(MARKER_CATEGORY, styles(self.scale, self.tone)).with_symbol(symbol))
     }
 
     /// The plan symbol of a terrain (its outline and contour lines, every fifth heavier), a pad
@@ -1145,7 +1190,7 @@ impl PlanSource<'_> {
                     .with_fill(Some(CutFill::solid(gray(tone)))),
             );
         }
-        for (k, outline) in body.outlines.iter().enumerate().take(1) {
+        for (k, outline) in body.outlines.iter().enumerate().take(600) {
             if let Some(c) = curve(outline, true) {
                 let key = AREA_KEY + u32::try_from(k).unwrap_or(0);
                 out = out.with_symbol(Symbol::new(c, VisibilityClass::Visible, key));
@@ -1153,7 +1198,7 @@ impl PlanSource<'_> {
         }
         for (k, line) in body.lines.iter().enumerate() {
             if let Some(c) = curve(line, false) {
-                let key = 40 + u32::try_from(k).unwrap_or(0);
+                let key = AREA_KEY + 10_000 + u32::try_from(k).unwrap_or(0);
                 out = out.with_symbol(Symbol::new(c, VisibilityClass::Overhead, key));
             }
         }
@@ -1297,6 +1342,8 @@ static NOTES: Store<ViewResult> = Mutex::new(Vec::new());
 /// A rename of a room, or an edit of anything else, leaves the other pass's inputs alone.
 fn deps(snapshot: &Snapshot, view: &Arc<Object>, pass: Pass) -> Deps {
     let mut deps: Deps = vec![Arc::clone(view)];
+    deps.extend(crate::crop::parent(snapshot, view));
+    deps.extend(crate::crop::children(snapshot, view.id, false));
     deps.extend(spatial::objects(snapshot, LEVEL));
     deps.extend(spatial::objects(snapshot, STOREY));
     let keys: &[&str] = match pass {
@@ -1324,6 +1371,10 @@ fn deps(snapshot: &Snapshot, view: &Arc<Object>, pass: Pass) -> Deps {
             ROOF_EXTRUSION,
             crate::types::COLUMN,
             crate::types::BEAM,
+            crate::types::FOUNDATION,
+            crate::types::BEAM_SYSTEM,
+            crate::types::TRUSS,
+            crate::types::REBAR,
             crate::types::SECTION_TYPE,
             SHAFT,
             ELEVATOR,
@@ -1331,10 +1382,13 @@ fn deps(snapshot: &Snapshot, view: &Arc<Object>, pass: Pass) -> Deps {
             TERRAIN,
             PAD,
             PROPERTY_LINE,
+            LINK,
+            FOREIGN_ELEMENT,
             VERTICAL_OPENING,
             MODEL_VIEW,
             crate::types::RUN,
             crate::types::SYSTEM,
+            crate::types::CIRCUIT,
             crate::types::PHASE,
             crate::types::COMPONENT,
             crate::types::FAMILY,
@@ -1460,8 +1514,9 @@ fn pass_result(
             false,
             &filtered,
         );
-        // A storey shown without a view record has no graphics of its own, only object styles.
-        crate::graphics::apply(snapshot, Some(view), || source.ids(), &mut def.overrides);
+        def.crop = crate::crop::of(&view.values).and_then(|c| c.region());
+        let shown = crate::crop::effective(snapshot, view);
+        crate::graphics::apply(snapshot, Some(&shown), || source.ids(), &mut def.overrides);
         phase_overrides(&mut def, &source.phased);
         hide_structure(&mut def, crate::types::PLAN_VIEW, view);
         let mut result = build_or_report(view.id, &def, source, cancel);
@@ -1509,10 +1564,15 @@ pub fn build(
         scheme: crate::area::of_view(snapshot, view.id),
         areas: std::cell::OnceCell::new(),
         phased: BTreeMap::new(),
+        view: Some(view.id),
     };
     let source = |pass| {
         let mut made = source(pass);
-        made.phased = phased(snapshot, view, made.ids());
+        made.phased = phased(
+            snapshot,
+            &crate::crop::effective(snapshot, view),
+            made.ids(),
+        );
         made
     };
     let floors = pass_result(
@@ -1584,8 +1644,14 @@ pub fn underlay(
         scheme: None,
         areas: std::cell::OnceCell::new(),
         phased: BTreeMap::new(),
+        view: None,
     };
-    source.phased = phased(snapshot, view, source.ids());
+    def.crop = crate::crop::of(&view.values).and_then(|c| c.region());
+    source.phased = phased(
+        snapshot,
+        &crate::crop::effective(snapshot, view),
+        source.ids(),
+    );
     phase_overrides(&mut def, &source.phased);
     let mut keep = deps(snapshot, view, Pass::Geometry);
     keep.extend(spatial::get(snapshot, below.storey.id));
@@ -1650,6 +1716,7 @@ impl VerticalSource<'_> {
             scheme: None,
             areas: std::cell::OnceCell::new(),
             phased: BTreeMap::new(),
+            view: None,
         })
     }
 
@@ -1691,8 +1758,13 @@ impl ViewSource for VerticalSource<'_> {
                     apart(earth, self.phased.get(&id))
                 }));
         }
-        let Some(source) = storey_of_element(self.snapshot, id).and_then(|s| self.storey_source(s))
-        else {
+        // A link stands on no storey either.
+        let link = spatial::type_of(self.snapshot, id).as_deref() == Some(LINK);
+        let storey = storey_of_element(self.snapshot, id).or_else(|| {
+            link.then(|| spatial::storeys(self.snapshot, self.building))
+                .and_then(|s| s.first().map(|s| s.storey.id))
+        });
+        let Some(source) = storey.and_then(|s| self.storey_source(s)) else {
             return Ok(None);
         };
         // Seen from the side, a door or window is its frame and leaf at every level of detail but
@@ -2285,6 +2357,7 @@ mod tests {
             scheme: None,
             areas: std::cell::OnceCell::new(),
             phased: BTreeMap::new(),
+            view: None,
         };
         let mut def = ViewDef::plan(PlanRange::new(1.2, -0.01, Some(3.0)));
         def.scale = f64::NAN;
