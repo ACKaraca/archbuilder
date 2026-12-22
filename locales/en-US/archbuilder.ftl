@@ -1397,3 +1397,6 @@ ab-systems-sized = Runs sized: {$runs}, changed: {$changed}.
 ab-tool-loads = Loads
 ab-tool-loads-hint = Heating and cooling load of the rooms.
 ab-loads-said = Rooms: {$rooms}. Heating {$heating} W, cooling {$cooling} W.
+ab-tool-run-openings = Openings
+ab-tool-run-openings-hint = Cut openings where runs pass walls and floors.
+ab-openings-said = Openings cut: {$openings}. Runs without room: {$blocked}.
