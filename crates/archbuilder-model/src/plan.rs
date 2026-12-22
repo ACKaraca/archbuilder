@@ -326,6 +326,16 @@ impl PlanSource<'_> {
         }
         out.extend(own(COMPONENT).iter().map(|o| o.id));
         out.extend(own(SEPARATION).iter().map(|o| o.id));
+        // A mass shows on every storey it holds a floor on.
+        out.extend(
+            spatial::objects(s, crate::types::MASS)
+                .iter()
+                .filter(|o| {
+                    o.header.owner == Some(self.storey)
+                        || crate::mass::floors(s, o).iter().any(|f| f.0 == self.storey)
+                })
+                .map(|o| o.id),
+        );
         out.extend(own(FOREIGN_ELEMENT).iter().map(|o| o.id));
         out.extend(spatial::objects(s, LINK).iter().map(|o| o.id));
         // The site is drawn under the lowest storey of each building.
@@ -913,6 +923,15 @@ impl PlanSource<'_> {
         Some(out)
     }
 
+    /// The outline of a mass.
+    fn mass_object(&self, object: &Object) -> Option<SourceObject> {
+        let mass = crate::mass::Mass::from_values(&object.values)?;
+        let mut out = SourceObject::new(Category::Component.key(), styles(self.scale, self.tone));
+        let c = curve(&mass.points, true)?;
+        out = out.with_symbol(Symbol::new(c, VisibilityClass::Visible, AREA_KEY));
+        Some(out)
+    }
+
     /// The plan symbol of an elevator: the shaft, the car with a cross corner to corner, and a
     /// mark across the landing door on every storey it stops at.
     fn elevator_object(&self, object: &Object) -> Option<SourceObject> {
@@ -1080,6 +1099,7 @@ impl PlanSource<'_> {
             crate::types::RUN => self.run_object(&object, def.detail),
             crate::types::CIRCUIT => self.circuit_object(&object),
             SEPARATION => self.separation_object(&object),
+            crate::types::MASS => self.mass_object(&object),
             TERRAIN | PAD | PROPERTY_LINE => self.site_object(&object, &key),
             LINK => crate::link::placed(&object.values).map(|m| self.reference(m, 0.5)),
             FOREIGN_ELEMENT => {
@@ -1383,6 +1403,7 @@ fn deps(snapshot: &Snapshot, view: &Arc<Object>, pass: Pass) -> Deps {
             SHAFT,
             ELEVATOR,
             SEPARATION,
+            crate::types::MASS,
             TERRAIN,
             PAD,
             PROPERTY_LINE,

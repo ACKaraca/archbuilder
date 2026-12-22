@@ -30,7 +30,13 @@ const SAVE_XLSX: Message = Message {
 const ADD: Message = Message {
     message_id: "ab-schedules-add",
 };
-const NEW: [(Category, Message); 19] = [
+const NEW: [(Category, Message); 20] = [
+    (
+        Category::Masses,
+        Message {
+            message_id: "ab-schedules-new-masses",
+        },
+    ),
     (
         Category::Materials,
         Message {

@@ -222,6 +222,7 @@ pub fn capture(snapshot: &Snapshot, selected: &[ObjectId]) -> Result<Json> {
             | types::ELEVATOR
             | types::SEPARATION
             | types::AREA
+            | types::MASS
             | types::TERRAIN
             | types::PAD
             | types::PROPERTY_LINE
@@ -716,7 +717,7 @@ pub(crate) fn paste_content(
         created.push(crate::run::add_copy(ctx, &values, &xf, storey)?);
     }
     for (key, _, _, values) in decoded.iter().cloned() {
-        if key != types::SEPARATION && key != types::AREA {
+        if key != types::SEPARATION && key != types::AREA && key != types::MASS {
             continue;
         }
         // An area needs its scheme, which a paste from another document does not have.
