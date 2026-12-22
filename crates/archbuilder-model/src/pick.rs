@@ -600,10 +600,12 @@ pub fn outline(snapshot: &Snapshot, rooms: &[Entry], id: ObjectId) -> Vec<Vec<[f
         Some(crate::types::SHAFT) => crate::opening::shaft_span(snapshot, &object)
             .map(|s| vec![close(&s.outline, s.z.0), close(&s.outline, s.z.1)])
             .unwrap_or_default(),
-        Some(key @ (crate::types::TERRAIN
-        | crate::types::PAD
-        | crate::types::PROPERTY_LINE
-        | crate::types::LINK)) => {
+        Some(
+            key @ (crate::types::TERRAIN
+            | crate::types::PAD
+            | crate::types::PROPERTY_LINE
+            | crate::types::LINK),
+        ) => {
             let z = match key {
                 crate::types::TERRAIN => {
                     crate::topo::Terrain::from_values(&object.values).map_or(0.0, |t| t.heights().1)

@@ -612,9 +612,10 @@ pub fn plan_points(key: &str, object: &Object) -> Vec<[f64; 2]> {
         }),
         PAD => Pad::from_values(&object.values).map_or_else(Vec::new, |p| p.boundary),
         PROPERTY_LINE => line_points(&object.values).unwrap_or_default(),
-        crate::types::LINK => crate::link::bounds(&object.values).map_or_else(Vec::new, |(a, b)| {
-            vec![[a[0], a[1]], [b[0], a[1]], [b[0], b[1]], [a[0], b[1]]]
-        }),
+        crate::types::LINK => crate::link::bounds(&object.values)
+            .map_or_else(Vec::new, |(a, b)| {
+                vec![[a[0], a[1]], [b[0], a[1]], [b[0], b[1]], [a[0], b[1]]]
+            }),
         _ => Vec::new(),
     }
 }

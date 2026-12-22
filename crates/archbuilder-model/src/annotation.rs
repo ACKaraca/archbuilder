@@ -964,7 +964,50 @@ impl Pen<'_> {
 /// not a plan view.
 #[must_use]
 pub fn drawing(snapshot: &Snapshot, view: ObjectId, separator: char) -> Drawing {
-    draw(snapshot, view, separator, &of_view(snapshot, view))
+    let crop = spatial::get(snapshot, view).and_then(|v| crate::crop::of(&v.values));
+    let mut entries: Vec<Entry> = crate::crop::family(snapshot, view)
+        .into_iter()
+        .flat_map(|v| of_view(snapshot, v))
+        .collect();
+    if let Some(crop) = crop {
+        entries.retain(|e| {
+            let a = &e.annotation;
+            a.anchors.iter().any(|n| crop.contains(n.at))
+                || a.position
+                    .is_some_and(|p| a.kind == Kind::Text && crop.contains(p))
+        });
+    }
+    let mut out = draw(snapshot, view, separator, &entries);
+    out.texts.extend(callout_names(snapshot, view));
+    out
+}
+
+/// The names of the callouts of the plan view `view`, above the upper left corner of each
+/// rectangle.
+fn callout_names(snapshot: &Snapshot, view: ObjectId) -> Vec<Text> {
+    let Some(scale) = spatial::get(snapshot, view)
+        .and_then(|v| crate::view::settings_of(snapshot, &v))
+        .map(|s| s.scale)
+    else {
+        return Vec::new();
+    };
+    let height = paper::TEXT * scale / 1000.0;
+    crate::crop::children(snapshot, view, false)
+        .iter()
+        .filter_map(|v| {
+            let crop = crate::crop::of(&v.values)?;
+            Some(Text {
+                annotation: v.id,
+                text: crate::types::text(&v.values, crate::types::plan_view::NAME)?.to_owned(),
+                at: [crop.min[0], crop.max[1] + height * 1.5],
+                align: Align::TopLeft,
+                rotation: 0.0,
+                height,
+                overridden: false,
+                orphaned: false,
+            })
+        })
+        .collect()
 }
 
 /// The drawing of the single annotation `id` of the plan view `view` as it would be with the

@@ -7,9 +7,11 @@ use std::path::Path;
 use std::sync::Arc;
 
 use arc_base::{Error, ObjectId, Result};
-use arc_command::{CommandSpec, Context, IdParam, Invocation, Invoker, Permission, Registry, Session, Surface};
-use arc_doc::graph::Evaluators;
+use arc_command::{
+    CommandSpec, Context, IdParam, Invocation, Invoker, Permission, Registry, Session, Surface,
+};
 use arc_doc::LoadOptions;
+use arc_doc::graph::Evaluators;
 use arc_doc::package::{Mode, Package};
 use arc_doc::{Document, DocumentConfig, FieldPath, Snapshot, Value};
 use arc_mesh::TriMesh;
@@ -79,9 +81,14 @@ fn imported(bytes: Vec<u8>, file: String) -> Result<Snapshot> {
     let mut registry = archbuilder_commands::registry()?;
     let bytes = Arc::new(bytes);
     registry.register(
-        CommandSpec::new(IMPORT, "ab-cmd-link-add-label", "ab-cmd-link-add-description", move |ctx: &mut Context<'_>, _: Empty| {
-            crate::import::import_bytes(ctx, &bytes, &file, false)
-        })
+        CommandSpec::new(
+            IMPORT,
+            "ab-cmd-link-add-label",
+            "ab-cmd-link-add-description",
+            move |ctx: &mut Context<'_>, _: Empty| {
+                crate::import::import_bytes(ctx, &bytes, &file, false)
+            },
+        )
         .with_permissions([Permission::Read, Permission::Edit]),
     )?;
     let config = DocumentConfig {
@@ -150,7 +157,11 @@ fn read(ctx: &Context<'_>, path: &str) -> Result<(&'static str, String, TriMesh)
     let hash = stored.0.iter().fold(0xcbf2_9ce4_8422_2325_u64, |h, b| {
         (h ^ u64::from(*b)).wrapping_mul(0x0100_0000_01b3)
     });
-    Ok((if is_ifc { "ifc" } else { "archb" }, format!("{hash:016x}"), mesh))
+    Ok((
+        if is_ifc { "ifc" } else { "archb" },
+        format!("{hash:016x}"),
+        mesh,
+    ))
 }
 
 fn add(ctx: &mut Context<'_>, p: AddLink) -> Result<Linked> {
@@ -197,14 +208,20 @@ fn reload(ctx: &mut Context<'_>, p: ReloadLink) -> Result<Linked> {
     let object = spatial::get(ctx.snapshot(), id)
         .filter(|_| spatial::type_of(ctx.snapshot(), id).as_deref() == Some(LINK))
         .ok_or_else(|| Error::new(codes::LINK_UNREADABLE))?;
-    let recorded = types::text(&object.values, field::PATH).unwrap_or_default().to_owned();
+    let recorded = types::text(&object.values, field::PATH)
+        .unwrap_or_default()
+        .to_owned();
     let path = p.path.unwrap_or_else(|| recorded.clone());
     let (kind, hash, mesh) = read(ctx, &path)?;
     let changed = types::text(&object.values, field::HASH) != Some(hash.as_str());
     let txn = ctx.txn()?;
     if path != recorded {
         txn.modify(id, FieldPath::new("path"), Some(Value::String(path)))?;
-        txn.modify(id, FieldPath::new("kind"), Some(Value::String(kind.to_owned())))?;
+        txn.modify(
+            id,
+            FieldPath::new("kind"),
+            Some(Value::String(kind.to_owned())),
+        )?;
     }
     if changed {
         txn.modify(id, FieldPath::new("hash"), Some(Value::String(hash)))?;
