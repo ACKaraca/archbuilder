@@ -342,3 +342,28 @@ fn a_wall_legend_names_the_types_in_use() {
     assert!(rows[0].text.ends_with(" mm)"), "{}", rows[0].text);
     assert!(drawn.strokes.iter().any(|s| s.annotation == legend));
 }
+
+#[test]
+fn one_element_takes_its_own_color_in_one_view_and_loses_it_again() {
+    let env = Env::new();
+    let w = wall(&env, [0.0, 0.0], [4.0, 0.0]);
+    let view = spatial::objects(&env.snapshot(), PLAN_VIEW)[0].id;
+    let red = json!({"view": view.to_string(), "elements": [w.to_string()], "color": "#cc0000"});
+    env.run("archbuilder.view.override_elements", red).unwrap();
+    let count = || {
+        let snapshot = env.snapshot();
+        let object = spatial::get(&snapshot, view).unwrap();
+        archbuilder_model::graphics::read_elements(&object.values).len()
+    };
+    assert_eq!(count(), 1);
+    let none = json!({"view": view.to_string(), "clear": true});
+    env.run("archbuilder.view.override_elements", none).unwrap();
+    assert_eq!(count(), 0);
+    undo(&env);
+    assert_eq!(count(), 1);
+    let nothing = json!({"view": view.to_string(), "elements": [w.to_string()]});
+    assert!(
+        env.run("archbuilder.view.override_elements", nothing)
+            .is_err()
+    );
+}

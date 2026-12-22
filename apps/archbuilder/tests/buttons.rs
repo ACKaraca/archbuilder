@@ -218,3 +218,14 @@ fn a_decimal_comma_is_not_a_point_in_turkish() {
     // The bare number is a length along the direction of the pointer or refused, never (3, 5).
     assert!(walls.iter().all(|w| w.end != [3.0, 5.0]), "{walls:?}");
 }
+
+#[test]
+fn sizing_with_no_flow_says_why_and_what_to_do() {
+    let mut ui = Ui::new("size-nothing");
+    ui.line(archbuilder_commands::sizing::SYSTEM_SIZE);
+    assert!(
+        ui.labels().contains("none carries a flow"),
+        "{}",
+        ui.labels()
+    );
+}

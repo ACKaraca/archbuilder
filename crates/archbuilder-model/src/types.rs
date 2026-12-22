@@ -1100,6 +1100,8 @@ pub mod plan_view {
     pub const DEPENDENT: usize = 33;
     /// Whether the view is a drafting view, which draws no model; appended in schema 1.9.
     pub const DRAFTING: usize = 34;
+    /// The graphics of single elements in this view; appended in schema 1.10.
+    pub const ELEMENT_OVERRIDES: usize = 35;
 }
 
 /// Field positions of `archbuilder.annotation` (see [`crate::annotation::Annotation`]); the
@@ -3429,6 +3431,15 @@ fn plan_view_fields() -> Vec<FieldDecl> {
             .in_aspect("identity")
             .since_minor(9),
     );
+    let mut object = reference_to(ELEMENTS[0]);
+    object.targets = ELEMENTS
+        .iter()
+        .filter_map(|k| TypeKey::new(*k).ok())
+        .collect();
+    object.rule.on_delete = OnDelete::Clear;
+    object.rule.cardinality = Cardinality::Optional;
+    let object = FieldDecl::new("object", ValueType::Reference(object)).optional();
+    fields.push(overrides_field("element_overrides", object).since_minor(10));
     fields
 }
 
