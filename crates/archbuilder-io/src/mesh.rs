@@ -30,7 +30,7 @@ use archbuilder_model::insert::{self, Insert, Role};
 use archbuilder_model::material::Library;
 use archbuilder_model::types::{
     BEAM, BEAM_SYSTEM, CEILING, COLUMN, COMPONENT, DOOR, DORMER, ELEVATOR, FLOOR, FLOOR_EDGE,
-    FOUNDATION, RAILING, RAMP, REFERENCE_PLANE, ROOF, ROOF_EDGE, ROOF_EXTRUSION, ROOM,
+    FOUNDATION, RAILING, RAMP, REBAR, REFERENCE_PLANE, ROOF, ROOF_EDGE, ROOF_EXTRUSION, ROOM,
     SELECTION_SET, STAIR, TRUSS, WALL, WINDOW, WORK_PLANE,
 };
 use archbuilder_model::wall::Wall;
@@ -216,7 +216,8 @@ const MATERIALS: [(&str, [f32; 3], f32); 33] = [
 type Bodies = Vec<(Cow<'static, str>, Polyhedron)>;
 
 /// The kinds that have a body, in the order they are written.
-const BODY_KINDS: [&str; 22] = [
+const BODY_KINDS: [&str; 23] = [
+    REBAR,
     BEAM_SYSTEM,
     TRUSS,
     FOUNDATION,
@@ -509,7 +510,7 @@ fn bodies(snapshot: &Snapshot, key: &str, object: &Object) -> Result<Option<Bodi
                     .map(|s| ("family.component".into(), s.solid)),
             );
         }
-        COLUMN | BEAM | FOUNDATION | BEAM_SYSTEM | TRUSS => {
+        COLUMN | BEAM | FOUNDATION | BEAM_SYSTEM | TRUSS | REBAR => {
             use archbuilder_model::profile::Material;
             let Some(body) = archbuilder_model::structural::body(snapshot, object) else {
                 return Ok(None);
@@ -837,26 +838,52 @@ fn measure(scene: &MeshScene) -> (usize, [[f64; 3]; 2]) {
     (triangles, [lo, hi])
 }
 
-/// Everything of `snapshot` that has a shape, as one mesh in meters. An element whose body
-/// fails is left out.
+/// Each element of `snapshot` that has a shape, with its kind and the closed meshes of its
+/// parts in meters. An element whose body fails is left out.
 ///
 /// # Errors
 /// The mesh's limits.
-pub(crate) fn model_mesh(snapshot: &Snapshot, limits: &Limits) -> Result<TriMesh> {
-    let mut meshes = Vec::new();
+pub(crate) fn element_meshes(
+    snapshot: &Snapshot,
+    limits: &Limits,
+) -> Result<Vec<(std::sync::Arc<Object>, &'static str, Vec<TriMesh>)>> {
+    let mut out = Vec::new();
     for key in BODY_KINDS {
         for object in spatial::objects(snapshot, key) {
             if let Ok(Some(parts)) = bodies(snapshot, key, &object) {
-                for (_, solid) in parts {
-                    meshes.push(mesh_of(&solid, 1.0, limits)?);
-                }
+                let meshes = parts
+                    .into_iter()
+                    .map(|(_, solid)| mesh_of(&solid, 1.0, limits))
+                    .collect::<Result<Vec<_>>>()?;
+                out.push((object, static_key(key), meshes));
             }
         }
     }
     for object in spatial::objects(snapshot, types::FOREIGN_ELEMENT) {
-        meshes.extend(archbuilder_model::foreign::mesh(&object.values));
+        if let Some(mesh) = archbuilder_model::foreign::mesh(&object.values) {
+            out.push((object, types::FOREIGN_ELEMENT, vec![mesh]));
+        }
     }
-    join(&meshes.iter().collect::<Vec<_>>(), limits)
+    for object in spatial::objects(snapshot, types::LINK) {
+        if let Some(mesh) = archbuilder_model::link::placed(&object.values) {
+            out.push((object, types::LINK, vec![mesh]));
+        }
+    }
+    Ok(out)
+}
+
+/// Everything of `snapshot` that has a shape but its links, as one mesh in meters.
+///
+/// # Errors
+/// The mesh's limits.
+pub(crate) fn model_mesh(snapshot: &Snapshot, limits: &Limits) -> Result<TriMesh> {
+    let all = element_meshes(snapshot, limits)?;
+    let meshes: Vec<&TriMesh> = all
+        .iter()
+        .filter(|(_, key, _)| *key != types::LINK)
+        .flat_map(|(_, _, m)| m)
+        .collect();
+    join(&meshes, limits)
 }
 
 /// Writes the elements of `snapshot` as a mesh file.

@@ -48,6 +48,9 @@ pub const BEAM_SYSTEM: &str = "archbuilder.beam_system";
 /// A truss between two points.
 pub const TRUSS: &str = "archbuilder.truss";
 
+/// A set of reinforcing bars in a host.
+pub const REBAR: &str = "archbuilder.rebar";
+
 /// The type key of the plan view of a storey.
 pub const PLAN_VIEW: &str = "archbuilder.plan_view";
 
@@ -60,6 +63,20 @@ pub const VIEW_FILTER: &str = "archbuilder.view_filter";
 pub const VIEW_TEMPLATE: &str = "archbuilder.view_template";
 /// The colors and line weight of a category in every view (see [`crate::graphics`]).
 pub const OBJECT_STYLE: &str = "archbuilder.object_style";
+/// A revision of the drawing set.
+pub const REVISION: &str = "archbuilder.revision";
+
+/// Field positions of `archbuilder.revision`.
+pub mod revision {
+    /// The number or letter.
+    pub const NUMBER: usize = 0;
+    /// The date.
+    pub const DATE: usize = 1;
+    /// What changed.
+    pub const DESCRIPTION: usize = 2;
+    /// Whether it has been issued.
+    pub const ISSUED: usize = 3;
+}
 
 /// The type key of an annotation of a plan view's detail layer: a dimension, a text note or a tag,
 /// owned by the plan view (see [`crate::annotation`]).
@@ -78,6 +95,28 @@ pub const PUBLICATION: &str = "archbuilder.publication";
 
 /// The type key of a phase of work (see [`crate::phase`]), owned by the project.
 pub const PHASE: &str = "archbuilder.phase";
+/// The type key of a coordination issue, owned by the project.
+pub const ISSUE: &str = "archbuilder.issue";
+
+/// Field positions of [`ISSUE`].
+pub mod issue {
+    /// The title.
+    pub const NAME: usize = 0;
+    /// The note.
+    pub const NOTE: usize = 1;
+    /// `open` or `closed`.
+    pub const STATUS: usize = 2;
+    /// The element ids, separated by spaces.
+    pub const ELEMENTS: usize = 3;
+    /// The place.
+    pub const X: usize = 4;
+    /// The place.
+    pub const Y: usize = 5;
+    /// The place.
+    pub const Z: usize = 6;
+    /// The topic identifier of the BCF file it came from.
+    pub const GUID: usize = 7;
+}
 
 /// Field positions of [`PHASE`].
 pub mod phase {
@@ -245,7 +284,8 @@ pub const TYPE_KEYS: [&str; 6] = [
 
 /// The building elements: what is selected, copied, hidden, moved and deleted as an object of a
 /// storey (doors and windows through their wall). One list, so a new kind is added once.
-pub const ELEMENTS: [&str; 36] = [
+pub const ELEMENTS: [&str; 37] = [
+    REBAR,
     BEAM_SYSTEM,
     TRUSS,
     LINK,
@@ -286,7 +326,8 @@ pub const ELEMENTS: [&str; 36] = [
 
 /// The physical elements: the elements that carry project parameter values in their
 /// `parameters` field (every element but grids and reference planes).
-pub const PARAMETER_HOSTS: [&str; 30] = [
+pub const PARAMETER_HOSTS: [&str; 31] = [
+    REBAR,
     BEAM_SYSTEM,
     TRUSS,
     LINK,
@@ -329,7 +370,8 @@ pub fn is_datum(key: &str) -> bool {
 }
 
 /// The elements a storey owns directly.
-pub const STOREY_ELEMENTS: [&str; 21] = [
+pub const STOREY_ELEMENTS: [&str; 22] = [
+    REBAR,
     BEAM_SYSTEM,
     TRUSS,
     FOUNDATION,
@@ -369,7 +411,9 @@ pub fn is_storey_element(key: &str) -> bool {
 }
 
 /// Every type key of the model, from the root down.
-pub const KEYS: [&str; 75] = [
+pub const KEYS: [&str; 78] = [
+    REBAR,
+    ISSUE,
     SPACE,
     BEAM_SYSTEM,
     TRUSS,
@@ -426,6 +470,7 @@ pub const KEYS: [&str; 75] = [
     VIEW_FILTER,
     VIEW_TEMPLATE,
     OBJECT_STYLE,
+    REVISION,
     ANNOTATION,
     SELECTION_SET,
     FLOOR_EDGE,
@@ -1011,6 +1056,8 @@ pub mod plan_view {
     pub const PARENT: usize = 32;
     /// Whether the view follows the settings of its parent; appended in schema 1.8.
     pub const DEPENDENT: usize = 33;
+    /// Whether the view is a drafting view, which draws no model; appended in schema 1.9.
+    pub const DRAFTING: usize = 34;
 }
 
 /// Field positions of `archbuilder.annotation` (see [`crate::annotation::Annotation`]); the
@@ -1324,6 +1371,36 @@ pub mod truss {
     pub const WEB_SECTION: usize = 10;
     /// The field `pinned`.
     pub const PINNED: usize = 11;
+}
+
+/// Field positions of `archbuilder.rebar`.
+pub mod rebar {
+    /// The field `name`.
+    pub const NAME: usize = 0;
+    /// The field `host`.
+    pub const HOST: usize = 1;
+    /// The field `layout`.
+    pub const LAYOUT: usize = 2;
+    /// The field `diameter`.
+    pub const DIAMETER: usize = 3;
+    /// The field `cover`.
+    pub const COVER: usize = 4;
+    /// The field `spacing`.
+    pub const SPACING: usize = 5;
+    /// The field `end_spacing`.
+    pub const END_SPACING: usize = 6;
+    /// The field `end_length`.
+    pub const END_LENGTH: usize = 7;
+    /// The field `count_x`.
+    pub const COUNT_X: usize = 8;
+    /// The field `count_y`.
+    pub const COUNT_Y: usize = 9;
+    /// The field `grade`.
+    pub const GRADE: usize = 10;
+    /// The field `face`.
+    pub const FACE: usize = 11;
+    /// The field `pinned`.
+    pub const PINNED: usize = 12;
 }
 
 /// Field positions of `archbuilder.sheet`.
@@ -2386,11 +2463,13 @@ pub fn register(registry: &mut TypeRegistry) -> Result<()> {
         (FOUNDATION, crate::foundation::fields()),
         (BEAM_SYSTEM, crate::framing::beam_system_fields()),
         (TRUSS, crate::framing::truss_fields()),
+        (REBAR, crate::rebar::fields()),
         (FOREIGN_ELEMENT, foreign_element_fields()),
         (PLAN_VIEW, plan_view_fields()),
         (VIEW_FILTER, view_filter_fields()),
         (VIEW_TEMPLATE, view_template_fields()),
         (OBJECT_STYLE, object_style_fields()),
+        (REVISION, revision_fields()),
         (ANNOTATION, crate::annotation::fields()),
         (SHEET, sheet_fields()),
         (SHEET_VIEWPORT, sheet_viewport_fields()),
@@ -2403,6 +2482,7 @@ pub fn register(registry: &mut TypeRegistry) -> Result<()> {
         (SPACE, space_fields()),
         (SELECTION_SET, selection_set_fields()),
         (PHASE, phase_fields()),
+        (ISSUE, issue_fields()),
         (SCHEDULE, crate::schedule::fields()),
         (VARIABLE, crate::variable::fields()),
         (MATERIAL, crate::material::fields()),
@@ -3069,6 +3149,15 @@ fn view_template_fields() -> Vec<FieldDecl> {
     ]
 }
 
+fn revision_fields() -> Vec<FieldDecl> {
+    vec![
+        text_field("number", 16),
+        text_field("date", 10),
+        text_field("description", 256),
+        FieldDecl::new("issued", ValueType::Bool).optional(),
+    ]
+}
+
 fn object_style_fields() -> Vec<FieldDecl> {
     vec![
         text_field("category", 32),
@@ -3237,6 +3326,12 @@ fn plan_view_fields() -> Vec<FieldDecl> {
             .map(|c| flag(c.field(), c.shown_by_default()).since_minor(7)),
     );
     fields.extend(crop_fields(8));
+    fields.push(
+        FieldDecl::new("drafting", ValueType::Bool)
+            .optional()
+            .in_aspect("identity")
+            .since_minor(9),
+    );
     fields
 }
 
@@ -3827,6 +3922,20 @@ fn phase_ref(name: &str, fields: &[FieldDecl]) -> FieldDecl {
         .optional()
         .in_aspect("data")
         .since_minor(minor)
+}
+
+fn issue_fields() -> Vec<FieldDecl> {
+    let at = |name| length_field(name, Some(real(COORDINATE_RANGE))).optional();
+    vec![
+        name_field("identity"),
+        text_field("note", 16_384),
+        text_field("status", 8),
+        text_field("elements", 4096),
+        at("x"),
+        at("y"),
+        at("z"),
+        text_field("guid", 64),
+    ]
 }
 
 fn phase_fields() -> Vec<FieldDecl> {
@@ -4502,6 +4611,7 @@ pub fn pinned_slot(key: &str) -> Option<usize> {
         FOUNDATION => foundation::PINNED,
         BEAM_SYSTEM => beam_system::PINNED,
         TRUSS => truss::PINNED,
+        REBAR => rebar::PINNED,
         SEPARATION => separation::PINNED,
         TERRAIN => terrain::PINNED,
         PAD => pad::PINNED,

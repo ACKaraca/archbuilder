@@ -114,6 +114,16 @@ const REPEATED: [&str; 17] = [
     archbuilder_commands::site::PROPERTY_LINE_CREATE,
 ];
 
+/// The detail commands, whose points are clicked in the plan.
+const DETAILS: [&str; 6] = [
+    archbuilder_commands::revision::REVISION_CLOUD,
+    archbuilder_commands::detail::DETAIL_LINE,
+    archbuilder_commands::detail::DETAIL_REGION,
+    archbuilder_commands::detail::DETAIL_MASK,
+    archbuilder_commands::detail::DETAIL_INSULATION,
+    archbuilder_commands::detail::DETAIL_BREAK,
+];
+
 /// The commands whose button starts the datum tool: its points are clicked in the plan.
 const DATUM_COMMANDS: [&str; 3] = [
     archbuilder_commands::datum::GRID_CREATE,
@@ -1729,6 +1739,7 @@ impl Interaction for WallInteraction {
                     || habits::OPENS_PROPERTIES.contains(&text.trim())
                     || text.trim() == archbuilder_commands::structure::STOREY_DELETE
                     || REPEATED.contains(&text.trim())
+                    || DETAILS.contains(&text.trim())
                     || text.trim() == archbuilder_commands::curtain::CURTAIN_WALL
                     || text.trim() == STATISTICS
                     || text.trim() == archbuilder_commands::run::SYSTEM_CHECK
@@ -2710,6 +2721,14 @@ impl WallInteraction {
             return self.start_prompted(cx, command);
         }
         if let Some(command) = REPEATED
+            .into_iter()
+            .find(|c| *c == command)
+            .filter(|_| intent.params.is_empty())
+        {
+            self.stop_all();
+            return self.with_stairs(cx, |tool, env, run| tool.begin(env, run, command));
+        }
+        if let Some(command) = DETAILS
             .into_iter()
             .find(|c| *c == command)
             .filter(|_| intent.params.is_empty())

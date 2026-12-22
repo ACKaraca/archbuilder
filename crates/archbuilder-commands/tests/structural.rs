@@ -6,8 +6,9 @@ mod common;
 
 use arc_base::ObjectId;
 use arc_command::{Invocation, Invoker};
+use archbuilder_model::rebar;
 use archbuilder_model::structural::{self, Beam, Column};
-use archbuilder_model::types::{BEAM, COLUMN, SECTION_TYPE};
+use archbuilder_model::types::{BEAM, COLUMN, REBAR, SECTION_TYPE};
 use archbuilder_model::{quantity, spatial};
 use common::Env;
 use serde_json::{Value as Json, json};
@@ -335,6 +336,81 @@ fn beam_systems_and_trusses_regenerate_their_members() {
     ] {
         assert!(
             env.run("archbuilder.truss.create", bad.clone()).is_err(),
+            "{bad}"
+        );
+    }
+}
+
+#[test]
+fn a_beam_cage_matches_the_hand_calculation_follows_and_leaves_with_its_beam() {
+    let env = Env::new();
+    let beam = id(&run(
+        &env,
+        "archbuilder.beam.create",
+        json!({"start": [0.0, 0.0], "end": [5.0, 0.0], "section": "300x500"}),
+    )["member"]);
+    let made = run(
+        &env,
+        "archbuilder.rebar.cage",
+        json!({"hosts": [beam.to_string()]}),
+    );
+    let (long, ties) = (id(&made["members"][0]), id(&made["members"][1]));
+    let bars = |set| {
+        let s = env.snapshot();
+        rebar::bars(&s, &spatial::get(&s, set).unwrap())
+    };
+    // Six bars, 30 mm cover and 8 mm tie at each end.
+    assert_eq!(bars(long).len(), 6);
+    close(body(&env, long).length, 6.0 * (5.0 - 2.0 * 0.038));
+    let mass = body(&env, long).volume * rebar::DENSITY;
+    assert!((mass - 46.62).abs() < 0.05, "{mass}");
+    // Sides 232 and 432 mm, two 80 mm hooks, less three bends of 16 mm.
+    close(bars(ties)[0].length, 2.0 * (0.232 + 0.432) + 0.16 - 0.048);
+    let before = bars(ties).len();
+    run(
+        &env,
+        "archbuilder.property.set",
+        json!({"objects": [ties.to_string()], "field": "spacing", "value": 0.4}),
+    );
+    assert!(bars(ties).len() < before);
+    run(
+        &env,
+        "archbuilder.modify.move",
+        json!({"objects": [beam.to_string()], "displacement": [0.0, 7.0]}),
+    );
+    assert!((bars(long)[0].path[0].y - 7.0).abs() < 0.15);
+    let copy = run(
+        &env,
+        "archbuilder.modify.copy",
+        json!({"objects": [beam.to_string()], "displacement": [0.0, 3.0]}),
+    );
+    assert_eq!(copy["created"].as_array().unwrap().len(), 1);
+    let beam_copy = id(&copy["created"][0]);
+    assert_eq!(spatial::objects(&env.snapshot(), REBAR).len(), 4);
+    let delete = Invocation {
+        selection: vec![beam],
+        ..Invocation::new("archbuilder.object.delete", json!({}))
+    };
+    Invoker::new(&env.registry)
+        .invoke(&env.document, &env.session, delete)
+        .unwrap();
+    assert_eq!(spatial::objects(&env.snapshot(), REBAR).len(), 2);
+    // The sets travel with a paste into another document.
+    let content = archbuilder_commands::clip::capture(&env.snapshot(), &[beam_copy]).unwrap();
+    let other = Env::new();
+    let storey = spatial::lowest_storey(&other.snapshot()).unwrap().id;
+    run(
+        &other,
+        "archbuilder.clipboard.paste_to_storey",
+        json!({"content": content, "storey": storey.to_string()}),
+    );
+    assert_eq!(spatial::objects(&other.snapshot(), REBAR).len(), 2);
+    for bad in [
+        json!({"hosts": []}),
+        json!({"hosts": [beam_copy.to_string()], "cover": 0.2}),
+    ] {
+        assert!(
+            env.run("archbuilder.rebar.cage", bad.clone()).is_err(),
             "{bad}"
         );
     }

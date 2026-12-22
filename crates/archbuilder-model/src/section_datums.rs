@@ -310,7 +310,7 @@ pub fn plan_grids(
         .owner
         .and_then(|s| spatial::get(snapshot, s))
         .and_then(|s| s.header.owner);
-    let Some(building) = building else {
+    let Some(building) = building.filter(|_| !crate::crop::is_drafting(snapshot, view.id)) else {
         return out;
     };
     let crop = crate::crop::of(&view.values);

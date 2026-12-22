@@ -100,6 +100,8 @@ pub mod profile;
 pub mod quantity;
 pub mod railing;
 pub mod ramp;
+pub mod rebar;
+pub mod revision;
 pub mod roof;
 pub mod roof_edge;
 pub mod roof_extrusion;
@@ -243,6 +245,16 @@ pub mod defaults {
             (true, true) => format!("{of} Bağlı {n}"),
             (false, false) => format!("{of} Callout {n}"),
             (false, true) => format!("{of} Dependent {n}"),
+        }
+    }
+
+    /// The name of the drafting view numbered `n`.
+    #[must_use]
+    pub fn drafting(language: &str, n: usize) -> String {
+        if turkish(language) {
+            format!("Detay Çizimi {n}")
+        } else {
+            format!("Drafting {n}")
         }
     }
 
@@ -547,6 +559,16 @@ pub mod defaults {
             format!("Makas {n}")
         } else {
             format!("Truss {n}")
+        }
+    }
+
+    /// The name of the reinforcement set numbered `n` in `language`.
+    #[must_use]
+    pub fn rebar(language: &str, n: usize) -> String {
+        if turkish(language) {
+            format!("Donatı {n}")
+        } else {
+            format!("Rebar {n}")
         }
     }
 
