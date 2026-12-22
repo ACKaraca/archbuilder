@@ -7,6 +7,7 @@ use crate::schedule::{self, Cell, Schedule, Table};
 use crate::sheet::{self, Item, ItemKind};
 use crate::spatial;
 use crate::units::UnitSettings;
+use arc_base::ObjectId;
 use arc_doc::Snapshot;
 
 /// The most characters of a value on a sheet; longer text is cut.
@@ -354,6 +355,176 @@ pub fn free_place(
         }
     }
     best.2
+}
+
+/// The size of a north arrow's letter above it, of a scale bar's figures above it and of the
+/// parts of a title block row, in millimeters.
+const LETTER: f64 = 6.0;
+const REVISION: f64 = 6.0;
+/// The width of one character of a title under a drawing, in millimeters.
+const TITLE_CHAR: f64 = 2.5;
+/// Boxes that reach less than this into each other do not print over each other.
+const TOUCH: f64 = 0.5;
+
+/// What `view` draws: its width and height in meters of the view and its scale; `None` for a view
+/// that draws nothing.
+#[must_use]
+pub fn drawn(snapshot: &Snapshot, view: ObjectId) -> Option<([f64; 2], f64)> {
+    let object = spatial::get(snapshot, view)?;
+    let drawing = crate::drawing::view_drawing(snapshot, &object, &arc_base::Cancel::new())?;
+    let (lo, hi) = drawing.bounds()?;
+    (drawing.scale > 0.0).then(|| ([hi[0] - lo[0], hi[1] - lo[1]], drawing.scale))
+}
+
+/// The box a viewport takes with its title line: the drawing of `size` millimeters centered at
+/// `at`, and `title` characters under it from its left edge.
+#[must_use]
+pub fn viewport_box([w, h]: [f64; 2], [x, y]: [f64; 2], title: usize) -> [f64; 4] {
+    // A count of characters is small enough for the conversion to be exact.
+    #[expect(clippy::cast_precision_loss, reason = "a count of characters")]
+    let text = title as f64 * TITLE_CHAR;
+    let left = x - w / 2.0;
+    [
+        left,
+        y - h / 2.0 - UNDER,
+        left + w.max(20.0).max(text),
+        y + h / 2.0,
+    ]
+}
+
+/// The characters of the title line of a viewport.
+#[must_use]
+pub fn title_length(snapshot: &Snapshot, viewport: &sheet::Viewport) -> usize {
+    let name = if viewport.title.is_empty() {
+        spatial::get(snapshot, viewport.view)
+            .and_then(|o| crate::types::text(&o.values, 0).map(str::to_owned))
+            .unwrap_or_default()
+    } else {
+        viewport.title.clone()
+    };
+    // With the detail number and the space after it.
+    cut(&name).chars().count() + 3
+}
+
+/// The title block of a sheet with the revisions listed above it.
+#[must_use]
+pub fn title_area(snapshot: &Snapshot, sheet: ObjectId, paper: &sheet::Sheet) -> [f64; 4] {
+    let [x0, y0, x1, _] = frame(paper.width, paper.height);
+    // A count of revisions is small enough for the conversion to be exact.
+    #[expect(clippy::cast_precision_loss, reason = "a count of revisions")]
+    let rows = crate::revision::on_sheet(snapshot, sheet).len() as f64;
+    [
+        x1 - BLOCK_WIDTH.min(x1 - x0),
+        y0,
+        x1,
+        y0 + BLOCK_HEIGHT + rows * REVISION,
+    ]
+}
+
+/// The box of an item as it is printed: [`extent`], with the bar of a scale bar and the letter of
+/// a north arrow.
+#[must_use]
+pub fn item_box(snapshot: &Snapshot, item: &Item) -> [f64; 4] {
+    match item.kind {
+        ItemKind::NorthArrow => {
+            let [x0, y0, x1, y1] = extent(snapshot, item);
+            [x0, y0, x1, y1 + LETTER]
+        }
+        ItemKind::ScaleBar => {
+            let scale = item
+                .viewport
+                .and_then(|v| spatial::get(snapshot, v))
+                .and_then(|v| sheet::Viewport::from_values(&v.values))
+                .and_then(|v| crate::drawing::view_scale(snapshot, v.view));
+            let Some(scale) = scale else {
+                return extent(snapshot, item);
+            };
+            let length = if item.size > 0.0 {
+                item.size
+            } else {
+                sheet::round_length(scale)
+            };
+            let half = length * 500.0 / scale;
+            [
+                item.x - half - LETTER / 2.0,
+                item.y,
+                item.x + half + LETTER,
+                item.y + LETTER,
+            ]
+        }
+        _ => extent(snapshot, item),
+    }
+}
+
+/// Whether two boxes print over each other.
+#[must_use]
+pub fn overlap(a: &[f64; 4], b: &[f64; 4]) -> bool {
+    a[2].min(b[2]) - a[0].max(b[0]) > TOUCH && a[3].min(b[3]) - a[1].max(b[1]) > TOUCH
+}
+
+/// Whether a box reaches over the frame.
+#[must_use]
+pub fn over_frame([x0, y0, x1, y1]: [f64; 4], paper: &sheet::Sheet) -> bool {
+    let [a, b, c, d] = frame(paper.width, paper.height);
+    (a - x0).max(x1 - c).max(b - y0).max(y1 - d) > TOUCH
+}
+
+/// What is wrong with the layout of the drawing set, in words: sheets without content, views that
+/// draw nothing, and views, tables, symbols and title blocks that print over each other or over
+/// the frame.
+#[must_use]
+pub fn faults(snapshot: &Snapshot) -> Vec<String> {
+    let mut out = Vec::new();
+    for object in sheet::sheets(snapshot) {
+        let Some(paper) = sheet::Sheet::from_values(&object.values) else {
+            continue;
+        };
+        let number = &paper.number;
+        let mut boxes = vec![(
+            "the title block".to_owned(),
+            title_area(snapshot, object.id, &paper),
+        )];
+        let viewports = sheet::viewports(snapshot, object.id);
+        let items = sheet::items(snapshot, object.id);
+        if viewports.is_empty()
+            && !items
+                .iter()
+                .any(|(_, i)| matches!(i.kind, ItemKind::Schedule | ItemKind::SingleLine))
+        {
+            out.push(format!("{number}: an empty sheet"));
+        }
+        for placed in viewports {
+            let v = &placed.viewport;
+            let name = spatial::get(snapshot, v.view)
+                .and_then(|o| crate::types::text(&o.values, 0).map(str::to_owned))
+                .unwrap_or_default();
+            let Some(([w, h], scale)) = drawn(snapshot, v.view) else {
+                out.push(format!("{number}: {name} draws nothing"));
+                continue;
+            };
+            let size = [w * 1000.0 / scale, h * 1000.0 / scale];
+            boxes.push((
+                name,
+                viewport_box(size, [v.x, v.y], title_length(snapshot, v)),
+            ));
+        }
+        boxes.extend(
+            items
+                .iter()
+                .map(|(_, item)| (item.kind.name().to_owned(), item_box(snapshot, item))),
+        );
+        for (i, (name, area)) in boxes.iter().enumerate() {
+            if i > 0 && over_frame(*area, &paper) {
+                out.push(format!("{number}: {name} reaches over the frame"));
+            }
+            for (other, b) in boxes.iter().take(i) {
+                if overlap(area, b) {
+                    out.push(format!("{number}: {name} over {other}"));
+                }
+            }
+        }
+    }
+    out
 }
 
 /// The frame of a sheet `width` by `height`: min x, min y, max x, max y.

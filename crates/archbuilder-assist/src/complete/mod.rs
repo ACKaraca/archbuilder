@@ -12,6 +12,7 @@ mod read;
 pub mod services;
 pub mod site;
 pub mod structure;
+pub mod tidy;
 
 pub(crate) use structure::BEARING;
 

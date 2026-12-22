@@ -1,7 +1,13 @@
 //! Where devices stand in a room and how a run gets from one point to another.
 
-use super::super::read::{Area, Level, P, dist};
+use std::cmp::Reverse;
+use std::collections::{BinaryHeap, HashMap};
+
+use super::super::read::{Area, Level, P, dist, inside};
 use crate::plan::Use;
+
+/// A cell of the search grid and the direction it was entered in.
+type Node = ([i32; 2], usize);
 
 /// A place and a turn for a component.
 #[derive(Clone, Copy)]
@@ -16,6 +22,7 @@ pub(super) fn footprint(family: &str) -> [f64; 2] {
         "supply_diffuser" | "return_grille" | "luminaire" => [0.6, 0.6],
         "radiator" => [1.0, 0.1],
         "panel_board" => [0.5, 0.15],
+        "boiler" => [0.6, 0.45],
         _ => [0.08, 0.04],
     }
 }
@@ -24,6 +31,8 @@ pub(super) fn footprint(family: &str) -> [f64; 2] {
 pub(super) struct Obstacles {
     /// The middle and half sizes of each column.
     pub columns: Vec<(P, [f64; 2])>,
+    /// Where no run goes: elevators, stairs and, while a dwelling is piped, the other dwellings.
+    pub closed: Vec<Vec<P>>,
 }
 
 impl Obstacles {
@@ -31,12 +40,23 @@ impl Obstacles {
     pub(super) fn without(&self, p: P) -> Self {
         let columns = self.columns.iter().copied();
         Self {
+            closed: self.closed.clone(),
             columns: columns
                 .filter(|(c, half)| {
                     (p[0] - c[0]).abs() >= half[0] || (p[1] - c[1]).abs() >= half[1]
                 })
                 .collect(),
         }
+    }
+
+    /// Whether `p` is in, or within `by` of, what is closed to runs.
+    pub(super) fn near_closed(&self, p: P, by: f64) -> bool {
+        let around = [[0.0, 0.0], [by, 0.0], [-by, 0.0], [0.0, by], [0.0, -by]];
+        around.iter().any(|d| {
+            self.closed
+                .iter()
+                .any(|c| inside(c, [p[0] + d[0], p[1] + d[1]]))
+        })
     }
 
     /// Whether something of radius `r` at `p` would be in a column.
@@ -61,19 +81,24 @@ impl Obstacles {
             let p = [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t];
             // Runs may start and end at a column face; only crossing one counts.
             let ends = dist(p, a) < 0.05 || dist(p, b) < 0.05;
-            (ends || !self.hits(p, 0.02))
-                // No run leaves the building.
-                && level.covers(p)
-                && (!(0.8..2.2).contains(&z)
-                    || level.walls.iter().all(|w| {
-                        let (along, across) = w.project(p);
-                        across > w.thickness / 2.0 + 0.1
-                            || !w
-                                .holes
-                                .iter()
-                                .any(|h| h.window && along > h.from && along < h.to)
-                    }))
+            (ends || !self.hits(p, 0.02)) && self.open(level, p, z)
         })
+    }
+
+    /// Whether a run at height `z` may pass `p`, columns aside: inside the building, out of what
+    /// is closed to it and not in front of a window.
+    fn open(&self, level: &Level, p: P, z: f64) -> bool {
+        level.covers(p)
+            && !self.closed.iter().any(|c| inside(c, p))
+            && (!(0.8..2.2).contains(&z)
+                || level.walls.iter().all(|w| {
+                    let (along, across) = w.project(p);
+                    across > w.thickness / 2.0 + 0.1
+                        || !w
+                            .holes
+                            .iter()
+                            .any(|h| h.window && along > h.from && along < h.to)
+                }))
     }
 
     /// A path at height `z` of straight pieces along the axes from `a` to `b`.
@@ -87,28 +112,63 @@ impl Obstacles {
             tries.push(vec![a, [a[0] + step, a[1]], [a[0] + step, b[1]], b]);
             tries.push(vec![a, [a[0], a[1] + step], [b[0], a[1] + step], b]);
         }
-        let free = |path: &Vec<P>| path.windows(2).all(|p| self.clear(level, p[0], p[1], z));
-        tries.into_iter().find(free).or_else(|| {
-            // Round the empty corner of a winged plan, along its corridors.
-            let mains = Main::of(level);
-            let line = |axis| {
-                mains
-                    .iter()
-                    .filter(move |m| m.axis == axis)
-                    .map(|m| m.middle)
-            };
-            let along_x = line(0).map(|y| vec![a, [a[0], y], [b[0], y], b]);
-            let along_y = line(1).map(|x| vec![a, [x, a[1]], [x, b[1]], b]);
-            let bends = line(0).flat_map(|y| {
-                line(1).flat_map(move |x| {
-                    [
-                        vec![a, [a[0], y], [x, y], [x, b[1]], b],
-                        vec![a, [x, a[1]], [x, y], [b[0], y], b],
-                    ]
-                })
-            });
-            along_x.chain(along_y).chain(bends).find(free)
-        })
+        tries
+            .into_iter()
+            .find(|path| path.windows(2).all(|p| self.clear(level, p[0], p[1], z)))
+            .or_else(|| self.search(level, a, b, z))
+    }
+
+    /// The shortest way with few turns on a grid through `a`, for what no simple shape reaches.
+    fn search(&self, level: &Level, a: P, b: P, z: f64) -> Option<Vec<P>> {
+        const STEP: f64 = 0.2;
+        const MOVES: [[i32; 2]; 4] = [[1, 0], [0, 1], [-1, 0], [0, -1]];
+        let at = |c: [i32; 2]| [a[0] + f64::from(c[0]) * STEP, a[1] + f64::from(c[1]) * STEP];
+        // The cost and where from, by cell and direction.
+        let mut seen: HashMap<Node, (u32, Option<Node>)> = HashMap::new();
+        let mut queue = BinaryHeap::new();
+        for d in 0..4 {
+            seen.insert(([0, 0], d), (0, None));
+            queue.push(Reverse((0, [0, 0], d)));
+        }
+        while let Some(Reverse((cost, cell, dir))) = queue.pop() {
+            let p = at(cell);
+            if (p[0] - b[0]).abs() < STEP && (p[1] - b[1]).abs() < STEP {
+                let corner = [b[0], p[1]];
+                if self.clear(level, p, corner, z) && self.clear(level, corner, b, z) {
+                    let mut cells = vec![(cell, dir)];
+                    while let Some((_, Some(from))) = cells.last().and_then(|c| seen.get(c)) {
+                        cells.push(*from);
+                    }
+                    let mut path = vec![a];
+                    // Only where it turns.
+                    path.extend(
+                        cells
+                            .windows(2)
+                            .rev()
+                            .filter(|w| w[0].1 != w[1].1)
+                            .map(|w| at(w[1].0)),
+                    );
+                    path.extend([p, corner, b]);
+                    return Some(path);
+                }
+            }
+            if seen.get(&(cell, dir)).is_some_and(|s| s.0 < cost) || seen.len() > 400_000 {
+                continue;
+            }
+            for (d, m) in MOVES.iter().enumerate() {
+                let next = [cell[0] + m[0], cell[1] + m[1]];
+                let q = at(next);
+                if d == (dir + 2) % 4 || self.hits(q, 0.05) || !self.open(level, q, z) {
+                    continue;
+                }
+                let total = cost + if d == dir { 2 } else { 7 };
+                if seen.get(&(next, d)).is_none_or(|s| total < s.0) {
+                    seen.insert((next, d), (total, Some((cell, dir))));
+                    queue.push(Reverse((total, next, d)));
+                }
+            }
+        }
+        None
     }
 }
 
@@ -146,10 +206,11 @@ pub(super) fn wall_side(level: &Level, near: P, obstacles: &Obstacles) -> Option
                     let apart = dist(p, near);
                     if found.is_none_or(|f| apart < f.0)
                         && !obstacles.hits(p, 0.25)
-                        && level
-                            .rooms
-                            .iter()
-                            .any(|r| r.use_ != Use::Corridor && r.contains(p))
+                        && level.rooms.iter().any(|r| {
+                            !matches!(r.use_, Use::Corridor | Use::Stair | Use::Elevator)
+                                && r.contains(p)
+                        })
+                        && !obstacles.near_closed(p, 0.3)
                     {
                         found = Some((apart, p));
                     }

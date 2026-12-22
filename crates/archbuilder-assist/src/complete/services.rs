@@ -27,6 +27,8 @@ const WET_REACH: f64 = 3.5;
 const HEAT_REACH: f64 = 9.0;
 /// How far a shaft may be from the middle of a corridor wing before the wing gets its own riser.
 const WING_REACH: f64 = 60.0;
+/// How far a riser stays from the inside of an elevator shaft or a stair, past its wall.
+const RISER_CLEAR: f64 = 0.3;
 /// The most devices on a circuit of lights and of sockets.
 const LIGHTS: usize = 12;
 const SOCKETS: usize = 8;
@@ -49,21 +51,23 @@ pub fn complete(scene: &Scene<'_>) -> Result<Completion> {
     let mut reports = Vec::new();
     for (index, block) in blocks.iter().enumerate() {
         let mut job = Job::new(&mut plan, block, index);
-        let air = job.wants_air();
-        job.plumbing();
-        if air {
+        if job.wants_air() {
+            job.plumbing(&mut []);
             job.air();
         } else {
-            job.radiators();
+            let mut sources = job.boilers();
+            job.plumbing(&mut sources);
+            job.radiators(&sources);
         }
         job.electricity();
         let count = |key: &str| job.counts.get(key).copied().unwrap_or(0);
         reports.push(json!({
-            "climate": if air { "supply_and_exhaust_air" } else { "radiators" },
+            "climate": if job.wants_air() { "supply_and_exhaust_air" } else { "radiators" },
             "risers": count("riser"),
             "pipes": count("pipe"),
             "ducts": count("duct"),
             "radiators": count("radiator"),
+            "boilers": count("boiler"),
             "air_terminals": count("terminal"),
             "luminaires": count("luminaire"),
             "switches": count("light_switch"),
@@ -157,6 +161,30 @@ struct Stack {
     top: f64,
     /// The branches that end on it so far.
     branches: usize,
+    /// The lowest storey a branch leaves it on.
+    low: usize,
+}
+
+impl Stack {
+    fn new(at: P) -> Self {
+        Self {
+            at,
+            top: 0.0,
+            branches: 0,
+            low: usize::MAX,
+        }
+    }
+}
+
+/// The boiler of a dwelling, or of a building that is heated as one.
+struct Source {
+    level: usize,
+    unit: Option<String>,
+    /// The connectors on its top: heating flow and return, cold water in and hot water out.
+    at: [P; 4],
+    top: f64,
+    /// What hot water fixtures branch from.
+    hot: Stack,
 }
 
 impl<'p, 'a> Job<'p, 'a> {
@@ -166,6 +194,19 @@ impl<'p, 'a> Job<'p, 'a> {
             .levels
             .iter()
             .map(|level| Obstacles {
+                closed: level
+                    .voids
+                    .iter()
+                    .filter(|v| matches!(v.0, Use::Elevator | Use::Stair))
+                    .map(|v| v.1.clone())
+                    .chain(
+                        level
+                            .rooms
+                            .iter()
+                            .filter(|r| matches!(r.use_, Use::Elevator | Use::Stair))
+                            .map(|r| r.polygon.clone()),
+                    )
+                    .collect(),
                 columns: spatial::children(snapshot, types::COLUMN, level.id)
                     .iter()
                     .filter(|o| !phase::is_demolished(snapshot, o.id))
@@ -393,20 +434,31 @@ impl<'p, 'a> Job<'p, 'a> {
     /// A stack at `at`, or just beside it, that no column of any storey and no other stack is in
     /// the way of.
     fn upright(&mut self, at: P) -> Stack {
-        let free = [0.0, 0.2, -0.2, 0.4, -0.4, 0.6, -0.6]
-            .iter()
-            .flat_map(|d| [[at[0] + d, at[1]], [at[0], at[1] + d]])
+        let free = (0..=12)
+            .flat_map(|n| {
+                let d = f64::from(n) * 0.2;
+                [
+                    [d, 0.0],
+                    [-d, 0.0],
+                    [0.0, d],
+                    [0.0, -d],
+                    [d, d],
+                    [-d, -d],
+                    [d, -d],
+                    [-d, d],
+                ]
+                .map(|v| [at[0] + v[0], at[1] + v[1]])
+            })
             .find(|p| {
-                !self.obstacles.iter().any(|o| o.hits(*p, 0.1))
+                !self
+                    .obstacles
+                    .iter()
+                    .any(|o| o.hits(*p, 0.1) || o.near_closed(*p, RISER_CLEAR))
                     && !self.stacks.iter().any(|s| dist(*s, *p) < 0.11)
             });
         let at = free.unwrap_or(at);
         self.stacks.push(at);
-        Stack {
-            at,
-            top: 0.0,
-            branches: 0,
-        }
+        Stack::new(at)
     }
 
     /// The stack that serves `near`: one within reach, else a new one in a shaft, else at the
@@ -448,11 +500,7 @@ impl<'p, 'a> Job<'p, 'a> {
         });
         // Each system has its own place beside the others.
         at[0] += aside;
-        stacks.push(Stack {
-            at,
-            top: 0.0,
-            branches: 0,
-        });
+        stacks.push(Stack::new(at));
         stacks.len() - 1
     }
 
@@ -542,6 +590,7 @@ impl<'p, 'a> Job<'p, 'a> {
         let mut path = lead.to_vec();
         path.extend(way.iter().map(|p| [p[0], p[1], z]));
         stack.branches += 1;
+        stack.low = stack.low.min(level);
         let ground = self.block.levels.first().map_or(0.0, |g| g.elevation);
         stack.top = stack.top.max(l.elevation - ground + z);
         self.run(level, &path, size, system, None);
@@ -571,9 +620,139 @@ impl<'p, 'a> Job<'p, 'a> {
                 self.index + 1,
                 self.counts.get("riser").copied().unwrap_or(0)
             );
-            let path = [[s.at[0], s.at[1], bottom], [s.at[0], s.at[1], top]];
+            let path = self.shaft_path(s, bottom, top);
             self.run(0, &path, size, system, Some(name));
         }
+    }
+
+    /// A riser from the top down. Below the storeys it serves it goes over, under the ceiling,
+    /// to a wall of each storey it would stand free in.
+    fn shaft_path(&self, stack: &Stack, bottom: f64, top: f64) -> Vec<[f64; 3]> {
+        let mut at = stack.at;
+        let mut path = vec![[at[0], at[1], top]];
+        let ground = self.block.levels.first().map_or(0.0, |g| g.elevation);
+        let below = stack.low.min(self.block.levels.len());
+        for (k, level) in self.block.levels.iter().enumerate().take(below).rev() {
+            let shaft = level
+                .voids
+                .iter()
+                .any(|v| v.0 == Use::Services && read::inside(&v.1, at));
+            if shaft || level.wall_gap(at) < 0.35 {
+                continue;
+            }
+            let Some(to) = self
+                .obstacles
+                .get(k)
+                .and_then(|o| route::wall_side(level, at, o))
+            else {
+                continue;
+            };
+            let z = level.elevation - ground + level.height - 0.25;
+            path.extend([[at[0], at[1], z], [to[0], at[1], z], [to[0], to[1], z]]);
+            at = to;
+        }
+        path.push([at[0], at[1], bottom]);
+        path.reverse();
+        path
+    }
+
+    /// Keeps runs out of the dwellings that are not `unit`, until `open` is called.
+    fn confine(&mut self, level: usize, unit: Option<&str>) -> usize {
+        let Some((o, l)) = self
+            .obstacles
+            .get_mut(level)
+            .zip(self.block.levels.get(level))
+        else {
+            return 0;
+        };
+        let before = o.closed.len();
+        if unit.is_some() {
+            o.closed.extend(
+                l.rooms
+                    .iter()
+                    .filter(|r| r.unit.is_some() && r.unit.as_deref() != unit)
+                    .map(|r| r.polygon.clone()),
+            );
+        }
+        before
+    }
+
+    fn open(&mut self, level: usize, before: usize) {
+        if let Some(o) = self.obstacles.get_mut(level) {
+            o.closed.truncate(before);
+        }
+    }
+
+    /// A boiler in the kitchen or a store of each dwelling; a building that is not one to live in
+    /// has one in its technical room.
+    fn boilers(&mut self) -> Vec<Source> {
+        if self.has_family(&["boiler", "radiator", "supply_diffuser"]) {
+            return Vec::new();
+        }
+        let dwelling = self.block.dwelling();
+        let uses: &[Use] = if dwelling {
+            &[
+                Use::Kitchen,
+                Use::Storage,
+                Use::Services,
+                Use::Hall,
+                Use::Shop,
+                Use::Corridor,
+                Use::Living,
+            ]
+        } else {
+            &[
+                Use::Services,
+                Use::Storage,
+                Use::Corridor,
+                Use::Hall,
+                Use::Lobby,
+                // A sketch of a few rooms has none of these.
+                Use::Living,
+            ]
+        };
+        let mut units: BTreeSet<Option<&str>> = self
+            .rooms()
+            .filter(|r| r.use_.is_habitable())
+            .map(|r| r.unit.as_deref().filter(|_| dwelling))
+            .collect();
+        // Common rooms beside dwellings are not heated by one of them.
+        if units.len() > 1 {
+            units.remove(&None);
+        }
+        let mut sources = Vec::new();
+        for unit in units {
+            let found = uses.iter().find_map(|u| {
+                self.block.levels.iter().enumerate().find_map(|(k, level)| {
+                    let o = self.obstacles.get(k)?;
+                    level
+                        .rooms
+                        .iter()
+                        .filter(|r| r.use_ == *u && (unit.is_none() || r.unit.as_deref() == unit))
+                        .find_map(|r| {
+                            let spots = route::wall_spots(level, r, o, 0.45, 0.6);
+                            spots.first().map(|s| (k, *s))
+                        })
+                })
+            });
+            let Some((k, spot)) = found else {
+                self.add("unconnected", 1);
+                continue;
+            };
+            self.component("boiler", k, spot, 1.2);
+            let (sin, cos) = spot.turn.sin_cos();
+            let at =
+                [-0.15, 0.15, -0.06, 0.06].map(|x| [spot.at[0] + cos * x, spot.at[1] + sin * x]);
+            self.stacks.extend(at);
+            sources.push(Source {
+                level: k,
+                unit: unit.map(str::to_owned),
+                at,
+                top: 1.2 + 0.85,
+                hot: Stack::new(at[3]),
+            });
+        }
+        sources
     }
 
     /// The pipe connectors of the sanitary objects, and the wet groups they form.
@@ -586,7 +765,8 @@ impl<'p, 'a> Job<'p, 'a> {
         // The places of the wet groups, shared by the three services.
         let mut places: Vec<Stack> = Vec::new();
         let mut fixtures = Vec::new();
-        for (k, id, _) in standing {
+        // A boiler takes and gives water, but is piped from its own side.
+        for (k, id, _) in standing.iter().filter(|c| c.2 != "boiler") {
             let Some(list) = connectors.get(id) else {
                 continue;
             };
@@ -607,7 +787,11 @@ impl<'p, 'a> Job<'p, 'a> {
     }
 
     /// Cold and hot water and waste water for every sanitary object that stands.
-    fn plumbing(&mut self) {
+    #[allow(
+        clippy::too_many_lines,
+        reason = "one service, read from top to bottom"
+    )]
+    fn plumbing(&mut self, sources: &mut [Source]) {
         let snapshot = self.plan.scene.snapshot;
         // The connectors of the sanitary objects, by storey.
         let connectors: BTreeMap<ObjectId, _> = network::equipment(snapshot)
@@ -672,6 +856,10 @@ impl<'p, 'a> Job<'p, 'a> {
         for (i, &(class, diameter, z, aside, label)) in services.iter().enumerate() {
             let mine: Vec<_> = fixtures.iter().filter(|f| f.0 == i).collect();
             if mine.is_empty() {
+                // A boiler with no water to take stays open.
+                if class != "soil" {
+                    self.add("unconnected", sources.len());
+                }
                 continue;
             }
             let system = self.system(class);
@@ -680,9 +868,38 @@ impl<'p, 'a> Job<'p, 'a> {
                 .map(|p| self.upright([p.at[0] + aside, p.at[1]]))
                 .collect();
             for &&(_, k, lead, place) in &mine {
+                // Hot water of a dwelling comes from its boiler.
+                let own = sources
+                    .iter_mut()
+                    .find(|s| class == "hot_water" && self.serves(s, k, [lead[1][0], lead[1][1]]));
+                if let Some(source) = own {
+                    let mut hot =
+                        vec![std::mem::replace(&mut source.hot, Stack::new(source.at[3]))];
+                    let before = self.confine(k, source.unit.as_deref());
+                    let (lead, _) = self.around(k, &lead, &hot, 0, z);
+                    self.branch(k, &lead, &mut hot[0], z, Size::Pipe(diameter), &system);
+                    self.open(k, before);
+                    source.hot = hot.remove(0);
+                    continue;
+                }
                 let (lead, place) = self.around(k, &lead, &stacks, place, z);
                 if let Some(stack) = stacks.get_mut(place) {
                     self.branch(k, &lead, stack, z, Size::Pipe(diameter.min(0.05)), &system);
+                }
+            }
+            for source in sources.iter_mut() {
+                let k = source.level;
+                if class == "cold_water" {
+                    let [x, y] = source.at[2];
+                    let lead = [[x, y, source.top], [x, y, z]];
+                    let place = nearest(&stacks, [x, y]);
+                    if let Some(stack) = stacks.get_mut(place) {
+                        self.branch(k, &lead, stack, z, Size::Pipe(diameter), &system);
+                    }
+                } else if class == "hot_water" && source.hot.branches > 0 {
+                    let [x, y] = source.at[3];
+                    let path = [[x, y, z], [x, y, source.top]];
+                    self.run(k, &path, Size::Pipe(diameter), &system, None);
                 }
             }
             // Waste water has its vent through the roof.
@@ -704,98 +921,154 @@ impl<'p, 'a> Job<'p, 'a> {
         }
     }
 
-    /// A radiator under each window of a heated room, with flow and return to a riser.
-    fn radiators(&mut self) {
+    /// Whether the boiler is the one of the point on the storey.
+    fn serves(&self, source: &Source, level: usize, at: P) -> bool {
+        source.unit.is_none()
+            || self.block.levels.get(level).is_some_and(|l| {
+                l.rooms
+                    .iter()
+                    .any(|r| r.unit == source.unit && r.contains(at))
+            })
+    }
+
+    /// A radiator under each window of a heated room, or else at its facade, with flow and
+    /// return to the boiler, over risers where that stands on another storey.
+    #[allow(
+        clippy::too_many_lines,
+        reason = "one service, read from top to bottom"
+    )]
+    fn radiators(&mut self, sources: &[Source]) {
         if self.has_family(&["radiator", "supply_diffuser"]) {
             return;
         }
-        let mut places: Vec<Stack> = Vec::new();
         let mut placed: Vec<(usize, Spot, usize)> = Vec::new();
+        let mut unheated = 0;
         for (k, level) in self.block.levels.iter().enumerate() {
+            let Some(o) = self.obstacles.get(k) else {
+                continue;
+            };
             for room in &level.rooms {
                 if !(room.use_.is_habitable() || matches!(room.use_, Use::Bath | Use::Kitchen)) {
                     continue;
                 }
                 let mut spots = route::under_windows(level, room);
-                if let (Use::Shop, Some(obstacles)) = (room.use_, self.obstacles.get(k)) {
-                    spots = inner_radiators(level, room, obstacles, spots.len());
+                if room.use_ == Use::Shop {
+                    spots = inner_radiators(level, room, o, spots.len());
+                }
+                spots.retain(|s| !o.hits(s.at, 0.62));
+                if spots.is_empty() {
+                    spots.extend(by_facade(level, room, o));
                 }
                 for spot in spots {
-                    if self.obstacles.get(k).is_some_and(|o| o.hits(spot.at, 0.62)) {
-                        continue;
+                    let unit = room.unit.as_deref();
+                    let source = sources
+                        .iter()
+                        .position(|s| s.unit.is_none() || s.unit.as_deref() == unit);
+                    match source {
+                        Some(i) => placed.push((k, spot, i)),
+                        None if unit.is_some() => unheated += 1,
+                        None => {}
                     }
-                    let place = self.stack(&mut places, k, spot.at, HEAT_REACH, 0.0);
-                    placed.push((k, spot, place));
                 }
             }
         }
+        self.add("unconnected", unheated);
         if placed.is_empty() {
             return;
         }
         for (_, spot, _) in &placed {
             let (sin, cos) = spot.turn.sin_cos();
-            for out in [0.52, 0.56] {
+            for out in [0.56, 0.66] {
                 self.stacks
                     .push([spot.at[0] - cos * out, spot.at[1] - sin * out]);
             }
         }
         let supply = self.system("heating_supply");
         let back = self.system("heating_return");
-        let mut beside = |aside: f64| -> Vec<Stack> {
-            places
-                .iter()
-                .map(|p| self.upright([p.at[0] + aside, p.at[1] - 0.12]))
-                .collect()
-        };
-        let (mut flows, mut returns) = (beside(-0.12), beside(0.12));
-        for (k, spot, place) in placed {
-            // The connectors are at the left end, at a quarter and three quarters of the height.
-            let (sin, cos) = spot.turn.sin_cos();
-            let end = [spot.at[0] - cos * 0.5, spot.at[1] - sin * 0.5];
-            let lead = |z: f64, out: f64, height: f64| {
-                let beyond = [end[0] - cos * out, end[1] - sin * out];
-                [
-                    [end[0], end[1], z],
-                    [beyond[0], beyond[1], z],
-                    [beyond[0], beyond[1], height],
-                ]
-            };
-            let both = [lead(0.6, 0.06, 0.1), lead(0.3, 0.02, 0.01)];
-            let reachable = both.iter().zip([&flows, &returns]).all(|(lead, stacks)| {
-                stacks
-                    .get(place)
-                    .is_some_and(|s| self.way(k, lead, s.at, lead[2][2]).is_some())
-            });
-            if !reachable {
-                self.add("unconnected", 1);
+        let systems = [&supply, &back];
+        let labels = [
+            ["Riser heating flow", "Kolon ısıtma gidiş"],
+            ["Riser heating return", "Kolon ısıtma dönüş"],
+        ];
+        for (i, source) in sources.iter().enumerate() {
+            let mine: Vec<_> = placed.iter().filter(|p| p.2 == i).collect();
+            if mine.is_empty() {
                 continue;
             }
-            self.component("radiator", k, spot, 0.15);
-            for (lead, stacks, system) in [
-                (both[0], &mut flows, &supply),
-                (both[1], &mut returns, &back),
-            ] {
-                if let Some(stack) = stacks.get_mut(place) {
-                    self.branch(k, &lead, stack, lead[2][2], Size::Pipe(0.015), system);
+            let mut drops = [Stack::new(source.at[0]), Stack::new(source.at[1])];
+            let mut risers: Option<[Stack; 2]> = None;
+            for &&(k, spot, _) in &mine {
+                // The connectors are at the left end, at a quarter and three quarters of the
+                // height.
+                let (sin, cos) = spot.turn.sin_cos();
+                let end = [spot.at[0] - cos * 0.5, spot.at[1] - sin * 0.5];
+                // Flow and return come 0.1 m apart, so that a plan shows both.
+                let lead = |z: f64, out: f64, height: f64| {
+                    let beyond = [end[0] - cos * out, end[1] - sin * out];
+                    [
+                        [end[0], end[1], z],
+                        [beyond[0], beyond[1], z],
+                        [beyond[0], beyond[1], height],
+                    ]
+                };
+                let both = [lead(0.6, 0.16, 0.1), lead(0.3, 0.06, 0.01)];
+                if k != source.level && risers.is_none() {
+                    risers = Some([source.at[0], source.at[1]].map(|p| {
+                        let mut found = Vec::new();
+                        self.stack(&mut found, source.level, p, HEAT_REACH, 0.0);
+                        self.upright(found[0].at)
+                    }));
+                }
+                let stacks = match (&mut risers, k != source.level) {
+                    (Some(r), true) => r,
+                    _ => &mut drops,
+                };
+                let before = self.confine(k, source.unit.as_deref());
+                let reachable = both
+                    .iter()
+                    .zip(stacks.iter())
+                    .all(|(lead, s)| self.way(k, lead, s.at, lead[2][2]).is_some());
+                if reachable {
+                    self.component("radiator", k, spot, 0.15);
+                    for ((lead, stack), system) in both.iter().zip(stacks).zip(systems) {
+                        self.branch(k, lead, stack, lead[2][2], Size::Pipe(0.015), system);
+                    }
+                } else {
+                    self.add("unconnected", 1);
+                }
+                self.open(k, before);
+            }
+            let k = source.level;
+            let before = self.confine(k, source.unit.as_deref());
+            if let Some(risers) = &mut risers {
+                for (n, (riser, system)) in risers.iter_mut().zip(systems).enumerate() {
+                    let [x, y] = source.at[n];
+                    let z = [0.1, 0.01][n];
+                    // It takes off from the drop, for a connector holds one pipe.
+                    self.branch(
+                        k,
+                        &[[x, y, z + 0.05]],
+                        riser,
+                        z + 0.05,
+                        Size::Pipe(0.028),
+                        system,
+                    );
+                    drops[n].branches += 1;
                 }
             }
+            for (n, (drop, system)) in drops.iter().zip(systems).enumerate() {
+                if drop.branches > 0 {
+                    let [x, y] = drop.at;
+                    let path = [[x, y, [0.1, 0.01][n]], [x, y, source.top]];
+                    self.run(k, &path, Size::Pipe(0.022), system, None);
+                }
+            }
+            self.open(k, before);
+            for (n, riser) in risers.iter().flatten().enumerate() {
+                let stack = std::slice::from_ref(riser);
+                self.risers(stack, -0.6, None, Size::Pipe(0.028), systems[n], labels[n]);
+            }
         }
-        self.risers(
-            &flows,
-            -0.6,
-            None,
-            Size::Pipe(0.028),
-            &supply,
-            ["Riser heating flow", "Kolon ısıtma gidiş"],
-        );
-        self.risers(
-            &returns,
-            -0.6,
-            None,
-            Size::Pipe(0.028),
-            &back,
-            ["Riser heating return", "Kolon ısıtma dönüş"],
-        );
     }
 
     /// The air risers that a main joins, up to the height of the highest.
@@ -812,9 +1085,10 @@ impl<'p, 'a> Job<'p, 'a> {
                 (systems[1], ["Riser exhaust air", "Kolon egzoz havası"])
             };
             let stack = [Stack {
-                at: risers[place][side],
                 top,
                 branches: 1,
+                low: 0,
+                ..Stack::new(risers[place][side])
             }];
             self.risers(&stack, 0.0, None, Size::Main(0.3, 0.3), system, label);
         }
@@ -1048,18 +1322,44 @@ impl<'p, 'a> Job<'p, 'a> {
         }
     }
 
+    #[allow(
+        clippy::too_many_lines,
+        reason = "one service, read from top to bottom"
+    )]
     fn unit(&mut self, k: usize, level: &Level, rooms: &[&Area], mark: String) {
         let Some(obstacles) = self.obstacles.get(k) else {
             return;
         };
-        let entry = [Use::Hall, Use::Lobby, Use::Corridor, Use::Shop]
+        // By the entrance of a dwelling; in other buildings in the technical room of the storey
+        // or the corridor beside it. Never where people sleep, sit or wash.
+        let at_home = rooms
             .iter()
-            .find_map(|u| rooms.iter().find(|r| r.use_ == *u))
-            .or_else(|| rooms.first());
-        let Some(panel_spot) = entry.and_then(|r| {
-            route::wall_spots(level, r, obstacles, 0.15, 0.55)
-                .into_iter()
-                .next()
+            .any(|r| matches!(r.use_, Use::Bedroom | Use::Kitchen) && self.block.dwelling());
+        let technical = level
+            .rooms
+            .iter()
+            .filter(|r| r.use_ == Use::Services && !at_home);
+        let ranked = [
+            Use::Hall,
+            Use::Corridor,
+            Use::Lobby,
+            Use::Storage,
+            Use::Shop,
+            Use::Kitchen,
+            Use::Office,
+            Use::OpenOffice,
+        ];
+        let entries = ranked
+            .iter()
+            .flat_map(|u| rooms.iter().copied().filter(|r| r.use_ == *u));
+        // A sketch whose rooms say nothing of their use takes it where it can.
+        let sketch = (!self.block.dwelling())
+            .then(|| rooms.first().copied())
+            .flatten();
+        let Some(panel_spot) = technical.chain(entries).chain(sketch).find_map(|r| {
+            let mut spots = route::wall_spots(level, r, obstacles, 0.15, 0.55);
+            let i = route::by_door(level, r, &spots)?;
+            Some(spots.swap_remove(i))
         }) else {
             return;
         };
@@ -1141,6 +1441,46 @@ impl<'p, 'a> Job<'p, 'a> {
             }
         }
     }
+}
+
+/// A radiator for a room without a window to stand it under: beside the facade door, or on a
+/// wall as near the facade as there is one.
+fn by_facade(level: &Level, room: &Area, obstacles: &Obstacles) -> Option<Spot> {
+    let facade: Vec<P> = level
+        .walls
+        .iter()
+        .filter(|w| w.inward.is_some())
+        .flat_map(|w| {
+            let middles = w
+                .holes
+                .iter()
+                .map(move |h| w.at(f64::midpoint(h.from, h.to)));
+            middles.chain([w.at(w.length() / 2.0)])
+        })
+        .collect();
+    let gap = |s: &Spot| {
+        facade
+            .iter()
+            .map(|p| dist(s.at, *p))
+            .fold(f64::INFINITY, f64::min)
+    };
+    [1.0, 0.6]
+        .into_iter()
+        .find_map(|width| {
+            route::wall_spots(level, room, obstacles, 0.16, width)
+                .into_iter()
+                .min_by(|a, b| gap(a).total_cmp(&gap(b)))
+        })
+        .map(|s| Spot {
+            turn: s.turn + std::f64::consts::PI,
+            ..s
+        })
+}
+
+fn nearest(stacks: &[Stack], p: P) -> usize {
+    (0..stacks.len())
+        .min_by(|a, b| dist(stacks[*a].at, p).total_cmp(&dist(stacks[*b].at, p)))
+        .unwrap_or(0)
 }
 
 /// Radiators of a shop, not in front of its windows: up to `most`, along the inner walls.

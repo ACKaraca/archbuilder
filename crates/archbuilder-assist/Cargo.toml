@@ -17,6 +17,7 @@ http = ["dep:ureq", "dep:rustls", "dep:rustls-native-certs"]
 arc-base = { workspace = true }
 arc-command = { workspace = true, features = ["headless"] }
 arc-doc = { workspace = true }
+arc-geom = { workspace = true }
 archbuilder-commands = { path = "../archbuilder-commands" }
 archbuilder-model = { path = "../archbuilder-model" }
 rustls = { workspace = true, optional = true }
