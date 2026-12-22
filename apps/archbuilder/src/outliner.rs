@@ -205,6 +205,7 @@ impl<'a> Structure<'a> {
                             archbuilder_model::types::ELEVATOR,
                             archbuilder_model::types::COLUMN,
                             archbuilder_model::types::BEAM,
+                            archbuilder_model::types::FOUNDATION,
                             archbuilder_model::types::SEPARATION,
                             archbuilder_model::types::AREA,
                             archbuilder_model::types::COMPONENT,

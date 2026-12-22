@@ -40,6 +40,9 @@ pub const COLUMN: &str = "archbuilder.column";
 /// A structural beam or brace spanning between two plan points of a storey.
 pub const BEAM: &str = "archbuilder.beam";
 
+/// A foundation: a footing, a strip, a raft, a pile cap or a pile.
+pub const FOUNDATION: &str = "archbuilder.foundation";
+
 /// The type key of the plan view of a storey.
 pub const PLAN_VIEW: &str = "archbuilder.plan_view";
 
@@ -231,7 +234,8 @@ pub const TYPE_KEYS: [&str; 6] = [
 
 /// The building elements: what is selected, copied, hidden, moved and deleted as an object of a
 /// storey (doors and windows through their wall). One list, so a new kind is added once.
-pub const ELEMENTS: [&str; 32] = [
+pub const ELEMENTS: [&str; 33] = [
+    FOUNDATION,
     COLUMN,
     BEAM,
     RUN,
@@ -268,7 +272,8 @@ pub const ELEMENTS: [&str; 32] = [
 
 /// The physical elements: the elements that carry project parameter values in their
 /// `parameters` field (every element but grids and reference planes).
-pub const PARAMETER_HOSTS: [&str; 26] = [
+pub const PARAMETER_HOSTS: [&str; 27] = [
+    FOUNDATION,
     COLUMN,
     BEAM,
     RUN,
@@ -307,7 +312,8 @@ pub fn is_datum(key: &str) -> bool {
 }
 
 /// The elements a storey owns directly.
-pub const STOREY_ELEMENTS: [&str; 18] = [
+pub const STOREY_ELEMENTS: [&str; 19] = [
+    FOUNDATION,
     COLUMN,
     BEAM,
     RUN,
@@ -344,7 +350,8 @@ pub fn is_storey_element(key: &str) -> bool {
 }
 
 /// Every type key of the model, from the root down.
-pub const KEYS: [&str; 69] = [
+pub const KEYS: [&str; 70] = [
+    FOUNDATION,
     TERRAIN,
     PAD,
     PROPERTY_LINE,
@@ -1203,6 +1210,46 @@ pub mod beam {
     pub const CUT_BACK: usize = 14;
     /// Whether the beam is pinned.
     pub const PINNED: usize = 15;
+}
+
+/// Field positions of `archbuilder.foundation`.
+pub mod foundation {
+    /// The field `name`.
+    pub const NAME: usize = 0;
+    /// The field `kind`.
+    pub const KIND: usize = 1;
+    /// The field `x`.
+    pub const X: usize = 2;
+    /// The field `y`.
+    pub const Y: usize = 3;
+    /// The field `rotation`.
+    pub const ROTATION: usize = 4;
+    /// The field `width`.
+    pub const WIDTH: usize = 5;
+    /// The field `length`.
+    pub const LENGTH: usize = 6;
+    /// The field `thickness`.
+    pub const THICKNESS: usize = 7;
+    /// The field `top_offset`.
+    pub const TOP_OFFSET: usize = 8;
+    /// The field `path`.
+    pub const PATH: usize = 9;
+    /// The field `column`.
+    pub const COLUMN: usize = 10;
+    /// The field `wall`.
+    pub const WALL: usize = 11;
+    /// The field `piles_x`.
+    pub const PILES_X: usize = 12;
+    /// The field `piles_y`.
+    pub const PILES_Y: usize = 13;
+    /// The field `spacing`.
+    pub const SPACING: usize = 14;
+    /// The field `pile_diameter`.
+    pub const PILE_DIAMETER: usize = 15;
+    /// The field `pile_length`.
+    pub const PILE_LENGTH: usize = 16;
+    /// The field `pinned`.
+    pub const PINNED: usize = 17;
 }
 
 /// Field positions of `archbuilder.sheet`.
@@ -2238,6 +2285,7 @@ pub fn register(registry: &mut TypeRegistry) -> Result<()> {
         (SECTION_TYPE, crate::structural::section_type_fields()),
         (COLUMN, crate::structural::column_fields()),
         (BEAM, crate::structural::beam_fields()),
+        (FOUNDATION, crate::foundation::fields()),
         (FOREIGN_ELEMENT, foreign_element_fields()),
         (PLAN_VIEW, plan_view_fields()),
         (VIEW_FILTER, view_filter_fields()),
@@ -4219,6 +4267,7 @@ pub fn pinned_slot(key: &str) -> Option<usize> {
     Some(match key {
         COLUMN => column::PINNED,
         BEAM => beam::PINNED,
+        FOUNDATION => foundation::PINNED,
         SEPARATION => separation::PINNED,
         TERRAIN => terrain::PINNED,
         PAD => pad::PINNED,
