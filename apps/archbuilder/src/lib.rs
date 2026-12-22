@@ -232,6 +232,22 @@ fn compare_dialog() -> PathDialog {
     }
 }
 
+/// The save dialog of the COBie export.
+fn cobie_dialog() -> PathDialog {
+    let title = Message {
+        message_id: "ab-cobie-save-title",
+    };
+    PathDialog {
+        mode: PathMode::Save,
+        title: title.message_id.into(),
+        filters: vec![PathFilter {
+            message_id: "ab-cobie-filter".into(),
+            extensions: vec!["xlsx".into()],
+        }],
+        default_name: Some("cobie.xlsx".into()),
+    }
+}
+
 /// The dialogs of the BCF buttons.
 fn bcf_dialog(mode: PathMode) -> PathDialog {
     let title = if mode == PathMode::Save {
@@ -514,6 +530,7 @@ pub fn product(clock: Arc<dyn Clock>, owner: LockOwner) -> Result<Product> {
     builder.path_dialog(archbuilder_io::link::LINK_ADD, link_dialog());
     builder.path_dialog(archbuilder_io::issue::ISSUE_FROM_IDS, ids_dialog());
     builder.path_dialog(archbuilder_io::issue::ISSUE_FROM_COMPARE, compare_dialog());
+    builder.path_dialog(archbuilder_io::cobie::EXPORT_COBIE, cobie_dialog());
     builder.path_dialog(
         archbuilder_io::issue::EXPORT_BCF,
         bcf_dialog(PathMode::Save),

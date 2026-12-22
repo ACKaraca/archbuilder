@@ -1672,3 +1672,6 @@ ab-sheet-export-svg = SVG olarak yaz
 ab-tool-compare = Karşılaştır
 ab-compare-open-title = Kayıtlı bir modelle karşılaştır
 ab-compare-filter = ArchBuilder projeleri
+ab-tool-export-cobie = COBie
+ab-cobie-save-title = COBie dışa aktar
+ab-cobie-filter = Çalışma kitapları

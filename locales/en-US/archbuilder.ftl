@@ -1595,3 +1595,6 @@ ab-sheet-export-svg = Export SVG
 ab-tool-compare = Compare
 ab-compare-open-title = Compare with a saved model
 ab-compare-filter = ArchBuilder projects
+ab-tool-export-cobie = COBie
+ab-cobie-save-title = Export COBie
+ab-cobie-filter = Spreadsheets

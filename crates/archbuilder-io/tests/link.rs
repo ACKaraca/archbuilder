@@ -231,3 +231,44 @@ fn a_saved_state_is_compared_and_the_differences_become_issues() {
     assert_eq!(refused.code(), "cmd.path.not_found", "{refused:?}");
     std::fs::remove_dir_all(&dir).unwrap();
 }
+
+#[test]
+fn the_handover_sheets_name_floors_spaces_types_and_components() {
+    let dir = std::env::temp_dir().join(format!("archbuilder-cobie-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let env = Env::new(&dir);
+    for (start, end) in [
+        ([0.0, 0.0], [6.0, 0.0]),
+        ([6.0, 0.0], [6.0, 4.0]),
+        ([6.0, 4.0], [0.0, 4.0]),
+        ([0.0, 4.0], [0.0, 0.0]),
+    ] {
+        env.run(
+            "archbuilder.wall.create",
+            json!({"start": start, "end": end}),
+        )
+        .unwrap();
+    }
+    env.run("archbuilder.room.place", json!({"points": [[3.0, 2.0]]}))
+        .unwrap();
+    let file = dir.join("handover.xlsx");
+    let out = env
+        .run(
+            "archbuilder.file.export_cobie",
+            json!({"path": file.to_str().unwrap()}),
+        )
+        .unwrap();
+    assert_eq!(out["spaces"], 1, "{out}");
+    assert!(out["floors"].as_u64().unwrap() >= 1);
+    // No author yet: the report says so.
+    assert!(
+        out["missing"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|m| m == "project: author"),
+        "{out}"
+    );
+    assert!(std::fs::read(&file).unwrap().starts_with(b"PK"));
+    std::fs::remove_dir_all(&dir).unwrap();
+}
