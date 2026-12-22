@@ -199,7 +199,11 @@ fn import_ifc_dialog() -> PathDialog {
 fn link_dialog() -> PathDialog {
     PathDialog {
         mode: PathMode::Open,
-        title: "ab-link-add-title".into(),
+        title: Message {
+            message_id: "ab-link-add-title",
+        }
+        .message_id
+        .into(),
         filters: vec![PathFilter {
             message_id: "ab-link-filter".into(),
             extensions: vec!["archb".into(), "ifc".into()],
