@@ -685,3 +685,23 @@ fn a_floor_inside_the_walls_draws_its_outline_beyond_the_cut() {
     env.set(floor, "top_offset", json!(-0.3));
     assert!(classes(&env.built(ground).geometry, floor).is_empty());
 }
+
+/// A rubber band in a plan takes elements: with a window those wholly inside, with a crossing
+/// those it touches, never every wall that shares a fill with a touched one.
+#[test]
+fn a_band_takes_the_elements_of_the_drawing() {
+    let env = Env::new();
+    let ground = env.ground();
+    let walls = env.house(ground);
+    let built = env.built(ground);
+    let take = |lo: [f64; 2], hi: [f64; 2], crossing| {
+        let mut found = plan::in_band(&built.results(), &|p| p, (lo, hi), crossing);
+        found.retain(|id| walls.contains(id));
+        found
+    };
+    assert_eq!(take([-1.0, -1.0], [30.0, 30.0], false).len(), walls.len());
+    // Across the middle of the first wall only.
+    assert_eq!(take([4.0, -1.0], [5.0, 1.0], true), [walls[0]]);
+    assert!(take([4.0, -1.0], [5.0, 1.0], false).is_empty());
+    assert!(take([4.0, 2.5], [4.5, 3.0], true).is_empty());
+}

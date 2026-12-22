@@ -14,6 +14,7 @@
 //! language.
 
 mod attach;
+mod band;
 mod habits;
 mod sketch;
 mod types;
@@ -602,6 +603,8 @@ pub struct WallInteraction {
     annotate: crate::annotation_tool::AnnotationTool,
     /// What the annotation tool would take at the pointer, and its rubber band.
     annotate_hover: Vec<ProductOverlay>,
+    /// The press in a drawing that may become a rubber band.
+    band: Option<band::Drag>,
     /// An annotation being dragged: it, where the drag started and where the pointer is.
     annotate_drag: Option<(ObjectId, [f64; 2], [f64; 2])>,
     /// The stair tool: stairs from a start and a direction.
@@ -717,6 +720,7 @@ impl WallInteraction {
             rooms: RoomTool::new(),
             annotate: crate::annotation_tool::AnnotationTool::new(),
             annotate_hover: Vec::new(),
+            band: None,
             annotate_drag: None,
             stairs: StairTool::new(),
             datums: crate::datum_tool::DatumTool::new(),
@@ -1542,6 +1546,7 @@ impl Interaction for WallInteraction {
         if matches!(action, LineAction::Cancel | LineAction::ClearInput) {
             self.picker.reset();
             self.direct.cancel();
+            self.band = None;
             self.refresh_direct(cx);
         }
         // A line that is exactly a shortcut starts its command, as Enter on it does.
@@ -1908,6 +1913,7 @@ impl Interaction for WallInteraction {
                 .chain(self.stair_ghost.iter().cloned())
                 .chain(self.datum_ghost.iter().cloned())
                 .chain(self.annotate_hover.iter().cloned())
+                .chain(self.band_overlay())
                 .chain(self.pick_hover.iter().cloned())
                 .chain(self.ghost.iter().cloned())
                 .chain(self.direct_overlays.iter().cloned())
@@ -2021,6 +2027,11 @@ impl WallInteraction {
             {
                 return taken;
             }
+            if !self.tool.active()
+                && let Some(taken) = self.band_pointer(cx, event)
+            {
+                return taken;
+            }
             return self.pick_idle(cx, event);
         };
         let walls = baselines(cx, chain.storey);
@@ -2060,8 +2071,11 @@ impl WallInteraction {
             PointerKind::Click if event.button == Some(PointerButton::Primary) => {
                 if let Some(at) = at {
                     self.cursor = Some(at);
-                    // A click that the command refuses is kept for the next line action.
-                    let _ = self.with_tool(cx, |tool, env, run| tool.click(env, run, at));
+                    let ran = self.with_tool(cx, |tool, env, run| tool.click(env, run, at));
+                    if let Some(error) = ran.err().or_else(|| self.tool.take_error()) {
+                        self.notice_error(cx, &error);
+                        self.wake = WAKE_FRAMES;
+                    }
                 }
                 true
             }
@@ -3316,10 +3330,10 @@ impl WallInteraction {
             PointerKind::Click if event.button == Some(PointerButton::Primary) => {
                 self.hover = found.clone();
                 if let Some(h) = found {
-                    let _ = self.with_inserts(cx, |tool, env, run| {
+                    let ran = self.with_inserts(cx, |tool, env, run| {
                         tool.click(env, run, h.wall, h.distance, h.interior)
                     });
-                    if let Some(error) = self.inserts.take_error() {
+                    if let Some(error) = ran.err().or_else(|| self.inserts.take_error()) {
                         self.notice_error(cx, &error);
                     }
                 }
@@ -3909,8 +3923,8 @@ impl WallInteraction {
             }
             PointerKind::Click if event.button == Some(PointerButton::Primary) => {
                 if let Some(at) = at {
-                    let _ = self.with_rooms(cx, |tool, env, run| tool.click(env, run, at));
-                    if let Some(error) = self.rooms.take_error() {
+                    let ran = self.with_rooms(cx, |tool, env, run| tool.click(env, run, at));
+                    if let Some(error) = ran.err().or_else(|| self.rooms.take_error()) {
                         self.notice_error(cx, &error);
                     }
                 }
@@ -3982,8 +3996,8 @@ impl WallInteraction {
             }
             PointerKind::Click if event.button == Some(PointerButton::Primary) => {
                 if let Some(at) = at {
-                    let _ = self.with_stairs(cx, |tool, env, run| tool.click(env, run, at));
-                    if let Some(error) = self.stairs.take_error() {
+                    let ran = self.with_stairs(cx, |tool, env, run| tool.click(env, run, at));
+                    if let Some(error) = ran.err().or_else(|| self.stairs.take_error()) {
                         self.notice_error(cx, &error);
                     }
                     self.stair_ghost.clear();
@@ -4042,8 +4056,8 @@ impl WallInteraction {
             }
             PointerKind::Click if event.button == Some(PointerButton::Primary) => {
                 if let Some(at) = at {
-                    let _ = self.with_datums(cx, |tool, env, run| tool.click(env, run, at));
-                    if let Some(error) = self.datums.take_error() {
+                    let ran = self.with_datums(cx, |tool, env, run| tool.click(env, run, at));
+                    if let Some(error) = ran.err().or_else(|| self.datums.take_error()) {
                         self.notice_error(cx, &error);
                     }
                     self.datum_ghost.clear();
@@ -4251,8 +4265,8 @@ impl WallInteraction {
             }
             PointerKind::Click if event.button == Some(PointerButton::Primary) => {
                 if let Some(at) = at {
-                    let _ = self.with_floors(cx, |tool, env, run| tool.click(env, run, at));
-                    if let Some(error) = self.floors.take_error() {
+                    let ran = self.with_floors(cx, |tool, env, run| tool.click(env, run, at));
+                    if let Some(error) = ran.err().or_else(|| self.floors.take_error()) {
                         self.notice_error(cx, &error);
                     }
                 }

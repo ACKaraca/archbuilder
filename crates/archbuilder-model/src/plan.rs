@@ -1794,6 +1794,82 @@ pub fn hits(built: &Built, at: [f64; 2], aperture: f64) -> Hits {
     out
 }
 
+/// The objects a rubber band takes of a drawing: with `crossing` every object with a line that
+/// passes through the rectangle from `lo` to `hi`, else those whose lines all lie in it. `to` maps
+/// the coordinates of the drawing to those of the band. A fill joined from several objects says
+/// nothing of any one of them, so only the lines of an object's own count.
+#[must_use]
+pub fn in_band(
+    results: &[&ViewResult],
+    to: &dyn Fn([f64; 2]) -> [f64; 2],
+    (lo, hi): ([f64; 2], [f64; 2]),
+    crossing: bool,
+) -> Vec<ObjectId> {
+    use arc_draft::display::Shape;
+    let mut found: BTreeMap<ObjectId, bool> = BTreeMap::new();
+    for result in results {
+        for (p, link) in result.list.primitives.iter().zip(&result.links) {
+            if !link.joined.is_empty() {
+                continue;
+            }
+            let lines: Vec<Vec<[f64; 2]>> = match &p.shape {
+                Shape::Stroke { curve, .. } => vec![flatten(curve)],
+                Shape::Region(region) => cleanup::flatten_parts(region)
+                    .into_iter()
+                    .flat_map(|(outer, holes)| std::iter::once(outer).chain(holes))
+                    .map(|mut l| {
+                        l.extend(l.first().copied());
+                        l
+                    })
+                    .collect(),
+                _ => continue,
+            };
+            for line in lines.iter().filter(|l| !l.is_empty()) {
+                let line: Vec<[f64; 2]> = line.iter().map(|p| to(*p)).collect();
+                let taken = band_takes(&line, (lo, hi), crossing);
+                let entry = found.entry(link.source).or_insert(!crossing);
+                *entry = if crossing {
+                    *entry || taken
+                } else {
+                    *entry && taken
+                };
+            }
+        }
+    }
+    found
+        .into_iter()
+        .filter_map(|(id, taken)| taken.then_some(id))
+        .collect()
+}
+
+/// Whether a band from `lo` to `hi` takes a polyline: touches it when `crossing`, else holds it.
+#[must_use]
+pub fn band_takes(line: &[[f64; 2]], (lo, hi): ([f64; 2], [f64; 2]), crossing: bool) -> bool {
+    let holds = |p: &[f64; 2]| (0..2).all(|i| p[i] >= lo[i] && p[i] <= hi[i]);
+    if !crossing {
+        return line.iter().all(holds);
+    }
+    line.iter().any(holds)
+        || line.windows(2).any(|w| {
+            // The part of the segment within both slabs of the rectangle is not empty.
+            let (a, b) = (w[0], w[1]);
+            let (mut t0, mut t1) = (0.0_f64, 1.0_f64);
+            for i in 0..2 {
+                let d = b[i] - a[i];
+                if d.abs() < 1.0e-12 {
+                    if a[i] < lo[i] || a[i] > hi[i] {
+                        return false;
+                    }
+                } else {
+                    let (u, v) = ((lo[i] - a[i]) / d, (hi[i] - a[i]) / d);
+                    t0 = t0.max(u.min(v));
+                    t1 = t1.min(u.max(v));
+                }
+            }
+            t0 <= t1
+        })
+}
+
 /// The drawing of `view` with `filter` when it is already built from what the snapshot holds
 /// (nothing is built): what an interaction may use without waiting.
 #[must_use]
