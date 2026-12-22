@@ -1543,3 +1543,6 @@ ab-graphics-cat-column = Columns
 ab-graphics-cat-framing = Framing
 ab-graphics-cat-foundation = Foundations
 ab-graphics-cat-rebar = Rebar
+ab-graphics-element-halftone = Halftone selection
+ab-graphics-element-color = Selection in red
+ab-graphics-element-clear = Clear element graphics

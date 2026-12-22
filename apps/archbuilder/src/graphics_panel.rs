@@ -183,6 +183,15 @@ const CALLOUT: Message = Message {
 const DEPENDENT: Message = Message {
     message_id: "ab-graphics-dependent",
 };
+const FAINT: Message = Message {
+    message_id: "ab-graphics-element-halftone",
+};
+const HIGHLIGHT: Message = Message {
+    message_id: "ab-graphics-element-color",
+};
+const ELEMENTS_RESET: Message = Message {
+    message_id: "ab-graphics-element-clear",
+};
 const INTERIOR: Message = Message {
     message_id: "ab-graphics-interior",
 };
@@ -585,6 +594,21 @@ fn parts(
             ui.add_enabled(on, egui::Button::new(say(localize, label.message_id)))
                 .clicked()
         };
+        let element = |ids: Vec<String>| {
+            Intent::new(archbuilder_commands::graphics::OVERRIDE_ELEMENTS)
+                .with("view", view.id.to_string())
+                .with("elements", ids)
+        };
+        if button(ui, some, &FAINT) {
+            actions.push(element(elements.clone()).with("halftone", true));
+        }
+        if button(ui, some, &HIGHLIGHT) {
+            actions.push(element(elements.clone()).with("color", "#cc0000"));
+        }
+        let overridden = !archbuilder_model::graphics::read_elements(&view.values).is_empty();
+        if button(ui, overridden, &ELEMENTS_RESET) {
+            actions.push(element(Vec::new()).with("clear", true));
+        }
         if button(ui, some, &CROP) {
             actions.push(fitted(archbuilder_commands::crop::VIEW_SET_CROP));
         }

@@ -1618,3 +1618,6 @@ ab-graphics-cat-column = Kolonlar
 ab-graphics-cat-framing = Kirişler ve çerçeve
 ab-graphics-cat-foundation = Temeller
 ab-graphics-cat-rebar = Donatı
+ab-graphics-element-halftone = Seçimi soluk göster
+ab-graphics-element-color = Seçimi kırmızı göster
+ab-graphics-element-clear = Öğe grafiklerini temizle

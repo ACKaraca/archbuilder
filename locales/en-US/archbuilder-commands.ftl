@@ -994,3 +994,5 @@ ab-cmd-sheet-set-save-label = Save sheet set
 ab-cmd-sheet-set-save-description = Saves a named list of sheets to publish together
 ab-cmd-sheet-set-delete-label = Delete sheet set
 ab-cmd-sheet-set-delete-description = Deletes a saved sheet set
+ab-cmd-view-override-elements-label = Element graphics in view
+ab-cmd-view-override-elements-description = Changes the color, line weight or halftone of single elements in one view
