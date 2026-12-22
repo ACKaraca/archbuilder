@@ -121,6 +121,7 @@ const SAID: &[Said] = said! {
     "there is no place of {} × {} m that is free on all {} storeys. {}. Name another room or side, or first make room with `resize_room`" => M { message_id: "ab-assist-why-no-place-for-stair" },
     "{} has no space for it there" => M { message_id: "ab-assist-why-no-space-there" },
     "{} has to stay whole" => M { message_id: "ab-assist-why-stays-whole" },
+    "the building or its court is not a rectangle" => M { message_id: "ab-assist-why-court" },
     "the building has only one storey with rooms" => M { message_id: "ab-assist-why-one-storey" },
     "the room is in another building" => M { message_id: "ab-assist-why-other-building" },
     "the walls would cut {} in two" => M { message_id: "ab-assist-why-cuts-room" },

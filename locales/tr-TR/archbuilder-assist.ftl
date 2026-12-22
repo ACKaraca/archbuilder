@@ -317,3 +317,4 @@ ab-assist-why-has-no-stair = binada merdiven yok
 ab-assist-why-has-no-elevator = binada asansör yok
 ab-assist-why-which-stair = hangi merdiven: { $a }
 ab-assist-why-which-elevator = hangi asansör: { $a }
+ab-assist-why-court = bina ya da avlusu dikdörtgen değil

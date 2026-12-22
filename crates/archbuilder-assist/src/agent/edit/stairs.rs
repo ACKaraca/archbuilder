@@ -51,7 +51,7 @@ enum Action {
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
-enum Kind {
+pub(super) enum Kind {
     #[default]
     Stair,
     Elevator,
@@ -341,7 +341,7 @@ impl Toolbox<'_> {
             .collect()
     }
 
-    fn remove_group(
+    pub(super) fn remove_group(
         &mut self,
         building: ObjectId,
         kind: Kind,

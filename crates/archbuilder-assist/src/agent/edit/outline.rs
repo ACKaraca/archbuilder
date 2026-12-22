@@ -4,6 +4,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use arc_base::ObjectId;
 use arc_doc::Snapshot;
+use archbuilder_model::annotation::{Anchor, Annotation};
 use archbuilder_model::family::loaded::Component;
 use archbuilder_model::floor::{self, Face, Floor};
 use archbuilder_model::foundation::{Foundation, FoundationKind};
@@ -18,7 +19,7 @@ use super::furnish::footprint;
 use super::layout::{Layout, P, Side, dot, plus, sub, unit};
 use super::roof::footprints;
 use super::slide::{ONE_LINE, Run, column_outline, runs};
-use super::{id_of, round};
+use super::{id_of, orphans, round};
 use crate::agent::Answer;
 use crate::agent::query::stored_fields;
 use crate::agent::tools::{Toolbox, read, tool};
@@ -151,7 +152,8 @@ impl Toolbox<'_> {
             stack
                 .iter()
                 .filter(|f| f.rooms)
-                .flat_map(|f| footprints(t, f.id))
+                // A court runs the other way round and counts against.
+                .flat_map(|f| footprints(t, f.id).into_iter().chain(t.courts(f.id)))
                 .map(|l| floor::signed_area(&l))
                 .sum()
         };
@@ -213,11 +215,39 @@ impl Toolbox<'_> {
             notes.extend(self.refit(storey, &contents)?);
         }
 
+        let rest = shapes.iter().filter(|(id, _)| !whole.contains(id));
+        notes.extend(self.follow(rest, (n, cut, by))?);
+        self.move_lines(building, (n, cut), by)?;
+
+        let after = area(self);
+        let mut answer = Map::new();
+        answer.insert(
+            "done".into(),
+            json!(format!(
+                "the {} side moved {} m {}",
+                side.name(),
+                round(by.abs()),
+                if by > 0.0 { "out" } else { "in" }
+            )),
+        );
+        answer.insert("gross_area_before".into(), json!(round(before)));
+        answer.insert("gross_area_after".into(), json!(round(after)));
+        if !notes.is_empty() {
+            answer.insert("also".into(), json!(notes));
+        }
+        Ok(answer)
+    }
+
+    /// The ends and corners at a facade that moved go along with it. Says what could not.
+    fn follow<'a>(
+        &mut self,
+        shapes: impl Iterator<Item = (&'a ObjectId, &'a Shape)>,
+        (n, cut, by): (P, f64, f64),
+    ) -> Result<Option<String>, String> {
+        let far = |p: P| dot(p, n) > cut;
+        let near = |p: P| dot(p, n) > cut - BESIDE;
         let mut stiff = 0;
-        for (id, shape) in &shapes {
-            if whole.contains(id) {
-                continue;
-            }
+        for (id, shape) in shapes {
             match shape {
                 Shape::Outline(old) => self.stretch(*id, old, (n, cut, by))?,
                 Shape::Path(old) => {
@@ -269,30 +299,7 @@ impl Toolbox<'_> {
                 Shape::Block(_) => {}
             }
         }
-        if stiff > 0 {
-            notes.push(format!(
-                "{stiff} pipes or ducts could not follow the facade"
-            ));
-        }
-        self.move_lines(building, (n, cut), by)?;
-
-        let after = area(self);
-        let mut answer = Map::new();
-        answer.insert(
-            "done".into(),
-            json!(format!(
-                "the {} side moved {} m {}",
-                side.name(),
-                round(by.abs()),
-                if by > 0.0 { "out" } else { "in" }
-            )),
-        );
-        answer.insert("gross_area_before".into(), json!(round(before)));
-        answer.insert("gross_area_after".into(), json!(round(after)));
-        if !notes.is_empty() {
-            answer.insert("also".into(), json!(notes));
-        }
-        Ok(answer)
+        Ok((stiff > 0).then(|| format!("{stiff} pipes or ducts could not follow the facade")))
     }
 
     /// The facade on a side of the storeys that is farthest out: its walls on every storey, the
@@ -513,6 +520,47 @@ impl Toolbox<'_> {
                         params["view"] = json!(id);
                     }
                     self.act(command, params)?;
+                }
+                if kind == types::MODEL_VIEW {
+                    self.move_marks(&snapshot, object.id, [a, b], (n, cut, by))?;
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// The heights beside a section or elevation that ran from `a` to `b` stay beside it: their
+    /// places count from its start.
+    fn move_marks(
+        &mut self,
+        before: &Snapshot,
+        view: ObjectId,
+        [a, b]: [P; 2],
+        (n, cut, by): (P, f64, f64),
+    ) -> Result<(), String> {
+        let Some(d) = unit(sub(b, a)) else {
+            return Ok(());
+        };
+        let to = |p: P| {
+            if dot(p, n) > cut { plus(p, n, by) } else { p }
+        };
+        for object in spatial::children(before, types::ANNOTATION, view) {
+            let Some(annotation) = Annotation::from_values(&object.values) else {
+                continue;
+            };
+            for (index, old) in annotation.anchors.iter().enumerate() {
+                let x = dot(sub(to(plus(a, d, old.at[0])), to(a)), d);
+                if (x - old.at[0]).abs() < SAME {
+                    continue;
+                }
+                let at = [x, old.at[1]];
+                if let Some(anchor) = orphans::anchor(&Anchor { at, ..*old }) {
+                    self.act(
+                        "archbuilder.annotation.reattach",
+                        json!({
+                            "annotation": object.id.to_string(), "index": index, "anchor": anchor,
+                        }),
+                    )?;
                 }
             }
         }

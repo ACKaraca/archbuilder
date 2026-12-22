@@ -905,7 +905,13 @@ impl Emitter<'_> {
             // A slab over the last storey, and the roof on it.
             self.slab(k, top, "floor.plain");
             let outline = top.outline();
-            for (i, (points, seams)) in halves(self.building, &outline).iter().enumerate() {
+            for (i, (points, seams)) in match self.building.court {
+                Some(court) => halves(self.building.footprint, court),
+                None => vec![(outline.clone(), Vec::new())],
+            }
+            .iter()
+            .enumerate()
+            {
                 let ends = if self.building.roof == RoofKind::Gable && seams.is_empty() {
                     wing_ends(points)
                 } else {
@@ -939,7 +945,7 @@ impl Emitter<'_> {
                 );
             }
         }
-        for (i, (points, gables)) in falls(&top.outlines()).iter().enumerate() {
+        for (i, (points, gables)) in falls(&top.outlines(), walls::EXTERIOR).iter().enumerate() {
             self.roof_over(k, i, points, (gables, &[]), RoofKind::Flat);
         }
     }
@@ -1266,13 +1272,13 @@ fn window_spec(cell: &Cell, storey: Mm, side: Side, length: Mm) -> Option<Window
 }
 
 /// The outlines of the flat roofs between the low walls around `loops`, with the edges that have no
-/// slope. Around a court every wing falls to its outer edge, and the wings meet in the diagonals:
+/// slope; the walls take `by` of each side. Around a court every wing falls to its outer edge, and the wings meet in the diagonals:
 /// roofs with so little slope toward both sides of a court cannot be made.
-fn falls(loops: &[Vec<[Mm; 2]>]) -> Vec<(Vec<[Mm; 2]>, Vec<usize>)> {
+pub(crate) fn falls(loops: &[Vec<[Mm; 2]>], by: Mm) -> Vec<(Vec<[Mm; 2]>, Vec<usize>)> {
     let Some(outline) = loops.first() else {
         return Vec::new();
     };
-    let whole = vec![(inset(outline, walls::EXTERIOR), Vec::new())];
+    let whole = vec![(inset(outline, by), Vec::new())];
     let Some(f) = bounds(outline) else {
         return whole;
     };
@@ -1285,7 +1291,6 @@ fn falls(loops: &[Vec<[Mm; 2]>]) -> Vec<(Vec<[Mm; 2]>, Vec<usize>)> {
         None => bounds(&notch).filter(|_| four),
     };
     let Some(c) = court else { return whole };
-    let by = walls::EXTERIOR;
     let f = Rect::new(f.x0 + by, f.y0 + by, f.x1 - by, f.y1 - by);
     // At the open side the court ends with the wings.
     let c = Rect::new(
@@ -1349,13 +1354,9 @@ fn wing_ends(points: &[[Mm; 2]]) -> Vec<usize> {
     }
 }
 
-/// The outlines of the hip roofs of a building with the edges at which they meet. A roof has no
-/// hole, so the one over a ring is made in two halves.
-fn halves(building: &BuildingPlan, outline: &[[Mm; 2]]) -> Vec<(Vec<[Mm; 2]>, Vec<usize>)> {
-    let Some(c) = building.court else {
-        return vec![(outline.to_vec(), Vec::new())];
-    };
-    let f = building.footprint;
+/// The outlines of the hip roofs of a ring `f` around the court `c` with the edges at which they
+/// meet: a roof has no hole, so it is made in two halves.
+pub(crate) fn halves(f: Rect, c: Rect) -> Vec<(Vec<[Mm; 2]>, Vec<usize>)> {
     let m = Mm::midpoint(c.y0, c.y1);
     let south = vec![
         [f.x0, f.y0],
@@ -1433,14 +1434,14 @@ mod tests {
             [10_000, 20_000],
             [0, 20_000],
         ];
-        let roofs = falls(&[u]);
+        let roofs = falls(&[u], 365);
         assert_eq!(roofs.len(), 3);
         let west = vec![[365, 19_635], [365, 365], [9635, 9635], [9635, 19_635]];
         assert_eq!(roofs[2], (west, vec![1, 2, 3]));
         let l = vec![[0, 0], [9, 0], [9, 4], [4, 4], [4, 9], [0, 9]];
         assert_eq!(wing_ends(&l), vec![1, 4]);
         assert_eq!(wing_ends(&[[0, 0], [9, 0], [9, 4], [0, 4]]), vec![1, 3]);
-        assert_eq!(falls(&[l]).len(), 1);
+        assert_eq!(falls(&[l], 365).len(), 1);
         let ring = [
             vec![[0, 0], [30_000, 0], [30_000, 30_000], [0, 30_000]],
             vec![
@@ -1450,6 +1451,6 @@ mod tests {
                 [21_000, 9000],
             ],
         ];
-        assert_eq!(falls(&ring).len(), 4);
+        assert_eq!(falls(&ring, 365).len(), 4);
     }
 }

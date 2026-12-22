@@ -10,8 +10,8 @@ use serde_json::{Value, json};
 use super::ids;
 use crate::agent::tools::Toolbox;
 
-/// The anchor as a parameter; none for one that only sections and elevations have.
-fn anchor(a: &Anchor) -> Option<Value> {
+/// The anchor as a parameter; none for one on the outline of an element in a section or elevation.
+pub(super) fn anchor(a: &Anchor) -> Option<Value> {
     let role = match a.role {
         Role::Free => return Some(json!({ "role": "free", "at": a.at })),
         Role::Start => "start",
@@ -24,9 +24,12 @@ fn anchor(a: &Anchor) -> Option<Value> {
         Role::Crossing => "crossing",
         Role::GridStart => "grid_start",
         Role::GridEnd => "grid_end",
+        Role::Level => "level",
+        Role::Sill => "sill",
+        Role::Head => "head",
         _ => return None,
     };
-    let mut out = json!({ "role": role, "object": a.object?.to_string() });
+    let mut out = json!({ "role": role, "object": a.object?.to_string(), "at": a.at });
     if let Some(other) = a.other {
         out["other"] = json!(other.to_string());
     }

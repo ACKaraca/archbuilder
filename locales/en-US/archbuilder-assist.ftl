@@ -317,3 +317,4 @@ ab-assist-why-has-no-stair = the building has no stair
 ab-assist-why-has-no-elevator = the building has no elevator
 ab-assist-why-which-stair = which stair is meant: { $a }
 ab-assist-why-which-elevator = which elevator is meant: { $a }
+ab-assist-why-court = the building or its court is not a rectangle

@@ -661,6 +661,54 @@ fn roofs(m: &Model) -> Vec<archbuilder_model::roof::Derived> {
         .collect()
 }
 
+/// How far right and how high the farthest height mark or dimension of each section and elevation
+/// is.
+fn marked(m: &Model) -> Vec<[f64; 2]> {
+    let snapshot = m.document.snapshot();
+    spatial::objects(&snapshot, types::MODEL_VIEW)
+        .iter()
+        .map(|view| {
+            spatial::children(&snapshot, types::ANNOTATION, view.id)
+                .iter()
+                .flat_map(|o| {
+                    let found = annotation::Annotation::from_values(&o.values).unwrap();
+                    annotation::points(&snapshot, &found)
+                })
+                .fold([0.0, 0.0], |a: [f64; 2], p| {
+                    [a[0].max(p[0]), a[1].max(p[1])]
+                })
+        })
+        .filter(|far| *far != [0.0, 0.0])
+        .collect()
+}
+
+#[test]
+fn heights_in_sections_and_elevations_follow_the_roof_and_the_facade() {
+    let m = Model::house();
+    let before = marked(&m);
+    assert_eq!(before.len(), 6);
+    m.edit("extend_building", json!({ "side": "west", "distance": 2 }));
+    m.edit("extend_building", json!({ "side": "east", "distance": 1 }));
+    let after = marked(&m);
+    let mut wider: Vec<f64> = before
+        .iter()
+        .zip(&after)
+        .map(|(a, b)| (b[0] - a[0]).round())
+        .collect();
+    wider.sort_by(f64::total_cmp);
+    // One section and the elevations of two sides look at the longer way.
+    assert_eq!(wider, [0.0, 0.0, 0.0, 3.0, 3.0, 3.0]);
+
+    m.edit("replace_roof", json!({ "shape": "flat" }));
+    let flat = marked(&m);
+    m.edit("replace_roof", json!({ "shape": "hip", "pitch": 40 }));
+    let top = roofs(&m)[0].surface.top();
+    for (hip, flat) in marked(&m).iter().zip(&flat) {
+        near(hip[1], top);
+        near(flat[1], 6.7);
+    }
+}
+
 #[test]
 fn a_roof_gets_another_shape_with_its_walls() {
     let m = Model::house();
@@ -1157,4 +1205,18 @@ fn a_balcony_gets_another_size_and_goes_away() {
     );
     let why = m.refused("change_balcony", json!({ "rooms": room, "remove": true }));
     assert!(why.contains("has no balcony"), "{why}");
+}
+
+#[test]
+fn a_roof_leaves_the_court_of_a_building_open() {
+    let m = Model::of(Model::generated(
+        "A courtyard office building with 2 storeys",
+    ));
+    for (shape, count) in [("hip", 2), ("flat", 4), ("shed", 4)] {
+        let answer = m.edit("replace_roof", json!({ "shape": shape }));
+        assert_eq!(answer["roofs"].as_array().unwrap().len(), count, "{answer}");
+        assert_eq!(m.count(types::ROOF), count);
+    }
+    m.edit("remove_storey", json!({ "storey": "Floor 1" }));
+    assert_eq!(m.count(types::ELEVATOR), 0, "it would lead nowhere");
 }
