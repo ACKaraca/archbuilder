@@ -189,6 +189,24 @@ impl Rig {
             .map(|o| o.id.to_string());
         self.run("archbuilder.rebar.cage", json!({"hosts": [column]}), &[]);
         self.run(
+            "archbuilder.column.create",
+            json!({"at": [56.0, 8.0], "section": "HEB200"}),
+            &[],
+        );
+        let snapshot = self.snapshot();
+        let steel = archbuilder_model::spatial::objects(&snapshot, "archbuilder.column")
+            .iter()
+            .find(|o| {
+                archbuilder_model::structural::body(&snapshot, o)
+                    .is_some_and(|b| b.section.name == "HEB200")
+            })
+            .map(|o| o.id.to_string());
+        self.run(
+            "archbuilder.connection.base_plate",
+            json!({"hosts": [steel]}),
+            &[],
+        );
+        self.run(
             "archbuilder.beam.create",
             json!({"start": [24.0, 8.0], "end": [28.0, 8.0]}),
             &[],
@@ -436,8 +454,11 @@ fn with_host(s: &Snapshot, key: &str) -> (ObjectId, Vec<ObjectId>) {
     let mut ids = vec![object.id];
     ids.extend(host);
     // Reinforcement names its host in a field.
-    if key == types::REBAR {
-        ids.extend(archbuilder_model::rebar::Rebar::from_values(&object.values).map(|r| r.host));
+    // Connections likewise.
+    if (key == types::REBAR || key == types::CONNECTION)
+        && let Some(Some(arc_doc::Value::Reference(host))) = object.values.get(1)
+    {
+        ids.push(*host);
     }
     (object.id, ids)
 }

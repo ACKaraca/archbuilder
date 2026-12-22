@@ -8,7 +8,7 @@ use arc_base::ObjectId;
 use arc_command::{Invocation, Invoker};
 use archbuilder_model::rebar;
 use archbuilder_model::structural::{self, Beam, Column};
-use archbuilder_model::types::{self, BEAM, COLUMN, LEVEL, REBAR, SECTION_TYPE};
+use archbuilder_model::types::{self, BEAM, COLUMN, CONNECTION, LEVEL, REBAR, SECTION_TYPE};
 use archbuilder_model::{quantity, spatial};
 use common::Env;
 use serde_json::{Value as Json, json};
@@ -578,4 +578,35 @@ fn column_and_bending_schedules_list_sections_lengths_and_masses() {
         bending.lines().count() >= 3 && bending.contains('8'),
         "{bending}"
     );
+}
+
+#[test]
+fn steel_connections_follow_their_member_and_are_copied_with_it() {
+    let env = Env::new();
+    let beam = json!({"start": [0.0, 0.0], "end": [6.0, 0.0], "section": "IPE300"});
+    let beam = id(&run(&env, "archbuilder.beam.create", beam)["member"]);
+    let hosts = json!({"hosts": [beam.to_string()]});
+    let made = run(&env, "archbuilder.connection.end_plate", hosts.clone());
+    // A plate and six bolts.
+    assert_eq!(body(&env, id(&made["members"][0])).solids.len(), 7);
+    let fin = run(
+        &env,
+        "archbuilder.connection.fin_plate",
+        json!({"hosts": [beam.to_string()], "at_end": "end"}),
+    );
+    assert_eq!(body(&env, id(&fin["members"][0])).solids.len(), 4);
+    let copy = run(
+        &env,
+        "archbuilder.modify.copy",
+        json!({"objects": [beam.to_string()], "displacement": [0.0, 3.0]}),
+    );
+    assert_eq!(spatial::objects(&env.snapshot(), CONNECTION).len(), 6);
+    let concrete = run(&env, "archbuilder.column.create", json!({"at": [9.0, 0.0]}));
+    let concrete = json!({"hosts": [concrete["member"]]});
+    for bad in [concrete, hosts] {
+        let refused = env.run("archbuilder.connection.base_plate", bad.clone());
+        assert!(refused.is_err(), "{bad}");
+    }
+    let thin = json!({"hosts": [id(&copy["created"][0]).to_string()], "thickness": 0.0});
+    assert!(env.run("archbuilder.connection.end_plate", thin).is_err());
 }

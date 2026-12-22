@@ -182,13 +182,6 @@ fn area(ctx: &mut Context<'_>, p: &RebarParams) -> Result<MembersCreated> {
     place(ctx, sets)
 }
 
-/// Creates the pasted set `set` in `storey` under a new name.
-pub(crate) fn paste(ctx: &mut Context<'_>, set: &Rebar, storey: ObjectId) -> Result<ObjectId> {
-    let tongue = language(ctx);
-    let name = next_name(ctx.txn()?.snapshot(), REBAR, storey, &tongue);
-    create(ctx, REBAR, Some(storey), set.values(&name))
-}
-
 /// A message of the catalog, named by identifier.
 struct Msg {
     message_id: &'static str,

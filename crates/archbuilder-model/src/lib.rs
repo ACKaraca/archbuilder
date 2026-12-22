@@ -60,6 +60,7 @@ pub mod area;
 pub mod ceiling;
 pub mod circuit;
 pub mod cleanup;
+pub mod connection;
 pub mod coordinates;
 pub mod crop;
 pub mod curtain;
@@ -574,6 +575,16 @@ pub mod defaults {
             format!("Donatı {n}")
         } else {
             format!("Rebar {n}")
+        }
+    }
+
+    /// The name of the connection numbered `n` in `language`.
+    #[must_use]
+    pub fn connection(language: &str, n: usize) -> String {
+        if turkish(language) {
+            format!("Birleşim {n}")
+        } else {
+            format!("Connection {n}")
         }
     }
 

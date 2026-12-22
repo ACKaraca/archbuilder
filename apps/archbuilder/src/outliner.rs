@@ -214,6 +214,7 @@ impl<'a> Structure<'a> {
                             archbuilder_model::types::BEAM_SYSTEM,
                             archbuilder_model::types::TRUSS,
                             archbuilder_model::types::REBAR,
+                            archbuilder_model::types::CONNECTION,
                             archbuilder_model::types::SEPARATION,
                             archbuilder_model::types::AREA,
                             archbuilder_model::types::COMPONENT,

@@ -1092,6 +1092,11 @@ fn structure_overlaps(candidate: &Snapshot, touched: &BTreeMap<ObjectId, Change>
                     types::column::Y,
                     types::column::BASE_OFFSET,
                 ],
+                types::CONNECTION => vec![
+                    types::connection::HOST,
+                    types::connection::KIND,
+                    types::connection::END,
+                ],
                 types::REBAR => vec![types::rebar::HOST, types::rebar::LAYOUT, types::rebar::FACE],
                 _ => (1..values.len().saturating_sub(1)).collect(),
             };
@@ -1475,6 +1480,7 @@ fn pin_free(key: &str) -> &'static [usize] {
         types::BEAM_SYSTEM => &[types::beam_system::NAME, types::beam_system::PINNED],
         types::TRUSS => &[types::truss::NAME, types::truss::PINNED],
         types::REBAR => &[types::rebar::NAME, types::rebar::PINNED],
+        types::CONNECTION => &[types::connection::NAME, types::connection::PINNED],
         types::RUN => &[types::run::NAME, types::run::PINNED],
         types::SEPARATION => &[types::separation::NAME, types::separation::PINNED],
         types::TERRAIN => &[types::terrain::NAME, types::terrain::PINNED],

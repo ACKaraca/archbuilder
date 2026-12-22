@@ -9,12 +9,13 @@ use arc_io_ifc::write::{
     BarDimensions, Body, Element, ElementKind, ElementType, Placement, Profile, ProfileShape,
     Quantity, QuantitySet, QuantityValue, derived_id, role,
 };
+use archbuilder_model::connection;
 use archbuilder_model::foundation::{Foundation, FoundationKind};
 use archbuilder_model::framing::{self, Role};
 use archbuilder_model::profile::{Section, Shape};
 use archbuilder_model::rebar::{self, BarLayout, Rebar};
 use archbuilder_model::structural::{self, Beam, BeamUsage};
-use archbuilder_model::types::{BEAM_SYSTEM, COLUMN, FOUNDATION, REBAR, TRUSS};
+use archbuilder_model::types::{BEAM_SYSTEM, COLUMN, CONNECTION, FOUNDATION, REBAR, TRUSS};
 
 use super::{Mapper, WORLD, brep, name_of, profile, psets};
 use crate::error::reasons;
@@ -73,7 +74,9 @@ impl Mapper<'_> {
                 if self.cancel.is_cancelled() {
                     return;
                 }
-                if key == REBAR {
+                if key == CONNECTION {
+                    self.connection(&object, storey, level);
+                } else if key == REBAR {
                     self.reinforcement(&object, storey, level);
                 } else if key == BEAM_SYSTEM || key == TRUSS {
                     self.framing(&object, storey, level);
@@ -142,6 +145,26 @@ impl Mapper<'_> {
             self.elements.push(element);
             self.exported += 1;
         }
+    }
+
+    /// The plate of a connection as an `IfcPlate`; the schema writer has no fasteners, so the
+    /// bolts are reported.
+    fn connection(&mut self, object: &Object, storey: ObjectId, level: f64) {
+        let solid = connection::parts(self.snapshot, object)
+            .and_then(|p| brep(&p.plate.solids, &WORLD, level));
+        let Some(solid) = solid else {
+            return self.lose(reasons::NOT_EXPORTED, "IFCPLATE", object);
+        };
+        let mut element = Element::new(
+            object.id.as_u128(),
+            ElementKind::Plate,
+            &name_of(object),
+            storey.as_u128(),
+        );
+        element.body = Some(solid);
+        self.elements.push(element);
+        self.exported += 1;
+        self.lose(reasons::NOT_EXPORTED, "IFCMECHANICALFASTENER", object);
     }
 
     /// Each bar of a set as an `IfcReinforcingBar` with its diameter and cut length.
