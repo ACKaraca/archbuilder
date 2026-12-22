@@ -188,7 +188,17 @@ impl Foundation {
         ]
     }
 
-    /// Whether every size is finite and in its range.
+    /// Whether the piles of a cap lie under it.
+    #[must_use]
+    pub fn piles_fit(&self) -> bool {
+        #[allow(clippy::cast_precision_loss, reason = "a pile count")]
+        let reach = |n: i64| (n.max(1) - 1) as f64 * self.spacing + self.pile_diameter;
+        self.kind != FoundationKind::PileCap
+            || (reach(self.piles_x) <= self.width + 1.0e-6
+                && reach(self.piles_y) <= self.length + 1.0e-6)
+    }
+
+    /// Whether every size is in its range.
     #[must_use]
     pub fn sizes_ok(&self) -> bool {
         let coordinates = self
