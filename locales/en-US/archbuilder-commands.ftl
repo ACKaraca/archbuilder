@@ -1016,3 +1016,5 @@ ab-cmd-no-mass-selected = Select a mass first.
 ab-cmd-mass-no-storey = No storey lies inside the height of the mass.
 ab-cmd-view-sun-label = Shadows
 ab-cmd-view-sun-description = Shows the shadows of a place, date and time in a plan view; called again with nothing, turns them off.
+ab-cmd-view-color-rooms-label = Colour rooms
+ab-cmd-view-color-rooms-description = Colours the rooms of a plan view by name or department, with a legend.

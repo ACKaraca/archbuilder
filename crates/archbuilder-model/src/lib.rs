@@ -60,6 +60,7 @@ pub mod area;
 pub mod ceiling;
 pub mod circuit;
 pub mod cleanup;
+pub mod color_scheme;
 pub mod connection;
 pub mod coordinates;
 pub mod crop;

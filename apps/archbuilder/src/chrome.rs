@@ -1370,6 +1370,17 @@ pub fn command_tabs() -> Vec<CommandTab> {
                         ),
                         icon_button(
                             Message {
+                                message_id: "ab-tool-color-rooms",
+                            },
+                            Some(Message {
+                                message_id: "ab-tool-color-rooms-hint",
+                            }),
+                            archbuilder_commands::color_scheme::VIEW_COLOR_ROOMS,
+                            "color-rooms",
+                            ButtonSize::Small,
+                        ),
+                        icon_button(
+                            Message {
                                 message_id: "ab-tool-graphics",
                             },
                             Some(Message {
@@ -2726,6 +2737,7 @@ pub fn icons() -> Vec<(String, String)> {
         "mass",
         "mass-build",
         "shadows",
+        "color-rooms",
         "area",
         "area-plan",
         "set",

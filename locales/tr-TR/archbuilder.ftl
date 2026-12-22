@@ -1694,3 +1694,5 @@ ab-schedule-col-keynote = Açıklama anahtarı
 ab-schedule-col-description = Açıklama
 ab-tool-shadows = Gölgeler
 ab-tool-shadows-hint = Bu plandaki güneş gölgelerini aç veya kapat
+ab-tool-color-rooms = Odaları renklendir
+ab-tool-color-rooms-hint = Odaları önce ada, sonra bölüme göre renklendir, sonra kapat

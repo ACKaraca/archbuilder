@@ -1015,3 +1015,5 @@ ab-cmd-no-mass-selected = Önce bir kütle seçin.
 ab-cmd-mass-no-storey = Kütlenin yüksekliği içinde kat yok.
 ab-cmd-view-sun-label = Gölgeler
 ab-cmd-view-sun-description = Bir plan görünümünde bir yer, tarih ve saatin gölgelerini gösterir; boş olarak yeniden çağrılırsa kapatır.
+ab-cmd-view-color-rooms-label = Odaları renklendir
+ab-cmd-view-color-rooms-description = Bir plan görünümündeki odaları ada veya bölüme göre renklendirir, lejantıyla birlikte.

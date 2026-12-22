@@ -67,7 +67,7 @@ pub struct SunShown {
     pub altitude: Option<f64>,
 }
 
-fn view_of(ctx: &mut Context<'_>, given: Option<IdParam>) -> Result<ObjectId> {
+pub(crate) fn view_of(ctx: &mut Context<'_>, given: Option<IdParam>) -> Result<ObjectId> {
     let shown = ctx
         .setting(crate::annotation::VIEW_SETTING)
         .and_then(|v| v.as_str().and_then(|s| s.parse::<ObjectId>().ok()))

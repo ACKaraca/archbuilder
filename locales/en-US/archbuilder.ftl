@@ -1615,3 +1615,5 @@ ab-schedule-col-keynote = Keynote
 ab-schedule-col-description = Description
 ab-tool-shadows = Shadows
 ab-tool-shadows-hint = Shadows of the sun in this plan, on or off
+ab-tool-color-rooms = Colour rooms
+ab-tool-color-rooms-hint = Colour the rooms by name, then department, then off
