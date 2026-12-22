@@ -138,6 +138,7 @@ pub fn view_drawing(
             for result in built.results() {
                 collect(&mut primitives, result, built.scale);
             }
+            crate::tidy::lines(snapshot, &mut primitives, built.scale);
             let grids = section_datums::plan_grids(snapshot, view, &settings, built.level);
             primitives.extend(grids.primitives);
             Some(ViewDrawing {
@@ -152,6 +153,7 @@ pub fn view_drawing(
                 crate::model_view::effective(snapshot, view).filter(ModelView::is_drawing)?;
             let result = plan::build_vertical(snapshot, view, &filter, cancel)?;
             collect(&mut primitives, &result, settings.scale);
+            crate::tidy::lines(snapshot, &mut primitives, settings.scale);
             let mut drawing = ViewDrawing {
                 source_revision: snapshot.revision(),
                 scale: settings.scale,

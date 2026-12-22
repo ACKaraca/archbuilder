@@ -1414,7 +1414,10 @@ ab-tool-export-bcf = Export BCF
 ab-tool-import-bcf = Import BCF
 ab-tool-system-size = Size
 ab-tool-system-size-hint = Size ducts and pipes from the flows of their terminals.
-ab-systems-sized = Runs sized: {$runs}, changed: {$changed}.
+ab-systems-sized = { $runs ->
+    [0] No run was sized: none carries a flow. Draw run ends on the connectors of air terminals or fixtures, put pipes in a system (select them, then New system), and size again.
+   *[other] Runs sized: {$runs}, changed: {$changed}.
+}
 ab-kind-rebar = Reinforcement
 ab-group-reinforcement = Reinforcement
 ab-prop-struct-layout = Layout
@@ -1474,6 +1477,9 @@ ab-tool-revision-issue = Issue
 ab-tool-revision-new-hint = Adds a revision to the drawing set
 ab-tool-revision-cloud-hint = Draws a cloud around what the latest open revision changed
 ab-tool-revision-issue-hint = Issues a revision, which locks it and its clouds
+ab-tool-check-ids = Check IDS
+ab-ids-open-title = Choose a requirements file
+ab-ids-filter = IDS files
 ab-sheet-add-single-line = Single-line diagram
 ab-prompt-point-format = (a point as 3,5;4,2 — a distance as 3,5)
 ab-settings-language = Language
@@ -1551,3 +1557,10 @@ ab-tool-end-plate = End plate
 ab-tool-end-plate-hint = Put end plates on steel beams
 ab-tool-fin-plate = Fin plate
 ab-tool-fin-plate-hint = Put fin plates on steel beams
+ab-graphics-cat-duct = Ducts
+ab-graphics-cat-pipe = Pipes
+ab-graphics-cat-electrical = Electrical
+ab-graphics-cat-column = Columns
+ab-graphics-cat-framing = Framing
+ab-graphics-cat-foundation = Foundations
+ab-graphics-cat-rebar = Rebar

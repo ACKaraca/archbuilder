@@ -979,7 +979,8 @@ impl InsertPrompts {
         if self.kind == Kind::Opening {
             options.push(
                 KeywordOption::new("rise", KEY_RISE.message_id)
-                    .with_shortcut(shown.shortcut('r', 'y')),
+                    // In Turkish 'y' is the height, so the arch takes 'k' (kemer).
+                    .with_shortcut(shown.shortcut('r', 'k')),
             );
         } else {
             options.push(
@@ -1121,4 +1122,38 @@ pub fn register(registry: &mut Registry) -> Result<()> {
         .with_undo(arc_command::UndoBehavior::NotUndoable)
         .with_permissions([arc_command::Permission::Read]),
     )
+}
+
+#[cfg(test)]
+mod shortcut_tests {
+    use super::*;
+
+    #[test]
+    fn the_options_of_every_prompt_have_their_own_shortcut() {
+        for turkish in [false, true] {
+            for kind in [Kind::Door, Kind::Window, Kind::Opening] {
+                let shown = Shown {
+                    wall: String::new(),
+                    width: 1.0,
+                    height: 2.0,
+                    sill: 0.9,
+                    rise: 0.0,
+                    flip_hand: false,
+                    flip_facing: false,
+                    turkish,
+                    separator: '.',
+                    unit: Default::default(),
+                };
+                let prompt = InsertPrompts { kind }.point_prompt("point".to_owned(), &shown);
+                let keys: Vec<char> = prompt
+                    .keyword_options()
+                    .filter_map(|o| o.shortcut)
+                    .collect();
+                let mut unique = keys.clone();
+                unique.sort_unstable();
+                unique.dedup();
+                assert_eq!(unique.len(), keys.len(), "{kind:?} {turkish} {keys:?}");
+            }
+        }
+    }
 }
