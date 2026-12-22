@@ -322,7 +322,7 @@ fn picked(
     clippy::too_many_lines,
     reason = "the three ways of giving a footprint, then the record"
 )]
-fn create_roof(ctx: &mut Context<'_>, p: CreateRoof) -> Result<RoofCreated> {
+pub(crate) fn create_roof(ctx: &mut Context<'_>, p: CreateRoof) -> Result<RoofCreated> {
     let storey = crate::wall::storey_for(ctx, p.storey)?.id;
     crate::element_type::ensure_roof_types(ctx)?;
     let roof_type = crate::wall::choose_type(ctx, TypeKind::Roof, p.roof_type.as_deref())?;

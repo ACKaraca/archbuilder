@@ -99,6 +99,8 @@ coded! {
         Runs = 17, "runs";
         /// The material takeoff: one row per material of the layered elements.
         Materials = 18, "materials";
+        /// Concept masses with their floors.
+        Masses = 19, "masses";
     }
 }
 
@@ -112,6 +114,7 @@ impl Category {
             Self::Rooms => ROOM,
             Self::Walls => WALL,
             Self::Areas => AREA,
+            Self::Masses => types::MASS,
             Self::Circuits => CIRCUIT,
             Self::StructuralColumns => crate::types::COLUMN,
             Self::Framing => crate::types::BEAM,
@@ -143,6 +146,7 @@ impl Category {
             Self::Rooms => &ROOM_COLUMNS,
             Self::Walls => &WALL_COLUMNS,
             Self::Areas => &AREA_COLUMNS,
+            Self::Masses => &MASS_COLUMNS,
             Self::Circuits => &CIRCUIT_COLUMNS,
             Self::StructuralColumns | Self::Framing => &MEMBER_COLUMNS,
             Self::Rebar => &REBAR_COLUMNS,
@@ -163,6 +167,7 @@ impl Category {
             Self::Rooms => &["number", "name", "area", "perimeter"],
             Self::Walls => &["mark", "type", "length", "height"],
             Self::Areas => &["name", "scheme", "usage", "area"],
+            Self::Masses => &["name", "height", "area", "storey"],
             Self::StructuralColumns | Self::Framing => {
                 &["mark", "section", "storey", "length", "volume", "mass"]
             }
@@ -348,6 +353,16 @@ impl Source<'_> {
             let totals = crate::circuit::totals(self.snapshot, &c);
             pick(&c, &totals, &panel)
         })
+    }
+
+    /// The floor area of the mass on every storey inside it.
+    fn mass_area(&self) -> Cell {
+        let Some(mass) = crate::mass::Mass::from_values(&self.object.values) else {
+            return Cell::Empty;
+        };
+        #[allow(clippy::cast_precision_loss, reason = "a count of storeys")]
+        let floors = crate::mass::floors(self.snapshot, self.object).len() as f64;
+        Cell::Number(mass.footprint() * floors)
     }
 
     fn scheme(&self) -> Cell {
@@ -597,6 +612,18 @@ const CIRCUIT_COLUMNS: [Column; 12] = [
     col("drop", Measure::Number, Edit::Read, false, |s| {
         s.circuit(|_, t, _| Cell::Number((t.drop_percent * 100.0).round() / 100.0))
     }),
+    COUNT_COLUMN,
+];
+
+const MASS_COLUMNS: [Column; 5] = [
+    col("name", Measure::Text, Edit::Field("name"), false, |s| {
+        s.text(types::mass::NAME)
+    }),
+    col("height", Measure::Length, Edit::Read, false, |s| {
+        types::meters(&s.object.values, types::mass::HEIGHT).map_or(Cell::Empty, Cell::Number)
+    }),
+    col("area", Measure::Area, Edit::Read, true, |s| s.mass_area()),
+    col("storey", Measure::Text, Edit::Read, false, |s| s.storey()),
     COUNT_COLUMN,
 ];
 

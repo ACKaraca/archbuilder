@@ -53,6 +53,18 @@ pub mod codes {
         category: Category::Conflict,
         message_id: "ab-cmd-document-not-empty",
     };
+    /// No mass is named or selected to build from.
+    pub const NO_MASS_SELECTED: ErrorCode = ErrorCode {
+        code: "ab.cmd.no_mass_selected",
+        category: Category::InvalidInput,
+        message_id: "ab-cmd-no-mass-selected",
+    };
+    /// No storey lies inside the height of the mass.
+    pub const MASS_NO_STOREY: ErrorCode = ErrorCode {
+        code: "ab.cmd.mass_no_storey",
+        category: Category::InvalidInput,
+        message_id: "ab-cmd-mass-no-storey",
+    };
     /// No loaded family type has the name or identifier given.
     pub const FAMILY_TYPE_UNKNOWN: ErrorCode = ErrorCode {
         code: "ab.cmd.family_type_unknown",
