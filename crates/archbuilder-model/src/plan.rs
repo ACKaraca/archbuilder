@@ -258,6 +258,8 @@ struct PlanSource<'a> {
     areas: std::cell::OnceCell<Vec<crate::area::Entry>>,
     /// The move of a shadow per meter of height, in a view with shadows while the sun is up.
     sun: Option<[f64; 2]>,
+    /// The colour of each room, in a view with a colour scheme.
+    colors: BTreeMap<ObjectId, Color>,
     /// The elements the view's phase draws differently.
     phased: BTreeMap<ObjectId, Display>,
     /// The plan view drawn, whose callouts are marked; `None` where no callout is.
@@ -312,6 +314,7 @@ impl PlanSource<'_> {
             if self.sun.is_some() {
                 out.extend(crate::sun::casters(s));
             }
+            out.extend(self.colors.keys().copied());
             return out;
         }
         let own = |key| spatial::children(s, key, self.storey);
@@ -930,6 +933,25 @@ impl PlanSource<'_> {
         Some(out)
     }
 
+    /// The colour of a room in the view's colour scheme.
+    fn room_fill_object(&self, id: ObjectId, color: Color) -> Option<SourceObject> {
+        let rooms = self
+            .rooms
+            .get_or_init(|| crate::room::of_storey(self.snapshot, self.storey));
+        let loops = rooms.iter().find(|e| e.id == id)?.footprint.loops();
+        if loops.is_empty() {
+            return None;
+        }
+        let solid = crate::floor::Boundary::polygons(loops)
+            .solid(self.cut - 0.003, 0.002)
+            .ok()?;
+        Some(
+            SourceObject::new(Category::Room.key(), ClassStyles::default()).with_part(
+                Part::new(0, Geometry::Solid(solid)).with_fill(Some(CutFill::solid(color))),
+            ),
+        )
+    }
+
     /// The shadow an element throws on the level of the view, a flat tint.
     fn shadow_object(&self, object: &Object, throw: [f64; 2]) -> Option<SourceObject> {
         let outline = crate::sun::shadow(self.snapshot, object, self.level, throw);
@@ -1095,6 +1117,9 @@ impl PlanSource<'_> {
         if self.pass == Pass::Floors {
             if spatial::type_of(self.snapshot, id).as_deref() == Some(FLOOR) {
                 return self.floor_fill_object(&object);
+            }
+            if let Some(color) = self.colors.get(&id) {
+                return self.room_fill_object(id, *color);
             }
             return self.shadow_object(&object, self.sun?);
         }
@@ -1409,6 +1434,8 @@ fn deps(snapshot: &Snapshot, view: &Arc<Object>, pass: Pass) -> Deps {
         Pass::Geometry | Pass::Floors => &[
             crate::types::MASS,
             crate::types::PROJECT,
+            ROOM,
+            SEPARATION,
             WALL,
             DOOR,
             WINDOW,
@@ -1631,6 +1658,12 @@ pub fn build(
         areas: std::cell::OnceCell::new(),
         sun: crate::sun::of_view(snapshot, view.id)
             .and_then(|sun| crate::sun::throw(snapshot, &sun)),
+        colors: crate::color_scheme::of_view(snapshot, view.id)
+            .map(|by| crate::color_scheme::legend(snapshot, storey, by))
+            .unwrap_or_default()
+            .into_iter()
+            .flat_map(|e| e.rooms.into_iter().map(move |id| (id, e.color)))
+            .collect(),
         phased: BTreeMap::new(),
         view: Some(view.id),
     };
@@ -1712,6 +1745,7 @@ pub fn underlay(
         scheme: None,
         areas: std::cell::OnceCell::new(),
         sun: None,
+        colors: BTreeMap::new(),
         phased: BTreeMap::new(),
         view: None,
     };
@@ -1785,6 +1819,7 @@ impl VerticalSource<'_> {
             scheme: None,
             areas: std::cell::OnceCell::new(),
             sun: None,
+            colors: BTreeMap::new(),
             phased: BTreeMap::new(),
             view: None,
         })
@@ -2438,6 +2473,7 @@ mod tests {
             scheme: None,
             areas: std::cell::OnceCell::new(),
             sun: None,
+            colors: BTreeMap::new(),
             phased: BTreeMap::new(),
             view: None,
         };

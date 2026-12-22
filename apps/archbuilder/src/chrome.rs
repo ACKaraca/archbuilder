@@ -1024,17 +1024,30 @@ pub fn command_tabs() -> Vec<CommandTab> {
                     Message {
                         message_id: "ab-group-analysis",
                     },
-                    vec![icon_button(
-                        Message {
-                            message_id: "ab-tool-analytical-check",
-                        },
-                        Some(Message {
-                            message_id: "ab-tool-analytical-check-hint",
-                        }),
-                        archbuilder_commands::analytical::ANALYTICAL_CHECK,
-                        "analytical",
-                        ButtonSize::Large,
-                    )],
+                    vec![
+                        icon_button(
+                            Message {
+                                message_id: "ab-tool-analytical-check",
+                            },
+                            Some(Message {
+                                message_id: "ab-tool-analytical-check-hint",
+                            }),
+                            archbuilder_commands::analytical::ANALYTICAL_CHECK,
+                            "analytical",
+                            ButtonSize::Large,
+                        ),
+                        icon_button(
+                            Message {
+                                message_id: "ab-tool-analytical-solve",
+                            },
+                            Some(Message {
+                                message_id: "ab-tool-analytical-solve-hint",
+                            }),
+                            archbuilder_commands::analytical::ANALYTICAL_SOLVE,
+                            "analytical",
+                            ButtonSize::Large,
+                        ),
+                    ],
                 ),
                 group(
                     Message {
@@ -1374,6 +1387,17 @@ pub fn command_tabs() -> Vec<CommandTab> {
                             }),
                             archbuilder_commands::sun::VIEW_SUN,
                             "shadows",
+                            ButtonSize::Small,
+                        ),
+                        icon_button(
+                            Message {
+                                message_id: "ab-tool-color-rooms",
+                            },
+                            Some(Message {
+                                message_id: "ab-tool-color-rooms-hint",
+                            }),
+                            archbuilder_commands::color_scheme::VIEW_COLOR_ROOMS,
+                            "color-rooms",
                             ButtonSize::Small,
                         ),
                         icon_button(
@@ -2746,6 +2770,7 @@ pub fn icons() -> Vec<(String, String)> {
         "mass",
         "mass-build",
         "shadows",
+        "color-rooms",
         "area",
         "area-plan",
         "set",

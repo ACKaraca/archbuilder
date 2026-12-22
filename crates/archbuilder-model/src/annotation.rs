@@ -970,6 +970,51 @@ pub fn tag_text(
     )
 }
 
+/// The height of the top of the highest floor of the view's storey under `p`, else the
+/// elevation of the storey; in meters from the project zero.
+#[must_use]
+pub fn elevation_at(snapshot: &Snapshot, view: ObjectId, p: [f64; 2]) -> Option<f64> {
+    let storey = spatial::get(snapshot, view)?.header.owner?;
+    let floors = spatial::objects(snapshot, crate::types::FLOOR)
+        .into_iter()
+        .filter(|f| f.header.owner == Some(storey));
+    let mut top: Option<f64> = None;
+    for floor in floors {
+        let Some(Ok(solid)) = crate::cleanup::floor_solid(snapshot, &floor) else {
+            continue;
+        };
+        for face in 0..solid.faces().len() {
+            if !solid.face_normal(face).is_some_and(|n| n.z > 0.0) {
+                continue;
+            }
+            let Ok(triangles) = solid.triangulate_face(face, &Tolerance::DEFAULT) else {
+                continue;
+            };
+            for [i, j, k] in triangles {
+                let v = |i: u32| solid.vertices().get(i as usize).copied();
+                let (Some(a), Some(b), Some(c)) = (v(i), v(j), v(k)) else {
+                    continue;
+                };
+                // Barycentric coordinates in plan.
+                let d = (b.y - c.y) * (a.x - c.x) + (c.x - b.x) * (a.y - c.y);
+                let s = ((b.y - c.y) * (p[0] - c.x) + (c.x - b.x) * (p[1] - c.y)) / d;
+                let t = ((c.y - a.y) * (p[0] - c.x) + (a.x - c.x) * (p[1] - c.y)) / d;
+                if d != 0.0 && s >= 0.0 && t >= 0.0 && s + t <= 1.0 {
+                    let z = s * a.z + t * b.z + (1.0 - s - t) * c.z;
+                    top = Some(top.map_or(z, |best| best.max(z)));
+                }
+            }
+        }
+    }
+    top.or_else(|| {
+        spatial::buildings(snapshot)
+            .iter()
+            .flat_map(|b| spatial::storeys(snapshot, b.id))
+            .find(|s| s.storey.id == storey)
+            .map(|s| s.elevation())
+    })
+}
+
 struct Pen<'a> {
     snapshot: &'a Snapshot,
     out: Drawing,
@@ -1449,7 +1494,7 @@ impl Pen<'_> {
     }
 
     /// A marker with its tip on the point, and the elevation above it.
-    fn spot(&mut self, id: ObjectId, a: &Annotation, orphaned: bool) {
+    fn spot(&mut self, id: ObjectId, a: &Annotation, view: ObjectId, orphaned: bool) {
         let Some(anchor) = a.anchors.first() else {
             return;
         };
@@ -1470,7 +1515,15 @@ impl Pen<'_> {
             UNAVAILABLE.to_owned()
         } else {
             let units = spatial::unit_settings(self.snapshot);
-            crate::section_datums::level_text("", p[1], units, self.separator)
+            // Up is the second coordinate of a section; a plan reads the floor under the point.
+            let side =
+                crate::model_view::settings(self.snapshot, view).is_some_and(|s| s.is_drawing());
+            let z = if side {
+                p[1]
+            } else {
+                elevation_at(self.snapshot, view, p).unwrap_or_default()
+            };
+            crate::section_datums::level_text("", z, units, self.separator)
                 .trim()
                 .to_owned()
         };
@@ -1778,7 +1831,7 @@ fn draw(snapshot: &Snapshot, view: ObjectId, separator: char, entries: &[Entry])
                 pen.detail(entry.id, a);
             }
             Kind::Tag => pen.tag(entry.id, a, orphaned),
-            Kind::SpotElevation => pen.spot(entry.id, a, orphaned),
+            Kind::SpotElevation => pen.spot(entry.id, a, view, orphaned),
         }
     }
     pen.out

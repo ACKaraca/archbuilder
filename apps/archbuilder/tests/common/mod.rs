@@ -29,6 +29,8 @@ pub struct Ui {
     /// The interface language the frames are drawn in.
     pub language: &'static str,
     _dir: TempDir,
+    /// What the window asked the platform for since it opened (dialogs among them).
+    pub requests: Vec<arc_app::shell::Request>,
 }
 
 struct TempDir(std::path::PathBuf);
@@ -86,6 +88,7 @@ impl Ui {
             ctx,
             localizer,
             language: "en",
+            requests: Vec::new(),
             _dir: TempDir(dir),
         };
         ui.frame(Vec::new(), Vec::new());
@@ -116,6 +119,7 @@ impl Ui {
             },
         );
         out.full.textures_delta.clear();
+        self.requests.append(&mut out.requests);
         out.full
             .platform_output
             .accesskit_update

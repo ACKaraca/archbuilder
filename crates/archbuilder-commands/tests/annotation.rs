@@ -816,3 +816,30 @@ fn words_are_replaced_in_the_text_notes_in_any_letter_case() {
     let drawing = model::drawing(&p.env.snapshot(), p.view, '.');
     assert!(drawing.texts.iter().any(|t| t.text.contains("SILL")));
 }
+
+#[test]
+fn a_spot_elevation_in_a_plan_reads_the_floor_under_it_or_else_the_storey() {
+    let env = Env::new();
+    let c = [[0.0, 0.0], [0.0, 4.0], [6.0, 4.0], [6.0, 0.0]];
+    for k in 0..4 {
+        env.run(
+            "archbuilder.wall.create",
+            json!({"start": c[k], "end": c[(k + 1) % 4]}),
+        )
+        .unwrap();
+    }
+    let view = spatial::objects(&env.snapshot(), PLAN_VIEW)[0].id;
+    env.run("archbuilder.floor.create", json!({"picks": [[3.0, 2.0]]}))
+        .unwrap();
+    for at in [[3.0, 2.0], [20.0, 20.0]] {
+        env.run(
+            "archbuilder.annotation.spot_elevation",
+            json!({"view": view.to_string(), "point": {"role": "free", "at": at}}),
+        )
+        .unwrap();
+    }
+    let drawing = model::drawing(&env.snapshot(), view, ',');
+    let texts: Vec<&str> = drawing.texts.iter().map(|t| t.text.as_str()).collect();
+    assert_eq!(texts.len(), 2, "{texts:?}");
+    assert!(texts.iter().all(|t| t.starts_with('\u{b1}')), "{texts:?}");
+}
