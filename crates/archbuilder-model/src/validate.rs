@@ -45,7 +45,7 @@ fn container_of(key: &str) -> Option<&'static [&'static str]> {
         STOREY | LEVEL => Some(&[BUILDING]),
         k if types::is_datum(k) => Some(&[BUILDING]),
         types::PLAN_VIEW => Some(&[STOREY]),
-        types::ANNOTATION => Some(&[types::PLAN_VIEW]),
+        types::ANNOTATION => Some(&[types::PLAN_VIEW, types::MODEL_VIEW]),
         types::SELECTION_SET
         | types::VIEW_FILTER
         | types::VIEW_TEMPLATE

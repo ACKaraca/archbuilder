@@ -630,19 +630,20 @@ pub(crate) fn view_items(
             to_sheet,
             notes,
         )?);
-        items.extend(annotation_items(
-            snapshot,
-            fonts,
-            l.separator,
-            view.id,
-            to_sheet,
-            k,
-            (&mut *notes, &mut *failed),
-        )?);
         items.extend(crate::sheet_items::marker_items(
             snapshot, fonts, view.id, to_sheet, notes,
         )?);
     }
+    // Plans, sections and elevations: empty for any other view.
+    items.extend(annotation_items(
+        snapshot,
+        fonts,
+        l.separator,
+        view.id,
+        to_sheet,
+        k,
+        (notes, failed),
+    )?);
     Ok(items)
 }
 
