@@ -424,6 +424,16 @@ fn opening(conversation: &Conversation, task: &Task<'_>, kept: bool) -> String {
         "Revision {} of the model is open; the working copy starts from it.",
         task.snapshot.revision()
     ));
+    // The tools and the names in the model are partly English, which small models slide into.
+    let language = if task.language == "tr" {
+        "Turkish"
+    } else {
+        "English"
+    };
+    facts.push(format!(
+        "The interface is in {language}. The answer, the summary, the assumptions and the labels \
+         of citations are in the language the person writes in."
+    ));
     if !task.selection.is_empty() {
         facts.push(format!(
             "{} objects are selected; `selection` names them in `within` and `$found`.",

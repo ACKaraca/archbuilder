@@ -6,6 +6,7 @@ use arc_base::ObjectId;
 use archbuilder_model::{spatial, types};
 use serde_json::{Map, Value, json};
 
+use super::climbs::climbs;
 use super::parse::{Clause, Measure, Named, RoomRef};
 use super::say::Message;
 use super::words::{Act, Case, Dim, Lex, Mean, Thing, Unit, plain};
@@ -27,8 +28,8 @@ enum Subject {
     Balcony,
     Roof,
     Name,
-    /// What no sentence can change yet.
-    Fixed,
+    /// Stairs, elevators, and the columns no sentence can change yet.
+    Climbs,
     Walls,
     Storeys,
     Outline,
@@ -49,6 +50,80 @@ fn opening_kind(clause: &Clause) -> Option<&'static str> {
     .map(|(_, kind)| kind)
 }
 
+/// Whether an edit is about rooms or what is in them, so that some can be left out.
+pub(super) fn of_rooms(clause: &Clause, act: Act) -> bool {
+    matches!(
+        subject(clause, act),
+        Subject::Openings | Subject::Walls | Subject::Rooms | Subject::Furniture | Subject::Balcony
+    )
+}
+
+/// Whether the whole building is to become something else: "make two flats of this house".
+fn converts(clause: &Clause, act: Act) -> bool {
+    let Some(at) = clause.place_of(Thing::Building) else {
+        return false;
+    };
+    let whole = if clause.turkish {
+        clause
+            .things
+            .iter()
+            .any(|(t, c)| *t == Thing::Building && c.object)
+    } else {
+        clause.rooms.iter().all(|r| r.at > at) && clause.place_of(Thing::Roof).is_none()
+    };
+    let into = match act {
+        Act::Change | Act::Split => true,
+        Act::Make => clause.thing(Thing::Dwelling) || !clause.rooms.is_empty(),
+        _ => false,
+    };
+    let other = [Thing::Roof, Thing::Wall, Thing::Window, Thing::Door];
+    whole
+        && into
+        && !clause.new_building(act)
+        && !other.iter().any(|t| clause.thing(*t))
+        && clause.shape.is_none()
+        && clause.measures.is_empty()
+}
+
+/// Whether whole flats or storeys are to become something else: "turn the flats into shops".
+fn converts_flats(clause: &Clause, act: Act) -> bool {
+    let said = clause.items.iter().enumerate().position(|(k, i)| {
+        // "daire 1'i": the ending is at the number.
+        let last = clause.items.get(k + 1);
+        let last = last.filter(|n| matches!(n.mean, Mean::Number(_)));
+        let object = !clause.turkish || last.unwrap_or(i).case.object;
+        let whole = match i.mean {
+            Mean::Lex(Lex::Thing(Thing::Dwelling)) => true,
+            Mean::Lex(Lex::Thing(Thing::Storey) | Lex::Floor(_)) => !clause.storeys.is_empty(),
+            _ => false,
+        };
+        object && whole
+    });
+    let Some(at) = said else {
+        return false;
+    };
+    let only = clause
+        .things
+        .iter()
+        .all(|(t, _)| matches!(t, Thing::Dwelling | Thing::Storey));
+    // In Turkish the object of "mutfağı ofis yap" is the kitchen, wherever it is.
+    let others = clause
+        .rooms
+        .iter()
+        .any(|r| r.at < at || (clause.turkish && r.case.object));
+    let into = match act {
+        Act::Change | Act::Make => !clause.rooms.is_empty() || !clause.unknown.is_empty(),
+        Act::Split | Act::Merge => clause.rooms.is_empty(),
+        _ => false,
+    };
+    only && into
+        && !others
+        && !clause.new_building(act)
+        && clause.measures.is_empty()
+        && clause.named.is_empty()
+        && clause.shape.is_none()
+}
+
 fn subject(clause: &Clause, act: Act) -> Subject {
     let thing = |t| clause.thing(t);
     let named = |k| clause.named.iter().any(|(n, _)| *n == k);
@@ -59,8 +134,8 @@ fn subject(clause: &Clause, act: Act) -> Subject {
         || clause.count.is_some();
     if names_something && matches!(act, Act::Rename | Act::Make | Act::Change) {
         Subject::Name
-    } else if thing(Thing::Stair) || thing(Thing::Column) {
-        Subject::Fixed
+    } else if thing(Thing::Column) || thing(Thing::Step) || !climbs(clause, act).is_empty() {
+        Subject::Climbs
     } else if opening_kind(clause).is_some() || named(Named::Opening) {
         Subject::Openings
     } else if thing(Thing::Furniture) || matches!(act, Act::Furnish | Act::Clear) {
@@ -101,13 +176,13 @@ fn opposite(side: &str) -> &'static str {
     }
 }
 
-fn put(input: &mut Map<String, Value>, key: &str, value: Option<Value>) {
+pub(super) fn put(input: &mut Map<String, Value>, key: &str, value: Option<Value>) {
     if let Some(value) = value {
         input.insert(key.to_owned(), value);
     }
 }
 
-fn round(value: f64) -> f64 {
+pub(super) fn round(value: f64) -> f64 {
     (value * 1000.0).round() / 1000.0
 }
 
@@ -119,7 +194,40 @@ impl Work<'_, '_> {
         if clause.new_building(act) {
             return Err(Stop::Unread);
         }
+        if converts_flats(clause, act) {
+            self.explained = true;
+            return self.refuse(
+                &Message {
+                    message_id: "ab-assist-say-convert-flats",
+                },
+                &[],
+            );
+        }
+        if converts(clause, act) {
+            self.explained = true;
+            return self.refuse(
+                &Message {
+                    message_id: "ab-assist-say-convert",
+                },
+                &[],
+            );
+        }
         let what = subject(clause, act);
+        if !clause.without.is_empty()
+            && clause.rooms.is_empty()
+            && (what == Subject::Furniture || act == Act::Add)
+        {
+            // The tools take the rooms that are left, not the one that is not.
+            let levels = self.storeys(clause)?;
+            let mut places = self.places();
+            places.retain(|p| levels.is_empty() || levels.iter().any(|l| l.id == p.storey));
+            let mut clause = clause.clone();
+            clause.rooms.push(RoomRef {
+                ids: places.iter().map(|p| p.id).collect(),
+                ..RoomRef::default()
+            });
+            return self.edit(&clause, before);
+        }
         if clause.foreign && what != Subject::Name {
             return self.other_thing(clause);
         }
@@ -133,7 +241,7 @@ impl Work<'_, '_> {
         }
         // Numbers that are no lengths: a pitch, a new room number, a wall type.
         let lengths = clause.dims.iter().all(|d| *d != Dim::Pitch)
-            && !matches!(what, Subject::Roof | Subject::Name)
+            && !matches!(what, Subject::Roof | Subject::Name | Subject::Climbs)
             && !(what == Subject::Walls && act == Act::Make);
         let bare = clause
             .measures
@@ -164,12 +272,7 @@ impl Work<'_, '_> {
             Subject::Balcony => self.balcony(clause, act),
             Subject::Roof => self.roof(clause, act),
             Subject::Name => self.rename(clause, before),
-            Subject::Fixed => self.refuse(
-                &Message {
-                    message_id: "ab-assist-say-not-yet",
-                },
-                &[],
-            ),
+            Subject::Climbs => self.climbs(clause, act),
             Subject::Walls => self.walls(clause, act),
             Subject::Storeys => self.storey(clause, act),
             Subject::Outline => self.outline(clause, act),
@@ -213,7 +316,7 @@ impl Work<'_, '_> {
         )
     }
 
-    fn side(&self, clause: &Clause) -> Step<Option<&'static str>> {
+    pub(super) fn side(&self, clause: &Clause) -> Step<Option<&'static str>> {
         match clause.sides.first() {
             Some(side) => Ok(Some(side)),
             None if clause.has(Lex::OtherSide) => self.ask(
@@ -226,7 +329,7 @@ impl Work<'_, '_> {
         }
     }
 
-    fn asked_side(&self, clause: &Clause) -> Step<&'static str> {
+    pub(super) fn asked_side(&self, clause: &Clause) -> Step<&'static str> {
         match self.side(clause)? {
             Some(side) => Ok(side),
             None => self.ask(
@@ -243,7 +346,7 @@ impl Work<'_, '_> {
     }
 
     /// The building the request names, or the one of the storeys.
-    fn building(&self, clause: &Clause) -> Step<Option<Value>> {
+    pub(super) fn building(&self, clause: &Clause) -> Step<Option<Value>> {
         if let Some((_, name)) = clause.named.iter().find(|(k, _)| *k == Named::Building) {
             return Ok(Some(json!(name)));
         }
@@ -330,6 +433,7 @@ impl Work<'_, '_> {
                 if (named.is_empty() && item.kind != kind)
                     || (!named.is_empty() && !named.contains(&plain(&item.name)))
                     || !beside
+                    || item.rooms.iter().any(|r| self.without.contains(r))
                     || which.is_some_and(|w| w != item.operation)
                     || side.is_some_and(|s| item.facade != Some(s))
                     || ((front || exterior) && item.facade.is_none())
@@ -617,10 +721,21 @@ impl Work<'_, '_> {
         } else {
             levels
         };
+        // Each storey answers for itself: what was done comes first.
+        let several = levels.len() > 1;
+        let mut refused = Vec::new();
         for level in levels {
             input.insert("storey".into(), json!(level.id.to_string()));
-            self.call("edit_openings", Value::Object(input.clone()))?;
+            let at = self.lines.len();
+            let done = self.call("edit_openings", Value::Object(input.clone()))?;
+            if several && let Some(line) = self.lines.get_mut(at) {
+                *line = format!("{}: {line}", level.name);
+            }
+            if done.is_none() {
+                refused.extend(self.lines.drain(at..));
+            }
         }
+        self.lines.extend(refused);
         Ok(())
     }
 
@@ -701,6 +816,11 @@ impl Work<'_, '_> {
             }
             parts = Part::ALL.to_vec();
         }
+        parts.retain(|p| !self.completed.contains(p));
+        if parts.is_empty() {
+            return Ok(());
+        }
+        self.completed.extend(&parts);
         let rules = if self.turkish { "tr" } else { "default" };
         let Some(answer) = self.call_quietly(
             "complete_project",
@@ -756,49 +876,6 @@ impl Work<'_, '_> {
             self.lines.pop();
         }
         Ok(answer)
-    }
-
-    fn balcony(&mut self, clause: &Clause, act: Act) -> Step<()> {
-        if act == Act::Delete {
-            return self.refuse(
-                &Message {
-                    message_id: "ab-assist-say-balcony-stays",
-                },
-                &[],
-            );
-        }
-        if !matches!(act, Act::Add | Act::Make) {
-            return self.refuse(
-                &Message {
-                    message_id: "ab-assist-say-balcony-size",
-                },
-                &[],
-            );
-        }
-        let rooms: Vec<Place> = self.rooms(clause)?.into_iter().flatten().collect();
-        if rooms.is_empty() {
-            return self.ask(
-                &Message {
-                    message_id: "ab-assist-ask-which-rooms",
-                },
-                &[],
-            );
-        }
-        let side = self.side(clause)?;
-        self.memory.rooms = rooms.iter().map(|p| p.id).collect();
-        let mut input = Map::new();
-        input.insert("rooms".into(), text_of(&self.memory.rooms));
-        put(&mut input, "side", side.map(|s| json!(s)));
-        for measure in clause.measures.iter().filter(|m| m.is_length()) {
-            let key = if measure.dim == Some(Dim::Depth) {
-                "depth"
-            } else {
-                "width"
-            };
-            input.insert(key.to_owned(), json!(measure.value));
-        }
-        self.call("add_balcony", Value::Object(input))?;
-        Ok(())
     }
 
     fn roof(&mut self, clause: &Clause, act: Act) -> Step<()> {
@@ -1221,6 +1298,36 @@ impl Work<'_, '_> {
                 .filter(|(_, at)| side.is_none_or(|s| s == *at))
                 .map(|(id, _)| id)
                 .collect();
+            around.sort();
+            around.dedup();
+            input.insert("walls".into(), text_of(&around));
+            self.call("change_walls", Value::Object(input))?;
+            return Ok(());
+        } else if !self.without.is_empty() {
+            let levels = self.storeys(clause)?;
+            let mut around: Vec<ObjectId> = Vec::new();
+            for level in self.levels() {
+                if !levels.is_empty() && !levels.iter().any(|l| l.id == level.id) {
+                    continue;
+                }
+                let outer = ask::outer_walls(&snapshot, level.id);
+                let kept: Vec<ObjectId> = self
+                    .without
+                    .iter()
+                    .flat_map(|r| ask::walls(&snapshot, level.id, *r))
+                    .map(|(id, _)| id)
+                    .collect();
+                for place in self.places().iter().filter(|p| p.storey == level.id) {
+                    around.extend(
+                        ask::walls(&snapshot, level.id, place.id)
+                            .into_iter()
+                            .map(|(id, _)| id)
+                            .filter(|w| !kept.contains(w))
+                            .filter(|w| !clause.has(Lex::Exterior) || outer.contains(w))
+                            .filter(|w| !clause.has(Lex::Interior) || !outer.contains(w)),
+                    );
+                }
+            }
             around.sort();
             around.dedup();
             input.insert("walls".into(), text_of(&around));

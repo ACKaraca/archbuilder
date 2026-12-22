@@ -22,13 +22,14 @@ use arc_doc::package::{Mode, Package};
 use arc_doc::{Document, DocumentConfig, LoadOptions};
 use archbuilder_assist::agent::design::from_brief;
 use archbuilder_assist::agent::log::{Decision, Entry};
-use archbuilder_assist::agent::offline::{edit_without_model, what_can_be_asked};
+use archbuilder_assist::agent::offline::{asks_for_an_edit, edit_without_model, what_can_be_asked};
 use archbuilder_assist::agent::sentence::{brief_from_text, names_a_building};
 use archbuilder_assist::agent::{
     Agent, ApplyOptions, Budget, Conversation, Outcome, Reach, Task, apply, run_tools,
 };
 use archbuilder_assist::provider::http::{Http, Timeouts};
 use archbuilder_assist::provider::{Client, Kind, Provider, ProviderConfig};
+use archbuilder_model::{spatial, types};
 use serde_json::{Value, json};
 
 /// The help line of the subcommand.
@@ -235,9 +236,12 @@ fn without_model(product: &Product, task: &Task<'_>) -> Result<Outcome> {
         &cancel,
         &mut |_| {},
     )?;
+    // "make two flats of this house" is no design of another building.
+    let changes =
+        asks_for_an_edit(task.text) && !spatial::objects(task.snapshot, types::ROOM).is_empty();
     match done {
         Some(outcome) => Ok(outcome),
-        None if names_a_building(task.text) => from_brief(
+        None if names_a_building(task.text) && !changes => from_brief(
             &product.registry,
             task.snapshot,
             &brief_from_text(task.text, task.language),

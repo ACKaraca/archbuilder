@@ -5,6 +5,7 @@
 //! not clear is asked, never guessed: the open question stays in the conversation, and a short
 //! answer such as `104` or `ilki` goes on from it.
 
+mod climbs;
 mod edits;
 mod parse;
 mod questions;
@@ -22,6 +23,8 @@ use serde_json::{Value, json};
 use super::policy::Known;
 use super::tools::Citation;
 use super::{Budget, Conversation, Event, Outcome, Run, Task, toolbox};
+use crate::complete::Part;
+use crate::plan::Use;
 use parse::{Clause, Named, Names, RoomRef, StoreyRef, sentence};
 use say::{Message, number, say, told};
 use words::{Act, Floor, Lex, Thing, plain};
@@ -134,6 +137,10 @@ struct Work<'a, 'e> {
     unknown: Vec<String>,
     /// The words without a meaning of the last request have been dealt with.
     explained: bool,
+    /// The rooms and storeys the request leaves out.
+    without: Vec<ObjectId>,
+    /// The parts of the project this sentence has completed.
+    completed: Vec<Part>,
     cancel: Cancel,
 }
 
@@ -225,6 +232,8 @@ pub fn edit_without_model(
         citations: Vec::new(),
         unknown: Vec::new(),
         explained: false,
+        without: Vec::new(),
+        completed: Vec::new(),
         cancel: cancel.clone(),
     };
     match work.sentence(&sentence.clauses, &names)? {
@@ -563,10 +572,22 @@ impl Work<'_, '_> {
         let mut read = false;
         for (k, clause) in clauses.iter().enumerate() {
             self.cancel.check()?;
+            // Said twice is asked once.
+            if clauses[..k].iter().any(|c| c.text() == clause.text())
+                || clauses
+                    .get(k + 1)
+                    .is_some_and(|next| clause.only_opens(next))
+            {
+                continue;
+            }
+            let (told, cited) = (self.lines.len(), self.citations.len());
             let mut clause = clause.clone();
             let used = self.used;
             loop {
-                let done = self.clause(&clause, k > 0);
+                let done = self
+                    .excepted(&clause, names)
+                    .and_then(|clause| self.clause(&clause, k > 0));
+                self.without.clear();
                 let explained = std::mem::take(&mut self.explained);
                 match done {
                     Ok(()) | Err(Stop::Refuse(_)) if !explained => {
@@ -594,8 +615,50 @@ impl Work<'_, '_> {
                 }
                 break;
             }
+            if clause.asks() {
+                // "list the bedrooms, how large are they": one answer for both.
+                let new = self.lines.split_off(told);
+                let new = new.into_iter().filter(|l| !self.lines.contains(l));
+                let new: Vec<String> = new.collect();
+                if new.is_empty() {
+                    self.citations.truncate(cited);
+                }
+                self.lines.extend(new);
+            }
         }
         Ok(if read { End::Done } else { End::Unread })
+    }
+
+    /// The request with the rooms and storeys it leaves out.
+    fn excepted(&self, clause: &Clause, names: &Names) -> Step<Clause> {
+        let Some((mut rest, out)) = clause.exception(names) else {
+            return Ok(clause.clone());
+        };
+        if rest.act().is_some_and(|act| !edits::of_rooms(&rest, act)) {
+            return self.refuse(
+                &Message {
+                    message_id: "ab-assist-say-exception",
+                },
+                &[("text", &clause.text())],
+            );
+        }
+        if out.rooms.is_empty() {
+            let levels = self.storeys(&out)?;
+            let places = self.places().into_iter();
+            rest.without = places
+                .filter(|p| levels.is_empty() || levels.iter().any(|l| l.id == p.storey))
+                .filter(|p| out.dwellings.is_empty() || in_dwelling(p, &out.dwellings))
+                .map(|p| p.id)
+                .collect();
+            if out.dwellings.is_empty() {
+                rest.without.extend(levels.iter().map(|l| l.id));
+            }
+        }
+        for k in 0..out.rooms.len() {
+            rest.without
+                .extend(self.fitting(&out, k)?.iter().map(|p| p.id));
+        }
+        Ok(rest)
     }
 
     /// The answer, the proposal and what to remember; `kept` commands were there before.
@@ -669,7 +732,7 @@ impl Work<'_, '_> {
 
     /// One request. `goes_on` says whether another one stands before it in the sentence.
     fn clause(&mut self, clause: &Clause, goes_on: bool) -> Step<()> {
-        if clause.has(Lex::Except) {
+        if clause.has(Lex::Except) || clause.has(Lex::Without) {
             return if clause.act().is_some() || clause.asks() {
                 let text = clause.text();
                 self.refuse(
@@ -699,6 +762,7 @@ impl Work<'_, '_> {
             if !clause.has_target() {
                 clause.lean(&self.memory.rooms);
             }
+            self.without.clone_from(&clause.without);
             return self.question(&clause);
         }
         if !clause.has_target() {
@@ -712,6 +776,9 @@ impl Work<'_, '_> {
                 Some(last) if more && says => clause = clause.over(&last, &self.memory.rooms),
                 // "delete", "50 cm north": what is selected.
                 _ if says && !self.selection().is_empty() => clause.pick(),
+                Some(last) if says && !clause.measures.is_empty() => {
+                    clause = clause.over(&last, &self.memory.rooms);
+                }
                 _ if says && clause.has(Lex::It) => {
                     return self.ask(
                         &Message {
@@ -722,7 +789,11 @@ impl Work<'_, '_> {
                 }
                 _ => return Err(Stop::Unread),
             }
-        } else if clause.rooms.is_empty() && (goes_on || clause.has(Lex::It)) && !clause.all() {
+        } else if clause.rooms.is_empty()
+            && (goes_on || clause.has(Lex::It))
+            && !clause.all()
+            && !clause.moves_facade()
+        {
             clause.lean(&self.memory.rooms);
         }
         if clause.act().is_none() {
@@ -738,6 +809,7 @@ impl Work<'_, '_> {
                 &[("text", &text)],
             );
         }
+        self.without.clone_from(&clause.without);
         let before = std::mem::take(&mut self.memory.rooms);
         self.edit(&clause, &before)?;
         self.memory.last = Some(clause);
@@ -813,6 +885,7 @@ impl Work<'_, '_> {
                 });
             }
         }
+        out.retain(|l| !self.without.contains(&l.id));
         out.sort_by(|a, b| a.elevation.total_cmp(&b.elevation));
         out
     }
@@ -839,6 +912,7 @@ impl Work<'_, '_> {
             });
             out.extend(rooms);
         }
+        out.retain(|p| !self.without.contains(&p.id));
         out
     }
 
@@ -985,6 +1059,16 @@ impl Work<'_, '_> {
             .filter(|p| fits(p, wanted))
             .map(|p| (*p).clone())
             .collect();
+        if found.is_empty() && wanted.use_ == Some(Use::Stair) {
+            // A stair without a room of its own stands in the hall.
+            let snapshot = self.snapshot();
+            let with = climbs::rooms_with_stairs(&snapshot);
+            found = here
+                .iter()
+                .filter(|p| with.contains(&p.id))
+                .map(|p| (*p).clone())
+                .collect();
+        }
         if let Some(n) = wanted.nth {
             let ends =
                 |p: &Place| p.name.rsplit(' ').next().and_then(|w| w.parse().ok()) == Some(n);
@@ -1081,19 +1165,30 @@ impl Work<'_, '_> {
 
     /// Runs a tool and adds what it did, or why it did not, to the answer.
     fn call(&mut self, tool: &str, input: Value) -> Step<Option<Value>> {
-        match self.run_tool(tool, &input)? {
+        let answer = self.run_tool(tool, &input)?;
+        Ok(self.tell(tool, &input, answer))
+    }
+
+    /// Adds the answer of a tool to the text.
+    fn tell(
+        &mut self,
+        tool: &str,
+        input: &Value,
+        answer: std::result::Result<Value, String>,
+    ) -> Option<Value> {
+        match answer {
             Ok(value) => {
                 let line = self.told_done(tool, &value);
                 self.lines.push(line);
-                Ok(Some(value))
+                Some(value)
             }
             Err(reason) => {
                 let line = self.told_refused(&reason);
                 self.lines.push(line);
-                if let Some(line) = self.offer(tool, &input, &reason) {
+                if let Some(line) = self.offer(tool, input, &reason) {
                     self.lines.push(line);
                 }
-                Ok(None)
+                None
             }
         }
     }

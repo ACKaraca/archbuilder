@@ -66,6 +66,9 @@ pub(super) enum Thing {
     Facade,
     Furniture,
     Stair,
+    Elevator,
+    /// A step of a stair.
+    Step,
     Column,
     Name,
     Number,
@@ -163,6 +166,8 @@ pub(super) enum Lex {
     Yes,
     /// Changes the sense of the sentence so that it cannot be carried out.
     Except,
+    /// The rooms or storeys beside it are left as they are.
+    Without,
     And,
     Then,
     Filler,
@@ -245,6 +250,8 @@ const TURKISH: &[(Lex, &str)] = &[
     (L::Thing(T::Facade), "cephe|kenar|taraf|yön|yan"),
     (L::Thing(T::Furniture), "mobilya|eşya|tefriş"),
     (L::Thing(T::Stair), "merdiven"),
+    (L::Thing(T::Elevator), "asansör"),
+    (L::Thing(T::Step), "basamak|rıht"),
     (L::Thing(T::Column), "kolon"),
     (L::Thing(T::Name), "ad|isim|ismi"),
     (L::Thing(T::Number), "numara"),
@@ -283,7 +290,10 @@ const TURKISH: &[(Lex, &str)] = &[
     (L::Use(Use::Wc), "tuvalet|lavabo|hela"),
     (L::Use(Use::Hall), "hol|antre|giriş"),
     (L::Use(Use::Corridor), "koridor"),
-    (L::Use(Use::Stair), "merdiven holü|merdiven kova"),
+    (
+        L::Use(Use::Stair),
+        "merdiven holü|merdiven kova|merdiven boşluk|merdiven daire|merdiven oda|merdiven ev",
+    ),
     (L::Use(Use::Storage), "depo|kiler|giyinme oda"),
     (L::Use(Use::Lobby), "giriş holü|lobi"),
     (L::Use(Use::Office), "çalışma oda|ofis|büro"),
@@ -353,9 +363,10 @@ const TURKISH: &[(Lex, &str)] = &[
         "evet|tamam|olur|peki|öyle yap|öyle yapalım|öyle olsun|böyle yap|bunu yap|onu yap|dediğini yap|uygun|kabul",
     ),
     (L::Never, "hiçbiri|iptal|boşver|boş ver"),
+    (L::Without, "hariç|dışında|haricinde"),
     (
         L::Except,
-        "hariç|dışında|yerine|eğer|ancak|sakın|değil|olmasın|yalnızca eğer",
+        "yerine|eğer|ancak|sakın|değil|olmasın|yalnızca eğer",
     ),
     (
         L::Ask(Ask::HowLarge),
@@ -363,12 +374,15 @@ const TURKISH: &[(Lex, &str)] = &[
     ),
     (L::Ask(Ask::HowMany), "kaç tane|kaç adet|kaç|sayısı"),
     (L::Ask(Ask::Which), "hangi|hangisi|hangileri"),
-    (L::Ask(Ask::What), "ne|nedir|neler|nelerdir|nasıl"),
+    (
+        L::Ask(Ask::What),
+        "ne|nedir|neler|nelerdir|nasıl|nerede|nerde|nerededir|neresinde",
+    ),
     (L::And, "ve|hem|ayrıca|bir de"),
     (L::Then, "sonra|ardından|daha sonra|ondan sonra"),
     (
         L::Filler,
-        "bir|birer|tane|adet|da|de|lütfen|bana|biraz|olan|olarak|kadar|doğru|ki|mı|mi|mısın|misin|\
+        "ama|fakat|bir|birer|tane|adet|da|de|lütfen|bana|biraz|olan|olarak|kadar|doğru|ki|mı|mi|mısın|misin|\
          musun|müsün|mısınız|misiniz|musunuz|müsünüz|istiyorum|isterim|istiyoruz|var|içeren|için|\
          şekilde|hale|haline|tarafından|hemen|şimdi|hadi|rica|ederim|kendi|bulunan|\
          içindeki|içinde|yanına|toplam|net|brüt|ölçüsü|olsa|güzelce|biçimde|adlı|isimli|\
@@ -443,6 +457,8 @@ const ENGLISH: &[(Lex, &str)] = &[
     (L::Thing(T::Facade), "side|facade|façade|face|end"),
     (L::Thing(T::Furniture), "furniture"),
     (L::Thing(T::Stair), "stair|staircase"),
+    (L::Thing(T::Elevator), "elevator|lift"),
+    (L::Thing(T::Step), "step|riser|tread"),
     (L::Thing(T::Column), "column"),
     (L::Thing(T::Name), "name"),
     (L::Thing(T::Type), "type"),
@@ -492,6 +508,10 @@ const ENGLISH: &[(Lex, &str)] = &[
     (L::Use(Use::Bedroom), "bedroom|bed room"),
     (L::Use(Use::Bath), "bathroom|bath|shower room"),
     (L::Use(Use::Wc), "toilet|powder room|restroom"),
+    (
+        L::Use(Use::Stair),
+        "stairwell|stair hall|staircase hall|stair room|stair enclosure",
+    ),
     (L::Use(Use::Hall), "hall|entrance|foyer"),
     (L::Use(Use::Corridor), "corridor|hallway"),
     (L::Use(Use::Storage), "storage|store|pantry|closet"),
@@ -570,8 +590,12 @@ const ENGLISH: &[(Lex, &str)] = &[
     ),
     (L::Never, "none|neither|cancel|never mind|forget it"),
     (
+        L::Without,
+        "except|except for|but not|other than|apart from|excluding",
+    ),
+    (
         L::Except,
-        "except|but not|unless|if|don't|do not|not|without|never|instead of|only if",
+        "unless|if|don't|do not|not|without|never|instead of|only if",
     ),
     (
         L::Ask(Ask::HowLarge),

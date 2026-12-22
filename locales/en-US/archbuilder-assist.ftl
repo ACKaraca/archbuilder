@@ -52,6 +52,7 @@ ab-assist-ask-which-walls = Which walls: the exterior ones, the interior ones, o
 
 # What was taken for granted.
 
+ab-assist-assume-all-storeys = A stair or an elevator always changes on all its storeys.
 ab-assist-assume-area = No size was given, so { $size } m² was used.
 ab-assist-assume-depth = The depth is measured from south to north.
 ab-assist-assume-like = The new storey is like "{ $storey }".
@@ -70,8 +71,7 @@ ab-assist-part-structure = structure
 
 # Answers.
 
-ab-assist-say-balcony-size = A balcony cannot be resized from a sentence. Select its floor and railing to change them.
-ab-assist-say-balcony-stays = A balcony cannot be removed from a sentence. Select its floor and railing and delete them.
+ab-assist-say-no-balcony = There is no balcony like that.
 ab-assist-say-below-rules = Rooms below the usual minimum area: { $count }.
 ab-assist-say-building-stays = The whole building is not deleted from a sentence. Start a new document instead.
 ab-assist-say-count-columns = Columns: { $count }.
@@ -81,6 +81,7 @@ ab-assist-say-count-furniture = Furniture and fixtures: { $count }.
 ab-assist-say-count-openings = Openings: { $count }.
 ab-assist-say-count-rooms = Rooms: { $count }.
 ab-assist-say-count-stairs = Stairs: { $count }.
+ab-assist-say-count-elevators = Elevators: { $count }.
 ab-assist-say-count-storeys = Storeys: { $count }.
 ab-assist-say-count-walls = Walls: { $count }.
 ab-assist-say-count-windows = Windows: { $count }.
@@ -271,6 +272,7 @@ ab-assist-why-no-clear-angle = { $a } and { $b } meet at no clear angle
 ab-assist-why-door-in-wall = { $a } would stand in the wall and has no other place
 ab-assist-why-wall-to-roof = a wall under it cannot be closed up to the roof
 ab-assist-why-model-gap = something in the model that this needs is missing or damaged
+ab-assist-why-part-does-not-follow = a part of the model, such as a wall, a pipe or a beam, cannot follow this change
 ab-assist-why-curved-wall = a curved wall cannot be moved sideways
 ab-assist-why-no-straight-wall = there is no straight wall
 ab-assist-word-space = a space without a room ({ $a } m²)
@@ -280,7 +282,7 @@ ab-assist-word-floor-top = the floor at the top of { $a }
 ab-assist-word-opening-above = the opening above { $a }
 ab-assist-offer-facade = Say "do that" and the whole { $side } facade moves out by { $distance } m.
 ab-assist-offer-area = Say "do that" for a change of { $area } m².
-ab-assist-say-not-yet = Stairs and columns cannot be added, moved or removed by a sentence yet; use the tools of the ribbon for them. Rooms, walls, doors, windows, storeys, the roof and balconies can be changed here.
+ab-assist-say-not-yet = Columns, the size of stairs and elevators, and the place of a balcony cannot be changed by a sentence yet; use the tools of the ribbon for them. Stairs and elevators can be added, moved and removed here, and balconies can be added, resized and removed.
 ab-assist-say-what-can-be-asked = I can only help with this project. Without a model I read short requests, for example "make the kitchen 3 m² larger", "add a window to the living room", "make the roof flat" or "how large are the bedrooms?", and descriptions of a new building, for example "design a two storey house of 140 m²". A connected model also reads free wording.
 ab-assist-did-balcony-changed = Balconies changed: { $a }.
 ab-assist-did-balcony-removed = Balconies removed: { $a }.
@@ -295,7 +297,7 @@ ab-assist-also-balcony-doors = doors to a balcony that became windows: { $a }
 ab-assist-also-no-stair-left = no stair leads to the upper storeys now
 ab-assist-also-its-place = its place is now { $a }
 ab-assist-also-gave-way = { $a } pieces of furniture of { $b } gave way
-ab-assist-why-no-place-for-stair = no place of { $a } × { $b } m is free on all { $c } storeys. { $d }. Name another room or side, or make a room larger first
+ab-assist-why-no-place-for-stair = no place of { $a } × { $b } m is free on all { $c } storeys: { $d }. Name another room or side, or make a room larger first
 ab-assist-why-no-space-there = { $a } has no space for it there
 ab-assist-why-stays-whole = { $a } has to stay whole
 ab-assist-why-one-storey = the building has only one storey with rooms
@@ -320,3 +322,11 @@ ab-assist-why-which-elevator = which elevator is meant: { $a }
 ab-assist-why-court = the building or its court is not a rectangle
 ab-assist-also-narrower = { $a } is only { $b } m wide now
 ab-assist-why-stairwell = the room of { $a } would be too small for it; it has to move to another place first
+ab-assist-say-convert = A building that stands is not turned into another kind by a sentence. Its rooms can be divided, joined or given another use, and storeys can be added: "divide the living room", "add a storey". For a new building ask for a design: "design a house with two flats".
+ab-assist-say-convert-flats = Whole flats or storeys are not turned into another use by a sentence. Their rooms can be changed one by one: "turn the kitchen into an office", "merge the kitchen and the living room", "rename the living room to Shop".
+ab-assist-say-stair = { $name }: { $storeys }, { $place }. { $steps } steps, riser { $riser } cm, tread { $tread } cm, { $width } m wide.
+ab-assist-say-elevator = { $name }: { $storeys }, { $place }. { $stops } stops, car { $car } m, door { $door } m.
+ab-assist-word-in-room = in { $a }
+ab-assist-word-beside-room = beside { $a }
+ab-assist-word-side-of-building = on the { $a } side of the building
+ab-assist-word-middle-of-building = in the middle of the building

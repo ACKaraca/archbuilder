@@ -126,6 +126,7 @@ pub fn decode(answer: &Value) -> Result<Reply> {
 fn usage(answer: &Value) -> Usage {
     Usage {
         input: number(answer, "/usage/prompt_tokens"),
+        cached: number(answer, "/usage/prompt_tokens_details/cached_tokens"),
         output: number(answer, "/usage/completion_tokens"),
     }
 }

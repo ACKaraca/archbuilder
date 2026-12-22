@@ -137,6 +137,8 @@ pub enum Stop {
 pub struct Usage {
     /// Tokens read, those read from or written to a cache included.
     pub input: u64,
+    /// Those of `input` that were read from a cache, which costs a small part of the price.
+    pub cached: u64,
     /// Tokens written.
     pub output: u64,
 }
@@ -151,6 +153,7 @@ impl Usage {
     /// Adds the use of another turn.
     pub fn add(&mut self, other: Self) {
         self.input = self.input.saturating_add(other.input);
+        self.cached = self.cached.saturating_add(other.cached);
         self.output = self.output.saturating_add(other.output);
     }
 }

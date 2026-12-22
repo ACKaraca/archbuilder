@@ -250,6 +250,80 @@ fn written(snapshot: &Snapshot, input: &Value) -> String {
 /// Sentences and the calls they become in the drawn house.
 const EDITS: &[(&str, &str)] = &[
     (
+        "Kuzey cephesini 1 metre dışarı al",
+        "extend_building {distance: 1.0, side: north}",
+    ),
+    (
+        "güney cephesini 50 cm içeri çek",
+        "extend_building {distance: -0.5, side: south}",
+    ),
+    (
+        "move the north facade out by 1 m",
+        "extend_building {distance: 1.0, side: north}",
+    ),
+    (
+        "binayı doğuya 2 metre uzat",
+        "extend_building {distance: 2.0, side: east}",
+    ),
+    (
+        "mutfağı 1 m2 büyüt ve kuzey cephesini 1 metre dışarı al",
+        "resize_room {add_area: 1.0, room: Mutfak 102}; extend_building {distance: 1.0, side: north}",
+    ),
+    (
+        "Mutfak hariç bütün kapıları 90 cm yap",
+        "edit_openings {action: change, kind: door, openings: [Door 1, Door 2, Door 4, Kapı 6, Kapı 7, Kapı 8], width: 0.9}",
+    ),
+    (
+        "mutfak ve salon hariç bütün kapıları 90 cm yap",
+        "edit_openings {action: change, kind: door, openings: [Door 1, Door 4, Kapı 6, Kapı 7, Kapı 8], width: 0.9}",
+    ),
+    (
+        "zemin katta mutfak hariç bütün kapıları 90 cm yap",
+        "edit_openings {action: change, kind: door, openings: [Door 1, Door 2, Door 4], width: 0.9}",
+    ),
+    (
+        "Bütün kapıları 90 cm yap ama mutfak hariç",
+        "edit_openings {action: change, kind: door, openings: [Door 1, Door 2, Door 4, Kapı 6, Kapı 7, Kapı 8], width: 0.9}",
+    ),
+    (
+        "zemin kat hariç bütün pencereleri 1 m yap",
+        "edit_openings {action: change, kind: window, openings: [Pencere 5, Pencere 6, Pencere 9, Pencere 7, Pencere 8], width: 1.0}",
+    ),
+    (
+        "make all windows except the living room and the study 1 m wide",
+        "edit_openings {action: change, kind: window, openings: [Window 4, Pencere 5, Pencere 6, Pencere 9, Pencere 7, Pencere 8], width: 1.0}",
+    ),
+    (
+        "mutfak hariç dış duvarları Generic 200 yap",
+        "change_walls {type: Generic 200, walls: [Wall 1, Duvar 1, Wall 2, Duvar 2, Duvar 4, Duvar 6]}",
+    ),
+    (
+        "salon hariç zemin kattaki bütün odaları döşe",
+        "furnish_rooms {clear: false, rooms: [Mutfak 102, Hol 103, Çalışma odası 104]}",
+    ),
+    ("merdiven ekle", "edit_stairs {action: add, kind: stair}"),
+    (
+        "add a staircase to the hall on the ground floor",
+        "edit_stairs {action: add, building: Building, kind: stair, room: Hol 103}",
+    ),
+    ("asansör ekle", "edit_stairs {action: add, kind: elevator}"),
+    (
+        "merdiveni batıya taşı",
+        "edit_stairs {action: move, kind: stair, side: west}",
+    ),
+    (
+        "move the stairs 50 cm to the west",
+        "edit_stairs {action: move, distance: 0.5, kind: stair, side: west}",
+    ),
+    (
+        "asansörü salona getir",
+        "edit_stairs {action: move, kind: elevator, room: Salon 101}",
+    ),
+    (
+        "remove the elevator",
+        "edit_stairs {action: remove, kind: elevator}",
+    ),
+    (
         "kapıları ve pencereleri 10 cm genişlet",
         "edit_openings {action: change, kind: door, openings: [Door 3, Door 4, Kapı 6, Kapı 8], width: 0.9}; edit_openings {action: change, kind: door, openings: [Door 2, Kapı 7], width: 1.0}; edit_openings {action: change, kind: door, openings: [Door 1], width: 1.1}; edit_openings {action: change, kind: window, openings: [Pencere 9], width: 1.1}; edit_openings {action: change, kind: window, openings: [Window 1, Window 3, Window 4, Pencere 5, Pencere 7, Pencere 8], width: 1.3}; edit_openings {action: change, kind: window, openings: [Window 2, Pencere 6], width: 1.6}",
     ),
@@ -718,7 +792,7 @@ const EDITS: &[(&str, &str)] = &[
     ),
     (
         "Otoparkı ve taşıyıcı sistemi de ekleyip projeyi tamamlar mısın?",
-        "complete_project {parts: [site, structure], rules: tr}; complete_project {parts: [site, structure, services, drawings], rules: tr}",
+        "complete_project {parts: [site, structure], rules: tr}; complete_project {parts: [services, drawings], rules: tr}",
     ),
     (
         "add a balcony to the master bedroom and make it 3 m wide",
@@ -1167,7 +1241,8 @@ fn what_is_not_understood_changes_nothing_or_is_named() {
         ("tüm kırmızı pencereleri sil", "kırmızı"),
         ("küçük pencereleri sil", "koşul"),
         ("10 metrekareden küçük odaları sil", "koşul"),
-        ("Bütün kapıları 1 m yap ama mutfak hariç", "koşul"),
+        ("kırmızı kapılar hariç bütün kapıları 90 cm yap", "koşul"),
+        ("mutfak hariç çatıyı düz yap", "koşul"),
         ("don't delete the kitchen", "condition"),
         ("5. katı sil", "Böyle bir kat yok"),
         (
@@ -1177,8 +1252,13 @@ fn what_is_not_understood_changes_nothing_or_is_named() {
         ("make the dining room 2 m² larger", "no \"dining room\""),
         ("hamamı 2 m2 büyüt", "hamamı"),
         ("dış kapıları sürgülü yap", ""),
-        ("merdiveni batıya taşı", "Merdiven ve kolonlar"),
-        ("move the stairs to the west", "Stairs and columns"),
+        ("kolonları batıya taşı", "Kolonlar"),
+        ("make the stairs 1 m wider", "Columns, the size of stairs"),
+        ("Bu evi iki daireye çevir", "başka türde bir binaya"),
+        ("turn the house into an office", "another kind"),
+        ("evi ikiye böl", "salonu ikiye böl"),
+        ("balkonu 2 m derin yap", "Böyle bir balkon yok"),
+        ("asansörü kaldır", "binada asansör yok"),
     ] {
         let Some(done) = Talk::new(plain_house()).say(text) else {
             assert_eq!(said, "hamamı", "{text}");
@@ -1372,4 +1452,185 @@ fn any_order_of_words_is_survived() {
             }
         }
     }
+}
+
+#[test]
+fn what_is_said_twice_is_done_once() {
+    let mut talk = Talk::new(plain_house());
+    let done = talk
+        .say("Yatak odalarını listele, kaç metrekareler?")
+        .unwrap();
+    assert_eq!(
+        done.answer.matches("Banyo").count() + done.answer.matches("Yatak odası 2 202").count(),
+        1,
+        "{}",
+        done.answer
+    );
+    let done = talk
+        .say("Projeyi tamamla: taşıyıcı ve tesisat ekle")
+        .unwrap();
+    assert!(!done.answer.is_empty());
+    assert_eq!(
+        talk.calls,
+        "complete_project {parts: [structure, services], rules: tr}"
+    );
+}
+
+#[test]
+fn stairs_are_described_moved_and_removed() {
+    for (text, said) in [
+        (
+            "Merdiven nerede ve kaç basamak?",
+            "Zemin kat → 1. kat, Hol 101 içinde, binanın",
+        ),
+        (
+            "where are the stairs and how many steps do they have?",
+            " steps, riser ",
+        ),
+        ("merdiven kaç basamak", " basamak, rıht "),
+        ("asansör nerede", "Binada asansör yok."),
+        ("kaç merdiven var", "Merdiven sayısı: 1."),
+    ] {
+        let done = Talk::new(house()).say(text).unwrap();
+        assert!(done.answer.contains(said), "{text}: {}", done.answer);
+        assert_eq!(done.answer.lines().count(), 1, "{text}: {}", done.answer);
+    }
+    // Here the stair only says where: the hall it stands in, or its own room.
+    for text in [
+        "merdiven boşluğuna pencere ekle",
+        "merdiven holüne pencere ekle",
+        "merdiven dairesine pencere ekle",
+        "merdivene pencere ekle",
+        "add a window to the stairwell",
+    ] {
+        for (model, call) in [
+            (
+                house(),
+                "edit_openings {action: add, kind: window, rooms: [Hol 101]}",
+            ),
+            (
+                block(),
+                "edit_openings {action: add, kind: window, rooms: [Stair hall 101]}",
+            ),
+        ] {
+            let mut talk = Talk::new(model);
+            let mut done = talk.say(text).unwrap_or_else(|| panic!("{text}: not read"));
+            if talk.calls.is_empty() {
+                done = talk.say("101").unwrap();
+            }
+            assert_eq!(talk.calls, call, "{text}: {}", done.answer);
+        }
+    }
+    let without = edited(house(), "merdiveni kaldır");
+    assert_eq!(count(&without, types::STAIR), 0);
+
+    // An office with two stairs: which one is asked, and a short reply is enough.
+    static OFFICE: OnceLock<Snapshot> = OnceLock::new();
+    let office =
+        OFFICE.get_or_init(|| generated("An L shaped office building with 2 storeys", "en"));
+    let done = Talk::new(office).say("asansör nerede").unwrap();
+    assert!(done.answer.contains("2 durak, kabin"), "{}", done.answer);
+    for (reply, gone) in [
+        ("2", "Stair 2"),
+        ("Stair 1", "Stair 1"),
+        ("ikincisi", "Stair 2"),
+    ] {
+        let mut talk = Talk::new(office);
+        let asked = talk.say("merdiveni sil").unwrap();
+        assert!(
+            asked.answer.contains("Stair 1, Stair 2"),
+            "{}",
+            asked.answer
+        );
+        let done = talk
+            .say(reply)
+            .unwrap_or_else(|| panic!("{reply}: not read"));
+        assert!(
+            done.answer.contains(&format!("{gone} bütün")),
+            "{}",
+            done.answer
+        );
+    }
+}
+
+#[test]
+fn a_balcony_is_resized_and_removed() {
+    let mut talk = Talk::new(plain_house());
+    for (text, call) in [
+        (
+            "ebeveyn yatak odasına balkon ekle",
+            "add_balcony {rooms: [Ebeveyn yatak odası 201]}",
+        ),
+        (
+            "balkonu 2 m derin yap",
+            "change_balcony {depth: 2.0, rooms: [Ebeveyn yatak odası 201]}",
+        ),
+        (
+            "onu 50 cm daralt",
+            "change_balcony {rooms: [Ebeveyn yatak odası 201], width: 2.5}",
+        ),
+        (
+            "make the balcony 50 cm deeper",
+            "change_balcony {depth: 2.5, rooms: [Ebeveyn yatak odası 201]}",
+        ),
+        (
+            "balkonu kaldır",
+            "change_balcony {remove: true, rooms: [Ebeveyn yatak odası 201]}",
+        ),
+    ] {
+        let done = talk.say(text).unwrap_or_else(|| panic!("{text}: not read"));
+        assert_eq!(talk.calls, call, "{text}: {}", done.answer);
+        assert!(done.proposal.is_some(), "{text}: {}", done.answer);
+    }
+}
+
+#[test]
+fn whole_flats_and_storeys_keep_their_use_and_the_answer_says_what_can_be_done() {
+    for (text, said) in [
+        (
+            "Zemin kattaki daireleri dükkan yap",
+            "Bir dairenin ya da katın",
+        ),
+        ("zemin katı ofise çevir", "Bir dairenin ya da katın"),
+        ("daire 1'i ofis yap", "Bir dairenin ya da katın"),
+        (
+            "turn the flats on the ground floor into shops",
+            "Whole flats or storeys",
+        ),
+    ] {
+        let done = Talk::new(block())
+            .say(text)
+            .unwrap_or_else(|| panic!("{text}: not read"));
+        assert!(done.answer.starts_with(said), "{text}: {}", done.answer);
+        assert!(done.proposal.is_none(), "{text}");
+    }
+    // A room of a flat still gets another use.
+    let mut talk = Talk::new(block());
+    talk.say("daire 1'in mutfağını ofis yap").unwrap();
+    assert!(talk.calls.starts_with("change_room"), "{}", talk.calls);
+}
+
+#[test]
+fn a_command_that_fails_is_told_without_its_code() {
+    // The ducts of this house cannot follow today; the answer stays Turkish either way.
+    let done = Talk::new(house())
+        .say("güney cephesini 50 cm içeri çek")
+        .unwrap();
+    assert!(!done.answer.contains("[ab."), "{}", done.answer);
+    assert!(!done.answer.contains(" the "), "{}", done.answer);
+}
+
+#[test]
+fn each_storey_answers_for_itself_and_what_was_done_comes_first() {
+    let done = Talk::new(house())
+        .say("kuzey cephesine 40 cm genişliğinde bir pencere ekle")
+        .expect("read");
+    let first = done.answer.split("\n\n").next().unwrap_or_default();
+    assert!(first.contains("kat: Eklendi"), "{}", done.answer);
+    let refused = done.answer.find("yapılamadı").unwrap_or(usize::MAX);
+    assert!(
+        done.answer.rfind("Eklendi").is_some_and(|at| at < refused),
+        "{}",
+        done.answer
+    );
 }

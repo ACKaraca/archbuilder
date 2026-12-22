@@ -25,7 +25,14 @@ fn wait(ui: &mut Ui, text: &str) -> arc_ui::egui::Pos2 {
         let named = |n: &&arc_ui::egui::accesskit::Node| {
             n.label().is_some_and(|l| l == text) || n.value().is_some_and(|v| v == text)
         };
-        if let Some(node) = nodes.iter().rfind(|n| named(n) && n.bounds().is_some()) {
+        // A request in the conversation can read like the button that sent it.
+        let button = |n: &&arc_ui::egui::accesskit::Node| {
+            named(n) && n.role() == arc_ui::egui::accesskit::Role::Button && n.bounds().is_some()
+        };
+        let node = nodes.iter().rfind(button);
+        if let Some(node) =
+            node.or_else(|| nodes.iter().rfind(|n| named(n) && n.bounds().is_some()))
+        {
             return center(node);
         }
         let seen: Vec<_> = nodes
