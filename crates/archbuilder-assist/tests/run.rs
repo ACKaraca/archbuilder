@@ -10,6 +10,7 @@ use arc_doc::graph::Evaluators;
 use arc_doc::{Document, DocumentConfig, Snapshot};
 use archbuilder_assist::agent::design::from_brief;
 use archbuilder_assist::agent::sentence::read;
+use archbuilder_assist::agent::tools::problems;
 use archbuilder_assist::agent::{ApplyOptions, apply};
 use archbuilder_assist::run::{RunOptions, preview, run};
 use archbuilder_assist::steps::Step;
@@ -146,7 +147,7 @@ fn a_building_is_added_to_a_project_that_has_one() {
 }
 
 /// Builds the plan of a brief without its drawings and checks that the document has every room of
-/// the plan, closed by walls and of the planned size.
+/// the plan, closed by walls and of the planned size, and that people can walk through it.
 fn rooms_are_as_planned(brief: &str) {
     let env = env();
     let plan = plan(&serde_json::from_str(brief).unwrap()).unwrap();
@@ -163,6 +164,8 @@ fn rooms_are_as_planned(brief: &str) {
         .unwrap_or_else(|e| panic!("{brief}: {:?}", e.details()));
     assert_eq!(report.skipped, Vec::new());
     let snapshot = env.document.snapshot();
+    let found = problems(&snapshot, &snapshot).to_string();
+    assert!(!found.contains("ab.assist."), "{brief}: {found}");
     for (b, building) in plan.buildings.iter().enumerate() {
         for (k, storey) in building.storeys.iter().enumerate() {
             let id = report.bound[&emit::storey_name(b, k)].parse().unwrap();
@@ -200,6 +203,8 @@ fn the_rooms_of_every_kind_of_building_are_closed() {
         r#"{"building_type":"office","storeys":2,"gross_area":900}"#,
         r#"{"building_type":"hotel","storeys":2,"gross_area":1200}"#,
         r#"{"building_type":"estate","buildings":2,"units":4,"storeys":2}"#,
+        r#"{"building_type":"school","storeys":2,"gross_area":1200}"#,
+        r#"{"building_type":"house","storeys":2,"gross_area":180}"#,
     ] {
         rooms_are_as_planned(brief);
     }

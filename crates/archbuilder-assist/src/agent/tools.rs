@@ -772,8 +772,12 @@ fn list_problems(snapshot: &Snapshot) -> Vec<(String, &'static str, String, Vec<
         .findings
         .into_iter()
         .map(|f| (f.severity, f.error, f.objects));
+    let ways = super::walk::problems(snapshot)
+        .into_iter()
+        .map(|(error, objects)| (Severity::Warning, error, objects));
     warnings
         .chain(audit)
+        .chain(ways)
         .map(|(s, error, objects)| {
             (
                 error.code().to_owned(),

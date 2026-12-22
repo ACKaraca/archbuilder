@@ -47,7 +47,7 @@ pub fn pair(brief: &FullBrief, rules: &Rules) -> Result<BuildingPlan> {
     let width = rules.mm("stair.min_width.residential").max(1200);
     // A door that withstands fire needs a landing behind it. There is no place for a lobby here.
     let protected = Protection::of(brief, rules, count).doors;
-    let landing = if protected { 900 } else { 0 };
+    let landing = if protected { width } else { 0 };
     let core = Core {
         protected,
         ..Core::new(brief, rules, width, landing, elevators(brief, rules).min(1))

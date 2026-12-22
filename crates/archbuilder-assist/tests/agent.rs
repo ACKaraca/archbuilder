@@ -95,6 +95,16 @@ impl House {
         }
     }
 
+    fn delete(&self, id: ObjectId) {
+        let invocation = Invocation {
+            selection: vec![id],
+            ..Invocation::new("archbuilder.object.delete", json!({}))
+        };
+        Invoker::new(&self.registry)
+            .invoke(&self.document, &self.session, invocation)
+            .unwrap();
+    }
+
     fn snapshot(&self) -> Snapshot {
         self.document.snapshot()
     }
@@ -200,6 +210,53 @@ fn content(snapshot: &Snapshot) -> BTreeSet<String> {
         .filter(|(_, o)| !sets.contains(&o.id))
         .map(|(_, o)| format!("{} {:?} {:?}", o.id, o.header.owner, o.values))
         .collect()
+}
+
+/// What is wrong with the ways through the house: the part of the code after `ab.assist.`.
+fn ways(house: &House) -> Vec<String> {
+    let now = house.snapshot();
+    let found = archbuilder_assist::agent::tools::problems(&now, &now);
+    let codes = found["problems"].as_array().unwrap().iter();
+    codes
+        .filter_map(|p| p["code"].as_str()?.strip_prefix("ab.assist."))
+        .map(str::to_owned)
+        .collect()
+}
+
+#[test]
+fn a_plan_nobody_can_walk_through_is_a_problem() {
+    let house = House::new();
+    assert_eq!(ways(&house), Vec::<String>::new());
+
+    // A stair from wall to wall, between the door to the outside and that of the bedroom.
+    let stair = |start: [f64; 2], to: [f64; 2]| {
+        let params = json!({ "start": start, "to": to, "width": 1.0, "tread": 0.4 });
+        let made = house.run("archbuilder.stair.create", params);
+        made["stair"].as_str().unwrap().parse::<ObjectId>().unwrap()
+    };
+    let across = stair([4.8, 1.6], [0.0, 1.6]);
+    assert_eq!(ways(&house), ["room_not_reached"]);
+    house.delete(across);
+    let foot = stair([4.7, 3.0], [0.0, 3.0]);
+    assert!(ways(&house).contains(&"door_at_stair".to_owned()));
+    house.delete(foot);
+
+    // A study behind the bedroom, and then the way to both gone.
+    let wall = house.run(
+        "archbuilder.wall.create",
+        json!({ "start": [5.0, 4.5], "end": [8.0, 4.5], "thickness": 0.1, "height": 3.0 }),
+    );
+    house.run(
+        "archbuilder.door.place",
+        json!({ "wall": wall["wall"], "distance": 1.5 }),
+    );
+    house.run(
+        "archbuilder.room.place",
+        json!({ "points": [[6.5, 5.3]], "name": "Study" }),
+    );
+    assert_eq!(ways(&house), ["room_through_private"]);
+    house.delete(house.ids(types::DOOR)[1]);
+    assert_eq!(ways(&house), ["room_not_reached"]);
 }
 
 #[test]

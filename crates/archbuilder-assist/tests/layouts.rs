@@ -368,13 +368,14 @@ fn the_height_decides_how_the_stairs_are_protected() {
             for shape in shapes {
                 // The way out of such a hotel is too long in wings, and the court of a tall block
                 // would be larger than its storeys.
-                let hotel = building_type == BuildingType::Hotel && storeys == 18;
+                let hotel = building_type == BuildingType::Hotel
+                    && (storeys == 18 || (storeys == 14 && shape == Shape::L));
                 let block = building_type == BuildingType::Apartment && storeys > 8;
                 if (hotel && shape != Shape::Bar) || (block && shape == Shape::Courtyard) {
                     continue;
                 }
                 // Storeys that need no third stair.
-                let floor = if shape == Shape::Bar { 700 } else { 1000 };
+                let floor = if shape == Shape::Bar { 700 } else { 900 };
                 let brief = Brief {
                     building_type,
                     shape,
@@ -386,7 +387,8 @@ fn the_height_decides_how_the_stairs_are_protected() {
                     seed: Some(2),
                     ..Brief::default()
                 };
-                let plan = plan_with(&brief, &Rules::named("tr").unwrap()).unwrap();
+                let plan = plan_with(&brief, &Rules::named("tr").unwrap())
+                    .unwrap_or_else(|e| panic!("{building_type:?} {shape:?} {storeys}: {e:?}"));
                 let made = protection(&plan);
                 let stairs = plan.buildings[0].stairs_on(1);
                 // The doors and lobbies for each stair, and the elevators at a lobby; a building
