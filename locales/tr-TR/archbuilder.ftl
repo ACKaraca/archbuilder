@@ -27,7 +27,7 @@ ab-tool-undo = Geri Al
 ab-tool-undo-hint = Son değişikliği geri al
 ab-tool-redo = Yinele
 ab-tool-redo-hint = Geri alınan değişikliği yinele
-ab-tool-zoom-extents = Tümünü Göster
+ab-tool-zoom-extents = Tümüne yakınlaş
 ab-tool-plan = Plan
 ab-tool-plan-hint = Etkin katın plan görünümünü aç
 ab-tool-view-3d = 3B
@@ -50,7 +50,7 @@ ab-tool-style-shaded = Gölgeli
 ab-tool-style-shaded-with-edges = Kenarlı gölgeli
 ab-tool-style-consistent-colors = Tutarlı renkler
 
-ab-prop-empty = Özelliklerini görmek için Proje gezgininden bir öğe seçin.
+ab-prop-empty = Özelliklerini görmek için Proje tarayıcısından bir öğe seçin.
 ab-prop-not-editable = Taban kotları ve kot referansları ileride kullanılmak üzere saklanır, şimdilik bir şey değiştirmez; bu yüzden düzenlenemez.
 ab-kind-project = Proje
 ab-kind-site = Arsa
@@ -215,7 +215,7 @@ ab-menu-repeat = Son komutu tekrarla
 ab-menu-paste = Yapıştır
 ab-menu-select-all = Tümünü seç
 ab-menu-zoom-extents = Tümüne yakınlaş
-ab-menu-unhide-all = Tümünü göster
+ab-menu-unhide-all = Gizlenenleri göster
 ab-menu-delete = Sil
 ab-menu-move = Taşı
 ab-menu-copy = Kopyala
@@ -645,7 +645,7 @@ ab-prop-edge-floor = Döşeme
 ab-prop-edge-length = Uzunluk
 ab-prop-edge-volume = Hacim
 ab-kind-roof-extrusion = Ekstrüzyonla çatı
-ab-prop-extrusion-type = Tür
+ab-prop-extrusion-type = Tip
 ab-prop-extrusion-area = Yüzey alanı
 ab-prop-extrusion-volume = Hacim
 
@@ -782,7 +782,7 @@ ab-kind-dormer = Çatı penceresi
 ab-kind-roof-edge = Çatı kenarı
 ab-tool-dormer = Çatı penceresi
 ab-tool-dormer-hint = Bir çatıya beşik ya da tek eğimli çatı penceresi yerleştir
-ab-tool-dormer-opening = Çatı penceresi boşluğu
+ab-tool-dormer-opening = Çıkma boşluğu
 ab-tool-dormer-opening-hint = Seçili çatı penceresi duvarlarının çatıyla buluştuğu yerde çatıyı aç
 ab-tool-roof-edge = Çatı kenarı
 ab-tool-roof-edge-hint = Bir çatının eğimli kenarları boyunca saçak silmesi ya da oluk süpür
@@ -822,7 +822,7 @@ ab-prop-author = Yazar
 ab-prop-organization = Kuruluş
 ab-prop-description = Açıklama
 ab-prop-long-name = Uzun ad
-ab-prop-occupancy-type = Kullanım türü
+ab-prop-occupancy-type = Kullanım tipi
 ab-prop-year-of-construction = Yapım yılı
 ab-prop-construction-method = Yapım yöntemi
 ab-group-project = Proje
@@ -852,22 +852,22 @@ ab-tool-project-parameters = Proje parametreleri
 ab-tool-project-parameters-hint = Seçili elemanların kategorilerine bir proje parametresi ekle; değerleri özelliklerde görünür
 ab-prop-parameters = Parametreler
 ab-prop-parameter-value = { $name } (değer)
-ab-types-kind-family = Aile türleri
+ab-types-kind-family = Aile tipleri
 ab-types-family-values = Değerler
 ab-family-load-title = Aile yükle
 ab-family-load-filter = Aile paketleri ve belgeler
 ab-tool-component = Bileşen
-ab-tool-component-hint = Bir aile türünün örneğini kata yerleştirir.
+ab-tool-component-hint = Bir aile tipinin örneğini kata yerleştirir.
 ab-tool-load-family = Aile yükle
-ab-tool-load-family-hint = Aileleri ve türlerini bir paketten ya da başka bir belgeden projeye kopyalar.
+ab-tool-load-family-hint = Aileleri ve tiplerini bir paketten ya da başka bir belgeden projeye kopyalar.
 ab-group-components = Bileşenler
 ab-group-families = Aileler
 ab-kind-component = Bileşen
 ab-kind-group-instance = Grup örneği
 ab-kind-foreign-element = İçe aktarılmış öğe
 ab-prop-ifc-class = IFC sınıfı
-ab-prop-predefined-type = Önceden tanımlı tür
-ab-prop-object-type = Nesne türü
+ab-prop-predefined-type = Önceden tanımlı tip
+ab-prop-object-type = Nesne tipi
 ab-prop-tag = Etiket
 ab-prop-source-schema = Kaynak şema
 ab-prop-foreign-extent = Plan ölçüsü
@@ -943,7 +943,7 @@ ab-schedules-new-walls = Duvar Çizelgesi
 ab-schedules-total = Öğe
 ab-schedules-table = Tablo
 ab-schedule-col-mark = İşaret
-ab-schedule-col-type = Tür
+ab-schedule-col-type = Tip
 ab-schedule-col-width = Genişlik
 ab-schedule-col-height = Yükseklik
 ab-schedule-col-sill = Denizlik
@@ -1450,6 +1450,152 @@ ab-tool-revision-new-hint = Çizim takımına bir revizyon ekler
 ab-tool-revision-cloud-hint = Açık olan son revizyonun değiştirdiği yeri bulutla işaretler
 ab-tool-revision-issue-hint = Revizyonu yayınlar; kendisi ve bulutları kilitlenir
 ab-sheet-add-single-line = Tek hat şeması
+ab-prompt-point-format = (nokta: 3,5;4,2 — uzaklık: 3,5)
+ab-settings-language = Dil
+ab-settings-theme = Tema
+ab-settings-density = Aralıklar
+ab-settings-scale = Arayüz boyutu (%)
+ab-settings-log-level = Günlük ayrıntısı
+ab-settings-log-bytes = En büyük günlük dosyası (bayt)
+ab-settings-log-files = Saklanan günlük dosyası
+ab-settings-recent = Listelenen son dosya
+ab-settings-shortcuts = Yazılan kısayollar
+ab-settings-snap = Yakalama
+ab-settings-snap-grid = İnce ızgara adımı (mm)
+ab-settings-assist-provider = Yardımcı sağlayıcısı
+ab-settings-assist-url = Yardımcı adresi
+ab-settings-assist-model = Yardımcı modeli
+ab-settings-assist-key-env = Anahtarı tutan değişken
+ab-settings-assist-log = Yardımcı günlüğü
+ab-settings-assist-log-texts = Metinleri günlüğe yaz
+ab-settings-reset = Sıfırla
+ab-choice-system = Sistem
+ab-choice-english = İngilizce
+ab-choice-turkish = Türkçe
+ab-choice-light = Açık
+ab-choice-dark = Koyu
+ab-choice-contrast-light = Yüksek karşıtlık, açık
+ab-choice-contrast-dark = Yüksek karşıtlık, koyu
+ab-choice-compact = Sıkı
+ab-choice-standard = Standart
+ab-choice-comfortable = Geniş
+ab-choice-error = Hatalar
+ab-choice-warn = Uyarılar
+ab-choice-info = Bilgi
+ab-choice-debug = Hata ayıklama
+ab-choice-trace = Her şey
+ab-choice-environment = Ortam değişkenlerinden
+ab-choice-chat = Sohbet tamamlama
+ab-choice-messages = Mesajlar
+cmd-prompt-param =
+    { $name ->
+        [anchor] Bağlanacağı noktayı girin.
+        [anchors] Bağlanacağı noktaları girin.
+        [angle] Açıyı girin.
+        [annotation] Açıklama öğesini girin.
+        [at] Konumu girin.
+        [axis] Ekseni girin.
+        [base] Taban noktasını girin.
+        [boundary] Sınırı girin.
+        [building] Binayı girin.
+        [categories] Kategorileri girin.
+        [category] Kategoriyi girin.
+        [cell] Hücreyi girin.
+        [center] Merkez noktasını girin.
+        [circuit] Devreyi girin.
+        [class] Sınıfı girin.
+        [column] Sütunu girin.
+        [count] Adedi girin.
+        [data_type] Veri türünü girin.
+        [direction] Yönü girin.
+        [displacement] Öteleme miktarını girin.
+        [distance] Uzaklığı girin.
+        [edge] Kenarı girin.
+        [element] Öğeyi girin.
+        [elements] Öğeleri girin.
+        [elevation] Kotu girin.
+        [end] Bitiş noktasını girin.
+        [eye] Bakış noktasını girin.
+        [family] Aileyi girin.
+        [field] Alanı girin.
+        [filter] Filtreyi girin.
+        [first] İlk öğeyi girin.
+        [group] Grubu girin.
+        [host] Taşıyıcı öğeyi girin.
+        [index] Sırayı girin.
+        [issue] Yayın kaydını girin.
+        [item] Öğeyi girin.
+        [key] Anahtarı girin.
+        [kind] Türü girin.
+        [length] Uzunluğu girin.
+        [level] Seviyeyi girin.
+        [line] Çizgiyi girin.
+        [link] Bağlantıyı girin.
+        [material] Malzemeyi girin.
+        [name] Adı girin.
+        [number] Numarayı girin.
+        [object] Nesneyi girin.
+        [objects] Nesneleri girin.
+        [on] Açık mı kapalı mı olduğunu girin.
+        [option] Seçeneği girin.
+        [origin] Başlangıç noktasını girin.
+        [other] Diğer öğeyi girin.
+        [panel] Paneli girin.
+        [parameter] Parametreyi girin.
+        [path] Yolu girin.
+        [percent] Yüzdeyi girin.
+        [phase] Evreyi girin.
+        [point] Noktayı girin.
+        [points] Noktaları girin.
+        [profile] Profili girin.
+        [railing] Korkuluğu girin.
+        [ramp] Rampayı girin.
+        [reference] Referansı girin.
+        [revision] Revizyonu girin.
+        [room] Mahali girin.
+        [row] Satırı girin.
+        [rule] Kuralı girin.
+        [run] Kolu girin.
+        [runs] Kolları girin.
+        [schedule] Metraj tablosunu girin.
+        [segments] Parçaları girin.
+        [set] Kümeyi girin.
+        [sheet] Paftayı girin.
+        [side] Tarafı girin.
+        [slope] Eğimi girin.
+        [source] Kaynağı girin.
+        [start] Başlangıç noktasını girin.
+        [storey] Katı girin.
+        [style] Stili girin.
+        [system] Sistemi girin.
+        [target] Hedefi girin.
+        [targets] Hedefleri girin.
+        [template] Şablonu girin.
+        [terrain] Araziyi girin.
+        [text] Metni girin.
+        [title] Başlığı girin.
+        [to] Hedef konumu girin.
+        [type] Tipi girin.
+        [value] Değeri girin.
+        [variable] Değişkeni girin.
+        [version] Sürümü girin.
+        [vertex] Köşeyi girin.
+        [vertices] Köşeleri girin.
+        [view] Görünümü girin.
+        [viewport] Pafta görünümünü girin.
+        [views] Görünümleri girin.
+        [wall] Duvarı girin.
+       *[other] { $name } değerini girin.
+    }
+ab-detail-level-coarse = kaba
+ab-detail-level-medium = orta
+ab-detail-level-fine = ince
 ab-banner-reveal = Gizli öğeler gösteriliyor (macenta). Dönmek için "goster" yazın.
 ab-tool-reveal = Gizlileri göster
 ab-tool-reveal-hint = Görünümün gizli öğelerini macenta renkte gösterir
+ab-tool-wall-legend = Duvar lejandı
+ab-tool-wall-legend-hint = Kullanılan duvar tiplerinin tablosunu yerleştirir
+ab-tool-door-legend = Kapı lejandı
+ab-tool-door-legend-hint = Kullanılan kapı tiplerinin tablosunu yerleştirir
+ab-tool-window-legend = Pencere lejandı
+ab-tool-window-legend-hint = Kullanılan pencere tiplerinin tablosunu yerleştirir

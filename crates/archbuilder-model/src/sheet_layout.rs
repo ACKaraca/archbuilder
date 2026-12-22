@@ -6,6 +6,7 @@
 use crate::schedule::{self, Cell, Schedule, Table};
 use crate::sheet::{self, Item, ItemKind};
 use crate::spatial;
+use crate::units::UnitSettings;
 use arc_doc::Snapshot;
 
 /// The most characters of a value on a sheet; longer text is cut.
@@ -67,7 +68,7 @@ const HEADERS: [(&str, &str, &str); 35] = [
     ("sill", "Sill", "Denizlik"),
     ("storey", "Storey", "Kat"),
     ("thickness", "Thickness", "Kalınlık"),
-    ("type", "Type", "Tür"),
+    ("type", "Type", "Tip"),
     ("volume", "Volume", "Hacim"),
     ("wall", "Wall", "Duvar"),
     ("wall_finish", "Wall finish", "Duvar kaplaması"),
@@ -149,25 +150,43 @@ pub fn grid(
     separator: char,
     language: &str,
     total_label: &str,
+    units: &UnitSettings,
 ) -> Grid {
     let header: Vec<String> = table
         .columns
         .iter()
-        .map(|c| header(&c.key, language))
+        .map(|c| match schedule::unit_of(units, c.measure) {
+            Some(u) => format!("{} ({})", header(&c.key, language), u.symbol),
+            None => header(&c.key, language),
+        })
         .collect();
+    let number = |i: usize, v: f64| {
+        let v = table
+            .columns
+            .get(i)
+            .map_or(v, |c| schedule::in_units(units, c.measure, v));
+        cell_text(&Cell::Number(v), separator)
+    };
     let mut rows: Vec<Vec<String>> = table
         .rows
         .iter()
-        .map(|r| r.cells.iter().map(|c| cell_text(c, separator)).collect())
+        .map(|r| {
+            r.cells
+                .iter()
+                .enumerate()
+                .map(|(i, c)| match c {
+                    Cell::Number(v) => number(i, *v),
+                    c => cell_text(c, separator),
+                })
+                .collect()
+        })
         .collect();
     let mut total: Vec<String> = table
         .total
         .sums
         .iter()
-        .map(|s| {
-            s.map(|v| cell_text(&Cell::Number(v), separator))
-                .unwrap_or_default()
-        })
+        .enumerate()
+        .map(|(i, s)| s.map(|v| number(i, v)).unwrap_or_default())
         .collect();
     if let Some(first) = total.first_mut()
         && first.is_empty()
@@ -337,9 +356,10 @@ pub fn extent(snapshot: &Snapshot, item: &Item) -> [f64; 4] {
             } else {
                 sheet::DEFAULT_COLUMN_HEIGHT
             };
+            let units = spatial::unit_settings(snapshot);
             let (en, tr) = (
-                grid(&table, height, '.', "en", ""),
-                grid(&table, height, ',', "tr", ""),
+                grid(&table, height, '.', "en", "", &units),
+                grid(&table, height, ',', "tr", "", &units),
             );
             let width = |g: &Grid| g.widths.iter().sum::<f64>();
             let g = if width(&tr) > width(&en) { tr } else { en };

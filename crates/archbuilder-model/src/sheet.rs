@@ -207,6 +207,30 @@ pub struct Placed {
     pub detail: usize,
 }
 
+/// The sheet set named `name`, and the sheets it still has, in its order.
+#[must_use]
+pub fn set_of(snapshot: &Snapshot, name: &str) -> Option<(ObjectId, Vec<ObjectId>)> {
+    let set = spatial::objects(snapshot, crate::types::SHEET_SET)
+        .into_iter()
+        .find(|o| {
+            crate::types::text(&o.values, 0).is_some_and(|n| crate::names::same(n, name.trim()))
+        })?;
+    let members = match set.values.get(1) {
+        Some(Some(Value::List(items))) => items
+            .iter()
+            .filter_map(|item| match item {
+                Value::Record(fields) => match fields.first() {
+                    Some(Some(Value::Reference(id))) => Some(*id),
+                    _ => None,
+                },
+                _ => None,
+            })
+            .collect(),
+        _ => Vec::new(),
+    };
+    Some((set.id, members))
+}
+
 /// Every sheet of the document in number order (by the folded number, then by identifier).
 #[must_use]
 pub fn sheets(snapshot: &Snapshot) -> Vec<Arc<Object>> {

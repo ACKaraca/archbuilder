@@ -25,7 +25,9 @@ pub struct Ui {
     pub app: Application,
     shell: Shell,
     ctx: egui::Context,
-    localizer: arc_app::locale::Localizer,
+    pub localizer: arc_app::locale::Localizer,
+    /// The interface language the frames are drawn in.
+    pub language: &'static str,
     _dir: TempDir,
 }
 
@@ -73,6 +75,7 @@ impl Ui {
             shell,
             ctx,
             localizer,
+            language: "en",
             _dir: TempDir(dir),
         };
         ui.frame(Vec::new(), Vec::new());
@@ -96,7 +99,7 @@ impl Ui {
                 },
                 time: 1.0,
                 localize: &self.localizer,
-                language: "en",
+                language: self.language,
                 textures: &textures,
                 menu_intents: menu,
                 native_menu: false,
