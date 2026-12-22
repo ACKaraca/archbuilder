@@ -421,7 +421,6 @@ fn select_row(ctx: &mut Context<'_>, p: SelectRow) -> Result<()> {
 }
 
 fn export_csv(ctx: &mut Context<'_>, p: ExportCsv) -> Result<CsvExported> {
-    use std::io::Write;
     ctx.checkpoint()?;
     let table = table_of(ctx, &p.schedule)?;
     let text = sched::csv(&table);
@@ -435,11 +434,7 @@ fn export_csv(ctx: &mut Context<'_>, p: ExportCsv) -> Result<CsvExported> {
         });
     };
     let path = std::path::Path::new(&path);
-    let mut target = ctx.create_write(path)?;
-    target
-        .write_all(text.as_bytes())
-        .and_then(|()| target.flush())
-        .map_err(|e| Error::new(arc_command::error::codes::PATH_IO).with_source(e))?;
+    crate::export_file::write(ctx, path, text.as_bytes())?;
     Ok(CsvExported {
         file: path.file_name().and_then(|n| n.to_str()).map(str::to_owned),
         rows,

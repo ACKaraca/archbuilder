@@ -78,6 +78,7 @@ pub mod health;
 pub mod insert;
 pub mod join;
 pub mod layered;
+pub mod material;
 pub mod model_view;
 pub mod names;
 pub mod opening;

@@ -553,7 +553,9 @@ impl<'a> Mapper<'a> {
 
     fn wall(&mut self, o: &ObjectView, storey: (usize, usize), level: f64) -> Option<Item> {
         let soup = self.soup(o, false)?;
-        let prism = geom::prism(&soup)?;
+        let plain = geom::prism(&soup);
+        let cut = plain.is_none();
+        let prism = plain.or_else(|| geom::notched(&soup))?;
         if !prism.holes.is_empty() {
             return None;
         }
@@ -587,6 +589,13 @@ impl<'a> Mapper<'a> {
         if mismatch {
             self.lose(
                 reasons::IMPORT_LAYERS_MISMATCH,
+                &class_name(self.src, &o.type_name),
+                o,
+            );
+        }
+        if cut {
+            self.lose(
+                reasons::IMPORT_NOTCH_REGENERATED,
                 &class_name(self.src, &o.type_name),
                 o,
             );
@@ -1109,6 +1118,10 @@ pub fn map(src: &Source, options: &MapOptions<'_>) -> Result<Plan> {
             Kind::Wall => mapper
                 .wall(o, (building, storey), level)
                 .or_else(|| Some(mapper.foreign(o, Some(reasons::IMPORT_SHAPE_NOT_RECOGNIZED)))),
+            // A landing is part of its stair, which is kept as foreign elements, not a floor.
+            Kind::Slab if o.effective_predefined_type.as_deref() == Some("LANDING") => {
+                Some(mapper.foreign(o, None))
+            }
             Kind::Slab => {
                 let predefined = o.effective_predefined_type.as_deref().unwrap_or("");
                 let roof = predefined == "ROOF";

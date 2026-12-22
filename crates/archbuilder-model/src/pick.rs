@@ -69,6 +69,27 @@ fn runs_near(snapshot: &Snapshot, at: [f64; 2], aperture: f64) -> Vec<ObjectId> 
         .collect()
 }
 
+/// Adds the areas whose outline passes within `aperture` of `at`.
+fn areas_at(snapshot: &Snapshot, at: [f64; 2], aperture: f64, out: &mut Vec<ObjectId>) {
+    let storeys: std::collections::BTreeSet<ObjectId> =
+        spatial::objects(snapshot, crate::types::AREA)
+            .iter()
+            .filter_map(|o| o.header.owner)
+            .collect();
+    for storey in storeys {
+        for area in crate::area::of_storey(snapshot, storey, None) {
+            let near = area.loops.iter().any(|l| {
+                l.iter()
+                    .zip(l.iter().cycle().skip(1))
+                    .any(|(a, b)| segment_distance(*a, *b, at) <= aperture)
+            });
+            if near {
+                out.push(area.id);
+            }
+        }
+    }
+}
+
 /// The objects under `at` (project coordinates, meters) in picking order. `aperture` is how far
 /// from a wall or level outline a point still counts, in meters; `ray` is the view ray, which
 /// finds the door or window whose opening it enters first (a vertical ray through `at` without
@@ -396,25 +417,7 @@ pub fn stack(
         .collect();
     levels.sort_by(|a, b| a.0.total_cmp(&b.0));
     out.extend(levels.into_iter().map(|(_, id)| id));
-    // The outlines of areas, on their lines.
-    let mut storeys = std::collections::BTreeSet::new();
-    storeys.extend(
-        spatial::objects(snapshot, crate::types::AREA)
-            .iter()
-            .filter_map(|o| o.header.owner),
-    );
-    for storey in storeys {
-        for area in crate::area::of_storey(snapshot, storey, None) {
-            let near = area.loops.iter().any(|l| {
-                l.iter()
-                    .zip(l.iter().cycle().skip(1))
-                    .any(|(a, b)| segment_distance(*a, *b, at) <= aperture)
-            });
-            if near {
-                out.push(area.id);
-            }
-        }
-    }
+    areas_at(snapshot, at, aperture, &mut out);
     // Datum lines are thin: they are picked where nothing else is.
     out.extend(crate::datum::pick(snapshot, at, aperture));
     out.dedup();

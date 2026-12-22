@@ -83,6 +83,8 @@ pub const SCHEDULE: &str = "archbuilder.schedule";
 
 /// The type key of a document variable: a named value formulas read, owned by the project.
 pub const VARIABLE: &str = "archbuilder.variable";
+/// Type key of a material.
+pub const MATERIAL: &str = "archbuilder.material";
 
 /// The type key of a project parameter: a definition bound to categories of physical elements,
 /// owned by the project.
@@ -317,10 +319,11 @@ pub fn is_storey_element(key: &str) -> bool {
 }
 
 /// Every type key of the model, from the root down.
-pub const KEYS: [&str; 62] = [
+pub const KEYS: [&str; 63] = [
     RUN,
     RUN_TYPE,
     SYSTEM,
+    MATERIAL,
     PHASE,
     SEPARATION,
     AREA_SCHEME,
@@ -2086,6 +2089,7 @@ pub fn register(registry: &mut TypeRegistry) -> Result<()> {
         (PHASE, phase_fields()),
         (SCHEDULE, crate::schedule::fields()),
         (VARIABLE, crate::variable::fields()),
+        (MATERIAL, crate::material::fields()),
         (FAMILY, family_fields()),
         (FAMILY_TYPE, family_type_fields()),
         (COMPONENT, component_fields()),

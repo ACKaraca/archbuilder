@@ -44,6 +44,7 @@ pub const TYPED_WORDS: &[&str] = &[
     "edittype",
     "editfamily",
     "warnings",
+    "materials",
     "visibility",
     "plan",
     "3d",
@@ -1247,19 +1248,59 @@ pub fn command_tabs() -> Vec<CommandTab> {
                 ),
                 group(
                     Message {
+                        message_id: "ab-group-materials",
+                    },
+                    vec![
+                        icon_button(
+                            Message {
+                                message_id: "ab-panel-materials",
+                            },
+                            Some(Message {
+                                message_id: "ab-tool-materials-hint",
+                            }),
+                            "materials",
+                            "materials",
+                            ButtonSize::Large,
+                        ),
+                        icon_button(
+                            Message {
+                                message_id: "ab-materials-from-types",
+                            },
+                            None,
+                            archbuilder_commands::material::MATERIAL_CREATE_MISSING,
+                            "parameters",
+                            ButtonSize::Small,
+                        ),
+                    ],
+                ),
+                group(
+                    Message {
                         message_id: "ab-group-families",
                     },
-                    vec![icon_button(
-                        Message {
-                            message_id: "ab-tool-load-family",
-                        },
-                        Some(Message {
-                            message_id: "ab-tool-load-family-hint",
-                        }),
-                        archbuilder_commands::family_project::FAMILY_LOAD,
-                        "load-family",
-                        ButtonSize::Large,
-                    )],
+                    vec![
+                        icon_button(
+                            Message {
+                                message_id: "ab-tool-library",
+                            },
+                            Some(Message {
+                                message_id: "ab-tool-library-hint",
+                            }),
+                            archbuilder_commands::family_project::FAMILY_LOAD_LIBRARY,
+                            "library",
+                            ButtonSize::Large,
+                        ),
+                        icon_button(
+                            Message {
+                                message_id: "ab-tool-load-family",
+                            },
+                            Some(Message {
+                                message_id: "ab-tool-load-family-hint",
+                            }),
+                            archbuilder_commands::family_project::FAMILY_LOAD,
+                            "load-family",
+                            ButtonSize::Large,
+                        ),
+                    ],
                 ),
                 group(
                     Message {
@@ -1951,6 +1992,7 @@ pub fn icons() -> Vec<(String, String)> {
         "variables",
         "parameters",
         "component",
+        "library",
         "load-family",
         "group-create",
         "group-place",
@@ -2006,6 +2048,7 @@ pub fn icons() -> Vec<(String, String)> {
         "types",
         "settings",
         "warnings",
+        "materials",
         "shortcuts",
         "properties",
         "outliner",

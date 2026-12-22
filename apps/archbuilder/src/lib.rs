@@ -72,6 +72,7 @@ pub mod graphics_panel;
 pub mod insert_tool;
 pub mod interaction;
 pub mod labels;
+pub mod material_panel;
 pub mod menu;
 pub mod modify_tool;
 pub mod opening_view;
@@ -119,6 +120,8 @@ pub const GRAPHICS: &str = "archbuilder.graphics";
 pub const WARNINGS: &str = "archbuilder.warnings";
 /// The schedule panel.
 pub const SCHEDULES: &str = "archbuilder.schedules";
+/// The materials panel.
+pub const MATERIALS: &str = "archbuilder.materials";
 /// The identifier of the phases panel.
 pub const PHASES: &str = "archbuilder.phases";
 /// The family editor panel.
@@ -366,6 +369,7 @@ pub fn product(clock: Arc<dyn Clock>, owner: LockOwner) -> Result<Product> {
         out.extend(extract_view::dependents(snapshot, changes));
         out.extend(extract_spaces::dependents(snapshot, changes));
         out.extend(extract_component::dependents(snapshot, changes));
+        out.extend(material_panel::dependents(snapshot, changes));
         out.sort_unstable();
         out.dedup();
         out
@@ -474,6 +478,13 @@ pub fn product(clock: Arc<dyn Clock>, owner: LockOwner) -> Result<Product> {
                 message_id: "ab-panel-warnings",
             },
             || shell::panel(warnings_panel::WarningsPanel::default()),
+        ),
+        entry(
+            MATERIALS,
+            Message {
+                message_id: "ab-panel-materials",
+            },
+            || shell::panel(material_panel::MaterialPanel::default()),
         ),
         entry(
             SCHEDULES,
@@ -864,7 +875,7 @@ pub fn config(seed: u64) -> Result<ShellConfig> {
         axis: Axis::Vertical,
         fraction: 0.64,
         first: Box::new(tabs(&[OUTLINER])),
-        second: Box::new(tabs(&[PROPERTIES, TYPES, SETTINGS])),
+        second: Box::new(tabs(&[PROPERTIES, TYPES, MATERIALS, SETTINGS])),
     };
     let top = Dock::Split {
         axis: Axis::Horizontal,

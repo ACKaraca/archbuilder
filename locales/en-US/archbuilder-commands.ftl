@@ -1,6 +1,7 @@
 # Messages of archbuilder-commands: its error codes and the labels of its commands
 # (crates/archbuilder-commands/src/error.rs and structure.rs).
 
+ab-cmd-export-over-project = “{ $file }” is an ArchBuilder project. An export does not replace a project; choose another file name.
 ab-cmd-document-not-empty = A project cannot be created in a document that already has one.
 ab-cmd-kind-mismatch = The object is not the kind of object this command works on.
 ab-cmd-no-building = The document has no building to put a storey in.
@@ -762,6 +763,19 @@ ab-keyword-run-elevation = Elevation
 ab-prompt-run-first = Run: specify the first point.
 ab-prompt-run-next = Run: specify the next point (height { $elevation } m), or press Enter to finish.
 ab-prompt-run-elevation = Run: give the height above the level.
+ab-cmd-material-create-label = New Material
+ab-cmd-material-create-description = Adds a material: the color, cut pattern and physical, carbon and cost values that layers of its name take.
+ab-cmd-material-set-label = Edit Material
+ab-cmd-material-set-description = Changes a material; a new name is written into every type that uses it.
+ab-cmd-material-delete-label = Delete Material
+ab-cmd-material-delete-description = Deletes a material that no type uses.
+ab-cmd-material-create-missing-label = Materials from Types
+ab-cmd-material-create-missing-description = Makes a material for every layer material that has none, its graphics taken from the name.
+ab-cmd-material-list-label = List Materials
+ab-cmd-material-list-description = Lists the materials with their graphics and values.
+ab-cmd-material-color = { $color } is not a color written as #rrggbb.
+ab-cmd-material-value = The value of { $field } is out of range or not one of the choices.
+ab-cmd-material-in-use = The material { $name } is used by a type and cannot be deleted.
 ab-cmd-phase-create-label = New phase
 ab-cmd-phase-create-description = Adds a phase of work after the others and makes it the phase new elements are created in. In a project without phases, what is drawn becomes existing work and a phase for new construction is added.
 ab-cmd-phase-set-label = Change phase
@@ -798,3 +812,5 @@ ab-prompt-area-first = Point inside the area
 ab-prompt-area-next = Next area ({ $count } so far)
 ab-cmd-area-plan-label = Area plan
 ab-cmd-area-plan-description = Makes a plan view that shows the areas of a scheme instead of rooms.
+ab-cmd-family-library-label = Load starter library
+ab-cmd-family-library-description = Loads the built-in families: furniture, sanitary ware, kitchen, doors, windows, planting, parking and vehicles.
