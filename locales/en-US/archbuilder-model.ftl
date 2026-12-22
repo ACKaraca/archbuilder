@@ -148,3 +148,5 @@ ab-model-schedule-too-large = The schedule has more fields or sort keys than a s
 ab-model-structure-invalid = "{ $name }" has a size out of range, no section, or a top that is not above its base.
 ab-model-run-invalid = The run is not valid: it needs at least two different points, sizes within range, and a system that carries what the run carries.
 ab-model-separation-short = A room separation line must be at least 5 cm long.
+ab-model-terrain-invalid = The terrain points do not make a surface: at least three are needed, not on one line.
+ab-model-boundary-invalid = The boundary crosses itself or encloses nothing.

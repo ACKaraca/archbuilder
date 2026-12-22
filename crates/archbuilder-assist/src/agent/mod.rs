@@ -6,9 +6,11 @@
 //! `policy` and in [`Reach`], not in the instructions.
 
 pub mod codes;
+pub mod design;
 pub mod log;
 pub mod policy;
 pub mod query;
+pub mod sentence;
 pub mod texts;
 pub mod tools;
 pub mod work;
@@ -22,6 +24,7 @@ use serde::Serialize;
 use serde_json::Value;
 
 use crate::provider::{Message, Provider, Reply, Request, Stop, ToolResult, Usage};
+use design::Design;
 use policy::Known;
 use tools::{Citation, MAX_ANSWER, Toolbox, problems};
 use work::Workspace;
@@ -51,7 +54,7 @@ impl Default for Budget {
             turns: 24,
             tool_calls: 80,
             tokens: 400_000,
-            objects: 5_000,
+            objects: 20_000,
             revisions: 3,
         }
     }
@@ -139,7 +142,7 @@ pub struct Task<'a> {
 }
 
 /// What a run gave.
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, Serialize)]
 pub struct Outcome {
     /// The answer.
     pub answer: String,
@@ -151,6 +154,11 @@ pub struct Outcome {
     pub proposal: Option<Proposal>,
     /// The problems of the model with the changes, as the tool `check` reports them.
     pub findings: Option<Value>,
+    /// The building, when the run designed one.
+    pub design: Option<Design>,
+    /// The document as it would be with every change.
+    #[serde(skip)]
+    pub preview: Option<Snapshot>,
     /// Why the run ended early.
     pub stopped: Option<Stopped>,
     /// What it took.
@@ -232,6 +240,8 @@ impl Agent<'_> {
                 cancel: cancel.clone(),
                 known,
                 found: BTreeMap::new(),
+                language: task.language,
+                design: None,
                 finished: None,
             },
             budget: self.budget,
@@ -241,6 +251,8 @@ impl Agent<'_> {
                 citations: Vec::new(),
                 proposal: None,
                 findings: None,
+                design: None,
+                preview: None,
                 stopped: None,
                 trace: Trace {
                     sent_bytes: opening(conversation, task).len() + PROMPT.len(),
@@ -318,6 +330,11 @@ fn opening(conversation: &Conversation, task: &Task<'_>) -> String {
         facts.join("\n"),
         task.text.trim()
     )
+}
+
+/// The problems of the working copy, compared with the document.
+fn findings_of(workspace: &Workspace) -> Value {
+    problems(workspace.base(), &workspace.snapshot())
 }
 
 /// The answer as text, cut when it is too long.
@@ -413,7 +430,7 @@ impl Run<'_, '_> {
             && !self.toolbox.workspace.calls.is_empty()
             && self.revisions < self.budget.revisions
         {
-            let found = self.findings();
+            let found = findings_of(&self.toolbox.workspace);
             if found["new_errors"].as_u64().unwrap_or(0) > 0 {
                 self.revisions += 1;
                 self.toolbox.finished = None;
@@ -430,17 +447,12 @@ impl Run<'_, '_> {
         answer
     }
 
-    fn findings(&self) -> Value {
-        problems(
-            self.toolbox.workspace.base(),
-            &self.toolbox.workspace.snapshot(),
-        )
-    }
-
     fn finish(mut self, language: &str) -> Outcome {
         self.outcome.proposal = self.toolbox.workspace.proposal(language);
         if self.outcome.proposal.is_some() {
-            self.outcome.findings = Some(self.findings());
+            self.outcome.design = self.toolbox.design.take();
+            self.outcome.preview = Some(self.toolbox.workspace.snapshot());
+            self.outcome.findings = Some(findings_of(&self.toolbox.workspace));
         }
         if let Some(end) = self.toolbox.finished {
             self.outcome.answer = end.summary;

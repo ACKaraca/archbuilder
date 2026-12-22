@@ -130,7 +130,8 @@ pub fn steps(plan: &Plan, target: &Target) -> Vec<Step> {
         .building(existing);
     }
     out.extend(tags);
-    out.extend(crate::docs::steps(plan));
+    let drawings = crate::docs::steps(plan, &out);
+    out.extend(drawings);
     out
 }
 

@@ -471,6 +471,12 @@ pub mod codes {
         category: Category::InvalidInput,
         message_id: "ab-cmd-phase-limit",
     };
+    /// A line of a point file is not `x, y, z`, or the file is too large.
+    pub const POINT_FILE: ErrorCode = ErrorCode {
+        code: "ab.cmd.point_file",
+        category: Category::InvalidInput,
+        message_id: "ab-cmd-point-file",
+    };
     /// The last plan view of a storey is deleted.
     pub const LAST_VIEW: ErrorCode = ErrorCode {
         code: "ab.cmd.last_view",

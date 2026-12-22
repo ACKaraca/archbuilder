@@ -137,7 +137,7 @@ pub struct Reach {
 /// The copy with the calls that changed it.
 pub struct Workspace {
     base: Snapshot,
-    copy: Document,
+    copy: Arc<Document>,
     seed: u64,
     ran: u64,
     /// The calls that changed the copy.
@@ -152,11 +152,16 @@ impl Workspace {
     pub fn new(base: &Snapshot, seed: u64) -> Result<Self> {
         Ok(Self {
             base: base.clone(),
-            copy: private_copy(base)?,
+            copy: Arc::new(private_copy(base)?),
             seed,
             ran: 0,
             calls: Vec::new(),
         })
+    }
+
+    /// The copy.
+    pub(super) fn document(&self) -> Arc<Document> {
+        Arc::clone(&self.copy)
     }
 
     /// The document as it was.
@@ -221,6 +226,15 @@ impl Workspace {
         call.needs = needs(&self.calls, &call, &after);
         self.calls.push(call);
         Ok((outcome.value, outcome.diagnostics, self.calls.last()))
+    }
+
+    /// Starts again from the document. The identifiers of new objects go on with other values.
+    pub(super) fn restart(&mut self) -> Result<()> {
+        if !self.calls.is_empty() || self.copy.snapshot().revision() != self.base.revision() {
+            self.copy = Arc::new(private_copy(&self.base)?);
+            self.calls.clear();
+        }
+        Ok(())
     }
 
     /// Takes the last call back. False when there is none, or when it made the starting content.

@@ -469,3 +469,58 @@ fn an_item_never_leaves_the_frame_of_its_sheet() {
         .unwrap();
     assert_eq!(tall.value["fit"], "too_large");
 }
+
+/// Drawings placed without a position stay in the frame, clear of the title block and of each
+/// other, as long as the sheet has the room.
+#[test]
+fn drawings_placed_one_after_the_other_find_free_places_in_the_frame() {
+    use archbuilder_model::sheet_layout::{BLOCK_HEIGHT, BLOCK_WIDTH, frame};
+    let env = Env::new();
+    let a1 = sheet_made(&env, "A-101");
+    let mut views = Vec::new();
+    for y in [0.0, 1.0, 2.0] {
+        let made = env
+            .run(
+                "archbuilder.view.create_section",
+                json!({"start": [0.0, y], "end": [20.0, y]}),
+            )
+            .unwrap();
+        views.push(id(&made, "view"));
+    }
+    let mut boxes = Vec::new();
+    for view in views {
+        let made = env
+            .run(
+                "archbuilder.sheet.place_view",
+                json!({"sheet": a1.to_string(), "view": view.to_string()}),
+            )
+            .unwrap();
+        let s = env.snapshot();
+        let object = spatial::get(&s, id(&made, "viewport")).unwrap();
+        let at = sheet::Viewport::from_values(&object.values).unwrap();
+        let object = spatial::get(&s, view).unwrap();
+        let drawing =
+            archbuilder_model::drawing::view_drawing(&s, &object, &arc_base::Cancel::new())
+                .unwrap();
+        let (lo, hi) = drawing.bounds().unwrap();
+        let half = |i: usize| (hi[i] - lo[i]) * 500.0 / drawing.scale;
+        boxes.push([
+            at.x - half(0),
+            at.y - half(1),
+            at.x + half(0),
+            at.y + half(1),
+        ]);
+    }
+    let [x0, y0, x1, y1] = frame(841.0, 594.0);
+    let mut taken = vec![[x1 - BLOCK_WIDTH, y0, x1, y0 + BLOCK_HEIGHT]];
+    for b in boxes {
+        assert!(b[0] > x0 && b[1] > y0 && b[2] < x1 && b[3] < y1, "{b:?}");
+        for t in &taken {
+            assert!(
+                b[2] <= t[0] || t[2] <= b[0] || b[3] <= t[1] || t[3] <= b[1],
+                "{b:?} lies on {t:?}"
+            );
+        }
+        taken.push(b);
+    }
+}

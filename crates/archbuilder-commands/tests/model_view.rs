@@ -429,3 +429,42 @@ fn a_stair_behind_the_south_wall_is_not_drawn_in_the_south_elevation() {
     assert!(rise < 1e-3, "{rise}");
     assert!(drawing.links.iter().any(|l| l.source == walls[0]));
 }
+
+/// The head and the sill of a window are drawn along the window only, not across the facade where
+/// the solids of the wall part.
+#[test]
+fn an_opening_draws_no_lines_across_the_facade() {
+    let env = Env::new();
+    let walls = env.room();
+    env.run(
+        "archbuilder.window.place",
+        json!({"wall": walls[0].to_string(), "distance": 2.0, "width": 1.2, "height": 1.0, "sill": 0.9}),
+    )
+    .unwrap();
+    let made = env
+        .run("archbuilder.view.create_elevations", json!({}))
+        .unwrap();
+    let south: ObjectId = made.value["views"][2].as_str().unwrap().parse().unwrap();
+    let s = env.document.snapshot();
+    let view = spatial::get(&s, south).unwrap();
+    let drawing = plan::build_vertical(&s, &view, &Filter::default(), &Cancel::new()).unwrap();
+    let mut at_head = 0;
+    for (p, l) in drawing.list.primitives.iter().zip(&drawing.links) {
+        let arc_draft::display::Shape::Stroke { curve, .. } = &p.shape else {
+            continue;
+        };
+        let points = plan::flatten(curve);
+        let (Some(a), Some(b)) = (points.first(), points.last()) else {
+            continue;
+        };
+        if walls.contains(&l.source)
+            && [0.9, 1.9]
+                .iter()
+                .any(|z| (a[1] - z).abs() < 1e-3 && (b[1] - z).abs() < 1e-3)
+        {
+            at_head += 1;
+            assert!((a[0] - b[0]).abs() < 1.21, "{a:?} {b:?}");
+        }
+    }
+    assert!(at_head >= 2);
+}

@@ -44,6 +44,7 @@ pub const TYPED_WORDS: &[&str] = &[
     "edittype",
     "editfamily",
     "warnings",
+    "assistant",
     "materials",
     "visibility",
     "plan",
@@ -576,6 +577,46 @@ pub fn command_tabs() -> Vec<CommandTab> {
                 ),
                 group(
                     Message {
+                        message_id: "ab-group-site",
+                    },
+                    vec![
+                        icon_button(
+                            Message {
+                                message_id: "ab-tool-terrain",
+                            },
+                            Some(Message {
+                                message_id: "ab-tool-terrain-hint",
+                            }),
+                            archbuilder_commands::site::TERRAIN_CREATE,
+                            "terrain",
+                            ButtonSize::Large,
+                        ),
+                        icon_button(
+                            Message {
+                                message_id: "ab-tool-pad",
+                            },
+                            Some(Message {
+                                message_id: "ab-tool-pad-hint",
+                            }),
+                            archbuilder_commands::site::PAD_CREATE,
+                            "pad",
+                            ButtonSize::Small,
+                        ),
+                        icon_button(
+                            Message {
+                                message_id: "ab-tool-property-line",
+                            },
+                            Some(Message {
+                                message_id: "ab-tool-property-line-hint",
+                            }),
+                            archbuilder_commands::site::PROPERTY_LINE_CREATE,
+                            "property-line",
+                            ButtonSize::Small,
+                        ),
+                    ],
+                ),
+                group(
+                    Message {
                         message_id: "ab-group-datum",
                     },
                     vec![
@@ -619,6 +660,22 @@ pub fn command_tabs() -> Vec<CommandTab> {
                         message_id: "ab-group-type",
                     },
                     vec![crate::tool_type::toolbar_item()],
+                ),
+                group(
+                    Message {
+                        message_id: "ab-group-assist",
+                    },
+                    vec![icon_button(
+                        Message {
+                            message_id: "ab-panel-assist",
+                        },
+                        Some(Message {
+                            message_id: "ab-tool-assist-hint",
+                        }),
+                        "assistant",
+                        "assist",
+                        ButtonSize::Large,
+                    )],
                 ),
             ],
             context: None,
@@ -2132,6 +2189,9 @@ pub fn icons() -> Vec<(String, String)> {
         "beam-grid",
         "brace",
         "dimension",
+        "terrain",
+        "pad",
+        "property-line",
         "wall-dimension",
         "text-note",
         "tag",
@@ -2234,6 +2294,7 @@ pub fn icons() -> Vec<(String, String)> {
         "settings",
         "warnings",
         "materials",
+        "assist",
         "shortcuts",
         "properties",
         "outliner",

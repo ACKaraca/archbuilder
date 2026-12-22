@@ -502,7 +502,7 @@ pub fn wall_outline(snapshot: &Snapshot, object: &Object) -> Vec<Vec<P>> {
 }
 
 /// The elevation of the base of the wall record `object` and the height of its top above it.
-fn wall_range(snapshot: &Snapshot, object: &Object) -> Option<(f64, f64)> {
+pub(crate) fn wall_range(snapshot: &Snapshot, object: &Object) -> Option<(f64, f64)> {
     let wall = Wall::of(snapshot, object)?;
     let level = object
         .header

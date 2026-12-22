@@ -1,0 +1,155 @@
+//! The assistance panel through the windowed shell: a building with one click and no input, and a
+//! change asked of a model that a server on this machine plays.
+
+#![allow(clippy::unwrap_used, clippy::panic, reason = "tests")]
+
+mod common;
+
+use std::io::{BufRead, BufReader, Read, Write};
+use std::net::TcpListener;
+use std::time::{Duration, Instant};
+
+use arc_app::settings::{Scope, SettingValue};
+use archbuilder_model::types;
+use common::{Ui, center, click_at};
+use serde_json::{Value, json};
+
+/// Waits until a widget with this text is there and gives its place.
+fn wait(ui: &mut Ui, text: &str) -> arc_ui::egui::Pos2 {
+    let start = Instant::now();
+    loop {
+        let nodes = ui.frame(Vec::new(), Vec::new());
+        let named = |n: &&arc_ui::egui::accesskit::Node| {
+            n.label().is_some_and(|l| l == text) || n.value().is_some_and(|v| v == text)
+        };
+        if let Some(node) = nodes.iter().rfind(|n| named(n) && n.bounds().is_some()) {
+            return center(node);
+        }
+        let seen: Vec<_> = nodes
+            .iter()
+            .filter_map(|n| n.label().or(n.value()))
+            .collect();
+        assert!(
+            start.elapsed() < Duration::from_secs(60),
+            "{text}: {seen:?}"
+        );
+        std::thread::sleep(Duration::from_millis(10));
+    }
+}
+
+fn click(ui: &mut Ui, text: &str) {
+    let at = wait(ui, text);
+    ui.frame(click_at(at), Vec::new());
+    ui.frame(Vec::new(), Vec::new());
+}
+
+fn undo(ui: &Ui) {
+    let tab = ui.app.active().unwrap();
+    assert!(ui.app.undo(tab).unwrap());
+}
+
+#[test]
+fn one_click_without_input_designs_a_building_and_one_undo_removes_it() {
+    let mut ui = Ui::new("assist-design");
+    ui.line("assistant");
+    click(&mut ui, "Design a building");
+    wait(&mut ui, "Proposal");
+    assert_eq!(ui.walls(), 0);
+    click(&mut ui, "Apply");
+    assert!(ui.walls() > 8, "{}", ui.walls());
+    assert!(ui.count(types::ROOM) > 4 && ui.count(types::ROOF) > 0);
+    undo(&ui);
+    assert_eq!((ui.walls(), ui.count(types::ROOM)), (0, 0));
+
+    click(&mut ui, "Design a building");
+    click(&mut ui, "Discard");
+    assert_eq!(ui.walls(), 0);
+}
+
+/// Answers one request with each reply.
+fn serve(replies: Vec<Value>) -> (String, std::thread::JoinHandle<Vec<Value>>) {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = format!("http://{}/v1", listener.local_addr().unwrap());
+    let served = std::thread::spawn(move || {
+        let mut bodies = Vec::new();
+        for reply in replies {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut reader = BufReader::new(stream.try_clone().unwrap());
+            let mut length = 0;
+            loop {
+                let mut line = String::new();
+                reader.read_line(&mut line).unwrap();
+                if let Some(value) = line.to_lowercase().strip_prefix("content-length:") {
+                    length = value.trim().parse().unwrap();
+                }
+                if line.trim().is_empty() {
+                    break;
+                }
+            }
+            let mut body = vec![0; length];
+            reader.read_exact(&mut body).unwrap();
+            bodies.push(serde_json::from_slice(&body).unwrap());
+            let text = reply.to_string();
+            let head = "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\nconnection: close";
+            write!(
+                stream,
+                "{head}\r\ncontent-length: {}\r\n\r\n{text}",
+                text.len()
+            )
+            .unwrap();
+        }
+        bodies
+    });
+    (address, served)
+}
+
+fn call(name: &str, input: &Value) -> Value {
+    json!({ "choices": [{ "finish_reason": "tool_calls", "message": { "content": null, "tool_calls": [
+        { "id": "a", "type": "function", "function": { "name": name, "arguments": input.to_string() } }
+    ] } }] })
+}
+
+#[test]
+fn a_connected_model_proposes_and_the_person_applies() {
+    let mut ui = Ui::new("assist-ask");
+    ui.draw_walls();
+    let walls = json!({ "command": "archbuilder.property.set",
+        "params": { "objects": { "$found": "f1" }, "field": "height", "value": 2.7 } });
+    let (url, served) = serve(vec![
+        call("find_objects", &json!({ "kind": "wall" })),
+        call("run_command", &walls),
+        call("finish", &json!({ "summary": "Four walls are lower." })),
+    ]);
+    for (key, value) in [("provider", "chat"), ("url", &url), ("model", "m")] {
+        let key = format!("archbuilder.assist.{key}");
+        let value = SettingValue::Text(value.to_owned());
+        ui.app.settings_mut().set(Scope::User, &key, value).unwrap();
+    }
+    ui.app
+        .settings_mut()
+        .set(
+            Scope::User,
+            "archbuilder.assist.log",
+            SettingValue::Bool(false),
+        )
+        .unwrap();
+    ui.line("assistant");
+    click(&mut ui, "Design with the model");
+    wait(&mut ui, "Four walls are lower.");
+    assert_eq!(served.join().unwrap().len(), 3);
+    let heights = |ui: &Ui| -> Vec<f64> {
+        let tab = ui.app.active().unwrap();
+        let snapshot = ui.app.tab(tab).unwrap().document().snapshot();
+        archbuilder_model::spatial::objects(&snapshot, types::WALL)
+            .iter()
+            .map(|w| types::meters(&w.values, types::wall::HEIGHT).unwrap())
+            .collect()
+    };
+    assert!(heights(&ui).iter().all(|h| *h > 2.8));
+    click(&mut ui, "Apply");
+    assert!(heights(&ui).iter().all(|h| (*h - 2.7).abs() < 1e-9));
+    assert_eq!(ui.count(types::SELECTION_SET), 1);
+    undo(&ui);
+    assert!(heights(&ui).iter().all(|h| *h > 2.8));
+    assert_eq!(ui.count(types::SELECTION_SET), 0);
+}

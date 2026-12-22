@@ -14,10 +14,12 @@ use serde::Deserialize;
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 
+use super::design::{self, Design};
 use super::policy::{Known, allowed, invented};
 use super::query::{self, Find};
 use super::texts;
 use super::work::{Reach, Workspace};
+use crate::Brief;
 use crate::provider::Tool;
 
 /// The most a tool answers, in bytes.
@@ -214,6 +216,15 @@ pub fn all() -> Vec<Tool> {
             "Runs a command on the working copy. A command that changes something becomes an item \
              of the proposal. Answers with the result and the objects created, changed and deleted.",
         ),
+        tool::<Brief>(
+            "design_building",
+            "Designs a whole building from a brief and makes it in the working copy: storeys, \
+             walls, doors, windows, rooms, floors, stairs, elevators, roof, dimensions, views, \
+             sheets and schedules. Every field may be left out; fill in what the request says, \
+             nothing else. Another `seed` gives another plan. A second call replaces everything \
+             done in this run before. Answers with the completed brief, the figures and the \
+             findings of the rule set.",
+        ),
         tool::<Nothing>(
             "take_back",
             "Undoes the last command that changed the working copy and removes it from the proposal.",
@@ -246,6 +257,10 @@ pub struct Toolbox<'a> {
     pub known: Known,
     /// The matches of earlier answers.
     pub found: BTreeMap<String, Vec<ObjectId>>,
+    /// The interface language, in which a designed building is named.
+    pub language: &'a str,
+    /// The building of `design_building`.
+    pub design: Option<Design>,
     /// Set by `finish`.
     pub finished: Option<Finished>,
 }
@@ -283,8 +298,16 @@ impl Toolbox<'_> {
             "list_commands" => self.list(read::<ListCommands>(input)?.search.as_deref()),
             "describe_command" => self.describe(&read::<DescribeCommand>(input)?.command)?,
             "run_command" => self.run(read(input)?)?,
+            "design_building" => self.design(read(input)?)?,
             "take_back" => {
                 read::<Nothing>(input)?;
+                if self.design.is_some() {
+                    return Err(
+                        "a designed building is replaced by another `design_building`; \
+                                single parts can be deleted or changed"
+                            .to_owned(),
+                    );
+                }
                 match self.workspace.take_back() {
                     Ok(Some(call)) => json!({ "taken_back": call.command }),
                     Ok(None) => return Err("there is no change to take back".to_owned()),
@@ -453,6 +476,43 @@ impl Toolbox<'_> {
                 .collect();
         }
         Ok(answer)
+    }
+
+    fn design(&mut self, brief: Brief) -> Answer {
+        if self.reach.scope.is_some() {
+            return Err("the request is limited to a part of the model".to_owned());
+        }
+        let brief = Brief {
+            language: brief.language.or_else(|| Some(self.language.to_owned())),
+            ..brief
+        };
+        self.workspace.restart().map_err(|e| texts::explain(&e))?;
+        self.design = None;
+        let done = design::design(
+            &mut self.workspace,
+            self.registry,
+            &self.session,
+            &brief,
+            &self.cancel,
+            None,
+        );
+        match done {
+            Ok(design) => {
+                let answer = json!({
+                    "brief": design.brief,
+                    "metrics": design.metrics,
+                    "findings": design.findings,
+                    "skipped": design.skipped.len(),
+                    "commands": self.workspace.calls.len(),
+                });
+                self.design = Some(design);
+                Ok(answer)
+            }
+            Err(error) => {
+                self.workspace.restart().map_err(|e| texts::explain(&e))?;
+                Err(texts::explain(&error))
+            }
+        }
     }
 
     fn locate(&self, ask: &Locate) -> Answer {

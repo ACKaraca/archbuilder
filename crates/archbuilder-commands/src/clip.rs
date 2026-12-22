@@ -222,6 +222,9 @@ pub fn capture(snapshot: &Snapshot, selected: &[ObjectId]) -> Result<Json> {
             | types::ELEVATOR
             | types::SEPARATION
             | types::AREA
+            | types::TERRAIN
+            | types::PAD
+            | types::PROPERTY_LINE
             | types::COMPONENT
             | types::GROUP_INSTANCE
             | types::ROOF_EXTRUSION
@@ -682,6 +685,11 @@ pub(crate) fn paste_content(
         let name = crate::spaces::next_name(ctx, &key, storey)?;
         let moved = crate::spaces::moved_values(&key, &values, &name, &xf)?;
         created.push(create(ctx, &key, Some(storey), moved)?);
+    }
+    for (key, _, _, values) in decoded.iter().cloned() {
+        if archbuilder_model::topo::is_site_key(&key) {
+            created.push(crate::site::paste(ctx, &key, &values, &xf)?);
+        }
     }
     // A component moves with the paste; its family type stays (the type must exist here).
     for (key, _, _, values) in decoded.iter().cloned() {

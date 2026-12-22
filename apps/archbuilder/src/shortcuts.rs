@@ -92,6 +92,8 @@ pub mod ui {
     pub const EDIT_TYPE: &str = "archbuilder.type.edit";
     /// Opens the family editor on the family of the selection.
     pub const EDIT_FAMILY: &str = "archbuilder.view.family_editor";
+    /// Brings the assistance panel to the front.
+    pub const ASSIST: &str = "archbuilder.view.assist";
     /// Brings the warnings panel to the front.
     pub const WARNINGS: &str = "archbuilder.view.warnings";
     /// Brings the materials panel to the front.

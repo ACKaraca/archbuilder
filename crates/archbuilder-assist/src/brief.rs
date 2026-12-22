@@ -98,6 +98,8 @@ pub enum StoreyWish {
     Ground,
     /// A storey above the ground.
     Upper,
+    /// Every storey.
+    All,
     /// Any storey.
     #[default]
     Any,
