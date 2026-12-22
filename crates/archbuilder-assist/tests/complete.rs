@@ -268,7 +268,7 @@ fn a_drawn_two_room_building_gets_a_site_and_drawings_once() {
 }
 
 #[test]
-fn no_inner_figure_of_a_house_or_an_apartment_block_runs_over_anything() {
+fn no_inner_figure_or_tag_of_a_house_or_an_apartment_block_runs_over_anything() {
     for kind in [BuildingType::House, BuildingType::Apartment] {
         let env = Env::generate(kind, |b| b.storeys = Some(3));
         env.finish(None);

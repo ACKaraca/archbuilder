@@ -317,19 +317,8 @@ pub(crate) fn clear_tags(snapshot: &Snapshot) -> Vec<Step> {
             continue;
         }
         let drawn = annotation::drawing(snapshot, view.id, '.');
-        let dimensions: BTreeSet<ObjectId> = annotation::of_view(snapshot, view.id)
-            .iter()
-            .filter(|e| e.annotation.kind == Kind::Dimension)
-            .map(|e| e.id)
-            .collect();
         let mut fixed = names(snapshot, view.id);
-        fixed.extend(drawn.strokes.iter().filter_map(|s| match &s.curve {
-            Curve2::Segment(g) if dimensions.contains(&s.annotation) => {
-                let (a, b) = (g.start(), g.end());
-                Some([a.x.min(b.x), a.y.min(b.y), a.x.max(b.x), a.y.max(b.y)])
-            }
-            _ => None,
-        }));
+        fixed.extend(dimension_lines(snapshot, view.id));
         let mut written = texts(snapshot, view.id);
         let walls = walls_of(snapshot, storey);
         let mut soft = solids(snapshot, storey);
@@ -402,6 +391,26 @@ pub(crate) fn clear_tags(snapshot: &Snapshot) -> Vec<Step> {
     out
 }
 
+/// The boxes of the dimension lines and extension lines a plan view draws.
+fn dimension_lines(snapshot: &Snapshot, view: ObjectId) -> Vec<Area> {
+    let dimensions: BTreeSet<ObjectId> = annotation::of_view(snapshot, view)
+        .iter()
+        .filter(|e| e.annotation.kind == Kind::Dimension)
+        .map(|e| e.id)
+        .collect();
+    annotation::drawing(snapshot, view, '.')
+        .strokes
+        .iter()
+        .filter_map(|s| match &s.curve {
+            Curve2::Segment(g) if dimensions.contains(&s.annotation) => {
+                let (a, b) = (g.start(), g.end());
+                Some([a.x.min(b.x), a.y.min(b.y), a.x.max(b.x), a.y.max(b.y)])
+            }
+            _ => None,
+        })
+        .collect()
+}
+
 /// The plan boxes of the furniture and the stairs of a storey.
 fn solids(snapshot: &Snapshot, storey: ObjectId) -> Vec<Area> {
     let components = spatial::children(snapshot, types::COMPONENT, storey)
@@ -452,8 +461,8 @@ fn inside(a: &annotation::Annotation) -> bool {
             .all(|p| format!("{:?}", p.role).starts_with("Face"))
 }
 
-/// The inner dimension figures of the plan view `view` that run over a room name, a tag,
-/// another figure, furniture or a stair.
+/// What prints over something in the plan view `view`: an inner dimension figure over a room
+/// name, a text, furniture or a stair, and a tag over a text, a room name or a dimension line.
 #[must_use]
 pub fn clashes(snapshot: &Snapshot, view: ObjectId) -> Vec<String> {
     let Some(storey) = spatial::get(snapshot, view).and_then(|v| v.header.owner) else {
@@ -468,6 +477,24 @@ pub fn clashes(snapshot: &Snapshot, view: ObjectId) -> Vec<String> {
     let names = names(snapshot, view);
     let solids = solids(snapshot, storey);
     let mut out = Vec::new();
+    let lines = dimension_lines(snapshot, view);
+    let tags: BTreeSet<ObjectId> = annotation::of_view(snapshot, view)
+        .iter()
+        .filter(|e| e.annotation.kind == Kind::Tag)
+        .map(|e| e.id)
+        .collect();
+    for (id, area) in written.iter().filter(|(id, _)| tags.contains(id)) {
+        let other = written.iter().any(|(o, b)| o != id && meets(area, b));
+        for (hit, what) in [
+            (other, "a text"),
+            (names.iter().any(|b| meets(area, b)), "a room name"),
+            (lines.iter().any(|b| meets(area, b)), "a dimension line"),
+        ] {
+            if hit {
+                out.push(format!("tag {area:?} over {what}"));
+            }
+        }
+    }
     for (i, (id, area)) in written.iter().enumerate() {
         if !figures.contains(id) {
             continue;
