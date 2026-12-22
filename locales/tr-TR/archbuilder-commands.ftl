@@ -9,7 +9,6 @@ ab-cmd-field-unknown = "{ $field }" alanı değiştirilemez.
 ab-cmd-value-invalid = Değer bu alana uygun değil.
 ab-cmd-last-storey = Binanın son katı silinemez. Bir binada en az bir kat bulunur.
 ab-cmd-storey-elevation-taken = "{ $name }" katı zaten bu kotta. Bu kata başka bir kot verin.
-ab-cmd-circuit-panel = Önce bir pano (elektrik donanımı) ile beslediği aygıtları seçin, sonra devreyi oluşturun.
 
 ab-cmd-project-new-label = Yeni proje
 ab-cmd-project-new-description = Bir arsa, bir bina ve seviyeleriyle birlikte üç kat içeren proje oluşturur.
@@ -752,7 +751,7 @@ ab-cmd-run-slope-description = Hatta başına ya da sonuna doğru yüzdeyle beli
 ab-cmd-run-move-point-label = Hat noktasını taşı
 ab-cmd-run-move-point-description = Hattın yolundaki bir noktayı taşır.
 ab-cmd-system-create-label = Yeni sistem
-ab-cmd-system-create-description = Üfleme havası ya da soğuk kullanım suyu gibi tek bir sınıfta, adı olan bir tesisat sistemi oluşturur. Sınıf verilmezse seçili hatlarınki kullanılır.
+ab-cmd-system-create-description = Üfleme havası ya da soğuk kullanım suyu gibi tek bir sınıfta, adı olan bir tesisat sistemi oluşturur.
 ab-cmd-system-assign-label = Sisteme ata
 ab-cmd-system-assign-description = Hatları taşıdıklarına uygun bir sisteme koyar ya da sisteminden çıkarır.
 ab-cmd-system-delete-label = Sistemi sil

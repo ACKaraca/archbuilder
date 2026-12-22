@@ -389,13 +389,8 @@ fn move_point(ctx: &mut Context<'_>, p: MoveRunPoint) -> Result<RunChanged> {
 pub struct CreateSystem {
     /// The class: supply, return, exhaust, outside, cold_water, hot_water, circulation,
     /// heating_supply, heating_return, chilled_supply, chilled_return, soil, rain, vent, gas,
-<<<<<<< HEAD
-    /// fire, power, lighting, data or fire_alarm. Without it the first class that fits the first
-    /// run, and the selected runs go into the system unless others are given.
-=======
     /// fire, power, lighting, data or fire_alarm. Without it the first selected run decides:
     /// supply air for a duct, cold water for a pipe, power for a tray or conduit.
->>>>>>> 8309d4290b5dbd589c7e8e70a87d75f97f8ec74f
     #[serde(default)]
     pub class: Option<String>,
     /// The name; else the class and the first free number.
@@ -416,26 +411,6 @@ pub struct SystemResult {
 }
 
 fn create_system(ctx: &mut Context<'_>, p: CreateSystem) -> Result<SystemResult> {
-<<<<<<< HEAD
-    let mut objects: Option<Vec<ObjectId>> =
-        p.objects.map(|l| l.into_iter().map(|i| i.0).collect());
-    let class = match p.class.as_deref().map(str::trim).filter(|c| !c.is_empty()) {
-        Some(text) => Class::parse(text).ok_or_else(invalid)?,
-        None => {
-            let ids = objects.get_or_insert_with(|| ctx.selection().to_vec());
-            let snapshot = ctx.snapshot();
-            let domain = ids
-                .iter()
-                .filter(|id| spatial::type_of(snapshot, **id).as_deref() == Some(RUN))
-                .find_map(|id| Run::from_values(&spatial::get(snapshot, *id)?.values))
-                .map(|r| r.domain)
-                .ok_or_else(|| Error::new(crate::error::codes::NOTHING_SELECTED))?;
-            Class::ALL
-                .into_iter()
-                .find(|c| c.carries(domain))
-                .ok_or_else(invalid)?
-        }
-=======
     let snapshot = ctx.snapshot();
     let selected: Vec<ObjectId> = ctx
         .selection()
@@ -455,7 +430,6 @@ fn create_system(ctx: &mut Context<'_>, p: CreateSystem) -> Result<SystemResult>
             Some(Domain::Tray | Domain::Conduit) => Class::Power,
             _ => Class::Supply,
         },
->>>>>>> 8309d4290b5dbd589c7e8e70a87d75f97f8ec74f
     };
     let owner = project(ctx.snapshot())?;
     let name = match p.name.as_deref().map(str::trim).filter(|n| !n.is_empty()) {
@@ -473,16 +447,10 @@ fn create_system(ctx: &mut Context<'_>, p: CreateSystem) -> Result<SystemResult>
         Some(owner),
         vec![Some(Value::String(name)), Some(Value::Enum(class.code()))],
     )?;
-<<<<<<< HEAD
-    let runs = match objects {
-        Some(list) => assign(ctx, Some(id), list)?,
-        None => 0,
-=======
     let runs = match p.objects {
         Some(list) => assign(ctx, Some(id), list.into_iter().map(|i| i.0).collect())?,
         None if selected.is_empty() => 0,
         None => assign(ctx, Some(id), selected)?,
->>>>>>> 8309d4290b5dbd589c7e8e70a87d75f97f8ec74f
     };
     ensure_valid(ctx)?;
     Ok(SystemResult {
