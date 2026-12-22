@@ -564,7 +564,8 @@ fn column_and_bending_schedules_list_sections_lengths_and_masses() {
             .map(|o| sched::Schedule::of(o))
             .find(|x| x.name == name)
             .unwrap();
-        sched::csv(&sched::table(&s, &found).unwrap())
+        let units = archbuilder_model::units::UnitSettings::default();
+        sched::csv(&sched::table(&s, &found).unwrap(), &units)
     };
     // 0.3 x 0.3 x 3 m of concrete.
     let columns = csv("K");
