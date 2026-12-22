@@ -793,6 +793,28 @@ pub fn command_tabs() -> Vec<CommandTab> {
                             "brace",
                             ButtonSize::Small,
                         ),
+                        icon_button(
+                            Message {
+                                message_id: "ab-tool-beam-system",
+                            },
+                            Some(Message {
+                                message_id: "ab-tool-beam-system-hint",
+                            }),
+                            archbuilder_commands::framing::BEAM_SYSTEM_CREATE,
+                            "beam-system",
+                            ButtonSize::Small,
+                        ),
+                        icon_button(
+                            Message {
+                                message_id: "ab-tool-truss",
+                            },
+                            Some(Message {
+                                message_id: "ab-tool-truss-hint",
+                            }),
+                            archbuilder_commands::framing::TRUSS_CREATE,
+                            "truss",
+                            ButtonSize::Small,
+                        ),
                     ],
                 ),
                 group(
@@ -2204,6 +2226,8 @@ pub fn icons() -> Vec<(String, String)> {
         };
     }
     icons![
+        "beam-system",
+        "truss",
         "footing",
         "footing-strip",
         "raft",

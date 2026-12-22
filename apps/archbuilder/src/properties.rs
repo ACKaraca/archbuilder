@@ -1868,6 +1868,18 @@ const KINDS: &[(&str, Message)] = &[
         },
     ),
     (
+        types::BEAM_SYSTEM,
+        Message {
+            message_id: "ab-kind-beam-system",
+        },
+    ),
+    (
+        types::TRUSS,
+        Message {
+            message_id: "ab-kind-truss",
+        },
+    ),
+    (
         types::SEPARATION,
         Message {
             message_id: "ab-kind-separation",
@@ -2500,6 +2512,72 @@ const CIRC_LABELS: [(&str, Message); 26] = [
 
 /// The names of the fields and choices of structural elements.
 const STRUCTURE_LABELS: &[(&str, Message)] = &[
+    (
+        "web_section",
+        Message {
+            message_id: "ab-prop-struct-web-section",
+        },
+    ),
+    (
+        "boundary",
+        Message {
+            message_id: "ab-prop-struct-boundary",
+        },
+    ),
+    (
+        "spacing",
+        Message {
+            message_id: "ab-prop-struct-spacing",
+        },
+    ),
+    (
+        "count",
+        Message {
+            message_id: "ab-prop-struct-count",
+        },
+    ),
+    (
+        "z",
+        Message {
+            message_id: "ab-prop-struct-z",
+        },
+    ),
+    (
+        "panels",
+        Message {
+            message_id: "ab-prop-struct-panels",
+        },
+    ),
+    (
+        "max_spacing",
+        Message {
+            message_id: "ab-prop-struct-max-spacing",
+        },
+    ),
+    (
+        "pratt",
+        Message {
+            message_id: "ab-prop-struct-pratt",
+        },
+    ),
+    (
+        "howe",
+        Message {
+            message_id: "ab-prop-struct-howe",
+        },
+    ),
+    (
+        "warren",
+        Message {
+            message_id: "ab-prop-struct-warren",
+        },
+    ),
+    (
+        "bowstring",
+        Message {
+            message_id: "ab-prop-struct-bowstring",
+        },
+    ),
     (
         "under_column",
         Message {
@@ -3947,7 +4025,7 @@ fn shown(
             }
         }
         // A column or beam names its section and levels, and shows its derived measures.
-        types::COLUMN | types::BEAM | types::FOUNDATION => {
+        types::COLUMN | types::BEAM | types::FOUNDATION | types::BEAM_SYSTEM | types::TRUSS => {
             structure_rows(snapshot, object, &mut fields, &mut values, &mut read_only)
         }
         // An area shows the size and the perimeter its boundary gives.
@@ -4449,11 +4527,18 @@ fn structure_rows(
     for (field, value) in fields.iter_mut().zip(values.iter_mut()) {
         if matches!(
             field.name.as_str(),
-            "section" | "top_level" | "top_host" | "under_column" | "under_wall" | "path"
+            "section"
+                | "web_section"
+                | "top_level"
+                | "top_host"
+                | "under_column"
+                | "under_wall"
+                | "path"
+                | "boundary"
         ) {
             if matches!(
                 field.name.as_str(),
-                "top_host" | "under_column" | "under_wall" | "path"
+                "top_host" | "under_column" | "under_wall" | "path" | "boundary"
             ) {
                 read_only.push(field.name.clone());
             }

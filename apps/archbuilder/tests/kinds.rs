@@ -175,6 +175,16 @@ impl Rig {
             &[],
         );
         self.run(
+            "archbuilder.truss.create",
+            json!({"start": [34.0, 8.0], "end": [44.0, 8.0]}),
+            &[],
+        );
+        self.run(
+            "archbuilder.beam_system.create",
+            json!({"points": [[46.0, 8.0], [50.0, 8.0], [50.0, 12.0], [46.0, 12.0]]}),
+            &[],
+        );
+        self.run(
             "archbuilder.beam.create",
             json!({"start": [24.0, 8.0], "end": [28.0, 8.0]}),
             &[],

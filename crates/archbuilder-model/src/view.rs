@@ -250,7 +250,7 @@ impl Category {
             t::SHAFT | t::ELEVATOR | t::WALL_OPENING | t::VERTICAL_OPENING => Self::Opening,
             t::DORMER | t::ROOF_EDGE => Self::Roof,
             t::COLUMN => Self::Column,
-            t::BEAM => Self::Framing,
+            t::BEAM | t::BEAM_SYSTEM | t::TRUSS => Self::Framing,
             t::FOUNDATION => Self::Foundation,
             _ => return None,
         })
