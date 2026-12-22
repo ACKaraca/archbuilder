@@ -1574,3 +1574,6 @@ ab-components-none = Nothing matches.
 ab-svg-title = Export sheet to SVG
 ab-svg-filter = SVG drawing
 ab-sheet-export-svg = Export SVG
+ab-tool-compare = Compare
+ab-compare-open-title = Compare with a saved model
+ab-compare-filter = ArchBuilder projects
