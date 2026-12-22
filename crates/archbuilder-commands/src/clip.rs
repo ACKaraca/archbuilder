@@ -225,7 +225,8 @@ pub fn capture(snapshot: &Snapshot, selected: &[ObjectId]) -> Result<Json> {
             | types::COMPONENT
             | types::GROUP_INSTANCE
             | types::ROOF_EXTRUSION
-            | types::FOREIGN_ELEMENT => push(
+            | types::FOREIGN_ELEMENT
+            | types::RUN => push(
                 &mut items,
                 *id,
                 None,
@@ -657,6 +658,12 @@ pub(crate) fn paste_content(
         )?);
     }
     for (key, _, _, values) in decoded.iter().cloned() {
+        if key != types::RUN {
+            continue;
+        }
+        created.push(crate::run::add_copy(ctx, &values, &xf, storey)?);
+    }
+    for (key, _, _, values) in decoded.iter().cloned() {
         if key != types::SEPARATION && key != types::AREA {
             continue;
         }
@@ -955,6 +962,10 @@ pub fn outlines(content: &Json) -> Vec<Vec<[f64; 2]>> {
             if lo <= hi {
                 out.push(vec![at(lo), at(hi)]);
             }
+        } else if key == types::RUN
+            && let Some(r) = archbuilder_model::run::Run::from_values(&values)
+        {
+            out.push(r.plan_path());
         } else if key == types::FOREIGN_ELEMENT
             && let Some(outline) = archbuilder_model::foreign::plan_outline(&values)
         {

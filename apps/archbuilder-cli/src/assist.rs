@@ -1,0 +1,210 @@
+//! `assist <file.archb> --prompt "…" [options]`: a request to the assistant about a document. It
+//! works on a copy; without `--apply` the proposal is printed and the file stays as it is. The
+//! result is one JSON line: the answer, the assumptions, the cited objects, the proposal with its
+//! findings, and the tokens used.
+//!
+//! The provider comes from `--provider`, `--url`, `--model` and `--key-env`, or from the variables
+//! `ARCHBUILDER_ASSIST_PROVIDER`, `_URL`, `_MODEL` and `_KEY_ENV`. The key is read from the
+//! variable that `--key-env` names and appears nowhere else. `--show-request` prints what would be
+//! sent and sends nothing.
+
+use std::ffi::OsString;
+use std::io::Write;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+
+use arc_base::{Cancel, Error, Limits, Result};
+use arc_command::error::codes;
+use arc_command::headless::{Exit, Product, report_error};
+use arc_command::{Permission, Session, Surface};
+use arc_doc::package::{Mode, Package};
+use arc_doc::{Document, DocumentConfig, LoadOptions};
+use archbuilder_assist::agent::log::{Decision, Entry};
+use archbuilder_assist::agent::{Agent, ApplyOptions, Budget, Conversation, Reach, Task, apply};
+use archbuilder_assist::provider::http::{Http, Timeouts};
+use archbuilder_assist::provider::{Client, Kind, Provider, ProviderConfig};
+use serde_json::{Value, json};
+
+/// The help line of the subcommand.
+pub const USAGE: &str = "  assist <file.archb> --prompt <text> [--provider chat|messages] [--url U] [--model M] [--key-env NAME] [--language en|tr] [--seed N] [--log <file.jsonl>] [--apply] [--show-request]   ask the assistant about a document or for changes; prints the answer and the proposal, and applies it only with --apply";
+
+#[derive(Default)]
+struct Args {
+    file: PathBuf,
+    prompt: String,
+    provider: Option<String>,
+    url: Option<String>,
+    model: Option<String>,
+    key_env: Option<String>,
+    language: Option<String>,
+    seed: Option<u64>,
+    log: Option<PathBuf>,
+    apply: bool,
+    show: bool,
+}
+
+fn usage(reason: &str) -> Error {
+    Error::new(codes::CLI_USAGE).with_detail("reason", reason)
+}
+
+fn parse(args: &[OsString]) -> Result<Args> {
+    let mut parsed = Args::default();
+    let mut files = Vec::new();
+    let mut words = args.iter();
+    while let Some(word) = words.next() {
+        let word = word.to_str().ok_or_else(|| usage("not_utf8"))?;
+        match word {
+            "--apply" => parsed.apply = true,
+            "--show-request" => parsed.show = true,
+            name if name.starts_with("--") => {
+                let value = words
+                    .next()
+                    .and_then(|v| v.to_str())
+                    .ok_or_else(|| usage(&format!("missing_value:{name}")))?
+                    .to_owned();
+                match name {
+                    "--prompt" => parsed.prompt = value,
+                    "--provider" => parsed.provider = Some(value),
+                    "--url" => parsed.url = Some(value),
+                    "--model" => parsed.model = Some(value),
+                    "--key-env" => parsed.key_env = Some(value),
+                    "--language" => parsed.language = Some(value),
+                    "--log" => parsed.log = Some(value.into()),
+                    "--seed" => {
+                        parsed.seed =
+                            Some(value.parse().map_err(|_| usage("not_a_number:--seed"))?);
+                    }
+                    _ => return Err(usage(&format!("unknown_option:{name}"))),
+                }
+            }
+            file => files.push(PathBuf::from(file)),
+        }
+    }
+    let [file] = files.as_slice() else {
+        return Err(usage("expected:<file.archb>"));
+    };
+    parsed.file.clone_from(file);
+    if parsed.prompt.trim().is_empty() {
+        return Err(usage("missing_value:--prompt"));
+    }
+    Ok(parsed)
+}
+
+/// The provider of the options, else of the environment.
+fn provider(args: &Args) -> Result<ProviderConfig> {
+    let mut config = match &args.provider {
+        Some(kind) => ProviderConfig::new(Kind::parse(kind)?),
+        None => ProviderConfig::from_env()?.ok_or_else(|| usage("missing_value:--provider"))?,
+    };
+    if let Some(url) = &args.url {
+        config.base_url.clone_from(url);
+        // The usual key belongs to the usual address: another one gets a key only by name.
+        config.key_env = None;
+    }
+    if let Some(model) = &args.model {
+        config.model.clone_from(model);
+    }
+    if args.key_env.is_some() {
+        config.key_env.clone_from(&args.key_env);
+    }
+    Ok(config)
+}
+
+/// Runs the subcommand with the arguments after its name.
+pub fn run<W: Write, E: Write>(
+    args: &[OsString],
+    product: &Product,
+    mut stdout: W,
+    mut stderr: E,
+) -> Exit {
+    match parse(args).and_then(|a| assist(&a, product)) {
+        Ok(line) => {
+            let _ = writeln!(stdout, "{line}");
+            Exit::Success
+        }
+        Err(error) => report_error(error, &mut stderr),
+    }
+}
+
+fn open(package: &Package, product: &Product) -> Result<Document> {
+    let document = package.open_document(
+        Arc::clone(&product.types),
+        Arc::clone(&product.evaluators),
+        &LoadOptions {
+            limits: Limits::DEFAULT,
+            ..LoadOptions::default()
+        },
+        DocumentConfig::default(),
+    )?;
+    archbuilder_commands::install(&document);
+    Ok(document)
+}
+
+fn assist(args: &Args, product: &Product) -> Result<Value> {
+    let client = Client::new(provider(args)?, Http::new(Timeouts::default()))?;
+    let mode = if args.apply {
+        Mode::Edit(&product.owner)
+    } else {
+        Mode::ReadOnly
+    };
+    let mut package = Package::open(&args.file, mode, &Limits::DEFAULT)?;
+    let document = open(&package, product)?;
+    let agent = Agent {
+        provider: &client,
+        registry: &product.registry,
+        budget: Budget::default(),
+    };
+    let snapshot = document.snapshot();
+    let task = Task {
+        text: &args.prompt,
+        snapshot: &snapshot,
+        selection: &[],
+        reach: Reach::default(),
+        language: args.language.as_deref().unwrap_or("en"),
+        seed: args.seed.unwrap_or_else(crate::os_seed),
+    };
+    let mut conversation = Conversation::default();
+    if args.show {
+        let (url, body) = client.show(&agent.request(&conversation, &task));
+        return Ok(json!({ "url": url, "body": body }));
+    }
+    let done = agent.run(&mut conversation, &task, &Cancel::new(), &mut |_| {});
+    let now = product.clock.now_unix_millis();
+    let entry = match &done {
+        Ok(outcome) => Entry::of(now, client.name(), outcome, None),
+        Err(error) => Entry::failed(now, client.name(), &conversation.last, error),
+    };
+    log(args.log.as_deref(), &entry)?;
+    let outcome = done?;
+    let mut report = json!({ "outcome": outcome });
+    if let (true, Some(proposal)) = (args.apply, &outcome.proposal) {
+        let mut session = Session::new(Surface::Automation, [Permission::Read, Permission::Edit]);
+        session.clock = Arc::clone(&product.clock);
+        let options = ApplyOptions {
+            group: "assist",
+            only: None,
+            review_set: Some("Assistant changes"),
+            cancel: Cancel::new(),
+        };
+        let applied = apply(&product.registry, &document, &session, proposal, &options)?;
+        package.save_document(&document, &[], None, &mut |_| Ok(()))?;
+        let entry = Entry::Decision {
+            time: product.clock.now_unix_millis(),
+            proposal: proposal.id.clone(),
+            decision: Decision::Applied,
+            items: applied.items,
+        };
+        log(args.log.as_deref(), &entry)?;
+        report["applied"] = json!(applied);
+    }
+    Ok(report)
+}
+
+fn log(path: Option<&Path>, entry: &Entry) -> Result<()> {
+    match path {
+        Some(path) => entry
+            .append(path)
+            .map_err(|e| Error::new(codes::PATH_IO).with_source(e)),
+        None => Ok(()),
+    }
+}

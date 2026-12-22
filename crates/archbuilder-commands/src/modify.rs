@@ -197,6 +197,8 @@ pub(crate) struct Set {
     pub(crate) datums: Vec<ObjectId>,
     /// The roofs by extrusion (their plane moves).
     pub(crate) extruded: Vec<ObjectId>,
+    /// The ducts, pipes, trays and conduits (their points move).
+    pub(crate) runs: Vec<ObjectId>,
     /// The room separation lines and areas (their points move).
     pub(crate) marks: Vec<ObjectId>,
     /// The elevators (their middle and direction move).
@@ -232,6 +234,7 @@ impl Set {
             + self.components.len()
             + self.foreign.len()
             + self.structural.len()
+            + self.runs.len()
     }
 }
 
@@ -289,6 +292,7 @@ pub(crate) fn gather(ctx: &Context<'_>, given: Option<Vec<IdParam>>) -> Result<S
             Some(types::ROOF_EXTRUSION) => set.extruded.push(id),
             Some(types::SEPARATION | types::AREA) => set.marks.push(id),
             Some(types::ELEVATOR) => set.elevators.push(id),
+            Some(types::RUN) => set.runs.push(id),
             Some(types::DORMER) => set.dormers.push(id),
             Some(types::COMPONENT) => set.components.push(id),
             Some(types::FOREIGN_ELEMENT) => set.foreign.push(id),
@@ -992,6 +996,7 @@ pub(crate) fn transform_in_place(ctx: &mut Context<'_>, set: &Set, xf: &Xform) -
         set_length(ctx, *id, "y", at[1])?;
     }
     move_stairs(ctx, &snapshot, &set.stairs, xf)?;
+    crate::run::move_runs(ctx, &snapshot, &set.runs, xf)?;
     crate::roof_parts::move_parts(ctx, &snapshot, &set.elevators, &set.dormers, xf)?;
     crate::spaces::move_marks(ctx, &snapshot, &set.marks, xf)?;
     crate::family_project::move_components(ctx, &snapshot, &set.components, xf)?;
@@ -1281,6 +1286,9 @@ pub(crate) fn copy_set(
         &set.structural,
         xf,
         target,
+    )?);
+    created.extend(crate::run::copy_runs(
+        ctx, &snapshot, &set.runs, xf, target,
     )?);
     created.extend(crate::foreign::copy_foreign(
         ctx,

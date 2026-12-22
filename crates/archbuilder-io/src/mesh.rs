@@ -176,7 +176,7 @@ pub struct MeshExport {
 
 /// The materials: a stable name, the color as linear RGB and the opacity. The names are
 /// identifiers, not messages, so a file reads the same in every language.
-const MATERIALS: [(&str, [f32; 3], f32); 28] = [
+const MATERIALS: [(&str, [f32; 3], f32); 32] = [
     ("structure.concrete", [0.55, 0.55, 0.53], 1.0),
     ("structure.steel", [0.35, 0.40, 0.48], 1.0),
     ("structure.timber", [0.60, 0.42, 0.22], 1.0),
@@ -204,6 +204,10 @@ const MATERIALS: [(&str, [f32; 3], f32); 28] = [
     ("ramp", [0.72, 0.70, 0.66], 1.0),
     ("elevator.car", [0.55, 0.58, 0.62], 1.0),
     ("family.component", [0.7, 0.68, 0.62], 1.0),
+    ("service.duct", [0.45, 0.55, 0.65], 1.0),
+    ("service.pipe", [0.40, 0.45, 0.50], 1.0),
+    ("service.tray", [0.55, 0.50, 0.40], 1.0),
+    ("service.conduit", [0.50, 0.50, 0.55], 1.0),
     ("generic", [0.70, 0.70, 0.70], 1.0),
 ];
 
@@ -211,9 +215,10 @@ const MATERIALS: [(&str, [f32; 3], f32); 28] = [
 type Bodies = Vec<(Cow<'static, str>, Polyhedron)>;
 
 /// The kinds that have a body, in the order they are written.
-const BODY_KINDS: [&str; 17] = [
+const BODY_KINDS: [&str; 18] = [
     COLUMN,
     BEAM,
+    types::RUN,
     WALL,
     DOOR,
     WINDOW,
@@ -501,6 +506,23 @@ fn bodies(snapshot: &Snapshot, key: &str, object: &Object) -> Result<Option<Bodi
                 Material::Timber => "structure.timber",
             };
             out.extend(body.solids.into_iter().map(|s| (material.into(), s)));
+        }
+        types::RUN => {
+            let Some(d) = archbuilder_model::run::derived(snapshot, object) else {
+                return Ok(None);
+            };
+            let material = match d.run.domain {
+                archbuilder_model::run::Domain::Duct => "service.duct",
+                archbuilder_model::run::Domain::Pipe => "service.pipe",
+                archbuilder_model::run::Domain::Tray => "service.tray",
+                archbuilder_model::run::Domain::Conduit => "service.conduit",
+            };
+            out.extend(
+                d.run
+                    .solids(d.base)?
+                    .into_iter()
+                    .map(|s| (material.into(), s)),
+            );
         }
         ELEVATOR => {
             let Some(derived) = archbuilder_model::elevator::derived(snapshot, object) else {

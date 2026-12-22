@@ -203,6 +203,9 @@ pub fn plan_points(snapshot: &Snapshot, id: ObjectId) -> Vec<[f64; 2]> {
             archbuilder_model::floor::VERTICAL_SLOTS,
         )
         .unwrap_or_default(),
+        Some(types::RUN) => archbuilder_model::run::Run::from_values(&object.values)
+            .map(|r| r.plan_outline())
+            .unwrap_or_default(),
         Some(types::SEPARATION) => {
             archbuilder_model::separation::Separation::from_values(&object.values)
                 .map(|l| vec![l.start, l.end])

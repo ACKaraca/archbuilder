@@ -34,6 +34,126 @@ const PENDING: &str = "…";
 /// The readable name of every field, enum variant and aspect the grid can show.
 const LABELS: &[(&str, Message)] = &[
     (
+        "domain",
+        Message {
+            message_id: "ab-prop-run-domain",
+        },
+    ),
+    (
+        "diameter",
+        Message {
+            message_id: "ab-prop-run-diameter",
+        },
+    ),
+    (
+        "insulation",
+        Message {
+            message_id: "ab-prop-run-insulation",
+        },
+    ),
+    (
+        "lining",
+        Message {
+            message_id: "ab-prop-run-lining",
+        },
+    ),
+    (
+        "run_system",
+        Message {
+            message_id: "ab-prop-run-system",
+        },
+    ),
+    (
+        "run_type",
+        Message {
+            message_id: "ab-prop-run-type",
+        },
+    ),
+    (
+        "hanger_spacing",
+        Message {
+            message_id: "ab-prop-run-hanger-spacing",
+        },
+    ),
+    (
+        "run_size",
+        Message {
+            message_id: "ab-prop-run-size",
+        },
+    ),
+    (
+        "run_length",
+        Message {
+            message_id: "ab-prop-run-length",
+        },
+    ),
+    (
+        "duct",
+        Message {
+            message_id: "ab-variant-run-duct",
+        },
+    ),
+    (
+        "pipe",
+        Message {
+            message_id: "ab-variant-run-pipe",
+        },
+    ),
+    (
+        "tray",
+        Message {
+            message_id: "ab-variant-run-tray",
+        },
+    ),
+    (
+        "conduit",
+        Message {
+            message_id: "ab-variant-run-conduit",
+        },
+    ),
+    (
+        "rect",
+        Message {
+            message_id: "ab-variant-run-rect",
+        },
+    ),
+    (
+        "round",
+        Message {
+            message_id: "ab-variant-run-round",
+        },
+    ),
+    (
+        "oval",
+        Message {
+            message_id: "ab-variant-run-oval",
+        },
+    ),
+    (
+        "ladder",
+        Message {
+            message_id: "ab-variant-run-ladder",
+        },
+    ),
+    (
+        "show_ducts",
+        Message {
+            message_id: "ab-prop-view-show-ducts",
+        },
+    ),
+    (
+        "show_pipes",
+        Message {
+            message_id: "ab-prop-view-show-pipes",
+        },
+    ),
+    (
+        "show_electrical",
+        Message {
+            message_id: "ab-prop-view-show-electrical",
+        },
+    ),
+    (
         "phase_created",
         Message {
             message_id: "ab-prop-phase-created",
@@ -1679,6 +1799,12 @@ const KINDS: &[(&str, Message)] = &[
         types::ROOF_EXTRUSION,
         Message {
             message_id: "ab-kind-roof-extrusion",
+        },
+    ),
+    (
+        types::RUN,
+        Message {
+            message_id: "ab-kind-run",
         },
     ),
     (
@@ -3592,6 +3718,63 @@ fn shown(
                 ]
                 .map(str::to_owned),
             );
+        }
+        // A run shows the sizes of its section, its system and type by name, and what it measures.
+        // Its path is edited with its points.
+        types::RUN => {
+            use archbuilder_model::run;
+            let derived = run::derived(snapshot, object);
+            values.resize(fields.len(), None);
+            let round = derived
+                .as_ref()
+                .is_some_and(|d| d.run.shape == run::Shape::Round);
+            let hidden: &[usize] = if round {
+                &[
+                    types::run::RUN_TYPE,
+                    types::run::SYSTEM,
+                    types::run::HEIGHT,
+                    types::run::WIDTH,
+                    types::run::PATH,
+                ]
+            } else {
+                &[
+                    types::run::RUN_TYPE,
+                    types::run::SYSTEM,
+                    types::run::DIAMETER,
+                    types::run::PATH,
+                ]
+            };
+            // Highest position first, so the ones still to go keep theirs.
+            for at in hidden {
+                if *at < fields.len() {
+                    fields.remove(*at);
+                    values.remove(*at);
+                }
+            }
+            read_only.push("domain".to_owned());
+            let run_type = derived
+                .as_ref()
+                .and_then(|d| d.run.run_type)
+                .and_then(|id| spatial::get(snapshot, id))
+                .and_then(|o| types::text(&o.values, 0).map(str::to_owned));
+            for (name, value) in [
+                (
+                    "run_system",
+                    derived
+                        .as_ref()
+                        .and_then(|d| d.system.as_ref().map(|s| s.name.clone())),
+                ),
+                ("run_type", run_type),
+                ("run_size", derived.as_ref().map(|d| d.run.size_text())),
+                (
+                    "run_length",
+                    derived.as_ref().map(|d| format!("{:.2} m", d.run.length())),
+                ),
+            ] {
+                fields.push(text_field(name));
+                values.push(value.map(Value::String));
+                read_only.push(name.to_owned());
+            }
         }
         // An elevator shows its sizes, the levels it stops at and the span of its shaft.
         types::ELEVATOR => {

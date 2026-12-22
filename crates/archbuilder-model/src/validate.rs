@@ -560,6 +560,7 @@ pub fn check(candidate: &Snapshot, touched: &BTreeMap<ObjectId, Change>) -> Vec<
     check_openings(candidate, touched, &mut out);
     check_floor_edges(candidate, touched, &mut out);
     check_roof_elements(candidate, touched, &mut out);
+    crate::run::check(candidate, touched, &mut out);
     check_roof_extrusions(candidate, touched, &mut out);
     check_roofs(candidate, touched, &mut out);
     check_structure(candidate, touched, &mut out);
@@ -1369,6 +1370,7 @@ fn pin_free(key: &str) -> &'static [usize] {
         types::ELEVATOR => &[types::elevator::NAME, types::elevator::PINNED],
         types::COLUMN => &[types::column::NAME, types::column::PINNED],
         types::BEAM => &[types::beam::NAME, types::beam::PINNED],
+        types::RUN => &[types::run::NAME, types::run::PINNED],
         types::SEPARATION => &[types::separation::NAME, types::separation::PINNED],
         types::AREA => &[types::area::NAME, types::area::PINNED],
         types::DORMER => &[types::dormer::NAME, types::dormer::PINNED],

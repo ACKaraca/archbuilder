@@ -60,6 +60,7 @@ pub mod extract_model_view;
 pub mod extract_roof;
 pub mod extract_roof_extrusion;
 pub mod extract_roof_parts;
+pub mod extract_run;
 pub mod extract_spaces;
 pub mod extract_stair;
 pub mod extract_structure;
@@ -362,6 +363,7 @@ pub fn product(clock: Arc<dyn Clock>, owner: LockOwner) -> Result<Product> {
         out.extend(extract_ceiling::dependents(snapshot, changes));
         out.extend(extract_floor_edge::dependents(snapshot, changes));
         out.extend(extract_roof_parts::dependents(snapshot, changes));
+        out.extend(extract_run::dependents(snapshot, changes));
         out.extend(extract_roof_extrusion::dependents(snapshot, changes));
         out.extend(extract_datum::dependents(snapshot, changes));
         out.extend(extract_level::dependents(snapshot, changes));
@@ -616,6 +618,15 @@ pub fn product(clock: Arc<dyn Clock>, owner: LockOwner) -> Result<Product> {
         factory: Arc::new(|| -> extract::Extractor {
             view_tint::extractor(|snapshot, object, cancel| {
                 extract_roof_parts::extract_dormer(snapshot, object, cancel)
+            })
+        }),
+    })?;
+    builder.extractor(Extractor {
+        id: "archbuilder.run".into(),
+        types: vec![archbuilder_model::types::RUN.to_owned()],
+        factory: Arc::new(|| -> extract::Extractor {
+            shell::extractor(|snapshot, object, cancel| {
+                extract_run::extract_run(snapshot, object, cancel)
             })
         }),
     })?;

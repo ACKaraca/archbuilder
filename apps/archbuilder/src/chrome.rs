@@ -108,6 +108,100 @@ fn group(label: Message, items: Vec<ToolItem>) -> CommandGroup {
     }
 }
 
+/// The Services tab: ducts, pipes, trays, conduits and their systems.
+fn services_tab() -> CommandTab {
+    CommandTab {
+        label: Message {
+            message_id: "ab-tab-services",
+        }
+        .message_id
+        .to_owned(),
+        groups: vec![
+            group(
+                Message {
+                    message_id: "ab-group-runs",
+                },
+                vec![
+                    icon_button(
+                        Message {
+                            message_id: "ab-tool-duct",
+                        },
+                        Some(Message {
+                            message_id: "ab-tool-duct-hint",
+                        }),
+                        archbuilder_commands::run::DUCT_CREATE,
+                        "duct",
+                        ButtonSize::Large,
+                    ),
+                    icon_button(
+                        Message {
+                            message_id: "ab-tool-pipe",
+                        },
+                        Some(Message {
+                            message_id: "ab-tool-pipe-hint",
+                        }),
+                        archbuilder_commands::run::PIPE_CREATE,
+                        "pipe",
+                        ButtonSize::Large,
+                    ),
+                    icon_button(
+                        Message {
+                            message_id: "ab-tool-tray",
+                        },
+                        Some(Message {
+                            message_id: "ab-tool-tray-hint",
+                        }),
+                        archbuilder_commands::run::TRAY_CREATE,
+                        "tray",
+                        ButtonSize::Large,
+                    ),
+                    icon_button(
+                        Message {
+                            message_id: "ab-tool-conduit",
+                        },
+                        Some(Message {
+                            message_id: "ab-tool-conduit-hint",
+                        }),
+                        archbuilder_commands::run::CONDUIT_CREATE,
+                        "conduit",
+                        ButtonSize::Large,
+                    ),
+                ],
+            ),
+            group(
+                Message {
+                    message_id: "ab-group-systems",
+                },
+                vec![
+                    icon_button(
+                        Message {
+                            message_id: "ab-tool-system",
+                        },
+                        Some(Message {
+                            message_id: "ab-tool-system-hint",
+                        }),
+                        archbuilder_commands::run::SYSTEM_CREATE,
+                        "system",
+                        ButtonSize::Small,
+                    ),
+                    icon_button(
+                        Message {
+                            message_id: "ab-tool-system-assign",
+                        },
+                        Some(Message {
+                            message_id: "ab-tool-system-assign-hint",
+                        }),
+                        archbuilder_commands::run::SYSTEM_ASSIGN,
+                        "system",
+                        ButtonSize::Small,
+                    ),
+                ],
+            ),
+        ],
+        context: None,
+    }
+}
+
 /// The command tabs: Architecture, Modify, View, Manage and Exchange, and the Selection tab that
 /// shows while the active document has a selection.
 #[must_use]
@@ -529,6 +623,7 @@ pub fn command_tabs() -> Vec<CommandTab> {
             ],
             context: None,
         },
+        services_tab(),
         CommandTab {
             label: Message {
                 message_id: "ab-tab-structure",
@@ -1977,6 +2072,11 @@ pub fn icons() -> Vec<(String, String)> {
         "floor-edge",
         "roof-extrusion",
         "elevator",
+        "duct",
+        "pipe",
+        "tray",
+        "conduit",
+        "system",
         "dormer",
         "roof-edge",
         "stair-sketch",

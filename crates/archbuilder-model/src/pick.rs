@@ -53,6 +53,22 @@ fn storey_elevation(snapshot: &Snapshot, owner: Option<ObjectId>) -> f64 {
         .map_or(0.0, |s| spatial::storey_elevation(snapshot, &s))
 }
 
+/// The runs whose centerline passes within half their width (or `aperture`) of `at`.
+fn runs_near(snapshot: &Snapshot, at: [f64; 2], aperture: f64) -> Vec<ObjectId> {
+    crate::run::all(snapshot)
+        .iter()
+        .take(MAX_PER_KIND)
+        .filter(|d| {
+            let reach = (d.run.outer().0 / 2.0).max(aperture);
+            d.run
+                .path
+                .windows(2)
+                .any(|w| segment_distance([w[0][0], w[0][1]], [w[1][0], w[1][1]], at) <= reach)
+        })
+        .map(|d| d.id)
+        .collect()
+}
+
 /// Adds the areas whose outline passes within `aperture` of `at`.
 fn areas_at(snapshot: &Snapshot, at: [f64; 2], aperture: f64, out: &mut Vec<ObjectId>) {
     let storeys: std::collections::BTreeSet<ObjectId> =
@@ -90,6 +106,8 @@ pub fn stack(
     let mut out: Vec<ObjectId> = Vec::new();
     let ray = ray.unwrap_or(([at[0], at[1], 1.0e4], [0.0, 0.0, -1.0]));
     out.extend(crate::insert::pick(snapshot, ray));
+    // Runs hang over the storey they serve: before the walls under them.
+    out.extend(runs_near(snapshot, at, aperture));
     // A group instance is picked at its reference point; its elements are picked as walls.
     for instance in crate::group::instances(snapshot).iter().take(MAX_PER_KIND) {
         let d = (instance.origin[0] - at[0]).hypot(instance.origin[1] - at[1]);
@@ -651,6 +669,13 @@ pub fn outline(snapshot: &Snapshot, rooms: &[Entry], id: ObjectId) -> Vec<Vec<[f
                     .iter()
                     .map(|p| close(&p.points, p.plane.z))
                     .collect()
+            })
+            .unwrap_or_default(),
+        Some(crate::types::RUN) => crate::run::derived(snapshot, &object)
+            .map(|d| {
+                let outline = d.run.plan_outline();
+                let (lo, hi) = d.z();
+                vec![d.world_path(), close(&outline, lo), close(&outline, hi)]
             })
             .unwrap_or_default(),
         Some(crate::types::FLOOR_EDGE) => crate::floor_edge::Derived::of(snapshot, &object)

@@ -11,6 +11,7 @@
 
 use arc_base::{Error, Result};
 
+pub mod agent;
 pub mod apartment;
 pub mod brief;
 pub mod catalog;

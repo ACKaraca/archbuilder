@@ -199,6 +199,7 @@ impl<'a> Structure<'a> {
                             archbuilder_model::types::SEPARATION,
                             archbuilder_model::types::AREA,
                             archbuilder_model::types::COMPONENT,
+                            archbuilder_model::types::RUN,
                         ] {
                             let mut found: Vec<_> = spatial::children(snapshot, key, s.storey.id)
                                 .iter()
