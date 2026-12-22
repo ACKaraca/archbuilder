@@ -411,7 +411,18 @@ impl Ground {
         self.closed
             .iter()
             .chain(ways)
-            .filter_map(|p| Rect::of(p.iter().copied()))
+            .flat_map(|p| {
+                let far = p.iter().map(|p| dot(*p, n)).fold(f64::MIN, f64::max);
+                let near = p.iter().map(|p| dot(*p, n)).fold(f64::MAX, f64::min);
+                // One outline can meet the line in several places: a drive and a path.
+                let edges = p.iter().zip(p.iter().cycle().skip(1));
+                edges
+                    .filter(move |(a, b)| dot(**a, n).min(dot(**b, n)) > far - 0.01)
+                    .filter_map(move |(a, b)| {
+                        let (a, b) = (tangent(n, *a), tangent(n, *b));
+                        rect(n, (near, far), (a.min(b), a.max(b)))
+                    })
+            })
             .collect()
     }
 

@@ -538,7 +538,11 @@ fn one_dwelling_becomes_a_shop_and_the_others_stay() {
 fn what_cannot_be_done_is_refused_with_the_reason() {
     let m = Model::drawn();
     for (tool, input, reason) in [
-        ("resize_room", json!({ "room": "Kitchen" }), "give one of"),
+        (
+            "resize_room",
+            json!({ "room": "Kitchen", "area": 12, "width": 3 }),
+            "give one of",
+        ),
         (
             "resize_room",
             json!({ "room": "Sauna", "area": 3 }),
@@ -1689,7 +1693,8 @@ fn a_garage_has_a_way_into_the_house_and_the_wall_around_the_plot_has_gates() {
     let doors = m.count(types::DOOR);
     let answer = m.edit("add_outbuilding", json!({ "kind": "boundary_wall" }));
     let gates = answer["gates"].as_array().map_or(0, Vec::len);
-    assert!(gates > 0, "{answer:#}");
+    // The drive is wider behind the street than at it; the path to the entrance is beside it.
+    assert_eq!(gates, 2, "{answer:#}");
     assert_eq!(m.count(types::DOOR), doors + gates);
 
     // The type of a protected stair is taken where the document has it.
