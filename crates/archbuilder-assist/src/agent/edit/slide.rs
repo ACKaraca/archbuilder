@@ -18,7 +18,7 @@ const CLEAR: f64 = 0.1;
 /// Half the space a column takes.
 const COLUMN: f64 = 0.15;
 /// Walls within this distance of a line of a side are part of it: they differ in thickness.
-const ONE_LINE: f64 = 0.35;
+pub(super) const ONE_LINE: f64 = 0.35;
 
 /// A straight side of a region: edges one after the other on one line.
 #[derive(Debug, Clone)]
@@ -81,7 +81,7 @@ fn on(wall: &Wall, p: P) -> bool {
     archbuilder_model::join::baseline_distance(wall, p) <= JOIN_TOLERANCE
 }
 
-fn straight<'a>(layout: &'a Layout, id: ObjectId) -> Result<&'a Wall, String> {
+fn straight(layout: &Layout, id: ObjectId) -> Result<&Wall, String> {
     let wall = layout
         .wall(id)
         .ok_or("a room separation line is there, not a wall")?;
@@ -212,20 +212,32 @@ impl Toolbox<'_> {
     }
 
     /// How far a side can move outward by `by` (inward when negative); refuses with the reason.
-    fn room_to_move(&self, layout: &Layout, at: usize, run: &Run, by: f64) -> Result<(), String> {
+    /// A facade moves only with the whole building (`whole`).
+    fn room_to_move(
+        &self,
+        layout: &Layout,
+        at: usize,
+        run: &Run,
+        by: f64,
+        whole: bool,
+    ) -> Result<(), String> {
         let region = &layout.regions[at];
         let side = run.side().name();
         for edge in &run.edges {
             let wall = straight(layout, edge.wall)?;
             let n = edge.outward();
             for across in layout.across(at, edge) {
-                let Some(j) = across.region else {
-                    return Err(format!(
-                        "the {side} side of {} is a facade; `extend_building` moves the facade",
-                        region.label()
-                    ));
+                let next = match across.region {
+                    Some(j) => &layout.regions[j],
+                    None if whole && by > 0.0 => continue,
+                    None if whole => region,
+                    None => {
+                        return Err(format!(
+                            "the {side} side of {} is a facade; `extend_building` moves the facade",
+                            region.label()
+                        ));
+                    }
                 };
-                let next = &layout.regions[j];
                 for k in [0.02, 0.25, 0.5, 0.75, 0.98] {
                     let t = across.span.0 + (across.span.1 - across.span.0) * k;
                     let from = plus(edge.a, edge.direction(), t);
@@ -250,15 +262,16 @@ impl Toolbox<'_> {
     }
 
     /// Refuses a move of a side with the reason: no space, a slanting wall at an end, or something
-    /// in the way.
+    /// in the way. A facade moves only with the whole building (`whole`).
     pub(super) fn may_slide(
         &self,
         layout: &Layout,
         at: usize,
         run: &Run,
         by: f64,
+        whole: bool,
     ) -> Result<(), String> {
-        self.room_to_move(layout, at, run, by)?;
+        self.room_to_move(layout, at, run, by, whole)?;
         let u = run.edges.first().map_or([1.0, 0.0], Edge::direction);
         for id in [run.before, run.after] {
             if dot(direction(straight(layout, id)?), u).abs() > 1e-3 {
@@ -285,7 +298,7 @@ impl Toolbox<'_> {
             return Err("the side has no wall".to_owned());
         };
         let (u, n) = (first.direction(), first.outward());
-        self.may_slide(layout, at, run, by)?;
+        self.may_slide(layout, at, run, by, false)?;
         let notes = self.carry_openings(layout, run, by)?;
         // The corners on the baseline of the walls that move, and the walls that go on there.
         let corner = |edge: &Edge, at: ObjectId| -> Result<P, String> {

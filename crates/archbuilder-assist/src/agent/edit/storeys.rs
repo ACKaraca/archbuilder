@@ -160,7 +160,7 @@ impl Toolbox<'_> {
     }
 
     /// The height of the storey `at` of the stack: to the next level, or that of its walls.
-    fn height_of(&self, stack: &[Floor], at: usize) -> f64 {
+    pub(super) fn height_of(&self, stack: &[Floor], at: usize) -> f64 {
         match stack.get(at + 1) {
             Some(next) => next.elevation - stack[at].elevation,
             None => self
@@ -195,7 +195,7 @@ impl Toolbox<'_> {
     }
 
     /// The elements of a storey of the kinds `keep` accepts.
-    fn elements(&self, storey: ObjectId, keep: impl Fn(&str) -> bool) -> Vec<ObjectId> {
+    pub(super) fn elements(&self, storey: ObjectId, keep: impl Fn(&str) -> bool) -> Vec<ObjectId> {
         let snapshot = self.workspace.snapshot();
         types::STOREY_ELEMENTS
             .iter()

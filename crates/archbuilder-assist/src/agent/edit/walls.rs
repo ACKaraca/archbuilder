@@ -210,7 +210,7 @@ impl Toolbox<'_> {
             // The rooms behind the wall get larger; what their sides may do, the wall may do.
             for (k, run) in &sides {
                 let out = dot(by, run.edges[0].outward());
-                t.may_slide(&layout, *k, run, out)?;
+                t.may_slide(&layout, *k, run, out, false)?;
             }
             for (_, run) in sides
                 .iter()

@@ -195,6 +195,10 @@ fn cut_area(polygon: &[P], n: P, line: f64) -> f64 {
 }
 
 impl Toolbox<'_> {
+    #[allow(
+        clippy::too_many_lines,
+        reason = "one request: the side, the distance, the move, the answer"
+    )]
     pub(super) fn resize_room(&mut self, input: &Value) -> Answer {
         let ask: ResizeRoom = read(input)?;
         let given = [ask.area, ask.add_area, ask.width, ask.depth, ask.distance];
@@ -380,6 +384,10 @@ impl Toolbox<'_> {
         price
     }
 
+    #[allow(
+        clippy::too_many_lines,
+        reason = "one request: the line, the wall, the two rooms, the door"
+    )]
     pub(super) fn split_room(&mut self, input: &Value) -> Answer {
         let ask: SplitRoom = read(input)?;
         let (id, storey) = self.room(&ask.room, ask.storey.as_deref())?;
@@ -517,7 +525,7 @@ impl Toolbox<'_> {
             answer.insert("new_room".into(), json!(placed.id.to_string()));
             let mut notes = t.refit(storey, &before)?;
             let furnished =
-                spatial::children(&t.workspace.snapshot(), types::COMPONENT, storey).len() > 0;
+                !spatial::children(&t.workspace.snapshot(), types::COMPONENT, storey).is_empty();
             if furnished {
                 notes.extend(t.furnish_room(storey, placed.id, ask.use_).ok());
             }
