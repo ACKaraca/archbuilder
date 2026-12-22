@@ -268,3 +268,49 @@ fn several_requests_are_one_conversation() {
     assert!(last.contains("Add a storey") && last.contains("applied the last proposal"));
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// The interface is in English: the design asked for in Turkish, a later edit in English and the
+/// publication without a language all give Turkish sheets.
+#[test]
+fn the_texts_of_a_sheet_are_in_the_language_of_the_project() {
+    let dir = std::env::temp_dir().join("archbuilder-cli-sheet-language");
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = |name: &str| dir.join(name).to_str().unwrap().to_owned();
+    let file = path("house.archb");
+    let run = |args: &[&str]| {
+        let (exit, value) = cli(args);
+        assert_eq!(exit, Exit::Success, "{value}");
+    };
+    run(&[
+        "run",
+        &file,
+        "--create",
+        "--save",
+        "--allow-edit",
+        "--write-root",
+        dir.to_str().unwrap(),
+        "--command",
+        "archbuilder.project.new",
+    ]);
+    let design = json!([{
+        "name": "design_building",
+        "input": {"building_type": "house", "storeys": 1, "gross_area": 90, "language": "tr"},
+    }]);
+    let design = design.to_string();
+    run(&["assist", &file, "--apply", "--calls", &design]);
+    run(&["assist", &file, "--apply", "--prompt", "Add a storey"]);
+    let mut texts = String::new();
+    for sheet in ["A-1", "A-101", "A-601"] {
+        let out = path(&format!("{sheet}.dxf"));
+        run(&["publish-dxf", &file, &out, "--sheet", sheet]);
+        texts += &std::fs::read_to_string(&out).unwrap();
+    }
+    for word in ["Pafta no", "Vaziyet planı", "2 kat", "Tek kanat 900"] {
+        assert!(texts.contains(word), "{word}");
+    }
+    for word in ["Sheet", "Site plan", "storeys", "Single", "Schedule"] {
+        assert!(!texts.contains(word), "{word}");
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}

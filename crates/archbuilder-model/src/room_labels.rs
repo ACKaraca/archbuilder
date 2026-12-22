@@ -19,7 +19,7 @@ use crate::room::{self, Entry, State};
 use crate::units::UnitSettings;
 use crate::{spatial, types, view};
 
-/// The size of a room on paper, in square millimeters, below which its number stands for it.
+/// The size of a room on paper, in square millimeters, below which its area is left out.
 pub const SMALL: f64 = 500.0;
 /// The width of a character of a label, in heights of the text.
 const WIDTH: f64 = 0.55;
@@ -29,7 +29,7 @@ const WIDTH: f64 = 0.55;
 pub struct RoomLabel {
     /// The room record.
     pub room: ObjectId,
-    /// The room's name.
+    /// The room's name, on several lines in a narrow room.
     pub name: String,
     /// The room's number.
     pub number: Option<String>,
@@ -63,7 +63,8 @@ impl RoomLabel {
 
     /// The number of characters of the lines with the name and the number.
     fn characters(&self) -> usize {
-        let name = self.name.chars().count();
+        let lines = self.name.lines().map(|l| l.chars().count());
+        let name = lines.max().unwrap_or(0);
         let number = self.number.as_ref().map_or(0, |n| n.chars().count());
         match (number, self.stacked) {
             (0, _) => name,
@@ -72,8 +73,10 @@ impl RoomLabel {
         }
     }
 
-    /// Puts the number below the name where both do not fit between the walls of `entry`; where
-    /// the name alone does not fit either, the number stands for the room.
+    /// Puts the number below the name where both do not fit between the walls of `entry`. Where
+    /// the name does not fit at the room's point it goes elsewhere in the room, or on several
+    /// lines; a small room goes without its area. Only where no form of the name fits, the number
+    /// stands for the room.
     fn fit(&mut self, entry: &Entry) {
         let fits = |label: &Self| {
             let half = label.characters() as f64 * WIDTH * label.height / 2.0;
@@ -96,17 +99,48 @@ impl RoomLabel {
         // Square meters of the view to square millimeters of paper.
         let paper = (paper::TEXT / self.height).powi(2);
         if self.area.is_some_and(|a| a * paper < SMALL) {
-            self.name.clear();
             self.area = None;
-            return;
-        }
-        if fits(self) {
-            return;
+        } else {
+            if fits(self) {
+                return;
+            }
+            self.stacked = true;
+            if fits(self) {
+                return;
+            }
         }
         self.stacked = true;
-        if !fits(self) {
-            self.name.clear();
+        for name in broken(&self.name) {
+            let form = Self {
+                name,
+                ..self.clone()
+            };
+            if let Some(at) = form.room_for(entry) {
+                (self.name, self.at) = (form.name, at);
+                return;
+            }
         }
+        self.name.clear();
+    }
+
+    /// Where the label has its place between the walls of `entry`: at its point, or as near to
+    /// the middle as a coarse grid gives.
+    fn room_for(&self, entry: &Entry) -> Option<[f64; 2]> {
+        const STEPS: i32 = 4;
+        let within = |at: &[f64; 2]| within(entry, self.bounds(*at));
+        if within(&self.at) {
+            return Some(self.at);
+        }
+        let [x0, y0, x1, y1] = around(entry.footprint.polygon.iter().copied())?;
+        let along = |a: f64, b: f64, k: i32| {
+            f64::midpoint(a, b) + (b - a) / 2.0 * f64::from(k) / f64::from(STEPS)
+        };
+        let mut places: Vec<(i32, [f64; 2])> = (-STEPS..=STEPS)
+            .flat_map(|i| (-STEPS..=STEPS).map(move |j| (i, j)))
+            .map(|(i, j)| (i * i + j * j, [along(x0, x1, i), along(y0, y1, j)]))
+            .collect();
+        places.sort_by_key(|p| p.0);
+        places.into_iter().map(|p| p.1).find(within)
     }
 
     /// The text: `name  number` on the first line, or on two when it is stacked; on the next the area in `unit` with
@@ -133,6 +167,21 @@ impl RoomLabel {
             None => first,
         }
     }
+}
+
+/// The name on one line, on two as even as its words allow, and with a line for each word.
+fn broken(name: &str) -> Vec<String> {
+    let words: Vec<&str> = name.split_whitespace().collect();
+    let long = |s: &String| s.lines().map(|l| l.chars().count()).max();
+    let halves = (1..words.len())
+        .map(|k| format!("{}\n{}", words[..k].join(" "), words[k..].join(" ")))
+        .min_by_key(long);
+    let mut forms = vec![name.to_owned()];
+    forms.extend(halves);
+    if words.len() > 2 {
+        forms.push(words.join("\n"));
+    }
+    forms
 }
 
 /// The storey of the plan view `view` and its scale denominator.
@@ -263,15 +312,13 @@ impl RoomLabel {
     /// The box the label occupies (a monospace width, 1.2 text heights a line, the area line
     /// eight characters wide), centered on `at`.
     fn bounds(&self, at: [f64; 2]) -> Box2 {
-        // The number of a very small room stands alone, on one line.
-        let alone = self.name.is_empty() && self.area.is_none() && self.state == State::Enclosed;
-        let width = self.characters().max(if alone { 0 } else { 8 }) as f64 * WIDTH * self.height;
-        let lines = match (alone, self.stacked) {
-            (true, _) => 0.6,
-            (false, true) => 1.8,
-            (false, false) => 1.2,
-        };
-        let (hw, hh) = (width / 2.0, lines * self.height);
+        // A small room has no line for its area.
+        let second = self.area.is_some() || self.state != State::Enclosed;
+        let width = self.characters().max(if second { 8 } else { 0 }) as f64 * WIDTH * self.height;
+        let name = self.name.lines().count().max(1);
+        let number = self.stacked && !self.name.is_empty() && self.number.is_some();
+        let lines = name + usize::from(number) + usize::from(second);
+        let (hw, hh) = (width / 2.0, 0.6 * lines as f64 * self.height);
         [at[0] - hw, at[1] - hh, at[0] + hw, at[1] + hh]
     }
 }
@@ -312,6 +359,17 @@ fn inside(entry: &Entry, p: [f64; 2]) -> bool {
         })
         .sum();
     crossings % 2 == 1
+}
+
+/// Whether `b` lies in the region of `entry` and meets none of its edges.
+fn within(entry: &Entry, b: Box2) -> bool {
+    let corners = [[b[0], b[1]], [b[2], b[1]], [b[2], b[3]], [b[0], b[3]]];
+    corners.iter().all(|&c| inside(entry, c))
+        && !entry
+            .footprint
+            .loops()
+            .iter()
+            .any(|l| (0..l.len()).any(|i| segment_meets(l[i], l[(i + 1) % l.len()], b)))
 }
 
 /// What a room name keeps off on a plan.
@@ -468,14 +526,6 @@ fn place(entry: &Entry, label: &RoomLabel, taken: &Taken) -> (f64, [f64; 2]) {
     let Some([x0, y0, x1, y1]) = around(entry.footprint.polygon.iter().copied()) else {
         return (cost, label.at);
     };
-    let loops = entry.footprint.loops();
-    let walled = |b: Box2| {
-        let corners = [[b[0], b[1]], [b[2], b[1]], [b[2], b[3]], [b[0], b[3]]];
-        corners.iter().all(|&c| inside(entry, c))
-            && !loops
-                .iter()
-                .any(|l| (0..l.len()).any(|i| segment_meets(l[i], l[(i + 1) % l.len()], b)))
-    };
     let middle = [f64::midpoint(x0, x1), f64::midpoint(y0, y1)];
     // A quarter of a text height apart, and at most sixty steps across a large room.
     let step = (0.25 * h).max((x1 - x0).max(y1 - y0) / 60.0);
@@ -507,7 +557,7 @@ fn place(entry: &Entry, label: &RoomLabel, taken: &Taken) -> (f64, [f64; 2]) {
     let mut best = (taken.cost(now, h), label.at);
     for at in places {
         let b = label.bounds(at);
-        if !walled(b) {
+        if !within(entry, b) {
             continue;
         }
         let cost = taken.cost(b, h);
@@ -521,26 +571,44 @@ fn place(entry: &Entry, label: &RoomLabel, taken: &Taken) -> (f64, [f64; 2]) {
     best
 }
 
-/// The place of `label` and whether its number goes below its name: where one line does not fit
-/// free, the narrower label takes the room when it covers less.
-fn settle(entry: &Entry, label: &RoomLabel, taken: &Taken) -> ([f64; 2], bool) {
-    let (cost, at) = place(entry, label, taken);
-    if cost > 0.0 && !label.stacked && !label.name.is_empty() && label.number.is_some() {
-        let mut narrow = label.clone();
-        narrow.stacked = true;
-        let (other, there) = place(entry, &narrow, taken);
-        if other < cost {
-            return (there, true);
+/// Where a name stands, whether the number is below it, and whether it is there at all.
+type Settled = ([f64; 2], bool, bool);
+
+/// The place of `label` and its form: where it does not fit free, the number goes below the name
+/// or beside it when that covers less, and in a small room full of things the number is alone.
+fn settle(entry: &Entry, label: &RoomLabel, taken: &Taken) -> Settled {
+    let (mut least, at) = place(entry, label, taken);
+    let mut best = (at, label.stacked, true);
+    if least <= 0.0 || label.name.is_empty() || label.number.is_none() {
+        return best;
+    }
+    let small = label.area.is_none() && label.state == State::Enclosed;
+    let mut forms = Vec::new();
+    if !label.stacked || (small && !label.name.contains('\n')) {
+        forms.push((!label.stacked, true));
+    }
+    if small {
+        forms.push((true, false));
+    }
+    for (stacked, named) in forms {
+        let mut form = label.clone();
+        form.stacked = stacked;
+        if !named {
+            form.name.clear();
+        }
+        let (cost, at) = place(entry, &form, taken);
+        if cost < least && within(entry, form.bounds(at)) {
+            (least, best) = (cost, (at, stacked, named));
         }
     }
-    (at, label.stacked)
+    best
 }
 
 /// Where the names stand, per plan view: the screen asks every frame.
 static PLACES: Store<Places> = Mutex::new(Vec::new());
 
-/// For each room, where its name stands and whether the number is below it.
-type Places = Vec<(ObjectId, ([f64; 2], bool))>;
+/// For each room, where its name stands and how.
+type Places = Vec<(ObjectId, Settled)>;
 
 /// Moves the label of a room off what the plan `view` draws there ([`settle`]). Deterministic.
 fn clear_of_things(
@@ -581,8 +649,11 @@ fn clear_of_things(
             .collect()
     });
     for label in labels {
-        if let Some(&(_, (at, stacked))) = places.iter().find(|p| p.0 == label.room) {
+        if let Some(&(_, (at, stacked, named))) = places.iter().find(|p| p.0 == label.room) {
             (label.at, label.stacked) = (at, stacked);
+            if !named {
+                label.name.clear();
+            }
         }
     }
 }

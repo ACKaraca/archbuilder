@@ -314,7 +314,7 @@ pub struct Toolbox<'a> {
     pub known: Known,
     /// The matches of earlier answers.
     pub found: BTreeMap<String, Vec<ObjectId>>,
-    /// The interface language, in which a designed building is named.
+    /// The language in which new objects are named.
     pub language: &'a str,
     /// The building of `design_building`.
     pub design: Option<Design>,
@@ -653,6 +653,12 @@ impl Toolbox<'_> {
             ..brief
         };
         self.workspace.restart().map_err(|e| texts::explain(&e))?;
+        // The commands name what the brief does not, in its language.
+        self.language = match brief.language.as_deref() {
+            Some(l) if l.starts_with("tr") => "tr",
+            _ => "en",
+        };
+        self.session = super::work::session(self.language).map_err(|e| texts::explain(&e))?;
         self.design = None;
         self.steps.clear();
         let done = design::design(
