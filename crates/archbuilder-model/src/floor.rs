@@ -646,6 +646,22 @@ impl Floor {
     }
 }
 
+/// Whether the closed loop through `points` crosses or touches itself or folds back.
+#[must_use]
+pub fn loop_crosses(points: &[[f64; 2]]) -> bool {
+    let n = points.len();
+    (0..n).any(|k| {
+        let (a, b) = (points[k], points[(k + 1) % n]);
+        let (d, e) = (sub(b, a), sub(points[(k + 2) % n], b));
+        let folds =
+            cross(d, e).abs() <= 1.0e-9 * d[0].hypot(d[1]) * e[0].hypot(e[1]) && dot(d, e) < 0.0;
+        folds
+            || (k + 2..n).any(|j| {
+                !(k == 0 && j == n - 1) && segments_touch(a, b, points[j], points[(j + 1) % n])
+            })
+    })
+}
+
 fn segments_touch(a: [f64; 2], b: [f64; 2], c: [f64; 2], d: [f64; 2]) -> bool {
     let eps = 1.0e-9;
     let o = |p: [f64; 2], q: [f64; 2], r: [f64; 2]| {

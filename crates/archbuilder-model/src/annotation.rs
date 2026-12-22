@@ -1186,7 +1186,10 @@ fn callout_names(snapshot: &Snapshot, view: ObjectId) -> Vec<Text> {
             let crop = crate::crop::of(&v.values)?;
             Some(Text {
                 annotation: v.id,
-                text: crate::types::text(&v.values, crate::types::plan_view::NAME)?.to_owned(),
+                // On a sheet the callout is named by its short `detail/sheet` reference.
+                text: crate::sheet::reference_label(snapshot, v.id).or_else(|| {
+                    crate::types::text(&v.values, crate::types::plan_view::NAME).map(str::to_owned)
+                })?,
                 at: [crop.min[0], crop.max[1] + height * 1.5],
                 align: Align::TopLeft,
                 rotation: 0.0,

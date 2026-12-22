@@ -160,6 +160,12 @@ fn interior_elevations_stand_inside_an_enclosed_room() {
         json!({ "room": room.to_string() }),
     )
     .unwrap();
+    // Asked again, the same four elevations are kept.
+    env.run(
+        commands::VIEW_CREATE_INTERIOR,
+        json!({ "room": room.to_string() }),
+    )
+    .unwrap();
     let snapshot = env.document.snapshot();
     let made: Vec<ModelView> = spatial::objects(&snapshot, MODEL_VIEW)
         .iter()
@@ -299,4 +305,17 @@ fn reveal_draws_what_the_view_hides() {
         ..plan::Filter::default()
     });
     assert!(revealed > hidden, "{revealed} {hidden}");
+}
+
+#[test]
+fn degenerate_details_are_refused_and_a_closing_click_is_not_a_corner() {
+    let env = Env::new();
+    let line = json!({"points": [[0.0, 0.0], [0.0, 0.0]]});
+    let refused = env.run("archbuilder.detail.line", line).unwrap_err();
+    assert_eq!(refused.code(), "ab.cmd.detail_points_coincide");
+    let bowtie = json!({"points": [[0.0, 0.0], [1.0, 1.0], [1.0, 0.0], [0.0, 1.0]]});
+    let refused = env.run("archbuilder.detail.region", bowtie).unwrap_err();
+    assert_eq!(refused.code(), "ab.cmd.detail_self_crossing");
+    let closed = json!({"points": [[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 0.0]]});
+    env.run("archbuilder.detail.region", closed).unwrap();
 }

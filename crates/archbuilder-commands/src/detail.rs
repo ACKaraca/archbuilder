@@ -15,6 +15,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value as Json};
 
 use crate::annotation::{make, view_of};
+use crate::error::codes;
 
 /// The identifier of the detail-line command.
 pub const DETAIL_LINE: &str = "archbuilder.detail.line";
@@ -63,7 +64,13 @@ pub struct DetailMade {
     pub annotation: IdParam,
 }
 
-fn detail(ctx: &mut Context<'_>, kind: Kind, p: MakeDetail) -> Result<DetailMade> {
+fn detail(ctx: &mut Context<'_>, kind: Kind, mut p: MakeDetail) -> Result<DetailMade> {
+    let same = |a: &[f64; 2], b: &[f64; 2]| (a[0] - b[0]).hypot(a[1] - b[1]) < 1.0e-6;
+    let region = matches!(kind, Kind::Region | Kind::Mask);
+    // Clicking the first point again closes a region; it is not a corner of its own.
+    if region && p.points.len() > 3 && same(&p.points[0], &p.points[p.points.len() - 1]) {
+        p.points.pop();
+    }
     let invalid = || Error::new(arc_command::error::codes::PARAMS_INVALID);
     let count = p.points.len();
     let enough = match kind {
@@ -79,6 +86,12 @@ fn detail(ctx: &mut Context<'_>, kind: Kind, p: MakeDetail) -> Result<DetailMade
             .all(|v| v.is_finite() && v.abs() <= model::COORDINATE_RANGE.1)
     {
         return Err(invalid());
+    }
+    if p.points.windows(2).any(|w| same(&w[0], &w[1])) {
+        return Err(Error::new(codes::DETAIL_POINTS_COINCIDE));
+    }
+    if region && archbuilder_model::floor::loop_crosses(&p.points) {
+        return Err(Error::new(codes::DETAIL_SELF_CROSSING));
     }
     let pattern = match (kind, p.pattern) {
         (Kind::Region, pattern) => {
