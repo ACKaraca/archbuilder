@@ -227,6 +227,12 @@ const STEP_ROOF: Message = Message {
 const STEP_BALCONY: Message = Message {
     message_id: "ab-assist-step-balcony",
 };
+const STEP_BALCONY_CHANGE: Message = Message {
+    message_id: "ab-assist-step-balcony-change",
+};
+const STEP_STAIRS: Message = Message {
+    message_id: "ab-assist-step-stairs",
+};
 const STEP_OUTLINE: Message = Message {
     message_id: "ab-assist-step-outline",
 };
@@ -425,6 +431,8 @@ fn step_text(
         "set_storey_height" => &STEP_STOREY_HEIGHT,
         "replace_roof" => &STEP_ROOF,
         "add_balcony" => &STEP_BALCONY,
+        "change_balcony" => &STEP_BALCONY_CHANGE,
+        "edit_stairs" => &STEP_STAIRS,
         "extend_building" => &STEP_OUTLINE,
         "furnish_rooms" => &STEP_FURNISH,
         "take_back" => &STEP_TAKE_BACK,

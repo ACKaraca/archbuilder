@@ -363,7 +363,7 @@ impl Toolbox<'_> {
 }
 
 /// How many parts of a room no person can walk between: the doors and the widest place count.
-fn parts(layout: &Layout, at: usize, obstacles: &[Obstacle]) -> usize {
+pub(super) fn parts(layout: &Layout, at: usize, obstacles: &[Obstacle]) -> usize {
     let region = &layout.regions[at];
     // Along the room's own sides, so that a turned room reads as a straight one.
     let u = axis(&region.polygon);

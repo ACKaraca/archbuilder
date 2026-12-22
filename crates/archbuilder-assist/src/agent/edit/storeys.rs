@@ -620,18 +620,24 @@ impl Toolbox<'_> {
                 }
             }
         }
-        if ground {
-            self.close_entrances(new, notes)?;
+        if ground && self.close_doors(new, None)? > 0 {
+            notes.insert(
+                "outer doors of the copied ground floor became windows, because there is no \
+                     ground in front of them"
+                    .to_owned(),
+            );
         }
         self.number_like(source, new)
     }
 
-    /// Outer doors of a copied ground floor lead nowhere; a window takes their place.
-    fn close_entrances(
+    /// A window takes the place of each outer door of a storey, or of one room, that leads
+    /// nowhere. Counts them.
+    pub(super) fn close_doors(
         &mut self,
         storey: ObjectId,
-        notes: &mut BTreeSet<String>,
-    ) -> Result<(), String> {
+        room: Option<ObjectId>,
+    ) -> Result<usize, String> {
+        let mut closed = 0;
         let layout = self.layout(storey);
         let snapshot = self.workspace.snapshot();
         let floors: Vec<Vec<P>> = spatial::children(&snapshot, types::FLOOR, storey)
@@ -646,6 +652,18 @@ impl Toolbox<'_> {
             let (Some(_), Some(wall)) = (site.facade, layout.wall(hosted.wall)) else {
                 continue;
             };
+            if let Some(room) = room {
+                let at = layout.of_room(room)?;
+                if !layout.regions[at].edges.iter().any(|e| {
+                    e.wall == hosted.wall
+                        && layout
+                            .along(e, (0.0, e.length()))
+                            .iter()
+                            .any(|h| h.id == hosted.id)
+                }) {
+                    continue;
+                }
+            }
             let Some(d) = unit(sub(wall.end, wall.start)) else {
                 continue;
             };
@@ -663,13 +681,9 @@ impl Toolbox<'_> {
                 "width": hosted.item.width.min(1.5), "height": 1.2, "sill": 0.9,
             });
             self.act("archbuilder.window.place", window)?;
-            notes.insert(
-                "outer doors of the copied ground floor became windows, because there is no \
-                 ground in front of them"
-                    .to_owned(),
-            );
+            closed += 1;
         }
-        Ok(())
+        Ok(closed)
     }
 
     /// Numbers of rooms, doors and windows that start with the storey get the next free start.
