@@ -8,6 +8,7 @@ ab-cmd-nothing-selected = Önce nesneleri seçin.
 ab-cmd-field-unknown = "{ $field }" alanı değiştirilemez.
 ab-cmd-value-invalid = Değer bu alana uygun değil.
 ab-cmd-last-storey = Binanın son katı silinemez. Bir binada en az bir kat bulunur.
+ab-cmd-storey-elevation-taken = "{ $name }" katı zaten bu kotta. Bu kata başka bir kot verin.
 
 ab-cmd-project-new-label = Yeni proje
 ab-cmd-project-new-description = Bir arsa, bir bina ve seviyeleriyle birlikte üç kat içeren proje oluşturur.

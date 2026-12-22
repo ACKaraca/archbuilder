@@ -443,6 +443,9 @@ pub const FRAME_DEPTH_RANGE: (f64, f64) = (0.01, 2.0);
 pub const COORDINATE_RANGE: (f64, f64) = (-100_000.0, 100_000.0);
 /// The range of a wall's thickness, in meters.
 pub const THICKNESS_RANGE: (f64, f64) = (0.001, 5.0);
+/// The least total thickness, in meters, a command gives a wall type. A file or an import may hold
+/// a thinner wall, down to [`THICKNESS_RANGE`].
+pub const MIN_WALL_THICKNESS: f64 = 0.01;
 /// The range of a wall's height above its base, in meters.
 pub const HEIGHT_RANGE: (f64, f64) = (0.01, 1000.0);
 /// The range of a wall's base offset from its storey's level, in meters.

@@ -9,6 +9,7 @@ ab-cmd-nothing-selected = Select objects first.
 ab-cmd-field-unknown = The field "{ $field }" cannot be edited.
 ab-cmd-value-invalid = The value does not fit the field.
 ab-cmd-last-storey = The last storey of a building cannot be deleted. A building keeps at least one storey.
+ab-cmd-storey-elevation-taken = The storey "{ $name }" is already at this elevation. Give this storey another elevation.
 
 ab-cmd-project-new-label = New Project
 ab-cmd-project-new-description = Creates a project with a site, a building and three storeys with their levels.
