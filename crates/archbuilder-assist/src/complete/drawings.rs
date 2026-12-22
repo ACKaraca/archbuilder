@@ -1197,16 +1197,7 @@ fn site_names(out: &mut Vec<Step>, scene: &Scene<'_>, houses: &[House], (plot, s
         }
     }
     for house in houses {
-        let storeys = match (scene.turkish, used(snapshot, house.id)) {
-            (true, n) => format!("{n} kat"),
-            (false, 1) => "1 storey".to_owned(),
-            (false, n) => format!("{n} storeys"),
-        };
-        note(
-            &format!("{}\n{storeys}", house.name),
-            house.print.middle(),
-            true,
-        );
+        note(&roof_name(scene, house), house.print.middle(), true);
     }
     note(
         &site_figures(snapshot, plot, scene.turkish),
@@ -1215,15 +1206,38 @@ fn site_names(out: &mut Vec<Step>, scene: &Scene<'_>, houses: &[House], (plot, s
     );
 }
 
+/// What stands on the roof of a building in the site plan: its name and its storeys.
+fn roof_name(scene: &Scene<'_>, house: &House) -> String {
+    let storeys = match (scene.turkish, used(scene.snapshot, house.id)) {
+        (true, n) => format!("{n} kat"),
+        (false, 1) => "1 storey".to_owned(),
+        (false, n) => format!("{n} storeys"),
+    };
+    format!("{}\n{storeys}", house.name)
+}
+
 /// Brings the figures of a site plan that stands up to date.
-fn refresh_site(out: &mut Vec<Step>, scene: &Scene<'_>, view: ObjectId, plot: Rect) {
-    let now = site_figures(scene.snapshot, plot, scene.turkish);
-    let start = now.split(':').next().unwrap_or_default();
+fn refresh_site(
+    out: &mut Vec<Step>,
+    scene: &Scene<'_>,
+    houses: &[House],
+    (view, plot): (ObjectId, Rect),
+) {
+    let figures = site_figures(scene.snapshot, plot, scene.turkish);
+    let mut wanted: Vec<(String, String)> = houses
+        .iter()
+        .map(|h| (format!("{}\n", h.name), roof_name(scene, h)))
+        .collect();
+    wanted.push((
+        figures.split(':').next().unwrap_or_default().to_owned(),
+        figures,
+    ));
     for entry in annotation::of_view(scene.snapshot, view) {
         let Some(old) = entry.annotation.text else {
             continue;
         };
-        if old.starts_with(start) && old != now {
+        let now = wanted.iter().find(|(start, _)| old.starts_with(start));
+        if let Some((_, now)) = now.filter(|(_, now)| *now != old) {
             out.push(
                 Step::new(
                     "archbuilder.annotation.replace_text",
@@ -1286,7 +1300,7 @@ fn site_plan(
         .into_iter()
         .find(|v| view_settings::of_view(snapshot, v.id, SITE_VIEW).is_some());
     if let Some(view) = there {
-        refresh_site(out, scene, view.id, plot);
+        refresh_site(out, scene, houses, (view.id, plot));
         return;
     }
     let name = if scene.turkish {
