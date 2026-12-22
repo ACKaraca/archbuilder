@@ -239,6 +239,7 @@ impl Rig {
         self.component();
         self.hosted(&walls[3]);
         self.foreign();
+        self.link();
     }
 
     /// An imported element: a box in the storey, as the import writes one.
@@ -268,6 +269,37 @@ impl Rig {
     }
 
     /// The default values of a record of `key`.
+    /// A link: a record under the site, as `archbuilder.link.add` writes one.
+    fn link(&self) {
+        let site = spatial::site(&self.snapshot()).unwrap().id;
+        let mut values = self.blank(types::LINK);
+        let text = |v: &str| Some(arc_doc::Value::String(v.to_owned()));
+        values[types::link::NAME] = text("Neighbor");
+        values[types::link::PATH] = text("neighbor.ifc");
+        values[types::link::KIND] = text("ifc");
+        values[types::link::HASH] = text("0");
+        for at in [types::link::X, types::link::Y, types::link::Z] {
+            values[at] = Some(types::length(0.0));
+        }
+        values[types::link::ROTATION] = Some(archbuilder_model::link::angle(0.0));
+        values[types::link::MESH] =
+            archbuilder_model::foreign::box_value([40.0, 0.0, 0.0], [41.0, 1.0, 3.0]);
+        self.document
+            .submit(move |txn| {
+                txn.create(
+                    types::LINK,
+                    ObjectId::from_u128(0xF1),
+                    arc_doc::Header {
+                        owner: Some(site),
+                        ..Default::default()
+                    },
+                    values,
+                )
+            })
+            .wait()
+            .unwrap();
+    }
+
     fn blank(&self, key: &str) -> Vec<Option<arc_doc::Value>> {
         self.snapshot()
             .registry()

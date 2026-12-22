@@ -302,6 +302,7 @@ fn export_mesh_command(ctx: &mut Context<'_>, p: ExportMeshParams) -> Result<Mes
 /// # Errors
 /// `cmd.duplicate` when the identifier is already registered.
 pub fn register(registry: &mut Registry) -> Result<()> {
+    crate::link::register(registry)?;
     registry.register(
         CommandSpec::new(EXPORT_IFC, LABEL.message_id, DESCRIPTION.message_id, export)
             .with_undo(UndoBehavior::NotUndoable)

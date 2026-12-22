@@ -208,6 +208,17 @@ fn services_tab() -> CommandTab {
                     ),
                     icon_button(
                         Message {
+                            message_id: "ab-tool-system-size",
+                        },
+                        Some(Message {
+                            message_id: "ab-tool-system-size-hint",
+                        }),
+                        archbuilder_commands::sizing::SYSTEM_SIZE,
+                        "system",
+                        ButtonSize::Large,
+                    ),
+                    icon_button(
+                        Message {
                             message_id: "ab-tool-system-check",
                         },
                         Some(Message {
@@ -1844,6 +1855,17 @@ pub fn command_tabs() -> Vec<CommandTab> {
                     vec![
                         icon_button(
                             Message {
+                                message_id: "ab-tool-link",
+                            },
+                            Some(Message {
+                                message_id: "ab-tool-link-hint",
+                            }),
+                            archbuilder_io::link::LINK_ADD,
+                            "link",
+                            ButtonSize::Large,
+                        ),
+                        icon_button(
+                            Message {
                                 message_id: "ab-tool-import-ifc",
                             },
                             None,
@@ -2246,6 +2268,7 @@ pub fn icons() -> Vec<(String, String)> {
         };
     }
     icons![
+        "link",
         "footing",
         "footing-strip",
         "raft",

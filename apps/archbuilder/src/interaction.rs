@@ -120,6 +120,9 @@ const DATUM_COMMANDS: [&str; 3] = [
     archbuilder_commands::model_view::VIEW_CREATE_SECTION,
 ];
 
+const SYSTEMS_SIZED: Message = Message {
+    message_id: "ab-systems-sized",
+};
 const SYSTEMS_CHECKED: Message = Message {
     message_id: "ab-systems-checked",
 };
@@ -1723,6 +1726,7 @@ impl Interaction for WallInteraction {
                     || text.trim() == STATISTICS
                     || text.trim() == archbuilder_commands::run::SYSTEM_CHECK
                     || text.trim() == archbuilder_commands::circuit::CIRCUIT_CREATE
+                    || text.trim() == archbuilder_commands::sizing::SYSTEM_SIZE
                     || text.trim()
                         == archbuilder_commands::family_project::FAMILY_LOAD_SERVICES =>
             {
@@ -2952,6 +2956,24 @@ impl WallInteraction {
                 ("transitions", number("transitions")),
             ];
             if let Some(text) = l.message(SYSTEMS_CHECKED.message_id, &arguments) {
+                self.push_notice(text);
+            }
+        }
+        if command == archbuilder_commands::sizing::SYSTEM_SIZE
+            && let Some(l) = self.localizer(cx.language())
+        {
+            let number = |n: Option<u64>| {
+                arc_base::error::Value::Int(i64::try_from(n.unwrap_or(0)).unwrap_or(0))
+            };
+            let runs = value.get("runs").and_then(serde_json::Value::as_array);
+            let arguments = [
+                ("runs", number(runs.map(|r| r.len() as u64))),
+                (
+                    "changed",
+                    number(value.get("changed").and_then(serde_json::Value::as_u64)),
+                ),
+            ];
+            if let Some(text) = l.message(SYSTEMS_SIZED.message_id, &arguments) {
                 self.push_notice(text);
             }
         }

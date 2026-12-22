@@ -26,6 +26,12 @@ const PAD_LINE: Color = Color {
     b: 0.38,
     a: 1.0,
 };
+const LINKED: Color = Color {
+    r: 0.62,
+    g: 0.66,
+    b: 0.72,
+    a: 1.0,
+};
 const PROPERTY: Color = Color {
     r: 0.8,
     g: 0.2,
@@ -58,6 +64,29 @@ pub fn extract_terrain(
         geometry,
         origin,
         instances: vec![MeshInstance::new(EARTH)],
+    }));
+    Ok(extraction)
+}
+
+/// The mesh of a linked file, greyed as reference geometry.
+///
+/// # Errors
+/// None; the extractor interface returns a result.
+pub fn extract_link(_: &Snapshot, object: &Object, _cancel: &Cancel) -> Result<Extraction> {
+    let Some(mesh) = archbuilder_model::link::placed(&object.values) else {
+        return Ok(Extraction::default());
+    };
+    let origin = mesh
+        .positions()
+        .first()
+        .copied()
+        .unwrap_or_else(|| Point3::new(0.0, 0.0, 0.0));
+    let mut extraction = Extraction::default();
+    let geometry = extraction.add_geometry(mesh, origin);
+    extraction.items.push(RenderItem::Mesh(MeshItem {
+        geometry,
+        origin,
+        instances: vec![MeshInstance::new(LINKED)],
     }));
     Ok(extraction)
 }

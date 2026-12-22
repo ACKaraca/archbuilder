@@ -1,0 +1,145 @@
+//! Linking a project file and an IFC file: placed, drawn in plan, moved, reloaded, and refused
+//! when unreadable.
+
+#![allow(clippy::unwrap_used, reason = "test code")]
+
+use std::sync::Arc;
+
+use arc_base::{Cancel, ObjectId};
+use arc_command::roots::Roots;
+use arc_command::{Invocation, Invoker, Permission, Session, Surface};
+use arc_doc::graph::Evaluators;
+use arc_doc::{Document, DocumentConfig, Snapshot};
+use archbuilder_model::plan::{self, Filter};
+use archbuilder_model::types::{LINK, PLAN_VIEW};
+use archbuilder_model::{link, spatial};
+use serde_json::{Value as Json, json};
+
+struct Env {
+    document: Document,
+    session: Session,
+    registry: arc_command::Registry,
+}
+
+impl Env {
+    fn new(dir: &std::path::Path) -> Self {
+        let config = DocumentConfig {
+            workers: 0,
+            ..DocumentConfig::default()
+        };
+        let document = Document::open(
+            Snapshot::empty(Arc::new(archbuilder_commands::types().unwrap())),
+            Arc::new(Evaluators::new()),
+            config,
+        )
+        .unwrap();
+        archbuilder_commands::install(&document);
+        let mut registry = archbuilder_commands::registry().unwrap();
+        archbuilder_io::register(&mut registry).unwrap();
+        let mut session = Session::new(
+            Surface::Ui,
+            [
+                Permission::Read,
+                Permission::Edit,
+                Permission::FileRead,
+                Permission::FileWrite,
+            ],
+        );
+        session.roots = Roots::new([dir], [dir]).unwrap();
+        let env = Self {
+            document,
+            session,
+            registry,
+        };
+        env.run("archbuilder.project.new", json!({})).unwrap();
+        env
+    }
+
+    fn run(&self, command: &str, params: Json) -> arc_base::Result<Json> {
+        Invoker::new(&self.registry)
+            .invoke(
+                &self.document,
+                &self.session,
+                Invocation::new(command, params),
+            )
+            .map(|o| o.value)
+    }
+}
+
+#[test]
+fn an_ifc_file_is_linked_drawn_moved_and_reloaded() {
+    let dir = std::env::temp_dir().join(format!("archbuilder-link-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let file = dir.join("neighbor.ifc");
+    let source = Env::new(&dir);
+    source
+        .run(
+            "archbuilder.wall.create",
+            json!({"start": [0.0, 0.0], "end": [6.0, 0.0]}),
+        )
+        .unwrap();
+    let export = |env: &Env| {
+        env.run(
+            "archbuilder.file.export_ifc",
+            json!({"path": file.to_str().unwrap()}),
+        )
+        .unwrap();
+    };
+    export(&source);
+
+    let host = Env::new(&dir);
+    let made = host
+        .run(
+            "archbuilder.link.add",
+            json!({"path": file.to_str().unwrap(), "position": [10.0, 0.0, 0.0]}),
+        )
+        .unwrap();
+    let id: ObjectId = made["link"].as_str().unwrap().parse().unwrap();
+    let bounds = |env: &Env| {
+        let s = env.document.snapshot();
+        link::bounds(&spatial::get(&s, id).unwrap().values).unwrap()
+    };
+    let (lo, hi) = bounds(&host);
+    assert!((lo[0] - 10.0).abs() < 1e-3 && (hi[0] - 16.0).abs() < 1e-3);
+
+    let s = host.document.snapshot();
+    let view = spatial::objects(&s, PLAN_VIEW)[0].clone();
+    let built = plan::build(&s, &view, &Filter::default(), &Cancel::new()).unwrap();
+    assert!(!built.geometry.primitives_of(id).is_empty());
+
+    host.run(
+        "archbuilder.modify.move",
+        json!({"objects": [id.to_string()], "displacement": [0.0, 5.0]}),
+    )
+    .unwrap();
+    assert!((bounds(&host).0[1] - lo[1] - 5.0).abs() < 1e-3);
+
+    // The same file reads back unchanged; a changed one is picked up, at the same place.
+    let same = host
+        .run("archbuilder.link.reload", json!({"link": id.to_string()}))
+        .unwrap();
+    assert_eq!(same["changed"], json!(false));
+    source
+        .run(
+            "archbuilder.wall.create",
+            json!({"start": [0.0, 3.0], "end": [8.0, 3.0]}),
+        )
+        .unwrap();
+    export(&source);
+    let again = host
+        .run("archbuilder.link.reload", json!({"link": id.to_string()}))
+        .unwrap();
+    assert_eq!(again["changed"], json!(true));
+    assert!((bounds(&host).1[0] - 18.0).abs() < 1e-3);
+
+    // A missing file refuses and keeps what was read.
+    std::fs::remove_file(&file).unwrap();
+    assert!(
+        host.run("archbuilder.link.reload", json!({"link": id.to_string()}))
+            .is_err()
+    );
+    assert!(spatial::get(&host.document.snapshot(), id).is_some());
+    host.run("archbuilder.object.delete", json!({})).ok();
+    assert_eq!(spatial::objects(&host.document.snapshot(), LINK).len(), 1);
+    std::fs::remove_dir_all(&dir).unwrap();
+}
