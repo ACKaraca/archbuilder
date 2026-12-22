@@ -6,6 +6,7 @@ use arc_base::ObjectId;
 use arc_doc::Snapshot;
 use archbuilder_model::element_type::{self, TypeKind};
 use archbuilder_model::family::loaded::Component;
+use archbuilder_model::floor::{self, Floor};
 use archbuilder_model::insert;
 use archbuilder_model::names::fold;
 use archbuilder_model::plan::SITE_VIEW;
@@ -245,6 +246,11 @@ struct Ground {
     /// What keeps its place, with its name.
     taken: Vec<(String, Vec<P>)>,
     paving: Vec<Vec<P>>,
+    /// The paving of the garden, which makes room for what is built: rectangles that cover it.
+    laid: Vec<(ObjectId, Vec<Rect>)>,
+    bays: Vec<Bay>,
+    /// Where the paths to the entrances start.
+    doors: Vec<P>,
     /// The garages, and the walls around the plot.
     closed: Vec<Vec<P>>,
     fence: Vec<Vec<P>>,
@@ -253,6 +259,14 @@ struct Ground {
     /// The usual distance from the boundary on each side of [`Side::ALL`].
     yards: [f64; 4],
     founded: bool,
+}
+
+/// A place for a car in the garden, or a car.
+struct Bay {
+    id: ObjectId,
+    rect: Rect,
+    /// Where a car stands before it drives in.
+    front: P,
 }
 
 /// A place that works.
@@ -266,6 +280,9 @@ struct Spot {
     /// The windows it hides, by index.
     hidden: Vec<usize>,
     plants: Vec<ObjectId>,
+    /// The parking spaces it takes away, by index, and where the paving goes.
+    bays: Vec<usize>,
+    cut: Vec<Rect>,
     size: (f64, f64),
     price: f64,
 }
@@ -372,6 +389,7 @@ impl Ground {
         } else {
             None
         };
+        let (bays, cut) = self.clear(wish, body, drive)?;
         let plants: Vec<ObjectId> = self
             .plants
             .iter()
@@ -379,7 +397,8 @@ impl Ground {
             .map(|(id, _)| *id)
             .collect();
         #[allow(clippy::cast_precision_loss, reason = "a few windows and plants")]
-        let mut price = hidden.len() as f64 * 10.0 + plants.len() as f64;
+        let mut price = (hidden.len() * 10 + plants.len() + bays.len() * 3) as f64;
+        price += self.paved(body) * 2.0;
         // What stands already keeps its place.
         if wish.near.is_none() {
             price += self
@@ -396,9 +415,86 @@ impl Ground {
             drive,
             hidden,
             plants,
+            bays,
+            cut,
             size,
             price,
         })
+    }
+
+    /// How much of the paving outside the parking spaces a body takes, in square meters.
+    fn paved(&self, body: Rect) -> f64 {
+        let over = |r: &Rect| {
+            let width = r.x1.min(body.x1) - r.x0.max(body.x0);
+            let depth = r.y1.min(body.y1) - r.y0.max(body.y0);
+            width.max(0.0) * depth.max(0.0)
+        };
+        let all: f64 = self.laid.iter().flat_map(|l| &l.1).map(over).sum();
+        all - self.bays.iter().map(|b| over(&b.rect)).sum::<f64>()
+    }
+
+    /// What makes room for a body: the parking spaces under it, under its drive and those no car
+    /// reaches any more, by index, and the rectangles where the paving goes. Paving and cars are
+    /// no reason against it, but the entrances keep their path.
+    fn clear(
+        &self,
+        wish: &Wish,
+        body: Rect,
+        drive: Option<Rect>,
+    ) -> Result<(Vec<usize>, Vec<Rect>), String> {
+        let ground = body.grown(-0.02);
+        let under = |r: Rect| r.overlaps(ground) || drive.is_some_and(|d| d.overlaps(r));
+        let over = self.paved(ground) > 0.01;
+        if wish.kind == Kind::GardenWall {
+            return if over {
+                Err("the paving".to_owned())
+            } else if self.bays.iter().any(|b| under(b.rect)) {
+                Err("a parking space".to_owned())
+            } else {
+                Ok((Vec::new(), Vec::new()))
+            };
+        }
+        // Over a terrace one walks on.
+        let blocks = |p: &P| self.reaches(*p, None) && !self.reaches(*p, Some(body.grown(0.6)));
+        if over && !wish.sitting() && self.doors.iter().any(blocks) {
+            return Err("the path to the entrance".to_owned());
+        }
+        let bays: Vec<usize> = (0..self.bays.len())
+            .filter(|&k| {
+                let b = &self.bays[k];
+                let cut = Some(body.grown(TRACK));
+                under(b.rect) || over && self.reaches(b.front, None) && !self.reaches(b.front, cut)
+            })
+            .collect();
+        let gone = bays.iter().map(|k| self.bays[*k].rect);
+        Ok((bays.clone(), gone.chain([body]).chain(drive).collect()))
+    }
+
+    /// Whether paving leads from a place to the street, without what is `cut` out.
+    fn reaches(&self, from: P, cut: Option<Rect>) -> bool {
+        let mut open: Vec<Rect> = self.laid.iter().flat_map(|l| l.1.clone()).collect();
+        let far = |r: Rect| reach(r, self.street).0.1;
+        let street = open.iter().copied().map(far).fold(f64::MIN, f64::max);
+        if let Some(cut) = cut {
+            open = open.into_iter().flat_map(|r| r.without(cut)).collect();
+        }
+        let (mut there, mut rest): (Vec<_>, Vec<_>) =
+            open.into_iter().partition(|r| r.grown(0.05).contains(from));
+        while let Some(r) = there.pop() {
+            if far(r) > street - 0.05 {
+                return true;
+            }
+            // Side by side, not only corner to corner.
+            let beside = |o: &Rect| {
+                let width = r.x1.min(o.x1) - r.x0.max(o.x0);
+                let depth = r.y1.min(o.y1) - r.y0.max(o.y0);
+                width.min(depth) > -1e-3 && width.max(depth) > 0.05
+            };
+            let (next, others) = rest.into_iter().partition(beside);
+            there.extend::<Vec<Rect>>(next);
+            rest = others;
+        }
+        false
     }
 
     /// The sides on which something with a roof is nearer to the boundary than usual: the distance
@@ -455,7 +551,11 @@ impl Ground {
                 [l.corners().to_vec(), vec![l.middle()]]
                     .concat()
                     .iter()
-                    .all(|p| self.paving.iter().any(|q| inside(q, *p)))
+                    .all(|p| {
+                        // The garage takes the place of a parking space on the way to it.
+                        !self.bays.iter().any(|b| b.rect.contains(*p))
+                            && self.paving.iter().any(|q| inside(q, *p))
+                    })
             });
             if paved {
                 to = o;
@@ -621,10 +721,18 @@ impl Ground {
             5.0
         };
         let mut why = String::new();
-        for size in wish.sizes(long) {
+        // A smaller one of the usual sizes first where a larger one takes paving away, or parking
+        // for anything but a car.
+        let sizes = wish.sizes(long);
+        let tries = [false, true].map(|cut| sizes.iter().map(move |s| (cut, *s)));
+        for (cut, size) in tries.into_iter().flatten() {
             let mut best: Option<Spot> = None;
             for (side, price) in self.sides(wish) {
                 match self.place(wish, side, size, rooms) {
+                    Ok(spot)
+                        if !cut
+                            && (!wish.car() && !spot.bays.is_empty()
+                                || self.paved(spot.rect) > 0.05) => {}
                     Ok(mut spot) => {
                         spot.price += price;
                         if best.as_ref().is_none_or(|b| spot.price < b.price) {
@@ -640,6 +748,19 @@ impl Ground {
         }
         Err(why)
     }
+}
+
+/// The rectangles of a paving with straight sides along the axes.
+pub(super) fn plain_paving(snapshot: &Snapshot, id: ObjectId) -> Option<Vec<Rect>> {
+    let object = spatial::get(snapshot, id).filter(|f| site::is_paving(snapshot, f))?;
+    let loops = Floor::from_values(&object.values)?
+        .boundary_in(snapshot)?
+        .loops;
+    let along = |l: &Vec<P>| {
+        let mut edges = l.iter().zip(l.iter().cycle().skip(1));
+        edges.all(|(a, b)| (a[0] - b[0]).abs() < 1e-4 || (a[1] - b[1]).abs() < 1e-4)
+    };
+    loops.iter().all(along).then(|| site::pieces(&loops))
 }
 
 /// The size of an outbuilding in words.
@@ -831,7 +952,8 @@ impl Toolbox<'_> {
             .ok_or("the outer walls of the house are not closed")?;
         let gone: BTreeSet<ObjectId> = but.iter().flat_map(|o| o.parts.clone()).collect();
         let mut taken: Vec<(String, Vec<P>)> = Vec::new();
-        let mut paving = Vec::new();
+        let (mut paving, mut laid) = (Vec::new(), Vec::new());
+        let beside = outside::parts(&snapshot);
         for floor in self.elements(storey, |k| k == types::FLOOR) {
             let Some(points) = floor_outline(&snapshot, floor).filter(|_| !gone.contains(&floor))
             else {
@@ -845,6 +967,12 @@ impl Toolbox<'_> {
             }
             if paved {
                 paving.push(points.clone());
+                if let Some(rects) =
+                    plain_paving(&snapshot, floor).filter(|_| !beside.contains(&floor))
+                {
+                    laid.push((floor, rects));
+                    continue;
+                }
             }
             let name = self.name_of(floor);
             let name = if paved {
@@ -867,23 +995,7 @@ impl Toolbox<'_> {
         }
         let rules = Rules::named(if self.turkish() { "tr" } else { "default" })
             .map_err(|_| "the plot has no outline")?;
-        let mut plants = Vec::new();
-        for id in self.elements(storey, |k| k == types::COMPONENT) {
-            let Some(piece) = spatial::get(&snapshot, id)
-                .as_deref()
-                .and_then(Component::of)
-            else {
-                continue;
-            };
-            let points = footprint(&snapshot, &piece);
-            match site::family_key(&snapshot, &piece) {
-                Some("tree_broadleaf" | "tree_conifer" | "shrub") => plants.push((id, points)),
-                Some("parking_bay" | "parking_bay_accessible") => {
-                    taken.push(("a parking space".to_owned(), points));
-                }
-                _ => {}
-            }
-        }
+        let (plants, bays) = self.planted(storey);
         let (mut closed, mut fence) = (Vec::new(), Vec::new());
         for (kind, name, points) in outlines(&snapshot, but) {
             if kind == Kind::BoundaryWall {
@@ -909,6 +1021,12 @@ impl Toolbox<'_> {
             around,
             taken,
             paving,
+            laid,
+            bays,
+            doors: site::entrances(&snapshot, building)
+                .iter()
+                .map(|e| plus(e.at, e.out, 0.5))
+                .collect(),
             closed,
             fence,
             plants,
@@ -916,6 +1034,33 @@ impl Toolbox<'_> {
             yards: plot::yards(&rules, street, above.count()),
             founded: !self.elements(storey, |k| k == types::FOUNDATION).is_empty(),
         })
+    }
+
+    /// The plants on a storey, and the places for cars.
+    fn planted(&self, storey: ObjectId) -> (Vec<(ObjectId, Vec<P>)>, Vec<Bay>) {
+        let snapshot = self.workspace.snapshot();
+        let (mut plants, mut bays) = (Vec::new(), Vec::new());
+        for id in self.elements(storey, |k| k == types::COMPONENT) {
+            let Some(piece) = spatial::get(&snapshot, id)
+                .as_deref()
+                .and_then(Component::of)
+            else {
+                continue;
+            };
+            let points = footprint(&snapshot, &piece);
+            match site::family_key(&snapshot, &piece) {
+                Some("tree_broadleaf" | "tree_conifer" | "shrub") => plants.push((id, points)),
+                Some(key @ ("parking_bay" | "parking_bay_accessible" | "car")) => {
+                    let x = site::bay_width(key == "parking_bay_accessible") / 2.0;
+                    let y = -site::AISLE / 2.0;
+                    let (sin, cos) = piece.rotation.sin_cos();
+                    let front = plus(piece.origin, [x * cos - y * sin, x * sin + y * cos], 1.0);
+                    bays.extend(Rect::of(points).map(|rect| Bay { id, rect, front }));
+                }
+                _ => {}
+            }
+        }
+        (plants, bays)
     }
 
     fn openings_of(&self, layout: &Layout) -> Vec<Opening> {
@@ -1041,7 +1186,7 @@ impl Toolbox<'_> {
                 round(ground.height)
             ));
         }
-        let before: BTreeSet<ObjectId> = self.things(ground.storey);
+        let mut before: BTreeSet<ObjectId> = self.things(ground.storey);
         let mut answer = Map::new();
         let mut also: Vec<String> = Vec::new();
         let mut way: Option<(Spot, Contents)> = None;
@@ -1058,7 +1203,9 @@ impl Toolbox<'_> {
             }
             let contents = self.contents(ground.storey);
             let gone = spot.hidden.iter().map(|k| ground.openings[*k].id);
-            self.erase(gone.chain(spot.plants.iter().copied()).collect())?;
+            self.erase(gone.collect())?;
+            also.extend(self.clear_garden(&ground, wish, &spot)?);
+            before = self.things(ground.storey);
             self.put_up(&ground, wish, &spot, &mut answer)?;
             if wish.sitting() && spot.facade.is_some() {
                 let door = self.terrace_door(&ground, &spot, &rooms)?;
@@ -1123,6 +1270,79 @@ impl Toolbox<'_> {
             answer.insert("also".into(), json!(also));
         }
         Ok(answer)
+    }
+
+    /// Takes away the plants, the parking spaces and the paving where an outbuilding comes. Plants
+    /// and parking spaces are told with the furniture.
+    fn clear_garden(
+        &mut self,
+        ground: &Ground,
+        wish: &Wish,
+        spot: &Spot,
+    ) -> Result<Vec<String>, String> {
+        let bays = spot.bays.iter().map(|k| ground.bays[*k].id);
+        self.erase(bays.chain(spot.plants.iter().copied()).collect())?;
+        let mut told = Vec::new();
+        if wish.car() && !spot.bays.is_empty() {
+            told.push(format!(
+                "{} stands at the place of the parking space, and the car goes into it",
+                wish.name
+            ));
+        }
+        let laid = ground.laid.iter();
+        let mut cut = false;
+        for (id, rects) in laid.filter(|_| !matches!(wish.kind, Kind::GardenWall)) {
+            cut |= self.cut_paving(ground.storey, *id, rects, &spot.cut)?;
+        }
+        if cut {
+            told.push(format!("the paving is cut where {} stands", wish.name));
+        }
+        Ok(told)
+    }
+
+    /// Leaves the places `cut` out of a paving. Says whether anything was there.
+    pub(super) fn cut_paving(
+        &mut self,
+        storey: ObjectId,
+        id: ObjectId,
+        rects: &[Rect],
+        cut: &[Rect],
+    ) -> Result<bool, String> {
+        if !rects.iter().any(|r| cut.iter().any(|c| c.overlaps(*r))) {
+            return Ok(false);
+        }
+        let rest = cut.iter().fold(rects.to_vec(), |rest, c| {
+            rest.into_iter().flat_map(|r| r.without(*c)).collect()
+        });
+        // A strip that is left over is no paving to stand on.
+        let mut parts = site::united(&rest);
+        parts.retain(|(outline, _)| floor::signed_area(outline).abs() > 1.0);
+        let mut parts = parts.into_iter();
+        let Some((outline, holes)) = parts.next() else {
+            return self.erase(vec![id]).map(|()| true);
+        };
+        let vertices: Vec<Value> = std::iter::once(&outline)
+            .chain(&holes)
+            .enumerate()
+            .flat_map(|(k, l)| {
+                l.iter()
+                    .map(move |p| json!({ "loop_index": k, "point": p, "bulge": 0.0 }))
+            })
+            .collect();
+        self.act(
+            "archbuilder.floor.edit_boundary",
+            json!({ "floor": id.to_string(), "vertices": vertices }),
+        )?;
+        for (points, holes) in parts {
+            let paving = self.paving()?;
+            let mut params = json!({
+                "storey": storey.to_string(), "points": points, "holes": holes, "type": paving,
+                "offset": -GROUND,
+            });
+            strip(&mut params);
+            self.act("archbuilder.floor.create", params)?;
+        }
+        Ok(true)
     }
 
     /// The floor plans of the house would no longer fit their sheets with the whole garden on them.

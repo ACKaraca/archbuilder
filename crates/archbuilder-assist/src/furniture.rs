@@ -731,14 +731,19 @@ impl Special {
 }
 
 /// The furniture of one room: `rect` is its clear space, `outer` the sides with windows or without
-/// a wall, `free` what must stay clear.
+/// a wall, `free` what must stay clear. `dines` tells whether one eats in a living room.
 #[must_use]
-pub fn of_room(rect: Rect, outer: BTreeSet<Side>, free: Vec<Rect>, use_: Use) -> Vec<Piece> {
+pub fn of_room(
+    rect: Rect,
+    outer: BTreeSet<Side>,
+    free: Vec<Rect>,
+    (use_, dines): (Use, bool),
+) -> Vec<Piece> {
     let mut room = Room {
         rect,
         outer,
         free,
-        dines: true,
+        dines,
         pieces: Vec::new(),
     };
     furnish(&mut room, use_, false);
@@ -749,7 +754,7 @@ pub fn of_room(rect: Rect, outer: BTreeSet<Side>, free: Vec<Rect>, use_: Use) ->
 #[must_use]
 pub fn has_furniture(use_: Use) -> bool {
     let usual = Rect::new(0, 0, 6500, 5500);
-    !of_room(usual, BTreeSet::new(), Vec::new(), use_).is_empty()
+    !of_room(usual, BTreeSet::new(), Vec::new(), (use_, true)).is_empty()
 }
 
 fn room(storey: &StoreyPlan, cell: &Cell, doors: &[Rect]) -> Room {

@@ -48,6 +48,7 @@ const WORDS: &[(Use, &[&str])] = &[
             "yemek",
             "sitting",
             "family room",
+            "aile odası",
         ],
     ),
     (

@@ -1754,6 +1754,118 @@ fn the_site_plan_shows_the_garage_of_every_house() {
     assert!(!site.hidden.contains(&wall));
 }
 
+#[test]
+fn paving_and_parking_make_room_for_what_is_built() {
+    let plan =
+        Model::generated("A single storey house with 3 bedrooms, 120 m2, on a plot of 22 x 30 m");
+    let paving = |m: &Model| -> Vec<f64> {
+        let now = m.document.snapshot();
+        let all = spatial::objects(&now, types::FLOOR).into_iter();
+        all.filter(|f| paved(&now, f))
+            .filter_map(|f| {
+                let floor = archbuilder_model::floor::Floor::from_values(&f.values)?;
+                Some(floor.boundary_in(&now)?.area())
+            })
+            .collect()
+    };
+    let notes = |m: &Model| -> Vec<String> {
+        spatial::objects(&m.document.snapshot(), types::ANNOTATION)
+            .iter()
+            .filter_map(|a| archbuilder_model::annotation::Annotation::from_values(&a.values)?.text)
+            .collect()
+    };
+    let m = Model::of(plan.clone());
+    let before = paving(&m);
+    assert_eq!(before.len(), 1);
+    assert!(notes(&m).iter().any(|t| t == "PARKING"));
+    let answer = m.edit(
+        "add_outbuilding",
+        json!({ "kind": "garage", "side": "east" }),
+    );
+    let told = answer.to_string();
+    assert!(told.contains("the car goes into it"), "{told}");
+    assert!(told.contains("taken away Parking bay"), "{told}");
+    // The garage is the parking space of the house now, with a way of its own.
+    let now = notes(&m);
+    assert!(
+        now.iter().any(|t| t.contains("Parking spaces: 1")),
+        "{now:?}"
+    );
+    assert!(!now.iter().any(|t| t == "PARKING"), "{now:?}");
+    let left = paving(&m);
+    assert_eq!(left.len(), 2);
+    assert!(left.iter().all(|a| *a < before[0] - 12.0), "{left:?}");
+
+    // A terrace takes a part of the paving before the house, and the parking stays.
+    let m = Model::of(plan);
+    let answer = m.edit(
+        "add_outbuilding",
+        json!({ "kind": "terrace", "side": "south", "width": 4, "length": 3 }),
+    );
+    let told = answer["also"].to_string();
+    assert!(told.contains("the paving is cut"), "{told}");
+    // Of its 3 m two are on the lawn.
+    near(paving(&m).iter().sum(), before[0] + 4.0 * 2.0);
+    assert!(notes(&m).iter().any(|t| t == "PARKING"));
+}
+
+/// A bungalow with a storey put on it, and what the edit answered.
+fn raised() -> (Model, Value) {
+    static RAISED: OnceLock<(Snapshot, Value)> = OnceLock::new();
+    let (snapshot, answer) = RAISED.get_or_init(|| {
+        let m = Model::of(Model::generated(
+            "A single storey house with 3 bedrooms, 90 m2",
+        ));
+        let answer = m.edit("add_storey", json!({ "copy_of": "Ground floor" }));
+        (m.document.snapshot(), answer)
+    });
+    (Model::of(snapshot.clone()), answer.clone())
+}
+
+#[test]
+fn a_storey_on_a_bungalow_comes_with_a_stair() {
+    let (m, answer) = raised();
+    assert_eq!(m.count(types::STAIR), 1);
+    let told = answer.to_string();
+    assert!(told.contains("the stair goes on up to Floor 1"), "{told}");
+    assert!(!told.contains("no stair"), "{told}");
+    // No space is large enough: a bedroom goes, on both storeys.
+    assert!(told.contains("is now part of Hall 101"), "{told}");
+    assert!(told.contains("is now part of Hall 201"), "{told}");
+}
+
+#[test]
+fn outer_doors_that_become_windows_get_the_next_marks() {
+    let (m, _) = raised();
+    let now = m.document.snapshot();
+    let windows = spatial::objects(&now, types::WINDOW);
+    let marks: std::collections::BTreeSet<&str> = windows
+        .iter()
+        .map(|w| types::text(&w.values, 0).unwrap())
+        .collect();
+    assert_eq!(marks.len(), windows.len());
+    let marked = |n: &&&str| n.len() == 4 && (n.starts_with("W1") || n.starts_with("W2"));
+    assert_eq!(
+        marks.iter().filter(marked).count(),
+        marks.len(),
+        "{marks:?}"
+    );
+}
+
+#[test]
+fn a_house_keeps_one_kitchen_and_one_living_room() {
+    let (m, answer) = raised();
+    let told = answer["notes"].to_string();
+    assert!(told.contains("Kitchen 203 is now Study 203"), "{told}");
+    let now = m.document.snapshot();
+    let rooms: Vec<String> = spatial::objects(&now, types::ROOM)
+        .iter()
+        .filter_map(|r| types::text(&r.values, 0).map(str::to_owned))
+        .collect();
+    assert_eq!(rooms.iter().filter(|r| r.contains("Kitchen")).count(), 1);
+    assert_eq!(rooms.iter().filter(|r| r.contains("Living")).count(), 1);
+}
+
 /// The parts of an outbuilding of a type.
 fn beside(m: &Model, name: &str, key: &str) -> Vec<ObjectId> {
     let now = m.document.snapshot();

@@ -1304,12 +1304,9 @@ fn site_figures(snapshot: &Snapshot, plot: Rect, turkish: bool) -> String {
         format!("{}: {}", t("Floor area ratio", "KAKS"), ratio(gross)),
         format!("{}: {storeys}", t("Storeys", "Kat sayısı")),
     ];
-    if !bays.is_empty() {
-        rows.push(format!(
-            "{}: {}",
-            t("Parking spaces", "Otopark yeri"),
-            bays.len()
-        ));
+    let cars = bays.len() + outside::car_places(snapshot);
+    if cars > 0 {
+        rows.push(format!("{}: {cars}", t("Parking spaces", "Otopark yeri")));
     }
     if accessible > 0 {
         rows.push(format!(
@@ -1352,6 +1349,9 @@ fn bays(snapshot: &Snapshot) -> Vec<([f64; 2], bool)> {
         })
         .collect()
 }
+
+/// What is written on the parking of the site plan, in English and in Turkish.
+const PARKING: [&str; 2] = ["PARKING", "OTOPARK"];
 
 /// Writes the names on the site plan: the street, the entrances, the parking, the buildings and,
 /// beside the plot, its figures.
@@ -1426,7 +1426,7 @@ fn site_names(out: &mut Vec<Step>, scene: &Scene<'_>, houses: &[House], (plot, s
         };
         let near = bays(snapshot).into_iter().map(|b| b.0);
         if let Some(at) = near.min_by(|a, b| far(a).total_cmp(&far(b))) {
-            note(t("PARKING", "OTOPARK"), at, true);
+            note(PARKING[usize::from(scene.turkish)], at, true);
         }
     }
     for house in houses {
@@ -1591,6 +1591,15 @@ fn refresh_site(
         let Some(old) = entry.annotation.text else {
             continue;
         };
+        if PARKING.contains(&old.as_str()) && bays(scene.snapshot).is_empty() {
+            out.push(
+                Step::new(
+                    "archbuilder.annotation.delete",
+                    json!({"annotations": [entry.id.to_string()]}),
+                )
+                .optional(),
+            );
+        }
         let now = wanted.iter().find(|(start, _)| old.starts_with(start));
         if let Some((_, now)) = now.filter(|(_, now)| *now != old) {
             out.push(

@@ -16,6 +16,7 @@ use super::layout::{
     Edge, Hosted, Layout, P, Region, Side, axis, bounds, depth, dot, inside, length, local, plus,
     sub, unit, world,
 };
+use super::stairs::use_of;
 use super::{openings, uses};
 use crate::agent::Answer;
 use crate::agent::tools::{Toolbox, read, tool};
@@ -56,7 +57,7 @@ pub(super) fn tools() -> Vec<Tool> {
 
 /// The pieces of a storey and the room each stands in, before an edit.
 pub(super) struct Contents {
-    pieces: BTreeMap<ObjectId, ObjectId>,
+    pub(super) pieces: BTreeMap<ObjectId, ObjectId>,
     doors: BTreeSet<ObjectId>,
     /// The shape of each room.
     shapes: BTreeMap<ObjectId, Vec<P>>,
@@ -656,11 +657,19 @@ impl Toolbox<'_> {
         let Some(clear) = clear_rect(region, u) else {
             return Ok(None);
         };
+        let stairs = self
+            .stairs_at(layout.storey)
+            .into_iter()
+            .map(|b| bounds(&b.corners().map(|p| local(p, u))));
         let free: Vec<Rect> = door_space(layout, u, |_| true)
             .into_iter()
+            .chain(stairs)
             .map(rect_of)
             .collect();
-        let pieces = furniture::of_room(rect_of(clear), outer(layout, at, clear, u), free, use_);
+        // One eats on the storey with the kitchen.
+        let dines = (0..layout.regions.len()).any(|k| use_of(layout, k) == Some(Use::Kitchen));
+        let sides = outer(layout, at, clear, u);
+        let pieces = furniture::of_room(rect_of(clear), sides, free, (use_, dines));
         // What stands there stays where nothing else would fit.
         if pieces.is_empty() {
             return Ok(Some(0));

@@ -19,11 +19,11 @@ use super::furnish::footprint;
 use super::layout::{Layout, P, Side, bounds, dot, length, local, plus, sub, unit};
 use super::roof::footprints;
 use super::slide::{ONE_LINE, Run, column_outline, runs};
-use super::{id_of, orphans, round};
+use super::{id_of, orphans, outbuilding, round};
 use crate::agent::Answer;
 use crate::agent::query::stored_fields;
 use crate::agent::tools::{Toolbox, read, tool};
-use crate::complete::site;
+use crate::complete::site::{self, Rect};
 use crate::provider::Tool;
 
 /// How far a building may grow or shrink in one step.
@@ -273,7 +273,7 @@ impl Toolbox<'_> {
             let (from, to) = bounds(&points.iter().map(|p| local(*p, n)).collect::<Vec<_>>());
             (from[1] < high[1] && to[1] > low[1] && to[0] > line).then_some(from[0] - line)
         };
-        let mut gone = Vec::new();
+        let (mut gone, mut bays) = (Vec::new(), Vec::new());
         let all: Vec<ObjectId> = storeys
             .iter()
             .flat_map(|s| self.elements(*s, |k| k == types::FLOOR || k == types::COMPONENT))
@@ -293,11 +293,9 @@ impl Toolbox<'_> {
                     }
                     Some("parking_bay" | "parking_bay_accessible") => {
                         out.insert(id);
-                        if let Some(free) = there.filter(|g| by > *g) {
-                            return Err(format!(
-                                "a parking space is in the way: {} m are free up to it",
-                                round(free.max(0.0))
-                            ));
+                        if there.is_some_and(|g| by > g) {
+                            gone.push(id);
+                            bays.extend(Rect::of(footprint(&snapshot, &piece)));
                         }
                     }
                     _ => {}
@@ -309,9 +307,17 @@ impl Toolbox<'_> {
                 self.pave_again(id, (n, line, by), ways.contains(&id), gap)?;
             }
         }
-        let count = gone.len();
+        let count = gone.len() - bays.len();
         out.retain(|id| !gone.contains(id));
         self.erase(gone)?;
+        let now = self.workspace.snapshot();
+        for id in &out {
+            if let Some(rects) = outbuilding::plain_paving(&now, *id)
+                && let Some(storey) = spatial::get(&now, *id).and_then(|f| f.header.owner)
+            {
+                self.cut_paving(storey, *id, &rects, &bays)?;
+            }
+        }
         Ok((
             out,
             (count > 0).then(|| format!("{count} trees and shrubs were in the way and are gone")),

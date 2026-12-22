@@ -13,7 +13,7 @@ use serde_json::{Map, Value, json};
 
 use super::grow::parts;
 use super::layout::{
-    Edge, Layout, P, Side, axis, bounds, dot, inside, length, local, plus, sub, unit,
+    Edge, Layout, P, Region, Side, axis, bounds, dot, inside, length, local, plus, sub, unit,
 };
 use super::slide::Obstacle;
 use super::storeys::Floor;
@@ -103,6 +103,9 @@ pub(super) fn tools() -> Vec<Tool> {
     )]
 }
 
+/// The shortest comfortable stride on a stair.
+const STRIDE: f64 = 0.605;
+
 /// A rectangle in plan with a way in on one side.
 #[derive(Debug, Clone, Copy)]
 pub(super) struct Body {
@@ -167,7 +170,7 @@ impl Body {
         }
     }
 
-    fn corners(&self) -> [P; 4] {
+    pub(super) fn corners(&self) -> [P; 4] {
         [
             self.on(0, 1.0),
             self.on(0, -1.0),
@@ -234,6 +237,8 @@ pub(super) struct Wish {
     pub(super) old: Option<Body>,
     /// Whether the room it goes to gets the place where it stood.
     pub(super) swap: bool,
+    /// As in [`Search`].
+    pub(super) roomy: bool,
 }
 
 /// What is looked for, and in what.
@@ -250,6 +255,16 @@ pub(super) struct Search {
     pub(super) own: bool,
     /// Whether several homes or offices share them.
     pub(super) shared: bool,
+    /// Whether a living room takes the stair only when most of it is left.
+    pub(super) roomy: bool,
+}
+
+/// Whether a room of this use can be given up for the first stair of a building.
+fn spared(use_: Option<Use>) -> bool {
+    matches!(
+        use_,
+        Some(Use::Storage | Use::Technical | Use::Office | Use::GuestRoom | Use::Bedroom)
+    )
 }
 
 fn open(use_: Option<Use>) -> bool {
@@ -282,8 +297,88 @@ impl Toolbox<'_> {
         };
         match ask.action {
             Action::Remove => self.edit(|t| t.remove_group(building, ask.kind, &group)),
-            _ => self.edit(|t| t.settle(building, &ask, group)),
+            Action::Add
+                if ask.kind == Kind::Stair
+                    && ask.room.is_none()
+                    && ask.side.is_none()
+                    && self
+                        .group(building, Kind::Stair, None)
+                        .is_err_and(|e| e.starts_with("the building has no")) =>
+            {
+                self.edit(|t| t.first_stair(building))
+            }
+            _ => self.edit(|t| t.settle(building, &ask, group, false)),
         }
+    }
+
+    /// A stair for a building that has none: where there is space for it, else in the hall with a
+    /// room beside it, the smallest first, that becomes part of the hall on every storey.
+    pub(super) fn first_stair(&mut self, building: ObjectId) -> Result<Map<String, Value>, String> {
+        let ask: EditStairs = read(&json!({ "action": "add" }))?;
+        if let Ok(done) = self.attempt(|t| t.settle(building, &ask, Vec::new(), true)) {
+            return Ok(done);
+        }
+        let ground = self.served(building).first().map(|f| self.layout(f.id));
+        let ground = ground.ok_or("the building has no storey with rooms")?;
+        let uses = |k: &usize| use_of(&ground, *k);
+        let all = 0..ground.regions.len();
+        let beds = all
+            .clone()
+            .filter(|k| uses(k) == Some(Use::Bedroom))
+            .count();
+        let mut rooms: Vec<&Region> = all
+            .filter(|k| spared(uses(k)) && (uses(k) != Some(Use::Bedroom) || beds > 1))
+            .map(|k| &ground.regions[k])
+            .collect();
+        rooms.sort_by(|a, b| a.area.total_cmp(&b.area));
+        for room in rooms {
+            let at = room.room.as_ref().map(|r| r.point);
+            let done = self.attempt(|t| {
+                let mut told = t.join_to_hall(building, at.ok_or("the stair cannot be read")?)?;
+                let mut done = t.settle(building, &ask, Vec::new(), true)?;
+                if let Some(also) = done.get("also").and_then(Value::as_array) {
+                    told.extend(also.iter().cloned());
+                }
+                done.insert("also".into(), json!(told));
+                Ok(done)
+            });
+            if done.is_ok() {
+                return done;
+            }
+        }
+        self.settle(building, &ask, Vec::new(), false)
+    }
+
+    /// Makes the room at a place part of the hall beside it, on every storey. Says which.
+    fn join_to_hall(&mut self, building: ObjectId, at: P) -> Result<Vec<Value>, String> {
+        let mut told = Vec::new();
+        for floor in self.served(building) {
+            let layout = self.layout(floor.id);
+            let mut all = layout.regions.iter();
+            let k = all.position(|r| inside(&r.polygon, at));
+            let k = k
+                .filter(|k| spared(use_of(&layout, *k)))
+                .ok_or("no hall or corridor is beside it on every storey")?;
+            let region = &layout.regions[k];
+            let hall = region
+                .edges
+                .iter()
+                .flat_map(|e| layout.across(k, e))
+                .filter_map(|a| a.region)
+                .find(|a| open(use_of(&layout, *a)))
+                .ok_or("no hall or corridor is beside it on every storey")?;
+            let contents = self.contents(floor.id);
+            self.empty(region, &contents)?;
+            let opened = self.open_between(&layout, hall, k)?;
+            self.erase(region.room.iter().map(|r| r.id).collect())?;
+            told.push(json!(format!(
+                "{} is now part of {}; {} m of wall were taken away",
+                region.label(),
+                layout.regions[hall].label(),
+                round(opened)
+            )));
+        }
+        Ok(told)
     }
 
     /// The stairs that stand above each other, or the elevator, that is meant.
@@ -551,11 +646,15 @@ impl Toolbox<'_> {
         });
         let mut out = Vec::new();
         for pair in served.windows(2) {
+            // A low riser gets a deeper tread: twice the one and the other are a stride.
+            let height = pair[1].elevation - pair[0].elevation;
+            let rise = height / (height / riser).ceil().max(1.0);
+            let tread = rules.num("stair.min_tread").max(STRIDE - 2.0 * rise);
             let made = self.act(
                 "archbuilder.stair.create",
                 json!({
                     "storey": pair[0].id.to_string(), "start": [0.0, 0.0], "to": [0.0, 5.0],
-                    "shape": shape, "turn": turn, "width": width, "tread": rules.num("stair.min_tread"),
+                    "shape": shape, "turn": turn, "width": width, "tread": tread,
                     "max_riser": riser, "top_level": pair[1].level.to_string(),
                 }),
             )?;
@@ -570,6 +669,7 @@ impl Toolbox<'_> {
         building: ObjectId,
         ask: &EditStairs,
         group: Vec<ObjectId>,
+        roomy: bool,
     ) -> Result<Map<String, Value>, String> {
         let kind = ask.kind;
         let base = self.workspace.snapshot();
@@ -626,6 +726,7 @@ impl Toolbox<'_> {
             old,
             own,
             shared,
+            roomy,
         };
         let mut why = BTreeMap::new();
         if let Some(done) = self.find_place(&search, room, ask.side, &mut why)? {
@@ -728,6 +829,14 @@ impl Toolbox<'_> {
                 let beside = self.enclose(level, *spot, to, wish.kind)?;
                 shown.insert(beside);
                 if !spot.at_wall.contains(&false) {
+                    let region = &level.layout.regions[spot.region];
+                    self.empty(region, &before)?;
+                    if let Some(room) = region.room.as_ref().filter(|_| wish.old.is_none()) {
+                        let now = self.name_of(room.id);
+                        if wish.kind == Kind::Stair && now != room.label {
+                            notes.push(format!("{} is now {now}", room.label));
+                        }
+                    }
                     continue;
                 }
                 self.still_walkable(level, spot.region, 1)?;
@@ -744,7 +853,21 @@ impl Toolbox<'_> {
         Ok((notes, shown.into_iter().collect::<Vec<_>>().join(", ")))
     }
 
-    /// Takes away the furniture under a stair.
+    /// The stairs that start on a storey or come up to it, with their landings.
+    pub(super) fn stairs_at(&self, storey: ObjectId) -> Vec<Body> {
+        let snapshot = self.workspace.snapshot();
+        let stack = self
+            .building_of(storey)
+            .map(|b| self.stack(b))
+            .unwrap_or_default();
+        let at = stack.iter().position(|f| f.id == storey).unwrap_or(0);
+        let near = stack.iter().take(at + 1).skip(at.saturating_sub(1));
+        near.flat_map(|f| spatial::children(&snapshot, types::STAIR, f.id))
+            .filter_map(|s| self.body_of(Kind::Stair, &[s.id]).ok())
+            .collect()
+    }
+
+    /// Takes away the furniture under a stair, and sets the rest of its room out again.
     fn clear_floor(&mut self, storey: ObjectId, body: &Body) -> Result<(), String> {
         let snapshot = self.workspace.snapshot();
         let gone: Vec<ObjectId> = spatial::children(&snapshot, types::COMPONENT, storey)
@@ -753,7 +876,17 @@ impl Toolbox<'_> {
             .filter(|c| body.meets(&super::furnish::footprint(&snapshot, c)))
             .map(|c| c.id)
             .collect();
-        self.erase(gone)
+        let contents = self.contents(storey);
+        let rooms: BTreeSet<ObjectId> = gone
+            .iter()
+            .filter_map(|id| contents.pieces.get(id).copied())
+            .collect();
+        self.erase(gone)?;
+        for room in rooms {
+            // What is left stays where nothing else has a place.
+            let _ = self.attempt(|t| t.furnish_room(storey, room, None));
+        }
+        Ok(())
     }
 
     /// Refuses when the host of the stair, with `more` new regions beside it, is no longer one
@@ -1320,8 +1453,12 @@ fn spots(
                 price += 10.0 * takes / room.area;
             }
         } else {
+            let tight = wish.roomy && room.area < 10.0 * body.half[0] * body.half[1];
             match use_ {
                 u if open(u) => {}
+                Some(Use::Living) if tight => {
+                    return Err(format!("{} would get too small", label()));
+                }
                 Some(Use::Living) if !wish.shared => price += 3.0,
                 _ if named => price += 3.0,
                 // Nobody wants a stair to end in a bedroom.

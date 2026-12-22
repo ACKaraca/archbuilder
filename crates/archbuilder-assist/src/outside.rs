@@ -110,6 +110,32 @@ pub(crate) fn floor_outline(snapshot: &Snapshot, id: ObjectId) -> Option<Vec<[f6
     floor.boundary_in(snapshot)?.loops.into_iter().next()
 }
 
+/// How many cars the garages and carports have space for.
+pub(crate) fn car_places(snapshot: &Snapshot) -> usize {
+    /// The floor a car takes with the way around it.
+    const CAR: f64 = 14.0;
+    let named = |id: &ObjectId, name: &str| {
+        spatial::get(snapshot, *id).is_some_and(|o| types::text(&o.values, 0) == Some(name))
+    };
+    all(snapshot)
+        .iter()
+        .filter(|o| matches!(o.kind, Kind::Garage | Kind::Carport))
+        .filter_map(|o| {
+            let slab = o.parts.iter().filter(|p| named(p, &o.name));
+            let area = slab
+                .filter_map(|p| floor_outline(snapshot, *p))
+                .map(|l| archbuilder_model::floor::signed_area(&l).abs())
+                .next()?;
+            Some(
+                (1..9)
+                    .take_while(|k| area >= f64::from(*k) * CAR)
+                    .count()
+                    .max(1),
+            )
+        })
+        .sum()
+}
+
 /// The parts of all outbuildings.
 #[must_use]
 pub fn parts(snapshot: &Snapshot) -> BTreeSet<ObjectId> {

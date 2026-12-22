@@ -27,7 +27,7 @@ use crate::steps::{Step, reference};
 const BAY: f64 = 2.5;
 const BAY_ACCESSIBLE: f64 = 3.6;
 pub(super) const BAY_DEPTH: f64 = 5.0;
-pub(super) const AISLE: f64 = 6.0;
+pub(crate) const AISLE: f64 = 6.0;
 const DRIVE: f64 = 5.5;
 /// Two rows of bays and the aisle between them.
 const MODULE: f64 = 2.0 * BAY_DEPTH + AISLE;
@@ -116,6 +116,33 @@ impl Rect {
         self.y1 - self.y0
     }
 
+    /// What is left of it without `cut`.
+    pub(crate) fn without(self, cut: Self) -> Vec<Self> {
+        if !self.overlaps(cut) {
+            return vec![self];
+        }
+        let (y0, y1) = (self.y0.max(cut.y0), self.y1.min(cut.y1));
+        [
+            Self { y1: y0, ..self },
+            Self { y0: y1, ..self },
+            Self {
+                y0,
+                y1,
+                x1: cut.x0,
+                ..self
+            },
+            Self {
+                y0,
+                y1,
+                x0: cut.x1,
+                ..self
+            },
+        ]
+        .into_iter()
+        .filter(|r| r.width() > 1e-6 && r.depth() > 1e-6)
+        .collect()
+    }
+
     pub(crate) fn corners(self) -> [[f64; 2]; 4] {
         [
             [self.x0, self.y0],
@@ -127,7 +154,7 @@ impl Rect {
 }
 
 /// A closed outline and the holes in it.
-type Outline = (Vec<[f64; 2]>, Vec<Vec<[f64; 2]>>);
+pub(crate) type Outline = (Vec<[f64; 2]>, Vec<Vec<[f64; 2]>>);
 
 /// Coordinates in order, each once.
 fn lines(all: impl Iterator<Item = f64>) -> Vec<f64> {
@@ -138,7 +165,7 @@ fn lines(all: impl Iterator<Item = f64>) -> Vec<f64> {
 }
 
 /// The outlines of what `rects` cover together: one per connected part.
-fn united(rects: &[Rect]) -> Vec<Outline> {
+pub(crate) fn united(rects: &[Rect]) -> Vec<Outline> {
     let xs = lines(rects.iter().flat_map(|r| [r.x0, r.x1]));
     let ys = lines(rects.iter().flat_map(|r| [r.y0, r.y1]));
     let covered = |i: usize, j: usize| {
@@ -217,7 +244,7 @@ fn united(rects: &[Rect]) -> Vec<Outline> {
 }
 
 /// Rectangles that cover what the loops enclose, the holes left out.
-fn pieces(loops: &[Vec<[f64; 2]>]) -> Vec<Rect> {
+pub(crate) fn pieces(loops: &[Vec<[f64; 2]>]) -> Vec<Rect> {
     let xs = lines(loops.iter().flatten().map(|p| p[0]));
     let ys = lines(loops.iter().flatten().map(|p| p[1]));
     let inside = |[x, y]: [f64; 2]| {
@@ -249,7 +276,7 @@ fn pieces(loops: &[Vec<[f64; 2]>]) -> Vec<Rect> {
     out
 }
 
-pub(super) fn bay_width(accessible: bool) -> f64 {
+pub(crate) fn bay_width(accessible: bool) -> f64 {
     if accessible { BAY_ACCESSIBLE } else { BAY }
 }
 
@@ -354,7 +381,7 @@ pub(crate) fn outward(walls: &[(ObjectId, Wall)], id: ObjectId, wall: &Wall) -> 
 }
 
 /// A door in an outer wall of the lowest storey: its middle on the outer face and the way out.
-pub(super) struct Entrance {
+pub(crate) struct Entrance {
     pub at: [f64; 2],
     pub out: [f64; 2],
     /// Whether it leads into a shop, which looks to the street.
@@ -368,7 +395,7 @@ const LOBBIES: [&str; 8] = [
     "hall", "lobby", "entrance", "hol", "giriş", "lobi", "corridor", "koridor",
 ];
 
-pub(super) fn entrances(snapshot: &Snapshot, building: ObjectId) -> Vec<Entrance> {
+pub(crate) fn entrances(snapshot: &Snapshot, building: ObjectId) -> Vec<Entrance> {
     let storeys = spatial::storeys(snapshot, building);
     let Some(ground) = storeys.first() else {
         return Vec::new();
@@ -1044,7 +1071,8 @@ pub fn complete(scene: &Scene<'_>) -> Result<Completion> {
         }
     }
     layout.taken.extend(paths.iter().copied());
-    let lacking = needed.saturating_sub(bays_there.len());
+    let there = bays_there.len() + outside::car_places(snapshot);
+    let lacking = needed.saturating_sub(there);
     let accessible = if bays_there.is_empty() && lacking >= 5 {
         1 + (lacking - 1) / 25
     } else {
@@ -1060,7 +1088,7 @@ pub fn complete(scene: &Scene<'_>) -> Result<Completion> {
     if layout.bays.len() < lacking {
         finding(
             "site.parking_spaces",
-            count(bays_there.len() + layout.bays.len()),
+            count(there + layout.bays.len()),
             count(needed),
         );
     }

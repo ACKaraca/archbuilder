@@ -239,6 +239,7 @@ impl Toolbox<'_> {
             side,
             old: search.old,
             swap: way.swap,
+            roomy: search.roomy,
         };
         let mut found = places(&search.levels, &body, &wish, why);
         found.sort_by(|a, b| a.price.total_cmp(&b.price));
