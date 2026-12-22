@@ -34,6 +34,9 @@ const VIEWS: Message = Message {
 const SCHEDULES: Message = Message {
     message_id: "ab-outliner-schedules",
 };
+const SYSTEMS: Message = Message {
+    message_id: "ab-group-systems",
+};
 const VIEW_3D: Message = Message {
     message_id: "ab-outliner-view-3d",
 };
@@ -532,6 +535,35 @@ impl OutlinerPanel {
             });
     }
 
+    /// The Systems branch: a click selects the runs of the system.
+    fn systems(ui: &mut Ui, cx: &mut PanelContext<'_>, snapshot: &Snapshot) {
+        let all: Vec<_> = spatial::objects(snapshot, archbuilder_model::types::SYSTEM)
+            .iter()
+            .filter_map(|o| archbuilder_model::run::System::of(o))
+            .collect();
+        if all.is_empty() {
+            return;
+        }
+        let runs = archbuilder_model::run::all(snapshot);
+        egui::CollapsingHeader::new(say(cx.localize, &SYSTEMS))
+            .default_open(true)
+            .show(ui, |ui| {
+                for system in &all {
+                    let members: Vec<String> = runs
+                        .iter()
+                        .filter(|d| d.run.system == Some(system.id))
+                        .map(|d| d.id.to_string())
+                        .collect();
+                    let label = format!("{} ({})", system.name, members.len());
+                    if ui.selectable_label(false, label).clicked() && !members.is_empty() {
+                        cx.actions.push(Action::Intent(
+                            Intent::new(OBJECT_SELECT).with("objects", members),
+                        ));
+                    }
+                }
+            });
+    }
+
     /// Opens every node that has children the first time it is seen.
     fn open_new(&mut self, source: &Structure<'_>) {
         let mut parents: Vec<Option<ObjectId>> = vec![None];
@@ -585,6 +617,7 @@ impl Panel for OutlinerPanel {
                     self.views(ui, cx, t, &snapshot);
                     self.sheets.show(ui, cx, &snapshot);
                     self.schedules(ui, cx, &snapshot);
+                    Self::systems(ui, cx, &snapshot);
                 }
                 let Some(view) = cx.view.as_deref() else {
                     return;

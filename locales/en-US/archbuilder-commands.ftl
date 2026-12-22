@@ -873,3 +873,7 @@ ab-prompt-strip-start = Strip start
 ab-prompt-strip-end = Strip end
 ab-prompt-pile-at = Pile position
 ab-prompt-pile-cap-at = Pile cap position
+ab-cmd-system-check-label = Check systems
+ab-cmd-system-check-description = Reports open ends, runs without a system and class conflicts, and counts the fittings.
+ab-cmd-family-services-label = Load services families
+ab-cmd-family-services-description = Loads the terminal, equipment, sprinkler and electrical device families.

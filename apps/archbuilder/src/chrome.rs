@@ -196,7 +196,34 @@ fn services_tab() -> CommandTab {
                         "system",
                         ButtonSize::Small,
                     ),
+                    icon_button(
+                        Message {
+                            message_id: "ab-tool-system-check",
+                        },
+                        Some(Message {
+                            message_id: "ab-tool-system-check-hint",
+                        }),
+                        archbuilder_commands::run::SYSTEM_CHECK,
+                        "system",
+                        ButtonSize::Small,
+                    ),
                 ],
+            ),
+            group(
+                Message {
+                    message_id: "ab-group-equipment",
+                },
+                vec![icon_button(
+                    Message {
+                        message_id: "ab-tool-services-families",
+                    },
+                    Some(Message {
+                        message_id: "ab-tool-services-families-hint",
+                    }),
+                    archbuilder_commands::family_project::FAMILY_LOAD_SERVICES,
+                    "component",
+                    ButtonSize::Large,
+                )],
             ),
         ],
         context: None,
@@ -216,6 +243,22 @@ pub fn command_tabs() -> Vec<CommandTab> {
             .message_id
             .to_owned(),
             groups: vec![
+                group(
+                    Message {
+                        message_id: "ab-group-assist",
+                    },
+                    vec![icon_button(
+                        Message {
+                            message_id: "ab-panel-assist",
+                        },
+                        Some(Message {
+                            message_id: "ab-tool-assist-hint",
+                        }),
+                        "assistant",
+                        "assist",
+                        ButtonSize::Large,
+                    )],
+                ),
                 group(
                     Message {
                         message_id: "ab-group-build",
@@ -660,22 +703,6 @@ pub fn command_tabs() -> Vec<CommandTab> {
                         message_id: "ab-group-type",
                     },
                     vec![crate::tool_type::toolbar_item()],
-                ),
-                group(
-                    Message {
-                        message_id: "ab-group-assist",
-                    },
-                    vec![icon_button(
-                        Message {
-                            message_id: "ab-panel-assist",
-                        },
-                        Some(Message {
-                            message_id: "ab-tool-assist-hint",
-                        }),
-                        "assistant",
-                        "assist",
-                        ButtonSize::Large,
-                    )],
                 ),
             ],
             context: None,

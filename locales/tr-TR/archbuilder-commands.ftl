@@ -872,3 +872,7 @@ ab-prompt-strip-start = Sürekli temel başlangıcı
 ab-prompt-strip-end = Sürekli temel bitişi
 ab-prompt-pile-at = Kazık konumu
 ab-prompt-pile-cap-at = Kazık başlığı konumu
+ab-cmd-system-check-label = Sistemleri denetle
+ab-cmd-system-check-description = Açık uçları, sistemsiz hatları ve sınıf çakışmalarını bildirir, bağlantı parçalarını sayar.
+ab-cmd-family-services-label = Tesisat ailelerini yükle
+ab-cmd-family-services-description = Menfez, ekipman, yağmurlama ve elektrik cihazı ailelerini yükler.
