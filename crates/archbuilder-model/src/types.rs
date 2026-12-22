@@ -51,6 +51,13 @@ pub const TRUSS: &str = "archbuilder.truss";
 /// A set of reinforcing bars in a host.
 pub const REBAR: &str = "archbuilder.rebar";
 
+/// A load case.
+pub const LOAD_CASE: &str = "archbuilder.load_case";
+/// Factors on the load cases.
+pub const LOAD_COMBINATION: &str = "archbuilder.load_combination";
+/// A load on a column, beam or floor.
+pub const LOAD: &str = "archbuilder.load";
+
 /// The type key of the plan view of a storey.
 pub const PLAN_VIEW: &str = "archbuilder.plan_view";
 
@@ -397,7 +404,10 @@ pub fn is_storey_element(key: &str) -> bool {
 }
 
 /// Every type key of the model, from the root down.
-pub const KEYS: [&str; 77] = [
+pub const KEYS: [&str; 80] = [
+    LOAD_CASE,
+    LOAD_COMBINATION,
+    LOAD,
     REBAR,
     ISSUE,
     SPACE,
@@ -1386,6 +1396,36 @@ pub mod rebar {
     pub const FACE: usize = 11;
     /// The field `pinned`.
     pub const PINNED: usize = 12;
+}
+
+/// Field positions of `archbuilder.load_case`.
+pub mod load_case {
+    /// The field `name`.
+    pub const NAME: usize = 0;
+    /// The field `category`.
+    pub const CATEGORY: usize = 1;
+    /// The field `self_weight`.
+    pub const SELF_WEIGHT: usize = 2;
+}
+
+/// Field positions of `archbuilder.load`.
+pub mod load {
+    /// The field `name`.
+    pub const NAME: usize = 0;
+    /// The field `case`.
+    pub const CASE: usize = 1;
+    /// The field `host`.
+    pub const HOST: usize = 2;
+    /// The field `kind`.
+    pub const KIND: usize = 3;
+    /// The field `fx`.
+    pub const FX: usize = 4;
+    /// The field `fy`.
+    pub const FY: usize = 5;
+    /// The field `fz`.
+    pub const FZ: usize = 6;
+    /// The field `position`.
+    pub const POSITION: usize = 7;
 }
 
 /// Field positions of `archbuilder.sheet`.
@@ -2449,6 +2489,9 @@ pub fn register(registry: &mut TypeRegistry) -> Result<()> {
         (BEAM_SYSTEM, crate::framing::beam_system_fields()),
         (TRUSS, crate::framing::truss_fields()),
         (REBAR, crate::rebar::fields()),
+        (LOAD_CASE, crate::analytical::case_fields()),
+        (LOAD_COMBINATION, crate::analytical::combination_fields()),
+        (LOAD, crate::analytical::load_fields()),
         (FOREIGN_ELEMENT, foreign_element_fields()),
         (PLAN_VIEW, plan_view_fields()),
         (VIEW_FILTER, view_filter_fields()),

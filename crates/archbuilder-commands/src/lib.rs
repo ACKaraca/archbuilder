@@ -30,6 +30,7 @@
 //!
 //! No function in this crate panics.
 
+pub mod analytical;
 pub mod annotation;
 pub mod audit;
 pub mod ceiling;
@@ -191,6 +192,7 @@ pub fn registry() -> Result<Registry> {
     foundation::register(&mut registry)?;
     framing::register(&mut registry)?;
     rebar::register(&mut registry)?;
+    analytical::register(&mut registry)?;
     wall::register(&mut registry)?;
     group::register(&mut registry)?;
     wall_shape::register(&mut registry)?;

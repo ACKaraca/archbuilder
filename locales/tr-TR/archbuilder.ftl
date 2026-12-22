@@ -1408,3 +1408,6 @@ ab-loads-said = Mahal: {$rooms}. Isıtma {$heating} W, soğutma {$cooling} W.
 ab-tool-run-openings = Geçiş boşlukları
 ab-tool-run-openings-hint = Hatların geçtiği duvar ve döşemelerde boşluk açar.
 ab-openings-said = Açılan boşluk: {$openings}. Yer bulunamayan hat: {$blocked}.
+ab-group-analysis = Analiz
+ab-tool-analytical-check = Çerçeve denetimi
+ab-tool-analytical-check-hint = Boşta ucu olan elemanları seç

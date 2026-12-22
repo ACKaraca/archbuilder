@@ -1433,3 +1433,6 @@ ab-loads-said = Rooms: {$rooms}. Heating {$heating} W, cooling {$cooling} W.
 ab-tool-run-openings = Openings
 ab-tool-run-openings-hint = Cut openings where runs pass walls and floors.
 ab-openings-said = Openings cut: {$openings}. Runs without room: {$blocked}.
+ab-group-analysis = Analysis
+ab-tool-analytical-check = Check frame
+ab-tool-analytical-check-hint = Select members with a free end
