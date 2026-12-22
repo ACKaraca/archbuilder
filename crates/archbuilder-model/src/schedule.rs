@@ -13,6 +13,7 @@
 //! fields before them by key; numbers are plain numbers in base units (meters, square meters,
 //! cubic meters), a text is a text.
 
+use crate::units::{UnitKind, UnitSettings};
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
@@ -1172,11 +1173,32 @@ fn natural(a: &str, b: &str) -> std::cmp::Ordering {
     }
 }
 
-/// The table as CSV (RFC 4180, `\r\n` line ends): a header of the column keys, one line per row,
-/// and the totals. Numbers are in base units with at most six decimals; a text that a
-/// spreadsheet would read as a formula is prefixed with `'`.
+/// The unit a column of `measure` is written in; `None` for a column without one.
 #[must_use]
-pub fn csv(table: &Table) -> String {
+pub fn unit_of(units: &UnitSettings, measure: Measure) -> Option<&'static arc_base::Unit> {
+    let kind = match measure {
+        Measure::Length => UnitKind::Length,
+        Measure::Area => UnitKind::Area,
+        Measure::Volume => UnitKind::Volume,
+        _ => return None,
+    };
+    units
+        .format(kind)
+        .and_then(|f| arc_base::Unit::by_name(f.unit.name).ok())
+}
+
+/// `value`, in base units, as a number of the unit of its column.
+#[must_use]
+pub fn in_units(units: &UnitSettings, measure: Measure, value: f64) -> f64 {
+    unit_of(units, measure).map_or(value, |u| u.from_si(value))
+}
+
+/// The table as CSV (RFC 4180, `\r\n` line ends) behind a byte order mark: a header of the column
+/// keys with their units, one line per row, and the totals. Numbers are in the project's units
+/// with at most six decimals; a text that a spreadsheet would read as a formula is prefixed with
+/// `'`.
+#[must_use]
+pub fn csv(table: &Table, units: &UnitSettings) -> String {
     fn field(out: &mut String, text: &str) {
         if text.contains([',', '"', '\r', '\n']) {
             out.push('"');
@@ -1195,20 +1217,33 @@ pub fn csv(table: &Table) -> String {
         }
         out.push_str("\r\n");
     }
-    let mut out = String::new();
+    let number = |i: usize, v: f64| {
+        plain(
+            table
+                .columns
+                .get(i)
+                .map_or(v, |c| in_units(units, c.measure, v)),
+        )
+    };
+    let mut out = String::from('\u{feff}');
     line(
         &mut out,
         &table
             .columns
             .iter()
-            .map(|c| c.key.clone())
+            .map(|c| match unit_of(units, c.measure) {
+                Some(u) => format!("{} ({})", c.key, u.symbol),
+                None => c.key.clone(),
+            })
             .collect::<Vec<_>>(),
     );
     for row in &table.rows {
         let cells: Vec<String> = row
             .cells
             .iter()
-            .map(|c| match c {
+            .enumerate()
+            .map(|(i, c)| match c {
+                Cell::Number(v) => number(i, *v),
                 Cell::Text(t) if t.starts_with(['=', '+', '-', '@', '\t', '\r']) => format!("'{t}"),
                 other => other.display(),
             })
@@ -1220,7 +1255,8 @@ pub fn csv(table: &Table) -> String {
             .total
             .sums
             .iter()
-            .map(|s| s.map(plain).unwrap_or_default())
+            .enumerate()
+            .map(|(i, s)| s.map(|v| number(i, v)).unwrap_or_default())
             .collect();
         if let Some(first) = cells.first_mut()
             && first.is_empty()
@@ -1273,7 +1309,10 @@ mod tests {
                 sums: vec![None],
             },
         };
-        assert_eq!(csv(&table), "mark\r\n'=1+1\r\n\"a,\"\"b\"\"\"\r\n");
+        assert_eq!(
+            csv(&table, &UnitSettings::default()),
+            "\u{feff}mark\r\n'=1+1\r\n\"a,\"\"b\"\"\"\r\n"
+        );
     }
 
     #[test]

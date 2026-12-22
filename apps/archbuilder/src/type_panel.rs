@@ -1337,10 +1337,8 @@ impl TypePanel {
                                             );
                                         }
                                     });
-                                ui.add_sized(
-                                    [150.0, 20.0],
-                                    TextEdit::singleline(&mut row.material),
-                                );
+                                // Narrow enough for the thickness to show at the default width.
+                                ui.add_sized([96.0, 20.0], TextEdit::singleline(&mut row.material));
                                 ui.add_sized(
                                     [60.0, 20.0],
                                     TextEdit::singleline(&mut row.thickness),
