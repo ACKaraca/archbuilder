@@ -508,15 +508,31 @@ fn text_notes_wrap_and_lead_to_an_element_and_tags_read_the_live_mark() {
     let drawing = model::drawing(&p.env.snapshot(), p.view, '.');
     assert_eq!(drawing.texts.iter().filter(|t| t.text == "D-07").count(), 1);
     p.undo();
-    // A wall cannot be tagged.
+    // A wall takes a tag too, from a template; a view is not an element.
     assert!(
         p.env
             .run(
                 "archbuilder.annotation.tag",
-                json!({"view": p.view, "element": p.wall})
+                json!({"view": p.view, "element": p.view})
             )
             .is_err()
     );
+    p.env
+        .run(
+            "archbuilder.annotation.tag",
+            json!({"view": p.view, "element": p.wall, "template": "{material} {height}"}),
+        )
+        .unwrap();
+    let drawing = model::drawing(&p.env.snapshot(), p.view, ',');
+    assert!(
+        drawing
+            .texts
+            .iter()
+            .any(|t| t.text == "Generic 3" && !t.orphaned),
+        "{:?}",
+        drawing.texts.iter().map(|t| &t.text).collect::<Vec<_>>()
+    );
+    p.undo();
     let kinds: Vec<Kind> = p.entries().iter().map(|e| e.annotation.kind).collect();
     assert_eq!(kinds.iter().filter(|k| **k == Kind::Tag).count(), 2);
     assert_eq!(kinds.iter().filter(|k| **k == Kind::Text).count(), 1);

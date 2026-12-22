@@ -18,13 +18,21 @@ use crate::profile::{self, Section, Shape};
 use crate::spatial;
 use crate::transform::{Xform, sin_cos};
 use crate::types::{
-    self, BEAM, BEAM_SYSTEM, COLUMN, FLOOR, FOUNDATION, REBAR, SECTION_TYPE, TRUSS, angle_field,
-    beam, coded_field, column, length_field, name_field, optional_level, pinned_field, real,
-    reference_to,
+    self, BEAM, BEAM_SYSTEM, COLUMN, CONNECTION, FLOOR, FOUNDATION, REBAR, SECTION_TYPE, TRUSS,
+    angle_field, beam, coded_field, column, length_field, name_field, optional_level, pinned_field,
+    real, reference_to,
 };
 
 /// The structural element kinds: what [`body`] reads.
-pub const KINDS: [&str; 6] = [COLUMN, BEAM, FOUNDATION, BEAM_SYSTEM, TRUSS, REBAR];
+pub const KINDS: [&str; 7] = [
+    COLUMN,
+    BEAM,
+    FOUNDATION,
+    BEAM_SYSTEM,
+    TRUSS,
+    REBAR,
+    CONNECTION,
+];
 
 /// The range of a column's height and of a beam's length, in meters.
 pub const LENGTH_RANGE: (f64, f64) = (0.01, 1000.0);
@@ -703,6 +711,7 @@ pub fn body(snapshot: &Snapshot, object: &Object) -> Option<Body> {
         FOUNDATION => crate::foundation::body(snapshot, object),
         BEAM_SYSTEM | TRUSS => crate::framing::body(snapshot, object),
         REBAR => crate::rebar::body(snapshot, object),
+        CONNECTION => crate::connection::body(snapshot, object),
         _ => None,
     }
 }
@@ -742,7 +751,7 @@ pub fn moved_values(key: &str, values: &[Option<Value>], xf: &Xform) -> Option<V
         BEAM_SYSTEM => BeamSystem::from_values(values)?.moved(xf).values(name),
         TRUSS => Truss::from_values(values)?.moved(xf).values(name),
         // The bars follow their host.
-        REBAR => return Some(values.to_vec()),
+        REBAR | CONNECTION => return Some(values.to_vec()),
         _ => return None,
     };
     // The pinned flag, the parameters and what comes after them.
@@ -764,6 +773,9 @@ pub fn valid(snapshot: &Snapshot, key: &str, object: &Object) -> bool {
         FOUNDATION | BEAM_SYSTEM | TRUSS => body(snapshot, object).is_some(),
         // A set whose host no longer takes bars stays, to be edited or deleted.
         REBAR => crate::rebar::Rebar::from_values(&object.values).is_some(),
+        CONNECTION => {
+            crate::connection::Connection::from_values(&object.values).is_some_and(|c| c.sizes_ok())
+        }
         BEAM => Beam::from_values(&object.values)
             .is_some_and(|b| b.sizes_ok() && section(snapshot, b.section).is_some()),
         _ => true,

@@ -171,6 +171,15 @@ fn a_document_with_every_element_kind_exports_and_validates() {
     );
     let column = r("archbuilder.column.create", json!({"at": [30.0, 3.0]}))["member"].clone();
     r("archbuilder.rebar.cage", json!({"hosts": [column]}));
+    let steel = r(
+        "archbuilder.column.create",
+        json!({"at": [70.0, 3.0], "section": "HEB200"}),
+    )["member"]
+        .clone();
+    r(
+        "archbuilder.connection.base_plate",
+        json!({"hosts": [steel]}),
+    );
     r("archbuilder.pile_cap.create", json!({"at": [36.0, 3.0]}));
     r(
         "archbuilder.truss.create",
@@ -519,6 +528,7 @@ fn a_document_with_every_element_kind_exports_and_validates() {
     assert_eq!(count("IFCFOOTING"), 1);
     assert_eq!(count("IFCPILE"), 4);
     assert_eq!(count("IFCELEMENTASSEMBLY"), 1);
+    assert!(count("IFCPLATE") >= 1);
     assert!(count("IFCREINFORCINGBAR") > 8);
     // The gutter and the pipe run.
     assert_eq!(count("IFCPIPESEGMENT"), 2);
