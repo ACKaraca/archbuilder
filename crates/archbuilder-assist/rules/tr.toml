@@ -61,6 +61,18 @@ unit = "m"
 source = "Planlı Alanlar İmar Yönetmeliği, md. 29"
 verified = true
 
+[values."room.office.min_area"]
+value = 6.0
+unit = "m2"
+source = "project default"
+verified = false
+
+[values."room.office.min_width"]
+value = 2.0
+unit = "m"
+source = "project default"
+verified = false
+
 [values."hall.min_width"]
 value = 1.2
 unit = "m"
@@ -432,3 +444,69 @@ value = 0.5
 unit = "times the height of the building"
 source = "to be confirmed for the municipality"
 verified = false
+
+[values."fire.protected.height"]
+value = 21.5
+unit = "m"
+source = "Binaların Yangından Korunması Hakkında Yönetmelik, md. 48"
+verified = true
+
+[values."fire.lobby.height"]
+value = 30.5
+unit = "m"
+source = "Binaların Yangından Korunması Hakkında Yönetmelik, md. 48 ve 89"
+verified = true
+
+[values."fire.elevator.height"]
+value = 51.5
+unit = "m"
+source = "Binaların Yangından Korunması Hakkında Yönetmelik, md. 63"
+verified = true
+
+[values."fire.door.minutes"]
+value = 90.0
+unit = "min"
+source = "Binaların Yangından Korunması Hakkında Yönetmelik, md. 34 ve 38"
+verified = true
+
+[values."fire.lobby.area"]
+value = 3.0
+unit = "m2"
+source = "Binaların Yangından Korunması Hakkında Yönetmelik, md. 34"
+verified = true
+
+[values."fire.lobby.max_area"]
+value = 6.0
+unit = "m2"
+source = "Binaların Yangından Korunması Hakkında Yönetmelik, md. 34"
+verified = true
+
+[values."fire.lobby.depth"]
+value = 1.8
+unit = "m"
+source = "Binaların Yangından Korunması Hakkında Yönetmelik, md. 34"
+verified = true
+
+[values."fire.lobby.elevator_area"]
+value = 6.0
+unit = "m2"
+source = "Binaların Yangından Korunması Hakkında Yönetmelik, md. 34 ve 63"
+verified = true
+
+[values."fire.lobby.elevator_max_area"]
+value = 10.0
+unit = "m2"
+source = "Binaların Yangından Korunması Hakkında Yönetmelik, md. 34 ve 63"
+verified = true
+
+[values."fire.lobby.elevator_depth"]
+value = 2.0
+unit = "m"
+source = "Binaların Yangından Korunması Hakkında Yönetmelik, md. 34 ve 63"
+verified = true
+
+[values."fire.elevator.car_area"]
+value = 1.8
+unit = "m2"
+source = "Binaların Yangından Korunması Hakkında Yönetmelik, md. 63"
+verified = true

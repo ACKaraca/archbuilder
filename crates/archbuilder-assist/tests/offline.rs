@@ -12,7 +12,7 @@ use arc_base::{Cancel, ObjectId};
 use arc_command::Registry;
 use arc_doc::Snapshot;
 use archbuilder_assist::agent::design::from_brief;
-use archbuilder_assist::agent::offline::edit_without_model;
+use archbuilder_assist::agent::offline::{edit_without_model, what_can_be_asked};
 use archbuilder_assist::agent::sentence::brief_from_text;
 use archbuilder_assist::agent::{
     ApplyOptions, Conversation, Event, Outcome, Proposal, Reach, Task, apply, run_tools,
@@ -387,6 +387,10 @@ const EDITS: &[(&str, &str)] = &[
         "change_room {name: Misafir odası, room: Banyo 204, use: guest_room}",
     ),
     (
+        "çalışma odasını yemek odası yap",
+        "change_room {name: Yemek odası, room: Çalışma odası 104, use: living}",
+    ),
+    (
         "turn the study into a bedroom",
         "change_room {name: Bedroom, room: Çalışma odası 104, use: bedroom}",
     ),
@@ -610,6 +614,128 @@ const EDITS: &[(&str, &str)] = &[
         "Çalışma Odası'nın alanını 2 metrekare azalt",
         "resize_room {add_area: -2.0, room: Çalışma odası 104}",
     ),
+    // As a colleague writes them: long, polite, with a reason and with slips.
+    (
+        "Merhaba, mutfak biraz dar kalmış, acaba 2 metrekare kadar büyütebilir misin lütfen?",
+        "resize_room {add_area: 2.0, room: Mutfak 102}",
+    ),
+    (
+        "Müşteri kat yüksekliğini az bulmuş, zemin katı 3,30 m yapabilir miyiz?",
+        "set_storey_height {height: 3.3, storey: Ground Floor}",
+    ),
+    (
+        "Ebeveyn yatak odasına güneye bakan bir balkon ekleyebilir misin acaba, 3 metre genişliğinde olsun",
+        "add_balcony {rooms: [Ebeveyn yatak odası 201], side: south, width: 3.0}",
+    ),
+    (
+        "mutfağa bir pencere ekle, 90 cm genişliğinde olsun",
+        "edit_openings {action: add, kind: window, rooms: [Mutfak 102], width: 0.9}",
+    ),
+    (
+        "yatak odası 2'yi 1 metrekare küçültüp banyoya verelim",
+        "resize_room {add_area: -1.0, room: Yatak odası 2 202}",
+    ),
+    (
+        "büyük, sabit bir pencere ekle salona",
+        "edit_openings {action: add, kind: window, operation: fixed, rooms: [Salon 101]}",
+    ),
+    (
+        "mutfağı çalışma odası yap ve adını Ofis koy",
+        "change_room {name: Çalışma odası, room: Mutfak 102, use: office}; change_room {name: Ofis, room: Mutfak 102}",
+    ),
+    ("salonu ortadan ikiye böl", "split_room {room: Salon 101}"),
+    (
+        "mutfagi 2 metrekare buyutebilirmisin",
+        "resize_room {add_area: 2.0, room: Mutfak 102}",
+    ),
+    (
+        "Lütfen salonun güney cephesindeki pencerelerini 20 cm genişletir misin, bir de denizliklerini 50 cm yap",
+        "edit_openings {action: change, kind: window, openings: [Window 1], width: 1.4}; edit_openings {action: change, kind: window, openings: [Window 2], width: 1.7}; edit_openings {action: change, kind: window, openings: [Window 1, Window 2], sill: 0.5}",
+    ),
+    (
+        "Rica etsem üst kattaki banyoyu yarım metre genişletebilir misiniz?",
+        "resize_room {room: Banyo 204, width: 6.3}",
+    ),
+    (
+        "Çalışma odasını misafir odasına çevirelim, adını da \"Konuk\" koyalım",
+        "change_room {name: Misafir odası, room: Çalışma odası 104, use: guest_room}; change_room {name: Konuk, room: Çalışma odası 104}",
+    ),
+    (
+        "bir de mutfakla salon arasındaki duvarı kaldırıp açık mutfak yapalım",
+        "merge_rooms {room: Mutfak 102, with: Salon 101}; change_room {name: Açık mutfak, room: Mutfak 102, use: kitchen}",
+    ),
+    (
+        "Evi güneye doğru 1,5 metre uzatsak nasıl olur?",
+        "extend_building {distance: 1.5, side: south}",
+    ),
+    (
+        "Zahmet olmazsa çatıyı kırma çatıdan beşik çatıya çevirip eğimini 35 dereceye getirir misin",
+        "replace_roof {shape: gable}; replace_roof {pitch: 35.0, shape: gable}",
+    ),
+    (
+        "Tüm iç kapıları 90 cm yapalım lütfen, dış kapı 110 cm olsun",
+        "edit_openings {action: change, kind: door, openings: [Door 3, Door 2, Door 4, Kapı 6, Kapı 7, Kapı 8], width: 0.9}; edit_openings {action: change, kind: door, openings: [Door 1], width: 1.1}",
+    ),
+    (
+        "salona doğudan bi pencere daha acalım, 150 cm genişliğinde",
+        "edit_openings {action: add, kind: window, rooms: [Salon 101], side: east, width: 1.5}",
+    ),
+    (
+        "Could you please make the kitchen about 2 square metres bigger and move the living room windows 30 cm to the east?",
+        "resize_room {add_area: 2.0, room: Mutfak 102}; run_command {command: archbuilder.modify.move, params:  {displacement: [0.3, 0.0], objects: [Window 1, Window 2]}}",
+    ),
+    (
+        "Hi, the client would like a door between the living room and the study, please",
+        "connect_rooms {kind: door, room: Salon 101, with: Çalışma odası 104}",
+    ),
+    (
+        "Would it be possible to add another storey like the top one, and then make the roof flat?",
+        "add_storey {copy_of: 1. kat}; replace_roof {shape: flat}",
+    ),
+    (
+        "I think the study is too small, please enlarge it by 1.5 m²",
+        "resize_room {add_area: 1.5, room: Çalışma odası 104}",
+    ),
+    (
+        "Please widen all the windows on the south facade by 20 cm, thanks",
+        "edit_openings {action: change, kind: window, openings: [Pencere 9], width: 1.2}; edit_openings {action: change, kind: window, openings: [Window 1, Pencere 5], width: 1.4}; edit_openings {action: change, kind: window, openings: [Window 2, Pencere 6], width: 1.7}",
+    ),
+    (
+        "Salonla mutfak arasına sürgülü bir kapı koyalım lütfen",
+        "connect_rooms {kind: sliding_door, room: Salon 101, with: Mutfak 102}",
+    ),
+    (
+        "Arkadaşlar üst kattaki tüm odaları tefriş edelim, sonra da çizimleri tamamlayalım",
+        "furnish_rooms {clear: false, storey: 1. kat}; complete_project {parts: [drawings], rules: tr}",
+    ),
+    (
+        "mutfaktaki pencereyi 1,8 m yapalim, denizligi de 1 metreye cikaralim",
+        "edit_openings {action: change, kind: window, openings: [Window 4], width: 1.8}; edit_openings {action: change, kind: window, openings: [Window 4], sill: 1.0}",
+    ),
+    (
+        "salonun alanini 28 metrekareye cikartirmisin",
+        "resize_room {area: 28.0, room: Salon 101}",
+    ),
+    (
+        "Otoparkı ve taşıyıcı sistemi de ekleyip projeyi tamamlar mısın?",
+        "complete_project {parts: [site, structure], rules: tr}; complete_project {parts: [site, structure, services, drawings], rules: tr}",
+    ),
+    (
+        "add a balcony to the master bedroom and make it 3 m wide",
+        "add_balcony {rooms: [Ebeveyn yatak odası 201], width: 3.0}",
+    ),
+    (
+        "mutfağı yarım metre genişlet",
+        "resize_room {room: Mutfak 102, width: 6.3}",
+    ),
+    (
+        "widen the living room by half a meter",
+        "resize_room {room: Salon 101, width: 6.3}",
+    ),
+    (
+        "salonun batı duvarını yarım metre dışarı al",
+        "resize_room {distance: 0.5, room: Salon 101, side: west}",
+    ),
 ];
 
 #[test]
@@ -619,6 +745,21 @@ fn sentences_become_calls() {
         let done = talk.say(text).unwrap_or_else(|| panic!("{text}: not read"));
         assert_eq!(talk.calls, *calls, "{text}");
         assert!(!done.answer.is_empty(), "{text}");
+        // One language only: no text of a tool is left as it was.
+        let has = |words: &[&str]| words.iter().any(|w| done.answer.contains(w));
+        assert!(
+            !has(&[
+                "kaydı",
+                "artık",
+                "Değiştirilen",
+                "mobilya",
+                "yapılamadı",
+                "Eklen",
+                "Yeni"
+            ]) || !has(&[" the ", " moved ", " of ", " with ", "`"]),
+            "{text}: {}",
+            done.answer
+        );
     }
 }
 
@@ -825,6 +966,87 @@ fn a_drawn_building_changes_as_asked() {
     assert!(count(&after, types::SHEET) > 0);
 }
 
+#[test]
+fn the_size_of_the_room_is_said_first_and_its_walls_last() {
+    let (kitchen, area) = first(house(), "Mutfak");
+    let done = Talk::new(house()).say("mutfağı 3 metrekare büyüt").unwrap();
+    let lines: Vec<&str> = done.answer.lines().collect();
+    assert!(
+        lines[0].starts_with(&format!("{kitchen}: ")),
+        "{}",
+        done.answer
+    );
+    near(
+        first(&done.preview.unwrap(), "Mutfak").1,
+        area + 3.0,
+        &kitchen,
+    );
+    assert!(lines.last().unwrap().contains("duvarı"), "{}", done.answer);
+    assert!(!done.answer.contains("wall") && !done.answer.contains("moved"));
+}
+
+#[test]
+fn what_a_refusal_offers_is_done_when_the_person_agrees() {
+    for (text, offered, reply, calls) in [
+        (
+            "salonun güney duvarını 1 m dışarı it",
+            "güney cephesinin tamamı 1 m",
+            "evet, öyle yap",
+            "extend_building {building: Building, distance: 1.0, side: south}",
+        ),
+        (
+            "move the south wall of the living room 50 cm outward",
+            "the whole south facade moves out by 0.5 m",
+            "do that",
+            "extend_building {building: Building, distance: 0.5, side: south}",
+        ),
+        (
+            "salonu 80 metrekare yap",
+            "\"Öyle yap\" derseniz",
+            "olur",
+            "resize_room",
+        ),
+    ] {
+        let mut talk = Talk::new(plain_house());
+        let refused = talk.say(text).unwrap();
+        assert!(refused.proposal.is_none(), "{text}: {}", refused.answer);
+        assert!(
+            refused.answer.contains(offered),
+            "{text}: {}",
+            refused.answer
+        );
+        assert!(!refused.answer.contains(['`', '_']), "{}", refused.answer);
+        let done = talk
+            .say(reply)
+            .unwrap_or_else(|| panic!("{reply}: not read"));
+        assert!(done.proposal.is_some(), "{reply}: {}", done.answer);
+        assert!(talk.calls.starts_with(calls), "{reply}: {}", talk.calls);
+        // It is taken once.
+        assert!(talk.say(reply).is_none());
+    }
+    // An offer does not outlive another request.
+    let mut talk = Talk::new(plain_house());
+    talk.say("salonun güney duvarını 1 m dışarı it").unwrap();
+    talk.say("çatıyı düz yap").unwrap();
+    assert!(talk.say("öyle yap").is_none());
+}
+
+#[test]
+fn a_text_about_something_else_gets_a_kind_answer() {
+    for (text, language, said) in [
+        ("bana bir şiir yaz", "en", "Yalnızca bu proje"),
+        ("write me a poem", "en", "only help with this project"),
+    ] {
+        assert!(Talk::new(plain_house()).say(text).is_none(), "{text}");
+        let told = what_can_be_asked(text, language);
+        assert!(
+            told.answer.contains(said) && told.proposal.is_none(),
+            "{}",
+            told.answer
+        );
+    }
+}
+
 /// The places of the numbers of the rooms a question lists.
 fn listed(answer: &str) -> usize {
     answer.lines().filter(|l| l.starts_with("- ")).count()
@@ -948,8 +1170,15 @@ fn what_is_not_understood_changes_nothing_or_is_named() {
         ("Bütün kapıları 1 m yap ama mutfak hariç", "koşul"),
         ("don't delete the kitchen", "condition"),
         ("5. katı sil", "Böyle bir kat yok"),
+        (
+            "mutfak ile yemek odasını birleştir",
+            "\"yemek odasını\" yok",
+        ),
+        ("make the dining room 2 m² larger", "no \"dining room\""),
         ("hamamı 2 m2 büyüt", "hamamı"),
         ("dış kapıları sürgülü yap", ""),
+        ("merdiveni batıya taşı", "Merdiven ve kolonlar"),
+        ("move the stairs to the west", "Stairs and columns"),
     ] {
         let Some(done) = Talk::new(plain_house()).say(text) else {
             assert_eq!(said, "hamamı", "{text}");
@@ -962,6 +1191,16 @@ fn what_is_not_understood_changes_nothing_or_is_named() {
             done.answer
         );
     }
+    // A part of its own that was not understood changes no other room.
+    let mut talk = Talk::new(plain_house());
+    let done = talk
+        .say("yatak odası 2'yi 1 metrekare küçültüp banyoya verelim")
+        .unwrap();
+    assert_eq!(
+        talk.calls,
+        "resize_room {add_area: -1.0, room: Yatak odası 2 202}"
+    );
+    assert!(done.answer.contains("banyoya verelim"), "{}", done.answer);
     // What was understood is still done.
     let done = Talk::new(plain_house())
         .say("çatıyı düz yap, sonra blorp")
@@ -1096,6 +1335,8 @@ fn a_new_building_and_small_talk_are_left_to_others() {
         "merhaba, nasılsın?",
         "what is the meaning of life",
         "mutfağa ada ekle",
+        // The verb is misspelled: 2 m² is not taken as the new size.
+        "salonu 2 metrekare kült",
         "",
         "?! ., ;",
     ] {

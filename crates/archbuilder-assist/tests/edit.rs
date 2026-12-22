@@ -17,6 +17,7 @@ use archbuilder_assist::agent::{
 };
 use archbuilder_assist::provider::{Replay, Reply};
 use archbuilder_model::insert::Insert;
+use archbuilder_model::view::PlanView;
 use archbuilder_model::wall::Wall;
 use archbuilder_model::{annotation, room, spatial, types};
 use serde_json::{Value, json};
@@ -73,8 +74,8 @@ impl Model {
         let made = from_brief(
             &model.registry,
             &model.document.snapshot(),
-            &brief_from_text(text, "en"),
-            "en",
+            &brief_from_text(text, if text.is_ascii() { "en" } else { "tr" }),
+            if text.is_ascii() { "en" } else { "tr" },
             5,
             &Cancel::new(),
             None,
@@ -183,6 +184,20 @@ impl Model {
     fn count(&self, key: &str) -> usize {
         spatial::objects(&self.document.snapshot(), key).len()
     }
+}
+
+/// The names of the storeys from the lowest up.
+fn storeys(m: &Model) -> Vec<String> {
+    let snapshot = m.document.snapshot();
+    let mut all: Vec<(f64, String)> = spatial::objects(&snapshot, types::STOREY)
+        .iter()
+        .map(|s| {
+            let name = types::text(&s.values, 0).unwrap_or_default().to_owned();
+            (spatial::storey_elevation(&snapshot, s), name)
+        })
+        .collect();
+    all.sort_by(|a, b| a.0.total_cmp(&b.0));
+    all.into_iter().map(|(_, name)| name).collect()
 }
 
 /// A drawn house of one storey, turned by some degrees.
@@ -326,6 +341,61 @@ fn rooms_are_split_merged_changed_and_joined() {
         json!({ "room": "Office", "with": "outside", "kind": "sliding_door" }),
     );
     near(m.area("Hall"), hall);
+}
+
+#[test]
+fn a_new_room_has_a_door_from_inside_and_a_small_neighbour_is_told() {
+    let m = Model::house();
+    let answer = m.edit(
+        "split_room",
+        json!({ "room": "Living room", "side": "north", "size": 3.5, "use": "office" }),
+    );
+    // The door to the terrace is no way into the house.
+    let done = answer["done"].as_str().unwrap();
+    assert!(done.contains("with a door"), "{done}");
+    // Only a recess leaves the study a place for its door, and it gets too small.
+    let answer = m.edit("resize_room", json!({ "room": "Kitchen", "add_area": 3 }));
+    let small = answer["below_the_usual_minimum"].to_string();
+    assert!(small.contains("Study"), "{answer:#}");
+    // A whole wall moves where one can.
+    let answer = m.edit("resize_room", json!({ "room": "Bedroom 3", "add_area": 1 }));
+    let done = answer["done"].as_str().unwrap();
+    assert!(done.starts_with("the "), "{done}");
+
+    let m = Model::drawn();
+    let doors = json!({ "action": "remove", "kind": "door", "rooms": ["Bedroom"] });
+    let answer = m.edit("edit_openings", doors);
+    assert_eq!(answer["rooms_without_a_door_now"], json!(["Bedroom 104"]));
+}
+
+#[test]
+fn a_new_storey_counts_on_in_the_words_of_the_others() {
+    let m = Model::of(Model::generated("İki katlı, 3 yatak odalı ev"));
+    assert_eq!(storeys(&m)[..2], ["Zemin kat", "1. kat"]);
+    m.edit("add_storey", json!({ "copy_of": "1. kat" }));
+    assert_eq!(storeys(&m), ["Zemin kat", "1. kat", "2. kat", "Çatı"]);
+}
+
+#[test]
+fn new_furniture_is_not_in_the_structural_plan() {
+    let m = Model::house();
+    let snapshot = m.document.snapshot();
+    let ground = spatial::objects(&snapshot, types::PLAN_VIEW)
+        .into_iter()
+        .find(|v| types::text(&v.values, 0) == Some("Ground floor"))
+        .unwrap();
+    let view = ground.id.to_string();
+    let setting = json!({ "view": view, "key": "discipline", "value": "structure" });
+    m.run("archbuilder.view.set_setting", setting);
+    m.edit("furnish_rooms", json!({ "rooms": ["Living room"] }));
+    let after = m.document.snapshot();
+    let object = spatial::get(&after, ground.id).unwrap();
+    let hidden = PlanView::from_values(&object.values).unwrap().hidden;
+    let new = spatial::children(&after, types::COMPONENT, ground.header.owner.unwrap());
+    let new = new
+        .iter()
+        .filter(|c| spatial::get(&snapshot, c.id).is_none());
+    assert!(new.clone().count() > 2 && new.clone().all(|c| hidden.contains(&c.id)));
 }
 
 #[test]
@@ -788,21 +858,16 @@ fn a_turned_building_is_edited_as_a_straight_one() {
             json!({ "room": "Living room", "with": "Kitchen", "storey": "Ground floor" }),
         ),
     ];
-    let result = |turn: f64| -> Vec<(String, usize)> {
+    let result = |turn: f64| -> Vec<(String, String)> {
         let m = Model::of(draw(turn));
         for (tool, input) in &edits {
             m.edit(tool, input.clone());
         }
         let snapshot = m.document.snapshot();
-        let mut out: Vec<(String, usize)> = spatial::objects(&snapshot, types::STOREY)
+        let mut out: Vec<(String, String)> = spatial::objects(&snapshot, types::STOREY)
             .iter()
             .flat_map(|s| room::of_storey(&snapshot, s.id))
-            .map(|r| {
-                (
-                    r.room.name.clone(),
-                    (r.area().unwrap() * 10.0).round() as usize,
-                )
-            })
+            .map(|r| (r.room.name.clone(), format!("{:.1}", r.area().unwrap())))
             .collect();
         for key in [
             types::WALL,
@@ -811,12 +876,12 @@ fn a_turned_building_is_edited_as_a_straight_one() {
             types::COMPONENT,
             types::RAILING,
         ] {
-            out.push((key.to_owned(), m.count(key)));
+            out.push((key.to_owned(), m.count(key).to_string()));
         }
         out
     };
     let straight = result(0.0);
-    for turn in [30.0, 45.0] {
+    for turn in [30.0, 45.0, -20.0] {
         assert_eq!(result(turn), straight, "{turn}");
     }
 }
@@ -976,9 +1041,7 @@ fn most_rooms_get_their_size(text: &str, storeys: &[&str], names: &[&str]) {
         asked += n;
         refused.extend(why);
     }
-    println!("{text}: {} of {asked}", asked - refused.len());
     for why in &refused {
-        println!("{why}");
         assert!(
             why.contains("extend_building") && why.contains("What fits is"),
             "{why}"

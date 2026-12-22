@@ -1449,6 +1449,7 @@ ab-assist-remark-units = { $value ->
 ab-assist-remark-main-rooms = There are { $value } of the main rooms, not { $limit }.
 ab-assist-remark-gross-area = The area is { $value } m², not { $limit } m².
 ab-assist-remark-proportion = { $room } is narrow: { $value } times as long as it is wide.
+ab-assist-remark-fire-lobby = The fire lobby in front of the stair has { $value } m², not { $limit } m²: there is no more room for it.
 ab-assist-remark-shape = The plan has another form than asked for: the rooms did not fit in that one.
 ab-assist-remark-site-width = The building needs a plot { $value } m wide; the plot is { $limit } m wide.
 ab-assist-remark-site-depth = The building needs a plot { $value } m deep; the plot is { $limit } m deep.

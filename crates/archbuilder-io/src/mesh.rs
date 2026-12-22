@@ -296,7 +296,8 @@ fn label(name: &str, id: ObjectId) -> String {
             }
         })
         .collect();
-    format!("{} [{id}]", clean.trim())
+    // An element without a name starts with its identifier: an OBJ name has no space at its ends.
+    format!("{} [{id}]", clean.trim()).trim().to_owned()
 }
 
 fn curtain_material(class: archbuilder_model::curtain::Class) -> &'static str {
@@ -1203,4 +1204,16 @@ fn add_losses(report: &mut LossReport, losses: &[Loss]) {
     report.items.sort_by(|a, b| {
         (&a.reason, &a.record_kind, &a.object_id).cmp(&(&b.reason, &b.record_kind, &b.object_id))
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_label_is_a_name_an_obj_file_can_hold() {
+        let id: ObjectId = "016f5e66-e800-707f-a77f-d3d48b345342".parse().unwrap();
+        assert_eq!(label("", id), format!("[{id}]"));
+        assert_eq!(label(" Door #2\n", id), format!("Door _2_ [{id}]"));
+    }
 }

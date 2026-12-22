@@ -12,7 +12,7 @@ use schemars::JsonSchema;
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
 
-use super::layout::{P, bounds, inside, plus, sub, unit};
+use super::layout::{P, axis, bounds, inside, local, plus, sub, unit};
 use super::{id_of, ids, round};
 use crate::agent::Answer;
 use crate::agent::query::stored_fields;
@@ -116,6 +116,32 @@ fn renumbered(text: &str, new: usize) -> Option<String> {
     let (head, digits) = text.split_at(at);
     let number: usize = digits.parse().ok().filter(|_| digits.len() >= 3)?;
     Some(format!("{head}{new}{:02}", number % 100))
+}
+
+/// The name of a storey with a number in it: `Floor 2`, `2. kat`.
+struct Counted {
+    before: String,
+    number: u32,
+    after: String,
+}
+
+impl Counted {
+    fn of(name: &str) -> Option<Self> {
+        let from = name.find(|c: char| c.is_ascii_digit())?;
+        let digits = &name[from..];
+        let to = digits
+            .find(|c: char| !c.is_ascii_digit())
+            .unwrap_or(digits.len());
+        Some(Self {
+            before: name[..from].to_owned(),
+            number: digits[..to].parse().ok()?,
+            after: digits[to..].to_owned(),
+        })
+    }
+
+    fn with(&self, number: u32) -> String {
+        format!("{}{number}{}", self.before, self.after)
+    }
 }
 
 /// The hundreds of the number in `text`.
@@ -344,9 +370,15 @@ impl Toolbox<'_> {
     ) -> (Vec<ObjectId>, Vec<ObjectId>) {
         let snapshot = self.workspace.snapshot();
         let stairs = spatial::children(&snapshot, types::STAIR, stairs_of);
-        let spaces: Vec<(P, P)> = stairs
+        // Along the stair itself, which may stand at an angle.
+        let spaces: Vec<(P, P, P)> = stairs
             .iter()
-            .filter_map(|s| Some(bounds(&stair::Placed::of(&snapshot, s)?.outline())))
+            .filter_map(|s| {
+                let outline = stair::Placed::of(&snapshot, s)?.outline();
+                let u = axis(&outline);
+                let (low, high) = bounds(&outline.iter().map(|p| local(*p, u)).collect::<Vec<_>>());
+                Some((u, low, high))
+            })
             .collect();
         let guards = spatial::children(&snapshot, types::RAILING, guards_of)
             .iter()
@@ -354,11 +386,10 @@ impl Toolbox<'_> {
                 railing::Railing::from_values(&r.values).is_some_and(|r| {
                     r.host.is_none()
                         && !r.path.is_empty()
-                        && spaces.iter().any(|(low, high)| {
+                        && spaces.iter().any(|(u, low, high)| {
                             r.path.iter().all(|p| {
-                                (0..2).all(|i| {
-                                    p.point[i] > low[i] - 0.3 && p.point[i] < high[i] + 0.3
-                                })
+                                let p = local([p.point[0], p.point[1]], *u);
+                                (0..2).all(|i| p[i] > low[i] - 0.3 && p[i] < high[i] + 0.3)
                             })
                         })
                 })
@@ -699,28 +730,35 @@ impl Toolbox<'_> {
     /// Where the storeys above are numbered ("Floor 2", "Floor 3"), they count on by one, and the
     /// name that is free then is that of the new storey.
     fn number_storeys(&mut self, stack: &[Floor], under: usize) -> Option<String> {
-        let split = |name: &str| -> Option<(String, u32)> {
-            let (word, number) = name.rsplit_once(' ')?;
-            Some((word.to_owned(), number.parse().ok()?))
-        };
-        let numbered: Vec<(&Floor, String, u32)> = stack[under + 1..]
+        let numbered: Vec<(&Floor, Counted)> = stack[under + 1..]
             .iter()
-            .filter_map(|f| split(&f.name).map(|(w, n)| (f, w, n)))
+            .filter_map(|f| Some((f, Counted::of(&f.name)?)))
             .collect();
-        let Some((_, word, first)) = numbered.first() else {
-            let (word, n) = split(&stack[under].name)?;
-            let name = format!("{word} {}", n + 1);
+        let Some((_, first)) = numbered.first() else {
+            let last = &stack[under].name;
+            let name = match Counted::of(last) {
+                Some(count) => count.with(count.number + 1),
+                // The ground floor has no number; the storeys above it count from one.
+                None if under == 0 && self.turkish() => {
+                    let word = last.rsplit(' ').next().filter(|w| *w == "Kat");
+                    format!("1. {}", word.unwrap_or("kat"))
+                }
+                None if under == 0 => "Floor 1".to_owned(),
+                None => return None,
+            };
             return stack.iter().all(|f| f.name != name).then_some(name);
         };
-        let (word, first) = (word.clone(), *first);
-        if !numbered.iter().all(|(_, w, _)| *w == word) {
+        if !numbered
+            .iter()
+            .all(|(_, c)| (&c.before, &c.after) == (&first.before, &first.after))
+        {
             return None;
         }
-        for (floor, _, n) in numbered.iter().rev() {
-            self.rename_storey(floor.id, floor.level, &format!("{word} {}", n + 1))
+        for (floor, count) in numbered.iter().rev() {
+            self.rename_storey(floor.id, floor.level, &count.with(count.number + 1))
                 .ok()?;
         }
-        Some(format!("{word} {first}"))
+        Some(first.with(first.number))
     }
 
     pub(super) fn remove_storey(&mut self, input: &Value) -> Answer {

@@ -196,6 +196,11 @@ fn without_a_provider_common_requests_are_read_by_rules() {
     let answer = report["outcome"]["answer"].as_str().unwrap();
     assert!(answer.contains("düz"), "{answer}");
 
-    assert_eq!(ask("hayatın anlamı ne", &[]).0, Exit::Usage);
+    // Nothing to do with the project: a kind answer, not an error.
+    let (exit, report) = ask("bana bir şiir yaz", &["--apply"]);
+    assert_eq!(exit, Exit::Success, "{report}");
+    assert!(report["applied"].is_null(), "{report}");
+    let answer = report["outcome"]["answer"].as_str().unwrap();
+    assert!(answer.contains("mutfağı 3 metrekare büyüt"), "{answer}");
     std::fs::remove_dir_all(&dir).unwrap();
 }

@@ -166,7 +166,7 @@ fn corridor(
     let depth = yb + DEPTH;
     let core_x = floor.west_widths.iter().sum::<Mm>();
     let second_x = floor.length - second;
-    let storeys = (0..count)
+    let storeys: Vec<StoreyPlan> = (0..count)
         .map(|k| {
             let mut s = StoreyPlan {
                 name: names::storey(brief, k),
@@ -198,6 +198,8 @@ fn corridor(
         grid_x.push(x);
     }
     grid_x.push(floor.length - GRID);
+    let shafts = core.riser(&north(core_x)).into_iter();
+    let shafts = shafts.chain(crate::core::air(&storeys)).collect();
     Ok(BuildingPlan {
         name: brief.name.clone(),
         origin: [0, 0],
@@ -205,7 +207,7 @@ fn corridor(
         storeys,
         stairs,
         elevators: core.elevators(&north(core_x)),
-        shafts: core.riser(&north(core_x)).into_iter().collect(),
+        shafts,
         roof: brief.roof,
         shape: Shape::Bar,
         court: None,
@@ -217,7 +219,13 @@ fn corridor(
 
 fn core(brief: &FullBrief, rules: &Rules) -> Core {
     let width = rules.mm("stair.min_width.residential").max(1200);
-    Core::new(brief, rules, width, 900, elevators(brief, rules))
+    let storeys = usize::try_from(brief.storeys).unwrap_or(1);
+    Core::new(brief, rules, width, 900, elevators(brief, rules)).guarded(
+        brief,
+        rules,
+        storeys,
+        (DEPTH, false),
+    )
 }
 
 fn corridor_width(rules: &Rules) -> Mm {
@@ -547,6 +555,8 @@ fn built(
         lines.sort_unstable();
         lines
     };
+    let shafts = core.riser(&floors.core).into_iter();
+    let shafts = shafts.chain(crate::core::air(&storeys)).collect();
     BuildingPlan {
         name: brief.name.clone(),
         origin: [0, 0],
@@ -557,7 +567,7 @@ fn built(
             .flat_map(|axes| core.stairs(count, axes, DEPTH))
             .collect(),
         elevators: core.elevators(&floors.core),
-        shafts: core.riser(&floors.core).into_iter().collect(),
+        shafts,
         roof: brief.roof,
         shape,
         court: floors.wings.court,

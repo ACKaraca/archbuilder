@@ -205,6 +205,13 @@ impl Clause {
             if *act == Act::Delete && self.turkish && !self.measures.is_empty() {
                 return Some(Act::Make);
             }
+            // "adını Ofis koy" gives a name.
+            let named = |i: &Item| {
+                i.is(Lex::Thing(Thing::Name)) && matches!(&*plain(&i.text), "adini" | "ismini")
+            };
+            if *act == Act::Add && self.turkish && self.items.iter().any(named) {
+                return Some(Act::Rename);
+            }
             // "pencereye 10 cm ekle" makes it larger.
             let onto = |(t, c): &(Thing, Case)| c.to && matches!(t, Thing::Window | Thing::Door);
             if *act == Act::Add && self.things.iter().any(onto) && !self.measures.is_empty() {
@@ -218,13 +225,25 @@ impl Clause {
         if self.ask.is_some() || self.dos.contains(&Act::List) {
             return None;
         }
-        // "kitchen 20 m²" says enough.
-        let sized = !self.measures.is_empty() && self.has_target();
-        self.adjectives
-            .first()
+        // "the kitchen is narrow" says how it is, "wider" how it should be.
+        let wished = self.wished().then(|| self.adjectives.first()).flatten();
+        // "kitchen 20 m²" says enough, unless a word that was not understood could be the verb.
+        let verb = |w: &String| w.chars().any(char::is_alphanumeric);
+        let sized =
+            !self.measures.is_empty() && self.has_target() && !self.unknown.iter().any(verb);
+        wished
             .or_else(|| self.dos.iter().find(|a| **a == Act::Make))
             .copied()
             .or(sized.then_some(Act::Make))
+    }
+
+    /// Whether an adjective is a wish; in Turkish the bare word also says how a thing is.
+    fn wished(&self) -> bool {
+        !self.adjectives.is_empty()
+            && (!self.turkish
+                || self.has(Lex::More)
+                || !self.measures.is_empty()
+                || !self.dos.is_empty())
     }
 
     /// Whether it asks something and changes nothing.
@@ -356,9 +375,7 @@ impl Clause {
     }
 
     fn has_act(&self) -> bool {
-        !self.dos.is_empty()
-            || self.ask.is_some()
-            || (!self.adjectives.is_empty() && self.has_target())
+        !self.dos.is_empty() || self.ask.is_some() || (self.wished() && self.has_target())
     }
 
     pub(super) fn text(&self) -> String {
@@ -367,6 +384,8 @@ impl Clause {
             .map(|i| i.text.as_str())
             .collect::<Vec<_>>()
             .join(" ")
+            .trim_matches([' ', ',', ';', '.'])
+            .to_owned()
     }
 }
 
@@ -428,7 +447,36 @@ fn split(items: &[Item], turkish: bool, names: &Names) -> Vec<Vec<Item>> {
         let mut joined: Vec<(Vec<Item>, bool)> = Vec::new();
         for part in parts {
             let act = acts(&part);
+            // "ekler misin lütfen": what is left of a request says nothing by itself.
+            if part.iter().all(|i| i.is(Lex::Filler))
+                && let Some((last, _)) = joined.last_mut()
+            {
+                last.extend(part);
+                continue;
+            }
+            // "mutfak biraz dar, 2 metrekare büyüt": how it is now is no part of the request.
+            if turkish
+                && act
+                && let Some((last, false)) = joined.last_mut()
+            {
+                let state = |i: &Item| matches!(i.mean, Mean::Lex(Lex::As(_)));
+                if last.iter().any(state) && clause(last, turkish, names).has_target() {
+                    last.retain(|i| !state(i));
+                }
+            }
+            // "ekle, 3 metre genişliğinde olsun" says how large the new one is.
+            let detail = act
+                && matches!(joined.last(), Some((last, true)) if {
+                    let last = clause(last, turkish, names);
+                    let part = clause(&part, turkish, names);
+                    last.act() == Some(Act::Add)
+                        && (!last.openings().is_empty() || last.thing(Thing::Balcony))
+                        && part.act() == Some(Act::Make)
+                        && !part.has_target()
+                        && !part.measures.is_empty()
+                });
             match joined.last_mut() {
+                Some((last, true)) if detail => last.extend(part),
                 Some((last, whole)) if !*whole || (!turkish && !act) => {
                     last.extend(part);
                     *whole |= act;
@@ -436,8 +484,14 @@ fn split(items: &[Item], turkish: bool, names: &Names) -> Vec<Vec<Item>> {
                 _ => joined.push((part, act)),
             }
         }
-        // What is left over at the end shares the verb before it.
-        if let [.., (_, true), (_, false)] = joined.as_slice()
+        // What is left over at the end shares the verb before it,
+        // unless a word that was not understood may be its own.
+        let strange = |part: &[Item]| {
+            let part = clause(part, turkish, names);
+            turkish && !part.unknown.is_empty() && !part.has(Lex::Except)
+        };
+        if let [.., (_, true), (rest, false)] = joined.as_slice()
+            && !strange(rest)
             && let Some((rest, _)) = joined.pop()
             && let Some((last, _)) = joined.last_mut()
         {
@@ -599,6 +653,14 @@ impl Scan<'_> {
             }
             Lex::Thing(thing) => return self.take_thing(at, thing),
             Lex::To | Lex::By | Lex::From => self.before = Some(lex),
+            // "yarım metre", "half a meter"
+            Lex::Half if self.half_unit(at).is_some() => {
+                if let Some((count, unit)) = self.half_unit(at) {
+                    let item = &self.items[at + count - 1];
+                    self.measure(0.5, Some(unit), item.case, &item.text);
+                    return count;
+                }
+            }
             // "%20"
             Lex::Unit(Unit::Percent) => {
                 if let Some(Mean::Number(value)) = self.items.get(at + 1).map(|i| &i.mean) {
@@ -616,6 +678,15 @@ impl Scan<'_> {
             other => self.out.flags.push(other),
         }
         1
+    }
+
+    /// The unit half of which is meant at `at`, and how many items say that.
+    fn half_unit(&self, at: usize) -> Option<(usize, Unit)> {
+        let next = 1 + usize::from(self.lex(at + 1) == Some(Lex::Filler));
+        match self.lex(at + next) {
+            Some(Lex::Unit(unit)) => Some((next + 1, unit)),
+            _ => None,
+        }
     }
 
     /// `1,5 m geniş` is a width; `daha geniş` is a wish.
