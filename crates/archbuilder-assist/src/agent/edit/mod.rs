@@ -9,7 +9,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use arc_base::ObjectId;
 use arc_command::Invocation;
 use arc_doc::Snapshot;
-use archbuilder_model::{room, spatial, types};
+use archbuilder_model::plan::DISCIPLINE_VIEW;
+use archbuilder_model::{room, spatial, types, view_settings};
 use serde::Serialize;
 use serde_json::{Map, Value, json};
 
@@ -96,6 +97,23 @@ fn label(room: &room::Room) -> String {
         Some(number) => format!("{} {number}", room.name),
         None => room.name.clone(),
     }
+}
+
+/// The rooms no door leads to from inside the building, on storeys with more than one room.
+fn shut(snapshot: &Snapshot, storeys: &BTreeSet<ObjectId>) -> BTreeMap<ObjectId, String> {
+    let mut out = BTreeMap::new();
+    for storey in storeys {
+        let layout = Layout::read(snapshot, *storey);
+        for (at, region) in layout.regions.iter().enumerate() {
+            if let Some(room) = &region.room
+                && layout.regions.len() > 1
+                && !layout.joined(at)
+            {
+                out.insert(room.id, room.label.clone());
+            }
+        }
+    }
+    out
 }
 
 /// The enclosed rooms of the document by identifier.
@@ -213,6 +231,7 @@ impl Toolbox<'_> {
         let mut old = sizes(&base);
         let mut answer = self.attempt(|t| {
             let mut answer = work(t)?;
+            t.hide_new(&base)?;
             let dropped = t.drop_orphans(&base);
             if dropped > 0 {
                 answer.insert(
@@ -255,6 +274,16 @@ impl Toolbox<'_> {
         if !small.is_empty() {
             answer.insert("below_the_usual_minimum".into(), json!(small));
         }
+        let storeys: BTreeSet<ObjectId> = old.values().map(|s| s.storey).collect();
+        let before = shut(&base, &storeys);
+        let closed: Vec<String> = shut(&after, &storeys)
+            .into_iter()
+            .filter(|(id, _)| !before.contains_key(id))
+            .map(|(_, label)| label)
+            .collect();
+        if !closed.is_empty() {
+            answer.insert("rooms_without_a_door_now".into(), json!(closed));
+        }
         let found = problems(&base, &after);
         if found["new"].as_u64().unwrap_or(0) > 0 {
             answer.insert("new_warnings".into(), new_problems(&found, false));
@@ -264,6 +293,29 @@ impl Toolbox<'_> {
             json!(self.workspace.calls.len().saturating_sub(calls)),
         );
         Ok(Value::Object(answer))
+    }
+
+    /// Keeps new furniture out of the structural and services plans, as the old is.
+    fn hide_new(&mut self, base: &Snapshot) -> Result<(), String> {
+        let now = self.workspace.snapshot();
+        for view in spatial::objects(&now, types::PLAN_VIEW) {
+            let Some(storey) = view.header.owner else {
+                continue;
+            };
+            if view_settings::of_view(&now, view.id, DISCIPLINE_VIEW).is_none() {
+                continue;
+            }
+            let new: Vec<ObjectId> = spatial::children(&now, types::COMPONENT, storey)
+                .iter()
+                .map(|o| o.id)
+                .filter(|id| spatial::get(base, *id).is_none())
+                .collect();
+            if !new.is_empty() {
+                let params = json!({ "view": view.id.to_string(), "objects": ids(&new) });
+                self.act("archbuilder.view.hide_elements", params)?;
+            }
+        }
+        Ok(())
     }
 
     /// The rooms whose size changed, and those that are now smaller than the rule set wants.

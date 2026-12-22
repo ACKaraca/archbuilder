@@ -315,33 +315,12 @@ impl Toolbox<'_> {
             .map(|(l, k)| &layouts[*l].hosted[*k])
             .collect();
         self.erase(gone.iter().map(|h| h.id).collect())?;
-        let mut closed = Vec::new();
-        for (at, layout) in layouts.iter().enumerate() {
-            if !targets.iter().any(|(l, _)| *l == at) {
-                continue;
-            }
-            for region in layout.regions.iter().filter(|r| r.room.is_some()) {
-                let doors: Vec<ObjectId> = region
-                    .edges
-                    .iter()
-                    .flat_map(|e| layout.along(e, (0.0, e.length())))
-                    .filter(|h| h.kind != "window")
-                    .map(|h| h.id)
-                    .collect();
-                if !doors.is_empty() && doors.iter().all(|d| gone.iter().any(|h| h.id == *d)) {
-                    closed.push(region.label());
-                }
-            }
-        }
         let mut answer = Map::new();
         let names: Vec<&str> = gone.iter().take(LISTED).map(|h| h.name.as_str()).collect();
         answer.insert(
             "done".into(),
             json!(format!("{} removed: {}", gone.len(), names.join(", "))),
         );
-        if !closed.is_empty() {
-            answer.insert("rooms_without_a_door_now".into(), json!(closed));
-        }
         Ok(answer)
     }
 

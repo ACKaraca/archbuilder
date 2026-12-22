@@ -61,6 +61,18 @@ unit = "m"
 source = "project default"
 verified = false
 
+[values."room.office.min_area"]
+value = 6.0
+unit = "m2"
+source = "project default"
+verified = false
+
+[values."room.office.min_width"]
+value = 2.0
+unit = "m"
+source = "project default"
+verified = false
+
 [values."hall.min_width"]
 value = 1.2
 unit = "m"

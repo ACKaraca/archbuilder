@@ -11,6 +11,9 @@ use archbuilder_model::{room, separation, spatial, types};
 use schemars::JsonSchema;
 use serde::Deserialize;
 
+use super::uses;
+use crate::plan::Use;
+
 /// A point or a vector in meters.
 pub(super) type P = [f64; 2];
 
@@ -383,6 +386,41 @@ impl Layout {
         self.walls
             .get(&id)
             .map_or_else(|| "a room separation line".to_owned(), |(n, _)| n.clone())
+    }
+
+    /// Whether a door, an opening or a separation line leads from the region to another one.
+    pub(super) fn joined(&self, at: usize) -> bool {
+        self.regions[at].edges.iter().any(|e| {
+            let mut inner = self
+                .across(at, e)
+                .into_iter()
+                .filter(|a| a.region.is_some());
+            if self.walls.contains_key(&e.wall) {
+                inner.any(|a| self.along(e, a.span).iter().any(|h| h.kind != "window"))
+            } else {
+                inner.next().is_some()
+            }
+        })
+    }
+
+    /// The halls and corridors beside a region.
+    pub(super) fn halls(&self, at: usize) -> Vec<usize> {
+        let mut out: Vec<usize> = self.regions[at]
+            .edges
+            .iter()
+            .flat_map(|e| self.across(at, e))
+            .filter_map(|a| a.region)
+            .filter(|j| {
+                let room = self.regions[*j].room.as_ref();
+                matches!(
+                    room.and_then(|r| uses::of_name(&r.name)),
+                    Some(Use::Hall | Use::Corridor | Use::Lobby)
+                )
+            })
+            .collect();
+        out.sort_unstable();
+        out.dedup();
+        out
     }
 
     /// What is on the other side of an edge of the region `at`, in order.
