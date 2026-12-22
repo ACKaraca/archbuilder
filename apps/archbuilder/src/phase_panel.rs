@@ -6,10 +6,14 @@ use arc_app::shell::{Action, Panel, PanelContext};
 use arc_base::ObjectId;
 use arc_ui::egui::{self, Ui};
 use arc_ui::{Intent, Localize};
+use archbuilder_commands::options::{
+    ACCEPT, ASSIGN, CREATE, DELETE as OPTION_DELETE, EDIT, MAKE_PRIMARY, SET_CREATE, SHOW,
+};
 use archbuilder_commands::phase::{
     ELEMENT_DEMOLISH, ELEMENT_SET_PHASE, PHASE_CREATE, PHASE_DELETE, PHASE_SET, PHASE_SET_CURRENT,
     VIEW_SET_PHASE,
 };
+use archbuilder_model::design_option;
 use archbuilder_model::phase::{self, FILTER_KEY, PHASE_KEY, PhaseFilter};
 use archbuilder_model::{spatial, view_settings};
 
@@ -78,6 +82,107 @@ const FILTERS: [Message; 5] = [
     },
 ];
 
+const OPTIONS: Message = Message {
+    message_id: "ab-options-title",
+};
+const NEW_SET: Message = Message {
+    message_id: "ab-options-new-set",
+};
+const NEW_OPTION: Message = Message {
+    message_id: "ab-options-new",
+};
+const EDIT_OPTION: Message = Message {
+    message_id: "ab-options-edit",
+};
+const MAIN_MODEL: Message = Message {
+    message_id: "ab-options-main",
+};
+const PRIMARY: Message = Message {
+    message_id: "ab-options-primary",
+};
+const SET_PRIMARY: Message = Message {
+    message_id: "ab-options-make-primary",
+};
+const MOVE_HERE: Message = Message {
+    message_id: "ab-options-move-here",
+};
+const ACCEPT_PRIMARY: Message = Message {
+    message_id: "ab-options-accept",
+};
+
+/// The design options: per set its alternatives, the shown one chosen, and where new elements go.
+fn options(
+    ui: &mut Ui,
+    snapshot: &arc_doc::Snapshot,
+    localize: &dyn Localize,
+    run: &mut Vec<Intent>,
+) {
+    ui.separator();
+    ui.horizontal(|ui| {
+        ui.label(say(localize, &OPTIONS));
+        if ui.button(say(localize, &NEW_SET)).clicked() {
+            run.push(Intent::new(SET_CREATE));
+        }
+    });
+    let sets = design_option::sets(snapshot);
+    if sets.is_empty() {
+        return;
+    }
+    let editing = design_option::editing(snapshot);
+    if ui
+        .radio(editing.is_none(), say(localize, &MAIN_MODEL))
+        .clicked()
+    {
+        run.push(Intent::new(EDIT));
+    }
+    let name = |o: &arc_doc::Object| {
+        archbuilder_model::types::text(&o.values, 0)
+            .unwrap_or_default()
+            .to_owned()
+    };
+    for set in &sets {
+        let id = set.id.to_string();
+        let shown = design_option::shown(snapshot, set);
+        ui.horizontal(|ui| {
+            ui.strong(name(set));
+            if ui.button(say(localize, &NEW_OPTION)).clicked() {
+                run.push(Intent::new(CREATE).with("set", id.clone()));
+            }
+            if ui.button(say(localize, &ACCEPT_PRIMARY)).clicked() {
+                run.push(Intent::new(ACCEPT).with("set", id.clone()));
+            }
+        });
+        for option in design_option::of_set(snapshot, set.id) {
+            let oid = option.id.to_string();
+            ui.horizontal(|ui| {
+                if ui
+                    .selectable_label(shown == Some(option.id), name(&option))
+                    .clicked()
+                {
+                    run.push(Intent::new(SHOW).with("option", oid.clone()));
+                }
+                let edited = editing == Some(option.id);
+                if ui.radio(edited, say(localize, &EDIT_OPTION)).clicked() {
+                    run.push(Intent::new(EDIT).with("option", oid.clone()));
+                }
+                if ui.small_button(say(localize, &MOVE_HERE)).clicked() {
+                    run.push(Intent::new(ASSIGN).with("option", oid.clone()));
+                }
+                if design_option::is_primary(&option) {
+                    ui.weak(say(localize, &PRIMARY));
+                } else {
+                    if ui.small_button(say(localize, &SET_PRIMARY)).clicked() {
+                        run.push(Intent::new(MAKE_PRIMARY).with("option", oid.clone()));
+                    }
+                    if ui.small_button(say(localize, &DELETE)).clicked() {
+                        run.push(Intent::new(OPTION_DELETE).with("option", oid.clone()));
+                    }
+                }
+            });
+        }
+    }
+}
+
 fn say(localize: &dyn Localize, message: &Message) -> String {
     localize
         .message(message.message_id, &[])
@@ -108,6 +213,8 @@ impl Panel for PhasePanel {
             if ui.button(say(localize, &START)).clicked() {
                 cx.actions.push(Action::Intent(Intent::new(PHASE_CREATE)));
             }
+            options(ui, &snapshot, localize, &mut run);
+            cx.actions.extend(run.into_iter().map(Action::Intent));
             return;
         }
         let current = phase::current(&snapshot);
@@ -246,6 +353,7 @@ impl Panel for PhasePanel {
                         run.push(Intent::new(ELEMENT_SET_PHASE).with("keep", true));
                     }
                 });
+                options(ui, &snapshot, localize, &mut run);
             });
         cx.actions.extend(run.into_iter().map(Action::Intent));
     }

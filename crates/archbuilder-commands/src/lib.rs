@@ -62,6 +62,7 @@ pub mod material;
 pub mod model_view;
 pub mod modify;
 pub mod opening;
+pub mod options;
 pub mod parameter;
 pub mod phase;
 pub mod points;
@@ -225,6 +226,7 @@ pub fn registry() -> Result<Registry> {
     detail::register(&mut registry)?;
     revision::register(&mut registry)?;
     phase::register(&mut registry)?;
+    options::register(&mut registry)?;
     site::register(&mut registry)?;
     annotation::register(&mut registry)?;
     model_view::register(&mut registry)?;

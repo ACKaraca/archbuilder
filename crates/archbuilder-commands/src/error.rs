@@ -127,6 +127,12 @@ pub mod codes {
         category: Category::Conflict,
         message_id: "ab-cmd-last-storey",
     };
+    /// A storey is given the elevation of another storey of its building.
+    pub const STOREY_ELEVATION_TAKEN: ErrorCode = ErrorCode {
+        code: "ab.cmd.storey_elevation_taken",
+        category: Category::Conflict,
+        message_id: "ab-cmd-storey-elevation-taken",
+    };
     /// A storey that walls stand on is deleted. The walls are not deleted with it.
     pub const STOREY_HAS_WALLS: ErrorCode = ErrorCode {
         code: "ab.cmd.storey_has_walls",
@@ -235,6 +241,12 @@ pub mod codes {
         code: "ab.cmd.mirror_axis",
         category: Category::InvalidInput,
         message_id: "ab-cmd-mirror-axis",
+    };
+    /// The primary option of a set cannot be deleted.
+    pub const OPTION_PRIMARY: ErrorCode = ErrorCode {
+        code: "ab.option.primary",
+        category: Category::InvalidInput,
+        message_id: "ab-option-primary",
     };
     /// A foreign element (an imported shape) cannot be mirrored: nothing is changed.
     pub const FOREIGN_MIRROR: ErrorCode = ErrorCode {

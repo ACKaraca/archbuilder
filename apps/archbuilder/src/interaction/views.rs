@@ -207,6 +207,8 @@ impl WallInteraction {
         }
         let mut hidden = drawings(snapshot);
         hidden.extend(settings.hidden.iter().copied());
+        // The alternatives the model does not show.
+        hidden.extend(archbuilder_model::design_option::hidden_elements(snapshot));
         let record = spatial::get(snapshot, view);
         for key in ELEMENTS {
             hidden.extend(

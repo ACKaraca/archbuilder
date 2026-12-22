@@ -63,6 +63,7 @@ pub mod coordinates;
 pub mod crop;
 pub mod curtain;
 pub mod datum;
+pub mod design_option;
 pub mod dormer;
 pub mod drawing;
 pub mod element_type;

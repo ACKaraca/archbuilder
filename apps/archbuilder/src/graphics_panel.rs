@@ -86,6 +86,18 @@ const TEMPLATE_NEW: Message = Message {
 const TEMPLATE_DELETE: Message = Message {
     message_id: "ab-graphics-template-delete",
 };
+const EXTRAS: Message = Message {
+    message_id: "ab-graphics-extras",
+};
+const EXTRA_ROOMS: Message = Message {
+    message_id: "ab-graphics-extra-rooms",
+};
+const EXTRA_GRIDS: Message = Message {
+    message_id: "ab-graphics-extra-grids",
+};
+const EXTRA_LEVELS: Message = Message {
+    message_id: "ab-graphics-extra-levels",
+};
 const CONTROLLED: Message = Message {
     message_id: "ab-graphics-controlled",
 };
@@ -586,13 +598,39 @@ fn parts(
     });
 }
 
+/// The boxes for what a 3D view draws beside the elements. They belong to the tab, not to the
+/// document.
+fn extras(ui: &mut Ui, localize: &dyn Localize, tab: arc_app::application::TabId) {
+    let before = crate::plan_state::extras(tab);
+    let mut now = before;
+    ui.horizontal_wrapped(|ui| {
+        ui.strong(say(localize, EXTRAS.message_id));
+        ui.checkbox(&mut now.rooms, say(localize, EXTRA_ROOMS.message_id));
+        ui.checkbox(&mut now.grids, say(localize, EXTRA_GRIDS.message_id));
+        ui.checkbox(&mut now.levels, say(localize, EXTRA_LEVELS.message_id));
+    });
+    if now != before {
+        crate::plan_state::set_extras(tab, now);
+        ui.ctx().request_repaint();
+    }
+}
+
 impl Panel for GraphicsPanel {
     fn show(&mut self, ui: &mut Ui, cx: &mut PanelContext<'_>) {
         let Some(tab) = cx.tab.and_then(|t| cx.app.tab(t).ok()) else {
             return;
         };
         let snapshot = tab.document().snapshot();
-        let Some(view) = open_view(cx, &snapshot) else {
+        let view = open_view(cx, &snapshot);
+        if let Some(tab) = cx.tab
+            && view.as_ref().is_none_or(|v| {
+                archbuilder_model::model_view::settings(&snapshot, v.id)
+                    .is_some_and(|s| !s.is_drawing())
+            })
+        {
+            extras(ui, cx.localize, tab);
+        }
+        let Some(view) = view else {
             ui.label(say(cx.localize, NO_VIEW.message_id));
             return;
         };
