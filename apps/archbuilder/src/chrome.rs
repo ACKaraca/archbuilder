@@ -219,6 +219,17 @@ fn services_tab() -> CommandTab {
                     ),
                     icon_button(
                         Message {
+                            message_id: "ab-tool-loads",
+                        },
+                        Some(Message {
+                            message_id: "ab-tool-loads-hint",
+                        }),
+                        archbuilder_commands::loads::SPACE_LOADS,
+                        "system",
+                        ButtonSize::Large,
+                    ),
+                    icon_button(
+                        Message {
                             message_id: "ab-tool-system-check",
                         },
                         Some(Message {

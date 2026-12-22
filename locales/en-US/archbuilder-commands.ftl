@@ -899,3 +899,7 @@ ab-cmd-system-size-label = Size systems
 ab-cmd-system-size-description = Gives ducts and pipes the size their flow asks for.
 ab-cmd-circuit-size-label = Size circuit
 ab-cmd-circuit-size-description = Chooses the breaker and conductor of a circuit from its load and voltage drop.
+ab-cmd-space-set-label = Room use
+ab-cmd-space-set-description = Sets the zone, people, gains and temperatures of rooms.
+ab-cmd-space-loads-label = Heating and cooling loads
+ab-cmd-space-loads-description = Lists the steady heating and cooling load of every room and zone.

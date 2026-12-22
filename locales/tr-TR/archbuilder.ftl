@@ -1336,3 +1336,6 @@ ab-tool-circuit-hint = Bir pano ve cihazlar seçip devrelerini oluşturun.
 ab-tool-system-size = Boyutlandır
 ab-tool-system-size-hint = Kanal ve boruları uç elemanların debilerine göre boyutlandırır.
 ab-systems-sized = Boyutlandırılan hat: {$runs}, değişen: {$changed}.
+ab-tool-loads = Yükler
+ab-tool-loads-hint = Mahallerin ısıtma ve soğutma yükü.
+ab-loads-said = Mahal: {$rooms}. Isıtma {$heating} W, soğutma {$cooling} W.

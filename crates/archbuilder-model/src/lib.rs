@@ -82,6 +82,7 @@ pub mod insert;
 pub mod join;
 pub mod layered;
 pub mod link;
+pub mod loads;
 pub mod material;
 pub mod mep_calc;
 pub mod model_view;

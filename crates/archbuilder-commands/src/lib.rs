@@ -55,6 +55,7 @@ pub mod foundation;
 pub mod graphics;
 pub mod group;
 pub mod insert;
+pub mod loads;
 pub mod material;
 pub mod model_view;
 pub mod modify;
@@ -202,6 +203,7 @@ pub fn registry() -> Result<Registry> {
     run::register(&mut registry)?;
     circuit::register(&mut registry)?;
     sizing::register(&mut registry)?;
+    loads::register(&mut registry)?;
     circulation::register(&mut registry)?;
     roof::register(&mut registry)?;
     roof_extrusion::register(&mut registry)?;

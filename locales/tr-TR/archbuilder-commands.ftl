@@ -898,3 +898,7 @@ ab-cmd-system-size-label = Sistemleri boyutlandır
 ab-cmd-system-size-description = Kanal ve borulara debilerinin gerektirdiği boyutu verir.
 ab-cmd-circuit-size-label = Devreyi boyutlandır
 ab-cmd-circuit-size-description = Bir devrenin sigortasını ve kesitini yüke ve gerilim düşümüne göre seçer.
+ab-cmd-space-set-label = Mahal kullanımı
+ab-cmd-space-set-description = Mahallerin bölgesini, kişi sayısını, iç kazançlarını ve sıcaklıklarını ayarlar.
+ab-cmd-space-loads-label = Isıtma ve soğutma yükleri
+ab-cmd-space-loads-description = Her mahal ve bölgenin ısıtma ve soğutma yükünü listeler.

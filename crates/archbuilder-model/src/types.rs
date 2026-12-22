@@ -221,6 +221,8 @@ pub const FOREIGN_ELEMENT: &str = "archbuilder.foreign_element";
 pub const RUN: &str = "archbuilder.run";
 /// The type key of a run type: the material and roughness of runs; owned by the project.
 pub const RUN_TYPE: &str = "archbuilder.run_type";
+/// The type key of the use data of a room; owned by the project.
+pub const SPACE: &str = "archbuilder.space";
 /// The type key of an electrical circuit; owned by the project.
 pub const CIRCUIT: &str = "archbuilder.circuit";
 /// The type key of a building services system; owned by the project.
@@ -356,7 +358,8 @@ pub fn is_storey_element(key: &str) -> bool {
 }
 
 /// Every type key of the model, from the root down.
-pub const KEYS: [&str; 72] = [
+pub const KEYS: [&str; 73] = [
+    SPACE,
     LINK,
     CIRCUIT,
     FOUNDATION,
@@ -2332,6 +2335,7 @@ pub fn register(registry: &mut TypeRegistry) -> Result<()> {
         (RUN_TYPE, run_type_fields()),
         (SYSTEM, system_fields()),
         (CIRCUIT, circuit_fields()),
+        (SPACE, space_fields()),
         (SELECTION_SET, selection_set_fields()),
         (PHASE, phase_fields()),
         (SCHEDULE, crate::schedule::fields()),
@@ -4297,6 +4301,62 @@ fn run_type_fields() -> Vec<FieldDecl> {
             .with_bound(real((0.5, 10.0)))
             .in_aspect("geometry"),
     ]
+}
+
+fn space_fields() -> Vec<FieldDecl> {
+    let mut room = reference_to(ROOM);
+    room.rule.on_delete = OnDelete::Clear;
+    room.rule.cardinality = Cardinality::Optional;
+    let number = |name: &str, range: (f64, f64), default: f64| {
+        FieldDecl::new(name, ValueType::F64)
+            .with_default(Value::F64(default))
+            .with_bound(real(range))
+            .in_aspect("data")
+    };
+    vec![
+        FieldDecl::new("room", ValueType::Reference(room))
+            .optional()
+            .in_aspect("identity"),
+        FieldDecl::new("zone", ValueType::String)
+            .optional()
+            .in_aspect("data"),
+        FieldDecl::new("people", ValueType::I64)
+            .optional()
+            .in_aspect("data"),
+        number("lighting", space::GAIN_RANGE, 8.0),
+        number("equipment", space::GAIN_RANGE, 10.0),
+        number("heating", space::TEMPERATURE_RANGE, 20.0),
+        number("cooling", space::TEMPERATURE_RANGE, 26.0),
+        number("air_changes", space::AIR_CHANGE_RANGE, 0.5),
+    ]
+}
+
+/// The field positions and ranges of a space record.
+pub mod space {
+    /// The room.
+    pub const ROOM: usize = 0;
+    /// The zone.
+    pub const ZONE: usize = 1;
+    /// The people.
+    pub const PEOPLE: usize = 2;
+    /// Lighting.
+    pub const LIGHTING: usize = 3;
+    /// Equipment.
+    pub const EQUIPMENT: usize = 4;
+    /// Winter temperature.
+    pub const HEATING: usize = 5;
+    /// Summer temperature.
+    pub const COOLING: usize = 6;
+    /// Air changes.
+    pub const AIR_CHANGES: usize = 7;
+    /// Lighting and equipment in watts per square meter.
+    pub const GAIN_RANGE: (f64, f64) = (0.0, 2000.0);
+    /// Temperatures inside.
+    pub const TEMPERATURE_RANGE: (f64, f64) = (-30.0, 60.0);
+    /// Air changes per hour.
+    pub const AIR_CHANGE_RANGE: (f64, f64) = (0.0, 100.0);
+    /// People in one room.
+    pub const PEOPLE_RANGE: (i64, i64) = (0, 100_000);
 }
 
 fn circuit_fields() -> Vec<FieldDecl> {
