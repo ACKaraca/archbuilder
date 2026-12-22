@@ -8,10 +8,11 @@ use std::collections::BTreeSet;
 use arc_base::{ObjectId, Result};
 use arc_doc::Snapshot;
 use archbuilder_model::annotation::{self, Align, Kind, Role};
+use archbuilder_model::family::loaded;
 use archbuilder_model::family::loaded::Component;
 use archbuilder_model::model_view::{ModelView, ViewKind};
-use archbuilder_model::plan::{DISCIPLINE_VIEW, SITE_VIEW};
-use archbuilder_model::run::{Domain, Run};
+use archbuilder_model::plan::{DISCIPLINE_VIEW, SITE_VIEW, outside_discipline};
+use archbuilder_model::run::Run;
 use archbuilder_model::sheet::{self, Sheet};
 use archbuilder_model::stair::Placed;
 use archbuilder_model::view::PlanView;
@@ -640,6 +641,15 @@ fn building(
             inner_dimensions(out, snapshot, storey, &view, scale);
             tags(out, snapshot, storey, &view);
         }
+        if existing.is_none_or(|v| view_settings::of_view(snapshot, v, DISCIPLINE_VIEW).is_none()) {
+            out.push(
+                Step::new(
+                    "archbuilder.view.set_setting",
+                    json!({"view": view, "key": DISCIPLINE_VIEW, "value": "architecture"}),
+                )
+                .optional(),
+            );
+        }
         if existing.is_none_or(|v| !placed(snapshot, v)) {
             plans.push(Drawing {
                 view: existing.map_or_else(
@@ -716,6 +726,22 @@ fn building(
             mark * scale,
         );
     }
+    let seen = there
+        .iter()
+        .filter(|v| view_settings::of_view(snapshot, **v, "hide.foundation").is_none())
+        .map(|v| json!(v.to_string()));
+    let new = (0..if there.is_empty() { 4 } else { 0 })
+        .map(|i| reference(format!("drawings.{}.e{i}", house.index)));
+    // What is under the ground is not part of an elevation.
+    for view in seen.chain(new) {
+        out.push(
+            Step::new(
+                "archbuilder.view.set_setting",
+                json!({"view": view, "key": "hide.foundation", "value": "true"}),
+            )
+            .optional(),
+        );
+    }
     for view in there.into_iter().filter(|v| !placed(snapshot, *v)) {
         elevations.push(drawing(json!(view.to_string()), p.width().max(p.depth())));
     }
@@ -776,6 +802,23 @@ fn schedules(out: &mut Vec<Step>, scene: &Scene<'_>, completed: &[&House], many:
         if ["rooms", "doors", "windows"].iter().any(|c| lacks(c)) {
             out.push(docs::schedule_step(t, building, lacks));
         }
+    }
+    let circuits = schedule::Category::Circuits;
+    if !there.iter().any(|s| s.category == circuits)
+        && !spatial::objects(snapshot, types::CIRCUIT).is_empty()
+    {
+        out.push(
+            Step::new(
+                "archbuilder.schedule.place_all",
+                json!({
+                    "lists": [{"category": "circuits", "name": t("Panel schedule", "Pano listesi")}],
+                    "sheet_name": t("Panel schedule", "Pano listesi"),
+                    "prefix": "E-",
+                    "first": 601,
+                }),
+            )
+            .optional(),
+        );
     }
 }
 
@@ -870,18 +913,12 @@ fn site_plan(
             .optional(),
         );
     }
-    // The grids and the furniture are not of the site.
-    let mut unwanted: Vec<String> = spatial::objects(snapshot, types::GRID)
+    // The grids are not of the site; what stands inside the buildings is left out by the rule
+    // of the view.
+    let unwanted: Vec<String> = spatial::objects(snapshot, types::GRID)
         .iter()
         .map(|g| g.id.to_string())
         .collect();
-    unwanted.extend(
-        spatial::objects(snapshot, types::COMPONENT)
-            .iter()
-            .filter_map(|o| Component::of(o))
-            .filter(|c| houses.iter().any(|h| h.print.contains(c.origin)))
-            .map(|c| c.id.to_string()),
-    );
     if !unwanted.is_empty() {
         out.push(
             Step::new(
@@ -891,7 +928,6 @@ fn site_plan(
             .optional(),
         );
     }
-    let [mx, my] = union.middle();
     let chain = f64::from(u32::try_from(scale).unwrap_or(100)) * 0.008;
     let free = |a: [f64; 2], b: [f64; 2], rotation: f64, offset: f64| {
         Step::new(
@@ -907,19 +943,27 @@ fn site_plan(
         .optional()
     };
     let up = std::f64::consts::FRAC_PI_2;
-    // From the buildings to the plot line on the four sides.
+    // From the buildings to the plot line on the four sides. The chains stand above and right of
+    // the plot, anchored on its edge: the bays and paths inside it stay clear.
     for (a, b, rotation) in [
-        ([mx, plot.y0], [mx, union.y0], up),
-        ([mx, union.y1], [mx, plot.y1], up),
-        ([plot.x0, my], [union.x0, my], 0.0),
-        ([union.x1, my], [plot.x1, my], 0.0),
+        ([plot.x1, plot.y0], [plot.x1, union.y0], up),
+        ([plot.x1, union.y1], [plot.x1, plot.y1], up),
+        ([plot.x0, plot.y1], [union.x0, plot.y1], 0.0),
+        ([union.x1, plot.y1], [plot.x1, plot.y1], 0.0),
     ] {
         if (a[0] - b[0]).hypot(a[1] - b[1]) > 0.05 {
-            out.push(free(a, b, rotation, 0.0));
+            // A positive offset is up, or left of a turned chain.
+            let offset = if rotation > 0.0 { -chain } else { chain };
+            out.push(free(a, b, rotation, offset));
         }
     }
-    // The size of the plot, outside it.
-    out.push(free([plot.x0, plot.y1], [plot.x1, plot.y1], 0.0, chain));
+    // The size of the plot: the width outside the chain above, the depth on the left.
+    out.push(free(
+        [plot.x0, plot.y1],
+        [plot.x1, plot.y1],
+        0.0,
+        2.0 * chain,
+    ));
     out.push(free([plot.x0, plot.y0], [plot.x0, plot.y1], up, chain));
     let drawing = Drawing {
         view: site,
@@ -968,17 +1012,27 @@ fn discipline_plans(
                         == Some(discipline)
             })
         };
-        // What stands alike on several storeys is drawn once.
-        let mut seen: BTreeSet<Vec<String>> = BTreeSet::new();
-        let mut drawings = Vec::new();
-        for (n, &(storey, _)) in house.storeys.iter().enumerate() {
+        // What stands alike on several storeys is drawn once, and named after all of them.
+        let mut groups: Vec<(Vec<String>, ObjectId, bool, Vec<String>)> = Vec::new();
+        for &(storey, _) in &house.storeys {
             let (arrangement, footed) = arrangement(snapshot, storey, discipline);
-            if arrangement.is_empty() || !seen.insert(arrangement) || drawn(storey) {
+            if arrangement.is_empty() {
                 continue;
             }
             let level = spatial::get(snapshot, storey)
                 .and_then(|o| types::text(&o.values, 0).map(str::to_owned))
                 .unwrap_or_default();
+            match groups.iter_mut().find(|g| g.0 == arrangement) {
+                Some(group) => group.3.push(level),
+                None => groups.push((arrangement, storey, footed, vec![level])),
+            }
+        }
+        let mut drawings = Vec::new();
+        for (n, (_, storey, footed, levels)) in groups.into_iter().enumerate() {
+            if drawn(storey) {
+                continue;
+            }
+            let level = span(&levels);
             let title = if footed {
                 t("Foundation plan", "Temel planı")
             } else {
@@ -1013,15 +1067,46 @@ fn discipline_plans(
                 )
                 .optional(),
             );
-            let hidden = not_of(snapshot, storey, discipline);
-            if !hidden.is_empty() {
+            for (field, shown) in [
+                ("show_ducts", discipline == "mechanical"),
+                ("show_pipes", discipline == "mechanical"),
+                ("show_electrical", discipline == "electrical"),
+            ] {
                 out.push(
                     Step::new(
-                        "archbuilder.view.hide_elements",
-                        json!({"view": view, "objects": hidden}),
+                        "archbuilder.view.set",
+                        json!({"view": view, "field": field, "value": shown}),
                     )
                     .optional(),
                 );
+            }
+            let paving: Vec<String> = spatial::children(snapshot, types::FLOOR, storey)
+                .iter()
+                .filter(|f| site::is_paving(snapshot, f))
+                .map(|f| f.id.to_string())
+                .collect();
+            if !paving.is_empty() {
+                out.push(
+                    Step::new(
+                        "archbuilder.view.hide_elements",
+                        json!({"view": view, "objects": paving}),
+                    )
+                    .optional(),
+                );
+            }
+            if discipline == "structure" {
+                // Columns by mark; footings by their sizes on the foundation plan, which would
+                // be unreadable with the beams too.
+                let sized = if footed { "foundations" } else { "framing" };
+                for (category, mark_only) in [("structural_columns", true), (sized, false)] {
+                    out.push(
+                        Step::new(
+                            "archbuilder.annotation.tag_all",
+                            json!({"view": view, "category": category, "mark_only": mark_only}),
+                        )
+                        .optional(),
+                    );
+                }
             }
             drawings.push(Drawing {
                 view,
@@ -1046,6 +1131,20 @@ fn discipline_plans(
     }
 }
 
+/// The names of storeys drawn once: "1.–4. kat" for "1. kat" to "4. kat".
+fn span(levels: &[String]) -> String {
+    let (Some(first), Some(last)) = (levels.first(), levels.last()) else {
+        return String::new();
+    };
+    if first == last {
+        return first.clone();
+    }
+    match (first.split_once(' '), last.split_once(' ')) {
+        (Some((a, x)), Some((b, y))) if x == y && a.ends_with('.') => format!("{a}–{b} {x}"),
+        _ => format!("{first} – {last}"),
+    }
+}
+
 /// What a storey has of a discipline, the same on storeys that are alike, and whether it
 /// stands on foundations.
 fn arrangement(snapshot: &Snapshot, storey: ObjectId, discipline: &str) -> (Vec<String>, bool) {
@@ -1061,52 +1160,26 @@ fn arrangement(snapshot: &Snapshot, storey: ObjectId, discipline: &str) -> (Vec<
             }
         }
     } else {
+        let left_out = outside_discipline(snapshot, discipline);
         for object in spatial::children(snapshot, types::RUN, storey) {
-            if let Some(run) = Run::from_values(&object.values)
-                && mechanical(run.domain) == (discipline == "mechanical")
+            if !left_out.contains(&object.id)
+                && let Some(run) = Run::from_values(&object.values)
             {
                 out.push(format!("{:.2?}", run.path));
             }
         }
+        // Sanitary fixtures alone make no mechanical plan.
+        if !out.is_empty() || discipline == "electrical" {
+            out.extend(
+                loaded::components(snapshot)
+                    .iter()
+                    .filter(|c| c.storey == Some(storey) && !left_out.contains(&c.id))
+                    .map(|c| format!("{} {:.2?}", c.family_type, c.origin)),
+            );
+        }
     }
     out.sort();
     (out, footed)
-}
-
-fn mechanical(domain: Domain) -> bool {
-    matches!(domain, Domain::Duct | Domain::Pipe)
-}
-
-/// What a discipline plan leaves out: furniture, the site, and the runs of the other services.
-fn not_of(snapshot: &Snapshot, storey: ObjectId, discipline: &str) -> Vec<String> {
-    let mut out: Vec<ObjectId> = [
-        types::COMPONENT,
-        types::TERRAIN,
-        types::PAD,
-        types::PROPERTY_LINE,
-    ]
-    .iter()
-    .flat_map(|key| spatial::children(snapshot, key, storey))
-    .map(|o| o.id)
-    .collect();
-    out.extend(
-        spatial::children(snapshot, types::FLOOR, storey)
-            .iter()
-            .filter(|f| site::is_paving(snapshot, f))
-            .map(|f| f.id),
-    );
-    if discipline != "structure" {
-        out.extend(
-            spatial::children(snapshot, types::RUN, storey)
-                .iter()
-                .filter(|o| {
-                    Run::from_values(&o.values)
-                        .is_some_and(|run| mechanical(run.domain) != (discipline == "mechanical"))
-                })
-                .map(|o| o.id),
-        );
-    }
-    out.iter().map(ToString::to_string).collect()
 }
 
 /// Keeps the site out of the floor plans, sections and elevations: the terrain, the pads, the
