@@ -315,6 +315,92 @@ pub(crate) fn text_block(
 pub(crate) use archbuilder_model::sheet_layout::cut;
 
 /// The title block: the project information and the number, name and date of the sheet.
+/// The room of a title block value, below its label, in millimeters.
+const VALUE_ROOM: f64 = 6.6;
+/// The text height under which a value is wrapped onto one more line instead of shrunk.
+const READABLE: f64 = 2.2;
+
+/// `text` in at most `lines` lines of about the same length, broken at spaces where one is near.
+fn wrapped(text: &str, lines: usize) -> Vec<String> {
+    let chars: Vec<char> = text.chars().collect();
+    let mut out = Vec::new();
+    let mut at = 0;
+    for left in (1..=lines).rev() {
+        let want = (chars.len() - at).div_ceil(left);
+        let mut end = at + want;
+        if left > 1
+            && end < chars.len()
+            && let Some(space) = chars[at..=end].iter().rposition(|c| *c == ' ')
+            && space > want / 2
+        {
+            end = at + space + 1;
+        }
+        let line: String = chars[at..end.min(chars.len())].iter().collect();
+        if !line.trim().is_empty() {
+            out.push(line.trim().to_owned());
+        }
+        at = end.min(chars.len());
+    }
+    out
+}
+
+/// The width of one line of `text` for a text height of 1, as it is laid out.
+fn unit_width(fonts: &Fonts, text: &str) -> Result<f64> {
+    let paragraphs = [Paragraph {
+        runs: vec![Run {
+            text: text.chars().filter(|c| !c.is_control()).collect(),
+            ..Run::default()
+        }],
+        ..Paragraph::default()
+    }];
+    let style = TextStyle {
+        font: Some(BUNDLED_OUTLINE_FAMILY.to_owned()),
+        ..TextStyle::default()
+    };
+    let laid = layout(
+        &TextInput {
+            paragraphs: &paragraphs,
+            height: 1.0,
+            width: 0.0,
+            halign: HAlign::Left,
+            valign: VAlign::Baseline,
+            columns: Columns::default(),
+            style: &style,
+        },
+        &Substitutions::default(),
+        fonts,
+        &LayoutOptions {
+            tolerance: Tolerance::DEFAULT,
+            max_items: 100_000,
+        },
+    )?;
+    Ok(laid.bounds.map_or(0.0, |(lo, hi)| hi.x - lo.x))
+}
+
+/// All of `text` in a cell `width` wide: at `height` when it fits, else smaller and on up to three
+/// lines. Nothing is cut off.
+fn fitted(fonts: &Fonts, text: &str, height: f64, width: f64) -> Result<(String, f64)> {
+    let mut best = (text.to_owned(), 0.0);
+    for count in 1..=3_u8 {
+        let lines = wrapped(text, usize::from(count));
+        let mut widest = 0.0_f64;
+        for line in &lines {
+            widest = widest.max(unit_width(fonts, line)?);
+        }
+        let mut size = height.min(width / widest.max(f64::EPSILON));
+        if lines.len() > 1 {
+            size = size.min(VALUE_ROOM / (1.6 * f64::from(count)));
+        }
+        if size > best.1 {
+            best = (lines.join("\n"), size);
+        }
+        if best.1 >= READABLE {
+            break;
+        }
+    }
+    Ok(best)
+}
+
 fn title_block(
     snapshot: &Snapshot,
     fonts: &Fonts,
@@ -389,12 +475,20 @@ fn title_block(
             label_pen,
             notes,
         )?);
-        items.extend(text_items(
+        let cell = if x < split { split } else { right } - x - 3.0;
+        let (value, height) = fitted(fonts, &value, height, cell)?;
+        // One line stands on its baseline; several are stacked from the foot of the cell.
+        let (anchor, y) = if value.contains('\n') {
+            (VAlign::Bottom, row_bottom + 1.0)
+        } else {
+            (VAlign::Baseline, row_bottom + 2.0)
+        };
+        items.extend(text_block(
             fonts,
             id,
-            &cut(&value),
+            &value,
             height,
-            (x + 1.5, row_bottom + 2.0),
+            (shift(x + 1.5, y), HAlign::Left, anchor),
             value_pen,
             notes,
         )?);
