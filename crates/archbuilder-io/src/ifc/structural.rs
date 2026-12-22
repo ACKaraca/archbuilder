@@ -164,7 +164,7 @@ impl Mapper<'_> {
         element.body = Some(solid);
         self.elements.push(element);
         self.exported += 1;
-        self.lose(reasons::NOT_EXPORTED, "IFCMECHANICALFASTENER", object);
+        self.lose(reasons::BOLTS_NOT_EXPORTED, "IFCMECHANICALFASTENER", object);
     }
 
     /// Each bar of a set as an `IfcReinforcingBar` with its diameter and cut length.

@@ -154,3 +154,4 @@ ab-model-terrain-invalid = Arazi noktaları bir yüzey oluşturmuyor: bir doğru
 ab-model-boundary-invalid = Sınır kendisiyle kesişiyor veya bir alan kapatmıyor.
 ab-model-piles-outside-cap = "{ $name }" kazıkları başlığın dışına taşıyor. Başlığı büyütün ya da daha az veya daha sık kazık kullanın.
 ab-model-element-overlap = "{ $name }" ve "{ $other }" üst üste duruyor. Birini silin.
+ab-model-column-exists = Bu noktada zaten "{ $name }" var.

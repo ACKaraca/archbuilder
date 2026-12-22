@@ -142,3 +142,4 @@ ab-cmd-export-cobie-label = COBie dışa aktar
 ab-cmd-export-cobie-description = Tesis teslim verilerini COBie çalışma kitabı olarak yazar.
 ab-cmd-export-gbxml-label = gbXML dışa aktar
 ab-cmd-export-gbxml-description = Odaları yüzeyleri, kapıları ve pencereleriyle enerji analizi için yazar.
+ab-io-loss-bolts-not-exported = Birleşimin bulonları IFC dosyasına yazılmaz; levhası dosyadadır.

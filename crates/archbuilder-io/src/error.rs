@@ -158,6 +158,13 @@ pub mod reasons {
         severity: Severity::Error,
         message_id: "ab-io-loss-body-not-exported",
     };
+    /// The bolts of a steel connection, whose plates are written.
+    pub const BOLTS_NOT_EXPORTED: Reason = Reason {
+        code: "ab.io.ifc.bolts_not_exported",
+        outcome: Outcome::Dropped,
+        severity: Severity::Warning,
+        message_id: "ab-io-loss-bolts-not-exported",
+    };
     /// A quantity left out of a quantity set.
     pub const QUANTITY_NOT_EXPORTED: Reason = Reason {
         code: "ab.io.ifc.quantity_not_exported",
