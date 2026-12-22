@@ -111,7 +111,11 @@ fn a_section_takes_dimensions_notes_tags_and_spot_elevations_that_follow_the_mod
     let section = only(MODEL_VIEW).to_string();
     let level = |env: &Env| {
         let snapshot = env.document.snapshot();
-        let building = spatial::get(&snapshot, storey).unwrap().header.owner.unwrap();
+        let building = spatial::get(&snapshot, storey)
+            .unwrap()
+            .header
+            .owner
+            .unwrap();
         spatial::levels(&snapshot, building)[0].id
     };
     let level = level(&env);
@@ -156,8 +160,13 @@ fn a_section_takes_dimensions_notes_tags_and_spot_elevations_that_follow_the_mod
     assert!((values[0] - low[1]).abs() < 1e-6 && (values[1] - (high[1] - low[1])).abs() < 1e-6);
     // The snap the window and a click there take.
     assert_eq!(
-        annotation::side_snap(&snapshot, view, [(low[0] + high[0]) / 2.0, high[1] + 0.02], 0.1)
-            .object,
+        annotation::side_snap(
+            &snapshot,
+            view,
+            [(low[0] + high[0]) / 2.0, high[1] + 0.02],
+            0.1
+        )
+        .object,
         Some(window)
     );
     assert_eq!(

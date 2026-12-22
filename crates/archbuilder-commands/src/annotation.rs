@@ -251,7 +251,13 @@ fn side_anchor(ctx: &Context<'_>, view: ObjectId, role: Role, p: &AnchorParam) -
     let mut made = Anchor::on(role, object, [0.0, 0.0]);
     made.other = (role == Role::Center).then_some(view);
     made.at = match p.at {
-        Some(at) if at.iter().all(|v| v.is_finite() && v.abs() <= model::COORDINATE_RANGE.1) => at,
+        Some(at)
+            if at
+                .iter()
+                .all(|v| v.is_finite() && v.abs() <= model::COORDINATE_RANGE.1) =>
+        {
+            at
+        }
         Some(_) => return Err(Error::new(arc_command::error::codes::PARAMS_INVALID)),
         // Where along the view the point stands when none is given: the middle of the element.
         None => model::side_extent(snapshot, view, object)

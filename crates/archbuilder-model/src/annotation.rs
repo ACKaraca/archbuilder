@@ -519,7 +519,10 @@ pub fn resolve(snapshot: &Snapshot, anchor: &Anchor) -> Option<[f64; 2]> {
         }
         Role::Center => {
             let (low, high) = side_extent(snapshot, anchor.other?, id)?;
-            Some([f64::midpoint(low[0], high[0]), f64::midpoint(low[1], high[1])])
+            Some([
+                f64::midpoint(low[0], high[0]),
+                f64::midpoint(low[1], high[1]),
+            ])
         }
         Role::Start
         | Role::End
@@ -1461,10 +1464,7 @@ impl Pen<'_> {
         ]
         .map(point);
         let _ = drawn.polyline(Part::Frame, &marker);
-        let _ = drawn.polyline(
-            Part::Frame,
-            &[point(p), point([p[0] + h * 5.0, p[1]])],
-        );
+        let _ = drawn.polyline(Part::Frame, &[point(p), point([p[0] + h * 5.0, p[1]])]);
         self.add(id, drawn, orphaned);
         let text = if orphaned {
             UNAVAILABLE.to_owned()

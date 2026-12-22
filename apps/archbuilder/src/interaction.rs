@@ -4235,11 +4235,7 @@ impl WallInteraction {
 
     /// The pointer on the plane of a section or elevation, for its annotations: the running tool,
     /// else a drag of one of them (a click selects it). `None` when the event is not for them.
-    fn side_annotate(
-        &mut self,
-        cx: &InteractionContext<'_>,
-        event: &PointerEvent,
-    ) -> Option<bool> {
+    fn side_annotate(&mut self, cx: &InteractionContext<'_>, event: &PointerEvent) -> Option<bool> {
         let at = self.side_point?;
         let snapshot = cx.document().ok()?.snapshot();
         let view = crate::plan_state::model_in(cx.tab(), &snapshot)?;
@@ -4290,9 +4286,8 @@ impl WallInteraction {
                     .annotate
                     .side_view(&snapshot)
                     .and_then(|v| crate::annotation_view::Side::of(&snapshot, v));
-                let at3 = |p: [f64; 2]| {
-                    side.map_or_else(|| Point3::new(p[0], p[1], z), |s| s.model(p))
-                };
+                let at3 =
+                    |p: [f64; 2]| side.map_or_else(|| Point3::new(p[0], p[1], z), |s| s.model(p));
                 let mut out = Vec::new();
                 if let Some(hit) = self.annotate.hover(&snapshot, at, aperture, ppu) {
                     if hit.outline.len() >= 2 {
