@@ -1,5 +1,6 @@
 //! What stands beside the house: garage, carport, terrace, veranda, pool and garden walls.
 
+use arc_base::ObjectId;
 use serde_json::{Map, Value, json};
 
 use super::climbs::STEP;
@@ -7,11 +8,11 @@ use super::edits::{put, round};
 use super::parse::{Clause, Named, RoomRef};
 use super::say::Message;
 use super::words::{Act, Case, Dim, Lex, Mean, Thing, Unit, plain};
-use super::{Place, Step, Work};
+use super::{Place, Step, Stop, Work};
 use crate::agent::edit::ask;
 use crate::agent::edit::outbuilding::Standing;
 use crate::complete::Part;
-use crate::outside::Kind;
+use crate::outside::{self, Kind};
 
 /// The width a car takes in a garage for several.
 const CAR: f64 = 3.0;
@@ -27,7 +28,13 @@ pub(super) fn beside_the_house(clause: &Clause, act: Act) -> Option<Kind> {
             *t == also || matches!(t, Thing::Outside(_) | Thing::Building | Thing::Facade)
         })
     };
+    let around = said(clause, &["etraf", "cevre", "around"]);
     if let Some(kind) = clause.outside() {
+        // "arsanın çevresine bahçe duvarı"
+        let kind = match kind {
+            Kind::GardenWall if around => Kind::BoundaryWall,
+            _ => kind,
+        };
         return only(Thing::Building).then_some(kind);
     }
     // "bahçenin etrafına duvar ör", "a wall in the garden"
@@ -36,7 +43,6 @@ pub(super) fn beside_the_house(clause: &Clause, act: Act) -> Option<Kind> {
         return None;
     }
     let site = clause.parts.contains(&Part::Site);
-    let around = said(clause, &["etraf", "around"]);
     if around && (site || clause.thing(Thing::Building)) {
         Some(Kind::BoundaryWall)
     } else {
@@ -86,6 +92,68 @@ impl Work<'_, '_> {
         Some(out)
     }
 
+    /// Whether a door is meant that leads from the house into the garage, not outside.
+    pub(super) fn to_garage(&self, clause: &Clause) -> bool {
+        let out = [Lex::Outside, Lex::Outward, Lex::Exterior];
+        clause.thing(Thing::Outside(Kind::Garage))
+            && !out.into_iter().any(|l| clause.has(l))
+            && clause.sides.is_empty()
+            && !clause.parts.contains(&Part::Site)
+            && (self.run.toolbox.standing_outside().iter()).any(|s| s.kind == Kind::Garage)
+    }
+
+    /// "Garajdan eve kapı aç". The tools make this door with the garage, which is built again in its
+    /// place; the rooms of the house do not know the garage as a neighbor.
+    pub(super) fn garage_door(&mut self, clause: &Clause) -> Step<()> {
+        let mut all = self.run.toolbox.standing_outside();
+        all.retain(|s| s.kind == Kind::Garage);
+        let garage = [false, true].map(|tr| Kind::Garage.name(tr));
+        let mut rooms: Vec<Place> = self.rooms(clause)?.into_iter().flatten().collect();
+        rooms.retain(|r| !garage.contains(&&*r.name));
+        for one in self.which_outbuilding(clause, Act::Add, all, None)? {
+            if let Some(there) = self.way_into(&one.name) {
+                let place = Message {
+                    message_id: "ab-assist-say-garage-way-there",
+                };
+                let room = self.places().into_iter();
+                let mut room = room.filter(|p| there.rooms.contains(&p.id));
+                let room = room.next().map(|p| p.label()).unwrap_or_default();
+                let line = self.say(&place, &[("door", &there.name), ("room", &room)]);
+                self.lines.push(line);
+                continue;
+            }
+            let before = self.run.toolbox.workspace.calls.len();
+            let input = json!({ "outbuilding": one.name, "side": one.side });
+            let answer = self.run_tool("change_outbuilding", &input)?;
+            let way = self.way_into(&one.name);
+            let wanted = |id: &ObjectId| rooms.is_empty() || rooms.iter().any(|r| r.id == *id);
+            // A garage that cannot be built again there says what fits, which nobody asked.
+            if answer.is_err() || !way.is_some_and(|w| w.rooms.iter().any(wanted)) {
+                self.run.toolbox.back_to(before).map_err(Stop::Refuse)?;
+                return self.refuse(
+                    &Message {
+                        message_id: "ab-assist-say-no-garage-way",
+                    },
+                    &[],
+                );
+            }
+            self.tell("change_outbuilding", &input, answer);
+        }
+        Ok(())
+    }
+
+    /// The door from the house into a garage.
+    fn way_into(&self, garage: &str) -> Option<ask::Found> {
+        let snapshot = self.snapshot();
+        let mut all = outside::all(&snapshot).into_iter();
+        let one = all.find(|o| o.name == garage)?;
+        let mut levels = self.levels().into_iter();
+        levels.find_map(|l| {
+            let mut doors = ask::openings(&snapshot, l.id).into_iter();
+            doors.find(|d| one.parts.contains(&d.id))
+        })
+    }
+
     pub(super) fn outbuilding(&mut self, clause: &Clause, act: Act) -> Step<()> {
         let changes = act.sign().is_some()
             || matches!(
@@ -116,7 +184,8 @@ impl Work<'_, '_> {
                 return self.balcony(&clause, act);
             }
         }
-        let object = |t: &(Thing, Case)| t.0 == Thing::Outside(kind) && t.1.object;
+        // "Bahçe duvarı" has the ending of an object by itself.
+        let object = |t: &(Thing, Case)| t.0 == Thing::Outside(kind) && t.1.object && !wall(kind);
         let this = clause.things.iter().any(object) || clause.has(Lex::It);
         let state = clause.turkish && !clause.dos.contains(&act);
         let new = act == Act::Add
