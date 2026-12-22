@@ -121,21 +121,41 @@ pub fn wall_name(b: usize, k: usize, w: usize) -> String {
 /// All steps that make `plan`, its drawings included.
 #[must_use]
 pub fn steps(plan: &Plan, target: &Target) -> Vec<Step> {
+    let mut plan = plan.clone();
+    let mut before = 0;
     if let Target::Existing {
         buildings, origin, ..
     } = target
     {
-        let mut moved = plan.clone();
-        for (b, building) in moved.buildings.iter_mut().enumerate() {
-            building.name = names::numbered(&building.name, buildings + b + 1);
+        before = *buildings;
+        for (b, building) in plan.buildings.iter_mut().enumerate() {
+            building.name = names::numbered(&building.name, before + b + 1);
             building.origin = [
                 building.origin[0] + origin[0],
                 building.origin[1] + origin[1],
             ];
         }
-        return all(&moved, target);
     }
-    all(plan, target)
+    // Room 101 of one building is not room 101 of another.
+    if before + plan.buildings.len() > 1 {
+        for (b, building) in plan.buildings.iter_mut().enumerate() {
+            let letter = letter(before + b);
+            let cells = building.storeys.iter_mut().flat_map(|s| &mut s.cells);
+            for cell in cells.filter(|c| !c.number.is_empty()) {
+                cell.number.insert_str(0, &letter);
+            }
+        }
+    }
+    all(&plan, target)
+}
+
+/// The letter of building `index`: A to Z, then A1- to Z1- and so on.
+fn letter(index: usize) -> String {
+    let letter = char::from(b'A' + u8::try_from(index % 26).unwrap_or(0));
+    match index / 26 {
+        0 => letter.to_string(),
+        round => format!("{letter}{round}-"),
+    }
 }
 
 fn all(plan: &Plan, target: &Target) -> Vec<Step> {

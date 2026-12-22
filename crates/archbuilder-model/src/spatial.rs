@@ -7,6 +7,7 @@ use std::sync::Arc;
 use arc_base::ObjectId;
 use arc_doc::{Object, Snapshot, Value};
 
+use crate::made::{Listed, Made, once};
 use crate::types::{self, BUILDING, GROUP, LEVEL, PROJECT, SITE, STOREY, WALL};
 use crate::units::LengthUnit;
 
@@ -48,16 +49,34 @@ pub fn get(snapshot: &Snapshot, id: ObjectId) -> Option<Arc<Object>> {
 /// excepted: those are read with [`objects_raw`] by the group code only.
 #[must_use]
 pub fn objects(snapshot: &Snapshot, key: &str) -> Vec<Arc<Object>> {
-    let mut found = objects_raw(snapshot, key);
-    if !objects_raw(snapshot, GROUP).is_empty() {
-        found.retain(|o| !in_definition(snapshot, o));
-    }
-    found
+    listed(snapshot, key).placed().to_vec()
+}
+
+/// The objects of type `key`, listed once for a snapshot: the checks of one commit ask for the
+/// same types many times.
+fn listed(snapshot: &Snapshot, key: &str) -> Arc<Listed> {
+    let made = Made::of(snapshot);
+    once(&made.lists, key.to_owned(), || {
+        let all = collect(snapshot, key);
+        let grouped = snapshot
+            .iter_type(GROUP)
+            .is_ok_and(|mut groups| groups.next().is_some());
+        let placed = grouped.then(|| {
+            let mut placed = all.clone();
+            placed.retain(|o| !in_definition(snapshot, o));
+            placed
+        });
+        Arc::new(Listed::new(all, placed))
+    })
 }
 
 /// The objects of type `key` in identifier order, including the members of group definitions.
 #[must_use]
 pub fn objects_raw(snapshot: &Snapshot, key: &str) -> Vec<Arc<Object>> {
+    listed(snapshot, key).all.clone()
+}
+
+fn collect(snapshot: &Snapshot, key: &str) -> Vec<Arc<Object>> {
     let mut found: Vec<Arc<Object>> = snapshot
         .iter_type(key)
         .map(|it| it.map(|(_, o)| Arc::clone(o)).collect())
@@ -85,14 +104,8 @@ fn in_definition(snapshot: &Snapshot, object: &Object) -> bool {
 /// The objects of type `key` contained in `owner`, in identifier order.
 #[must_use]
 pub fn children(snapshot: &Snapshot, key: &str, owner: ObjectId) -> Vec<Arc<Object>> {
-    // The owner decides first: the group test walks owners and costs far more than the compare,
-    // so a document with many walls would pay it for every wall of every storey.
-    let mut found = objects_raw(snapshot, key);
-    found.retain(|o| o.header.owner == Some(owner));
-    if !objects_raw(snapshot, GROUP).is_empty() {
-        found.retain(|o| !in_definition(snapshot, o));
-    }
-    found
+    let listed = listed(snapshot, key);
+    listed.of_owner(owner).map(Arc::clone).collect()
 }
 
 /// The project: the first by identifier when a damaged document holds several.

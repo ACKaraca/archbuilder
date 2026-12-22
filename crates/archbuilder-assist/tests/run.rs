@@ -137,7 +137,9 @@ fn a_building_is_added_to_a_project_that_has_one() {
         });
         ends.fold((f64::MAX, f64::MIN), |(lo, hi), x| (lo.min(x), hi.max(x)))
     };
-    assert!(ends(buildings[1].id).0 - ends(buildings[0].id).1 > 9.0);
+    let mut spans = [ends(buildings[0].id), ends(buildings[1].id)];
+    spans.sort_by(|a, b| a.0.total_cmp(&b.0));
+    assert!(spans[1].0 - spans[0].1 > 9.0, "{spans:?}");
 }
 
 /// Builds the plan of a brief without its drawings and checks that the document has every room of
@@ -165,7 +167,11 @@ fn rooms_are_as_planned(brief: &str) {
                 let planned: i64 = storey
                     .cells
                     .iter()
-                    .filter(|c| Some(&c.number) == entry.room.number.as_ref())
+                    .filter(|c| {
+                        // The number of a building among several begins with its letter.
+                        let number = entry.room.number.as_deref().unwrap_or("");
+                        number.trim_start_matches(char::is_alphabetic) == c.number
+                    })
                     .map(|c| walls::clear_rect(storey, c).area())
                     .sum();
                 let planned = planned as f64 / 1e6;

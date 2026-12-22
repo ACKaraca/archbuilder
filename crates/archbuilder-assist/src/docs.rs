@@ -11,7 +11,7 @@ use crate::walls::{self, WallClass, WallRun};
 
 /// The space between the edge of the paper and the drawings, and the height the title block takes
 /// at the bottom, in millimetres.
-const EDGE: Mm = 18;
+const EDGE: Mm = 11;
 const BLOCK: Mm = 50;
 /// The papers by name with their width and height in millimetres.
 const PAPERS: [(&str, Mm, Mm); 4] = [

@@ -887,7 +887,7 @@ impl Pen<'_> {
                     }
                     _ => 0.0,
                 };
-                p.center = p.center + perp(direction(p.rotation)) * raised;
+                p.center += perp(direction(p.rotation)) * raised;
                 let overridden = replacement.is_some();
                 if overridden {
                     self.frame(id, p.center, p.rotation, (width, self.height), orphaned);
