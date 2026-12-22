@@ -142,6 +142,7 @@ pub(in crate::agent) fn rule_key(use_: Use) -> Option<&'static str> {
         Use::Kitchen => "kitchen",
         Use::Bath => "bath",
         Use::Wc => "wc",
+        Use::Office => "office",
         _ => return None,
     })
 }

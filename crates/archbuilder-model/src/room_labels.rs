@@ -163,7 +163,7 @@ pub fn labels(snapshot: &Snapshot, view: ObjectId) -> Vec<RoomLabel> {
         .map(|e| RoomLabel::of(e, room::net_area(snapshot, e), scale))
         .collect();
     fit(&entries, &mut labels);
-    clear_of_dimensions(snapshot, view, &entries, &mut labels);
+    clear_of_things(snapshot, view, &entries, &mut labels);
     cropped(snapshot, view, labels)
 }
 
@@ -198,8 +198,37 @@ pub fn labels_ready(snapshot: &Snapshot, view: ObjectId) -> Option<Vec<RoomLabel
         .map(|e| Some(RoomLabel::of(e, room::net_area_ready(snapshot, e)?, scale)))
         .collect::<Option<Vec<_>>>()?;
     fit(&entries, &mut labels);
-    clear_of_dimensions(snapshot, view, &entries, &mut labels);
+    clear_of_things(snapshot, view, &entries, &mut labels);
     Some(cropped(snapshot, view, labels))
+}
+
+/// The plan boxes of the components the view draws on its storey.
+fn component_boxes(snapshot: &Snapshot, view: ObjectId) -> Vec<Box2> {
+    use crate::family::loaded;
+    let storey = crate::spatial::get(snapshot, view).and_then(|v| v.header.owner);
+    let left_out = crate::view_settings::of_view(snapshot, view, crate::plan::DISCIPLINE_VIEW)
+        .map(|d| crate::plan::outside_discipline(snapshot, &d))
+        .unwrap_or_default();
+    loaded::components(snapshot)
+        .iter()
+        .filter(|c| c.storey == storey && !left_out.contains(&c.id))
+        .filter_map(|c| {
+            let points = loaded::outline(snapshot, c);
+            let first = *points.first()?;
+            Some(
+                points
+                    .iter()
+                    .fold([first[0], first[1], first[0], first[1]], |b, p| {
+                        [
+                            b[0].min(p[0]),
+                            b[1].min(p[1]),
+                            b[2].max(p[0]),
+                            b[3].max(p[1]),
+                        ]
+                    }),
+            )
+        })
+        .collect()
 }
 
 /// The labels of an area plan: the name and size of each area of `scheme` on `storey`.
@@ -280,22 +309,23 @@ fn inside(entry: &Entry, p: [f64; 2]) -> bool {
     crossings % 2 == 1
 }
 
-/// Moves the label of a room that overlaps a dimension (its text or its lines) in the plan `view`
-/// to the nearest of a few offsets that is clear of every dimension and still wholly inside its
-/// room; a label with no such spot stays at the room's point. Deterministic: the offsets are
-/// tried in a fixed order.
-fn clear_of_dimensions(
+/// Moves the label of a room that overlaps a dimension (its text or its lines) or a component
+/// drawn in the plan `view` to the nearest of a few offsets that is clear and still wholly inside
+/// its room; where components fill the room, the label only avoids the dimensions. A label with
+/// no spot stays at the room's point. Deterministic: the offsets are tried in a fixed order.
+fn clear_of_things(
     snapshot: &Snapshot,
     view: ObjectId,
     entries: &[Entry],
     labels: &mut [RoomLabel],
 ) {
+    let components = component_boxes(snapshot, view);
     let dimensions: Vec<ObjectId> = annotation::of_view(snapshot, view)
         .iter()
         .filter(|e| e.annotation.kind == annotation::Kind::Dimension)
         .map(|e| e.id)
         .collect();
-    if dimensions.is_empty() || labels.is_empty() {
+    if (dimensions.is_empty() && components.is_empty()) || labels.is_empty() {
         return;
     }
     let drawing = annotation::drawing(snapshot, view, '.');
@@ -324,37 +354,40 @@ fn clear_of_dimensions(
         boxes.iter().any(|t| boxes_meet(b, *t))
             || segments.iter().any(|(p, q)| segment_meets(*p, *q, b))
     };
+    let covered = |b: Box2| components.iter().any(|c| boxes_meet(b, *c));
     for label in labels.iter_mut() {
-        if !blocked(label.bounds(label.at)) {
+        if !blocked(label.bounds(label.at)) && !covered(label.bounds(label.at)) {
             continue;
         }
         let Some(entry) = entries.iter().find(|e| e.id == label.room) else {
             continue;
         };
         let h = label.height;
-        let spot = (1..=4)
-            .flat_map(|k| {
-                let d = f64::from(k) * 1.5 * h;
-                [
-                    [0.0, d],
-                    [0.0, -d],
-                    [d, 0.0],
-                    [-d, 0.0],
-                    [d, d],
-                    [-d, d],
-                    [d, -d],
-                    [-d, -d],
-                ]
-            })
-            .map(|o| [label.at[0] + o[0], label.at[1] + o[1]])
-            .find(|&at| {
-                let b = label.bounds(at);
-                !blocked(b)
-                    && [[b[0], b[1]], [b[2], b[1]], [b[2], b[3]], [b[0], b[3]]]
-                        .iter()
-                        .all(|&c| inside(entry, c))
-            });
-        if let Some(at) = spot {
+        let free = |furniture: bool| {
+            (0..=8)
+                .flat_map(|k| {
+                    let d = f64::from(k) * 1.5 * h;
+                    [
+                        [0.0, d],
+                        [0.0, -d],
+                        [d, 0.0],
+                        [-d, 0.0],
+                        [d, d],
+                        [-d, d],
+                        [d, -d],
+                        [-d, -d],
+                    ]
+                })
+                .map(|o| [label.at[0] + o[0], label.at[1] + o[1]])
+                .find(|&at| {
+                    let b = label.bounds(at);
+                    !(blocked(b) || furniture && covered(b))
+                        && [[b[0], b[1]], [b[2], b[1]], [b[2], b[3]], [b[0], b[3]]]
+                            .iter()
+                            .all(|&c| inside(entry, c))
+                })
+        };
+        if let Some(at) = free(true).or_else(|| free(false)) {
             label.at = at;
         }
     }

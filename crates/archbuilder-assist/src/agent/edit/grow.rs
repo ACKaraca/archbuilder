@@ -3,10 +3,13 @@
 //! another has no place for.
 
 use arc_base::ObjectId;
+use archbuilder_model::room;
 
-use super::layout::{Hosted, Layout, P, Side, bounds, dot, extents, inside, length, plus, sub};
+use super::layout::{
+    Hosted, Layout, P, Side, axis, bounds, dot, extents, inside, length, local, plus, sub, world,
+};
 use super::slide::{Obstacle, Run, runs};
-use super::{round, uses};
+use super::{label, round, uses};
 use crate::Rules;
 use crate::agent::tools::Toolbox;
 use crate::plan::Use;
@@ -34,33 +37,27 @@ const MOVES: usize = 4;
 /// How many stretches are tried for one move.
 const TRIES: usize = 6;
 
-/// How much an edit may ask of the rooms around, from the kindest.
+/// How much an edit may ask of the rooms around.
 #[derive(Clone, Copy)]
 struct Demand {
+    /// Only whole sides move, so that the rooms keep their simple shapes.
+    straight: bool,
     /// The neighbors keep the least sizes of the rule set.
     kind: bool,
     /// Doors stay in their walls.
     doors: bool,
 }
 
-const DEMANDS: [Demand; 4] = [
-    Demand {
-        kind: true,
-        doors: true,
-    },
-    Demand {
-        kind: true,
-        doors: false,
-    },
-    Demand {
-        kind: false,
-        doors: true,
-    },
-    Demand {
-        kind: false,
-        doors: false,
-    },
-];
+impl Demand {
+    /// The demands from the kindest: a recess comes only after every straight way.
+    fn all() -> impl Iterator<Item = Self> {
+        (0..8).map(|k| Self {
+            straight: k & 4 == 0,
+            kind: k & 2 == 0,
+            doors: k & 1 == 0,
+        })
+    }
+}
 
 /// A stretch of a side that can move.
 struct Stretch {
@@ -101,7 +98,7 @@ impl Toolbox<'_> {
         let mut limits = Limits::default();
         let mut most = 0.0_f64;
         let calls = self.workspace.calls.len();
-        for demand in DEMANDS {
+        for demand in Demand::all() {
             match self.give_at(storey, id, region.area + more, side, demand, &mut limits) {
                 Ok(done) => return Ok(done),
                 Err(got) => most = most.max(got),
@@ -114,8 +111,13 @@ impl Toolbox<'_> {
                 break;
             }
             let target = region.area + more * part;
+            let kind = Demand {
+                straight: false,
+                kind: true,
+                doors: true,
+            };
             let fits = self
-                .give_at(storey, id, target, side, DEMANDS[0], &mut limits)
+                .give_at(storey, id, target, side, kind, &mut limits)
                 .is_ok();
             self.back_to(calls)?;
             if fits {
@@ -256,6 +258,7 @@ impl Toolbox<'_> {
         self.back_to(calls)?;
         let by = by * left / got;
         let notes = self.slide(layout, at, &stretch.run, by)?;
+        self.still_open(layout, &self.layout(layout.storey))?;
         Ok((by, notes))
     }
 
@@ -264,6 +267,15 @@ impl Toolbox<'_> {
     fn still_open(&self, old: &Layout, now: &Layout) -> Result<(), String> {
         if now.regions.len() != old.regions.len() {
             return Err("it would cut a room in two".to_owned());
+        }
+        let snapshot = self.workspace.snapshot();
+        for entry in room::of_storey(&snapshot, old.storey) {
+            if entry.area().is_none() && old.of_room(entry.id).is_ok() {
+                return Err(format!(
+                    "the walls of {} would not close",
+                    label(&entry.room)
+                ));
+            }
         }
         let obstacles = self.obstacles(old.storey);
         for (at, region) in now.regions.iter().enumerate() {
@@ -312,6 +324,9 @@ impl Toolbox<'_> {
                     if to - from < LEAST.min(long - 1e-6) {
                         continue;
                     }
+                    if demand.straight && to - from < long - 1e-6 {
+                        continue;
+                    }
                     let part = run.part((*from, *to));
                     if part.edges.is_empty() {
                         continue;
@@ -350,7 +365,15 @@ impl Toolbox<'_> {
 /// How many parts of a room no person can walk between: the doors and the widest place count.
 fn parts(layout: &Layout, at: usize, obstacles: &[Obstacle]) -> usize {
     let region = &layout.regions[at];
-    let (low, high) = bounds(&region.polygon);
+    // Along the room's own sides, so that a turned room reads as a straight one.
+    let u = axis(&region.polygon);
+    let (low, high) = bounds(
+        &region
+            .polygon
+            .iter()
+            .map(|p| local(*p, u))
+            .collect::<Vec<_>>(),
+    );
     #[allow(
         clippy::cast_possible_truncation,
         clippy::cast_sign_loss,
@@ -358,7 +381,7 @@ fn parts(layout: &Layout, at: usize, obstacles: &[Obstacle]) -> usize {
     )]
     let [nx, ny] = [0, 1].map(|i| ((high[i] - low[i]) / STEP) as usize + 1);
     #[allow(clippy::cast_precision_loss, reason = "a small grid")]
-    let point = |i: usize, j: usize| [low[0] + i as f64 * STEP, low[1] + j as f64 * STEP];
+    let point = |i: usize, j: usize| world([low[0] + i as f64 * STEP, low[1] + j as f64 * STEP], u);
     let clear = |p: P| {
         inside(&region.polygon, p)
             && region.edges.iter().all(|e| {

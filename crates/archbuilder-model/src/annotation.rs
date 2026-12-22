@@ -948,7 +948,8 @@ pub fn tag_text(
     let element_type = crate::element_type::type_of_object(snapshot, &object).map(|(_, t)| t);
     let kind = element_type
         .as_ref()
-        .and_then(|t| types::text(&t.values, 0).map(str::to_owned));
+        .and_then(|t| types::text(&t.values, 0).map(str::to_owned))
+        .or_else(|| structural_size(snapshot, &object));
     let Some(template) = template else {
         return Some(match kind {
             Some(kind) => format!("{mark}\n{kind}"),
@@ -982,6 +983,24 @@ pub fn tag_text(
             .replace("{keynote}", &keynote)
             .replace("\\n", "\n"),
     )
+}
+
+/// What a tag says of a structural element in place of a type name: the section of a column or
+/// beam, the plan size and thickness of a footing in centimeters.
+fn structural_size(snapshot: &Snapshot, object: &Object) -> Option<String> {
+    if let Some(f) = crate::foundation::Foundation::from_values(&object.values)
+        .filter(|_| spatial::type_of(snapshot, object.id).as_deref() == Some(types::FOUNDATION))
+    {
+        let cm = |v: f64| (v * 100.0).round();
+        let [w, l, t] = [cm(f.width), cm(f.length), cm(f.thickness)];
+        // A strip has the length of what it stands under.
+        return Some(if f.path.is_empty() && f.wall.is_none() {
+            format!("{w}×{l}×{t}")
+        } else {
+            format!("{w}×{t}")
+        });
+    }
+    crate::structural::body(snapshot, object).map(|b| b.section.name)
 }
 
 /// The height of the top of the highest floor of the view's storey under `p`, else the
