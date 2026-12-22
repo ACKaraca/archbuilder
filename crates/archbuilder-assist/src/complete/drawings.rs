@@ -10,12 +10,15 @@ use arc_doc::Snapshot;
 use archbuilder_model::annotation::{self, Align, Kind, Role};
 use archbuilder_model::family::loaded::Component;
 use archbuilder_model::model_view::{ModelView, ViewKind};
-use archbuilder_model::plan::SITE_VIEW;
+use archbuilder_model::plan::{DISCIPLINE_VIEW, SITE_VIEW};
+use archbuilder_model::run::{Domain, Run};
 use archbuilder_model::sheet::{self, Sheet};
 use archbuilder_model::stair::Placed;
 use archbuilder_model::view::PlanView;
 use archbuilder_model::wall::Wall;
-use archbuilder_model::{room, room_labels, schedule, spatial, topo, types, view, view_settings};
+use archbuilder_model::{
+    room, room_labels, schedule, spatial, structural, topo, types, view, view_settings,
+};
 use serde_json::{Value, json};
 
 use super::site::{self, Rect, outward, walls_of};
@@ -912,6 +915,192 @@ fn site_plan(
     new_sheets(out, taken, ("A-", 1, scale, paper), name, &[drawing]);
 }
 
+/// The plans of the structure and the services that stand in a building: one per storey of
+/// each arrangement, without furniture and room names, on sheets of their own.
+#[allow(clippy::too_many_lines, reason = "one step per setting of the view")]
+fn discipline_plans(
+    out: &mut Vec<Step>,
+    scene: &Scene<'_>,
+    house: &House,
+    (many, taken): (bool, &mut BTreeSet<String>),
+) {
+    let snapshot = scene.snapshot;
+    let t = |en: &'static str, tr: &'static str| if scene.turkish { tr } else { en };
+    let (scale, paper) = plan_sheet(house);
+    let shown = house.print.grown(2.0);
+    let views = view::all(snapshot);
+    for (discipline, letter, title) in [
+        (
+            "structure",
+            "S",
+            t("Structural plan", "Taşıyıcı sistem planı"),
+        ),
+        (
+            "mechanical",
+            "M",
+            t("Mechanical plan", "Mekanik tesisat planı"),
+        ),
+        (
+            "electrical",
+            "E",
+            t("Electrical plan", "Elektrik tesisat planı"),
+        ),
+    ] {
+        let drawn = |storey: ObjectId| {
+            views.iter().any(|v| {
+                v.header.owner == Some(storey)
+                    && view_settings::of_view(snapshot, v.id, DISCIPLINE_VIEW).as_deref()
+                        == Some(discipline)
+            })
+        };
+        // What stands alike on several storeys is drawn once.
+        let mut seen: BTreeSet<Vec<String>> = BTreeSet::new();
+        let mut drawings = Vec::new();
+        for (n, &(storey, _)) in house.storeys.iter().enumerate() {
+            let (arrangement, footed) = arrangement(snapshot, storey, discipline);
+            if arrangement.is_empty() || !seen.insert(arrangement) || drawn(storey) {
+                continue;
+            }
+            let level = spatial::get(snapshot, storey)
+                .and_then(|o| types::text(&o.values, 0).map(str::to_owned))
+                .unwrap_or_default();
+            let title = if footed {
+                t("Foundation plan", "Temel planı")
+            } else {
+                title
+            };
+            let name = if many {
+                format!("{} - {title} - {level}", house.name)
+            } else {
+                format!("{title} - {level}")
+            };
+            let bound = format!("drawings.{discipline}.{}.{n}", house.id);
+            let view = reference(&bound);
+            let parent = plan_of(snapshot, storey).unwrap_or(storey).to_string();
+            out.push(
+                Step::new(
+                    "archbuilder.view.create_callout",
+                    json!({
+                        "view": parent,
+                        "from": [shown.x0, shown.y0],
+                        "to": [shown.x1, shown.y1],
+                        "name": name,
+                        "scale": scale,
+                    }),
+                )
+                .bind(bound, "view")
+                .optional(),
+            );
+            out.push(
+                Step::new(
+                    "archbuilder.view.set_setting",
+                    json!({"view": view, "key": DISCIPLINE_VIEW, "value": discipline}),
+                )
+                .optional(),
+            );
+            out.push(
+                Step::new(
+                    "archbuilder.view.set",
+                    json!({"view": view, "field": "show_rooms", "value": false}),
+                )
+                .optional(),
+            );
+            let hidden = not_of(snapshot, storey, discipline);
+            if !hidden.is_empty() {
+                out.push(
+                    Step::new(
+                        "archbuilder.view.hide_elements",
+                        json!({"view": view, "objects": hidden}),
+                    )
+                    .optional(),
+                );
+            }
+            drawings.push(Drawing {
+                view,
+                width: mm(shown.width()),
+                height: mm(shown.depth()),
+                around: [0, 0],
+            });
+        }
+        if !drawings.is_empty() {
+            let prefix = if many {
+                format!("{letter}{}-", house.index + 1)
+            } else {
+                format!("{letter}-")
+            };
+            let name = if many {
+                format!("{} - {title}", house.name)
+            } else {
+                title.to_owned()
+            };
+            new_sheets(out, taken, (&prefix, 101, scale, paper), &name, &drawings);
+        }
+    }
+}
+
+/// What a storey has of a discipline, the same on storeys that are alike, and whether it
+/// stands on foundations.
+fn arrangement(snapshot: &Snapshot, storey: ObjectId, discipline: &str) -> (Vec<String>, bool) {
+    let mut out = Vec::new();
+    let mut footed = false;
+    if discipline == "structure" {
+        for key in [types::COLUMN, types::BEAM, types::FOUNDATION] {
+            for object in spatial::children(snapshot, key, storey) {
+                footed |= key == types::FOUNDATION;
+                if let Some(body) = structural::body(snapshot, &object) {
+                    out.push(format!("{key} {:.2?}", body.outlines));
+                }
+            }
+        }
+    } else {
+        for object in spatial::children(snapshot, types::RUN, storey) {
+            if let Some(run) = Run::from_values(&object.values)
+                && mechanical(run.domain) == (discipline == "mechanical")
+            {
+                out.push(format!("{:.2?}", run.path));
+            }
+        }
+    }
+    out.sort();
+    (out, footed)
+}
+
+fn mechanical(domain: Domain) -> bool {
+    matches!(domain, Domain::Duct | Domain::Pipe)
+}
+
+/// What a discipline plan leaves out: furniture, the site, and the runs of the other services.
+fn not_of(snapshot: &Snapshot, storey: ObjectId, discipline: &str) -> Vec<String> {
+    let mut out: Vec<ObjectId> = [
+        types::COMPONENT,
+        types::TERRAIN,
+        types::PAD,
+        types::PROPERTY_LINE,
+    ]
+    .iter()
+    .flat_map(|key| spatial::children(snapshot, key, storey))
+    .map(|o| o.id)
+    .collect();
+    out.extend(
+        spatial::children(snapshot, types::FLOOR, storey)
+            .iter()
+            .filter(|f| site::is_paving(snapshot, f))
+            .map(|f| f.id),
+    );
+    if discipline != "structure" {
+        out.extend(
+            spatial::children(snapshot, types::RUN, storey)
+                .iter()
+                .filter(|o| {
+                    Run::from_values(&o.values)
+                        .is_some_and(|run| mechanical(run.domain) != (discipline == "mechanical"))
+                })
+                .map(|o| o.id),
+        );
+    }
+    out.iter().map(ToString::to_string).collect()
+}
+
 /// Keeps the site out of the floor plans, sections and elevations: the terrain, the pads, the
 /// plot line, the paving and what stands outside the buildings are for the site plan.
 fn hide_site(out: &mut Vec<Step>, snapshot: &Snapshot, houses: &[House], made: &[Value]) {
@@ -1027,6 +1216,7 @@ pub fn complete(scene: &Scene<'_>) -> Result<Completion> {
     }
     for h in &completed {
         building(&mut out, scene, h, (many, &mut taken));
+        discipline_plans(&mut out, scene, h, (many, &mut taken));
     }
     schedules(&mut out, scene, &completed, many);
     site_plan(&mut out, scene, &houses, &mut taken);

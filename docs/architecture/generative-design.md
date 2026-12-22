@@ -254,5 +254,7 @@ is sent.
 - Rule sets are partial. The report names what was checked and which values are unconfirmed.
 - The site part reads the walls that stand: one street side, parking in straight rows (accessible bays
   as wide as the library's family, 3.6 m), paving as floors; what does not fit is a finding.
-- The drawings part adds what a building lacks, one set per kind of building. A project has no ceiling
-  or structural plan view yet, so none is made.
+- The drawings part adds what a building lacks, one set per kind of building. Where columns, beams,
+  foundations or runs stand, each arrangement of them gets a plan of its own (S, M and E sheets);
+  there is no reflected ceiling plan. Schedules are laid out by `archbuilder.schedule.place_all`,
+  on as many sheets as they need.

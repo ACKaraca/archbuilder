@@ -194,6 +194,12 @@ impl Env {
             .unwrap()
     }
 
+    fn has_view(&self, start: &str) -> bool {
+        view::all(&self.document.snapshot())
+            .iter()
+            .any(|v| types::text(&v.values, 0).is_some_and(|n| n.starts_with(start)))
+    }
+
     fn width_of(&self, view: &Arc<arc_doc::Object>) -> f64 {
         let drawing = drawing::view_drawing(&self.document.snapshot(), view, &Cancel::new());
         let (low, high) = drawing.unwrap().bounds().unwrap();
@@ -277,6 +283,38 @@ fn no_inner_figure_of_a_house_or_an_apartment_block_runs_over_anything() {
         assert!(figures > 20, "{kind:?}");
         assert!(found.is_empty(), "{kind:?} {}: {found:#?}", found.len());
     }
+}
+
+#[test]
+fn what_stands_of_structure_and_services_gets_its_plans_once() {
+    let env = Env::generate(BuildingType::House, |_| {});
+    env.finish(None);
+    assert!(!env.has_view("Structural plan"), "nothing stands yet");
+    let storey = spatial::storeys(
+        &env.document.snapshot(),
+        spatial::buildings(&env.document.snapshot())[0].id,
+    )[0]
+    .storey
+    .id
+    .to_string();
+    env.command(
+        "archbuilder.column.create",
+        json!({"storey": storey, "at": [1.0, 1.0]}),
+    );
+    env.command(
+        "archbuilder.pipe.create",
+        json!({"storey": storey, "diameter": 0.1,
+               "points": [[1.0, 2.0, 2.5], [4.0, 2.0, 2.5]]}),
+    );
+    env.finish(None);
+    env.check();
+    assert!(env.has_view("Structural plan") && env.has_view("Mechanical plan"));
+    assert!(!env.has_view("Electrical plan"));
+    let numbers: Vec<String> = sheet::sheets(&env.document.snapshot())
+        .iter()
+        .map(|s| sheet::Sheet::from_values(&s.values).unwrap().number)
+        .collect();
+    assert!(numbers.contains(&"S-101".to_owned()) && numbers.contains(&"M-101".to_owned()));
 }
 
 #[test]
