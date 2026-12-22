@@ -762,7 +762,8 @@ fn segment_distance(p: P, a: P, b: P) -> f64 {
 
 /// The pairs of walls (by index, `i < j`) that have an open corner: an end of each lies within
 /// [`OPEN_CORNER`] of the other but not within [`JOIN_TOLERANCE`], neither end lies on the other's
-/// baseline, and the walls are not parallel. Such walls look joined and are not.
+/// baseline, no third wall joins the two ends, and the walls are not parallel. Such walls look
+/// joined and are not.
 #[must_use]
 pub fn open_corners(walls: &[Wall]) -> Vec<(usize, usize)> {
     let mut out = Vec::new();
@@ -782,6 +783,11 @@ pub fn open_corners(walls: &[Wall]) -> Vec<(usize, usize)> {
                         && d <= OPEN_CORNER
                         && segment_distance(pa, b.start, b.end) > JOIN_TOLERANCE
                         && segment_distance(pb, a.start, a.end) > JOIN_TOLERANCE
+                        && !walls[..n].iter().any(|c| {
+                            [pa, pb]
+                                .iter()
+                                .all(|p| segment_distance(*p, c.start, c.end) <= JOIN_TOLERANCE)
+                        })
                 })
             });
             if open {
@@ -842,6 +848,16 @@ mod tests {
             bulge: 0.0,
             lean: [0.0; 2],
         }
+    }
+
+    #[test]
+    fn ends_on_one_wall_are_no_open_corner() {
+        let line = LocationLine::Center;
+        let left = wall([-3.0, 0.0], [0.0, 0.0], 0.2, line);
+        let up = wall([0.2, 0.0], [0.2, 3.0], 0.2, line);
+        assert_eq!(open_corners(&[left, up]), [(0, 1)]);
+        let on = wall([0.0, 0.0], [4.0, 0.0], 0.2, line);
+        assert_eq!(open_corners(&[left, up, on]), []);
     }
 
     fn volume(walls: &[Wall]) -> f64 {

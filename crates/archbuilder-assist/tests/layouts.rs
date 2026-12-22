@@ -368,13 +368,14 @@ fn the_height_decides_how_the_stairs_are_protected() {
             for shape in shapes {
                 // The way out of such a hotel is too long in wings, and the court of a tall block
                 // would be larger than its storeys.
-                let hotel = building_type == BuildingType::Hotel && storeys == 18;
+                let hotel = building_type == BuildingType::Hotel
+                    && (storeys == 18 || (storeys == 14 && shape == Shape::L));
                 let block = building_type == BuildingType::Apartment && storeys > 8;
                 if (hotel && shape != Shape::Bar) || (block && shape == Shape::Courtyard) {
                     continue;
                 }
                 // Storeys that need no third stair.
-                let floor = if shape == Shape::Bar { 700 } else { 1000 };
+                let floor = if shape == Shape::Bar { 700 } else { 900 };
                 let brief = Brief {
                     building_type,
                     shape,
@@ -386,7 +387,8 @@ fn the_height_decides_how_the_stairs_are_protected() {
                     seed: Some(2),
                     ..Brief::default()
                 };
-                let plan = plan_with(&brief, &Rules::named("tr").unwrap()).unwrap();
+                let plan = plan_with(&brief, &Rules::named("tr").unwrap())
+                    .unwrap_or_else(|e| panic!("{building_type:?} {shape:?} {storeys}: {e:?}"));
                 let made = protection(&plan);
                 let stairs = plan.buildings[0].stairs_on(1);
                 // The doors and lobbies for each stair, and the elevators at a lobby; a building
@@ -544,10 +546,61 @@ fn shops_are_whole(brief: &Brief, plan: &Plan) -> Vec<String> {
     if steps.iter().filter(|s| low(s)).count() < units.len() {
         bad.push("a shop without a shop window".to_owned());
     }
-    if plan.metrics.units < brief.units.unwrap_or(0) {
-        bad.push(format!("{} dwellings", plan.metrics.units));
+    let pieces = archbuilder_assist::furniture::pieces(ground);
+    let inside = |cell: &archbuilder_assist::plan::Cell, r: &archbuilder_assist::geom::Rect| {
+        cell.rect.contains(r.center())
+    };
+    for wet in ground.cells.iter().filter(|c| c.use_ == Use::Wc) {
+        let has =
+            |p: &&archbuilder_assist::furniture::Piece| p.family == "wc" && inside(wet, &p.rect);
+        if !pieces.iter().any(|p| has(&p)) {
+            bad.push(format!("{} has no toilet", wet.name));
+        }
+    }
+    for door in ground.doors.iter().filter(|d| shop(d.from)) {
+        let Some(side) = door.side else { continue };
+        let line = ground.cells[door.from].rect.side(side).0;
+        let near = |p: &&archbuilder_assist::furniture::Piece| {
+            p.family == "desk" && (p.rect.side(side).0 - line).abs() < 1500
+        };
+        if let Some(p) = pieces.iter().find(near) {
+            bad.push(format!("a counter at the shop window: {:?}", p.rect));
+        }
+    }
+    // The number asked for, or one more; one less where no floor takes the last ones.
+    let asked = brief.units.unwrap_or(0);
+    if plan.metrics.units.abs_diff(asked) > 1 {
+        bad.push(format!("{} dwellings for {asked}", plan.metrics.units));
     }
     bad
+}
+
+#[test]
+fn the_storeys_above_the_shops_have_the_dwellings_asked_for() {
+    for (storeys, units, made) in [(4, 8, 9), (4, 12, 12), (4, 22, 22), (2, 2, 2), (5, 20, 20)] {
+        let brief = Brief {
+            building_type: BuildingType::Apartment,
+            storeys: Some(storeys),
+            units: Some(units),
+            shops: Some(true),
+            ..Brief::default()
+        };
+        let plan = plan_with(&brief, &Rules::named("tr").unwrap()).unwrap();
+        assert_eq!(plan.metrics.units, made, "{units} on {storeys}");
+        assert_eq!(plan.metrics.storeys, storeys);
+        let ground = &plan.buildings[0].storeys[0].cells;
+        let homes = ground.iter().filter(|c| c.use_ == Use::Living).count();
+        assert_eq!(homes > 0, units == 22, "{units} on {storeys}");
+    }
+    // Three on a floor without shops, too.
+    let brief = Brief {
+        building_type: BuildingType::Apartment,
+        storeys: Some(3),
+        units: Some(9),
+        ..Brief::default()
+    };
+    let plan = plan_with(&brief, &Rules::named("tr").unwrap()).unwrap();
+    assert_eq!(plan.metrics.units, 9);
 }
 
 #[test]

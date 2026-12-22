@@ -1056,7 +1056,11 @@ fn the_size_of_the_room_is_said_first_and_its_walls_last() {
         &kitchen,
     );
     assert!(lines.last().unwrap().contains("duvarı"), "{}", done.answer);
-    assert!(!done.answer.contains("wall") && !done.answer.contains("moved"));
+    assert!(
+        !done.answer.contains("wall") && !done.answer.contains("moved"),
+        "{}",
+        done.answer
+    );
 }
 
 #[test]
@@ -1612,18 +1616,18 @@ fn flats_on_the_ground_storey_become_shops_by_a_sentence() {
         (
             "Zemin kattaki daireleri dükkan yap",
             "storey: Ground floor",
-            "Dükkan 2",
+            "Shop 2 114",
         ),
         (
             "zemin katı dükkana çevir",
             "storey: Ground floor",
-            "Dükkan 2",
+            "Shop 2 114",
         ),
-        ("daire 1'i dükkan yap", "dwellings: [1]", "Dükkan 1"),
+        ("daire 1'i dükkan yap", "dwellings: [1]", "Shop 1 106"),
         (
             "1 numaralı daireyi mağaza yap",
             "dwellings: [1]",
-            "Dükkan 1",
+            "Shop 1 106",
         ),
         (
             "daireleri dükkana dönüştür",
@@ -1648,7 +1652,6 @@ fn flats_on_the_ground_storey_become_shops_by_a_sentence() {
         let all = format!("{} {}", done.answer, done.assumptions.join(" "));
         assert!(all.contains(said), "{text}: {all}");
         assert!(done.proposal.is_some(), "{text}: {}", done.answer);
-        println!("{text}\n{}\n", done.answer);
     }
     let done = Talk::new(block())
         .say("birinci kattaki daireleri dükkan yap")

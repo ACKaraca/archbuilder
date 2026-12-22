@@ -50,11 +50,14 @@ pub(super) fn tools() -> Vec<Tool> {
     )]
 }
 
+/// A room of a dwelling with its use and area.
+type Found = (ObjectId, Option<Use>, f64);
+
 /// A dwelling: the rooms with one department on a storey.
 struct Dwelling {
     name: String,
     storey: ObjectId,
-    rooms: Vec<(ObjectId, Option<Use>, f64)>,
+    rooms: Vec<Found>,
 }
 
 fn digits(text: &str) -> String {
@@ -118,8 +121,7 @@ impl Toolbox<'_> {
             .as_deref()
             .map(|s| self.storey(Some(s)))
             .transpose()?;
-        let mut all: BTreeMap<(ObjectId, String), Vec<(ObjectId, Option<Use>, f64)>> =
-            BTreeMap::new();
+        let mut all: BTreeMap<(ObjectId, String), Vec<Found>> = BTreeMap::new();
         for on in spatial::objects(&snapshot, types::STOREY) {
             if storey.is_some_and(|s| s != on.id) {
                 continue;
@@ -244,7 +246,6 @@ impl Toolbox<'_> {
 
         let layout = self.layout(storey);
         let (at, toilet) = (layout.of_room(main)?, layout.of_room(wet.0)?);
-        let mut notes = Vec::new();
         let doors = |h: &super::layout::Hosted| h.kind != "window";
         if !layout.regions[toilet]
             .edges
@@ -263,10 +264,9 @@ impl Toolbox<'_> {
                 // What does not fit in the shape stays as it is.
                 let _ = self.attempt(|t| t.furnish_room(storey, wet.0, Some(Use::Wc)));
             }
-            let set = self.attempt(|t| t.furnish_room(storey, main, Some(Use::Shop)));
-            notes.extend(set.ok());
+            let _ = self.attempt(|t| t.furnish_room(storey, main, Some(Use::Shop)));
         }
-        notes.extend(self.rehang_devices(storey, main, &before)?);
+        let mut notes = self.rehang_devices(storey, main, &before)?;
         notes.extend(self.refit(storey, &before)?);
         Ok((
             format!(

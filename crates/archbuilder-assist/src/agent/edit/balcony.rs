@@ -30,7 +30,7 @@ struct AddBalcony {
     /// The storey, when a name or a number stands on several.
     #[serde(default)]
     storey: Option<String>,
-    /// The side of the room it is on; its longest outer wall when absent.
+    /// The outer wall it is on: `north`, `south`, `east` or `west`; the longest when absent.
     #[serde(default)]
     side: Option<Side>,
     /// The length along the facade in meters; up to 3 m when absent.
