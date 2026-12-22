@@ -49,6 +49,7 @@ pub mod floor;
 pub mod floor_edge;
 pub mod floor_slope;
 pub mod foreign;
+pub mod foundation;
 pub mod graphics;
 pub mod group;
 pub mod insert;
@@ -180,6 +181,7 @@ pub fn registry() -> Result<Registry> {
     let mut registry = Registry::new();
     structure::register(&mut registry)?;
     structural::register(&mut registry)?;
+    foundation::register(&mut registry)?;
     wall::register(&mut registry)?;
     group::register(&mut registry)?;
     wall_shape::register(&mut registry)?;

@@ -11,7 +11,7 @@ use arc_mesh::TriMesh;
 use archbuilder_model::profile::Material;
 use archbuilder_model::spatial;
 use archbuilder_model::structural::{self, KINDS};
-use archbuilder_model::types::{COLUMN, FLOOR, LEVEL, SECTION_TYPE, STOREY};
+use archbuilder_model::types::{COLUMN, FLOOR, LEVEL, SECTION_TYPE, STOREY, WALL};
 
 const fn color(material: Material) -> Color {
     let (r, g, b) = match material {
@@ -23,7 +23,7 @@ const fn color(material: Material) -> Color {
     Color { r, g, b, a: 1.0 }
 }
 
-/// The solids of a column or beam.
+/// The solids of a column, beam or foundation.
 ///
 /// # Errors
 /// The mesh errors of a solid.
@@ -59,11 +59,13 @@ pub fn dependents(snapshot: &Snapshot, changes: &Changes) -> Vec<ObjectId> {
         return Vec::new();
     };
     let any = by_type.iter().any(|(key, group)| {
-        matches!(key.as_str(), SECTION_TYPE | COLUMN | FLOOR | STOREY | LEVEL)
-            && (!group.created.is_empty()
-                || !group.modified.is_empty()
-                || !group.recreated.is_empty()
-                || !group.deleted.is_empty())
+        matches!(
+            key.as_str(),
+            SECTION_TYPE | COLUMN | FLOOR | WALL | STOREY | LEVEL
+        ) && (!group.created.is_empty()
+            || !group.modified.is_empty()
+            || !group.recreated.is_empty()
+            || !group.deleted.is_empty())
     });
     if !any {
         return Vec::new();

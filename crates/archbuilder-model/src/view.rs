@@ -251,6 +251,7 @@ impl Category {
             t::DORMER | t::ROOF_EDGE => Self::Roof,
             t::COLUMN => Self::Column,
             t::BEAM => Self::Framing,
+            t::FOUNDATION => Self::Foundation,
             _ => return None,
         })
     }

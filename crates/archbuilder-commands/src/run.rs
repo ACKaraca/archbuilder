@@ -15,8 +15,12 @@ use arc_base::{Error, ObjectId, Result};
 use arc_command::prompt::{
     Accept, KeywordOption, PointDims, Prompt, PromptInput, PromptMachine, PromptState, Step,
 };
-use arc_command::{CommandSpec, Context, IdParam, QuantityParam, Registry};
+use arc_command::{
+    CommandSpec, Context, IdParam, Permission, QuantityParam, Registry, UndoBehavior,
+};
 use arc_doc::{FieldPath, Snapshot, Value};
+use archbuilder_model::family::loaded;
+use archbuilder_model::network::{self, FittingKind, Issue, Network};
 use archbuilder_model::run::{self, Class, Domain, Run, RunType, Shape};
 use archbuilder_model::transform::Xform;
 use archbuilder_model::types::{self, PROJECT, RUN, RUN_TYPE, SYSTEM};
@@ -45,6 +49,10 @@ pub const SYSTEM_CREATE: &str = "archbuilder.system.create";
 pub const SYSTEM_ASSIGN: &str = "archbuilder.system.assign";
 /// The identifier of the delete-system command.
 pub const SYSTEM_DELETE: &str = "archbuilder.system.delete";
+/// The identifier of the command that checks what the services connect.
+pub const SYSTEM_CHECK: &str = "archbuilder.system.check";
+/// How near in plan a first or last point is to take a connector's place.
+const SNAP: f64 = 0.2;
 /// The identifier of the define-run-type command.
 pub const RUN_TYPE_DEFINE: &str = "archbuilder.run_type.define";
 
@@ -193,10 +201,16 @@ fn create_run(ctx: &mut Context<'_>, p: CreateRun, domain: Domain) -> Result<Run
         .filter(|s| !s.trim().is_empty())
         .map(|s| named(ctx.snapshot(), RUN_TYPE, s))
         .transpose()?;
+    let storey_z = spatial::get(ctx.snapshot(), storey)
+        .map_or(0.0, |s| spatial::storey_elevation(ctx.snapshot(), &s));
+    if p.points.len() > run::MAX_POINTS {
+        return Err(invalid());
+    }
+    let points = snap_ends(ctx.snapshot(), domain, system, &p.points, z, storey_z);
     let new = Run {
         domain,
         shape,
-        path: path_of(&p.points, z)?,
+        path: path_of(&points, z)?,
         width: meters(ctx, p.width.as_ref(), width)?,
         height: meters(ctx, p.height.as_ref(), height)?,
         diameter: meters(ctx, p.diameter.as_ref(), diameter)?,
@@ -801,6 +815,112 @@ fn register_create(
     )
 }
 
+/// Parameters of `archbuilder.system.check`.
+#[derive(Debug, Default, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct CheckSystems {}
+
+/// One thing the check found.
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct Found {
+    /// `open_end`, `unassigned` or `class_conflict`.
+    pub issue: String,
+    /// The run or component it is on.
+    pub element: IdParam,
+}
+
+/// What `archbuilder.system.check` returns.
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct SystemsChecked {
+    /// Run ends and duct or pipe connectors with nothing on them.
+    pub open_ends: usize,
+    /// Runs in no system.
+    pub unassigned: usize,
+    /// Joined parts of different system classes.
+    pub class_conflicts: usize,
+    /// The derived bends.
+    pub elbows: usize,
+    /// The derived tees.
+    pub tees: usize,
+    /// The derived size transitions.
+    pub transitions: usize,
+    /// The sets of elements joined to each other.
+    pub connected_sets: usize,
+    /// Everything found.
+    pub issues: Vec<Found>,
+}
+
+fn check_systems(snapshot: &Snapshot) -> SystemsChecked {
+    let network = Network::of(snapshot);
+    let issues = network.check();
+    let count = |kind: Issue| issues.iter().filter(|(i, _)| *i == kind).count();
+    let fittings = |kind: FittingKind| network.fittings.iter().filter(|f| f.kind == kind).count();
+    SystemsChecked {
+        open_ends: count(Issue::OpenEnd),
+        unassigned: count(Issue::Unassigned),
+        class_conflicts: count(Issue::ClassConflict),
+        elbows: fittings(FittingKind::Elbow),
+        tees: fittings(FittingKind::Tee),
+        transitions: fittings(FittingKind::Transition),
+        connected_sets: network.connected().len(),
+        issues: issues
+            .into_iter()
+            .map(|(issue, element)| Found {
+                issue: issue.name().to_owned(),
+                element: IdParam(element),
+            })
+            .collect(),
+    }
+}
+
+/// Puts a first or last point given in plan on the connector there, rising from the run's height.
+fn snap_ends(
+    snapshot: &Snapshot,
+    domain: Domain,
+    system: Option<ObjectId>,
+    points: &[Vec<f64>],
+    z: f64,
+    storey_z: f64,
+) -> Vec<Vec<f64>> {
+    let class = system
+        .and_then(|id| spatial::get(snapshot, id))
+        .and_then(|o| run::System::of(&o))
+        .map(|s| s.class.name());
+    let connectors: Vec<_> = network::equipment(snapshot)
+        .into_iter()
+        .flat_map(|(_, c, _)| c)
+        .filter(|c| c.domain == network::connector_domain(domain))
+        .filter(|c| c.class.is_empty() || class.is_none_or(|k| k == c.class))
+        .collect();
+    let mut out: Vec<Vec<f64>> = Vec::with_capacity(points.len() + 2);
+    for (i, p) in points.iter().enumerate() {
+        let end = i == 0 || i + 1 == points.len();
+        let near = |c: &loaded::Connector| match p[..] {
+            [x, y] => (c.point[0] - x).hypot(c.point[1] - y),
+            _ => f64::INFINITY,
+        };
+        let found = connectors
+            .iter()
+            .filter(|c| end && near(c) <= SNAP)
+            .min_by(|a, b| near(a).total_cmp(&near(b)));
+        match found {
+            Some(c) => {
+                let at = |z: f64| vec![c.point[0], c.point[1], z];
+                let own = at(c.point[2] - storey_z);
+                if i == 0 {
+                    out.push(own);
+                    out.push(at(z));
+                } else {
+                    out.push(at(z));
+                    out.push(own);
+                }
+            }
+            None => out.push(p.clone()),
+        }
+    }
+    out
+}
+
 /// Registers the commands of this module.
 ///
 /// # Errors
@@ -855,6 +975,22 @@ pub fn register(registry: &mut Registry) -> Result<()> {
 
 /// The commands that change runs, systems and run types.
 fn register_edits(registry: &mut Registry) -> Result<()> {
+    registry.register(
+        CommandSpec::new(
+            SYSTEM_CHECK,
+            Msg {
+                message_id: "ab-cmd-system-check-label",
+            }
+            .message_id,
+            Msg {
+                message_id: "ab-cmd-system-check-description",
+            }
+            .message_id,
+            |ctx: &mut Context<'_>, _: CheckSystems| Ok(check_systems(ctx.snapshot())),
+        )
+        .with_undo(UndoBehavior::NotUndoable)
+        .with_permissions([Permission::Read]),
+    )?;
     registry.register(CommandSpec::new(
         RUN_SLOPE,
         Msg {

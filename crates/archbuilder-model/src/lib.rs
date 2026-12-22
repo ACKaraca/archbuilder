@@ -71,6 +71,7 @@ pub mod family;
 pub mod floor;
 pub mod floor_edge;
 pub mod foreign;
+pub mod foundation;
 pub mod graphics;
 pub mod group;
 pub mod headroom;
@@ -82,6 +83,7 @@ pub mod material;
 pub mod link;
 pub mod model_view;
 pub mod names;
+pub mod network;
 pub mod opening;
 pub mod parameter;
 pub mod phase;
@@ -485,6 +487,16 @@ pub mod defaults {
             format!("Kolon {n}")
         } else {
             format!("Column {n}")
+        }
+    }
+
+    /// The name of the foundation numbered `n` in `language`: `Footing 2`, `Temel 2`.
+    #[must_use]
+    pub fn foundation(language: &str, n: usize) -> String {
+        if turkish(language) {
+            format!("Temel {n}")
+        } else {
+            format!("Footing {n}")
         }
     }
 

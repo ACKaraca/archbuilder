@@ -1158,7 +1158,7 @@ impl PlanSource<'_> {
                     .with_fill(Some(CutFill::solid(gray(tone)))),
             );
         }
-        for (k, outline) in body.outlines.iter().enumerate().take(1) {
+        for (k, outline) in body.outlines.iter().enumerate().take(40) {
             if let Some(c) = curve(outline, true) {
                 let key = AREA_KEY + u32::try_from(k).unwrap_or(0);
                 out = out.with_symbol(Symbol::new(c, VisibilityClass::Visible, key));
@@ -1337,6 +1337,7 @@ fn deps(snapshot: &Snapshot, view: &Arc<Object>, pass: Pass) -> Deps {
             ROOF_EXTRUSION,
             crate::types::COLUMN,
             crate::types::BEAM,
+            crate::types::FOUNDATION,
             crate::types::SECTION_TYPE,
             SHAFT,
             ELEVATOR,

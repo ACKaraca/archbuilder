@@ -12,16 +12,17 @@ use arc_base::math::{Point3, Vector3};
 use arc_doc::{Bound, Cardinality, FieldDecl, Object, OnDelete, Snapshot, Value, ValueType};
 use arc_geom::Polyhedron;
 
+use crate::foundation::Foundation;
 use crate::profile::{self, Section, Shape};
 use crate::spatial;
 use crate::transform::{Xform, sin_cos};
 use crate::types::{
-    self, BEAM, COLUMN, FLOOR, SECTION_TYPE, angle_field, beam, coded_field, column, length_field,
-    name_field, optional_level, pinned_field, real, reference_to,
+    self, BEAM, COLUMN, FLOOR, FOUNDATION, SECTION_TYPE, angle_field, beam, coded_field, column,
+    length_field, name_field, optional_level, pinned_field, real, reference_to,
 };
 
 /// The structural element kinds: what [`body`] reads.
-pub const KINDS: [&str; 2] = [COLUMN, BEAM];
+pub const KINDS: [&str; 3] = [COLUMN, BEAM, FOUNDATION];
 
 /// The range of a column's height and of a beam's length, in meters.
 pub const LENGTH_RANGE: (f64, f64) = (0.01, 1000.0);
@@ -697,6 +698,7 @@ pub fn body(snapshot: &Snapshot, object: &Object) -> Option<Body> {
     match spatial::type_of(snapshot, object.id)?.as_str() {
         COLUMN => column_body(snapshot, object),
         BEAM => beam_body(snapshot, object),
+        FOUNDATION => crate::foundation::body(snapshot, object),
         _ => None,
     }
 }
@@ -707,6 +709,16 @@ pub fn anchors(key: &str, values: &[Option<Value>]) -> Vec<[f64; 2]> {
     match key {
         COLUMN => Column::from_values(values).map(|c| vec![c.at]),
         BEAM => Beam::from_values(values).map(|b| vec![b.start, b.end]),
+        // One that stands under a column or wall goes where that goes: it has no own place.
+        FOUNDATION => Foundation::from_values(values)
+            .filter(|f| f.column.is_none() && f.wall.is_none())
+            .map(|f| {
+                if f.path.is_empty() {
+                    vec![f.at]
+                } else {
+                    f.path
+                }
+            }),
         _ => None,
     }
     .unwrap_or_default()
@@ -720,6 +732,7 @@ pub fn moved_values(key: &str, values: &[Option<Value>], xf: &Xform) -> Option<V
     let mut out = match key {
         COLUMN => Column::from_values(values)?.moved(xf).values(name),
         BEAM => Beam::from_values(values)?.moved(xf).values(name),
+        FOUNDATION => Foundation::from_values(values)?.moved(xf).values(name),
         _ => return None,
     };
     // The pinned flag, the parameters and what comes after them.
@@ -738,6 +751,7 @@ pub fn valid(snapshot: &Snapshot, key: &str, object: &Object) -> bool {
                 && section(snapshot, c.section).is_some()
                 && level_of(snapshot, object).is_some_and(|l| c.span(snapshot, l).is_some())
         }),
+        FOUNDATION => body(snapshot, object).is_some(),
         BEAM => Beam::from_values(&object.values)
             .is_some_and(|b| b.sizes_ok() && section(snapshot, b.section).is_some()),
         _ => true,
@@ -746,7 +760,7 @@ pub fn valid(snapshot: &Snapshot, key: &str, object: &Object) -> bool {
 
 // ----- declarations ----------------------------------------------------------------------------
 
-fn optional_reference(name: &str, target: &str) -> FieldDecl {
+pub(crate) fn optional_reference(name: &str, target: &str) -> FieldDecl {
     let mut spec = reference_to(target);
     spec.rule.on_delete = OnDelete::Clear;
     spec.rule.cardinality = Cardinality::Optional;
