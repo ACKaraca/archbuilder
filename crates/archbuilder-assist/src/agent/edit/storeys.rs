@@ -13,6 +13,7 @@ use serde::Deserialize;
 use serde_json::{Map, Value, json};
 
 use super::layout::{P, axis, bounds, inside, local, plus, sub, unit};
+use super::stairs::Kind;
 use super::{id_of, ids, round};
 use crate::agent::Answer;
 use crate::agent::query::stored_fields;
@@ -810,6 +811,14 @@ impl Toolbox<'_> {
             } else {
                 next.as_ref().map_or(below.level, |n| n.level)
             };
+            // One that has only the lowest storey left leads nowhere.
+            let mut notes = Vec::new();
+            if top && at == 1 {
+                for lift in t.elements(below.id, |k| k == types::ELEVATOR) {
+                    notes.push(t.remove_group(building, Kind::Elevator, &[lift])?["done"].clone());
+                }
+                t.erase(t.elements(below.id, |k| k == types::SHAFT))?;
+            }
             t.retarget(&others, gone.level, end, lifts)?;
             let (stairs, _) = t.stairs_and_guards(below.id, below.id);
             if top {
@@ -842,6 +851,9 @@ impl Toolbox<'_> {
                 json!(format!("{} is removed, with {rooms} rooms", gone.name)),
             );
             answer.insert("storeys".into(), t.levels(building));
+            if !notes.is_empty() {
+                answer.insert("also".into(), json!(notes));
+            }
             Ok(answer)
         })
     }

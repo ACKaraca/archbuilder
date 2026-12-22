@@ -30,6 +30,10 @@ struct MoveWall {
     distance: f64,
     /// Where to: `north`, `south`, `east`, `west`, or a room beside the wall, which gets smaller.
     toward: String,
+    /// Whether a wall to another dwelling or to the common corridor may move, in a building with
+    /// several dwellings. Only when the person asks for that: the neighbors lose or get the area.
+    #[serde(default, rename = "from_neighbor_dwelling")]
+    _across: bool,
 }
 
 /// The walls of a storey by what they do.
@@ -351,11 +355,16 @@ impl Toolbox<'_> {
                     "archbuilder.type.assign",
                     json!({ "type": kind.to_string(), "objects": ids(&walls) }),
                 )?;
+                let mut notes = Vec::new();
                 for (storey, contents) in before {
-                    t.refit(storey, &contents)?;
+                    notes.extend(t.refit(storey, &contents)?);
                 }
                 let done = format!("{} walls are now {}", walls.len(), t.name_of(kind));
-                Ok(Map::from_iter([("done".to_owned(), json!(done))]))
+                let mut answer = Map::from_iter([("done".to_owned(), json!(done))]);
+                if !notes.is_empty() {
+                    answer.insert("also".into(), json!(notes));
+                }
+                Ok(answer)
             });
         }
         self.edit(|t| {

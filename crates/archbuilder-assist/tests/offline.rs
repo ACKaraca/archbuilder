@@ -250,6 +250,26 @@ fn written(snapshot: &Snapshot, input: &Value) -> String {
 /// Sentences and the calls they become in the drawn house.
 const EDITS: &[(&str, &str)] = &[
     (
+        "Kuzey cephesini 1 metre dışarı al",
+        "extend_building {distance: 1.0, side: north}",
+    ),
+    (
+        "güney cephesini 50 cm içeri çek",
+        "extend_building {distance: -0.5, side: south}",
+    ),
+    (
+        "move the north facade out by 1 m",
+        "extend_building {distance: 1.0, side: north}",
+    ),
+    (
+        "binayı doğuya 2 metre uzat",
+        "extend_building {distance: 2.0, side: east}",
+    ),
+    (
+        "mutfağı 1 m2 büyüt ve kuzey cephesini 1 metre dışarı al",
+        "resize_room {add_area: 1.0, room: Mutfak 102}; extend_building {distance: 1.0, side: north}",
+    ),
+    (
         "Mutfak hariç bütün kapıları 90 cm yap",
         "edit_openings {action: change, kind: door, openings: [Door 1, Door 2, Door 4, Kapı 6, Kapı 7, Kapı 8], width: 0.9}",
     ),
@@ -1036,7 +1056,11 @@ fn the_size_of_the_room_is_said_first_and_its_walls_last() {
         &kitchen,
     );
     assert!(lines.last().unwrap().contains("duvarı"), "{}", done.answer);
-    assert!(!done.answer.contains("wall") && !done.answer.contains("moved"));
+    assert!(
+        !done.answer.contains("wall") && !done.answer.contains("moved"),
+        "{}",
+        done.answer
+    );
 }
 
 #[test]
@@ -1562,4 +1586,55 @@ fn a_balcony_is_resized_and_removed() {
         assert_eq!(talk.calls, call, "{text}: {}", done.answer);
         assert!(done.proposal.is_some(), "{text}: {}", done.answer);
     }
+}
+
+#[test]
+fn whole_flats_and_storeys_keep_their_use_and_the_answer_says_what_can_be_done() {
+    for (text, said) in [
+        (
+            "Zemin kattaki daireleri dükkan yap",
+            "Bir dairenin ya da katın",
+        ),
+        ("zemin katı ofise çevir", "Bir dairenin ya da katın"),
+        ("daire 1'i ofis yap", "Bir dairenin ya da katın"),
+        (
+            "turn the flats on the ground floor into shops",
+            "Whole flats or storeys",
+        ),
+    ] {
+        let done = Talk::new(block())
+            .say(text)
+            .unwrap_or_else(|| panic!("{text}: not read"));
+        assert!(done.answer.starts_with(said), "{text}: {}", done.answer);
+        assert!(done.proposal.is_none(), "{text}");
+    }
+    // A room of a flat still gets another use.
+    let mut talk = Talk::new(block());
+    talk.say("daire 1'in mutfağını ofis yap").unwrap();
+    assert!(talk.calls.starts_with("change_room"), "{}", talk.calls);
+}
+
+#[test]
+fn a_command_that_fails_is_told_without_its_code() {
+    // The ducts of this house cannot follow today; the answer stays Turkish either way.
+    let done = Talk::new(house())
+        .say("güney cephesini 50 cm içeri çek")
+        .unwrap();
+    assert!(!done.answer.contains("[ab."), "{}", done.answer);
+    assert!(!done.answer.contains(" the "), "{}", done.answer);
+}
+
+#[test]
+fn each_storey_answers_for_itself_and_what_was_done_comes_first() {
+    let done = Talk::new(house())
+        .say("kuzey cephesine 40 cm genişliğinde bir pencere ekle")
+        .expect("read");
+    let first = done.answer.split("\n\n").next().unwrap_or_default();
+    assert!(first.contains("kat: Eklendi"), "{}", done.answer);
+    let refused = done.answer.find("yapılamadı").unwrap_or(usize::MAX);
+    assert!(
+        done.answer.rfind("Eklendi").is_some_and(|at| at < refused),
+        "{}",
+        done.answer
+    );
 }

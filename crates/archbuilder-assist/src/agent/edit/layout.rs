@@ -104,6 +104,25 @@ pub(super) fn size(polygon: &[P]) -> P {
     sub(high, low)
 }
 
+/// The distance from `from` to the boundary of the polygon in direction `d`.
+pub(super) fn depth(polygon: &[P], from: P, d: P) -> f64 {
+    let n = polygon.len();
+    (0..n)
+        .filter_map(|k| {
+            let (a, b) = (polygon[k], polygon[(k + 1) % n]);
+            let along = unit(sub(b, a))?;
+            let normal = [along[1], -along[0]];
+            let speed = dot(d, normal);
+            if speed < 1e-6 {
+                return None;
+            }
+            let far = dot(sub(a, from), normal) / speed;
+            let at = dot(sub(plus(from, d, far), a), along);
+            (far > 1e-3 && at > -1e-6 && at < length(sub(b, a)) + 1e-6).then_some(far)
+        })
+        .fold(f64::INFINITY, f64::min)
+}
+
 /// Whether `p` is inside the polygon.
 pub(super) fn inside(polygon: &[P], p: P) -> bool {
     floor::Boundary {
@@ -203,6 +222,8 @@ pub(super) struct Named {
     pub(super) label: String,
     pub(super) name: String,
     pub(super) point: P,
+    /// The dwelling, in a building with several.
+    pub(super) home: Option<String>,
 }
 
 /// A space closed by walls.
@@ -232,21 +253,7 @@ impl Region {
 
     /// The clear distance from `from`, on its boundary, to the boundary across in direction `d`.
     pub(super) fn depth(&self, from: P, d: P) -> f64 {
-        let n = self.polygon.len();
-        (0..n)
-            .filter_map(|k| {
-                let (a, b) = (self.polygon[k], self.polygon[(k + 1) % n]);
-                let along = unit(sub(b, a))?;
-                let normal = [along[1], -along[0]];
-                let speed = dot(d, normal);
-                if speed < 1e-6 {
-                    return None;
-                }
-                let far = dot(sub(a, from), normal) / speed;
-                let at = dot(sub(plus(from, d, far), a), along);
-                (far > 1e-3 && at > -1e-6 && at < length(sub(b, a)) + 1e-6).then_some(far)
-            })
-            .fold(f64::INFINITY, f64::min)
+        depth(&self.polygon, from, d)
     }
 }
 
@@ -355,7 +362,21 @@ impl Layout {
                 label: super::label(&entry.room),
                 name: entry.room.name.clone(),
                 point: entry.room.point,
+                home: entry.room.department,
             });
+        }
+        // Departments are dwellings where people live in them.
+        let lived = regions.iter().filter_map(|r| r.room.as_ref()).any(|r| {
+            r.home.is_some()
+                && matches!(
+                    uses::of_name(&r.name),
+                    Some(Use::Living | Use::Bedroom | Use::Kitchen)
+                )
+        });
+        if !lived {
+            for room in regions.iter_mut().filter_map(|r| r.room.as_mut()) {
+                room.home = None;
+            }
         }
         Self {
             storey,
@@ -376,6 +397,22 @@ impl Layout {
             return Err("the shape of the room cannot be read from its walls".to_owned());
         }
         Ok(at)
+    }
+
+    /// Why the wall at an edge stays: a room behind it is of another dwelling, or of all.
+    pub(super) fn border(&self, at: usize, edge: &Edge) -> Option<String> {
+        let home = |k: usize| self.regions[k].room.as_ref().map(|r| &r.home);
+        let own = home(at)?;
+        let other = self
+            .across(at, edge)
+            .into_iter()
+            .filter_map(|a| a.region)
+            .find(|k| home(*k).is_some_and(|h| h != own))?;
+        Some(format!(
+            "{} is not of the same dwelling, and the wall to it moves only with \
+             `from_neighbor_dwelling`",
+            self.regions[other].label()
+        ))
     }
 
     pub(super) fn wall(&self, id: ObjectId) -> Option<&Wall> {

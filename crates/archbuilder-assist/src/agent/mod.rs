@@ -15,6 +15,7 @@ pub mod query;
 pub mod sentence;
 pub mod texts;
 pub mod tools;
+mod walk;
 pub mod work;
 
 use std::collections::BTreeMap;
@@ -364,6 +365,7 @@ fn toolbox<'a>(
         design: None,
         steps,
         finished: None,
+        across_dwellings: false,
     })
 }
 
@@ -423,6 +425,16 @@ fn opening(conversation: &Conversation, task: &Task<'_>, kept: bool) -> String {
     facts.push(format!(
         "Revision {} of the model is open; the working copy starts from it.",
         task.snapshot.revision()
+    ));
+    // The tools and the names in the model are partly English, which small models slide into.
+    let language = if task.language == "tr" {
+        "Turkish"
+    } else {
+        "English"
+    };
+    facts.push(format!(
+        "The interface is in {language}. The answer, the summary, the assumptions and the labels \
+         of citations are in the language the person writes in."
     ));
     if !task.selection.is_empty() {
         facts.push(format!(

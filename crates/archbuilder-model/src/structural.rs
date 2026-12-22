@@ -562,8 +562,13 @@ fn support_depth(snapshot: &Snapshot, at: [f64; 2], z: f64, dir: [f64; 2]) -> f6
         if (c.at[0] - at[0]).hypot(c.at[1] - at[1]) > 2.0 * profile::SIZE_RANGE.1 {
             continue;
         }
-        let (Some(s), Some(level)) = (section(snapshot, c.section), level_of(snapshot, object))
-        else {
+        let Some(s) = section(snapshot, c.section) else {
+            continue;
+        };
+        if (c.at[0] - at[0]).hypot(c.at[1] - at[1]) > s.width + s.depth {
+            continue;
+        }
+        let Some(level) = level_of(snapshot, object) else {
             continue;
         };
         let Some((base, top)) = c.span(snapshot, level) else {

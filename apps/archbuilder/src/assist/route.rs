@@ -84,6 +84,8 @@ mod tests {
             "Move the door of the house 50 cm",
             "Which rooms are smaller than the rules ask?",
             "Binayı 5 katlı yap",
+            "Zemin kattaki daireleri dükkan yap",
+            "turn the flats on the ground floor into shops",
         ] {
             assert_eq!(offline(edit, true), Route::Edit, "{edit}");
         }
@@ -93,6 +95,7 @@ mod tests {
             "a new house",
             "5 katlı bir apartman yap",
             "4 storey apartment with 16 flats",
+            "altı dükkan olan 5 katlı apartman",
         ] {
             assert_eq!(offline(new, true), Route::Design, "{new}");
         }

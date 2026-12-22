@@ -16,8 +16,8 @@ use archbuilder_model::wall::Wall;
 use archbuilder_model::{floor::Floor, room, spatial, topo, types};
 use serde_json::{Value, json};
 
-use super::{Completion, Scene};
-use crate::plan::{Finding, Severity};
+use super::{Completion, Scene, read};
+use crate::plan::{Finding, Severity, Use};
 use crate::steps::{Step, reference};
 
 /// Bay width, accessible bay width and bay depth, the aisle, and the width of the driveway.
@@ -223,6 +223,8 @@ pub(super) fn outward(walls: &[(ObjectId, Wall)], id: ObjectId, wall: &Wall) -> 
 struct Entrance {
     at: [f64; 2],
     out: [f64; 2],
+    /// Whether it leads into a shop, which looks to the street.
+    shop: bool,
 }
 
 /// The names of rooms an entrance opens into.
@@ -250,13 +252,19 @@ fn entrances(snapshot: &Snapshot, building: ObjectId) -> Vec<Entrance> {
             let half = wall.thickness / 2.0 + 0.05;
             let at = [c[0] + out[0] * half, c[1] + out[1] * half];
             let inside = [c[0] - out[0] * 0.6, c[1] - out[1] * 0.6];
-            let lobby = rooms.iter().any(|r| {
-                let name = r.room.name.to_lowercase();
-                LOBBIES.iter().any(|l| name.contains(l))
-                    && Rect::of(r.footprint.polygon.iter().copied())
-                        .is_some_and(|b| b.contains(inside))
-            });
-            all.push((lobby, Entrance { at, out }));
+            let behind = |r: &&room::Entry| {
+                Rect::of(r.footprint.polygon.iter().copied()).is_some_and(|b| b.contains(inside))
+            };
+            let shop = rooms
+                .iter()
+                .filter(behind)
+                .any(|r| read::use_of(&r.room.name) == Use::Shop);
+            let lobby = shop
+                || rooms.iter().filter(behind).any(|r| {
+                    let name = r.room.name.to_lowercase();
+                    LOBBIES.iter().any(|l| name.contains(l))
+                });
+            all.push((lobby, Entrance { at, out, shop }));
         }
     }
     // Balcony and garden doors are not entrances when the building has a hall door.
@@ -272,13 +280,14 @@ fn count(n: usize) -> f64 {
 }
 
 /// The number of parking spaces the rules ask of the buildings: by dwelling where there are
-/// bedrooms, else by gross area.
+/// bedrooms, with the area of the shops below them, else by gross area.
 fn parking_needed(scene: &Scene<'_>, buildings: &[ObjectId]) -> usize {
     let snapshot = scene.snapshot;
     let mut units = 0.0;
     let mut area = 0.0;
     for &b in buildings {
         let mut homes = BTreeSet::new();
+        let mut shops = BTreeSet::new();
         let mut residential = false;
         let mut gross = 0.0;
         for s in spatial::storeys(snapshot, b) {
@@ -289,11 +298,15 @@ fn parking_needed(scene: &Scene<'_>, buildings: &[ObjectId]) -> usize {
             for entry in room::of_storey(snapshot, s.storey.id) {
                 let name = entry.room.name.to_lowercase();
                 residential |= name.contains("bedroom") || name.contains("yatak");
+                if read::use_of(&entry.room.name) == Use::Shop {
+                    area += entry.area().unwrap_or(0.0);
+                    shops.extend(entry.room.department.clone());
+                }
                 homes.extend(entry.room.department);
             }
         }
         if residential {
-            units += count(homes.len().max(1));
+            units += count(homes.difference(&shops).count().max(1));
         } else {
             area += gross;
         }
@@ -571,10 +584,13 @@ pub fn complete(scene: &Scene<'_>) -> Result<Completion> {
         .iter()
         .flat_map(|&b| entrances(snapshot, b).into_iter().map(move |e| (b, e)))
         .collect();
+    let shops = doors.iter().any(|d| d.1.shop);
     let sum = doors
         .iter()
+        .filter(|d| d.1.shop || !shops)
         .fold([0.0, 0.0], |s, (_, e)| [s[0] + e.out[0], s[1] + e.out[1]]);
-    // The street is where most doors look; a balanced count takes the first door's side.
+    // The street is where the shops look, else most doors; a balanced count takes the first
+    // door's side.
     let side = if sum[0].hypot(sum[1]) > 0.5 {
         sum
     } else {
@@ -605,10 +621,13 @@ pub fn complete(scene: &Scene<'_>) -> Result<Completion> {
             }
         });
         let width = size.map_or_else(|| (local.width() + 2.0 * beside).max(least), |s| s[0]);
+        // Each more way in from the street, as shops have, cuts into two bays of every row.
+        let ways = doors.iter().filter(|d| frame.local(d.1.out)[1] < -0.5);
+        let ways = 2 * ways.count().saturating_sub(all.len());
         let front = scene
             .rules
             .num("setback.front")
-            .max(front_depth(needed, width));
+            .max(front_depth(needed + ways, width));
         let depth = size.map_or_else(|| front + local.depth() + behind, |s| s[1]);
         // What a given depth leaves goes to the front first, for the bays.
         let spare = depth - local.depth();

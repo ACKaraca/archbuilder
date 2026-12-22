@@ -5,6 +5,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use arc_base::ObjectId;
+use arc_doc::Snapshot;
 use archbuilder_model::{elevator, railing, room, spatial, stair, types};
 use schemars::JsonSchema;
 use serde::Deserialize;
@@ -16,6 +17,7 @@ use super::layout::{
 };
 use super::slide::Obstacle;
 use super::storeys::Floor;
+use super::swap::slack;
 use super::{id_of, ids, round, uses};
 use crate::Rules;
 use crate::agent::Answer;
@@ -33,7 +35,9 @@ const GATE: f64 = 1.1;
 /// The step in which places are looked for.
 const STEP: f64 = 0.25;
 /// How many places are tried in full.
-const TRIES: usize = 12;
+pub(super) const TRIES: usize = 12;
+/// How far a stair may reach into the walls on both sides.
+const SLIP: f64 = 0.01;
 /// How far a railing stands inside the edge of the hole.
 const EDGE: f64 = 0.05;
 
@@ -51,7 +55,7 @@ enum Action {
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
-enum Kind {
+pub(super) enum Kind {
     #[default]
     Stair,
     Elevator,
@@ -74,10 +78,12 @@ struct EditStairs {
     /// The storey of that room, when its name or number stands on several.
     #[serde(default)]
     storey: Option<String>,
-    /// Toward which side of the room, or of the building, it comes.
+    /// Toward which side of the room, or of the building, it comes: `north`, `south`, `east` or
+    /// `west`.
     #[serde(default)]
     side: Option<Side>,
-    /// Only to move: exactly this many meters toward `side`.
+    /// Only to push it a little within its place: exactly this many meters toward `side`. Leave
+    /// it out to find a new place.
     #[serde(default)]
     distance: Option<f64>,
     /// The building, when there are several.
@@ -90,27 +96,30 @@ pub(super) fn tools() -> Vec<Tool> {
         "edit_stairs",
         "Adds, moves or removes a stair or an elevator in all storeys at once, with the holes in \
          the floors, the railings, and walls and doors around it where it needs a room of its \
-         own. It looks for a place that is free on every storey, beside a hall or a corridor.",
+         own. It finds the place itself: free on every storey, beside a hall or a corridor, with \
+         another shape of flight where that fits, or by changing places with the room beside it. \
+         To move a stair, `action` move is enough; `room` and `side` say where to. A refusal \
+         names what works: use one of those in the next call.",
     )]
 }
 
 /// A rectangle in plan with a way in on one side.
 #[derive(Debug, Clone, Copy)]
-struct Body {
-    center: P,
+pub(super) struct Body {
+    pub(super) center: P,
     /// From the way in to the back.
-    d: P,
+    pub(super) d: P,
     /// Half the size along `d` and across it.
-    half: P,
+    pub(super) half: P,
     /// The floor in front of the first step, which people also pass; 0 for an elevator.
-    landing: f64,
+    pub(super) landing: f64,
     /// Whether people leave a stair at the other end than they come.
-    through: bool,
+    pub(super) through: bool,
 }
 
 impl Body {
     /// The direction out of the side `k`: the way in, the back, left and right.
-    fn out(&self, k: usize) -> P {
+    pub(super) fn out(&self, k: usize) -> P {
         let [x, y] = self.d;
         [[-x, -y], [x, y], [-y, x], [y, -x]][k]
     }
@@ -149,7 +158,7 @@ impl Body {
     }
 
     /// The part nobody can walk over: without the landings.
-    fn solid(&self) -> Self {
+    pub(super) fn solid(&self) -> Self {
         let cut = [self.landing, if self.through { self.landing } else { 0.0 }];
         Self {
             center: plus(self.center, self.d, (cut[0] - cut[1]) / 2.0),
@@ -158,15 +167,19 @@ impl Body {
         }
     }
 
-    /// Whether a shape reaches into the rectangle.
-    fn meets(&self, points: &[P]) -> bool {
-        // Separated along an axis of either shape means apart.
-        let own = [
+    fn corners(&self) -> [P; 4] {
+        [
             self.on(0, 1.0),
             self.on(0, -1.0),
             self.on(1, -1.0),
             self.on(1, 1.0),
-        ];
+        ]
+    }
+
+    /// Whether a shape reaches into the rectangle.
+    fn meets(&self, points: &[P]) -> bool {
+        // Separated along an axis of either shape means apart.
+        let own = self.corners();
         let n = points.len();
         let mut axes = vec![self.d, self.out(2)];
         axes.extend((0..n).filter_map(|k| unit(sub(points[(k + 1) % n], points[k]))));
@@ -184,41 +197,59 @@ impl Body {
 }
 
 /// A storey the stair or the elevator goes through.
-struct Level {
-    storey: ObjectId,
-    layout: Layout,
-    obstacles: Vec<Obstacle>,
+pub(super) struct Level {
+    pub(super) storey: ObjectId,
+    pub(super) layout: Layout,
+    pub(super) obstacles: Vec<Obstacle>,
 }
 
 /// Where it stands on one storey.
 #[derive(Clone, Copy)]
-struct Spot {
-    region: usize,
+pub(super) struct Spot {
+    pub(super) region: usize,
     /// The sides that are at a wall.
-    at_wall: [bool; 4],
+    pub(super) at_wall: [bool; 4],
     /// The side with the door.
-    gate: usize,
+    pub(super) gate: usize,
 }
 
 /// A place that is free on every storey.
-struct Place {
-    body: Body,
-    spots: Vec<Spot>,
-    price: f64,
+pub(super) struct Place {
+    pub(super) body: Body,
+    pub(super) spots: Vec<Spot>,
+    pub(super) price: f64,
 }
 
 /// What a place must fulfil.
-struct Wish {
-    kind: Kind,
+pub(super) struct Wish {
+    pub(super) kind: Kind,
     /// Whether it gets walls around it.
-    walled: bool,
+    pub(super) walled: bool,
     /// Whether the building has stairs behind walls, for several homes or offices.
-    shared: bool,
+    pub(super) shared: bool,
     /// The storey and the room it goes to.
-    room: Option<(usize, ObjectId)>,
-    side: Option<Side>,
+    pub(super) room: Option<(usize, ObjectId)>,
+    pub(super) side: Option<Side>,
     /// Where it stood.
-    old: Option<P>,
+    pub(super) old: Option<Body>,
+    /// Whether the room it goes to gets the place where it stood.
+    pub(super) swap: bool,
+}
+
+/// What is looked for, and in what.
+pub(super) struct Search {
+    pub(super) building: ObjectId,
+    pub(super) kind: Kind,
+    /// The model before the edit.
+    pub(super) base: Snapshot,
+    pub(super) levels: Vec<Level>,
+    /// The stair as it stands; empty for a new one.
+    pub(super) group: Vec<ObjectId>,
+    pub(super) old: Option<Body>,
+    /// Whether stairs stand in rooms of their own here.
+    pub(super) own: bool,
+    /// Whether several homes or offices share them.
+    pub(super) shared: bool,
 }
 
 fn open(use_: Option<Use>) -> bool {
@@ -230,7 +261,7 @@ fn common(use_: Option<Use>, shared: bool) -> bool {
     use_ == Some(Use::Stair) || open(use_) && !(shared && use_ == Some(Use::Hall))
 }
 
-fn use_of(layout: &Layout, at: usize) -> Option<Use> {
+pub(super) fn use_of(layout: &Layout, at: usize) -> Option<Use> {
     let room = layout.regions[at].room.as_ref()?;
     uses::of_name(&room.name)
 }
@@ -341,7 +372,7 @@ impl Toolbox<'_> {
             .collect()
     }
 
-    fn remove_group(
+    pub(super) fn remove_group(
         &mut self,
         building: ObjectId,
         kind: Kind,
@@ -373,14 +404,19 @@ impl Toolbox<'_> {
     }
 
     /// The storeys with rooms, from the lowest up.
-    fn served(&self, building: ObjectId) -> Vec<Floor> {
+    pub(super) fn served(&self, building: ObjectId) -> Vec<Floor> {
         let mut stack = self.stack(building);
         stack.retain(|f| f.rooms);
         stack
     }
 
     /// Gives the rooms a stair or an elevator stood alone in another use.
-    fn reuse(&mut self, building: ObjectId, kind: Kind, at: P) -> Result<Vec<String>, String> {
+    pub(super) fn reuse(
+        &mut self,
+        building: ObjectId,
+        kind: Kind,
+        at: P,
+    ) -> Result<Vec<String>, String> {
         let mut notes = Vec::new();
         for floor in self.served(building) {
             let layout = self.layout(floor.id);
@@ -391,13 +427,7 @@ impl Toolbox<'_> {
             match (&layout.regions[k].room, use_of(&layout, k)) {
                 (Some(room), Some(Use::Stair)) => {
                     // The flats around a stair still need their way.
-                    let doors = layout.regions[k]
-                        .edges
-                        .iter()
-                        .flat_map(|e| layout.along(e, (0.0, e.length())))
-                        .filter(|h| h.kind != "window")
-                        .count();
-                    let name = if doors > 1 {
+                    let name = if doors_of(&layout, k) > 1 {
                         uses::name(Use::Corridor, self.turkish())
                     } else {
                         storage
@@ -433,7 +463,7 @@ impl Toolbox<'_> {
 
     /// The rectangle a stair needs on all its storeys with the floor before and after it, or the
     /// shaft of an elevator.
-    fn body_of(&self, kind: Kind, group: &[ObjectId]) -> Result<Body, String> {
+    pub(super) fn body_of(&self, kind: Kind, group: &[ObjectId]) -> Result<Body, String> {
         let snapshot = self.workspace.snapshot();
         let get = |id: ObjectId| spatial::get(&snapshot, id).ok_or("the stair cannot be read");
         let (mut points, mut dir) = (Vec::new(), None);
@@ -483,11 +513,13 @@ impl Toolbox<'_> {
     }
 
     /// Makes a stair for each storey, or an elevator, anywhere: [`Self::settle`] finds the place.
-    fn make(&mut self, building: ObjectId, kind: Kind) -> Result<Vec<ObjectId>, String> {
+    pub(super) fn make(
+        &mut self,
+        building: ObjectId,
+        kind: Kind,
+        (shape, turn): (&str, &str),
+    ) -> Result<Vec<ObjectId>, String> {
         let served = self.served(building);
-        if served.len() < 2 {
-            return Err("the building has only one storey with rooms".to_owned());
-        }
         let rules = Rules::named(if self.turkish() { "tr" } else { "default" })
             .map_err(|_| "the stair cannot be read")?;
         let snapshot = self.workspace.snapshot();
@@ -524,7 +556,7 @@ impl Toolbox<'_> {
                 "archbuilder.stair.create",
                 json!({
                     "storey": pair[0].id.to_string(), "start": [0.0, 0.0], "to": [0.0, 5.0],
-                    "shape": "u_turn", "width": width, "tread": rules.num("stair.min_tread"),
+                    "shape": shape, "turn": turn, "width": width, "tread": rules.num("stair.min_tread"),
                     "max_riser": riser, "top_level": pair[1].level.to_string(),
                 }),
             )?;
@@ -533,7 +565,6 @@ impl Toolbox<'_> {
         Ok(out)
     }
 
-    #[allow(clippy::too_many_lines, reason = "one search, step by step")]
     /// Finds a place for the group and puts it there.
     fn settle(
         &mut self,
@@ -542,7 +573,11 @@ impl Toolbox<'_> {
         group: Vec<ObjectId>,
     ) -> Result<Map<String, Value>, String> {
         let kind = ask.kind;
+        let base = self.workspace.snapshot();
         let served = self.served(building);
+        if served.len() < 2 {
+            return Err("the building has only one storey with rooms".to_owned());
+        }
         let room = match &ask.room {
             Some(wanted) => {
                 let (id, storey) = self.room(wanted, ask.storey.as_deref())?;
@@ -554,31 +589,13 @@ impl Toolbox<'_> {
             }
             None => None,
         };
-        let new = group.is_empty();
-        // Whether stairs stand in rooms of their own here.
-        let snapshot = self.workspace.snapshot();
-        let mut rooms = false;
-        for floor in &served {
-            for entry in room::of_storey(&snapshot, floor.id) {
-                rooms |= matches!(
-                    uses::of_name(&entry.room.name),
-                    Some(Use::Stair | Use::Corridor)
-                );
-            }
-        }
-        let old = if new {
+        let old = if group.is_empty() {
             None
         } else {
             let guards = self.guards_of(&group);
             self.erase(guards)?;
             Some(self.body_of(kind, &group)?)
         };
-        let group = if new {
-            self.make(building, kind)?
-        } else {
-            group
-        };
-        let body = self.body_of(kind, &group)?;
         let levels: Vec<Level> = served
             .iter()
             .map(|f| Level {
@@ -587,75 +604,47 @@ impl Toolbox<'_> {
                 obstacles: self.obstacles_but(f.id, &group),
             })
             .collect();
-        if let (Some(by), Some(side)) = (ask.distance, ask.side) {
-            return self.push_aside(&levels, kind, &group, &body, side, by);
+        if let (Some(by), Some(side), Some(body)) = (ask.distance, ask.side, &old) {
+            return self.push_aside(&levels, kind, &group, body, side, by);
         }
-        let walled = kind == Kind::Elevator || rooms;
-        let mut modes = vec![walled];
-        if kind == Kind::Stair {
-            modes.push(!walled);
-        }
-        let mut why = BTreeMap::new();
-        for walled in modes {
-            let wish = Wish {
-                kind,
-                walled,
-                shared: rooms,
-                room,
-                side: ask.side,
-                old: old.map(|b| b.center),
-            };
-            let mut places = places(&levels, &body, &wish, &mut why);
-            places.sort_by(|a, b| a.price.total_cmp(&b.price));
-            for place in places.iter().take(TRIES) {
-                let done = self.attempt(|t| t.put(&levels, &group, &body, place, &wish));
-                match done {
-                    Ok((mut notes, shown)) => {
-                        if let Some(old) = old {
-                            notes.extend(self.reuse(building, kind, old.center)?);
-                        }
-                        let mut answer = Map::new();
-                        let name = self.name_of(group[0]);
-                        let done = match (new, walled) {
-                            (true, true) => {
-                                format!("{name} is new, behind walls beside {shown}")
-                            }
-                            (true, false) => format!("{name} is new, in {shown}"),
-                            (false, true) => {
-                                format!("{name} stands behind walls beside {shown} now")
-                            }
-                            (false, false) => format!("{name} stands in {shown} now"),
-                        };
-                        answer.insert("done".into(), json!(done));
-                        answer.insert("objects".into(), json!(ids(&group)));
-                        if !notes.is_empty() {
-                            answer.insert("also".into(), json!(notes));
-                        }
-                        return Ok(answer);
-                    }
-                    Err(reason) => *why.entry(reason).or_insert(0) += 100,
-                }
+        // Whether stairs stand in rooms of their own here, and whether several homes or offices
+        // share them.
+        let (mut own, mut shared) = (false, false);
+        for layout in levels.iter().map(|l| &l.layout) {
+            for k in 0..layout.regions.len() {
+                let use_ = use_of(layout, k);
+                own |= matches!(use_, Some(Use::Stair | Use::Corridor));
+                shared |= use_ == Some(Use::Corridor)
+                    || use_ == Some(Use::Stair) && doors_of(layout, k) > 1;
             }
+        }
+        let search = Search {
+            building,
+            kind,
+            base,
+            levels,
+            group,
+            old,
+            own,
+            shared,
+        };
+        let mut why = BTreeMap::new();
+        if let Some(done) = self.find_place(&search, room, ask.side, &mut why)? {
+            return Ok(done);
         }
         let mut why: Vec<(String, usize)> = why.into_iter().collect();
         // Most places fail at the walls of a room, which says little; what else is there says more.
         why.sort_by_key(|(w, n)| (w.ends_with(" no space for it there"), std::cmp::Reverse(*n)));
-        Err(format!(
-            "there is no place of {} × {} m that is free on all {} storeys. {}. Name another room \
-             or side, or first make room with `resize_room`.",
-            round(2.0 * body.half[0]),
-            round(2.0 * body.half[1]),
-            levels.len(),
-            why.into_iter()
-                .take(3)
-                .map(|(w, _)| w)
-                .collect::<Vec<_>>()
-                .join("; ")
-        ))
+        let why: Vec<String> = why.into_iter().take(3).map(|(w, _)| w).collect();
+        Err(self.next_steps(
+            &search,
+            ask.room.is_some() || ask.side.is_some(),
+            &why.join("; "),
+        )?)
     }
 
     /// Moves the group straight by a distance, where its place and its walls allow it.
-    fn push_aside(
+    pub(super) fn push_aside(
         &mut self,
         levels: &[Level],
         kind: Kind,
@@ -680,8 +669,17 @@ impl Toolbox<'_> {
                 .iter()
                 .position(|r| inside(&r.polygon, body.center))
                 .ok_or("the stair cannot be read")?;
-            free(level, at, &moved, false)?;
             hosts.push(at);
+        }
+        let mut at = levels.iter().zip(&hosts);
+        if let Err(reason) = at.try_for_each(|(l, at)| free(l, *at, &moved, false).map(|_| ())) {
+            return Err(match slack(levels, body, side) {
+                Some(d) if d < by => format!("{reason}. A distance of {} m works", round(d)),
+                _ => format!(
+                    "{reason}. Without `distance` it goes to the nearest free place, also into \
+                     another room"
+                ),
+            });
         }
         self.shift(group, [way[0] * by, way[1] * by])?;
         if kind == Kind::Stair {
@@ -705,7 +703,7 @@ impl Toolbox<'_> {
     }
 
     /// Puts the group in a place. Gives what followed and what it stands beside or in.
-    fn put(
+    pub(super) fn put(
         &mut self,
         levels: &[Level],
         group: &[ObjectId],
@@ -738,13 +736,7 @@ impl Toolbox<'_> {
                 shown.insert(level.layout.regions[spot.region].label());
                 self.still_walkable(level, spot.region, 0)?;
             }
-            let gone = self.clear_floor(storey, to)?;
-            if gone > 0 {
-                notes.push(format!(
-                    "{gone} pieces of furniture of {} gave way",
-                    level.layout.regions[spot.region].label()
-                ));
-            }
+            self.clear_floor(storey, to)?;
             notes.extend(self.refit(storey, &before)?);
         }
         if wish.kind == Kind::Stair {
@@ -754,7 +746,7 @@ impl Toolbox<'_> {
     }
 
     /// Takes away the furniture under a stair.
-    fn clear_floor(&mut self, storey: ObjectId, body: &Body) -> Result<usize, String> {
+    fn clear_floor(&mut self, storey: ObjectId, body: &Body) -> Result<(), String> {
         let snapshot = self.workspace.snapshot();
         let gone: Vec<ObjectId> = spatial::children(&snapshot, types::COMPONENT, storey)
             .iter()
@@ -762,14 +754,17 @@ impl Toolbox<'_> {
             .filter(|c| body.meets(&super::furnish::footprint(&snapshot, c)))
             .map(|c| c.id)
             .collect();
-        let count = gone.len();
-        self.erase(gone)?;
-        Ok(count)
+        self.erase(gone)
     }
 
     /// Refuses when the host of the stair, with `more` new regions beside it, is no longer one
     /// room a person can walk through, or when a room does not close any more.
-    fn still_walkable(&self, level: &Level, at: usize, more: usize) -> Result<(), String> {
+    pub(super) fn still_walkable(
+        &self,
+        level: &Level,
+        at: usize,
+        more: usize,
+    ) -> Result<(), String> {
         let now = self.layout(level.storey);
         let old = &level.layout.regions[at];
         if now.regions.len() != level.layout.regions.len() + more {
@@ -799,7 +794,7 @@ impl Toolbox<'_> {
     #[allow(clippy::too_many_lines, reason = "wall, room and door in this order")]
     /// Builds the walls around a place that no wall is at yet, names the new room and gives it a
     /// door. Says what the door leads to.
-    fn enclose(
+    pub(super) fn enclose(
         &mut self,
         level: &Level,
         spot: Spot,
@@ -1043,7 +1038,12 @@ fn beside(region: &super::layout::Region, body: &Body, k: usize) -> Option<Edge>
 }
 
 /// Which sides of a place are at a wall; the error says why the place is not free.
-fn free(level: &Level, at: usize, body: &Body, walled: bool) -> Result<[bool; 4], String> {
+pub(super) fn free(
+    level: &Level,
+    at: usize,
+    body: &Body,
+    walled: bool,
+) -> Result<[bool; 4], String> {
     let region = &level.layout.regions[at];
     let inner = Body {
         half: [body.half[0] - 0.02, body.half[1] - 0.02],
@@ -1103,8 +1103,18 @@ fn free(level: &Level, at: usize, body: &Body, walled: bool) -> Result<[bool; 4]
     Ok(out)
 }
 
+/// The doors and openings around a region.
+fn doors_of(layout: &Layout, at: usize) -> usize {
+    layout.regions[at]
+        .edges
+        .iter()
+        .flat_map(|e| layout.along(e, (0.0, e.length())))
+        .filter(|h| h.kind != "window")
+        .count()
+}
+
 /// The places that are free on every storey, with what each costs.
-fn places(
+pub(super) fn places(
     levels: &[Level],
     body: &Body,
     wish: &Wish,
@@ -1146,7 +1156,9 @@ fn places(
                     out.push(x);
                     x += STEP;
                 }
-                out.retain(|x| *x > low[i] + half[i] - 1e-6 && *x < high[i] - half[i] + 1e-6);
+                out.push(f64::midpoint(low[i], high[i]));
+                // The plaster of the walls beside it gives way.
+                out.retain(|x| *x > low[i] + half[i] - SLIP && *x < high[i] - half[i] + SLIP);
                 out.sort_by(f64::total_cmp);
                 out.dedup_by(|a, b| (*a - *b).abs() < 1e-3);
                 out
@@ -1163,7 +1175,10 @@ fn places(
                         d,
                         ..*body
                     };
-                    if wish.old.is_some_and(|o| length(sub(o, body.center)) < 0.6) {
+                    let went = wish.old.map(|o| sub(body.center, o.center));
+                    if went.is_some_and(|w| {
+                        length(w) < 0.6 || wish.side.is_some_and(|s| dot(w, s.direction()) < 0.5)
+                    }) {
                         continue;
                     }
                     match spots(levels, (main, at), &body, wish) {
@@ -1210,6 +1225,12 @@ fn spots(
         let named = wish.room.is_some_and(|(w, _)| w == k);
         let room = &layout.regions[region];
         let taken = || format!("{} has to stay whole", label());
+        let well = wish.old.filter(|_| wish.swap).map(|o| o.solid());
+        if let Some(well) = &well
+            && (open(use_) || use_ == Some(Use::Stair) || inside(&room.polygon, well.center))
+        {
+            return Err(taken());
+        }
         // A stair or an elevator can have stood there before.
         let spare = matches!(use_, Some(Use::Stair | Use::Storage));
         if room.room.is_none()
@@ -1270,6 +1291,7 @@ fn spots(
                     .position(|r| (0..4).all(|k| inside(&r.polygon, front.on(k, 0.0))));
                 hall.is_some_and(|j| common(use_of(layout, j), wish.shared))
                     && !level.obstacles.iter().any(|o| front.meets(&o.points))
+                    && !well.is_some_and(|w| front.meets(&w.corners()))
             };
             let ways: &[usize] = if body.landing > 0.0 { &[0, 2, 3] } else { &[0] };
             gate = *ways
@@ -1284,7 +1306,15 @@ fn spots(
             }
             let takes = 4.0 * body.half[0] * body.half[1];
             let part = at_wall.contains(&false);
-            if takes > room.area * 0.6 && (part || !spare && !named) {
+            let small = match &well {
+                // The rest of the room and the place it gets.
+                Some(w) => {
+                    let rest = if part { room.area - takes } else { 0.0 };
+                    rest + 4.0 * w.half[0] * w.half[1] < room.area * 0.6
+                }
+                None => takes > room.area * 0.6 && (part || !spare && !named),
+            };
+            if small {
                 return Err(format!("{} would get too small", label()));
             }
             if part {

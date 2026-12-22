@@ -4,6 +4,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use arc_base::ObjectId;
 use arc_doc::Snapshot;
+use archbuilder_model::annotation::{Anchor, Annotation};
 use archbuilder_model::family::loaded::Component;
 use archbuilder_model::floor::{self, Face, Floor};
 use archbuilder_model::foundation::{Foundation, FoundationKind};
@@ -18,7 +19,7 @@ use super::furnish::footprint;
 use super::layout::{Layout, P, Side, dot, plus, sub, unit};
 use super::roof::footprints;
 use super::slide::{ONE_LINE, Run, column_outline, runs};
-use super::{id_of, round};
+use super::{id_of, orphans, round};
 use crate::agent::Answer;
 use crate::agent::query::stored_fields;
 use crate::agent::tools::{Toolbox, read, tool};
@@ -34,7 +35,7 @@ const BESIDE: f64 = 0.2;
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 struct ExtendBuilding {
-    /// The side that moves.
+    /// The side that moves: `north`, `south`, `east` or `west`.
     side: Side,
     /// How far it moves outward, in meters; negative makes the building shorter.
     distance: f64,
@@ -151,7 +152,8 @@ impl Toolbox<'_> {
             stack
                 .iter()
                 .filter(|f| f.rooms)
-                .flat_map(|f| footprints(t, f.id))
+                // A court runs the other way round and counts against.
+                .flat_map(|f| footprints(t, f.id).into_iter().chain(t.courts(f.id)))
                 .map(|l| floor::signed_area(&l))
                 .sum()
         };
@@ -178,8 +180,8 @@ impl Toolbox<'_> {
                 Shape::Beam(p) => p.iter().all(|p| near(*p)),
                 Shape::Run(p) => p.iter().all(|[x, y, _]| near([*x, *y])),
                 Shape::Raft(_) => false,
-                // A column reaches into the facade with a part of it.
-                Shape::Block(p) if is(id, types::COLUMN) => p.iter().any(|p| far(*p)),
+                // A column in the facade or right behind it.
+                Shape::Block(p) if is(id, types::COLUMN) => p.iter().any(|p| near(*p)),
                 Shape::Block(p) => p.iter().all(|p| near(*p)),
             } && !is(id, types::ROOF))
             .map(|(id, _)| *id)
@@ -194,7 +196,8 @@ impl Toolbox<'_> {
             let contents = self.contents(storey);
             let mut homeless = Vec::new();
             for (at, run) in &front.sides {
-                self.may_slide(&front.layout, *at, run, by, Some(&whole))?;
+                self.may_slide(&front.layout, *at, run, by, Some(&whole))
+                    .map_err(|why| self.in_stairwell(&storeys, why))?;
                 if by < 0.0 {
                     let (moved, doors) = self.carry_openings(&front.layout, run, by)?;
                     homeless.extend(doors);
@@ -213,52 +216,8 @@ impl Toolbox<'_> {
             notes.extend(self.refit(storey, &contents)?);
         }
 
-        for (id, shape) in &shapes {
-            if whole.contains(id) {
-                continue;
-            }
-            match shape {
-                Shape::Outline(old) => self.stretch(*id, old, (n, cut, by))?,
-                Shape::Path(old) => {
-                    for (k, p) in old.iter().enumerate().filter(|(_, p)| far(**p)) {
-                        self.act(
-                            "archbuilder.railing.move_point",
-                            json!({ "railing": id.to_string(), "vertex": k, "to": plus(*p, n, by) }),
-                        )?;
-                    }
-                }
-                Shape::Beam(old) => {
-                    for (end, p) in ["start", "end"].iter().zip(old).filter(|(_, p)| near(**p)) {
-                        for (axis, value) in ["x", "y"].iter().zip(plus(*p, n, by)) {
-                            self.set(&[*id], &format!("{end}_{axis}"), json!(value))?;
-                        }
-                    }
-                }
-                Shape::Run(old) => {
-                    let mut points: Vec<(usize, &[f64; 3])> = old.iter().enumerate().collect();
-                    // The one ahead first: two points of a run never fall together.
-                    let ahead = |p: &[f64; 3]| dot([p[0], p[1]], n) * by.signum();
-                    points.sort_by(|a, b| ahead(b.1).total_cmp(&ahead(a.1)));
-                    for (k, [x, y, z]) in points {
-                        if near([*x, *y]) {
-                            let [x, y] = plus([*x, *y], n, by);
-                            self.act(
-                                "archbuilder.run.move_point",
-                                json!({ "run": id.to_string(), "index": k, "to": [x, y, z] }),
-                            )?;
-                        }
-                    }
-                }
-                Shape::Raft(old) => {
-                    let points: Vec<P> = old
-                        .iter()
-                        .map(|p| if far(*p) { plus(*p, n, by) } else { *p })
-                        .collect();
-                    self.lay_raft(*id, &points)?;
-                }
-                Shape::Block(_) => {}
-            }
-        }
+        let rest = shapes.iter().filter(|(id, _)| !whole.contains(id));
+        notes.extend(self.follow(rest, (n, cut, by))?);
         self.move_lines(building, (n, cut), by)?;
 
         let after = area(self);
@@ -278,6 +237,83 @@ impl Toolbox<'_> {
             answer.insert("also".into(), json!(notes));
         }
         Ok(answer)
+    }
+
+    /// Says what helps when it is a stair or an elevator that is in the way.
+    fn in_stairwell(&self, storeys: &[ObjectId], why: String) -> String {
+        storeys
+            .iter()
+            .flat_map(|s| self.elements(*s, |k| k == types::STAIR || k == types::ELEVATOR))
+            .map(|id| self.name_of(id))
+            .find(|name| why.contains(name.as_str()))
+            .map_or(why, |name| {
+                format!(
+                    "the room of {name} would be too small for it; `edit_stairs` can put it \
+                     elsewhere first"
+                )
+            })
+    }
+
+    /// The ends and corners at a facade that moved go along with it. Says what could not.
+    fn follow<'a>(
+        &mut self,
+        shapes: impl Iterator<Item = (&'a ObjectId, &'a Shape)>,
+        (n, cut, by): (P, f64, f64),
+    ) -> Result<Option<String>, String> {
+        let far = |p: P| dot(p, n) > cut;
+        let near = |p: P| dot(p, n) > cut - BESIDE;
+        let mut stiff = 0;
+        for (id, shape) in shapes {
+            match shape {
+                Shape::Outline(old) => self.stretch(*id, old, (n, cut, by))?,
+                Shape::Path(old) => {
+                    for (k, p) in old.iter().enumerate().filter(|(_, p)| far(**p)) {
+                        self.act(
+                            "archbuilder.railing.move_point",
+                            json!({ "railing": id.to_string(), "vertex": k, "to": plus(*p, n, by) }),
+                        )?;
+                    }
+                }
+                Shape::Beam(old) => {
+                    for (end, p) in ["start", "end"].iter().zip(old).filter(|(_, p)| near(**p)) {
+                        for (axis, value) in ["x", "y"].iter().zip(plus(*p, n, by)) {
+                            self.set(&[*id], &format!("{end}_{axis}"), json!(value))?;
+                        }
+                    }
+                }
+                Shape::Run(old) => {
+                    // What the facade passes over stops behind it.
+                    let last = cut - BESIDE + by;
+                    let to: Vec<[f64; 3]> = old
+                        .iter()
+                        .map(|&[x, y, z]| {
+                            let at = dot([x, y], n);
+                            let step = if near([x, y]) {
+                                by
+                            } else {
+                                (last - at).min(0.0)
+                            };
+                            let [x, y] = plus([x, y], n, step);
+                            [x, y, z]
+                        })
+                        .collect();
+                    if self.attempt(|t| t.bend(*id, old, &to, (n, by))).is_err()
+                        && self.attempt(|t| t.lay_run(*id, &to)).is_err()
+                    {
+                        stiff += 1;
+                    }
+                }
+                Shape::Raft(old) => {
+                    let points: Vec<P> = old
+                        .iter()
+                        .map(|p| if far(*p) { plus(*p, n, by) } else { *p })
+                        .collect();
+                    self.lay_raft(*id, &points)?;
+                }
+                Shape::Block(_) => {}
+            }
+        }
+        Ok((stiff > 0).then(|| format!("{stiff} pipes or ducts could not follow the facade")))
     }
 
     /// The facade on a side of the storeys that is farthest out: its walls on every storey, the
@@ -376,6 +412,58 @@ impl Toolbox<'_> {
         let made = json!({ "raft": made["members"][0] });
         let made = id_of(&made, "raft")?;
         self.set(&[made], "name", json!(name))
+    }
+
+    /// Moves the points of a run, the one ahead first: two of them never fall together.
+    fn bend(
+        &mut self,
+        id: ObjectId,
+        old: &[[f64; 3]],
+        to: &[[f64; 3]],
+        (n, by): (P, f64),
+    ) -> Result<(), String> {
+        let ahead = |k: &usize| dot([old[*k][0], old[*k][1]], n) * by.signum();
+        let mut order: Vec<usize> = (0..old.len()).filter(|k| old[*k] != to[*k]).collect();
+        order.sort_by(|a, b| ahead(b).total_cmp(&ahead(a)));
+        for k in order {
+            self.act(
+                "archbuilder.run.move_point",
+                json!({ "run": id.to_string(), "index": k, "to": to[k] }),
+            )?;
+        }
+        Ok(())
+    }
+
+    /// A run laid again without the points that fall together; nothing where only one is left.
+    fn lay_run(&mut self, id: ObjectId, to: &[[f64; 3]]) -> Result<(), String> {
+        let snapshot = self.workspace.snapshot();
+        let object = spatial::get(&snapshot, id).ok_or("the wall is gone")?;
+        let old = run::Run::from_values(&object.values).ok_or("the wall is gone")?;
+        let mut points = to.to_vec();
+        points.dedup_by(|a, b| {
+            let gap = [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
+            gap.iter().map(|d| d * d).sum::<f64>().sqrt() < run::MIN_SEGMENT
+        });
+        let name = self.name_of(id);
+        self.erase(vec![id])?;
+        if points.len() < 2 {
+            return Ok(());
+        }
+        let mut params = json!({
+            "storey": object.header.owner.map(|s| s.to_string()), "points": points,
+            "shape": old.shape.name(), "insulation": old.insulation, "lining": old.lining,
+            "system": old.system.map(|s| s.to_string()),
+            "run_type": old.run_type.map(|t| t.to_string()),
+            "hanger_spacing": old.hanger_spacing, "name": name,
+        });
+        if old.shape == run::Shape::Round {
+            params["diameter"] = json!(old.diameter);
+        } else {
+            params["width"] = json!(old.width);
+            params["height"] = json!(old.height);
+        }
+        self.act(&format!("archbuilder.{}.create", old.domain.name()), params)
+            .map(|_| ())
     }
 
     /// Moves the points of an outline that are beyond the line `cut` and did not follow a wall.
@@ -498,6 +586,47 @@ impl Toolbox<'_> {
                         params["view"] = json!(id);
                     }
                     self.act(command, params)?;
+                }
+                if kind == types::MODEL_VIEW {
+                    self.move_marks(&snapshot, object.id, [a, b], (n, cut, by))?;
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// The heights beside a section or elevation that ran from `a` to `b` stay beside it: their
+    /// places count from its start.
+    fn move_marks(
+        &mut self,
+        before: &Snapshot,
+        view: ObjectId,
+        [a, b]: [P; 2],
+        (n, cut, by): (P, f64, f64),
+    ) -> Result<(), String> {
+        let Some(d) = unit(sub(b, a)) else {
+            return Ok(());
+        };
+        let to = |p: P| {
+            if dot(p, n) > cut { plus(p, n, by) } else { p }
+        };
+        for object in spatial::children(before, types::ANNOTATION, view) {
+            let Some(annotation) = Annotation::from_values(&object.values) else {
+                continue;
+            };
+            for (index, old) in annotation.anchors.iter().enumerate() {
+                let x = dot(sub(to(plus(a, d, old.at[0])), to(a)), d);
+                if (x - old.at[0]).abs() < SAME {
+                    continue;
+                }
+                let at = [x, old.at[1]];
+                if let Some(anchor) = orphans::anchor(&Anchor { at, ..*old }) {
+                    self.act(
+                        "archbuilder.annotation.reattach",
+                        json!({
+                            "annotation": object.id.to_string(), "index": index, "anchor": anchor,
+                        }),
+                    )?;
                 }
             }
         }

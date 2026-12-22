@@ -240,8 +240,10 @@ pub fn all() -> Vec<Tool> {
              walls, doors, windows, rooms, floors, stairs, elevators, roof, dimensions, views, \
              sheets and schedules. Every field may be left out; fill in what the request says, \
              nothing else. Another `seed` gives another plan. A second call replaces everything \
-             done in this run before. Answers with the completed brief, the figures and the \
-             findings of the rule set.",
+             done in this run before. When the request names the rooms of an office, school, \
+             clinic, public building, hotel or student residence, list them in `rooms`; when it \
+             gives the whole list, set `only_these_rooms`. Answers with the completed brief, the \
+             figures, the rooms with their areas and the findings of the rule set.",
         ),
         tool::<CompleteProject>(
             "complete_project",
@@ -298,6 +300,8 @@ pub struct Toolbox<'a> {
     pub(super) steps: Vec<(usize, String)>,
     /// Set by `finish`.
     pub finished: Option<Finished>,
+    /// Whether the running tool may move the walls between dwellings.
+    pub(super) across_dwellings: bool,
 }
 
 use super::Answer;
@@ -363,13 +367,11 @@ impl Toolbox<'_> {
 
     fn take_back(&mut self) -> Answer {
         let Some((count, tool)) = self.steps.pop() else {
-            return Err(if self.design.is_some() {
-                "a designed building is replaced by another `design_building`; single parts can \
-                 be deleted or changed"
-            } else {
-                "there is no change to take back"
+            if self.design.take().is_none() {
+                return Err("there is no change to take back".to_owned());
             }
-            .to_owned());
+            self.workspace.restart().map_err(|e| texts::explain(&e))?;
+            return Ok(json!({ "taken_back": "design_building" }));
         };
         let of = match self.workspace.calls.get(count..) {
             Some([first, ..]) if first.initial => {
@@ -548,6 +550,14 @@ impl Toolbox<'_> {
         if self.reach.scope.is_some() {
             return Err("the request is limited to a part of the model".to_owned());
         }
+        if brief.building_type.residential() && !brief.rooms.is_empty() {
+            return Err(
+                "`rooms` is for buildings with a room list, not for dwellings: give `bedrooms` or \
+                 `unit_mix`, design, and then change rooms with `split_room`, `resize_room` or \
+                 `change_room`"
+                    .to_owned(),
+            );
+        }
         let brief = Brief {
             language: brief.language.or_else(|| Some(self.language.to_owned())),
             ..brief
@@ -568,6 +578,7 @@ impl Toolbox<'_> {
                 let answer = json!({
                     "brief": design.brief,
                     "metrics": design.metrics,
+                    "rooms": design.rooms,
                     "findings": design.findings,
                     "parts": design.parts,
                     "skipped": design.skipped.len(),
@@ -763,8 +774,12 @@ fn list_problems(snapshot: &Snapshot) -> Vec<(String, &'static str, String, Vec<
         .findings
         .into_iter()
         .map(|f| (f.severity, f.error, f.objects));
+    let ways = super::walk::problems(snapshot)
+        .into_iter()
+        .map(|(error, objects)| (Severity::Warning, error, objects));
     warnings
         .chain(audit)
+        .chain(ways)
         .map(|(s, error, objects)| {
             (
                 error.code().to_owned(),

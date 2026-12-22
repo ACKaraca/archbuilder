@@ -30,6 +30,8 @@ const BODY: f64 = 0.4;
 const STEP: f64 = 0.1;
 /// The most a facade is offered to move for one room.
 const FAR: f64 = 2.0;
+/// Less than this is not worth an offer.
+const OFFER: f64 = 0.2;
 /// The area an answer may be off.
 const EXACT: f64 = 0.05;
 /// How many moves one request may take.
@@ -49,11 +51,12 @@ struct Demand {
 }
 
 impl Demand {
-    /// The demands from the kindest: a recess comes only after every straight way.
+    /// The demands from the kindest: a recess comes only after every straight way, and a neighbor
+    /// smaller than usual only after both.
     fn all() -> impl Iterator<Item = Self> {
         (0..8).map(|k| Self {
-            straight: k & 4 == 0,
-            kind: k & 2 == 0,
+            kind: k & 4 == 0,
+            straight: k & 2 == 0,
             doors: k & 1 == 0,
         })
     }
@@ -96,32 +99,41 @@ impl Toolbox<'_> {
         let start = self.layout(storey);
         let region = &start.regions[start.of_room(id)?];
         let mut limits = Limits::default();
-        let mut most = 0.0_f64;
+        // What was reached with neighbors that keep their least sizes, and without.
+        let mut most = [0.0_f64; 2];
         let calls = self.workspace.calls.len();
         for demand in Demand::all() {
             match self.give_at(storey, id, region.area + more, side, demand, &mut limits) {
                 Ok(done) => return Ok(done),
-                Err(got) => most = most.max(got),
+                Err(got) => {
+                    let most = &mut most[usize::from(!demand.kind)];
+                    *most = most.max(got);
+                }
             }
             self.back_to(calls)?;
         }
         // The first moves of a way that led nowhere say little; a smaller wish may fit.
-        for part in [0.66, 0.33] {
-            if most > part * more.abs() {
-                break;
+        for kind in [true, false] {
+            let most = &mut most[usize::from(!kind)];
+            for part in [0.66, 0.33] {
+                if *most > part * more.abs() {
+                    break;
+                }
+                let demand = Demand {
+                    straight: false,
+                    kind,
+                    doors: true,
+                };
+                let target = region.area + more * part;
+                let fits = self
+                    .give_at(storey, id, target, side, demand, &mut limits)
+                    .is_ok();
+                self.back_to(calls)?;
+                if fits {
+                    *most = part * more.abs();
+                }
             }
-            let target = region.area + more * part;
-            let kind = Demand {
-                straight: false,
-                kind: true,
-                doors: true,
-            };
-            let fits = self
-                .give_at(storey, id, target, side, kind, &mut limits)
-                .is_ok();
-            self.back_to(calls)?;
-            if fits {
-                most = part * more.abs();
+            if *most > OFFER {
                 break;
             }
         }
@@ -151,10 +163,16 @@ impl Toolbox<'_> {
                 reasons.push(reason);
             }
         }
-        let best = if most > 0.2 {
+        let best = if most[0] > OFFER {
             format!(
                 " What fits is {} m²: ask for that, or first move what is in the way.",
-                round(most * more.signum())
+                round(most[0] * more.signum())
+            )
+        } else if most[1] > OFFER {
+            format!(
+                " What fits is {} m², with a room beside it smaller than usual: ask for that, or \
+                 first move what is in the way.",
+                round(most[1] * more.signum())
             )
         } else {
             String::new()
@@ -311,6 +329,7 @@ impl Toolbox<'_> {
             demand,
             rules: rules.as_ref(),
             obstacles: &obstacles,
+            across_dwellings: self.across_dwellings,
         };
         let mut out = Vec::new();
         for run in runs(&layout.regions[at]) {
@@ -475,6 +494,8 @@ struct Field<'a> {
     demand: Demand,
     rules: Option<&'a Rules>,
     obstacles: &'a [Obstacle],
+    /// Whether the walls between dwellings may move.
+    across_dwellings: bool,
 }
 
 impl Field<'_> {
@@ -587,6 +608,11 @@ impl Field<'_> {
             let Some(wall) = layout.wall(edge.wall).filter(|w| !w.is_arc()) else {
                 return (0.0, "there is no straight wall".to_owned());
             };
+            if let Some(why) = layout.border(self.at, edge)
+                && !self.across_dwellings
+            {
+                return (0.0, why);
+            }
             let across = layout.across(self.at, edge);
             for a in &across {
                 let Some(next) = a.region else {

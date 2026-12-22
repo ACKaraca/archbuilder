@@ -85,6 +85,45 @@ fn converts(clause: &Clause, act: Act) -> bool {
         && clause.measures.is_empty()
 }
 
+/// Whether whole flats or storeys are to become something else: "turn the flats into shops".
+fn converts_flats(clause: &Clause, act: Act) -> bool {
+    let said = clause.items.iter().enumerate().position(|(k, i)| {
+        // "daire 1'i": the ending is at the number.
+        let last = clause.items.get(k + 1);
+        let last = last.filter(|n| matches!(n.mean, Mean::Number(_)));
+        let object = !clause.turkish || last.unwrap_or(i).case.object;
+        let whole = match i.mean {
+            Mean::Lex(Lex::Thing(Thing::Dwelling)) => true,
+            Mean::Lex(Lex::Thing(Thing::Storey) | Lex::Floor(_)) => !clause.storeys.is_empty(),
+            _ => false,
+        };
+        object && whole
+    });
+    let Some(at) = said else {
+        return false;
+    };
+    let only = clause
+        .things
+        .iter()
+        .all(|(t, _)| matches!(t, Thing::Dwelling | Thing::Storey));
+    // In Turkish the object of "mutfağı ofis yap" is the kitchen, wherever it is.
+    let others = clause
+        .rooms
+        .iter()
+        .any(|r| r.at < at || (clause.turkish && r.case.object));
+    let into = match act {
+        Act::Change | Act::Make => !clause.rooms.is_empty() || !clause.unknown.is_empty(),
+        Act::Split | Act::Merge => clause.rooms.is_empty(),
+        _ => false,
+    };
+    only && into
+        && !others
+        && !clause.new_building(act)
+        && clause.measures.is_empty()
+        && clause.named.is_empty()
+        && clause.shape.is_none()
+}
+
 fn subject(clause: &Clause, act: Act) -> Subject {
     let thing = |t| clause.thing(t);
     let named = |k| clause.named.iter().any(|(n, _)| *n == k);
@@ -155,7 +194,17 @@ impl Work<'_, '_> {
         if clause.new_building(act) {
             return Err(Stop::Unread);
         }
+        if converts_flats(clause, act) {
+            self.explained = true;
+            return self.refuse(
+                &Message {
+                    message_id: "ab-assist-say-convert-flats",
+                },
+                &[],
+            );
+        }
         if converts(clause, act) {
+            self.explained = true;
             return self.refuse(
                 &Message {
                     message_id: "ab-assist-say-convert",
@@ -587,15 +636,7 @@ impl Work<'_, '_> {
         let rooms = self.rooms(clause)?;
         let side = self.side(clause)?;
         let levels = self.storeys(clause)?;
-        let mut input = Map::new();
-        for measure in clause.measures.iter().filter(|m| m.is_length()) {
-            let key = match measure.dim {
-                Some(Dim::Height) => "height",
-                Some(Dim::Sill) => "sill",
-                _ => "width",
-            };
-            input.insert(key.to_owned(), json!(measure.value));
-        }
+        let mut input = sizes_of(clause);
         // "bahçeye kapı": a garden is outside.
         let outside = clause.has(Lex::Outside)
             || clause.has(Lex::Outward)
@@ -672,10 +713,21 @@ impl Work<'_, '_> {
         } else {
             levels
         };
+        // Each storey answers for itself: what was done comes first.
+        let several = levels.len() > 1;
+        let mut refused = Vec::new();
         for level in levels {
             input.insert("storey".into(), json!(level.id.to_string()));
-            self.call("edit_openings", Value::Object(input.clone()))?;
+            let at = self.lines.len();
+            let done = self.call("edit_openings", Value::Object(input.clone()))?;
+            if several && let Some(line) = self.lines.get_mut(at) {
+                *line = format!("{}: {line}", level.name);
+            }
+            if done.is_none() {
+                refused.extend(self.lines.drain(at..));
+            }
         }
+        self.lines.extend(refused);
         Ok(())
     }
 
@@ -1790,4 +1842,19 @@ pub(super) fn capital(text: &str, turkish: bool) -> Option<String> {
     };
     out.push_str(chars.as_str());
     Some(out)
+}
+
+/// The sizes of a window or door that a clause names.
+fn sizes_of(clause: &Clause) -> Map<String, Value> {
+    let lengths = clause.measures.iter().filter(|m| m.is_length());
+    lengths
+        .map(|measure| {
+            let key = match measure.dim {
+                Some(Dim::Height) => "height",
+                Some(Dim::Sill) => "sill",
+                _ => "width",
+            };
+            (key.to_owned(), json!(measure.value))
+        })
+        .collect()
 }

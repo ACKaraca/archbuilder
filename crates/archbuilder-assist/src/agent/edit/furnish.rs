@@ -13,7 +13,8 @@ use serde::Deserialize;
 use serde_json::{Map, Value, json};
 
 use super::layout::{
-    Edge, Layout, P, Region, Side, axis, bounds, dot, inside, local, plus, sub, world,
+    Edge, Layout, P, Region, Side, axis, bounds, depth, dot, inside, length, local, plus, sub,
+    world,
 };
 use super::uses;
 use crate::agent::Answer;
@@ -212,7 +213,181 @@ fn outer(layout: &Layout, at: usize, (low, high): (P, P), u: P) -> BTreeSet<geom
         .collect()
 }
 
+/// The names of the families by the record of their types.
+fn families(snapshot: &Snapshot, turkish: bool) -> BTreeMap<ObjectId, String> {
+    let name = |of: ObjectId| {
+        let family = loaded::Loaded::of(&*spatial::get(snapshot, of)?)?;
+        let known = library::FAMILIES
+            .iter()
+            .find(|(key, ..)| library::family_id(key) == family.family);
+        Some(known.map_or(family.name, |(.., en, tr)| {
+            if turkish { *tr } else { *en }.to_owned()
+        }))
+    };
+    loaded::family_types(snapshot)
+        .into_iter()
+        .filter_map(|t| Some((t.id, name(t.family)?)))
+        .collect()
+}
+
+/// `Chair, 2 × Nightstand`.
+fn counted(names: &[String]) -> String {
+    let mut counts: BTreeMap<&str, usize> = BTreeMap::new();
+    for name in names {
+        *counts.entry(name).or_insert(0) += 1;
+    }
+    let one = |(name, n): (&str, usize)| match n {
+        1 => name.to_owned(),
+        _ => format!("{n} × {name}"),
+    };
+    counts.into_iter().map(one).collect::<Vec<_>>().join(", ")
+}
+
+/// What can happen to a piece, by its place in the lists of [`Toolbox::furnished`].
+const PLACED: usize = 0;
+const AGAIN: usize = 1;
+const MOVED: usize = 2;
+const GONE: usize = 3;
+
+/// How far the pieces `lost` go to stand against the walls of `now` as they did against those of
+/// `was`; none when they would not all go the same way, would leave a row, or do not all fit there,
+/// clear of `doors` and of the pieces that stay.
+fn along_with(
+    (was, now): (&[P], &[P]),
+    lost: &[(P, P)],
+    stay: &[(P, P)],
+    doors: &[(P, P)],
+) -> Option<P> {
+    // The distance to the wall, from the middle of the side.
+    let gap = |polygon: &[P], (low, high): (P, P), k: usize| {
+        let middle = [
+            f64::midpoint(low[0], high[0]),
+            f64::midpoint(low[1], high[1]),
+        ];
+        let d = Side::ALL[k].direction();
+        let half = if d[0] == 0.0 {
+            high[1] - low[1]
+        } else {
+            high[0] - low[0]
+        } / 2.0;
+        depth(polygon, middle, d) - half
+    };
+    let mut by: Option<P> = None;
+    for piece in lost {
+        let mut own = [0.0; 2];
+        for k in 0..4 {
+            let old = gap(was, *piece, k);
+            if old < NEAR {
+                own = plus(own, Side::ALL[k].direction(), gap(now, *piece, k) - old);
+            }
+        }
+        let first = *by.get_or_insert(own);
+        if !own.iter().all(|v| v.is_finite()) || length(sub(own, first)) > 1e-3 {
+            return None;
+        }
+    }
+    let by = by?;
+    // A row, as in a kitchen, stays together.
+    if lost
+        .iter()
+        .any(|l| stay.iter().any(|s| overlap(*l, *s, -NEAR)))
+    {
+        return None;
+    }
+    let fits = lost.iter().all(|(low, high)| {
+        let (low, high) = (plus(*low, by, 1.0), plus(*high, by, 1.0));
+        [
+            [low[0] + SLACK, low[1] + SLACK],
+            [high[0] - SLACK, low[1] + SLACK],
+            [high[0] - SLACK, high[1] - SLACK],
+            [low[0] + SLACK, high[1] - SLACK],
+        ]
+        .iter()
+        .all(|c| inside(now, *c))
+            && stay
+                .iter()
+                .chain(doors)
+                .all(|o| !overlap(*o, (low, high), SLACK))
+    });
+    fits.then_some(by)
+}
+
 impl Toolbox<'_> {
+    /// What was placed, moved and taken away since `before` on the storeys that were there, room
+    /// by room, as the model has it.
+    pub(super) fn furnished(&self, before: &Snapshot) -> Vec<String> {
+        let now = self.workspace.snapshot();
+        let turkish = self.turkish();
+        let mut out = Vec::new();
+        for storey in spatial::objects(before, types::STOREY) {
+            if spatial::get(&now, storey.id).is_none() {
+                continue;
+            }
+            let read = |s: &Snapshot| -> BTreeMap<ObjectId, Component> {
+                spatial::children(s, types::COMPONENT, storey.id)
+                    .iter()
+                    .filter_map(|o| Some((o.id, Component::of(o)?)))
+                    .collect()
+            };
+            let (old, new) = (read(before), read(&now));
+            if old == new {
+                continue;
+            }
+            let mut rooms: BTreeMap<String, [Vec<String>; 4]> = BTreeMap::new();
+            let mut tell = |s: &Snapshot, list: Vec<(&Component, usize)>| {
+                if list.is_empty() {
+                    return;
+                }
+                let (layout, names) = (Layout::read(s, storey.id), families(s, turkish));
+                for (piece, part) in list {
+                    let (low, high) = outline(s, piece, [1.0, 0.0]);
+                    let middle = [
+                        f64::midpoint(low[0], high[0]),
+                        f64::midpoint(low[1], high[1]),
+                    ];
+                    let region = layout.regions.iter().find(|r| inside(&r.polygon, middle));
+                    let room = region.map_or_else(|| "outside".to_owned(), Region::label);
+                    let name = names.get(&piece.family_type).cloned().unwrap_or_default();
+                    rooms.entry(room).or_default()[part].push(name);
+                }
+            };
+            let missing = old.iter().filter(|(id, _)| !new.contains_key(id));
+            tell(before, missing.map(|(_, c)| (c, GONE)).collect());
+            let far = |a: f64, b: f64| (a - b).abs() > 1e-3;
+            let other = new.iter().filter_map(|(id, c)| match old.get(id) {
+                None => Some((c, PLACED)),
+                Some(o) => (far(o.origin[0], c.origin[0])
+                    || far(o.origin[1], c.origin[1])
+                    || far(o.rotation, c.rotation))
+                .then_some((c, MOVED)),
+            });
+            tell(&now, other.collect());
+            for (room, mut told) in rooms {
+                for name in std::mem::take(&mut told[PLACED]) {
+                    let was = told[GONE].iter().position(|g| *g == name);
+                    if let Some(at) = was {
+                        told[GONE].swap_remove(at);
+                    }
+                    told[if was.is_some() { AGAIN } else { PLACED }].push(name);
+                }
+                let mut parts = Vec::new();
+                for (names, part) in told.iter().zip(0..) {
+                    let names = Some(counted(names)).filter(|n| !n.is_empty());
+                    parts.extend(names.map(|names| match part {
+                        PLACED => format!("placed {names}"),
+                        AGAIN => format!("set out again {names}"),
+                        MOVED => format!("moved {names}"),
+                        _ => format!("taken away {names}"),
+                    }));
+                }
+                if !parts.is_empty() {
+                    out.push(format!("{room}: {}", parts.join("; ")));
+                }
+            }
+        }
+        out
+    }
+
     /// The furniture and the doors of a storey as they are.
     pub(super) fn contents(&self, storey: ObjectId) -> Contents {
         let snapshot = self.workspace.snapshot();
@@ -245,7 +420,7 @@ impl Toolbox<'_> {
     }
 
     /// Sets the furniture of a room out again where a wall or a new door is now in its way, and
-    /// says what was done.
+    /// takes out what has no space. Says what else is in the way.
     pub(super) fn refit(
         &mut self,
         storey: ObjectId,
@@ -262,7 +437,8 @@ impl Toolbox<'_> {
             let doors = door_space(&layout, u, |id| !before.doors.contains(id));
             let shape = before.shapes.get(&room.id).map(|s| own(s));
             let mut hit = Vec::new();
-            let mut alone = false;
+            // What stands against a wall that moved, or in its way, and what does not.
+            let (mut lost, mut stay) = (Vec::new(), Vec::new());
             for (id, _) in before.pieces.iter().filter(|(_, r)| **r == room.id) {
                 let Some(component) = spatial::get(&snapshot, *id)
                     .as_deref()
@@ -279,37 +455,75 @@ impl Toolbox<'_> {
                 ];
                 // What reaches into a wall by itself, a box or a riser, is not in its way.
                 let outside = |p: &[P]| corners.iter().filter(|c| !inside(p, **c)).count();
-                if outside(&polygon) > shape.as_deref().map_or(0, outside)
-                    || doors.iter().any(|d| overlap(*d, (low, high), SLACK))
-                {
-                    hit.push((*id, is_furniture(&snapshot, &component)));
+                // It stands in the room that is new there.
+                let theirs = layout.regions.iter().any(|r| {
+                    r.room
+                        .as_ref()
+                        .is_some_and(|r| !before.shapes.contains_key(&r.id))
+                        && outside(&own(&r.polygon)) == 0
+                });
+                if theirs {
+                    continue;
+                }
+                let furniture = is_furniture(&snapshot, &component);
+                let in_way = outside(&polygon) > shape.as_deref().map_or(0, outside)
+                    || doors.iter().any(|d| overlap(*d, (low, high), SLACK));
+                if in_way {
+                    hit.push((*id, furniture));
                 }
                 // A piece that stood against a wall that is gone.
-                alone = alone
-                    || shape.as_ref().is_some_and(|old| {
-                        let now = against(&polygon, (low, high));
-                        let was = against(old, (low, high));
-                        was.iter().zip(now).any(|(was, now)| *was && !now)
-                    }) && is_furniture(&snapshot, &component);
+                let alone = shape.as_ref().is_some_and(|old| {
+                    let now = against(&polygon, (low, high));
+                    let was = against(old, (low, high));
+                    was.iter().zip(now).any(|(was, now)| *was && !now)
+                });
+                if furniture {
+                    let list = if in_way || alone {
+                        &mut lost
+                    } else {
+                        &mut stay
+                    };
+                    list.push((*id, (low, high)));
+                }
             }
-            if hit.is_empty() && !alone {
+            if hit.is_empty() && lost.is_empty() {
                 continue;
+            }
+            let places = |list: &[(ObjectId, (P, P))]| list.iter().map(|l| l.1).collect::<Vec<_>>();
+            let follow = shape.as_ref().and_then(|was| {
+                let doors = door_space(&layout, u, |_| true);
+                along_with((was, &polygon), &places(&lost), &places(&stay), &doors)
+            });
+            if let Some(by) = follow {
+                let ids: Vec<ObjectId> = lost.iter().map(|l| l.0).collect();
+                self.shift(&ids, world(by, u))?;
+                hit.retain(|(_, furniture)| !furniture);
+                lost.clear();
             }
             let use_ = uses::of_name(&room.name);
             let set = match use_ {
-                Some(use_) if alone || hit.iter().any(|(_, f)| *f) => {
-                    self.furnish(&layout, at, use_, before)?
-                }
-                _ => None,
+                Some(use_) if !lost.is_empty() => self
+                    .furnish(&layout, at, use_, before)?
+                    .is_some_and(|n| n > 0),
+                _ => false,
             };
-            if set.is_some() {
-                out.push(format!("the furniture of {} was set out again", room.label));
+            let (pieces, rest): (Vec<_>, Vec<_>) = hit.into_iter().partition(|(_, f)| *f);
+            if !set {
+                self.erase(pieces.into_iter().map(|(id, _)| id).collect())?;
             }
-            let left = hit.iter().filter(|(_, f)| set.is_none() || !f).count();
-            if left > 0 {
+            if !rest.is_empty() {
+                let names = families(&snapshot, self.turkish());
+                let rest: Vec<String> = rest
+                    .iter()
+                    .filter_map(|(id, _)| {
+                        let piece = Component::of(&*spatial::get(&snapshot, *id)?)?;
+                        names.get(&piece.family_type).cloned()
+                    })
+                    .collect();
                 out.push(format!(
-                    "{left} pieces of {} are now in the way of a wall or a door",
-                    room.label
+                    "a wall or a door of {} is now in the way of {}",
+                    room.label,
+                    counted(&rest)
                 ));
             }
         }
@@ -330,15 +544,16 @@ impl Toolbox<'_> {
         let Some(clear) = clear_rect(region, u) else {
             return Ok(None);
         };
-        self.empty(region, before)?;
         let free: Vec<Rect> = door_space(layout, u, |_| true)
             .into_iter()
             .map(rect_of)
             .collect();
         let pieces = furniture::of_room(rect_of(clear), outer(layout, at, clear, u), free, use_);
+        // What stands there stays where nothing else would fit.
         if pieces.is_empty() {
             return Ok(Some(0));
         }
+        self.empty(region, before)?;
         let wanted: BTreeSet<&str> = pieces.iter().map(|p| p.family).collect();
         let loaded = self.act(
             "archbuilder.family.load_library",
@@ -368,7 +583,7 @@ impl Toolbox<'_> {
     }
 
     /// Takes the furniture of a region away. Gives the number of pieces.
-    fn empty(&mut self, region: &Region, before: &Contents) -> Result<usize, String> {
+    pub(super) fn empty(&mut self, region: &Region, before: &Contents) -> Result<usize, String> {
         let snapshot = self.workspace.snapshot();
         let Some(room) = &region.room else {
             return Ok(0);
@@ -396,7 +611,7 @@ impl Toolbox<'_> {
         storey: ObjectId,
         room: ObjectId,
         use_: Option<Use>,
-    ) -> Result<String, String> {
+    ) -> Result<(), String> {
         let layout = self.layout(storey);
         let at = layout.of_room(room)?;
         let label = layout.regions[at].label();
@@ -411,7 +626,8 @@ impl Toolbox<'_> {
         };
         let before = self.contents(storey);
         match self.furnish(&layout, at, use_, &before)? {
-            Some(count) => Ok(format!("{label}: {count} pieces")),
+            Some(0) => Err(format!("{label} has no space for furniture of its use")),
+            Some(_) => Ok(()),
             None => Err(format!("{label} has walls that are not at right angles")),
         }
     }
@@ -420,27 +636,21 @@ impl Toolbox<'_> {
         let ask: FurnishRooms = read(input)?;
         let rooms = self.rooms(&ask.rooms, ask.storey.as_deref())?;
         self.edit(|t| {
-            let (mut done, mut left_out) = (Vec::new(), Vec::new());
+            let (mut done, mut left_out) = (0, Vec::new());
             for (room, storey) in rooms {
                 if ask.clear {
                     let layout = t.layout(storey);
                     let before = t.contents(storey);
                     let at = layout.of_room(room)?;
-                    let count = t.empty(&layout.regions[at], &before)?;
-                    if count > 0 {
-                        done.push(format!(
-                            "{}: {count} pieces removed",
-                            layout.regions[at].label()
-                        ));
-                    }
+                    done += t.empty(&layout.regions[at], &before)?;
                 } else {
                     match t.furnish_room(storey, room, None) {
-                        Ok(text) => done.push(text),
+                        Ok(()) => done += 1,
                         Err(reason) => left_out.push(reason),
                     }
                 }
             }
-            if done.is_empty() {
+            if done == 0 {
                 return Err(if left_out.is_empty() {
                     "there is no furniture in these rooms".to_owned()
                 } else {
@@ -448,7 +658,6 @@ impl Toolbox<'_> {
                 });
             }
             let mut answer = Map::new();
-            answer.insert("furniture".into(), json!(done));
             if !left_out.is_empty() {
                 answer.insert("left_out".into(), json!(left_out));
             }

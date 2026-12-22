@@ -58,6 +58,8 @@ pub struct DatumText {
     /// Whether the text ends at `at` (the head at the left end of a level line) rather than
     /// starting there.
     pub right: bool,
+    /// The turn of the text about `at`, in radians.
+    pub rotation: f64,
 }
 
 impl DatumText {
@@ -237,6 +239,7 @@ pub fn datums(
                 elevation: Some(z),
                 centered: false,
                 right,
+                rotation: 0.0,
             });
         }
     }
@@ -275,6 +278,7 @@ pub fn datums(
             elevation: None,
             centered: true,
             right: false,
+            rotation: 0.0,
         });
     }
     out
@@ -378,6 +382,7 @@ pub fn plan_grids(
                 elevation: None,
                 centered: true,
                 right: false,
+                rotation: 0.0,
             });
         }
     }
@@ -409,6 +414,7 @@ mod tests {
             elevation: Some(z),
             centered: false,
             right: false,
+            rotation: 0.0,
         };
         let unit = crate::units::LengthUnit::default();
         assert_eq!(head(3.0).text(unit, '.'), "Floor 1  +3.000");

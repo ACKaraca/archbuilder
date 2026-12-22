@@ -70,16 +70,17 @@ struct EditOpenings {
     /// Those in the walls of these rooms, by number, name or identifier.
     #[serde(default)]
     rooms: Vec<String>,
-    /// Those of the facade on this side.
+    /// Only in the outer walls that face this side: `north`, `south`, `east` or `west`. Without
+    /// rooms it means every room with an outer wall there.
     #[serde(default)]
     side: Option<Side>,
-    /// Those of this storey.
+    /// Only on this storey, by name or identifier; on every storey when absent.
     #[serde(default)]
     storey: Option<String>,
     /// Those of this building, by name or identifier.
     #[serde(default)]
     building: Option<String>,
-    /// The width in meters.
+    /// The width in meters; with `change` the new one.
     #[serde(default)]
     width: Option<f64>,
     /// The height in meters.
@@ -103,10 +104,14 @@ struct EditOpenings {
 pub(super) fn tools() -> Vec<Tool> {
     vec![tool::<EditOpenings>(
         "edit_openings",
-        "Adds, changes or removes windows, doors or openings, all that match at once: by \
-         identifiers, rooms, facade side, storey or building, which can be combined. What does \
-         not fit is left out and named with the reason. `add` works on outer walls; a door \
-         between two rooms is made with `connect_rooms`.",
+        "Adds, changes or removes windows, doors or openings, all that match at once. What is \
+         given of openings, rooms, side, storey and building must hold together. `add` puts \
+         `count` new ones in the outer walls of each room; the usual size when no size is given. \
+         For \"a window in every room facing south\" give action add and side south, without \
+         rooms: each room with an outer wall on the south gets one in that wall. With rooms and \
+         no side the longest free outer wall is taken; the answer names the side of each. What \
+         does not fit is left out and named with the reason. A door between two rooms is made \
+         with `connect_rooms`.",
     )]
 }
 
@@ -511,6 +516,24 @@ impl Toolbox<'_> {
         self.set(&objects, "sill", json!(sill))
     }
 
+    /// Makes a door or a window `width` wide, about its middle, with a type of that size.
+    pub(super) fn narrow(&mut self, id: ObjectId, width: f64) -> Result<(), String> {
+        let snapshot = self.workspace.snapshot();
+        let (base, mut size) = type_of_insert(&snapshot, id)
+            .and_then(|t| {
+                let object = spatial::get(&snapshot, t)?;
+                Some((t, InsertType::from_values(&object.values)?))
+            })
+            .ok_or("its type comes from a family; give it another type")?;
+        size.width = width;
+        let kind = self.sized_type(base, &size)?;
+        self.act(
+            "archbuilder.type.assign",
+            json!({ "type": kind.to_string(), "objects": [id.to_string()] }),
+        )
+        .map(|_| ())
+    }
+
     /// The type like `base` with this size and operation; a new one when the document has none.
     fn sized_type(&mut self, base: ObjectId, size: &InsertType) -> Result<ObjectId, String> {
         let snapshot = self.workspace.snapshot();
@@ -580,7 +603,7 @@ impl Toolbox<'_> {
         rooms: &[ObjectId],
     ) -> Result<Map<String, Value>, String> {
         let count = ask.count.unwrap_or(1).clamp(1, 20);
-        let (mut made, mut left_out) = (Vec::new(), Vec::new());
+        let (mut made, mut left_out, mut notes) = (Vec::new(), Vec::new(), Vec::new());
         for storey in storeys {
             let before = self.contents(*storey);
             let mut layout = self.layout(*storey);
@@ -596,7 +619,7 @@ impl Toolbox<'_> {
                 if !named && matches!(use_, Some(Use::Elevator | Use::Services)) {
                     continue;
                 }
-                let stretches: Vec<(ObjectId, (f64, f64))> = region
+                let stretches: Vec<(ObjectId, (f64, f64), Side)> = region
                     .edges
                     .iter()
                     .filter(|e| ask.side.is_none_or(|s| s == e.side()))
@@ -605,7 +628,9 @@ impl Toolbox<'_> {
                             .across(k, e)
                             .into_iter()
                             .filter(|a| a.region.is_none())
-                            .filter_map(|a| Some((e.wall, along_wall(&layout, e, a.span)?)))
+                            .filter_map(|a| {
+                                Some((e.wall, along_wall(&layout, e, a.span)?, e.side()))
+                            })
                             .collect::<Vec<_>>()
                     })
                     .collect();
@@ -620,11 +645,14 @@ impl Toolbox<'_> {
                 let sill = ask.sill.unwrap_or(usual_sill);
                 let mut left = count;
                 while left > 0 {
-                    let (wall, gap) = stretches
+                    let (wall, gap, side) = stretches
                         .iter()
-                        .flat_map(|(w, s)| gaps(&layout, *w, *s, None).into_iter().map(|g| (*w, g)))
+                        .flat_map(|(w, s, side)| {
+                            let free = gaps(&layout, *w, *s, None);
+                            free.into_iter().map(|g| (*w, g, *side))
+                        })
                         .max_by(|a, b| (a.1.1 - a.1.0).total_cmp(&(b.1.1 - b.1.0)))
-                        .unwrap_or((stretches[0].0, (0.0, 0.0)));
+                        .unwrap_or((stretches[0].0, (0.0, 0.0), stretches[0].2));
                     let long = gap.1 - gap.0;
                     let width = ask.width.unwrap_or_else(|| {
                         let most = long - 2.0 * JAMB;
@@ -683,7 +711,7 @@ impl Toolbox<'_> {
                         let id = id_of(&self.act(&command, params)?, "insert")?;
                         made.push(json!({
                             "name": self.name_of(id), "id": id.to_string(),
-                            "room": region.label(),
+                            "room": region.label(), "side": side.name(),
                             "size": format!("{} × {} m", round(width), round(height)),
                         }));
                     }
@@ -693,23 +721,37 @@ impl Toolbox<'_> {
                 }
             }
             if here && ask.kind != What::Window {
-                self.refit(*storey, &before)?;
+                notes.extend(self.refit(*storey, &before)?);
             }
         }
         if made.is_empty() {
             return Err(if left_out.is_empty() {
                 "no room has an outer wall there".to_owned()
             } else {
-                format!("nothing was added. {}", left_out.join("; "))
+                format!(
+                    "nothing was added. {}. Make what is there wider with action `change`, or \
+                     take another side",
+                    left_out.join("; ")
+                )
             });
         }
         let mut answer = Map::new();
         answer.insert("done".into(), json!(format!("{} added", made.len())));
+        let mut sides: BTreeMap<String, usize> = BTreeMap::new();
+        for one in &made {
+            *sides
+                .entry(one["side"].as_str().unwrap_or_default().to_owned())
+                .or_insert(0) += 1;
+        }
+        answer.insert("sides".into(), json!(sides));
         if made.len() > LISTED {
             answer.insert("not_listed".into(), json!(made.len() - LISTED));
             made.truncate(LISTED);
         }
         answer.insert("openings".into(), json!(made));
+        if !notes.is_empty() {
+            answer.insert("also".into(), json!(notes));
+        }
         if !left_out.is_empty() {
             answer.insert("left_out".into(), json!(left_out));
         }

@@ -1393,6 +1393,10 @@ ab-assist-count-consulting-rooms = { $count } muayene odası
 ab-assist-count-offices = { $count } ofis
 ab-assist-remark-storeys = Bina { $limit } değil { $value } katlı: odalar sığmadı.
 ab-assist-remark-units = Bir binada { $limit } değil { $value } konut var: katlardaki konut sayısı eşittir ve her konut merdivene yeterince yakındır.
+ab-assist-remark-shops = { $value ->
+    [0] Binada dükkan yok: dükkanlar yalnızca apartmanların zemin katında, sokak tarafında yapılır.
+   *[other] Binada { $limit } değil { $value } dükkan var: sokak tarafında daha fazlasına yer yok.
+}
 ab-assist-remark-main-rooms = Ana mahal sayısı { $limit } değil { $value }.
 ab-assist-remark-gross-area = Alan { $limit } m² değil { $value } m².
 ab-assist-remark-proportion = { $room } dar: uzunluğu genişliğinin { $value } katı.
@@ -1647,7 +1651,10 @@ cmd-prompt-param =
         [percent] Yüzdeyi girin.
         [phase] Evreyi girin.
         [point] Noktayı girin.
+        [lists] Listeleri girin.
         [points] Noktaları girin.
+        [prefix] Pafta numarasının başını girin.
+        [sheet_name] Paftanın adını girin.
         [profile] Profili girin.
         [railing] Korkuluğu girin.
         [ramp] Rampayı girin.

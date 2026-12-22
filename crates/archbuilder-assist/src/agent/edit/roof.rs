@@ -3,17 +3,22 @@
 use std::collections::BTreeMap;
 
 use arc_base::ObjectId;
+use arc_doc::Snapshot;
+use archbuilder_model::annotation::{self, Anchor, Annotation, Role};
 use archbuilder_model::roof::Roof;
 use archbuilder_model::{cleanup, element_type, floor, layered, spatial, types, validate};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 
-use super::layout::{P, Side, bounds, dot, length, plus, sub, unit};
+use super::layout::{P, Side, axis, bounds, dot, inside, length, local, plus, sub, unit, world};
 use super::{id_of, ids, round};
 use crate::agent::Answer;
 use crate::agent::tools::{Toolbox, read, tool};
 use crate::catalog::Catalog;
+use crate::emit::{falls, halves};
+use crate::geom::{Mm, Rect, meters, mm};
+use crate::plan;
 use crate::provider::Tool;
 
 /// The height of the low walls around a flat roof.
@@ -120,6 +125,64 @@ pub(super) fn footprints(toolbox: &Toolbox<'_>, storey: ObjectId) -> Vec<Vec<P>>
         .collect();
     out.sort_by(|a, b| floor::signed_area(b).total_cmp(&floor::signed_area(a)));
     out
+}
+
+fn roof_told(done: &Value) -> Value {
+    json!({
+        "roof": done["roof"],
+        "area": done["area"].as_f64().map(round),
+        "highest_point": done["top"].as_f64().map(round),
+    })
+}
+
+/// The outline of a roof, its edges without a slope, and those where it meets another roof.
+type Piece = (Vec<P>, Vec<usize>, Vec<usize>);
+
+/// The roofs of a building around a court, and those of a flat roof around a notch: as a new
+/// building gets them. None where one roof covers the outline.
+fn around(
+    points: &[P],
+    court: Option<&Vec<P>>,
+    shape: Shape,
+    parapet: f64,
+) -> Result<Option<Vec<Piece>>, String> {
+    if court.is_none() && shape != Shape::Flat {
+        return Ok(None);
+    }
+    let u = axis(points);
+    let loops: Vec<Vec<[Mm; 2]>> = std::iter::once(points)
+        .chain(court.map(Vec::as_slice))
+        .map(|l| l.iter().map(|p| local(*p, u).map(mm)).collect())
+        .collect();
+    let frames: Vec<Rect> = loops.iter().filter_map(|l| plan::bounds(l)).collect();
+    if let ([f, c], [outer, inner]) = (&frames[..], &loops[..])
+        && !(is_rect(outer, *f) && is_rect(inner, *c))
+    {
+        return Err("the building or its court is not a rectangle".to_owned());
+    }
+    let pieces: Vec<_> = match (&frames[..], shape) {
+        ([f, c], Shape::Gable | Shape::Hip) => halves(*f, *c)
+            .into_iter()
+            .map(|(points, seams)| (points, seams.clone(), seams))
+            .collect(),
+        _ => falls(&loops, mm(parapet))
+            .into_iter()
+            .map(|(points, open)| (points, open, vec![1, 3]))
+            .collect(),
+    };
+    let world = |p: [Mm; 2]| world(p.map(meters), u);
+    Ok((pieces.len() > 1).then(|| {
+        pieces
+            .into_iter()
+            .map(|(points, open, seams)| (points.into_iter().map(world).collect(), open, seams))
+            .collect()
+    }))
+}
+
+fn is_rect(points: &[[Mm; 2]], frame: Rect) -> bool {
+    points
+        .iter()
+        .all(|p| (p[0] == frame.x0 || p[0] == frame.x1) && (p[1] == frame.y0 || p[1] == frame.y1))
 }
 
 /// The outward direction of the edge `k` of a counterclockwise loop.
@@ -253,7 +316,8 @@ impl Toolbox<'_> {
                 k == types::WALL || (k == types::FLOOR && ask.shape == Shape::Flat)
             }));
         }
-        self.erase(gone)?;
+        let before = self.workspace.snapshot();
+        self.erase(gone.clone())?;
         let kinds = Catalog::read(&self.workspace.snapshot());
         let kind = |role: &str| kinds.get(role).map(|id| json!(id.to_string()));
         let facade = self.facade_type(top.id);
@@ -263,63 +327,55 @@ impl Toolbox<'_> {
             None => (top.id, self.height_of(&stack, at)),
         };
         let mut made = Vec::new();
+        let courts = self.courts(top.id);
         for points in &outlines {
             let flat = ask.shape == Shape::Flat;
+            let court = courts.iter().find(|c| inside(points, c[0]));
             let parapet = if flat && deck.is_some() {
+                if let Some(court) = court {
+                    self.parapet(storey, court, facade)?;
+                }
                 self.parapet(storey, points, facade)?
             } else {
                 0.0
             };
             if !flat && deck.is_some() && self.elements(storey, |k| k == types::FLOOR).is_empty() {
-                let mut params = json!({ "storey": storey.to_string(), "points": points });
+                let mut params = json!({
+                    "storey": storey.to_string(), "points": points, "holes": court.map(|c| [c]),
+                });
                 params["type"] = kind("floor.plain").unwrap_or_default();
                 strip(&mut params);
                 self.act("archbuilder.floor.create", params)?;
             }
-            let slab = inset(points, parapet);
-            let params = json!({
-                "storey": storey.to_string(), "points": slab, "slope": format!("{pitch} deg"),
+            let own = deck.map(|_| facade);
+            let mut params = json!({
+                "storey": storey.to_string(), "slope": format!("{pitch} deg"),
                 "overhang": overhang, "base_offset": base,
                 "type": kind(if flat { "roof.flat" } else { "roof.pitched" }),
             });
-            // A shed roof fits some outlines toward some sides only; without a wish the first
-            // that fits counts.
-            let mut sides = vec![ask.side];
-            if ask.shape == Shape::Shed && ask.side.is_none() {
-                sides.extend(Side::ALL.map(Some));
-            }
-            let own = deck.map(|_| facade);
-            let mut done = Err(String::new());
-            for side in sides {
-                let open = gables(ask.shape, points, side);
-                let mut params = params.clone();
-                params["gables"] = json!(open);
-                strip(&mut params);
-                done = self.attempt(|t| {
-                    let done = t.act("archbuilder.roof.create", params)?;
-                    if !open.is_empty() {
-                        t.gable_walls((storey, own), id_of(&done, "roof")?, points, &open)?;
-                    }
-                    Ok(done)
-                });
-                if done.is_ok() {
-                    break;
+            strip(&mut params);
+            if let Some(pieces) = around(points, court, ask.shape, parapet)? {
+                let shed = ask.shape == Shape::Shed;
+                for piece in pieces {
+                    made.push(self.roof_part(&params, piece, shed.then_some((storey, own)))?);
                 }
+            } else {
+                params["points"] = json!(inset(points, parapet));
+                let done = self.one_roof(&params, points, ask, (storey, own));
+                made.push(done.map_err(|reason| {
+                    format!(
+                        "a {} roof does not fit the outline of {} that way; a hip roof does, or \
+                         another side. {reason}",
+                        json!(ask.shape).as_str().unwrap_or_default(),
+                        top.name
+                    )
+                })?);
             }
-            let done = done.map_err(|reason| {
-                format!(
-                    "a {} roof does not fit the outline of {} that way; a hip roof does, or \
-                     another side. {reason}",
-                    json!(ask.shape).as_str().unwrap_or_default(),
-                    top.name
-                )
-            })?;
-            made.push(json!({
-                "roof": done["roof"],
-                "area": done["area"].as_f64().map(round),
-                "highest_point": done["top"].as_f64().map(round),
-            }));
         }
+        let flat_top = deck
+            .filter(|_| ask.shape == Shape::Flat)
+            .map(|d| d.elevation + PARAPET);
+        self.mark_heights(building, (&before, &gone), &made, flat_top)?;
         let mut answer = Map::new();
         answer.insert(
             "done".into(),
@@ -332,6 +388,115 @@ impl Toolbox<'_> {
         );
         answer.insert("roofs".into(), json!(made));
         Ok(answer)
+    }
+
+    /// One roof over the whole outline `points`, with the walls under its open ends.
+    fn one_roof(
+        &mut self,
+        params: &Value,
+        points: &[P],
+        ask: &ReplaceRoof,
+        place: (ObjectId, Option<Option<ObjectId>>),
+    ) -> Result<Value, String> {
+        // A shed roof fits some outlines toward some sides only; without a wish the first that
+        // fits counts.
+        let mut sides = vec![ask.side];
+        if ask.shape == Shape::Shed && ask.side.is_none() {
+            sides.extend(Side::ALL.map(Some));
+        }
+        let mut done = Err(String::new());
+        for side in sides {
+            let open = gables(ask.shape, points, side);
+            let mut params = params.clone();
+            params["gables"] = json!(open);
+            done = self.attempt(|t| {
+                let done = t.act("archbuilder.roof.create", params)?;
+                if !open.is_empty() {
+                    t.gable_walls(place, id_of(&done, "roof")?, points, &open)?;
+                }
+                Ok(roof_told(&done))
+            });
+            if done.is_ok() {
+                break;
+            }
+        }
+        done
+    }
+
+    /// One of the roofs that cover a building together; a shed roof gets a wall under its high
+    /// edge on the storey of `high`.
+    fn roof_part(
+        &mut self,
+        params: &Value,
+        (points, open, seams): Piece,
+        high: Option<(ObjectId, Option<Option<ObjectId>>)>,
+    ) -> Result<Value, String> {
+        let mut params = params.clone();
+        params["points"] = json!(points);
+        params["gables"] = json!(open);
+        let done = self.act("archbuilder.roof.create", params)?;
+        self.act(
+            "archbuilder.roof.set_edge",
+            json!({ "roof": done["roof"], "edges": seams, "overhang": 0.0 }),
+        )?;
+        if let Some(place) = high {
+            self.gable_walls(place, id_of(&done, "roof")?, &points, &[2])?;
+        }
+        Ok(roof_told(&done))
+    }
+
+    /// The heights that sections and elevations give for the old roof, in `before`, now give the
+    /// new one: `flat_top` is the top of the low walls around a flat roof.
+    fn mark_heights(
+        &mut self,
+        building: ObjectId,
+        (before, gone): (&Snapshot, &[ObjectId]),
+        made: &[Value],
+        flat_top: Option<f64>,
+    ) -> Result<(), String> {
+        let height = |v: &&Value| v["highest_point"].as_f64().unwrap_or_default();
+        let Some(roof) = made.iter().max_by(|a, b| height(a).total_cmp(&height(b))) else {
+            return Ok(());
+        };
+        let head = |id: &ObjectId| {
+            let anchor = Anchor {
+                role: Role::Head,
+                object: Some(*id),
+                ..Anchor::default()
+            };
+            annotation::resolve(before, &anchor).map(|p| p[1])
+        };
+        let Some(top) = gone.iter().filter_map(head).max_by(f64::total_cmp) else {
+            return Ok(());
+        };
+        let views: Vec<ObjectId> = spatial::children(before, types::MODEL_VIEW, building)
+            .iter()
+            .map(|v| v.id)
+            .collect();
+        for object in spatial::objects(before, types::ANNOTATION) {
+            let ours = object.header.owner.is_some_and(|v| views.contains(&v));
+            let Some(annotation) = Annotation::from_values(&object.values).filter(|_| ours) else {
+                continue;
+            };
+            for (index, old) in annotation.anchors.iter().enumerate() {
+                let ours = old.object.is_some_and(|id| gone.contains(&id));
+                let role = match old.role {
+                    Role::Head if ours => "head",
+                    Role::Free if (old.at[1] - top).abs() < 0.01 => "head",
+                    Role::Sill if ours && flat_top.is_none() => "sill",
+                    _ => continue,
+                };
+                let anchor = match flat_top {
+                    Some(z) => json!({ "role": "free", "at": [old.at[0], z] }),
+                    None => json!({ "role": role, "object": roof["roof"], "at": old.at }),
+                };
+                self.act(
+                    "archbuilder.annotation.reattach",
+                    json!({ "annotation": object.id.to_string(), "index": index, "anchor": anchor }),
+                )?;
+            }
+        }
+        Ok(())
     }
 
     /// The pitch in degrees and the overhang: as asked, else as the old roof has them where that
@@ -377,6 +542,32 @@ impl Toolbox<'_> {
         long.into_iter()
             .max_by(|a, b| a.1.total_cmp(&b.1))
             .map(|(id, _)| id)
+    }
+
+    /// The courts of a storey: windows look into them, and they are no room among rooms.
+    pub(super) fn courts(&self, storey: ObjectId) -> Vec<Vec<P>> {
+        let layout = self.layout(storey);
+        if layout.regions.iter().all(|r| r.room.is_none()) {
+            return Vec::new();
+        }
+        layout
+            .regions
+            .iter()
+            .filter(|r| r.room.is_none())
+            .filter(|r| {
+                r.edges.iter().any(|e| {
+                    layout
+                        .along(e, (0.0, e.length()))
+                        .iter()
+                        .any(|h| h.kind == "window")
+                })
+            })
+            .map(|r| {
+                let mut court = cleaned(&r.polygon);
+                court.reverse();
+                court
+            })
+            .collect()
     }
 
     /// Low walls around a flat roof. Gives their thickness.

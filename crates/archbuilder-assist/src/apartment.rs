@@ -2,7 +2,7 @@
 //! floors with two have them left and right of a stair hall, each with a facade to both sides. A
 //! block with wings has the shared rooms and the elevators where two wings meet.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use arc_base::{Error, Result};
 
@@ -15,6 +15,7 @@ use crate::names;
 use crate::plan::{BuildingPlan, DoorKind, StoreyPlan, Use};
 use crate::program;
 use crate::rules::Rules;
+use crate::shops;
 use crate::spine::{Bay, fill};
 use crate::units::{self, DEPTH, Row, apportion, dwelling};
 use crate::walls::{At, EXTERIOR, PARTY};
@@ -39,11 +40,55 @@ const GRID: Mm = 250;
 /// The most storeys added when a storey cannot take its share of the dwellings.
 const MORE_STOREYS: u32 = 4;
 
-/// Lays out one block; with more storeys when the dwellings do not fit in those asked for.
+/// The most dwellings a storey gets more, for those that shops take on the ground.
+const MORE_ON_A_FLOOR: u32 = 8;
+
+/// Lays out one block; with more storeys when the dwellings do not fit in those asked for, and
+/// with the shops of the brief on the ground storey.
 ///
 /// # Errors
 /// `ab.assist.program_too_large` when a storey cannot take its share of the dwellings.
 pub fn block(brief: &FullBrief, rules: &Rules, rng: &mut Rng) -> Result<BuildingPlan> {
+    if !brief.shops {
+        return dwellings(brief, rules, rng);
+    }
+    let least = brief.units.div_ceil(brief.storeys).max(2);
+    let mut refused = too_large(brief);
+    let mut first = None;
+    for on_floor in least..=least + MORE_ON_A_FLOOR {
+        let more = FullBrief {
+            units: on_floor * brief.storeys,
+            ..brief.clone()
+        };
+        let mut plan = match dwellings(&more, rules, rng) {
+            Ok(plan) => plan,
+            Err(error) => {
+                refused = error;
+                break;
+            }
+        };
+        shops::on_the_ground(brief, &mut plan);
+        let units = plan.storeys.iter().flat_map(|s| &s.cells);
+        let units = units.filter_map(|c| c.unit).max().map_or(0, |n| n + 1);
+        let shops: BTreeSet<u32> = plan.storeys.iter().flat_map(StoreyPlan::shops).collect();
+        let shops = u32::try_from(shops.len()).unwrap_or(0);
+        let enough = if brief.units_asked {
+            units - shops >= brief.units
+        } else {
+            shops >= brief.shop_count
+        };
+        if enough {
+            return Ok(plan);
+        }
+        if !brief.units_asked {
+            first.get_or_insert(plan);
+        }
+    }
+    first.ok_or(refused)
+}
+
+/// Lays out a block of dwellings only.
+fn dwellings(brief: &FullBrief, rules: &Rules, rng: &mut Rng) -> Result<BuildingPlan> {
     wings::choose(brief, rules, rng, |shape, limit, rng| {
         formed(brief, rules, shape, limit, rng)
     })
@@ -220,7 +265,7 @@ fn corridor(
 fn core(brief: &FullBrief, rules: &Rules) -> Core {
     let width = rules.mm("stair.min_width.residential").max(1200);
     let storeys = usize::try_from(brief.storeys).unwrap_or(1);
-    Core::new(brief, rules, width, 900, elevators(brief, rules)).guarded(
+    Core::new(brief, rules, width, width, elevators(brief, rules)).guarded(
         brief,
         rules,
         storeys,

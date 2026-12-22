@@ -220,11 +220,11 @@ fn crosses(a: P, b: P, c: P, d: P) -> bool {
 }
 
 /// The use of a room by its name, in either language.
-fn use_of(name: &str) -> Use {
+pub(super) fn use_of(name: &str) -> Use {
     let n = archbuilder_model::names::fold(name);
     let has = |words: &[&str]| words.iter().any(|w| n.contains(w));
     let word = |w: &str| n.split(|c: char| !c.is_alphanumeric()).any(|p| p == w);
-    let table: [(Use, &[&str]); 17] = [
+    let table: [(Use, &[&str]); 18] = [
         (Use::Corridor, &["corridor", "koridor"]),
         (Use::Stair, &["stair", "merdiven"]),
         (Use::Elevator, &["elevator", "asansor", "asansör"]),
@@ -282,6 +282,7 @@ fn use_of(name: &str) -> Use {
                 "çamaşır",
             ],
         ),
+        (Use::Shop, &["shop", "dükkan", "mağaza"]),
         (Use::Lobby, &["lobby", "lobi"]),
         (Use::Hall, &["hall", "antre", "entrance", "giriş"]),
         (

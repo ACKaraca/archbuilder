@@ -739,17 +739,42 @@ impl Emitter<'_> {
         let (_, clear_lo, clear_hi) = clear.side(side);
         let (lo, hi) = (lo.max(clear_lo), hi.min(clear_hi));
         let (fixed, _, _) = cell.rect.side(side);
-        let Some(spec) = window_spec(cell, storey.height, side, hi - lo) else {
+        let front = storey.shop_front(cell, side);
+        let mut door = false;
+        let spec = if front {
+            door = f.taken.iter().zip(&f.runs).any(|(taken, run)| {
+                run.vertical() == side.vertical()
+                    && run.span().0 == fixed
+                    && taken.iter().any(|(a, b)| *a < hi && *b > lo)
+            });
+            shop_window(storey.height, hi - lo, door)
+        } else {
+            window_spec(cell, storey.height, side, hi - lo)
+        };
+        let Some(spec) = spec else {
             return;
         };
-        let (width, height, sill) = (spec.width, spec.height, spec.sill);
+        let (height, sill) = (spec.height, spec.sill);
+        // Beside the entrance a shop window is as wide as there is room for.
+        let widths: Vec<Mm> = SHOP_WINDOWS
+            .into_iter()
+            .filter(|w| front && *w < spec.width)
+            .collect();
         for i in 0..spec.count {
-            let from = lo + (hi - lo) * i / spec.count;
-            let to = lo + (hi - lo) * (i + 1) / spec.count;
+            // Beside a shop door: in the widest part that is left.
+            let (part, parts) = if door { (0, 1) } else { (i, spec.count) };
+            let from = lo + (hi - lo) * part / parts;
+            let to = lo + (hi - lo) * (part + 1) / parts;
             for wall in walls::on_line(&f.runs, side.vertical(), fixed, from, to) {
                 let taken = f.taken.get(wall).map_or(&[][..], Vec::as_slice);
-                let at = At::Near((from + to) / 2);
-                let Some(at) = walls::place(&f.runs, wall, (from, to), width, at, taken) else {
+                let at = if door {
+                    At::Middle
+                } else {
+                    At::Near((from + to) / 2)
+                };
+                let place = |w: Mm| walls::place(&f.runs, wall, (from, to), w, at, taken);
+                let seat = std::iter::once(spec.width).chain(widths.iter().copied());
+                let Some((width, at)) = seat.into_iter().find_map(|w| Some((w, place(w)?))) else {
                     continue;
                 };
                 let Some(run) = f.runs.get(wall).copied() else {
@@ -905,7 +930,13 @@ impl Emitter<'_> {
             // A slab over the last storey, and the roof on it.
             self.slab(k, top, "floor.plain");
             let outline = top.outline();
-            for (i, (points, seams)) in halves(self.building, &outline).iter().enumerate() {
+            for (i, (points, seams)) in match self.building.court {
+                Some(court) => halves(self.building.footprint, court),
+                None => vec![(outline.clone(), Vec::new())],
+            }
+            .iter()
+            .enumerate()
+            {
                 let ends = if self.building.roof == RoofKind::Gable && seams.is_empty() {
                     wing_ends(points)
                 } else {
@@ -939,7 +970,7 @@ impl Emitter<'_> {
                 );
             }
         }
-        for (i, (points, gables)) in falls(&top.outlines()).iter().enumerate() {
+        for (i, (points, gables)) in falls(&top.outlines(), walls::EXTERIOR).iter().enumerate() {
             self.roof_over(k, i, points, (gables, &[]), RoofKind::Flat);
         }
     }
@@ -1044,11 +1075,14 @@ impl Emitter<'_> {
             if let (Some(unit), true, Some(map)) =
                 (cell.unit, self.plan.brief.units > 1, params.as_object_mut())
             {
+                let mut cells = storey.cells.iter();
+                let shop = cells.find(|c| c.unit == Some(unit) && c.use_ == Use::Shop);
                 let label = self.plan.brief.text("Apartment", "Daire");
-                map.insert(
-                    "department".into(),
-                    json!(names::numbered(label, unit as usize + 1)),
+                let label = shop.map_or_else(
+                    || names::numbered(label, unit as usize + 1),
+                    |shop| shop.name.clone(),
                 );
+                map.insert("department".into(), json!(label));
             }
             self.push("archbuilder.room.place", params);
         }
@@ -1205,6 +1239,32 @@ struct WindowSpec {
     operation: &'static str,
 }
 
+/// The widths of shop windows.
+const SHOP_WINDOWS: [Mm; 7] = [3000, 2700, 2400, 2100, 1800, 1500, 1200];
+
+/// The windows of a shop toward the street, from a low sill to under the ceiling: on both sides
+/// of a `door`, else as wide as can be.
+fn shop_window(storey: Mm, length: Mm, door: bool) -> Option<WindowSpec> {
+    let sill = 300;
+    let count = if door {
+        2
+    } else {
+        1.max((length + 1600) / 3300)
+    };
+    let most = if door {
+        length - 2200
+    } else {
+        length / count - 200
+    };
+    Some(WindowSpec {
+        count,
+        width: SHOP_WINDOWS.into_iter().find(|w| *w <= most)?,
+        height: storey - LINTEL - sill,
+        sill,
+        operation: "fixed",
+    })
+}
+
 /// Windows by the use of the room and the clear length of the facade; `None` for a room or a
 /// length without one.
 fn window_spec(cell: &Cell, storey: Mm, side: Side, length: Mm) -> Option<WindowSpec> {
@@ -1266,13 +1326,13 @@ fn window_spec(cell: &Cell, storey: Mm, side: Side, length: Mm) -> Option<Window
 }
 
 /// The outlines of the flat roofs between the low walls around `loops`, with the edges that have no
-/// slope. Around a court every wing falls to its outer edge, and the wings meet in the diagonals:
+/// slope; the walls take `by` of each side. Around a court every wing falls to its outer edge, and the wings meet in the diagonals:
 /// roofs with so little slope toward both sides of a court cannot be made.
-fn falls(loops: &[Vec<[Mm; 2]>]) -> Vec<(Vec<[Mm; 2]>, Vec<usize>)> {
+pub(crate) fn falls(loops: &[Vec<[Mm; 2]>], by: Mm) -> Vec<(Vec<[Mm; 2]>, Vec<usize>)> {
     let Some(outline) = loops.first() else {
         return Vec::new();
     };
-    let whole = vec![(inset(outline, walls::EXTERIOR), Vec::new())];
+    let whole = vec![(inset(outline, by), Vec::new())];
     let Some(f) = bounds(outline) else {
         return whole;
     };
@@ -1285,7 +1345,6 @@ fn falls(loops: &[Vec<[Mm; 2]>]) -> Vec<(Vec<[Mm; 2]>, Vec<usize>)> {
         None => bounds(&notch).filter(|_| four),
     };
     let Some(c) = court else { return whole };
-    let by = walls::EXTERIOR;
     let f = Rect::new(f.x0 + by, f.y0 + by, f.x1 - by, f.y1 - by);
     // At the open side the court ends with the wings.
     let c = Rect::new(
@@ -1349,13 +1408,9 @@ fn wing_ends(points: &[[Mm; 2]]) -> Vec<usize> {
     }
 }
 
-/// The outlines of the hip roofs of a building with the edges at which they meet. A roof has no
-/// hole, so the one over a ring is made in two halves.
-fn halves(building: &BuildingPlan, outline: &[[Mm; 2]]) -> Vec<(Vec<[Mm; 2]>, Vec<usize>)> {
-    let Some(c) = building.court else {
-        return vec![(outline.to_vec(), Vec::new())];
-    };
-    let f = building.footprint;
+/// The outlines of the hip roofs of a ring `f` around the court `c` with the edges at which they
+/// meet: a roof has no hole, so it is made in two halves.
+pub(crate) fn halves(f: Rect, c: Rect) -> Vec<(Vec<[Mm; 2]>, Vec<usize>)> {
     let m = Mm::midpoint(c.y0, c.y1);
     let south = vec![
         [f.x0, f.y0],
@@ -1433,14 +1488,14 @@ mod tests {
             [10_000, 20_000],
             [0, 20_000],
         ];
-        let roofs = falls(&[u]);
+        let roofs = falls(&[u], 365);
         assert_eq!(roofs.len(), 3);
         let west = vec![[365, 19_635], [365, 365], [9635, 9635], [9635, 19_635]];
         assert_eq!(roofs[2], (west, vec![1, 2, 3]));
         let l = vec![[0, 0], [9, 0], [9, 4], [4, 4], [4, 9], [0, 9]];
         assert_eq!(wing_ends(&l), vec![1, 4]);
         assert_eq!(wing_ends(&[[0, 0], [9, 0], [9, 4], [0, 4]]), vec![1, 3]);
-        assert_eq!(falls(&[l]).len(), 1);
+        assert_eq!(falls(&[l], 365).len(), 1);
         let ring = [
             vec![[0, 0], [30_000, 0], [30_000, 30_000], [0, 30_000]],
             vec![
@@ -1450,6 +1505,6 @@ mod tests {
                 [21_000, 9000],
             ],
         ];
-        assert_eq!(falls(&ring).len(), 4);
+        assert_eq!(falls(&ring, 365).len(), 4);
     }
 }
