@@ -572,6 +572,9 @@ const EDITS: &[(&str, &str)] = &[
         "add a storey like the top one",
         "add_storey {copy_of: 1. kat}",
     ),
+    ("en üst katı kopyala", "add_storey {copy_of: 1. kat}"),
+    ("zemin katı kopyala", "add_storey {copy_of: Ground Floor}"),
+    ("copy the top floor", "add_storey {copy_of: 1. kat}"),
     ("üst katı sil", "remove_storey {storey: 1. kat}"),
     ("delete the top floor", "remove_storey {storey: 1. kat}"),
     (

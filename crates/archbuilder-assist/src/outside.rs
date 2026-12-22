@@ -6,7 +6,8 @@ use std::collections::BTreeSet;
 
 use arc_base::ObjectId;
 use arc_doc::Snapshot;
-use archbuilder_model::{selection, types};
+use archbuilder_model::floor::Floor;
+use archbuilder_model::{selection, spatial, types};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
@@ -100,6 +101,13 @@ pub fn all(snapshot: &Snapshot) -> Vec<Outbuilding> {
             })
         })
         .collect()
+}
+
+/// The outline of a floor.
+pub(crate) fn floor_outline(snapshot: &Snapshot, id: ObjectId) -> Option<Vec<[f64; 2]>> {
+    let object = spatial::get(snapshot, id)?;
+    let floor = Floor::from_values(&object.values)?;
+    floor.boundary_in(snapshot)?.loops.into_iter().next()
 }
 
 /// The parts of all outbuildings.

@@ -745,6 +745,13 @@ pub fn of_room(rect: Rect, outer: BTreeSet<Side>, free: Vec<Rect>, use_: Use) ->
     room.pieces
 }
 
+/// Whether rooms of a use get furniture at all.
+#[must_use]
+pub fn has_furniture(use_: Use) -> bool {
+    let usual = Rect::new(0, 0, 6500, 5500);
+    !of_room(usual, BTreeSet::new(), Vec::new(), use_).is_empty()
+}
+
 fn room(storey: &StoreyPlan, cell: &Cell, doors: &[Rect]) -> Room {
     let rect = clear_rect(storey, cell);
     let mut outer = BTreeSet::new();
@@ -1170,6 +1177,7 @@ fn desks(room: &mut Room, all: &[Side], inner: &[Side], consulting: bool) {
     if consulting {
         room.wall(&row(&["bed_single"], 0, 500), inner, false);
         room.wall(&row(&["washbasin"], 0, 500), inner, false);
+        room.wall(&row(&["base_cabinet"], 0, 500), inner, false);
     } else {
         room.wall(&row(&["bookshelf", "bookshelf"], 0, 600).tall(), all, false);
     }
