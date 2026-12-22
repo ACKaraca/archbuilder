@@ -499,7 +499,12 @@ fn bodies(snapshot: &Snapshot, key: &str, object: &Object) -> Result<Option<Bodi
                 archbuilder_model::run::Domain::Tray => "service.tray",
                 archbuilder_model::run::Domain::Conduit => "service.conduit",
             };
-            out.extend(d.run.solids(d.base)?.into_iter().map(|s| (material.into(), s)));
+            out.extend(
+                d.run
+                    .solids(d.base)?
+                    .into_iter()
+                    .map(|s| (material.into(), s)),
+            );
         }
         ELEVATOR => {
             let Some(derived) = archbuilder_model::elevator::derived(snapshot, object) else {
