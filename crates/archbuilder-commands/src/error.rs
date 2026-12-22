@@ -127,6 +127,12 @@ pub mod codes {
         category: Category::Conflict,
         message_id: "ab-cmd-last-storey",
     };
+    /// A circuit is made without a panel, given or selected.
+    pub const CIRCUIT_PANEL: ErrorCode = ErrorCode {
+        code: "ab.cmd.circuit_panel",
+        category: Category::InvalidInput,
+        message_id: "ab-cmd-circuit-panel",
+    };
     /// A storey is given the elevation of another storey of its building.
     pub const STOREY_ELEVATION_TAKEN: ErrorCode = ErrorCode {
         code: "ab.cmd.storey_elevation_taken",

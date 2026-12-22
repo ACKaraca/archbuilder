@@ -106,6 +106,20 @@ fn systems_take_only_what_they_carry_and_leave_their_runs_when_deleted() {
         "archbuilder.duct.create",
         json!({ "points": [[0.0, 2.0], [3.0, 2.0]] }),
     );
+    // Without a class it is the one of the runs given.
+    let own = env
+        .run(
+            "archbuilder.system.create",
+            json!({ "objects": [pipe.to_string()] }),
+        )
+        .unwrap();
+    assert_eq!(own.value["runs"], 1);
+    assert_eq!(
+        env.run("archbuilder.system.create", json!({ "objects": [] }))
+            .unwrap_err()
+            .code(),
+        "ab.cmd.nothing_selected"
+    );
     env.run(
         "archbuilder.system.create",
         json!({ "class": "cold_water", "name": "CW 1" }),

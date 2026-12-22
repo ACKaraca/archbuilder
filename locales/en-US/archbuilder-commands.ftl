@@ -10,6 +10,7 @@ ab-cmd-field-unknown = The field "{ $field }" cannot be edited.
 ab-cmd-value-invalid = The value does not fit the field.
 ab-cmd-last-storey = The last storey of a building cannot be deleted. A building keeps at least one storey.
 ab-cmd-storey-elevation-taken = The storey "{ $name }" is already at this elevation. Give this storey another elevation.
+ab-cmd-circuit-panel = Select a panel (electrical equipment) and the devices it feeds, then make the circuit.
 
 ab-cmd-project-new-label = New Project
 ab-cmd-project-new-description = Creates a project with a site, a building and three storeys with their levels.
@@ -752,7 +753,7 @@ ab-cmd-run-slope-description = Gives a run a fall by a percentage toward its sta
 ab-cmd-run-move-point-label = Move run point
 ab-cmd-run-move-point-description = Moves one point of the path of a run.
 ab-cmd-system-create-label = New system
-ab-cmd-system-create-description = Creates a named building services system of one class, such as supply air or domestic cold water.
+ab-cmd-system-create-description = Creates a named building services system of one class, such as supply air or domestic cold water. Without a class it takes the one of the selected runs.
 ab-cmd-system-assign-label = Assign to system
 ab-cmd-system-assign-description = Puts runs in a system that carries what they carry, or takes them out of their system.
 ab-cmd-system-delete-label = Delete system

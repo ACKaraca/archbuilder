@@ -139,7 +139,7 @@ fn create_circuit(ctx: &mut Context<'_>, p: CreateCircuit) -> Result<CircuitResu
         .panel
         .map(|id| id.0)
         .or_else(|| selected.iter().copied().find(|id| is_panel(id)))
-        .ok_or_else(invalid)?;
+        .ok_or_else(|| Error::new(crate::error::codes::CIRCUIT_PANEL))?;
     let loads: Vec<ObjectId> = p
         .objects
         .map_or(selected, |v| v.into_iter().map(|i| i.0).collect())
