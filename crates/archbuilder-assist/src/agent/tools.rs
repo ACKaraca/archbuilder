@@ -15,6 +15,7 @@ use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 
 use super::design::{self, Design};
+use super::edit;
 use super::policy::{Known, allowed, invented};
 use super::query::{self, Find};
 use super::texts;
@@ -179,7 +180,7 @@ struct CompleteProject {
     rules: Option<String>,
 }
 
-fn tool<T: JsonSchema>(name: &str, description: &str) -> Tool {
+pub(super) fn tool<T: JsonSchema>(name: &str, description: &str) -> Tool {
     let schema: Schema = schema_for!(T);
     let mut schema = schema.to_value();
     if let Some(map) = schema.as_object_mut() {
@@ -197,7 +198,7 @@ fn tool<T: JsonSchema>(name: &str, description: &str) -> Tool {
 /// The tools, always the same and in the same order.
 #[must_use]
 pub fn all() -> Vec<Tool> {
-    vec![
+    let mut tools = vec![
         tool::<Nothing>(
             "model_overview",
             "The project at a glance: buildings and storeys with their levels, element counts by \
@@ -252,7 +253,7 @@ pub fn all() -> Vec<Tool> {
         ),
         tool::<Nothing>(
             "take_back",
-            "Undoes the last command that changed the working copy and removes it from the proposal.",
+            "Undoes what the last tool changed in the working copy and removes it from the proposal.",
         ),
         tool::<Nothing>(
             "check",
@@ -261,7 +262,14 @@ pub fn all() -> Vec<Tool> {
              are new since your changes and which ones they solved.",
         ),
         tool::<Finish>("finish", "Ends the work with the answer to the person."),
-    ]
+    ];
+    // After `complete_project`: the tools that make a building, then those that change it.
+    let at = tools
+        .iter()
+        .position(|t| t.name == "take_back")
+        .unwrap_or(0);
+    tools.splice(at..at, edit::tools());
+    tools
 }
 
 /// The tools with what they work on.
@@ -286,17 +294,19 @@ pub struct Toolbox<'a> {
     pub language: &'a str,
     /// The building of `design_building`.
     pub design: Option<Design>,
+    /// The calls there were before each tool that changed something, and its name.
+    pub(super) steps: Vec<(usize, String)>,
     /// Set by `finish`.
     pub finished: Option<Finished>,
 }
 
 use super::Answer;
 
-fn read<T: DeserializeOwned>(input: &Value) -> Result<T, String> {
+pub(super) fn read<T: DeserializeOwned>(input: &Value) -> Result<T, String> {
     serde_json::from_value(input.clone()).map_err(|e| format!("the input does not fit: {e}"))
 }
 
-fn object_id(text: &str) -> Result<ObjectId, String> {
+pub(super) fn object_id(text: &str) -> Result<ObjectId, String> {
     text.trim()
         .parse()
         .map_err(|_| format!("{text} is not an identifier"))
@@ -308,7 +318,18 @@ impl Toolbox<'_> {
     /// # Errors
     /// A sentence for the model.
     pub fn call(&mut self, name: &str, input: &Value) -> Answer {
-        let answer = match name {
+        let before = self.workspace.calls.len();
+        let answer = self.answer(name, input)?;
+        // What one tool did is taken back as one.
+        if name != "take_back" && name != "design_building" && self.workspace.calls.len() > before {
+            self.steps.push((before, name.to_owned()));
+        }
+        self.known.learn(&answer);
+        Ok(answer)
+    }
+
+    fn answer(&mut self, name: &str, input: &Value) -> Answer {
+        Ok(match name {
             "model_overview" => {
                 read::<Nothing>(input)?;
                 query::overview(&self.workspace.snapshot())
@@ -327,31 +348,43 @@ impl Toolbox<'_> {
             "complete_project" => self.complete(&read(input)?)?,
             "take_back" => {
                 read::<Nothing>(input)?;
-                if self.design.is_some() {
-                    return Err(
-                        "a designed building is replaced by another `design_building`; \
-                                single parts can be deleted or changed"
-                            .to_owned(),
-                    );
-                }
-                match self.workspace.take_back() {
-                    Ok(Some(call)) => json!({ "taken_back": call.command }),
-                    Ok(None) => return Err("there is no change to take back".to_owned()),
-                    Err(error) => return Err(texts::explain(&error)),
-                }
+                self.take_back()?
             }
             "check" => {
                 read::<Nothing>(input)?;
                 problems(self.workspace.base(), &self.workspace.snapshot())
             }
             "finish" => self.finish(read(input)?)?,
-            other => return Err(format!("there is no tool {other}")),
-        };
-        self.known.learn(&answer);
-        Ok(answer)
+            other => self
+                .edit_tool(other, input)
+                .ok_or_else(|| format!("there is no tool {other}"))??,
+        })
     }
 
-    fn matches(&self, name: &str) -> Result<Vec<ObjectId>, String> {
+    fn take_back(&mut self) -> Answer {
+        let Some((count, tool)) = self.steps.pop() else {
+            return Err(if self.design.is_some() {
+                "a designed building is replaced by another `design_building`; single parts can \
+                 be deleted or changed"
+            } else {
+                "there is no change to take back"
+            }
+            .to_owned());
+        };
+        let of = match self.workspace.calls.get(count..) {
+            Some([first, ..]) if first.initial => {
+                return Err("there is no change to take back".to_owned());
+            }
+            Some([first, rest @ ..]) if tool == "run_command" || rest.is_empty() => {
+                first.command.clone()
+            }
+            _ => tool,
+        };
+        self.back_to(count)?;
+        Ok(json!({ "taken_back": of }))
+    }
+
+    pub(super) fn matches(&self, name: &str) -> Result<Vec<ObjectId>, String> {
         if name == SELECTION {
             return Ok(self.selection.clone());
         }
@@ -429,7 +462,7 @@ impl Toolbox<'_> {
     }
 
     /// The parameters with `$found` replaced by the identifiers it stands for.
-    fn expand(&self, value: Value) -> Result<Value, String> {
+    pub(super) fn expand(&self, value: Value) -> Result<Value, String> {
         Ok(match value {
             Value::Object(map) => {
                 if let (1, Some(Value::String(name))) = (map.len(), map.get("$found")) {
@@ -477,6 +510,7 @@ impl Toolbox<'_> {
             .run(self.registry, &self.session, &self.reach, invocation)
             .map_err(|e| texts::explain(&e))?;
         let mut answer = json!({ "result": value });
+        let deletes = call.is_some_and(|c| !c.deleted.is_empty());
         if let Some(call) = call {
             let brief = |list: &[super::work::Touched]| {
                 json!({
@@ -501,6 +535,12 @@ impl Toolbox<'_> {
                 .map(|d| texts::explain(&d.error))
                 .collect();
         }
+        if deletes {
+            let dropped = self.drop_orphans(&snapshot);
+            if dropped > 0 {
+                answer["tags_and_dimensions_without_an_element"] = json!(dropped);
+            }
+        }
         Ok(answer)
     }
 
@@ -514,6 +554,7 @@ impl Toolbox<'_> {
         };
         self.workspace.restart().map_err(|e| texts::explain(&e))?;
         self.design = None;
+        self.steps.clear();
         let done = design::design(
             &mut self.workspace,
             self.registry,

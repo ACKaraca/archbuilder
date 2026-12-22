@@ -689,6 +689,21 @@ pub fn read(text: &str, language: &str) -> Reading {
     }
 }
 
+/// Whether a word of the text names a kind of building.
+#[must_use]
+pub fn names_a_building(text: &str) -> bool {
+    let turkish = text.contains(['ğ', 'ş', 'ı', 'İ', 'Ğ', 'Ş']);
+    // Read as both languages: lower case differs only in the dotted and dotless i.
+    [turkish, !turkish].into_iter().any(|turkish| {
+        let (tokens, _) = tokens(text, turkish);
+        (0..tokens.len()).any(|at| {
+            TYPES
+                .iter()
+                .any(|(_, words)| words.iter().any(|w| starts(&tokens, at, w)))
+        })
+    })
+}
+
 /// The houses of a site whose number is open.
 const DEFAULT_HOUSES: u32 = 8;
 

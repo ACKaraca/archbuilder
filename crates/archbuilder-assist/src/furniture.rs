@@ -34,7 +34,7 @@ pub const FAMILIES: [&str; 22] = [
     "refrigerator",
 ];
 /// The space a door needs on both of its sides.
-const DOOR: Mm = 950;
+pub const DOOR: Mm = 950;
 /// The steps in which places are tried.
 const STEP: Mm = 50;
 
@@ -443,6 +443,20 @@ pub fn pieces(storey: &StoreyPlan) -> Vec<Piece> {
             room.pieces
         })
         .collect()
+}
+
+/// The furniture of one room: `rect` is its clear space, `outer` the sides with windows or without
+/// a wall, `free` what must stay clear.
+#[must_use]
+pub fn of_room(rect: Rect, outer: BTreeSet<Side>, free: Vec<Rect>, use_: Use) -> Vec<Piece> {
+    let mut room = Room {
+        rect,
+        outer,
+        free,
+        pieces: Vec::new(),
+    };
+    furnish(&mut room, use_, false);
+    room.pieces
 }
 
 fn room(storey: &StoreyPlan, cell: &Cell, doors: &[Rect]) -> Room {

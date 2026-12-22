@@ -213,7 +213,7 @@ is sent.
 | Where | How |
 |---|---|
 | Command line | `archbuilder-cli generate <file>` with optional type, size, rules, seed, PDF and IFC; `archbuilder-cli assist <file> --prompt <text>`, which proposes and, with `--apply`, builds |
-| Application | A panel with a text box and the brief as a form; a window with the plan of each storey, up to three layouts, the figures and the findings; apply and discard |
+| Application | One conversation in a panel, a form and a window with up to three layouts for a new building, a proposal with plan preview, apply and discard; conversations kept per file in the data folder |
 
 ## Limits
 
@@ -222,7 +222,9 @@ is sent.
 - Flat roofs have the smallest slope the roof command accepts.
 - Protected stairs, lobbies and stretcher-size elevators of tall buildings are not planned; a finding
   names them.
-- Structure and services are not planned. There is no site plan sheet, and terrain and parking spaces are
+- The structure is a preliminary scheme read from the walls (grid lines at sensible spans, columns out
+  of openings, sizes by rule of thumb, `structure.*` rule values); it is not calculated. Services are not
+  planned. There is no site plan sheet, and terrain and parking spaces are
   not made; the number of parking spaces needed is reported.
 - Rooms inside the plan have no dimensions of their own.
 - Rule sets are partial. The report names what was checked and which values are unconfirmed.

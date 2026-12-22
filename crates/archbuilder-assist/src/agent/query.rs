@@ -349,7 +349,7 @@ impl Totals {
 }
 
 /// The storey named `wanted`, by identifier or name.
-fn storey_named(snapshot: &Snapshot, wanted: &str) -> Result<ObjectId, String> {
+pub(super) fn storey_named(snapshot: &Snapshot, wanted: &str) -> Result<ObjectId, String> {
     let storeys = spatial::objects(snapshot, STOREY);
     let found: Vec<ObjectId> = storeys
         .iter()

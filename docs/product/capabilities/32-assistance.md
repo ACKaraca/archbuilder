@@ -9,6 +9,10 @@ panel itself is [AB-AUTO-015](18-automation-and-extensibility.md) and the protoc
 [AB-AUTO-006](18-automation-and-extensibility.md). No capability in this file is required for any
 workflow; each has a manual and scripted path.
 
+In the desktop application one conversation serves designing and editing: without a model it
+designs new buildings, with a model it also answers and proposes changes. Conversations are kept
+per document file in the user data folder, never in the document.
+
 ## Domain objects
 
 | Object | Key properties | Relationships |
@@ -79,7 +83,7 @@ AB-ASSIST-020 to AB-ASSIST-025 cover options inside a given model; the rows belo
 
 | ID | Capability | Behavior | Tier | Phase |
 |---|---|---|---|---|
-| AB-ASSIST-035 | Project from an empty brief | The user picks a building type, or nothing, and gets a complete project: storeys, grids, walls with types, doors, windows, floors, stairs, elevators, shafts, roof, named and numbered rooms, and railings. Every open field of the brief has a default for the type. No provider, network or account is needed. | T3 | 4 |
+| AB-ASSIST-035 | Project from an empty brief | The user picks a building type, or nothing, and gets a complete project: storeys, grids, walls with types, doors, windows, floors, stairs, elevators, shafts, roof, named and numbered rooms, and railings. On request a preliminary structure (columns, beams, foundations) is added to a building, designed or drawn, without making twice what stands. Every open field of the brief has a default for the type. No provider, network or account is needed. | T3 | 4 |
 | AB-ASSIST-036 | Building types | House, apartment block, estate, office, school, clinic, public building, hotel and dormitory each have a default brief and a room program as editable data. A brief that cannot be built is refused with the limit it breaks and the nearest size that fits. | T3 | 4 |
 | AB-ASSIST-037 | Repeatable generation | The same brief, rule set and seed give the same commands in the same order. The report states all three, and another seed gives another option. | T3 | 4 |
 | AB-ASSIST-038 | Rule sets for generation | Room sizes, corridors, stairs, railings, elevators, setbacks, travel distances, occupant loads, daylight and parking come from a selectable rule set. Each value shows its unit, its source and whether it was checked against that source; a project can use its own file. Unconfirmed values are listed in every report that used them. | T3 | 4 |
