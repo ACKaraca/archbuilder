@@ -1030,3 +1030,5 @@ ab-prompt-annotation-angle-second = Açı: ikinci duvara tıklayın.
 ab-prompt-annotation-arc-wall = Eğri bir duvara tıklayın.
 ab-prompt-annotation-replace-find = Aranacak metni girin.
 ab-prompt-annotation-replace-with = Yeni metni girin.
+ab-cmd-view-color-rooms-label = Odaları renklendir
+ab-cmd-view-color-rooms-description = Bir plan görünümündeki odaları ada veya bölüme göre renklendirir, lejantıyla birlikte.

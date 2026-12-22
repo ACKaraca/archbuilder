@@ -1031,3 +1031,5 @@ ab-prompt-annotation-angle-second = Angle: click the second wall.
 ab-prompt-annotation-arc-wall = Click a curved wall.
 ab-prompt-annotation-replace-find = Enter the text to find.
 ab-prompt-annotation-replace-with = Enter the new text.
+ab-cmd-view-color-rooms-label = Colour rooms
+ab-cmd-view-color-rooms-description = Colours the rooms of a plan view by name or department, with a legend.
