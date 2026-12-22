@@ -15,7 +15,10 @@ use arc_base::{Error, ObjectId, Result};
 use arc_command::Invocation;
 use arc_command::prompt::{Feedback, Point, PointEntry, PromptInput, PromptSession};
 use arc_doc::Snapshot;
-use archbuilder_commands::annotation::{DIMENSION, SET, SPOT, TAG, TEXT, WALL_DIMENSION};
+use archbuilder_commands::annotation::{
+    ANGLE_DIMENSION, ARC_DIMENSION, DIAMETER_DIMENSION, DIMENSION, RADIUS_DIMENSION, SET, SPOT,
+    TAG, TEXT, WALL_DIMENSION,
+};
 use archbuilder_model::annotation::{self as model, Anchor, Annotation, Kind, Role};
 use archbuilder_model::spatial;
 use archbuilder_model::types::{DOOR, GRID, WALL, WINDOW};
@@ -39,6 +42,27 @@ pub enum Mode {
     Text,
     /// The elevation of a point of a section or elevation.
     SpotElevation,
+    /// The angle between two picked walls.
+    AngleDimension,
+    /// The radius of a picked arc wall.
+    RadiusDimension,
+    /// The diameter of a picked arc wall.
+    DiameterDimension,
+    /// The length of a picked arc wall.
+    ArcLengthDimension,
+}
+
+impl Mode {
+    /// How many walls a dimension of an angle or an arc takes before its place; `None` for the
+    /// other modes.
+    #[must_use]
+    pub const fn walls(self) -> Option<usize> {
+        match self {
+            Self::AngleDimension => Some(2),
+            Self::RadiusDimension | Self::DiameterDimension | Self::ArcLengthDimension => Some(1),
+            _ => None,
+        }
+    }
 }
 
 /// What the pointer is on: the element, the anchor a click would take and the outline to
@@ -95,7 +119,11 @@ pub fn hover(
         let key = spatial::type_of(snapshot, id)?;
         let accepted = match mode {
             Mode::Dimension => matches!(key.as_str(), WALL | DOOR | WINDOW | GRID),
-            Mode::WallDimension => key == WALL,
+            Mode::WallDimension
+            | Mode::AngleDimension
+            | Mode::RadiusDimension
+            | Mode::DiameterDimension
+            | Mode::ArcLengthDimension => key == WALL,
             Mode::Tag => model::taggable(&key),
             Mode::Text | Mode::SpotElevation => false,
         };
@@ -104,6 +132,8 @@ pub fn hover(
         }
         let roles: &[Role] = match key.as_str() {
             WALL if mode == Mode::Dimension => &WALL_ROLES,
+            // A straight wall has no center, so only arc walls are taken.
+            WALL if mode.walls() == Some(1) => &[Role::ArcCenter],
             WALL if mode != Mode::Tag => &[Role::Start],
             GRID => &[Role::GridStart, Role::GridEnd],
             _ => &[Role::Insertion],
@@ -196,7 +226,12 @@ pub fn side_hover(
                 outline,
             })
         }
-        Mode::WallDimension | Mode::Text => None,
+        Mode::WallDimension
+        | Mode::Text
+        | Mode::AngleDimension
+        | Mode::RadiusDimension
+        | Mode::DiameterDimension
+        | Mode::ArcLengthDimension => None,
     }
 }
 
@@ -433,7 +468,7 @@ impl AnnotationTool {
         let [a, b] = self.anchors.as_slice() else {
             return None;
         };
-        Some(placement(a.at, b.at, through))
+        (self.mode == Some(Mode::Dimension)).then(|| placement(a.at, b.at, through))
     }
 
     fn run(
@@ -501,7 +536,51 @@ impl AnnotationTool {
                 }
                 self.place(env, run, at)
             }
+            Mode::AngleDimension
+            | Mode::RadiusDimension
+            | Mode::DiameterDimension
+            | Mode::ArcLengthDimension => {
+                if mode.walls().is_some_and(|n| self.anchors.len() < n) {
+                    if let Some(a) = hit
+                        .map(|h| h.anchor)
+                        .filter(|a| self.anchors.iter().all(|p| p.object != a.object))
+                    {
+                        self.anchors.push(a);
+                    }
+                    return Ok(None);
+                }
+                self.place_on_walls(env, run, mode, at)
+            }
         }
+    }
+
+    /// The place of the dimension of an angle or an arc: makes it and starts over.
+    fn place_on_walls(
+        &mut self,
+        env: &Env<'_>,
+        run: Runner<'_>,
+        mode: Mode,
+        at: [f64; 2],
+    ) -> Result<Option<Value>> {
+        let walls: Vec<String> = self
+            .anchors
+            .iter()
+            .filter_map(|a| a.object.map(|id| id.to_string()))
+            .collect();
+        let (command, params) = match mode {
+            Mode::AngleDimension => (ANGLE_DIMENSION, json!({"walls": walls, "at": at})),
+            _ => (
+                match mode {
+                    Mode::RadiusDimension => RADIUS_DIMENSION,
+                    Mode::DiameterDimension => DIAMETER_DIMENSION,
+                    _ => ARC_DIMENSION,
+                },
+                json!({"wall": walls.first(), "at": at}),
+            ),
+        };
+        let made = self.run(env, run, command, params);
+        self.anchors.clear();
+        made.map(Some)
     }
 
     /// The third point of a dimension: places the line through `through` and starts over.
@@ -545,7 +624,10 @@ impl AnnotationTool {
         if self.awaiting_text() {
             return self.type_text(env, run, text);
         }
-        let Some(mode @ (Mode::Dimension | Mode::Text)) = self.mode else {
+        let Some(mode) = self.mode.filter(|m| {
+            matches!(m, Mode::Dimension | Mode::Text)
+                || m.walls().is_some_and(|n| self.anchors.len() >= n)
+        }) else {
             return Ok(None);
         };
         let base = self.anchors.last().map(|a| a.at);
@@ -554,6 +636,9 @@ impl AnnotationTool {
         if mode == Mode::Text {
             self.note_at = Some(at);
             return Ok(None);
+        }
+        if mode.walls().is_some() {
+            return self.place_on_walls(env, run, mode, at);
         }
         if self.anchors.len() < 2 {
             self.anchors.push(Anchor::free(at));

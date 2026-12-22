@@ -33,6 +33,7 @@ ab-cmd-object-select-description = Selects objects; the outline of a level selec
 ab-cmd-property-set-label = Set Property
 ab-cmd-property-set-description = Sets a field of objects of the spatial structure; the command of the property grid.
 
+ab-cmd-storey-has-stair = The storey cannot be deleted because the stair "{ $name }" rises to it. Delete the stair or change its top level first.
 ab-cmd-storey-has-walls = The storey cannot be deleted because walls or floors stand on it (count: { $count }). Delete them first.
 ab-cmd-wall-end-same = The end point is the same as the start point. A wall needs a length.
 ab-cmd-wall-create-label = Wall
@@ -393,7 +394,10 @@ ab-prompt-shaft-start = Shaft from { $storey }: specify the first point of the f
 ab-prompt-shaft-next = Shaft from { $storey }: specify the next point, or press Enter or choose Close to finish ({ $count } points).
 ab-prompt-cut-start = Opening in { $floor }: specify the first point of the cut.
 ab-prompt-cut-next = Opening in { $floor }: specify the next point, or press Enter or choose Close to finish ({ $count } points).
-ab-prompt-opening-place = Opening in { $wall }: click a wall or type a distance ({ $width } x { $height })
+ab-prompt-opening-place = { $host ->
+    [none] Wall opening
+   *[some] Opening in { $wall }
+}: click a wall or type a distance ({ $width } x { $height })
 ab-prompt-opening-rise = Rise of the arch (0 for a rectangle)
 ab-keyword-opening-rise = Arch rise
 ab-type-ceiling-generic = Generic ceiling 20
@@ -1018,5 +1022,15 @@ ab-cmd-no-mass-selected = Select a mass first.
 ab-cmd-mass-no-storey = No storey lies inside the height of the mass.
 ab-cmd-view-sun-label = Shadows
 ab-cmd-view-sun-description = Shows the shadows of a place, date and time in a plan view; called again with nothing, turns them off.
+ab-cmd-annotation-angle-label = Angle dimension
+ab-cmd-annotation-angle-description = Dimensions the angle between two walls; it follows them.
+ab-cmd-annotation-radius-label = Radius dimension
+ab-cmd-annotation-radius-description = Dimensions the radius of an arc wall; it follows the wall.
+ab-cmd-annotation-diameter-label = Diameter dimension
+ab-cmd-annotation-diameter-description = Dimensions the diameter of the circle of an arc wall; it follows the wall.
+ab-cmd-annotation-arc-label = Arc length dimension
+ab-cmd-annotation-arc-description = Dimensions the length of an arc wall; it follows the wall.
+ab-prompt-annotation-replace-find = Type the text to find.
+ab-prompt-annotation-replace-with = Type the new text.
 ab-cmd-view-color-rooms-label = Colour rooms
 ab-cmd-view-color-rooms-description = Colours the rooms of a plan view by name or department, with a legend.

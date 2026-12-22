@@ -591,6 +591,8 @@ pub struct SchedulePanel {
     view: TableView,
     /// The row the elements of which were last selected.
     row: Option<usize>,
+    /// Whether the next frame opens the editor of the clicked cell.
+    open_editor: bool,
     /// The table of the snapshot it was derived from.
     cache: Option<(Snapshot, ObjectId, Option<Shown>)>,
 }
@@ -756,7 +758,33 @@ impl SchedulePanel {
         let Some((_, _, Some(source))) = self.cache.as_ref() else {
             return;
         };
+        // A click on a cell makes it a text field at once: typing, Ctrl+A and the other editing
+        // keys then belong to it, not to the model. The table opens its editor on F2.
+        if std::mem::take(&mut self.open_editor) {
+            ui.input_mut(|i| {
+                i.events.push(egui::Event::Key {
+                    key: egui::Key::F2,
+                    physical_key: None,
+                    pressed: true,
+                    repeat: false,
+                    modifiers: egui::Modifiers::NONE,
+                });
+            });
+        }
+        let top = ui.cursor().top() + ui.spacing().interact_size.y;
         let intent = self.view.show(ui, source, &commands, localize);
+        let below_header = ui
+            .input(|i| {
+                i.pointer
+                    .primary_clicked()
+                    .then(|| i.pointer.interact_pos().filter(|_| !i.modifiers.shift))
+                    .flatten()
+            })
+            .is_some_and(|p| p.y > top && ui.min_rect().contains(p));
+        if below_header && !self.view.is_editing() && self.view.cursor().is_some() {
+            self.open_editor = true;
+            ui.ctx().request_repaint();
+        }
         if let Some(intent) = intent
             && intent.command == "archbuilder.schedule.edit"
         {

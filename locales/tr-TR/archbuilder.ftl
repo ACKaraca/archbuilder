@@ -1627,6 +1627,7 @@ cmd-prompt-param =
         [viewport] Pafta görünümünü girin.
         [views] Görünümleri girin.
         [wall] Duvarı girin.
+        [walls] İki duvarı girin.
        *[other] { $name } değerini girin.
     }
 ab-detail-level-coarse = kaba
@@ -1724,8 +1725,21 @@ ab-schedule-col-keynote = Açıklama anahtarı
 ab-schedule-col-description = Açıklama
 ab-tool-shadows = Gölgeler
 ab-tool-shadows-hint = Bu plandaki güneş gölgelerini aç veya kapat
+ab-tool-angle-dimension = Açı
+ab-tool-angle-dimension-hint = İki duvara, sonra yayın yerine tıklayın.
+ab-tool-radius-dimension = Yarıçap
+ab-tool-radius-dimension-hint = Eğri bir duvara, sonra ölçünün yerine tıklayın.
+ab-tool-diameter-dimension = Çap
+ab-tool-diameter-dimension-hint = Eğri bir duvara, sonra ölçünün yerine tıklayın.
+ab-tool-arc-dimension = Yay uzunluğu
+ab-tool-arc-dimension-hint = Eğri bir duvara, sonra ölçünün yerine tıklayın.
+ab-tool-replace-text = Bul ve değiştir
+ab-tool-replace-text-hint = Metin notlarındaki sözcükleri değiştirir.
 ab-tool-analytical-solve = Çerçeveyi çöz
 ab-tool-analytical-solve-hint = Çerçeveyi çöz, her elemanın kuvvetlerini ve sehimini listele
 ab-frame-solved = Çerçeve çözüldü. En büyük yer değiştirme { $displacement } mm.
 ab-tool-color-rooms = Odaları renklendir
 ab-tool-color-rooms-hint = Odaları önce ada, sonra bölüme göre renklendir, sonra kapat
+ab-prompt-annotation-angle-first = Açı: birinci duvara tıklayın.
+ab-prompt-annotation-angle-second = Açı: ikinci duvara tıklayın.
+ab-prompt-annotation-arc-wall = Eğri bir duvara tıklayın.

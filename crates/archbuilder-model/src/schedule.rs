@@ -1605,7 +1605,13 @@ pub fn number_text(units: &UnitSettings, measure: Measure, value: f64, separator
 /// the totals. Each cell is its text and whether it is a number: in the project's units, rounded
 /// as on the plans, with a decimal point.
 #[must_use]
-pub fn export_lines(table: &Table, units: &UnitSettings) -> Vec<Vec<(String, bool)>> {
+pub fn export_lines(
+    table: &Table,
+    units: &UnitSettings,
+    language: &str,
+) -> Vec<Vec<(String, bool)>> {
+    // The column names a sheet shows, in the same language.
+    let name = |key: &str| crate::sheet_layout::header(key, language);
     let number = |i: usize, v: f64| {
         let measure = table.columns.get(i).map_or(Measure::Number, |c| c.measure);
         (number_text(units, measure, v, '.'), true)
@@ -1615,8 +1621,8 @@ pub fn export_lines(table: &Table, units: &UnitSettings) -> Vec<Vec<(String, boo
             .columns
             .iter()
             .map(|c| match unit_of(units, c.measure) {
-                Some(u) => (format!("{} ({})", c.key, u.symbol), false),
-                None => (c.key.clone(), false),
+                Some(u) => (format!("{} ({})", name(&c.key), u.symbol), false),
+                None => (name(&c.key), false),
             })
             .collect::<Vec<_>>(),
     ];
@@ -1643,7 +1649,8 @@ pub fn export_lines(table: &Table, units: &UnitSettings) -> Vec<Vec<(String, boo
         if let Some(first) = cells.first_mut()
             && first.0.is_empty()
         {
-            "total".clone_into(&mut first.0);
+            let turkish = language.to_ascii_lowercase().starts_with("tr");
+            first.0 = String::from(if turkish { "Toplam" } else { "Total" });
         }
         lines.push(cells);
     }
@@ -1653,9 +1660,9 @@ pub fn export_lines(table: &Table, units: &UnitSettings) -> Vec<Vec<(String, boo
 /// The table as CSV (RFC 4180, `\r\n` line ends) behind a byte order mark: the lines of
 /// [`export_lines`]. A text that a spreadsheet would read as a formula is prefixed with `'`.
 #[must_use]
-pub fn csv(table: &Table, units: &UnitSettings) -> String {
+pub fn csv(table: &Table, units: &UnitSettings, language: &str) -> String {
     let mut out = String::from('\u{feff}');
-    for line in export_lines(table, units) {
+    for line in export_lines(table, units, language) {
         for (i, (text, number)) in line.iter().enumerate() {
             if i > 0 {
                 out.push(',');
@@ -1722,8 +1729,8 @@ mod tests {
             },
         };
         assert_eq!(
-            csv(&table, &UnitSettings::default()),
-            "\u{feff}mark\r\n'=1+1\r\n\"a,\"\"b\"\"\"\r\n"
+            csv(&table, &UnitSettings::default(), "en"),
+            "\u{feff}Mark\r\n'=1+1\r\n\"a,\"\"b\"\"\"\r\n"
         );
     }
 

@@ -32,6 +32,7 @@ ab-cmd-object-select-description = Nesneleri seçer; bir seviye çizgisi, katın
 ab-cmd-property-set-label = Özelliği değiştir
 ab-cmd-property-set-description = Mekânsal yapıdaki nesnelerin bir alanını değiştirir; Özellikler panelinin komutudur.
 
+ab-cmd-storey-has-stair = Kat silinemez, çünkü "{ $name }" merdiveni bu kata çıkıyor. Önce merdiveni silin ya da üst seviyesini değiştirin.
 ab-cmd-storey-has-walls = Kat silinemez, çünkü üzerinde duvar ya da döşeme var (adet: { $count }). Önce onları silin.
 ab-cmd-wall-end-same = Bitiş noktası başlangıç noktasıyla aynı. Duvarın bir uzunluğu olmalı.
 ab-cmd-wall-create-label = Duvar
@@ -392,7 +393,10 @@ ab-prompt-shaft-start = { $storey } katından şaft: izdüşümün ilk noktasın
 ab-prompt-shaft-next = { $storey } katından şaft: sonraki noktayı belirtin ya da bitirmek için Enter'a basın veya Kapat'ı seçin ({ $count } nokta).
 ab-prompt-cut-start = { $floor } içinde boşluk: kesimin ilk noktasını belirtin.
 ab-prompt-cut-next = { $floor } içinde boşluk: sonraki noktayı belirtin ya da bitirmek için Enter'a basın veya Kapat'ı seçin ({ $count } nokta).
-ab-prompt-opening-place = { $wall } içinde boşluk: bir duvara tıklayın ya da mesafe yazın ({ $width } x { $height })
+ab-prompt-opening-place = { $host ->
+    [none] Duvar boşluğu
+   *[some] { $wall } içinde boşluk
+}: bir duvara tıklayın ya da mesafe yazın ({ $width } x { $height })
 ab-prompt-opening-rise = Kemer yüksekliği (dikdörtgen için 0)
 ab-keyword-opening-rise = Kemer yüksekliği
 ab-type-ceiling-generic = Genel tavan 20
@@ -1017,5 +1021,15 @@ ab-cmd-no-mass-selected = Önce bir kütle seçin.
 ab-cmd-mass-no-storey = Kütlenin yüksekliği içinde kat yok.
 ab-cmd-view-sun-label = Gölgeler
 ab-cmd-view-sun-description = Bir plan görünümünde bir yer, tarih ve saatin gölgelerini gösterir; boş olarak yeniden çağrılırsa kapatır.
+ab-cmd-annotation-angle-label = Açı ölçüsü
+ab-cmd-annotation-angle-description = İki duvar arasındaki açıyı ölçülendirir; duvarları izler.
+ab-cmd-annotation-radius-label = Yarıçap ölçüsü
+ab-cmd-annotation-radius-description = Yay duvarın yarıçapını ölçülendirir; duvarı izler.
+ab-cmd-annotation-diameter-label = Çap ölçüsü
+ab-cmd-annotation-diameter-description = Yay duvarın çemberinin çapını ölçülendirir; duvarı izler.
+ab-cmd-annotation-arc-label = Yay uzunluğu ölçüsü
+ab-cmd-annotation-arc-description = Yay duvarın uzunluğunu ölçülendirir; duvarı izler.
+ab-prompt-annotation-replace-find = Aranacak metni girin.
+ab-prompt-annotation-replace-with = Yeni metni girin.
 ab-cmd-view-color-rooms-label = Odaları renklendir
 ab-cmd-view-color-rooms-description = Bir plan görünümündeki odaları ada veya bölüme göre renklendirir, lejantıyla birlikte.

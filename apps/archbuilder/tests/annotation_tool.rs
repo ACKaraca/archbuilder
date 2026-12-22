@@ -574,3 +574,33 @@ fn in_a_section_the_tools_take_levels_tags_and_heights() {
     let measured = model::measured(&rig.snapshot(), &height.annotation);
     assert!((measured[0] - high[1]).abs() < 1e-6, "{measured:?}");
 }
+
+#[test]
+fn two_clicked_walls_make_an_angle_and_a_clicked_curved_wall_a_radius() {
+    let mut rig = Rig::new();
+    rig.invoke(
+        "archbuilder.wall.create",
+        json!({"start": [0.0, 0.0], "end": [0.0, 5.0]}),
+    );
+    rig.invoke(
+        "archbuilder.wall.create_arc",
+        json!({"start": [24.0, 0.0], "end": [20.0, 0.0], "through": [22.0, 2.0]}),
+    );
+    rig.tool.begin(Mode::AngleDimension, None);
+    assert!(rig.click([6.0, 0.0]).is_none());
+    assert!(rig.click([0.0, 3.0]).is_none());
+    assert!(rig.click([2.0, 2.0]).is_some());
+    rig.tool.begin(Mode::RadiusDimension, None);
+    // A straight wall is not taken.
+    assert!(rig.click([6.0, 0.0]).is_none());
+    assert!(rig.tool.anchors().is_empty());
+    assert!(rig.click([22.0, 2.0]).is_none());
+    assert!(rig.click([22.0, 3.0]).is_some());
+    let styles: Vec<model::Style> = rig
+        .annotations()
+        .iter()
+        .map(|e| e.annotation.style)
+        .collect();
+    assert_eq!(styles.len(), 2);
+    assert!(styles.contains(&model::Style::Angular) && styles.contains(&model::Style::Radial));
+}

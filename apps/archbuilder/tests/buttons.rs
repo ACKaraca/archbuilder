@@ -268,3 +268,89 @@ fn a_file_that_could_not_be_opened_at_the_start_is_said_in_the_history() {
         "{labels}"
     );
 }
+
+#[test]
+fn the_round_dimension_buttons_ask_for_walls_and_find_and_replace_takes_two_lines() {
+    use archbuilder_commands::annotation as a;
+    for (command, asked) in [
+        (a::ANGLE_DIMENSION, "first wall"),
+        (a::RADIUS_DIMENSION, "curved wall"),
+        (a::DIAMETER_DIMENSION, "curved wall"),
+        (a::ARC_DIMENSION, "curved wall"),
+    ] {
+        let mut ui = Ui::new("round-dimension-buttons");
+        ui.draw_walls();
+        ui.line(command);
+        assert!(ui.prompt().contains(asked), "{command}: {}", ui.prompt());
+    }
+    let mut ui = Ui::new("replace-button");
+    ui.draw_walls();
+    ui.invoke(a::TEXT, json!({"at": [1.0, 1.0], "text": "old sill"}));
+    ui.line(a::REPLACE_TEXT);
+    assert!(ui.prompt().contains("text to find"), "{}", ui.prompt());
+    ui.line("old");
+    ui.line("new");
+    let tab = ui.app.active().unwrap();
+    let snapshot = ui.app.tab(tab).unwrap().document().snapshot();
+    let notes: Vec<String> = spatial::objects(&snapshot, archbuilder_model::types::ANNOTATION)
+        .iter()
+        .filter_map(|o| archbuilder_model::annotation::Annotation::from_values(&o.values)?.text)
+        .collect();
+    assert_eq!(notes, ["new sill"], "{}", ui.labels());
+}
+
+#[test]
+fn a_clicked_schedule_cell_is_a_text_field_that_keeps_ctrl_a_and_the_typing() {
+    use common::{center, click_at};
+    use egui::accesskit;
+    let mut ui = Ui::new("schedule-cell");
+    ui.draw_walls();
+    ui.invoke(
+        "archbuilder.schedule.create",
+        json!({"name": "Walls", "category": "walls", "fields": ["height"]}),
+    );
+    // The panel is a tab of the strip below the viewport; the table is a window of its own.
+    let nodes = ui.frame(Vec::new(), Vec::new());
+    let tab = nodes
+        .iter()
+        .find(|n| n.role() == accesskit::Role::Button && n.label() == Some("Schedules"))
+        .unwrap_or_else(|| {
+            let all: Vec<_> = nodes
+                .iter()
+                .filter_map(|n| n.label().map(|l| (n.role(), l.to_owned())))
+                .collect();
+            panic!("{all:?}")
+        });
+    ui.frame(click_at(center(tab)), Vec::new());
+    ui.frame(Vec::new(), Vec::new());
+    let nodes = ui.frame(Vec::new(), Vec::new());
+    let cell = nodes
+        .iter()
+        .find(|n| n.role() == accesskit::Role::Cell && n.bounds().is_some())
+        .unwrap_or_else(|| panic!("no cell: {}", ui.labels()));
+    ui.frame(click_at(center(cell)), Vec::new());
+    ui.frame(Vec::new(), Vec::new());
+    ui.frame(Vec::new(), Vec::new());
+    let ctrl_a = egui::Event::Key {
+        key: egui::Key::A,
+        physical_key: None,
+        pressed: true,
+        repeat: false,
+        modifiers: egui::Modifiers::COMMAND,
+    };
+    ui.frame(vec![ctrl_a], Vec::new());
+    ui.frame(vec![egui::Event::Text("2.8".into())], Vec::new());
+    ui.key(egui::Key::Enter);
+    let tab = ui.app.active().unwrap();
+    let snapshot = ui.app.tab(tab).unwrap().document().snapshot();
+    let heights: Vec<f64> = spatial::objects(&snapshot, archbuilder_model::types::WALL)
+        .iter()
+        .filter_map(|o| archbuilder_model::wall::Wall::from_values(&o.values))
+        .map(|w| w.height)
+        .collect();
+    assert!(
+        heights.iter().any(|h| (h - 2.8).abs() < 1.0e-9),
+        "{heights:?} {}",
+        ui.labels()
+    );
+}

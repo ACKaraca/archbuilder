@@ -76,7 +76,8 @@ fn mixed(state: u64) -> u64 {
 }
 
 /// The commands whose button starts their prompts once, on the stair tool's machinery.
-const PROMPTED: [&str; 14] = [
+const PROMPTED: [&str; 15] = [
+    archbuilder_commands::annotation::REPLACE_TEXT,
     archbuilder_commands::run::DUCT_CREATE,
     archbuilder_commands::run::PIPE_CREATE,
     archbuilder_commands::run::TRAY_CREATE,
@@ -4039,7 +4040,7 @@ impl WallInteraction {
             face(h.opening[3], h.opening[2]),
             ProductOverlay::Label {
                 at: at(mid, h.top),
-                text: format!("{near:.2} m"),
+                text: self.label_units.0.length_text(near, self.label_units.1),
             },
         ]
     }
@@ -4302,6 +4303,10 @@ fn annotation_mode(command: &str) -> Option<crate::annotation_tool::Mode> {
         a::TEXT => Some(Mode::Text),
         a::TAG => Some(Mode::Tag),
         a::SPOT => Some(Mode::SpotElevation),
+        a::ANGLE_DIMENSION => Some(Mode::AngleDimension),
+        a::RADIUS_DIMENSION => Some(Mode::RadiusDimension),
+        a::DIAMETER_DIMENSION => Some(Mode::DiameterDimension),
+        a::ARC_DIMENSION => Some(Mode::ArcLengthDimension),
         _ => None,
     }
 }
@@ -4385,6 +4390,23 @@ impl WallInteraction {
             ),
             Mode::Text => point("point-0", "ab-prompt-annotation-text-point"),
             Mode::SpotElevation => point("point-0", crate::chrome::spot_prompt()),
+            Mode::AngleDimension
+            | Mode::RadiusDimension
+            | Mode::DiameterDimension
+            | Mode::ArcLengthDimension => {
+                let picked = self.annotate.anchors().len();
+                if mode.walls().is_some_and(|n| picked >= n) {
+                    point("point-2", "ab-prompt-annotation-dimension-line")
+                } else {
+                    let [first, second, arc] = crate::chrome::wall_prompts();
+                    let id = match (mode, picked) {
+                        (Mode::AngleDimension, 0) => first,
+                        (Mode::AngleDimension, _) => second,
+                        _ => arc,
+                    };
+                    pick(id, &[archbuilder_model::types::WALL])
+                }
+            }
         })
     }
 

@@ -33,6 +33,22 @@ struct Message {
     message_id: &'static str,
 }
 
+/// The ids of the prompts of the angle tool (first and second wall) and of the arc tools.
+pub(crate) fn wall_prompts() -> [&'static str; 3] {
+    [
+        Message {
+            message_id: "ab-prompt-annotation-angle-first",
+        },
+        Message {
+            message_id: "ab-prompt-annotation-angle-second",
+        },
+        Message {
+            message_id: "ab-prompt-annotation-arc-wall",
+        },
+    ]
+    .map(|m| m.message_id)
+}
+
 /// The id of the spot elevation tool's prompt, here so the catalog check sees it is used.
 pub(crate) fn spot_prompt() -> &'static str {
     Message {
@@ -1605,6 +1621,50 @@ pub fn command_tabs() -> Vec<CommandTab> {
                         ),
                         icon_button(
                             Message {
+                                message_id: "ab-tool-angle-dimension",
+                            },
+                            Some(Message {
+                                message_id: "ab-tool-angle-dimension-hint",
+                            }),
+                            archbuilder_commands::annotation::ANGLE_DIMENSION,
+                            "dimension",
+                            ButtonSize::Small,
+                        ),
+                        icon_button(
+                            Message {
+                                message_id: "ab-tool-radius-dimension",
+                            },
+                            Some(Message {
+                                message_id: "ab-tool-radius-dimension-hint",
+                            }),
+                            archbuilder_commands::annotation::RADIUS_DIMENSION,
+                            "dimension",
+                            ButtonSize::Small,
+                        ),
+                        icon_button(
+                            Message {
+                                message_id: "ab-tool-diameter-dimension",
+                            },
+                            Some(Message {
+                                message_id: "ab-tool-diameter-dimension-hint",
+                            }),
+                            archbuilder_commands::annotation::DIAMETER_DIMENSION,
+                            "dimension",
+                            ButtonSize::Small,
+                        ),
+                        icon_button(
+                            Message {
+                                message_id: "ab-tool-arc-dimension",
+                            },
+                            Some(Message {
+                                message_id: "ab-tool-arc-dimension-hint",
+                            }),
+                            archbuilder_commands::annotation::ARC_DIMENSION,
+                            "dimension",
+                            ButtonSize::Small,
+                        ),
+                        icon_button(
+                            Message {
                                 message_id: "ab-tool-wall-dimension",
                             },
                             Some(Message {
@@ -1777,6 +1837,17 @@ pub fn command_tabs() -> Vec<CommandTab> {
                             archbuilder_commands::annotation::TEXT,
                             "text-note",
                             ButtonSize::Large,
+                        ),
+                        icon_button(
+                            Message {
+                                message_id: "ab-tool-replace-text",
+                            },
+                            Some(Message {
+                                message_id: "ab-tool-replace-text-hint",
+                            }),
+                            archbuilder_commands::annotation::REPLACE_TEXT,
+                            "text-note",
+                            ButtonSize::Small,
                         ),
                         icon_button(
                             Message {

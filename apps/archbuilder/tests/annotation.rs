@@ -55,6 +55,7 @@ fn the_text_note_and_tag_buttons_ask_for_their_input() {
     ui.line("Kitchen wall to be rebuilt");
     assert_eq!(ui.count(ANNOTATION), 1);
     ui.line(TAG);
+    // The tag tool takes any element, not only a door or a window.
     assert!(ui.prompt().contains("click an element"), "{}", ui.prompt());
 }
 

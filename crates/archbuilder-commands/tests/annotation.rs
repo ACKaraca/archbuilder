@@ -844,3 +844,70 @@ fn a_spot_elevation_in_a_plan_reads_the_floor_under_it_or_else_the_storey() {
     assert_eq!(texts.len(), 2, "{texts:?}");
     assert!(texts.iter().all(|t| t.starts_with('\u{b1}')), "{texts:?}");
 }
+
+#[test]
+fn walls_take_angle_radius_diameter_and_arc_length_dimensions() {
+    let env = Env::new();
+    let wall = |params: serde_json::Value, command: &str| {
+        id(&env.run(command, params).unwrap().value, "wall")
+    };
+    let along_x = wall(
+        json!({"start": [0.0, 0.0], "end": [4.0, 0.0]}),
+        "archbuilder.wall.create",
+    );
+    let along_y = wall(
+        json!({"start": [0.0, 0.0], "end": [0.0, 3.0]}),
+        "archbuilder.wall.create",
+    );
+    // Half a circle of radius 2 about (12, 0).
+    let arc = wall(
+        json!({"start": [14.0, 0.0], "end": [10.0, 0.0], "through": [12.0, 2.0]}),
+        "archbuilder.wall.create_arc",
+    );
+    let view = spatial::objects(&env.snapshot(), PLAN_VIEW)[0].id;
+    for (command, params, expected) in [
+        (
+            "angle_dimension",
+            json!({"walls": [along_x.to_string(), along_y.to_string()], "at": [1.0, 1.0]}),
+            std::f64::consts::FRAC_PI_2,
+        ),
+        (
+            "radius_dimension",
+            json!({"wall": arc.to_string(), "at": [12.0, 3.0]}),
+            2.0,
+        ),
+        (
+            "diameter_dimension",
+            json!({"wall": arc.to_string(), "at": [13.0, 2.0]}),
+            4.0,
+        ),
+        (
+            "arc_length_dimension",
+            json!({"wall": arc.to_string(), "at": [12.0, 3.0]}),
+            2.0 * std::f64::consts::PI,
+        ),
+    ] {
+        let made = env
+            .run(&format!("archbuilder.annotation.{command}"), params)
+            .unwrap();
+        let dimension = id(&made.value, "annotation");
+        let snapshot = env.snapshot();
+        let entry = model::of_view(&snapshot, view)
+            .into_iter()
+            .find(|e| e.id == dimension)
+            .unwrap();
+        let values = model::measured(&snapshot, &entry.annotation);
+        assert!(
+            (values[0] - expected).abs() < 1.0e-6,
+            "{command}: {values:?}"
+        );
+    }
+    // A straight wall has no radius.
+    assert!(
+        env.run(
+            "archbuilder.annotation.radius_dimension",
+            json!({"wall": along_x.to_string(), "at": [1.0, 1.0]}),
+        )
+        .is_err()
+    );
+}

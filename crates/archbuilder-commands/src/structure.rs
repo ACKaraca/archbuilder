@@ -792,6 +792,17 @@ pub(crate) fn delete_storey(ctx: &mut Context<'_>, p: DeleteStorey) -> Result<()
         return Err(Error::new(codes::LAST_STOREY));
     }
     let level = spatial::level_of(ctx.snapshot(), &object);
+    if let Some(level) = &level
+        && let Some(stair) = spatial::objects(ctx.snapshot(), types::STAIR)
+            .iter()
+            .find(|s| {
+                archbuilder_model::stair::Placed::of(ctx.snapshot(), s)
+                    .is_some_and(|p| p.top_level == Some(level.id))
+            })
+    {
+        let name = types::text(&stair.values, types::stair::NAME).unwrap_or_default();
+        return Err(Error::new(codes::STOREY_HAS_STAIR).with_arg("name", name.to_owned()));
+    }
     // Walls whose top follows the level that goes keep the height they have now.
     let detached: Vec<(ObjectId, f64)> = level
         .as_ref()

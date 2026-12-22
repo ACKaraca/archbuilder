@@ -160,8 +160,19 @@ impl Style {
 
 /// The definition of an angle, radius, diameter or arc length over `points`, its line or arc
 /// `offset` away: from the vertex for an angle, beyond the curve for the others.
-fn round_definition(kind: dimension::Kind, points: &[Point2], offset: f64) -> Option<Definition> {
-    let (first, second) = (*points.first()?, *points.get(1)?);
+fn round_definition(
+    kind: dimension::Kind,
+    points: &[Point2],
+    offset: f64,
+    rotation: f64,
+) -> Option<Definition> {
+    let (first, mut second) = (*points.first()?, *points.get(1)?);
+    let mut points = points.to_vec();
+    // A radius or diameter placed by hand points where it was placed, at the same radius.
+    if matches!(kind, dimension::Kind::Radial | dimension::Kind::Diameter) && rotation != 0.0 {
+        second = first + direction(rotation) * (second - first).norm();
+        *points.get_mut(1)? = second;
+    }
     let toward = match points.get(2) {
         Some(third) => unit((second - first).normalize() + (third - first).normalize())
             .or_else(|| unit(second - first).map(perp))?,
@@ -173,7 +184,7 @@ fn round_definition(kind: dimension::Kind, points: &[Point2], offset: f64) -> Op
     };
     Some(Definition {
         kind,
-        points: points.to_vec(),
+        points,
         line_position: first + toward * reach,
         text_position: None,
         rotation: 0.0,
@@ -214,6 +225,8 @@ coded! {
         Head = 13, "head";
         /// In a section or elevation: the middle of an element as the view `other` shows it.
         Center = 14, "center";
+        /// The center of the circle of an arc wall.
+        ArcCenter = 15, "arc_center";
     }
 }
 
@@ -558,6 +571,7 @@ pub fn resolve(snapshot: &Snapshot, anchor: &Anchor) -> Option<[f64; 2]> {
             let item = Insert::of(snapshot, &object)?;
             Some(wall.point_at(item.distance))
         }
+        Role::ArcCenter => Some(wall_of(snapshot, id)?.1.arc()?.center),
         Role::Crossing => {
             let (_, wall) = wall_of(snapshot, id)?;
             let (_, host) = wall_of(snapshot, anchor.other?)?;
@@ -1425,7 +1439,7 @@ impl Pen<'_> {
         points: &[Point2],
         orphaned: bool,
     ) {
-        let Some(definition) = round_definition(kind, points, a.offset) else {
+        let Some(definition) = round_definition(kind, points, a.offset, a.rotation) else {
             return;
         };
         let Ok(measured) = dimension::measure(&definition, &Tolerance::DEFAULT) else {
@@ -1957,7 +1971,7 @@ pub fn measured(snapshot: &Snapshot, annotation: &Annotation) -> Vec<f64> {
         return Vec::new();
     };
     if let Some(kind) = annotation.style.round_kind() {
-        return round_definition(kind, &points, annotation.offset)
+        return round_definition(kind, &points, annotation.offset, annotation.rotation)
             .and_then(|d| dimension::measure(&d, &Tolerance::DEFAULT).ok())
             .into_iter()
             .collect();

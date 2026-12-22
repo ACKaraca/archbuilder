@@ -379,7 +379,7 @@ fn csv_export_returns_text_and_writes_a_file() {
         .unwrap();
     assert_eq!(
         out.value["csv"],
-        json!("\u{feff}mark,count\r\nDoor 1,1\r\nDoor 2,1\r\nDoor 3,1\r\ntotal,3\r\n")
+        json!("\u{feff}Mark,Count\r\nDoor 1,1\r\nDoor 2,1\r\nDoor 3,1\r\nTotal,3\r\n")
     );
     assert_eq!(out.value["rows"], json!(3));
 }
@@ -406,7 +406,7 @@ fn csv_follows_the_project_units() {
         .unwrap();
     let csv = out.value["csv"].as_str().unwrap();
     assert!(
-        csv.starts_with("\u{feff}mark,width (mm)\r\nDoor 1,900\r\n"),
+        csv.starts_with("\u{feff}Mark,Width (mm)\r\nDoor 1,900\r\n"),
         "{csv:?}"
     );
 }
@@ -428,7 +428,7 @@ fn csv_areas_are_rounded_and_carry_their_unit() {
         .unwrap();
     let csv = out.value["csv"].as_str().unwrap();
     assert!(
-        csv.starts_with("\u{feff}mark,side_area (m\u{b2})\r\n"),
+        csv.starts_with("\u{feff}Mark,Side area (m\u{b2})\r\n"),
         "{csv:?}"
     );
     let decimals = |v: &str| v.split_once('.').map_or(0, |(_, d)| d.len());
