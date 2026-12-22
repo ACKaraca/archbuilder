@@ -438,8 +438,7 @@ impl Toolbox<'_> {
                 (None, _) if kind == Kind::Elevator => {
                     let point = room::pole_of(std::slice::from_ref(&layout.regions[k].polygon))
                         .unwrap_or(at);
-                    let id = self.name_room(floor.id, point, storage)?;
-                    notes.push(format!("its place is now {}", self.name_of(id)));
+                    self.name_room(floor.id, point, storage)?;
                 }
                 _ => {}
             }

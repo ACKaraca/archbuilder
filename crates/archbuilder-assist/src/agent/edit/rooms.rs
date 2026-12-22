@@ -407,6 +407,26 @@ impl Toolbox<'_> {
         found
     }
 
+    /// "Meeting room 3" for a second "Meeting room 1", counted in the same dwelling.
+    fn next_of(&self, name: &str, home: Option<&str>) -> String {
+        let count = |name: &str| -> Option<(String, u32)> {
+            let (stem, n) = name.rsplit_once(' ')?;
+            Some((stem.to_owned(), n.parse().ok()?))
+        };
+        let Some((stem, _)) = count(name) else {
+            return name.to_owned();
+        };
+        let last = spatial::objects(&self.workspace.snapshot(), types::ROOM)
+            .iter()
+            .filter_map(|o| room::Room::from_values(&o.values))
+            .filter(|r| r.department.as_deref() == home)
+            .filter_map(|r| count(&r.name))
+            .filter(|(s, _)| *s == stem)
+            .map(|(_, n)| n)
+            .max();
+        format!("{stem} {}", last.unwrap_or(1) + 1)
+    }
+
     /// Refuses when a room lost a good part of what it was.
     fn little_lost(&self, old: &Layout) -> Result<(), String> {
         let now = self.layout(old.storey);
@@ -611,7 +631,10 @@ impl Toolbox<'_> {
             }
             let name = ask.name.clone().unwrap_or_else(|| match ask.use_ {
                 Some(u) => uses::name(u, t.turkish()).to_owned(),
-                None => old_name,
+                None => t.next_of(
+                    &old_name,
+                    region.room.as_ref().and_then(|r| r.home.as_deref()),
+                ),
             });
             let department = spatial::get(&t.workspace.snapshot(), id)
                 .and_then(|o| room::Room::from_values(&o.values))

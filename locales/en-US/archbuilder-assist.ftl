@@ -338,7 +338,6 @@ ab-assist-did-stair-gone = { $a } removed from every storey.
 ab-assist-also-stiff = pipes or ducts that could not follow the facade: { $a }
 ab-assist-also-balcony-doors = doors to a balcony that became windows: { $a }
 ab-assist-also-no-stair-left = no stair leads to the upper storeys now
-ab-assist-also-its-place = its place is now { $a }
 ab-assist-why-no-place-for-stair = no place of { $a } × { $b } m is free on all { $c } storeys: { $d }. Name another room or side, or make a room larger first
 ab-assist-why-no-place-but-slides = no place of { $a } × { $b } m is free on all { $c } storeys: { $d }. It can move a little: { $e }
 ab-assist-why-no-place-but-rooms = there is no place as asked: { $a }. It can go to { $b }
