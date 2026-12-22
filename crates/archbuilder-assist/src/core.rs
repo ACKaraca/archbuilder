@@ -1,8 +1,7 @@
-//! Building cores: the stair, the elevators and the riser, in the row of rooms north of a
-//! corridor.
+//! Building cores: the stair, the elevators and the riser, in a row of rooms beside a corridor.
 
 use crate::brief::FullBrief;
-use crate::geom::{Mm, Rect, Side, mm};
+use crate::geom::{Axes, Mm, Rect, Side, mm};
 use crate::plan::{DoorKind, ElevatorPlan, StairPlan, StoreyPlan, Use};
 use crate::rules::Rules;
 use crate::stairs::{self, StairFit};
@@ -59,30 +58,39 @@ impl Core {
         }
     }
 
+    /// The same stair without elevators.
+    #[must_use]
+    pub fn plain(self) -> Self {
+        Self {
+            elevators: 0,
+            ..self
+        }
+    }
+
     /// The width of the core.
     #[must_use]
     pub fn width(&self) -> Mm {
         self.stair.cell_width + self.elevators * self.shaft[0]
     }
 
-    /// Adds the core's cells to a storey, from `x` on, between the corridor's edge `y0` and the
-    /// facade `y1`. In front of the stair the corridor widens to a lobby when there is room.
+    /// Adds the core's cells to a storey, from `u` = 0 on, between the corridor and the facade
+    /// at `v` = `depth`. In front of the stair the corridor widens to a lobby when there is room.
     pub fn cells(
         &self,
         brief: &FullBrief,
         s: &mut StoreyPlan,
         corridor: usize,
-        x: Mm,
-        [y0, y1]: [Mm; 2],
+        axes: &Axes,
+        depth: Mm,
     ) {
         let t = |en, tr| brief.text(en, tr);
-        let a = x + self.stair.cell_width;
-        let foot = self.foot(y0, y1);
+        let a = self.stair.cell_width;
+        let foot = self.foot(depth);
         let mut front = corridor;
-        if foot > y0 {
+        if foot > 0 {
             let room = Some(s.room_of(corridor));
             front = s.add(
-                Rect::new(x, y0, a, foot),
+                axes.rect([0, a], [0, foot]),
                 Use::Corridor,
                 if self.elevators > 0 {
                     t("Lift lobby", "Asansör holü")
@@ -94,18 +102,18 @@ impl Core {
             );
         }
         let stair = s.add(
-            Rect::new(x, foot, a, y1),
+            axes.rect([0, a], [foot, depth]),
             Use::Stair,
             t("Stair", "Merdiven"),
             None,
             None,
         );
         s.door(front, stair, 1000, DoorKind::Single, At::Middle);
-        let depth = self.shaft[1];
+        let back = self.shaft[1];
         for i in 0..self.elevators {
-            let x = a + i * self.shaft[0];
+            let u = a + i * self.shaft[0];
             let elevator = s.add(
-                Rect::new(x, y0, x + self.shaft[0], y0 + depth),
+                axes.rect([u, u + self.shaft[0]], [0, back]),
                 Use::Elevator,
                 t("Lift", "Asansör"),
                 None,
@@ -122,45 +130,55 @@ impl Core {
         }
         if self.elevators > 0 {
             let services = s.add(
-                Rect::new(a, y0 + depth, x + self.width(), y1),
+                axes.rect([a, self.width()], [back, depth]),
                 Use::Services,
                 t("Services", "Tesisat"),
                 None,
                 None,
             );
-            let from = if foot > y0 + depth + 800 {
-                front
+            let from = if foot > back + 800 { front } else { stair };
+            let near = if axes.facade.upward() {
+                At::Low
             } else {
-                stair
+                At::High
             };
-            s.door(from, services, 800, DoorKind::Single, At::Low);
+            s.door(from, services, 800, DoorKind::Single, near);
         }
     }
 
-    /// Where the stair cell begins.
-    fn foot(&self, y0: Mm, y1: Mm) -> Mm {
-        let rest = y1 - y0 - self.stair.cell_depth;
-        if rest >= LOBBY { y0 + rest } else { y0 }
+    /// Where the stair cell begins, from the corridor.
+    fn foot(&self, depth: Mm) -> Mm {
+        let rest = depth - self.stair.cell_depth;
+        if rest >= LOBBY { rest } else { 0 }
     }
 
-    /// The stairs of all storeys for a core at `x`.
+    /// The stairs of all storeys for a core.
     #[must_use]
-    pub fn stairs(&self, storeys: usize, x: Mm, [y0, y1]: [Mm; 2]) -> Vec<StairPlan> {
-        let cell = Rect::new(x, self.foot(y0, y1), x + self.stair.cell_width, y1);
+    pub fn stairs(&self, storeys: usize, axes: &Axes, depth: Mm) -> Vec<StairPlan> {
+        let cell = Rect::new(0, self.foot(depth), self.stair.cell_width, depth);
         (0..storeys.saturating_sub(1))
-            .map(|k| self.stair.in_cell(k, cell, Side::South, true))
+            .map(|k| {
+                let stair = self.stair.in_cell(k, cell, Side::South, true);
+                let point = |[u, v]: [Mm; 2]| axes.point(u, v);
+                StairPlan {
+                    start: point(stair.start),
+                    to: point(stair.to),
+                    turn_left: stair.turn_left != axes.left_handed(),
+                    ..stair
+                }
+            })
             .collect()
     }
 
-    /// The elevators for a core at `x`, with their doors to the corridor.
+    /// The elevators of a core, with their doors to the corridor.
     #[must_use]
-    pub fn elevators(&self, x: Mm, y0: Mm) -> Vec<ElevatorPlan> {
+    pub fn elevators(&self, axes: &Axes) -> Vec<ElevatorPlan> {
         (0..self.elevators)
             .map(|i| {
-                let x = x + self.stair.cell_width + i * self.shaft[0] + self.shaft[0] / 2;
+                let u = self.stair.cell_width + i * self.shaft[0] + self.shaft[0] / 2;
                 ElevatorPlan {
-                    center: [x, y0 + self.shaft[1] / 2],
-                    to: [x, y0 - 1000],
+                    center: axes.point(u, self.shaft[1] / 2),
+                    to: axes.point(u, -1000),
                     car: [self.car[0], self.car[1]],
                     door: self.car[2],
                 }
@@ -170,9 +188,9 @@ impl Core {
 
     /// The riser of the building services behind the elevators.
     #[must_use]
-    pub fn riser(&self, x: Mm, y0: Mm) -> Option<Rect> {
-        let x = x + self.stair.cell_width + self.shaft[0] - PARTY / 2 - 100;
-        let y = y0 + self.shaft[1] + PARTY / 2 + 100;
-        (self.elevators > 0).then(|| Rect::new(x - 600, y, x, y + 900))
+    pub fn riser(&self, axes: &Axes) -> Option<Rect> {
+        let u = self.stair.cell_width + self.shaft[0] - PARTY / 2 - 100;
+        let v = self.shaft[1] + PARTY / 2 + 100;
+        (self.elevators > 0).then(|| axes.rect([u - 600, u], [v, v + 900]))
     }
 }

@@ -2,7 +2,7 @@
 
 use serde_json::{Value, json};
 
-use crate::brief::RoofKind;
+use crate::brief::{RoofKind, Shape};
 use crate::emit::{PARAPET, Target, roof_name, storey_name, wall_name};
 use crate::geom::{Mm, Rect, Side, meters, millimetres};
 use crate::plan::{BuildingPlan, Plan, StoreyPlan};
@@ -310,15 +310,15 @@ pub fn cuts(building: &BuildingPlan, b: usize, built: &[Step]) -> [Mm; 2] {
         .map_or((f.x0 + f.width() / 2 + 700, 600), |s| {
             (s.start[0], s.width / 2 - 80)
         });
+    // Across the rooms of the wing in the south.
+    let deep = if building.shape == Shape::Bar {
+        f.depth()
+    } else {
+        f.depth().min(15_000)
+    };
     [
         clear_cut(building, b, built, true, (x, reach)),
-        clear_cut(
-            building,
-            b,
-            built,
-            false,
-            (f.y0 + f.depth() / 4, f.depth() / 7),
-        ),
+        clear_cut(building, b, built, false, (f.y0 + deep / 4, deep / 7)),
     ]
 }
 
@@ -388,7 +388,7 @@ fn overhang(building: &BuildingPlan, side: Side, seen: impl Fn(&Rect) -> bool) -
         })
         .max();
     let eave = match building.roof {
-        RoofKind::Pitched => 500,
+        RoofKind::Pitched | RoofKind::Gable => 500,
         RoofKind::Flat => 0,
     };
     deepest.unwrap_or(0).max(eave)
@@ -430,7 +430,7 @@ fn heights(
     };
     // The top of the roof, or of the low wall around a flat one.
     let highest = |x: Mm| match building.roof {
-        RoofKind::Pitched => json!({
+        RoofKind::Pitched | RoofKind::Gable => json!({
             "role": "head",
             "object": reference(roof_name(b)),
             "at": [meters(x), 0.0],
@@ -459,12 +459,12 @@ fn heights(
     }
     let beside = far + after + scale;
     let peak = match building.roof {
-        RoofKind::Pitched => near + length / 2,
+        RoofKind::Pitched | RoofKind::Gable => near + length / 2,
         RoofKind::Flat => beside,
     };
     let ground = json!({"role": "free", "at": [meters(beside), 0.0]});
     let mut points = vec![ground, highest(peak)];
-    if building.roof == RoofKind::Pitched {
+    if building.roof.sloped() {
         points.push(json!({
             "role": "sill",
             "object": reference(roof_name(b)),
@@ -545,9 +545,16 @@ fn roof_plan(out: &mut Vec<Step>, plan: &Plan, b: usize, building: &BuildingPlan
     };
     let roof = height(building);
     let text = match building.roof {
-        RoofKind::Pitched => format!(
+        RoofKind::Pitched | RoofKind::Gable => format!(
             "{}\n{} {}",
-            t("Roof slope 25° on all sides", "Çatı eğimi dört yönde 25°"),
+            if building.roof == RoofKind::Gable {
+                t(
+                    "Roof slope 25°, gables at the ends",
+                    "Çatı eğimi 25°, uçlarda kalkan duvar",
+                )
+            } else {
+                t("Roof slope 25° on all sides", "Çatı eğimi dört yönde 25°")
+            },
             t("Top of slab", "Döşeme üst kotu"),
             metres(roof)
         ),
@@ -694,7 +701,7 @@ fn sheets(
     let f = building.footprint;
     // The roof rises 25 degrees from the longer sides; a flat one ends in a low wall.
     let rise = match building.roof {
-        RoofKind::Pitched => f.width().min(f.depth()) / 4 + 700,
+        RoofKind::Pitched | RoofKind::Gable => f.width().min(f.depth()) / 4 + 700,
         RoofKind::Flat => 1000,
     };
     let tall = height(building) + rise + 500;
@@ -747,7 +754,7 @@ fn sheets(
             name.to_owned()
         }
     };
-    if building.roof == RoofKind::Pitched {
+    if building.roof.sloped() {
         // The roof from above, not cut.
         let view = plan_view(storey_name(b, building.storeys.len()));
         for (field, value) in [("top", 1000.0), ("cut", 100.0)] {

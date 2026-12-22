@@ -35,7 +35,7 @@
 //! ([`schedule`]). `assist <file.archb> --prompt <text> [options]` asks the assistant about a document
 //! or for changes to it ([`assist`]). The shared `run` also has the commands `archbuilder.file.publish_pdf` and
 //! `archbuilder.schedule.export_csv`.
-//! `generate <file.archb> [--type T] [--storeys N] [--area M2] ... [--pdf F] [--ifc F]` designs a
+//! `generate <file.archb> [--type T] [--shape S] [--storeys N] ... [--pdf F] [--ifc F]` designs a
 //! building and writes it as a document ([`generate`]).
 
 use std::ffi::OsString;

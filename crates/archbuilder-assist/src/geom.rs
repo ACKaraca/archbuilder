@@ -132,6 +132,23 @@ impl Side {
         matches!(self, Self::West | Self::East)
     }
 
+    /// A step of one toward the side.
+    #[must_use]
+    pub fn unit(self) -> [Mm; 2] {
+        match self {
+            Self::West => [-1, 0],
+            Self::East => [1, 0],
+            Self::South => [0, -1],
+            Self::North => [0, 1],
+        }
+    }
+
+    /// Whether the coordinate grows toward the side.
+    #[must_use]
+    pub fn upward(self) -> bool {
+        matches!(self, Self::East | Self::North)
+    }
+
     /// The side across.
     #[must_use]
     pub fn opposite(self) -> Self {
@@ -141,6 +158,59 @@ impl Side {
             Self::North => Self::South,
             Self::South => Self::North,
         }
+    }
+}
+
+/// The axes of a row of rooms: `u` runs along the corridor, `v` from the corridor to the facade.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Axes {
+    /// The point `u` = `v` = 0.
+    pub at: [Mm; 2],
+    /// Where `u` grows to.
+    pub along: Side,
+    /// Where `v` grows to.
+    pub facade: Side,
+}
+
+impl Axes {
+    /// The point at `u` and `v`.
+    #[must_use]
+    pub fn point(&self, u: Mm, v: Mm) -> [Mm; 2] {
+        let ([ax, ay], [fx, fy]) = (self.along.unit(), self.facade.unit());
+        [self.at[0] + ax * u + fx * v, self.at[1] + ay * u + fy * v]
+    }
+
+    /// The rectangle between two values of `u` and of `v`.
+    #[must_use]
+    pub fn rect(&self, u: [Mm; 2], v: [Mm; 2]) -> Rect {
+        let (a, b) = (self.point(u[0], v[0]), self.point(u[1], v[1]));
+        Rect::new(a[0], a[1], b[0], b[1])
+    }
+
+    /// The same axes with their origin moved along the corridor.
+    #[must_use]
+    pub fn moved(&self, u: Mm) -> Self {
+        Self {
+            at: self.point(u, 0),
+            ..*self
+        }
+    }
+
+    /// The same row from its other end, `length` away.
+    #[must_use]
+    pub fn reversed(&self, length: Mm) -> Self {
+        Self {
+            at: self.point(length, 0),
+            along: self.along.opposite(),
+            facade: self.facade,
+        }
+    }
+
+    /// Whether `v` is to the left of `u`, as y is to the left of x.
+    #[must_use]
+    pub fn left_handed(&self) -> bool {
+        let ([ax, ay], [fx, fy]) = (self.along.unit(), self.facade.unit());
+        ax * fy - ay * fx < 0
     }
 }
 

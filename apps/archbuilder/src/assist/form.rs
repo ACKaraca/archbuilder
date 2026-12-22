@@ -9,7 +9,7 @@ use arc_ui::egui::{
 };
 use arc_ui::theme::Colors;
 use archbuilder_assist::plan::{Plan, Use};
-use archbuilder_assist::{Brief, BuildingType, Rules, options};
+use archbuilder_assist::{Brief, BuildingType, Rules, Shape, options};
 
 use super::{Message, say};
 
@@ -93,6 +93,41 @@ const KINDS: [(BuildingType, Message); 9] = [
         },
     ),
 ];
+const SHAPE: Message = Message {
+    message_id: "ab-assist-form-shape",
+};
+const SHAPES: [(Shape, Message); 5] = [
+    (
+        Shape::Bar,
+        Message {
+            message_id: "ab-assist-shape-bar",
+        },
+    ),
+    (
+        Shape::L,
+        Message {
+            message_id: "ab-assist-shape-l",
+        },
+    ),
+    (
+        Shape::U,
+        Message {
+            message_id: "ab-assist-shape-u",
+        },
+    ),
+    (
+        Shape::Courtyard,
+        Message {
+            message_id: "ab-assist-shape-courtyard",
+        },
+    ),
+    (
+        Shape::T,
+        Message {
+            message_id: "ab-assist-shape-t",
+        },
+    ),
+];
 /// How many designs there are to choose from.
 const COUNT: u32 = 3;
 
@@ -100,6 +135,7 @@ const COUNT: u32 = 3;
 #[derive(Default)]
 pub struct Form {
     kind: Option<BuildingType>,
+    shape: Shape,
     storeys: u32,
     area: f64,
     units: u32,
@@ -131,6 +167,30 @@ impl Form {
                 })
                 .response
                 .labelled_by(label.id);
+            let shape = |shape: Shape| {
+                let message = SHAPES.iter().find(|(s, _)| *s == shape);
+                say(localize, message.map_or(&AUTOMATIC, |(_, m)| m), &[])
+            };
+            // The label and its field go to the next line together.
+            ui.allocate_ui(vec2(170.0, ui.spacing().interact_size.y), |ui| {
+                ui.horizontal(|ui| {
+                    let label = ui.label(say(localize, &SHAPE, &[]));
+                    ComboBox::from_id_salt("assist-shape")
+                        .selected_text(shape(self.shape))
+                        .show_ui(ui, |ui| {
+                            for form in Shape::ALL {
+                                // A house is a bar or an L.
+                                let house =
+                                    matches!(form, Shape::Automatic | Shape::Bar | Shape::L);
+                                if house || self.kind != Some(BuildingType::House) {
+                                    ui.selectable_value(&mut self.shape, form, shape(form));
+                                }
+                            }
+                        })
+                        .response
+                        .labelled_by(label.id);
+                });
+            });
             let mut number = |message: &Message, value: DragValue<'_>| {
                 // The label and its value go to the next line together.
                 let text = say(localize, message, &[]);
@@ -163,13 +223,22 @@ impl Form {
 
     /// Whether no field says anything.
     pub fn is_open(&self) -> bool {
-        self.kind.is_none() && self.storeys == 0 && self.area <= 0.0 && self.units == 0
+        self.kind.is_none()
+            && self.shape == Shape::Automatic
+            && self.storeys == 0
+            && self.area <= 0.0
+            && self.units == 0
     }
 
     /// The brief of the text with what the fields say in its place.
     pub fn over(&self, text: Brief) -> Brief {
         Brief {
             building_type: self.kind.unwrap_or(text.building_type),
+            shape: if self.shape == Shape::Automatic {
+                text.shape
+            } else {
+                self.shape
+            },
             storeys: Some(self.storeys).filter(|n| *n > 0).or(text.storeys),
             gross_area: Some(self.area).filter(|a| *a > 0.0).or(text.gross_area),
             units: Some(self.units)
@@ -209,8 +278,10 @@ impl Options {
 
     /// The brief that gives the chosen design again.
     pub fn brief(&self) -> Brief {
+        let plan = self.plan();
         Brief {
-            seed: self.plans.get(self.chosen).map(|p| p.seed),
+            seed: plan.map(|p| p.seed),
+            shape: plan.map_or(self.brief.shape, |p| p.brief.shape),
             ..self.brief.clone()
         }
     }

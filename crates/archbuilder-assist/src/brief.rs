@@ -89,6 +89,70 @@ pub enum RoofKind {
     Flat,
     /// A hipped roof.
     Pitched,
+    /// A roof with gables at the ends of the wings.
+    Gable,
+}
+
+impl RoofKind {
+    /// Whether the roof has a slope that is seen.
+    #[must_use]
+    pub fn sloped(self) -> bool {
+        self != Self::Flat
+    }
+}
+
+/// The form of the plan of a building.
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Default, Serialize, Deserialize, JsonSchema,
+)]
+#[serde(rename_all = "snake_case")]
+pub enum Shape {
+    /// The form that suits the size and the site.
+    #[default]
+    Automatic,
+    /// A straight bar.
+    Bar,
+    /// Two wings that meet at a corner.
+    L,
+    /// Three wings around an open court.
+    U,
+    /// Four wings around a closed court.
+    Courtyard,
+    /// A bar with a wing in its middle.
+    T,
+}
+
+impl Shape {
+    /// Every form, in the order lists show them.
+    pub const ALL: [Self; 6] = [
+        Self::Automatic,
+        Self::Bar,
+        Self::L,
+        Self::U,
+        Self::Courtyard,
+        Self::T,
+    ];
+
+    /// The name used in briefs and on the command line.
+    #[must_use]
+    pub fn key(self) -> &'static str {
+        match self {
+            Self::Automatic => "automatic",
+            Self::Bar => "bar",
+            Self::L => "l",
+            Self::U => "u",
+            Self::Courtyard => "courtyard",
+            Self::T => "t",
+        }
+    }
+
+    /// The form with this [`Shape::key`].
+    #[must_use]
+    pub fn parse(key: &str) -> Option<Self> {
+        Self::ALL
+            .into_iter()
+            .find(|s| s.key() == key.trim().to_ascii_lowercase())
+    }
 }
 
 /// Where a wished room should be.
@@ -190,6 +254,10 @@ pub struct Brief {
     pub occupants: Option<u32>,
     /// Floor to floor height in meters, 2.6 to 6.
     pub storey_height: Option<f64>,
+    /// The form of the plan.
+    pub shape: Shape,
+    /// Whether the stairs are protected against fire also where the rules do not ask for it.
+    pub protected_stairs: Option<bool>,
     /// The form of the roof.
     pub roof: Option<RoofKind>,
     /// Whether dwellings get balconies.
@@ -241,6 +309,10 @@ pub struct FullBrief {
     pub occupants: u32,
     /// Floor to floor height in meters.
     pub storey_height: f64,
+    /// The form of the plan.
+    pub shape: Shape,
+    /// Whether the stairs are protected also where the rules do not ask for it.
+    pub protected_stairs: bool,
     /// The form of the roof.
     pub roof: RoofKind,
     /// Whether dwellings get balconies.
@@ -445,6 +517,8 @@ pub fn complete(brief: &Brief, rules: &Rules) -> Result<FullBrief> {
         bedrooms,
         occupants,
         storey_height: height,
+        shape: brief.shape,
+        protected_stairs: brief.protected_stairs.unwrap_or(false),
         roof: brief.roof.unwrap_or(d.roof),
         balconies: brief.balconies.unwrap_or(matches!(
             kind,

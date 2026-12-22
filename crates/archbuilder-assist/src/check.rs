@@ -4,12 +4,13 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use serde::Serialize;
 
-use crate::brief::{BuildingType, UnitShare};
+use crate::brief::{BuildingType, Shape, UnitShare};
 use crate::geom::{Mm, Side, meters, square_meters};
 use crate::plan::{BuildingPlan, Cell, Finding, Metrics, Plan, Severity, StoreyPlan, Use};
 use crate::program;
 use crate::rules::Rules;
 use crate::walls::{self, clear_rect};
+use crate::wings;
 
 /// The thickness of a floor with its finishes, taken from the storey height.
 const FLOOR: Mm = 300;
@@ -89,11 +90,54 @@ pub fn check(plan: &Plan, rules: &Rules) -> Vec<Finding> {
             verified: true,
         });
     }
+    out.extend(form(plan, rules));
     for finding in &mut out {
         let storey = plan.buildings.get(finding.building);
         let storey = storey.and_then(|b| b.storeys.get(finding.storey));
         let cell = storey.zip(finding.cell).and_then(|(s, c)| s.cells.get(c));
         finding.room = cell.map(|c| format!("{} {}", c.name, c.number).trim().to_owned());
+    }
+    out
+}
+
+/// The form that was asked for, and the size of the site.
+fn form(plan: &Plan, rules: &Rules) -> Vec<Finding> {
+    let warning = |rule: &str, value: f64, limit: f64, verified: bool| Finding {
+        rule: rule.to_owned(),
+        severity: Severity::Warning,
+        value,
+        limit,
+        building: 0,
+        storey: 0,
+        cell: None,
+        room: None,
+        verified,
+    };
+    let mut out = Vec::new();
+    let made = plan.metrics.shape;
+    if ![Shape::Automatic, made].contains(&plan.brief.shape) {
+        out.push(warning("brief.shape", 0.0, 1.0, true));
+    }
+    let storeys = plan.buildings.first().map_or(0, |b| b.storeys.len());
+    let room = wings::room_on_site(&plan.brief, rules, storeys);
+    if let (Some(site), Some(room)) = (plan.brief.site, room) {
+        let ends = |axis: usize| {
+            let far = |b: &BuildingPlan| {
+                let f = b.footprint;
+                b.origin.get(axis).copied().unwrap_or(0) + if axis == 0 { f.x1 } else { f.y1 }
+            };
+            plan.buildings.iter().map(far).max().unwrap_or(0)
+        };
+        let checked = rules.verified("setback.side") && rules.verified("setback.front");
+        for (rule, size, room, site) in [
+            ("site.width", ends(0), room[0], site.width),
+            ("site.depth", ends(1), room[1], site.depth),
+        ] {
+            if size > room {
+                // The site it would need, with the distances to its edges.
+                out.push(warning(rule, site + meters(size - room), site, checked));
+            }
+        }
     }
     out
 }
@@ -142,13 +186,16 @@ impl Checker<'_> {
             let clear = clear_rect(storey, cell);
             let narrow = meters(clear.width().min(clear.depth()));
             // Not the bay in front of a stair, which is as deep as the row leaves it.
-            if cell.use_ == Use::Corridor && done.insert(cell.room) {
+            let first = done.insert(cell.room);
+            let corridor = storey.cells.iter().find(|c| c.room == cell.room);
+            let same = corridor.is_some_and(|c| c.name == cell.name);
+            if cell.use_ == Use::Corridor && same {
                 self.least(corridor_rule(plan.brief.building_type), narrow, Some(i));
             }
             if cell.use_ == Use::Hall {
                 self.least("hall.min_width", narrow, Some(i));
             }
-            if cell.use_ == Use::Corridor || !done.insert(cell.room) {
+            if cell.use_ == Use::Corridor || !first {
                 continue;
             }
             let cells = storey.room_cells(cell.room);
@@ -307,6 +354,10 @@ impl Checker<'_> {
             }
             self.most(limit, meters(way.outside), Some(i));
         }
+        if ways_out > 1 && building.court.is_none() {
+            let end = dead_end_on(storey, k == 0);
+            self.most("egress.dead_end", meters(end), None);
+        }
     }
 
     fn building(&mut self, plan: &Plan, building: &BuildingPlan) {
@@ -385,9 +436,8 @@ pub(crate) fn egress_rules(kind: BuildingType) -> [&'static str; 2] {
         BuildingType::Office => ["egress.office.single", "egress.office.two_way"],
         BuildingType::School => ["egress.school.single", "egress.school.two_way"],
         BuildingType::Clinic => ["egress.clinic.single", "egress.clinic.two_way"],
-        BuildingType::Hotel | BuildingType::Dormitory => {
-            ["egress.hotel.single", "egress.hotel.two_way"]
-        }
+        BuildingType::Hotel => ["egress.hotel.single", "egress.hotel.two_way"],
+        BuildingType::Dormitory => ["egress.dormitory.single", "egress.dormitory.two_way"],
         BuildingType::Public => ["egress.public.single", "egress.public.two_way"],
         _ => ["egress.residential.single", "egress.residential.two_way"],
     }
@@ -405,6 +455,8 @@ struct Way {
 struct Node {
     /// The rooms on its two sides.
     rooms: [Option<u32>; 2],
+    /// The cells on its two sides.
+    cells: [Option<usize>; 2],
     at: [Mm; 2],
     /// Whether it is the door of a dwelling.
     entrance: bool,
@@ -433,6 +485,7 @@ fn nodes(storey: &StoreyPlan, ground: bool) -> Vec<Node> {
         let exit = stair(from) || stair(to) || (door.to.is_none() && ground);
         nodes.push(Node {
             rooms: [from.map(|c| c.room), to.map(|c| c.room)],
+            cells: [Some(door.from), door.to],
             at: if edge.0.vertical() {
                 [edge.1, at]
             } else {
@@ -442,22 +495,90 @@ fn nodes(storey: &StoreyPlan, ground: bool) -> Vec<Node> {
             far: exit.then_some(0),
         });
     }
-    for _ in 0..nodes.len() {
-        let mut changed = false;
-        for i in 0..nodes.len() {
-            let Some(node) = nodes.get(i) else { continue };
-            let best = nodes
-                .iter()
-                .filter(|o| {
-                    let shared = |r: &Option<u32>| r.is_some() && node.rooms.contains(r);
-                    o.rooms.iter().any(shared)
+    // Corridors that meet are one room; a way from one to another goes through where they meet.
+    let corridor = |c: &Cell| c.use_ == Use::Corridor;
+    for (i, a) in storey.cells.iter().enumerate().filter(|(_, c)| corridor(c)) {
+        for (j, b) in storey.cells.iter().enumerate().skip(i + 1) {
+            if a.room != b.room {
+                continue;
+            }
+            if let Some((side, lo, hi)) = a.rect.shared_edge(&b.rect) {
+                let (at, middle) = (a.rect.side(side).0, (lo + hi) / 2);
+                nodes.push(Node {
+                    rooms: [Some(a.room), None],
+                    cells: [Some(i), Some(j)],
+                    at: if side.vertical() {
+                        [at, middle]
+                    } else {
+                        [middle, at]
+                    },
+                    entrance: false,
+                    far: None,
+                });
+            }
+        }
+    }
+    let far = shortest(
+        &links(storey, &nodes),
+        nodes.iter().map(|n| n.far).collect(),
+    );
+    for (node, far) in nodes.iter_mut().zip(far) {
+        node.far = far;
+    }
+    nodes
+}
+
+/// The nodes that can be reached from each node through one cell or room, with their distance.
+fn links(storey: &StoreyPlan, nodes: &[Node]) -> Vec<Vec<(usize, Mm)>> {
+    let mut rooms: BTreeMap<u32, Vec<usize>> = BTreeMap::new();
+    for (i, cell) in storey.cells.iter().enumerate() {
+        rooms.entry(cell.room).or_default().push(i);
+    }
+    let mut beside: BTreeMap<usize, Vec<usize>> = BTreeMap::new();
+    for (i, node) in nodes.iter().enumerate() {
+        for cell in node.cells.iter().flatten() {
+            beside.entry(*cell).or_default().push(i);
+        }
+    }
+    // The cells of the room of a cell. Only the rooms with several corridors have a way around a
+    // corner.
+    let around = |i: usize| {
+        let cell = storey.cells.get(i);
+        let all = cell.and_then(|c| rooms.get(&c.room)).into_iter().flatten();
+        all.copied().filter(move |j| {
+            let pair = cell.zip(storey.cells.get(*j));
+            i == *j
+                || pair.is_some_and(|(a, b)| {
+                    a.use_ != Use::Corridor || a.rect.shared_edge(&b.rect).is_some()
                 })
-                .filter_map(|o| Some(o.far? + apart(node.at, o.at)))
-                .min();
-            if best.is_some_and(|b| node.far.is_none_or(|f| b < f))
-                && let Some(node) = nodes.get_mut(i)
+        })
+    };
+    nodes
+        .iter()
+        .map(|node| {
+            let cells = node.cells.iter().flatten().flat_map(|c| around(*c));
+            cells
+                .filter_map(|c| beside.get(&c))
+                .flatten()
+                .filter_map(|i| Some((*i, apart(node.at, nodes.get(*i)?.at))))
+                .collect()
+        })
+        .collect()
+}
+
+/// The shortest way from each node to the nodes that have a distance already.
+fn shortest(next: &[Vec<(usize, Mm)>], mut far: Vec<Option<Mm>>) -> Vec<Option<Mm>> {
+    for _ in 0..next.len() {
+        let mut changed = false;
+        for (i, next) in next.iter().enumerate() {
+            let ways = next
+                .iter()
+                .filter_map(|(o, way)| Some((*far.get(*o)?)? + way));
+            let best = ways.min();
+            if let Some(own) = far.get_mut(i)
+                && best.is_some_and(|b| own.is_none_or(|f| b < f))
             {
-                node.far = best;
+                *own = best;
                 changed = true;
             }
         }
@@ -465,7 +586,60 @@ fn nodes(storey: &StoreyPlan, ground: bool) -> Vec<Node> {
             break;
         }
     }
-    nodes
+    far
+}
+
+/// The longest way from a door on a corridor to the place from which two exits can be reached in
+/// two directions. Corridors around a court have no dead ends.
+fn dead_end_on(storey: &StoreyPlan, ground: bool) -> Mm {
+    let nodes = nodes(storey, ground);
+    let exits: Vec<usize> = (0..nodes.len())
+        .filter(|i| nodes.get(*i).is_some_and(|n| n.far == Some(0)))
+        .collect();
+    let next = links(storey, &nodes);
+    let ways: Vec<Vec<Option<Mm>>> = exits
+        .iter()
+        .map(|e| {
+            let start = (0..nodes.len()).map(|i| (i == *e).then_some(0));
+            shortest(&next, start.collect())
+        })
+        .collect();
+    let way = |e: usize, i: usize| ways.get(e).and_then(|w| w.get(i).copied().flatten());
+    let corridor = |n: &Node| {
+        let mut cells = n
+            .cells
+            .iter()
+            .flatten()
+            .filter_map(|i| storey.cells.get(*i));
+        cells.any(|c| c.use_ == Use::Corridor)
+    };
+    let doors = nodes.iter().enumerate();
+    doors
+        .filter(|(i, n)| n.rooms[1].is_some() && corridor(n) && !exits.contains(i))
+        .filter_map(|(i, _)| {
+            let pairs = (0..exits.len()).flat_map(|a| (0..a).map(move |b| (a, b)));
+            pairs
+                .filter_map(|(a, b)| {
+                    let apart = way(a, *exits.get(b)?)?;
+                    Some((way(a, i)? + way(b, i)? - apart) / 2)
+                })
+                .min()
+        })
+        .max()
+        .unwrap_or(0)
+}
+
+/// The longest dead end of the storeys of a building.
+#[must_use]
+pub fn dead_end(building: &BuildingPlan) -> Mm {
+    if building.court.is_some() {
+        return 0;
+    }
+    let storeys = building.storeys.iter().enumerate();
+    storeys
+        .map(|(k, s)| dead_end_on(s, k == 0))
+        .max()
+        .unwrap_or(0)
 }
 
 /// The ways of the rooms of a storey, by the index of a cell of each.
@@ -488,12 +662,14 @@ fn ways(storey: &StoreyPlan, ground: bool) -> Vec<(usize, Way)> {
                 [[r.x0, r.y0], [r.x1, r.y0], [r.x0, r.y1], [r.x1, r.y1]]
             })
             .collect();
-        let own = nodes.iter().filter(|n| n.rooms.contains(&Some(cell.room)));
-        let reach = |n: &Node| corners.iter().map(|c| apart(*c, n.at)).max().unwrap_or(0);
-        let Some((total, _)) = own
-            .filter_map(|n| Some((n.far? + reach(n), ())))
-            .min_by_key(|(t, ())| *t)
-        else {
+        // From each corner through the door that is best for it.
+        let own = || nodes.iter().filter(|n| n.rooms.contains(&Some(cell.room)));
+        let way = |corner: &[Mm; 2]| {
+            own()
+                .filter_map(|n| Some(n.far? + apart(*corner, n.at)))
+                .min()
+        };
+        let Some(total) = corners.iter().filter_map(way).max() else {
             continue;
         };
         // The dwelling's own door divides the way.
@@ -540,7 +716,10 @@ pub fn longest_way(building: &BuildingPlan) -> Mm {
 #[must_use]
 pub fn metrics(plan: &Plan, rules: &Rules) -> Metrics {
     let count = |n: usize| u32::try_from(n).unwrap_or(u32::MAX);
-    let mut m = Metrics::default();
+    let mut m = Metrics {
+        shape: plan.buildings.first().map_or(Shape::Bar, |b| b.shape),
+        ..Metrics::default()
+    };
     let mut dwellings: BTreeMap<u32, u32> = BTreeMap::new();
     m.buildings = count(plan.buildings.len());
     m.main_rooms = count(program::main_rooms(plan));
