@@ -105,6 +105,7 @@ ab-assist-say-no-room = Orada "{ $room }" yok. Mahaller: { $list }.
 ab-assist-say-no-storey = Böyle bir kat yok. Katlar: { $list }.
 ab-assist-say-none-fits = Buna uyan bir mahal yok.
 ab-assist-say-not-understood = Anlaşılmayan kısım: { $words }
+ab-assist-say-no-good-size = { $room } için { $size } m² bile zarar verir: { $list }. Yine de yapmak için bir ölçü söyleyin.
 ab-assist-say-nothing-open = Geri alınacak açık bir öneri yok. Uygulanmış bir değişiklik Geri Al (Ctrl+Z) ile alınır.
 ab-assist-say-nothing-selected = Seçili bir şey yok.
 ab-assist-say-parts = Projeye eklenenler: { $parts }.

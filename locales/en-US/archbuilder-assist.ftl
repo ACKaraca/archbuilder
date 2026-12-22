@@ -105,6 +105,7 @@ ab-assist-say-no-room = There is no "{ $room }" there. The rooms are: { $list }.
 ab-assist-say-no-storey = There is no such storey. There are: { $list }.
 ab-assist-say-none-fits = No room fits that.
 ab-assist-say-not-understood = Not understood: { $words }
+ab-assist-say-no-good-size = Even { $size } m² for { $room } would do harm: { $list }. Say a size to do it anyway.
 ab-assist-say-nothing-open = There is no open proposal to take back. A change that was applied is taken back with Undo (Ctrl+Z).
 ab-assist-say-nothing-selected = Nothing is selected.
 ab-assist-say-parts = Added to the project: { $parts }.

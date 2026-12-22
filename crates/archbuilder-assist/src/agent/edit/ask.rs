@@ -6,7 +6,7 @@ use archbuilder_model::railing::Railing;
 use archbuilder_model::roof::Roof;
 use archbuilder_model::{floor, spatial, types};
 
-use super::layout::{Layout, P, bounds, inside, local, sub};
+use super::layout::{Layout, P, Side, bounds, inside, local, sub};
 use super::openings::site;
 
 /// A door, a window or an opening with the rooms at its wall.
@@ -103,6 +103,24 @@ pub(in crate::agent) fn outer_walls(snapshot: &Snapshot, storey: ObjectId) -> Ve
         }
     }
     out
+}
+
+/// The sides on which a room has an outer wall.
+pub(in crate::agent) fn outer_sides(
+    snapshot: &Snapshot,
+    storey: ObjectId,
+    room: ObjectId,
+) -> Vec<&'static str> {
+    let layout = Layout::read(snapshot, storey);
+    let Ok(at) = layout.of_room(room) else {
+        return Vec::new();
+    };
+    let outer = |side: &Side| {
+        let mut edges = layout.regions[at].edges.iter();
+        edges.any(|e| e.side() == *side && layout.across(at, e).iter().any(|a| a.region.is_none()))
+    };
+    let sides = Side::ALL.into_iter().filter(outer);
+    sides.map(Side::name).collect()
 }
 
 /// Where a shape is in the plan.

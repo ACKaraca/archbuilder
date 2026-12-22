@@ -27,7 +27,7 @@ mod grow;
 mod layout;
 mod openings;
 mod orphans;
-mod outbuilding;
+pub(super) mod outbuilding;
 mod outline;
 mod plan;
 mod roof;
