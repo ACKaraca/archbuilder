@@ -1,6 +1,6 @@
 //! Where devices stand in a room and how a run gets from one point to another.
 
-use super::super::read::{Area, Level, P, dist, inside};
+use super::super::read::{Area, Level, P, dist};
 use crate::plan::Use;
 
 /// A place and a turn for a component.
@@ -27,6 +27,18 @@ pub(super) struct Obstacles {
 }
 
 impl Obstacles {
+    /// The same without the columns that `p` is in.
+    pub(super) fn without(&self, p: P) -> Self {
+        let columns = self.columns.iter().copied();
+        Self {
+            columns: columns
+                .filter(|(c, half)| {
+                    (p[0] - c[0]).abs() >= half[0] || (p[1] - c[1]).abs() >= half[1]
+                })
+                .collect(),
+        }
+    }
+
     /// Whether something of radius `r` at `p` would be in a column.
     pub(super) fn hits(&self, p: P, r: f64) -> bool {
         self.columns
@@ -50,6 +62,8 @@ impl Obstacles {
             // Runs may start and end at a column face; only crossing one counts.
             let ends = dist(p, a) < 0.05 || dist(p, b) < 0.05;
             (ends || !self.hits(p, 0.02))
+                // No run leaves the building.
+                && level.covers(p)
                 && (!(0.8..2.2).contains(&z)
                     || level.walls.iter().all(|w| {
                         let (along, across) = w.project(p);
@@ -73,9 +87,28 @@ impl Obstacles {
             tries.push(vec![a, [a[0] + step, a[1]], [a[0] + step, b[1]], b]);
             tries.push(vec![a, [a[0], a[1] + step], [b[0], a[1] + step], b]);
         }
-        tries
-            .into_iter()
-            .find(|path| path.windows(2).all(|p| self.clear(level, p[0], p[1], z)))
+        let free = |path: &Vec<P>| path.windows(2).all(|p| self.clear(level, p[0], p[1], z));
+        tries.into_iter().find(free).or_else(|| {
+            // Round the empty corner of a winged plan, along its corridors.
+            let mains = Main::of(level);
+            let line = |axis| {
+                mains
+                    .iter()
+                    .filter(move |m| m.axis == axis)
+                    .map(|m| m.middle)
+            };
+            let along_x = line(0).map(|y| vec![a, [a[0], y], [b[0], y], b]);
+            let along_y = line(1).map(|x| vec![a, [x, a[1]], [x, b[1]], b]);
+            let bends = line(0).flat_map(|y| {
+                line(1).flat_map(move |x| {
+                    [
+                        vec![a, [a[0], y], [x, y], [x, b[1]], b],
+                        vec![a, [x, a[1]], [x, y], [b[0], y], b],
+                    ]
+                })
+            });
+            along_x.chain(along_y).chain(bends).find(free)
+        })
     }
 }
 
@@ -116,7 +149,7 @@ pub(super) fn wall_side(level: &Level, near: P, obstacles: &Obstacles) -> Option
                         && level
                             .rooms
                             .iter()
-                            .any(|r| r.use_ != Use::Corridor && inside(&r.polygon, p))
+                            .any(|r| r.use_ != Use::Corridor && r.contains(p))
                     {
                         found = Some((apart, p));
                     }
@@ -148,11 +181,7 @@ pub(super) fn wall_spots(
             f64::midpoint(a[0], b[0]) - d[1] * 0.05,
             f64::midpoint(a[1], b[1]) + d[0] * 0.05,
         ];
-        let side = if inside(&room.polygon, mid) {
-            1.0
-        } else {
-            -1.0
-        };
+        let side = if room.contains(mid) { 1.0 } else { -1.0 };
         let mut t = width / 2.0 + 0.1;
         while t <= length - width / 2.0 - 0.1 {
             let face = [a[0] + d[0] * t, a[1] + d[1] * t];
@@ -236,7 +265,7 @@ pub(super) fn ceiling_spots(room: &Area, obstacles: &Obstacles) -> Vec<P> {
             [0.0, 0.4, -0.4, 0.8, -0.8]
                 .iter()
                 .map(|s| [p[0] + s, p[1] + s])
-                .find(|q| inside(&room.polygon, *q) && !obstacles.hits(*q, 0.3))
+                .find(|q| room.contains(*q) && !obstacles.hits(*q, 0.3))
         })
         .collect()
 }
@@ -253,7 +282,7 @@ pub(super) fn within(room: &Area, obstacles: &Obstacles, aside: f64) -> Option<P
     ]
     .iter()
     .map(|s| [m[0] + s[0], m[1] + s[1]])
-    .find(|p| inside(&room.polygon, *p) && !obstacles.hits(*p, 0.3))
+    .find(|p| room.contains(*p) && !obstacles.hits(*p, 0.3))
 }
 
 /// The radiators of a room: one under each of its windows.
@@ -266,7 +295,7 @@ pub(super) fn under_windows(level: &Level, room: &Area) -> Vec<Spot> {
             let q = w.at(f64::midpoint(h.from, h.to));
             let off = w.thickness / 2.0 + 0.08;
             let at = [q[0] + inward[0] * off, q[1] + inward[1] * off];
-            if inside(&room.polygon, at) {
+            if room.contains(at) {
                 out.push(Spot {
                     at,
                     turn: d[1].atan2(d[0]),
@@ -277,64 +306,159 @@ pub(super) fn under_windows(level: &Level, room: &Area) -> Vec<Spot> {
     out
 }
 
-/// The line of the duct mains of a storey: along the longest corridor.
+/// The rectangles a corridor of straight wings is made of, the longest first: each is as large as
+/// it can be, and together they cover the outline.
+fn wings(room: &Area) -> Vec<(P, P)> {
+    let marks = |a: usize| {
+        let corners = room.polygon.iter().chain(room.holes.iter().flatten());
+        let mut v: Vec<f64> = corners.map(|p| p[a]).collect();
+        v.sort_by(f64::total_cmp);
+        v.dedup_by(|a, b| (*a - *b).abs() < 0.05);
+        v
+    };
+    let (x, y) = (marks(0), marks(1));
+    if x.len() < 2 || y.len() < 2 || x.len() * y.len() > 900 {
+        return Vec::new();
+    }
+    let cell = |i: usize, j: usize| {
+        room.contains([f64::midpoint(x[i], x[i + 1]), f64::midpoint(y[j], y[j + 1])])
+    };
+    let full =
+        |i: (usize, usize), j: (usize, usize)| (i.0..i.1).all(|a| (j.0..j.1).all(|b| cell(a, b)));
+    let mut found = Vec::new();
+    for i0 in 0..x.len() - 1 {
+        for i1 in i0 + 1..x.len() {
+            for j0 in 0..y.len() - 1 {
+                for j1 in j0 + 1..y.len() {
+                    let largest = full((i0, i1), (j0, j1))
+                        && !(i0 > 0 && full((i0 - 1, i0), (j0, j1)))
+                        && !(i1 + 1 < x.len() && full((i1, i1 + 1), (j0, j1)))
+                        && !(j0 > 0 && full((i0, i1), (j0 - 1, j0)))
+                        && !(j1 + 1 < y.len() && full((i0, i1), (j1, j1 + 1)));
+                    if largest {
+                        found.push((i0, i1, j0, j1));
+                    }
+                }
+            }
+        }
+    }
+    let long = |r: &(usize, usize, usize, usize)| (x[r.1] - x[r.0]).max(y[r.3] - y[r.2]);
+    found.sort_by(|a, b| long(b).total_cmp(&long(a)));
+    let mut covered = std::collections::BTreeSet::new();
+    found
+        .into_iter()
+        .filter(|r| {
+            let mut new = false;
+            for a in r.0..r.1 {
+                for b in r.2..r.3 {
+                    new |= covered.insert((a, b));
+                }
+            }
+            new
+        })
+        .map(|r| ([x[r.0], y[r.2]], [x[r.1], y[r.3]]))
+        .collect()
+}
+
+/// The straight line of a corridor wing that a duct main can follow.
 pub(super) struct Main {
     /// 0 when it runs along x.
-    axis: usize,
+    pub axis: usize,
     from: f64,
     to: f64,
     middle: f64,
+    width: f64,
 }
 
 impl Main {
-    pub(super) fn of(level: &Level) -> Option<Self> {
+    /// The mains of a storey, one for each wing of each corridor.
+    pub(super) fn of(level: &Level) -> Vec<Self> {
         level
             .rooms
             .iter()
             .filter(|r| r.use_ == Use::Corridor)
-            .map(|r| {
-                let (mut low, mut high) = ([f64::INFINITY; 2], [f64::NEG_INFINITY; 2]);
-                for p in &r.polygon {
-                    low = [low[0].min(p[0]), low[1].min(p[1])];
-                    high = [high[0].max(p[0]), high[1].max(p[1])];
-                }
+            .flat_map(wings)
+            .map(|(low, high)| {
                 let axis = usize::from(high[1] - low[1] > high[0] - low[0]);
                 Self {
                     axis,
                     from: low[axis],
                     to: high[axis],
                     middle: f64::midpoint(low[1 - axis], high[1 - axis]),
+                    width: high[1 - axis] - low[1 - axis],
                 }
             })
-            .max_by(|a, b| (a.to - a.from).total_cmp(&(b.to - b.from)))
+            // A stub as short as it is wide is part of the wing beside it.
+            .filter(|m| m.to - m.from > 1.0)
+            .collect()
     }
 
-    fn point(&self, along: f64, across: f64) -> P {
+    /// The point of the line `across` from the middle, at `along`.
+    pub(super) fn point(&self, along: f64, across: f64) -> P {
         let mut p = [0.0; 2];
         p[self.axis] = along;
         p[1 - self.axis] = self.middle + across;
         p
     }
 
-    /// Where the riser of the building should be looked for.
-    pub(super) fn start(&self) -> P {
+    /// The outline of the wing's piece of corridor.
+    pub(super) fn outline(&self) -> Vec<P> {
+        let half = self.width / 2.0;
+        vec![
+            self.point(self.from, -half),
+            self.point(self.to, -half),
+            self.point(self.to, half),
+            self.point(self.from, half),
+        ]
+    }
+
+    pub(super) fn centre(&self) -> P {
         self.point(f64::midpoint(self.from, self.to), 0.0)
     }
 
-    /// Where a branch from `p` meets the main: beside it, at a place no other branch has.
-    pub(super) fn tee(&self, p: P, across: f64, taken: &mut Vec<f64>) -> P {
-        let mut along = p[self.axis];
-        while taken.iter().any(|t| (t - along).abs() < 0.25) {
-            along += 0.25;
-        }
-        taken.push(along);
-        self.point(along, across)
+    /// Where the lines of two mains `across` from their middles cross, when their wings meet.
+    pub(super) fn meets(&self, other: &Self, across: f64) -> Option<P> {
+        let near = |m: &Self, v: f64| v > m.from - 1.5 && v < m.to + 1.5;
+        (self.axis != other.axis && near(self, other.middle) && near(other, self.middle))
+            .then(|| self.point(other.middle + across, across))
     }
 
-    /// The ends of a main that serves the branches at `taken`.
-    pub(super) fn ends(&self, taken: &[f64], across: f64) -> (P, P) {
-        let low = taken.iter().copied().fold(f64::INFINITY, f64::min);
-        let high = taken.iter().copied().fold(f64::NEG_INFINITY, f64::max);
-        (self.point(low, across), self.point(high, across))
+    /// How far from the line `p` is, counting what lies past its ends twice.
+    pub(super) fn distance(&self, p: P) -> f64 {
+        let past = (self.from - p[self.axis])
+            .max(p[self.axis] - self.to)
+            .max(0.0);
+        (p[1 - self.axis] - self.middle).abs() + 2.0 * past
+    }
+
+    /// The path from `p` to the main that meets it at right angles, and where along the main it
+    /// does so, at a place no other branch has.
+    pub(super) fn branch(
+        &self,
+        obstacles: &Obstacles,
+        level: &Level,
+        p: P,
+        z: f64,
+        across: f64,
+        taken: &[f64],
+    ) -> Option<(Vec<P>, f64)> {
+        let low = self.from + 0.4;
+        let beside = p[self.axis].clamp(low, (self.to - 0.4).max(low));
+        (0..80).find_map(|step| {
+            let sign = if step % 2 == 0 { 1.0 } else { -1.0 };
+            let along = beside + f64::from((step + 1) / 2) * 0.25 * sign;
+            if along < self.from
+                || along > self.to
+                || taken.iter().any(|t| (t - along).abs() < 0.25)
+            {
+                return None;
+            }
+            let mut corner = p;
+            corner[self.axis] = along;
+            let path = vec![p, corner, self.point(along, across)];
+            path.windows(2)
+                .all(|w| obstacles.clear(level, w[0], w[1], z))
+                .then_some((path, along))
+        })
     }
 }
