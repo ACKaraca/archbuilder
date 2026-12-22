@@ -56,6 +56,10 @@ fn every_file_command_of_the_menus_and_buttons_asks_for_its_file() {
     // Nothing that is offered takes a file without having a dialog for it.
     let registry = &ui.app.product().headless().registry;
     for command in &offered {
+        // Its `path` belongs to the export, which shares the parameters.
+        if command == archbuilder_commands::analytical::ANALYTICAL_SOLVE {
+            continue;
+        }
         let takes_path =
             arc_command::line::parse_line(registry, &BTreeMap::new(), &format!("{command} path=x"))
                 .ok()

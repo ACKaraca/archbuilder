@@ -33,6 +33,8 @@ pub const USAGE: &str = "  generate <file.archb> [--type house|apartment|estate|
 struct Args {
     file: PathBuf,
     brief: Brief,
+    /// The words of `--text` that say nothing the design could follow.
+    not_understood: Vec<String>,
     rules: Option<PathBuf>,
     options: u32,
     pdf: Option<PathBuf>,
@@ -86,13 +88,14 @@ fn parse(args: &[OsString]) -> Result<Args> {
             .get(at + 1)
             .ok_or_else(|| usage("missing_value:--text"))?;
         let reading = sentence::read(text, "en");
-        if !reading.ignored.is_empty() {
+        if reading.understood.is_empty() && !reading.ignored.is_empty() {
             return Err(usage(&format!(
                 "not_understood:{}",
                 reading.ignored.join(", ")
             )));
         }
         parsed.brief = reading.brief;
+        parsed.not_understood = reading.ignored;
     }
     let mut files = Vec::new();
     let mut iter = words.into_iter();
@@ -189,6 +192,7 @@ fn generate(args: &Args, product: &Product) -> Result<Value> {
         "seed": plan.seed,
         "metrics": plan.metrics,
         "findings": plan.findings,
+        "not_understood": args.not_understood,
         "unverified_rules": rules.unverified(),
         "options": figures,
     });

@@ -100,6 +100,16 @@ fn no_export_replaces_a_project() {
         );
         assert_eq!(std::fs::read(&path).unwrap(), before, "{what}");
     };
+    // A schedule is refused by its extension first, so the names that lead to the document end in it.
+    for name in ["hard.csv", "hard.xlsx"] {
+        let hard = dir.join(name);
+        std::fs::hard_link(&path, &hard).unwrap();
+        let args = ["schedule", file, "Walls", "--out", hard.to_str().unwrap()];
+        refused(name, cli(&args));
+    }
+    let (exit, _) = cli(&["schedule", file, "Walls", "--out", file]);
+    assert_ne!(exit, Exit::Success);
+    assert_eq!(std::fs::read(&path).unwrap(), before);
     for target in &targets {
         let out = target.to_str().unwrap();
         for args in [
@@ -107,7 +117,6 @@ fn no_export_replaces_a_project() {
             vec!["publish-pdf", file, out],
             vec!["publish-dxf", file, out, "--sheet", "A-101"],
             vec!["export-mesh", file, out, "--format", "stl"],
-            vec!["schedule", file, "Walls", "--out", out],
         ] {
             refused(&format!("{args:?}"), cli(&args));
         }

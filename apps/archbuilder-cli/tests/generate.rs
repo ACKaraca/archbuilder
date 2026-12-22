@@ -60,6 +60,14 @@ fn a_house_is_generated_published_and_reopened() {
     assert_eq!(exit, Exit::Success);
     assert_eq!(report["metrics"]["units"], 20);
     assert!(!std::path::Path::new(&other).exists());
+    // Words that say nothing to the design are named; a sentence of only such words is refused.
+    let text = "3+1 dairelerden oluşan 4 katlı 12 daireli bir apartman, havuzlu";
+    let (exit, report) = cli(&["generate", &other, "--text", text, "--dry-run"]);
+    assert_eq!(exit, Exit::Success, "{report}");
+    assert_eq!(report["metrics"]["units"], 12);
+    assert_eq!(report["not_understood"], serde_json::json!(["havuzlu"]));
+    let (exit, _) = cli(&["generate", &other, "--text", "asdf qwerty", "--dry-run"]);
+    assert_ne!(exit, Exit::Success);
     let (exit, error) = cli(&["generate", &other, "--storeys", "90"]);
     assert_ne!(exit, Exit::Success);
     assert!(
