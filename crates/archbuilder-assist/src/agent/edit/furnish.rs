@@ -109,6 +109,28 @@ fn is_furniture(snapshot: &Snapshot, component: &Component) -> bool {
     })
 }
 
+/// The furniture of a storey: the English name of its family and what it covers.
+pub(in crate::agent) fn standing(
+    snapshot: &Snapshot,
+    storey: ObjectId,
+) -> Vec<(ObjectId, String, Vec<P>)> {
+    let names = families(snapshot, false);
+    let mut known = BTreeMap::new();
+    spatial::children(snapshot, types::COMPONENT, storey)
+        .into_iter()
+        .filter_map(|o| Some((o.id, Component::of(&o)?)))
+        .filter(|(_, c)| {
+            *known
+                .entry(c.family_type)
+                .or_insert_with(|| is_furniture(snapshot, c))
+        })
+        .map(|(id, c)| {
+            let name = names.get(&c.family_type).cloned().unwrap_or_default();
+            (id, name, footprint(snapshot, &c))
+        })
+        .collect()
+}
+
 fn rect_of((low, high): (P, P)) -> Rect {
     Rect::new(mm(low[0]), mm(low[1]), mm(high[0]), mm(high[1]))
 }

@@ -360,6 +360,7 @@ ab-assist-assume-ground-shops = Yalnız zemin kattaki daireler, çünkü dükkan
 ab-assist-room-not-reached = { $room } mahaline ulaşılamıyor: kapısı yok ya da yolu merdiven kesiyor.
 ab-assist-room-through-private = { $room } mahaline yalnızca { $through } içinden geçiliyor.
 ab-assist-door-at-stair = { $door } kapısının önünde, { $room } içindeki merdiven duruyor.
+ab-assist-door-behind-furniture = { $door } kapısının önünde duruyor: { $what }.
 ab-assist-elevator-in-room = Asansör { $room } mahalinin içinde duruyor.
 ab-assist-also-behind-outbuilding = arkasında kaldığı için kaldırıldı: { $a } ({ $b })
 ab-assist-also-boundary-open = arsanın çevresindeki duvar, araç yolunun geçtiği yerde açık

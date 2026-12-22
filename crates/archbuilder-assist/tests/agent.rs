@@ -260,6 +260,48 @@ fn a_plan_nobody_can_walk_through_is_a_problem() {
 }
 
 #[test]
+fn a_wardrobe_before_a_door_and_a_living_room_only_from_the_garden_are_problems() {
+    let house = House::new();
+    let loaded = house.run(
+        "archbuilder.family.load_library",
+        json!({ "families": ["wardrobe"] }),
+    );
+    let made = house.run(
+        "archbuilder.component.place",
+        json!({ "type": loaded["families"][0]["types"][0]["id"], "point": [5.5, 3.0] }),
+    );
+    let now = house.snapshot();
+    let found = archbuilder_assist::agent::tools::problems(&now, &now);
+    let said = found.to_string();
+    assert!(
+        said.contains("Wardrobe stands in front of the door"),
+        "{said}"
+    );
+    house.delete(made["component"].as_str().unwrap().parse().unwrap());
+    assert_eq!(ways(&house), Vec::<String>::new());
+
+    let named = |key: &str, name: &str| {
+        let snapshot = house.snapshot();
+        let mut all = spatial::objects(&snapshot, key).into_iter();
+        all.find(|o| types::text(&o.values, 0) == Some(name))
+            .unwrap()
+            .id
+    };
+    house.run(
+        "archbuilder.door.place",
+        json!({ "wall": named(types::WALL, "Wall 2").to_string(), "distance": 3.0 }),
+    );
+    for (old, new) in [("Living room", "Hall"), ("Bedroom", "Living room")] {
+        let room = named(types::ROOM, old).to_string();
+        let params = json!({ "objects": [room], "field": "name", "value": new });
+        house.run("archbuilder.property.set", params);
+    }
+    assert_eq!(ways(&house), Vec::<String>::new());
+    house.delete(named(types::DOOR, "Door 2"));
+    assert_eq!(ways(&house), ["room_not_reached"]);
+}
+
+#[test]
 fn a_question_is_answered_from_queries_and_changes_nothing() {
     let house = House::new();
     let before = house.snapshot().revision();

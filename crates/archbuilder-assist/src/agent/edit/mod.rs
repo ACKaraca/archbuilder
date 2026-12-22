@@ -40,6 +40,7 @@ mod swap;
 pub(super) mod uses;
 mod walls;
 
+pub(super) use furnish::standing;
 use layout::{Layout, P};
 
 /// The rooms whose change an answer lists.
