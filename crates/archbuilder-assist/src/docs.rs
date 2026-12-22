@@ -103,7 +103,13 @@ pub fn steps(plan: &Plan, built: &[Step], target: &Target) -> Vec<Step> {
     };
     let set = (before + plan.buildings.len() > 1).then_some(before);
     let mut out = Vec::new();
-    for (b, building) in plan.buildings.iter().enumerate() {
+    // Of many buildings of two kinds in turn, the first of each kind is drawn.
+    let drawn = if plan.buildings.len() > 2 {
+        2
+    } else {
+        usize::MAX
+    };
+    for (b, building) in plan.buildings.iter().enumerate().take(drawn) {
         for (k, storey) in building.storeys.iter().enumerate() {
             dimensions(&mut out, b, k, storey, plan_scale(building));
         }
@@ -401,8 +407,12 @@ fn sheets(out: &mut Vec<Step>, plan: &Plan, b: usize, building: &BuildingPlan, s
         .collect();
     let prefix = set.map_or_else(|| "A-".to_owned(), |before| format!("A{}-", before + b + 1));
     let t = |en, tr| plan.brief.text(en, tr);
+    let alike = plan.buildings.len().saturating_sub(b).div_ceil(2);
     let named = |name: &str| {
-        if set.is_some() {
+        if plan.buildings.len() > 2 {
+            let letter = char::from(b'A' + u8::from(b > 0));
+            format!("{} {letter} (×{alike}) - {name}", t("Type", "Tip"))
+        } else if set.is_some() {
             format!("{} - {name}", building.name)
         } else {
             name.to_owned()

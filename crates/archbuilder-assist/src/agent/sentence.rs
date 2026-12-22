@@ -2,9 +2,11 @@
 //! types, in English and Turkish.
 //!
 //! What the sentence does not say stays open in the brief, so an empty text gives the brief of the
-//! usual house.
+//! usual house. [`read`] also tells which words had a meaning and which had none.
 
-use crate::brief::{Brief, BuildingType, RoofKind, SiteBrief, UnitShare};
+use std::ops::Range;
+
+use crate::brief::{Attached, Brief, BuildingType, RoofKind, SiteBrief, UnitShare};
 
 /// A piece of the text.
 #[derive(Debug, Clone, PartialEq)]
@@ -38,6 +40,8 @@ const TYPES: &[(BuildingType, &[&str])] = &[
             "health",
             "poliklinik",
             "medical",
+            "hastane",
+            "hospital",
         ],
     ),
     (
@@ -47,12 +51,16 @@ const TYPES: &[(BuildingType, &[&str])] = &[
             "ilkokul",
             "ortaokul",
             "lise",
+            "primary school",
+            "elementary school",
+            "secondary school",
+            "middle school",
+            "high school",
             "school",
             "kreş",
             "kindergarten",
         ],
     ),
-    (BuildingType::Office, &["ofis", "office", "büro"]),
     (
         BuildingType::Public,
         &[
@@ -66,6 +74,7 @@ const TYPES: &[(BuildingType, &[&str])] = &[
             "administra",
         ],
     ),
+    (BuildingType::Office, &["ofis", "office", "büro"]),
     (
         BuildingType::Estate,
         &[
@@ -98,6 +107,15 @@ const TYPES: &[(BuildingType, &[&str])] = &[
             "home",
             "konut",
             "müstakil",
+            "ikiz",
+            "twin hous",
+            "semi detached",
+            "detached",
+            "town hous",
+            "townhous",
+            "row hous",
+            "terraced hous",
+            "sıra ev",
             "cottage",
             "bungalov",
             "bungalow",
@@ -105,7 +123,109 @@ const TYPES: &[(BuildingType, &[&str])] = &[
     ),
 ];
 
+/// Words that mean houses also where the text names an estate.
+const HOUSES: &[&str] = &[
+    "villa",
+    "müstakil",
+    "ikiz",
+    "twin hous",
+    "semi detached",
+    "detached",
+    "town hous",
+    "townhous",
+    "row hous",
+    "terraced hous",
+    "sıra ev",
+    "cottage",
+    "bungalov",
+    "bungalow",
+    "ev",
+    "house",
+];
+const TWINS: &[&str] = &["ikiz", "twin hous", "semi detached"];
+const ROWS: &[&str] = &[
+    "sıra ev",
+    "town hous",
+    "townhous",
+    "row hous",
+    "terraced hous",
+];
+
+/// Words that say nothing about the building, whole.
+const FILLERS: &[&str] = &[
+    "a",
+    "an",
+    "the",
+    "of",
+    "with",
+    "and",
+    "for",
+    "in",
+    "on",
+    "at",
+    "to",
+    "per",
+    "each",
+    "every",
+    "design",
+    "make",
+    "create",
+    "build",
+    "draw",
+    "please",
+    "me",
+    "i",
+    "want",
+    "need",
+    "building",
+    "buildings",
+    "plot",
+    "site",
+    "m",
+    "new",
+    "bir",
+    "ve",
+    "ile",
+    "için",
+    "her",
+    "bana",
+    "lütfen",
+    "tasarla",
+    "çiz",
+    "yap",
+    "oluştur",
+    "istiyorum",
+    "olan",
+    "olsun",
+    "bina",
+    "binası",
+    "adet",
+    "tane",
+    "toplam",
+    "total",
+    "arsa",
+    "arsada",
+    "arsaya",
+    "üzerine",
+    "projesi",
+    "proje",
+    "de",
+    "da",
+    "x",
+    "blok",
+    "yeni",
+    "katta",
+    "has",
+    "that",
+    "is",
+    "one",
+    "roof",
+    "çatı",
+    "is",
+];
+
 /// What a number counts.
+#[derive(Clone, Copy, PartialEq, Eq)]
 enum Unit {
     Area,
     Bedrooms,
@@ -113,6 +233,25 @@ enum Unit {
     Dwellings,
     Buildings,
     Storeys,
+    /// The rooms the building is for.
+    Rooms,
+}
+
+impl Unit {
+    /// Whether a building of this type is designed after such a number.
+    fn counts_in(self, kind: BuildingType) -> bool {
+        use BuildingType as T;
+        match self {
+            Self::Area | Self::Storeys => true,
+            Self::Bedrooms => kind.residential() && kind != T::Dormitory,
+            Self::Occupants => {
+                matches!(kind, T::School | T::Office | T::Hotel | T::Dormitory)
+            }
+            Self::Dwellings => matches!(kind, T::Apartment | T::Estate),
+            Self::Buildings => matches!(kind, T::House | T::Estate),
+            Self::Rooms => !matches!(kind, T::Apartment | T::Estate),
+        }
+    }
 }
 
 /// The starts of the words after a number, the more special first.
@@ -135,6 +274,11 @@ const UNITS: &[(Unit, &[&str])] = &[
             "employee",
             "yatak",
             "bed",
+            "desk",
+            "masa",
+            "çalışma mas",
+            "workplace",
+            "workstation",
         ],
     ),
     (
@@ -151,11 +295,53 @@ const UNITS: &[(Unit, &[&str])] = &[
     ),
     (
         Unit::Buildings,
-        &["blok", "blocks", "bina", "buildings", "houses"],
+        &[
+            "blok",
+            "blocks",
+            "bina",
+            "buildings",
+            "houses",
+            "homes",
+            "villa",
+            "müstakil",
+            "ikiz",
+            "twin hous",
+            "semi detached",
+            "detached",
+            "town hous",
+            "townhous",
+            "row hous",
+            "terraced hous",
+            "sıra ev",
+            "cottages",
+            "bungalov",
+            "bungalows",
+            "ev",
+        ],
     ),
     (
         Unit::Storeys,
-        &["kat", "storey", "story", "stories", "floor"],
+        &["kat", "storey", "story", "stories", "floor", "level"],
+    ),
+    (
+        Unit::Rooms,
+        &[
+            "derslik",
+            "sınıf",
+            "classroom",
+            "class",
+            "muayene oda",
+            "muayene",
+            "examination room",
+            "exam room",
+            "consulting room",
+            "guest room",
+            "room",
+            "oda",
+            "ofis oda",
+            "ofis",
+            "office",
+        ],
     ),
 ];
 
@@ -249,9 +435,10 @@ fn number(text: &str) -> Option<f64> {
 }
 
 /// `turkish` tells the number `on` from the English word.
-fn tokens(text: &str, turkish: bool) -> Vec<Token> {
+fn tokens(text: &str, turkish: bool) -> (Vec<Token>, Vec<String>) {
     let text = lower(text);
     let mut out = Vec::new();
+    let mut texts: Vec<String> = Vec::new();
     let mut chars = text.chars().peekable();
     while let Some(&c) = chars.peek() {
         if c.is_ascii_digit() {
@@ -268,6 +455,7 @@ fn tokens(text: &str, turkish: bool) -> Vec<Token> {
             }
             if let Some(value) = number(&digits) {
                 out.push(Token::Number(value));
+                texts.push(digits);
             }
         } else if c.is_alphanumeric() {
             let mut word = String::new();
@@ -287,31 +475,123 @@ fn tokens(text: &str, turkish: bool) -> Vec<Token> {
                     if *before >= 10.0 && *before % 10.0 == 0.0 && *value < 10.0 =>
                 {
                     *before += value;
+                    if let Some(text) = texts.last_mut() {
+                        text.push(' ');
+                        text.push_str(&word);
+                    }
                 }
-                (Some((_, value)), _) => out.push(Token::Number(*value)),
-                (None, _) => out.push(Token::Word(word)),
+                (Some((_, value)), _) => {
+                    out.push(Token::Number(*value));
+                    texts.push(word);
+                }
+                (None, _) => {
+                    out.push(Token::Word(word.clone()));
+                    texts.push(word);
+                }
             }
         } else {
             if !c.is_whitespace() {
                 out.push(Token::Mark(c));
+                texts.push(c.to_string());
             }
             chars.next();
         }
     }
-    out
+    (out, texts)
 }
+
+/// The forms of the Turkish word for a house; its two letters start many other words.
+const EV: &[&str] = &[
+    "ev", "evi", "evin", "evim", "evler", "evleri", "evlik", "evden", "evli",
+];
 
 /// Whether the words at `at` start with `phrase` (one or two word starts).
 fn starts(tokens: &[Token], at: usize, phrase: &str) -> bool {
     phrase.split(' ').enumerate().all(|(i, start)| {
         matches!(tokens.get(at + i), Some(Token::Word(w)) if
-            // The two letters of "ev" start many other words.
-            if start == "ev" { ["ev", "evi", "evin", "evim"].contains(&w.as_str()) } else { w.starts_with(start) })
+            if start == "ev" { EV.contains(&w.as_str()) } else { w.starts_with(start) })
     })
 }
 
-fn any(tokens: &[Token], phrases: &[&str]) -> bool {
-    (0..tokens.len()).any(|at| phrases.iter().any(|p| starts(tokens, at, p)))
+/// The text with what was read of it.
+struct Reader {
+    tokens: Vec<Token>,
+    texts: Vec<String>,
+    /// Whether each token had a meaning.
+    used: Vec<bool>,
+    /// What the numbers counted, and where that stands.
+    units: Vec<(Unit, Range<usize>)>,
+    mix: Vec<(u32, f64)>,
+    brief: Brief,
+}
+
+impl Reader {
+    fn mark(&mut self, range: Range<usize>, used: bool) {
+        for at in range {
+            if let Some(mark) = self.used.get_mut(at) {
+                *mark = used;
+            }
+        }
+    }
+
+    fn has(&self, phrases: &[&str]) -> bool {
+        (0..self.tokens.len()).any(|at| phrases.iter().any(|p| starts(&self.tokens, at, p)))
+    }
+
+    /// Whether one of the phrases is in the text; all of them are marked as read.
+    fn any(&mut self, phrases: &[&str]) -> bool {
+        let mut found = false;
+        for at in 0..self.tokens.len() {
+            for phrase in phrases {
+                if starts(&self.tokens, at, phrase) {
+                    self.mark(at..at + phrase.split(' ').count(), true);
+                    found = true;
+                }
+            }
+        }
+        found
+    }
+
+    /// The runs of words with or without a meaning, as they were written; the words that never
+    /// have one are left out of those without.
+    fn phrases(&self, used: bool) -> Vec<String> {
+        let mut out: Vec<String> = Vec::new();
+        let mut open = false;
+        for ((token, text), mark) in self.tokens.iter().zip(&self.texts).zip(&self.used) {
+            let filler = !mark
+                && match token {
+                    Token::Mark(_) => true,
+                    Token::Word(w) => FILLERS.contains(&w.as_str()),
+                    Token::Number(_) => false,
+                };
+            if *mark != used || filler {
+                open = false;
+                continue;
+            }
+            match out.last_mut() {
+                Some(phrase) if open => {
+                    if !matches!(token, Token::Mark(_)) && !phrase.ends_with('+') {
+                        phrase.push(' ');
+                    }
+                    phrase.push_str(text);
+                }
+                _ => out.push(text.clone()),
+            }
+            open = true;
+        }
+        out
+    }
+}
+
+/// What a text says about a building.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct Reading {
+    /// The brief, with everything open that the text does not say.
+    pub brief: Brief,
+    /// The parts of the text that are in the brief.
+    pub understood: Vec<String>,
+    /// The parts that are not.
+    pub ignored: Vec<String>,
 }
 
 /// A whole number of at least 1.
@@ -322,80 +602,133 @@ fn whole(value: f64) -> Option<u32> {
     format!("{value:.0}").parse().ok()
 }
 
+/// The brief of [`read`].
+#[must_use]
+pub fn brief_from_text(text: &str, language: &str) -> Brief {
+    read(text, language).brief
+}
+
 /// Reads what the text says about a building. Without a word for the language, names are in
 /// `language` (`en`, `tr`).
 #[must_use]
-pub fn brief_from_text(text: &str, language: &str) -> Brief {
+pub fn read(text: &str, language: &str) -> Reading {
     let turkish = lower(text)
         .split(|c: char| !c.is_alphanumeric())
-        .any(|w| TURKISH.iter().any(|t| w.starts_with(t)))
+        .any(|w| TURKISH.iter().any(|t| w.starts_with(t)) || EV.contains(&w))
         || text.contains(['ğ', 'ş', 'ı', 'İ', 'Ğ', 'Ş']);
-    let tokens = tokens(text, turkish);
-    let named = TYPES
-        .iter()
-        .find(|(kind, words)| {
-            // "Site" is a plot in English and an estate in Turkish.
-            any(&tokens, words)
-                || (*kind == BuildingType::Estate && turkish && any(&tokens, &["site"]))
-        })
-        .map(|(kind, _)| *kind);
-    let mut brief = Brief {
-        building_type: named.unwrap_or_default(),
-        language: Some(
-            if turkish || language.starts_with("tr") {
-                "tr"
-            } else {
-                "en"
-            }
-            .to_owned(),
-        ),
-        ..Brief::default()
+    let (tokens, texts) = tokens(text, turkish);
+    let mut r = Reader {
+        used: vec![false; tokens.len()],
+        tokens,
+        texts,
+        units: Vec::new(),
+        mix: Vec::new(),
+        brief: Brief {
+            language: Some(
+                if turkish || language.starts_with("tr") {
+                    "tr"
+                } else {
+                    "en"
+                }
+                .to_owned(),
+            ),
+            ..Brief::default()
+        },
     };
-    let mut mix: Vec<(u32, f64)> = Vec::new();
-    for (at, token) in tokens.iter().enumerate() {
-        if let Token::Number(value) = token {
-            quantity(&tokens, at, *value, &mut brief, &mut mix);
+    let mut named = TYPES.iter().find_map(|(kind, words)| {
+        // "Site" is a plot in English and an estate in Turkish.
+        let site = *kind == BuildingType::Estate && turkish && r.any(&["site"]);
+        // An office in a house is a room of it.
+        if *kind == BuildingType::Office && r.has(HOUSES) && !r.has(&["building"]) {
+            return None;
+        }
+        (r.any(words) || site).then_some(*kind)
+    });
+    // A site of villas is not an estate of blocks.
+    if named == Some(BuildingType::Estate) && r.any(HOUSES) {
+        named = Some(BuildingType::House);
+        r.brief.buildings = Some(DEFAULT_HOUSES);
+    }
+    r.brief.building_type = named.unwrap_or_default();
+    for at in 0..r.tokens.len() {
+        if let Some(&Token::Number(value)) = r.tokens.get(at) {
+            quantity(&mut r, at, value);
         }
     }
-    dwellings(&mut brief, &mix, named.is_none());
-    roof_and_balconies(&tokens, &mut brief);
-    brief
+    if named.is_none_or(|kind| kind == BuildingType::House) {
+        houses(&mut r);
+    }
+    dwellings(&mut r, named.is_none());
+    roof_and_balconies(&mut r);
+    // A number of something the type is not designed after was not taken in.
+    let kind = r.brief.building_type;
+    for (unit, range) in r.units.clone() {
+        if !unit.counts_in(kind) {
+            r.mark(range, false);
+        }
+    }
+    Reading {
+        understood: r.phrases(true),
+        ignored: r.phrases(false),
+        brief: r.brief,
+    }
+}
+
+/// The houses of a site whose number is open.
+const DEFAULT_HOUSES: u32 = 8;
+
+/// How the houses stand, and how many there are at least.
+fn houses(r: &mut Reader) {
+    let least = if r.any(TWINS) {
+        r.brief.attached = Some(Attached::Twin);
+        2
+    } else if r.any(ROWS) {
+        r.brief.attached = Some(Attached::Row);
+        4
+    } else {
+        return;
+    };
+    r.brief.buildings = Some(r.brief.buildings.unwrap_or(least).max(2));
 }
 
 /// Takes the number at `at` in with the unit that follows it.
-fn quantity(tokens: &[Token], at: usize, value: f64, brief: &mut Brief, mix: &mut Vec<(u32, f64)>) {
+fn quantity(r: &mut Reader, at: usize, value: f64) {
+    let tokens = &r.tokens;
     let next = at + 1;
     let before = |back: usize| at.checked_sub(back).and_then(|i| tokens.get(i));
     match (tokens.get(next), tokens.get(next + 1)) {
         // 3+1: three bedrooms and a living room.
         (Some(Token::Mark('+')), Some(Token::Number(_))) => {
-            let count = match (before(1), before(2)) {
-                (Some(Token::Number(n)), _) => *n,
+            let (count, from) = match (before(1), before(2)) {
+                (Some(Token::Number(n)), _) => (*n, at - 1),
                 (Some(Token::Word(w)), Some(Token::Number(n)))
                     if ["adet", "tane"].contains(&w.as_str()) =>
                 {
-                    *n
+                    (*n, at - 2)
                 }
-                _ => 1.0,
+                _ => (1.0, at),
             };
             if value.fract() == 0.0 && (0.0..=8.0).contains(&value) {
-                mix.push((whole(value).unwrap_or(0), count));
+                r.mix.push((whole(value).unwrap_or(0), count));
+                r.mark(from..next + 2, true);
             }
             return;
         }
         // 20 x 30: the plot.
         (Some(Token::Word(x)), Some(Token::Number(depth))) if x == "x" => {
-            brief.site = Some(SiteBrief {
+            r.brief.site = Some(SiteBrief {
                 width: value,
                 depth: *depth,
             });
+            r.mark(at..next + 2, true);
             return;
         }
         (Some(Token::Mark('×' | '*')), Some(Token::Number(depth))) => {
-            brief.site = Some(SiteBrief {
+            r.brief.site = Some(SiteBrief {
                 width: value,
                 depth: *depth,
             });
+            r.mark(at..next + 2, true);
             return;
         }
         _ => {}
@@ -405,45 +738,75 @@ fn quantity(tokens: &[Token], at: usize, value: f64, brief: &mut Brief, mix: &mu
         (Some(Token::Mark('+')), Some(Token::Word(w)))
             if ["zemin", "ground", "z", "g"].contains(&w.as_str()) =>
         {
-            brief.storeys = whole(value + 1.0);
+            r.brief.storeys = whole(value + 1.0);
+            let kat = starts(tokens, next, "kat") || starts(tokens, next, "stor");
+            r.mark(at - 2..next + usize::from(kat), true);
             return;
         }
         // The 1 of 3+1 and the depth of a plot were read with the number before.
         (Some(Token::Mark('+' | '×' | '*')), Some(Token::Number(_))) => return,
         (Some(Token::Word(x)), Some(Token::Number(_))) if x == "x" => return,
         (Some(Token::Word(w)), _) if w.starts_with("yüksekli") || w == "height" => {
-            brief.storey_height = Some(value);
+            r.brief.storey_height = Some(value);
+            let kat = at >= 2 && (starts(tokens, at - 2, "kat") || starts(tokens, at - 2, "stor"));
+            r.mark(at - 1 - usize::from(kat)..next, true);
             return;
         }
         _ => {}
     }
     // "20 adet daire", "5-storey", "4 yeni blok": one word or mark may stand between.
     let kind = |i: usize| {
-        UNITS
-            .iter()
-            .find(|(_, words)| words.iter().any(|p| starts(tokens, i, p)))
+        UNITS.iter().find_map(|(unit, words)| {
+            let phrase = words.iter().find(|p| starts(tokens, i, p))?;
+            Some((*unit, i + phrase.split(' ').count()))
+        })
     };
     let far = || match tokens.get(next) {
-        Some(Token::Number(_)) | None => None,
+        Some(Token::Number(_) | Token::Mark(',' | '.' | ';')) | None => None,
         Some(_) => kind(next + 1),
     };
-    match kind(next).or_else(far).map(|(unit, _)| unit) {
-        Some(Unit::Area) => brief.gross_area = Some(value),
-        Some(Unit::Bedrooms) => brief.bedrooms = whole(value),
-        Some(Unit::Occupants) => brief.occupants = whole(value),
-        Some(Unit::Dwellings) => brief.units = whole(value),
-        Some(Unit::Buildings) => brief.buildings = whole(value),
-        Some(Unit::Storeys) => brief.storeys = whole(value),
-        None => {}
+    let Some((unit, end)) = kind(next).or_else(far) else {
+        return;
+    };
+    let brief = &mut r.brief;
+    let taken = match unit {
+        Unit::Area => {
+            brief.gross_area = Some(value).filter(|v| *v > 0.0);
+            value > 0.0
+        }
+        _ => {
+            let number = whole(value);
+            // "5 odalı ev": the living room is one of them.
+            let house = brief.building_type == BuildingType::House;
+            let field = match unit {
+                Unit::Bedrooms => &mut brief.bedrooms,
+                Unit::Occupants => &mut brief.occupants,
+                Unit::Dwellings => &mut brief.units,
+                Unit::Buildings => &mut brief.buildings,
+                Unit::Rooms if house => &mut brief.bedrooms,
+                Unit::Rooms => &mut brief.main_rooms,
+                _ => &mut brief.storeys,
+            };
+            if number.is_some() {
+                *field = match unit {
+                    Unit::Rooms if house => number.map(|n| n.saturating_sub(1).max(1)),
+                    _ => number,
+                };
+            }
+            number.is_some()
+        }
+    };
+    r.mark(at..end, taken);
+    if taken {
+        r.units.push((unit, at..end));
     }
 }
 
 /// What the dwelling sizes and numbers mean for the type. `open` is true when no word named it.
-fn dwellings(brief: &mut Brief, mix: &[(u32, f64)], open: bool) {
+fn dwellings(r: &mut Reader, open: bool) {
     use BuildingType as T;
-    if brief.buildings.is_some_and(|n| n > 1)
-        && matches!(brief.building_type, T::House | T::Apartment)
-    {
+    let (brief, mix) = (&mut r.brief, &r.mix);
+    if brief.buildings.is_some_and(|n| n > 1) && brief.building_type == T::Apartment {
         brief.building_type = T::Estate;
     } else if open && (brief.units.is_some_and(|n| n > 1) || brief.storeys.is_some_and(|n| n > 3)) {
         brief.building_type = T::Apartment;
@@ -480,26 +843,23 @@ fn dwellings(brief: &mut Brief, mix: &[(u32, f64)], open: bool) {
     }
 }
 
-fn roof_and_balconies(tokens: &[Token], brief: &mut Brief) {
-    if any(tokens, &["düz çatı", "teras çatı", "flat roof"]) {
-        brief.roof = Some(RoofKind::Flat);
-    } else if any(
-        tokens,
-        &[
-            "kırma",
-            "eğimli çatı",
-            "beşik",
-            "pitched",
-            "hipped",
-            "sloped roof",
-        ],
-    ) {
-        brief.roof = Some(RoofKind::Pitched);
+fn roof_and_balconies(r: &mut Reader) {
+    if r.any(&["düz çatı", "teras çatı", "flat roof"]) {
+        r.brief.roof = Some(RoofKind::Flat);
+    } else if r.any(&[
+        "kırma",
+        "eğimli çatı",
+        "beşik",
+        "pitched",
+        "hipped",
+        "sloped roof",
+    ]) {
+        r.brief.roof = Some(RoofKind::Pitched);
     }
-    if any(tokens, &["balkonsuz", "no balcon", "without balcon"]) {
-        brief.balconies = Some(false);
-    } else if any(tokens, &["balkon", "balcon"]) {
-        brief.balconies = Some(true);
+    if r.any(&["balkonsuz", "no balcon", "without balcon"]) {
+        r.brief.balconies = Some(false);
+    } else if r.any(&["balkon", "balcon"]) {
+        r.brief.balconies = Some(true);
     }
 }
 
@@ -573,6 +933,28 @@ mod tests {
             BuildingType::House
         );
         assert_eq!(brief_from_text("3+1 müstakil ev", "en").bedrooms, Some(3));
+        for (text, storeys, rooms) in [
+            ("1 storey primary school with 4 classrooms", 1, 4),
+            ("3 storey primary school with 12 classrooms", 3, 12),
+            ("3 katlı 12 derslikli ilkokul", 3, 12),
+            ("2 katlı 14 odalı otel", 2, 14),
+            ("a 2 storey clinic with 9 examination rooms", 2, 9),
+            ("üç katlı ofis, 10 ofis odası", 3, 10),
+        ] {
+            let read = read(text, "en");
+            assert_eq!(
+                (read.brief.storeys, read.brief.main_rooms),
+                (Some(storeys), Some(rooms)),
+                "{text}"
+            );
+            assert_eq!(read.ignored, Vec::<String>::new(), "{text}");
+        }
+        let b = brief_from_text("60 yataklı otel", "en");
+        assert_eq!((b.occupants, b.main_rooms), (Some(60), None));
+        assert_eq!(
+            brief_from_text("office with 50 desks", "en").occupants,
+            Some(50)
+        );
         let empty = brief_from_text("", "tr");
         assert_eq!(
             empty,
@@ -581,5 +963,41 @@ mod tests {
                 ..Brief::default()
             }
         );
+    }
+
+    #[test]
+    fn villas_are_houses_on_a_site() {
+        use Attached::{Row, Twin};
+        for (text, buildings, attached) in [
+            ("10 villalık site", 10, None),
+            ("20 evlik site", 20, None),
+            ("12 detached houses", 12, None),
+            ("6 town houses", 6, Some(Row)),
+            ("8 ikiz villa", 8, Some(Twin)),
+            ("ikiz ev", 2, Some(Twin)),
+            ("2 katlı 5 müstakil ev", 5, None),
+        ] {
+            let b = brief_from_text(text, "en");
+            assert_eq!(
+                (b.building_type, b.buildings, b.attached),
+                (BuildingType::House, Some(buildings), attached),
+                "{text}"
+            );
+        }
+    }
+
+    #[test]
+    fn words_without_a_meaning_are_told() {
+        let r = read(
+            "0 storeys, a purple office for 40 people with 3 helipads",
+            "en",
+        );
+        assert_eq!(r.brief.storeys, None);
+        assert_eq!(r.understood, ["office", "40 people"]);
+        assert_eq!(r.ignored, ["0 storeys", "purple", "3 helipads"]);
+        let r = read("asdf qwerty", "en");
+        assert_eq!((r.understood.len(), r.ignored.len()), (0, 1));
+        // A clinic is not designed after its beds.
+        assert_eq!(read("clinic with 20 beds", "en").ignored, ["20 beds"]);
     }
 }

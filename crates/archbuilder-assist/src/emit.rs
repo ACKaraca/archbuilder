@@ -2,9 +2,11 @@
 
 use std::collections::BTreeMap;
 
+use archbuilder_model::family::library;
 use serde_json::{Map, Value, json};
 
 use crate::brief::RoofKind;
+use crate::furniture;
 use crate::geom::{Mm, Rect, Side, meters, mm, square_meters};
 use crate::names;
 use crate::plan::{Balcony, BuildingPlan, Cell, Door, DoorKind, Plan, StoreyPlan, Use};
@@ -184,6 +186,9 @@ fn all(plan: &Plan, target: &Target) -> Vec<Step> {
             .optional(),
         );
     }
+    if plan.brief.furnished {
+        out.push(families());
+    }
     for (b, building) in plan.buildings.iter().enumerate() {
         let existing = if b == 0 { existing } else { 0 };
         Emitter {
@@ -199,6 +204,26 @@ fn all(plan: &Plan, target: &Target) -> Vec<Step> {
     let drawings = crate::docs::steps(plan, &out, target);
     out.extend(drawings);
     out
+}
+
+/// Loads the furniture and keeps the first type of each family.
+fn families() -> Step {
+    let load = Step::new(
+        "archbuilder.family.load_library",
+        json!({ "families": furniture::FAMILIES }),
+    );
+    // The result lists the families in the order of the library.
+    library::FAMILIES
+        .iter()
+        .filter(|f| furniture::FAMILIES.contains(&f.0))
+        .enumerate()
+        .fold(load, |step, (i, family)| {
+            step.bind(family_name(family.0), &format!("families/{i}/types/0/id"))
+        })
+}
+
+fn family_name(key: &str) -> String {
+    format!("family.{key}")
 }
 
 struct Emitter<'a> {
@@ -270,6 +295,11 @@ impl Emitter<'_> {
         self.roof();
         for (k, storey) in self.building.storeys.iter().enumerate() {
             self.rooms(k, storey);
+        }
+        if self.plan.brief.furnished {
+            for (k, storey) in self.building.storeys.iter().enumerate() {
+                self.furniture(k, storey);
+            }
         }
     }
 
@@ -427,6 +457,9 @@ impl Emitter<'_> {
         }
         for cell in &storey.cells {
             for side in Side::ALL {
+                if self.building.blind.contains(&side) {
+                    continue;
+                }
                 for part in walls::facade(storey, cell, side) {
                     self.windows(k, storey, &mut f, cell, side, part);
                 }
@@ -828,6 +861,21 @@ impl Emitter<'_> {
                 "type": type_of("roof.flat"),
             }),
         );
+    }
+
+    fn furniture(&mut self, k: usize, storey: &StoreyPlan) {
+        for piece in furniture::pieces(storey) {
+            let quarter = std::f64::consts::FRAC_PI_2;
+            self.push(
+                "archbuilder.component.place",
+                json!({
+                    "storey": self.storey(k),
+                    "type": reference(family_name(piece.family)),
+                    "point": self.point(piece.at),
+                    "rotation": f64::from(piece.turns) * quarter,
+                }),
+            );
+        }
     }
 
     fn rooms(&mut self, k: usize, storey: &StoreyPlan) {

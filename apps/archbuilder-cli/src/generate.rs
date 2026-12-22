@@ -17,6 +17,7 @@ use arc_command::headless::{Exit, Product, report_error};
 use arc_command::{Invocation, Invoker, Permission, Roots, Session, Surface};
 use arc_doc::package::{self, Contents, Metadata, Mode, Package};
 use arc_doc::{Document, DocumentConfig, LoadOptions};
+use archbuilder_assist::agent::sentence;
 use archbuilder_assist::plan::Severity;
 use archbuilder_assist::run::{RunOptions, run as run_steps};
 use archbuilder_assist::{Brief, BuildingType, Plan, Rules, Target};
@@ -26,7 +27,7 @@ use serde_json::{Value, json};
 const MAX_FILE: u64 = 1 << 20;
 
 /// The help line of the subcommand.
-pub const USAGE: &str = "  generate <file.archb> [--type house|apartment|estate|office|school|clinic|public|hotel|dormitory] [--storeys N] [--area M2] [--units N] [--buildings N] [--bedrooms N] [--occupants N] [--rules default|tr|<file.toml>] [--brief <file.json>] [--language en|tr] [--seed N] [--options N] [--pdf <out.pdf>] [--ifc <out.ifc>] [--dry-run] [--force] [--read-root <dir>]... [--write-root <dir>]...   design a building and write it as a document; every option may be left out";
+pub const USAGE: &str = "  generate <file.archb> [--type house|apartment|estate|office|school|clinic|public|hotel|dormitory] [--storeys N] [--area M2] [--units N] [--buildings N] [--bedrooms N] [--rooms N] [--occupants N] [--rules default|tr|<file.toml>] [--brief <file.json>] [--text <sentence>] [--language en|tr] [--seed N] [--options N] [--pdf <out.pdf>] [--ifc <out.ifc>] [--dry-run] [--force] [--read-root <dir>]... [--write-root <dir>]...   design a building and write it as a document; every option may be left out";
 
 #[derive(Default)]
 struct Args {
@@ -80,6 +81,19 @@ fn parse(args: &[OsString]) -> Result<Args> {
         parsed.brief =
             serde_json::from_str(&read(Path::new(path))?).map_err(|e| usage(&e.to_string()))?;
     }
+    if let Some(at) = words.iter().position(|w| *w == "--text") {
+        let text = words
+            .get(at + 1)
+            .ok_or_else(|| usage("missing_value:--text"))?;
+        let reading = sentence::read(text, "en");
+        if !reading.ignored.is_empty() {
+            return Err(usage(&format!(
+                "not_understood:{}",
+                reading.ignored.join(", ")
+            )));
+        }
+        parsed.brief = reading.brief;
+    }
     let mut files = Vec::new();
     let mut iter = words.into_iter();
     while let Some(word) = iter.next() {
@@ -105,7 +119,7 @@ fn parse(args: &[OsString]) -> Result<Args> {
 fn option(parsed: &mut Args, name: &str, value: &str) -> Result<()> {
     let brief = &mut parsed.brief;
     match name {
-        "--brief" => {}
+        "--brief" | "--text" => {}
         "--type" => {
             brief.building_type = BuildingType::parse(value)
                 .ok_or_else(|| usage(&format!("unknown_type:{value}")))?;
@@ -116,6 +130,7 @@ fn option(parsed: &mut Args, name: &str, value: &str) -> Result<()> {
         "--units" => brief.units = Some(number(name, value)?),
         "--buildings" => brief.buildings = Some(number(name, value)?),
         "--bedrooms" => brief.bedrooms = Some(number(name, value)?),
+        "--rooms" => brief.main_rooms = Some(number(name, value)?),
         "--occupants" => brief.occupants = Some(number(name, value)?),
         "--language" => brief.language = Some(value.to_owned()),
         "--seed" => brief.seed = Some(number(name, value)?),

@@ -180,6 +180,7 @@ fn corridor(
         elevators: core.elevators(core_x, yb),
         shafts: core.riser(core_x, yb).into_iter().collect(),
         roof: brief.roof,
+        blind: Vec::new(),
         grid_x,
         grid_y: vec![GRID, ya, yb, depth - GRID],
     })
