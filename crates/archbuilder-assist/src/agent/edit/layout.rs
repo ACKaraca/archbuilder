@@ -403,6 +403,19 @@ impl Layout {
         }
     }
 
+    /// Gives the rooms the areas of the room schedule, where shafts are taken off.
+    pub(super) fn as_scheduled(&mut self, snapshot: &Snapshot) {
+        for entry in room::of_storey(snapshot, self.storey) {
+            let own = |r: &&mut Region| r.room.as_ref().is_some_and(|n| n.id == entry.id);
+            if let (Some(region), Some(area)) = (
+                self.regions.iter_mut().find(own),
+                room::net_area(snapshot, &entry),
+            ) {
+                region.area = area;
+            }
+        }
+    }
+
     /// The region of a room.
     pub(super) fn of_room(&self, id: ObjectId) -> Result<usize, String> {
         let at = self

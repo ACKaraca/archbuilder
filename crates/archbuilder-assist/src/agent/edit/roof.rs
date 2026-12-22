@@ -6,7 +6,7 @@ use arc_base::ObjectId;
 use arc_doc::Snapshot;
 use archbuilder_model::annotation::{self, Anchor, Annotation, Role};
 use archbuilder_model::roof::Roof;
-use archbuilder_model::{cleanup, element_type, floor, layered, spatial, types, validate};
+use archbuilder_model::{cleanup, element_type, floor, layered, spatial, types, validate, view};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
@@ -16,6 +16,7 @@ use super::{id_of, ids, round};
 use crate::agent::Answer;
 use crate::agent::tools::{Toolbox, read, tool};
 use crate::catalog::Catalog;
+use crate::docs::RoofNote;
 use crate::emit::{falls, halves};
 use crate::geom::{Mm, Rect, meters, mm};
 use crate::outside;
@@ -307,11 +308,7 @@ impl Toolbox<'_> {
             return Err(format!("the outer walls of {} are not closed", top.name));
         }
         let above: Vec<ObjectId> = stack[at..].iter().map(|f| f.id).collect();
-        let roof_kinds = |k: &str| k == types::ROOF || k == types::ROOF_EXTRUSION;
-        let old: Vec<ObjectId> = above
-            .iter()
-            .flat_map(|s| self.elements(*s, roof_kinds))
-            .collect();
+        let old: Vec<ObjectId> = above.iter().flat_map(|s| self.roofs(*s, top.id)).collect();
         let (pitch, overhang) = self.as_before(&old, ask);
         let mut gone = old.clone();
         if let Some(deck) = deck {
@@ -379,6 +376,8 @@ impl Toolbox<'_> {
             .filter(|_| ask.shape == Shape::Flat)
             .map(|d| d.elevation + PARAPET);
         self.mark_heights(building, (&before, &gone), &made, flat_top)?;
+        let level = deck.map_or(top.elevation + base, |d| d.elevation);
+        self.note_slope(storey, ask.shape, pitch, level)?;
         let mut answer = Map::new();
         answer.insert(
             "done".into(),
@@ -446,6 +445,49 @@ impl Toolbox<'_> {
             self.gable_walls(place, id_of(&done, "roof")?, &points, &[2])?;
         }
         Ok(roof_told(&done))
+    }
+
+    /// The note on the plan of the roof tells the new shape and its heights.
+    fn note_slope(
+        &mut self,
+        storey: ObjectId,
+        shape: Shape,
+        pitch: f64,
+        level: f64,
+    ) -> Result<(), String> {
+        let snapshot = self.workspace.snapshot();
+        let note = match shape {
+            Shape::Flat => RoofNote::Flat,
+            Shape::Gable => RoofNote::Gables,
+            Shape::Hip => RoofNote::AllSides,
+            Shape::Shed => RoofNote::OneSide,
+        };
+        for view in view::of_storey(&snapshot, storey) {
+            for entry in annotation::of_view(&snapshot, view.id) {
+                let Some(old) = entry.annotation.text.as_deref() else {
+                    continue;
+                };
+                let of_shape = |starts: &[&str; 5]| starts[..2].iter().any(|s| old.starts_with(s));
+                let Some(language) = RoofNote::STARTS.iter().position(of_shape) else {
+                    continue;
+                };
+                let mut text = note.text(language == 1, pitch, level);
+                // What a person added to the note stays.
+                for line in old.lines() {
+                    if !RoofNote::STARTS[language]
+                        .iter()
+                        .any(|s| line.starts_with(s))
+                    {
+                        text = format!("{text}\n{line}");
+                    }
+                }
+                self.act(
+                    "archbuilder.annotation.set",
+                    json!({ "annotation": entry.id.to_string(), "text": text }),
+                )?;
+            }
+        }
+        Ok(())
     }
 
     /// The heights that sections and elevations give for the old roof, in `before`, now give the

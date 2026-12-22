@@ -240,7 +240,10 @@ Edits of a standing building have tools of their own (`agent/edit`): they read a
 walls, openings and neighbors (`storey_plan`), compute the new geometry and run ordinary commands on
 the private copy. An edit that fails half way or adds an error to the document check is taken back.
 A garage, terrace or pool is ordinary elements held together by a selection set named "Outbuilding: …"
-(`outside`); edits of the building, its roof and its storeys leave those elements out.
+(`outside`); edits of the building, its roof and its storeys leave those elements out, and so does a
+roof that covers nothing of the house, such as that of a porch.
+Height marks and dimensions of sections and elevations that stand on free points move with the level
+below them, and the note on the plan of the roof is written again with a new roof.
 Paving with sides along the axes is read as rectangles (`complete/site`): where something is built its
 place, its drive and the parking spaces it takes are cut out and the rest is laid again as one outline.
 Dimensions of a slab beside the house stand on free points, and follow the corners of that slab.

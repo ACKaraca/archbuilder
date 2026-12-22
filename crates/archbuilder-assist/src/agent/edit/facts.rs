@@ -172,13 +172,15 @@ impl Toolbox<'_> {
         let turkish = self.turkish();
         let mut doors: BTreeSet<&str> = BTreeSet::new();
         // The door into a garage is no way in from outside.
-        let beside = crate::outside::parts(&self.workspace.snapshot());
+        let snapshot = self.workspace.snapshot();
+        let beside = crate::outside::parts(&snapshot);
         let mut layouts: Vec<(Layout, f64)> = Vec::new();
         let mut storeys: Vec<Value> = Vec::new();
         let mut before: Option<(Vec<String>, String)> = None;
         let mut size = None;
         for (k, storey) in self.stack(building).iter().filter(|f| f.rooms).enumerate() {
-            let layout = self.layout(storey.id);
+            let mut layout = self.layout(storey.id);
+            layout.as_scheduled(&snapshot);
             let outer = footprints(self, storey.id);
             if size.is_none() && storey.elevation > -1.0 {
                 size = outer

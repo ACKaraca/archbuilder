@@ -927,14 +927,67 @@ fn heights_in_sections_and_elevations_follow_the_roof_and_the_facade() {
     // One section and the elevations of two sides look at the longer way.
     assert_eq!(wider, [0.0, 0.0, 0.0, 3.0, 3.0, 3.0]);
 
+    let note = |starts: &str| {
+        let now = m.document.snapshot();
+        let views = spatial::objects(&now, types::PLAN_VIEW);
+        let all = views.iter().flat_map(|v| annotation::of_view(&now, v.id));
+        let mut texts = all.filter_map(|e| e.annotation.text);
+        texts.find(|t| t.starts_with(starts))
+    };
+    assert!(note("Roof slope 25°").is_some());
     m.edit("replace_roof", json!({ "shape": "flat" }));
+    assert_eq!(note("Roof slope"), None);
+    assert_eq!(
+        note("Flat roof").as_deref(),
+        Some("Flat roof, falls 1° to the edges\nRoof level +6.000\nTop of parapet +6.700")
+    );
     let flat = marked(&m);
     m.edit("replace_roof", json!({ "shape": "hip", "pitch": 40 }));
+    assert_eq!(
+        note("Roof slope").as_deref(),
+        Some("Roof slope 40° on all sides\nTop of slab +6.000")
+    );
     let top = roofs(&m)[0].surface.top();
     for (hip, flat) in marked(&m).iter().zip(&flat) {
         near(hip[1], top);
         near(flat[1], 6.7);
     }
+}
+
+#[test]
+fn heights_of_a_flat_roof_follow_the_storeys() {
+    let m = Model::apartments();
+    let tops = || -> Vec<f64> { marked(&m).iter().map(|far| far[1]).collect() };
+    let before = tops();
+    near(before[0], 6.7);
+    m.edit("add_storey", json!({ "copy_of": "Floor 1", "count": 2 }));
+    let higher: Vec<f64> = before.iter().map(|top| top + 6.0).collect();
+    assert_eq!(tops(), higher);
+    let height = json!({ "storey": "Floor 1", "height": 3.5 });
+    m.edit("set_storey_height", height);
+    m.edit("remove_storey", json!({ "storey": "Floor 3" }));
+    assert_eq!(tops(), before.iter().map(|t| t + 3.5).collect::<Vec<_>>());
+}
+
+#[test]
+fn the_roof_of_a_garage_stays_when_that_of_the_house_goes_up() {
+    let text = "A single storey house with 3 bedrooms, 90 m2";
+    let m = Model::of(Model::generated(text));
+    m.edit("add_outbuilding", json!({ "kind": "garage" }));
+    let roof = || {
+        let roofs = beside(&m, "Garage", types::ROOF);
+        assert_eq!(roofs.len(), 1);
+        let now = m.document.snapshot();
+        let object = spatial::get(&now, roofs[0]).unwrap();
+        (roofs[0], object.header.owner, object.values.clone())
+    };
+    let was = roof();
+    let ground = json!({ "storey": "Ground floor", "height": 3.4 });
+    m.edit("set_storey_height", ground);
+    m.edit("add_storey", json!({ "copy_of": "Ground floor" }));
+    m.edit("remove_storey", json!({ "storey": "Floor 1" }));
+    m.edit("replace_roof", json!({ "shape": "gable" }));
+    assert_eq!(roof(), was);
 }
 
 #[test]
@@ -2156,6 +2209,28 @@ fn the_figures_are_those_of_the_model_before_and_after_an_edit() {
             .unwrap(),
         10.3,
     );
+}
+
+#[test]
+fn the_net_area_is_that_of_the_room_schedule() {
+    let m = Model::drawn();
+    let net = || facts(&m)["whole_building"]["net_area_of_rooms_m2"].as_f64();
+    let whole = net().unwrap();
+    m.run(
+        "archbuilder.shaft.create",
+        json!({
+            "points": [[1.0, 6.0], [2.0, 6.0], [2.0, 7.0], [1.0, 7.0]],
+            "base_offset": -0.5, "top_offset": 3.0,
+        }),
+    );
+    let now = m.document.snapshot();
+    let storey = spatial::objects(&now, types::STOREY)[0].id;
+    let listed: f64 = room::of_storey(&now, storey)
+        .iter()
+        .filter_map(|r| room::net_area(&now, r))
+        .sum();
+    assert!((whole - listed - 1.0).abs() < 0.006, "{whole} {listed}");
+    assert!((net().unwrap() - listed).abs() < 0.006);
 }
 
 #[test]
