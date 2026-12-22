@@ -39,14 +39,14 @@ const GAP: Mm = 12;
 const ELEVATION: Mm = 41;
 /// How far outside the building the two chains of dimensions and the ends of the grid lines are,
 /// in millimetres of paper.
-const CHAINS: [Mm; 2] = [17, 23];
+pub(crate) const CHAINS: [Mm; 2] = [17, 23];
 const GRID: Mm = 26;
 /// How far the lines of the sections go past the building, in millimetres of paper.
 const SECTION: Mm = 30;
 const MARK: [Mm; 2] = [18, 8];
 /// The space for the level marks beside a section or an elevation, in millimetres of paper, and
 /// for what is under the lowest level.
-const LEVELS: [Mm; 2] = [92, 8];
+pub(crate) const LEVELS: [Mm; 2] = [92, 8];
 /// How far from a section or an elevation its two chains of heights are, inside the marks of the
 /// levels, and how long the line of an elevation is past the building, in millimetres of paper.
 const HEIGHTS: [Mm; 2] = [4, 9];
@@ -54,20 +54,20 @@ const PAST: Mm = 14;
 /// Half the length of a dimension text, in millimetres of paper.
 const FIGURE: Mm = 6;
 /// The space for the title under a drawing.
-const TITLE: Mm = 18;
+pub(crate) const TITLE: Mm = 18;
 /// The scales drawings are made at.
 const SCALES: [Mm; 5] = [50, 100, 200, 500, 1000];
 
 /// A paper by its name and size, and what of it is free for drawings.
 #[derive(Clone, Copy)]
-struct Paper {
-    name: &'static str,
-    width: Mm,
+pub(crate) struct Paper {
+    pub(crate) name: &'static str,
+    pub(crate) width: Mm,
     height: Mm,
 }
 
 impl Paper {
-    fn of(index: usize) -> Self {
+    pub(crate) fn of(index: usize) -> Self {
         let (name, width, height) = PAPERS.get(index).copied().unwrap_or(("A1", 841, 594));
         Self {
             name,
@@ -84,16 +84,16 @@ impl Paper {
 
 /// A drawing to be put on a sheet: its view, its size in the model, and the space for what is
 /// drawn around it in millimetres of paper.
-struct Drawing {
-    view: Value,
-    width: Mm,
-    height: Mm,
-    around: [Mm; 2],
+pub(crate) struct Drawing {
+    pub(crate) view: Value,
+    pub(crate) width: Mm,
+    pub(crate) height: Mm,
+    pub(crate) around: [Mm; 2],
 }
 
 impl Drawing {
     /// The size on paper with the title.
-    fn on_paper(&self, scale: Mm) -> [Mm; 2] {
+    pub(crate) fn on_paper(&self, scale: Mm) -> [Mm; 2] {
         [
             self.width / scale + self.around[0],
             self.height / scale + self.around[1] + TITLE,
@@ -586,20 +586,19 @@ fn projection(building: &BuildingPlan) -> Mm {
 }
 
 /// The size of a floor plan in the model with the elevation marks around it, at a scale.
-fn plan_size(building: &BuildingPlan, scale: Mm) -> [Mm; 2] {
-    let f = building.footprint;
-    let around = |mark| 2 * (projection(building) + (ELEVATION + mark) * scale);
+pub(crate) fn plan_size([width, depth]: [Mm; 2], projection: Mm, scale: Mm) -> [Mm; 2] {
+    let around = |mark| 2 * (projection + (ELEVATION + mark) * scale);
     let [beside, below] = MARK;
-    [f.width() + around(beside), f.depth() + around(below)]
+    [width + around(beside), depth + around(below)]
 }
 
 /// The scale of the floor plans of a building and the paper of its sheets: the smallest paper a
 /// plan fits at the largest scale.
-fn sheet_of(building: &BuildingPlan) -> (Mm, Paper) {
+pub(crate) fn sheet_of(footprint: [Mm; 2], projection: Mm) -> (Mm, Paper) {
     let (scale, paper) = SHEETS
         .into_iter()
         .find(|(scale, paper)| {
-            let [width, height] = plan_size(building, *scale);
+            let [width, height] = plan_size(footprint, projection, *scale);
             let [free, tall] = Paper::of(*paper).free();
             width / scale <= free && height / scale + TITLE <= tall
         })
@@ -610,11 +609,16 @@ fn sheet_of(building: &BuildingPlan) -> (Mm, Paper) {
 /// The scale of the floor plans of a building.
 #[must_use]
 pub fn plan_scale(building: &BuildingPlan) -> Mm {
-    sheet_of(building).0
+    building_sheet(building).0
+}
+
+fn building_sheet(building: &BuildingPlan) -> (Mm, Paper) {
+    let f = building.footprint;
+    sheet_of([f.width(), f.depth()], projection(building))
 }
 
 /// The largest scale at which there are two drawings or more on a sheet.
-fn scale_for(drawings: &[Drawing], paper: Paper) -> Mm {
+pub(crate) fn scale_for(drawings: &[Drawing], paper: Paper) -> Mm {
     SCALES
         .into_iter()
         .find(|scale| {
@@ -629,7 +633,7 @@ fn scale_for(drawings: &[Drawing], paper: Paper) -> Mm {
 /// Puts drawings of these sizes on sheets in rows from the top, each row in the middle of the
 /// sheet and the rows of a sheet in the middle of its height: the sheet, counted from zero, and
 /// the left and top of each; `None` when one is larger than a sheet.
-fn arrange(sizes: &[[Mm; 2]], paper: Paper) -> Option<Vec<(usize, [Mm; 2])>> {
+pub(crate) fn arrange(sizes: &[[Mm; 2]], paper: Paper) -> Option<Vec<(usize, [Mm; 2])>> {
     let [free, tall] = paper.free();
     // The rows as sheet, top, first and one past the last drawing, width and height.
     let mut rows: Vec<(usize, Mm, usize, usize, Mm, Mm)> = Vec::new();
@@ -686,8 +690,8 @@ fn sheets(
         RoofKind::Flat => 1000,
     };
     let tall = height(building) + rise + 500;
-    let (plan_scale, paper) = sheet_of(building);
-    let [width, depth] = plan_size(building, plan_scale);
+    let (plan_scale, paper) = building_sheet(building);
+    let [width, depth] = plan_size([f.width(), f.depth()], projection(building), plan_scale);
     // The storeys and the roof.
     let plans: Vec<Drawing> = (0..=building.storeys.len())
         .map(|k| Drawing {
@@ -784,7 +788,7 @@ fn sheets(
 }
 
 /// Puts drawings of one scale on as few sheets as they need, numbered from `first`.
-fn place(
+pub(crate) fn place(
     out: &mut Vec<Step>,
     prefix: &str,
     (first, scale, paper): (usize, Mm, Paper),
@@ -878,6 +882,17 @@ fn schedules(out: &mut Vec<Step>, plan: &Plan, built: &[Step]) {
         let rows = Mm::try_from(rows).unwrap_or(0) + 1;
         lists.push((category, title, rows, characters * 8 / 5 + 12));
     }
+    schedule_sheets(out, &lists, t("Schedules", "Listeler"), 601);
+}
+
+/// Makes the schedules of `lists` (category, title, rows with the total, width in millimetres) and
+/// puts them side by side on sheets numbered from `first`.
+pub(crate) fn schedule_sheets(
+    out: &mut Vec<Step>,
+    lists: &[(&str, &str, Mm, Mm)],
+    name: &str,
+    first: usize,
+) {
     let on = |paper: Paper| {
         let [free, tall] = paper.free();
         // A row is 5 mm high, and the name and the header of a table take 12.
@@ -895,14 +910,14 @@ fn schedules(out: &mut Vec<Step>, plan: &Plan, built: &[Step]) {
         .unwrap_or_else(|| (Paper::of(3), on(Paper::of(3))));
     let tall = paper.free()[1];
     let mut made = None;
-    for ((category, title, ..), (n, [left, top])) in lists.into_iter().zip(places) {
-        let sheet = format!("A-{}", 601 + n);
+    for (&(category, title, ..), (n, [left, top])) in lists.iter().zip(places) {
+        let sheet = format!("A-{}", first + n);
         if made != Some(n) {
             made = Some(n);
             out.push(
                 Step::new(
                     "archbuilder.sheet.create",
-                    json!({"number": sheet, "name": t("Schedules", "Listeler"), "paper": paper.name}),
+                    json!({"number": sheet, "name": name, "paper": paper.name}),
                 )
                 .bind(format!("sheet.{sheet}"), "sheet"),
             );

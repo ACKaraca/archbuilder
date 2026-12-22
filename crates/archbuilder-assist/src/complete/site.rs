@@ -1,14 +1,974 @@
 //! Plot, terrain, access, parking and planting around the buildings.
+//!
+//! The layout is worked out in a frame whose street is at low `v`; [`Frame`] turns it to the
+//! side of the world that most entrances face. What the document has is kept: the property line is
+//! the plot, and terrain, pads, paving, parking bays and trees are only added where they lack.
 
-use arc_base::Result;
+use std::collections::BTreeSet;
+
+use arc_base::{ObjectId, Result};
+use arc_doc::Snapshot;
+use archbuilder_model::element_type::{self, TypeKind};
+use archbuilder_model::family::library;
+use archbuilder_model::family::loaded::{self, Component};
+use archbuilder_model::insert::Insert;
+use archbuilder_model::wall::Wall;
+use archbuilder_model::{floor::Floor, room, spatial, topo, types};
+use serde_json::{Value, json};
 
 use super::{Completion, Scene};
+use crate::plan::{Finding, Severity};
+use crate::steps::{Step, reference};
+
+/// Bay width, accessible bay width and bay depth, the aisle, and the width of the driveway.
+const BAY: f64 = 2.5;
+const BAY_ACCESSIBLE: f64 = 3.6;
+const BAY_DEPTH: f64 = 5.0;
+const AISLE: f64 = 6.0;
+const DRIVE: f64 = 5.5;
+/// Two rows of bays and the aisle between them.
+const MODULE: f64 = 2.0 * BAY_DEPTH + AISLE;
+/// The width of a path to an entrance.
+const PATH: f64 = 1.6;
+/// How far the ground lies under the ground floor, and the pads under the buildings.
+const GROUND: f64 = 0.02;
+const PAD_DEPTH: f64 = 0.3;
+/// The fall of the ground behind the last paved place.
+const FALL: f64 = 0.015;
+/// The most trees and shrubs.
+const MAX_PLANTS: usize = 120;
+
+/// A rectangle in plan, in meters.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(super) struct Rect {
+    pub x0: f64,
+    pub y0: f64,
+    pub x1: f64,
+    pub y1: f64,
+}
+
+impl Rect {
+    pub(super) fn of(points: impl IntoIterator<Item = [f64; 2]>) -> Option<Self> {
+        points.into_iter().fold(None, |r, [x, y]| {
+            let p = Self {
+                x0: x,
+                y0: y,
+                x1: x,
+                y1: y,
+            };
+            Some(r.map_or(p, |r: Self| r.union(p)))
+        })
+    }
+
+    pub(super) fn union(self, o: Self) -> Self {
+        Self {
+            x0: self.x0.min(o.x0),
+            y0: self.y0.min(o.y0),
+            x1: self.x1.max(o.x1),
+            y1: self.y1.max(o.y1),
+        }
+    }
+
+    pub(super) fn grown(self, by: f64) -> Self {
+        Self {
+            x0: self.x0 - by,
+            y0: self.y0 - by,
+            x1: self.x1 + by,
+            y1: self.y1 + by,
+        }
+    }
+
+    pub(super) fn overlaps(self, o: Self) -> bool {
+        self.x0 < o.x1 - 1e-6
+            && o.x0 < self.x1 - 1e-6
+            && self.y0 < o.y1 - 1e-6
+            && o.y0 < self.y1 - 1e-6
+    }
+
+    fn holds(self, o: Self) -> bool {
+        self.x0 <= o.x0 + 1e-6
+            && self.y0 <= o.y0 + 1e-6
+            && self.x1 >= o.x1 - 1e-6
+            && self.y1 >= o.y1 - 1e-6
+    }
+
+    pub(super) fn contains(self, p: [f64; 2]) -> bool {
+        p[0] >= self.x0 && p[0] <= self.x1 && p[1] >= self.y0 && p[1] <= self.y1
+    }
+
+    pub(super) fn middle(self) -> [f64; 2] {
+        [
+            f64::midpoint(self.x0, self.x1),
+            f64::midpoint(self.y0, self.y1),
+        ]
+    }
+
+    pub(super) fn width(self) -> f64 {
+        self.x1 - self.x0
+    }
+
+    pub(super) fn depth(self) -> f64 {
+        self.y1 - self.y0
+    }
+
+    pub(super) fn corners(self) -> [[f64; 2]; 4] {
+        [
+            [self.x0, self.y0],
+            [self.x1, self.y0],
+            [self.x1, self.y1],
+            [self.x0, self.y1],
+        ]
+    }
+}
+
+/// The turn between the world and the layout: quarter turns counterclockwise from the layout.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct Frame(u8);
+
+impl Frame {
+    /// The frame whose street lies toward `out`, a direction of the world.
+    fn facing(out: [f64; 2]) -> Self {
+        if out[0].abs() > out[1].abs() {
+            Self(if out[0] > 0.0 { 1 } else { 3 })
+        } else {
+            Self(if out[1] > 0.0 { 2 } else { 0 })
+        }
+    }
+
+    fn world(self, [u, v]: [f64; 2]) -> [f64; 2] {
+        match self.0 {
+            1 => [-v, u],
+            2 => [-u, -v],
+            3 => [v, -u],
+            _ => [u, v],
+        }
+    }
+
+    fn local(self, p: [f64; 2]) -> [f64; 2] {
+        Self((4 - self.0) % 4).world(p)
+    }
+
+    fn turned(r: Rect, turn: impl Fn([f64; 2]) -> [f64; 2]) -> Rect {
+        let (a, b) = (turn([r.x0, r.y0]), turn([r.x1, r.y1]));
+        Rect {
+            x0: a[0].min(b[0]),
+            y0: a[1].min(b[1]),
+            x1: a[0].max(b[0]),
+            y1: a[1].max(b[1]),
+        }
+    }
+
+    fn world_rect(self, r: Rect) -> Rect {
+        Self::turned(r, |p| self.world(p))
+    }
+
+    fn local_rect(self, r: Rect) -> Rect {
+        Self::turned(r, |p| self.local(p))
+    }
+}
+
+/// The walls of a storey.
+pub(super) fn walls_of(snapshot: &Snapshot, storey: ObjectId) -> Vec<(ObjectId, Wall)> {
+    spatial::walls(snapshot, storey)
+        .iter()
+        .filter_map(|o| Some((o.id, Wall::of(snapshot, o)?)))
+        .collect()
+}
+
+/// The box around walls.
+pub(super) fn around(walls: &[(ObjectId, Wall)]) -> Option<Rect> {
+    walls
+        .iter()
+        .filter_map(|(_, w)| Rect::of(w.plain_footprint()))
+        .reduce(Rect::union)
+}
+
+/// The box around the walls of a building.
+pub(super) fn footprint(snapshot: &Snapshot, building: ObjectId) -> Option<Rect> {
+    spatial::storeys(snapshot, building)
+        .iter()
+        .filter_map(|s| around(&walls_of(snapshot, s.storey.id)))
+        .reduce(Rect::union)
+}
+
+/// The direction away from the building when `wall` is an outer wall of the storey: a ray from
+/// its middle to that side meets no other wall.
+pub(super) fn outward(walls: &[(ObjectId, Wall)], id: ObjectId, wall: &Wall) -> Option<[f64; 2]> {
+    let d = [wall.end[0] - wall.start[0], wall.end[1] - wall.start[1]];
+    let length = d[0].hypot(d[1]);
+    if length < 1e-6 {
+        return None;
+    }
+    let m = [
+        f64::midpoint(wall.start[0], wall.end[0]),
+        f64::midpoint(wall.start[1], wall.end[1]),
+    ];
+    let n = [d[1] / length, -d[0] / length];
+    [n, [-n[0], -n[1]]].into_iter().find(|r| {
+        !walls.iter().any(|(other, o)| {
+            let e = [o.end[0] - o.start[0], o.end[1] - o.start[1]];
+            let cross = r[0] * e[1] - r[1] * e[0];
+            if *other == id || cross.abs() < 1e-9 {
+                return false;
+            }
+            let a = [o.start[0] - m[0], o.start[1] - m[1]];
+            let along = (a[0] * e[1] - a[1] * e[0]) / cross;
+            let on = (a[0] * r[1] - a[1] * r[0]) / cross;
+            along > 1e-3 && (-1e-3..=1.0 + 1e-3).contains(&on)
+        })
+    })
+}
+
+/// A door in an outer wall of the lowest storey: its middle on the outer face and the way out.
+struct Entrance {
+    at: [f64; 2],
+    out: [f64; 2],
+}
+
+/// The names of rooms an entrance opens into.
+const LOBBIES: [&str; 8] = [
+    "hall", "lobby", "entrance", "corridor", "hol", "giriş", "koridor", "lobi",
+];
+
+fn entrances(snapshot: &Snapshot, building: ObjectId) -> Vec<Entrance> {
+    let storeys = spatial::storeys(snapshot, building);
+    let Some(ground) = storeys.first() else {
+        return Vec::new();
+    };
+    let walls = walls_of(snapshot, ground.storey.id);
+    let rooms = room::of_storey(snapshot, ground.storey.id);
+    let mut all = Vec::new();
+    for (id, wall) in &walls {
+        let Some(out) = outward(&walls, *id, wall) else {
+            continue;
+        };
+        for door in spatial::children(snapshot, types::DOOR, *id) {
+            let Some(insert) = Insert::of(snapshot, &door) else {
+                continue;
+            };
+            let c = wall.point_at(insert.distance);
+            let half = wall.thickness / 2.0 + 0.05;
+            let at = [c[0] + out[0] * half, c[1] + out[1] * half];
+            let inside = [c[0] - out[0] * 0.6, c[1] - out[1] * 0.6];
+            let lobby = rooms.iter().any(|r| {
+                let name = r.room.name.to_lowercase();
+                LOBBIES.iter().any(|l| name.contains(l))
+                    && Rect::of(r.footprint.polygon.iter().copied())
+                        .is_some_and(|b| b.contains(inside))
+            });
+            all.push((lobby, Entrance { at, out }));
+        }
+    }
+    // Balcony and garden doors are not entrances when the building has a hall door.
+    let lobby = all.iter().any(|e| e.0);
+    all.into_iter()
+        .filter(|e| e.0 || !lobby)
+        .map(|e| e.1)
+        .collect()
+}
+
+fn count(n: usize) -> f64 {
+    f64::from(u32::try_from(n).unwrap_or(u32::MAX))
+}
+
+/// The number of parking spaces the rules ask of the buildings: by dwelling where there are
+/// bedrooms, else by gross area.
+fn parking_needed(scene: &Scene<'_>, buildings: &[ObjectId]) -> usize {
+    let snapshot = scene.snapshot;
+    let mut units = 0.0;
+    let mut area = 0.0;
+    for &b in buildings {
+        let mut homes = BTreeSet::new();
+        let mut residential = false;
+        let mut gross = 0.0;
+        for s in spatial::storeys(snapshot, b) {
+            let Some(r) = around(&walls_of(snapshot, s.storey.id)) else {
+                continue;
+            };
+            gross += r.width() * r.depth();
+            for entry in room::of_storey(snapshot, s.storey.id) {
+                let name = entry.room.name.to_lowercase();
+                residential |= name.contains("bedroom") || name.contains("yatak");
+                homes.extend(entry.room.department);
+            }
+        }
+        if residential {
+            units += count(homes.len().max(1));
+        } else {
+            area += gross;
+        }
+    }
+    let needed = units * scene.rules.num("parking.residential.per_unit")
+        + area / scene.rules.num("parking.office.per_area").max(1.0);
+    #[allow(
+        clippy::cast_possible_truncation,
+        clippy::cast_sign_loss,
+        reason = "clamped first"
+    )]
+    let whole = (needed - 1e-9).ceil().clamp(0.0, 2000.0) as usize;
+    whole
+}
+
+/// The family key of a component of the starter library.
+fn family_key(snapshot: &Snapshot, component: &Component) -> Option<&'static str> {
+    let family = loaded::family_types(snapshot)
+        .into_iter()
+        .find(|t| t.id == component.family_type)?
+        .family;
+    let id = loaded::families(snapshot)
+        .into_iter()
+        .find(|f| f.record == family)?
+        .family;
+    library::FAMILIES
+        .iter()
+        .find(|f| library::family_id(f.0) == id)
+        .map(|f| f.0)
+}
+
+/// The name of the paving's floor type.
+fn paving_name(turkish: bool) -> &'static str {
+    if turkish { "Kaplama" } else { "Paving" }
+}
+
+/// Whether `floor` is of a paving type.
+pub(super) fn is_paving(snapshot: &Snapshot, floor: &arc_doc::Object) -> bool {
+    let kind = match floor.values.get(types::floor::FLOOR_TYPE) {
+        Some(Some(arc_doc::Value::Reference(id))) => spatial::get(snapshot, *id),
+        _ => None,
+    };
+    kind.and_then(|t| types::text(&t.values, 0).map(str::to_owned))
+        .is_some_and(|n| n == paving_name(true) || n == paving_name(false))
+}
+
+/// A parking bay of the layout.
+#[derive(Debug, Clone, Copy)]
+struct Bay {
+    rect: Rect,
+    accessible: bool,
+    /// Its aisle is at the higher `v`.
+    up: bool,
+}
+
+/// What is laid out in the layout frame.
+struct Layout {
+    plot: Rect,
+    /// The buildings.
+    houses: Vec<Rect>,
+    /// What no bay may stand on: buildings, paths, bays and paving that are there.
+    taken: Vec<Rect>,
+    bays: Vec<Bay>,
+}
+
+impl Layout {
+    fn clear(&self, r: Rect, of: &[Rect]) -> bool {
+        self.plot.holds(r) && !of.iter().any(|o| o.overlaps(r))
+    }
+
+    /// The path from a door to the street: straight down, else along the building and down
+    /// beside it or another one.
+    fn path(&self, door: [f64; 2], out: [f64; 2]) -> Option<Vec<Rect>> {
+        let half = PATH / 2.0;
+        let step = [door[0] + out[0] * 1.2, door[1] + out[1] * 1.2];
+        let mut ways: Vec<f64> = vec![step[0]];
+        ways.extend(
+            self.houses
+                .iter()
+                .flat_map(|h| [h.x0 - half - 0.2, h.x1 + half + 0.2]),
+        );
+        ways.sort_by(|a, b| (a - step[0]).abs().total_cmp(&(b - step[0]).abs()));
+        let bar = |a: [f64; 2], b: [f64; 2]| Rect::of([a, b]).map(|r| r.grown(half));
+        let inner: Vec<Rect> = self.houses.iter().map(|h| h.grown(-0.05)).collect();
+        ways.into_iter().find_map(|u| {
+            let straight = (u - step[0]).abs() <= 1e-6;
+            let mut legs = Vec::new();
+            if !(straight && out[1] < -0.5) {
+                // Out of the door, no wider than the path.
+                let mut lead = Rect::of([door, step])?;
+                if out[0].abs() > out[1].abs() {
+                    (lead.y0, lead.y1) = (lead.y0 - half, lead.y1 + half);
+                } else {
+                    (lead.x0, lead.x1) = (lead.x0 - half, lead.x1 + half);
+                }
+                legs.push(lead);
+            }
+            if !straight {
+                legs.push(bar(step, [u, step[1]])?);
+            }
+            let from = if straight && out[1] < -0.5 {
+                door
+            } else {
+                [u, step[1]]
+            };
+            let down = Rect {
+                x0: u - half,
+                y0: self.plot.y0,
+                x1: u + half,
+                y1: from[1],
+            };
+            legs.push(down);
+            legs.iter().all(|l| self.clear(*l, &inner)).then_some(legs)
+        })
+    }
+
+    /// Lays bays in rows on both sides of aisles that the driveway reaches, the accessible ones
+    /// nearest to `near`. Returns the paving of the driveway and the aisles.
+    #[allow(clippy::too_many_lines, reason = "one pass over the rows")]
+    fn parking(&mut self, wanted: usize, accessible: usize, near: [f64; 2]) -> Vec<Rect> {
+        if wanted == 0 {
+            return Vec::new();
+        }
+        let p = self.plot;
+        let left = Rect {
+            x0: p.x0 + 0.5,
+            y0: p.y0,
+            x1: p.x0 + 0.5 + DRIVE,
+            y1: p.y0,
+        };
+        let right = Rect {
+            x0: p.x1 - 0.5 - DRIVE,
+            x1: p.x1 - 0.5,
+            ..left
+        };
+        let houses: Vec<Rect> = self.houses.iter().map(|h| h.grown(0.5)).collect();
+        let mut best: (Vec<Bay>, Vec<Rect>) = (Vec::new(), Vec::new());
+        for (side, from_left) in [(left, true), (right, false)] {
+            let (lo, hi) = if from_left {
+                (side.x1, p.x1 - 0.5)
+            } else {
+                (p.x0 + 0.5, side.x0)
+            };
+            // The rows the driveway reaches: where its bays stand, its aisle, and which side.
+            let mut rows: Vec<(f64, f64, bool)> = Vec::new();
+            let mut v = p.y0 + 1.0;
+            while v + BAY_DEPTH + AISLE <= p.y1 {
+                let aisle = v + BAY_DEPTH;
+                let way = Rect {
+                    y1: aisle + AISLE,
+                    ..side
+                };
+                if !self.clear(way, &houses) {
+                    break;
+                }
+                rows.push((v, aisle, true));
+                rows.push((aisle + AISLE, aisle, false));
+                v += MODULE;
+            }
+            rows.sort_by(|a, b| (a.0 - near[1]).abs().total_cmp(&(b.0 - near[1]).abs()));
+            let mut bays: Vec<Bay> = Vec::new();
+            // The aisles that are used and how far along each.
+            let mut aisles: Vec<(f64, f64)> = Vec::new();
+            for n in 0..wanted {
+                let special = n < accessible;
+                let width = if special { BAY_ACCESSIBLE } else { BAY };
+                let spot = rows.iter().find_map(|&(v, aisle, up)| {
+                    // From the driveway outward.
+                    let mut off = 0.0;
+                    while off + width <= hi - lo + 1e-6 {
+                        let x0 = if from_left {
+                            lo + off
+                        } else {
+                            hi - off - width
+                        };
+                        let rect = Rect {
+                            x0,
+                            y0: v,
+                            x1: x0 + width,
+                            y1: v + BAY_DEPTH,
+                        };
+                        let way = Rect {
+                            x0: if from_left { lo } else { rect.x0 },
+                            y0: aisle,
+                            x1: if from_left { rect.x1 } else { hi },
+                            y1: aisle + AISLE,
+                        };
+                        if self.clear(rect, &self.taken)
+                            && self.clear(way, &houses)
+                            && !bays.iter().any(|b| b.rect.overlaps(rect))
+                        {
+                            return Some((rect, aisle, up));
+                        }
+                        off += 0.1;
+                    }
+                    None
+                });
+                let Some((rect, aisle, up)) = spot else {
+                    break;
+                };
+                bays.push(Bay {
+                    rect,
+                    accessible: special,
+                    up,
+                });
+                let reach = if from_left { rect.x1 } else { rect.x0 };
+                match aisles.iter_mut().find(|a| (a.0 - aisle).abs() < 1e-6) {
+                    Some(a) if from_left => a.1 = a.1.max(reach),
+                    Some(a) => a.1 = a.1.min(reach),
+                    None => aisles.push((aisle, reach)),
+                }
+            }
+            if bays.len() > best.0.len() {
+                let top = aisles.iter().map(|a| a.0 + AISLE).fold(p.y0, f64::max);
+                let mut paved = vec![Rect { y1: top, ..side }];
+                paved.extend(aisles.iter().map(|&(aisle, reach)| Rect {
+                    x0: if from_left { side.x1 } else { reach },
+                    y0: aisle,
+                    x1: if from_left { reach } else { side.x0 },
+                    y1: aisle + AISLE,
+                }));
+                best = (bays, paved);
+            }
+            if best.0.len() == wanted {
+                break;
+            }
+        }
+        self.bays = best.0;
+        best.1
+    }
+}
+
+/// The depth of ground in front of the buildings that the rows of bays take on a plot `width` wide.
+fn front_depth(wanted: usize, width: f64) -> f64 {
+    let in_row = ((width - DRIVE - 1.0) / (BAY + 0.1)).floor().max(1.0);
+    let rows = (count(wanted) / in_row).ceil();
+    let full = (rows / 2.0).floor();
+    let rest = if rows % 2.0 > 0.5 {
+        BAY_DEPTH + AISLE
+    } else {
+        0.0
+    };
+    3.0 + full * MODULE + rest
+}
 
 /// The commands of this part.
 ///
 /// # Errors
 /// The errors of reading the document.
 #[allow(clippy::unnecessary_wraps, reason = "every part has the same form")]
-pub fn complete(_scene: &Scene<'_>) -> Result<Completion> {
-    Ok(Completion::default())
+#[allow(clippy::too_many_lines, reason = "one stretch per thing of the site")]
+#[allow(
+    clippy::cognitive_complexity,
+    reason = "one block per part of the site, in order"
+)]
+pub fn complete(scene: &Scene<'_>) -> Result<Completion> {
+    let snapshot = scene.snapshot;
+    // Every building is in the way, not only those that are completed.
+    let all: Vec<ObjectId> = spatial::buildings(snapshot).iter().map(|b| b.id).collect();
+    let prints: Vec<(ObjectId, Rect)> = all
+        .iter()
+        .filter_map(|&b| Some((b, footprint(snapshot, b)?)))
+        .collect();
+    let Some(union) = prints.iter().map(|p| p.1).reduce(Rect::union) else {
+        return Ok(Completion::default());
+    };
+    let Some(ground) = prints
+        .first()
+        .and_then(|p| spatial::storeys(snapshot, p.0).into_iter().next())
+    else {
+        return Ok(Completion::default());
+    };
+    let level = ground.elevation();
+    let doors: Vec<(ObjectId, Entrance)> = all
+        .iter()
+        .flat_map(|&b| entrances(snapshot, b).into_iter().map(move |e| (b, e)))
+        .collect();
+    let sum = doors
+        .iter()
+        .fold([0.0, 0.0], |s, (_, e)| [s[0] + e.out[0], s[1] + e.out[1]]);
+    // The street is where most doors look; a balanced count takes the first door's side.
+    let side = if sum[0].hypot(sum[1]) > 0.5 {
+        sum
+    } else {
+        doors.first().map_or([0.0, -1.0], |d| d.1.out)
+    };
+    let frame = Frame::facing(side);
+    let needed = parking_needed(scene, &all);
+    let local = frame.local_rect(union);
+    let houses: Vec<Rect> = prints.iter().map(|p| frame.local_rect(p.1)).collect();
+
+    let lines = spatial::objects(snapshot, types::PROPERTY_LINE);
+    let drawn = lines
+        .iter()
+        .filter_map(|o| topo::line_points(&o.values))
+        .filter_map(Rect::of)
+        .reduce(Rect::union);
+    let plot = if let Some(plot) = drawn {
+        frame.local_rect(plot)
+    } else {
+        let beside = scene.rules.num("setback.side").max(3.0);
+        let behind = scene.rules.num("setback.rear").max(3.0);
+        let least = DRIVE + 2.0 + (BAY + 0.1) * count(needed.min(8));
+        let size = scene.site.map(|[w, d]| {
+            if frame.0.is_multiple_of(2) {
+                [w, d]
+            } else {
+                [d, w]
+            }
+        });
+        let width = size.map_or_else(|| (local.width() + 2.0 * beside).max(least), |s| s[0]);
+        let front = scene
+            .rules
+            .num("setback.front")
+            .max(front_depth(needed, width));
+        let depth = size.map_or_else(|| front + local.depth() + behind, |s| s[1]);
+        // What a given depth leaves goes to the front first, for the bays.
+        let spare = depth - local.depth();
+        let front = front.min((spare - behind).max(spare / 2.0));
+        let x0 = local.middle()[0] - width / 2.0;
+        let y0 = local.y0 - front;
+        Rect {
+            x0,
+            y0,
+            x1: x0 + width,
+            y1: y0 + depth,
+        }
+    };
+
+    let mut out = Vec::new();
+    let mut findings = Vec::new();
+    let mut finding = |rule: &str, value: f64, limit: f64| {
+        findings.push(Finding {
+            rule: rule.to_owned(),
+            severity: Severity::Warning,
+            value,
+            limit,
+            building: 0,
+            storey: 0,
+            cell: None,
+            room: None,
+            verified: false,
+        });
+    };
+    if !plot.holds(local) {
+        finding(
+            "site.plot_area",
+            plot.width() * plot.depth(),
+            local.width() * local.depth(),
+        );
+    }
+    let world = |r: Rect| frame.world_rect(r).corners();
+    if lines.is_empty() {
+        out.push(
+            Step::new(
+                "archbuilder.property_line.create",
+                json!({"points": world(plot)}),
+            )
+            .optional(),
+        );
+    }
+
+    // What stands on the ground already.
+    let paving: Vec<Rect> = all
+        .iter()
+        .filter_map(|&b| Some(spatial::storeys(snapshot, b).first()?.storey.id))
+        .flat_map(|s| spatial::children(snapshot, types::FLOOR, s))
+        .filter(|f| is_paving(snapshot, f))
+        .filter_map(|f| Floor::from_values(&f.values)?.boundary_in(snapshot))
+        .filter_map(|b| Rect::of(b.loops.into_iter().flatten()))
+        .map(|r| frame.local_rect(r))
+        .collect();
+    let mut bays_there = Vec::new();
+    let mut plants_there = false;
+    for object in spatial::objects(snapshot, types::COMPONENT) {
+        let Some(c) = Component::of(&object) else {
+            continue;
+        };
+        match family_key(snapshot, &c) {
+            Some(key @ ("parking_bay" | "parking_bay_accessible")) => {
+                let width = if key == "parking_bay" {
+                    BAY
+                } else {
+                    BAY_ACCESSIBLE
+                };
+                let (sin, cos) = c.rotation.sin_cos();
+                let corner = |x: f64, y: f64| {
+                    frame.local([
+                        c.origin[0] + x * cos - y * sin,
+                        c.origin[1] + x * sin + y * cos,
+                    ])
+                };
+                bays_there.extend(Rect::of([corner(0.0, 0.0), corner(width, BAY_DEPTH)]));
+            }
+            Some("tree_broadleaf" | "tree_conifer" | "shrub") => plants_there = true,
+            _ => {}
+        }
+    }
+
+    let mut layout = Layout {
+        plot,
+        houses: houses.clone(),
+        taken: houses.iter().map(|h| h.grown(1.0)).collect(),
+        bays: Vec::new(),
+    };
+    layout.taken.extend(bays_there.iter().copied());
+    layout.taken.extend(paving.iter().copied());
+    let mut paths = Vec::new();
+    for (i, (building, door)) in doors.iter().enumerate() {
+        if !scene.buildings.is_empty() && !scene.buildings.contains(building) {
+            continue;
+        }
+        let (at, turned) = (frame.local(door.at), frame.local(door.out));
+        let just_out = [at[0] + turned[0] * 0.4, at[1] + turned[1] * 0.4];
+        if paving.iter().any(|p| p.contains(just_out)) {
+            continue;
+        }
+        match layout.path(at, turned) {
+            Some(legs) => paths.extend(legs),
+            None => finding("site.entrance_path", count(i), 0.0),
+        }
+    }
+    layout.taken.extend(paths.iter().copied());
+    let lacking = needed.saturating_sub(bays_there.len());
+    let accessible = if bays_there.is_empty() && lacking >= 5 {
+        1 + (lacking - 1) / 25
+    } else {
+        0
+    };
+    let near = doors
+        .iter()
+        .map(|d| frame.local(d.1.at))
+        .min_by(|a, b| a[1].total_cmp(&b[1]))
+        .unwrap_or_else(|| [local.middle()[0], local.y0]);
+    let mut paved = layout.parking(lacking, accessible, near);
+    if layout.bays.len() < lacking {
+        finding(
+            "site.parking_spaces",
+            count(bays_there.len() + layout.bays.len()),
+            count(needed),
+        );
+    }
+    paved.extend(paths);
+
+    // The ground: level up to the last paved place, falling behind it.
+    if spatial::objects(snapshot, types::TERRAIN).is_empty() {
+        let flat = paved
+            .iter()
+            .chain(&layout.taken)
+            .map(|r| r.y1)
+            .fold(local.y1, f64::max);
+        let flat = (flat + 1.0).min(plot.y1);
+        let ground = level - GROUND;
+        let at = |u: f64, v: f64, z: f64| {
+            let [x, y] = frame.world([u, v]);
+            json!([x, y, z])
+        };
+        let mut points = vec![
+            at(plot.x0, plot.y0, ground),
+            at(plot.x1, plot.y0, ground),
+            at(plot.x0, flat, ground),
+            at(plot.x1, flat, ground),
+        ];
+        if plot.y1 - flat > 0.5 {
+            let low = ground - FALL * (plot.y1 - flat);
+            points.push(at(plot.x0, plot.y1, low));
+            points.push(at(plot.x1, plot.y1, low));
+        }
+        let grass = if scene.turkish { "Çim" } else { "Grass" };
+        out.extend(material(snapshot, grass, "earth", "#b9c9a3"));
+        out.push(
+            Step::new(
+                "archbuilder.terrain.create",
+                json!({"points": points, "material": grass, "interval": 0.25}),
+            )
+            .optional(),
+        );
+    }
+    let pads = spatial::objects(snapshot, types::PAD);
+    for (id, print) in &prints {
+        let flat = pads.iter().any(|p| {
+            Rect::of(topo::plan_points(types::PAD, p)).is_some_and(|r| r.contains(print.middle()))
+        });
+        let wanted = scene.buildings.is_empty() || scene.buildings.contains(id);
+        if wanted && !flat {
+            out.push(
+                Step::new(
+                    "archbuilder.pad.create",
+                    json!({"points": print.corners(), "elevation": level - PAD_DEPTH}),
+                )
+                .optional(),
+            );
+        }
+    }
+
+    let storey = ground.storey.id.to_string();
+    if !paved.is_empty() {
+        out.extend(paving_type(snapshot, scene.turkish));
+        for r in &paved {
+            out.push(
+                Step::new(
+                    "archbuilder.floor.create",
+                    json!({
+                        "storey": storey,
+                        "points": world(*r),
+                        "type": paving_name(scene.turkish),
+                        "offset": -GROUND,
+                    }),
+                )
+                .optional(),
+            );
+        }
+    }
+
+    // Trees along the back and the sides, shrubs along the street.
+    let mut trees = Vec::new();
+    let mut shrubs = Vec::new();
+    if !plants_there {
+        let mut blocked: Vec<Rect> = layout.taken.iter().chain(&paved).copied().collect();
+        blocked.extend(layout.bays.iter().map(|b| b.rect));
+        let free = |p: [f64; 2], room: f64| {
+            let r = Rect::of([p]).map(|r| r.grown(room));
+            r.is_some_and(|r| plot.holds(r) && !blocked.iter().any(|b| b.overlaps(r)))
+        };
+        let steps = |from: f64, to: f64, every: f64| {
+            std::iter::successors(Some(from), move |v| Some(v + every))
+                .take_while(move |v| *v <= to)
+        };
+        for u in steps(plot.x0 + 1.6, plot.x1 - 1.6, 6.0) {
+            trees.push([u, plot.y1 - 1.6]);
+        }
+        for v in steps(plot.y0 + 4.0, plot.y1 - 7.0, 7.0) {
+            trees.extend([[plot.x0 + 1.6, v], [plot.x1 - 1.6, v]]);
+        }
+        trees.retain(|p| free(*p, 1.4));
+        shrubs.extend(
+            steps(plot.x0 + 1.0, plot.x1 - 1.0, 1.6)
+                .map(|u| [u, plot.y0 + 0.6])
+                .filter(|p| free(*p, 0.5)),
+        );
+        trees.truncate(MAX_PLANTS);
+        shrubs.truncate(MAX_PLANTS - trees.len());
+    }
+
+    let mut places: Vec<(&str, [f64; 2], f64)> = Vec::new();
+    let turn = f64::from(frame.0) * std::f64::consts::FRAC_PI_2;
+    for &Bay {
+        rect: r,
+        accessible,
+        up,
+    } in &layout.bays
+    {
+        let key = if accessible {
+            "parking_bay_accessible"
+        } else {
+            "parking_bay"
+        };
+        // The closed end of a bay is away from the aisle.
+        let (corner, angle) = if up {
+            ([r.x1, r.y1], turn + std::f64::consts::PI)
+        } else {
+            ([r.x0, r.y0], turn)
+        };
+        places.push((key, frame.world(corner), angle));
+    }
+    for (key, list, size) in [("tree_broadleaf", &trees, 3.0), ("shrub", &shrubs, 0.9)] {
+        for &[u, v] in list {
+            let p = frame.world([u, v]);
+            places.push((key, [p[0] - size / 2.0, p[1] - size / 2.0], 0.0));
+        }
+    }
+    out.extend(components(&storey, &places));
+
+    let size = frame.world_rect(plot);
+    Ok(Completion {
+        steps: out,
+        report: json!({
+            "plot_m": [size.width(), size.depth()],
+            "parking_needed": needed,
+            "parking_added": layout.bays.len(),
+            "parking_accessible_added": layout.bays.iter().filter(|b| b.accessible).count(),
+            "entrances": doors.len(),
+            "trees_added": trees.len(),
+            "shrubs_added": shrubs.len(),
+        }),
+        findings,
+    })
+}
+
+/// The steps that place the library families `places` names, each at its point and turn.
+fn components(storey: &str, places: &[(&str, [f64; 2], f64)]) -> Vec<Step> {
+    let families: BTreeSet<&str> = places.iter().map(|p| p.0).collect();
+    if families.is_empty() {
+        return Vec::new();
+    }
+    // The result lists the families in the order of the library.
+    let load = library::FAMILIES
+        .iter()
+        .filter(|f| families.contains(f.0))
+        .enumerate()
+        .fold(
+            Step::new(
+                "archbuilder.family.load_library",
+                json!({ "families": families }),
+            )
+            .optional(),
+            |step, (i, f)| step.bind(format!("site.{}", f.0), &format!("families/{i}/types/0/id")),
+        );
+    let mut out = vec![load];
+    out.extend(places.iter().map(|&(key, point, rotation)| {
+        let params: Value = json!({
+            "storey": storey,
+            "type": reference(format!("site.{key}")),
+            "point": point,
+            "rotation": rotation,
+            "offset": -GROUND,
+        });
+        Step::new("archbuilder.component.place", params).optional()
+    }));
+    out
+}
+
+/// The step that makes a material the document lacks.
+fn material(snapshot: &Snapshot, name: &str, class: &str, color: &str) -> Option<Step> {
+    spatial::objects(snapshot, types::MATERIAL)
+        .iter()
+        .all(|m| types::text(&m.values, 0) != Some(name))
+        .then(|| {
+            Step::new(
+                "archbuilder.material.create",
+                json!({"name": name, "class": class, "color": color}),
+            )
+            .optional()
+        })
+}
+
+/// The steps that make the floor type of the paving when the document has none.
+fn paving_type(snapshot: &Snapshot, turkish: bool) -> Vec<Step> {
+    let name = paving_name(turkish);
+    let floors = element_type::of_kind(snapshot, TypeKind::Floor);
+    if floors
+        .iter()
+        .any(|t| types::text(&t.values, 0) == Some(name))
+    {
+        return Vec::new();
+    }
+    let Some(base) = floors.first() else {
+        return Vec::new();
+    };
+    let material_name = if turkish {
+        "Beton parke"
+    } else {
+        "Concrete paving"
+    };
+    let mut out: Vec<Step> = material(snapshot, material_name, "concrete", "#a8a69f")
+        .into_iter()
+        .collect();
+    out.push(
+        Step::new(
+            "archbuilder.type.duplicate",
+            json!({"type": base.id.to_string(), "name": name}),
+        )
+        .bind("site.paving", "type")
+        .optional(),
+    );
+    out.push(
+        Step::new(
+            "archbuilder.type.set",
+            json!({
+                "type": reference("site.paving"),
+                "layers": [{"function": "finish", "material": material_name, "thickness": 0.1}],
+                "core": [0, 1],
+            }),
+        )
+        .optional(),
+    );
+    out
 }

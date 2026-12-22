@@ -238,6 +238,9 @@ enum Pass {
     Notes,
 }
 
+/// The view setting that makes a plan view a site plan.
+pub const SITE_VIEW: &str = "site";
+
 struct PlanSource<'a> {
     snapshot: &'a Snapshot,
     storey: ObjectId,
@@ -291,8 +294,56 @@ impl PlanSource<'_> {
         }
         let mut out = self.ids();
         if self.pass != Pass::Notes {
+            // A site plan is made as a callout and is not marked on the plan it came from.
             let callouts = crate::crop::children(self.snapshot, view, false);
-            out.extend(callouts.iter().map(|v| v.id));
+            out.extend(
+                callouts
+                    .iter()
+                    .filter(|v| {
+                        crate::view_settings::of_view(self.snapshot, v.id, SITE_VIEW).is_none()
+                    })
+                    .map(|v| v.id),
+            );
+        }
+        out
+    }
+
+    /// What a site plan draws, from above: the site, the roofs, and what stands on the lowest
+    /// storey of each building. A building without a roof shows its walls.
+    fn site_ids(&self) -> Vec<ObjectId> {
+        let s = self.snapshot;
+        if self.pass == Pass::Notes {
+            return Vec::new();
+        }
+        let mut out = Vec::new();
+        for building in spatial::buildings(s) {
+            let storeys = spatial::storeys(s, building.id);
+            let of = |key| {
+                storeys
+                    .iter()
+                    .flat_map(move |l| spatial::children(s, key, l.storey.id))
+                    .map(|o| o.id)
+            };
+            if let Some(ground) = storeys.first() {
+                let id = ground.storey.id;
+                if self.pass == Pass::Floors {
+                    out.extend(spatial::children(s, FLOOR, id).iter().map(|o| o.id));
+                    continue;
+                }
+                out.extend(spatial::children(s, COMPONENT, id).iter().map(|o| o.id));
+            }
+            if self.pass != Pass::Floors {
+                let roofs: Vec<_> = of(ROOF).collect();
+                if roofs.is_empty() {
+                    out.extend(of(WALL));
+                }
+                out.extend(roofs);
+            }
+        }
+        if self.pass != Pass::Floors {
+            for key in [TERRAIN, PAD, PROPERTY_LINE] {
+                out.extend(spatial::objects(s, key).iter().map(|o| o.id));
+            }
         }
         out
     }
@@ -300,6 +351,12 @@ impl PlanSource<'_> {
     #[allow(clippy::too_many_lines, reason = "one line per kind of record")]
     fn ids(&self) -> Vec<ObjectId> {
         let s = self.snapshot;
+        if self
+            .view
+            .is_some_and(|v| crate::view_settings::of_view(s, v, SITE_VIEW).is_some())
+        {
+            return self.site_ids();
+        }
         let mut out: Vec<ObjectId> = Vec::new();
         if self.pass == Pass::Notes {
             if self.scheme.is_some() {
@@ -366,11 +423,14 @@ impl PlanSource<'_> {
         for key in crate::structural::KINDS {
             out.extend(own(key).iter().map(|o| o.id));
         }
+        // What reaches up from other storeys is of this building, not of one beside it.
+        let building = |storey: ObjectId| spatial::get(s, storey).and_then(|o| o.header.owner);
+        let ours = |o: &Object| o.header.owner.and_then(building) == building(self.storey);
         // Columns of the storeys below that reach past this level.
         out.extend(
             spatial::objects(s, crate::types::COLUMN)
                 .iter()
-                .filter(|o| o.header.owner != Some(self.storey))
+                .filter(|o| o.header.owner != Some(self.storey) && ours(o))
                 .filter(|o| {
                     crate::structural::body(s, o)
                         .is_some_and(|b| crate::opening::passes_level(b.z, self.level))
@@ -381,7 +441,7 @@ impl PlanSource<'_> {
             out.extend(
                 spatial::objects(s, STAIR)
                     .iter()
-                    .filter(|o| o.header.owner != Some(self.storey))
+                    .filter(|o| o.header.owner != Some(self.storey) && ours(o))
                     .filter(|o| {
                         crate::stair::Placed::of(s, o).is_some_and(|p| p.top_level == Some(level))
                     })
@@ -407,8 +467,9 @@ impl PlanSource<'_> {
                 .iter()
                 .filter(|o| {
                     o.header.owner == Some(self.storey)
-                        || crate::opening::shaft_span(s, o)
-                            .is_some_and(|sp| crate::opening::passes_level(sp.z, self.level))
+                        || ours(o)
+                            && crate::opening::shaft_span(s, o)
+                                .is_some_and(|sp| crate::opening::passes_level(sp.z, self.level))
                 })
                 .map(|o| o.id),
         );
@@ -418,8 +479,9 @@ impl PlanSource<'_> {
                 .iter()
                 .filter(|o| {
                     o.header.owner == Some(self.storey)
-                        || crate::elevator::span(s, o)
-                            .is_some_and(|sp| crate::opening::passes_level(sp.z, self.level))
+                        || ours(o)
+                            && crate::elevator::span(s, o)
+                                .is_some_and(|sp| crate::opening::passes_level(sp.z, self.level))
                 })
                 .map(|o| o.id),
         );

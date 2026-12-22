@@ -31,6 +31,11 @@ impl Frame {
         ])
     }
 
+    /// The angle of the turn, in radians.
+    pub(super) fn turn(self) -> f64 {
+        self.sin.atan2(self.cos)
+    }
+
     /// The point in the document.
     pub(super) fn world(self, p: P) -> [f64; 2] {
         round([
@@ -159,6 +164,20 @@ pub(super) struct Block {
     pub frame: Frame,
     /// The storeys that have walls, from the ground up.
     pub levels: Vec<Level>,
+}
+
+impl Block {
+    /// Whether the building is one to live in: it has kitchens and bedrooms.
+    pub(super) fn dwelling(&self) -> bool {
+        let count = |u: Use| {
+            self.levels
+                .iter()
+                .flat_map(|l| &l.rooms)
+                .filter(|r| r.use_ == u)
+                .count()
+        };
+        count(Use::Kitchen) > 0 && count(Use::Bedroom) >= count(Use::Office)
+    }
 }
 
 pub(super) fn dist(a: P, b: P) -> f64 {
@@ -372,15 +391,18 @@ fn facades(level: &mut Level) {
         .iter()
         .map(|w| {
             let d = w.dir();
-            let m = w.at(w.length() / 2.0);
             let out = w.thickness / 2.0 + 0.2;
+            // Several places, for one of them may meet a wall that crosses.
             let side = |sign: f64| {
-                let p = [m[0] - d[1] * out * sign, m[1] + d[0] * out * sign];
-                if level.rooms.is_empty() {
-                    level.covers(p)
-                } else {
-                    level.rooms.iter().any(|r| inside(&r.polygon, p))
-                }
+                [0.3, 0.55, 0.8].iter().any(|t| {
+                    let m = w.at(w.length() * t);
+                    let p = [m[0] - d[1] * out * sign, m[1] + d[0] * out * sign];
+                    if level.rooms.is_empty() {
+                        level.covers(p)
+                    } else {
+                        level.rooms.iter().any(|r| inside(&r.polygon, p))
+                    }
+                })
             };
             match (side(1.0), side(-1.0)) {
                 (true, false) => Some([-d[1], d[0]]),
