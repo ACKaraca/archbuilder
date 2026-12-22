@@ -202,7 +202,8 @@ position of the core.
 The emitter turns a plan into steps in this order: project data, storeys, grids, walls, openings,
 floors, stairs, elevators, shafts, roof, rooms, railings, then dimensions, tags, sections, elevations,
 a 3D view, schedules and sheets. Furniture and sanitary objects from the family library stand clear
-of doors and openings. Of more than two buildings the first two, one of each variant, are drawn. A step names the result of an earlier one by a reference, which the
+of doors and openings. A room whose name says more than its use (reception, breakfast, staff,
+server, treatment or x-ray room, sauna, home cinema) is furnished by its name. Of more than two buildings the first two, one of each variant, are drawn. A step names the result of an earlier one by a reference, which the
 runner replaces before the call. Element types are found by their properties, not by name, because
 names are localized.
 
