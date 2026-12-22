@@ -113,6 +113,7 @@ ab-assist-say-no-good-size = Even { $size } m² for { $room } would do harm: { $
 ab-assist-say-nothing-open = There is neither an open proposal nor an applied change of this conversation to take back. Your own changes are taken back with Undo (Ctrl+Z).
 ab-assist-say-own-changes = Nothing was taken back: after that change you made { $count } changes yourself, which would be lost: { $list }. Take these back first with Undo (Ctrl+Z), then ask again.
 ab-assist-say-applied-taken-back = The last applied change was taken back; the model is as it was before it.
+ab-assist-say-designed-again = What was applied since the last design ({ $count } times, the design included) was taken back, and the building is designed again from the same description.
 ab-assist-say-nothing-selected = Nothing is selected.
 ab-assist-say-parts = Added to the project: { $parts }.
 ab-assist-say-parts-there = Nothing had to be added: { $parts }.

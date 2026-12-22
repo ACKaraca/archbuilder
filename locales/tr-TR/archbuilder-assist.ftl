@@ -113,6 +113,7 @@ ab-assist-say-no-good-size = { $room } için { $size } m² bile zarar verir: { $
 ab-assist-say-nothing-open = Geri alınacak açık bir öneri ya da bu konuşmada uygulanmış bir değişiklik yok. Kendi yaptığınız değişiklikler Geri Al (Ctrl+Z) ile alınır.
 ab-assist-say-own-changes = Hiçbir şey geri alınmadı: o değişiklikten sonra siz { $count } değişiklik yaptınız, onlar da kaybolurdu: { $list }. Önce bunları Geri Al (Ctrl+Z) ile alın, sonra yeniden isteyin.
 ab-assist-say-applied-taken-back = Uygulanan son değişiklik geri alındı; model ondan önceki haline döndü.
+ab-assist-say-designed-again = Son tasarımdan bu yana uygulananlar (tasarımla birlikte { $count } kez) geri alındı; bina aynı tariften yeniden tasarlandı.
 ab-assist-say-nothing-selected = Seçili bir şey yok.
 ab-assist-say-parts = Projeye eklenenler: { $parts }.
 ab-assist-say-parts-there = Eklenecek bir şey yoktu: { $parts }.
