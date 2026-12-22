@@ -1536,3 +1536,6 @@ ab-tool-door-legend = Door legend
 ab-tool-door-legend-hint = Places a table of the door types in use
 ab-tool-window-legend = Window legend
 ab-tool-window-legend-hint = Places a table of the window types in use
+ab-components-title = Components
+ab-components-search = Search
+ab-components-none = Nothing matches.

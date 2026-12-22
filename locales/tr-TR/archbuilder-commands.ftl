@@ -993,3 +993,4 @@ ab-cmd-sheet-set-save-label = Pafta setini kaydet
 ab-cmd-sheet-set-save-description = Birlikte yayınlanacak paftaların adlı listesini kaydeder
 ab-cmd-sheet-set-delete-label = Pafta setini sil
 ab-cmd-sheet-set-delete-description = Kayıtlı bir pafta setini siler
+ab-cmd-family-type-unknown = { $name } adında bir aile tipi yok. Bileşenler listesinden seçin.

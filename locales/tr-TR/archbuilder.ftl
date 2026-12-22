@@ -1610,3 +1610,6 @@ ab-tool-door-legend = Kapı lejandı
 ab-tool-door-legend-hint = Kullanılan kapı tiplerinin tablosunu yerleştirir
 ab-tool-window-legend = Pencere lejandı
 ab-tool-window-legend-hint = Kullanılan pencere tiplerinin tablosunu yerleştirir
+ab-components-title = Bileşenler
+ab-components-search = Ara
+ab-components-none = Eşleşen yok.
