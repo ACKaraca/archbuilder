@@ -87,6 +87,7 @@ pub mod parameter;
 pub mod phase;
 pub mod pick;
 pub mod plan;
+pub mod profile;
 pub mod quantity;
 pub mod railing;
 pub mod ramp;
@@ -105,7 +106,9 @@ pub mod sheet_layout;
 pub mod sketch;
 pub mod spatial;
 pub mod stair;
+pub mod structural;
 pub mod terrain;
+pub mod topo;
 pub mod transform;
 pub mod types;
 pub mod units;
@@ -194,6 +197,22 @@ pub mod defaults {
         } else {
             format!("Phase {n}")
         }
+    }
+
+    /// The name of the site element of type `key` numbered `n` in `language`: `Terrain 1`,
+    /// `Pad 2`, `Parsel Sınırı 1`.
+    #[must_use]
+    pub fn site(language: &str, key: &str, n: usize) -> String {
+        let tr = turkish(language);
+        let word = match key {
+            crate::types::TERRAIN if tr => "Arazi",
+            crate::types::TERRAIN => "Terrain",
+            crate::types::PAD if tr => "Platform",
+            crate::types::PAD => "Pad",
+            _ if tr => "Parsel Sınırı",
+            _ => "Property Line",
+        };
+        format!("{word} {n}")
     }
 
     /// The name of the 3D view numbered `n` in `language`: `3D View 2`, `3B Görünüm 2`.
@@ -456,6 +475,26 @@ pub mod defaults {
             format!("Asansör {n}")
         } else {
             format!("Elevator {n}")
+        }
+    }
+
+    /// The name of the column numbered `n` in `language`: `Column 2`, `Kolon 2`.
+    #[must_use]
+    pub fn column(language: &str, n: usize) -> String {
+        if turkish(language) {
+            format!("Kolon {n}")
+        } else {
+            format!("Column {n}")
+        }
+    }
+
+    /// The name of the beam numbered `n` in `language`: `Beam 2`, `Kiriş 2`.
+    #[must_use]
+    pub fn beam(language: &str, n: usize) -> String {
+        if turkish(language) {
+            format!("Kiriş {n}")
+        } else {
+            format!("Beam {n}")
         }
     }
 

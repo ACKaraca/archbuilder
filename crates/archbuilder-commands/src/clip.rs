@@ -222,6 +222,9 @@ pub fn capture(snapshot: &Snapshot, selected: &[ObjectId]) -> Result<Json> {
             | types::ELEVATOR
             | types::SEPARATION
             | types::AREA
+            | types::TERRAIN
+            | types::PAD
+            | types::PROPERTY_LINE
             | types::COMPONENT
             | types::GROUP_INSTANCE
             | types::ROOF_EXTRUSION
@@ -233,6 +236,47 @@ pub fn capture(snapshot: &Snapshot, selected: &[ObjectId]) -> Result<Json> {
                 Json::Array(object.values.iter().map(encode).collect()),
                 &key,
             ),
+            types::COLUMN | types::BEAM => {
+                let mut values = object.values.clone();
+                // Like a wall: the height is kept, the levels and floor above stay behind.
+                if key == types::COLUMN
+                    && let Some(height) =
+                        archbuilder_model::structural::body(snapshot, &object).map(|b| b.length)
+                {
+                    let mut put = |at: usize, v: Option<Value>| {
+                        if let Some(slot) = values.get_mut(at) {
+                            *slot = v;
+                        }
+                    };
+                    put(types::column::HEIGHT, Some(types::length(height)));
+                    put(types::column::TOP_LEVEL, None);
+                    put(types::column::TOP_HOST, None);
+                }
+                push(
+                    &mut items,
+                    *id,
+                    None,
+                    Json::Array(values.iter().map(encode).collect()),
+                    &key,
+                );
+                // The section goes along, for a document that does not have it.
+                let section = object
+                    .values
+                    .get(crate::structural::section_slot(&key))
+                    .and_then(|v| match v {
+                        Some(Value::Reference(s)) => spatial::get(snapshot, *s),
+                        _ => None,
+                    });
+                if let Some(section) = section
+                    && let Some(item) = items.last_mut().and_then(Json::as_object_mut)
+                    && item.get("id").and_then(Json::as_str) == Some(id.to_string().as_str())
+                {
+                    item.insert(
+                        "section".into(),
+                        Json::Array(section.values.iter().map(encode).collect()),
+                    );
+                }
+            }
             _ => {}
         }
     }
@@ -590,6 +634,32 @@ pub(crate) fn paste_content(
             moved.values(&name),
         )?);
     }
+    for item in content
+        .get("items")
+        .and_then(Json::as_array)
+        .into_iter()
+        .flatten()
+        .take(MAX_ITEMS)
+    {
+        let key = item.get("key").and_then(Json::as_str).unwrap_or_default();
+        if key != types::COLUMN && key != types::BEAM {
+            continue;
+        }
+        let decode_all = |name: &str| -> Vec<Option<Value>> {
+            item.get(name)
+                .and_then(Json::as_array)
+                .map(|v| v.iter().map(decode).collect())
+                .unwrap_or_default()
+        };
+        created.push(crate::structural::paste(
+            ctx,
+            key,
+            &decode_all("values"),
+            &decode_all("section"),
+            &xf,
+            storey,
+        )?);
+    }
     for (key, _, _, values) in decoded.iter().cloned() {
         if key != types::RUN {
             continue;
@@ -610,6 +680,11 @@ pub(crate) fn paste_content(
         let name = crate::spaces::next_name(ctx, &key, storey)?;
         let moved = crate::spaces::moved_values(&key, &values, &name, &xf)?;
         created.push(create(ctx, &key, Some(storey), moved)?);
+    }
+    for (key, _, _, values) in decoded.iter().cloned() {
+        if archbuilder_model::topo::is_site_key(&key) {
+            created.push(crate::site::paste(ctx, &key, &values, &xf)?);
+        }
     }
     // A component moves with the paste; its family type stays (the type must exist here).
     for (key, _, _, values) in decoded.iter().cloned() {
@@ -860,6 +935,21 @@ pub fn outlines(content: &Json) -> Vec<Vec<[f64; 2]>> {
             let (s, c) = r.direction.sin_cos();
             let run = r.landing_start + r.length + r.landing_end;
             out.push(vec![r.start, [r.start[0] + c * run, r.start[1] + s * run]]);
+        } else if key == types::COLUMN {
+            if let Some(c) = archbuilder_model::structural::Column::from_values(&values) {
+                let at = |dx: f64, dy: f64| [c.at[0] + dx, c.at[1] + dy];
+                out.push(vec![
+                    at(-0.15, -0.15),
+                    at(0.15, -0.15),
+                    at(0.15, 0.15),
+                    at(-0.15, 0.15),
+                    at(-0.15, -0.15),
+                ]);
+            }
+        } else if key == types::BEAM {
+            if let Some(b) = archbuilder_model::structural::Beam::from_values(&values) {
+                out.push(vec![b.start, b.end]);
+            }
         } else if key == types::GRID
             && let Some(g) = archbuilder_model::datum::Grid::from_values(&values)
         {

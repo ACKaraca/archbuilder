@@ -211,6 +211,9 @@ pub fn plan_points(snapshot: &Snapshot, id: ObjectId) -> Vec<[f64; 2]> {
                 .map(|l| vec![l.start, l.end])
                 .unwrap_or_default()
         }
+        Some(key @ (types::TERRAIN | types::PAD | types::PROPERTY_LINE)) => {
+            archbuilder_model::topo::plan_points(key, &object)
+        }
         Some(types::AREA) => archbuilder_model::area::entry(snapshot, &object)
             .and_then(|e| {
                 let mut points: Vec<[f64; 2]> = e.loops.into_iter().flatten().collect();
@@ -223,6 +226,11 @@ pub fn plan_points(snapshot: &Snapshot, id: ObjectId) -> Vec<[f64; 2]> {
         Some(types::ELEVATOR) => archbuilder_model::elevator::span(snapshot, &object)
             .map(|s| s.outline)
             .unwrap_or_default(),
+        Some(k) if archbuilder_model::structural::KINDS.contains(&k) => {
+            archbuilder_model::structural::body(snapshot, &object)
+                .map(|b| b.outlines.into_iter().flatten().collect())
+                .unwrap_or_default()
+        }
         // An annotation is framed by its anchors and its text position.
         Some(types::ANNOTATION) => {
             archbuilder_model::annotation::Annotation::from_values(&object.values)

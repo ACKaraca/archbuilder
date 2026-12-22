@@ -1,0 +1,104 @@
+//! Whole buildings: a brief becomes a plan, and the plan becomes calls on the working copy, so a
+//! designed building is a proposal like any other change.
+
+use arc_base::{Cancel, Error, Result};
+use arc_command::{Registry, Session};
+use arc_doc::Snapshot;
+use serde::Serialize;
+
+use super::work::{Reach, Workspace, session};
+use super::{Outcome, Trace, findings_of};
+use crate::plan::{Finding, Metrics, Severity};
+use crate::run::{RunOptions, Skipped};
+use crate::{Brief, FullBrief, Rules, Target, emit};
+
+/// The building of a proposal.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Design {
+    /// The brief with nothing left open.
+    pub brief: FullBrief,
+    /// The figures.
+    pub metrics: Metrics,
+    /// What the checks of the plan found.
+    pub findings: Vec<Finding>,
+    /// Drawings and equipment that could not be made.
+    pub skipped: Vec<Skipped>,
+}
+
+/// Designs a building in `workspace`. On an error the workspace may hold a part of it.
+pub(super) fn design(
+    workspace: &mut Workspace,
+    registry: &Registry,
+    session: &Session,
+    brief: &Brief,
+    cancel: &Cancel,
+    progress: Option<&dyn Fn(usize, usize)>,
+) -> Result<Design> {
+    let rules = Rules::named(brief.rules.as_deref().unwrap_or("default"))?;
+    let plan = crate::plan_with(brief, &rules)?;
+    if let Some(broken) = plan.findings.iter().find(|f| f.severity == Severity::Error) {
+        return Err(Error::new(crate::error::codes::PLAN_REFUSED)
+            .with_detail("rule", broken.rule.clone())
+            .with_detail("value", broken.value)
+            .with_detail("limit", broken.limit));
+    }
+    let target = Target::of(&workspace.snapshot());
+    let steps = emit::steps(&plan, &target);
+    let options = RunOptions {
+        cancel: cancel.clone(),
+        progress,
+        bound: target.bound(),
+        ..RunOptions::new(plan.seed, "assist")
+    };
+    let reach = Reach {
+        objects: usize::MAX,
+        ..Reach::default()
+    };
+    let document = workspace.document();
+    let report = crate::run::drive(registry, &document, &steps, &options, &mut |invocation| {
+        workspace
+            .run(registry, session, &reach, invocation)
+            .map(|(value, ..)| value)
+    })?;
+    Ok(Design {
+        brief: plan.brief,
+        metrics: plan.metrics,
+        findings: plan.findings,
+        skipped: report.skipped,
+    })
+}
+
+/// A building for `brief` as a proposal for the document of `snapshot`, without a model.
+/// `progress` is told the number of steps done and of all steps.
+///
+/// # Errors
+/// The errors of the plan and of its steps; `base.cancelled`.
+pub fn from_brief(
+    registry: &Registry,
+    snapshot: &Snapshot,
+    brief: &Brief,
+    language: &str,
+    seed: u64,
+    cancel: &Cancel,
+    progress: Option<&dyn Fn(usize, usize)>,
+) -> Result<Outcome> {
+    let brief = Brief {
+        language: brief.language.clone().or_else(|| Some(language.to_owned())),
+        ..brief.clone()
+    };
+    let language = brief.language.as_deref().unwrap_or(language);
+    let mut workspace = Workspace::new(snapshot, seed)?;
+    let session = session(language)?;
+    let design = design(&mut workspace, registry, &session, &brief, cancel, progress)?;
+    Ok(Outcome {
+        answer: String::new(),
+        assumptions: Vec::new(),
+        citations: Vec::new(),
+        proposal: workspace.proposal(language),
+        findings: Some(findings_of(&workspace)),
+        design: Some(design),
+        preview: Some(workspace.snapshot()),
+        stopped: None,
+        trace: Trace::default(),
+    })
+}

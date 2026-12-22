@@ -83,18 +83,12 @@ pub fn run(
     steps: &[Step],
     options: &RunOptions<'_>,
 ) -> Result<RunReport> {
-    let mut runner = Runner {
-        registry,
-        document,
-        session,
-        options,
-        total: steps.len(),
-        catalog: None,
-        report: RunReport {
-            bound: options.bound.clone(),
-            ..RunReport::default()
-        },
+    let mut invoke = |invocation| {
+        Invoker::new(registry)
+            .invoke(document, session, invocation)
+            .map(|outcome| outcome.value)
     };
+    let mut runner = Runner::new(registry, document, steps.len(), options, &mut invoke);
     let initial = steps.iter().take_while(|s| s.initial).count();
     let (first, rest) = steps.split_at(initial);
     for (index, step) in first.iter().enumerate() {
@@ -113,6 +107,22 @@ pub fn run(
     let mut report = runner.report;
     report.revision = document.snapshot().revision();
     Ok(report)
+}
+
+/// Runs `steps` through `invoke`, which runs each command on `document` and gives its result. It
+/// makes no undo group, and after an error the steps before it stay.
+pub(crate) fn drive(
+    registry: &Registry,
+    document: &Document,
+    steps: &[Step],
+    options: &RunOptions<'_>,
+    invoke: &mut dyn FnMut(Invocation) -> Result<Value>,
+) -> Result<RunReport> {
+    let mut runner = Runner::new(registry, document, steps.len(), options, invoke);
+    for (index, step) in steps.iter().enumerate() {
+        runner.step(index, step, None)?;
+    }
+    Ok(runner.report)
 }
 
 /// Runs `steps` on a private copy of the document; the document itself is not touched.
@@ -151,14 +161,35 @@ pub fn private_copy(snapshot: &Snapshot) -> Result<Document> {
 struct Runner<'a> {
     registry: &'a Registry,
     document: &'a Document,
-    session: &'a Session,
+    invoke: &'a mut dyn FnMut(Invocation) -> Result<Value>,
     options: &'a RunOptions<'a>,
     total: usize,
     catalog: Option<Catalog>,
     report: RunReport,
 }
 
-impl Runner<'_> {
+impl<'a> Runner<'a> {
+    fn new(
+        registry: &'a Registry,
+        document: &'a Document,
+        total: usize,
+        options: &'a RunOptions<'a>,
+        invoke: &'a mut dyn FnMut(Invocation) -> Result<Value>,
+    ) -> Self {
+        Self {
+            registry,
+            document,
+            invoke,
+            options,
+            total,
+            catalog: None,
+            report: RunReport {
+                bound: options.bound.clone(),
+                ..RunReport::default()
+            },
+        }
+    }
+
     fn step(&mut self, index: usize, step: &Step, group: Option<&str>) -> Result<()> {
         if self.options.cancel.is_cancelled() {
             return Err(failed(index, step, "cancelled"));
@@ -177,10 +208,10 @@ impl Runner<'_> {
             initial: step.initial,
             ..Invocation::new(step.command.clone(), params)
         };
-        match Invoker::new(self.registry).invoke(self.document, self.session, invocation) {
-            Ok(outcome) => {
+        match (self.invoke)(invocation) {
+            Ok(value) => {
                 for (name, pointer) in &step.bind {
-                    if let Some(id) = outcome.value.pointer(pointer).and_then(Value::as_str) {
+                    if let Some(id) = value.pointer(pointer).and_then(Value::as_str) {
                         self.report.bound.insert(name.clone(), id.to_owned());
                     }
                 }
@@ -267,6 +298,7 @@ fn failed(index: usize, step: &Step, reason: &str) -> Error {
         .with_detail("step", i64::try_from(index).unwrap_or(i64::MAX))
         .with_detail("command", step.command.clone())
         .with_detail("reason", reason.to_owned())
+        .with_detail("params", step.params.to_string())
 }
 
 /// A seed of its own for each step.

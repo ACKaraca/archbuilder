@@ -682,7 +682,7 @@ pub fn signed_area(points: &[[f64; 2]]) -> f64 {
         / 2.0
 }
 
-fn inside(points: &[[f64; 2]], p: [f64; 2]) -> bool {
+pub(crate) fn inside(points: &[[f64; 2]], p: [f64; 2]) -> bool {
     let n = points.len();
     let mut result = false;
     for k in 0..n {
@@ -1397,8 +1397,8 @@ pub fn vertices_of_walls(
 }
 
 /// [`vertices_of_walls`] with a face per wall: `want` names the face of the edge along wall `k`,
-/// given the center-line polygon of the chain. A separation line (a wall of no thickness) that
-/// continues a wall on a different line makes a step of two vertices.
+/// given the center-line polygon of the chain. A wall that continues one of another thickness on
+/// the same line makes a step of two vertices.
 ///
 /// # Errors
 /// [`WallsRefusal`].
@@ -1424,11 +1424,10 @@ pub fn vertices_by(
                 if let Some(p) = a.meet(&b).or_else(|| junction(w0, w1, &a, &b)) {
                     return Ok(vec![p]);
                 }
-                let open = w0.thickness == 0.0 || w1.thickness == 0.0;
                 let base = Line::through(w0.start, w0.end).zip(Line::through(w1.start, w1.end));
                 match base.and_then(|(x, y)| junction(w0, w1, &x, &y)) {
-                    Some(m) if open => Ok(vec![a.project(m), b.project(m)]),
-                    _ => Err(WallsRefusal::Parallel),
+                    Some(m) => Ok(vec![a.project(m), b.project(m)]),
+                    None => Err(WallsRefusal::Parallel),
                 }
             })
             .collect()

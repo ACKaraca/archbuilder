@@ -133,10 +133,16 @@ impl<'a> Structure<'a> {
             );
             for site in sites {
                 let buildings = spatial::children(snapshot, BUILDING, site.id);
-                children.insert(
-                    Some(site.id),
-                    buildings.iter().map(|b| (b.id, name(b))).collect(),
-                );
+                let mut under: Vec<_> = buildings.iter().map(|b| (b.id, name(b))).collect();
+                for key in [types::TERRAIN, types::PAD, types::PROPERTY_LINE] {
+                    let mut found: Vec<_> = spatial::children(snapshot, key, site.id)
+                        .iter()
+                        .map(|o| (o.id, name(o)))
+                        .collect();
+                    found.sort_by(|a, b| (a.1.len(), &a.1).cmp(&(b.1.len(), &b.1)));
+                    under.extend(found);
+                }
+                children.insert(Some(site.id), under);
                 for building in buildings {
                     // `storeys` lists from the lowest level up; the outliner lists the highest first.
                     let storeys = spatial::storeys(snapshot, building.id);
@@ -197,6 +203,8 @@ impl<'a> Structure<'a> {
                             archbuilder_model::types::CEILING,
                             archbuilder_model::types::SHAFT,
                             archbuilder_model::types::ELEVATOR,
+                            archbuilder_model::types::COLUMN,
+                            archbuilder_model::types::BEAM,
                             archbuilder_model::types::SEPARATION,
                             archbuilder_model::types::AREA,
                             archbuilder_model::types::COMPONENT,

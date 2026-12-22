@@ -71,6 +71,18 @@ pub mod codes {
         category: Category::InvalidInput,
         message_id: "ab-cmd-nothing-selected",
     };
+    /// No section of the project has the name, and it is not a designation.
+    pub const SECTION_UNKNOWN: ErrorCode = ErrorCode {
+        code: "ab.cmd.section_unknown",
+        category: Category::InvalidInput,
+        message_id: "ab-cmd-section-unknown",
+    };
+    /// No crossing of grid lines, or no free span, to place a member at.
+    pub const NO_GRID_CROSSING: ErrorCode = ErrorCode {
+        code: "ab.cmd.no_grid_crossing",
+        category: Category::InvalidInput,
+        message_id: "ab-cmd-no-grid-crossing",
+    };
     /// A selection holds an element a group cannot take in (only walls with their openings,
     /// components and rooms are taken).
     pub const GROUP_KIND_UNSUPPORTED: ErrorCode = ErrorCode {
@@ -458,6 +470,12 @@ pub mod codes {
         code: "ab.cmd.phase_limit",
         category: Category::InvalidInput,
         message_id: "ab-cmd-phase-limit",
+    };
+    /// A line of a point file is not `x, y, z`, or the file is too large.
+    pub const POINT_FILE: ErrorCode = ErrorCode {
+        code: "ab.cmd.point_file",
+        category: Category::InvalidInput,
+        message_id: "ab-cmd-point-file",
     };
     /// The last plan view of a storey is deleted.
     pub const LAST_VIEW: ErrorCode = ErrorCode {

@@ -70,9 +70,11 @@ pub mod schedule;
 pub mod schedules;
 pub mod selection;
 pub mod sheet;
+pub mod site;
 pub mod spaces;
 pub mod stair;
 pub mod stats;
+pub mod structural;
 pub mod structure;
 pub mod transfer;
 pub mod view;
@@ -177,6 +179,7 @@ pub fn types() -> Result<TypeRegistry> {
 pub fn registry() -> Result<Registry> {
     let mut registry = Registry::new();
     structure::register(&mut registry)?;
+    structural::register(&mut registry)?;
     wall::register(&mut registry)?;
     group::register(&mut registry)?;
     wall_shape::register(&mut registry)?;
@@ -204,6 +207,7 @@ pub fn registry() -> Result<Registry> {
     view::register(&mut registry)?;
     graphics::register(&mut registry)?;
     phase::register(&mut registry)?;
+    site::register(&mut registry)?;
     annotation::register(&mut registry)?;
     model_view::register(&mut registry)?;
     selection::register(&mut registry)?;

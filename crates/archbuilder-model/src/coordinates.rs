@@ -211,6 +211,7 @@ pub fn anchors(object: &arc_doc::Object, key: &str) -> Vec<[f64; 2]> {
         types::ROOM => crate::room::Room::from_values(v)
             .map(|r| vec![r.point])
             .unwrap_or_default(),
+        types::TERRAIN | types::PAD | types::PROPERTY_LINE => crate::topo::plan_points(key, object),
         types::SEPARATION => crate::separation::Separation::from_values(v)
             .map(|l| vec![l.start, l.end])
             .unwrap_or_default(),
@@ -238,6 +239,7 @@ pub fn anchors(object: &arc_doc::Object, key: &str) -> Vec<[f64; 2]> {
         types::REFERENCE_PLANE => crate::datum::RefPlane::from_values(v)
             .map(|r| vec![r.start, r.end])
             .unwrap_or_default(),
+        k if crate::structural::KINDS.contains(&k) => crate::structural::anchors(k, v),
         types::RUN => crate::run::Run::from_values(v)
             .map(|r| r.plan_path())
             .unwrap_or_default(),

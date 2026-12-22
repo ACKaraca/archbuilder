@@ -44,6 +44,7 @@ pub const TYPED_WORDS: &[&str] = &[
     "edittype",
     "editfamily",
     "warnings",
+    "assistant",
     "materials",
     "visibility",
     "plan",
@@ -603,6 +604,46 @@ pub fn command_tabs() -> Vec<CommandTab> {
                 ),
                 group(
                     Message {
+                        message_id: "ab-group-site",
+                    },
+                    vec![
+                        icon_button(
+                            Message {
+                                message_id: "ab-tool-terrain",
+                            },
+                            Some(Message {
+                                message_id: "ab-tool-terrain-hint",
+                            }),
+                            archbuilder_commands::site::TERRAIN_CREATE,
+                            "terrain",
+                            ButtonSize::Large,
+                        ),
+                        icon_button(
+                            Message {
+                                message_id: "ab-tool-pad",
+                            },
+                            Some(Message {
+                                message_id: "ab-tool-pad-hint",
+                            }),
+                            archbuilder_commands::site::PAD_CREATE,
+                            "pad",
+                            ButtonSize::Small,
+                        ),
+                        icon_button(
+                            Message {
+                                message_id: "ab-tool-property-line",
+                            },
+                            Some(Message {
+                                message_id: "ab-tool-property-line-hint",
+                            }),
+                            archbuilder_commands::site::PROPERTY_LINE_CREATE,
+                            "property-line",
+                            ButtonSize::Small,
+                        ),
+                    ],
+                ),
+                group(
+                    Message {
                         message_id: "ab-group-datum",
                     },
                     vec![
@@ -647,10 +688,116 @@ pub fn command_tabs() -> Vec<CommandTab> {
                     },
                     vec![crate::tool_type::toolbar_item()],
                 ),
+                group(
+                    Message {
+                        message_id: "ab-group-assist",
+                    },
+                    vec![icon_button(
+                        Message {
+                            message_id: "ab-panel-assist",
+                        },
+                        Some(Message {
+                            message_id: "ab-tool-assist-hint",
+                        }),
+                        "assistant",
+                        "assist",
+                        ButtonSize::Large,
+                    )],
+                ),
             ],
             context: None,
         },
         services_tab(),
+        CommandTab {
+            label: Message {
+                message_id: "ab-tab-structure",
+            }
+            .message_id
+            .to_owned(),
+            groups: vec![
+                group(
+                    Message {
+                        message_id: "ab-group-columns",
+                    },
+                    vec![
+                        icon_button(
+                            Message {
+                                message_id: "ab-tool-column",
+                            },
+                            Some(Message {
+                                message_id: "ab-tool-column-hint",
+                            }),
+                            archbuilder_commands::structural::COLUMN_CREATE,
+                            "column",
+                            ButtonSize::Large,
+                        ),
+                        icon_button(
+                            Message {
+                                message_id: "ab-tool-columns-grids",
+                            },
+                            Some(Message {
+                                message_id: "ab-tool-columns-grids-hint",
+                            }),
+                            archbuilder_commands::structural::COLUMN_AT_GRIDS,
+                            "column-grid",
+                            ButtonSize::Small,
+                        ),
+                        icon_button(
+                            Message {
+                                message_id: "ab-tool-column-top",
+                            },
+                            Some(Message {
+                                message_id: "ab-tool-column-top-hint",
+                            }),
+                            archbuilder_commands::structural::COLUMN_ATTACH_TOP,
+                            "column-top",
+                            ButtonSize::Small,
+                        ),
+                    ],
+                ),
+                group(
+                    Message {
+                        message_id: "ab-group-framing",
+                    },
+                    vec![
+                        icon_button(
+                            Message {
+                                message_id: "ab-tool-beam",
+                            },
+                            Some(Message {
+                                message_id: "ab-tool-beam-hint",
+                            }),
+                            archbuilder_commands::structural::BEAM_CREATE,
+                            "beam",
+                            ButtonSize::Large,
+                        ),
+                        icon_button(
+                            Message {
+                                message_id: "ab-tool-beams-grids",
+                            },
+                            Some(Message {
+                                message_id: "ab-tool-beams-grids-hint",
+                            }),
+                            archbuilder_commands::structural::BEAM_ON_GRIDS,
+                            "beam-grid",
+                            ButtonSize::Small,
+                        ),
+                        icon_button(
+                            Message {
+                                message_id: "ab-tool-brace",
+                            },
+                            Some(Message {
+                                message_id: "ab-tool-brace-hint",
+                            }),
+                            archbuilder_commands::structural::BRACE_CREATE,
+                            "brace",
+                            ButtonSize::Small,
+                        ),
+                    ],
+                ),
+            ],
+            context: None,
+        },
         CommandTab {
             label: Message {
                 message_id: "ab-tab-modify",
@@ -1973,7 +2120,16 @@ pub fn icons() -> Vec<(String, String)> {
         };
     }
     icons![
+        "column",
+        "column-grid",
+        "column-top",
+        "beam",
+        "beam-grid",
+        "brace",
         "dimension",
+        "terrain",
+        "pad",
+        "property-line",
         "wall-dimension",
         "text-note",
         "tag",
@@ -2076,6 +2232,7 @@ pub fn icons() -> Vec<(String, String)> {
         "settings",
         "warnings",
         "materials",
+        "assist",
         "shortcuts",
         "properties",
         "outliner",

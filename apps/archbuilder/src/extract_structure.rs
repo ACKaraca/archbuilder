@@ -1,0 +1,76 @@
+//! What the viewport draws for structural elements: the solids of
+//! [`archbuilder_model::structural::body`], coloured by material. Nothing is stored; a change of a
+//! section, a column, a floor, a level or a storey extracts the members again ([`dependents`]).
+
+use arc_base::math::Point3;
+use arc_base::{Cancel, Color, Limits, ObjectId, Result, Tolerance};
+use arc_doc::events::Changes;
+use arc_doc::{Object, Snapshot};
+use arc_gpu::{Extraction, MeshInstance, MeshItem, RenderItem};
+use arc_mesh::TriMesh;
+use archbuilder_model::profile::Material;
+use archbuilder_model::spatial;
+use archbuilder_model::structural::{self, KINDS};
+use archbuilder_model::types::{COLUMN, FLOOR, LEVEL, SECTION_TYPE, STOREY};
+
+const fn color(material: Material) -> Color {
+    let (r, g, b) = match material {
+        Material::Concrete => (0.55, 0.55, 0.53),
+        Material::Steel => (0.35, 0.40, 0.48),
+        Material::Timber => (0.60, 0.42, 0.22),
+        Material::Aluminium => (0.62, 0.65, 0.68),
+    };
+    Color { r, g, b, a: 1.0 }
+}
+
+/// The solids of a column or beam.
+///
+/// # Errors
+/// The mesh errors of a solid.
+pub fn extract_structure(
+    snapshot: &Snapshot,
+    object: &Object,
+    _cancel: &Cancel,
+) -> Result<Extraction> {
+    let mut extraction = Extraction::default();
+    let Some(body) = structural::body(snapshot, object) else {
+        return Ok(extraction);
+    };
+    for solid in &body.solids {
+        let b = solid.bounding_box();
+        let origin = Point3::new(b.min().x, b.min().y, b.min().z);
+        let mesh = TriMesh::from_polyhedron(solid, &Tolerance::DEFAULT, &Limits::DEFAULT)?;
+        let geometry = extraction.add_geometry(mesh, origin);
+        extraction.items.push(RenderItem::Mesh(MeshItem {
+            geometry,
+            origin,
+            instances: vec![MeshInstance::new(color(body.section.class))],
+        }));
+    }
+    Ok(extraction)
+}
+
+/// The members to extract again after a commit: all of them when something they derive from
+/// changed (a section, a column a beam is cut against, a floor a column reaches, a level or a
+/// storey).
+#[must_use]
+pub fn dependents(snapshot: &Snapshot, changes: &Changes) -> Vec<ObjectId> {
+    let Changes::Listed(by_type) = changes else {
+        return Vec::new();
+    };
+    let any = by_type.iter().any(|(key, group)| {
+        matches!(key.as_str(), SECTION_TYPE | COLUMN | FLOOR | STOREY | LEVEL)
+            && (!group.created.is_empty()
+                || !group.modified.is_empty()
+                || !group.recreated.is_empty()
+                || !group.deleted.is_empty())
+    });
+    if !any {
+        return Vec::new();
+    }
+    KINDS
+        .into_iter()
+        .flat_map(|key| spatial::objects(snapshot, key))
+        .map(|e| e.id)
+        .collect()
+}

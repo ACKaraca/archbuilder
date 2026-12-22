@@ -108,6 +108,21 @@ impl Rig {
             &[],
         );
         self.run(
+            "archbuilder.terrain.create",
+            json!({"points": [[-30.0, -30.0], [30.0, -30.0, 1.0], [30.0, 30.0], [-30.0, 30.0]]}),
+            &[],
+        );
+        self.run(
+            "archbuilder.pad.create",
+            json!({"points": [[-25.0, -25.0], [-20.0, -25.0], [-20.0, -20.0]], "elevation": 0.5}),
+            &[],
+        );
+        self.run(
+            "archbuilder.property_line.create",
+            json!({"points": [[-35.0, -35.0], [35.0, -35.0], [35.0, 35.0]]}),
+            &[],
+        );
+        self.run(
             "archbuilder.separation.create",
             json!({"points": [[-9.0, -9.0], [-6.0, -9.0]]}),
             &[],
@@ -151,6 +166,12 @@ impl Rig {
         self.run(
             "archbuilder.elevator.create",
             json!({"center": [20.0, 8.0]}),
+            &[],
+        );
+        self.run("archbuilder.column.create", json!({"at": [24.0, 8.0]}), &[]);
+        self.run(
+            "archbuilder.beam.create",
+            json!({"start": [24.0, 8.0], "end": [28.0, 8.0]}),
             &[],
         );
         self.run(
