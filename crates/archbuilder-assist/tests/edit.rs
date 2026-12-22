@@ -1479,3 +1479,100 @@ fn a_smaller_bedroom_keeps_its_furniture_and_new_windows_face_the_asked_side() {
     assert!(!made.is_empty() && made.iter().all(|o| o["side"] == "west"));
     assert_eq!(answer["sides"]["west"], made.len());
 }
+
+/// Whether the first floor plan and the site plan draw an object.
+fn in_plan_and_site_plan(m: &Model, id: ObjectId) -> [bool; 2] {
+    let now = m.document.snapshot();
+    ["Ground floor", "Site plan"].map(|name| {
+        let view = spatial::objects(&now, types::PLAN_VIEW)
+            .into_iter()
+            .find(|v| types::text(&v.values, 0) == Some(name))
+            .unwrap();
+        let built =
+            archbuilder_model::plan::build(&now, &view, &Default::default(), &Cancel::new());
+        !built.unwrap().primitives_of(id).is_empty()
+    })
+}
+
+#[test]
+fn what_stands_beside_a_house_is_added_drawn_changed_and_taken_away() {
+    let m = Model::house();
+    let parts = |name: &str| -> Vec<ObjectId> {
+        let all = archbuilder_assist::outside::all(&m.document.snapshot());
+        let one = all.into_iter().find(|o| o.name == name);
+        one.map(|o| o.parts.into_iter().collect())
+            .unwrap_or_default()
+    };
+    let of = |name: &str, key: &str| -> Vec<ObjectId> {
+        let now = m.document.snapshot();
+        let mut all = parts(name);
+        all.retain(|p| spatial::type_of(&now, *p).as_deref() == Some(key));
+        all
+    };
+    for (kind, name, key, shown) in [
+        ("boundary_wall", "Boundary wall", types::WALL, [false, true]),
+        ("garage", "Garage", types::WALL, [true, false]),
+        ("veranda", "Veranda", types::COLUMN, [true, false]),
+        ("pool", "Pool", types::FLOOR, [false, true]),
+    ] {
+        m.edit("add_outbuilding", json!({ "kind": kind }));
+        let made = of(name, key);
+        assert!(!made.is_empty(), "{kind}");
+        assert_eq!(in_plan_and_site_plan(&m, made[0]), shown, "{kind}");
+    }
+    let roof = of("Garage", types::ROOF)[0];
+    assert!(in_plan_and_site_plan(&m, roof)[1]);
+
+    // Another size is the same garage; the others and the rooms of the house stay.
+    let area = m.area("Kitchen");
+    let doors = m.count(types::DOOR);
+    let pool = parts("Pool");
+    let answer = m.edit(
+        "change_outbuilding",
+        json!({ "outbuilding": "Garage", "length": 5.2 }),
+    );
+    assert!(answer["size"].as_str().unwrap().ends_with("× 5.2 m"));
+    assert_eq!(m.count(types::DOOR), doors);
+    near(m.area("Kitchen"), area);
+    assert_eq!(parts("Pool"), pool);
+
+    // The garage is not a room of the house for the edits of the building.
+    let garage = of("Garage", types::WALL).len();
+    m.edit(
+        "extend_building",
+        json!({ "side": "north", "distance": 0.3 }),
+    );
+    m.edit("add_storey", json!({ "copy_of": "Ground floor" }));
+    assert_eq!(of("Garage", types::WALL).len(), garage);
+    assert_eq!(m.count(types::ROOF), 3, "house, garage, veranda");
+
+    for name in ["Garage", "Veranda", "Pool", "Boundary wall"] {
+        let old = parts(name);
+        m.edit(
+            "change_outbuilding",
+            json!({ "outbuilding": name, "remove": true }),
+        );
+        let now = m.document.snapshot();
+        assert!(
+            old.iter().all(|p| spatial::get(&now, *p).is_none()),
+            "{name}"
+        );
+    }
+    assert!(archbuilder_assist::outside::all(&m.document.snapshot()).is_empty());
+}
+
+#[test]
+fn a_garage_that_does_not_fit_is_refused_with_places_that_work() {
+    let m = Model::house();
+    let why = m.refused(
+        "add_outbuilding",
+        json!({ "kind": "garage", "width": 9, "length": 20 }),
+    );
+    let place = why.split("What fits: ").nth(1).unwrap();
+    let mut input = json!({ "kind": "garage" });
+    for part in place.split("; ").next().unwrap().split(", ") {
+        let (key, value) = part.split_once(' ').unwrap();
+        input[key] = value.parse().map_or(json!(value), |v: f64| json!(v));
+    }
+    m.edit("add_outbuilding", input);
+}

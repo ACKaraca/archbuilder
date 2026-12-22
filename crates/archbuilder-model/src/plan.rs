@@ -482,9 +482,16 @@ impl PlanSource<'_> {
                 out.extend(of(WALL).filter(|id| {
                     let wall = spatial::get(s, *id).and_then(|o| crate::wall::Wall::of(s, &o));
                     wall.is_some_and(|w| {
-                        let middle = w.point_at(w.length() / 2.0);
+                        let (m, l) = (w.point_at(w.length() / 2.0), w.length().max(1e-9));
+                        let n = [(w.start[1] - w.end[1]) / l, (w.end[0] - w.start[0]) / l];
+                        // A roof ends at the inner face of a wall that is higher than it.
+                        let side = w.thickness / 2.0 + 0.05;
+                        let covered = [-side, 0.0, side].iter().any(|t| {
+                            let p = [m[0] + n[0] * t, m[1] + n[1] * t];
+                            covers.iter().any(|c| c.contains(p))
+                        });
                         // The walls of a pool lie in the ground.
-                        w.base_offset + w.height > 0.0 && !covers.iter().any(|c| c.contains(middle))
+                        w.base_offset + w.height > 0.0 && !covered
                     })
                 }));
                 out.extend(roofs);

@@ -222,6 +222,8 @@ explicit confirmation applies it.
 Edits of a standing building have tools of their own (`agent/edit`): they read a storey as rooms,
 walls, openings and neighbors (`storey_plan`), compute the new geometry and run ordinary commands on
 the private copy. An edit that fails half way or adds an error to the document check is taken back.
+A garage, terrace or pool is ordinary elements held together by a selection set named "Outbuilding: …"
+(`outside`); edits of the building, its roof and its storeys leave those elements out.
 Tags and dimensions that lost what they show through a change of the run go with it. A proposal that is
 still open can be given to the next request: its commands run again first, with the same new
 identifiers, so the next proposal holds both and stays one undo step.

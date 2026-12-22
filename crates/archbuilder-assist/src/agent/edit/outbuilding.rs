@@ -130,6 +130,9 @@ pub(super) fn tools() -> Vec<Tool> {
     ]
 }
 
+/// A piece of an outer wall of a room: the region, its edge and the span on it.
+type OuterWall = (usize, Edge, (f64, f64));
+
 /// What is wanted, from a new request or from one that stands.
 #[derive(Debug, Clone)]
 struct Wish {
@@ -784,29 +787,15 @@ impl Toolbox<'_> {
             }
         }
         let (mut closed, mut fence) = (Vec::new(), Vec::new());
-        for other in outside::all(&snapshot) {
-            if but.is_some_and(|b| b.id == other.id) {
+        for (kind, name, points) in outlines(&snapshot, but) {
+            if kind == Kind::BoundaryWall {
+                fence.push(points);
                 continue;
             }
-            for part in &other.parts {
-                let object = spatial::get(&snapshot, *part);
-                let points = object.and_then(|o| {
-                    Some(match spatial::type_of(&snapshot, *part)?.as_str() {
-                        types::WALL => Wall::of(&snapshot, &o)?.plain_footprint().to_vec(),
-                        types::ROOF => Roof::from_values(&o.values)?.footprint_in(&snapshot)?,
-                        _ => return None,
-                    })
-                });
-                let Some(points) = points else { continue };
-                match other.kind {
-                    Kind::BoundaryWall => fence.push(points.clone()),
-                    Kind::Garage => closed.push(points.clone()),
-                    _ => {}
-                }
-                if other.kind != Kind::BoundaryWall {
-                    taken.push((other.name.clone(), points));
-                }
+            if kind == Kind::Garage {
+                closed.push(points.clone());
             }
+            taken.push((name, points));
         }
         let plot = spatial::objects(&snapshot, types::PROPERTY_LINE)
             .iter()
@@ -862,12 +851,8 @@ impl Toolbox<'_> {
     }
 
     /// The outer walls of the room a terrace belongs to, as places along each side.
-    fn terrace_room(
-        &self,
-        layout: &Layout,
-        wish: &Wish,
-    ) -> Result<Vec<Vec<(usize, Edge, (f64, f64))>>, String> {
-        let outer = |at: usize| -> Vec<(usize, Edge, (f64, f64))> {
+    fn terrace_room(&self, layout: &Layout, wish: &Wish) -> Result<Vec<Vec<OuterWall>>, String> {
+        let outer = |at: usize| -> Vec<OuterWall> {
             layout.regions[at]
                 .edges
                 .iter()
@@ -912,6 +897,36 @@ impl Toolbox<'_> {
         Ok(found)
     }
 
+    /// Where an outbuilding goes, and the outer walls of the room it belongs to.
+    fn spot(&self, ground: &Ground, wish: &Wish) -> Result<(Spot, Vec<OuterWall>), String> {
+        let layout = self.layout(ground.storey);
+        // The living room first; the next room where that has no place.
+        let groups = if wish.sitting() {
+            self.terrace_room(&layout, wish)?
+        } else {
+            vec![Vec::new()]
+        };
+        let spans = |rooms: &[OuterWall]| -> Vec<(Side, (f64, f64))> {
+            rooms
+                .iter()
+                .map(|(_, e, s)| {
+                    let n = e.side().direction();
+                    let ends = [s.0, s.1].map(|t| tangent(n, plus(e.a, e.direction(), t)));
+                    (e.side(), (ends[0].min(ends[1]), ends[0].max(ends[1])))
+                })
+                .collect()
+        };
+        let mut why = String::new();
+        for rooms in &groups {
+            match ground.find(wish, &spans(rooms)) {
+                Ok(spot) => return Ok((spot, rooms.clone())),
+                Err(reason) if why.is_empty() => why = reason,
+                Err(_) => {}
+            }
+        }
+        Err(next_places(ground, wish, &spans(&groups.concat()), &why))
+    }
+
     fn build_outside(
         &mut self,
         building: ObjectId,
@@ -934,38 +949,7 @@ impl Toolbox<'_> {
         if wish.kind == Kind::BoundaryWall {
             answer = self.boundary(&ground, wish)?;
         } else {
-            let layout = self.layout(ground.storey);
-            // The living room first; the next room where that has no place.
-            let groups = if wish.sitting() {
-                self.terrace_room(&layout, wish)?
-            } else {
-                vec![Vec::new()]
-            };
-            let spans = |rooms: &[(usize, Edge, (f64, f64))]| -> Vec<(Side, (f64, f64))> {
-                rooms
-                    .iter()
-                    .map(|(_, e, s)| {
-                        let n = e.side().direction();
-                        let ends = [s.0, s.1].map(|t| tangent(n, plus(e.a, e.direction(), t)));
-                        (e.side(), (ends[0].min(ends[1]), ends[0].max(ends[1])))
-                    })
-                    .collect()
-            };
-            let mut why = String::new();
-            let mut found = None;
-            for rooms in &groups {
-                match ground.find(wish, &spans(rooms)) {
-                    Ok(spot) => {
-                        found = Some((spot, rooms));
-                        break;
-                    }
-                    Err(reason) if why.is_empty() => why = reason,
-                    Err(_) => {}
-                }
-            }
-            let Some((spot, rooms)) = found else {
-                return Err(next_places(&ground, wish, &spans(&groups.concat()), &why));
-            };
+            let (spot, rooms) = self.spot(&ground, wish)?;
             for k in &spot.hidden {
                 let o = &ground.openings[*k];
                 also.push(format!(
@@ -977,7 +961,7 @@ impl Toolbox<'_> {
             self.erase(gone.chain(spot.plants.iter().copied()).collect())?;
             self.put_up(&ground, wish, &spot, &mut answer)?;
             if wish.sitting() && spot.facade.is_some() {
-                let door = self.terrace_door(&ground, &spot, rooms)?;
+                let door = self.terrace_door(&ground, &spot, &rooms)?;
                 answer.insert("door".into(), json!(door));
             }
             answer.insert("side".into(), json!(spot.side.name()));
@@ -1612,7 +1596,7 @@ impl Toolbox<'_> {
         &mut self,
         ground: &Ground,
         spot: &Spot,
-        rooms: &[(usize, Edge, (f64, f64))],
+        rooms: &[OuterWall],
     ) -> Result<String, String> {
         let n = spot.side.direction();
         let along = reach(spot.rect, n).1;
@@ -1910,6 +1894,26 @@ fn facades(layout: &Layout) -> Vec<Facade> {
 }
 
 /// A refusal that says what works instead.
+/// The walls and roofs of the outbuildings but one, from above.
+fn outlines(snapshot: &Snapshot, but: Option<&Outbuilding>) -> Vec<(Kind, String, Vec<P>)> {
+    let outline = |part: ObjectId| {
+        let object = spatial::get(snapshot, part)?;
+        match spatial::type_of(snapshot, part)?.as_str() {
+            types::WALL => Some(Wall::of(snapshot, &object)?.plain_footprint().to_vec()),
+            types::ROOF => Roof::from_values(&object.values)?.footprint_in(snapshot),
+            _ => None,
+        }
+    };
+    let mut out = Vec::new();
+    for other in outside::all(snapshot) {
+        if but.is_none_or(|b| b.id != other.id) {
+            let points = other.parts.iter().filter_map(|p| outline(*p));
+            out.extend(points.map(|p| (other.kind, other.name.clone(), p)));
+        }
+    }
+    out
+}
+
 fn next_places(ground: &Ground, wish: &Wish, rooms: &[(Side, (f64, f64))], why: &str) -> String {
     let mut found: Vec<String> = Vec::new();
     let tries = [
