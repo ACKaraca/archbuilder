@@ -410,3 +410,32 @@ fn csv_follows_the_project_units() {
         "{csv:?}"
     );
 }
+
+#[test]
+fn csv_areas_are_rounded_and_carry_their_unit() {
+    let env = Env::new();
+    env.house();
+    env.run(
+        "archbuilder.schedule.create",
+        json!({"name": "Walls", "category": "walls", "fields": ["mark", "side_area"]}),
+    )
+    .unwrap();
+    let out = env
+        .run(
+            "archbuilder.schedule.export_csv",
+            json!({"schedule": "Walls"}),
+        )
+        .unwrap();
+    let csv = out.value["csv"].as_str().unwrap();
+    assert!(
+        csv.starts_with("\u{feff}mark,side_area (m\u{b2})\r\n"),
+        "{csv:?}"
+    );
+    let decimals = |v: &str| v.split_once('.').map_or(0, |(_, d)| d.len());
+    assert!(
+        csv.lines()
+            .skip(1)
+            .all(|l| l.split(',').all(|v| decimals(v) <= 2)),
+        "{csv:?}"
+    );
+}
