@@ -129,3 +129,5 @@ ab-cmd-issue-from-ids-label = Gereksinimleri denetle
 ab-cmd-issue-from-ids-description = Modelin karşılamadığı her gereksinim için bir konu kaydeder.
 ab-io-link-self = Bu dosya açık model veya onun bir kopyası; bir model kendisine bağlanamaz.
 ab-io-loss-object-not-supported = IFC dışa aktarımı bu tür nesneleri taşımaz.
+ab-cmd-schedule-export-xlsx-label = Çizelgeyi XLSX olarak yaz
+ab-cmd-schedule-export-xlsx-description = Bir çizelgeyi proje birimleriyle bir elektronik tablo dosyasına yazar.

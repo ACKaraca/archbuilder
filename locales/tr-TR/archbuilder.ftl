@@ -1565,6 +1565,8 @@ cmd-prompt-param =
         [segments] Parçaları girin.
         [set] Kümeyi girin.
         [sheet] Paftayı girin.
+        [sheets] Paftaları girin.
+        [with] Birlikte işlenecek öğeyi girin.
         [side] Tarafı girin.
         [slope] Eğimi girin.
         [source] Kaynağı girin.
@@ -1618,3 +1620,21 @@ ab-graphics-cat-column = Kolonlar
 ab-graphics-cat-framing = Kirişler ve çerçeve
 ab-graphics-cat-foundation = Temeller
 ab-graphics-cat-rebar = Donatı
+ab-schedules-add = Yeni çizelge
+ab-schedules-new-materials = Malzeme metrajı
+ab-schedules-new-floors = Döşeme çizelgesi
+ab-schedules-new-roofs = Çatı çizelgesi
+ab-schedules-new-ceilings = Tavan çizelgesi
+ab-schedules-new-stairs = Merdiven çizelgesi
+ab-schedules-new-ramps = Rampa çizelgesi
+ab-schedules-new-railings = Korkuluk çizelgesi
+ab-schedules-new-components = Bileşen çizelgesi
+ab-schedules-new-foundations = Temel çizelgesi
+ab-schedules-new-runs = Kanal ve boru çizelgesi
+ab-schedule-col-material = Malzeme
+ab-schedule-col-class = Sınıf
+ab-schedule-col-cost = Maliyet
+ab-schedule-col-carbon = Karbon (kg CO2e)
+ab-xlsx-title = Çizelgeyi dışa aktar
+ab-xlsx-filter = Elektronik tablo
+ab-schedules-save-xlsx = XLSX olarak kaydet

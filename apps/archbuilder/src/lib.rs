@@ -363,6 +363,13 @@ fn export_mesh_dialog() -> PathDialog {
     }
 }
 
+const XLSX_TITLE: Message = Message {
+    message_id: "ab-xlsx-title",
+};
+const XLSX_FILTER: Message = Message {
+    message_id: "ab-xlsx-filter",
+};
+
 /// The dialog of the shortcut file commands: a JSON file.
 fn shortcuts_dialog(mode: PathMode, title: &str) -> PathDialog {
     PathDialog {
@@ -504,6 +511,19 @@ pub fn product(clock: Arc<dyn Clock>, owner: LockOwner) -> Result<Product> {
     builder.path_dialog(
         archbuilder_io::command::IMPORT_SHORTCUTS,
         shortcuts_dialog(PathMode::Open, SHORTCUTS_IMPORT_TITLE.message_id),
+    );
+    // The workbook of a schedule is saved where the person says.
+    builder.path_dialog(
+        archbuilder_io::xlsx::SCHEDULE_EXPORT_XLSX,
+        PathDialog {
+            mode: PathMode::Save,
+            title: XLSX_TITLE.message_id.into(),
+            filters: vec![PathFilter {
+                message_id: XLSX_FILTER.message_id.into(),
+                extensions: vec!["xlsx".into()],
+            }],
+            default_name: Some("schedule.xlsx".into()),
+        },
     );
     // A template and the document standards come from are chosen in an open dialog.
     builder.path_dialog(

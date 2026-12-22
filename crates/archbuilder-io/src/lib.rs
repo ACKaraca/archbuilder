@@ -20,6 +20,7 @@ pub mod sheet_items;
 pub mod standards;
 pub mod time;
 mod validate;
+pub mod xlsx;
 
 pub use command::register;
 pub use ifc::{Export, ExportOptions, export_ifc};
