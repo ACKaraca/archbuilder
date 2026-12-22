@@ -970,6 +970,114 @@ const PROMPT_DIMENSION_LINE: Message = Message {
     message_id: "ab-prompt-annotation-dimension-line",
 };
 
+/// The identifier of the command that replaces words in the text notes.
+pub const REPLACE_TEXT: &str = "archbuilder.annotation.replace_text";
+
+/// Parameters of `archbuilder.annotation.replace_text`.
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ReplaceText {
+    /// What to look for, in any letter case.
+    #[schemars(length(min = 1, max = 256))]
+    pub find: String,
+    /// What to write in its place.
+    #[schemars(length(max = 4000))]
+    pub replace: String,
+    /// The plan view; every view when absent.
+    #[serde(default)]
+    pub view: Option<IdParam>,
+}
+
+/// What `archbuilder.annotation.replace_text` returns.
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct Replaced {
+    /// The notes changed.
+    pub notes: usize,
+    /// The places replaced in them.
+    pub places: usize,
+}
+
+/// `text` with every occurrence of `find` replaced, comparing letters without their case (in
+/// Turkish, I is the capital of the dotless i), and how many there were.
+fn replaced(text: &str, find: &str, with: &str, turkish: bool) -> (String, usize) {
+    let fold = |c: char| match c {
+        '\u{130}' => 'i',
+        'I' if turkish => '\u{131}',
+        _ => c.to_lowercase().next().unwrap_or(c),
+    };
+    let chars: Vec<char> = text.chars().collect();
+    let needle: Vec<char> = find.chars().map(fold).collect();
+    let (mut out, mut places, mut i) = (String::new(), 0, 0);
+    while let Some(&c) = chars.get(i) {
+        let found = !needle.is_empty()
+            && chars
+                .get(i..i + needle.len())
+                .is_some_and(|at| at.iter().map(|c| fold(*c)).eq(needle.iter().copied()));
+        if found {
+            out.push_str(with);
+            places += 1;
+            i += needle.len();
+        } else {
+            out.push(c);
+            i += 1;
+        }
+    }
+    (out, places)
+}
+
+fn replace_text(ctx: &mut Context<'_>, p: ReplaceText) -> Result<Replaced> {
+    let turkish = ctx
+        .setting("app.language")
+        .and_then(|v| v.as_str().map(|l| l.starts_with("tr")))
+        .unwrap_or(false);
+    let snapshot = ctx.snapshot().clone();
+    let view = p.view.map(|v| v.0);
+    let name = snapshot
+        .registry()
+        .get(ANNOTATION)
+        .and_then(|d| d.schema.fields.get(types::annotation::TEXT))
+        .map(|f| f.name.clone())
+        .ok_or_else(|| Error::new(codes::FIELD_UNKNOWN))?;
+    let mut done = Replaced {
+        notes: 0,
+        places: 0,
+    };
+    for object in spatial::objects(&snapshot, ANNOTATION) {
+        ctx.checkpoint()?;
+        let Some(a) = Annotation::from_values(&object.values) else {
+            continue;
+        };
+        if a.kind != Kind::Text || view.is_some_and(|v| object.header.owner != Some(v)) {
+            continue;
+        }
+        let Some(text) = &a.text else {
+            continue;
+        };
+        let (new, places) = replaced(text, &p.find, &p.replace, turkish);
+        // A note keeps some words and the length every note has.
+        let Some(new) = clean_text(Some(&new)).filter(|_| places > 0) else {
+            continue;
+        };
+        if new.chars().count() as u64 > model::MAX_TEXT {
+            return Err(Error::new(arc_command::error::codes::PARAMS_INVALID));
+        }
+        let value = Annotation {
+            text: Some(new),
+            ..a
+        }
+        .values()
+        .into_iter()
+        .nth(types::annotation::TEXT)
+        .flatten();
+        ctx.txn()?
+            .modify(object.id, FieldPath::new(name.clone()), value)?;
+        done.notes += 1;
+        done.places += places;
+    }
+    ensure_valid(ctx)?;
+    Ok(done)
+}
+
 fn spec<P, R, F>(id: &str, label: Message, description: Message, run: F) -> CommandSpec
 where
     P: serde::de::DeserializeOwned + JsonSchema,
@@ -984,6 +1092,16 @@ where
 /// # Errors
 /// `cmd.duplicate` when an identifier is already registered.
 pub fn register(registry: &mut Registry) -> Result<()> {
+    registry.register(spec(
+        REPLACE_TEXT,
+        Message {
+            message_id: "ab-cmd-annotation-replace-label",
+        },
+        Message {
+            message_id: "ab-cmd-annotation-replace-description",
+        },
+        replace_text,
+    ))?;
     registry.register(
         spec(
             DIMENSION,

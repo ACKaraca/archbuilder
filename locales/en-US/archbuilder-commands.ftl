@@ -1004,3 +1004,5 @@ ab-cmd-fin-plate-description = Puts bolted fin plates beside the web of the sele
 ab-cmd-view-override-elements-label = Element graphics in view
 ab-cmd-view-override-elements-description = Changes the color, line weight or halftone of single elements in one view
 ab-cmd-family-type-unknown = No family type is named { $name }. Pick one from the Components list.
+ab-cmd-annotation-replace-label = Find and replace in texts
+ab-cmd-annotation-replace-description = Replaces words in the text notes, in any letter case, in one view or in all of them.

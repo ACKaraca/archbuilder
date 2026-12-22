@@ -1003,3 +1003,5 @@ ab-cmd-fin-plate-description = Seçili çelik kirişlerin gövdesine bulonlu lev
 ab-cmd-view-override-elements-label = Görünümde öğe grafikleri
 ab-cmd-view-override-elements-description = Tek tek öğelerin bir görünümdeki rengini, çizgi kalınlığını veya soluklaştırmasını değiştirir
 ab-cmd-family-type-unknown = { $name } adında bir aile tipi yok. Bileşenler listesinden seçin.
+ab-cmd-annotation-replace-label = Metinlerde bul ve değiştir
+ab-cmd-annotation-replace-description = Metin notlarındaki sözcükleri büyük küçük harf ayırmadan, bir görünümde ya da hepsinde değiştirir.

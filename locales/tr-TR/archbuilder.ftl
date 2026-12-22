@@ -1571,6 +1571,8 @@ cmd-prompt-param =
         [sheet] Paftayı girin.
         [sheets] Paftaları girin.
         [with] Birlikte işlenecek öğeyi girin.
+        [find] Aranacak metni girin.
+        [replace] Yeni metni girin.
         [side] Tarafı girin.
         [slope] Eğimi girin.
         [source] Kaynağı girin.
