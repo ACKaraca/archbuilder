@@ -160,12 +160,12 @@ fn hover_names_the_wall_face_door_and_free_point_under_the_pointer() {
         Role::Start | Role::FaceLeftStart | Role::FaceRightStart
     ));
     assert_eq!(hit.outline, vec![[0.0, 0.0], [10.0, 0.0]]);
-    // The wall tool takes the wall; the tag tool takes no wall.
+    // The wall tool takes the wall, and so does the tag tool, which names any element.
     assert_eq!(
         near([6.0, 0.0], Mode::WallDimension).element,
         Some(rig.wall)
     );
-    assert!(annotation_tool::hover(&snapshot, Mode::Tag, [6.0, 0.0], 0.15, None).is_none());
+    assert_eq!(near([6.0, 0.0], Mode::Tag).element, Some(rig.wall));
     // Nothing there: a free point of the dimension tool.
     let hit = near([5.0, 4.0], Mode::Dimension);
     assert_eq!((hit.element, hit.anchor.role), (None, Role::Free));
@@ -238,9 +238,8 @@ fn the_wall_tag_and_note_tools_run_their_commands() {
     );
     assert!(!rig.annotations().is_empty());
     let before = rig.annotations().len();
-    // A tag needs a door or window: a click on the bare wall does nothing.
+    // A tag names the element under the click: the door wins over the wall it stands in.
     rig.tool.begin(Mode::Tag, None);
-    assert!(rig.click([6.0, 0.0]).is_none());
     rig.click([2.0, 0.0]).unwrap();
     let tag = rig
         .annotations()
