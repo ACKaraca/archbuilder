@@ -2,7 +2,8 @@
 //! footings and ring beams for a small house that stands on its walls. Sizes are rules of thumb
 //! from the `structure.*` values of the rule set; an engineer has to check them.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::cell::RefCell;
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use arc_base::{ObjectId, Result};
 use arc_doc::Object;
@@ -13,7 +14,7 @@ use archbuilder_model::structural::{self, Beam, Column};
 use archbuilder_model::{phase, spatial, types};
 use serde_json::{Value, json};
 
-use super::read::{self, Block, Level, P, dist, inside};
+use super::read::{self, Block, Level, P, dist, inside, rectangles};
 use super::{Completion, Scene};
 use crate::plan::{Finding, Severity, Use};
 use crate::steps::{Step, reference};
@@ -48,6 +49,9 @@ pub fn complete(scene: &Scene<'_>) -> Result<Completion> {
             dwelling: block.dwelling(),
             footings: 0,
             longest: 0.0,
+            stood: RefCell::default(),
+            wings: Vec::new(),
+            reach: [Vec::new(), Vec::new()],
         };
         let (scheme, sizes) = if job.bears_on_walls() {
             ("bearing_walls", job.walls())
@@ -82,7 +86,16 @@ struct Job<'a> {
     dwelling: bool,
     footings: usize,
     longest: f64,
+    /// What `stands` found, for moving lines asks about the same places again and again.
+    stood: RefCell<Stood>,
+    /// The rectangles the ground storey is made of.
+    wings: Vec<(P, P)>,
+    /// For each grid line, the stretches of the other axis it runs over.
+    reach: [Vec<Vec<(f64, f64)>>; 2],
 }
+
+/// By place, size and leave: the highest storey, and on how many no wall holds the column.
+type Stood = HashMap<[i64; 5], Option<(usize, usize)>>;
 
 /// The lines, by axis and number, that do not move.
 type Fixed = BTreeSet<(usize, usize)>;
@@ -247,17 +260,22 @@ impl Job<'_> {
 
     /// Columns where grid lines along the walls cross, beams between them and their foundations.
     fn frame(&mut self) -> Value {
-        let mut lines = [self.grid(0), self.grid(1)];
+        let mut lines = self.grids();
         let storeys = self.block.levels.len();
         // Lines move as a whole, so that every row of columns and every beam stays straight.
         // A line in a facade stays there, or just behind its glass.
-        let fixed = self.settle_facades(&mut lines);
-        self.align(&mut lines, &fixed);
+        // Where a facade is mostly glass its line may have to stand just behind it.
+        let choices = [false, true].map(|behind| {
+            let mut lines = lines.clone();
+            let fixed = self.settle_facades(&mut lines, behind);
+            self.align(&mut lines, &fixed);
+            (lines, fixed)
+        });
         let Layout {
             sizes,
             posts,
             skipped,
-        } = self.settle(&mut lines, fixed);
+        } = self.settle(&mut lines, choices);
         for _ in 0..skipped {
             self.finding("column_skipped", 1.0, 0.0, 0);
         }
@@ -354,27 +372,50 @@ impl Job<'_> {
     /// later run finds the same one and adds nothing.
     // shortcut: hand-drawn columns do not sway whether facade lines hold, weigh them when
     // partial frames ask
-    fn settle(&self, lines: &mut [Vec<f64>; 2], fixed: Fixed) -> Layout {
-        let trial = |fixed: &Fixed| {
-            let mut trial = lines.clone();
+    fn settle(&self, lines: &mut [Vec<f64>; 2], choices: [([Vec<f64>; 2], Fixed); 2]) -> Layout {
+        let trial = |mut trial: [Vec<f64>; 2], fixed: &Fixed| {
             let layout = self.repair(&mut trial, fixed, false);
-            let excess = self.wide(&trial, &layout.posts).1;
-            (excess, trial, layout)
+            #[allow(clippy::cast_precision_loss, reason = "a count")]
+            let cost = self.wide(&trial, &layout.posts).1 + 100.0 * layout.skipped as f64;
+            (cost, trial, layout)
         };
-        let mut held = trial(&fixed);
+        let [(in_wall, fixed), (behind, held_behind)] = choices;
+        *lines = in_wall.clone();
+        let mut held = trial(in_wall, &fixed);
+        if held.0 > 0.0 {
+            let other = trial(behind.clone(), &held_behind);
+            if other.0 < held.0 {
+                *lines = behind;
+                held = other;
+            }
+        }
         // Not where shear walls follow: they thicken walls, and a later run would choose anew.
         #[allow(clippy::cast_precision_loss, reason = "a storey count")]
         let tall = self.block.levels.len() as f64 > self.num("shear_storeys");
         if held.0 > 0.0 && !tall {
-            let free = trial(&Fixed::new());
+            let free = trial(lines.clone(), &Fixed::new());
             if free.0 < held.0 {
                 held = free;
             }
         }
         let (_, plain, layout) = held;
-        if self.standing_posts(lines).1 == 0 {
+        let (standing, had) = self.standing_posts(&plain);
+        // The scheme stands already, as on a second run.
+        let done = layout.posts.iter().all(|p| {
+            standing
+                .iter()
+                .any(|s| s.top >= p.top && dist(s.at, p.at) < 0.05)
+        });
+        if had == 0 || done {
             *lines = plain;
-            return layout;
+            return if done {
+                Layout {
+                    posts: standing,
+                    ..layout
+                }
+            } else {
+                layout
+            };
         }
         let added = |l: &Layout| l.posts.iter().filter(|p| !p.stands).count();
         // Columns drawn by hand may make other lines the better ones.
@@ -514,8 +555,94 @@ impl Job<'_> {
         self.num("span_max") * if self.dwelling { 1.0 } else { 1.2 }
     }
 
-    /// The grid positions across axis `axis`: along the walls, at sensible spans.
-    fn grid(&self, axis: usize) -> Vec<f64> {
+    /// The grid lines of every wing: each wing has its own, and they end where it ends.
+    fn grids(&mut self) -> [Vec<f64>; 2] {
+        let ground = self.block.levels.first();
+        self.wings = ground.map_or_else(Vec::new, |level| {
+            let outer = level.walls.iter().filter(|w| w.inward.is_some());
+            let marks: Vec<P> = outer.flat_map(|w| [w.a, w.b]).collect();
+            // The middle of a cell may be a wall, which no room covers.
+            rectangles(marks.iter(), |p| {
+                [[0.0, 0.0], [0.4, 0.3], [-0.3, -0.4]]
+                    .iter()
+                    .any(|d| level.covers([p[0] + d[0], p[1] + d[1]]))
+            })
+        });
+        // A sliver beside a step of the facade is no wing.
+        self.wings
+            .retain(|(low, high)| (high[0] - low[0]).min(high[1] - low[1]) > 3.0);
+        if self.wings.is_empty() {
+            self.wings = ground.map(Level::bounds).into_iter().collect();
+        }
+        let mut lines = [Vec::new(), Vec::new()];
+        for axis in [0, 1] {
+            let mut found: Vec<(f64, (f64, f64))> = self
+                .wings
+                .iter()
+                .flat_map(|&wing| {
+                    let along = (wing.0[1 - axis], wing.1[1 - axis]);
+                    self.grid(axis, wing).into_iter().map(move |v| (v, along))
+                })
+                .collect();
+            found.sort_by(|a, b| a.0.total_cmp(&b.0));
+            self.reach[axis].clear();
+            for (v, along) in found {
+                if lines[axis].last().is_some_and(|l| v - l < SAME_LINE) {
+                    if let Some(r) = self.reach[axis].last_mut() {
+                        r.push(along);
+                    }
+                } else {
+                    lines[axis].push(v);
+                    self.reach[axis].push(vec![along]);
+                }
+            }
+        }
+        lines
+    }
+
+    /// Whether line `i` of the axis runs past `v` of the other axis.
+    fn reaches(&self, axis: usize, i: usize, v: f64) -> bool {
+        self.reach[axis]
+            .get(i)
+            .is_none_or(|r| r.iter().any(|s| v > s.0 - 0.6 && v < s.1 + 0.6))
+    }
+
+    /// The lines that are there beside the crossing at `at`, for each axis.
+    fn around(&self, lines: &[Vec<f64>; 2], at: P) -> [(Option<f64>, Option<f64>); 2] {
+        [0, 1].map(|a| {
+            let near = lines[a]
+                .iter()
+                .enumerate()
+                .filter(|(i, _)| self.reaches(a, *i, at[1 - a]))
+                .map(|(_, v)| *v);
+            let before = near.clone().filter(|v| *v < at[a] - 0.01).last();
+            let after = near.clone().find(|v| *v > at[a] + 0.01);
+            (before, after)
+        })
+    }
+
+    /// Whether the crossing is not on an outer line.
+    fn inner(&self, lines: &[Vec<f64>; 2], index: [usize; 2]) -> bool {
+        let at = [lines[0][index[0]], lines[1][index[1]]];
+        self.around(lines, at)
+            .iter()
+            .all(|n| n.0.is_some() && n.1.is_some())
+    }
+
+    /// The floor a column at the crossing `[i, j]` of the lines carries.
+    fn area_at(&self, lines: &[Vec<f64>; 2], index: [usize; 2]) -> f64 {
+        let at = [lines[0][index[0]], lines[1][index[1]]];
+        let around = self.around(lines, at);
+        let half = |a: usize| {
+            let (before, after) = around[a];
+            let width = before.map_or(0.0, |v| at[a] - v) + after.map_or(0.0, |v| v - at[a]);
+            (width / 2.0).clamp(1.0, 8.0)
+        };
+        half(0) * half(1)
+    }
+
+    /// The grid positions of a wing across axis `axis`: along the walls, at sensible spans.
+    fn grid(&self, axis: usize, (from, to): (P, P)) -> Vec<f64> {
         let (min, ideal, max) = (
             self.num("span_min"),
             self.num("span_ideal"),
@@ -526,20 +653,22 @@ impl Job<'_> {
         let (mut low, mut high) = (f64::INFINITY, f64::NEG_INFINITY);
         for level in &self.block.levels {
             for w in &level.walls {
-                if w.dir()[axis].abs() < 0.05 {
-                    walls.push(((w.a[axis] + w.b[axis]) / 2.0, w.length()));
+                let o = 1 - axis;
+                let within = w.a[o].max(w.b[o]).min(to[o]) - w.a[o].min(w.b[o]).max(from[o]);
+                let v = (w.a[axis] + w.b[axis]) / 2.0;
+                if w.dir()[axis].abs() < 0.05
+                    && within > 0.3
+                    && v > from[axis] - 0.3
+                    && v < to[axis] + 0.3
+                {
+                    walls.push((v, within));
                     low = low.min(w.a[axis]);
                     high = high.max(w.a[axis]);
                 }
             }
         }
         if !low.is_finite() || high - low < 0.5 {
-            let (a, b) = self
-                .block
-                .levels
-                .first()
-                .map_or(([0.0; 2], [0.0; 2]), Level::bounds);
-            (low, high) = (a[axis], b[axis]);
+            (low, high) = (from[axis], to[axis]);
         }
         walls.sort_by(|a, b| a.0.total_cmp(&b.0));
         let mut clusters: Vec<(f64, f64)> = Vec::new();
@@ -619,7 +748,8 @@ impl Job<'_> {
             let length = w.length();
             // The doorway and the floor a person needs before and behind it.
             let blocked = w.holes.iter().any(|h| {
-                let beside = along > h.from - long - 0.02 && along < h.to + long + 0.02;
+                let clear = if h.window { 0.02 } else { 0.1 };
+                let beside = along > h.from - long - clear && along < h.to + long + clear;
                 let reach = if h.window {
                     0.0
                 } else {
@@ -652,14 +782,15 @@ impl Job<'_> {
             }
         }
         if !on_wall && strict {
-            let service = level.rooms.iter().any(|r| {
-                matches!(
-                    r.use_,
-                    Use::Corridor | Use::Stair | Use::Elevator | Use::Services
-                ) && r.contains(p)
-            });
-            // Not in the middle of a room when a wall is near, and never in a corridor.
-            if service || level.wall_gap(p) < 1.2 {
+            // Free only where a floor is one open space, and not beside a wall it could stand in.
+            let open = level.rooms.is_empty()
+                || level.rooms.iter().any(|r| {
+                    matches!(
+                        r.use_,
+                        Use::Shop | Use::OpenOffice | Use::Lobby | Use::Waiting | Use::MultiPurpose
+                    ) && r.contains(p)
+                });
+            if !open || level.wall_gap(p) < 1.2 {
                 return None;
             }
         }
@@ -705,8 +836,8 @@ impl Job<'_> {
         let mut area: [f64; 2] = [1.0, 1.0];
         for i in 0..lines[0].len() {
             for j in 0..lines[1].len() {
-                let inner = usize::from(inner(lines, [i, j]));
-                area[inner] = area[inner].max(area_at(lines, [i, j]));
+                let inner = usize::from(self.inner(lines, [i, j]));
+                area[inner] = area[inner].max(self.area_at(lines, [i, j]));
             }
         }
         let storeys = self.block.levels.len();
@@ -735,6 +866,19 @@ impl Job<'_> {
     /// The highest storey a column of `section` at `p` reaches, and on how many of its storeys no
     /// wall holds it; `None` when it may not stand there.
     fn stands_at(&self, p: P, section: [f64; 2], strict: bool) -> Option<(usize, usize)> {
+        #[allow(clippy::cast_possible_truncation, reason = "millimeters of a building")]
+        let [x, y, long, short] =
+            [p[0], p[1], section[0], section[1]].map(|v| (v * 10_000.0).round() as i64);
+        let key = [x, y, long, short, i64::from(strict)];
+        if let Some(found) = self.stood.borrow().get(&key) {
+            return *found;
+        }
+        let found = self.try_stand(p, section, strict);
+        self.stood.borrow_mut().insert(key, found);
+        found
+    }
+
+    fn try_stand(&self, p: P, section: [f64; 2], strict: bool) -> Option<(usize, usize)> {
         let half = self.turned(p, section).0;
         let mut count = 0;
         let mut off = 0;
@@ -753,9 +897,9 @@ impl Job<'_> {
         (count > 0).then(|| (count - 1, off))
     }
 
-    /// Puts each grid line that follows a facade in that wall, or against it inside where it is
-    /// mostly openings; these lines, which then stay.
-    fn settle_facades(&self, lines: &mut [Vec<f64>; 2]) -> Fixed {
+    /// Puts each grid line that follows a facade in that wall, or with `behind` against it
+    /// inside where it is mostly openings; these lines, which then stay.
+    fn settle_facades(&self, lines: &mut [Vec<f64>; 2], behind: bool) -> Fixed {
         let mut fixed = Fixed::new();
         // The short side of the outer columns, which have to clear the glass.
         let short = self.sizes(lines)[0][0][1];
@@ -764,16 +908,16 @@ impl Job<'_> {
         };
         for (axis, list) in lines.iter_mut().enumerate() {
             for (i, v) in list.iter_mut().enumerate() {
-                let along: Vec<(&read::Seg, f64)> = ground
+                let along: Vec<&read::Seg> = ground
                     .walls
                     .iter()
                     .filter(|w| w.dir()[axis].abs() < 0.05 && (w.a[axis] - *v).abs() < 1.8)
-                    .filter_map(|w| Some((w, w.inward?[axis])))
+                    .filter(|w| w.inward.is_some())
                     .collect();
-                let length: f64 = along.iter().map(|(w, _)| w.length()).sum();
-                let Some(&(w, inward)) = along
+                let length: f64 = along.iter().map(|w| w.length()).sum();
+                let Some(&w) = along
                     .iter()
-                    .max_by(|a, b| a.0.length().total_cmp(&b.0.length()))
+                    .max_by(|a, b| a.length().total_cmp(&b.length()))
                 else {
                     continue;
                 };
@@ -796,11 +940,11 @@ impl Job<'_> {
                     continue;
                 }
                 let open: f64 = w.holes.iter().map(|h| h.to - h.from).sum();
-                let behind = w.thickness / 2.0 + short / 2.0 + 0.01;
-                let inset = if open > 0.4 * w.length() {
-                    inward * behind
-                } else {
-                    0.0
+                let inset = match w.inward {
+                    Some(inward) if behind && open > 0.4 * w.length() => {
+                        inward[axis] * (w.thickness / 2.0 + short / 2.0 + 0.01)
+                    }
+                    _ => 0.0,
                 };
                 let to = ((w.a[axis] + inset) * 1000.0).round() / 1000.0;
                 *v = to;
@@ -829,7 +973,8 @@ impl Job<'_> {
                         }
                         let mut index = [j; 2];
                         index[axis] = i;
-                        let section = self.section(area_at(lines, index), self.block.levels.len());
+                        let section =
+                            self.section(self.area_at(lines, index), self.block.levels.len());
                         cost += match self.stands_at(p, section, true) {
                             Some((_, off)) => f64::from(u8::from(off > 0)),
                             // Free in a room, as behind a ribbon of windows, beats no column.
@@ -929,10 +1074,14 @@ impl Job<'_> {
             for (j, &y) in lines[1].iter().enumerate() {
                 let at = [x, y];
                 let covered = self.block.levels.first().is_some_and(|l| l.covers(at));
-                if !covered || posts.iter().take(had).any(|p| dist(p.at, at) < SAME_COLUMN) {
+                if !covered
+                    || !self.reaches(0, i, y)
+                    || !self.reaches(1, j, x)
+                    || posts.iter().take(had).any(|p| dist(p.at, at) < SAME_COLUMN)
+                {
                     continue;
                 }
-                let section = sizes[0][usize::from(inner(lines, [i, j]))];
+                let section = sizes[0][usize::from(self.inner(lines, [i, j]))];
                 let set_back = || {
                     self.block.levels.first().is_some_and(|l| {
                         l.walls
@@ -945,9 +1094,9 @@ impl Job<'_> {
                     .or_else(|| set_back().then(|| self.stands_at(at, section, false))?);
                 match found {
                     Some((top, _)) => {
-                        let area = area_at(lines, [i, j]);
+                        let area = self.area_at(lines, [i, j]);
                         posts.push(Post {
-                            inner: inner(lines, [i, j]),
+                            inner: self.inner(lines, [i, j]),
                             ..self.post(at, [Some(i), Some(j)], top, area, posts.len())
                         });
                     }
@@ -970,7 +1119,7 @@ impl Job<'_> {
         section: [f64; 2],
         posts: &[Post],
     ) -> Option<(P, usize, usize)> {
-        // In a wall, else free where no wall is near, else free wherever it may stand.
+        // In a wall, else free where a floor is open, else free wherever it may stand.
         for tier in 0..3 {
             for step in 0..=300 {
                 for sign in [1.0, -1.0] {
@@ -1003,7 +1152,7 @@ impl Job<'_> {
         let mut left = 0;
         for &index in skipped {
             let at = [lines[0][index[0]], lines[1][index[1]]];
-            let section = sizes[0][usize::from(inner(lines, index))];
+            let section = sizes[0][usize::from(self.inner(lines, index))];
             if posts
                 .iter()
                 .any(|p| (0..2).any(|a| p.line[a] == Some(index[a]) && dist(p.at, at) < MOVE))
@@ -1025,11 +1174,31 @@ impl Job<'_> {
                     let mut line = [None; 2];
                     line[axis] = Some(index[axis]);
                     posts.push(Post {
-                        inner: inner(lines, index),
-                        ..self.post(p, line, top, area_at(lines, index), posts.len())
+                        inner: self.inner(lines, index),
+                        ..self.post(p, line, top, self.area_at(lines, index), posts.len())
                     });
                 }
-                None => left += 1,
+                // Ribbon windows on both sides of a corner: just behind the glass.
+                None => {
+                    let steps = [0.0, 0.35, -0.35];
+                    let behind = steps
+                        .iter()
+                        .flat_map(|x| steps.map(|y| [at[0] + x, at[1] + y]))
+                        .find_map(|p| Some((p, self.stands_at(p, section, false)?.0)));
+                    match behind {
+                        Some((p, top)) => posts.push(Post {
+                            inner: self.inner(lines, index),
+                            ..self.post(
+                                p,
+                                [Some(index[0]), Some(index[1])],
+                                top,
+                                self.area_at(lines, index),
+                                posts.len(),
+                            )
+                        }),
+                        None => left += 1,
+                    }
+                }
             }
         }
         left
@@ -1309,11 +1478,6 @@ fn ring(points: &[[f64; 2]]) -> f64 {
     twice.abs() / 2.0
 }
 
-/// Whether the crossing is not on an outer line.
-fn inner(lines: &[Vec<f64>; 2], index: [usize; 2]) -> bool {
-    (0..2).all(|a| index[a] > 0 && index[a] + 1 < lines[a].len())
-}
-
 /// Whether the storey reaches all the way from `a` to `b`: no beam crosses a court.
 fn covered(level: &Level, a: P, b: P) -> bool {
     let n = (dist(a, b) / 0.5).ceil().max(1.0);
@@ -1325,19 +1489,6 @@ fn covered(level: &Level, a: P, b: P) -> bool {
         t += 1.0;
     }
     true
-}
-
-/// The floor a column at the crossing `[i, j]` of the lines carries.
-fn area_at(lines: &[Vec<f64>; 2], index: [usize; 2]) -> f64 {
-    let half = |a: usize| {
-        let l = &lines[a];
-        let k = index[a];
-        let at = l.get(k).copied().unwrap_or(0.0);
-        let before = l.get(k.wrapping_sub(1)).map_or(0.0, |v| at - v);
-        let after = l.get(k + 1).map_or(0.0, |v| v - at);
-        ((before + after) / 2.0).clamp(1.0, 8.0)
-    };
-    half(0) * half(1)
 }
 
 fn up(value: f64, step: f64) -> f64 {

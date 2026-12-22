@@ -73,9 +73,12 @@ fn check(env: &Env, unconnected: usize) -> usize {
     let risers: Vec<_> = runs
         .iter()
         .filter(|d| {
-            d.world_path()
-                .windows(2)
-                .all(|w| (w[0][0] - w[1][0]).hypot(w[0][1] - w[1][1]) < 0.01)
+            let path = d.world_path();
+            // A riser that goes over to a wall on the way down starts below the ground floor.
+            path[0][2] < -0.5
+                || path
+                    .windows(2)
+                    .all(|w| (w[0][0] - w[1][0]).hypot(w[0][1] - w[1][1]) < 0.01)
         })
         .map(|d| d.id)
         .collect();
