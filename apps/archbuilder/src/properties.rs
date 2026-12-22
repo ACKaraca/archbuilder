@@ -1910,6 +1910,12 @@ const KINDS: &[(&str, Message)] = &[
         },
     ),
     (
+        types::MASS,
+        Message {
+            message_id: "ab-kind-mass",
+        },
+    ),
+    (
         types::CONNECTION,
         Message {
             message_id: "ab-kind-connection",
@@ -2027,7 +2033,19 @@ const DEFAULT_VIEW: Message = Message {
 };
 
 /// Labels of the fields of separation lines, area schemes and areas.
-const SPACE_LABELS: [(&str, Message); 5] = [
+const SPACE_LABELS: [(&str, Message); 7] = [
+    (
+        "mass_floors",
+        Message {
+            message_id: "ab-prop-mass-floors",
+        },
+    ),
+    (
+        "gross_floor_area",
+        Message {
+            message_id: "ab-prop-mass-area",
+        },
+    ),
     (
         "scheme",
         Message {
@@ -4235,6 +4253,22 @@ fn shown(
         | types::REBAR
         | types::CONNECTION => {
             structure_rows(snapshot, object, &mut fields, &mut values, &mut read_only)
+        }
+        // A mass shows the floors inside its height and their area.
+        types::MASS => {
+            if let Some(mass) = archbuilder_model::mass::Mass::from_values(&object.values) {
+                let floors = archbuilder_model::mass::floors(snapshot, object).len();
+                #[allow(clippy::cast_precision_loss, reason = "a count of storeys")]
+                let gross = mass.footprint() * floors as f64;
+                for (name, value) in [
+                    ("mass_floors", floors.to_string()),
+                    ("gross_floor_area", format!("{gross:.2} m²")),
+                ] {
+                    fields.push(text_field(name));
+                    values.push(Some(Value::String(value)));
+                    read_only.push(name.to_owned());
+                }
+            }
         }
         // An area shows the size and the perimeter its boundary gives.
         types::AREA => {

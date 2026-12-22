@@ -90,6 +90,7 @@ pub mod layered;
 pub mod link;
 pub mod loads;
 mod made;
+pub mod mass;
 pub mod material;
 pub mod mep_calc;
 pub mod model_view;
@@ -506,6 +507,16 @@ pub mod defaults {
             "Brüt alan"
         } else {
             "Gross area"
+        }
+    }
+
+    /// The name of the mass numbered `n`.
+    #[must_use]
+    pub fn mass(language: &str, n: usize) -> String {
+        if turkish(language) {
+            format!("Kütle {n}")
+        } else {
+            format!("Mass {n}")
         }
     }
 

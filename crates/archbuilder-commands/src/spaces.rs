@@ -11,10 +11,11 @@ use std::sync::Arc;
 use arc_base::{Error, ObjectId, Result};
 use arc_command::{CommandSpec, Context, IdParam, Registry};
 use archbuilder_model::area::{self, Area, Rule, Scheme};
+use archbuilder_model::mass::Mass;
 use archbuilder_model::room::State;
 use archbuilder_model::separation::{self, Separation};
 use archbuilder_model::transform::Xform;
-use archbuilder_model::types::{AREA, AREA_SCHEME, SEPARATION};
+use archbuilder_model::types::{AREA, AREA_SCHEME, MASS, SEPARATION};
 use archbuilder_model::{defaults, names, spatial, types};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -60,10 +61,10 @@ pub(crate) fn next_name(ctx: &mut Context<'_>, key: &str, storey: ObjectId) -> R
         used.iter()
             .any(|o| types::text(&o.values, 0).is_some_and(|n| names::same(n, name)))
     };
-    let make = if key == SEPARATION {
-        defaults::separation
-    } else {
-        defaults::area
+    let make = match key {
+        SEPARATION => defaults::separation,
+        MASS => defaults::mass,
+        _ => defaults::area,
     };
     Ok((used.len() + 1..)
         .map(|n| make(&tongue, n))
@@ -353,7 +354,15 @@ pub(crate) fn moved_values(
     xf: &Xform,
 ) -> Result<Vec<Option<arc_doc::Value>>> {
     let bad = || Error::new(codes::KIND_MISMATCH);
-    if key == SEPARATION {
+    if key == MASS {
+        let mass = Mass::from_values(values).ok_or_else(bad)?;
+        let mass = Mass {
+            name: name.to_owned(),
+            points: mass.points.iter().map(|p| xf.point(*p)).collect(),
+            ..mass
+        };
+        Ok(mass.values())
+    } else if key == SEPARATION {
         let line = Separation::from_values(values).ok_or_else(bad)?;
         Ok(line.moved(xf).values(name))
     } else {

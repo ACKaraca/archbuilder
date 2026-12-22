@@ -64,7 +64,11 @@ pub struct Pad {
 }
 
 /// A list of records of lengths as rows of numbers.
-fn rows<const N: usize>(values: &[Option<Value>], at: usize, max: usize) -> Option<Vec<[f64; N]>> {
+pub(crate) fn rows<const N: usize>(
+    values: &[Option<Value>],
+    at: usize,
+    max: usize,
+) -> Option<Vec<[f64; N]>> {
     let Some(Some(Value::List(items))) = values.get(at) else {
         return None;
     };
