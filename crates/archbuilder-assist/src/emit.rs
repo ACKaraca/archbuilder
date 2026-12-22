@@ -559,12 +559,13 @@ impl Emitter<'_> {
     }
 
     fn openings(&mut self, k: usize, storey: &StoreyPlan, mut f: Facades) {
-        for door in &storey.doors {
-            self.door(k, storey, &mut f, door);
+        let out = furniture::outward(storey);
+        for (i, door) in storey.doors.iter().enumerate() {
+            self.door(k, storey, &mut f, (door, out.contains(&i)));
         }
         for balcony in &storey.balconies {
             let door = walls::balcony_door(balcony);
-            self.door(k, storey, &mut f, &door);
+            self.door(k, storey, &mut f, (&door, false));
         }
         for cell in &storey.cells {
             for side in Side::ALL {
@@ -578,14 +579,14 @@ impl Emitter<'_> {
         }
     }
 
-    fn door(&mut self, k: usize, storey: &StoreyPlan, f: &mut Facades, door: &Door) {
+    fn door(&mut self, k: usize, storey: &StoreyPlan, f: &mut Facades, (door, out): (&Door, bool)) {
         let Some((side, fixed, lo, hi)) = walls::door_edge(storey, door) else {
             return;
         };
-        // Into the room; from outside, into the building, but a wide exit opens the way people
-        // leave. The side on the left of the wall's
-        // direction is its exterior.
-        let inward = if door.to.is_some() || door.kind == DoorKind::Double {
+        // Into the room, unless it has no place for the leaf; from outside, into the building, but a
+        // wide exit opens the way people leave. The side on the left of the wall's direction is its
+        // exterior.
+        let inward = if (door.to.is_some() || door.kind == DoorKind::Double) && !out {
             side
         } else {
             side.opposite()
@@ -1200,7 +1201,8 @@ fn label(cell: &Cell, room: &Rect, taken: &[Rect], scale: Mm) -> Rect {
 /// The rectangles the leaves of the inner doors move in.
 fn leaves(storey: &StoreyPlan) -> Vec<Rect> {
     let mut out = Vec::new();
-    for door in &storey.doors {
+    let outward = furniture::outward(storey);
+    for (i, door) in storey.doors.iter().enumerate() {
         let swings = matches!(
             door.kind,
             DoorKind::Single | DoorKind::Fire | DoorKind::Double
@@ -1227,7 +1229,12 @@ fn leaves(storey: &StoreyPlan) -> Vec<Rect> {
         } else {
             [width, leaf]
         };
-        let toward = match side {
+        let into = if outward.contains(&i) {
+            side.opposite()
+        } else {
+            side
+        };
+        let toward = match into {
             Side::West => [-leaf / 2, 0],
             Side::East => [leaf / 2, 0],
             Side::South => [0, -leaf / 2],

@@ -510,14 +510,16 @@ impl<'p, 'a> Job<'p, 'a> {
         let l = self.block.levels.get(level)?;
         // A run in the floor passes the columns of the storey below, which are no smaller.
         let below = usize::from(z < 0.0 && level > 0);
-        let o = self.obstacles.get(level - below)?;
         let from = lead.last()?;
         // A column the fixture itself stands against does not stop its own pipe.
         let at = lead.first()?;
-        let o = &o.without([at[0], at[1]]);
-        lead.windows(2)
-            .all(|w| o.clear(l, [w[0][0], w[0][1]], [w[1][0], w[1][1]], w[0][2]))
-            .then(|| o.way(l, [from[0], from[1]], to, z))?
+        // Where the storey below is closed, as over a stair hall, the run stays in the screed.
+        [level - below, level].into_iter().find_map(|k| {
+            let o = &self.obstacles.get(k)?.without([at[0], at[1]]);
+            lead.windows(2)
+                .all(|w| o.clear(l, [w[0][0], w[0][1]], [w[1][0], w[1][1]], w[0][2]))
+                .then(|| o.way(l, [from[0], from[1]], to, z))?
+        })
     }
 
     /// The lead and stack a fixture connects by: straight out of its wall to its own stack, else
@@ -1352,10 +1354,12 @@ impl<'p, 'a> Job<'p, 'a> {
         let entries = ranked
             .iter()
             .flat_map(|u| rooms.iter().copied().filter(|r| r.use_ == *u));
-        // A sketch whose rooms say nothing of their use takes it where it can.
-        let sketch = (!self.block.dwelling())
-            .then(|| rooms.first().copied())
-            .flatten();
+        // Common parts and sketches whose rooms say nothing of their use take it where they can.
+        let common = !at_home && rooms.iter().all(|r| r.unit.is_none());
+        let sketch = rooms
+            .iter()
+            .copied()
+            .find(|r| common && !matches!(r.use_, Use::Stair | Use::Elevator));
         let Some(panel_spot) = technical.chain(entries).chain(sketch).find_map(|r| {
             let mut spots = route::wall_spots(level, r, obstacles, 0.15, 0.55);
             let i = route::by_door(level, r, &spots)?;

@@ -4,6 +4,7 @@ use arc_base::ObjectId;
 
 use super::words::{Act, Ask, Case, Dim, Floor, Item, Lex, Mean, Name, Thing, Unit, plain, read};
 use crate::complete::Part;
+use crate::outside::Kind;
 use crate::plan::Use;
 
 /// What a name of the document belongs to.
@@ -18,6 +19,8 @@ pub(super) enum Named {
     Building,
     /// A stair or an elevator, by the number in its name.
     Climb,
+    /// What stands beside the house, by the number in its name.
+    Outside,
 }
 
 /// The names of the document, for one language.
@@ -146,6 +149,28 @@ impl Clause {
         self.things.iter().any(|(t, _)| *t == thing)
     }
 
+    /// What beside the house it names.
+    pub(super) fn outside(&self) -> Option<Kind> {
+        self.things.iter().find_map(|(t, _)| match t {
+            Thing::Outside(kind) => Some(*kind),
+            _ => None,
+        })
+    }
+
+    /// Whether what stands beside the house is only told of the building: "a house with a pool",
+    /// "havuzlu ev".
+    fn has_outside(&self) -> bool {
+        let with = self.items.iter().position(|i| i.is(Lex::With));
+        self.items.iter().enumerate().any(|(k, i)| {
+            matches!(i.mean, Mean::Lex(Lex::Thing(Thing::Outside(_))))
+                && if self.turkish {
+                    ["li", "lu"].iter().any(|e| plain(&i.text).ends_with(e))
+                } else {
+                    with.is_some_and(|w| w < k)
+                }
+        })
+    }
+
     /// Whether the thing stands in the plural.
     pub(super) fn plural(&self, thing: Thing) -> bool {
         self.things.iter().any(|(t, c)| *t == thing && c.plural)
@@ -265,7 +290,7 @@ impl Clause {
             matches!(
                 t.0,
                 Thing::Building | Thing::Storey | Thing::Room | Thing::Dwelling
-            )
+            ) || (matches!(t.0, Thing::Outside(_)) && self.has_outside())
         };
         matches!(act, Act::Add | Act::Make)
             && self.things.iter().any(whole)
@@ -410,6 +435,11 @@ impl Clause {
         if self.act().is_some() {
             out.dos.clone_from(&self.dos);
             out.adjectives.clone_from(&self.adjectives);
+            // The old size is no part of "delete it".
+            if self.act() == Some(Act::Delete) {
+                out.measures.clear();
+                out.dims.clear();
+            }
         } else if out.act() == Some(Act::Make) {
             // "10 cm daha" after "90 cm yap" is a difference.
             out.dos = vec![Act::Grow];
@@ -434,6 +464,66 @@ impl Clause {
         out.unknown.clone_from(&self.unknown);
         out.lean(rooms);
         out
+    }
+
+    /// Whether the last request is meant, done to the rooms or openings this one names.
+    pub(super) fn repeats(&self) -> bool {
+        // "bu katın aynısını ekle" copies something.
+        let same = |i: &Item| i.is(Lex::Like) && plain(&i.text) == "aynisini";
+        self.has(Lex::Same)
+            || (self.act() == Some(Act::Make)
+                && self.items.iter().any(same)
+                && !self.rooms.is_empty())
+    }
+
+    /// The last request on what this one names; none where that says nothing: a name, two rooms
+    /// that become one.
+    pub(super) fn again(&self, last: &Self) -> Option<Self> {
+        let act = last.act()?;
+        let one = !matches!(act, Act::Rename | Act::Merge | Act::Connect);
+        let named = !self.rooms.is_empty() || !self.named.is_empty();
+        if !one || !named || last.thing(Thing::Name) || last.thing(Thing::Number) {
+            return None;
+        }
+        // "çalışma odasını yatak odası yap": the last room is the new use.
+        let becomes = matches!(act, Act::Make | Act::Change) && last.measures.is_empty();
+        let kept = last.rooms.iter().skip(1).filter(|_| becomes).cloned();
+        let rooms = self.rooms.iter().cloned().chain(kept).collect();
+        let mut out = Self {
+            rooms,
+            storeys: self.storeys.clone(),
+            dwellings: self.dwellings.clone(),
+            named: self.named.clone(),
+            unknown: self.unknown.clone(),
+            without: self.without.clone(),
+            ..last.clone()
+        };
+        if !self.sides.is_empty() {
+            out.sides.clone_from(&self.sides);
+        }
+        out.flags.retain(|f| !matches!(f, Lex::It | Lex::Picked));
+        Some(out)
+    }
+
+    /// Whether it adds one more of what stands in or at a room and does not say where.
+    pub(super) fn one_more(&self) -> bool {
+        let in_a_room = |(t, _): &(Thing, Case)| {
+            matches!(
+                t,
+                Thing::Window | Thing::Door | Thing::Opening | Thing::Balcony | Thing::Furniture
+            )
+        };
+        self.has(Lex::More)
+            && self.act() == Some(Act::Add)
+            && !self.things.is_empty()
+            && self.things.iter().all(in_a_room)
+            && self.storeys.is_empty()
+            && self.dwellings.is_empty()
+    }
+
+    /// Makes the door or window of the request before the target.
+    pub(super) fn same_opening(&mut self) {
+        self.flags.push(Lex::It);
     }
 
     /// The rooms of the request before in place of those it names.
@@ -558,7 +648,9 @@ fn split(items: &[Item], turkish: bool, names: &Names) -> Vec<Vec<Item>> {
                     let last = clause(last, turkish, names);
                     let part = clause(&part, turkish, names);
                     last.act() == Some(Act::Add)
-                        && (!last.openings().is_empty() || last.thing(Thing::Balcony))
+                        && (!last.openings().is_empty()
+                            || last.thing(Thing::Balcony)
+                            || last.outside().is_some())
                         && part.act() == Some(Act::Make)
                         && !part.has_target()
                         && !part.measures.is_empty()
@@ -837,9 +929,13 @@ impl Scan<'_> {
             Thing::Stair if case.to => {
                 return self.numbered(at, 1, |r| r.use_ = Some(Use::Stair));
             }
-            Thing::Stair | Thing::Elevator => {
+            Thing::Stair | Thing::Elevator | Thing::Outside(_) => {
                 if let Some((number, _)) = self.number(at + 1) {
-                    self.out.named.push((Named::Climb, number.to_string()));
+                    let kind = match thing {
+                        Thing::Outside(_) => Named::Outside,
+                        _ => Named::Climb,
+                    };
+                    self.out.named.push((kind, number.to_string()));
                     self.out.things.push((thing, case));
                     return 2;
                 }

@@ -268,7 +268,7 @@ fn a_drawn_two_room_building_gets_a_site_and_drawings_once() {
 }
 
 #[test]
-fn no_room_name_or_inner_figure_of_a_plan_runs_over_anything() {
+fn no_room_name_tag_or_inner_figure_of_a_plan_runs_over_anything() {
     for kind in [
         BuildingType::House,
         BuildingType::Apartment,

@@ -2,7 +2,8 @@
 //! works on a copy; without `--apply` the proposal is printed and the file stays as it is. The
 //! result is one JSON line: the answer, the assumptions, the cited objects, the proposal with its
 //! findings, and the tokens used. Several `--prompt` are one conversation: each request knows the
-//! ones before, and the line holds the `turns`; with `--apply` each is applied before the next.
+//! ones before, and the line holds the `turns`; with `--apply` each is applied before the next, and
+//! a request can take back what an earlier one applied (`undone`).
 //!
 //! The provider comes from `--provider`, `--url`, `--model`, `--key-env` and `--effort`, or from the
 //! variables `ARCHBUILDER_ASSIST_PROVIDER`, `_URL`, `_MODEL`, `_KEY_ENV` and `_EFFORT`. The key is read from the
@@ -26,7 +27,8 @@ use archbuilder_assist::agent::log::{Decision, Entry};
 use archbuilder_assist::agent::offline::{asks_for_an_edit, edit_without_model, what_can_be_asked};
 use archbuilder_assist::agent::sentence::{brief_from_text, names_a_building};
 use archbuilder_assist::agent::{
-    Agent, ApplyOptions, Budget, Conversation, Outcome, Proposal, Reach, Task, apply, run_tools,
+    Agent, Applied, ApplyOptions, Budget, Conversation, Outcome, Proposal, Reach, Task, apply,
+    run_tools,
 };
 use archbuilder_assist::provider::http::{Http, Timeouts};
 use archbuilder_assist::provider::{Client, Kind, Provider, ProviderConfig};
@@ -201,7 +203,7 @@ fn assist(args: &Args, product: &Product) -> Result<Value> {
             .map(|a| a.map_or_else(|e| json!({ "refused": e }), |v| json!({ "ok": v })))
             .collect();
         let report = json!({ "answers": answers, "outcome": outcome });
-        return settle(args, product, &mut package, &document, &outcome, report);
+        return Ok(settle(args, product, &mut package, &document, &outcome, report)?.0);
     }
     let asks_model =
         args.provider.is_some() || args.url.is_some() || args.model.is_some() || args.show;
@@ -217,6 +219,7 @@ fn assist(args: &Args, product: &Product) -> Result<Value> {
     let mut turns = Vec::new();
     let mut open: Option<Proposal> = None;
     for (turn, text) in (0..).zip(&args.prompts) {
+        conversation.look_at(&document);
         let snapshot = document.snapshot();
         let task = Task {
             text,
@@ -226,7 +229,7 @@ fn assist(args: &Args, product: &Product) -> Result<Value> {
             reach: Reach::default(),
             ..first
         };
-        let outcome = match &client {
+        let mut outcome = match &client {
             Some(client) => {
                 let agent = Agent {
                     provider: client,
@@ -248,10 +251,14 @@ fn assist(args: &Args, product: &Product) -> Result<Value> {
             }
             None => without_model(product, &mut conversation, &task)?,
         };
+        if conversation.take_back(&document, &mut outcome)? > 0 && outcome.proposal.is_none() {
+            package.save_document(&document, &[], None, &mut |_| Ok(()))?;
+        }
         let report = json!({ "outcome": outcome });
-        let report = settle(args, product, &mut package, &document, &outcome, report)?;
-        if report.get("applied").is_some() {
-            conversation.note("The person applied the last proposal.");
+        let (report, applied) = settle(args, product, &mut package, &document, &outcome, report)?;
+        if let (Some(applied), Some(proposal)) = (applied, &outcome.proposal) {
+            let note = "The person applied the last proposal.";
+            conversation.applied(proposal, applied.undo.as_ref(), note);
         }
         // As in the application: an answer without changes leaves the open proposal as it is.
         open = outcome.proposal.or(open).filter(|_| !args.apply);
@@ -290,7 +297,7 @@ fn without_model(
     }
 }
 
-/// Applies the proposal when that was asked for, and gives the report.
+/// Applies the proposal when that was asked for, and gives the report and what was applied.
 fn settle(
     args: &Args,
     product: &Product,
@@ -298,7 +305,8 @@ fn settle(
     document: &Document,
     outcome: &Outcome,
     mut report: Value,
-) -> Result<Value> {
+) -> Result<(Value, Option<Applied>)> {
+    let mut done = None;
     if let (true, Some(proposal)) = (args.apply, &outcome.proposal) {
         let mut session = Session::new(Surface::Automation, [Permission::Read, Permission::Edit]);
         session.clock = Arc::clone(&product.clock);
@@ -318,8 +326,9 @@ fn settle(
         };
         log(args.log.as_deref(), &entry)?;
         report["applied"] = json!(applied);
+        done = Some(applied);
     }
-    Ok(report)
+    Ok((report, done))
 }
 
 fn log(path: Option<&Path>, entry: &Entry) -> Result<()> {
