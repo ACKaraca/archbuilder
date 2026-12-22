@@ -119,12 +119,28 @@ pub(crate) fn workbook(sheets: &[(&str, &Lines)]) -> Result<Vec<u8>> {
     write_archive(&entries, Method::Deflate)
 }
 
+/// The workbook of one schedule table, with the column names of `language`.
+///
+/// # Errors
+/// The limit errors of the archive writer.
+pub fn schedule_workbook(
+    table: &archbuilder_model::schedule::Table,
+    units: &archbuilder_model::units::UnitSettings,
+    language: &str,
+) -> Result<Vec<u8>> {
+    let lines = archbuilder_model::schedule::export_lines(table, units, language);
+    workbook(&[("Schedule", &lines)])
+}
+
 fn export(ctx: &mut Context<'_>, p: ExportXlsx) -> Result<XlsxExported> {
     ctx.checkpoint()?;
     let table = schedules::table_of(ctx, &p.schedule)?;
     let units = archbuilder_model::spatial::unit_settings(ctx.snapshot());
-    let lines = archbuilder_model::schedule::export_lines(&table, &units);
-    let bytes = workbook(&[("Schedule", &lines)])?;
+    let language = ctx
+        .setting("app.language")
+        .and_then(|v| v.as_str().map(str::to_owned))
+        .unwrap_or_default();
+    let bytes = schedule_workbook(&table, &units, &language)?;
     export_file::write(ctx, Path::new(&p.path), &bytes)?;
     Ok(XlsxExported {
         rows: table.rows.len(),

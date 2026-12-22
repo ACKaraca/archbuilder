@@ -853,6 +853,8 @@ impl Shown {
     fn arg(&self, prompt: Prompt) -> Prompt {
         prompt
             .with_arg("wall", self.wall.as_str())
+            // No wall is known before one is picked.
+            .with_arg("host", if self.wall == "-" { "none" } else { "some" })
             .with_arg("width", self.text(self.width))
             .with_arg("height", self.text(self.height))
             .with_arg("sill", self.text(self.sill))

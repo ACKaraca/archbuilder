@@ -31,7 +31,7 @@
 //! <out.pdf> [--sheet NUMBER]... [--language tr|en]` writes the sheets as one PDF ([`export::run_publish`]);
 //! `publish-dxf <file.archb> <out.dxf> (--sheet NUMBER | --view NAME) [--language tr|en]` writes one sheet
 //! (paper space) or one plan view (model space) as DXF ([`export::run_publish_dxf`]).
-//! `schedule <file.archb> [<name>] [--out <file.csv>]` lists the saved schedules or writes one as CSV
+//! `schedule <file.archb> [<name>] [--out <file.csv|file.xlsx>]` lists the saved schedules or writes one
 //! ([`schedule`]). `assist <file.archb> --prompt <text> [options]` asks the assistant about a document
 //! or for changes to it ([`assist`]). The shared `run` also has the commands `archbuilder.file.publish_pdf` and
 //! `archbuilder.schedule.export_csv`.
@@ -164,7 +164,7 @@ where
         );
         let _ = writeln!(
             stderr,
-            "  schedule <file.archb> [<name>] [--out <file.csv>]   list the saved schedules, or write one as CSV"
+            "  schedule <file.archb> [<name>] [--out <file.csv|file.xlsx>] [--language tr|en]   list the saved schedules, or write one as CSV or XLSX"
         );
         let _ = writeln!(
             stderr,

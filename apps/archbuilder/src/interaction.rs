@@ -3874,7 +3874,7 @@ impl WallInteraction {
             face(h.opening[3], h.opening[2]),
             ProductOverlay::Label {
                 at: at(mid, h.top),
-                text: format!("{near:.2} m"),
+                text: self.label_units.0.length_text(near, self.label_units.1),
             },
         ]
     }

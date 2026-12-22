@@ -393,7 +393,10 @@ ab-prompt-shaft-start = Shaft from { $storey }: specify the first point of the f
 ab-prompt-shaft-next = Shaft from { $storey }: specify the next point, or press Enter or choose Close to finish ({ $count } points).
 ab-prompt-cut-start = Opening in { $floor }: specify the first point of the cut.
 ab-prompt-cut-next = Opening in { $floor }: specify the next point, or press Enter or choose Close to finish ({ $count } points).
-ab-prompt-opening-place = Opening in { $wall }: click a wall or type a distance ({ $width } x { $height })
+ab-prompt-opening-place = { $host ->
+    [none] Wall opening
+   *[some] Opening in { $wall }
+}: click a wall or type a distance ({ $width } x { $height })
 ab-prompt-opening-rise = Rise of the arch (0 for a rectangle)
 ab-keyword-opening-rise = Arch rise
 ab-type-ceiling-generic = Generic ceiling 20
@@ -1029,7 +1032,7 @@ ab-cmd-annotation-arc-description = Dimensions the length of an arc wall; it fol
 ab-prompt-annotation-angle-first = Angle: click the first wall.
 ab-prompt-annotation-angle-second = Angle: click the second wall.
 ab-prompt-annotation-arc-wall = Click a curved wall.
-ab-prompt-annotation-replace-find = Enter the text to find.
-ab-prompt-annotation-replace-with = Enter the new text.
+ab-prompt-annotation-replace-find = Type the text to find.
+ab-prompt-annotation-replace-with = Type the new text.
 ab-cmd-view-color-rooms-label = Colour rooms
 ab-cmd-view-color-rooms-description = Colours the rooms of a plan view by name or department, with a legend.

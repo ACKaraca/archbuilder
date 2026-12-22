@@ -392,7 +392,10 @@ ab-prompt-shaft-start = { $storey } katından şaft: izdüşümün ilk noktasın
 ab-prompt-shaft-next = { $storey } katından şaft: sonraki noktayı belirtin ya da bitirmek için Enter'a basın veya Kapat'ı seçin ({ $count } nokta).
 ab-prompt-cut-start = { $floor } içinde boşluk: kesimin ilk noktasını belirtin.
 ab-prompt-cut-next = { $floor } içinde boşluk: sonraki noktayı belirtin ya da bitirmek için Enter'a basın veya Kapat'ı seçin ({ $count } nokta).
-ab-prompt-opening-place = { $wall } içinde boşluk: bir duvara tıklayın ya da mesafe yazın ({ $width } x { $height })
+ab-prompt-opening-place = { $host ->
+    [none] Duvar boşluğu
+   *[some] { $wall } içinde boşluk
+}: bir duvara tıklayın ya da mesafe yazın ({ $width } x { $height })
 ab-prompt-opening-rise = Kemer yüksekliği (dikdörtgen için 0)
 ab-keyword-opening-rise = Kemer yüksekliği
 ab-type-ceiling-generic = Genel tavan 20

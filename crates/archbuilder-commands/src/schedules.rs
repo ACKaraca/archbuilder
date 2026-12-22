@@ -476,7 +476,11 @@ fn export_csv(ctx: &mut Context<'_>, p: ExportCsv) -> Result<CsvExported> {
     ctx.checkpoint()?;
     let table = table_of(ctx, &p.schedule)?;
     let units = archbuilder_model::spatial::unit_settings(ctx.snapshot());
-    let text = sched::csv(&table, &units);
+    let language = ctx
+        .setting(crate::structure::LANGUAGE_SETTING)
+        .and_then(|v| v.as_str().map(str::to_owned))
+        .unwrap_or_default();
+    let text = sched::csv(&table, &units, &language);
     let (rows, bytes) = (table.rows.len(), text.len());
     let Some(path) = p.path else {
         return Ok(CsvExported {
