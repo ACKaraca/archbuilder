@@ -203,6 +203,9 @@ pub fn plan_points(snapshot: &Snapshot, id: ObjectId) -> Vec<[f64; 2]> {
             archbuilder_model::floor::VERTICAL_SLOTS,
         )
         .unwrap_or_default(),
+        Some(types::RUN) => archbuilder_model::run::Run::from_values(&object.values)
+            .map(|r| r.plan_outline())
+            .unwrap_or_default(),
         Some(types::SEPARATION) => {
             archbuilder_model::separation::Separation::from_values(&object.values)
                 .map(|l| vec![l.start, l.end])
@@ -220,6 +223,11 @@ pub fn plan_points(snapshot: &Snapshot, id: ObjectId) -> Vec<[f64; 2]> {
         Some(types::ELEVATOR) => archbuilder_model::elevator::span(snapshot, &object)
             .map(|s| s.outline)
             .unwrap_or_default(),
+        Some(k) if archbuilder_model::structural::KINDS.contains(&k) => {
+            archbuilder_model::structural::body(snapshot, &object)
+                .map(|b| b.outlines.into_iter().flatten().collect())
+                .unwrap_or_default()
+        }
         // An annotation is framed by its anchors and its text position.
         Some(types::ANNOTATION) => {
             archbuilder_model::annotation::Annotation::from_values(&object.values)

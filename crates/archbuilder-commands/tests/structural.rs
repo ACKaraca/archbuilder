@@ -1,0 +1,230 @@
+//! Columns, beams and braces through the registry: placing, editing, moving, undo and refusals.
+
+#![allow(clippy::unwrap_used, clippy::panic, reason = "test code")]
+
+mod common;
+
+use arc_base::ObjectId;
+use archbuilder_model::structural::{self, Beam, Column};
+use archbuilder_model::types::{BEAM, COLUMN, SECTION_TYPE};
+use archbuilder_model::{quantity, spatial};
+use common::Env;
+use serde_json::{Value as Json, json};
+
+fn run(env: &Env, command: &str, params: Json) -> Json {
+    env.run(command, params).unwrap().value
+}
+
+fn id(v: &Json) -> ObjectId {
+    v.as_str().unwrap().parse().unwrap()
+}
+
+fn body(env: &Env, id: ObjectId) -> structural::Body {
+    let s = env.snapshot();
+    let object = spatial::get(&s, id).unwrap();
+    structural::body(&s, &object).unwrap()
+}
+
+fn close(a: f64, b: f64) {
+    assert!((a - b).abs() < 1e-6, "{a} != {b}");
+}
+
+fn grids(env: &Env) {
+    for x in [0.0, 5.0, 10.0] {
+        run(
+            env,
+            "archbuilder.grid.create",
+            json!({"start": [x, -1.0], "end": [x, 7.0]}),
+        );
+    }
+    for (label, y) in [("A", 0.0), ("B", 6.0)] {
+        run(
+            env,
+            "archbuilder.grid.create",
+            json!({"start": [-1.0, y], "end": [11.0, y], "label": label}),
+        );
+    }
+}
+
+#[test]
+fn a_column_takes_its_section_from_a_designation_and_reaches_the_level_above() {
+    let env = Env::new();
+    run(&env, "archbuilder.storey.add", json!({}));
+    let lowest = spatial::lowest_storey(&env.snapshot()).unwrap().id;
+    let made = run(
+        &env,
+        "archbuilder.column.create",
+        json!({"at": [2.0, 3.0], "section": "HEB200", "storey": lowest.to_string()}),
+    );
+    let column = id(&made["member"]);
+    let b = body(&env, column);
+    close(b.z.0, 0.0);
+    close(b.z.1, 3.0);
+    assert!((b.area - 0.00781).abs() < 0.0001, "{}", b.area);
+    assert!((b.mass() - 61.3 * 3.0).abs() < 2.0, "{}", b.mass());
+    let q = quantity::of(
+        &env.snapshot(),
+        &spatial::get(&env.snapshot(), column).unwrap(),
+    )
+    .unwrap();
+    close(q.length.unwrap(), 3.0);
+    // The same designation is one section; another column shares it.
+    run(
+        &env,
+        "archbuilder.column.create",
+        json!({"at": [4.0, 3.0], "section": "heb200"}),
+    );
+    assert_eq!(spatial::objects(&env.snapshot(), SECTION_TYPE).len(), 1);
+    // Editing the section changes every column that uses it, and undo restores it.
+    let dump = env.dump();
+    run(
+        &env,
+        "archbuilder.section_type.define",
+        json!({"type": "HEB200", "depth": 0.3}),
+    );
+    assert!(body(&env, column).area > b.area);
+    assert!(env.document.undo().wait().unwrap().value);
+    assert_eq!(env.dump(), dump);
+    // Editing a column: rotation and height through the generic set command.
+    run(
+        &env,
+        "archbuilder.property.set",
+        json!({"objects": [column.to_string()], "field": "section", "value": "IPE300"}),
+    );
+    // Refusals leave the document alone.
+    let dump = env.dump();
+    for bad in [
+        json!({"at": [0.0, 0.0], "section": "no such thing"}),
+        json!({"at": [0.0, 0.0], "height": 0.0}),
+        json!({"at": [0.0, 0.0], "top_offset": -50.0}),
+        json!({"at": [0.0, 0.0], "justification": "nowhere"}),
+    ] {
+        assert!(
+            env.run("archbuilder.column.create", bad.clone()).is_err(),
+            "{bad}"
+        );
+    }
+    assert!(
+        env.run(
+            "archbuilder.section_type.define",
+            json!({"type": "HEB200", "web": 0.9})
+        )
+        .is_err()
+    );
+    assert_eq!(env.dump(), dump);
+}
+
+#[test]
+fn columns_and_beams_fill_a_grid_and_beams_stop_at_column_faces() {
+    let env = Env::new();
+    grids(&env);
+    let made = run(
+        &env,
+        "archbuilder.column.at_grids",
+        json!({"section": "40x40"}),
+    );
+    assert_eq!(made["members"].as_array().unwrap().len(), 6);
+    // A second run finds every crossing taken.
+    assert!(env.run("archbuilder.column.at_grids", json!({})).is_err());
+    let beams = run(&env, "archbuilder.beam.on_grids", json!({}));
+    let beams = beams["members"].as_array().unwrap();
+    // Two spans on each of the two long grids, one on each of the three short ones.
+    assert_eq!(beams.len(), 7);
+    let mut lengths: Vec<f64> = beams.iter().map(|b| body(&env, id(b)).length).collect();
+    lengths.sort_by(f64::total_cmp);
+    close(lengths[0], 4.6);
+    close(lengths[6], 5.6);
+    assert!(env.document.undo().wait().unwrap().value);
+    assert!(spatial::objects(&env.snapshot(), BEAM).is_empty());
+}
+
+#[test]
+fn a_brace_rises_and_mirroring_and_storey_copies_keep_the_frame() {
+    let env = Env::new();
+    let made = run(
+        &env,
+        "archbuilder.brace.create",
+        json!({"start": [0.0, 0.0], "end": [4.0, 0.0]}),
+    );
+    let brace = id(&made["member"]);
+    close(made["length"].as_f64().unwrap(), 5.0);
+    let column = id(&run(
+        &env,
+        "archbuilder.column.create",
+        json!({"at": [1.0, 2.0], "section": "20x40", "justification": "front_left", "rotation": "90"}),
+    )["member"]);
+    let outline = body(&env, column).outlines.remove(0);
+    let dump = env.dump();
+    let ids = json!([brace.to_string(), column.to_string()]);
+    run(
+        &env,
+        "archbuilder.modify.mirror",
+        json!({"objects": ids, "axis": [[0.0, 0.0], [0.0, 1.0]], "keep": false}),
+    );
+    // The mirrored column covers the mirrored outline.
+    let mirrored = body(&env, column).outlines.remove(0);
+    for p in &outline {
+        assert!(
+            mirrored
+                .iter()
+                .any(|q| (q[0] + p[0]).abs() < 1e-6 && (q[1] - p[1]).abs() < 1e-6),
+            "{p:?} {mirrored:?}"
+        );
+    }
+    assert!(env.document.undo().wait().unwrap().value);
+    assert_eq!(env.dump(), dump);
+    run(
+        &env,
+        "archbuilder.modify.move",
+        json!({"objects": ids, "displacement": [1.0, 1.0]}),
+    );
+    let s = env.snapshot();
+    let moved = Beam::from_values(&spatial::get(&s, brace).unwrap().values).unwrap();
+    close(moved.start[0], 1.0);
+    let moved = Column::from_values(&spatial::get(&s, column).unwrap().values).unwrap();
+    close(moved.at[1], 3.0);
+    // A copy of the storey takes the structure along.
+    let storey = spatial::lowest_storey(&s).unwrap().id;
+    let above = run(&env, "archbuilder.storey.add", json!({}));
+    let ids = json!([brace.to_string(), column.to_string()]);
+    run(
+        &env,
+        "archbuilder.clipboard.paste_to_storey",
+        json!({"objects": ids, "storey": above["storey"]}),
+    );
+    assert_ne!(above["storey"].as_str().unwrap(), storey.to_string());
+    let s = env.snapshot();
+    let target = id(&above["storey"]);
+    assert_eq!(spatial::children(&s, COLUMN, target).len(), 1);
+    assert_eq!(spatial::children(&s, BEAM, target).len(), 1);
+    assert_eq!(spatial::objects(&s, COLUMN).len(), 2);
+    assert!(
+        env.run(
+            "archbuilder.beam.create",
+            json!({"start": [0.0, 0.0], "end": [0.0, 0.0], "start_z": 1.0, "end_z": 1.0})
+        )
+        .is_err()
+    );
+}
+
+#[test]
+fn pasted_members_bring_their_section_into_another_document() {
+    let env = Env::new();
+    let column = id(&run(
+        &env,
+        "archbuilder.column.create",
+        json!({"at": [1.0, 1.0], "section": "IPE200"}),
+    )["member"]);
+    let content = archbuilder_commands::clip::capture(&env.snapshot(), &[column]).unwrap();
+    let other = Env::new();
+    let storey = spatial::lowest_storey(&other.snapshot()).unwrap().id;
+    run(
+        &other,
+        "archbuilder.clipboard.paste_to_storey",
+        json!({"content": content, "storey": storey.to_string()}),
+    );
+    let s = other.snapshot();
+    let pasted = spatial::objects(&s, COLUMN).remove(0);
+    close(body(&other, pasted.id).length, 3.0);
+    assert_eq!(body(&other, pasted.id).section.name, "IPE200");
+}

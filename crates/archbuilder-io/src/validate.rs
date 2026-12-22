@@ -50,6 +50,23 @@ fn is_product(entity: &str) -> bool {
         "IFCCOLUMN",
         "IFCBEAM",
         "IFCBUILDINGELEMENTPROXY",
+        "IFCDUCTSEGMENT",
+        "IFCDUCTFITTING",
+        "IFCPIPEFITTING",
+        "IFCAIRTERMINAL",
+        "IFCVALVE",
+        "IFCDAMPER",
+        "IFCCABLECARRIERSEGMENT",
+        "IFCCABLECARRIERFITTING",
+        "IFCCABLESEGMENT",
+        "IFCOUTLET",
+        "IFCSWITCHINGDEVICE",
+        "IFCSENSOR",
+        "IFCALARM",
+        "IFCELECTRICDISTRIBUTIONBOARD",
+        "IFCFIRESUPPRESSIONTERMINAL",
+        "IFCPUMP",
+        "IFCBOILER",
     ]
     .iter()
     .any(|p| entity.starts_with(p) && !entity.ends_with("TYPE"))
@@ -69,6 +86,8 @@ fn is_rooted(entity: &str) -> bool {
                 | "IFCBUILDINGSTOREY"
                 | "IFCOPENINGELEMENT"
                 | "IFCGROUP"
+                | "IFCZONE"
+                | "IFCDISTRIBUTIONSYSTEM"
                 | "IFCPROPERTYSET"
                 | "IFCELEMENTQUANTITY"
         )

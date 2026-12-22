@@ -84,7 +84,11 @@ impl Core {
             front = s.add(
                 Rect::new(x, y0, a, foot),
                 Use::Corridor,
-                t("Lift lobby", "Asansör holü"),
+                if self.elevators > 0 {
+                    t("Lift lobby", "Asansör holü")
+                } else {
+                    t("Stair hall", "Merdiven holü")
+                },
                 None,
                 room,
             );

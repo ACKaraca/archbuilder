@@ -153,6 +153,17 @@ impl Rig {
             json!({"center": [20.0, 8.0]}),
             &[],
         );
+        self.run("archbuilder.column.create", json!({"at": [24.0, 8.0]}), &[]);
+        self.run(
+            "archbuilder.beam.create",
+            json!({"start": [24.0, 8.0], "end": [28.0, 8.0]}),
+            &[],
+        );
+        self.run(
+            "archbuilder.pipe.create",
+            json!({"points": [[24.0, 8.0], [27.0, 8.0], [27.0, 10.0]]}),
+            &[],
+        );
         self.run(
             "archbuilder.ceiling.create",
             json!({"picks": [[3.0, 2.0]]}),
