@@ -184,7 +184,7 @@ impl<'a> Runner<'a> {
             total,
             catalog: None,
             report: RunReport {
-                bound: options.bound.clone(),
+                bound: with_today(&options.bound),
                 ..RunReport::default()
             },
         }
@@ -309,4 +309,16 @@ fn mix(seed: u64, index: usize) -> u64 {
             .wrapping_mul(0x0001_0000_01b3)),
     )
     .next_u64()
+}
+
+/// The names known before the first step, with the day on which the building is made.
+fn with_today(bound: &BTreeMap<String, String>) -> BTreeMap<String, String> {
+    let mut bound = bound.clone();
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH);
+    let now = now.map_or(0, |d| u64::try_from(d.as_millis()).unwrap_or(0));
+    let day = archbuilder_model::time::iso8601(now);
+    bound
+        .entry(crate::emit::TODAY.to_owned())
+        .or_insert_with(|| day.chars().take(10).collect());
+    bound
 }

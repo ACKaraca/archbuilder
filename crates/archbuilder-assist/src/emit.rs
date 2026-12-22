@@ -2,9 +2,11 @@
 
 use std::collections::BTreeMap;
 
+use archbuilder_model::family::library;
 use serde_json::{Map, Value, json};
 
 use crate::brief::RoofKind;
+use crate::furniture;
 use crate::geom::{Mm, Rect, Side, meters, mm, square_meters};
 use crate::names;
 use crate::plan::{Balcony, BuildingPlan, Cell, Door, DoorKind, Plan, StoreyPlan, Use};
@@ -89,15 +91,21 @@ impl Target {
     }
 }
 
-/// A point ten metres east of all walls, in line with the southernmost.
+/// A point ten metres east of all walls and slabs, in line with the southernmost.
 fn beside(snapshot: &arc_doc::Snapshot) -> [Mm; 2] {
-    use archbuilder_model::{spatial, types, wall::Wall};
+    use archbuilder_model::{floor::Floor, spatial, types, wall::Wall};
     let (mut east, mut south) = (f64::NEG_INFINITY, f64::INFINITY);
     let walls = spatial::objects(snapshot, types::WALL);
-    for wall in walls.iter().filter_map(|w| Wall::of(snapshot, w)) {
-        for corner in wall.plain_footprint() {
-            (east, south) = (east.max(corner[0]), south.min(corner[1]));
-        }
+    let walls = walls.iter().filter_map(|w| Wall::of(snapshot, w));
+    let floors = spatial::objects(snapshot, types::FLOOR);
+    let floors = floors
+        .iter()
+        .filter_map(|f| Floor::from_values(&f.values)?.boundary_in(snapshot));
+    let corners = walls
+        .flat_map(|w| w.plain_footprint())
+        .chain(floors.flat_map(|b| b.loops.into_iter().flatten()));
+    for corner in corners {
+        (east, south) = (east.max(corner[0]), south.min(corner[1]));
     }
     if east.is_finite() && south.is_finite() {
         [mm(east) + 10_000, mm(south)]
@@ -179,10 +187,13 @@ fn all(plan: &Plan, target: &Target) -> Vec<Step> {
         out.push(
             Step::new(
                 "archbuilder.project.set_info",
-                json!({"name": plan.brief.name}),
+                json!({"name": plan.brief.name, "issue_date": reference(TODAY)}),
             )
             .optional(),
         );
+    }
+    if plan.brief.furnished {
+        out.push(families());
     }
     for (b, building) in plan.buildings.iter().enumerate() {
         let existing = if b == 0 { existing } else { 0 };
@@ -199,6 +210,29 @@ fn all(plan: &Plan, target: &Target) -> Vec<Step> {
     let drawings = crate::docs::steps(plan, &out, target);
     out.extend(drawings);
     out
+}
+
+/// The name of the day of the run, which the runner knows.
+pub const TODAY: &str = "today";
+
+/// Loads the furniture and keeps the first type of each family.
+fn families() -> Step {
+    let load = Step::new(
+        "archbuilder.family.load_library",
+        json!({ "families": furniture::FAMILIES }),
+    );
+    // The result lists the families in the order of the library.
+    library::FAMILIES
+        .iter()
+        .filter(|f| furniture::FAMILIES.contains(&f.0))
+        .enumerate()
+        .fold(load, |step, (i, family)| {
+            step.bind(family_name(family.0), &format!("families/{i}/types/0/id"))
+        })
+}
+
+fn family_name(key: &str) -> String {
+    format!("family.{key}")
 }
 
 struct Emitter<'a> {
@@ -270,6 +304,11 @@ impl Emitter<'_> {
         self.roof();
         for (k, storey) in self.building.storeys.iter().enumerate() {
             self.rooms(k, storey);
+        }
+        if self.plan.brief.furnished {
+            for (k, storey) in self.building.storeys.iter().enumerate() {
+                self.furniture(k, storey);
+            }
         }
     }
 
@@ -363,16 +402,17 @@ impl Emitter<'_> {
     }
 
     fn grids(&mut self) {
-        const PAST: Mm = 1500;
+        // The heads stand outside the dimensions.
+        let past = crate::docs::grid_reach(self.building);
         let f = self.building.footprint;
         let id = reference(format!("b{}", self.b));
         let x = self.building.grid_x.iter().enumerate().map(|(i, &x)| {
             let label = (i + 1).to_string();
-            (label, [x, f.y0 - PAST], [x, f.y1 + PAST])
+            (label, [x, f.y0 - past], [x, f.y1 + past])
         });
         let y = self.building.grid_y.iter().enumerate().map(|(i, &y)| {
             let letter = u8::try_from(i % 26).map_or('A', |i| char::from(b'A' + i));
-            (letter.to_string(), [f.x0 - PAST, y], [f.x1 + PAST, y])
+            (letter.to_string(), [f.x0 - past, y], [f.x1 + past, y])
         });
         let lines: Vec<_> = x.chain(y).collect();
         for (label, start, end) in lines {
@@ -413,7 +453,7 @@ impl Emitter<'_> {
             taken,
             doors: 0,
             windows: 0,
-            labels: self.obstacles(storey),
+            labels: self.obstacles(k, storey),
         }
     }
 
@@ -427,6 +467,9 @@ impl Emitter<'_> {
         }
         for cell in &storey.cells {
             for side in Side::ALL {
+                if self.building.blind.contains(&side) {
+                    continue;
+                }
                 for part in walls::facade(storey, cell, side) {
                     self.windows(k, storey, &mut f, cell, side, part);
                 }
@@ -536,8 +579,8 @@ impl Emitter<'_> {
 
     /// What a mark on the plan keeps clear of: the labels of the rooms, the inner walls and the
     /// leaves of the doors.
-    fn obstacles(&self, storey: &StoreyPlan) -> Vec<Rect> {
-        let mut out = self.room_labels(storey);
+    fn obstacles(&self, k: usize, storey: &StoreyPlan) -> Vec<Rect> {
+        let mut out: Vec<Rect> = self.labels(k, storey).into_values().collect();
         for run in walls::walls(storey) {
             let half = match run.class {
                 WallClass::Exterior => continue,
@@ -552,53 +595,48 @@ impl Emitter<'_> {
                 a[1].max(b[1]) + half,
             ));
         }
-        for door in &storey.doors {
-            if door.to.is_none() || !matches!(door.kind, DoorKind::Single | DoorKind::Double) {
-                continue;
-            }
-            let Some((side, fixed, lo, hi)) = walls::door_edge(storey, door) else {
-                continue;
-            };
-            let Some((_, at, width)) =
-                walls::seat(&walls::walls(storey), &[], (side, fixed, lo, hi), door)
-            else {
-                continue;
-            };
-            let leaf = if door.kind == DoorKind::Double {
-                width / 2
-            } else {
-                width
-            };
-            let middle = on(side, fixed, at);
-            let size = if side.vertical() {
-                [leaf, width]
-            } else {
-                [width, leaf]
-            };
-            let toward = match side {
-                Side::West => [-leaf / 2, 0],
-                Side::East => [leaf / 2, 0],
-                Side::South => [0, -leaf / 2],
-                Side::North => [0, leaf / 2],
-            };
-            out.push(around([middle[0] + toward[0], middle[1] + toward[1]], size));
-        }
+        out.extend(leaves(storey));
         out
     }
 
-    /// The space the labels of the rooms take on the plan.
-    fn room_labels(&self, storey: &StoreyPlan) -> Vec<Rect> {
+    /// The space the labels of the rooms take on the plan, by room: near the middle of the room,
+    /// clear of the furniture, the doors, the flights of the stairs and the section lines.
+    fn labels(&self, k: usize, storey: &StoreyPlan) -> BTreeMap<u32, Rect> {
         let scale = crate::docs::plan_scale(self.building);
-        storey
-            .cells
-            .iter()
-            .filter(|c| !matches!(c.use_, Use::Elevator | Use::Stair))
-            .map(|cell| {
-                let chars = cell.name.chars().count() + cell.number.chars().count() + 2;
-                let width = Mm::try_from(chars).unwrap_or(20) * 3 * scale / 2;
-                around(room_point(storey, cell), [width, 8 * scale])
-            })
-            .collect()
+        let mut taken = leaves(storey);
+        if self.plan.brief.furnished {
+            taken.extend(furniture::pieces(storey).iter().map(|p| p.rect));
+        }
+        for stair in self.building.stairs.iter().filter(|s| s.storey == k) {
+            let long = (stair.risers / 2) * stair.tread;
+            let toward = |axis: usize| (stair.to[axis] - stair.start[axis]).signum() * long;
+            let [x, y] = stair.start;
+            // Both flights, whichever side the second one is on.
+            let wide = stair.width * 2 + 200;
+            let (dx, dy) = (toward(0), toward(1));
+            let (ax, ay) = if dx == 0 { (wide, 0) } else { (0, wide) };
+            taken.push(Rect::new(x - ax, y - ay, x + dx + ax, y + dy + ay));
+        }
+        let [x, y] = crate::docs::cuts(self.building);
+        let f = self.building.footprint;
+        taken.push(Rect::new(x - scale, f.y0, x + scale, f.y1));
+        taken.push(Rect::new(f.x0, y - scale, f.x1, y + scale));
+
+        let mut out = BTreeMap::new();
+        for cell in &storey.cells {
+            if cell.use_ == Use::Elevator || out.contains_key(&cell.room) {
+                continue;
+            }
+            let largest = storey
+                .cells
+                .iter()
+                .filter(|c| c.room == cell.room && c.use_ != Use::Stair)
+                .max_by_key(|c| c.rect.area())
+                .unwrap_or(cell);
+            let room = walls::clear_rect(storey, largest);
+            out.insert(cell.room, label(cell, &room, &taken, scale));
+        }
+        out
     }
 
     fn windows(
@@ -830,22 +868,35 @@ impl Emitter<'_> {
         );
     }
 
+    fn furniture(&mut self, k: usize, storey: &StoreyPlan) {
+        for piece in furniture::pieces(storey) {
+            let quarter = std::f64::consts::FRAC_PI_2;
+            self.push(
+                "archbuilder.component.place",
+                json!({
+                    "storey": self.storey(k),
+                    "type": reference(family_name(piece.family)),
+                    "point": self.point(piece.at),
+                    "rotation": f64::from(piece.turns) * quarter,
+                }),
+            );
+        }
+    }
+
     fn rooms(&mut self, k: usize, storey: &StoreyPlan) {
+        let labels = self.labels(k, storey);
         let mut done: Vec<u32> = Vec::new();
         for cell in &storey.cells {
             if done.contains(&cell.room) || cell.use_ == Use::Elevator {
                 continue;
             }
             done.push(cell.room);
-            let largest = storey
-                .cells
-                .iter()
-                .filter(|c| c.room == cell.room && c.use_ != Use::Stair)
-                .max_by_key(|c| c.rect.area())
-                .unwrap_or(cell);
+            let at = labels
+                .get(&cell.room)
+                .map_or(cell.rect.center(), Rect::center);
             let mut params = json!({
                 "storey": self.storey(k),
-                "points": [self.point(room_point(storey, largest))],
+                "points": [self.point(at)],
                 "name": cell.name,
                 "number": cell.number,
             });
@@ -882,9 +933,87 @@ fn around(center: [Mm; 2], size: [Mm; 2]) -> Rect {
     )
 }
 
-/// The middle of the clear part of a cell, where the room's label goes.
-fn room_point(storey: &StoreyPlan, cell: &Cell) -> [Mm; 2] {
-    walls::clear_rect(storey, cell).center()
+/// The size of a room on paper in square millimetres below which its number stands for it, like
+/// [`archbuilder_model::room_labels::SMALL`].
+const SMALL: Mm = 500;
+
+/// Where the label of a room goes in `room`: the clear place nearest to the middle, or the one
+/// that covers least.
+fn label(cell: &Cell, room: &Rect, taken: &[Rect], scale: Mm) -> Rect {
+    let wide = |chars: usize| Mm::try_from(chars).unwrap_or(20) * 3 * scale / 2;
+    let (name, number) = (cell.name.chars().count(), cell.number.chars().count());
+    let mut size = [wide((name + number + 2).max(8)), 8 * scale];
+    if room.area() / (scale * scale) < SMALL {
+        size = [wide(number + 1), 5 * scale];
+    } else if size[0] > room.width() {
+        // The number is on a line of its own, and in a very narrow room it is alone.
+        let longest = name.max(number).max(8);
+        size = [wide(longest).min(room.width()), 11 * scale];
+    }
+    let near: Vec<&Rect> = taken.iter().filter(|t| t.overlaps(room)).collect();
+    let covered = |r: &Rect| -> Mm {
+        let part = |t: &&Rect| {
+            let x = r.x1.min(t.x1) - r.x0.max(t.x0);
+            let y = r.y1.min(t.y1) - r.y0.max(t.y0);
+            x.max(0) * y.max(0)
+        };
+        near.iter().map(part).sum()
+    };
+    let [cx, cy] = room.center();
+    let spare = [
+        (room.width() - size[0]).max(0) / 2,
+        (room.depth() - size[1]).max(0) / 2,
+    ];
+    let steps = |spare: Mm| (-10..=10).map(move |i| spare * i / 10);
+    let mut best = around([cx, cy], size);
+    let mut least = (covered(&best), 0);
+    for dx in steps(spare[0]) {
+        for dy in steps(spare[1]) {
+            let place = around([cx + dx, cy + dy], size);
+            let cost = (covered(&place), dx.abs() + dy.abs());
+            if cost < least {
+                (best, least) = (place, cost);
+            }
+        }
+    }
+    best
+}
+
+/// The rectangles the leaves of the inner doors move in.
+fn leaves(storey: &StoreyPlan) -> Vec<Rect> {
+    let mut out = Vec::new();
+    for door in &storey.doors {
+        if door.to.is_none() || !matches!(door.kind, DoorKind::Single | DoorKind::Double) {
+            continue;
+        }
+        let Some((side, fixed, lo, hi)) = walls::door_edge(storey, door) else {
+            continue;
+        };
+        let Some((_, at, width)) =
+            walls::seat(&walls::walls(storey), &[], (side, fixed, lo, hi), door)
+        else {
+            continue;
+        };
+        let leaf = if door.kind == DoorKind::Double {
+            width / 2
+        } else {
+            width
+        };
+        let middle = on(side, fixed, at);
+        let size = if side.vertical() {
+            [leaf, width]
+        } else {
+            [width, leaf]
+        };
+        let toward = match side {
+            Side::West => [-leaf / 2, 0],
+            Side::East => [leaf / 2, 0],
+            Side::South => [0, -leaf / 2],
+            Side::North => [0, leaf / 2],
+        };
+        out.push(around([middle[0] + toward[0], middle[1] + toward[1]], size));
+    }
+    out
 }
 
 /// How a door's leaf opens: into `inward`, with the hinge at the nearer corner.

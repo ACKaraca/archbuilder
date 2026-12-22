@@ -60,6 +60,7 @@ impl HeaderViewport {
 impl Panel for HeaderViewport {
     fn show(&mut self, ui: &mut Ui, cx: &mut PanelContext<'_>) {
         crate::component_picker::show(ui, cx);
+        crate::color_legend::show(ui, cx);
         let text = cx.tab.and_then(|tab| {
             let snapshot = cx.app.tab(tab).ok()?.document().snapshot();
             let id = crate::plan_state::current_in(tab, &snapshot)?;

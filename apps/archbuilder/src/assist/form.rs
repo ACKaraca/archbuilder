@@ -160,6 +160,11 @@ impl Form {
         });
     }
 
+    /// Whether no field says anything.
+    pub fn is_open(&self) -> bool {
+        self.kind.is_none() && self.storeys == 0 && self.area <= 0.0 && self.units == 0
+    }
+
     /// The brief of the text with what the fields say in its place.
     pub fn over(&self, text: Brief) -> Brief {
         Brief {
@@ -196,6 +201,11 @@ impl Options {
         })
     }
 
+    /// The chosen design.
+    pub fn plan(&self) -> Option<&Plan> {
+        self.plans.get(self.chosen)
+    }
+
     /// The brief that gives the chosen design again.
     pub fn brief(&self) -> Brief {
         Brief {
@@ -204,7 +214,7 @@ impl Options {
         }
     }
 
-    /// The designs side by side; the brief of another one when it is clicked.
+    /// The designs below each other; the brief of another one when it is clicked.
     pub fn show(
         &mut self,
         ui: &mut Ui,
@@ -217,9 +227,8 @@ impl Options {
         }
         ui.label(say(localize, &CHOOSE, &[]));
         let mut picked = None;
-        let count = self.plans.len();
-        ui.columns(count, |columns| {
-            for (i, (ui, plan)) in columns.iter_mut().zip(&self.plans).enumerate() {
+        ui.vertical(|ui| {
+            for (i, plan) in self.plans.iter().enumerate() {
                 let whole = |v: f64| Value::from(v.round());
                 let label = say(
                     localize,
@@ -233,7 +242,7 @@ impl Options {
                 let chosen = i == self.chosen;
                 ui.add_enabled_ui(enabled, |ui| {
                     let button = ui.selectable_label(chosen, label).clicked();
-                    if (sketch(ui, plan, chosen, colors) || button) && !chosen {
+                    if (sketch(ui, plan, chosen, colors, 90.0) || button) && !chosen {
                         picked = Some(i);
                     }
                 });
@@ -245,7 +254,7 @@ impl Options {
 }
 
 /// The storey most like the others, small; whether it was clicked.
-fn sketch(ui: &mut Ui, plan: &Plan, chosen: bool, colors: &Colors) -> bool {
+pub fn sketch(ui: &mut Ui, plan: &Plan, chosen: bool, colors: &Colors, tall: f32) -> bool {
     let Some(building) = plan.buildings.first() else {
         return false;
     };
@@ -256,7 +265,7 @@ fn sketch(ui: &mut Ui, plan: &Plan, chosen: bool, colors: &Colors) -> bool {
     let f = building.footprint;
     let (width, depth) = (size(f.width()).max(1.0), size(f.depth()).max(1.0));
     let room = ui.available_width().max(40.0);
-    let scale = ((room - 8.0) / width).min(140.0 / depth);
+    let scale = ((room - 8.0) / width).min((tall - 8.0) / depth);
     let (area, response) = ui.allocate_exact_size(vec2(room, depth * scale + 8.0), Sense::click());
     let painter = ui.painter_at(area);
     let line = if chosen {

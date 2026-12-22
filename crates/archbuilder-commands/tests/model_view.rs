@@ -154,6 +154,28 @@ fn a_3d_view_keeps_its_camera_and_section_box_with_undo() {
     assert!(spatial::objects(&env.document.snapshot(), MODEL_VIEW).is_empty());
 }
 
+/// A railing is a line on a plan and shows its bars from the side.
+#[test]
+fn an_elevation_draws_the_bars_of_a_railing() {
+    let env = Env::new();
+    env.room();
+    let railing = env.id(
+        "archbuilder.railing.create",
+        json!({"points": [[1.0, -1.0], [3.0, -1.0]]}),
+        "railing",
+    );
+    let view = env.id(
+        "archbuilder.view.create_section",
+        json!({"start": [0.0, -2.0], "end": [6.0, -2.0], "depth": 10.0}),
+        "view",
+    );
+    let s = env.document.snapshot();
+    let object = spatial::get(&s, view).unwrap();
+    let drawing = archbuilder_model::drawing::view_drawing(&s, &object, &Cancel::new()).unwrap();
+    let bars = drawing.primitives.iter().filter(|p| p.source == railing);
+    assert!(bars.count() > 20);
+}
+
 #[test]
 fn a_section_draws_a_line_and_a_head_per_level_and_a_bubble_per_crossed_grid() {
     use archbuilder_model::drawing::view_drawing;

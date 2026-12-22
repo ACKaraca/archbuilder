@@ -7,6 +7,7 @@ use serde::Serialize;
 use crate::brief::{BuildingType, UnitShare};
 use crate::geom::{Mm, Side, meters, square_meters};
 use crate::plan::{BuildingPlan, Cell, Finding, Metrics, Plan, Severity, StoreyPlan, Use};
+use crate::program;
 use crate::rules::Rules;
 use crate::walls::{self, clear_rect};
 
@@ -30,7 +31,7 @@ pub fn check(plan: &Plan, rules: &Rules) -> Vec<Finding> {
                 building: b,
                 storey: k,
             };
-            at.rooms(plan, storey);
+            at.rooms(plan, storey, &building.blind);
             at.doors(storey, k == 0);
             at.ways(plan, building, storey, k);
         }
@@ -50,7 +51,12 @@ pub fn check(plan: &Plan, rules: &Rules) -> Vec<Finding> {
         BuildingType::Estate => plan.metrics.units / plan.brief.buildings.max(1),
         _ => plan.brief.units,
     };
+    let main_rooms = match plan.brief.main_rooms {
+        0 => 0,
+        _ => plan.metrics.main_rooms,
+    };
     for (rule, value, limit) in [
+        ("brief.main_rooms", main_rooms, plan.brief.main_rooms),
         ("brief.storeys", storeys, plan.brief.storeys),
         ("brief.units", units, plan.brief.units),
     ] {
@@ -63,13 +69,14 @@ pub fn check(plan: &Plan, rules: &Rules) -> Vec<Finding> {
                 building: 0,
                 storey: 0,
                 cell: None,
+                room: None,
                 verified: true,
             });
         }
     }
     let wish = plan.brief.gross_area * f64::from(plan.brief.buildings);
     let off = (plan.metrics.gross_area - wish).abs();
-    if wish > 0.0 && off > 0.2 * wish {
+    if plan.brief.area_asked && off > 0.2 * wish {
         out.push(Finding {
             rule: "brief.gross_area".to_owned(),
             severity: Severity::Warning,
@@ -78,8 +85,15 @@ pub fn check(plan: &Plan, rules: &Rules) -> Vec<Finding> {
             building: 0,
             storey: 0,
             cell: None,
+            room: None,
             verified: true,
         });
+    }
+    for finding in &mut out {
+        let storey = plan.buildings.get(finding.building);
+        let storey = storey.and_then(|b| b.storeys.get(finding.storey));
+        let cell = storey.zip(finding.cell).and_then(|(s, c)| s.cells.get(c));
+        finding.room = cell.map(|c| format!("{} {}", c.name, c.number).trim().to_owned());
     }
     out
 }
@@ -101,6 +115,7 @@ impl Checker<'_> {
             building: self.building,
             storey: self.storey,
             cell,
+            room: None,
             verified: self.rules.verified(rule),
         });
     }
@@ -120,7 +135,7 @@ impl Checker<'_> {
     }
 
     /// Sizes, facades and heights of the rooms.
-    fn rooms(&mut self, plan: &Plan, storey: &StoreyPlan) {
+    fn rooms(&mut self, plan: &Plan, storey: &StoreyPlan, blind: &[Side]) {
         let residential = plan.brief.building_type.residential();
         let mut done = BTreeSet::new();
         for (i, cell) in storey.cells.iter().enumerate() {
@@ -158,7 +173,15 @@ impl Checker<'_> {
             }
             if cell.use_.is_habitable() && !cell.use_.is_common() {
                 let facade = parts()
-                    .flat_map(|c| Side::ALL.map(|s| walls::facade(storey, c, s)))
+                    .flat_map(|c| {
+                        Side::ALL.map(|s| {
+                            if blind.contains(&s) {
+                                Vec::new()
+                            } else {
+                                walls::facade(storey, c, s)
+                            }
+                        })
+                    })
                     .flatten()
                     .map(|(lo, hi)| hi - lo)
                     .max()
@@ -519,7 +542,10 @@ pub fn metrics(plan: &Plan, rules: &Rules) -> Metrics {
     let count = |n: usize| u32::try_from(n).unwrap_or(u32::MAX);
     let mut m = Metrics::default();
     let mut dwellings: BTreeMap<u32, u32> = BTreeMap::new();
+    m.buildings = count(plan.buildings.len());
+    m.main_rooms = count(program::main_rooms(plan));
     for building in &plan.buildings {
+        m.storeys = m.storeys.max(count(building.storeys.len()));
         m.stairs = m.stairs.max(count(building.stairs_on(0)));
         m.elevators += count(building.elevators.len());
         let mut bedrooms: BTreeMap<(usize, u32), u32> = BTreeMap::new();

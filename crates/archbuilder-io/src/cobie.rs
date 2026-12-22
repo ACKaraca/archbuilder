@@ -68,6 +68,7 @@ fn number(v: f64) -> (String, bool) {
     (format!("{v:.3}"), true)
 }
 
+#[allow(clippy::too_many_lines, reason = "one sheet after another")]
 fn export(ctx: &mut Context<'_>, p: ExportCobie) -> Result<CobieExported> {
     ctx.checkpoint()?;
     let created = crate::time::iso8601(ctx.now_unix_millis());

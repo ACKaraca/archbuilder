@@ -10,13 +10,16 @@ use arc_app::shell::{Action, PanelContext};
 use arc_base::error::Value;
 use arc_base::{Cancel, ObjectId, Result};
 use arc_command::{Permission, Session, Surface};
-use arc_doc::Snapshot;
+use arc_doc::{Object, Snapshot};
 use arc_ui::egui::{self, CollapsingHeader, Pos2, Sense, Stroke, Ui, vec2};
 use arc_ui::{Intent, Localize};
+use archbuilder_assist::BuildingType;
 use archbuilder_assist::agent::codes::STALE;
+use archbuilder_assist::agent::design::Design;
 use archbuilder_assist::agent::log::{Decision, Entry};
 use archbuilder_assist::agent::query::storey_of;
 use archbuilder_assist::agent::{Applied, ApplyOptions, Applying, Outcome, Proposal};
+use archbuilder_assist::plan::Finding;
 use archbuilder_model::insert::Insert;
 use archbuilder_model::room::Room;
 use archbuilder_model::wall::Wall;
@@ -27,9 +30,69 @@ use super::{APPLIED, DISCARDED, Message, STEPS, STOP, count, error_line, say};
 const PROPOSAL: Message = Message {
     message_id: "ab-assist-proposal",
 };
-const FIGURES: Message = Message {
-    message_id: "ab-assist-figures",
+const AREAS: Message = Message {
+    message_id: "ab-assist-areas",
 };
+const BESIDE: Message = Message {
+    message_id: "ab-assist-beside",
+};
+const STOREYS: Message = Message {
+    message_id: "ab-assist-count-storeys",
+};
+const BUILDINGS: Message = Message {
+    message_id: "ab-assist-count-buildings",
+};
+const DWELLINGS: Message = Message {
+    message_id: "ab-assist-count-dwellings",
+};
+const ROOMS: Message = Message {
+    message_id: "ab-assist-count-rooms",
+};
+const CLASSROOMS: Message = Message {
+    message_id: "ab-assist-count-classrooms",
+};
+const GUEST_ROOMS: Message = Message {
+    message_id: "ab-assist-count-guest-rooms",
+};
+const CONSULTING_ROOMS: Message = Message {
+    message_id: "ab-assist-count-consulting-rooms",
+};
+const OFFICES: Message = Message {
+    message_id: "ab-assist-count-offices",
+};
+/// The remarks a design can be built with, by the key of the rule.
+const REMARKS: [(&str, Message); 5] = [
+    (
+        "brief.storeys",
+        Message {
+            message_id: "ab-assist-remark-storeys",
+        },
+    ),
+    (
+        "brief.units",
+        Message {
+            message_id: "ab-assist-remark-units",
+        },
+    ),
+    (
+        "brief.main_rooms",
+        Message {
+            message_id: "ab-assist-remark-main-rooms",
+        },
+    ),
+    (
+        "brief.gross_area",
+        Message {
+            message_id: "ab-assist-remark-gross-area",
+        },
+    ),
+    (
+        "room.proportion",
+        Message {
+            message_id: "ab-assist-remark-proportion",
+        },
+    ),
+];
 const SUMMARY: Message = Message {
     message_id: "ab-assist-changes",
 };
@@ -159,18 +222,42 @@ impl Review {
         })
     }
 
+    /// Whether it is a whole building, which has a window of its own.
+    pub fn is_design(&self) -> bool {
+        self.outcome.design.is_some()
+    }
+
+    /// The review in the panel: small changes to a building that is there.
     pub fn show(&mut self, ui: &mut Ui, cx: &mut PanelContext<'_>, tab: TabId) -> Option<Verdict> {
-        let localize = cx.localize;
         self.citations(ui, cx);
         self.outcome.proposal.as_ref()?;
-        ui.strong(say(localize, &PROPOSAL, &[]));
+        ui.strong(say(cx.localize, &PROPOSAL, &[]));
         // The decision comes before the drawing, so it is in sight in a low panel too.
+        let verdict = self.choices(ui, cx, tab);
+        self.storeys(ui);
+        self.plan(ui, cx, 360.0);
+        verdict
+    }
+
+    /// The decision and what it is about, without the drawing.
+    pub fn choices(
+        &mut self,
+        ui: &mut Ui,
+        cx: &mut PanelContext<'_>,
+        tab: TabId,
+    ) -> Option<Verdict> {
         let verdict = self.decide(ui, cx, tab);
         self.facts(ui, cx);
-        ui.weak(say(localize, &NOT_CERTIFIED, &[]));
-        self.plan(ui, cx);
-        self.items(ui, localize);
+        ui.weak(say(cx.localize, &NOT_CERTIFIED, &[]));
+        self.items(ui, cx.localize);
         verdict
+    }
+
+    /// The drawing of a storey as large as there is room for it.
+    pub fn drawing(&mut self, ui: &mut Ui, cx: &PanelContext<'_>) {
+        self.storeys(ui);
+        let tall = f64::from(ui.available_height()).max(120.0);
+        self.plan(ui, cx, tall);
     }
 
     fn decide(&mut self, ui: &mut Ui, cx: &mut PanelContext<'_>, tab: TabId) -> Option<Verdict> {
@@ -316,23 +403,22 @@ impl Review {
         if let Some(design) = &self.outcome.design {
             let whole = |v: f64| Value::from(v.round());
             let m = &design.metrics;
-            ui.label(&design.brief.name);
+            ui.strong(&design.brief.name);
+            ui.label(figures(design, localize));
             ui.label(say(
                 localize,
-                &FIGURES,
-                &[
-                    ("storeys", Value::from(i64::from(design.brief.storeys))),
-                    ("gross", whole(m.gross_area)),
-                    ("net", whole(m.net_area)),
-                    ("units", Value::from(i64::from(m.units))),
-                    ("rooms", Value::from(i64::from(m.rooms))),
-                ],
+                &AREAS,
+                &[("gross", whole(m.gross_area)), ("net", whole(m.net_area))],
             ));
+            if design.beside {
+                ui.colored_label(cx.colors.info, say(localize, &BESIDE, &[]));
+            }
             if !design.findings.is_empty() {
-                ui.colored_label(
-                    cx.colors.warning,
-                    say(localize, &RULES, &[("count", count(design.findings.len()))]),
-                );
+                let title = say(localize, &RULES, &[("count", count(design.findings.len()))]);
+                ui.colored_label(cx.colors.warning, title);
+                for finding in &design.findings {
+                    ui.label(format!("• {}", remark(finding, localize)));
+                }
             }
         }
         ui.label(say(
@@ -364,7 +450,8 @@ impl Review {
         }
     }
 
-    fn plan(&mut self, ui: &mut Ui, cx: &PanelContext<'_>) {
+    /// The storeys to look at.
+    fn storeys(&mut self, ui: &mut Ui) {
         if self.floors.len() > 1 {
             ui.horizontal_wrapped(|ui| {
                 for (index, floor) in self.floors.iter().enumerate() {
@@ -372,6 +459,10 @@ impl Review {
                 }
             });
         }
+    }
+
+    /// The plan of the storey, not higher than `tall`.
+    fn plan(&self, ui: &mut Ui, cx: &PanelContext<'_>, tall: f64) {
         let Some(floor) = self.floors.get(self.floor) else {
             return;
         };
@@ -380,7 +471,7 @@ impl Review {
         let high = ends().fold([f64::MIN; 2], |a, p| [a[0].max(p[0]), a[1].max(p[1])]);
         let (width, depth) = (high[0] - low[0] + 1.0, high[1] - low[1] + 1.0);
         let room = ui.available_width().max(80.0);
-        let scale = (f64::from(room) / width).min(360.0 / depth);
+        let scale = (f64::from(room) / width).min(tall / depth);
         let size = vec2(room, pixels(depth * scale));
         let (area, _) = ui.allocate_exact_size(size, Sense::hover());
         let painter = ui.painter_at(area);
@@ -407,7 +498,7 @@ impl Review {
         // Names that would cover each other are left out.
         let mut taken: Vec<egui::Rect> = Vec::new();
         for (point, name) in &floor.rooms {
-            let font = egui::FontId::proportional(9.0);
+            let font = egui::FontId::proportional(pixels(scale * 0.35).clamp(9.0, 14.0));
             let text = painter.layout_no_wrap(name.clone(), font, cx.colors.text);
             let rect = egui::Rect::from_center_size(at(*point), text.size());
             if taken.iter().all(|t| !t.intersects(rect)) {
@@ -470,6 +561,52 @@ fn set(chosen: &mut BTreeSet<usize>, index: usize, on: bool) {
     }
 }
 
+/// How much there is of what is counted.
+fn figures(design: &Design, localize: &dyn Localize) -> String {
+    let m = &design.metrics;
+    let main = match design.brief.building_type {
+        BuildingType::School => &CLASSROOMS,
+        BuildingType::Hotel | BuildingType::Dormitory => &GUEST_ROOMS,
+        BuildingType::Clinic => &CONSULTING_ROOMS,
+        _ => &OFFICES,
+    };
+    let several = |n: u32| if n > 1 { n } else { 0 };
+    [
+        (&BUILDINGS, several(m.buildings)),
+        (&STOREYS, m.storeys),
+        (&DWELLINGS, m.units),
+        (main, m.main_rooms),
+        (&ROOMS, m.rooms),
+    ]
+    .into_iter()
+    .filter(|(_, n)| *n > 0)
+    .map(|(message, n)| say(localize, message, &[("count", Value::from(i64::from(n)))]))
+    .collect::<Vec<_>>()
+    .join(", ")
+}
+
+fn remark(finding: &Finding, localize: &dyn Localize) -> String {
+    let message = REMARKS.iter().find(|(rule, _)| *rule == finding.rule);
+    let Some((_, message)) = message else {
+        // A rule of a rule set of one's own.
+        return format!(
+            "{}: {:.2} ({:.2})",
+            finding.rule, finding.value, finding.limit
+        );
+    };
+    let round = |v: f64| Value::from((v * 10.0).round() / 10.0);
+    let room = finding.room.clone().unwrap_or_default();
+    say(
+        localize,
+        message,
+        &[
+            ("value", round(finding.value)),
+            ("limit", round(finding.limit)),
+            ("room", Value::from(room)),
+        ],
+    )
+}
+
 /// The first objects an item touches, by name.
 fn about(proposal: &Proposal, index: usize) -> String {
     let Some(item) = proposal.items.get(index) else {
@@ -503,15 +640,26 @@ fn floors(snapshot: &Snapshot, proposal: &Proposal) -> Vec<Floor> {
         .flat_map(|i| i.created.iter().chain(&i.changed))
         .map(|t| t.id)
         .collect();
+    let named = |object: &Object| {
+        types::text(&object.values, 0)
+            .unwrap_or_default()
+            .to_owned()
+    };
+    let several = spatial::buildings(snapshot).len() > 1;
     let mut found: BTreeMap<ObjectId, (Floor, bool)> = BTreeMap::new();
     let mut place = |id: ObjectId, put: &mut dyn FnMut(&mut Floor)| {
         let Some(storey) = storey_of(snapshot, id) else {
             return;
         };
         let (floor, any) = found.entry(storey.id).or_insert_with(|| {
-            let name = types::text(&storey.values, 0)
-                .unwrap_or_default()
-                .to_owned();
+            let mut name = named(&storey);
+            if several && let Some(building) = storey.header.owner {
+                let building = spatial::get(snapshot, building);
+                name = format!(
+                    "{} · {name}",
+                    building.as_deref().map_or_else(String::new, named)
+                );
+            }
             let floor = Floor {
                 name,
                 walls: Vec::new(),
@@ -561,7 +709,7 @@ fn floors(snapshot: &Snapshot, proposal: &Proposal) -> Vec<Floor> {
             });
         }
     }
-    let mut out: Vec<(f64, Floor)> = found
+    let mut out: Vec<(String, f64, Floor)> = found
         .into_iter()
         .filter(|(_, (floor, any))| *any && !floor.walls.is_empty())
         .map(|(id, (floor, _))| {
@@ -569,9 +717,12 @@ fn floors(snapshot: &Snapshot, proposal: &Proposal) -> Vec<Floor> {
                 .and_then(|s| spatial::level_of(snapshot, &s))
                 .and_then(|l| types::meters(&l.values, types::level::ELEVATION))
                 .unwrap_or(0.0);
-            (height, floor)
+            let building = spatial::get(snapshot, id)
+                .and_then(|s| spatial::get(snapshot, s.header.owner?))
+                .map_or_else(String::new, |b| named(&b));
+            (building, height, floor)
         })
         .collect();
-    out.sort_by(|a, b| a.0.total_cmp(&b.0));
-    out.into_iter().map(|(_, floor)| floor).collect()
+    out.sort_by(|a, b| a.0.cmp(&b.0).then(a.1.total_cmp(&b.1)));
+    out.into_iter().map(|(.., floor)| floor).collect()
 }

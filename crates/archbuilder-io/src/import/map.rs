@@ -1025,28 +1025,24 @@ pub fn map(src: &Source, options: &MapOptions<'_>) -> Result<Plan> {
     // The spatial structure. The export writes one building, so the buildings of a file are one
     // building of the document: the first one's, with the storeys of the others (their names
     // prefixed by their building's); each further building is reported.
-    let mut building_names: Vec<(u64, String)> = Vec::new();
     for o in views
         .objects
         .iter()
         .filter(|o| o.type_name == "IFCBUILDING")
     {
-        if mapper.buildings.is_empty() {
-            let kept = mapper.kept(o);
-            mapper.buildings.push(BuildingPlan {
-                name: mapper.name(o, "Building"),
-                address: postal(src, o.instance, "BuildingAddress"),
-                elevation: o.elevation.unwrap_or(0.0),
-                kept,
-                storeys: Vec::new(),
-                grids: Vec::new(),
-                foreign: Vec::new(),
-            });
-        } else {
-            mapper.lose(reasons::IMPORT_BUILDING_MERGED, "IfcBuilding", o);
-        }
-        building_names.push((o.instance, mapper.name(o, "Building")));
-        mapper.building_of.insert(o.instance, 0);
+        let kept = mapper.kept(o);
+        mapper
+            .building_of
+            .insert(o.instance, mapper.buildings.len());
+        mapper.buildings.push(BuildingPlan {
+            name: mapper.name(o, "Building"),
+            address: postal(src, o.instance, "BuildingAddress"),
+            elevation: o.elevation.unwrap_or(0.0),
+            kept,
+            storeys: Vec::new(),
+            grids: Vec::new(),
+            foreign: Vec::new(),
+        });
     }
     if mapper.buildings.is_empty() {
         mapper.buildings.push(BuildingPlan {
@@ -1082,24 +1078,10 @@ pub fn map(src: &Source, options: &MapOptions<'_>) -> Result<Plan> {
             found
         };
         let kept = mapper.kept(o);
-        let own_building = o
-            .aggregate_parent
-            .and_then(|p| building_names.iter().find(|(i, _)| *i == p))
-            .filter(|(i, _)| {
-                views
-                    .objects
-                    .iter()
-                    .find(|b| b.type_name == "IFCBUILDING")
-                    .is_some_and(|b| b.instance != *i)
-            })
-            .map(|(_, n)| n.clone());
         let list = &mut mapper.buildings[building].storeys;
         let storey_name = clean(&o.name).unwrap_or_else(|| format!("Storey {}", list.len() + 1));
         list.push(StoreyPlan {
-            name: match own_building {
-                Some(b) => format!("{b} - {storey_name}"),
-                None => storey_name,
-            },
+            name: storey_name,
             elevation: 0.0,
             kept,
             items: Vec::new(),
