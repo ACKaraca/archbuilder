@@ -83,6 +83,7 @@ const TYPES: &[(BuildingType, &[&str])] = &[
             "estate",
             "housing develop",
             "housing complex",
+            "housing estate",
             "toplu konut",
         ],
     ),
@@ -691,6 +692,14 @@ fn houses(r: &mut Reader) {
     r.brief.buildings = Some(r.brief.buildings.unwrap_or(least).max(2));
 }
 
+/// The unit that starts at `i` and where it ends.
+fn unit_at(tokens: &[Token], i: usize) -> Option<(Unit, usize)> {
+    UNITS.iter().find_map(|(unit, words)| {
+        let phrase = words.iter().find(|p| starts(tokens, i, p))?;
+        Some((*unit, i + phrase.split(' ').count()))
+    })
+}
+
 /// Takes the number at `at` in with the unit that follows it.
 fn quantity(r: &mut Reader, at: usize, value: f64) {
     let tokens = &r.tokens;
@@ -755,17 +764,11 @@ fn quantity(r: &mut Reader, at: usize, value: f64) {
         _ => {}
     }
     // "20 adet daire", "5-storey", "4 yeni blok": one word or mark may stand between.
-    let kind = |i: usize| {
-        UNITS.iter().find_map(|(unit, words)| {
-            let phrase = words.iter().find(|p| starts(tokens, i, p))?;
-            Some((*unit, i + phrase.split(' ').count()))
-        })
-    };
     let far = || match tokens.get(next) {
         Some(Token::Number(_) | Token::Mark(',' | '.' | ';')) | None => None,
-        Some(_) => kind(next + 1),
+        Some(_) => unit_at(tokens, next + 1),
     };
-    let Some((unit, end)) = kind(next).or_else(far) else {
+    let Some((unit, end)) = unit_at(tokens, next).or_else(far) else {
         return;
     };
     let brief = &mut r.brief;

@@ -1800,8 +1800,19 @@ impl ViewSource for VerticalSource<'_> {
             .and_then(|mut o| {
                 o.symbols.clear();
                 o.styles = vertical_styles(self.scale);
-                if spatial::type_of(self.snapshot, id).as_deref() == Some(WALL) {
-                    lap(&mut o.parts);
+                match spatial::type_of(self.snapshot, id).as_deref() {
+                    Some(WALL) => lap(&mut o.parts),
+                    // A plan shows a railing as a line, a view from the side its bars.
+                    Some(RAILING) => {
+                        let bars = spatial::get(self.snapshot, id)
+                            .and_then(|r| crate::railing::Derived::of(self.snapshot, &r).ok())
+                            .and_then(|r| r.solids().ok())
+                            .unwrap_or_default();
+                        let bars = (0_u32..).zip(bars);
+                        o.parts
+                            .extend(bars.map(|(k, bar)| Part::new(k, Geometry::Solid(bar))));
+                    }
+                    _ => {}
                 }
                 (!o.parts.is_empty()).then(|| apart(o, self.phased.get(&id)))
             }))

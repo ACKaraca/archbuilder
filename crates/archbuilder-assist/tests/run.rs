@@ -226,6 +226,8 @@ fn what_the_sentence_asks_for_and_the_proposal_states_is_built() {
             12,
         ),
         ("2 katlı 14 odalı otel", 2, 1, "Oda", 14),
+        ("40 room hotel, 4 floors", 4, 1, "Guest room", 40),
+        ("20 room hotel, 3 floors", 3, 1, "Guest room", 20),
         (
             "2 storey clinic with 9 consulting rooms",
             2,
@@ -298,5 +300,48 @@ fn what_the_sentence_asks_for_and_the_proposal_states_is_built() {
             "{text}"
         );
         assert_eq!(design.skipped, Vec::new(), "{text}");
+    }
+}
+
+/// Walls that somebody drew stay as they are, and the new building stands clear of them.
+#[test]
+fn a_building_stands_clear_of_walls_that_are_there() {
+    let env = env();
+    let mut steps = vec![Step::new("archbuilder.project.new", json!({"name": "Old"}))];
+    for (start, end) in [
+        ([0.0, 0.0], [8.0, 0.0]),
+        ([8.0, 0.0], [8.0, 6.0]),
+        ([20.0, 20.0], [26.0, 20.0]),
+    ] {
+        let wall = json!({"start": start, "end": end});
+        steps.push(Step::new("archbuilder.wall.create", wall));
+    }
+    let options = RunOptions::new(1, "walls");
+    run(&env.registry, &env.document, &env.session, &steps, &options)
+        .unwrap_or_else(|e| panic!("{:?}", e.details()));
+    let before = env.document.snapshot();
+    let old = spatial::buildings(&before)[0].id;
+    let storeys = spatial::storeys(&before, old).len();
+    let outcome = from_brief(
+        &env.registry,
+        &before,
+        &Brief::default(),
+        "en",
+        1,
+        &Cancel::new(),
+        None,
+    )
+    .unwrap();
+    assert!(outcome.design.unwrap().beside);
+    let after = outcome.preview.unwrap();
+    assert_eq!(spatial::storeys(&after, old).len(), storeys);
+    let drawn = spatial::objects(&before, WALL);
+    for wall in spatial::objects(&after, WALL) {
+        let line = Wall::of(&after, &wall).unwrap();
+        if let Some(was) = drawn.iter().find(|w| w.id == wall.id) {
+            assert_eq!(was.values, wall.values);
+        } else {
+            assert!(line.start[0].min(line.end[0]) > 35.9, "{line:?}");
+        }
     }
 }

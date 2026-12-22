@@ -220,6 +220,8 @@ pub struct FullBrief {
     /// The gross area of one building in square meters; for dwellings 0, their size follows from
     /// the number of units.
     pub gross_area: f64,
+    /// Whether the brief asks for this area, or it follows from the rest.
+    pub area_asked: bool,
     /// Dwellings in one building.
     pub units: u32,
     /// The mix of dwelling sizes, with a sum of 1.
@@ -417,6 +419,7 @@ pub fn complete(brief: &Brief, rules: &Rules) -> Result<FullBrief> {
             .unwrap_or_else(|| (if turkish { names.1 } else { names.0 }).to_owned()),
         storeys,
         gross_area: area,
+        area_asked: brief.gross_area.is_some(),
         units: units.max(u32::from(kind.residential())),
         unit_mix: mix(&brief.unit_mix)?,
         buildings,

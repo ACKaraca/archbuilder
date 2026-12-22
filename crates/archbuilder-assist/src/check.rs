@@ -69,13 +69,14 @@ pub fn check(plan: &Plan, rules: &Rules) -> Vec<Finding> {
                 building: 0,
                 storey: 0,
                 cell: None,
+                room: None,
                 verified: true,
             });
         }
     }
     let wish = plan.brief.gross_area * f64::from(plan.brief.buildings);
     let off = (plan.metrics.gross_area - wish).abs();
-    if wish > 0.0 && off > 0.2 * wish {
+    if plan.brief.area_asked && off > 0.2 * wish {
         out.push(Finding {
             rule: "brief.gross_area".to_owned(),
             severity: Severity::Warning,
@@ -84,8 +85,15 @@ pub fn check(plan: &Plan, rules: &Rules) -> Vec<Finding> {
             building: 0,
             storey: 0,
             cell: None,
+            room: None,
             verified: true,
         });
+    }
+    for finding in &mut out {
+        let storey = plan.buildings.get(finding.building);
+        let storey = storey.and_then(|b| b.storeys.get(finding.storey));
+        let cell = storey.zip(finding.cell).and_then(|(s, c)| s.cells.get(c));
+        finding.room = cell.map(|c| format!("{} {}", c.name, c.number).trim().to_owned());
     }
     out
 }
@@ -107,6 +115,7 @@ impl Checker<'_> {
             building: self.building,
             storey: self.storey,
             cell,
+            room: None,
             verified: self.rules.verified(rule),
         });
     }

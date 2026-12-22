@@ -66,7 +66,7 @@ fn one_click_without_input_designs_a_building_and_one_undo_removes_it() {
     let mut ui = Ui::new("assist-design");
     ui.line("assistant");
     click(&mut ui, "Design a building");
-    wait(&mut ui, "Proposal");
+    wait(&mut ui, "Apply");
     assert_eq!(ui.walls(), 0);
     apply(&mut ui);
     assert!(ui.walls() > 8, "{}", ui.walls());
@@ -86,7 +86,7 @@ fn another_kind_of_building_has_layouts_to_choose_from_and_stop_takes_all_back()
     click(&mut ui, "As described");
     click(&mut ui, "Health centre");
     click(&mut ui, "Design a building");
-    wait(&mut ui, "Proposal");
+    wait(&mut ui, "Apply");
     let choice = |ui: &mut Ui, number: &str| {
         let nodes = ui.frame(Vec::new(), Vec::new());
         nodes
@@ -98,7 +98,7 @@ fn another_kind_of_building_has_layouts_to_choose_from_and_stop_takes_all_back()
     let second = choice(&mut ui, "\u{2068}2\u{2069}: ").unwrap();
     assert!(choice(&mut ui, "\u{2068}3\u{2069}: ").is_some());
     click(&mut ui, &second);
-    wait(&mut ui, "Proposal");
+    wait(&mut ui, "Apply");
 
     click(&mut ui, "Apply");
     // The commands run between the frames.

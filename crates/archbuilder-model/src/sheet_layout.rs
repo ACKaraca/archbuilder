@@ -3,7 +3,7 @@
 //! layout (the sheet items of `archbuilder-io`) and the sheet commands measure with it, so an item is
 //! kept inside the frame by the size it is drawn at.
 
-use crate::schedule::{self, Cell, Schedule, Table};
+use crate::schedule::{self, Cell, Measure, Schedule, Table};
 use crate::sheet::{self, Item, ItemKind};
 use crate::spatial;
 use arc_doc::Snapshot;
@@ -123,6 +123,19 @@ pub fn cell_text(cell: &Cell, separator: char) -> String {
     }
 }
 
+/// A cell as a sheet shows it: areas and volumes to two decimals, lengths to the millimeter.
+fn printed(cell: &Cell, measure: Measure) -> Cell {
+    let steps = match measure {
+        Measure::Area | Measure::Volume => 100.0,
+        Measure::Length => 1000.0,
+        _ => return cell.clone(),
+    };
+    match cell {
+        Cell::Number(v) => Cell::Number((v * steps).round() / steps),
+        other => other.clone(),
+    }
+}
+
 /// The rows that fit one column of `height` millimeters, at least one.
 #[must_use]
 pub fn rows_per_block(height: f64) -> usize {
@@ -158,14 +171,21 @@ pub fn grid(
     let mut rows: Vec<Vec<String>> = table
         .rows
         .iter()
-        .map(|r| r.cells.iter().map(|c| cell_text(c, separator)).collect())
+        .map(|r| {
+            r.cells
+                .iter()
+                .zip(&table.columns)
+                .map(|(c, column)| cell_text(&printed(c, column.measure), separator))
+                .collect()
+        })
         .collect();
     let mut total: Vec<String> = table
         .total
         .sums
         .iter()
-        .map(|s| {
-            s.map(|v| cell_text(&Cell::Number(v), separator))
+        .zip(&table.columns)
+        .map(|(s, column)| {
+            s.map(|v| cell_text(&printed(&Cell::Number(v), column.measure), separator))
                 .unwrap_or_default()
         })
         .collect();

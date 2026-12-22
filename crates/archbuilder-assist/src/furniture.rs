@@ -434,8 +434,8 @@ pub fn pieces(storey: &StoreyPlan) -> Vec<Piece> {
             let dining = cell.use_ == Use::Living && ["Dining", "Yemek"].contains(&&*cell.name);
             if dining {
                 let _ = [2, 1].iter().any(|n| room.center(&Group::table(*n), 400));
-            } else if !(small && matches!(cell.use_, Use::Bedroom | Use::GuestRoom))
-                && !cell.name.starts_with("Fitness")
+            } else if !(cell.name.starts_with("Fitness")
+                || small && matches!(cell.use_, Use::Bedroom | Use::GuestRoom))
             {
                 let shared = ["Room", "Oda"].contains(&&*cell.name);
                 furnish(&mut room, cell.use_, shared);
@@ -562,36 +562,7 @@ fn furnish(room: &mut Room, use_: Use, shared: bool) {
                 room.wall(&row(&["armchair"], 0, 300), &all, false);
             }
         }
-        Use::Kitchen => {
-            let runs = [
-                &[
-                    "refrigerator",
-                    "base_cabinet",
-                    "sink_unit",
-                    "base_cabinet",
-                    "cooker",
-                    "base_cabinet",
-                ][..],
-                &[
-                    "refrigerator",
-                    "sink_unit",
-                    "base_cabinet",
-                    "cooker",
-                    "base_cabinet",
-                ],
-                &["refrigerator", "sink_unit", "base_cabinet", "cooker"],
-                &["refrigerator", "sink_unit", "cooker"],
-                &["sink_unit", "cooker"],
-            ];
-            for run in runs {
-                if room.wall(&row(run, 0, 900), &all, false).is_some() {
-                    break;
-                }
-            }
-            if area >= 9 {
-                let _ = room.center(&Group::table(1), 300) || room.center(&Group::round(), 50);
-            }
-        }
+        Use::Kitchen => kitchen(room, &all, area),
         Use::Bath => {
             let basins = [450, 250].map(|front| row(&["washbasin"], 0, front));
             // The tub needs the longest wall, but no bathroom is without a toilet.
@@ -623,26 +594,7 @@ fn furnish(room: &mut Room, use_: Use, shared: bool) {
             }
         }
         Use::Office | Use::Consulting | Use::Laboratory if area < 40 => {
-            if use_ == Use::Consulting {
-                room.wall(&row(&["bed_single"], 0, 500), &inner, false);
-                room.wall(&row(&["washbasin"], 0, 500), &inner, false);
-            } else {
-                room.wall(&shelf, &all, false);
-            }
-            let consulting = use_ == Use::Consulting;
-            let desks = if consulting {
-                1
-            } else {
-                (area / 10).clamp(1, 3)
-            };
-            for _ in 0..desks {
-                room.wall(&Group::desk(), &all, false);
-            }
-            if consulting {
-                room.wall(&row(&["chair", "chair"], 100, 500), &all, false);
-            } else if area >= 14 {
-                room.center(&Group::round(), 300);
-            }
+            desks(room, &all, &inner, use_ == Use::Consulting);
         }
         // A shared room: a bed, a wardrobe and a desk for each of two.
         Use::GuestRoom if shared => {
@@ -711,6 +663,64 @@ fn furnish(room: &mut Room, use_: Use, shared: bool) {
             }
         }
         _ => {}
+    }
+}
+
+/// The kitchen units along a wall, and a table in a large kitchen.
+fn kitchen(room: &mut Room, all: &[Side], area: Mm) {
+    let row = Group::row;
+    let runs = [
+        &[
+            "refrigerator",
+            "base_cabinet",
+            "sink_unit",
+            "base_cabinet",
+            "cooker",
+            "base_cabinet",
+        ][..],
+        &[
+            "refrigerator",
+            "sink_unit",
+            "base_cabinet",
+            "cooker",
+            "base_cabinet",
+        ],
+        &["refrigerator", "sink_unit", "base_cabinet", "cooker"],
+        &["refrigerator", "sink_unit", "cooker"],
+        &["sink_unit", "cooker"],
+    ];
+    for run in runs {
+        if room.wall(&row(run, 0, 900), all, false).is_some() {
+            break;
+        }
+    }
+    if area >= 9 {
+        let _ = room.center(&Group::table(1), 300) || room.center(&Group::round(), 50);
+    }
+}
+
+/// The desks of an office, or what a consulting room needs.
+fn desks(room: &mut Room, all: &[Side], inner: &[Side], consulting: bool) {
+    let row = Group::row;
+    let area = room.rect.area() / 1_000_000;
+    if consulting {
+        room.wall(&row(&["bed_single"], 0, 500), inner, false);
+        room.wall(&row(&["washbasin"], 0, 500), inner, false);
+    } else {
+        room.wall(&row(&["bookshelf", "bookshelf"], 0, 600).tall(), all, false);
+    }
+    let desks = if consulting {
+        1
+    } else {
+        (area / 10).clamp(1, 3)
+    };
+    for _ in 0..desks {
+        room.wall(&Group::desk(), all, false);
+    }
+    if consulting {
+        room.wall(&row(&["chair", "chair"], 100, 500), all, false);
+    } else if area >= 14 {
+        room.center(&Group::round(), 300);
     }
 }
 

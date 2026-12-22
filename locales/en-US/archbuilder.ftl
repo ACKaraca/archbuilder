@@ -1330,11 +1330,62 @@ ab-assist-applied = Applied { $count } changes as one step. Undo takes all of th
 ab-assist-discarded = The proposal was discarded.
 ab-assist-log-failed = The assistance log could not be written.
 ab-assist-proposal = Proposal
-ab-assist-figures = { $storeys } storeys, { $gross } m² gross, { $net } m² net, { $units } dwellings, { $rooms } rooms
+ab-assist-understood = Understood: { $words }
+ab-assist-not-understood = Not understood, so not in the design: { $words }
+ab-assist-usual-house = Without a word that is understood you get a family house.
+ab-assist-show-design = Show the design
+ab-assist-areas = { $gross } m² gross, { $net } m² net
+ab-assist-beside = The project has a building already. The new one gets storeys of its own and stands 10 m east of what is there.
+ab-assist-count-storeys = { $count ->
+    [one] 1 storey
+   *[other] { $count } storeys
+}
+ab-assist-count-buildings = { $count ->
+    [one] 1 building
+   *[other] { $count } buildings
+}
+ab-assist-count-dwellings = { $count ->
+    [one] 1 dwelling
+   *[other] { $count } dwellings
+}
+ab-assist-count-rooms = { $count ->
+    [one] 1 room in all
+   *[other] { $count } rooms in all
+}
+ab-assist-count-classrooms = { $count ->
+    [one] 1 classroom
+   *[other] { $count } classrooms
+}
+ab-assist-count-guest-rooms = { $count ->
+    [one] 1 guest room
+   *[other] { $count } guest rooms
+}
+ab-assist-count-consulting-rooms = { $count ->
+    [one] 1 consulting room
+   *[other] { $count } consulting rooms
+}
+ab-assist-count-offices = { $count ->
+    [one] 1 office
+   *[other] { $count } offices
+}
+ab-assist-remark-storeys = { $value ->
+    [one] The building has 1 storey, not { $limit }: the rooms did not fit.
+   *[other] The building has { $value } storeys, not { $limit }: the rooms did not fit.
+}
+ab-assist-remark-units = { $value ->
+    [one] A building has 1 dwelling, not { $limit }: every storey has the same number.
+   *[other] A building has { $value } dwellings, not { $limit }: every storey has the same number.
+}
+ab-assist-remark-main-rooms = There are { $value } of the main rooms, not { $limit }.
+ab-assist-remark-gross-area = The area is { $value } m², not { $limit } m².
+ab-assist-remark-proportion = { $room } is narrow: { $value } times as long as it is wide.
 ab-assist-changes = { $created } new objects, { $changed } changed, { $deleted } deleted
 ab-assist-assumptions = Assumptions
 ab-assist-new-problems = New warnings: { $count }. The Warnings panel lists them after you apply.
-ab-assist-rule-findings = The rule set has { $count } remarks on this design.
+ab-assist-rule-findings = { $count ->
+    [one] 1 remark on this design:
+   *[other] { $count } remarks on this design:
+}
 ab-assist-show-objects = { $label } ({ $count })
 ab-assist-items = Changes ({ $count })
 ab-assist-apply = Apply

@@ -17,7 +17,7 @@ pub mod publish;
 pub mod publish_dxf;
 pub mod sheet_items;
 pub mod standards;
-pub mod time;
+pub use archbuilder_model::time;
 mod validate;
 
 pub use command::register;

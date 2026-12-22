@@ -273,6 +273,8 @@ pub struct Finding {
     pub storey: usize,
     /// The cell, when the finding is about one.
     pub cell: Option<usize>,
+    /// The name and the number of its room.
+    pub room: Option<String>,
     /// Whether the limit was read in its source.
     pub verified: bool,
 }

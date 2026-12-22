@@ -426,10 +426,25 @@ pub fn reference_label(snapshot: &Snapshot, view: ObjectId) -> Option<String> {
     reference_of(snapshot, view).map(|(detail, number)| format!("{detail}/{number}"))
 }
 
+/// The label beside the mark of a section or an elevation on a plan.
+#[derive(Debug, Clone, PartialEq)]
+pub struct MarkerLabel {
+    /// The view the mark is for.
+    pub view: ObjectId,
+    /// Where the mark is, in plan meters.
+    pub at: [f64; 2],
+    /// The direction from the mark to its label, of length 1.
+    pub away: [f64; 2],
+    /// `detail/sheet`.
+    pub text: String,
+}
+
 /// The markers of the sections and elevations of the building of the plan view `plan` that are
-/// placed on a sheet: where each is (the middle of its line, in plan meters) and its label.
+/// placed on a sheet: where each is (an elevation at the middle of its line, a section at the
+/// start of it, outside the building; in plan meters), the direction away from what the mark
+/// is for, and its label.
 #[must_use]
-pub fn marker_labels(snapshot: &Snapshot, plan: ObjectId) -> Vec<(ObjectId, [f64; 2], String)> {
+pub fn marker_labels(snapshot: &Snapshot, plan: ObjectId) -> Vec<MarkerLabel> {
     let Some(building) = spatial::get(snapshot, plan)
         .and_then(|p| p.header.owner)
         .and_then(|storey| spatial::get(snapshot, storey))
@@ -443,7 +458,25 @@ pub fn marker_labels(snapshot: &Snapshot, plan: ObjectId) -> Vec<(ObjectId, [f64
             let view = crate::model_view::ModelView::from_values(&o.values)?;
             let (a, b) = view.line?;
             let label = reference_label(snapshot, o.id)?;
-            Some((o.id, [(a[0] + b[0]) / 2.0, (a[1] + b[1]) / 2.0], label))
+            let (dx, dy) = (b[0] - a[0], b[1] - a[1]);
+            let length = dx.hypot(dy);
+            if length < 1e-9 {
+                return None;
+            }
+            // A section reads past the start of its line, an elevation behind its mark: it looks
+            // to the left of the line.
+            let (at, away) = if view.kind == crate::model_view::ViewKind::Section {
+                (a, [-dx / length, -dy / length])
+            } else {
+                let middle = [(a[0] + b[0]) / 2.0, (a[1] + b[1]) / 2.0];
+                (middle, [dy / length, -dx / length])
+            };
+            Some(MarkerLabel {
+                view: o.id,
+                at,
+                away,
+                text: label,
+            })
         })
         .collect()
 }

@@ -21,6 +21,8 @@ pub struct Design {
     pub metrics: Metrics,
     /// What the checks of the plan found.
     pub findings: Vec<Finding>,
+    /// Whether the document has a building, so that the new one stands beside it.
+    pub beside: bool,
     /// Drawings and equipment that could not be made.
     pub skipped: Vec<Skipped>,
 }
@@ -64,6 +66,7 @@ pub(super) fn design(
         brief: plan.brief,
         metrics: plan.metrics,
         findings: plan.findings,
+        beside: matches!(target, Target::Existing { .. }),
         skipped: report.skipped,
     })
 }

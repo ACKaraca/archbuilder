@@ -1,4 +1,4 @@
-//! Time stamps for the header of an export: the caller decides which instant to write.
+//! Time stamps for exports and title blocks: the caller decides which instant to write.
 
 /// The ISO 8601 date and time (`2026-01-02T03:04:05`, UTC, no zone suffix) of `unix_millis`.
 #[must_use]
