@@ -88,7 +88,9 @@ fn start() -> Result<(), String> {
                 .with_source(e),
         )
     })?;
-    let product = archbuilder::product(Arc::new(SystemClock), owner).map_err(with)?;
+    let notices = archbuilder::Notices::default();
+    let product =
+        archbuilder::product_with(Arc::new(SystemClock), owner, notices.clone()).map_err(with)?;
     let recent_path = dir.join("recent.toml");
     let (recent, _) =
         RecentFiles::load(&recent_path, RECENT).unwrap_or((RecentFiles::new(RECENT), None));
@@ -126,9 +128,13 @@ fn start() -> Result<(), String> {
         }
     };
     for file in std::env::args_os().skip(1).map(PathBuf::from) {
-        // A file that cannot be opened is reported and the application still starts.
+        // A file that cannot be opened is reported, in the window too, and the application still
+        // starts.
         if let Err(e) = app.open(&file) {
             report(&e, &localizer);
+            if let Ok(mut lines) = notices.lock() {
+                lines.push(archbuilder::not_opened(&file, &e, &localizer));
+            }
         }
     }
     if app.tabs().is_empty() {

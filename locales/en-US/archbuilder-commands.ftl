@@ -172,7 +172,7 @@ ab-keyword-modify-displacement = Displacement
 ab-keyword-rotate-reference = Reference
 ab-keyword-yes = Yes
 ab-keyword-no = No
-ab-prompt-modify-select = Select objects (click, window left to right, crossing right to left), then press Enter:
+ab-prompt-modify-select = Select objects (each click adds, Ctrl+click takes out; window left to right, crossing right to left), then press Enter:
 ab-cmd-select-before-points = Select the objects first (click or drag a window), then press Enter, before giving points.
 
 ab-cmd-room-no-region = This point is not inside a closed loop of walls. Click inside walls that enclose an area.

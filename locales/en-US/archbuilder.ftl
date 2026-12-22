@@ -1553,3 +1553,5 @@ ab-graphics-element-clear = Clear element graphics
 ab-components-title = Components
 ab-components-search = Search
 ab-components-none = Nothing matches.
+ab-start-not-opened = "{ $name }" was not opened: { $reason }
+ab-start-missing = "{ $name }" does not exist. A new document is open instead: save it under that name to create the file.

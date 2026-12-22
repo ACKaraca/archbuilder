@@ -1628,3 +1628,5 @@ ab-graphics-element-clear = Öğe grafiklerini temizle
 ab-components-title = Bileşenler
 ab-components-search = Ara
 ab-components-none = Eşleşen yok.
+ab-start-not-opened = "{ $name }" açılamadı: { $reason }
+ab-start-missing = "{ $name }" bulunamadı. Yerine yeni bir belge açıldı: dosyayı oluşturmak için onu bu adla kaydedin.

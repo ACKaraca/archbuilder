@@ -171,7 +171,7 @@ ab-keyword-modify-displacement = Yer değiştirme
 ab-keyword-rotate-reference = Başvuru
 ab-keyword-yes = Evet
 ab-keyword-no = Hayır
-ab-prompt-modify-select = Nesneleri seçin (tıklayın, soldan sağa pencere, sağdan sola kesen pencere), sonra Enter'a basın:
+ab-prompt-modify-select = Nesneleri seçin (her tıklama ekler, Ctrl+tıklama çıkarır; soldan sağa pencere, sağdan sola kesen pencere), sonra Enter'a basın:
 ab-cmd-select-before-points = Nokta vermeden önce nesneleri seçin (tıklayın ya da pencere sürükleyin) ve Enter'a basın.
 
 ab-cmd-room-no-region = Bu nokta kapalı bir duvar halkasının içinde değil. Bir alanı çevreleyen duvarların içine tıklayın.

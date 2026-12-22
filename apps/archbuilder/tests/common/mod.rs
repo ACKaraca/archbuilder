@@ -41,6 +41,11 @@ impl Drop for TempDir {
 
 impl Ui {
     pub fn new(name: &str) -> Self {
+        Self::with_notices(name, Vec::new())
+    }
+
+    /// The window of a start-up that left `notices` to show.
+    pub fn with_notices(name: &str, notices: Vec<String>) -> Self {
         let dir =
             std::env::temp_dir().join(format!("archbuilder-enter-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
@@ -51,7 +56,12 @@ impl Ui {
             application: "archbuilder tests".into(),
             time_unix_ms: 0,
         };
-        let product = archbuilder::product(Arc::new(arc_command::FixedClock(0)), owner).unwrap();
+        let product = archbuilder::product_with(
+            Arc::new(arc_command::FixedClock(0)),
+            owner,
+            Arc::new(std::sync::Mutex::new(notices)),
+        )
+        .unwrap();
         let mut next = 90;
         let mut app = Application::new(
             product,
