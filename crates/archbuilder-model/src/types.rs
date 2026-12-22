@@ -995,6 +995,8 @@ pub mod plan_view {
     pub const PARENT: usize = 32;
     /// Whether the view follows the settings of its parent; appended in schema 1.8.
     pub const DEPENDENT: usize = 33;
+    /// Whether the view is a drafting view, which draws no model; appended in schema 1.9.
+    pub const DRAFTING: usize = 34;
 }
 
 /// Field positions of `archbuilder.annotation` (see [`crate::annotation::Annotation`]); the
@@ -3168,6 +3170,12 @@ fn plan_view_fields() -> Vec<FieldDecl> {
             .map(|c| flag(c.field(), c.shown_by_default()).since_minor(7)),
     );
     fields.extend(crop_fields(8));
+    fields.push(
+        FieldDecl::new("drafting", ValueType::Bool)
+            .optional()
+            .in_aspect("identity")
+            .since_minor(9),
+    );
     fields
 }
 

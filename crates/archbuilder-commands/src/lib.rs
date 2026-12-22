@@ -40,6 +40,7 @@ pub mod coordinates;
 pub mod crop;
 pub mod curtain;
 pub mod datum;
+pub mod detail;
 pub mod edit;
 pub mod element_type;
 pub mod elevator;
@@ -214,6 +215,7 @@ pub fn registry() -> Result<Registry> {
     view::register(&mut registry)?;
     graphics::register(&mut registry)?;
     crop::register(&mut registry)?;
+    detail::register(&mut registry)?;
     phase::register(&mut registry)?;
     site::register(&mut registry)?;
     annotation::register(&mut registry)?;

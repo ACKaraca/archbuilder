@@ -242,6 +242,16 @@ pub mod defaults {
         }
     }
 
+    /// The name of the drafting view numbered `n`.
+    #[must_use]
+    pub fn drafting(language: &str, n: usize) -> String {
+        if turkish(language) {
+            format!("Detay Çizimi {n}")
+        } else {
+            format!("Drafting {n}")
+        }
+    }
+
     /// The name of the interior elevation of `room` looking to `side` (0 north, then clockwise).
     #[must_use]
     pub fn interior_elevation(language: &str, room: &str, side: usize) -> String {

@@ -2960,6 +2960,7 @@ fn view_rows(
         "crop_box",
         "parent",
         "dependent",
+        "drafting",
     ] {
         if let Some(at) = fields.iter().position(|f| f.name == name) {
             fields.remove(at);

@@ -1405,6 +1405,79 @@ pub fn command_tabs() -> Vec<CommandTab> {
                 ),
                 group(
                     Message {
+                        message_id: "ab-group-detail",
+                    },
+                    vec![
+                        icon_button(
+                            Message {
+                                message_id: "ab-tool-detail-line",
+                            },
+                            Some(Message {
+                                message_id: "ab-tool-detail-line-hint",
+                            }),
+                            archbuilder_commands::detail::DETAIL_LINE,
+                            "detail-line",
+                            ButtonSize::Small,
+                        ),
+                        icon_button(
+                            Message {
+                                message_id: "ab-tool-detail-region",
+                            },
+                            Some(Message {
+                                message_id: "ab-tool-detail-region-hint",
+                            }),
+                            archbuilder_commands::detail::DETAIL_REGION,
+                            "detail-region",
+                            ButtonSize::Small,
+                        ),
+                        icon_button(
+                            Message {
+                                message_id: "ab-tool-detail-mask",
+                            },
+                            Some(Message {
+                                message_id: "ab-tool-detail-mask-hint",
+                            }),
+                            archbuilder_commands::detail::DETAIL_MASK,
+                            "detail-mask",
+                            ButtonSize::Small,
+                        ),
+                        icon_button(
+                            Message {
+                                message_id: "ab-tool-detail-insulation",
+                            },
+                            Some(Message {
+                                message_id: "ab-tool-detail-insulation-hint",
+                            }),
+                            archbuilder_commands::detail::DETAIL_INSULATION,
+                            "detail-insulation",
+                            ButtonSize::Small,
+                        ),
+                        icon_button(
+                            Message {
+                                message_id: "ab-tool-detail-break",
+                            },
+                            Some(Message {
+                                message_id: "ab-tool-detail-break-hint",
+                            }),
+                            archbuilder_commands::detail::DETAIL_BREAK,
+                            "detail-break",
+                            ButtonSize::Small,
+                        ),
+                        icon_button(
+                            Message {
+                                message_id: "ab-tool-drafting",
+                            },
+                            Some(Message {
+                                message_id: "ab-tool-drafting-hint",
+                            }),
+                            archbuilder_commands::crop::VIEW_CREATE_DRAFTING,
+                            "view-drafting",
+                            ButtonSize::Small,
+                        ),
+                    ],
+                ),
+                group(
+                    Message {
                         message_id: "ab-group-text",
                     },
                     vec![
@@ -2370,6 +2443,12 @@ pub fn icons() -> Vec<(String, String)> {
         "zoom-extents",
         "view-3d-new",
         "view-graphics",
+        "detail-line",
+        "detail-region",
+        "detail-mask",
+        "detail-insulation",
+        "detail-break",
+        "view-drafting",
         "save-camera",
         "section-box",
         "section",

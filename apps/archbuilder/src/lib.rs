@@ -1030,6 +1030,19 @@ pub fn config(seed: u64) -> Result<ShellConfig> {
             if let Some(out) = section_overlays(app, tab, language) {
                 return out;
             }
+            // A drafting view shows its own items and nothing of the model.
+            if let Ok(t) = app.tab(tab) {
+                let snapshot = t.document().snapshot();
+                if let Some(view) = plan_state::current_in(tab, &snapshot)
+                    .filter(|v| archbuilder_model::crop::is_drafting(&snapshot, *v))
+                {
+                    return annotation_view::overlays(
+                        &snapshot,
+                        view,
+                        archbuilder_model::units::decimal_separator(language),
+                    );
+                }
+            }
             let planned = app
                 .tab(tab)
                 .is_ok_and(|t| plan_state::current_in(tab, &t.document().snapshot()).is_some());
