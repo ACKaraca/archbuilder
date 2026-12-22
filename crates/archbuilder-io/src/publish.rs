@@ -1220,6 +1220,10 @@ pub struct PublishParams {
     #[serde(default)]
     #[schemars(length(max = 16))]
     pub language: Option<String>,
+    /// A saved sheet set to publish, instead of `sheets`.
+    #[serde(default)]
+    #[schemars(length(max = 256))]
+    pub set: Option<String>,
     /// Writes one file per sheet, each named after `path` and the sheet's number.
     #[serde(default)]
     pub separate: bool,
@@ -1273,6 +1277,15 @@ fn publish_command(ctx: &mut Context<'_>, p: PublishParams) -> Result<PublishedP
                 .ok_or_else(|| Error::new(codes::PUBLISH_SHEET_UNKNOWN))
         })
         .transpose()?;
+    let sheets = match p.set {
+        Some(name) if sheets.is_none() => Some(
+            sheet::set_of(ctx.snapshot(), &name)
+                .ok_or_else(|| Error::new(codes::PUBLISH_SHEET_UNKNOWN))?
+                .1,
+        ),
+        Some(_) => return Err(Error::new(codes::PUBLISH_SHEET_UNKNOWN)),
+        None => sheets,
+    };
     let mut options = PublishOptions {
         sheets,
         language,

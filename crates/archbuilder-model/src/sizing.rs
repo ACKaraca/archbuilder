@@ -96,14 +96,12 @@ fn items(snapshot: &Snapshot) -> BTreeMap<ObjectId, Item> {
         .collect()
 }
 
-/// The sizes of the runs of the connected sets; with `only`, of the runs of that system.
-#[must_use]
-pub fn size(snapshot: &Snapshot, only: Option<ObjectId>, method: Method) -> Vec<Row> {
-    let net = Network::of(snapshot);
-    let items = items(snapshot);
-    let runs: BTreeMap<ObjectId, &Derived> = net.runs.iter().map(|d| (d.id, d)).collect();
+/// Elements that touch, per connector domain.
+type Graph = BTreeMap<(&'static str, ObjectId), BTreeSet<ObjectId>>;
+
+fn touching(net: &Network) -> Graph {
     // Elements that touch, per connector domain.
-    let mut graph: BTreeMap<(&str, ObjectId), BTreeSet<ObjectId>> = BTreeMap::new();
+    let mut graph = Graph::new();
     let mut touch = |domain: &'static str, a: ObjectId, b: ObjectId| {
         graph.entry((domain, a)).or_default().insert(b);
         graph.entry((domain, b)).or_default().insert(a);
@@ -118,6 +116,59 @@ pub fn size(snapshot: &Snapshot, only: Option<ObjectId>, method: Method) -> Vec<
             touch(a.domain, a.element, *main);
         }
     }
+    graph
+}
+
+/// Per run of the set: the summed rating, the largest one and the largest terminal connector.
+fn accumulate(
+    net: &Network,
+    graph: &Graph,
+    runs: &BTreeMap<ObjectId, &Derived>,
+    set: &[ObjectId],
+    (domain, class, root): (&str, Option<Class>, ObjectId),
+    value: &dyn Fn(&ObjectId) -> f64,
+) -> BTreeMap<ObjectId, (f64, f64, f64)> {
+    // shortcut: a looped network is sized along one tree of it; balance loops when they occur.
+    let mut parent: BTreeMap<ObjectId, ObjectId> = BTreeMap::new();
+    let mut queue = VecDeque::from([root]);
+    while let Some(id) = queue.pop_front() {
+        for &next in graph.get(&(domain, id)).into_iter().flatten() {
+            if next != root && !parent.contains_key(&next) {
+                parent.insert(next, id);
+                queue.push_back(next);
+            }
+        }
+    }
+    // Per run: the summed rating, the largest one and the largest terminal connector.
+    let mut load: BTreeMap<ObjectId, (f64, f64, f64)> = BTreeMap::new();
+    for terminal in set.iter().filter(|id| value(id) > 0.0) {
+        let connector = net
+            .ports
+            .iter()
+            .filter(|p| p.element == *terminal && p.domain == domain && p.class == class)
+            .map(|p| p.size)
+            .fold(0.0, f64::max);
+        let mut at = *terminal;
+        while let Some(&up) = parent.get(&at) {
+            if runs.contains_key(&up) {
+                let sum = load.entry(up).or_default();
+                sum.0 += value(terminal);
+                sum.1 = sum.1.max(value(terminal));
+                sum.2 = sum.2.max(connector);
+            }
+            at = up;
+        }
+    }
+    load
+}
+
+/// The sizes of the runs of the connected sets; with `only`, of the runs of that system.
+#[must_use]
+pub fn size(snapshot: &Snapshot, only: Option<ObjectId>, method: Method) -> Vec<Row> {
+    let net = Network::of(snapshot);
+    let items = items(snapshot);
+    let runs: BTreeMap<ObjectId, &Derived> = net.runs.iter().map(|d| (d.id, d)).collect();
+    let graph = touching(&net);
     let used: BTreeSet<usize> = net
         .links
         .iter()
@@ -189,38 +240,8 @@ pub fn size(snapshot: &Snapshot, only: Option<ObjectId>, method: Method) -> Vec<
         let Some(root) = root else {
             continue;
         };
-        // shortcut: a looped network is sized along one tree of it; balance loops when they occur.
-        let mut parent: BTreeMap<ObjectId, ObjectId> = BTreeMap::new();
-        let mut queue = VecDeque::from([root]);
-        while let Some(id) = queue.pop_front() {
-            for &next in graph.get(&(domain, id)).into_iter().flatten() {
-                if next != root && !parent.contains_key(&next) {
-                    parent.insert(next, id);
-                    queue.push_back(next);
-                }
-            }
-        }
-        // Per run: the summed rating, the largest one and the largest terminal connector.
-        let mut load: BTreeMap<ObjectId, (f64, f64, f64)> = BTreeMap::new();
-        for terminal in set.iter().filter(|id| value(id) > 0.0) {
-            let connector = net
-                .ports
-                .iter()
-                .filter(|p| p.element == *terminal && p.domain == domain && p.class == class)
-                .map(|p| p.size)
-                .fold(0.0, f64::max);
-            let mut at = *terminal;
-            while let Some(&up) = parent.get(&at) {
-                if runs.contains_key(&up) {
-                    let sum = load.entry(up).or_default();
-                    sum.0 += value(terminal);
-                    sum.1 = sum.1.max(value(terminal));
-                    sum.2 = sum.2.max(connector);
-                }
-                at = up;
-            }
-        }
-        for (id, (sum, largest, connector)) in load {
+        let loads = accumulate(&net, &graph, &runs, &set, (domain, class, root), &value);
+        for (id, (sum, largest, connector)) in loads {
             let Some(d) = runs.get(&id) else {
                 continue;
             };

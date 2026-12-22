@@ -535,3 +535,47 @@ fn levels_keep_columns_piles_stay_under_their_cap_and_doubles_warn() {
         "no overlap listed"
     );
 }
+
+#[test]
+fn column_and_bending_schedules_list_sections_lengths_and_masses() {
+    let env = Env::new();
+    let made = run(
+        &env,
+        "archbuilder.column.create",
+        json!({"at": [0.0, 0.0], "section": "300x300"}),
+    );
+    run(
+        &env,
+        "archbuilder.rebar.cage",
+        json!({"hosts": [made["member"]]}),
+    );
+    for (name, category) in [("K", "structural_columns"), ("D", "rebar")] {
+        run(
+            &env,
+            "archbuilder.schedule.create",
+            json!({"name": name, "category": category}),
+        );
+    }
+    let csv = |name: &str| {
+        use archbuilder_model::schedule as sched;
+        let s = env.snapshot();
+        let found = spatial::objects(&s, archbuilder_model::types::SCHEDULE)
+            .iter()
+            .map(|o| sched::Schedule::of(o))
+            .find(|x| x.name == name)
+            .unwrap();
+        let units = archbuilder_model::units::UnitSettings::default();
+        sched::csv(&sched::table(&s, &found).unwrap(), &units)
+    };
+    // 0.3 x 0.3 x 3 m of concrete.
+    let columns = csv("K");
+    assert!(
+        columns.contains("300x300") && columns.contains("675"),
+        "{columns}"
+    );
+    let bending = csv("D");
+    assert!(
+        bending.lines().count() >= 3 && bending.contains('8'),
+        "{bending}"
+    );
+}

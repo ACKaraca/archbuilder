@@ -241,7 +241,9 @@ fn build_in(args: &Args, file: &Path, product: &Product, plan: &Plan) -> Result<
     let steps = archbuilder_assist::emit::steps(plan, &target);
     let options = RunOptions {
         bound: target.bound(),
-        ..RunOptions::new(plan.seed, "generate")
+        // The design follows the plan's seed; the identifiers are this run's own unless a seed
+        // was named, so two projects never share them.
+        ..RunOptions::new(args.brief.seed.unwrap_or_else(crate::os_seed), "generate")
     };
     // The time each command takes in all, for the report.
     let clock = Instant::now();

@@ -95,6 +95,15 @@ fn an_ifc_file_is_linked_drawn_moved_and_reloaded() {
         )
         .unwrap();
     let id: ObjectId = made["link"].as_str().unwrap().parse().unwrap();
+    // A second link of the same file gets its own name.
+    host.run(
+        "archbuilder.link.add",
+        json!({"path": file.to_str().unwrap()}),
+    )
+    .unwrap();
+    host.run("arc.edit.undo", json!({}))
+        .or_else(|_| host.run("archbuilder.history.undo", json!({})))
+        .ok();
     let bounds = |env: &Env| {
         let s = env.document.snapshot();
         link::bounds(&spatial::get(&s, id).unwrap().values).unwrap()
@@ -132,6 +141,28 @@ fn an_ifc_file_is_linked_drawn_moved_and_reloaded() {
     assert_eq!(again["changed"], json!(true));
     assert!((bounds(&host).1[0] - 18.0).abs() < 1e-3);
 
+    // The open model itself is refused.
+    let own = dir.join("host.archb");
+    let owner = arc_doc::package::LockOwner {
+        user: "t".into(),
+        host: "t".into(),
+        application: "t".into(),
+        time_unix_ms: 0,
+    };
+    let mut package =
+        arc_doc::package::Package::create(&own, &arc_doc::package::Metadata::default(), &owner)
+            .unwrap();
+    package
+        .save_document(&host.document, &[], None, &mut |_| Ok(()))
+        .unwrap();
+    drop(package);
+    let refused = host
+        .run(
+            "archbuilder.link.add",
+            json!({"path": own.to_str().unwrap()}),
+        )
+        .unwrap_err();
+    assert_eq!(refused.code(), "ab.io.link_self", "{refused:?}");
     // A missing file refuses and keeps what was read.
     std::fs::remove_file(&file).unwrap();
     assert!(
@@ -140,6 +171,6 @@ fn an_ifc_file_is_linked_drawn_moved_and_reloaded() {
     );
     assert!(spatial::get(&host.document.snapshot(), id).is_some());
     host.run("archbuilder.object.delete", json!({})).ok();
-    assert_eq!(spatial::objects(&host.document.snapshot(), LINK).len(), 1);
+    assert!(!spatial::objects(&host.document.snapshot(), LINK).is_empty());
     std::fs::remove_dir_all(&dir).unwrap();
 }

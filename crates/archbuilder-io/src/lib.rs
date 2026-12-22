@@ -8,6 +8,7 @@
 pub mod clash;
 pub mod command;
 pub mod error;
+pub mod ids;
 pub mod ifc;
 pub mod import;
 pub mod issue;

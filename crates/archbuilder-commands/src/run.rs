@@ -24,6 +24,7 @@ use archbuilder_model::family::loaded;
 use archbuilder_model::floor::{Floor, Vertex};
 use archbuilder_model::network::{self, FittingKind, Issue, Network};
 use archbuilder_model::penetrations::{self, Penetration};
+use archbuilder_model::phase;
 use archbuilder_model::run::{self, Class, Domain, Run, RunType, Shape};
 use archbuilder_model::transform::Xform;
 use archbuilder_model::types::{self, PROJECT, RUN, RUN_TYPE, SYSTEM};
@@ -1096,6 +1097,7 @@ fn run_fabrication(ctx: &Context<'_>, p: &RunFabrication) -> Result<Fabrication>
     }
     let snapshot = ctx.snapshot();
     let mut found = run::all(snapshot);
+    found.retain(|d| !phase::is_demolished(snapshot, d.id));
     found.sort_by(|a, b| a.name.cmp(&b.name).then(a.id.cmp(&b.id)));
     let mut csv = String::from("run,part,number,length_m,x_m,y_m,z_m\n");
     let runs = found
@@ -1144,6 +1146,7 @@ fn run_fabrication(ctx: &Context<'_>, p: &RunFabrication) -> Result<Fabrication>
 ///
 /// # Errors
 /// `cmd.duplicate` when an identifier is already registered.
+#[allow(clippy::too_many_lines, reason = "one registration after another")]
 pub fn register(registry: &mut Registry) -> Result<()> {
     register_create(
         registry,
@@ -1193,6 +1196,7 @@ pub fn register(registry: &mut Registry) -> Result<()> {
 }
 
 /// The commands that change runs, systems and run types.
+#[allow(clippy::too_many_lines, reason = "one registration after another")]
 fn register_edits(registry: &mut Registry) -> Result<()> {
     registry.register(
         CommandSpec::new(

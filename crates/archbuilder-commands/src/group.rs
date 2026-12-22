@@ -571,6 +571,7 @@ struct Closure {
     inserts: BTreeSet<ObjectId>,
     components: BTreeSet<ObjectId>,
     rooms: BTreeSet<ObjectId>,
+    runs: BTreeSet<ObjectId>,
 }
 
 fn closure(snapshot: &Snapshot, ids: &[ObjectId]) -> Result<Closure> {
@@ -579,6 +580,7 @@ fn closure(snapshot: &Snapshot, ids: &[ObjectId]) -> Result<Closure> {
         inserts: BTreeSet::new(),
         components: BTreeSet::new(),
         rooms: BTreeSet::new(),
+        runs: BTreeSet::new(),
     };
     let take_wall = |c: &mut Closure, wall: ObjectId| -> Result<()> {
         if c.walls.insert(wall) {
@@ -610,12 +612,15 @@ fn closure(snapshot: &Snapshot, ids: &[ObjectId]) -> Result<Closure> {
             types::ROOM => {
                 c.rooms.insert(*id);
             }
+            types::RUN => {
+                c.runs.insert(*id);
+            }
             other => {
                 return Err(Error::new(codes::GROUP_KIND_UNSUPPORTED).with_arg("kind", other));
             }
         }
     }
-    if c.walls.is_empty() && c.components.is_empty() && c.rooms.is_empty() {
+    if c.walls.is_empty() && c.components.is_empty() && c.rooms.is_empty() && c.runs.is_empty() {
         return Err(Error::new(codes::NOTHING_SELECTED));
     }
     Ok(c)
@@ -631,7 +636,8 @@ fn level_value(level: Option<usize>) -> Value {
 fn levels_of(snapshot: &Snapshot, c: &Closure) -> Result<(Vec<ObjectId>, Vec<f64>)> {
     let mut storeys: Vec<ObjectId> = Vec::new();
     let mut owners: BTreeSet<Option<ObjectId>> = BTreeSet::new();
-    for id in c.walls.iter().chain(&c.components).chain(&c.rooms) {
+    let members = c.walls.iter().chain(&c.components).chain(&c.rooms);
+    for id in members.chain(&c.runs) {
         let storey = spatial::get(snapshot, *id).and_then(|o| o.header.owner);
         owners.insert(
             storey
@@ -730,7 +736,11 @@ fn copy_members(
             }
         }
     }
-    for (ids, key) in [(&c.components, types::COMPONENT), (&c.rooms, types::ROOM)] {
+    for (ids, key) in [
+        (&c.components, types::COMPONENT),
+        (&c.rooms, types::ROOM),
+        (&c.runs, types::RUN),
+    ] {
         for id in ids {
             let object = expect(snapshot, *id, key)?;
             let values = group::placed_values(key, &object.values, &unplace, false, 0.0)
