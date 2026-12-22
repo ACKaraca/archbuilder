@@ -105,6 +105,14 @@ pub(super) struct Area {
     /// The dwelling or department.
     pub unit: Option<String>,
     pub polygon: Vec<P>,
+    /// Courts and other closed loops of walls inside the outline.
+    pub holes: Vec<Vec<P>>,
+}
+
+impl Area {
+    pub(super) fn contains(&self, p: P) -> bool {
+        inside(&self.polygon, p) && !self.holes.iter().any(|h| inside(h, p))
+    }
 }
 
 pub(super) struct Level {
@@ -132,7 +140,10 @@ impl Level {
 
     /// Whether the storey reaches the point.
     pub(super) fn covers(&self, p: P) -> bool {
-        if self.wall_gap(p) < 0.3 || self.rooms.iter().any(|r| inside(&r.polygon, p)) {
+        if self.wall_gap(p) < 0.3
+            || self.rooms.iter().any(|r| r.contains(p))
+            || self.voids.iter().any(|v| inside(&v.1, p))
+        {
             return true;
         }
         if !self.rooms.is_empty() {
@@ -377,6 +388,12 @@ fn block(scene: &Scene<'_>, id: ObjectId) -> Option<Block> {
                     .iter()
                     .map(|p| frame.local(*p))
                     .collect(),
+                holes: e
+                    .footprint
+                    .holes
+                    .iter()
+                    .map(|h| h.iter().map(|p| frame.local(*p)).collect())
+                    .collect(),
             })
             .collect();
         let fixtures = pipes
@@ -419,7 +436,7 @@ fn facades(level: &mut Level) {
                     if level.rooms.is_empty() {
                         level.covers(p)
                     } else {
-                        level.rooms.iter().any(|r| inside(&r.polygon, p))
+                        level.rooms.iter().any(|r| r.contains(p))
                     }
                 })
             };

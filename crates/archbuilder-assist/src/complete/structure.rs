@@ -84,6 +84,9 @@ struct Job<'a> {
     longest: f64,
 }
 
+/// The lines, by axis and number, that do not move.
+type Fixed = BTreeSet<(usize, usize)>;
+
 /// Long and short sides: `[lower, upper storeys][outer, inner columns]`.
 type Sizes = [[[f64; 2]; 2]; 2];
 
@@ -247,12 +250,14 @@ impl Job<'_> {
         let mut lines = [self.grid(0), self.grid(1)];
         let storeys = self.block.levels.len();
         // Lines move as a whole, so that every row of columns and every beam stays straight.
-        self.align(&mut lines);
+        // A line in a facade stays there, or just behind its glass.
+        let fixed = self.settle_facades(&mut lines);
+        self.align(&mut lines, &fixed);
         let Layout {
             sizes,
             posts,
             skipped,
-        } = self.repair(&mut lines);
+        } = self.settle(&mut lines, fixed);
         for _ in 0..skipped {
             self.finding("column_skipped", 1.0, 0.0, 0);
         }
@@ -270,16 +275,54 @@ impl Job<'_> {
         })
     }
 
-    fn layout(&self, lines: &[Vec<f64>; 2]) -> Layout {
+    /// The columns on the lines, with or without those that stand.
+    fn layout(&self, lines: &[Vec<f64>; 2], standing: bool) -> Layout {
         let sizes = self.sizes(lines);
-        let (mut posts, had) = self.standing_posts(lines);
+        let (mut posts, had) = if standing {
+            self.standing_posts(lines)
+        } else {
+            (Vec::new(), 0)
+        };
         let crossings = self.crossings(lines, &sizes, &mut posts, had);
         let skipped = self.substitutes(lines, &sizes, &mut posts, &crossings);
+        // A column moved along one line may still stand on another, and carries that one too.
+        for post in &mut posts {
+            for (a, on) in lines.iter().enumerate() {
+                if post.line[a].is_none() {
+                    post.line[a] = on.iter().position(|v| (v - post.at[a]).abs() < 0.001);
+                }
+            }
+        }
         self.close_gaps(lines, &sizes, &mut posts);
+        self.prune(lines, &mut posts);
         Layout {
             sizes,
             posts,
             skipped,
+        }
+    }
+
+    /// Takes out the columns beside a crossing that no span needs.
+    fn prune(&self, lines: &[Vec<f64>; 2], posts: &mut Vec<Post>) {
+        let (_, excess) = self.wide(lines, posts);
+        for i in (0..posts.len()).rev() {
+            let post = &posts[i];
+            let inside = (0..2).any(|a| {
+                post.line[a].is_some_and(|line| {
+                    post.line[1 - a].is_none()
+                        && !post.stands
+                        && Self::on_line(posts, a, line, 0).windows(3).any(|w| {
+                            std::ptr::eq(w[1], post) && dist(w[0].at, w[2].at) <= self.limit()
+                        })
+                })
+            });
+            if !inside {
+                continue;
+            }
+            let taken = posts.remove(i);
+            if self.wide(lines, posts).1 > excess + 0.01 {
+                posts.insert(i, taken);
+            }
         }
     }
 
@@ -306,18 +349,60 @@ impl Job<'_> {
         (bad, excess)
     }
 
+    /// Chooses where the lines go and what stands on them. Facade lines do not stay where holding
+    /// them leaves a span too wide. The choice is made without the columns that stand, so that a
+    /// later run finds the same one and adds nothing.
+    // shortcut: hand-drawn columns do not sway whether facade lines hold, weigh them when
+    // partial frames ask
+    fn settle(&self, lines: &mut [Vec<f64>; 2], fixed: Fixed) -> Layout {
+        let trial = |fixed: &Fixed| {
+            let mut trial = lines.clone();
+            let layout = self.repair(&mut trial, fixed, false);
+            let excess = self.wide(&trial, &layout.posts).1;
+            (excess, trial, layout)
+        };
+        let mut held = trial(&fixed);
+        // Not where shear walls follow: they thicken walls, and a later run would choose anew.
+        #[allow(clippy::cast_precision_loss, reason = "a storey count")]
+        let tall = self.block.levels.len() as f64 > self.num("shear_storeys");
+        if held.0 > 0.0 && !tall {
+            let free = trial(&Fixed::new());
+            if free.0 < held.0 {
+                held = free;
+            }
+        }
+        let (_, plain, layout) = held;
+        if self.standing_posts(lines).1 == 0 {
+            *lines = plain;
+            return layout;
+        }
+        let added = |l: &Layout| l.posts.iter().filter(|p| !p.stands).count();
+        // Columns drawn by hand may make other lines the better ones.
+        let there = self.layout(&plain, true);
+        let repaired = self.repair(lines, &fixed, true);
+        if added(&there) <= added(&repaired) {
+            *lines = plain;
+            there
+        } else {
+            repaired
+        }
+    }
+
     /// Moves a whole line that has a span no column can cut, until no move helps.
-    fn repair(&self, lines: &mut [Vec<f64>; 2]) -> Layout {
+    fn repair(&self, lines: &mut [Vec<f64>; 2], fixed: &Fixed, standing: bool) -> Layout {
         let score = |lines: &[Vec<f64>; 2], l: &Layout| {
             let (bad, excess) = self.wide(lines, &l.posts);
             #[allow(clippy::cast_precision_loss, reason = "a count")]
             (bad, excess + 100.0 * l.skipped as f64)
         };
-        let mut best = self.layout(lines);
+        let mut best = self.layout(lines, standing);
         let (mut bad, mut cost) = score(lines, &best);
         for _ in 0..3 {
             let before = cost;
             for [axis, line] in bad.clone() {
+                if fixed.contains(&(axis, line)) {
+                    continue;
+                }
                 for step in [0.3, -0.3, 0.6, -0.6, 1.0, -1.0, 1.6, -1.6, 2.4, -2.4] {
                     let mut moved = lines.clone();
                     let v = moved[axis][line] + step;
@@ -331,7 +416,7 @@ impl Job<'_> {
                         continue;
                     }
                     moved[axis][line] = (v * 1000.0).round() / 1000.0;
-                    let found = self.layout(&moved);
+                    let found = self.layout(&moved, standing);
                     let (still, now) = score(&moved, &found);
                     if now < cost - 0.01 {
                         (best, bad, cost) = (found, still, now);
@@ -369,9 +454,10 @@ impl Job<'_> {
                     let p = [m[0] - d[1] * out, m[1] + d[0] * out];
                     level.voids.iter().any(|(use_, outline)| {
                         matches!(use_, Use::Stair | Use::Elevator) && inside(outline, p)
-                    }) || level.rooms.iter().any(|r| {
-                        matches!(r.use_, Use::Stair | Use::Elevator) && inside(&r.polygon, p)
-                    })
+                    }) || level
+                        .rooms
+                        .iter()
+                        .any(|r| matches!(r.use_, Use::Stair | Use::Elevator) && r.contains(p))
                 });
                 let has = |o: &Object| {
                     element_type::type_of(snapshot, TypeKind::Wall, &o.values)
@@ -570,7 +656,7 @@ impl Job<'_> {
                 matches!(
                     r.use_,
                     Use::Corridor | Use::Stair | Use::Elevator | Use::Services
-                ) && inside(&r.polygon, p)
+                ) && r.contains(p)
             });
             // Not in the middle of a room when a wall is near, and never in a corridor.
             if service || level.wall_gap(p) < 1.2 {
@@ -583,7 +669,7 @@ impl Job<'_> {
             && level
                 .rooms
                 .iter()
-                .any(|r| r.use_ == Use::Corridor && inside(&r.polygon, p))
+                .any(|r| r.use_ == Use::Corridor && r.contains(p))
         {
             return None;
         }
@@ -657,7 +743,7 @@ impl Job<'_> {
             let there = level.covers(p)
                 && (level.wall_gap(p) < 0.02
                     || level.rooms.is_empty()
-                    || level.rooms.iter().any(|r| inside(&r.polygon, p)));
+                    || level.rooms.iter().any(|r| r.contains(p)));
             if !there {
                 break;
             }
@@ -667,10 +753,70 @@ impl Job<'_> {
         (count > 0).then(|| (count - 1, off))
     }
 
+    /// Puts each grid line that follows a facade in that wall, or against it inside where it is
+    /// mostly openings; these lines, which then stay.
+    fn settle_facades(&self, lines: &mut [Vec<f64>; 2]) -> Fixed {
+        let mut fixed = Fixed::new();
+        // The short side of the outer columns, which have to clear the glass.
+        let short = self.sizes(lines)[0][0][1];
+        let Some(ground) = self.block.levels.first() else {
+            return fixed;
+        };
+        for (axis, list) in lines.iter_mut().enumerate() {
+            for (i, v) in list.iter_mut().enumerate() {
+                let along: Vec<(&read::Seg, f64)> = ground
+                    .walls
+                    .iter()
+                    .filter(|w| w.dir()[axis].abs() < 0.05 && (w.a[axis] - *v).abs() < 1.8)
+                    .filter_map(|w| Some((w, w.inward?[axis])))
+                    .collect();
+                let length: f64 = along.iter().map(|(w, _)| w.length()).sum();
+                let Some(&(w, inward)) = along
+                    .iter()
+                    .max_by(|a, b| a.0.length().total_cmp(&b.0.length()))
+                else {
+                    continue;
+                };
+                if length < 4.0 {
+                    // A long inner wall holds its line too: doors are passed by moving a column
+                    // along it, not by leaving the wall.
+                    let inner: Vec<&read::Seg> = ground
+                        .walls
+                        .iter()
+                        .filter(|w| w.inward.is_none())
+                        .filter(|w| w.dir()[axis].abs() < 0.05 && (w.a[axis] - *v).abs() < 1.2)
+                        .collect();
+                    let longest = inner
+                        .iter()
+                        .max_by(|a, b| a.length().total_cmp(&b.length()));
+                    if let Some(w) = longest.filter(|w| w.length() > 8.0) {
+                        *v = (w.a[axis] * 1000.0).round() / 1000.0;
+                        fixed.insert((axis, i));
+                    }
+                    continue;
+                }
+                let open: f64 = w.holes.iter().map(|h| h.to - h.from).sum();
+                let behind = w.thickness / 2.0 + short / 2.0 + 0.01;
+                let inset = if open > 0.4 * w.length() {
+                    inward * behind
+                } else {
+                    0.0
+                };
+                let to = ((w.a[axis] + inset) * 1000.0).round() / 1000.0;
+                *v = to;
+                fixed.insert((axis, i));
+            }
+        }
+        fixed
+    }
+
     /// Moves each grid line to where most of its columns may stand.
-    fn align(&self, lines: &mut [Vec<f64>; 2]) {
+    fn align(&self, lines: &mut [Vec<f64>; 2], fixed: &Fixed) {
         for axis in [0, 1, 0, 1] {
             for i in 0..lines[axis].len() {
+                if fixed.contains(&(axis, i)) {
+                    continue;
+                }
                 let last = lines[axis].len() - 1;
                 let was = lines[axis][i];
                 let cost = |v: f64| {
@@ -823,8 +969,9 @@ impl Job<'_> {
         [low, high]: [f64; 2],
         section: [f64; 2],
         posts: &[Post],
-    ) -> Option<(P, usize)> {
-        for strict in [true, false] {
+    ) -> Option<(P, usize, usize)> {
+        // In a wall, else free where no wall is near, else free wherever it may stand.
+        for tier in 0..3 {
             for step in 0..=300 {
                 for sign in [1.0, -1.0] {
                     let o = from + sign * f64::from(step) * 0.05;
@@ -833,8 +980,10 @@ impl Job<'_> {
                     if o < low || o > high || posts.iter().any(|p| dist(p.at, at) < 1.0) {
                         continue;
                     }
-                    if let Some((top, _)) = self.stands_at(at, section, strict) {
-                        return Some((at, top));
+                    if let Some((top, off)) = self.stands_at(at, section, tier < 2)
+                        && (tier > 0 || off == 0)
+                    {
+                        return Some((at, top, tier));
                     }
                 }
             }
@@ -866,12 +1015,13 @@ impl Job<'_> {
                 .filter_map(|axis| {
                     let from = at[1 - axis];
                     let range = [from - MOVE, from + MOVE];
-                    let (p, top) = self.beside(axis, at[axis], from, range, section, posts)?;
-                    Some((axis, p, top))
+                    let (p, top, tier) =
+                        self.beside(axis, at[axis], from, range, section, posts)?;
+                    Some((axis, p, top, tier))
                 })
-                .min_by(|a, b| dist(a.1, at).total_cmp(&dist(b.1, at)));
+                .min_by(|a, b| a.3.cmp(&b.3).then(dist(a.1, at).total_cmp(&dist(b.1, at))));
             match found {
-                Some((axis, p, top)) => {
+                Some((axis, p, top, _)) => {
                     let mut line = [None; 2];
                     line[axis] = Some(index[axis]);
                     posts.push(Post {
@@ -923,7 +1073,7 @@ impl Job<'_> {
                                 posts,
                             )
                         });
-                    let Some((p, top)) = found else {
+                    let Some((p, top, _)) = found else {
                         break;
                     };
                     let mut on = [None; 2];
@@ -1218,7 +1368,7 @@ fn span_beside(level: &Level, w: &read::Seg) -> f64 {
         .filter(|r| {
             [-1.0, 1.0].iter().any(|s| {
                 let out = (w.thickness / 2.0 + 0.2) * s;
-                inside(&r.polygon, [m[0] - d[1] * out, m[1] + d[0] * out])
+                r.contains([m[0] - d[1] * out, m[1] + d[0] * out])
             })
         })
         .map(|r| {
