@@ -89,6 +89,7 @@ impl Obstacles {
     /// is closed to it and not in front of a window.
     fn open(&self, level: &Level, p: P, z: f64) -> bool {
         level.covers(p)
+            && !outer_half(level, p)
             && !self.closed.iter().any(|c| inside(c, p))
             && (!(0.8..2.2).contains(&z)
                 || level.walls.iter().all(|w| {
@@ -170,6 +171,23 @@ impl Obstacles {
         }
         None
     }
+}
+
+/// Whether `p` is in the outer half of a facade wall or just outside it, where no pipe runs.
+fn outer_half(level: &Level, p: P) -> bool {
+    !level.rooms.is_empty()
+        && !level.rooms.iter().any(|r| r.contains(p))
+        && level.walls.iter().any(|w| {
+            let Some(inward) = w.inward else {
+                return false;
+            };
+            let (along, across) = w.project(p);
+            let q = w.nearest(p);
+            along > 0.0
+                && along < w.length()
+                && across < 0.6
+                && (p[0] - q[0]) * inward[0] + (p[1] - q[1]) * inward[1] < -0.01
+        })
 }
 
 pub(super) fn middle(polygon: &[P]) -> P {
