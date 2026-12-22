@@ -964,3 +964,4 @@ ab-cmd-revision-cloud-label = Revizyon bulutu
 ab-cmd-revision-cloud-description = Açık olan son revizyonun değiştirdiği yeri bulutla işaretler
 ab-error-revision-issued = Revizyon yayınlandı ve kilitli.
 ab-error-revision-has-clouds = Revizyonun bulutları var; önce onları silin.
+ab-site-two-heights = x { $x }, y { $y } konumundaki iki arazi noktasının yükseklikleri farklı.

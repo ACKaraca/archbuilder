@@ -127,3 +127,5 @@ ab-cmd-check-ids-label = Gereksinimleri denetle
 ab-cmd-check-ids-description = Modeli bir IDS dosyasına göre denetler.
 ab-cmd-issue-from-ids-label = Gereksinimleri denetle
 ab-cmd-issue-from-ids-description = Modelin karşılamadığı her gereksinim için bir konu kaydeder.
+ab-io-link-self = Bu dosya açık model veya onun bir kopyası; bir model kendisine bağlanamaz.
+ab-io-loss-object-not-supported = IFC dışa aktarımı bu tür nesneleri taşımaz.

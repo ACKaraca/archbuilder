@@ -136,3 +136,45 @@ fn a_project_is_created_changed_saved_and_read_back_through_the_cli() {
     assert_eq!(structure(&file), expected);
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn projects_played_without_a_seed_get_their_own_identifiers() {
+    let dir = std::env::temp_dir().join(format!("archbuilder-cli-seed-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let macros = dir.join("new.txt");
+    std::fs::write(&macros, "archbuilder.project.new\n").unwrap();
+    let project = |name: &str, seed: &[&str]| {
+        let file = dir.join(name);
+        let mut args = vec![
+            "play",
+            file.to_str().unwrap(),
+            "--create",
+            "--save",
+            "--allow-edit",
+            "--write-root",
+            dir.to_str().unwrap(),
+            "--read-root",
+            dir.to_str().unwrap(),
+            "--macro",
+            macros.to_str().unwrap(),
+        ];
+        args.extend(seed);
+        let (exit, out) = cli(&args);
+        assert_eq!(exit, Exit::Success, "{out}");
+        let (_, inspected) = cli(&["inspect", file.to_str().unwrap()]);
+        inspected["objects"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|o| o["type_key"] == "archbuilder.project")
+            .unwrap()["id"]
+            .clone()
+    };
+    assert_ne!(project("a.archb", &[]), project("b.archb", &[]));
+    assert_eq!(
+        project("c.archb", &["--seed", "7"]),
+        project("d.archb", &["--seed", "7"])
+    );
+    std::fs::remove_dir_all(&dir).unwrap();
+}

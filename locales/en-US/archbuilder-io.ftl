@@ -127,3 +127,5 @@ ab-cmd-check-ids-label = Check requirements
 ab-cmd-check-ids-description = Checks the model against an IDS file.
 ab-cmd-issue-from-ids-label = Check requirements
 ab-cmd-issue-from-ids-description = Records an issue for each requirement the model fails.
+ab-io-link-self = This file is the open model, or a copy of it; a model cannot be linked into itself.
+ab-io-loss-object-not-supported = The IFC export does not carry this kind of object.

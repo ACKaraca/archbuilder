@@ -64,6 +64,12 @@ pub mod codes {
         category: Category::InvalidInput,
         message_id: "ab-io-link-unreadable",
     };
+    /// The file to link is the model that is open, or a copy of it.
+    pub const LINK_SELF: ErrorCode = ErrorCode {
+        code: "ab.io.link_self",
+        category: Category::InvalidInput,
+        message_id: "ab-io-link-self",
+    };
     /// A linked file holds nothing that has a shape.
     pub const LINK_EMPTY: ErrorCode = ErrorCode {
         code: "ab.io.link_empty",
@@ -131,6 +137,13 @@ pub mod reasons {
         outcome: Outcome::Dropped,
         severity: Severity::Error,
         message_id: "ab-io-loss-object-not-exported",
+    };
+    /// A kind of object the IFC export does not carry (linked files, property lines).
+    pub const NOT_SUPPORTED: Reason = Reason {
+        code: "ab.io.ifc.object_not_supported",
+        outcome: Outcome::Dropped,
+        severity: Severity::Warning,
+        message_id: "ab-io-loss-object-not-supported",
     };
     /// An element written without its body.
     pub const BODY_NOT_EXPORTED: Reason = Reason {

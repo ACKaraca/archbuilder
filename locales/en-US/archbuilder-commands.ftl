@@ -965,3 +965,4 @@ ab-cmd-revision-cloud-label = Revision cloud
 ab-cmd-revision-cloud-description = Draws a cloud around what the latest open revision changed
 ab-error-revision-issued = The revision is issued and locked.
 ab-error-revision-has-clouds = The revision has clouds; delete them first.
+ab-site-two-heights = Two terrain points at x { $x }, y { $y } have different heights.

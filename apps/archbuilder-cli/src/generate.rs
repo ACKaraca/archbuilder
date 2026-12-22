@@ -208,7 +208,9 @@ fn build_in(args: &Args, product: &Product, plan: &Plan) -> Result<Value> {
     let steps = archbuilder_assist::emit::steps(plan, &target);
     let options = RunOptions {
         bound: target.bound(),
-        ..RunOptions::new(plan.seed, "generate")
+        // The design follows the plan's seed; the identifiers are this run's own unless a seed
+        // was named, so two projects never share them.
+        ..RunOptions::new(args.brief.seed.unwrap_or_else(crate::os_seed), "generate")
     };
     let done = run_steps(&product.registry, &document, &session, &steps, &options)?;
     let mut files = json!({ "file": args.file.display().to_string() });
