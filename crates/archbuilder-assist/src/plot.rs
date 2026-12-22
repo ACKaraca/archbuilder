@@ -190,8 +190,10 @@ pub fn fitting(asked: &Brief, rules: &Rules, count: usize) -> Vec<Plan> {
         let plot = lines(&candidate.brief, rules, &building);
         let mut plan = crate::finish(candidate.brief, rules, vec![building]);
         plan.plot = plot;
-        let kept =
-            suits(asked, &plan) && !plan.findings.iter().any(|f| f.rule.starts_with("brief."));
+        // An entrance beside the building is usual where there is a neighbour.
+        let missed =
+            |f: &plan::Finding| f.rule.starts_with("brief.") && f.rule != "brief.entrance_street";
+        let kept = suits(asked, &plan) && !plan.findings.iter().any(missed);
         if kept {
             found.push(plan);
             if found.len() >= count {

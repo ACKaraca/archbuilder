@@ -337,12 +337,27 @@ pub(super) fn differences(turkish: bool, design: &Design) -> Vec<String> {
             "brief.storeys" if asked.storeys.is_some() => Message {
                 message_id: "ab-assist-say-other-storeys",
             },
+            "brief.entrance_street" => Message {
+                message_id: "ab-assist-say-entrance-elsewhere",
+            },
+            "brief.desks" => Message {
+                message_id: "ab-assist-say-fewer-desks",
+            },
             "brief.gross_area" => Message {
                 message_id: "ab-assist-say-other-area",
             },
             _ => return None,
         };
-        let shown = |v: f64| number(v.round(), turkish);
+        let shown = |v: f64| match f.rule.as_str() {
+            // Directions in degrees from north.
+            "brief.entrance_street" => {
+                let side = ["north", "east", "south", "west"];
+                let at = side.iter().zip([0.0, 90.0, 180.0, 270.0]);
+                let named = at.min_by(|a, b| (a.1 - v).abs().total_cmp(&(b.1 - v).abs()));
+                told(named.map_or("", |(s, _)| s), turkish)
+            }
+            _ => number(v.round(), turkish),
+        };
         let (value, limit) = (shown(f.value), shown(f.limit));
         let args = [("value", value.as_str()), ("limit", limit.as_str())];
         Some(say(turkish, &message, &args))

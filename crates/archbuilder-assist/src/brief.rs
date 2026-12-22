@@ -569,8 +569,9 @@ pub fn complete(brief: &Brief, rules: &Rules) -> Result<FullBrief> {
     } else if main_rooms == 0 {
         main_rooms = program::people_in_a_room(kind).map_or(0, |n| occupants.div_ceil(n));
     }
+    let rooms = program::with_desks(kind, &brief.rooms, occupants);
     let area = match (brief.gross_area, kind) {
-        _ if only && !kind.residential() => program::area_of(kind, &brief.rooms, storeys),
+        _ if only && !kind.residential() => program::area_of(kind, &rooms, storeys),
         (Some(a), _) => a,
         (None, BuildingType::House) => 60.0 + 30.0 * f64::from(bedrooms),
         (None, BuildingType::Apartment | BuildingType::Estate) => d.area,
@@ -640,7 +641,7 @@ pub fn complete(brief: &Brief, rules: &Rules) -> Result<FullBrief> {
             .into_iter()
             .filter(|p| brief.parts.as_ref().is_none_or(|parts| parts.contains(p)))
             .collect(),
-        rooms: brief.rooms.clone(),
+        rooms,
         only_these_rooms: only,
         rules: rules.id.clone(),
         turkish,

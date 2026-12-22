@@ -8,7 +8,7 @@ use crate::brief::{BuildingType, Shape, UnitShare};
 use crate::core::Protection;
 use crate::geom::{Mm, Side, meters, square_meters};
 use crate::plan::{
-    BuildingPlan, Cell, DoorKind, Finding, Metrics, Plan, Severity, StoreyPlan, Use,
+    BuildingPlan, Cell, Door, DoorKind, Finding, Metrics, Plan, Severity, StoreyPlan, Use,
 };
 use crate::program;
 use crate::rules::Rules;
@@ -100,6 +100,7 @@ pub fn check(plan: &Plan, rules: &Rules) -> Vec<Finding> {
         }
     }
     out.extend(shops_elsewhere(plan));
+    out.extend(entrance_elsewhere(plan));
     let wish = plan.brief.gross_area * f64::from(plan.brief.buildings);
     let off = (plan.metrics.gross_area - wish).abs();
     if plan.brief.area_asked && off > 0.2 * wish {
@@ -148,6 +149,53 @@ fn shops_elsewhere(plan: &Plan) -> Vec<Finding> {
         }
     }
     out
+}
+
+/// The main entrance of one building when it is not on the side of the street. The value is the
+/// direction it faces and the limit that of the street, in degrees from north.
+fn entrance_elsewhere(plan: &Plan) -> Option<Finding> {
+    let degrees = |side: Side| match side {
+        Side::North => 0.0,
+        Side::East => 90.0,
+        Side::South => 180.0,
+        Side::West => 270.0,
+    };
+    let [building] = plan.buildings.as_slice() else {
+        return None;
+    };
+    // A side entrance is usual for dwellings: it is told when the brief names the street.
+    if plan.brief.building_type.residential() && !plan.brief.street_asked {
+        return None;
+    }
+    let ground = building.storeys.first()?;
+    let ways = [DoorKind::Single, DoorKind::Double];
+    let doors = ground.doors.iter();
+    let doors = doors.filter(|d| d.to.is_none() && ways.contains(&d.kind));
+    let doors = doors.filter_map(|d| Some((d, d.side?, ground.cells.get(d.from)?.use_)));
+    let doors: Vec<_> = doors.filter(|(.., use_)| *use_ != Use::Shop).collect();
+    let hall = |use_: Use| use_ == Use::Lobby;
+    let halls = doors.iter().any(|d| hall(d.2));
+    let main = |d: &&(&Door, Side, Use)| !halls || hall(d.2);
+    let street = plan.brief.street;
+    if doors
+        .iter()
+        .filter(main)
+        .any(|(_, side, _)| *side == street)
+    {
+        return None;
+    }
+    let (door, side, _) = doors.iter().find(main)?;
+    Some(Finding {
+        rule: "brief.entrance_street".to_owned(),
+        severity: Severity::Warning,
+        value: degrees(*side),
+        limit: degrees(street),
+        building: 0,
+        storey: 0,
+        cell: Some(door.from),
+        room: None,
+        verified: true,
+    })
 }
 
 /// The rooms of the list of a house that the house does not have.
@@ -395,7 +443,9 @@ impl Checker<'_> {
                     continue;
                 };
                 let through = match use_of(room) {
-                    Use::Bath | Use::Wc | Use::Services | Use::Storage => false,
+                    Use::Bath | Use::Wc | Use::Services => false,
+                    // A dressing room leads on to the bathroom of its bedroom.
+                    Use::Storage => use_of(next) == Use::Bath,
                     Use::Bedroom => matches!(use_of(next), Use::Bath | Use::Wc | Use::Storage),
                     _ => true,
                 };

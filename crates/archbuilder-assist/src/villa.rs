@@ -4,9 +4,10 @@
 //! the dressing room of a bedroom are cut out of its own bay and are reached from it only.
 
 use crate::brief::{Brief, FullBrief, RoomWish, Shape, StoreyWish};
+use crate::furniture::is_accessible;
 use crate::geom::{Mm, Rect, Side, mm, round_up, square_meters};
 use crate::names;
-use crate::plan::{BuildingPlan, DoorKind, StoreyPlan, Use};
+use crate::plan::{BuildingPlan, Cell, DoorKind, StoreyPlan, Use};
 use crate::plot::Lot;
 use crate::rules::Rules;
 use crate::spine::{Bay, fill};
@@ -97,7 +98,7 @@ impl Room {
     }
 
     fn sleeps(&self) -> bool {
-        matches!(self.use_, Use::Bedroom | Use::GuestRoom)
+        sleeps(self.use_)
     }
 
     /// The part of the bay that the rooms of the bedroom take.
@@ -138,6 +139,29 @@ impl Room {
 fn says(name: &str, words: &[&str]) -> bool {
     let name = name.to_lowercase();
     words.iter().any(|w| name.contains(w))
+}
+
+/// Whether a name is that of the main bedroom.
+fn is_main(name: &str) -> bool {
+    says(name, &["main", "master", "ebeveyn", "parents"]) && !says(name, &["grandparents"])
+}
+
+/// Whether the bedroom `name` is the one that a room is said to belong to.
+fn is_of(name: &str, of: &str) -> bool {
+    let (name, of) = (name.trim().to_lowercase(), of.trim().to_lowercase());
+    !of.is_empty() && (name == of || name.contains(&of) || is_main(&name) && is_main(&of))
+}
+
+/// The name of the bedroom a room belongs to. A dressing room or a "master bathroom" without one
+/// belongs to the main bedroom.
+fn owner(wish: &RoomWish) -> Option<&str> {
+    let words: &[&str] = match wish.use_ {
+        Use::Storage => &["dressing", "walk-in", "giyinme"],
+        Use::Bath => &["master", "ebeveyn", "parents", "en suite", "ensuite"],
+        _ => &[],
+    };
+    let implied = wish.name.as_deref().is_some_and(|name| says(name, words));
+    wish.of.as_deref().or(implied.then_some("main bedroom"))
 }
 
 /// The rooms of a brief by storey.
@@ -204,7 +228,7 @@ impl<'a> Listing<'a> {
         let of = |o: &RoomWish| o.of.as_ref().is_some_and(|of| of.to_lowercase() == name);
         matches!(wish.use_, Use::Bedroom | Use::GuestRoom)
             && !name.is_empty()
-            && (says(&name, &["main", "master", "ebeveyn"]) || self.asked.rooms.iter().any(of))
+            && (is_main(&name) || self.asked.rooms.iter().any(of))
     }
 
     fn bedroom(&self, n: usize) -> String {
@@ -221,11 +245,10 @@ impl<'a> Listing<'a> {
 
     fn read(&mut self, wish: &'a RoomWish) {
         let own = wish.name.as_deref().unwrap_or("");
-        let words = ["accessible", "wheelchair", "engelli", "erişilebilir"];
-        let accessible = says(own, &words);
+        let accessible = is_accessible(own);
         self.wheelchair |= accessible;
         let n = usize::try_from(wish.count.unwrap_or(1)).unwrap_or(1);
-        if wish.of.is_some() {
+        if owner(wish).is_some() {
             let bath = matches!(wish.use_, Use::Bath | Use::Wc);
             self.attached.extend((0..n).map(|_| (wish, bath)));
             return;
@@ -320,18 +343,21 @@ impl<'a> Listing<'a> {
     /// Gives the bedrooms the rooms that belong to them.
     fn attach(&mut self) -> Option<()> {
         for (wish, bath) in std::mem::take(&mut self.attached) {
-            let of = wish.of.as_deref().unwrap_or("").trim().to_lowercase();
-            let named = |r: &Room| {
-                let name = r.name.to_lowercase();
-                r.sleeps() && !of.is_empty() && (name.contains(&of) || of.contains(&name))
-            };
+            let of = owner(wish).unwrap_or("");
             let usual = if bath {
                 self.t("En suite", "E. banyosu")
             } else {
                 self.t("Dressing room", "Giyinme odası")
             };
-            let at = self.rooms.iter().position(|r| named(&r.0));
-            let at = at.or_else(|| self.rooms.iter().position(|r| r.0.sleeps()))?;
+            // The bedroom of that name, else the main one, else the first.
+            let find = |fits: &dyn Fn(&str) -> bool| {
+                let mut rooms = self.rooms.iter();
+                rooms.position(|(r, _)| r.sleeps() && fits(&r.name))
+            };
+            let at = find(&|name| name.to_lowercase() == of.trim().to_lowercase())
+                .or_else(|| find(&|name| is_of(name, of)))
+                .or_else(|| find(&is_main))
+                .or_else(|| find(&|_| true))?;
             let (room, _) = self.rooms.get_mut(at)?;
             let place = if bath {
                 &mut room.bath
@@ -1188,13 +1214,21 @@ fn area_of(s: &StoreyPlan, room: u32) -> f64 {
 pub fn matched(brief: &FullBrief, building: &mut BuildingPlan) -> Vec<String> {
     let mut taken: Vec<(usize, u32)> = Vec::new();
     let mut missing = Vec::new();
-    for wish in &brief.rooms {
+    // The main bedroom first, so that it is the one with rooms of its own, and these last.
+    let owns = |w: &RoomWish| {
+        let name = w.name.as_deref().unwrap_or("");
+        let named = |o: &RoomWish| owner(o).is_some_and(|of| is_of(name, of));
+        sleeps(w.use_) && brief.rooms.iter().any(named)
+    };
+    let mut wishes: Vec<&RoomWish> = brief.rooms.iter().collect();
+    wishes.sort_by_key(|w| (owner(w).is_some(), sleeps(w.use_) && !owns(w)));
+    for wish in wishes {
         for i in 0..wish.count.unwrap_or(1) {
             let named = wish.name.as_deref().map(|name| match wish.count {
                 Some(2..) => names::numbered(name, usize::try_from(i).unwrap_or(0) + 1),
                 _ => name.to_owned(),
             });
-            let found = best(wish, named.as_deref(), building, &taken);
+            let found = best((wish, owns(wish)), named.as_deref(), building, &taken);
             let Some((k, room)) = found else {
                 missing.push(named.unwrap_or_else(|| usual(brief, wish.use_)));
                 continue;
@@ -1209,14 +1243,36 @@ pub fn matched(brief: &FullBrief, building: &mut BuildingPlan) -> Vec<String> {
     missing
 }
 
-/// The room that is nearest to a wish among those that are not taken.
+fn sleeps(use_: Use) -> bool {
+    matches!(use_, Use::Bedroom | Use::GuestRoom)
+}
+
+/// The bedroom that a room is entered from, also through the dressing room.
+fn bedroom_of(s: &StoreyPlan, room: u32) -> Option<&Cell> {
+    let beside = |room: u32| {
+        s.doors.iter().filter_map(move |d| {
+            let ends = [d.from, d.to?];
+            let mut cells = ends.iter().filter_map(|i| s.cells.get(*i));
+            let here = cells.clone().any(|c| c.room == room);
+            cells.find(|c| here && c.room != room)
+        })
+    };
+    let direct = |room| beside(room).find(|c| sleeps(c.use_));
+    let mut stores = beside(room).filter(|c| c.use_ == Use::Storage);
+    direct(room).or_else(|| stores.find_map(|c| direct(c.room)))
+}
+
+/// The room that is nearest to a wish among those that are not taken; `owns` for a bedroom that
+/// others belong to.
 fn best(
-    wish: &RoomWish,
+    (wish, owns): (&RoomWish, bool),
     name: Option<&str>,
     building: &BuildingPlan,
     taken: &[(usize, u32)],
 ) -> Option<(usize, u32)> {
-    let sleeps = |u: Use| matches!(u, Use::Bedroom | Use::GuestRoom);
+    let of = owner(wish);
+    let named = |c: &Cell| sleeps(c.use_) && of.is_some_and(|of| is_of(&c.name, of));
+    let known = (building.storeys.iter().flat_map(|s| &s.cells)).any(named);
     let mut found: Option<(f64, usize, u32)> = None;
     for (k, s) in building.storeys.iter().enumerate() {
         let here = match wish.storey {
@@ -1233,26 +1289,29 @@ fn best(
             if wish.area.is_some_and(|a| area < NEARLY * a) {
                 continue;
             }
-            let own = |d: &&crate::plan::Door| {
-                let ends = [Some(d.from), d.to].into_iter().flatten();
-                let mut cells = ends.filter_map(|i| s.cells.get(i));
-                let mut rooms = cells.clone();
-                cells.any(|c| c.room == cell.room) && rooms.any(|c| sleeps(c.use_))
-            };
-            let private = !sleeps(cell.use_) && s.doors.iter().any(|d| own(&d));
+            // A wheelchair turns beside the fixtures.
+            let clear = walls::clear_rect(s, cell);
+            let narrow = clear.width().min(clear.depth()) < 2100;
+            if narrow && wish.name.as_deref().is_some_and(is_accessible) && cell.use_.is_wet() {
+                continue;
+            }
+            let bedroom = bedroom_of(s, cell.room).filter(|_| !sleeps(cell.use_));
+            // It belongs to the bedroom that is named, when there is one of that name.
+            if of.is_some() && !bedroom.is_some_and(|c| !known || named(c)) {
+                continue;
+            }
             let mut off = (area - wish.area.unwrap_or(area)).abs();
             off += if name == Some(cell.name.as_str()) {
                 0.0
             } else {
                 1000.0
             };
-            off += if private == wish.of.is_some() {
-                0.0
-            } else {
-                500.0
+            let has_own = || {
+                let beds = |c: &Cell| bedroom_of(s, c.room).is_some_and(|b| b.room == cell.room);
+                s.cells.iter().any(|c| !sleeps(c.use_) && beds(c))
             };
-            if private != wish.of.is_some() && wish.of.is_some() {
-                continue;
+            if bedroom.is_some() != of.is_some() || owns && !has_own() {
+                off += 500.0;
             }
             if found.is_none_or(|(o, ..)| off < o) {
                 found = Some((off, k, cell.room));

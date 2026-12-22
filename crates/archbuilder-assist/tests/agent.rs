@@ -1074,3 +1074,35 @@ fn a_design_tells_what_is_not_as_asked() {
         fewer.answer
     );
 }
+
+#[test]
+fn a_design_tells_too_few_desks_and_an_entrance_that_is_not_at_the_street() {
+    let house = House::empty();
+    let answer = |mut brief: Value, language: &str| {
+        brief["parts"] = json!([]);
+        brief["furnished"] = json!(false);
+        let brief: Brief = serde_json::from_value(brief).unwrap();
+        let (empty, cancel) = (house.snapshot(), Cancel::new());
+        let made = from_brief(&house.registry, &empty, &brief, language, 1, &cancel, None);
+        made.unwrap().answer
+    };
+    let desks = answer(
+        json!({
+            "building_type": "office", "storeys": 1, "occupants": 25, "only_these_rooms": true,
+            "rooms": [{"use": "open_office", "area": 60}, {"use": "meeting"}],
+        }),
+        "tr",
+    );
+    assert!(
+        desks.contains("25 kişilik masa istendi, 8 masa var"),
+        "{desks}"
+    );
+    let side = answer(
+        json!({"building_type": "apartment", "storeys": 2, "units": 8, "street": "north"}),
+        "en",
+    );
+    assert!(
+        side.contains("on the east side and the street on the north side"),
+        "{side}"
+    );
+}
