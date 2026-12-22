@@ -477,6 +477,17 @@ fn ways(storey: &StoreyPlan, ground: bool) -> Vec<(usize, Way)> {
     out
 }
 
+/// The longest way from a dwelling's door, or from a common room, to a stair or an exit.
+#[must_use]
+pub fn longest_way(building: &BuildingPlan) -> Mm {
+    let storeys = building.storeys.iter().enumerate();
+    storeys
+        .flat_map(|(k, s)| ways(s, k == 0))
+        .map(|(_, w)| w.outside)
+        .max()
+        .unwrap_or(0)
+}
+
 /// The figures of a plan.
 #[must_use]
 pub fn metrics(plan: &Plan, rules: &Rules) -> Metrics {

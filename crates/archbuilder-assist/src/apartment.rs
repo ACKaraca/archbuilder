@@ -4,6 +4,7 @@
 use arc_base::{Error, Result};
 
 use crate::brief::FullBrief;
+use crate::check::longest_way;
 use crate::core::Core;
 use crate::error::codes;
 use crate::geom::{Mm, Rect, Rng, Side, mm};
@@ -33,7 +34,19 @@ pub fn block(brief: &FullBrief, rules: &Rules, rng: &mut Rng) -> Result<Building
     let plan = if per_floor == 2 {
         crate::pair::pair(brief, rules)?
     } else {
-        corridor(brief, rules, per_floor, rng)?
+        let tall = mm(brief.storey_height) * i64::from(brief.storeys)
+            > rules.mm("residential.one_stair.max_height");
+        let order = rng.flip();
+        let one = if tall {
+            None
+        } else {
+            corridor(brief, rules, per_floor, order, false).ok()
+        };
+        // With one stair the last doors of a long corridor are too far from it.
+        match one.filter(|p| longest_way(p) <= rules.mm("egress.residential.single")) {
+            Some(plan) => plan,
+            None => corridor(brief, rules, per_floor, order, true)?,
+        }
     };
     Ok(if rng.flip() {
         plan.mirrored(true)
@@ -81,7 +94,8 @@ fn corridor(
     brief: &FullBrief,
     rules: &Rules,
     per_floor: u32,
-    rng: &mut Rng,
+    reverse: bool,
+    two: bool,
 ) -> Result<BuildingPlan> {
     let count = usize::try_from(brief.storeys).unwrap_or(1);
     let height = mm(brief.storey_height);
@@ -92,9 +106,6 @@ fn corridor(
         900,
         elevators(brief, rules),
     );
-    let tall = height * i64::from(brief.storeys) > rules.mm("residential.one_stair.max_height");
-    // From five dwellings on a floor the last doors are too far from one stair.
-    let two = tall || per_floor > 4;
     let second = if two { core.stair.cell_width } else { 0 };
     let counts = apportion(per_floor, &brief.unit_mix);
     let mut sizes: Vec<u32> = counts
@@ -102,7 +113,7 @@ fn corridor(
         .zip(&brief.unit_mix)
         .flat_map(|(n, share)| std::iter::repeat_n(share.bedrooms, *n as usize))
         .collect();
-    if rng.flip() {
+    if reverse {
         sizes.reverse();
     }
     let floor = split(&sizes, core.width() + second, two).ok_or_else(|| too_large(brief))?;

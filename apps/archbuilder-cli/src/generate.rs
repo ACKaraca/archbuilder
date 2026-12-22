@@ -155,6 +155,9 @@ fn generate(args: &Args, product: &Product) -> Result<Value> {
         "unverified_rules": rules.unverified(),
     });
     if args.dry_run {
+        if let Some(map) = report.as_object_mut() {
+            map.insert("buildings".into(), json!(plan.buildings));
+        }
         return Ok(report);
     }
     if !args.force && plan.findings.iter().any(|f| f.severity == Severity::Error) {
