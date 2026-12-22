@@ -4,7 +4,7 @@
 //! side of the world that most entrances face. What the document has is kept: the property line is
 //! the plot, and terrain, pads, paving, parking bays and trees are only added where they lack.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use arc_base::{ObjectId, Result};
 use arc_doc::Snapshot;
@@ -24,20 +24,22 @@ use crate::steps::{Step, reference};
 /// Bay width, accessible bay width and bay depth, the aisle, and the width of the driveway.
 const BAY: f64 = 2.5;
 const BAY_ACCESSIBLE: f64 = 3.6;
-const BAY_DEPTH: f64 = 5.0;
-const AISLE: f64 = 6.0;
+pub(super) const BAY_DEPTH: f64 = 5.0;
+pub(super) const AISLE: f64 = 6.0;
 const DRIVE: f64 = 5.5;
 /// Two rows of bays and the aisle between them.
 const MODULE: f64 = 2.0 * BAY_DEPTH + AISLE;
 /// The width of a path to an entrance.
 const PATH: f64 = 1.6;
+/// The pavement in front of shops.
+const FORECOURT: f64 = 3.0;
 /// How far the ground lies under the ground floor, and the pads under the buildings.
 const GROUND: f64 = 0.02;
 const PAD_DEPTH: f64 = 0.3;
 /// The fall of the ground behind the last paved place.
 const FALL: f64 = 0.015;
 /// The most trees and shrubs.
-const MAX_PLANTS: usize = 120;
+const MAX_PLANTS: usize = 200;
 
 /// A rectangle in plan, in meters.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -122,9 +124,136 @@ impl Rect {
     }
 }
 
+/// A closed outline and the holes in it.
+type Outline = (Vec<[f64; 2]>, Vec<Vec<[f64; 2]>>);
+
+/// Coordinates in order, each once.
+fn lines(all: impl Iterator<Item = f64>) -> Vec<f64> {
+    let mut all: Vec<f64> = all.collect();
+    all.sort_by(f64::total_cmp);
+    all.dedup_by(|a, b| (*a - *b).abs() < 1e-4);
+    all
+}
+
+/// The outlines of what `rects` cover together: one per connected part.
+fn united(rects: &[Rect]) -> Vec<Outline> {
+    let xs = lines(rects.iter().flat_map(|r| [r.x0, r.x1]));
+    let ys = lines(rects.iter().flat_map(|r| [r.y0, r.y1]));
+    let covered = |i: usize, j: usize| {
+        i + 1 < xs.len() && j + 1 < ys.len() && {
+            let p = [
+                f64::midpoint(xs[i], xs[i + 1]),
+                f64::midpoint(ys[j], ys[j + 1]),
+            ];
+            rects.iter().any(|r| r.contains(p))
+        }
+    };
+    let mut seen = BTreeSet::new();
+    let mut out = Vec::new();
+    for start in (0..xs.len()).flat_map(|i| (0..ys.len()).map(move |j| (i, j))) {
+        if !covered(start.0, start.1) || !seen.insert(start) {
+            continue;
+        }
+        // The edges of the part with its cells on their left, by where they start.
+        let mut edges: BTreeMap<[usize; 2], Vec<[usize; 2]>> = BTreeMap::new();
+        let mut open = vec![start];
+        while let Some((i, j)) = open.pop() {
+            for (cell, a, b) in [
+                (j.checked_sub(1).map(|j| (i, j)), [i, j], [i + 1, j]),
+                (Some((i + 1, j)), [i + 1, j], [i + 1, j + 1]),
+                (Some((i, j + 1)), [i + 1, j + 1], [i, j + 1]),
+                (i.checked_sub(1).map(|i| (i, j)), [i, j + 1], [i, j]),
+            ] {
+                match cell.filter(|c| covered(c.0, c.1)) {
+                    Some(c) if seen.insert(c) => open.push(c),
+                    Some(_) => {}
+                    None => edges.entry(a).or_default().push(b),
+                }
+            }
+        }
+        let turn = |a: [usize; 2], b: [usize; 2], c: [usize; 2]| {
+            let d = |p: [usize; 2], q: [usize; 2]| [xs[q[0]] - xs[p[0]], ys[q[1]] - ys[p[1]]];
+            let (u, v) = (d(a, b), d(b, c));
+            u[0] * v[1] - u[1] * v[0]
+        };
+        let mut part: Outline = (Vec::new(), Vec::new());
+        while let Some((&first, _)) = edges.iter().find(|e| !e.1.is_empty()) {
+            let mut ring = vec![first];
+            let mut at = first;
+            while let Some(ends) = edges.get_mut(&at).filter(|e| !e.is_empty()) {
+                // Where two corners touch, the way that stays at the same cell.
+                let k = ring.len().checked_sub(2).map_or(0, |n| {
+                    let left = ends.iter().position(|e| turn(ring[n], at, *e) > 0.0);
+                    left.unwrap_or(0)
+                });
+                at = ends.swap_remove(k);
+                if at == first {
+                    break;
+                }
+                ring.push(at);
+            }
+            let n = ring.len();
+            let corners: Vec<[f64; 2]> = (0..n)
+                .filter(|&k| turn(ring[(k + n - 1) % n], ring[k], ring[(k + 1) % n]).abs() > 1e-9)
+                .map(|k| [xs[ring[k][0]], ys[ring[k][1]]])
+                .collect();
+            let area: f64 = (0..corners.len())
+                .map(|k| {
+                    let (p, q) = (corners[k], corners[(k + 1) % corners.len()]);
+                    p[0] * q[1] - p[1] * q[0]
+                })
+                .sum();
+            if area > 0.0 {
+                part.0 = corners;
+            } else {
+                part.1.push(corners);
+            }
+        }
+        out.push(part);
+    }
+    out
+}
+
+/// Rectangles that cover what the loops enclose, the holes left out.
+fn pieces(loops: &[Vec<[f64; 2]>]) -> Vec<Rect> {
+    let xs = lines(loops.iter().flatten().map(|p| p[0]));
+    let ys = lines(loops.iter().flatten().map(|p| p[1]));
+    let inside = |[x, y]: [f64; 2]| {
+        let crossed = loops.iter().flat_map(|l| {
+            let next = l.iter().cycle().skip(1);
+            l.iter().zip(next).filter(move |(a, b)| {
+                (a[1] > y) != (b[1] > y) && x < a[0] + (y - a[1]) / (b[1] - a[1]) * (b[0] - a[0])
+            })
+        });
+        crossed.count() % 2 == 1
+    };
+    let mut out: Vec<Rect> = Vec::new();
+    for v in ys.windows(2) {
+        for u in xs.windows(2) {
+            if !inside([f64::midpoint(u[0], u[1]), f64::midpoint(v[0], v[1])]) {
+                continue;
+            }
+            match out.last_mut() {
+                Some(r) if (r.x1 - u[0]).abs() < 1e-9 && (r.y0 - v[0]).abs() < 1e-9 => r.x1 = u[1],
+                _ => out.push(Rect {
+                    x0: u[0],
+                    y0: v[0],
+                    x1: u[1],
+                    y1: v[1],
+                }),
+            }
+        }
+    }
+    out
+}
+
+pub(super) fn bay_width(accessible: bool) -> f64 {
+    if accessible { BAY_ACCESSIBLE } else { BAY }
+}
+
 /// The turn between the world and the layout: quarter turns counterclockwise from the layout.
 #[derive(Debug, Clone, Copy, PartialEq)]
-struct Frame(u8);
+pub(super) struct Frame(u8);
 
 impl Frame {
     /// The frame whose street lies toward `out`, a direction of the world.
@@ -136,7 +265,7 @@ impl Frame {
         }
     }
 
-    fn world(self, [u, v]: [f64; 2]) -> [f64; 2] {
+    pub(super) fn world(self, [u, v]: [f64; 2]) -> [f64; 2] {
         match self.0 {
             1 => [-v, u],
             2 => [-u, -v],
@@ -223,19 +352,21 @@ pub(crate) fn outward(walls: &[(ObjectId, Wall)], id: ObjectId, wall: &Wall) -> 
 }
 
 /// A door in an outer wall of the lowest storey: its middle on the outer face and the way out.
-struct Entrance {
-    at: [f64; 2],
-    out: [f64; 2],
+pub(super) struct Entrance {
+    pub at: [f64; 2],
+    pub out: [f64; 2],
     /// Whether it leads into a shop, which looks to the street.
-    shop: bool,
+    pub shop: bool,
+    /// Whether it leads into a hall or a lobby, not only to a corridor or a stair.
+    pub main: bool,
 }
 
 /// The names of rooms an entrance opens into.
 const LOBBIES: [&str; 8] = [
-    "hall", "lobby", "entrance", "corridor", "hol", "giriş", "koridor", "lobi",
+    "hall", "lobby", "entrance", "hol", "giriş", "lobi", "corridor", "koridor",
 ];
 
-fn entrances(snapshot: &Snapshot, building: ObjectId) -> Vec<Entrance> {
+pub(super) fn entrances(snapshot: &Snapshot, building: ObjectId) -> Vec<Entrance> {
     let storeys = spatial::storeys(snapshot, building);
     let Some(ground) = storeys.first() else {
         return Vec::new();
@@ -252,7 +383,10 @@ fn entrances(snapshot: &Snapshot, building: ObjectId) -> Vec<Entrance> {
                 continue;
             };
             let c = wall.point_at(insert.distance);
-            let half = wall.thickness / 2.0 + 0.05;
+            // To the outer face, wherever the location line of the wall is.
+            let over = |p: [f64; 2]| (p[0] - c[0]) * out[0] + (p[1] - c[1]) * out[1];
+            let faces = wall.plain_footprint().map(over);
+            let half = faces.into_iter().fold(0.0, f64::max);
             let at = [c[0] + out[0] * half, c[1] + out[1] * half];
             let inside = [c[0] - out[0] * 0.6, c[1] - out[1] * 0.6];
             let behind = |r: &&room::Entry| {
@@ -262,12 +396,23 @@ fn entrances(snapshot: &Snapshot, building: ObjectId) -> Vec<Entrance> {
                 .iter()
                 .filter(behind)
                 .any(|r| read::use_of(&r.room.name) == Use::Shop);
-            let lobby = shop
-                || rooms.iter().filter(behind).any(|r| {
+            let named = |names: &[&str]| {
+                rooms.iter().filter(behind).any(|r| {
                     let name = r.room.name.to_lowercase();
-                    LOBBIES.iter().any(|l| name.contains(l))
-                });
-            all.push((lobby, Entrance { at, out, shop }));
+                    names.iter().any(|l| name.contains(l))
+                })
+            };
+            let lobby = shop || named(&LOBBIES);
+            let main = named(&LOBBIES[..LOBBIES.len() - 2]);
+            all.push((
+                lobby,
+                Entrance {
+                    at,
+                    out,
+                    shop,
+                    main,
+                },
+            ));
         }
     }
     // Balcony and garden doors are not entrances when the building has a hall door.
@@ -286,26 +431,10 @@ fn doors_of(snapshot: &Snapshot, buildings: &[ObjectId]) -> Vec<(ObjectId, Entra
         .collect()
 }
 
-/// The direction of the street, given the entrances.
-fn street(doors: &[(ObjectId, Entrance)]) -> [f64; 2] {
-    let shops = doors.iter().any(|d| d.1.shop);
-    let sum = doors
-        .iter()
-        .filter(|d| d.1.shop || !shops)
-        .fold([0.0, 0.0], |s, (_, e)| [s[0] + e.out[0], s[1] + e.out[1]]);
-    // The street is where the shops look, else most doors; a balanced count takes the first
-    // door's side.
-    if sum[0].hypot(sum[1]) > 0.5 {
-        sum
-    } else {
-        doors.first().map_or([0.0, -1.0], |d| d.1.out)
-    }
-}
-
 /// The direction of the street from the buildings of the document, along an axis.
 pub(crate) fn toward_street(snapshot: &Snapshot) -> [f64; 2] {
     let all: Vec<ObjectId> = spatial::buildings(snapshot).iter().map(|b| b.id).collect();
-    Frame::facing(street(&doors_of(snapshot, &all))).world([0.0, -1.0])
+    street(&doors_of(snapshot, &all)).world([0.0, -1.0])
 }
 
 fn count(n: usize) -> f64 {
@@ -353,6 +482,24 @@ fn parking_needed(scene: &Scene<'_>, buildings: &[ObjectId]) -> usize {
     )]
     let whole = (needed - 1e-9).ceil().clamp(0.0, 2000.0) as usize;
     whole
+}
+
+/// The side of the street: where the shops look, else the main doors, else most doors; a
+/// balanced count takes the first door's side.
+pub(super) fn street(doors: &[(ObjectId, Entrance)]) -> Frame {
+    let shops = doors.iter().any(|d| d.1.shop);
+    let main = doors.iter().any(|d| d.1.main);
+    let doors = || {
+        let fit = move |d: &&(ObjectId, Entrance)| if shops { d.1.shop } else { d.1.main || !main };
+        doors.iter().filter(fit)
+    };
+    let sum = doors().fold([0.0, 0.0], |s, (_, e)| [s[0] + e.out[0], s[1] + e.out[1]]);
+    let first = doors().next().map_or([0.0, -1.0], |d| d.1.out);
+    Frame::facing(if sum[0].hypot(sum[1]) > 0.5 {
+        sum
+    } else {
+        first
+    })
 }
 
 /// The family key of a component of the starter library.
@@ -505,7 +652,7 @@ impl Layout {
             let mut aisles: Vec<(f64, f64)> = Vec::new();
             for n in 0..wanted {
                 let special = n < accessible;
-                let width = if special { BAY_ACCESSIBLE } else { BAY };
+                let width = bay_width(special);
                 let spot = rows.iter().find_map(|&(v, aisle, up)| {
                     // From the driveway outward.
                     let mut off = 0.0;
@@ -614,13 +761,33 @@ pub fn complete(scene: &Scene<'_>) -> Result<Completion> {
     };
     let level = ground.elevation();
     let doors = doors_of(snapshot, &all);
-    let frame = Frame::facing(street(&doors));
+    let frame = street(&doors);
     let needed = parking_needed(scene, &all);
     let local = frame.local_rect(union);
     let houses: Vec<Rect> = prints.iter().map(|p| frame.local_rect(p.1)).collect();
 
-    let lines = spatial::objects(snapshot, types::PROPERTY_LINE);
-    let drawn = lines
+    // The shops of a building on the street: a pavement along its front.
+    let forecourts: BTreeMap<ObjectId, Rect> = prints
+        .iter()
+        .zip(&houses)
+        .filter(|((b, _), h)| {
+            doors.iter().any(|(of, d)| {
+                let at = frame.local(d.at);
+                of == b && d.shop && frame.local(d.out)[1] < -0.5 && at[1] < h.y0 + 1.0
+            })
+        })
+        .map(|((b, _), h)| {
+            let strip = Rect {
+                y0: h.y0 - FORECOURT,
+                y1: h.y0,
+                ..*h
+            };
+            (*b, strip)
+        })
+        .collect();
+
+    let property = spatial::objects(snapshot, types::PROPERTY_LINE);
+    let drawn = property
         .iter()
         .filter_map(|o| topo::line_points(&o.values))
         .filter_map(Rect::of)
@@ -638,14 +805,32 @@ pub fn complete(scene: &Scene<'_>) -> Result<Completion> {
                 [d, w]
             }
         });
-        let width = size.map_or_else(|| (local.width() + 2.0 * beside).max(least), |s| s[0]);
-        // Each more way in from the street, as shops have, cuts into two bays of every row.
-        let ways = doors.iter().filter(|d| frame.local(d.1.out)[1] < -0.5);
-        let ways = 2 * ways.count().saturating_sub(all.len());
-        let front = scene
-            .rules
-            .num("setback.front")
-            .max(front_depth(needed + ways, width));
+        // Each more way in from the street cuts into two bays of every row; shops share one.
+        let ways = doors
+            .iter()
+            .filter(|d| !d.1.shop && frame.local(d.1.out)[1] < -0.5);
+        let ways = 2 * (ways.count() + forecourts.len()).saturating_sub(all.len());
+        let before = if forecourts.is_empty() {
+            0.0
+        } else {
+            FORECOURT - 1.0
+        };
+        let front_at = |width: f64| {
+            let parking = front_depth(needed + ways, width) + before;
+            scene.rules.num("setback.front").max(parking)
+        };
+        let width = size.map_or_else(
+            || {
+                // Many bays make the plot wider, not only deeper.
+                let least = (local.width() + 2.0 * beside).max(least);
+                let depth = |w: f64| front_at(w) + local.depth() + behind;
+                std::iter::successors(Some(least), |w| Some(w + BAY))
+                    .find(|w| depth(*w) <= 1.5 * w || front_at(*w) <= MODULE + 3.0 + before)
+                    .unwrap_or(least)
+            },
+            |s| s[0],
+        );
+        let front = front_at(width);
         let depth = size.map_or_else(|| front + local.depth() + behind, |s| s[1]);
         // What a given depth leaves goes to the front first, for the bays.
         let spare = depth - local.depth();
@@ -683,7 +868,7 @@ pub fn complete(scene: &Scene<'_>) -> Result<Completion> {
         );
     }
     let world = |r: Rect| frame.world_rect(r).corners();
-    if lines.is_empty() {
+    if property.is_empty() {
         out.push(
             Step::new(
                 "archbuilder.property_line.create",
@@ -700,7 +885,7 @@ pub fn complete(scene: &Scene<'_>) -> Result<Completion> {
         .flat_map(|s| spatial::children(snapshot, types::FLOOR, s))
         .filter(|f| is_paving(snapshot, f))
         .filter_map(|f| Floor::from_values(&f.values)?.boundary_in(snapshot))
-        .filter_map(|b| Rect::of(b.loops.into_iter().flatten()))
+        .flat_map(|b| pieces(&b.loops))
         .map(|r| frame.local_rect(r))
         .collect();
     let mut bays_there = Vec::new();
@@ -711,11 +896,7 @@ pub fn complete(scene: &Scene<'_>) -> Result<Completion> {
         };
         match family_key(snapshot, &c) {
             Some(key @ ("parking_bay" | "parking_bay_accessible")) => {
-                let width = if key == "parking_bay" {
-                    BAY
-                } else {
-                    BAY_ACCESSIBLE
-                };
+                let width = bay_width(key != "parking_bay");
                 let (sin, cos) = c.rotation.sin_cos();
                 let corner = |x: f64, y: f64| {
                     frame.local([
@@ -745,9 +926,20 @@ pub fn complete(scene: &Scene<'_>) -> Result<Completion> {
         }
         let (at, turned) = (frame.local(door.at), frame.local(door.out));
         let just_out = [at[0] + turned[0] * 0.4, at[1] + turned[1] * 0.4];
-        if paving.iter().any(|p| p.contains(just_out)) {
+        if paving.iter().chain(&paths).any(|p| p.contains(just_out)) {
             continue;
         }
+        // One way leads from the street to the pavement of all shops.
+        let (at, turned) = match forecourts.get(building) {
+            Some(strip) if door.shop && strip.contains(just_out) => {
+                paths.push(Rect {
+                    y0: strip.y0.max(plot.y0),
+                    ..*strip
+                });
+                ([strip.middle()[0], strip.y0], turned)
+            }
+            _ => (at, turned),
+        };
         match layout.path(at, turned) {
             Some(legs) => paths.extend(legs),
             None => finding("site.entrance_path", count(i), 0.0),
@@ -766,6 +958,7 @@ pub fn complete(scene: &Scene<'_>) -> Result<Completion> {
         .min_by(|a, b| a[1].total_cmp(&b[1]))
         .unwrap_or_else(|| [local.middle()[0], local.y0]);
     let mut paved = layout.parking(lacking, accessible, near);
+    paved.extend(layout.bays.iter().map(|b| b.rect));
     if layout.bays.len() < lacking {
         finding(
             "site.parking_spaces",
@@ -829,13 +1022,16 @@ pub fn complete(scene: &Scene<'_>) -> Result<Completion> {
     let storey = ground.storey.id.to_string();
     if !paved.is_empty() {
         out.extend(paving_type(snapshot, scene.turkish));
-        for r in &paved {
+        let turned = |l: &[[f64; 2]]| l.iter().map(|p| frame.world(*p)).collect::<Vec<_>>();
+        for (outline, holes) in united(&paved) {
+            let holes: Vec<_> = holes.iter().map(|h| turned(h)).collect();
             out.push(
                 Step::new(
                     "archbuilder.floor.create",
                     json!({
                         "storey": storey,
-                        "points": world(*r),
+                        "points": turned(&outline),
+                        "holes": holes,
                         "type": paving_name(scene.turkish),
                         "offset": -GROUND,
                     }),
@@ -866,11 +1062,27 @@ pub fn complete(scene: &Scene<'_>) -> Result<Completion> {
             trees.extend([[plot.x0 + 1.6, v], [plot.x1 - 1.6, v]]);
         }
         trees.retain(|p| free(*p, 1.4));
-        shrubs.extend(
-            steps(plot.x0 + 1.0, plot.x1 - 1.0, 1.6)
-                .map(|u| [u, plot.y0 + 0.6])
-                .filter(|p| free(*p, 0.5)),
-        );
+        // More trees on the lawns that are left.
+        for v in steps(plot.y0 + 4.0, plot.y1 - 2.0, 1.0) {
+            for u in steps(plot.x0 + 2.0, plot.x1 - 2.0, 1.0) {
+                let apart = |t: &[f64; 2]| (t[0] - u).hypot(t[1] - v) >= 6.0;
+                if trees.iter().all(apart) && free([u, v], 1.7) {
+                    trees.push([u, v]);
+                }
+            }
+        }
+        // A hedge along the street and, where the ground is narrow, along the other sides.
+        for u in steps(plot.x0 + 0.6, plot.x1 - 0.6, 1.2) {
+            shrubs.extend([[u, plot.y0 + 0.6], [u, plot.y1 - 0.6]]);
+        }
+        for v in steps(plot.y0 + 1.8, plot.y1 - 1.8, 1.2) {
+            shrubs.extend([[plot.x0 + 0.6, v], [plot.x1 - 0.6, v]]);
+        }
+        let near_tree = |p: &[f64; 2]| {
+            let close = |t: &[f64; 2]| (t[0] - p[0]).hypot(t[1] - p[1]) < 1.8;
+            trees.iter().any(close)
+        };
+        shrubs.retain(|p| free(*p, 0.5) && !near_tree(p));
         trees.truncate(MAX_PLANTS);
         shrubs.truncate(MAX_PLANTS - trees.len());
     }
@@ -1008,4 +1220,38 @@ fn paving_type(snapshot: &Snapshot, turkish: bool) -> Vec<Step> {
         .optional(),
     );
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn paving_is_one_surface_with_its_lawns_left_out() {
+        let r = |x0: f64, y0: f64, x1: f64, y1: f64| Rect { x0, y0, x1, y1 };
+        // A ring of four bars, one that crosses them and one on its own.
+        let bars = [
+            r(0.0, 0.0, 10.0, 1.0),
+            r(0.0, 5.0, 10.0, 6.0),
+            r(0.0, 0.0, 1.0, 6.0),
+            r(9.0, 0.0, 10.0, 6.0),
+            r(4.0, -2.0, 5.0, 6.0),
+            r(20.0, 0.0, 22.0, 2.0),
+        ];
+        let all = united(&bars);
+        let shape: Vec<_> = all.iter().map(|(o, h)| (o.len(), h.len())).collect();
+        assert_eq!(shape, [(8, 2), (4, 0)]);
+        let loops: Vec<_> = all
+            .into_iter()
+            .flat_map(|(o, h)| [vec![o], h].concat())
+            .collect();
+        let back = pieces(&loops);
+        let area: f64 = back.iter().map(|p| p.width() * p.depth()).sum();
+        assert!((area - 38.0).abs() < 1e-9, "{area}");
+        assert!(
+            !back.iter().any(|p| p.contains([2.0, 3.0])),
+            "a lawn is paved"
+        );
+        assert!(back.iter().any(|p| p.contains([4.5, -1.0])));
+    }
 }

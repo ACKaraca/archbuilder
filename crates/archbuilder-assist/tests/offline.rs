@@ -1591,14 +1591,10 @@ fn a_balcony_is_resized_and_removed() {
 #[test]
 fn whole_flats_and_storeys_keep_their_use_and_the_answer_says_what_can_be_done() {
     for (text, said) in [
-        (
-            "Zemin kattaki daireleri dükkan yap",
-            "Bir dairenin ya da katın",
-        ),
         ("zemin katı ofise çevir", "Bir dairenin ya da katın"),
         ("daire 1'i ofis yap", "Bir dairenin ya da katın"),
         (
-            "turn the flats on the ground floor into shops",
+            "turn the flats on the ground floor into offices",
             "Whole flats or storeys",
         ),
     ] {
@@ -1612,6 +1608,60 @@ fn whole_flats_and_storeys_keep_their_use_and_the_answer_says_what_can_be_done()
     let mut talk = Talk::new(block());
     talk.say("daire 1'in mutfağını ofis yap").unwrap();
     assert!(talk.calls.starts_with("change_room"), "{}", talk.calls);
+}
+
+#[test]
+fn flats_on_the_ground_storey_become_shops_by_a_sentence() {
+    for (text, call, said) in [
+        (
+            "Zemin kattaki daireleri dükkan yap",
+            "storey: Ground floor",
+            "Shop 2 114",
+        ),
+        (
+            "zemin katı dükkana çevir",
+            "storey: Ground floor",
+            "Shop 2 114",
+        ),
+        ("daire 1'i dükkan yap", "dwellings: [1]", "Shop 1 106"),
+        (
+            "1 numaralı daireyi mağaza yap",
+            "dwellings: [1]",
+            "Shop 1 106",
+        ),
+        (
+            "daireleri dükkana dönüştür",
+            "storey: Ground floor",
+            "Yalnız zemin kattaki",
+        ),
+        (
+            "turn the flats on the ground floor into shops",
+            "storey: Ground floor",
+            "2 is now",
+        ),
+        ("turn flat 1 into a shop", "dwellings: [1]", "is now"),
+    ] {
+        let mut talk = Talk::new(block());
+        let done = talk.say(text).unwrap_or_else(|| panic!("{text}: not read"));
+        assert!(
+            talk.calls.starts_with("convert_to_shops"),
+            "{text}: {}",
+            talk.calls
+        );
+        assert!(talk.calls.contains(call), "{text}: {}", talk.calls);
+        let all = format!("{} {}", done.answer, done.assumptions.join(" "));
+        assert!(all.contains(said), "{text}: {all}");
+        assert!(done.proposal.is_some(), "{text}: {}", done.answer);
+    }
+    let done = Talk::new(block())
+        .say("birinci kattaki daireleri dükkan yap")
+        .unwrap();
+    assert!(
+        done.answer.contains("yalnız zemin kattaki"),
+        "{}",
+        done.answer
+    );
+    assert!(done.proposal.is_none());
 }
 
 #[test]

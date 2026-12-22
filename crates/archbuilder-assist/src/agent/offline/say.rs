@@ -100,6 +100,8 @@ const SAID: &[Said] = said! {
     "{} is divided; the new room {} is on the {} side{}" => M { message_id: "ab-assist-did-divided" },
     "{} is divided; the new room {} is on the {} side" => M { message_id: "ab-assist-did-divided-plain" },
     "{} is now part of {}; {} m of wall were taken away" => M { message_id: "ab-assist-did-merged" },
+    "{} is now {}: an entrance on the {} side, {} shop windows and a toilet" => M { message_id: "ab-assist-did-shop" },
+    "{} devices hang on another wall now" => M { message_id: "ab-assist-also-devices" },
     "{} walls are now {}" => M { message_id: "ab-assist-did-wall-type" },
     "{} walls deleted" => M { message_id: "ab-assist-did-walls-deleted" },
     "{} balcony changed" => M { message_id: "ab-assist-did-balcony-changed" },
@@ -248,6 +250,18 @@ const SAID: &[Said] = said! {
     "it has no outer wall there" => M { message_id: "ab-assist-why-no-outer-wall" },
     "the longest free part of its outer wall is {} m" => M { message_id: "ab-assist-why-free-part" },
     "no room has an outer wall there" => M { message_id: "ab-assist-why-no-room-outer" },
+    "say which dwellings or which storey" => M { message_id: "ab-assist-why-which-dwellings" },
+    "there is no dwelling {} there" => M { message_id: "ab-assist-why-no-dwelling" },
+    "there are no dwellings there; the department of a room tells its dwelling" => M { message_id: "ab-assist-why-no-dwellings" },
+    "only a dwelling on the ground storey can become a shop" => M { message_id: "ab-assist-why-shop-ground" },
+    "it has a stair to another storey" => M { message_id: "ab-assist-why-shop-stair" },
+    "it has no bathroom or toilet that could stay" => M { message_id: "ab-assist-why-shop-toilet" },
+    "it has no room beside its bathroom" => M { message_id: "ab-assist-why-shop-room" },
+    "{} between {} and {} carries the floor above" => M { message_id: "ab-assist-why-shop-carries" },
+    "none of its outer walls is {} m long" => M { message_id: "ab-assist-why-shop-front" },
+    "there is no free place for an entrance in its outer wall" => M { message_id: "ab-assist-why-shop-entrance" },
+    "there is no free place for a shop window beside the entrance" => M { message_id: "ab-assist-why-shop-window" },
+    "there is no free name for a shop" => M { message_id: "ab-assist-why-shop-name" },
     "a balcony is at least 0.8 m wide and 0.5 m deep" => M { message_id: "ab-assist-why-balcony-limits" },
     "the outer wall of {} is only {} m long there" => M { message_id: "ab-assist-why-outer-wall-short" },
     "{} has no outer wall there" => M { message_id: "ab-assist-why-has-no-outer-wall" },
@@ -380,6 +394,7 @@ fn told_to(text: &str, turkish: bool, depth: u8) -> String {
     // "Salon 101: it has no outer wall there"
     if let Some((who, why)) = text.split_once(": it")
         && !who.contains([';', ':'])
+        && !who.contains(". ")
     {
         return format!("{}: {}", inner(who), inner(&format!("it{why}")));
     }

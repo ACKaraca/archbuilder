@@ -62,7 +62,8 @@ fn size(family: &str) -> [Mm; 2] {
         "bathtub" => [1700, 750],
         "sink_unit" => [800, 600],
         "refrigerator" => [600, 650],
-        // Office chair, base cabinet, cooker.
+        "base_cabinet" => [400, 600],
+        // Office chair, cooker.
         _ => [600, 600],
     }
 }
@@ -126,6 +127,17 @@ impl Group {
             front: 300,
             tall: false,
             pieces: vec![("desk", [0, 500], false), ("office_chair", [400, 0], true)],
+        }
+    }
+
+    /// A counter with the seller behind it, at the wall.
+    fn counter() -> Self {
+        Self {
+            width: 1400,
+            depth: 1300,
+            front: 900,
+            tall: false,
+            pieces: vec![("desk", [0, 0], true), ("office_chair", [400, 700], false)],
         }
     }
 
@@ -237,6 +249,29 @@ fn turns_of(side: Side) -> u8 {
 const SIDES: [Side; 4] = [Side::North, Side::South, Side::West, Side::East];
 
 impl Room {
+    /// The side with the widest door in it that leads outside, and the space of that door.
+    fn entrance(&self) -> Option<(Side, Rect)> {
+        let r = &self.rect;
+        let doors = self.outer.iter().flat_map(|side| {
+            let through = move |f: &&Rect| match side {
+                Side::North => f.y0 < r.y1 && f.y1 > r.y1,
+                Side::South => f.y0 < r.y0 && f.y1 > r.y0,
+                Side::West => f.x0 < r.x0 && f.x1 > r.x0,
+                Side::East => f.x0 < r.x1 && f.x1 > r.x1,
+            };
+            let near = |f: &&Rect| f.x0 < r.x1 && f.x1 > r.x0 && f.y0 < r.y1 && f.y1 > r.y0;
+            let found = self.free.iter().filter(near).filter(through);
+            found.map(|f| (*side, *f))
+        });
+        doors.max_by_key(|(side, f)| {
+            if side.vertical() {
+                f.depth()
+            } else {
+                f.width()
+            }
+        })
+    }
+
     fn fits(&self, body: &Rect, front: &Rect) -> bool {
         let r = &self.rect;
         let inside = |b: &Rect| b.x0 >= r.x0 && b.x1 <= r.x1 && b.y0 >= r.y0 && b.y1 <= r.y1;
@@ -602,9 +637,7 @@ fn furnish(room: &mut Room, use_: Use, shared: bool) {
         }
         // One for all, or one for wheelchairs.
         Use::Wc if area < 8 || room.rect.width().min(room.rect.depth()) < 2200 => {
-            room.wall(&row(&["wc"], 0, 500), &short, true);
-            let basins = [450, 250].map(|front| row(&["washbasin"], 0, front));
-            room.first(&basins, &all, false);
+            toilet(room, &short, &all);
         }
         Use::Wc => {
             let line = |family: &'static str, gap: Mm| {
@@ -613,6 +646,8 @@ fn furnish(room: &mut Room, use_: Use, shared: bool) {
             let side = room.first(&line("wc", 520), &long, false);
             if let Some(side) = side {
                 room.first(&line("washbasin", 200), &[side.opposite()], false);
+            } else {
+                toilet(room, &short, &all);
             }
         }
         Use::Office | Use::Consulting | Use::Laboratory if area < 40 => {
@@ -672,12 +707,21 @@ fn furnish(room: &mut Room, use_: Use, shared: bool) {
             }
             room.grid(&Group::table(1), [900, 900], 6);
         }
-        // Shelves along the walls, and the counter.
+        // The counter faces the entrance, away from the windows; shelves along the other walls.
         Use::Shop => {
+            let counter = Group::counter();
+            let front = room.entrance();
+            if let Some((side, door)) = front.filter(|(s, _)| !room.outer.contains(&s.opposite())) {
+                room.wall_at(&counter, &[side.opposite()], Place::Across(door));
+            }
+            if room.pieces.is_empty() {
+                let mut sides = inner.to_vec();
+                sides.retain(|s| front.is_none_or(|(f, _)| f != *s));
+                room.wall(&counter, &sides, true);
+            }
             for _ in 0..4 {
                 room.wall(&shelf, &inner, false);
             }
-            room.wall(&Group::desk(), &inner, false);
         }
         Use::MultiPurpose => room.grid(&Group::table(2), [900, 900], 16),
         Use::Waiting => {
@@ -695,30 +739,36 @@ fn furnish(room: &mut Room, use_: Use, shared: bool) {
     }
 }
 
+/// One toilet, at a short wall where it can, and then a basin.
+fn toilet(room: &mut Room, short: &[Side], all: &[Side]) {
+    let wc = |front: Mm| Group::row(&["wc"], 0, front);
+    let _ = room.wall(&wc(500), short, true).is_some()
+        || room.wall(&wc(500), all, true).is_some()
+        || room.wall(&wc(450), all, false).is_some();
+    let basins = [450, 250].map(|front| Group::row(&["washbasin"], 0, front));
+    room.first(&basins, all, false);
+}
+
 /// The kitchen units along a wall, and a table in a large kitchen.
 fn kitchen(room: &mut Room, all: &[Side], area: Mm) {
     let row = Group::row;
+    // One worktop: the cabinets close the gaps between the others.
     let runs = [
-        &[
-            "refrigerator",
-            "base_cabinet",
-            "sink_unit",
-            "base_cabinet",
-            "cooker",
-            "base_cabinet",
-        ][..],
-        &[
-            "refrigerator",
-            "sink_unit",
-            "base_cabinet",
-            "cooker",
-            "base_cabinet",
-        ],
-        &["refrigerator", "sink_unit", "base_cabinet", "cooker"],
-        &["refrigerator", "sink_unit", "cooker"],
-        &["sink_unit", "cooker"],
-    ];
-    for run in runs {
+        &[1, 2, 2][..],
+        &[1, 2, 1],
+        &[1, 1, 1],
+        &[0, 2, 0],
+        &[0, 1, 0],
+        &[0, 0, 0],
+    ]
+    .map(|cabinets| {
+        let units = ["refrigerator", "sink_unit", "cooker"];
+        let with = units.iter().zip(cabinets);
+        with.flat_map(|(unit, n)| std::iter::once(*unit).chain(vec!["base_cabinet"; *n]))
+            .collect::<Vec<_>>()
+    });
+    let small = vec!["sink_unit", "cooker"];
+    for run in runs.iter().chain([&small]) {
         if room.wall(&row(run, 0, 900), all, false).is_some() {
             break;
         }
@@ -759,6 +809,20 @@ mod tests {
 
     use super::*;
     use crate::brief::{Brief, BuildingType};
+    use archbuilder_model::family::library;
+
+    #[test]
+    fn pieces_have_the_size_of_the_type_that_is_placed() {
+        for family in FAMILIES {
+            let definition = library::definition(family, false).unwrap().unwrap();
+            // A document lists the types by name, and the first one is placed.
+            let first = definition.types.iter().map(|t| &t.name).min().unwrap();
+            let sizes: Vec<Mm> = first.split('x').map(|v| v.parse().unwrap()).collect();
+            // A round one has a diameter and a height.
+            let depth = if sizes.len() < 3 { sizes[0] } else { sizes[1] };
+            assert_eq!([sizes[0], depth], size(family), "{family}");
+        }
+    }
 
     #[test]
     fn furniture_stands_in_its_room_clear_of_doors_and_of_each_other() {
