@@ -1,0 +1,344 @@
+id = "default"
+title = "Common planning values"
+
+[values."room.living.min_area"]
+value = 12.0
+unit = "m2"
+source = "project default"
+verified = false
+
+[values."room.living.min_width"]
+value = 3.0
+unit = "m"
+source = "project default"
+verified = false
+
+[values."room.bedroom.min_area"]
+value = 9.0
+unit = "m2"
+source = "project default"
+verified = false
+
+[values."room.bedroom.min_width"]
+value = 2.5
+unit = "m"
+source = "project default"
+verified = false
+
+[values."room.kitchen.min_area"]
+value = 3.3
+unit = "m2"
+source = "project default"
+verified = false
+
+[values."room.kitchen.min_width"]
+value = 1.5
+unit = "m"
+source = "project default"
+verified = false
+
+[values."room.bath.min_area"]
+value = 3.0
+unit = "m2"
+source = "project default"
+verified = false
+
+[values."room.bath.min_width"]
+value = 1.5
+unit = "m"
+source = "project default"
+verified = false
+
+[values."room.wc.min_area"]
+value = 1.2
+unit = "m2"
+source = "project default"
+verified = false
+
+[values."room.wc.min_width"]
+value = 1.0
+unit = "m"
+source = "project default"
+verified = false
+
+[values."hall.min_width"]
+value = 1.2
+unit = "m"
+source = "project default"
+verified = false
+
+[values."corridor.min_width.residential"]
+value = 1.5
+unit = "m"
+source = "project default"
+verified = false
+
+[values."corridor.min_width.public"]
+value = 2.2
+unit = "m"
+source = "project default"
+verified = false
+
+[values."stair.min_width.dwelling"]
+value = 1.0
+unit = "m"
+source = "project default"
+verified = false
+
+[values."stair.min_width.residential"]
+value = 1.2
+unit = "m"
+source = "project default"
+verified = false
+
+[values."stair.min_width.public"]
+value = 1.5
+unit = "m"
+source = "project default"
+verified = false
+
+[values."stair.max_riser.elevator"]
+value = 0.18
+unit = "m"
+source = "project default"
+verified = false
+
+[values."stair.max_riser.no_elevator"]
+value = 0.175
+unit = "m"
+source = "project default"
+verified = false
+
+[values."stair.min_tread"]
+value = 0.28
+unit = "m"
+source = "project default"
+verified = false
+
+[values."elevator.min_storeys"]
+value = 4.0
+unit = "storeys"
+source = "project default"
+verified = false
+
+[values."elevator.second.min_storeys"]
+value = 10.0
+unit = "storeys"
+source = "project default"
+verified = false
+
+[values."elevator.second.min_units"]
+value = 21.0
+unit = "units"
+source = "project default"
+verified = false
+
+[values."elevator.car.width"]
+value = 1.2
+unit = "m"
+source = "project default"
+verified = false
+
+[values."elevator.car.depth"]
+value = 1.5
+unit = "m"
+source = "project default"
+verified = false
+
+[values."elevator.car.door"]
+value = 0.9
+unit = "m"
+source = "project default"
+verified = false
+
+[values."railing.min_height"]
+value = 1.1
+unit = "m"
+source = "project default"
+verified = false
+
+[values."window.guard_sill"]
+value = 0.9
+unit = "m"
+source = "project default"
+verified = false
+
+[values."setback.front"]
+value = 5.0
+unit = "m"
+source = "project default"
+verified = false
+
+[values."setback.side"]
+value = 3.0
+unit = "m"
+source = "project default"
+verified = false
+
+[values."setback.rear"]
+value = 3.0
+unit = "m"
+source = "project default"
+verified = false
+
+[values."setback.per_storey_above_4"]
+value = 0.5
+unit = "m"
+source = "project default"
+verified = false
+
+[values."clear_height.habitable"]
+value = 2.6
+unit = "m"
+source = "project default"
+verified = false
+
+[values."egress.residential.single"]
+value = 15.0
+unit = "m"
+source = "project default"
+verified = false
+
+[values."egress.residential.two_way"]
+value = 30.0
+unit = "m"
+source = "project default"
+verified = false
+
+[values."egress.office.single"]
+value = 15.0
+unit = "m"
+source = "project default"
+verified = false
+
+[values."egress.office.two_way"]
+value = 45.0
+unit = "m"
+source = "project default"
+verified = false
+
+[values."egress.school.single"]
+value = 15.0
+unit = "m"
+source = "project default"
+verified = false
+
+[values."egress.school.two_way"]
+value = 45.0
+unit = "m"
+source = "project default"
+verified = false
+
+[values."egress.public.single"]
+value = 15.0
+unit = "m"
+source = "project default"
+verified = false
+
+[values."egress.public.two_way"]
+value = 45.0
+unit = "m"
+source = "project default"
+verified = false
+
+[values."egress.hotel.single"]
+value = 15.0
+unit = "m"
+source = "project default"
+verified = false
+
+[values."egress.hotel.two_way"]
+value = 30.0
+unit = "m"
+source = "project default"
+verified = false
+
+[values."egress.clinic.single"]
+value = 15.0
+unit = "m"
+source = "project default"
+verified = false
+
+[values."egress.clinic.two_way"]
+value = 30.0
+unit = "m"
+source = "project default"
+verified = false
+
+[values."egress.dead_end"]
+value = 15.0
+unit = "m"
+source = "project default"
+verified = false
+
+[values."load.office"]
+value = 10.0
+unit = "m2 per person"
+source = "project default"
+verified = false
+
+[values."load.school"]
+value = 1.5
+unit = "m2 per person"
+source = "project default"
+verified = false
+
+[values."load.public"]
+value = 5.0
+unit = "m2 per person"
+source = "project default"
+verified = false
+
+[values."load.clinic"]
+value = 20.0
+unit = "m2 per person"
+source = "project default"
+verified = false
+
+[values."load.hotel"]
+value = 20.0
+unit = "m2 per person"
+source = "project default"
+verified = false
+
+[values."load.dormitory"]
+value = 10.0
+unit = "m2 per person"
+source = "project default"
+verified = false
+
+[values."exit.persons_one"]
+value = 50.0
+unit = "persons"
+source = "project default"
+verified = false
+
+[values."residential.one_stair.max_height"]
+value = 21.5
+unit = "m"
+source = "project default"
+verified = false
+
+[values."daylight.max_depth_factor"]
+value = 2.5
+unit = "times window head height"
+source = "project default"
+verified = false
+
+[values."parking.residential.per_unit"]
+value = 1.0
+unit = "spaces per dwelling"
+source = "project default"
+verified = false
+
+[values."parking.office.per_area"]
+value = 50.0
+unit = "m2 per space"
+source = "project default"
+verified = false
+
+[values."egress.residential.in_dwelling"]
+value = 20.0
+unit = "m"
+source = "project default"
+verified = false

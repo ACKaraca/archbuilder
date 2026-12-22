@@ -39,6 +39,28 @@ pub(super) enum Entity {
     ElectricAppliance,
     /// `IfcUnitaryEquipment`.
     UnitaryEquipment,
+    /// `IfcAirTerminal`.
+    AirTerminal,
+    /// `IfcDamper`.
+    Damper,
+    /// `IfcValve`.
+    Valve,
+    /// `IfcFireSuppressionTerminal`.
+    FireSuppressionTerminal,
+    /// `IfcOutlet`.
+    Outlet,
+    /// `IfcSwitchingDevice`.
+    SwitchingDevice,
+    /// `IfcAlarm`.
+    Alarm,
+    /// `IfcSensor`.
+    Sensor,
+    /// `IfcElectricDistributionBoard`.
+    ElectricDistributionBoard,
+    /// `IfcPump`.
+    Pump,
+    /// `IfcBoiler`.
+    Boiler,
     /// `IfcDoor`.
     Door,
     /// `IfcWindow`.
@@ -52,7 +74,18 @@ pub(super) enum Entity {
 }
 
 impl Entity {
-    const ALL: [Self; 10] = [
+    const ALL: [Self; 21] = [
+        Self::AirTerminal,
+        Self::Damper,
+        Self::Valve,
+        Self::FireSuppressionTerminal,
+        Self::Outlet,
+        Self::SwitchingDevice,
+        Self::Alarm,
+        Self::Sensor,
+        Self::ElectricDistributionBoard,
+        Self::Pump,
+        Self::Boiler,
         Self::Furniture,
         Self::SanitaryTerminal,
         Self::LightFixture,
@@ -73,6 +106,17 @@ impl Entity {
             Self::LightFixture => "IFCLIGHTFIXTURE",
             Self::ElectricAppliance => "IFCELECTRICAPPLIANCE",
             Self::UnitaryEquipment => "IFCUNITARYEQUIPMENT",
+            Self::AirTerminal => "IFCAIRTERMINAL",
+            Self::Damper => "IFCDAMPER",
+            Self::Valve => "IFCVALVE",
+            Self::FireSuppressionTerminal => "IFCFIRESUPPRESSIONTERMINAL",
+            Self::Outlet => "IFCOUTLET",
+            Self::SwitchingDevice => "IFCSWITCHINGDEVICE",
+            Self::Alarm => "IFCALARM",
+            Self::Sensor => "IFCSENSOR",
+            Self::ElectricDistributionBoard => "IFCELECTRICDISTRIBUTIONBOARD",
+            Self::Pump => "IFCPUMP",
+            Self::Boiler => "IFCBOILER",
             Self::Door => "IFCDOOR",
             Self::Window => "IFCWINDOW",
             Self::Column => "IFCCOLUMN",
@@ -89,6 +133,17 @@ impl Entity {
             Self::LightFixture => ElementKind::LightFixture,
             Self::ElectricAppliance => ElementKind::ElectricAppliance,
             Self::UnitaryEquipment => ElementKind::UnitaryEquipment,
+            Self::AirTerminal => ElementKind::AirTerminal,
+            Self::Damper => ElementKind::Damper,
+            Self::Valve => ElementKind::Valve,
+            Self::FireSuppressionTerminal => ElementKind::FireSuppressionTerminal,
+            Self::Outlet => ElementKind::Outlet,
+            Self::SwitchingDevice => ElementKind::SwitchingDevice,
+            Self::Alarm => ElementKind::Alarm,
+            Self::Sensor => ElementKind::Sensor,
+            Self::ElectricDistributionBoard => ElementKind::ElectricDistributionBoard,
+            Self::Pump => ElementKind::Pump,
+            Self::Boiler => ElementKind::Boiler,
             Self::Door => ElementKind::Door,
             Self::Window => ElementKind::Window,
             Self::Column => ElementKind::Column,
@@ -128,6 +183,14 @@ pub(super) fn default_of(category: Category) -> Option<(Entity, Option<&'static 
         Category::Door => (Entity::Door, None),
         Category::Window => (Entity::Window, None),
         Category::Column => (Entity::Column, None),
+        Category::AirTerminal => (Entity::AirTerminal, None),
+        Category::DuctAccessory => (Entity::Damper, None),
+        Category::PipeAccessory => (Entity::Valve, None),
+        Category::Sprinkler => (Entity::FireSuppressionTerminal, Some("SPRINKLER")),
+        Category::ElectricalFixture => (Entity::Outlet, Some("POWEROUTLET")),
+        Category::LightingDevice => (Entity::SwitchingDevice, Some("TOGGLESWITCH")),
+        Category::DataDevice => (Entity::Outlet, Some("DATAOUTLET")),
+        Category::FireAlarmDevice => (Entity::Alarm, None),
     })
 }
 
@@ -645,8 +708,8 @@ mod tests {
         assert!(assignment(&header(Category::GenericModel, "", "")).is_err());
         // An entity this mapping does not know is refused, not replaced by a proxy.
         assert_eq!(
-            assignment(&header(Category::Furniture, "IfcPump", "")),
-            Err("IfcPump".to_owned())
+            assignment(&header(Category::Furniture, "IfcTank", "")),
+            Err("IfcTank".to_owned())
         );
     }
 

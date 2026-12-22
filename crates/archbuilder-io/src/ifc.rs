@@ -37,7 +37,9 @@ mod datum;
 mod family;
 mod project;
 mod psets;
+mod services;
 mod stairs;
+mod structural;
 
 /// The role of the type of an elevator in [`derived_id`].
 const ELEVATOR_TYPE: u32 = role::CALLER_FIRST + 7;
@@ -260,6 +262,9 @@ impl Mapper<'_> {
             self.cancel.check()?;
             self.railing(&railing, storey, level);
         }
+        self.structure(storey, level);
+        self.cancel.check()?;
+        self.services(storey, level);
         for lift in spatial::children(self.snapshot, archbuilder_model::types::ELEVATOR, storey) {
             self.cancel.check()?;
             self.elevator(&lift, storey, level);
@@ -1003,6 +1008,30 @@ impl Mapper<'_> {
 
     /// A dormer: the opening that voids its roof, a wall for each of its front and cheek walls and
     /// a roof for its own roof (IFC4 has no dormer element).
+    /// The terrains with their pads laid in are the body of the site; a property line has no
+    /// entity the writer makes and is named.
+    fn site(&mut self, model: &mut WriteModel) {
+        let terrains = spatial::objects(self.snapshot, archbuilder_model::types::TERRAIN);
+        let mut solids = Vec::new();
+        for terrain in &terrains {
+            match archbuilder_model::topo::solid(self.snapshot, terrain) {
+                Ok(solid) => solids.push(solid),
+                Err(_) => self.lose(reasons::BODY_NOT_EXPORTED, "IFCSITE", terrain),
+            }
+        }
+        if !solids.is_empty() {
+            let frame = Frame {
+                origin: [0.0, 0.0],
+                u: [1.0, 0.0],
+            };
+            model.site.body = brep(&solids, &frame, 0.0);
+            self.exported += solids.len();
+        }
+        for line in spatial::objects(self.snapshot, archbuilder_model::types::PROPERTY_LINE) {
+            self.lose(reasons::NOT_EXPORTED, "IFCANNOTATION", &line);
+        }
+    }
+
     fn dormer(
         &mut self,
         object: &Object,
@@ -1716,6 +1745,7 @@ pub fn export_ifc(snapshot: &Snapshot, options: &ExportOptions) -> Result<Export
         mapper.elements.extend(foreign);
     }
     mapper.grids(&mut model, building.id);
+    mapper.site(&mut model);
     // Reference planes and work planes are drawing aids with no IFC entity; each is reported.
     for key in [
         archbuilder_model::types::REFERENCE_PLANE,
@@ -1744,6 +1774,7 @@ pub fn export_ifc(snapshot: &Snapshot, options: &ExportOptions) -> Result<Export
     model.types = element_types(snapshot);
     model.types.append(&mut mapper.types);
     mapper.groups(&mut model);
+    mapper.systems(&mut model);
     let location = archbuilder_model::coordinates::Coordinates::of(snapshot);
     model.true_north = true_north(&location);
     model.georeference = georeference(&location);
@@ -1762,6 +1793,25 @@ pub fn export_ifc(snapshot: &Snapshot, options: &ExportOptions) -> Result<Export
     let info = project::Info::of(&project, &building);
     if info.issue_date.is_some() {
         mapper.lose(reasons::ISSUE_DATE_NOT_WRITTEN, "IFCPROJECT", &project);
+    }
+    // The layer sets name the materials; values given to a material beyond what its name gives
+    // are not written.
+    let library = archbuilder_model::material::Library::of(snapshot);
+    for name in archbuilder_model::material::used_names(snapshot) {
+        let edited = library
+            .get(&name)
+            .is_some_and(|m| *m != archbuilder_model::material::Material::guess(&m.name));
+        if let Some(object) = library
+            .id(&name)
+            .filter(|_| edited)
+            .and_then(|id| spatial::get(snapshot, id))
+        {
+            mapper.lose(
+                reasons::MATERIAL_DATA_NOT_WRITTEN,
+                "IFCMATERIALPROPERTIES",
+                &object,
+            );
+        }
     }
     let mut report = written.report;
     report.header.file_name = Some(options.file_name.clone());

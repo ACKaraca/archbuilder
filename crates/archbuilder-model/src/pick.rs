@@ -53,6 +53,43 @@ fn storey_elevation(snapshot: &Snapshot, owner: Option<ObjectId>) -> f64 {
         .map_or(0.0, |s| spatial::storey_elevation(snapshot, &s))
 }
 
+/// The runs whose centerline passes within half their width (or `aperture`) of `at`.
+fn runs_near(snapshot: &Snapshot, at: [f64; 2], aperture: f64) -> Vec<ObjectId> {
+    crate::run::all(snapshot)
+        .iter()
+        .take(MAX_PER_KIND)
+        .filter(|d| {
+            let reach = (d.run.outer().0 / 2.0).max(aperture);
+            d.run
+                .path
+                .windows(2)
+                .any(|w| segment_distance([w[0][0], w[0][1]], [w[1][0], w[1][1]], at) <= reach)
+        })
+        .map(|d| d.id)
+        .collect()
+}
+
+/// Adds the areas whose outline passes within `aperture` of `at`.
+fn areas_at(snapshot: &Snapshot, at: [f64; 2], aperture: f64, out: &mut Vec<ObjectId>) {
+    let storeys: std::collections::BTreeSet<ObjectId> =
+        spatial::objects(snapshot, crate::types::AREA)
+            .iter()
+            .filter_map(|o| o.header.owner)
+            .collect();
+    for storey in storeys {
+        for area in crate::area::of_storey(snapshot, storey, None) {
+            let near = area.loops.iter().any(|l| {
+                l.iter()
+                    .zip(l.iter().cycle().skip(1))
+                    .any(|(a, b)| segment_distance(*a, *b, at) <= aperture)
+            });
+            if near {
+                out.push(area.id);
+            }
+        }
+    }
+}
+
 /// The objects under `at` (project coordinates, meters) in picking order. `aperture` is how far
 /// from a wall or level outline a point still counts, in meters; `ray` is the view ray, which
 /// finds the door or window whose opening it enters first (a vertical ray through `at` without
@@ -69,11 +106,44 @@ pub fn stack(
     let mut out: Vec<ObjectId> = Vec::new();
     let ray = ray.unwrap_or(([at[0], at[1], 1.0e4], [0.0, 0.0, -1.0]));
     out.extend(crate::insert::pick(snapshot, ray));
+    // Runs hang over the storey they serve: before the walls under them.
+    out.extend(runs_near(snapshot, at, aperture));
     // A group instance is picked at its reference point; its elements are picked as walls.
     for instance in crate::group::instances(snapshot).iter().take(MAX_PER_KIND) {
         let d = (instance.origin[0] - at[0]).hypot(instance.origin[1] - at[1]);
         if d <= aperture {
             out.push(instance.id);
+        }
+    }
+    // Structural elements are small and lie inside walls and floors: picked before them.
+    for key in crate::structural::KINDS {
+        for object in spatial::objects(snapshot, key).iter().take(MAX_PER_KIND) {
+            // Cheap rejection before the body is derived.
+            let near = crate::structural::anchors(key, &object.values)
+                .iter()
+                .fold(None, |b: Option<([f64; 2], [f64; 2])>, p| {
+                    let (lo, hi) = b.unwrap_or((*p, *p));
+                    Some((
+                        [lo[0].min(p[0]), lo[1].min(p[1])],
+                        [hi[0].max(p[0]), hi[1].max(p[1])],
+                    ))
+                })
+                .is_some_and(|(lo, hi)| {
+                    (0..2).all(|k| at[k] >= lo[k] - 6.0 && at[k] <= hi[k] + 6.0)
+                });
+            if !near {
+                continue;
+            }
+            let hit = crate::structural::body(snapshot, object).is_some_and(|b| {
+                b.lines
+                    .iter()
+                    .any(|l| segment_distance(l[0], l[1], at) <= aperture)
+                    || crate::floor::Boundary::polygons(b.outlines.into_iter().take(1).collect())
+                        .contains(at)
+            });
+            if hit {
+                out.push(object.id);
+            }
         }
     }
     let mut walls: Vec<(f64, f64, ObjectId)> = spatial::objects(snapshot, WALL)
@@ -354,6 +424,25 @@ pub fn stack(
         }
     }
     out.extend(over.into_iter().map(|(_, id)| id));
+    // The site is picked on its lines, under everything that stands on it.
+    for key in [
+        crate::types::PROPERTY_LINE,
+        crate::types::PAD,
+        crate::types::TERRAIN,
+    ] {
+        for o in spatial::objects(snapshot, key).iter().take(MAX_PER_KIND) {
+            let mut corners = crate::topo::plan_points(key, o);
+            if key != crate::types::PROPERTY_LINE {
+                corners.extend(corners.first().copied());
+            }
+            if corners
+                .windows(2)
+                .any(|w| segment_distance(w[0], w[1], at) <= aperture)
+            {
+                out.push(o.id);
+            }
+        }
+    }
     // A ceiling hangs above the plan's cut: it never comes before what the plan cuts or fills.
     let mut ceilings: Vec<(f64, ObjectId)> = spatial::objects(snapshot, crate::types::CEILING)
         .iter()
@@ -378,25 +467,7 @@ pub fn stack(
         .collect();
     levels.sort_by(|a, b| a.0.total_cmp(&b.0));
     out.extend(levels.into_iter().map(|(_, id)| id));
-    // The outlines of areas, on their lines.
-    let mut storeys = std::collections::BTreeSet::new();
-    storeys.extend(
-        spatial::objects(snapshot, crate::types::AREA)
-            .iter()
-            .filter_map(|o| o.header.owner),
-    );
-    for storey in storeys {
-        for area in crate::area::of_storey(snapshot, storey, None) {
-            let near = area.loops.iter().any(|l| {
-                l.iter()
-                    .zip(l.iter().cycle().skip(1))
-                    .any(|(a, b)| segment_distance(*a, *b, at) <= aperture)
-            });
-            if near {
-                out.push(area.id);
-            }
-        }
-    }
+    areas_at(snapshot, at, aperture, &mut out);
     // Datum lines are thin: they are picked where nothing else is.
     out.extend(crate::datum::pick(snapshot, at, aperture));
     out.dedup();
@@ -527,6 +598,32 @@ pub fn outline(snapshot: &Snapshot, rooms: &[Entry], id: ObjectId) -> Vec<Vec<[f
         Some(crate::types::SHAFT) => crate::opening::shaft_span(snapshot, &object)
             .map(|s| vec![close(&s.outline, s.z.0), close(&s.outline, s.z.1)])
             .unwrap_or_default(),
+        Some(key @ (crate::types::TERRAIN | crate::types::PAD | crate::types::PROPERTY_LINE)) => {
+            let z = match key {
+                crate::types::TERRAIN => {
+                    crate::topo::Terrain::from_values(&object.values).map_or(0.0, |t| t.heights().1)
+                }
+                crate::types::PAD => {
+                    crate::topo::Pad::from_values(&object.values).map_or(0.0, |p| p.elevation)
+                }
+                _ => 0.0,
+            };
+            let mut corners = crate::topo::plan_points(key, &object);
+            if key != crate::types::PROPERTY_LINE {
+                corners.extend(corners.first().copied());
+            }
+            vec![corners.iter().map(|p| [p[0], p[1], z]).collect()]
+        }
+        Some(k) if crate::structural::KINDS.contains(&k) => {
+            crate::structural::body(snapshot, &object)
+                .map(|b| {
+                    b.outlines
+                        .iter()
+                        .flat_map(|o| [close(o, b.z.0), close(o, b.z.1)])
+                        .collect()
+                })
+                .unwrap_or_default()
+        }
         Some(crate::types::SEPARATION) => {
             crate::separation::Separation::from_values(&object.values)
                 .map(|l| {
@@ -607,6 +704,13 @@ pub fn outline(snapshot: &Snapshot, rooms: &[Entry], id: ObjectId) -> Vec<Vec<[f
                     .iter()
                     .map(|p| close(&p.points, p.plane.z))
                     .collect()
+            })
+            .unwrap_or_default(),
+        Some(crate::types::RUN) => crate::run::derived(snapshot, &object)
+            .map(|d| {
+                let outline = d.run.plan_outline();
+                let (lo, hi) = d.z();
+                vec![d.world_path(), close(&outline, lo), close(&outline, hi)]
             })
             .unwrap_or_default(),
         Some(crate::types::FLOOR_EDGE) => crate::floor_edge::Derived::of(snapshot, &object)

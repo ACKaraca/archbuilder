@@ -1,0 +1,565 @@
+//! The drawing set of a plan: dimensions, tags, sections, elevations, schedules and sheets.
+
+use serde_json::{Value, json};
+
+use crate::brief::RoofKind;
+use crate::emit::{storey_name, wall_name};
+use crate::geom::{Mm, Side, meters};
+use crate::plan::{BuildingPlan, Plan, StoreyPlan};
+use crate::steps::{Step, plan_view, reference};
+use crate::walls::{self, WallClass, WallRun};
+
+/// The space between the edge of the paper and the drawings, and the height the title block takes
+/// at the bottom, in millimetres.
+const EDGE: Mm = 18;
+const BLOCK: Mm = 50;
+/// The papers by name with their width and height in millimetres.
+const PAPERS: [(&str, Mm, Mm); 4] = [
+    ("A3", 420, 297),
+    ("A2", 594, 420),
+    ("A1", 841, 594),
+    ("A0", 1189, 841),
+];
+/// The scales of floor plans and the papers for them, the first that a plan fits is taken.
+const SHEETS: [(Mm, usize); 9] = [
+    (50, 1),
+    (50, 2),
+    (100, 1),
+    (100, 2),
+    (100, 3),
+    (200, 2),
+    (200, 3),
+    (500, 2),
+    (1000, 2),
+];
+/// The space between two drawings on a sheet.
+const GAP: Mm = 12;
+/// How far outside the building or its balconies the elevation marks stand on a plan, in
+/// millimetres of paper, and the space for a mark and its reference.
+const ELEVATION: Mm = 44;
+const MARK: Mm = 12;
+/// The space for the level marks beside a section or an elevation, in millimetres of paper, and
+/// for what is under the lowest level.
+const LEVELS: [Mm; 2] = [92, 8];
+/// The space for the title under a drawing.
+const TITLE: Mm = 18;
+/// The scales drawings are made at.
+const SCALES: [Mm; 5] = [50, 100, 200, 500, 1000];
+
+/// A paper by its name and size, and what of it is free for drawings.
+#[derive(Clone, Copy)]
+struct Paper {
+    name: &'static str,
+    width: Mm,
+    height: Mm,
+}
+
+impl Paper {
+    fn of(index: usize) -> Self {
+        let (name, width, height) = PAPERS.get(index).copied().unwrap_or(("A1", 841, 594));
+        Self {
+            name,
+            width,
+            height,
+        }
+    }
+
+    /// The width and height that drawings may take.
+    fn free(self) -> [Mm; 2] {
+        [self.width - 2 * EDGE, self.height - EDGE - BLOCK]
+    }
+}
+
+/// A drawing to be put on a sheet: its view, its size in the model, and the space for what is
+/// drawn around it in millimetres of paper.
+struct Drawing {
+    view: Value,
+    width: Mm,
+    height: Mm,
+    around: [Mm; 2],
+}
+
+impl Drawing {
+    /// The size on paper with the title.
+    fn on_paper(&self, scale: Mm) -> [Mm; 2] {
+        [
+            self.width / scale + self.around[0],
+            self.height / scale + self.around[1] + TITLE,
+        ]
+    }
+}
+
+/// The steps that draw `plan`; they follow the steps that built it.
+#[must_use]
+pub fn steps(plan: &Plan, built: &[Step]) -> Vec<Step> {
+    let mut out = Vec::new();
+    for (b, building) in plan.buildings.iter().enumerate() {
+        for (k, storey) in building.storeys.iter().enumerate() {
+            dimensions(&mut out, b, k, storey, plan_scale(building));
+        }
+        views(&mut out, plan, b, building);
+        sheets(&mut out, plan, b, building);
+    }
+    schedules(&mut out, plan, built);
+    out
+}
+
+/// Two chains outside every side of the building: openings and walls, and the whole length.
+fn dimensions(out: &mut Vec<Step>, b: usize, k: usize, storey: &StoreyPlan, scale: Mm) {
+    for (w, run) in walls::walls(storey).iter().enumerate() {
+        if run.class != WallClass::Exterior {
+            continue;
+        }
+        let balcony = storey
+            .balconies
+            .iter()
+            .filter(|c| c.side == outward(run))
+            .map(|c| {
+                if c.side.vertical() {
+                    c.rect.width()
+                } else {
+                    c.rect.depth()
+                }
+            })
+            .max()
+            .unwrap_or(0);
+        // 17 and 29 mm from the wall on paper.
+        for (inner, at) in [(true, 17 * scale), (false, 29 * scale)] {
+            out.push(
+                Step::new(
+                    "archbuilder.annotation.wall_dimension",
+                    json!({
+                        "view": reference(storey_name(b, k)),
+                        "wall": reference(wall_name(b, k, w)),
+                        "openings": inner,
+                        "walls": inner,
+                        "offset": meters(at + balcony),
+                    }),
+                )
+                .optional(),
+            );
+        }
+    }
+}
+
+/// The side an outer wall faces.
+fn outward(run: &WallRun) -> Side {
+    match (
+        run.vertical(),
+        run.end[0] + run.end[1] > run.start[0] + run.start[1],
+    ) {
+        (true, true) => Side::West,
+        (true, false) => Side::East,
+        (false, true) => Side::North,
+        (false, false) => Side::South,
+    }
+}
+
+fn height(building: &BuildingPlan) -> Mm {
+    building.storeys.iter().map(|s| s.height).sum::<Mm>()
+}
+
+fn views(out: &mut Vec<Step>, plan: &Plan, b: usize, building: &BuildingPlan) {
+    let f = building.footprint;
+    let [ox, oy] = building.origin;
+    let at = |x: Mm, y: Mm| json!([meters(x + ox), meters(y + oy)]);
+    let id = reference(format!("b{b}"));
+    // One section along the flights of the stair, one across the rooms.
+    let middle = [f.x0 + f.width() / 2, f.y0 + f.depth() / 2];
+    let x = building
+        .stairs
+        .first()
+        .map_or(middle[0] + 700, |s| s.start[0]);
+    let y = f.y0 + f.depth() / 4;
+    let many = plan.buildings.len() > 1;
+    for (letter, start, end) in [
+        ("A", at(x, f.y0 - 1000), at(x, f.y1 + 1000)),
+        ("B", at(f.x0 - 1000, y), at(f.x1 + 1000, y)),
+    ] {
+        let word = plan.brief.text("Section", "Kesit");
+        let name = if many {
+            format!("{} - {word} {letter}-{letter}", building.name)
+        } else {
+            format!("{word} {letter}-{letter}")
+        };
+        out.push(
+            Step::new(
+                "archbuilder.view.create_section",
+                json!({"start": start, "end": end, "name": name, "building": id}),
+            )
+            .bind(format!("b{b}.section.{letter}"), "view"),
+        );
+    }
+    let mut elevations = Step::new(
+        "archbuilder.view.create_elevations",
+        json!({ "building": id }),
+    );
+    for i in 0..4 {
+        elevations = elevations.bind(format!("b{b}.elevation.{i}"), &format!("views/{i}"));
+    }
+    out.push(elevations);
+    // Close to the building, past the dimensions.
+    let away = ELEVATION * plan_scale(building) + projection(building);
+    let (west, east) = (f.x0 - 1000 + ox, f.x1 + 1000 + ox);
+    let (south, north) = (f.y0 - 1000 + oy, f.y1 + 1000 + oy);
+    let (left, right) = (f.x0 - away + ox, f.x1 + away + ox);
+    let (below, above) = (f.y0 - away + oy, f.y1 + away + oy);
+    for (i, start, end) in [
+        (0, [east, above], [west, above]),
+        (1, [right, south], [right, north]),
+        (2, [west, below], [east, below]),
+        (3, [left, north], [left, south]),
+    ] {
+        for (field, value) in ["start_x", "start_y", "end_x", "end_y"]
+            .into_iter()
+            .zip(start.into_iter().chain(end))
+        {
+            out.push(
+                Step::new(
+                    "archbuilder.view.set",
+                    json!({
+                        "view": reference(format!("b{b}.elevation.{i}")),
+                        "field": field,
+                        "value": meters(value),
+                    }),
+                )
+                .optional(),
+            );
+        }
+    }
+    if b == 0 {
+        let size = meters(f.width().max(f.depth()).max(height(building)));
+        let (cx, cy) = (meters(middle[0] + ox), meters(middle[1] + oy));
+        let half = meters(height(building)) / 2.0;
+        out.push(
+            Step::new(
+                "archbuilder.view.create_3d",
+                json!({
+                    "name": plan.brief.text("Perspective", "Perspektif"),
+                    "eye": [cx - 1.1 * size, cy - 1.5 * size, half + 0.8 * size],
+                    "target": [cx, cy, half],
+                }),
+            )
+            .optional(),
+        );
+    }
+}
+
+/// How far balconies stand out.
+fn projection(building: &BuildingPlan) -> Mm {
+    building
+        .storeys
+        .iter()
+        .flat_map(|s| &s.balconies)
+        .map(|c| c.rect.width().min(c.rect.depth()))
+        .max()
+        .unwrap_or(0)
+}
+
+/// The size of a floor plan in the model with the elevation marks around it, at a scale.
+fn plan_size(building: &BuildingPlan, scale: Mm) -> [Mm; 2] {
+    let f = building.footprint;
+    let around = 2 * (projection(building) + (ELEVATION + MARK) * scale);
+    [f.width() + around, f.depth() + around]
+}
+
+/// The scale of the floor plans of a building and the paper of its sheets: the smallest paper a
+/// plan fits at the largest scale.
+fn sheet_of(building: &BuildingPlan) -> (Mm, Paper) {
+    let (scale, paper) = SHEETS
+        .into_iter()
+        .find(|(scale, paper)| {
+            let [width, height] = plan_size(building, *scale);
+            let [free, tall] = Paper::of(*paper).free();
+            width / scale <= free && height / scale + TITLE <= tall
+        })
+        .unwrap_or((1000, 2));
+    (scale, Paper::of(paper))
+}
+
+/// The scale of the floor plans of a building.
+#[must_use]
+pub fn plan_scale(building: &BuildingPlan) -> Mm {
+    sheet_of(building).0
+}
+
+/// The largest scale at which there are two drawings or more on a sheet.
+fn scale_for(drawings: &[Drawing], paper: Paper) -> Mm {
+    SCALES
+        .into_iter()
+        .find(|scale| {
+            let sizes: Vec<_> = drawings.iter().map(|d| d.on_paper(*scale)).collect();
+            arrange(&sizes, paper).is_some_and(|places| {
+                places.last().map_or(0, |(sheet, _)| *sheet) < drawings.len().div_ceil(2)
+            })
+        })
+        .unwrap_or(1000)
+}
+
+/// Puts drawings of these sizes on sheets in rows from the top, each row in the middle of the
+/// sheet and the rows of a sheet in the middle of its height: the sheet, counted from zero, and
+/// the left and top of each; `None` when one is larger than a sheet.
+fn arrange(sizes: &[[Mm; 2]], paper: Paper) -> Option<Vec<(usize, [Mm; 2])>> {
+    let [free, tall] = paper.free();
+    // The rows as sheet, top, first and one past the last drawing, width and height.
+    let mut rows: Vec<(usize, Mm, usize, usize, Mm, Mm)> = Vec::new();
+    for (i, [w, h]) in sizes.iter().copied().enumerate() {
+        if w > free || h > tall {
+            return None;
+        }
+        let used = |rows: &[(usize, Mm, usize, usize, Mm, Mm)], sheet| {
+            let on = rows.iter().filter(|r| r.0 == sheet);
+            on.map(|r| r.1 + r.5 + GAP).max().unwrap_or(0)
+        };
+        if let Some(row) = rows.last_mut()
+            && row.4 + GAP + w <= free
+            && row.1 + h.max(row.5) <= tall
+        {
+            row.3 = i + 1;
+            row.4 += GAP + w;
+            row.5 = row.5.max(h);
+            continue;
+        }
+        let sheet = rows.last().map_or(0, |r| r.0);
+        let top = used(&rows, sheet);
+        rows.push(if top + h > tall {
+            (sheet + 1, 0, i, i + 1, w, h)
+        } else {
+            (sheet, top, i, i + 1, w, h)
+        });
+    }
+    let mut out = Vec::with_capacity(sizes.len());
+    for (sheet, top, first, end, width, _) in &rows {
+        let on = rows.iter().filter(|r| r.0 == *sheet);
+        let height = on.map(|r| r.1 + r.5).max().unwrap_or(0);
+        let mut x = EDGE + (free - width) / 2;
+        let y = paper.height - EDGE - (tall - height) / 2 - top;
+        for [w, _] in sizes.get(*first..*end)? {
+            out.push((*sheet, [x, y]));
+            x += w + GAP;
+        }
+    }
+    Some(out)
+}
+
+fn sheets(out: &mut Vec<Step>, plan: &Plan, b: usize, building: &BuildingPlan) {
+    let f = building.footprint;
+    // The roof rises 25 degrees from the longer sides; a flat one ends in a low wall.
+    let rise = match building.roof {
+        RoofKind::Pitched => f.width().min(f.depth()) / 4 + 700,
+        RoofKind::Flat => 1000,
+    };
+    let tall = height(building) + rise + 500;
+    let (plan_scale, paper) = sheet_of(building);
+    let [width, depth] = plan_size(building, plan_scale);
+    // The storeys and the roof.
+    let plans: Vec<Drawing> = (0..=building.storeys.len())
+        .map(|k| Drawing {
+            view: plan_view(storey_name(b, k)),
+            width,
+            height: depth,
+            around: [0, 0],
+        })
+        .collect();
+    let sections: Vec<Drawing> = ["A", "B"]
+        .into_iter()
+        .zip([f.depth(), f.width()])
+        .map(|(letter, width)| Drawing {
+            view: reference(format!("b{b}.section.{letter}")),
+            width: width + 2000,
+            height: tall,
+            around: LEVELS,
+        })
+        .collect();
+    // South and north show the length, east and west the depth.
+    let elevations: Vec<Drawing> = (0..4)
+        .map(|i| Drawing {
+            view: reference(format!("b{b}.elevation.{i}")),
+            width: 2000 + if i % 2 == 0 { f.width() } else { f.depth() },
+            height: tall,
+            around: LEVELS,
+        })
+        .collect();
+    let prefix = if plan.buildings.len() > 1 {
+        format!("A{}-", b + 1)
+    } else {
+        "A-".to_owned()
+    };
+    let t = |en, tr| plan.brief.text(en, tr);
+    let named = |name: &str| {
+        if plan.buildings.len() > 1 {
+            format!("{} - {name}", building.name)
+        } else {
+            name.to_owned()
+        }
+    };
+    if building.roof == RoofKind::Pitched {
+        // The roof from above, not cut.
+        let view = plan_view(storey_name(b, building.storeys.len()));
+        for (field, value) in [("top", 1000.0), ("cut", 100.0)] {
+            out.push(
+                Step::new(
+                    "archbuilder.view.set",
+                    json!({"view": view, "field": field, "value": value}),
+                )
+                .optional(),
+            );
+        }
+    }
+    let (cut, seen) = (scale_for(&sections, paper), scale_for(&elevations, paper));
+    for (first, name, scale, drawings) in [
+        (101, t("Floor plans", "Kat planları"), plan_scale, plans),
+        (201, t("Sections", "Kesitler"), cut, sections),
+        (301, t("Elevations", "Görünüşler"), seen, elevations),
+    ] {
+        place(out, &prefix, (first, scale, paper), &named(name), &drawings);
+    }
+}
+
+/// Puts drawings of one scale on as few sheets as they need, numbered from `first`.
+fn place(
+    out: &mut Vec<Step>,
+    prefix: &str,
+    (first, scale, paper): (usize, Mm, Paper),
+    name: &str,
+    drawings: &[Drawing],
+) {
+    let sizes: Vec<_> = drawings.iter().map(|d| d.on_paper(scale)).collect();
+    // Nothing is larger than a sheet at the scale that was chosen for it.
+    let places = arrange(&sizes, paper).unwrap_or_default();
+    let mut made = None;
+    for ((d, [w, h]), (n, [left, top])) in drawings.iter().zip(sizes).zip(places) {
+        let (x, y) = (left + w / 2, top - (h - TITLE) / 2);
+        let number = format!("{prefix}{}", first + n);
+        let new = made != Some(n);
+        if new {
+            made = Some(n);
+            out.push(
+                Step::new(
+                    "archbuilder.sheet.create",
+                    json!({"number": number, "name": name, "paper": paper.name}),
+                )
+                .bind(format!("sheet.{number}"), "sheet"),
+            );
+        }
+        if scale != 100 {
+            out.push(
+                Step::new(
+                    "archbuilder.view.set",
+                    json!({"view": d.view, "field": "scale", "value": scale}),
+                )
+                .optional(),
+            );
+        }
+        out.push(
+            Step::new(
+                "archbuilder.sheet.place_view",
+                json!({
+                    "sheet": reference(format!("sheet.{number}")),
+                    "view": d.view,
+                    "x": x,
+                    "y": y,
+                }),
+            )
+            .bind(format!("viewport.{number}"), "viewport"),
+        );
+        if new && first < 200 {
+            let sheet = reference(format!("sheet.{number}"));
+            let viewport = reference(format!("viewport.{number}"));
+            for item in [
+                json!({"sheet": sheet, "kind": "north_arrow", "x": paper.width - 215, "y": 30}),
+                json!({"sheet": sheet, "kind": "scale_bar", "x": paper.width - 310, "y": 30, "viewport": viewport}),
+            ] {
+                out.push(Step::new("archbuilder.sheet.place_item", item).optional());
+            }
+        }
+    }
+}
+
+/// The lists of rooms, doors and windows, side by side.
+fn schedules(out: &mut Vec<Step>, plan: &Plan, built: &[Step]) {
+    let t = |en, tr| plan.brief.text(en, tr);
+    let names = plan.buildings.iter().flat_map(|b| &b.storeys);
+    let names = names.flat_map(|s| &s.cells).map(|c| c.name.chars().count());
+    let name = Mm::try_from(names.max().unwrap_or(0)).unwrap_or(0).max(4);
+    let mut lists = Vec::new();
+    for (category, title, command, characters) in [
+        (
+            "rooms",
+            t("Room schedule", "Mahal listesi"),
+            "archbuilder.room.place",
+            name + 30,
+        ),
+        (
+            "doors",
+            t("Door schedule", "Kapı listesi"),
+            "archbuilder.door.place",
+            52,
+        ),
+        (
+            "windows",
+            t("Window schedule", "Pencere listesi"),
+            "archbuilder.window.place",
+            52,
+        ),
+    ] {
+        let rows = built.iter().filter(|s| s.command == command).count();
+        if rows == 0 {
+            continue;
+        }
+        // The total is a row too, and a character is 1.6 mm wide.
+        let rows = Mm::try_from(rows).unwrap_or(0) + 1;
+        lists.push((category, title, rows, characters * 8 / 5 + 12));
+    }
+    let on = |paper: Paper| {
+        let [free, tall] = paper.free();
+        // A row is 5 mm high, and the name and the header of a table take 12.
+        let most = (tall - 12) / 5;
+        let sizes = lists.iter().map(|(_, _, rows, width)| {
+            let columns = (rows + most - 1) / most;
+            [(columns * (width + 6) - 6).min(free), tall]
+        });
+        arrange(&sizes.collect::<Vec<_>>(), paper).unwrap_or_default()
+    };
+    // The smallest paper that takes them all on one sheet.
+    let (paper, places) = (0..PAPERS.len())
+        .map(|i| (Paper::of(i), on(Paper::of(i))))
+        .find(|(_, places)| places.last().is_none_or(|(sheet, _)| *sheet == 0))
+        .unwrap_or_else(|| (Paper::of(3), on(Paper::of(3))));
+    let tall = paper.free()[1];
+    let mut made = None;
+    for ((category, title, ..), (n, [left, top])) in lists.into_iter().zip(places) {
+        let sheet = format!("A-{}", 601 + n);
+        if made != Some(n) {
+            made = Some(n);
+            out.push(
+                Step::new(
+                    "archbuilder.sheet.create",
+                    json!({"number": sheet, "name": t("Schedules", "Listeler"), "paper": paper.name}),
+                )
+                .bind(format!("sheet.{sheet}"), "sheet"),
+            );
+        }
+        out.push(
+            Step::new(
+                "archbuilder.schedule.create",
+                json!({"name": title, "category": category}),
+            )
+            .bind(format!("schedule.{category}"), "schedule"),
+        );
+        out.push(
+            Step::new(
+                "archbuilder.sheet.place_item",
+                json!({
+                    "sheet": reference(format!("sheet.{sheet}")),
+                    "kind": "schedule",
+                    "schedule": reference(format!("schedule.{category}")),
+                    "x": left,
+                    "y": top,
+                    "size": tall,
+                }),
+            )
+            .optional(),
+        );
+    }
+}

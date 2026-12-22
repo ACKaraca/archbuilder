@@ -59,6 +59,8 @@ All physical elements share: `id`, `category`, `type_id` (where applicable), `st
 | `SteelPart`, `Connection`, `Fastener`, `Weld` | Geometry, profile, grade, parent parts, connection parameters | Steel assemblies; numbering |
 | `AnalyticalMember`, `AnalyticalPanel`, `Load`, `BoundaryCondition` | Analytical geometry, releases, load cases | Associated with physical elements |
 | `ServiceSegment`, `ServiceFitting`, `ServiceEquipment`, `ServiceSystem`, `ServiceSpace` | Size, route, connectors, system classification, flow | Systems connect through `Connector` records of family instances |
+| `Run` (`archbuilder.run`) | Domain (duct, pipe, tray, conduit), cross section, centerline points (z above the storey level), size, insulation, lining, hanger spacing | Owned by a storey; optional `System` and `RunType` of the project; body, plan symbol and length are derived |
+| `System` (`archbuilder.system`), `RunType` (`archbuilder.run_type`) | Name and class; domain, material, roughness, bend loss factor | Owned by the project |
 | `Mass`, `MassFloor`, `DividedSurface` | Forms, levels, UV grids | Faces referenced by face-based walls, roofs and curtain systems |
 
 #### The wall of the first slice
@@ -1118,6 +1120,17 @@ dialog for `load`. A plan view draws a component's solids as cut parts and the s
 definition shows at the view's detail level; the viewport draws the solids shown in 3D. The
 IFC export writes each family instance with the entity its family declares; a generic model or
 specialty equipment that declares none is listed in the loss report.
+
+## Site
+
+Terrains, pads and property lines (`archbuilder.terrain`, `pad`, `property_line`) are owned by
+the site. A terrain holds surveyed points, the depth of its base, a contour interval and a
+material; its surface is the constrained Delaunay triangulation inside their convex hull. A pad
+holds a boundary and an elevation and is laid into every terrain it covers (where pads overlap the
+earlier one counts); cut and fill are exact integrals over the triangles. A property line holds
+its corners; it bounds an area when its end returns to its start. Plans of the lowest storey draw
+contours, pad outlines and property lines; sections cut the terrain solid; IFC export writes the
+graded terrains as the body of `IfcSite`.
 
 ## Phases
 

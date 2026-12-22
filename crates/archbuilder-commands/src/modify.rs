@@ -197,8 +197,12 @@ pub(crate) struct Set {
     pub(crate) datums: Vec<ObjectId>,
     /// The roofs by extrusion (their plane moves).
     pub(crate) extruded: Vec<ObjectId>,
+    /// The ducts, pipes, trays and conduits (their points move).
+    pub(crate) runs: Vec<ObjectId>,
     /// The room separation lines and areas (their points move).
     pub(crate) marks: Vec<ObjectId>,
+    /// The terrains, pads and property lines (their points move).
+    pub(crate) site: Vec<ObjectId>,
     /// The elevators (their middle and direction move).
     pub(crate) elevators: Vec<ObjectId>,
     /// The dormers, and those of the roofs in the set (their middle and direction move).
@@ -207,6 +211,8 @@ pub(crate) struct Set {
     pub(crate) components: Vec<ObjectId>,
     /// The foreign elements (their mesh moves; they cannot be mirrored).
     pub(crate) foreign: Vec<ObjectId>,
+    /// The columns and beams (their plan points move).
+    pub(crate) structural: Vec<ObjectId>,
 }
 
 impl Set {
@@ -225,10 +231,13 @@ impl Set {
             + self.datums.len()
             + self.extruded.len()
             + self.marks.len()
+            + self.site.len()
             + self.elevators.len()
             + self.dormers.len()
             + self.components.len()
             + self.foreign.len()
+            + self.structural.len()
+            + self.runs.len()
     }
 }
 
@@ -285,10 +294,15 @@ pub(crate) fn gather(ctx: &Context<'_>, given: Option<Vec<IdParam>>) -> Result<S
             Some(types::GRID | types::REFERENCE_PLANE) => set.datums.push(id),
             Some(types::ROOF_EXTRUSION) => set.extruded.push(id),
             Some(types::SEPARATION | types::AREA) => set.marks.push(id),
+            Some(types::TERRAIN | types::PAD | types::PROPERTY_LINE) => set.site.push(id),
             Some(types::ELEVATOR) => set.elevators.push(id),
+            Some(types::RUN) => set.runs.push(id),
             Some(types::DORMER) => set.dormers.push(id),
             Some(types::COMPONENT) => set.components.push(id),
             Some(types::FOREIGN_ELEMENT) => set.foreign.push(id),
+            Some(k) if archbuilder_model::structural::KINDS.contains(&k) => {
+                set.structural.push(id);
+            }
             Some(DOOR | WINDOW | types::WALL_OPENING | types::FAMILY_INSERT) => inserts.push(id),
             // Storeys and levels are skipped in a selection; naming one is an error.
             Some(_) if !explicit => skipped = true,
@@ -986,10 +1000,13 @@ pub(crate) fn transform_in_place(ctx: &mut Context<'_>, set: &Set, xf: &Xform) -
         set_length(ctx, *id, "y", at[1])?;
     }
     move_stairs(ctx, &snapshot, &set.stairs, xf)?;
+    crate::run::move_runs(ctx, &snapshot, &set.runs, xf)?;
     crate::roof_parts::move_parts(ctx, &snapshot, &set.elevators, &set.dormers, xf)?;
     crate::spaces::move_marks(ctx, &snapshot, &set.marks, xf)?;
+    crate::site::move_site(ctx, &snapshot, &set.site, xf)?;
     crate::family_project::move_components(ctx, &snapshot, &set.components, xf)?;
     crate::foreign::move_foreign(ctx, &snapshot, &set.foreign, xf)?;
+    crate::structural::move_elements(ctx, &snapshot, &set.structural, xf)?;
     crate::circulation::move_circulation(ctx, &snapshot, &set.ramps, &set.railings, xf)?;
     dissociated += crate::roof::move_roofs(ctx, &snapshot, &set.roofs, xf, &walls)?;
     dissociated += crate::ceiling::move_ceilings(ctx, &snapshot, &set.ceilings, xf, &walls)?;
@@ -1253,6 +1270,7 @@ pub(crate) fn copy_set(
     created.extend(crate::spaces::copy_marks(
         ctx, &snapshot, &set.marks, xf, target,
     )?);
+    created.extend(crate::site::copy_site(ctx, &snapshot, &set.site, xf)?);
     created.extend(crate::roof_parts::copy_parts(
         ctx,
         &snapshot,
@@ -1267,6 +1285,16 @@ pub(crate) fn copy_set(
         &set.components,
         xf,
         target,
+    )?);
+    created.extend(crate::structural::copy_elements(
+        ctx,
+        &snapshot,
+        &set.structural,
+        xf,
+        target,
+    )?);
+    created.extend(crate::run::copy_runs(
+        ctx, &snapshot, &set.runs, xf, target,
     )?);
     created.extend(crate::foreign::copy_foreign(
         ctx,

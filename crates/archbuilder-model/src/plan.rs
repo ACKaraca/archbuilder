@@ -34,11 +34,12 @@ use arc_view::{
 use crate::cleanup::{Deps, Store, cached};
 use crate::element_type::{Function, Layers, TypeKind, type_of};
 use crate::insert::{Insert, Kind, Role};
+use crate::material::Library;
 use crate::phase::{Display, Phasing};
 use crate::types::{
-    AREA, CEILING, COMPONENT, DOOR, ELEVATOR, FAMILY_INSERT, FLOOR, LEVEL, MODEL_VIEW, PLAN_VIEW,
-    RAILING, RAMP, ROOF, ROOF_EXTRUSION, ROOM, SEPARATION, SHAFT, STAIR, STOREY, VERTICAL_OPENING,
-    WALL, WALL_OPENING, WINDOW,
+    AREA, CEILING, COMPONENT, DOOR, ELEVATOR, FAMILY_INSERT, FLOOR, LEVEL, MODEL_VIEW, PAD,
+    PLAN_VIEW, PROPERTY_LINE, RAILING, RAMP, ROOF, ROOF_EXTRUSION, ROOM, SEPARATION, SHAFT, STAIR,
+    STOREY, TERRAIN, VERTICAL_OPENING, WALL, WALL_OPENING, WINDOW,
 };
 use crate::view::{Category, Detail, PlanView};
 use crate::wall::Wall;
@@ -47,6 +48,8 @@ use crate::{cleanup, spatial};
 /// The sub-key of a symbol that stands for the area of its object: a click inside it picks the
 /// object. The loops of an area are `AREA_KEY + k`.
 pub const AREA_KEY: u32 = 0xFFFF_0000;
+/// The most lines one site element draws in plan.
+const MAX_SITE_LINES: usize = 20_000;
 /// The sub-key of the first tread line of a stair arriving from below.
 pub const TREAD_KEY: u32 = 1100;
 const CHORD: f64 = 0.01;
@@ -216,6 +219,8 @@ fn curve(points: &[[f64; 2]], closed: bool) -> Option<Curve2> {
     Polyline2::new(vertices, closed).ok().map(Curve2::Polyline)
 }
 
+mod services;
+
 // ----- the source -------------------------------------------------------------------------------
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -240,6 +245,8 @@ struct PlanSource<'a> {
     pass: Pass,
     /// The rooms of the storey, derived once for the whole pass.
     rooms: std::cell::OnceCell<Vec<crate::room::Entry>>,
+    /// The materials of the document, read once for the whole pass.
+    materials: std::cell::OnceCell<Arc<Library>>,
     /// The area scheme an area plan shows instead of rooms.
     scheme: Option<ObjectId>,
     /// The areas of that scheme on the storey, derived once.
@@ -251,6 +258,16 @@ struct PlanSource<'a> {
 }
 
 impl PlanSource<'_> {
+    /// The cut fill of a layer of `material`: the material's pattern, or the gray of its
+    /// function when there is no such material or it has no pattern.
+    fn layer_fill(&self, material: &str, function: Function, core: bool) -> CutFill {
+        self.materials
+            .get_or_init(|| Arc::new(Library::of(self.snapshot)))
+            .get(material)
+            .and_then(|m| m.cut_fill(self.scale))
+            .unwrap_or_else(|| fill_of(function, core))
+    }
+
     fn ids(&self) -> Vec<ObjectId> {
         let s = self.snapshot;
         let mut out: Vec<ObjectId> = Vec::new();
@@ -289,10 +306,30 @@ impl PlanSource<'_> {
         }
         out.extend(own(COMPONENT).iter().map(|o| o.id));
         out.extend(own(SEPARATION).iter().map(|o| o.id));
+        // The site is drawn under the lowest storey of each building.
+        if crate::topo::draws_site(s, self.storey) {
+            for key in [TERRAIN, PAD, PROPERTY_LINE] {
+                out.extend(spatial::objects(s, key).iter().map(|o| o.id));
+            }
+        }
         out.extend(own(STAIR).iter().map(|o| o.id));
         out.extend(own(RAMP).iter().map(|o| o.id));
         out.extend(own(RAILING).iter().map(|o| o.id));
         out.extend(own(ROOF_EXTRUSION).iter().map(|o| o.id));
+        for key in crate::structural::KINDS {
+            out.extend(own(key).iter().map(|o| o.id));
+        }
+        // Columns of the storeys below that reach past this level.
+        out.extend(
+            spatial::objects(s, crate::types::COLUMN)
+                .iter()
+                .filter(|o| o.header.owner != Some(self.storey))
+                .filter(|o| {
+                    crate::structural::body(s, o)
+                        .is_some_and(|b| crate::opening::passes_level(b.z, self.level))
+                })
+                .map(|o| o.id),
+        );
         if let Some(level) = self.level_id {
             out.extend(
                 spatial::objects(s, STAIR)
@@ -342,6 +379,7 @@ impl PlanSource<'_> {
                 })
                 .map(|o| o.id),
         );
+        self.service_ids(&mut out);
         out.truncate(MAX_OBJECTS);
         out
     }
@@ -455,7 +493,10 @@ impl PlanSource<'_> {
             let (fill, join) = if detail == Detail::Coarse {
                 (fill_of(Function::Structure, true), join_key("wall"))
             } else {
-                (fill_of(function, core), join_key(material))
+                (
+                    self.layer_fill(material, function, core),
+                    join_key(material),
+                )
             };
             out = out.with_part(
                 Part::new(piece.key, Geometry::Solid(piece.solid))
@@ -490,7 +531,11 @@ impl PlanSource<'_> {
                     {
                         out = out.with_part(
                             Part::new(u32::try_from(k).unwrap_or(0), Geometry::Solid(solid))
-                                .with_fill(Some(fill_of(layer.function, core)))
+                                .with_fill(Some(self.layer_fill(
+                                    &layer.material,
+                                    layer.function,
+                                    core,
+                                )))
                                 .with_join(Some(join_key(&layer.material))),
                         );
                     }
@@ -582,7 +627,7 @@ impl PlanSource<'_> {
             if let Ok(solid) = derived.boundary.solid(top, layer.thickness) {
                 out = out.with_part(
                     Part::new(u32::try_from(k).unwrap_or(0), Geometry::Solid(solid))
-                        .with_fill(Some(fill_of(layer.function, core)))
+                        .with_fill(Some(self.layer_fill(&layer.material, layer.function, core)))
                         .with_join(Some(join_key(&layer.material))),
                 );
             }
@@ -1013,12 +1058,15 @@ impl PlanSource<'_> {
             RAILING => self.railing_object(&object),
             SHAFT | VERTICAL_OPENING => self.opening_object(&object, &key),
             ELEVATOR => self.elevator_object(&object),
+            crate::types::RUN => self.run_object(&object, def.detail),
             SEPARATION => self.separation_object(&object),
+            TERRAIN | PAD | PROPERTY_LINE => self.site_object(&object, &key),
             COMPONENT => self.component_object(&object, def.detail),
             ROOM => self.room_object(id),
             AREA => self.area_object(id),
             MODEL_VIEW => self.marker_object(&object),
             PLAN_VIEW => self.callout_object(&object),
+            k if crate::structural::KINDS.contains(&k) => self.structural_object(&object),
             _ => None,
         }
     }
@@ -1030,6 +1078,101 @@ impl PlanSource<'_> {
         let corners = [a, [b[0], a[1]], b, [a[0], b[1]]];
         let symbol = Symbol::new(curve(&corners, true)?, VisibilityClass::Overhead, AREA_KEY);
         Some(SourceObject::new(MARKER_CATEGORY, styles(self.scale, self.tone)).with_symbol(symbol))
+    }
+
+    /// The plan symbol of a terrain (its outline and contour lines, every fifth heavier), a pad
+    /// (its boundary) or a property line (dash and dot).
+    fn site_object(&self, object: &Object, key: &str) -> Option<SourceObject> {
+        let mut out = SourceObject::new("site", styles(self.scale, self.tone));
+        let mut next = 0_u32;
+        let mut line = |out: &mut SourceObject, points: &[[f64; 2]], closed, v: f32, w: f64| {
+            if let Some(c) = curve(points, closed) {
+                let style = LineStyle::solid(gray(v * self.tone))
+                    .with_lineweight(Some(weight(w, self.scale)));
+                let mut symbol = Symbol::new(c, VisibilityClass::Visible, AREA_KEY + next);
+                symbol.style = Some(style);
+                out.symbols.push(symbol);
+                next += 1;
+            }
+        };
+        let corners = crate::topo::plan_points(key, object);
+        match key {
+            TERRAIN => {
+                let terrain = crate::topo::Terrain::from_values(&object.values)?;
+                let graded = crate::topo::graded(self.snapshot, object).ok()?;
+                line(&mut out, &corners, true, 0.6, 0.18);
+                for c in crate::topo::contours(&graded.pieces, terrain.interval)
+                    .iter()
+                    .take(MAX_SITE_LINES)
+                {
+                    #[expect(clippy::cast_possible_truncation, reason = "a bounded level number")]
+                    let level = (c.z / terrain.interval).round() as i64;
+                    let (v, w) = if level % 5 == 0 {
+                        (0.6, 0.25)
+                    } else {
+                        (0.45, 0.13)
+                    };
+                    line(&mut out, &c.ends, false, v, w);
+                }
+            }
+            PAD => line(&mut out, &corners, true, 0.7, 0.25),
+            _ => {
+                let (long, dot, gap) =
+                    (0.008 * self.scale, 0.001 * self.scale, 0.0015 * self.scale);
+                let mut left = MAX_SITE_LINES;
+                for w in corners.windows(2) {
+                    let (a, b) = (w[0], w[1]);
+                    let length = (b[0] - a[0]).hypot(b[1] - a[1]);
+                    let at = |t: f64| {
+                        let f = (t / length).min(1.0);
+                        [a[0] + (b[0] - a[0]) * f, a[1] + (b[1] - a[1]) * f]
+                    };
+                    let mut t = 0.0;
+                    while t < length && left > 0 {
+                        line(&mut out, &[at(t), at(t + long)], false, 0.85, 0.35);
+                        let d = t + long + gap;
+                        if d < length {
+                            line(&mut out, &[at(d), at(d + dot)], false, 0.85, 0.35);
+                        }
+                        t += long + dot + 2.0 * gap;
+                        left -= 1;
+                    }
+                }
+            }
+        }
+        Some(out)
+    }
+
+    /// A structural element: its solids, cut and projected like any body, its axis, and its
+    /// outline so that a click inside picks it.
+    fn structural_object(&self, object: &Object) -> Option<SourceObject> {
+        let body = crate::structural::body(self.snapshot, object)?;
+        let category = Category::of_key(&spatial::type_of(self.snapshot, object.id)?)?;
+        let tone = match body.section.class {
+            crate::profile::Material::Steel | crate::profile::Material::Aluminium => 0.45,
+            crate::profile::Material::Timber => 0.7,
+            crate::profile::Material::Concrete => 0.55,
+        };
+        let mut out = SourceObject::new(category.key(), styles(self.scale, self.tone));
+        for (k, solid) in body.solids.into_iter().enumerate() {
+            out = out.with_part(
+                Part::new(u32::try_from(k).unwrap_or(0), Geometry::Solid(solid))
+                    .with_fill(Some(CutFill::solid(gray(tone)))),
+            );
+        }
+        for (k, outline) in body.outlines.iter().enumerate().take(1) {
+            if let Some(c) = curve(outline, true) {
+                let key = AREA_KEY + u32::try_from(k).unwrap_or(0);
+                out = out.with_symbol(Symbol::new(c, VisibilityClass::Visible, key));
+            }
+        }
+        for (k, line) in body.lines.iter().enumerate() {
+            if let Some(c) = curve(line, false) {
+                let key = 40 + u32::try_from(k).unwrap_or(0);
+                out = out.with_symbol(Symbol::new(c, VisibilityClass::Overhead, key));
+            }
+        }
+        Some(out)
     }
 
     /// The marker of a section or elevation in plan: a section's line with a triangle at each end
@@ -1196,16 +1339,25 @@ fn deps(snapshot: &Snapshot, view: &Arc<Object>, pass: Pass) -> Deps {
             RAMP,
             RAILING,
             ROOF_EXTRUSION,
+            crate::types::COLUMN,
+            crate::types::BEAM,
+            crate::types::SECTION_TYPE,
             SHAFT,
             ELEVATOR,
             SEPARATION,
+            TERRAIN,
+            PAD,
+            PROPERTY_LINE,
             VERTICAL_OPENING,
             MODEL_VIEW,
+            crate::types::RUN,
+            crate::types::SYSTEM,
             crate::types::PHASE,
             crate::types::COMPONENT,
             crate::types::FAMILY,
             crate::types::FAMILY_TYPE,
             crate::types::VARIABLE,
+            crate::types::MATERIAL,
         ],
     };
     for key in keys {
@@ -1230,6 +1382,17 @@ fn faint() -> GraphicOverride {
     let mut o = GraphicOverride::default();
     o.halftone = Some(true);
     o
+}
+
+/// Hides the structural categories the settings of the view record `view` turn off.
+fn hide_structure(def: &mut ViewDef, view_type: &str, view: &Object) {
+    for category in Category::STRUCTURAL {
+        if category.hidden_by_setting(view_type, &view.values) {
+            def.overrides
+                .by_category
+                .insert(category.key().to_owned(), hide());
+        }
+    }
 }
 
 fn definition(
@@ -1318,6 +1481,7 @@ fn pass_result(
         let shown = crate::crop::effective(snapshot, view);
         crate::graphics::apply(snapshot, Some(&shown), || source.ids(), &mut def.overrides);
         phase_overrides(&mut def, &source.phased);
+        hide_structure(&mut def, crate::types::PLAN_VIEW, view);
         let mut result = build_or_report(view.id, &def, source, cancel);
         dash(&mut result, &source.phased);
         result
@@ -1359,6 +1523,7 @@ pub fn build(
         tone: 1.0,
         pass,
         rooms: std::cell::OnceCell::new(),
+        materials: std::cell::OnceCell::new(),
         scheme: crate::area::of_view(snapshot, view.id),
         areas: std::cell::OnceCell::new(),
         phased: BTreeMap::new(),
@@ -1438,6 +1603,7 @@ pub fn underlay(
         tone: 0.7,
         pass: Pass::Geometry,
         rooms: std::cell::OnceCell::new(),
+        materials: std::cell::OnceCell::new(),
         scheme: None,
         areas: std::cell::OnceCell::new(),
         phased: BTreeMap::new(),
@@ -1485,6 +1651,7 @@ struct VerticalSource<'a> {
     snapshot: &'a Snapshot,
     building: ObjectId,
     scale: f64,
+    materials: std::cell::OnceCell<Arc<Library>>,
     /// The elements the view's phase draws differently.
     phased: BTreeMap<ObjectId, Display>,
 }
@@ -1505,6 +1672,10 @@ impl VerticalSource<'_> {
             tone: 1.0,
             pass: Pass::Geometry,
             rooms: std::cell::OnceCell::new(),
+            materials: std::cell::OnceCell::from(Arc::clone(
+                self.materials
+                    .get_or_init(|| Arc::new(Library::of(self.snapshot))),
+            )),
             scheme: None,
             areas: std::cell::OnceCell::new(),
             phased: BTreeMap::new(),
@@ -1538,14 +1709,44 @@ impl ViewSource for VerticalSource<'_> {
     }
 
     fn object(&self, id: ObjectId, def: &ViewDef) -> Result<Option<SourceObject>> {
+        // The terrain stands on no storey: a section cuts its solid.
+        if spatial::type_of(self.snapshot, id).as_deref() == Some(TERRAIN) {
+            return Ok(spatial::get(self.snapshot, id)
+                .and_then(|o| crate::topo::solid(self.snapshot, &o).ok())
+                .map(|solid| {
+                    let earth = SourceObject::new("site", styles(self.scale, 1.0)).with_part(
+                        Part::new(0, Geometry::Solid(solid))
+                            .with_fill(Some(CutFill::solid(Color::new(0.45, 0.38, 0.3, 1.0)))),
+                    );
+                    apart(earth, self.phased.get(&id))
+                }));
+        }
         let Some(source) = storey_of_element(self.snapshot, id).and_then(|s| self.storey_source(s))
         else {
             return Ok(None);
         };
-        Ok(source.made(id, def).and_then(|mut o| {
-            o.symbols.clear();
-            (!o.parts.is_empty()).then(|| apart(o, self.phased.get(&id)))
-        }))
+        // Seen from the side, a door or window is its frame and leaf at every level of detail but
+        // the coarse one; without them the opening shows the room behind it.
+        let fine = (def.detail == DetailLevel::Medium
+            && matches!(
+                spatial::type_of(self.snapshot, id).as_deref(),
+                Some(DOOR | WINDOW)
+            ))
+        .then(|| {
+            let mut fine = def.clone();
+            fine.detail = DetailLevel::Fine;
+            fine
+        });
+        Ok(source
+            .made(id, fine.as_ref().unwrap_or(def))
+            .and_then(|mut o| {
+                o.symbols.clear();
+                o.styles = vertical_styles(self.scale);
+                if spatial::type_of(self.snapshot, id).as_deref() == Some(WALL) {
+                    lap(&mut o.parts);
+                }
+                (!o.parts.is_empty()).then(|| apart(o, self.phased.get(&id)))
+            }))
     }
 }
 
@@ -1616,6 +1817,7 @@ pub fn build_vertical(
         snapshot,
         building,
         scale: settings.scale,
+        materials: std::cell::OnceCell::new(),
         phased: BTreeMap::new(),
     };
     source.phased = phased(snapshot, view, source.ids());
@@ -1645,9 +1847,11 @@ pub fn build_vertical(
                         &mut def.overrides,
                     );
                     phase_overrides(&mut def, &source.phased);
+                    hide_structure(&mut def, MODEL_VIEW, view);
                     let mut result = build_view(&def, &source, &Tolerance::DEFAULT, cancel)
                         .unwrap_or_else(|error| failed(view.id, error));
                     dash(&mut result, &source.phased);
+                    without_seams(snapshot, &settings, &mut result);
                     result
                 }
                 Err(error) => failed(view.id, error),
@@ -1659,6 +1863,205 @@ pub fn build_vertical(
         return None;
     }
     Some(stored)
+}
+
+/// The line styles of a section or elevation: what is cut is heavy and what is seen beyond it a
+/// full dark line, so the building stands out from its datums, which are lighter than both.
+fn vertical_styles(scale: f64) -> ClassStyles {
+    let line = |v: f32, w: f64| LineStyle::solid(gray(v)).with_lineweight(Some(weight(w, scale)));
+    ClassStyles::default()
+        .with(VisibilityClass::Cut, Some(line(1.0, 0.5)))
+        .with(VisibilityClass::Beyond, Some(line(1.0, 0.25)))
+        .with(VisibilityClass::Overhead, Some(line(0.6, 0.18)))
+        .with(VisibilityClass::Visible, Some(line(1.0, 0.25)))
+}
+
+/// How far the solids of a wall reach over each other in a section or elevation, in meters.
+const LAP: f64 = 1.0e-4;
+
+/// Lets the solids of a wall, which meet at the sill and the head of its openings, reach over each
+/// other by a tenth of a millimeter: through the joint of two that only touch, a line lying behind
+/// at the same height would show.
+fn lap(parts: &mut [Part]) {
+    let span = |part: &Part| match &part.geometry {
+        Geometry::Solid(solid) => {
+            let b = solid.bounding_box();
+            Some((b.min().z, b.max().z))
+        }
+        _ => None,
+    };
+    let (low, high) = parts
+        .iter()
+        .filter_map(span)
+        .fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), (a, b)| {
+            (lo.min(a), hi.max(b))
+        });
+    for part in parts {
+        let Some((a, b)) = span(part) else { continue };
+        let from = if a > low + LAP { a - LAP } else { a };
+        let to = if b < high - LAP { b + LAP } else { b };
+        if b - a <= LAP || (from >= a && to <= b) {
+            continue;
+        }
+        let k = (to - from) / (b - a);
+        let stretch =
+            arc_base::math::Transform3::from_matrix_unchecked(arc_base::math::Matrix4::new(
+                1.0,
+                0.0,
+                0.0,
+                0.0, //
+                0.0,
+                1.0,
+                0.0,
+                0.0, //
+                0.0,
+                0.0,
+                k,
+                from - a * k, //
+                0.0,
+                0.0,
+                0.0,
+                1.0,
+            ));
+        if let Geometry::Solid(solid) = &mut part.geometry
+            && let Ok(longer) = solid.transformed(&stretch, &Tolerance::DEFAULT, &Limits::DEFAULT)
+        {
+            *solid = longer;
+        }
+    }
+}
+
+/// Takes away the lines where the bands of heights a wall is built in meet: its solids part at the
+/// sill and the head of every opening, and such a line belongs to the drawing only along the
+/// opening itself.
+fn without_seams(
+    snapshot: &Snapshot,
+    settings: &crate::model_view::ModelView,
+    result: &mut ViewResult,
+) {
+    use arc_draft::display::Shape;
+    const NEAR: f64 = 1.0e-6;
+    let (Some((a, b)), width) = (settings.line, settings.width()) else {
+        return;
+    };
+    if width <= 0.0 {
+        return;
+    }
+    let along = [(b[0] - a[0]) / width, (b[1] - a[1]) / width];
+    // For each wall the elevations of its seams, each with the spans its openings keep.
+    let mut walls: BTreeMap<ObjectId, Vec<(f64, Vec<(f64, f64)>)>> = BTreeMap::new();
+    let mut seams = |id: ObjectId| {
+        walls
+            .entry(id)
+            .or_insert_with(|| wall_seams(snapshot, id, a, along))
+            .clone()
+    };
+    let primitives = std::mem::take(&mut result.list.primitives);
+    let links = std::mem::take(&mut result.links);
+    for (primitive, link) in primitives.into_iter().zip(links) {
+        let level = match &primitive.shape {
+            Shape::Stroke { curve, .. } if link.class != VisibilityClass::Cut => {
+                let points = flatten(curve);
+                match points.as_slice() {
+                    [p, q] if (p[1] - q[1]).abs() < NEAR => {
+                        Some((p[1], p[0].min(q[0]), p[0].max(q[0])))
+                    }
+                    _ => None,
+                }
+            }
+            _ => None,
+        };
+        let kept = level.and_then(|(z, x0, x1)| {
+            seams(link.source)
+                .into_iter()
+                .find(|(at, _)| (at - z).abs() < 2.0 * LAP)
+                .map(|(_, spans)| {
+                    spans
+                        .into_iter()
+                        .map(|(from, to)| (from.max(x0), to.min(x1), z))
+                        .filter(|(from, to, _)| to - from > NEAR)
+                        .collect::<Vec<_>>()
+                })
+        });
+        let Some(spans) = kept else {
+            result.list.primitives.push(primitive);
+            result.links.push(link);
+            continue;
+        };
+        for (from, to, z) in spans {
+            if let Some(curve) = curve(&[[from, z], [to, z]], false) {
+                let mut piece = primitive.clone();
+                piece.shape = Shape::Stroke { curve, drawn: None };
+                result.list.primitives.push(piece);
+                result.links.push(link.clone());
+            }
+        }
+    }
+}
+
+/// The elevations at which the solids of the wall `id` part for its openings, each with the
+/// spans of those openings along the line from `a` in the direction `along`, joined where they
+/// overlap. Empty for anything else than a wall.
+fn wall_seams(
+    snapshot: &Snapshot,
+    id: ObjectId,
+    a: [f64; 2],
+    along: [f64; 2],
+) -> Vec<(f64, Vec<(f64, f64)>)> {
+    const NEAR: f64 = 1.0e-6;
+    let Some(object) = spatial::get(snapshot, id) else {
+        return Vec::new();
+    };
+    let (Some(wall), Some((base, height))) = (
+        crate::wall::Wall::of(snapshot, &object),
+        cleanup::wall_range(snapshot, &object),
+    ) else {
+        return Vec::new();
+    };
+    // The border of a stacked wall's segments is a line of its own.
+    let borders: Vec<f64> = cleanup::stack_ranges_of(snapshot, &object)
+        .into_iter()
+        .flat_map(|(from, to)| [from, to])
+        .collect();
+    let mut out: Vec<(f64, Vec<(f64, f64)>)> = Vec::new();
+    for insert in crate::insert::openings_of(snapshot, id) {
+        let (from, to) = insert.extent();
+        let (p, q) = (wall.point_at(from), wall.point_at(to));
+        let (dx, dy) = (q[0] - p[0], q[1] - p[1]);
+        let chord = dx.hypot(dy).max(1.0e-9);
+        // The corners of the opening on both faces, as the reveal is seen from an angle.
+        let half = wall.thickness;
+        let normal = [-dy / chord * half, dx / chord * half];
+        let seen = [p, q].into_iter().flat_map(|c| {
+            [-1.0, 1.0].map(|side| {
+                (c[0] + side * normal[0] - a[0]) * along[0]
+                    + (c[1] + side * normal[1] - a[1]) * along[1]
+            })
+        });
+        let (x0, x1) = seen.fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), x| {
+            (lo.min(x), hi.max(x))
+        });
+        for h in [insert.sill, insert.top()] {
+            if h < NEAR || h > height - NEAR || borders.iter().any(|b| (b - h).abs() < NEAR) {
+                continue;
+            }
+            match out.iter_mut().find(|(z, _)| (z - base - h).abs() < NEAR) {
+                Some((_, spans)) => spans.push((x0, x1)),
+                None => out.push((base + h, vec![(x0, x1)])),
+            }
+        }
+    }
+    for (_, spans) in &mut out {
+        spans.sort_by(|p, q| p.0.total_cmp(&q.0));
+        spans.dedup_by(|next, last| {
+            let joins = next.0 <= last.1;
+            if joins {
+                last.1 = last.1.max(next.1);
+            }
+            joins
+        });
+    }
+    out
 }
 
 fn failed(view: ObjectId, error: arc_base::Error) -> ViewResult {
@@ -1781,6 +2184,82 @@ pub fn hits(built: &Built, at: [f64; 2], aperture: f64) -> Hits {
     out
 }
 
+/// The objects a rubber band takes of a drawing: with `crossing` every object with a line that
+/// passes through the rectangle from `lo` to `hi`, else those whose lines all lie in it. `to` maps
+/// the coordinates of the drawing to those of the band. A fill joined from several objects says
+/// nothing of any one of them, so only the lines of an object's own count.
+#[must_use]
+pub fn in_band(
+    results: &[&ViewResult],
+    to: &dyn Fn([f64; 2]) -> [f64; 2],
+    (lo, hi): ([f64; 2], [f64; 2]),
+    crossing: bool,
+) -> Vec<ObjectId> {
+    use arc_draft::display::Shape;
+    let mut found: BTreeMap<ObjectId, bool> = BTreeMap::new();
+    for result in results {
+        for (p, link) in result.list.primitives.iter().zip(&result.links) {
+            if !link.joined.is_empty() {
+                continue;
+            }
+            let lines: Vec<Vec<[f64; 2]>> = match &p.shape {
+                Shape::Stroke { curve, .. } => vec![flatten(curve)],
+                Shape::Region(region) => cleanup::flatten_parts(region)
+                    .into_iter()
+                    .flat_map(|(outer, holes)| std::iter::once(outer).chain(holes))
+                    .map(|mut l| {
+                        l.extend(l.first().copied());
+                        l
+                    })
+                    .collect(),
+                _ => continue,
+            };
+            for line in lines.iter().filter(|l| !l.is_empty()) {
+                let line: Vec<[f64; 2]> = line.iter().map(|p| to(*p)).collect();
+                let taken = band_takes(&line, (lo, hi), crossing);
+                let entry = found.entry(link.source).or_insert(!crossing);
+                *entry = if crossing {
+                    *entry || taken
+                } else {
+                    *entry && taken
+                };
+            }
+        }
+    }
+    found
+        .into_iter()
+        .filter_map(|(id, taken)| taken.then_some(id))
+        .collect()
+}
+
+/// Whether a band from `lo` to `hi` takes a polyline: touches it when `crossing`, else holds it.
+#[must_use]
+pub fn band_takes(line: &[[f64; 2]], (lo, hi): ([f64; 2], [f64; 2]), crossing: bool) -> bool {
+    let holds = |p: &[f64; 2]| (0..2).all(|i| p[i] >= lo[i] && p[i] <= hi[i]);
+    if !crossing {
+        return line.iter().all(holds);
+    }
+    line.iter().any(holds)
+        || line.windows(2).any(|w| {
+            // The part of the segment within both slabs of the rectangle is not empty.
+            let (a, b) = (w[0], w[1]);
+            let (mut t0, mut t1) = (0.0_f64, 1.0_f64);
+            for i in 0..2 {
+                let d = b[i] - a[i];
+                if d.abs() < 1.0e-12 {
+                    if a[i] < lo[i] || a[i] > hi[i] {
+                        return false;
+                    }
+                } else {
+                    let (u, v) = ((lo[i] - a[i]) / d, (hi[i] - a[i]) / d);
+                    t0 = t0.max(u.min(v));
+                    t1 = t1.min(u.max(v));
+                }
+            }
+            t0 <= t1
+        })
+}
+
 /// The drawing of `view` with `filter` when it is already built from what the snapshot holds
 /// (nothing is built): what an interaction may use without waiting.
 #[must_use]
@@ -1831,6 +2310,7 @@ mod tests {
             tone: 1.0,
             pass: Pass::Geometry,
             rooms: std::cell::OnceCell::new(),
+            materials: std::cell::OnceCell::new(),
             scheme: None,
             areas: std::cell::OnceCell::new(),
             phased: BTreeMap::new(),

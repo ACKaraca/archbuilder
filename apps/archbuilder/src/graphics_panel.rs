@@ -545,7 +545,7 @@ fn parts(
     ui.label(say(localize, PARTS_HINT.message_id));
     ui.horizontal_wrapped(|ui| {
         let some = !elements.is_empty();
-        let mut button = |ui: &mut Ui, on: bool, label: &Message| {
+        let button = |ui: &mut Ui, on: bool, label: &Message| {
             ui.add_enabled(on, egui::Button::new(say(localize, label.message_id)))
                 .clicked()
         };

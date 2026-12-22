@@ -5,6 +5,18 @@
 pub mod codes {
     use arc_base::{Category, ErrorCode};
 
+    /// A terrain's points do not make a surface.
+    pub const TERRAIN_INVALID: ErrorCode = ErrorCode {
+        code: "ab.model.terrain_invalid",
+        category: Category::InvalidInput,
+        message_id: "ab-model-terrain-invalid",
+    };
+    /// A pad or property line boundary crosses itself or encloses nothing.
+    pub const BOUNDARY_INVALID: ErrorCode = ErrorCode {
+        code: "ab.model.boundary_invalid",
+        category: Category::InvalidInput,
+        message_id: "ab-model-boundary-invalid",
+    };
     /// A name is empty or only white space.
     pub const NAME_EMPTY: ErrorCode = ErrorCode {
         code: "ab.model.name_empty",
@@ -548,6 +560,18 @@ pub mod codes {
         code: "ab.model.elevator_invalid",
         category: Category::InvalidInput,
         message_id: "ab-model-elevator-invalid",
+    };
+    /// A section, column or beam has a size out of range, no section, or no height.
+    pub const STRUCTURE_INVALID: ErrorCode = ErrorCode {
+        code: "ab.model.structure_invalid",
+        category: Category::InvalidInput,
+        message_id: "ab-model-structure-invalid",
+    };
+    /// A run's sizes or path cannot be built, or its system does not carry its domain.
+    pub const RUN_INVALID: ErrorCode = ErrorCode {
+        code: "ab.model.run_invalid",
+        category: Category::InvalidInput,
+        message_id: "ab-model-run-invalid",
     };
     /// A room separation line is shorter than the least length.
     pub const SEPARATION_SHORT: ErrorCode = ErrorCode {

@@ -15,9 +15,9 @@ use arc_doc::{FieldPath, Header, Object, Snapshot, Value};
 use archbuilder_model::names;
 use archbuilder_model::spatial;
 use archbuilder_model::types::{
-    self, BUILDING, CEILING_TYPE, DOOR_TYPE, FAMILY_TYPE, FLOOR_TYPE, LEVEL, OBJECT_STYLE,
-    PLAN_VIEW, PROJECT, RAILING_TYPE, RAMP_TYPE, ROOF_TYPE, SITE, STOREY, VIEW_FILTER,
-    VIEW_TEMPLATE, WALL_TYPE, WINDOW_TYPE, project,
+    self, BUILDING, CEILING_TYPE, DOOR_TYPE, FAMILY_TYPE, FLOOR_TYPE, LEVEL, MATERIAL,
+    OBJECT_STYLE, PLAN_VIEW, PROJECT, RAILING_TYPE, RAMP_TYPE, ROOF_TYPE, SITE, STOREY,
+    VIEW_FILTER, VIEW_TEMPLATE, WALL_TYPE, WINDOW_TYPE, project,
 };
 use schemars::JsonSchema;
 use serde::Serialize;
@@ -151,7 +151,13 @@ pub fn from_template(
         .iter()
         .copied()
         .chain(TYPE_KINDS)
-        .chain([VIEW_FILTER, VIEW_TEMPLATE, OBJECT_STYLE, PLAN_VIEW])
+        .chain([
+            MATERIAL,
+            VIEW_FILTER,
+            VIEW_TEMPLATE,
+            OBJECT_STYLE,
+            PLAN_VIEW,
+        ])
         .collect();
     // What the document has goes first, the structure last (a storey refers to its level).
     let mut gone: Vec<ObjectId> = Vec::new();
@@ -391,7 +397,7 @@ pub fn transfer(
     let family_types = skipped_family_types(source, options);
     let mut skipped = family_types.len();
     items.extend(family_types);
-    for key in TYPE_KINDS {
+    for key in TYPE_KINDS.into_iter().chain([MATERIAL]) {
         let short = key.strip_prefix("archbuilder.").unwrap_or(key);
         if !options.kinds.is_empty() && !options.kinds.iter().any(|k| k == short) {
             continue;

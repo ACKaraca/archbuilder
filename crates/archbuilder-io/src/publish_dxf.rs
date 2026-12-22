@@ -12,7 +12,6 @@
 //! meters (`$INSUNITS` 6) in model space, with the line weights of a sheet.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::io::Write;
 use std::path::Path;
 
 use arc_base::{Cancel, Error, ObjectId, Result};
@@ -47,7 +46,7 @@ use crate::time::iso8601;
 /// The layer of an element category and its color (an index of the format's color table): the
 /// default layer mapping. A source that is no row of the table is on [`OTHER_LAYER`]; the sheet's
 /// border, title block and viewport titles (the `sheet` and `sheet_viewport` rows) share one layer.
-pub const LAYER_TABLE: [(&str, &str, i16); 11] = [
+pub const LAYER_TABLE: [(&str, &str, i16); 13] = [
     (WALL, "A-WALL", 7),
     (DOOR, "A-DOOR", 3),
     (WINDOW, "A-WINDOW", 4),
@@ -55,6 +54,8 @@ pub const LAYER_TABLE: [(&str, &str, i16); 11] = [
     (ROOF, "A-ROOF", 30),
     (STAIR, "A-STAIR", 6),
     (ROOM, "A-ROOM", 2),
+    (types::COLUMN, "S-COLS", 1),
+    (types::BEAM, "S-BEAM", 3),
     (GRID, "A-GRID", 5),
     (types::ANNOTATION, "A-ANNO", 1),
     (types::SHEET, "A-TITLE", 7),
@@ -996,10 +997,7 @@ fn publish_command(ctx: &mut Context<'_>, p: PublishDxfParams) -> Result<Publish
     };
     ctx.txn()?
         .create(types::PUBLICATION, id, header, record.values())?;
-    let mut out = ctx.create_write(path)?;
-    out.write_all(&published.bytes)
-        .and_then(|()| out.flush())
-        .map_err(|e| Error::new(arc_command::error::codes::PATH_IO).with_source(e))?;
+    archbuilder_commands::export_file::write(ctx, path, &published.bytes)?;
     Ok(PublishedDxfResult {
         file,
         bytes: u64::try_from(published.bytes.len()).unwrap_or(u64::MAX),

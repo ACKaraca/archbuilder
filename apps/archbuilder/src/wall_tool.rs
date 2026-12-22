@@ -317,17 +317,25 @@ impl Tool {
             preset,
         };
         let result = self.line.drive(&target(env, &localized), step, run);
+        if let Err(error) = result {
+            // A start that fails ends the chain.
+            self.chain = None;
+            return Err(error);
+        }
         self.follow(env, run, result)
     }
 
-    /// Takes what a line step led to: a wall that was placed continues the chain, a rejected
-    /// answer is kept as the pending error, a failed run ends the chain.
+    /// Takes what a line step led to: a wall that was placed continues the chain; a rejected
+    /// answer or a refused wall is kept as the pending error, and the prompt starts again from
+    /// the end of the last wall placed.
     fn follow(&mut self, env: &Env<'_>, run: Runner<'_>, result: Result<Submitted>) -> Result<()> {
         match result {
-            Err(error) => {
-                self.chain = None;
-                Err(error)
+            Err(error) if self.chain.is_some() => {
+                self.error = Some(error);
+                self.line.cancel();
+                self.next(env, run)
             }
+            Err(error) => Err(error),
             Ok(Submitted::Rejected { error, .. }) => {
                 self.error = Some(error);
                 Ok(())

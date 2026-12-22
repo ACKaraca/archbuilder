@@ -82,6 +82,22 @@ coded! {
         /// A profile family: closed or open 2D profiles used by edges, bands and mullions; it
         /// has no body of its own and is never placed.
         Profile = 11, "profile";
+        /// Supply and return air terminals.
+        AirTerminal = 12, "air_terminal";
+        /// Dampers and other duct accessories.
+        DuctAccessory = 13, "duct_accessory";
+        /// Valves and other pipe accessories.
+        PipeAccessory = 14, "pipe_accessory";
+        /// Sprinkler heads.
+        Sprinkler = 15, "sprinkler";
+        /// Sockets and other electrical fixtures.
+        ElectricalFixture = 16, "electrical_fixture";
+        /// Switches of lights.
+        LightingDevice = 17, "lighting_device";
+        /// Data and communication outlets.
+        DataDevice = 18, "data_device";
+        /// Fire alarm detectors and sounders.
+        FireAlarmDevice = 19, "fire_alarm_device";
     }
 }
 
@@ -386,6 +402,25 @@ pub struct TypeDef {
     pub values: BTreeMap<String, Stored>,
 }
 
+/// Where a run joins an instance: what it carries, which way, where and how large.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ConnectorDef {
+    /// The key, unique among the connectors.
+    pub key: String,
+    /// `duct`, `pipe` or `cable`.
+    pub domain: String,
+    /// `in`, `out` or `both`.
+    pub flow: String,
+    /// The direction out of the instance: `x+`, `x-`, `y+`, `y-`, `z+` or `z-`.
+    pub direction: String,
+    /// The position, lengths in the family's axes: literals or formulas.
+    pub at: [Stored; 3],
+    /// The diameter or width.
+    pub size: Stored,
+    /// The system class it belongs to (empty: any of its domain).
+    pub class: String,
+}
+
 /// A named reference plane perpendicular to `axis` at an offset from the origin plane.
 #[derive(Debug, Clone, PartialEq)]
 pub struct PlaneDef {
@@ -585,6 +620,8 @@ pub struct Definition {
     pub arrays: Vec<ArrayDef>,
     /// The nested uses.
     pub nested: Vec<NestedUse>,
+    /// Where runs join an instance.
+    pub connectors: Vec<ConnectorDef>,
     /// The test cases.
     pub tests: Vec<TestCase>,
 }

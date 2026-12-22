@@ -41,6 +41,12 @@ pub mod codes {
         category: Category::InvalidInput,
         message_id: "ab-cmd-annotation-tag-target",
     };
+    /// An export names a project file as its target.
+    pub const EXPORT_OVER_PROJECT: ErrorCode = ErrorCode {
+        code: "ab.cmd.export_over_project",
+        category: Category::Conflict,
+        message_id: "ab-cmd-export-over-project",
+    };
     /// A new project is made in a document that already has one.
     pub const NOT_EMPTY: ErrorCode = ErrorCode {
         code: "ab.cmd.document_not_empty",
@@ -64,6 +70,18 @@ pub mod codes {
         code: "ab.cmd.nothing_selected",
         category: Category::InvalidInput,
         message_id: "ab-cmd-nothing-selected",
+    };
+    /// No section of the project has the name, and it is not a designation.
+    pub const SECTION_UNKNOWN: ErrorCode = ErrorCode {
+        code: "ab.cmd.section_unknown",
+        category: Category::InvalidInput,
+        message_id: "ab-cmd-section-unknown",
+    };
+    /// No crossing of grid lines, or no free span, to place a member at.
+    pub const NO_GRID_CROSSING: ErrorCode = ErrorCode {
+        code: "ab.cmd.no_grid_crossing",
+        category: Category::InvalidInput,
+        message_id: "ab-cmd-no-grid-crossing",
     };
     /// A selection holds an element a group cannot take in (only walls with their openings,
     /// components and rooms are taken).
@@ -465,6 +483,12 @@ pub mod codes {
         category: Category::InvalidInput,
         message_id: "ab-cmd-phase-limit",
     };
+    /// A line of a point file is not `x, y, z`, or the file is too large.
+    pub const POINT_FILE: ErrorCode = ErrorCode {
+        code: "ab.cmd.point_file",
+        category: Category::InvalidInput,
+        message_id: "ab-cmd-point-file",
+    };
     /// The last plan view of a storey is deleted.
     pub const LAST_VIEW: ErrorCode = ErrorCode {
         code: "ab.cmd.last_view",
@@ -512,5 +536,23 @@ pub mod codes {
         code: "ab.cmd.schedule_cell_derived",
         category: Category::InvalidInput,
         message_id: "ab-cmd-schedule-cell-derived",
+    };
+    /// A material color is not written `#rrggbb`.
+    pub const MATERIAL_COLOR: ErrorCode = ErrorCode {
+        code: "ab.cmd.material_color",
+        category: Category::InvalidInput,
+        message_id: "ab-cmd-material-color",
+    };
+    /// A value of a material is out of its range or not one of its choices.
+    pub const MATERIAL_VALUE: ErrorCode = ErrorCode {
+        code: "ab.cmd.material_value",
+        category: Category::InvalidInput,
+        message_id: "ab-cmd-material-value",
+    };
+    /// A material that a type uses is deleted.
+    pub const MATERIAL_IN_USE: ErrorCode = ErrorCode {
+        code: "ab.cmd.material_in_use",
+        category: Category::Conflict,
+        message_id: "ab-cmd-material-in-use",
     };
 }

@@ -108,7 +108,7 @@ pub struct ModelView {
     /// The elements hidden in this view.
     pub hidden: Vec<ObjectId>,
     /// Which categories are drawn, in the order of [`Category::ALL`].
-    pub shown: [bool; 12],
+    pub shown: [bool; 15],
     /// The camera of a 3D view; `None` frames the whole model when it opens.
     pub camera: Option<Camera>,
     /// Whether the section box crops a 3D view.
@@ -160,7 +160,7 @@ impl ModelView {
             detail: Detail::Medium,
             style: VisualStyle::Shaded,
             hidden: Vec::new(),
-            shown: [true; 12],
+            shown: [true; 15],
             camera: None,
             section_box: false,
             corners: None,
@@ -244,7 +244,7 @@ impl ModelView {
         out.extend(
             Category::ALL
                 .iter()
-                .filter(|c| **c != Category::Component)
+                .filter(|c| **c < Category::Component)
                 .map(|c| Some(Value::Bool(self.shows(*c)))),
         );
         let camera = self.camera;
@@ -272,6 +272,15 @@ impl ModelView {
         out.push(self.bottom.map(length));
         out.push(self.top.map(length));
         out.push(Some(Value::Bool(self.shows(Category::Component))));
+        // The named settings, the template, the overrides and the filters are not part of these
+        // values: writers leave them as they are.
+        out.extend([None, None, None, None]);
+        out.extend(
+            Category::ALL
+                .iter()
+                .filter(|c| **c > Category::Component)
+                .map(|c| Some(Value::Bool(self.shows(*c)))),
+        );
         out
     }
 
@@ -474,11 +483,11 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_components_flag_is_written_last_and_an_older_view_shows_components() {
+    fn flags_added_later_are_written_after_the_top_and_an_older_view_shows_them() {
         let mut view = ModelView::new("3D 1", ViewKind::ThreeD);
-        view.shown[Category::ALL.len() - 1] = false;
+        view.shown[Category::Component as usize] = false;
         let values = view.values();
-        assert_eq!(values.len(), crate::types::model_view::SHOW_COMPONENTS + 1);
+        assert_eq!(values.len(), crate::types::model_view::SHOW_ELECTRICAL + 1);
         assert_eq!(
             values[crate::types::model_view::SHOW_COMPONENTS],
             Some(Value::Bool(false))

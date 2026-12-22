@@ -16,7 +16,6 @@
 //!
 //! One bookmark per sheet is written through `WriteOptions::outline`.
 
-use std::io::Write;
 use std::path::Path;
 
 use arc_base::math::{Matrix3, Point2, Transform2};
@@ -48,10 +47,7 @@ use crate::error::codes;
 use crate::time::iso8601;
 
 pub use archbuilder_model::sheet_layout::BORDER;
-/// The width of the title block, in millimeters (less on a narrow sheet).
-pub(crate) const BLOCK_WIDTH: f64 = 180.0;
-/// The height of the title block, in millimeters.
-pub(crate) const BLOCK_HEIGHT: f64 = 36.0;
+pub(crate) use archbuilder_model::sheet_layout::{BLOCK_HEIGHT, BLOCK_WIDTH};
 
 /// The options of [`publish_pdf`].
 #[derive(Debug, Clone)]
@@ -1163,11 +1159,7 @@ fn publish_command(ctx: &mut Context<'_>, p: PublishParams) -> Result<PublishedP
     };
     ctx.txn()?
         .create(types::PUBLICATION, id, header, record.values())?;
-    let mut target = ctx.create_write(path)?;
-    target
-        .write_all(&published.bytes)
-        .and_then(|()| target.flush())
-        .map_err(|e| Error::new(arc_command::error::codes::PATH_IO).with_source(e))?;
+    archbuilder_commands::export_file::write(ctx, path, &published.bytes)?;
     Ok(PublishedPdf {
         file,
         bytes: u64::try_from(published.bytes.len()).unwrap_or(u64::MAX),
