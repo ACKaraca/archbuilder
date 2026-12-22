@@ -23,7 +23,7 @@ use arc_app::shell::{Action, Panel, PanelContext};
 use arc_base::error::Value;
 use arc_base::{Cancel, Error, ObjectId, Result};
 use arc_command::Registry;
-use arc_doc::Snapshot;
+use arc_doc::{Document, Snapshot};
 use arc_ui::egui::{self, Align, ComboBox, Key, Modifiers, RichText, ScrollArea, TextEdit, Ui};
 use arc_ui::quantity::error_text;
 use arc_ui::{Intent, Localize};
@@ -106,6 +106,9 @@ const CANCELLED: Message = Message {
 };
 const APPLIED: Message = Message {
     message_id: "ab-assist-applied",
+};
+const UNDONE: Message = Message {
+    message_id: "ab-assist-undone",
 };
 const DISCARDED: Message = Message {
     message_id: "ab-assist-discarded",
@@ -439,7 +442,7 @@ fn step_text(
         "edit_stairs" => &STEP_STAIRS,
         "extend_building" => &STEP_OUTLINE,
         "furnish_rooms" => &STEP_FURNISH,
-        "take_back" => &STEP_TAKE_BACK,
+        "take_back" | "undo_applied" => &STEP_TAKE_BACK,
         "check" => &STEP_CHECK,
         "finish" => &STEP_FINISH,
         _ => &STEP_OTHER,
@@ -590,6 +593,7 @@ impl Ask {
 /// The warnings and defects the changes of `done` would add to `base`.
 fn new_problems(base: &Snapshot, done: &Result<Outcome>) -> Vec<Error> {
     let Ok(outcome) = done else { return Vec::new() };
+    let base = outcome.undone.as_ref().map_or(base, |u| &u.base);
     let new = outcome.findings.as_ref().and_then(|f| f["new"].as_i64());
     let (Some(after), Some(1..)) = (&outcome.preview, new) else {
         return Vec::new();
@@ -694,7 +698,7 @@ impl Talk {
     }
 
     /// Takes in what the job sent.
-    fn listen(&mut self, localize: &dyn Localize, registry: &Registry, snapshot: &Snapshot) {
+    fn listen(&mut self, localize: &dyn Localize, registry: &Registry, document: &Document) {
         let Some(job) = &mut self.job else { return };
         loop {
             match job.news.try_recv() {
@@ -712,7 +716,13 @@ impl Talk {
                         line.text.push_str("\n\n");
                     }
                     job.steps.push(Step {
-                        text: step_text(&name, &input, registry, Some(snapshot), localize),
+                        text: step_text(
+                            &name,
+                            &input,
+                            registry,
+                            Some(&document.snapshot()),
+                            localize,
+                        ),
                         ok: None,
                     });
                 }
@@ -746,7 +756,16 @@ impl Talk {
                     let steps = std::mem::take(&mut job.steps);
                     self.job = None;
                     let problems = counted(problems.iter().map(|e| error_text(e, localize)));
-                    self.done(*done, snapshot, steps, problems, localize);
+                    let mut done = *done;
+                    let undone = done.as_mut().map_or(Ok(0), |outcome| {
+                        self.conversation.take_back(document, outcome)
+                    });
+                    self.done(done, &document.snapshot(), steps, problems, localize);
+                    match undone {
+                        Ok(0) => {}
+                        Ok(n) => self.note(say(localize, &UNDONE, &[("count", count(n))])),
+                        Err(error) => self.note(error_line(&error, localize)),
+                    }
                     return;
                 }
                 Err(TryRecvError::Empty) => return,
@@ -765,9 +784,16 @@ impl Talk {
     fn settle(&mut self, verdict: &Verdict, cx: &PanelContext<'_>) {
         let Some(review) = &self.review else { return };
         let (line, note, entry) = verdict.tell(review, cx, cx.localize);
+        let applied = review.chosen();
         self.note(line);
         if let Some(note) = note {
-            self.conversation.note(note);
+            match (verdict, applied) {
+                (Verdict::Applied(Ok(applied)), Some(proposal)) => {
+                    let step = applied.undo.as_ref();
+                    self.conversation.applied(&proposal, step, &note);
+                }
+                _ => self.conversation.note(note),
+            }
         }
         if let (Some(entry), Some((path, _)), false) =
             (&entry, settings::log(cx.app), self.conversation.is_empty())
@@ -1027,6 +1053,7 @@ impl AssistPanel {
         let language = cx.language.to_owned();
         let talk = self.talk(tab);
         talk.push(Line::new(Who::Person, text.clone()));
+        talk.conversation.look_at(document);
         talk.job = Some(if let (Route::Model, Some(config)) = (to, config) {
             let earlier = talk.hold_proposal();
             let ask = Ask {
@@ -1416,7 +1443,7 @@ impl Panel for AssistPanel {
         for (tab, talk) in &mut self.talks {
             let Ok(open) = cx.app.tab(*tab) else { continue };
             talk.keep(&data, open.path(), localize);
-            talk.listen(localize, registry, &open.document().snapshot());
+            talk.listen(localize, registry, open.document());
             let review = talk.review.as_mut();
             if let Some(verdict) = review.and_then(|r| r.advance(ui, cx, *tab)) {
                 talk.settle(&verdict, cx);
@@ -1519,5 +1546,73 @@ mod tests {
                 assert!(!done.answer.is_empty(), "{text}");
             }
         }
+    }
+
+    #[test]
+    fn a_sentence_takes_the_applied_change_back_in_the_document() {
+        use arc_command::{Permission, Session, Surface};
+        use archbuilder_assist::agent::{ApplyOptions, apply};
+
+        let registry = archbuilder_commands::registry().unwrap();
+        let document = arc_doc::Document::open(
+            Snapshot::empty(Arc::new(archbuilder_commands::types().unwrap())),
+            Arc::new(arc_doc::graph::Evaluators::new()),
+            arc_doc::DocumentConfig::default(),
+        )
+        .unwrap();
+        archbuilder_commands::install(&document);
+        let localizer = crate::localizer(&["tr-TR".to_owned()]).unwrap();
+        let brief = brief_from_text("120 m² house", "en");
+        let made = from_brief(
+            &registry,
+            &document.snapshot(),
+            &brief,
+            "en",
+            1,
+            &Cancel::new(),
+            None,
+        );
+        let proposal = made.unwrap().proposal.unwrap();
+        let session = Session::new(Surface::Ui, [Permission::Read, Permission::Edit]);
+        let options = ApplyOptions {
+            group: "assist",
+            only: None,
+            review_set: None,
+            cancel: Cancel::new(),
+        };
+        let applied = apply(&registry, &document, &session, &proposal, &options).unwrap();
+        let mut talk = Talk::default();
+        talk.conversation
+            .applied(&proposal, applied.undo.as_ref(), "applied");
+        talk.conversation.look_at(&document);
+
+        let (snapshot, mut conversation) = (document.snapshot(), talk.conversation.clone());
+        assert!(!spatial::objects(&snapshot, types::WALL).is_empty());
+        talk.job = Some(Job::start(move |send, cancel| {
+            let registry = archbuilder_commands::registry().unwrap();
+            let task = Task {
+                text: "geri al, eskisi daha iyiydi",
+                snapshot: &snapshot,
+                selection: &[],
+                reach: Reach::default(),
+                language: "tr",
+                seed: 2,
+                earlier: None,
+            };
+            let done = edit_without_model(&registry, &mut conversation, &task, cancel, &mut |_| {});
+            let done = Box::new(done.map(Option::unwrap));
+            let _ = send.send(News::Done(done, Some(Box::new(conversation)), Vec::new()));
+        }));
+        while talk.job.is_some() {
+            talk.listen(&localizer, &registry, &document);
+            std::thread::yield_now();
+        }
+        assert!(spatial::objects(&document.snapshot(), types::WALL).is_empty());
+        assert!(talk.review.is_none());
+        let said: Vec<&str> = talk.lines.iter().map(|l| l.text.as_str()).collect();
+        assert!(
+            said.last().is_some_and(|l| l.contains("Yinele")),
+            "{said:?}"
+        );
     }
 }

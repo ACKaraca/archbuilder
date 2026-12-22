@@ -8,6 +8,7 @@
 pub mod codes;
 pub mod design;
 mod edit;
+mod history;
 pub mod log;
 pub mod offline;
 pub mod policy;
@@ -28,6 +29,8 @@ use serde_json::Value;
 
 use crate::provider::{Message, Provider, Reply, Request, Stop, ToolResult, Usage};
 use design::Design;
+use history::History;
+pub use history::{UndoStep, Undone};
 use policy::Known;
 use tools::{Citation, MAX_ANSWER, Toolbox, problems};
 use work::Workspace;
@@ -115,6 +118,8 @@ pub struct Conversation {
     notes: Vec<String>,
     /// What the answers without a model need of the ones before.
     offline: offline::Memory,
+    /// Its applied proposals.
+    history: History,
     /// What the last run used and sent, also when it failed.
     pub last: Trace,
 }
@@ -169,6 +174,9 @@ pub struct Outcome {
     /// The document as it would be with every change.
     #[serde(skip)]
     pub preview: Option<Snapshot>,
+    /// The applied proposals the run took back; [`Conversation::take_back`] does it in the
+    /// document.
+    pub undone: Option<Undone>,
     /// Why the run ended early.
     pub stopped: Option<Stopped>,
     /// What it took.
@@ -185,6 +193,7 @@ impl Outcome {
             findings: None,
             design: None,
             preview: None,
+            undone: None,
             stopped: None,
             trace: Trace::default(),
         }
@@ -267,11 +276,12 @@ impl Agent<'_> {
                 cancel,
             )
         };
-        let (toolbox, kept) = match tools(task.earlier) {
+        let (mut toolbox, kept) = match tools(task.earlier) {
             // The document changed since the proposal was made: the run starts without it.
             Err(_) if task.earlier.is_some() && !cancel.is_cancelled() => (tools(None)?, false),
             made => (made?, true),
         };
+        toolbox.applied = conversation.history.clone();
         let opening = opening(conversation, task, kept);
         let sent_bytes = opening.len() + PROMPT.len();
         let mut messages = conversation.messages.clone();
@@ -366,6 +376,8 @@ fn toolbox<'a>(
         steps,
         finished: None,
         across_dwellings: false,
+        applied: History::default(),
+        undone: 0,
     })
 }
 
@@ -578,6 +590,10 @@ impl Run<'_, '_> {
 
     fn finish(mut self) -> Outcome {
         self.outcome.proposal = self.toolbox.workspace.proposal(self.toolbox.language);
+        self.outcome.undone = (self.toolbox.undone > 0).then(|| Undone {
+            steps: self.toolbox.undone,
+            base: self.toolbox.workspace.base().clone(),
+        });
         if self.outcome.proposal.is_some() {
             self.outcome.design = self.toolbox.design.take();
             self.outcome.preview = Some(self.toolbox.workspace.snapshot());

@@ -235,6 +235,11 @@ Tags and dimensions that lost what they show through a change of the run go with
 still open can be given to the next request: its commands run again first, with the same new
 identifiers, so the next proposal holds both and stays one undo step.
 
+What was applied is taken back with the tool `undo_applied` (`agent/history`). The run puts its
+working copy to the state before and goes on from there; the document follows with its ordinary undo
+when the run ends, and only when the undo stack has nothing else on top. Changes a person made since
+are named instead.
+
 Without a model a deterministic reader takes the place of the loop (`agent/offline`). A word table for
 each language gives every word its meaning, a small grammar cuts the sentence into requests with an
 action, a target and sizes, and each request becomes calls of the same tools on the same private copy.

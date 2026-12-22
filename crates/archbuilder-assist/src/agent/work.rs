@@ -8,7 +8,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
-use arc_base::{Cancel, Error, ObjectId, Result};
+use arc_base::{Cancel, Error, ObjectId, Result, TransactionId};
 use arc_command::{Invocation, Invoker, Permission, Registry, Session, Surface};
 use arc_doc::compare::{ChangeKind, compare};
 use arc_doc::{Document, Snapshot};
@@ -19,6 +19,7 @@ use serde::Serialize;
 use serde_json::{Value, json};
 
 use super::codes;
+use super::history::UndoStep;
 use super::query::kind_of;
 use crate::run::private_copy;
 
@@ -274,6 +275,14 @@ impl Workspace {
         Ok(())
     }
 
+    /// Starts from another state of the document, without the calls so far.
+    pub(super) fn go_to(&mut self, base: &Snapshot) -> Result<()> {
+        self.copy = Arc::new(private_copy(base)?);
+        self.base = base.clone();
+        self.calls.clear();
+        Ok(())
+    }
+
     /// Takes the last call back. False when there is none, or when it made the starting content.
     ///
     /// # Errors
@@ -444,7 +453,7 @@ pub struct ApplyOptions<'a> {
 }
 
 /// What was applied.
-#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize)]
+#[derive(Debug, Clone, Serialize)]
 pub struct Applied {
     /// The number of commands.
     pub items: usize,
@@ -452,6 +461,9 @@ pub struct Applied {
     pub revision: u64,
     /// The new and changed elements.
     pub elements: Vec<ObjectId>,
+    /// Its undo step; `None` when it left no step.
+    #[serde(skip)]
+    pub undo: Option<UndoStep>,
 }
 
 /// Runs a proposal on the document it was made for, as one undo step. When a command fails, the
@@ -484,6 +496,8 @@ pub struct Applying {
     done: usize,
     /// The revision after the last command.
     revision: u64,
+    /// The document before the undo step, and the step before it.
+    before: Option<(Snapshot, Option<TransactionId>)>,
     grouped: bool,
     group: String,
     review_set: Option<String>,
@@ -522,6 +536,7 @@ impl Applying {
             calls,
             done: 0,
             revision,
+            before: None,
             grouped: false,
             group: options.group.to_owned(),
             review_set: options.review_set.map(str::to_owned),
@@ -556,6 +571,7 @@ impl Applying {
             return Err(Error::new(codes::STALE));
         }
         if !self.grouped && self.done >= self.initial {
+            self.before = Some((document.snapshot(), last_step(document)));
             document.begin_group(self.group.as_str()).wait()?;
             self.grouped = true;
         }
@@ -572,6 +588,10 @@ impl Applying {
             Ok(Some(mut applied)) => {
                 document.end_group().wait()?;
                 applied.revision = document.snapshot().revision();
+                applied.undo = self.before.take().and_then(|(before, old)| {
+                    let last = last_step(document).filter(|last| Some(*last) != old)?;
+                    Some(UndoStep { before, last })
+                });
                 Ok(Some(applied))
             }
             Err(error) => {
@@ -614,8 +634,13 @@ impl Applying {
             items: self.calls.len(),
             revision: self.revision,
             elements,
+            undo: None,
         })
     }
+}
+
+fn last_step(document: &Document) -> Option<TransactionId> {
+    document.undo_step_list(1).first().map(|s| s.last)
 }
 
 /// The building elements the calls made or changed and did not delete again.
