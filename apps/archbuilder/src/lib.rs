@@ -840,6 +840,7 @@ fn menu() -> Result<Menu> {
                 items: [
                     archbuilder_io::command::EXPORT_IFC,
                     archbuilder_io::command::EXPORT_MESH,
+                    archbuilder_io::publish::PUBLISH_PDF,
                     archbuilder_io::publish_dxf::PUBLISH_DXF,
                     archbuilder_io::command::EXPORT_SHORTCUTS,
                 ]

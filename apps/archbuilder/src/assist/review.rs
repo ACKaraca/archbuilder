@@ -184,9 +184,10 @@ impl Review {
             {
                 let applied = self.apply(cx, tab, proposal, whole);
                 if applied.is_ok() {
-                    cx.actions.push(Action::Start(Intent::new(
-                        crate::shortcuts::ui::ZOOM_EXTENTS,
-                    )));
+                    cx.actions
+                        .push(Action::Line(arc_ui::LineAction::Invoke(Intent::new(
+                            crate::shortcuts::ui::ZOOM_EXTENTS,
+                        ))));
                 }
                 verdict = Some(Verdict::Applied(applied));
             }
@@ -245,9 +246,9 @@ impl Review {
             );
             if ui.button(label).clicked() {
                 let ids: Vec<String> = citation.objects.iter().map(ToString::to_string).collect();
-                cx.actions.push(Action::Start(
+                cx.actions.push(Action::Line(arc_ui::LineAction::Invoke(
                     Intent::new(crate::shortcuts::ui::ZOOM_TO).with("objects", ids),
-                ));
+                )));
             }
         }
     }

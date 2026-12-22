@@ -64,25 +64,26 @@ const MAX_TABS: usize = 256;
 
 /// How many objects each tab has selected and the name of its working storey, as the controller
 /// of the tab last saw them (the probes of the shell get no selection).
-static SEEN: Mutex<BTreeMap<TabId, (usize, Option<String>)>> = Mutex::new(BTreeMap::new());
+static SEEN: Mutex<BTreeMap<TabId, (usize, bool, Option<String>)>> = Mutex::new(BTreeMap::new());
 
-/// Records what `tab` has selected and which storey it works on, for the contextual tab and the
-/// status text.
-pub fn publish(tab: TabId, selected: usize, storey: Option<String>) {
+/// Records what `tab` has selected, whether an element is in it, and which storey the tab works
+/// on, for the contextual tab and the status text.
+pub fn publish(tab: TabId, selected: usize, element: bool, storey: Option<String>) {
     let mut seen = SEEN.lock().unwrap_or_else(PoisonError::into_inner);
     if seen.len() >= MAX_TABS && !seen.contains_key(&tab) {
         seen.clear();
     }
-    seen.insert(tab, (selected, storey));
+    seen.insert(tab, (selected, element, storey));
 }
 
-/// The number of objects `tab` has selected.
+/// Whether `tab` has an element selected: something the tools of the Selection tab work on, not
+/// only a storey, a view or another record of the project's structure.
 #[must_use]
-pub fn selected(tab: TabId) -> usize {
+pub fn element_selected(tab: TabId) -> bool {
     SEEN.lock()
         .unwrap_or_else(PoisonError::into_inner)
         .get(&tab)
-        .map_or(0, |(n, _)| *n)
+        .is_some_and(|(_, element, _)| *element)
 }
 
 /// An icon button with a label, an optional tooltip and the line it submits.
@@ -241,7 +242,7 @@ pub fn command_tabs() -> Vec<CommandTab> {
                             }),
                             archbuilder_commands::curtain::CURTAIN_WALL,
                             "curtain-wall",
-                            ButtonSize::Large,
+                            ButtonSize::Small,
                         ),
                         icon_button(
                             Message {
@@ -280,22 +281,6 @@ pub fn command_tabs() -> Vec<CommandTab> {
                 ),
                 group(
                     Message {
-                        message_id: "ab-group-components",
-                    },
-                    vec![icon_button(
-                        Message {
-                            message_id: "ab-tool-component",
-                        },
-                        Some(Message {
-                            message_id: "ab-tool-component-hint",
-                        }),
-                        archbuilder_commands::family_project::COMPONENT_PLACE,
-                        "component",
-                        ButtonSize::Large,
-                    )],
-                ),
-                group(
-                    Message {
                         message_id: "ab-group-floors-roofs",
                     },
                     vec![
@@ -330,7 +315,7 @@ pub fn command_tabs() -> Vec<CommandTab> {
                             }),
                             archbuilder_commands::ceiling::CEILING_CREATE,
                             "ceiling",
-                            ButtonSize::Large,
+                            ButtonSize::Small,
                         ),
                         icon_button(
                             Message {
@@ -385,68 +370,6 @@ pub fn command_tabs() -> Vec<CommandTab> {
                             }),
                             archbuilder_commands::roof_parts::ROOF_EDGE_CREATE,
                             "roof-edge",
-                            ButtonSize::Small,
-                        ),
-                    ],
-                ),
-                group(
-                    Message {
-                        message_id: "ab-group-openings",
-                    },
-                    vec![
-                        icon_button(
-                            Message {
-                                message_id: "ab-tool-opening",
-                            },
-                            Some(Message {
-                                message_id: "ab-tool-opening-hint",
-                            }),
-                            archbuilder_commands::insert::OPENING_PLACE,
-                            "opening-wall",
-                            ButtonSize::Small,
-                        ),
-                        icon_button(
-                            Message {
-                                message_id: "ab-tool-shaft",
-                            },
-                            Some(Message {
-                                message_id: "ab-tool-shaft-hint",
-                            }),
-                            archbuilder_commands::opening::SHAFT_CREATE,
-                            "opening-shaft",
-                            ButtonSize::Small,
-                        ),
-                        icon_button(
-                            Message {
-                                message_id: "ab-tool-cut",
-                            },
-                            Some(Message {
-                                message_id: "ab-tool-cut-hint",
-                            }),
-                            archbuilder_commands::opening::VERTICAL_OPENING_CREATE,
-                            "opening-vertical",
-                            ButtonSize::Small,
-                        ),
-                        icon_button(
-                            Message {
-                                message_id: "ab-tool-dormer",
-                            },
-                            Some(Message {
-                                message_id: "ab-tool-dormer-hint",
-                            }),
-                            archbuilder_commands::opening::DORMER_OPENING_CREATE,
-                            "opening-dormer",
-                            ButtonSize::Small,
-                        ),
-                        icon_button(
-                            Message {
-                                message_id: "ab-tool-rehost",
-                            },
-                            Some(Message {
-                                message_id: "ab-tool-rehost-hint",
-                            }),
-                            archbuilder_commands::insert::INSERT_REHOST,
-                            "opening-rehost",
                             ButtonSize::Small,
                         ),
                     ],
@@ -600,7 +523,7 @@ pub fn command_tabs() -> Vec<CommandTab> {
                             }),
                             REFERENCE_PLANE_CREATE,
                             "reference-plane",
-                            ButtonSize::Large,
+                            ButtonSize::Small,
                         ),
                         icon_button(
                             Message {
@@ -611,7 +534,85 @@ pub fn command_tabs() -> Vec<CommandTab> {
                             }),
                             WORK_PLANE_SET,
                             "work-plane",
-                            ButtonSize::Large,
+                            ButtonSize::Small,
+                        ),
+                    ],
+                ),
+                group(
+                    Message {
+                        message_id: "ab-group-components",
+                    },
+                    vec![icon_button(
+                        Message {
+                            message_id: "ab-tool-component",
+                        },
+                        Some(Message {
+                            message_id: "ab-tool-component-hint",
+                        }),
+                        archbuilder_commands::family_project::COMPONENT_PLACE,
+                        "component",
+                        ButtonSize::Large,
+                    )],
+                ),
+                group(
+                    Message {
+                        message_id: "ab-group-openings",
+                    },
+                    vec![
+                        icon_button(
+                            Message {
+                                message_id: "ab-tool-opening",
+                            },
+                            Some(Message {
+                                message_id: "ab-tool-opening-hint",
+                            }),
+                            archbuilder_commands::insert::OPENING_PLACE,
+                            "opening-wall",
+                            ButtonSize::Small,
+                        ),
+                        icon_button(
+                            Message {
+                                message_id: "ab-tool-shaft",
+                            },
+                            Some(Message {
+                                message_id: "ab-tool-shaft-hint",
+                            }),
+                            archbuilder_commands::opening::SHAFT_CREATE,
+                            "opening-shaft",
+                            ButtonSize::Small,
+                        ),
+                        icon_button(
+                            Message {
+                                message_id: "ab-tool-cut",
+                            },
+                            Some(Message {
+                                message_id: "ab-tool-cut-hint",
+                            }),
+                            archbuilder_commands::opening::VERTICAL_OPENING_CREATE,
+                            "opening-vertical",
+                            ButtonSize::Small,
+                        ),
+                        icon_button(
+                            Message {
+                                message_id: "ab-tool-dormer-opening",
+                            },
+                            Some(Message {
+                                message_id: "ab-tool-dormer-opening-hint",
+                            }),
+                            archbuilder_commands::opening::DORMER_OPENING_CREATE,
+                            "opening-dormer",
+                            ButtonSize::Small,
+                        ),
+                        icon_button(
+                            Message {
+                                message_id: "ab-tool-rehost",
+                            },
+                            Some(Message {
+                                message_id: "ab-tool-rehost-hint",
+                            }),
+                            archbuilder_commands::insert::INSERT_REHOST,
+                            "opening-rehost",
+                            ButtonSize::Small,
                         ),
                     ],
                 ),
@@ -1687,6 +1688,22 @@ pub fn command_tabs() -> Vec<CommandTab> {
                 ),
                 group(
                     Message {
+                        message_id: "ab-group-publish",
+                    },
+                    vec![icon_button(
+                        Message {
+                            message_id: "ab-tool-publish-pdf",
+                        },
+                        Some(Message {
+                            message_id: "ab-tool-publish-pdf-hint",
+                        }),
+                        archbuilder_io::publish::PUBLISH_PDF,
+                        "publish-pdf",
+                        ButtonSize::Large,
+                    )],
+                ),
+                group(
+                    Message {
                         message_id: "ab-group-mesh",
                     },
                     vec![icon_button(
@@ -1968,7 +1985,7 @@ pub fn command_tabs() -> Vec<CommandTab> {
                     vec![crate::tool_type::toolbar_item()],
                 ),
             ],
-            context: Some(ContextProbe(Arc::new(|_, tab| selected(tab) > 0))),
+            context: Some(ContextProbe(Arc::new(|_, tab| element_selected(tab)))),
         },
     ]
 }
@@ -2173,6 +2190,7 @@ pub fn icons() -> Vec<(String, String)> {
         "purge",
         "transfer-standards",
         "export-mesh",
+        "publish-pdf",
     ]
 }
 
@@ -2185,7 +2203,7 @@ pub fn status_text() -> StatusProbe {
             .unwrap_or_else(PoisonError::into_inner)
             .get(&tab)
             .cloned();
-        let Some((selected, storey)) = seen else {
+        let Some((selected, _, storey)) = seen else {
             return Vec::new();
         };
         let mut out = Vec::new();
