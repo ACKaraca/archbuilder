@@ -53,6 +53,7 @@ crate; PDF and IFC export are commands of the registry that the host passes in.
 | `storeys`, `storey_height`, `gross_area`, `roof` | Size of one building, and a `flat`, `pitched` or `gable` roof |
 | `shape` | Form of the plan: `automatic`, `bar`, `l`, `u`, `courtyard`, `t`; a house is a bar or an L |
 | `units`, `unit_mix`, `bedrooms` | Dwellings and their sizes |
+| `shops`, `shop_count` | Shops on the ground storey of a block, in the place of the dwellings toward the street |
 | `main_rooms` | How many of the rooms the building is for: classrooms, guest rooms, offices, examination rooms |
 | `attached` | Houses of an estate: detached, twin or in rows |
 | `protected_stairs` | Fire doors and lobbies also where the height does not ask for them |
@@ -121,6 +122,11 @@ when the brief leaves the form open.
 | Apartment | Dwellings | Units per storey from the wanted mix by largest remainder; every split of the units between the two bands is tried and the most even one kept |
 | Office, school, clinic, public, hotel, dormitory | Rooms of a program table | Counts from the wanted rooms, area shares or occupants; storeys are balanced by width |
 | Estate | Buildings | Apartment blocks, or detached, twin or row houses, whose gaps follow the setback rules; two mirrored variants in turn |
+
+Shops take the place of the dwellings toward the street, the side of the ground storey where most
+dwellings look. The walls inside such a dwelling go, one wet room stays as the toilet, the door to
+the corridor is left out, and the shop gets its entrance and wide windows on the street. When more
+are asked for, a wide dwelling makes two or more.
 
 A dwelling is three strips behind the corridor: wet rooms and entry, a hall, and the rooms at the
 facade. Neighboring dwellings are mirrored so that wet rooms meet.

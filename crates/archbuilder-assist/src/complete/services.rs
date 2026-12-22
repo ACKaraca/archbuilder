@@ -707,7 +707,11 @@ impl<'p, 'a> Job<'p, 'a> {
                 if !(room.use_.is_habitable() || matches!(room.use_, Use::Bath | Use::Kitchen)) {
                     continue;
                 }
-                for spot in route::under_windows(level, room) {
+                let mut spots = route::under_windows(level, room);
+                if let (Use::Shop, Some(obstacles)) = (room.use_, self.obstacles.get(k)) {
+                    spots = inner_radiators(level, room, obstacles, spots.len());
+                }
+                for spot in spots {
                     if self.obstacles.get(k).is_some_and(|o| o.hits(spot.at, 0.62)) {
                         continue;
                     }
@@ -932,7 +936,7 @@ impl<'p, 'a> Job<'p, 'a> {
         let Some(obstacles) = self.obstacles.get(k) else {
             return;
         };
-        let entry = [Use::Hall, Use::Lobby, Use::Corridor]
+        let entry = [Use::Hall, Use::Lobby, Use::Corridor, Use::Shop]
             .iter()
             .find_map(|u| rooms.iter().find(|r| r.use_ == *u))
             .or_else(|| rooms.first());
@@ -960,6 +964,7 @@ impl<'p, 'a> Job<'p, 'a> {
                 Use::Living | Use::Kitchen => 4,
                 Use::Bedroom | Use::Office | Use::Consulting | Use::Meeting => 3,
                 Use::Classroom | Use::Laboratory | Use::Library | Use::MultiPurpose => 4,
+                Use::Shop => 6,
                 Use::Stair => 0,
                 _ => 1,
             };
@@ -996,6 +1001,20 @@ impl<'p, 'a> Job<'p, 'a> {
             }
         }
     }
+}
+
+/// Radiators of a shop, not in front of its windows: up to `most`, along the inner walls.
+fn inner_radiators(level: &Level, room: &Area, obstacles: &Obstacles, most: usize) -> Vec<Spot> {
+    let free = route::wall_spots(level, room, obstacles, 0.16, 1.2);
+    // The places are 0.3 m apart.
+    let most = most.min(free.len() / 5);
+    (0..most)
+        .filter_map(|i| free.get((2 * i + 1) * free.len() / (2 * most)))
+        .map(|s| Spot {
+            turn: s.turn + std::f64::consts::PI,
+            ..*s
+        })
+        .collect()
 }
 
 /// The path without pieces too short to sweep and without turning back on itself; the ends

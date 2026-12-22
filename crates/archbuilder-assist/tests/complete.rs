@@ -343,6 +343,16 @@ fn an_office_and_an_apartment_block_get_their_parking() {
 }
 
 #[test]
+fn a_block_with_shops_gets_everything() {
+    let env = Env::generate(BuildingType::Apartment, |b| {
+        b.storeys = Some(3);
+        b.shops = Some(true);
+    });
+    env.finish(None);
+    env.check();
+}
+
+#[test]
 fn every_kind_of_an_estate_is_drawn_and_a_plan_shows_its_own_block() {
     let env = Env::generate(BuildingType::Estate, |b| {
         b.buildings = Some(3);

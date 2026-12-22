@@ -62,7 +62,10 @@ const WORDS: &[(Use, &[&str])] = &[
             "büro",
         ],
     ),
-    (Use::Classroom, &["classroom", "derslik", "sınıf"]),
+    (
+        Use::Classroom,
+        &["classroom", "derslik", "sınıf", "workshop"],
+    ),
     (Use::Laboratory, &["laborator", "laboratuvar"]),
     (Use::Library, &["library", "kütüphane"]),
     (Use::Consulting, &["consulting", "examination", "muayene"]),
@@ -78,6 +81,7 @@ const WORDS: &[(Use, &[&str])] = &[
         Use::Technical,
         &["technical", "teknik", "plant room", "laundry", "çamaşır"],
     ),
+    (Use::Shop, &["shop", "dükkan", "mağaza"]),
     (Use::Services, &["services", "tesisat"]),
     (Use::Stair, &["stair", "merdiven"]),
     (Use::Elevator, &["elevator", "asansör"]),
@@ -130,6 +134,7 @@ pub(in crate::agent) fn name(use_: Use, turkish: bool) -> &'static str {
         Use::GuestRoom => ("Guest room", "Misafir odası"),
         Use::Archive => ("Archive", "Arşiv"),
         Use::Technical => ("Technical room", "Teknik oda"),
+        Use::Shop => ("Shop", "Dükkan"),
     };
     if turkish { other } else { english }
 }

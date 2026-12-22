@@ -60,7 +60,19 @@ pub fn check(plan: &Plan, rules: &Rules) -> Vec<Finding> {
         0 => 0,
         _ => plan.metrics.main_rooms,
     };
+    // Without a number, one is enough.
+    let least = u32::from(plan.brief.shops);
+    let shops = match plan.brief.shop_count {
+        0 => plan.metrics.shops.min(least),
+        _ => plan.metrics.shops / plan.brief.buildings.max(1),
+    };
+    let units = if plan.brief.units_asked {
+        units
+    } else {
+        plan.brief.units
+    };
     for (rule, value, limit) in [
+        ("brief.shops", shops, plan.brief.shop_count.max(least)),
         ("brief.main_rooms", main_rooms, plan.brief.main_rooms),
         ("brief.storeys", storeys, plan.brief.storeys),
         ("brief.units", units, plan.brief.units),
@@ -426,13 +438,23 @@ impl Checker<'_> {
             return;
         }
         let [single, two] = egress_rules(plan.brief.building_type);
-        let doors = storey.doors.iter().filter(|d| d.to.is_none()).count();
+        // The door of a shop is no way out for the others.
+        let of_shop = |i: usize| storey.cells.get(i).is_some_and(|c| c.use_ == Use::Shop);
+        let doors = storey.doors.iter();
+        let doors = doors.filter(|d| d.to.is_none() && !of_shop(d.from));
+        let doors = doors.count();
         let ways_out = if k == 0 { doors } else { building.stairs_on(k) };
         let limit = if ways_out > 1 { two } else { single };
         for (i, way) in ways(storey, k == 0) {
             if let Some(inside) = way.inside {
                 self.most("egress.residential.in_dwelling", meters(inside), Some(i));
             }
+            let unit = storey.cells.get(i).and_then(|c| c.unit);
+            let limit = if unit.is_some_and(|u| storey.shops().any(|s| s == u)) {
+                "egress.public.single"
+            } else {
+                limit
+            };
             self.most(limit, meters(way.outside), Some(i));
         }
         if ways_out > 1 && building.court.is_none() {
@@ -802,6 +824,7 @@ pub fn metrics(plan: &Plan, rules: &Rules) -> Metrics {
         ..Metrics::default()
     };
     let mut dwellings: BTreeMap<u32, u32> = BTreeMap::new();
+    let mut trade = 0.0;
     m.buildings = count(plan.buildings.len());
     m.main_rooms = count(program::main_rooms(plan));
     for building in &plan.buildings {
@@ -812,13 +835,18 @@ pub fn metrics(plan: &Plan, rules: &Rules) -> Metrics {
         for (k, storey) in building.storeys.iter().enumerate() {
             m.gross_area += square_meters(storey.area());
             let mut seen = BTreeSet::new();
+            let shops: BTreeSet<u32> = storey.shops().collect();
+            m.shops += count(shops.len());
             for cell in &storey.cells {
                 if !cell.use_.is_common() {
                     m.net_area += square_meters(clear_rect(storey, cell).area());
                 }
+                if cell.use_ == Use::Shop {
+                    trade += square_meters(cell.rect.area());
+                }
                 if !matches!(cell.use_, Use::Elevator | Use::AirShaft) && seen.insert(cell.room) {
                     m.rooms += 1;
-                    if let Some(unit) = cell.unit {
+                    if let Some(unit) = cell.unit.filter(|u| !shops.contains(u)) {
                         let house = plan.brief.building_type == BuildingType::House;
                         let n = bedrooms
                             .entry((if house { 0 } else { k }, unit))
@@ -859,6 +887,7 @@ pub fn metrics(plan: &Plan, rules: &Rules) -> Metrics {
     m.occupants = whole(people);
     m.parking_needed = whole(if plan.brief.building_type.residential() {
         f64::from(m.units) * rules.num("parking.residential.per_unit")
+            + trade / rules.num("parking.office.per_area").max(1.0)
     } else {
         m.gross_area / rules.num("parking.office.per_area").max(1.0)
     });
