@@ -12,7 +12,7 @@ use schemars::JsonSchema;
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
 
-use super::layout::{Edge, Layout, P, Region, Side, bounds, dot, inside, plus, sub};
+use super::layout::{Edge, Layout, P, Region, Side, bounds, dot, inside, sub};
 use super::uses;
 use crate::agent::Answer;
 use crate::agent::tools::{Toolbox, read, tool};
@@ -138,17 +138,7 @@ fn door_space(layout: &Layout, only: impl Fn(&ObjectId) -> bool) -> Vec<(P, P)> 
         .hosted
         .iter()
         .filter(|h| h.kind != "window" && only(&h.id))
-        .filter_map(|h| {
-            let wall = layout.wall(h.wall)?;
-            let u = wall.tangent_at(h.item.distance);
-            let n = [-u[1], u[0]];
-            let half = h.item.width / 2.0 + 0.05;
-            let reach = geom::meters(DOOR);
-            Some(bounds(&[
-                plus(plus(h.at, u, half), n, reach),
-                plus(plus(h.at, u, -half), n, -reach),
-            ]))
-        })
+        .filter_map(|h| Some(bounds(&layout.door_floor(h, geom::meters(DOOR))?)))
         .collect()
 }
 

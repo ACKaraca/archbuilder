@@ -56,6 +56,16 @@ pub(super) fn bounds(points: &[P]) -> (P, P) {
         })
 }
 
+/// The extents of points along two directions, from `from`.
+pub(super) fn extents(points: &[P], from: P, u: P, n: P) -> [(f64, f64); 2] {
+    [u, n].map(|d| {
+        points
+            .iter()
+            .map(|p| dot(sub(*p, from), d))
+            .fold((f64::MAX, f64::MIN), |(l, h), v| (l.min(v), h.max(v)))
+    })
+}
+
 /// Whether `p` is inside the polygon.
 pub(super) fn inside(polygon: &[P], p: P) -> bool {
     floor::Boundary {
@@ -388,6 +398,22 @@ impl Layout {
                 t > span.0 && t < span.1
             })
             .collect()
+    }
+
+    /// The floor that must stay free on both sides of a door, to `reach` from its wall.
+    pub(super) fn door_floor(&self, h: &Hosted, reach: f64) -> Option<[P; 4]> {
+        let u = self.wall(h.wall)?.tangent_at(h.item.distance);
+        let n = [-u[1], u[0]];
+        let half = h.item.width / 2.0 + 0.05;
+        Some(
+            [
+                (half, reach),
+                (half, -reach),
+                (-half, -reach),
+                (-half, reach),
+            ]
+            .map(|(a, b)| plus(plus(h.at, u, a), n, b)),
+        )
     }
 
     /// What is on the two sides of a wall: on the left of its direction, and on the right.

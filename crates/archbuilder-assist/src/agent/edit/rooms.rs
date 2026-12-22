@@ -6,7 +6,7 @@ use schemars::JsonSchema;
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
 
-use super::layout::{Across, Edge, Layout, P, Side, bounds, dot, inside, length, plus, sub};
+use super::layout::{Across, Edge, Layout, P, Side, dot, extents, inside, length, plus, sub};
 use super::slide::{Run, runs};
 use super::{id_of, round, uses};
 use crate::Rules;
@@ -215,17 +215,28 @@ impl Toolbox<'_> {
             let at = layout.of_room(id)?;
             let region = &layout.regions[at];
             let size = region.size();
-            let by = |run: &Run| -> f64 {
-                let more = ask.add_area.or(ask.area.map(|a| a - region.area));
-                match (more, ask.width, ask.depth, ask.distance) {
-                    (Some(more), ..) => more / run.length(),
-                    (_, Some(w), ..) => w - size[0],
-                    (_, _, Some(d), _) => d - size[1],
-                    (.., d) => d.unwrap_or(0.0),
+            if let Some(more) = ask.add_area.or(ask.area.map(|a| a - region.area)) {
+                if region.area + more < 0.5 {
+                    return Err("nothing would be left of the room".to_owned());
                 }
+                if more.abs() < 0.05 {
+                    return Err("the room has that size already".to_owned());
+                }
+                let (done, mut notes) = t.give_area(storey, id, more, ask.side)?;
+                notes.extend(t.refit(storey, &before)?);
+                let mut answer = Map::new();
+                answer.insert("done".into(), json!(done.join("; ")));
+                if !notes.is_empty() {
+                    answer.insert("also".into(), json!(notes));
+                }
+                return Ok(answer);
+            }
+            let by = match (ask.width, ask.depth) {
+                (Some(w), _) => w - size[0],
+                (_, Some(d)) => d - size[1],
+                _ => ask.distance.unwrap_or(0.0),
             };
-            let target = ask.area.or(ask.add_area.map(|a| region.area + a));
-            if target.is_some_and(|a| a < 0.5) || ask.width.or(ask.depth).is_some_and(|v| v < 0.3) {
+            if ask.width.or(ask.depth).is_some_and(|v| v < 0.3) {
                 return Err("nothing would be left of the room".to_owned());
             }
             let mut sides: Vec<(f64, Run)> = runs(region)
@@ -233,7 +244,7 @@ impl Toolbox<'_> {
                 .filter(|r| ask.side.is_none_or(|s| s == r.side()))
                 .filter(|r| ask.width.is_none() || r.side().along_x())
                 .filter(|r| ask.depth.is_none() || !r.side().along_x())
-                .map(|r| (t.price(&layout, at, &r, by(&r)), r))
+                .map(|r| (t.price(&layout, at, &r, by), r))
                 .collect();
             sides.sort_by(|a, b| a.0.total_cmp(&b.0));
             if ask.side.is_none() && sides.iter().any(|(p, _)| *p < FACADE) {
@@ -245,7 +256,6 @@ impl Toolbox<'_> {
             let mut reasons: Vec<String> = Vec::new();
             let mut open = Vec::new();
             for (_, run) in &sides {
-                let by = by(run);
                 if by.abs() < 0.005 {
                     return Err("the room has that size already".to_owned());
                 }
@@ -258,11 +268,6 @@ impl Toolbox<'_> {
                 open.push(run);
                 let done = t.attempt(|t| {
                     let mut notes = t.slide(&layout, at, run, by)?;
-                    let now = t.layout(storey);
-                    let new = now.of_room(id)?;
-                    if target.is_some_and(|a| (now.regions[new].area - a).abs() > 0.05) {
-                        return Err("the walls around do not let it become that size".to_owned());
-                    }
                     notes.extend(t.refit(storey, &before)?);
                     Ok(notes)
                 });
@@ -295,7 +300,7 @@ impl Toolbox<'_> {
             let mut most = None;
             for part in [0.75, 0.5, 0.25] {
                 for run in &open {
-                    let by = by(run) * part;
+                    let by = by * part;
                     let works = t
                         .attempt(|t| t.slide(&layout, at, run, by).map(|_| ()))
                         .is_ok();
@@ -353,7 +358,7 @@ impl Toolbox<'_> {
 
     /// How little one wants to move a side: what the rooms behind lose, and how much has to be
     /// rebuilt.
-    fn price(&self, layout: &Layout, at: usize, run: &Run, by: f64) -> f64 {
+    pub(super) fn price(&self, layout: &Layout, at: usize, run: &Run, by: f64) -> f64 {
         let mut price = by.abs();
         for edge in &run.edges {
             for across in layout.across(at, edge) {
@@ -577,12 +582,16 @@ impl Toolbox<'_> {
                     reason = format!("{} is where the wall would meet the side", h.name);
                 }
             }
-            let (low, high) = bounds(&ends);
-            if let Some((name, ..)) = obstacles
-                .iter()
-                .find(|(_, l, h)| (0..2).all(|i| l[i] - half < high[i] && low[i] < h[i] + half))
-            {
-                return Err(format!("{name} stands where the wall would go"));
+            let u = [-n[1], n[0]];
+            let across = extents(&ends, [0.0; 2], u, n)[0];
+            if let Some(o) = obstacles.iter().find(|o| {
+                let [(l, r), (near, far)] = extents(&o.points, [0.0; 2], u, n);
+                l - half < across.1
+                    && across.0 < r + half
+                    && near - half < line
+                    && line < far + half
+            }) {
+                return Err(o.refusal());
             }
             if free {
                 return Ok((step.abs() > 1e-9, ends));
@@ -695,6 +704,19 @@ impl Toolbox<'_> {
             }
             Ok(answer)
         })
+    }
+
+    /// Makes a door or an opening of a width between two regions.
+    pub(super) fn hang(
+        &mut self,
+        layout: &Layout,
+        a: usize,
+        b: Option<usize>,
+        opening: bool,
+        width: f64,
+    ) -> Result<ObjectId, String> {
+        let kind = if opening { Joint::Opening } else { Joint::Door };
+        self.join(layout, a, b, kind, Some(width))
     }
 
     /// Makes a door from the region `a` to `b`, or to the outside.

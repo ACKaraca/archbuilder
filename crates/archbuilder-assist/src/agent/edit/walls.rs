@@ -206,7 +206,7 @@ impl Toolbox<'_> {
                 .flat_map(|(k, r)| runs(r).into_iter().map(move |run| (k, run)))
                 .filter(|(_, run)| run.edges.iter().any(|e| e.wall == id))
                 .collect();
-            let mut notes = Vec::new();
+            let (mut notes, mut homeless) = (Vec::new(), Vec::new());
             // The rooms behind the wall get larger; what their sides may do, the wall may do.
             for (k, run) in &sides {
                 let out = dot(by, run.edges[0].outward());
@@ -217,7 +217,9 @@ impl Toolbox<'_> {
                 .filter(|(_, r)| dot(by, r.edges[0].outward()) > 0.0)
             {
                 let out = dot(by, run.edges[0].outward());
-                notes.extend(t.carry_openings(&layout, run, out)?);
+                let (moved, doors) = t.carry_openings(&layout, run, out)?;
+                notes.extend(moved);
+                homeless.extend(doors);
             }
             // The walls this one goes on into stay; a step closes the line.
             let mut corners = Vec::new();
@@ -241,6 +243,7 @@ impl Toolbox<'_> {
                 let out = dot(by, run.edges[0].outward());
                 t.seat_rooms(&layout, *k, run, out)?;
             }
+            notes.extend(t.rehang(storey, homeless)?);
             notes.extend(t.refit(storey, &before)?);
             let mut answer = Map::new();
             answer.insert(

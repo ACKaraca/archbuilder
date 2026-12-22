@@ -340,7 +340,7 @@ fn what_cannot_be_done_is_refused_with_the_reason() {
         (
             "resize_room",
             json!({ "room": "Kitchen", "area": 60 }),
-            "no wall can move",
+            "cannot get",
         ),
         (
             "split_room",
@@ -840,4 +840,88 @@ fn a_follow_up_goes_on_from_the_open_proposal() {
     let mut late = Conversation::default();
     let alone = say(&m, &mut late, Some(&first), "Rename the bedroom", &calls);
     assert_eq!(alone.proposal.unwrap().items.len(), 1);
+}
+
+/// Asks every room of `storey` with one of the names for more and for less, and gives how many
+/// asked and what was refused.
+fn sizes_of(m: &Model, storey: &str, names: &[&str]) -> (usize, Vec<String>) {
+    let snapshot = m.document.snapshot();
+    let storey_id = spatial::objects(&snapshot, types::STOREY)
+        .iter()
+        .find(|s| types::text(&s.values, 0) == Some(storey))
+        .unwrap()
+        .id;
+    let (mut asked, mut refused) = (0, Vec::new());
+    for entry in room::of_storey(&snapshot, storey_id) {
+        let name = entry.room.name.to_lowercase();
+        if !names.iter().any(|n| name.contains(n)) {
+            continue;
+        }
+        for by in [1.0, 3.0, -1.0] {
+            asked += 1;
+            let input = json!({ "room": entry.id.to_string(), "add_area": by });
+            let (answers, outcome) = m.ask(&[("resize_room", input)]);
+            let what = format!("{} {:?} {by:+}", entry.room.name, entry.room.number);
+            match &answers[0] {
+                Ok(_) => {
+                    let after = outcome.preview.unwrap();
+                    assert_eq!(outcome.findings.unwrap()["new_errors"], 0);
+                    let now = room::of_storey(&after, storey_id)
+                        .into_iter()
+                        .find(|r| r.id == entry.id)
+                        .unwrap();
+                    let got = now.area().unwrap() - entry.area().unwrap();
+                    assert!((got - by).abs() < 0.06, "{what}: {got}");
+                }
+                Err(reason) => refused.push(format!("{what}: {reason}")),
+            }
+        }
+    }
+    (asked, refused)
+}
+
+const DWELLING: &[&str] = &["living", "kitchen", "bed", "bath"];
+
+/// The wishes that people write most work. In a house two of 18 have no place between the stair,
+/// the doors and the facade; those say what is in the way and which facade would give it.
+fn most_rooms_get_their_size(text: &str, storeys: &[&str], names: &[&str]) {
+    let m = Model::of(Model::generated(text));
+    let (mut asked, mut refused) = (0, Vec::new());
+    for storey in storeys {
+        let (n, why) = sizes_of(&m, storey, names);
+        asked += n;
+        refused.extend(why);
+    }
+    println!("{text}: {} of {asked}", asked - refused.len());
+    for why in &refused {
+        println!("{why}");
+        assert!(
+            why.contains("extend_building") && why.contains("What fits is"),
+            "{why}"
+        );
+    }
+    assert!(asked >= 6 && refused.len() * 9 <= asked, "{refused:#?}");
+}
+
+#[test]
+fn rooms_of_a_house_get_their_size() {
+    let text = "A two storey house with 3 bedrooms";
+    most_rooms_get_their_size(text, &["Ground floor", "Floor 1"], DWELLING);
+}
+
+#[test]
+fn rooms_of_a_twin_house_get_their_size() {
+    most_rooms_get_their_size("A twin house", &["Ground floor", "Floor 1"], DWELLING);
+}
+
+#[test]
+fn rooms_of_an_apartment_block_get_their_size() {
+    let text = "A 2 storey apartment building with 4 units";
+    most_rooms_get_their_size(text, &["Floor 1"], DWELLING);
+}
+
+#[test]
+fn rooms_of_an_office_in_the_form_of_an_l_get_their_size() {
+    let text = "An L shaped office building with 2 storeys";
+    most_rooms_get_their_size(text, &["Floor 1"], &["office", "wc", "meeting", "kitchen"]);
 }

@@ -166,10 +166,13 @@ impl Toolbox<'_> {
         for front in &fronts {
             let storey = front.layout.storey;
             let contents = self.contents(storey);
+            let mut homeless = Vec::new();
             for (at, run) in &front.sides {
                 self.may_slide(&front.layout, *at, run, by, true)?;
                 if by < 0.0 {
-                    for note in self.carry_openings(&front.layout, run, by)? {
+                    let (moved, doors) = self.carry_openings(&front.layout, run, by)?;
+                    homeless.extend(doors);
+                    for note in moved {
                         if !notes.contains(&note) {
                             notes.push(note);
                         }
@@ -180,6 +183,7 @@ impl Toolbox<'_> {
             for (at, run) in &front.sides {
                 self.seat_rooms(&front.layout, *at, run, by)?;
             }
+            notes.extend(self.rehang(storey, homeless)?);
             notes.extend(self.refit(storey, &contents)?);
         }
 
