@@ -2,6 +2,7 @@
 //! joined.
 
 use arc_base::ObjectId;
+use arc_doc::{Object, Snapshot};
 use archbuilder_model::join::JOIN_TOLERANCE;
 use archbuilder_model::wall::Wall;
 use archbuilder_model::{elevator, opening, room, spatial, stair, structural, types};
@@ -15,8 +16,6 @@ use crate::agent::tools::Toolbox;
 const KEEP: f64 = 0.5;
 /// The space between an opening and the next wall.
 const CLEAR: f64 = 0.1;
-/// Half the space a column takes.
-const COLUMN: f64 = 0.15;
 /// How deep the free floor at the foot and at the top of a stair is.
 const FOOT: f64 = 0.8;
 /// How the free floor beside a stair is called.
@@ -191,6 +190,22 @@ fn meets(layout: &Layout, id: ObjectId, at: ObjectId) -> Result<f64, String> {
     Ok(dot(sub(other.start, wall.start), normal) / speed)
 }
 
+/// The corners of the section of a column in plan.
+pub(super) fn column_outline(snapshot: &Snapshot, object: &Object) -> Option<Vec<P>> {
+    let column = structural::Column::from_values(&object.values)?;
+    let section = structural::section(snapshot, column.section)?;
+    let (sin, cos) = column.rotation.sin_cos();
+    let (u, v) = ([cos, sin], [-sin, cos]);
+    let center = column.center(&section);
+    let (a, b) = (section.width / 2.0, section.depth / 2.0);
+    let corners = [(a, b), (-a, b), (-a, -b), (a, -b)];
+    Some(
+        corners
+            .map(|(a, b)| plus(plus(center, u, a), v, b))
+            .to_vec(),
+    )
+}
+
 impl Toolbox<'_> {
     /// Splits the wall at `at` meters from its start. Gives the piece at the start and the piece
     /// at the end.
@@ -303,18 +318,9 @@ impl Toolbox<'_> {
             }
         }
         for column in spatial::children(&snapshot, types::COLUMN, storey) {
-            if let Some(c) = structural::Column::from_values(&column.values) {
-                let [x, y] = c.at;
-                let k = COLUMN;
-                add(
-                    self.name_of(column.id),
-                    vec![
-                        [x - k, y - k],
-                        [x + k, y - k],
-                        [x + k, y + k],
-                        [x - k, y + k],
-                    ],
-                );
+            if !skip.contains(&column.id) {
+                let points = column_outline(&snapshot, &column).unwrap_or_default();
+                add(self.name_of(column.id), points);
             }
         }
         out
@@ -371,16 +377,17 @@ impl Toolbox<'_> {
     }
 
     /// Refuses a move of a side with the reason: no space, a slanting wall at an end, or something
-    /// in the way. A facade moves only with the whole building (`whole`).
+    /// in the way. A facade moves only with the whole building, which takes `along` what stands
+    /// in it.
     pub(super) fn may_slide(
         &self,
         layout: &Layout,
         at: usize,
         run: &Run,
         by: f64,
-        whole: bool,
+        along: Option<&[ObjectId]>,
     ) -> Result<(), String> {
-        self.room_to_move(layout, at, run, by, whole)?;
+        self.room_to_move(layout, at, run, by, along.is_some())?;
         let u = run.edges.first().map_or([1.0, 0.0], Edge::direction);
         for id in [run.before, run.after].into_iter().flatten() {
             if dot(direction(straight(layout, id)?), u).abs() > 1e-3 {
@@ -390,7 +397,7 @@ impl Toolbox<'_> {
                 ));
             }
         }
-        self.clear_way(layout, run, by)
+        self.clear_way(layout, run, by, along.unwrap_or_default())
     }
 
     /// Moves a side of the region `at` outward by `by` meters, inward when negative. The rooms
@@ -407,7 +414,7 @@ impl Toolbox<'_> {
             return Err("the side has no wall".to_owned());
         };
         let (u, n) = (first.direction(), first.outward());
-        self.may_slide(layout, at, run, by, false)?;
+        self.may_slide(layout, at, run, by, None)?;
         let (mut notes, homeless) = self.carry_openings(layout, run, by)?;
         // The corners on the baseline of the walls that move, and the walls that go on there.
         let corner = |edge: &Edge, end: P, at: Option<ObjectId>| -> Result<P, String> {
@@ -619,8 +626,14 @@ impl Toolbox<'_> {
     }
 
     /// Refuses when a stair, an elevator, a shaft or a column stands where the side would go.
-    fn clear_way(&self, layout: &Layout, run: &Run, by: f64) -> Result<(), String> {
-        let obstacles = self.obstacles(layout.storey);
+    fn clear_way(
+        &self,
+        layout: &Layout,
+        run: &Run,
+        by: f64,
+        along: &[ObjectId],
+    ) -> Result<(), String> {
+        let obstacles = self.obstacles_but(layout.storey, along);
         for edge in &run.edges {
             let n = edge.outward();
             let thick = layout.wall(edge.wall).map_or(0.0, |w| w.thickness);

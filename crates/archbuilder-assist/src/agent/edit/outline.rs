@@ -6,9 +6,10 @@ use arc_base::ObjectId;
 use arc_doc::Snapshot;
 use archbuilder_model::family::loaded::Component;
 use archbuilder_model::floor::{self, Face, Floor};
+use archbuilder_model::foundation::{Foundation, FoundationKind};
 use archbuilder_model::railing::Railing;
 use archbuilder_model::roof::Roof;
-use archbuilder_model::{ramp, spatial, stair, structural, types};
+use archbuilder_model::{ramp, run, spatial, stair, structural, types};
 use schemars::JsonSchema;
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
@@ -16,8 +17,8 @@ use serde_json::{Map, Value, json};
 use super::furnish::footprint;
 use super::layout::{Layout, P, Side, dot, plus, sub, unit};
 use super::roof::footprints;
-use super::round;
-use super::slide::{ONE_LINE, Run, runs};
+use super::slide::{ONE_LINE, Run, column_outline, runs};
+use super::{id_of, round};
 use crate::agent::Answer;
 use crate::agent::query::stored_fields;
 use crate::agent::tools::{Toolbox, read, tool};
@@ -27,6 +28,8 @@ use crate::provider::Tool;
 const MOST: f64 = 50.0;
 /// Coordinates this close are the same.
 const SAME: f64 = 1e-4;
+/// What stands this close to the facade inside belongs to it.
+const BESIDE: f64 = 0.2;
 
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
@@ -64,6 +67,12 @@ enum Shape {
     Outline(Vec<P>),
     /// The points of a path.
     Path(Vec<P>),
+    /// The two ends of a beam.
+    Beam(Vec<P>),
+    /// The points of a pipe, a duct or a cable, with their heights.
+    Run(Vec<[f64; 3]>),
+    /// The boundary of a raft.
+    Raft(Vec<P>),
     /// Something that keeps its shape.
     Block(Vec<P>),
 }
@@ -103,7 +112,17 @@ fn shape(snapshot: &Snapshot, id: ObjectId) -> Option<Shape> {
                     .collect(),
             )
         }
-        types::COLUMN => Shape::Block(vec![structural::Column::from_values(values)?.at]),
+        types::COLUMN => Shape::Block(column_outline(snapshot, &object)?),
+        types::BEAM => {
+            let beam = structural::Beam::from_values(values)?;
+            Shape::Beam(vec![beam.start, beam.end])
+        }
+        types::RUN => Shape::Run(run::Run::from_values(values)?.path),
+        types::FOUNDATION => {
+            let raft = Foundation::from_values(values)
+                .filter(|f| f.kind == FoundationKind::Raft && !f.path.is_empty())?;
+            Shape::Raft(raft.path)
+        }
         types::COMPONENT => Shape::Block(footprint(snapshot, &Component::of(&object)?)),
         types::STAIR => Shape::Block(stair::Placed::of(snapshot, &object)?.outline()),
         types::RAMP => Shape::Block(ramp::Placed::of(snapshot, &object)?.outline()),
@@ -150,13 +169,19 @@ impl Toolbox<'_> {
             .flat_map(|s| self.elements(*s, |_| true))
             .filter_map(|id| Some((id, shape(&start, id)?)))
             .collect();
+        let near = |p: P| dot(p, n) > cut - BESIDE;
+        let is = |id: &ObjectId, key: &str| spatial::type_of(&start, *id).as_deref() == Some(key);
         let whole: Vec<ObjectId> = shapes
             .iter()
             .filter(|(id, s)| match s {
                 Shape::Outline(p) | Shape::Path(p) => p.iter().all(|p| far(*p)),
-                // A column stands in the facade with its middle inside.
-                Shape::Block(p) => p.iter().all(|p| dot(*p, n) > cut - 0.2),
-            } && spatial::type_of(&start, **id).as_deref() != Some(types::ROOF))
+                Shape::Beam(p) => p.iter().all(|p| near(*p)),
+                Shape::Run(p) => p.iter().all(|[x, y, _]| near([*x, *y])),
+                Shape::Raft(_) => false,
+                // A column reaches into the facade with a part of it.
+                Shape::Block(p) if is(id, types::COLUMN) => p.iter().any(|p| far(*p)),
+                Shape::Block(p) => p.iter().all(|p| near(*p)),
+            } && !is(id, types::ROOF))
             .map(|(id, _)| *id)
             .collect();
         if !whole.is_empty() {
@@ -169,7 +194,7 @@ impl Toolbox<'_> {
             let contents = self.contents(storey);
             let mut homeless = Vec::new();
             for (at, run) in &front.sides {
-                self.may_slide(&front.layout, *at, run, by, true)?;
+                self.may_slide(&front.layout, *at, run, by, Some(&whole))?;
                 if by < 0.0 {
                     let (moved, doors) = self.carry_openings(&front.layout, run, by)?;
                     homeless.extend(doors);
@@ -201,6 +226,35 @@ impl Toolbox<'_> {
                             json!({ "railing": id.to_string(), "vertex": k, "to": plus(*p, n, by) }),
                         )?;
                     }
+                }
+                Shape::Beam(old) => {
+                    for (end, p) in ["start", "end"].iter().zip(old).filter(|(_, p)| near(**p)) {
+                        for (axis, value) in ["x", "y"].iter().zip(plus(*p, n, by)) {
+                            self.set(&[*id], &format!("{end}_{axis}"), json!(value))?;
+                        }
+                    }
+                }
+                Shape::Run(old) => {
+                    let mut points: Vec<(usize, &[f64; 3])> = old.iter().enumerate().collect();
+                    // The one ahead first: two points of a run never fall together.
+                    let ahead = |p: &[f64; 3]| dot([p[0], p[1]], n) * by.signum();
+                    points.sort_by(|a, b| ahead(b.1).total_cmp(&ahead(a.1)));
+                    for (k, [x, y, z]) in points {
+                        if near([*x, *y]) {
+                            let [x, y] = plus([*x, *y], n, by);
+                            self.act(
+                                "archbuilder.run.move_point",
+                                json!({ "run": id.to_string(), "index": k, "to": [x, y, z] }),
+                            )?;
+                        }
+                    }
+                }
+                Shape::Raft(old) => {
+                    let points: Vec<P> = old
+                        .iter()
+                        .map(|p| if far(*p) { plus(*p, n, by) } else { *p })
+                        .collect();
+                    self.lay_raft(*id, &points)?;
                 }
                 Shape::Block(_) => {}
             }
@@ -299,6 +353,29 @@ impl Toolbox<'_> {
             });
         }
         Ok((out, n, line, thick))
+    }
+
+    /// A raft with another boundary: no command changes that of one that is there.
+    fn lay_raft(&mut self, id: ObjectId, points: &[P]) -> Result<(), String> {
+        let snapshot = self.workspace.snapshot();
+        let object = spatial::get(&snapshot, id).ok_or("the wall is gone")?;
+        let (Some(raft), Some(storey)) =
+            (Foundation::from_values(&object.values), object.header.owner)
+        else {
+            return Ok(());
+        };
+        let name = self.name_of(id);
+        self.erase(vec![id])?;
+        let made = self.act(
+            "archbuilder.raft.create",
+            json!({
+                "points": points, "storey": storey.to_string(),
+                "thickness": raft.thickness, "top_offset": raft.top_offset,
+            }),
+        )?;
+        let made = json!({ "raft": made["members"][0] });
+        let made = id_of(&made, "raft")?;
+        self.set(&[made], "name", json!(name))
     }
 
     /// Moves the points of an outline that are beyond the line `cut` and did not follow a wall.

@@ -277,7 +277,9 @@ impl Toolbox<'_> {
                     [high[0] - SLACK, high[1] - SLACK],
                     [low[0] + SLACK, high[1] - SLACK],
                 ];
-                if corners.iter().any(|c| !inside(&polygon, *c))
+                // What reaches into a wall by itself, a box or a riser, is not in its way.
+                let outside = |p: &[P]| corners.iter().filter(|c| !inside(p, **c)).count();
+                if outside(&polygon) > shape.as_deref().map_or(0, outside)
                     || doors.iter().any(|d| overlap(*d, (low, high), SLACK))
                 {
                     hit.push((*id, is_furniture(&snapshot, &component)));
