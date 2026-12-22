@@ -88,6 +88,22 @@ pub(crate) fn refresh_anchors(ctx: &mut Context<'_>) -> Result<()> {
     {
         return Ok(());
     }
+    // Plans, paper and circuits move no element, and a drawing set makes hundreds of them.
+    let paper = [
+        types::PLAN_VIEW,
+        types::SHEET,
+        types::SHEET_VIEWPORT,
+        types::SHEET_ITEM,
+        types::SCHEDULE,
+        types::CIRCUIT,
+    ];
+    if txn
+        .touched()
+        .keys()
+        .all(|id| spatial::type_of(&snapshot, *id).is_some_and(|key| paper.contains(&key.as_str())))
+    {
+        return Ok(());
+    }
     for object in spatial::objects(&snapshot, ANNOTATION) {
         let Some(mut a) = Annotation::from_values(&object.values) else {
             continue;

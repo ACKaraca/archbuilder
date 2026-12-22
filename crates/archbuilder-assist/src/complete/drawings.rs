@@ -1110,8 +1110,9 @@ fn discipline_plans(
             }
             drawings.push(Drawing {
                 view,
-                width: mm(shown.width()),
-                height: mm(shown.depth()),
+                // The bubbles of the grids stand outside the crop.
+                width: mm(shown.width()) + 3000,
+                height: mm(shown.depth()) + 3000,
                 around: [0, 0],
             });
         }
@@ -1249,7 +1250,9 @@ fn hide_site(out: &mut Vec<Step>, snapshot: &Snapshot, houses: &[House], made: &
 #[allow(clippy::unnecessary_wraps, reason = "every part has the same form")]
 pub fn complete(scene: &Scene<'_>) -> Result<Completion> {
     let snapshot = scene.snapshot;
-    let buildings = spatial::buildings(snapshot);
+    let mut buildings = spatial::buildings(snapshot);
+    // By name, as the sheets of a new design are numbered: A1 and E1 are one building.
+    buildings.sort_by_key(|b| types::text(&b.values, 0).map(str::to_owned));
     let houses: Vec<House> = buildings
         .iter()
         .enumerate()
