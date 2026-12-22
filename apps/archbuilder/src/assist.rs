@@ -1533,6 +1533,7 @@ impl Panel for AssistPanel {
         }
         if let Some(tab) = cx.tab {
             self.window(ui, cx, tab);
+            self.designing |= crate::chrome::take_design_request();
             self.design_form(ui, cx, tab);
         }
         if self.settings_open {

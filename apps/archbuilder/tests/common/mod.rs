@@ -130,14 +130,7 @@ impl Ui {
     /// Focuses the command line and types `text` into it, without Enter.
     pub fn type_text(&mut self, text: &str) {
         let nodes = self.frame(Vec::new(), Vec::new());
-        let input = nodes
-            .iter()
-            .filter(|n| n.role() == accesskit::Role::TextInput)
-            .max_by(|a, b| {
-                let y = |n: &accesskit::Node| n.bounds().map_or(0.0, |b| b.y0);
-                y(a).total_cmp(&y(b))
-            })
-            .unwrap();
+        let input = command_field(&nodes);
         self.frame(click_at(center(input)), Vec::new());
         self.frame(vec![egui::Event::Text(text.into())], Vec::new());
         self.frame(Vec::new(), Vec::new());
@@ -181,12 +174,7 @@ impl Ui {
     /// The label beside the command line's input: the prompt asked, else `Command`.
     pub fn prompt(&mut self) -> String {
         let nodes = self.frame(Vec::new(), Vec::new());
-        let input = nodes
-            .iter()
-            .filter(|n| n.role() == accesskit::Role::TextInput)
-            .filter_map(|n| n.bounds())
-            .max_by(|a, b| a.y0.total_cmp(&b.y0))
-            .unwrap();
+        let input = command_field(&nodes).bounds().unwrap();
         nodes
             .iter()
             .filter(|n| n.role() == accesskit::Role::Label)
@@ -210,6 +198,17 @@ impl Ui {
         self.key(egui::Key::Escape);
         assert_eq!(self.walls(), 4);
     }
+}
+
+/// The field of the command line: the widest one of the window. Its place tells nothing, since a
+/// field scrolled out of a panel may lie below it.
+pub fn command_field(nodes: &[accesskit::Node]) -> &accesskit::Node {
+    let width = |n: &accesskit::Node| n.bounds().map_or(0.0, |b| b.x1 - b.x0);
+    nodes
+        .iter()
+        .filter(|n| n.role() == accesskit::Role::TextInput)
+        .max_by(|a, b| width(a).total_cmp(&width(b)))
+        .unwrap()
 }
 
 pub fn center(node: &accesskit::Node) -> egui::Pos2 {

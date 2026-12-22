@@ -1174,7 +1174,7 @@ pub fn config(seed: u64) -> Result<ShellConfig> {
     // the middle and a short strip with the command line and the warnings below.
     let left = Dock::Split {
         axis: Axis::Vertical,
-        fraction: 0.64,
+        fraction: 0.52,
         first: Box::new(tabs(&[OUTLINER])),
         second: Box::new(tabs(&[PROPERTIES, TYPES, MATERIALS])),
     };
