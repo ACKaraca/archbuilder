@@ -16,9 +16,12 @@ use archbuilder_assist::agent::sentence::brief_from_text;
 use archbuilder_assist::agent::{Reach, Task, run_tools};
 use archbuilder_assist::complete::{Part, Scene, complete, tidy};
 use archbuilder_model::annotation::{self, Role};
+use archbuilder_model::family::loaded::Component;
 use archbuilder_model::model_view::ModelView;
+use archbuilder_model::view::PlanView;
+use archbuilder_model::view_settings;
 use archbuilder_model::wall::Wall;
-use archbuilder_model::{sheet, sheet_layout, spatial, types, view};
+use archbuilder_model::{circuit, plan, sheet, sheet_layout, spatial, types, view};
 use serde_json::{Value, json};
 
 fn generated(registry: &Registry, text: &str) -> Snapshot {
@@ -127,6 +130,44 @@ fn in_order(snapshot: &Snapshot, when: &str) {
     assert_eq!(tidy::lay_out(snapshot).0, Vec::new(), "{when}");
 }
 
+/// Every storey with devices on circuits is on a sheet of the electrical plans: its own, or that
+/// of a storey with the same walls.
+fn wired(snapshot: &Snapshot, when: &str) {
+    let walls = |storey| {
+        let mut found: Vec<String> = spatial::walls(snapshot, storey)
+            .iter()
+            .filter_map(|o| Wall::of(snapshot, o))
+            .map(|w| format!("{:.2?}", w.plain_footprint()))
+            .collect();
+        found.sort();
+        found
+    };
+    let shown: Vec<_> = view::all(snapshot)
+        .iter()
+        .filter(|v| {
+            view_settings::of_view(snapshot, v.id, plan::DISCIPLINE_VIEW).as_deref()
+                == Some("electrical")
+                && sheet::viewport_of_view(snapshot, v.id).is_some()
+        })
+        .filter_map(|v| v.header.owner)
+        .map(walls)
+        .collect();
+    for load in circuit::all(snapshot).iter().flat_map(|c| &c.loads) {
+        let Some(storey) = spatial::get(snapshot, *load).and_then(|o| o.header.owner) else {
+            continue;
+        };
+        assert!(
+            shown.contains(&walls(storey)),
+            "{when}: a storey with devices has no electrical plan on a sheet"
+        );
+    }
+}
+
+/// The devices on circuits.
+fn circuited(snapshot: &Snapshot) -> usize {
+    circuit::all(snapshot).iter().map(|c| c.loads.len()).sum()
+}
+
 /// The name of the highest storey with walls of the first building, and the building.
 fn top(snapshot: &Snapshot) -> (String, String) {
     let building = spatial::buildings(snapshot).remove(0);
@@ -143,8 +184,16 @@ fn stays_in_order(text: &str) {
     let mut now = generated(&registry, text);
     in_order(&now, "as generated");
     let (highest, building) = top(&now);
+    let wired_there = circuit::all(&now)
+        .iter()
+        .flat_map(|c| &c.loads)
+        .filter_map(|l| spatial::get(&now, *l))
+        .any(|o| o.header.owner.is_some_and(|s| s.to_string() == highest));
+    let before = circuited(&now);
     now = edited(&registry, &now, "add_storey", json!({"copy_of": highest}));
     in_order(&now, "after add_storey");
+    assert!(!wired_there || circuited(&now) > before, "no new circuits");
+    wired(&now, "after add_storey");
     now = edited(
         &registry,
         &now,
@@ -152,9 +201,11 @@ fn stays_in_order(text: &str) {
         json!({"side": "east", "distance": 6.0, "building": building}),
     );
     in_order(&now, "after extend_building");
+    wired(&now, "after extend_building");
     let (highest, _) = top(&now);
     now = edited(&registry, &now, "remove_storey", json!({"storey": highest}));
     in_order(&now, "after remove_storey");
+    wired(&now, "after remove_storey");
 }
 
 #[test]
@@ -233,6 +284,23 @@ fn no_outer_chain_or_mark_lies_over_a_garage_beside_the_house() {
         }
     }
     assert!(chains >= 8 && farthest > east, "{chains} {farthest} {east}");
+    // The plans of the services leave the garage out; the ground floor plan shows it.
+    let garage: Vec<_> = spatial::walls(&now, storey)
+        .iter()
+        .filter(|o| Wall::of(&now, o).is_some_and(|w| w.thickness < 0.3 && w.start[0] > 9.0))
+        .map(|o| o.id)
+        .collect();
+    assert!(!garage.is_empty());
+    for v in &views {
+        let hidden = PlanView::from_values(&v.values).unwrap().hidden;
+        let services = view_settings::of_view(&now, v.id, plan::DISCIPLINE_VIEW)
+            .is_some_and(|d| ["structure", "mechanical", "electrical"].contains(&d.as_str()));
+        assert!(
+            garage.iter().all(|w| hidden.contains(w) == services),
+            "{:?}",
+            types::text(&v.values, 0)
+        );
+    }
     // The grid heads, section ends and the elevation's mark on that side stand past the chains.
     let datums = [types::GRID, types::MODEL_VIEW]
         .iter()
@@ -254,4 +322,35 @@ fn no_outer_chain_or_mark_lies_over_a_garage_beside_the_house() {
             );
         }
     }
+}
+
+#[test]
+fn a_storey_copied_from_the_ground_floor_takes_no_trees_or_cars_along() {
+    let registry = archbuilder_commands::registry().unwrap();
+    let now = generated(&registry, "Bahçeli tek katlı 3 yatak odalı ev");
+    let ground = spatial::storeys(&now, spatial::buildings(&now)[0].id)
+        .remove(0)
+        .storey
+        .id;
+    let input = json!({"copy_of": ground.to_string()});
+    let now = edited(&registry, &now, "add_storey", input);
+    let building = spatial::buildings(&now).remove(0);
+    let above = spatial::storeys(&now, building.id).remove(1).storey.id;
+    let corners: Vec<[f64; 2]> = spatial::walls(&now, above)
+        .iter()
+        .filter_map(|o| Wall::of(&now, o))
+        .flat_map(|w| w.plain_footprint())
+        .collect();
+    let within = |p: [f64; 2]| {
+        [0, 1]
+            .iter()
+            .all(|&i| corners.iter().any(|c| c[i] <= p[i]) && corners.iter().any(|c| c[i] >= p[i]))
+    };
+    let components = spatial::children(&now, types::COMPONENT, above);
+    assert!(!components.is_empty());
+    for c in components.iter().filter_map(|o| Component::of(o)) {
+        assert!(within(c.origin), "{:?} stands outside the walls", c.origin);
+    }
+    in_order(&now, "a storey on a bungalow");
+    wired(&now, "a storey on a bungalow");
 }

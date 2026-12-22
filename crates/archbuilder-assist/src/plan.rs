@@ -329,6 +329,8 @@ pub struct Metrics {
     pub parking_needed: u32,
     /// People the building is laid out for.
     pub occupants: u32,
+    /// Desks in the work rooms of an office.
+    pub desks: u32,
     /// The longest way to a stair or an exit, m.
     pub travel_max: f64,
     /// Stairs.

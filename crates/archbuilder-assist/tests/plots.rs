@@ -355,3 +355,44 @@ fn a_small_clinic_stands_on_a_small_plot() {
         }
     }
 }
+
+#[test]
+fn an_office_has_a_desk_for_everybody() {
+    for value in [
+        json!({"occupants": 25, "storeys": 2}),
+        json!({"occupants": 60, "storeys": 3, "rules": "tr"}),
+        json!({"occupants": 8, "storeys": 1}),
+        json!({"occupants": 25, "site": {"width": 22, "depth": 26}}),
+        json!({
+            "occupants": 25, "storeys": 2, "gross_area": 600,
+            "rooms": [{"use": "technical", "name": "Server room"}],
+        }),
+    ] {
+        let mut value = value;
+        value["building_type"] = json!("office");
+        let asked = brief(value.clone());
+        let rules = Rules::named(asked.rules.as_deref().unwrap_or("default")).unwrap();
+        let plan = plan_with(&asked, &rules).unwrap();
+        let people = plan.brief.occupants;
+        assert!(
+            plan.metrics.desks >= people,
+            "{value}: {}",
+            plan.metrics.desks
+        );
+        let mut meeting = 0.0;
+        for storey in &plan.buildings[0].storeys {
+            for cell in &storey.cells {
+                let area = walls::clear_rect(storey, cell).area() as f64 / 1e6;
+                if cell.use_ == Use::Meeting {
+                    meeting += area;
+                }
+                if cell.name == "Server room" {
+                    assert!((8.0..=15.0).contains(&area), "{value}: {area}");
+                }
+            }
+        }
+        // One room at least, and no more than 1.5 m² for each of many.
+        let most = (1.5 * f64::from(people)).max(25.0);
+        assert!(meeting <= most, "{value}: {meeting}");
+    }
+}

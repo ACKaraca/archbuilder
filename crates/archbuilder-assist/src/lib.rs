@@ -105,12 +105,19 @@ pub(crate) fn usual(full: FullBrief, rules: &Rules) -> Result<Plan> {
         if full.building_type == BuildingType::House {
             full.gross_area *= 1.0 + 0.12 * larger;
         }
+        // An office of an open size grows until everybody has a desk.
+        let grows = full.building_type == BuildingType::Office && !full.area_asked;
+        if grows && full.occupants > 0 {
+            full.gross_area *= 1.0 + 0.08 * f64::from(u32::try_from(i).unwrap_or(0));
+        }
         match design(full, rules) {
             Ok(plan) => {
                 let errors = plan
                     .findings
                     .iter()
-                    .filter(|f| f.severity == plan::Severity::Error)
+                    .filter(|f| {
+                        f.severity == plan::Severity::Error || grows && f.rule == "brief.desks"
+                    })
                     .count();
                 if errors == 0 {
                     return Ok(plan);

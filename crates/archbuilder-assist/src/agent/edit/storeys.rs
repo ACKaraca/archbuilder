@@ -18,6 +18,7 @@ use super::{id_of, ids, round};
 use crate::agent::Answer;
 use crate::agent::query::stored_fields;
 use crate::agent::tools::{Toolbox, read, tool};
+use crate::complete::{services, site};
 use crate::outside;
 use crate::provider::Tool;
 
@@ -549,6 +550,9 @@ impl Toolbox<'_> {
         })?;
         self.fill(source, new, (from == 0, notes))?;
         self.fit_height(new, (height, height), beyond)?;
+        for step in services::circuits_like(&self.workspace.snapshot(), source, new) {
+            self.act(&step.command, step.params)?;
+        }
         if on_top {
             let roofs = self.elements(above, |k| k == types::ROOF || k == types::ROOF_EXTRUSION);
             self.paste(&roofs, new)?;
@@ -605,7 +609,10 @@ impl Toolbox<'_> {
         new: ObjectId,
         (ground, notes): (bool, &mut BTreeSet<String>),
     ) -> Result<(), String> {
-        let beside = outside::parts(&self.workspace.snapshot());
+        let mut beside = outside::parts(&self.workspace.snapshot());
+        if ground {
+            beside.extend(site::yard(&self.workspace.snapshot(), source));
+        }
         let of_house = |t: &Self, keep: &dyn Fn(&str) -> bool| {
             let mut found = t.elements(source, keep);
             found.retain(|id| !beside.contains(id));

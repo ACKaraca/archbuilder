@@ -59,7 +59,7 @@ crate; PDF and IFC export are commands of the registry that the host passes in.
 | `attached` | Houses of an estate: detached, twin or in rows; one building: free, or built up to one or both side borders of its plot |
 | `protected_stairs` | Fire doors and lobbies also where the height does not ask for them |
 | `balconies`, `furnished` | Whether balconies and furniture are made |
-| `occupants` | Pupils or staff, where the program depends on them |
+| `occupants` | Pupils or staff, where the program depends on them; an office gets a desk for each, counted in the result (`desks`), and meeting rooms in proportion |
 | `buildings`, `site` | Number of buildings and the plot, which is a limit for the building |
 | `rooms` | Rooms of one house or of a building with a room list; one with the name or the kind of a usual room takes its place. In a house also the bedroom a bathroom or dressing room belongs to (`of`) and the side of the site a room looks to (`side`) |
 | `only_these_rooms` | `rooms` is the whole list: only an entrance hall, corridors, stairs and toilets are added, and the size follows from the rooms |
@@ -202,7 +202,8 @@ position of the core.
 The emitter turns a plan into steps in this order: project data, storeys, grids, walls, openings,
 floors, stairs, elevators, shafts, roof, rooms, railings, then dimensions, tags, sections, elevations,
 a 3D view, schedules and sheets. Furniture and sanitary objects from the family library stand clear
-of doors and openings. Of more than two buildings the first two, one of each variant, are drawn. A step names the result of an earlier one by a reference, which the
+of doors and openings. A room whose name says more than its use (reception, breakfast, staff,
+server, treatment or x-ray room, sauna, home cinema) is furnished by its name. Of more than two buildings the first two, one of each variant, are drawn. A step names the result of an earlier one by a reference, which the
 runner replaces before the call. Element types are found by their properties, not by name, because
 names are localized.
 
@@ -328,5 +329,8 @@ is sent.
 - The set follows the building. After an edit through the tools that changes footprints, storeys,
   openings or the roof, the drawings part runs again. It then lays out only the sheets that no longer
   fit (positions, scale, paper, a further sheet; schedules over columns and sheets), removes empty
-  ones, numbers the plans by storey and moves tags off dimensions. A sheet with no free place for a
+  ones, numbers the plans by storey and moves tags off dimensions. Storeys share a services plan only
+  when their walls, openings and rooms are alike. A copied storey gets circuits for its devices. What is
+  built beside a house is on the plan of its own storey, and the outer dimension chains, grid heads and
+  marks of that side stand past it. A sheet with no free place for a
   drawing on any paper is left as it is.
