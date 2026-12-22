@@ -944,6 +944,7 @@ ab-tool-tag-all = Tag All
 ab-tool-tag-all-hint = Tag every door and window of the plan view that has no tag
 ab-tool-spot-elevation = Spot Elevation
 ab-tool-spot-elevation-hint = Mark the elevation of a point of a section or elevation
+ab-prompt-annotation-spot = Spot elevation: click a point of the section or elevation.
 ab-outliner-sheets = Sheets
 ab-sheet-new = New sheet
 ab-sheet-show = Show sheet

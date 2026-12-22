@@ -919,6 +919,7 @@ ab-tool-tag-all = Tümünü Etiketle
 ab-tool-tag-all-hint = Plan görünümünde etiketi olmayan her kapıyı ve pencereyi etiketle
 ab-tool-spot-elevation = Nokta Kotu
 ab-tool-spot-elevation-hint = Kesitte ya da görünüşte bir noktanın kotunu yaz
+ab-prompt-annotation-spot = Nokta kotu: kesitte ya da görünüşte bir noktaya tıklayın.
 ab-outliner-sheets = Paftalar
 ab-sheet-new = Yeni pafta
 ab-sheet-show = Paftayı göster

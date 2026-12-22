@@ -698,7 +698,6 @@ ab-cmd-annotation-delete-label = Ek Açıklamaları Sil
 ab-cmd-annotation-delete-description = Bir plan görünümünün ek açıklamalarını siler; model değişmez.
 ab-prompt-annotation-wall = Ölçülendirilecek duvar: bir duvara tıklayın.
 ab-prompt-annotation-tag = Etiket: bir öğeye tıklayın.
-ab-prompt-annotation-spot = Nokta kotu: kesitte ya da görünüşte bir noktaya tıklayın.
 ab-prompt-annotation-text-point = Metin notu: metnin başlayacağı yere tıklayın.
 ab-prompt-annotation-text-body = Metin notu: metni yazın.
 ab-prompt-annotation-dimension-first = Ölçü: ilk noktaya tıklayın.

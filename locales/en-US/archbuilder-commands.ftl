@@ -699,7 +699,6 @@ ab-cmd-annotation-delete-label = Delete Annotations
 ab-cmd-annotation-delete-description = Deletes annotations of a plan view; the model is not changed.
 ab-prompt-annotation-wall = Wall to dimension: click a wall.
 ab-prompt-annotation-tag = Tag: click an element.
-ab-prompt-annotation-spot = Spot elevation: click a point of the section or elevation.
 ab-prompt-annotation-text-point = Text note: click where the text starts.
 ab-prompt-annotation-text-body = Text note: type the text.
 ab-prompt-annotation-dimension-first = Dimension: click the first point.
