@@ -17,3 +17,4 @@ Vector icons for the command tabs, outliner and panels of the ArchBuilder applic
 - Detail icons (`detail-*`, `view-drafting`): drawn for this project from scratch in the same style.
 - Revision icons (`revision-*`): drawn for this project from scratch in the same style.
 - Reveal icon (`reveal-hidden`): drawn for this project from scratch in the same style.
+- Legend icon (`legend`): drawn for this project from scratch in the same style.

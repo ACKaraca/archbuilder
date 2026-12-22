@@ -426,7 +426,8 @@ fn select_row(ctx: &mut Context<'_>, p: SelectRow) -> Result<()> {
 fn export_csv(ctx: &mut Context<'_>, p: ExportCsv) -> Result<CsvExported> {
     ctx.checkpoint()?;
     let table = table_of(ctx, &p.schedule)?;
-    let text = sched::csv(&table);
+    let units = archbuilder_model::spatial::unit_settings(ctx.snapshot());
+    let text = sched::csv(&table, &units);
     let (rows, bytes) = (table.rows.len(), text.len());
     let Some(path) = p.path else {
         return Ok(CsvExported {

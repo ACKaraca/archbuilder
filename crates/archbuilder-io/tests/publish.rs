@@ -371,9 +371,9 @@ fn a_long_door_schedule_prints_every_row_and_splits_with_the_header_repeated() {
     let schedule = archbuilder_model::schedule::all(&snapshot).remove(0);
     let table = archbuilder_model::schedule::table(&snapshot, &schedule).unwrap();
     assert_eq!(table.rows.len(), 30);
-    let single = grid(&table, 1000.0, '.', "en", "Total");
+    let single = grid(&table, 1000.0, '.', "en", "Total", &Default::default());
     assert_eq!(single.blocks.len(), 1);
-    let split = grid(&table, 80.0, '.', "en", "Total");
+    let split = grid(&table, 80.0, '.', "en", "Total", &Default::default());
     let per = rows_per_block(80.0);
     assert!(split.blocks.len() >= 2 && split.blocks.iter().all(|b| b.len() <= per));
     // Every row and the total are in the blocks, in order, and the total ends the last one.
@@ -382,7 +382,10 @@ fn a_long_door_schedule_prints_every_row_and_splits_with_the_header_repeated() {
     assert_eq!(all[30][0], "Total (30)");
     assert_eq!(all[0], &single.blocks[0][0]);
     assert_eq!(split.header[0], "Mark");
-    assert_eq!(grid(&table, 80.0, ',', "tr", "Toplam").header[0], "İşaret");
+    assert_eq!(
+        grid(&table, 80.0, ',', "tr", "Toplam", &Default::default()).header[0],
+        "İşaret"
+    );
 
     // On the sheet each block is a frame of its own with the one header row (a rule under it).
     let before = boxes(&env).len();

@@ -1575,6 +1575,39 @@ pub fn command_tabs() -> Vec<CommandTab> {
                             "view-drafting",
                             ButtonSize::Small,
                         ),
+                        icon_button(
+                            Message {
+                                message_id: "ab-tool-wall-legend",
+                            },
+                            Some(Message {
+                                message_id: "ab-tool-wall-legend-hint",
+                            }),
+                            archbuilder_commands::detail::LEGENDS[0].0,
+                            "legend",
+                            ButtonSize::Small,
+                        ),
+                        icon_button(
+                            Message {
+                                message_id: "ab-tool-door-legend",
+                            },
+                            Some(Message {
+                                message_id: "ab-tool-door-legend-hint",
+                            }),
+                            archbuilder_commands::detail::LEGENDS[1].0,
+                            "legend",
+                            ButtonSize::Small,
+                        ),
+                        icon_button(
+                            Message {
+                                message_id: "ab-tool-window-legend",
+                            },
+                            Some(Message {
+                                message_id: "ab-tool-window-legend-hint",
+                            }),
+                            archbuilder_commands::detail::LEGENDS[2].0,
+                            "legend",
+                            ButtonSize::Small,
+                        ),
                     ],
                 ),
                 group(
@@ -2633,6 +2666,7 @@ pub fn icons() -> Vec<(String, String)> {
         "zoom-extents",
         "view-3d-new",
         "view-graphics",
+        "legend",
         "reveal-hidden",
         "revision-new",
         "revision-cloud",
