@@ -299,6 +299,13 @@ fn told_to(text: &str, turkish: bool, depth: u8) -> String {
             .unwrap_or_default();
         return inner(&format!("{before}{problem}"));
     }
+    // A command that failed inside a tool speaks English and ends with its code.
+    if turkish && text.contains("[ab.") {
+        let message = Message {
+            message_id: "ab-assist-why-part-does-not-follow",
+        };
+        return say(turkish, &message, &[]);
+    }
     // "west: why not; east: why not"
     let side = |t: &str| {
         ["north: ", "south: ", "east: ", "west: "]

@@ -789,7 +789,11 @@ impl Work<'_, '_> {
                 }
                 _ => return Err(Stop::Unread),
             }
-        } else if clause.rooms.is_empty() && (goes_on || clause.has(Lex::It)) && !clause.all() {
+        } else if clause.rooms.is_empty()
+            && (goes_on || clause.has(Lex::It))
+            && !clause.all()
+            && !clause.moves_facade()
+        {
             clause.lean(&self.memory.rooms);
         }
         if clause.act().is_none() {

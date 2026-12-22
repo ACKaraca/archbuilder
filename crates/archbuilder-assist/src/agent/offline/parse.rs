@@ -293,6 +293,25 @@ impl Clause {
             || !self.dwellings.is_empty()
             || self.shape.is_some()
             || self.has(Lex::Picked)
+            || self.moves_facade()
+    }
+
+    /// Whether a facade of the building is what it is about: "kuzey cephesini dışarı al". The
+    /// other words for a side also say in which direction something goes.
+    pub(super) fn moves_facade(&self) -> bool {
+        let named = |i: &Item| {
+            let word = plain(&i.text);
+            i.is(Lex::Thing(Thing::Facade))
+                && (!self.turkish || i.case.object)
+                && ["cephe", "facade"].iter().any(|w| word.starts_with(w))
+        };
+        self.rooms.is_empty()
+            && !self.sides.is_empty()
+            && self.items.iter().any(named)
+            && self
+                .things
+                .iter()
+                .all(|(t, _)| matches!(t, Thing::Facade | Thing::Building))
     }
 
     /// The request without its exception, and the rooms or storeys that are the exception:
