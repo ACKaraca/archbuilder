@@ -114,9 +114,17 @@ impl Model {
     }
 
     fn ask(&self, calls: &[(&str, Value)]) -> (Vec<Result<Value, String>>, Outcome) {
+        self.ask_about("", calls)
+    }
+
+    fn ask_about(
+        &self,
+        text: &str,
+        calls: &[(&str, Value)],
+    ) -> (Vec<Result<Value, String>>, Outcome) {
         let snapshot = self.document.snapshot();
         let task = Task {
-            text: "",
+            text,
             snapshot: &snapshot,
             selection: &[],
             reach: Reach::default(),
@@ -360,7 +368,7 @@ fn a_new_room_has_a_door_from_inside_and_a_small_neighbour_is_told() {
     // A whole wall moves where one can.
     let answer = m.edit("resize_room", json!({ "room": "Bedroom 3", "add_area": 1 }));
     let done = answer["done"].as_str().unwrap();
-    assert!(done.starts_with("the "), "{done}");
+    assert!(!done.contains(" m of the "), "{done}");
 
     let m = Model::drawn();
     let doors = json!({ "action": "remove", "kind": "door", "rooms": ["Bedroom"] });
@@ -1678,4 +1686,174 @@ fn a_garage_that_does_not_fit_is_refused_with_places_that_work() {
         input[key] = value.parse().map_or(json!(value), |v: f64| json!(v));
     }
     m.edit("add_outbuilding", input);
+}
+
+#[test]
+fn a_room_gets_a_little_more_inside_and_a_kept_neighbour_gives_nothing() {
+    let m = Model::drawn();
+    let (living, kitchen) = (m.area("Living room"), m.area("Kitchen"));
+    let input = json!({ "room": "Living room", "keep": ["Kitchen"] });
+    let answer = m.edit("resize_room", input);
+    let more = m.area("Living room") / living - 1.0;
+    assert!((0.03..0.17).contains(&more), "{more}: {answer:#}");
+    near(m.area("Kitchen"), kitchen);
+    let done = answer["done"].as_str().unwrap();
+    assert!(done.starts_with("Hall 103 gave "), "{done}");
+
+    let both = json!({ "room": "Living room", "add_area": 2, "keep": ["Kitchen", "Hall"] });
+    let said = m.refused("resize_room", both);
+    assert!(said.contains("keeps its size"), "{said}");
+    let wall = |keep: Value| {
+        json!({
+            "between": ["Kitchen", "Living room"], "toward": "Kitchen", "distance": 0.3,
+            "keep": keep,
+        })
+    };
+    let said = m.refused("move_wall", wall(json!(["Kitchen"])));
+    assert!(said.contains("keeps its size"), "{said}");
+    let answer = m.edit("move_wall", wall(json!(["Living room"])));
+    let done = answer["done"].as_str().unwrap();
+    assert!(done.starts_with("Kitchen 102 gave "), "{done}");
+}
+
+#[test]
+fn a_new_name_brings_the_furniture_of_its_use() {
+    let m = Model::house();
+    let name =
+        |name: &str, keep: bool| json!({ "room": "Kitchen", "name": name, "keep_furniture": keep });
+    let answer = m.edit("change_room", name("Treatment room", false));
+    let told = answer["furniture"].to_string();
+    for part in ["Washbasin", "Base cabinet", "Single bed"] {
+        assert!(told.contains(part), "{part}: {told}");
+    }
+    assert!(!told.contains("placed Bookshelf"), "{told}");
+    let kept = json!({ "room": "Treatment room", "name": "Waiting area", "keep_furniture": true });
+    assert!(m.edit("change_room", kept)["furniture"].is_null());
+    // A store has no furniture of its own; the old one goes.
+    let store = json!({ "room": "Waiting area", "name": "Storage" });
+    let told = m.edit("change_room", store)["furniture"].to_string();
+    assert!(
+        told.contains("taken away") && !told.contains("placed"),
+        "{told}"
+    );
+}
+
+/// The figures of the first building.
+fn facts(m: &Model) -> Value {
+    m.ask(&[("model_overview", json!({}))]).0[0]
+        .as_ref()
+        .unwrap()["facts"][0]
+        .clone()
+}
+
+#[test]
+fn the_figures_are_those_of_the_model_before_and_after_an_edit() {
+    let block = facts(&Model::apartments());
+    let whole = &block["whole_building"];
+    assert_eq!(whole["dwellings"], 4);
+    assert_eq!(whole["rooms_by_kind"]["Kitchen"], 4);
+    let storeys = block["by_storey"].as_array().unwrap();
+    let sum: f64 = storeys
+        .iter()
+        .map(|s| s["gross_area_m2"].as_f64().unwrap())
+        .sum();
+    near(whole["gross_area_m2"].as_f64().unwrap(), sum);
+
+    let m = Model::drawn();
+    let now = facts(&m);
+    assert_eq!(
+        now["outer_size"],
+        json!({ "east_west_m": 12.3, "north_south_m": 9.3 })
+    );
+    assert_eq!(now["entrance_side"], json!(["south"]));
+    let rooms = now["by_storey"][0]["rooms"].to_string();
+    let bedroom = format!("Bedroom 104: {:.2} m², windows east", m.area("Bedroom"));
+    assert!(rooms.contains(&bedroom), "{rooms}");
+    let net: f64 = ["Living room", "Kitchen", "Hall", "Bedroom", "Bathroom"]
+        .iter()
+        .map(|r| m.area(r))
+        .sum();
+    near(
+        now["whole_building"]["net_area_of_rooms_m2"]
+            .as_f64()
+            .unwrap(),
+        net,
+    );
+    let wider = json!({ "side": "south", "distance": 1 });
+    let answer = m.edit("extend_building", wider);
+    assert_eq!(answer["facts"][0], facts(&m));
+    near(
+        answer["facts"][0]["outer_size"]["north_south_m"]
+            .as_f64()
+            .unwrap(),
+        10.3,
+    );
+}
+
+#[test]
+fn a_new_storey_says_how_one_gets_there() {
+    let m = Model::house();
+    let answer = m.edit("add_storey", json!({ "copy_of": "Floor 1" }));
+    let told = answer["also"].to_string();
+    assert!(
+        told.contains("the stair goes on up to Floor 2: it starts on Floor 1 in "),
+        "{told}"
+    );
+}
+
+#[test]
+fn an_extension_keeps_to_the_plot_and_says_what_is_left_of_the_setback() {
+    let m = Model::house();
+    let north = |distance: f64| json!({ "side": "north", "distance": distance });
+    let said = m.refused("extend_building", north(40.0));
+    assert!(said.contains("would leave the plot"), "{said}");
+    let free: f64 = said
+        .split("boundary ")
+        .nth(1)
+        .unwrap()
+        .split(' ')
+        .next()
+        .unwrap()
+        .parse()
+        .unwrap();
+    let answer = m.edit("extend_building", north(free));
+    let told = answer["also"].to_string();
+    assert!(
+        told.contains("the north side is now 0 m from the boundary"),
+        "{told}"
+    );
+    assert!(
+        answer["new_warnings"].to_string().contains("beyond_plot"),
+        "{answer:#}"
+    );
+}
+
+#[test]
+fn a_wardrobe_in_front_of_a_door_is_refused_with_places_that_work() {
+    let m = Model::drawn();
+    let storey = spatial::objects(&m.document.snapshot(), types::STOREY)[0].id;
+    let loaded = m.run(
+        "archbuilder.family.load_library",
+        json!({ "families": ["wardrobe"] }),
+    );
+    let place = |point: Value, rotation: Value| {
+        json!({ "command": "archbuilder.component.place", "params": {
+            "storey": storey.to_string(), "type": loaded["families"][0]["types"][0]["id"],
+            "point": point, "rotation": rotation,
+        } })
+    };
+    let at_door = place(json!([3.9, 2.0]), json!("90 deg"));
+    let (answers, _) = m.ask_about("at 3.9, 2.0", &[("run_command", at_door.clone())]);
+    let said = answers[0].as_ref().unwrap_err();
+    assert!(said.contains("in front of the door"), "{said}");
+    let works = said.split("What works there: point ").nth(1).unwrap();
+    let (point, turn) = works.split_once(" with rotation \"").unwrap();
+    let there = place(
+        serde_json::from_str(point).unwrap(),
+        json!(turn.split('"').next().unwrap()),
+    );
+    let calls = [("run_command", at_door), ("run_command", there)];
+    let (answers, outcome) = m.ask_about("at 3.9, 2.0", &calls);
+    assert!(answers[1].is_ok(), "{answers:#?}");
+    assert_eq!(outcome.proposal.unwrap().items.len(), 1);
 }

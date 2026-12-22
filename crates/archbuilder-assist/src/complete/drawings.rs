@@ -1221,6 +1221,94 @@ fn roof_name(scene: &Scene<'_>, house: &House) -> String {
     format!("{}\n{storeys}", house.name)
 }
 
+/// The lines that measure from the buildings to the plot line on the four sides, and their turn.
+/// They stand above and right of the plot, on its edge: the bays and paths inside it stay clear.
+fn yards(plot: Rect, union: Rect) -> Vec<([[f64; 2]; 2], f64)> {
+    let up = std::f64::consts::FRAC_PI_2;
+    [
+        ([[plot.x1, plot.y0], [plot.x1, union.y0]], up),
+        ([[plot.x1, union.y1], [plot.x1, plot.y1]], up),
+        ([[plot.x0, plot.y1], [union.x0, plot.y1]], 0.0),
+        ([[union.x1, plot.y1], [plot.x1, plot.y1]], 0.0),
+    ]
+    .into_iter()
+    .filter(|([a, b], _)| (a[0] - b[0]).hypot(a[1] - b[1]) > 0.05)
+    .collect()
+}
+
+/// A linear dimension between two points of a view.
+fn free_dimension(view: &Value, [a, b]: [[f64; 2]; 2], rotation: f64, offset: f64) -> Step {
+    Step::new(
+        "archbuilder.annotation.dimension",
+        json!({
+            "view": view,
+            "style": "linear",
+            "rotation": rotation,
+            "anchors": [{"role": "free", "at": a}, {"role": "free", "at": b}],
+            "offset": offset,
+        }),
+    )
+    .optional()
+}
+
+/// The distances to the plot line in a site plan, after a building has another outline.
+fn yards_follow(
+    out: &mut Vec<Step>,
+    snapshot: &Snapshot,
+    houses: &[House],
+    (view, plot): (ObjectId, Rect),
+) {
+    let Some(union) = houses.iter().map(|h| h.print).reduce(Rect::union) else {
+        return;
+    };
+    let near = |p: [f64; 2], q: [f64; 2]| (p[0] - q[0]).hypot(p[1] - q[1]) < 0.005;
+    let mut wanted = yards(plot, union);
+    let on =
+        |axis: usize, at: f64, ends: &[[f64; 2]]| ends.iter().all(|p| (p[axis] - at).abs() < 0.005);
+    let mut offset = None;
+    let mut old = Vec::new();
+    for entry in annotation::of_view(snapshot, view) {
+        let a = &entry.annotation;
+        let free = a.kind == Kind::Dimension && a.anchors.iter().all(|a| a.object.is_none());
+        let ends: Vec<[f64; 2]> = a.anchors.iter().map(|a| a.at).collect();
+        let [p, q] = ends[..] else { continue };
+        let whole = near(p, [plot.x0, plot.y1]) && near(q, [plot.x1, plot.y1]);
+        if !free || whole || !(on(0, plot.x1, &ends) || on(1, plot.y1, &ends)) {
+            continue;
+        }
+        offset = Some(a.offset.abs());
+        let there = wanted
+            .iter()
+            .position(|([a, b], _)| near(*a, p) && near(*b, q));
+        match there {
+            Some(k) => {
+                wanted.remove(k);
+            }
+            None => old.push(entry.id.to_string()),
+        }
+    }
+    // A plan whose distances someone took away stays without them.
+    let Some(chain) = offset.filter(|_| !old.is_empty()) else {
+        return;
+    };
+    for (ends, rotation) in wanted {
+        let offset = if rotation > 0.0 { -chain } else { chain };
+        out.push(free_dimension(
+            &json!(view.to_string()),
+            ends,
+            rotation,
+            offset,
+        ));
+    }
+    out.push(
+        Step::new(
+            "archbuilder.annotation.delete",
+            json!({ "annotations": old }),
+        )
+        .optional(),
+    );
+}
+
 /// Brings the figures of a site plan that stands up to date.
 fn refresh_site(
     out: &mut Vec<Step>,
@@ -1228,6 +1316,7 @@ fn refresh_site(
     houses: &[House],
     (view, plot): (ObjectId, Rect),
 ) {
+    yards_follow(out, scene.snapshot, houses, (view, plot));
     let figures = site_figures(scene.snapshot, plot, scene.turkish);
     let mut wanted: Vec<(String, String)> = houses
         .iter()
@@ -1372,42 +1461,21 @@ fn site_plan(
         );
     }
     let chain = f64::from(u32::try_from(scale).unwrap_or(100)) * 0.008;
-    let free = |a: [f64; 2], b: [f64; 2], rotation: f64, offset: f64| {
-        Step::new(
-            "archbuilder.annotation.dimension",
-            json!({
-                "view": site,
-                "style": "linear",
-                "rotation": rotation,
-                "anchors": [{"role": "free", "at": a}, {"role": "free", "at": b}],
-                "offset": offset,
-            }),
-        )
-        .optional()
-    };
     let up = std::f64::consts::FRAC_PI_2;
-    // From the buildings to the plot line on the four sides. The chains stand above and right of
-    // the plot, anchored on its edge: the bays and paths inside it stay clear.
-    for (a, b, rotation) in [
-        ([plot.x1, plot.y0], [plot.x1, union.y0], up),
-        ([plot.x1, union.y1], [plot.x1, plot.y1], up),
-        ([plot.x0, plot.y1], [union.x0, plot.y1], 0.0),
-        ([union.x1, plot.y1], [plot.x1, plot.y1], 0.0),
-    ] {
-        if (a[0] - b[0]).hypot(a[1] - b[1]) > 0.05 {
-            // A positive offset is up, or left of a turned chain.
-            let offset = if rotation > 0.0 { -chain } else { chain };
-            out.push(free(a, b, rotation, offset));
-        }
+    for (ends, rotation) in yards(plot, union) {
+        // A positive offset is up, or left of a turned chain.
+        let offset = if rotation > 0.0 { -chain } else { chain };
+        out.push(free_dimension(&site, ends, rotation, offset));
     }
     // The size of the plot: the width outside the chain above, the depth on the left.
-    out.push(free(
-        [plot.x0, plot.y1],
-        [plot.x1, plot.y1],
+    out.push(free_dimension(
+        &site,
+        [[plot.x0, plot.y1], [plot.x1, plot.y1]],
         0.0,
         2.0 * chain,
     ));
-    out.push(free([plot.x0, plot.y0], [plot.x0, plot.y1], up, chain));
+    let left = [[plot.x0, plot.y0], [plot.x0, plot.y1]];
+    out.push(free_dimension(&site, left, up, chain));
     site_names(out, scene, houses, (plot, scale));
     let drawing = Drawing {
         view: site,

@@ -84,6 +84,13 @@ pub mod codes {
         message_id: "ab-assist-elevator-in-room",
     };
 
+    /// A part of a building reaches over the boundary of its plot.
+    pub const BEYOND_PLOT: ErrorCode = ErrorCode {
+        code: "ab.assist.beyond_plot",
+        category: Category::Conflict,
+        message_id: "ab-assist-beyond-plot",
+    };
+
     /// Every code of the crate, for the registry checks.
     pub const ALL: &[ErrorCode] = &[
         BRIEF_INVALID,
@@ -99,5 +106,6 @@ pub mod codes {
         ROOM_THROUGH_PRIVATE,
         DOOR_AT_STAIR,
         ELEVATOR_IN_ROOM,
+        BEYOND_PLOT,
     ];
 }

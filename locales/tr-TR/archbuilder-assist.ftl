@@ -1,6 +1,14 @@
 # archbuilder-assist iletileri: hata kodları ve komut etiketleri. Tanımlayıcılar locales/en-US/archbuilder-assist.ftl ile aynıdır.
 
 ab-assist-brief-invalid = { $field } değeri { $low } ile { $high } arasında olmalı.
+ab-assist-cut-short = İş bitmeden bir istek için ayrılan sınıra gelindi ve durdum.
+ab-assist-cut-short-design = { $storeys } katlı, brüt { $area } m² bir yapı
+ab-assist-cut-short-done = Şimdiye kadar yapılanlar: { $list }.
+ab-assist-cut-short-nothing = Hiçbir şey değiştirilmedi.
+ab-assist-cut-short-open = İsteğinizin geri kalanı açık ve denetlenmedi: “{ $request }”. Buradan sürdürmek için “devam et” deyin.
+ab-assist-cut-short-others = diğer adımlar: { $count }
+ab-assist-cut-short-refused = Son adım yapılamadı: { $reason }.
+ab-assist-did-gave = { $a } { $b } m² verdi
 ab-assist-rules-unknown = { $name } adında bir kural kümesi yok.
 ab-assist-rules-invalid = Kural kümesi okunamıyor.
 ab-assist-program-too-large = Mahaller sığmıyor. Kat sayısını artırın ya da daha az alan isteyin.
@@ -152,6 +160,10 @@ ab-assist-did-added = Eklendi: { $a }.
 ab-assist-also-moved = { $a } { $b } m kaydı
 ab-assist-also-in-the-way = { $a }: bir duvar ya da kapı artık şunların yerinde: { $b }
 ab-assist-also-furniture-stays = mobilya yerinde kaldı: { $a }
+ab-assist-why-loses-much = { $a } çok küçülürdü
+ab-assist-why-works-there = { $a }. Orada uygun olan: { $b }
+ab-assist-word-point-turned = { $a }, { $b } noktasında, { $c } derece döndürülmüş
+ab-assist-why-keeps-size = { $a } kendi büyüklüğünde kalıyor
 ab-assist-why-other-dwelling = { $a } aynı dairede değil
 ab-assist-why-no-room-changes = hiçbir mahal değişmez
 ab-assist-furniture-placed = yeni yerleştirilen: { $a }
@@ -166,6 +178,16 @@ ab-assist-also-narrow = { $a } { $b } m genişlikte; en az { $c } m alışılmı
 ab-assist-also-doors-to-windows = kopyalanan zemin katın dış kapıları pencere oldu, çünkü önlerinde zemin yok
 ab-assist-also-new-plans = yeni planlarda henüz ölçü, etiket ve pafta yok; "çizimleri tamamla" bunları ekler
 ab-assist-also-no-stair = binada merdiven yok, bu yüzden yeni kata çıkan merdiven de yok
+ab-assist-also-roof-over-boundary = { $a } cephesi artık arsa sınırına { $b } m uzaklıkta ve çatı sınırı { $c } m aşıyor; orada en az { $d } m bırakmak olağandır.
+ab-assist-also-plants-gone = Yolda kalan { $a } ağaç ve çalı kaldırıldı.
+ab-assist-why-parking-in-the-way = orada bir otopark yeri var; önünde { $a } m boşluk kalıyor.
+ab-assist-why-free-up-to = orada { $a } var; önünde { $b } m boşluk kalıyor.
+ab-assist-also-way-up = Merdiven { $a } katına devam ediyor: { $b } katında { $c } içinden başlıyor, { $d } içine çıkıyor.
+ab-assist-also-near-boundary = { $a } cephesi artık arsa sınırına { $b } m uzaklıkta; orada en az { $c } m bırakmak olağandır.
+ab-assist-also-stands-near-boundary = { $a } arsa sınırına { $b } m uzaklıkta (yön: { $c }); orada en az { $d } m bırakmak olağandır.
+ab-assist-why-leaves-plot = { $a } cephesi arsanın dışına çıkardı. Orada sınıra kadar { $b } m, olağan { $d } m çekme mesafesi bırakılırsa { $c } m yer var.
+ab-assist-why-no-wall-clear = { $a }; orada kapıları boş bırakan uygun bir duvar yok.
+ab-assist-why-front-of-door = { $a }, { $c } içindeki { $b } kapısının önünde dururdu.
 ab-assist-also-not-copied = { $b } türünden { $a } öğe kopyalanamadı
 
 # Bir aracın neden yapmadığı.
@@ -362,6 +384,7 @@ ab-assist-assume-ground-shops = Yalnız zemin kattaki daireler, çünkü dükkan
 ab-assist-room-not-reached = { $room } mahaline ulaşılamıyor: kapısı yok ya da yolu merdiven kesiyor.
 ab-assist-room-through-private = { $room } mahaline yalnızca { $through } içinden geçiliyor.
 ab-assist-door-at-stair = { $door } kapısının önünde, { $room } içindeki merdiven duruyor.
+ab-assist-beyond-plot = { $element } arsa sınırını { $by } m aşıyor.
 ab-assist-elevator-in-room = Asansör { $room } mahalinin içinde duruyor.
 ab-assist-also-behind-outbuilding = arkasında kaldığı için kaldırıldı: { $a } ({ $b })
 ab-assist-also-boundary-open = arsanın çevresindeki duvar, araç yolunun geçtiği yerde açık

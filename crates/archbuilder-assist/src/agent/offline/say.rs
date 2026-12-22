@@ -6,12 +6,12 @@ use serde_json::Value;
 use crate::agent::texts;
 
 /// A message of the catalog.
-pub(super) struct Message {
-    pub(super) message_id: &'static str,
+pub(in crate::agent) struct Message {
+    pub(in crate::agent) message_id: &'static str,
 }
 
 /// A message with its arguments.
-pub(super) fn say(turkish: bool, message: &Message, args: &[(&str, &str)]) -> String {
+pub(in crate::agent) fn say(turkish: bool, message: &Message, args: &[(&str, &str)]) -> String {
     let mut text = texts::messages(turkish)
         .get(message.message_id)
         .cloned()
@@ -23,7 +23,7 @@ pub(super) fn say(turkish: bool, message: &Message, args: &[(&str, &str)]) -> St
 }
 
 /// A number with at most two decimals, with the decimal mark of the language.
-pub(super) fn number(value: f64, turkish: bool) -> String {
+pub(in crate::agent) fn number(value: f64, turkish: bool) -> String {
     let text = format!("{value:.2}");
     let text = text.trim_end_matches('0').trim_end_matches('.');
     if turkish {
@@ -52,6 +52,11 @@ use Message as M;
 
 /// The texts of the tools, more special ones first.
 const SAID: &[Said] = said! {
+    "{} gave {} m²" => M { message_id: "ab-assist-did-gave" },
+    "{} would lose too much" => M { message_id: "ab-assist-why-loses-much" },
+    "{}. What works there: {}" => M { message_id: "ab-assist-why-works-there" },
+    "point [{}, {}] with rotation \"{} deg\"" => M { message_id: "ab-assist-word-point-turned" },
+    "{} keeps its size" => M { message_id: "ab-assist-why-keeps-size" },
     // What stands beside the building.
     "{} of {} was behind it and is gone" => M { message_id: "ab-assist-also-behind-outbuilding" },
     "the wall around the plot is open where the driveway crosses it" => M { message_id: "ab-assist-also-boundary-open" },
@@ -147,6 +152,16 @@ const SAID: &[Said] = said! {
     "{} is {} m wide, {} m are usual at least" => M { message_id: "ab-assist-also-narrow" },
     "outer doors of the copied ground floor became windows, because there is no ground in front of them" => M { message_id: "ab-assist-also-doors-to-windows" },
     "the new plans have no dimensions, tags or sheets yet: `complete_project` with `drawings` makes them" => M { message_id: "ab-assist-also-new-plans" },
+    "the stair goes on up to {}: it starts on {} in {} and ends in {}" => M { message_id: "ab-assist-also-way-up" },
+    "the {} side is now {} m from the boundary of the plot; {} m are usual there at least" => M { message_id: "ab-assist-also-near-boundary" },
+    "the {} side is now {} m from the boundary of the plot, and the roof reaches {} m over it; {} m are usual there at least" => M { message_id: "ab-assist-also-roof-over-boundary" },
+    "{} trees and shrubs were in the way and are gone" => M { message_id: "ab-assist-also-plants-gone" },
+    "a parking space is in the way: {} m are free up to it" => M { message_id: "ab-assist-why-parking-in-the-way" },
+    "{} is in the way: {} m are free up to it" => M { message_id: "ab-assist-why-free-up-to" },
+    "{} is {} m from the boundary of the plot on the {} side; {} m are usual there at least" => M { message_id: "ab-assist-also-stands-near-boundary" },
+    "the {} side would leave the plot: up to its boundary {} m are free there, and {} m with the usual distance of {} m from it" => M { message_id: "ab-assist-why-leaves-plot" },
+    "{}; no wall there has space for it clear of the doors" => M { message_id: "ab-assist-why-no-wall-clear" },
+    "{} would stand in front of the door {} in {}" => M { message_id: "ab-assist-why-front-of-door" },
     "the building has no stair, so none leads to the new storey" => M { message_id: "ab-assist-also-no-stair" },
     "{} of kind {} could not be copied" => M { message_id: "ab-assist-also-not-copied" },
     // Why something was not done, and what would work.
@@ -156,7 +171,7 @@ const SAID: &[Said] = said! {
     "{} cannot give {} m². {}. What fits is {} m², with a room beside it smaller than usual: ask for that, or first move what is in the way" => M { message_id: "ab-assist-why-cannot-give-but-small" },
     "{} cannot give {} m². {}. What fits is {} m²: ask for that, or first move what is in the way" => M { message_id: "ab-assist-why-cannot-give-but" },
     "{} cannot give {} m². {}" => M { message_id: "ab-assist-why-cannot-give" },
-    "a facade; `extend_building` with side {} and distance {} would give it" => M { message_id: "ab-assist-why-facade-would" },
+    "a facade; only if the person wants a larger building, `extend_building` with side {} and distance {} would give it" => M { message_id: "ab-assist-why-facade-would" },
     "a facade" => M { message_id: "ab-assist-why-a-facade" },
     "{} is {} m deep there and keeps {} m" => M { message_id: "ab-assist-why-keeps" },
     "{} has only {} m²" => M { message_id: "ab-assist-why-has-only" },
@@ -343,7 +358,7 @@ pub(super) fn holes<'t>(text: &'t str, pattern: &str) -> Option<Vec<&'t str>> {
 }
 
 /// A text of a tool in the language of the person. What has no text of its own stays English.
-pub(super) fn told(text: &str, turkish: bool) -> String {
+pub(in crate::agent) fn told(text: &str, turkish: bool) -> String {
     told_to(text.trim(), turkish, 12)
 }
 
@@ -617,8 +632,8 @@ mod tests {
         for file in std::fs::read_dir(folder).unwrap() {
             let path = file.unwrap().path();
             let name = path.file_name().unwrap().to_string_lossy().into_owned();
-            // Room names, and a listing for models.
-            if ["uses.rs", "plan.rs"].contains(&name.as_str()) {
+            // Room names, and listings for models.
+            if ["uses.rs", "plan.rs", "facts.rs"].contains(&name.as_str()) {
                 continue;
             }
             for text in literals(&std::fs::read_to_string(&path).unwrap()) {

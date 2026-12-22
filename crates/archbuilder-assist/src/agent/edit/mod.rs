@@ -22,6 +22,7 @@ use crate::provider::Tool;
 
 pub(super) mod ask;
 mod balcony;
+mod facts;
 mod furnish;
 mod grow;
 mod layout;
@@ -30,6 +31,7 @@ mod orphans;
 mod outbuilding;
 mod outline;
 mod plan;
+pub(super) mod plot;
 mod roof;
 mod rooms;
 mod shops;
@@ -172,6 +174,10 @@ impl Toolbox<'_> {
         };
         let input = &input;
         self.across_dwellings = input["from_neighbor_dwelling"] == json!(true);
+        self.keep = match self.kept(input) {
+            Ok(kept) => kept,
+            Err(reason) => return Some(Err(reason)),
+        };
         Some(match name {
             "storey_plan" => self.storey_plan(input),
             "resize_room" => self.resize_room(input),
@@ -183,8 +189,14 @@ impl Toolbox<'_> {
             "move_wall" => self.move_wall(input),
             "change_walls" => self.change_walls(input),
             "edit_openings" => self.edit_openings(input),
-            "add_storey" => self.add_storey(input),
-            "remove_storey" => self.remove_storey(input),
+            "add_storey" => {
+                let answer = self.add_storey(input);
+                self.with_facts(answer)
+            }
+            "remove_storey" => {
+                let answer = self.remove_storey(input);
+                self.with_facts(answer)
+            }
             "set_storey_height" => self.set_storey_height(input),
             "replace_roof" => self.replace_roof(input),
             "add_balcony" => self.add_balcony(input),
@@ -192,7 +204,10 @@ impl Toolbox<'_> {
             "add_outbuilding" => self.add_outbuilding(input),
             "change_outbuilding" => self.change_outbuilding(input),
             "edit_stairs" => self.edit_stairs(input),
-            "extend_building" => self.extend_building(input),
+            "extend_building" => {
+                let answer = self.extend_building(input);
+                self.with_facts(answer)
+            }
             "furnish_rooms" => self.furnish_rooms(input),
             _ => return None,
         })
@@ -502,6 +517,16 @@ impl Toolbox<'_> {
             ));
         }
         Ok(found)
+    }
+
+    /// The rooms of `keep`: every room of a name.
+    fn kept(&self, input: &Value) -> Result<Vec<ObjectId>, String> {
+        let names: Vec<String> = serde_json::from_value(input["keep"].clone()).unwrap_or_default();
+        if names.is_empty() {
+            return Ok(Vec::new());
+        }
+        let rooms = self.rooms(&names, input["storey"].as_str())?;
+        Ok(rooms.into_iter().map(|(id, _)| id).collect())
     }
 
     /// The one object `wanted` names.

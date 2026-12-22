@@ -9,7 +9,7 @@ mod climbs;
 mod edits;
 mod parse;
 mod questions;
-mod say;
+pub(in crate::agent) mod say;
 mod words;
 
 use std::collections::BTreeMap;
@@ -222,6 +222,8 @@ pub fn edit_without_model(
             outcome: Outcome::empty(),
             calls: 0,
             revisions: 0,
+            request: task.text,
+            refused: None,
             on,
         },
         turkish,
@@ -303,6 +305,8 @@ fn finish(toolbox: super::Toolbox<'_>, answer: String, on: &mut dyn FnMut(Event)
         outcome: Outcome::empty(),
         calls: 0,
         revisions: 0,
+        request: "",
+        refused: None,
         on,
     };
     Outcome {

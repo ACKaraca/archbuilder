@@ -471,9 +471,45 @@ impl Toolbox<'_> {
                         .to_owned(),
                 );
             }
+            let ways: Vec<String> = made
+                .iter()
+                .filter_map(|id| t.way_up(building, *id))
+                .collect();
+            answer.insert("also".into(), json!(ways));
             answer.insert("notes".into(), json!(notes));
             Ok(answer)
         })
+    }
+
+    /// How one gets up to `storey` by a stair, in words.
+    fn way_up(&self, building: ObjectId, storey: ObjectId) -> Option<String> {
+        let snapshot = self.workspace.snapshot();
+        let stack = self.stack(building);
+        let at = stack.iter().position(|f| f.id == storey)?;
+        let (below, new) = (stack.get(at.checked_sub(1)?)?, &stack[at]);
+        let room = |storey: ObjectId, p: P| {
+            let layout = self.layout(storey);
+            let region = layout.regions.iter().find(|r| inside(&r.polygon, p))?;
+            Some(region.label())
+        };
+        spatial::children(&snapshot, types::STAIR, below.id)
+            .iter()
+            .find_map(|object| {
+                let placed = stair::Placed::of(&snapshot, object)?;
+                let layout = placed.layout.ok()?;
+                if placed.top_level != Some(new.level) {
+                    return None;
+                }
+                let first = layout.runs.first()?;
+                let (end, way) = layout.arrival();
+                Some(format!(
+                    "the stair goes on up to {}: it starts on {} in {} and ends in {}",
+                    new.name,
+                    below.name,
+                    room(below.id, plus(first.start, first.dir, -0.4))?,
+                    room(new.id, plus(end, way, 0.4))?
+                ))
+            })
     }
 
     /// The storeys with their heights, for an answer.

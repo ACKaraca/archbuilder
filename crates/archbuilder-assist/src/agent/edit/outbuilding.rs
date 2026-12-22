@@ -11,7 +11,7 @@ use archbuilder_model::plan::SITE_VIEW;
 use archbuilder_model::roof::Roof;
 use archbuilder_model::view::{self, PlanView};
 use archbuilder_model::wall::Wall;
-use archbuilder_model::{annotation, crop, spatial, topo, types, view_settings};
+use archbuilder_model::{annotation, crop, spatial, types, view_settings};
 use schemars::JsonSchema;
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
@@ -19,7 +19,7 @@ use serde_json::{Map, Value, json};
 use super::furnish::footprint;
 use super::layout::{Edge, Layout, P, Side, bounds, dot, inside, plus};
 use super::roof::{footprints, strip};
-use super::{id_of, ids, openings, round, uses};
+use super::{id_of, ids, openings, plot, round, uses};
 use crate::agent::Answer;
 use crate::agent::query::stored_fields;
 use crate::agent::tools::{Toolbox, read, tool};
@@ -230,6 +230,8 @@ struct Ground {
     fence: Vec<Vec<P>>,
     plants: Vec<(ObjectId, Vec<P>)>,
     street: P,
+    /// The usual distance from the boundary on each side of [`Side::ALL`].
+    yards: [f64; 4],
     founded: bool,
 }
 
@@ -362,7 +364,15 @@ impl Ground {
             .map(|(id, _)| *id)
             .collect();
         #[allow(clippy::cast_precision_loss, reason = "a few windows and plants")]
-        let price = hidden.len() as f64 * 10.0 + plants.len() as f64;
+        let mut price = hidden.len() as f64 * 10.0 + plants.len() as f64;
+        // What stands already keeps its place.
+        if wish.near.is_none() {
+            price += self
+                .short_yards(wish.kind, body)
+                .iter()
+                .map(|(_, free, usual)| usual - free)
+                .sum::<f64>();
+        }
         Ok(Spot {
             rect: body,
             side,
@@ -373,6 +383,20 @@ impl Ground {
             size,
             price,
         })
+    }
+
+    /// The sides on which something with a roof is nearer to the boundary than usual: the distance
+    /// there, and the usual one.
+    fn short_yards(&self, kind: Kind, body: Rect) -> Vec<(Side, f64, f64)> {
+        let roofed = matches!(kind, Kind::Garage | Kind::Carport | Kind::Veranda);
+        let Some(plot) = self.plot.as_ref().filter(|_| roofed) else {
+            return Vec::new();
+        };
+        let sides = Side::ALL.into_iter().zip(self.yards);
+        sides
+            .map(|(s, usual)| (s, plot::free(plot, &body.corners(), s.direction()), usual))
+            .filter(|(_, free, usual)| free + 0.005 < *usual)
+            .collect()
     }
 
     /// What opens the wall around the plot on the side `n`: garages that stand there, and the ways
@@ -800,10 +824,9 @@ impl Toolbox<'_> {
             }
             taken.push((name, points));
         }
-        let plot = spatial::objects(&snapshot, types::PROPERTY_LINE)
-            .iter()
-            .filter_map(|o| topo::line_points(&o.values))
-            .find(|p: &Vec<P>| inside(p, around.middle()));
+        let plot = plot::around(&snapshot, around.middle());
+        let street = site::toward_street(&snapshot, &rules);
+        let above = stack.iter().filter(|f| f.rooms && f.elevation > -1.0);
         Ok(Ground {
             storey,
             level: stack[at].elevation,
@@ -818,7 +841,8 @@ impl Toolbox<'_> {
             closed,
             fence,
             plants,
-            street: site::toward_street(&snapshot, &rules),
+            street,
+            yards: plot::yards(&rules, street, above.count()),
             founded: !self.elements(storey, |k| k == types::FOUNDATION).is_empty(),
         })
     }
@@ -966,6 +990,15 @@ impl Toolbox<'_> {
             if wish.sitting() && spot.facade.is_some() {
                 let door = self.terrace_door(&ground, &spot, &rooms)?;
                 answer.insert("door".into(), json!(door));
+            }
+            for (side, free, usual) in ground.short_yards(wish.kind, spot.rect) {
+                also.push(format!(
+                    "{} is {} m from the boundary of the plot on the {} side; {usual} m are \
+                     usual there at least",
+                    wish.name,
+                    round(free),
+                    side.name()
+                ));
             }
             answer.insert("side".into(), json!(spot.side.name()));
             answer.insert("size".into(), json!(told(wish.kind, spot.size)));
@@ -1765,29 +1798,41 @@ impl Toolbox<'_> {
     }
 
     /// The parts of all outbuildings, and those of them that stand at or before the facade whose
-    /// inner face is at `cut` and go along with it.
+    /// inner face is at `cut` and go along with it. The ways from those to the street, last, only
+    /// get longer or shorter.
     pub(super) fn carried(
         &self,
         building: ObjectId,
         (side, cut, by): (Side, f64, f64),
-    ) -> Result<[Vec<ObjectId>; 2], String> {
+    ) -> Result<[Vec<ObjectId>; 3], String> {
         let all = outside::all(&self.workspace.snapshot());
         if all.is_empty() {
-            return Ok([Vec::new(), Vec::new()]);
+            return Ok([Vec::new(), Vec::new(), Vec::new()]);
         }
         let n = side.direction();
         let ground = self.ground(building, None)?;
         let last = ground.plot.iter().flatten().map(|p| dot(*p, n));
         let last = last.fold(f64::MIN, f64::max);
-        let mut out = [Vec::new(), Vec::new()];
+        let mut out = [Vec::new(), Vec::new(), Vec::new()];
+        let face = reach(ground.around, n).0.1;
         for old in all {
             out[0].extend(old.parts.iter().copied());
             let Some(body) = self.body(&old).filter(|_| old.kind != Kind::BoundaryWall) else {
                 continue;
             };
             let (deep, _) = reach(body, n);
-            let onto = deep.0 < reach(ground.around, n).0.1 + 0.05;
-            if deep.0 < cut || (by < 0.0 && !onto) {
+            if deep.0 < cut {
+                continue;
+            }
+            if deep.0 > face + 0.05 {
+                let gap = deep.0 - face;
+                if by > gap - 0.05 {
+                    return Err(format!(
+                        "{} is in the way: {} m are free up to it",
+                        old.name,
+                        round(gap)
+                    ));
+                }
                 continue;
             }
             if ground.plot.is_some() && deep.1 + by > last + 0.01 {
@@ -1797,7 +1842,14 @@ impl Toolbox<'_> {
                     old.name
                 ));
             }
-            out[1].extend(old.parts);
+            let snapshot = self.workspace.snapshot();
+            let (ways, rest): (Vec<_>, Vec<_>) = old.parts.into_iter().partition(|p| {
+                dot(n, ground.street) > 0.5
+                    && spatial::type_of(&snapshot, *p).as_deref() == Some(types::FLOOR)
+                    && spatial::get(&snapshot, *p).is_some_and(|f| site::is_paving(&snapshot, &f))
+            });
+            out[1].extend(rest);
+            out[2].extend(ways);
         }
         Ok(out)
     }

@@ -68,7 +68,27 @@ const WORDS: &[(Use, &[&str])] = &[
     ),
     (Use::Laboratory, &["laborator", "laboratuvar"]),
     (Use::Library, &["library", "kütüphane"]),
-    (Use::Consulting, &["consulting", "examination", "muayene"]),
+    // Where people are examined or treated: a couch, a basin, a cabinet.
+    (
+        Use::Consulting,
+        &[
+            "consulting",
+            "examination",
+            "muayene",
+            "treatment",
+            "tedavi",
+            "pansuman",
+            "müdahale",
+            "enjeksiyon",
+            "vaccination",
+            "aşı odası",
+            "emergency room",
+            "infirmary",
+            "revir",
+            "doctor",
+            "doktor",
+        ],
+    ),
     (Use::Waiting, &["waiting", "bekleme"]),
     (Use::Archive, &["archive", "arşiv"]),
     (

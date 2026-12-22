@@ -5,6 +5,7 @@
 //! untouched until a person has [`apply`] run the proposal. What the model may do is decided in
 //! `policy` and in [`Reach`], not in the instructions.
 
+mod closing;
 pub mod codes;
 pub mod design;
 mod edit;
@@ -32,7 +33,7 @@ use design::Design;
 use history::History;
 pub use history::{UndoStep, Undone};
 use policy::Known;
-use tools::{Citation, MAX_ANSWER, Toolbox, problems};
+use tools::{Citation, MAX_ANSWER, Step, Toolbox, problems};
 use work::Workspace;
 pub use work::{
     Applied, ApplyOptions, Applying, Call, Proposal, Reach, Touched, apply, review_set,
@@ -230,6 +231,9 @@ struct Run<'a, 'e> {
     outcome: Outcome,
     calls: u32,
     revisions: u32,
+    request: &'a str,
+    /// Why the last edit was refused, until one succeeds.
+    refused: Option<String>,
     on: &'e mut dyn FnMut(Event),
 }
 
@@ -299,6 +303,8 @@ impl Agent<'_> {
             },
             calls: 0,
             revisions: 0,
+            request: task.text,
+            refused: None,
             on,
         };
         let done = self.turns(&mut run, &mut request, cancel);
@@ -356,7 +362,11 @@ fn toolbox<'a>(
         workspace.replay(registry, &session, earlier, cancel)?;
         let initial = workspace.calls.iter().take_while(|c| c.initial).count();
         if initial < workspace.calls.len() {
-            steps.push((initial, "the last proposal".to_owned()));
+            steps.push(Step {
+                before: initial,
+                tool: "the last proposal".to_owned(),
+                done: Vec::new(),
+            });
         }
     }
     Ok(Toolbox {
@@ -376,6 +386,7 @@ fn toolbox<'a>(
         steps,
         finished: None,
         across_dwellings: false,
+        keep: Vec::new(),
         applied: History::default(),
         undone: 0,
     })
@@ -406,6 +417,8 @@ pub fn run_tools(
         outcome: Outcome::empty(),
         calls: 0,
         revisions: 0,
+        request: task.text,
+        refused: None,
         on: &mut |_| {},
     };
     let mut answers = Vec::with_capacity(calls.len());
@@ -565,7 +578,13 @@ impl Run<'_, '_> {
             name: name.to_owned(),
             input: input.clone(),
         });
+        let steps = self.toolbox.workspace.calls.len();
         let mut answer = self.toolbox.call(name, input);
+        match &answer {
+            Err(reason) if tools::edits(name) => self.refused = Some(reason.clone()),
+            Ok(_) if self.toolbox.workspace.calls.len() != steps => self.refused = None,
+            _ => {}
+        }
         // A proposal that breaks the model goes back a few times before a person sees it.
         if self.toolbox.finished.is_some()
             && !self.toolbox.workspace.calls.is_empty()
@@ -598,6 +617,15 @@ impl Run<'_, '_> {
             self.outcome.design = self.toolbox.design.take();
             self.outcome.preview = Some(self.toolbox.workspace.snapshot());
             self.outcome.findings = Some(findings_of(&self.toolbox.workspace));
+        }
+        // The last text of a run that was cut is a sentence from the middle of the work.
+        let limit = matches!(
+            self.outcome.stopped,
+            Some(Stopped::Turns | Stopped::ToolCalls | Stopped::Tokens)
+        );
+        if limit && self.toolbox.finished.is_none() {
+            self.outcome.answer =
+                closing::cut_short(&self.toolbox, self.request, self.refused.as_deref());
         }
         if let Some(end) = self.toolbox.finished {
             self.outcome.answer = end.summary;
