@@ -598,10 +598,35 @@ fn ratings(key: &str) -> &'static [(&'static str, &'static str, &'static str, f6
             ]
         };
     }
+    macro_rules! sanitary {
+        ($loading:literal, $drainage:literal) => {
+            &[
+                ("loading_units", "Loading units", "Yükleme birimi", $loading),
+                (
+                    "drainage_units",
+                    "Drainage units",
+                    "Boşaltma birimi",
+                    $drainage,
+                ),
+            ]
+        };
+    }
     match key {
         "supply_diffuser" | "return_grille" => flow!(50.0),
         "air_handling_unit" => flow!(1000.0),
-        "fan_coil" => flow!(150.0),
+        "fan_coil" => &[
+            ("flow", "Flow (l/s)", "Debi (l/s)", 150.0),
+            ("water_flow", "Water flow (l/s)", "Su debisi (l/s)", 0.15),
+        ],
+        "radiator" => &[("water_flow", "Water flow (l/s)", "Su debisi (l/s)", 0.03)],
+        "sprinkler" => &[("water_flow", "Water flow (l/s)", "Su debisi (l/s)", 1.0)],
+        "wc" => sanitary!(2.2, 2.0),
+        "washbasin" => sanitary!(0.7, 0.5),
+        "sink_unit" => sanitary!(1.4, 0.8),
+        "shower" => sanitary!(1.4, 0.6),
+        "bathtub" => sanitary!(1.4, 0.8),
+        "urinal" => sanitary!(3.0, 0.5),
+        "floor_drain" => &[("drainage_units", "Drainage units", "Boşaltma birimi", 0.8)],
         "socket" => load!(200.0, 230.0, 1.0),
         "luminaire" => load!(40.0, 230.0, 1.0),
         "light_switch" => load!(0.0, 230.0, 1.0),

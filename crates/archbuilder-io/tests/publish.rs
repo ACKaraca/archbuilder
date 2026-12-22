@@ -558,3 +558,26 @@ fn the_rooms_of_a_placed_plan_are_labeled_on_its_sheet() {
     assert!(labels.iter().all(|t| t.text.ends_with("\n27.84 m²")));
     assert!(labels.iter().all(|t| (t.height_mm - 2.5).abs() < 1e-9));
 }
+
+#[test]
+fn a_long_sheet_number_and_name_shrink_and_wrap_in_the_title_block_whole() {
+    let (env, _) = plan_set();
+    let sheet = spatial::objects(&env.document.snapshot(), archbuilder_model::types::SHEET)[0].id;
+    let number = "A-101-NORTH-WING-REVISED-2";
+    let name = "Ground floor plan of the north wing with the entrance hall and the two courtyards";
+    env.run(
+        "archbuilder.sheet.set",
+        json!({"sheet": sheet.to_string(), "number": number, "name": name}),
+    );
+    let drawn = archbuilder_io::publish::preview(&env.document.snapshot(), sheet, "en").unwrap();
+    let find = |whole: &str| {
+        drawn
+            .texts
+            .iter()
+            .find(|t| t.text.replace('\n', " ") == whole)
+            .unwrap_or_else(|| panic!("{whole} is cut: {:?}", drawn.texts))
+    };
+    // At its usual 6 mm the number is wider than its cell.
+    assert!(find(number).height_mm < 5.0);
+    assert!(find(name).height_mm < 5.0);
+}

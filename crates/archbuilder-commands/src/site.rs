@@ -506,6 +506,14 @@ fn moved_values(
     xf: &Xform,
 ) -> Result<Vec<Option<Value>>> {
     let bad = || Error::new(codes::KIND_MISMATCH);
+    if key == types::LINK {
+        let mut out = archbuilder_model::link::moved(values, xf)
+            .ok_or_else(|| Error::new(codes::FOREIGN_MIRROR))?;
+        if let Some(slot) = out.first_mut() {
+            *slot = Some(Value::String(name.to_owned()));
+        }
+        return Ok(out);
+    }
     let (at, list) = match key {
         TERRAIN => (
             types::terrain::POINTS,

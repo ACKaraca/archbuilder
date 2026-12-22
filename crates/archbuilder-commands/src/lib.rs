@@ -75,6 +75,7 @@ pub mod schedules;
 pub mod selection;
 pub mod sheet;
 pub mod site;
+pub mod sizing;
 pub mod spaces;
 pub mod stair;
 pub mod stats;
@@ -202,6 +203,7 @@ pub fn registry() -> Result<Registry> {
     stair::register(&mut registry)?;
     run::register(&mut registry)?;
     circuit::register(&mut registry)?;
+    sizing::register(&mut registry)?;
     circulation::register(&mut registry)?;
     roof::register(&mut registry)?;
     roof_extrusion::register(&mut registry)?;

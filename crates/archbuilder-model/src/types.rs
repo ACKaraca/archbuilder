@@ -173,6 +173,8 @@ pub const FLOOR_EDGE: &str = "archbuilder.floor_edge";
 pub const ELEVATOR: &str = "archbuilder.elevator";
 /// A room separation line on a storey: it bounds rooms and areas without a body.
 pub const SEPARATION: &str = "archbuilder.separation";
+/// The type key of a linked file, owned by the site.
+pub const LINK: &str = "archbuilder.link";
 /// The type key of a terrain, owned by the site.
 pub const TERRAIN: &str = "archbuilder.terrain";
 /// The type key of a building pad, owned by the site.
@@ -241,9 +243,10 @@ pub const TYPE_KEYS: [&str; 6] = [
 
 /// The building elements: what is selected, copied, hidden, moved and deleted as an object of a
 /// storey (doors and windows through their wall). One list, so a new kind is added once.
-pub const ELEMENTS: [&str; 35] = [
+pub const ELEMENTS: [&str; 36] = [
     BEAM_SYSTEM,
     TRUSS,
+    LINK,
     FOUNDATION,
     COLUMN,
     BEAM,
@@ -281,9 +284,10 @@ pub const ELEMENTS: [&str; 35] = [
 
 /// The physical elements: the elements that carry project parameter values in their
 /// `parameters` field (every element but grids and reference planes).
-pub const PARAMETER_HOSTS: [&str; 29] = [
+pub const PARAMETER_HOSTS: [&str; 30] = [
     BEAM_SYSTEM,
     TRUSS,
+    LINK,
     FOUNDATION,
     COLUMN,
     BEAM,
@@ -363,9 +367,10 @@ pub fn is_storey_element(key: &str) -> bool {
 }
 
 /// Every type key of the model, from the root down.
-pub const KEYS: [&str; 73] = [
+pub const KEYS: [&str; 74] = [
     BEAM_SYSTEM,
     TRUSS,
+    LINK,
     CIRCUIT,
     FOUNDATION,
     TERRAIN,
@@ -1761,6 +1766,30 @@ pub mod terrain {
     pub const PINNED: usize = 5;
 }
 
+/// Field positions of a link.
+pub mod link {
+    /// The name.
+    pub const NAME: usize = 0;
+    /// The path of the linked file.
+    pub const PATH: usize = 1;
+    /// `archb` or `ifc`.
+    pub const KIND: usize = 2;
+    /// The hash of the geometry read.
+    pub const HASH: usize = 3;
+    /// Where the file's origin is.
+    pub const X: usize = 4;
+    /// Where the file's origin is.
+    pub const Y: usize = 5;
+    /// Where the file's origin is.
+    pub const Z: usize = 6;
+    /// The turn about the vertical.
+    pub const ROTATION: usize = 7;
+    /// The mesh in the file's coordinates.
+    pub const MESH: usize = 8;
+    /// Whether it is pinned.
+    pub const PINNED: usize = 9;
+}
+
 /// Field positions of a building pad.
 pub mod pad {
     /// The name.
@@ -2393,6 +2422,7 @@ pub fn register(registry: &mut TypeRegistry) -> Result<()> {
         (SEPARATION, separation_fields()),
         (TERRAIN, terrain_fields()),
         (PAD, pad_fields()),
+        (LINK, link_fields()),
         (PROPERTY_LINE, property_line_fields()),
         (AREA_SCHEME, area_scheme_fields()),
         (AREA, area_fields()),
@@ -3460,6 +3490,30 @@ fn terrain_fields() -> Vec<FieldDecl> {
     ]
 }
 
+fn link_fields() -> Vec<FieldDecl> {
+    let at = |name| length_field(name, Some(real(COORDINATE_RANGE)));
+    vec![
+        name_field("identity"),
+        text_field("path", 4096),
+        text_field("kind", 8),
+        text_field("hash", 32),
+        at("x"),
+        at("y"),
+        at("z"),
+        angle_field("rotation"),
+        FieldDecl::new(
+            "mesh",
+            ValueType::Geometry(arc_doc::GeometryEncoding {
+                name: FOREIGN_MESH_ENCODING.0.to_owned(),
+                version: FOREIGN_MESH_ENCODING.1,
+            }),
+        )
+        .optional()
+        .in_aspect("geometry"),
+        pinned_field(0),
+    ]
+}
+
 fn pad_fields() -> Vec<FieldDecl> {
     vec![
         name_field("identity"),
@@ -4391,6 +4445,7 @@ pub fn pinned_slot(key: &str) -> Option<usize> {
         SEPARATION => separation::PINNED,
         TERRAIN => terrain::PINNED,
         PAD => pad::PINNED,
+        LINK => link::PINNED,
         PROPERTY_LINE => property_line::PINNED,
         AREA => area::PINNED,
         WALL => wall::PINNED,
@@ -4582,7 +4637,7 @@ mod tests {
             ("insert_type", insert::INSERT_TYPE),
             ("pinned", insert::PINNED),
         ];
-        let expect: [(&str, &[(&str, usize)]); 23] = [
+        let expect: [(&str, &[(&str, usize)]); 24] = [
             (
                 ROOF,
                 &[
@@ -4643,6 +4698,21 @@ mod tests {
                     ("interval", terrain::INTERVAL),
                     ("material", terrain::MATERIAL),
                     ("pinned", terrain::PINNED),
+                ],
+            ),
+            (
+                LINK,
+                &[
+                    ("name", link::NAME),
+                    ("path", link::PATH),
+                    ("kind", link::KIND),
+                    ("hash", link::HASH),
+                    ("x", link::X),
+                    ("y", link::Y),
+                    ("z", link::Z),
+                    ("rotation", link::ROTATION),
+                    ("mesh", link::MESH),
+                    ("pinned", link::PINNED),
                 ],
             ),
             (
