@@ -1568,6 +1568,7 @@ cmd-prompt-param =
         [segments] Parçaları girin.
         [set] Kümeyi girin.
         [sheet] Paftayı girin.
+        [sheets] Paftaları girin.
         [side] Tarafı girin.
         [slope] Eğimi girin.
         [source] Kaynağı girin.
@@ -1592,6 +1593,7 @@ cmd-prompt-param =
         [viewport] Pafta görünümünü girin.
         [views] Görünümleri girin.
         [wall] Duvarı girin.
+        [with] Hizalanacak görünüm penceresini seçin.
        *[other] { $name } değerini girin.
     }
 ab-detail-level-coarse = kaba

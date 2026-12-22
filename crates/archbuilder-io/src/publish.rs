@@ -1254,6 +1254,47 @@ struct Message {
     message_id: &'static str,
 }
 
+/// One file per sheet, named after `path` and the sheet's number; `options` is left naming
+/// every one of those sheets.
+fn one_per_sheet(
+    snapshot: &Snapshot,
+    path: &Path,
+    options: &mut PublishOptions,
+) -> Result<Vec<(String, Vec<u8>)>> {
+    let all = options
+        .sheets
+        .clone()
+        .unwrap_or_else(|| sheet::sheets(snapshot).iter().map(|s| s.id).collect());
+    let stem = path
+        .file_stem()
+        .and_then(|n| n.to_str())
+        .unwrap_or_default();
+    let mut singles: Vec<(String, Vec<u8>)> = Vec::new();
+    for id in &all {
+        options.sheets = Some(vec![*id]);
+        let one = publish_pdf(snapshot, options)?;
+        let number: String = one
+            .sheets
+            .iter()
+            .flat_map(|n| n.chars())
+            .map(|c| {
+                if c.is_alphanumeric() || "-_.".contains(c) {
+                    c
+                } else {
+                    '_'
+                }
+            })
+            .collect();
+        let name = format!("{stem}-{number}.pdf");
+        if singles.iter().any(|(n, _)| *n == name) {
+            return Err(Error::new(codes::PUBLISH_FAILED));
+        }
+        singles.push((name, one.bytes));
+    }
+    options.sheets = Some(all);
+    Ok(singles)
+}
+
 fn publish_command(ctx: &mut Context<'_>, p: PublishParams) -> Result<PublishedPdf> {
     ctx.checkpoint()?;
     let path = Path::new(&p.path);
@@ -1291,40 +1332,11 @@ fn publish_command(ctx: &mut Context<'_>, p: PublishParams) -> Result<PublishedP
         language,
         limits: *ctx.limits(),
     };
-    // One file per sheet: each is drawn and written by itself, after the whole set was drawn.
-    let mut singles = Vec::new();
-    if p.separate {
-        let all = options
-            .sheets
-            .clone()
-            .unwrap_or_else(|| sheet::sheets(ctx.snapshot()).iter().map(|s| s.id).collect());
-        let stem = path
-            .file_stem()
-            .and_then(|n| n.to_str())
-            .unwrap_or_default();
-        for id in &all {
-            options.sheets = Some(vec![*id]);
-            let one = publish_pdf(ctx.snapshot(), &options)?;
-            let number: String = one
-                .sheets
-                .iter()
-                .flat_map(|n| n.chars())
-                .map(|c| {
-                    if c.is_alphanumeric() || "-_.".contains(c) {
-                        c
-                    } else {
-                        '_'
-                    }
-                })
-                .collect();
-            let name = format!("{stem}-{number}.pdf");
-            if singles.iter().any(|(n, _)| *n == name) {
-                return Err(Error::new(codes::PUBLISH_FAILED));
-            }
-            singles.push((name, one.bytes));
-        }
-        options.sheets = Some(all);
-    }
+    let singles = if p.separate {
+        one_per_sheet(ctx.snapshot(), path, &mut options)?
+    } else {
+        Vec::new()
+    };
     let mut published = publish_pdf(ctx.snapshot(), &options)?;
     // The command's own snapshot is a candidate one revision above the document it started from;
     // the publication froze the document's revision.

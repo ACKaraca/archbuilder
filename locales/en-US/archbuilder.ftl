@@ -1520,6 +1520,8 @@ ab-choice-chat = Chat completions
 ab-choice-messages = Messages
 cmd-prompt-param = Enter { $name }.
 ab-detail-level-coarse = coarse
+        [sheets] Enter the sheets.
+        [with] Choose the viewport to align with.
 ab-detail-level-medium = medium
 ab-detail-level-fine = fine
 ab-banner-reveal = Showing hidden elements (magenta). Type "reveal" to return.
