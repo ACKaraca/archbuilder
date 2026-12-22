@@ -618,20 +618,7 @@ impl Emitter<'_> {
             "archbuilder.door.place"
         };
         let edge = (side, fixed, lo, hi);
-        let closed = if door.to.is_none() {
-            self.closed(k, side, fixed)
-        } else {
-            Default::default()
-        };
-        // A narrower door that lines up is worse than one of the size that is wanted.
-        let seat = |least: Mm| {
-            let closed = [&closed[0][..], &closed[1], &closed[2], &[]];
-            closed.into_iter().find_map(|closed| {
-                let taken: Vec<_> = f.taken.iter().map(|t| [&t[..], closed].concat()).collect();
-                walls::seat(&f.runs, &taken, edge, door).filter(|s| s.2 >= least)
-            })
-        };
-        let Some((wall, at, width)) = seat(door.width).or_else(|| seat(0)) else {
+        let Some((wall, at, width)) = self.seat(k, (&f.runs, &f.taken), edge, door) else {
             return;
         };
         let Some(run) = f.runs.get(wall).copied() else {
@@ -725,6 +712,52 @@ impl Emitter<'_> {
         [all, piers, narrow]
     }
 
+    /// The wall, the middle and the width of a door, clear of what stands in the facade.
+    fn seat(
+        &self,
+        k: usize,
+        (runs, taken): (&[WallRun], &[Vec<(Mm, Mm)>]),
+        edge: (Side, Mm, Mm, Mm),
+        door: &Door,
+    ) -> Option<(usize, Mm, Mm)> {
+        let closed = if door.to.is_none() {
+            self.closed(k, edge.0, edge.1)
+        } else {
+            Default::default()
+        };
+        // A narrower door that lines up is worse than one of the size that is wanted.
+        let seat = |least: Mm| {
+            let closed = [&closed[0][..], &closed[1], &closed[2], &[]];
+            closed.into_iter().find_map(|closed| {
+                let taken: Vec<_> = taken.iter().map(|t| [&t[..], closed].concat()).collect();
+                walls::seat(runs, &taken, edge, door).filter(|s| s.2 >= least)
+            })
+        };
+        seat(door.width).or_else(|| seat(0))
+    }
+
+    /// The furniture of a storey, clear of the outer doors where the structure leaves them.
+    fn pieces(&self, k: usize, storey: &StoreyPlan) -> Vec<furniture::Piece> {
+        let runs = walls::walls(storey);
+        let mut taken = vec![Vec::new(); runs.len()];
+        let mut gates = Vec::new();
+        let balconies: Vec<_> = storey.balconies.iter().map(walls::balcony_door).collect();
+        let doors = storey.doors.iter().chain(&balconies);
+        for door in doors.filter(|d| d.to.is_none()) {
+            let Some(edge) = walls::door_edge(storey, door) else {
+                continue;
+            };
+            let Some((wall, at, width)) = self.seat(k, (&runs, &taken), edge, door) else {
+                continue;
+            };
+            if let Some(t) = taken.get_mut(wall) {
+                t.push((at - width / 2, at + width / 2));
+            }
+            gates.push(furniture::gate(edge.0, edge.1, (at, width)));
+        }
+        furniture::pieces_clear(storey, &gates)
+    }
+
     /// Adds a door or window at `point` with a mark, and the tag that shows it on the side
     /// `beside`, away from other labels. The middle of an `outer` opening has a dimension's line.
     fn marked(
@@ -803,7 +836,7 @@ impl Emitter<'_> {
         let scale = crate::docs::plan_scale(self.building);
         let mut taken = leaves(storey);
         if self.plan.brief.furnished {
-            taken.extend(furniture::pieces(storey).iter().map(|p| p.rect));
+            taken.extend(self.pieces(k, storey).iter().map(|p| p.rect));
         }
         for stair in self.building.stairs.iter().filter(|s| s.storey == k) {
             let long = (stair.risers / 2) * stair.tread;
@@ -1211,7 +1244,7 @@ impl Emitter<'_> {
     }
 
     fn furniture(&mut self, k: usize, storey: &StoreyPlan) {
-        for piece in furniture::pieces(storey) {
+        for piece in self.pieces(k, storey) {
             let quarter = std::f64::consts::FRAC_PI_2;
             self.push(
                 "archbuilder.component.place",

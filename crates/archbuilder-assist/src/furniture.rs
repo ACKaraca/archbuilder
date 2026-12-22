@@ -577,7 +577,23 @@ impl Room {
 /// The furniture of a storey; it stays the same when the storey does.
 #[must_use]
 pub fn pieces(storey: &StoreyPlan) -> Vec<Piece> {
-    let doors = doors(storey, &outward(storey));
+    pieces_clear(storey, &[])
+}
+
+/// The space of an outer door in the middle and of the width given, on both of its sides.
+pub(crate) fn gate(side: Side, fixed: Mm, (at, width): (Mm, Mm)) -> Rect {
+    let half = width / 2 + 50;
+    if side.vertical() {
+        Rect::new(fixed - DOOR, at - half, fixed + DOOR, at + half)
+    } else {
+        Rect::new(at - half, fixed - DOOR, at + half, fixed + DOOR)
+    }
+}
+
+/// The furniture of a storey, clear of the `gates` too.
+pub(crate) fn pieces_clear(storey: &StoreyPlan, gates: &[Rect]) -> Vec<Piece> {
+    let mut doors = doors(storey, &outward(storey));
+    doors.extend(gates);
     storey
         .cells
         .iter()
