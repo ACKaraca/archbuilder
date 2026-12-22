@@ -16,10 +16,10 @@ use serde::Deserialize;
 use serde_json::{Map, Value, json};
 
 use super::furnish::footprint;
-use super::layout::{Layout, P, Side, bounds, dot, length, local, plus, sub, unit};
+use super::layout::{Layout, P, Side, bounds, dot, length, local, plus, sub, unit, world};
 use super::roof::footprints;
 use super::slide::{ONE_LINE, Run, column_outline, runs};
-use super::{id_of, orphans, outbuilding, round};
+use super::{id_of, orphans, outbuilding, plot, round};
 use crate::agent::Answer;
 use crate::agent::query::stored_fields;
 use crate::agent::tools::{Toolbox, read, tool};
@@ -88,6 +88,78 @@ fn face_name(face: Face) -> &'static str {
         Face::CoreInterior => "core_interior",
         Face::CoreExterior => "core_exterior",
     }
+}
+
+/// The paving that is left when the facade at `line` moves out by `by`, and what of
+/// it is new: a way along the facade goes along beside it and stays joined to the rest.
+fn pave_around(
+    rects: &[Rect],
+    (n, line, by, [low, high]): (P, f64, f64, P),
+    plot: Option<Rect>,
+) -> (Vec<Rect>, Vec<Rect>) {
+    /// The width of a way, the least one that is worth it, and how far paving may keep off.
+    const WAY: f64 = 1.6;
+    const LEAST: f64 = 0.8;
+    const OFF: f64 = 0.3;
+    let turned = |r: &Rect| Rect::of(r.corners().map(|p| local(p, n)));
+    let back = |r: Rect| Rect::of(r.corners().map(|p| world(p, n)));
+    let there: Vec<Rect> = rects.iter().filter_map(turned).collect();
+    let before = |r: &&Rect| r.x1 > line + 1e-6 && r.y1 > low + 1e-6 && r.y0 < high - 1e-6;
+    let off = there.iter().filter(before).map(|r| r.x0 - line);
+    let off = off.fold(OFF, f64::min).max(0.0);
+    let cut = Rect {
+        x0: line,
+        x1: line + by + off,
+        y0: low,
+        y1: high,
+    };
+    let rest: Vec<Rect> = there.iter().flat_map(|r| r.without(cut)).collect();
+    if rest == there {
+        return (rects.to_vec(), Vec::new());
+    }
+    let plot = plot.as_ref().and_then(turned);
+    let mut new = Vec::new();
+    for r in there.iter().filter(before) {
+        if r.x1 > cut.x1 + LEAST {
+            continue;
+        }
+        let (from, to) = (r.x0.max(line), r.x1 + by);
+        new.push(Rect {
+            x0: from + by,
+            x1: to,
+            y0: r.y0.max(low),
+            y1: r.y1.min(high),
+        });
+        // Round the corner to what lies beside the house.
+        for (end, past, y0, y1) in [
+            (low, low - 0.01, low - WAY, low),
+            (high, high + 0.01, high, high + WAY),
+        ] {
+            let goes_on = there
+                .iter()
+                .any(|q| q.x0 < r.x1 && q.x1 > from && q.y0 < past && q.y1 > past);
+            if goes_on && r.y0 < end + 1e-3 && r.y1 > end - 1e-3 {
+                new.push(Rect {
+                    x0: from,
+                    x1: to,
+                    y0,
+                    y1,
+                });
+            }
+        }
+    }
+    if let Some(plot) = plot {
+        for r in &mut new {
+            r.x1 = r.x1.min(plot.x1);
+            r.y0 = r.y0.max(plot.y0);
+            r.y1 = r.y1.min(plot.y1);
+        }
+    }
+    new.retain(|r| r.width() > LEAST && r.depth() > 0.0);
+    let new: Vec<Rect> = new.into_iter().filter_map(back).collect();
+    let mut all: Vec<Rect> = rest.into_iter().filter_map(back).collect();
+    all.extend(&new);
+    (all, new)
 }
 
 /// The outline of a floor, a ceiling or a shaft as it is now.
@@ -268,12 +340,15 @@ impl Toolbox<'_> {
             .flat_map(|s| footprints(self, *s).concat())
             .collect();
         let (low, high) = bounds(&house.iter().map(|p| local(*p, n)).collect::<Vec<_>>());
+        let middle = [0, 1].map(|i| f64::midpoint(low[i], high[i]));
+        let plot = plot::around(&snapshot, world(middle, n)).and_then(Rect::of);
         // In front of the facade, and how near to it.
         let gap = |points: &[P]| -> Option<f64> {
             let (from, to) = bounds(&points.iter().map(|p| local(*p, n)).collect::<Vec<_>>());
             (from[1] < high[1] && to[1] > low[1] && to[0] > line).then_some(from[0] - line)
         };
         let (mut gone, mut bays) = (Vec::new(), Vec::new());
+        let (mut laid, mut plants) = (Vec::new(), Vec::new());
         let all: Vec<ObjectId> = storeys
             .iter()
             .flat_map(|s| self.elements(*s, |k| k == types::FLOOR || k == types::COMPONENT))
@@ -289,6 +364,8 @@ impl Toolbox<'_> {
                         out.insert(id);
                         if there.is_some_and(|g| by > g) {
                             gone.push(id);
+                        } else {
+                            plants.extend(Rect::of(footprint(&snapshot, &piece)).map(|r| (id, r)));
                         }
                     }
                     Some("parking_bay" | "parking_bay_accessible") => {
@@ -304,9 +381,24 @@ impl Toolbox<'_> {
                 && (!beside.contains(&id) || ways.contains(&id))
             {
                 out.insert(id);
-                self.pave_again(id, (n, line, by), ways.contains(&id), gap)?;
+                let way = ways.contains(&id);
+                let rects = outbuilding::plain_paving(&snapshot, id);
+                match rects.filter(|_| by > 0.0 && !way && n[0].abs().min(n[1].abs()) < 1e-6) {
+                    Some(rects) => {
+                        let beside = (n, line, by, [low[1], high[1]]);
+                        let (rest, new) = pave_around(&rects, beside, plot);
+                        if rest != rects {
+                            let on = object.header.owner.unwrap_or(storeys[0]);
+                            self.lay_paving(on, id, &rest)?;
+                        }
+                        laid.extend(new);
+                    }
+                    None => self.pave_again(id, (n, line, by), way, gap)?,
+                }
             }
         }
+        let on_it = |r: &Rect| laid.iter().any(|l: &Rect| l.overlaps(*r));
+        gone.extend(plants.iter().filter(|(_, r)| on_it(r)).map(|(id, _)| *id));
         let count = gone.len() - bays.len();
         out.retain(|id| !gone.contains(id));
         self.erase(gone)?;

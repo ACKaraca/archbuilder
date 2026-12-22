@@ -617,7 +617,7 @@ impl Toolbox<'_> {
             .find(|s| has(self, *s));
         let Some(model) = model else {
             let building = self.building_of(new)?;
-            match self.attempt(|t| t.first_stair(building)) {
+            match self.attempt(|t| t.first_stair(building, false)) {
                 Ok(made) => {
                     let also = made.get("also").and_then(Value::as_array);
                     let told = made
@@ -628,7 +628,7 @@ impl Toolbox<'_> {
                 }
                 Err(_) => {
                     notes.insert(
-                        "the building has no stair, so none leads to the new storey".to_owned(),
+                        "the building has no stair and no good place for one was found, so none leads to the new storey".to_owned(),
                     );
                 }
             }

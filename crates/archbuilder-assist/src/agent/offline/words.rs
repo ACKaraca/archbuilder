@@ -167,6 +167,8 @@ pub(super) enum Lex {
     New,
     Most,
     Rules,
+    /// `which rooms have no window`.
+    None,
     /// Drops an open question.
     Never,
     Yes,
@@ -234,7 +236,7 @@ const TURKISH: &[(Lex, &str)] = &[
     (L::Do(A::Complete), "tamamla|bitir"),
     (
         L::Do(A::Undo),
-        "geri al|vazgeç|eskisi daha iyiydi|eskisi daha iyi|eski hali daha iyiydi|eski haline getir|eski haline döndür",
+        "geri al|yaptığını geri al|yaptığın değişikliği geri al|yaptıklarını geri al|vazgeç|eskisi daha iyiydi|eskisi daha iyi|eski hali daha iyiydi|eski haline getir|eski haline döndür",
     ),
     (L::Do(A::List), "göster|listele|sırala|say|söyle|anlat"),
     (L::As(A::Grow), "büyük|fazla"),
@@ -403,6 +405,7 @@ const TURKISH: &[(Lex, &str)] = &[
         L::Yes,
         "evet|tamam|olur|peki|öyle yap|öyle yapalım|öyle olsun|böyle yap|bunu yap|onu yap|dediğini yap|uygun|kabul",
     ),
+    (L::None, "yok|olmayan|bulunmayan"),
     (L::Never, "hiçbiri|iptal|boşver|boş ver"),
     (L::Without, "hariç|dışında|haricinde"),
     (
@@ -656,6 +659,7 @@ const ENGLISH: &[(Lex, &str)] = &[
         L::Yes,
         "yes|ok|okay|sure|do that|do it|do so|go ahead|please do|agreed",
     ),
+    (L::None, "no|without any|with no"),
     (L::Never, "none|neither|cancel|never mind|forget it"),
     (
         L::Without,
