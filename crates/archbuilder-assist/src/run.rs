@@ -218,6 +218,7 @@ impl<'a> Runner<'a> {
                     rules: finish.rules,
                     turkish: finish.turkish,
                     site: finish.site,
+                    street: finish.street,
                 },
             )?;
             self.total += part_of.steps.len();
@@ -229,10 +230,14 @@ impl<'a> Runner<'a> {
                 // Laid out and numbered from what the steps before have drawn.
                 let steps = drawings::clear_tags(&self.document.snapshot());
                 index = self.more(index, &steps, group)?;
-                let (steps, closed) = tidy::lay_out(&self.document.snapshot());
-                index = self.more(index, &steps, group)?;
-                let steps = tidy::number(&self.document.snapshot(), &closed);
-                index = self.more(index, &steps, group)?;
+                // A view laid out at another scale draws its texts and marks a little
+                // differently than foreseen, so the layout is looked at once more.
+                for _ in 0..2 {
+                    let (steps, closed) = tidy::lay_out(&self.document.snapshot());
+                    index = self.more(index, &steps, group)?;
+                    let steps = tidy::number(&self.document.snapshot(), &closed);
+                    index = self.more(index, &steps, group)?;
+                }
             }
             self.report.parts.push(Done {
                 part: *part,

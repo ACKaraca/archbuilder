@@ -12,6 +12,7 @@ use crate::plan::{
 };
 use crate::program;
 use crate::rules::Rules;
+use crate::villa;
 use crate::walls::{self, clear_rect};
 use crate::wings;
 
@@ -66,6 +67,12 @@ pub fn check(plan: &Plan, rules: &Rules) -> Vec<Finding> {
         0 => plan.metrics.shops.min(least),
         _ => plan.metrics.shops / plan.brief.buildings.max(1),
     };
+    // One for everybody who works there.
+    let staff = match plan.brief.building_type {
+        BuildingType::Office => plan.brief.occupants,
+        _ => 0,
+    };
+    let desks = plan.metrics.desks.min(staff);
     let units = if plan.brief.units_asked {
         units
     } else {
@@ -74,6 +81,7 @@ pub fn check(plan: &Plan, rules: &Rules) -> Vec<Finding> {
     for (rule, value, limit) in [
         ("brief.shops", shops, plan.brief.shop_count.max(least)),
         ("brief.main_rooms", main_rooms, plan.brief.main_rooms),
+        ("brief.desks", desks, staff),
         ("brief.storeys", storeys, plan.brief.storeys),
         ("brief.units", units, plan.brief.units),
     ] {
@@ -91,6 +99,7 @@ pub fn check(plan: &Plan, rules: &Rules) -> Vec<Finding> {
             });
         }
     }
+    out.extend(shops_elsewhere(plan));
     let wish = plan.brief.gross_area * f64::from(plan.brief.buildings);
     let off = (plan.metrics.gross_area - wish).abs();
     if plan.brief.area_asked && off > 0.2 * wish {
@@ -107,13 +116,59 @@ pub fn check(plan: &Plan, rules: &Rules) -> Vec<Finding> {
         });
     }
     out.extend(form(plan, rules));
+    out.extend(left_out(plan));
     for finding in &mut out {
         let storey = plan.buildings.get(finding.building);
         let storey = storey.and_then(|b| b.storeys.get(finding.storey));
         let cell = storey.zip(finding.cell).and_then(|(s, c)| s.cells.get(c));
-        finding.room = cell.map(|c| format!("{} {}", c.name, c.number).trim().to_owned());
+        let named = cell.map(|c| format!("{} {}", c.name, c.number).trim().to_owned());
+        finding.room = named.or(finding.room.take());
     }
     out
+}
+
+/// The shops that are not on the side of the street, where the brief gives it.
+fn shops_elsewhere(plan: &Plan) -> Vec<Finding> {
+    let mut out = Vec::new();
+    let known = plan.brief.street_asked;
+    for (building, b) in plan.buildings.iter().enumerate().filter(|_| known) {
+        let off = |s: &StoreyPlan| Some(s.shops_off(plan.brief.street));
+        for cell in b.storeys.first().and_then(off).unwrap_or_default() {
+            out.push(Finding {
+                rule: "brief.shops_street".to_owned(),
+                severity: Severity::Warning,
+                value: 0.0,
+                limit: 1.0,
+                building,
+                storey: 0,
+                cell: Some(cell),
+                room: None,
+                verified: true,
+            });
+        }
+    }
+    out
+}
+
+/// The rooms of the list of a house that the house does not have.
+fn left_out(plan: &Plan) -> Vec<Finding> {
+    let house = plan.brief.building_type == BuildingType::House && plan.brief.buildings == 1;
+    let Some(mut building) = plan.buildings.first().filter(|_| house).cloned() else {
+        return Vec::new();
+    };
+    let finding = |name: String| Finding {
+        rule: "brief.rooms".to_owned(),
+        severity: Severity::Warning,
+        value: 0.0,
+        limit: 1.0,
+        building: 0,
+        storey: 0,
+        cell: None,
+        room: Some(name),
+        verified: true,
+    };
+    let missing = villa::matched(&plan.brief, &mut building).into_iter();
+    missing.map(finding).collect()
 }
 
 /// The form that was asked for, and the size of the site.
@@ -145,9 +200,14 @@ fn form(plan: &Plan, rules: &Rules) -> Vec<Finding> {
             plan.buildings.iter().map(far).max().unwrap_or(0)
         };
         let checked = rules.verified("setback.side") && rules.verified("setback.front");
+        let [along, away] = if plan.brief.street.vertical() {
+            [room[1], room[0]]
+        } else {
+            room
+        };
         for (rule, size, room, site) in [
-            ("site.width", ends(0), room[0], site.width),
-            ("site.depth", ends(1), room[1], site.depth),
+            ("site.width", ends(0), along, site.width),
+            ("site.depth", ends(1), away, site.depth),
         ] {
             if size > room {
                 // The site it would need, with the distances to its edges.
@@ -819,6 +879,8 @@ pub fn longest_way(building: &BuildingPlan) -> Mm {
 #[must_use]
 pub fn rooms(plan: &Plan) -> Vec<String> {
     let mut all: BTreeMap<String, (usize, f64, f64)> = BTreeMap::new();
+    // The stair stands in the hall of a house: how much of the hall is that.
+    let mut stairs: BTreeMap<String, f64> = BTreeMap::new();
     for storey in plan.buildings.iter().flat_map(|b| &b.storeys) {
         let mut seen = BTreeSet::new();
         for cell in &storey.cells {
@@ -826,21 +888,32 @@ pub fn rooms(plan: &Plan) -> Vec<String> {
                 continue;
             }
             let cells = storey.room_cells(cell.room);
-            let parts = cells.iter().filter_map(|i| storey.cells.get(*i));
-            let area = square_meters(parts.map(|c| clear_rect(storey, c).area()).sum());
+            let sum = |of: &dyn Fn(&&Cell) -> bool| {
+                let parts = cells.iter().filter_map(|i| storey.cells.get(*i));
+                square_meters(parts.filter(of).map(|c| clear_rect(storey, c).area()).sum())
+            };
+            let area = sum(&|_| true);
             let name = cell
                 .name
                 .trim_end_matches(|c: char| c.is_ascii_digit() || c == ' ');
+            let stair = sum(&|c| c.use_ == Use::Stair && cell.use_ != Use::Stair);
+            if stair > 0.0 {
+                stairs.insert(name.to_owned(), stair);
+            }
             let entry = all.entry(name.to_owned()).or_insert((0, area, area));
             *entry = (entry.0 + 1, entry.1.min(area), entry.2.max(area));
         }
     }
     all.into_iter()
         .map(|(name, (count, least, most))| {
-            if most - least < 0.1 {
+            let area = if most - least < 0.1 {
                 format!("{count} x {name}: {most:.1} m²")
             } else {
                 format!("{count} x {name}: {least:.1} to {most:.1} m²")
+            };
+            match stairs.get(&name) {
+                Some(stair) => format!("{area}, with {stair:.1} m² of stair"),
+                None => area,
             }
         })
         .collect()
@@ -916,6 +989,9 @@ pub fn metrics(plan: &Plan, rules: &Rules) -> Metrics {
         m.net_area / rules.num(load_rule(plan.brief.building_type)).max(1.0)
     };
     m.occupants = whole(people);
+    if plan.brief.building_type == BuildingType::Office {
+        m.desks = program::desks(plan);
+    }
     m.parking_needed = whole(if plan.brief.building_type.residential() {
         f64::from(m.units) * rules.num("parking.residential.per_unit")
             + trade / rules.num("parking.office.per_area").max(1.0)

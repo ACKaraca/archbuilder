@@ -497,7 +497,27 @@ fn dwellings_of_the_ground_storey_become_shops() {
         }
         assert_eq!(after[""], before[""], "the hall and the stair stay");
         assert!(answer["new_warnings"].is_null(), "{answer:#}");
-        assert!(answer["rooms_without_a_door_now"].is_null(), "{answer:#}");
+        for key in [
+            "rooms_without_a_door_now",
+            "shops_without_an_entrance_from_outside_now",
+        ] {
+            assert!(answer[key].is_null(), "{answer:#}");
+        }
+        // A shop that is not on the street is named.
+        let done: Vec<&str> = (answer["done"].as_array().unwrap().iter())
+            .filter_map(|d| d.as_str())
+            .collect();
+        let also = answer["also"].to_string();
+        let street = also
+            .split("street side, ")
+            .nth(1)
+            .map(|t| t.split('"').next());
+        for (n, text) in done.iter().enumerate() {
+            let off = also.contains(&format!("Shop {} ", n + 1)) && also.contains("street side");
+            let there =
+                street.is_none_or(|s| text.contains(&format!("on the {} side", s.unwrap())));
+            assert!(off != there, "{answer:#}");
+        }
         assert!(m.count(types::WALL) < walls);
         assert!(m.count(types::DOOR) >= 2 * made);
     }
@@ -740,6 +760,17 @@ fn a_storey_is_copied_on_top_raised_and_removed() {
     near(elevations(&m)[3].1, 9.0);
     assert_eq!(m.count(types::STAIR), stairs + 1);
     near(m.area("204"), m.area("304"));
+    // Its dwellings count on.
+    let homes = |storey: &str| -> Vec<String> {
+        let all = dwellings_of(&m, storey).into_keys();
+        all.filter(|k| !k.is_empty()).collect()
+    };
+    let new = homes("Floor 2");
+    assert_eq!(new.len(), homes("Floor 1").len());
+    assert_eq!(new[0], "Apartment 5", "{new:?}");
+    for storey in ["Ground floor", "Floor 1"] {
+        assert!(homes(storey).iter().all(|h| !new.contains(h)), "{new:?}");
+    }
 
     m.edit(
         "set_storey_height",

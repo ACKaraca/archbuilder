@@ -16,6 +16,7 @@ use crate::program::Compact;
 use crate::rules::Rules;
 use crate::shops;
 use crate::terrace;
+use crate::villa;
 use crate::wings;
 
 /// How many briefs a refusal proposes.
@@ -74,25 +75,33 @@ impl Lot {
     }
 }
 
-/// Whether the plot or the neighbours of a brief limit its building.
-#[must_use]
-pub fn limits(brief: &FullBrief) -> bool {
-    brief.site.is_some() || brief.borders() > 0
+/// Whether the brief has a list of rooms for one house, which the usual houses do not follow.
+fn listed(brief: &FullBrief) -> bool {
+    brief.building_type == BuildingType::House && brief.buildings == 1 && !brief.rooms.is_empty()
 }
 
-/// Whether a plan is larger than its plot, or does not stand on it as the brief wants.
+/// Whether the plot, the neighbours or the rooms of a brief limit its building.
+#[must_use]
+pub fn limits(brief: &FullBrief) -> bool {
+    brief.site.is_some() || brief.borders() > 0 || listed(brief)
+}
+
+/// Whether a plan is larger than its plot, does not stand on it as the brief wants, or lacks a room
+/// that a house was asked to have.
 #[must_use]
 pub fn exceeds(plan: &Plan) -> bool {
     let stands = |b: &BuildingPlan| b.blind.len() == plan.brief.borders();
     plan.brief.buildings == 1 && !plan.buildings.iter().all(stands)
-        || plan.findings.iter().any(|f| f.rule.starts_with("site."))
+        || (plan.findings.iter()).any(|f| f.rule.starts_with("site.") || f.rule == "brief.rooms")
 }
 
 /// Whether a plan keeps the rules, its plot and the number of storeys that was asked for.
 #[must_use]
 pub fn suits(asked: &Brief, plan: &Plan) -> bool {
     let broken = |f: &plan::Finding| {
-        f.severity == Severity::Error || f.rule == "brief.storeys" && asked.storeys.is_some()
+        f.severity == Severity::Error
+            || f.rule == "brief.storeys" && asked.storeys.is_some()
+            || f.rule.starts_with("brief.shops")
     };
     !exceeds(plan) && !plan.findings.iter().any(broken)
 }
@@ -101,7 +110,7 @@ pub fn suits(asked: &Brief, plan: &Plan) -> bool {
 /// too small, or there is a neighbor, for whom only the compact ones have a closed wall.
 #[must_use]
 pub fn compact_only(brief: &FullBrief, rules: &Rules) -> bool {
-    if brief.borders() > 0 {
+    if brief.borders() > 0 || listed(brief) {
         return true;
     }
     let lot = Lot::of(brief, rules);
@@ -175,6 +184,7 @@ pub fn fitting(asked: &Brief, rules: &Rules, count: usize) -> Vec<Plan> {
         } else {
             building
         };
+        let building = building.facing(candidate.brief.street);
         let plot = lines(&candidate.brief, rules, &building);
         let mut plan = crate::finish(candidate.brief, rules, vec![building]);
         plan.plot = plot;
@@ -194,16 +204,21 @@ pub fn fitting(asked: &Brief, rules: &Rules, count: usize) -> Vec<Plan> {
 fn lines(brief: &FullBrief, rules: &Rules, building: &BuildingPlan) -> Option<Rect> {
     let f = building.footprint;
     let site = brief.site?;
-    let (width, depth) = (mm(site.width), mm(site.depth));
-    let blind = |side| building.blind.contains(&side);
-    let x0 = if blind(Side::West) {
-        f.x0
-    } else if blind(Side::East) {
-        f.x1 - width
-    } else {
-        f.x0 - (width - f.width()) / 2
+    let front = rules.mm("setback.front");
+    // Along x and along y: where the plot begins when the building is `low..high` on that axis.
+    let from = |[low, high]: [Mm; 2], size: Mm, [before, after]: [Side; 2]| {
+        let blind = |side| building.blind.contains(&side);
+        match brief.street {
+            street if street == before => low - front,
+            street if street == after => high + front - size,
+            _ if blind(before) => low,
+            _ if blind(after) => high - size,
+            _ => low - (size - (high - low)) / 2,
+        }
     };
-    let y0 = f.y0 - rules.mm("setback.front");
+    let (width, depth) = (mm(site.width), mm(site.depth));
+    let x0 = from([f.x0, f.x1], width, [Side::West, Side::East]);
+    let y0 = from([f.y0, f.y1], depth, [Side::South, Side::North]);
     Some(Rect::new(x0, y0, x0 + width, y0 + depth))
 }
 
@@ -289,34 +304,69 @@ fn blocks(asked: &Brief, full: &FullBrief, rules: &Rules) -> Vec<Candidate> {
     out
 }
 
-/// The narrow houses for a brief.
+/// The buildings among which the largest is looked for.
+const LOOKED_AT: usize = 10;
+
+/// The houses of one kind that are kept to be drawn.
+const HOUSES: usize = 12;
+
+/// The narrow houses for a brief, and those with rooms at both sides of a hall.
 fn houses(asked: &Brief, full: &FullBrief, rules: &Rules) -> Vec<Candidate> {
     let mut out = Vec::new();
-    for storeys in asked.storeys.map_or_else(|| vec![2, 3], |n| vec![n]) {
-        for bedrooms in asked.bedrooms.map_or_else(|| vec![3, 2, 4], |n| vec![n]) {
+    let list = !full.rooms.is_empty();
+    let bedrooms = match asked.bedrooms {
+        _ if list => vec![u32::try_from(villa::bedrooms(asked)).unwrap_or(3).max(1)],
+        Some(n) => vec![n],
+        None => vec![3, 2, 4],
+    };
+    for storeys in asked.storeys.map_or_else(|| vec![2, 3, 1], |n| vec![n]) {
+        for &bedrooms in &bedrooms {
             let mut brief = FullBrief {
                 storeys,
                 bedrooms,
                 ..full.clone()
             };
-            if !full.area_asked {
-                brief.gross_area = 60.0 + 30.0 * f64::from(bedrooms);
-            }
-            for sketch in terrace::Sketch::all(&Lot::of(&brief, rules)) {
-                let gross = mm(brief.gross_area).max(1);
-                let area = sketch.area() / 1000 * Mm::from(storeys);
-                let off = if full.area_asked {
-                    (area - gross).abs() * 100 / gross
-                } else {
-                    sketch.off()
-                };
+            let lot = Lot::of(&brief, rules);
+            let off = |area: Mm| {
+                let gross = mm(full.gross_area).max(1);
+                (area / 1000 * Mm::from(storeys) - gross).abs() * 100 / gross
+            };
+            let open = 40 * Mm::from(storeys.abs_diff(2)) + 50 * Mm::from(bedrooms.abs_diff(3));
+            let mut add = |cost: Mm, area: Mm, draw: Draw| {
+                if !full.area_asked {
+                    brief.gross_area = square_meters(area) * f64::from(storeys);
+                }
                 out.push(Candidate {
-                    cost: off
-                        + 40 * Mm::from(storeys.abs_diff(2))
-                        + 50 * Mm::from(bedrooms.abs_diff(3)),
+                    cost: open + cost + if full.area_asked { off(area) } else { 0 },
                     brief: brief.clone(),
-                    draw: Box::new(move |brief, rules| sketch.build(brief, rules)),
+                    draw,
                 });
+            };
+            for sketch in terrace::Sketch::all(&lot) {
+                let cost = if full.area_asked { 0 } else { sketch.off() };
+                let area = sketch.area();
+                let draw = move |brief: &FullBrief, rules: &Rules| {
+                    let mut plan = sketch.build(brief, rules)?;
+                    villa::matched(brief, &mut plan).is_empty().then_some(plan)
+                };
+                add(cost, area, Box::new(draw));
+            }
+            let one = Brief {
+                bedrooms: Some(bedrooms),
+                ..asked.clone()
+            };
+            let of = FullBrief {
+                storeys,
+                bedrooms,
+                ..full.clone()
+            };
+            let wide = villa::Sketch::all(&one, &of, rules, &lot);
+            for sketch in wide.into_iter().take(HOUSES) {
+                // Without a list the narrow house comes first.
+                let cost = sketch.cost + if list { 0 } else { 30 };
+                let area = sketch.area();
+                let draw = move |brief: &FullBrief, _: &Rules| sketch.build(brief);
+                add(cost, area, Box::new(draw));
             }
         }
     }
@@ -416,14 +466,20 @@ pub fn within(asked: &Brief, rules: &Rules) -> Result<Plan, Error> {
 pub fn refusal(asked: &Brief, rules: &Rules) -> Option<Error> {
     let full = brief::complete(asked, rules).ok()?;
     let site = full.site?;
-    let room = Lot::of(&full, rules);
+    let lot = Lot::of(&full, rules);
+    // The figures are along x and y as those of the plot.
+    let room = if full.street.vertical() {
+        [lot.depth, lot.width]
+    } else {
+        [lot.width, lot.depth]
+    };
     let more = rules.num("setback.per_storey_above_4") * f64::from(full.storeys.saturating_sub(4));
     let side = rules.num("setback.side") + more;
     let sides: Vec<String> = (0..2)
         .map(|i| if i < full.borders() { 0.0 } else { side })
         .map(|v| format!("{v}"))
         .collect();
-    let briefs = proposals(asked, rules);
+    let briefs = tried(asked, rules);
     let size = |w: f64, d: f64| format!("{w} x {d}");
     let shown = |v: Mm| f64::from(i32::try_from(v.max(0)).unwrap_or(i32::MAX)) / 1000.0;
     let code = if briefs.is_empty() {
@@ -433,16 +489,20 @@ pub fn refusal(asked: &Brief, rules: &Rules) -> Option<Error> {
     };
     let text: Vec<String> = briefs
         .iter()
-        .map(|b| Value::Object(b.clone()).to_string())
+        .map(|(b, plan)| format!("{} = {}", Value::Object(b.clone()), extent(plan)))
         .collect();
     Some(
         Error::new(code)
             .with_arg("plot", size(site.width, site.depth))
-            .with_arg("room", size(shown(room.width), shown(room.depth)))
+            .with_arg("room", size(shown(room[0]), shown(room[1])))
             .with_arg("storeys", i64::from(full.storeys))
             .with_arg("front", rules.num("setback.front"))
             .with_arg("rear", rules.num("setback.rear") + more)
             .with_arg("sides", sides.join(" + "))
+            .with_arg(
+                "largest",
+                largest(asked, rules).map_or_else(|| "none".into(), |p| extent(&p)),
+            )
             .with_arg("briefs", text.join(" ; ")),
     )
 }
@@ -451,16 +511,55 @@ pub fn refusal(asked: &Brief, rules: &Rules) -> Option<Error> {
 /// for, each of them tried.
 #[must_use]
 pub fn proposals(asked: &Brief, rules: &Rules) -> Vec<Map<String, Value>> {
-    let mut out: Vec<Map<String, Value>> = Vec::new();
+    tried(asked, rules).into_iter().map(|(b, _)| b).collect()
+}
+
+/// The size of a building in figures: its footprint, the storeys and the gross area.
+fn extent(plan: &Plan) -> String {
+    let Some(building) = plan.buildings.first() else {
+        return String::new();
+    };
+    let [w, d] = [building.footprint.width(), building.footprint.depth()].map(crate::geom::meters);
+    let storeys = building.storeys.len();
+    format!(
+        "{w} x {d} m x {storeys} = {:.0} m²",
+        plan.metrics.gross_area
+    )
+}
+
+/// The largest compact building that was found between the distances of the brief.
+fn largest(asked: &Brief, rules: &Rules) -> Option<Plan> {
+    let open = Brief {
+        units: None,
+        unit_mix: Vec::new(),
+        bedrooms: None,
+        gross_area: None,
+        main_rooms: None,
+        occupants: None,
+        rooms: Vec::new(),
+        shape: Shape::Automatic,
+        ..asked.clone()
+    };
+    let area = |p: &Plan| p.metrics.gross_area;
+    let all = fitting(&open, rules, LOOKED_AT).into_iter();
+    all.max_by(|a, b| area(a).total_cmp(&area(b)))
+}
+
+/// The proposals with their plans.
+fn tried(asked: &Brief, rules: &Rules) -> Vec<(Map<String, Value>, Plan)> {
+    let mut out: Vec<(Map<String, Value>, Plan)> = Vec::new();
     for open in looser(asked) {
         let Some(plan) = fits(&open, rules) else {
             continue;
         };
         let (change, brief) = settled(asked, &open, &plan);
-        if change.is_empty() || out.contains(&change) || fits(&brief, rules).is_none() {
+        if change.is_empty() || out.iter().any(|(c, _)| *c == change) {
             continue;
         }
-        out.push(change);
+        let Some(plan) = fits(&brief, rules) else {
+            continue;
+        };
+        out.push((change, plan));
         if out.len() == PROPOSALS {
             break;
         }
@@ -520,6 +619,16 @@ fn looser(asked: &Brief) -> Vec<Brief> {
             ..base.clone()
         },
         Brief {
+            gross_area: None,
+            bedrooms: None,
+            ..attached(Attached::Twin)
+        },
+        Brief {
+            gross_area: None,
+            bedrooms: None,
+            ..attached(Attached::Row)
+        },
+        Brief {
             storeys: None,
             units: None,
             unit_mix: Vec::new(),
@@ -531,6 +640,19 @@ fn looser(asked: &Brief) -> Vec<Brief> {
             ..base.clone()
         },
     ];
+    if base.rooms.iter().any(|r| r.area.is_some()) {
+        let mut rooms = base.rooms.clone();
+        rooms.iter_mut().for_each(|r| r.area = None);
+        let open = Brief {
+            rooms,
+            ..base.clone()
+        };
+        out.insert(0, open.clone());
+        out.push(Brief {
+            storeys: None,
+            ..open
+        });
+    }
     // Fewer buildings.
     let count = base.buildings.unwrap_or(1);
     for part in [3 * count / 4, count / 2, count / 4, 1] {
@@ -568,6 +690,14 @@ fn settled(asked: &Brief, open: &Brief, plan: &Plan) -> (Map<String, Value>, Bri
     if asked.bedrooms.is_some_and(|n| n != made.bedrooms) && kind == BuildingType::House {
         brief.bedrooms = Some(made.bedrooms);
         change.insert("bedrooms".into(), json!(made.bedrooms));
+    }
+    if asked.rooms != open.rooms {
+        brief.rooms.clone_from(&open.rooms);
+        let mut rooms = json!(open.rooms);
+        let each = rooms.as_array_mut().into_iter().flatten();
+        each.filter_map(Value::as_object_mut)
+            .for_each(|room| room.retain(|_, v| !v.is_null()));
+        change.insert("rooms".into(), rooms);
     }
     if asked.gross_area != open.gross_area {
         let area = plan.metrics.gross_area / f64::from(made.buildings.max(1));

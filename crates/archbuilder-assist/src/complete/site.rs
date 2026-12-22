@@ -17,6 +17,7 @@ use archbuilder_model::{floor::Floor, room, spatial, topo, types};
 use serde_json::{Value, json};
 
 use super::{Completion, Scene, read};
+use crate::geom::meters;
 use crate::outside;
 use crate::plan::{Finding, Severity, Use};
 use crate::rules::Rules;
@@ -438,10 +439,37 @@ pub(crate) fn toward_street(snapshot: &Snapshot, rules: &Rules) -> [f64; 2] {
     let built = all.iter().filter_map(|&b| footprint(snapshot, b));
     let frame = street(&doors_of(snapshot, &all));
     let frame = match (drawn_plot(snapshot), built.reduce(Rect::union)) {
-        (Some(plot), Some(built)) => away_from_near(plot, built, frame, rules),
+        (Some(plot), Some(built)) => {
+            paved_to(snapshot, plot).unwrap_or_else(|| away_from_near(plot, built, frame, rules))
+        }
         _ => frame,
     };
     frame.world([0.0, -1.0])
+}
+
+/// The side of the plot that the most paving reaches: its ways lead to the street.
+fn paved_to(snapshot: &Snapshot, plot: Rect) -> Option<Frame> {
+    let mut reach = [0.0; 4];
+    for floor in spatial::objects(snapshot, types::FLOOR) {
+        let paving = is_paving(snapshot, &floor).then(|| Floor::from_values(&floor.values));
+        let outline = paving.flatten().and_then(|f| f.boundary_in(snapshot));
+        let outline = outline.and_then(|b| b.loops.into_iter().next());
+        let Some(r) = outline.and_then(Rect::of) else {
+            continue;
+        };
+        for (sum, (gap, long)) in reach.iter_mut().zip([
+            (r.y0 - plot.y0, r.width()),
+            (plot.x1 - r.x1, r.depth()),
+            (plot.y1 - r.y1, r.width()),
+            (r.x0 - plot.x0, r.depth()),
+        ]) {
+            if gap < 0.05 {
+                *sum += long;
+            }
+        }
+    }
+    let (at, most) = (0..).zip(reach).max_by(|a, b| a.1.total_cmp(&b.1))?;
+    (most > 0.5).then_some(Frame(at))
 }
 
 /// The plot that is drawn already.
@@ -537,6 +565,26 @@ pub(crate) fn family_key(snapshot: &Snapshot, component: &Component) -> Option<&
 /// The name of the paving's floor type.
 pub(crate) fn paving_name(turkish: bool) -> &'static str {
     if turkish { "Kaplama" } else { "Paving" }
+}
+
+/// What of a ground storey belongs to the site rather than the house: paving, and what stands
+/// outside the walls, such as trees and cars.
+pub(crate) fn yard(snapshot: &Snapshot, storey: ObjectId) -> BTreeSet<ObjectId> {
+    let Some(print) = around(&walls_of(snapshot, storey)) else {
+        return BTreeSet::new();
+    };
+    let paving = spatial::children(snapshot, types::FLOOR, storey)
+        .iter()
+        .filter(|f| is_paving(snapshot, f))
+        .map(|f| f.id)
+        .collect::<Vec<_>>();
+    spatial::children(snapshot, types::COMPONENT, storey)
+        .iter()
+        .filter_map(|o| Component::of(o))
+        .filter(|c| !print.contains(c.origin))
+        .map(|c| c.id)
+        .chain(paving)
+        .collect()
 }
 
 /// Whether `floor` is of a paving type.
@@ -797,10 +845,15 @@ pub fn complete(scene: &Scene<'_>) -> Result<Completion> {
     let doors = doors_of(snapshot, &all);
     let property = spatial::objects(snapshot, types::PROPERTY_LINE);
     let drawn = drawn_plot(snapshot);
-    let frame = street(&doors);
-    let frame = drawn.map_or(frame, |plot| {
-        away_from_near(plot, union, frame, scene.rules)
-    });
+    let frame = if let Some(side) = scene.street {
+        let [x, y] = side.unit();
+        Frame::facing([meters(x * 1000), meters(y * 1000)])
+    } else {
+        let frame = street(&doors);
+        drawn.map_or(frame, |plot| {
+            away_from_near(plot, union, frame, scene.rules)
+        })
+    };
     let needed = parking_needed(scene, &all);
     let local = frame.local_rect(union);
     let houses: Vec<Rect> = prints.iter().map(|p| frame.local_rect(p.1)).collect();

@@ -45,6 +45,8 @@ struct View {
     /// Width and height in meters of the view, and its scale.
     size: [f64; 2],
     scale: f64,
+    /// Millimetres its texts add to the width, at any scale.
+    past: f64,
     plan: bool,
 }
 
@@ -57,7 +59,8 @@ impl View {
             .nth(steps.wrapping_sub(1))
             .filter(|_| steps > 0)
             .unwrap_or(self.scale);
-        (self.size.map(|v| v * 1000.0 / scale), scale)
+        let [w, h] = self.size.map(|v| v * 1000.0 / scale);
+        ([w + self.past, h], scale)
     }
 
     fn area(&self, at: [f64; 2]) -> [f64; 4] {
@@ -124,7 +127,7 @@ impl Page {
 }
 
 fn pages(snapshot: &Snapshot) -> Vec<Page> {
-    let mut sizes: BTreeMap<ObjectId, Option<([f64; 2], f64)>> = BTreeMap::new();
+    let mut sizes: BTreeMap<ObjectId, Option<([f64; 2], f64, f64)>> = BTreeMap::new();
     sheet::sheets(snapshot)
         .iter()
         .filter_map(|object| {
@@ -136,7 +139,7 @@ fn pages(snapshot: &Snapshot) -> Vec<Page> {
                     let drawn = *sizes
                         .entry(v.view)
                         .or_insert_with(|| layout::drawn(snapshot, v.view));
-                    let (size, scale) = drawn.unwrap_or(([0.0; 2], 0.0));
+                    let (size, scale, past) = drawn.unwrap_or(([0.0; 2], 0.0, 0.0));
                     View {
                         viewport: p.object.id,
                         view: v.view,
@@ -144,6 +147,7 @@ fn pages(snapshot: &Snapshot) -> Vec<Page> {
                         title: layout::title_length(snapshot, v),
                         size,
                         scale,
+                        past,
                         plan: spatial::type_of(snapshot, v.view).as_deref()
                             == Some(types::PLAN_VIEW),
                     }

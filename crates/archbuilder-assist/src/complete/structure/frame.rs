@@ -31,6 +31,21 @@ pub(super) struct Spec {
     pub slim: f64,
 }
 
+impl Spec {
+    /// What a bay of the length `g` costs.
+    fn bay(&self, g: f64) -> f64 {
+        let [least, ideal, widest] = self.span;
+        let over = if g > widest + 0.005 {
+            100.0 + 50.0 * (g - widest)
+        } else {
+            0.0
+        };
+        let under = if g < least { 3.0 * (least - g) } else { 0.0 };
+        // A constant for each bay, so that lines are not added for their own sake.
+        (g - ideal).powi(2) / 4.0 + over + under + 2.0
+    }
+}
+
 /// A line through columns: its place across, and the stretches it runs over.
 pub(super) struct Axis {
     pub at: f64,
@@ -148,6 +163,16 @@ struct Run {
     corridor: f64,
     /// The stretches of it that are facade.
     facade: Vec<(f64, f64)>,
+}
+
+/// Where lines across a wing may run.
+struct Places {
+    at: Vec<f64>,
+    /// The rows of the wings that join this one, which go on as lines of it.
+    beside: Vec<f64>,
+    walls: Vec<Run>,
+    /// The axes that are there already.
+    there: Vec<f64>,
 }
 
 struct Plan<'a> {
@@ -583,15 +608,13 @@ impl Plan<'_> {
         found
     }
 
-    /// Finds the rows of wing `i`: its facades and corridor walls, and one more on the best wall
-    /// line wherever two of them are too far apart.
-    fn rows(&self, wings: &mut [Wing], i: usize) {
+    /// Lets wing `i` begin and end at its gables, or at a row of the wing it joins, which goes on
+    /// across it.
+    fn ends(&self, wings: &mut [Wing], i: usize) {
         let Wing {
             low, high, along, ..
         } = wings[i];
         let across = 1 - along;
-        let length = high[along] - low[along];
-        let runs = self.runs(along, low, high);
         for end in 0..2 {
             let Some(other) = wings[i].joins[end] else {
                 let edge = [low, high][end][along];
@@ -621,6 +644,18 @@ impl Plan<'_> {
             row.reach = joined(std::mem::take(&mut row.reach), 0.4);
             wings[i].ends[end] = row.at;
         }
+    }
+
+    /// Finds the rows of wing `i`: its facades and corridor walls, and one more on the best wall
+    /// line wherever two of them are too far apart.
+    fn rows(&self, wings: &mut [Wing], i: usize) {
+        let Wing {
+            low, high, along, ..
+        } = wings[i];
+        let across = 1 - along;
+        let length = high[along] - low[along];
+        let runs = self.runs(along, low, high);
+        self.ends(wings, i);
         let whole = vec![(wings[i].ends[0], wings[i].ends[1])];
         let edge = |v: f64| {
             runs.iter()
@@ -708,24 +743,9 @@ impl Plan<'_> {
         wings[i].rows = rows;
     }
 
-    /// The lines across wing `i`: from one end to the other in bays, where most of the rows get a
-    /// column that hides.
-    fn lines(&self, wings: &[Wing], i: usize) -> Vec<f64> {
-        /// How many ways to each place are kept: the cheapest one may leave a row held up badly.
-        const KEPT: usize = 8;
-        /// A way to a place, and where each row was last held up.
-        struct Way {
-            cost: f64,
-            from: (usize, usize),
-            held: Vec<f64>,
-        }
-        let wing = &wings[i];
+    /// Where lines across a wing may run.
+    fn places(&self, wings: &[Wing], wing: &Wing) -> Places {
         let [first, last] = wing.ends;
-        let [least, ideal, widest] = self.spec.span;
-        if last - first < 1.0 {
-            return Vec::new();
-        }
-        // The rows of the wings that join this one go on as lines of it.
         let beside: Vec<f64> = wings
             .iter()
             .filter(|w| w.along != wing.along)
@@ -755,24 +775,83 @@ impl Plan<'_> {
         at.extend([first, last]);
         at.sort_by(f64::total_cmp);
         at.dedup();
-        // Where a row is held up at an end: by the first column on the rows of the wing it joins.
-        let outside = |end: usize, r: &Row| {
-            let v = wing.ends[end];
-            let Some(other) = wing.joins[end] else {
-                return v;
-            };
-            let sign = if end == 0 { -1.0 } else { 1.0 };
-            let more = wings[other].rows.iter().map(|o| o.at);
-            let mut more: Vec<f64> = more.filter(|o| (o - v) * sign > -0.01).collect();
-            more.sort_by(|a, b| (a * sign).total_cmp(&(b * sign)));
-            let held = |v: &f64| {
-                let mut p = [*v; 2];
+        Places {
+            at,
+            beside,
+            walls,
+            there,
+        }
+    }
+
+    /// Where each row of a wing is held up at one of its ends: by the first column on the rows of
+    /// the wing it joins there.
+    fn outside(&self, wings: &[Wing], wing: &Wing, end: usize) -> Vec<f64> {
+        let v = wing.ends[end];
+        let sign = if end == 0 { -1.0 } else { 1.0 };
+        let other = wing.joins[end].map(|i| &wings[i]);
+        let more = other.iter().flat_map(|w| &w.rows).map(|o| o.at);
+        let mut more: Vec<f64> = more.filter(|o| (o - v) * sign > -0.01).collect();
+        more.sort_by(|a, b| (a * sign).total_cmp(&(b * sign)));
+        let held = |r: &Row| {
+            let stands = |v: &&f64| {
+                let mut p = [**v; 2];
                 p[1 - wing.along] = r.at;
                 self.stand(p).is_some()
             };
-            more.into_iter().find(held).unwrap_or(v)
+            more.iter().find(stands).copied().unwrap_or(v)
         };
+        wing.rows.iter().map(held).collect()
+    }
+
+    /// What a line at `v` costs apart from its columns.
+    fn extra(&self, wing: &Wing, places: &Places, v: f64) -> f64 {
         let width = wing.high[1 - wing.along] - wing.low[1 - wing.along];
+        // Beams run best over a wall, and never over a stair.
+        let wall = places
+            .walls
+            .iter()
+            .filter(|r| (r.at - v).abs() < 0.12)
+            .map(|r| r.length);
+        let mut own = -1.5 * (wall.fold(0.0, f64::max) / width).min(1.0);
+        own += 3.0 * self.over_stairs(wing, v);
+        if places.there.contains(&v) {
+            own -= 20.0;
+        } else if !places.there.is_empty() {
+            own += 15.0;
+        }
+        for b in &places.beside {
+            let apart = (b - v).abs();
+            own += if apart < 0.01 {
+                -2.0
+            } else if apart < 1.5 {
+                4.0
+            } else {
+                0.0
+            };
+        }
+        own
+    }
+
+    /// The lines across wing `i`: from one end to the other in bays, where most of the rows get a
+    /// column that hides.
+    fn lines(&self, wings: &[Wing], i: usize) -> Vec<f64> {
+        /// How many ways to each place are kept: the cheapest one may leave a row held up badly.
+        const KEPT: usize = 8;
+        /// A way to a place, and where each row was last held up.
+        struct Way {
+            cost: f64,
+            from: (usize, usize),
+            held: Vec<f64>,
+        }
+        let wing = &wings[i];
+        let [first, last] = wing.ends;
+        let widest = self.spec.span[2];
+        if last - first < 1.0 {
+            return Vec::new();
+        }
+        let places = self.places(wings, wing);
+        let at = &places.at;
+        let stops = self.outside(wings, wing, 1);
         let mut ways: Vec<Vec<Way>> = Vec::new();
         for (j, &v) in at.iter().enumerate() {
             let here: Vec<Option<f64>> = wing
@@ -785,54 +864,22 @@ impl Plan<'_> {
                 })
                 .collect();
             let reached = |r: &Row, v: f64| r.reach.iter().any(|s| v > s.0 - 0.3 && v < s.1 + 0.3);
-            let mut own: f64 = wing
-                .rows
+            let own = here
                 .iter()
-                .zip(&here)
-                .filter(|(r, _)| reached(r, v))
-                .map(|(r, c)| c.unwrap_or(if r.corridor { 3.0 } else { 4.0 }))
-                .sum();
-            // Beams run best over a wall, and never over a stair.
-            let wall = walls
-                .iter()
-                .filter(|r| (r.at - v).abs() < 0.12)
-                .map(|r| r.length);
-            own -= 1.5 * (wall.fold(0.0, f64::max) / width).min(1.0);
-            own += 3.0 * self.over_stairs(wing, v);
-            if there.contains(&v) {
-                own -= 20.0;
-            } else if !there.is_empty() {
-                own += 15.0;
-            }
-            for b in &beside {
-                let apart = (b - v).abs();
-                own += if apart < 0.01 {
-                    -2.0
-                } else if apart < 1.5 {
-                    4.0
-                } else {
-                    0.0
-                };
-            }
+                .zip(&wing.rows)
+                .filter(|(_, r)| reached(r, v))
+                .map(|(c, r)| c.unwrap_or(if r.corridor { 3.0 } else { 4.0 }))
+                .sum::<f64>()
+                + self.extra(wing, &places, v);
             if j == 0 {
                 ways.push(vec![Way {
                     cost: 0.0,
                     from: (0, 0),
-                    held: wing.rows.iter().map(|r| outside(0, r)).collect(),
+                    held: self.outside(wings, wing, 0),
                 }]);
                 continue;
             }
             let end = j + 1 == at.len();
-            let step = |g: f64| {
-                let over = if g > widest + 0.005 {
-                    100.0 + 50.0 * (g - widest)
-                } else {
-                    0.0
-                };
-                let under = if g < least { 3.0 * (least - g) } else { 0.0 };
-                // A constant for each bay, so that lines are not added for their own sake.
-                (g - ideal).powi(2) / 4.0 + over + under + 2.0
-            };
             let wide = |span: f64| {
                 if span > widest + 0.005 {
                     30.0 + 10.0 * (span - widest)
@@ -846,15 +893,17 @@ impl Plan<'_> {
                     continue;
                 }
                 for (n, w) in from.iter().enumerate() {
-                    let mut cost = w.cost + step(v - at[k]) + if end { 0.0 } else { own };
+                    let mut cost = w.cost + self.spec.bay(v - at[k]) + if end { 0.0 } else { own };
                     let mut held = w.held.clone();
-                    for ((r, h), c) in wing.rows.iter().zip(&mut held).zip(&here) {
+                    for (((r, h), c), past) in
+                        wing.rows.iter().zip(&mut held).zip(&here).zip(&stops)
+                    {
                         // Paid for as it grows, or a way that ends badly looks cheap; from where
                         // the row begins, and to where it ends.
                         for s in r.reach.iter().filter(|s| s.1 > at[k] && s.0 < v) {
                             let begin = if s.0 < first + 0.6 { *h } else { h.max(s.0) };
                             let stop = if s.1 > last - 0.6 { f64::INFINITY } else { s.1 };
-                            let to = if end { outside(1, r) } else { v };
+                            let to = if end { *past } else { v };
                             cost += wide(to.min(stop) - begin) - wide(at[k] - begin);
                         }
                         if c.is_some() || !reached(r, v) {
@@ -1036,9 +1085,9 @@ impl Plan<'_> {
             })
             .collect();
         for post in &mut posts {
-            for a in 0..2 {
+            for (a, list) in axes.iter().enumerate() {
                 if let Some(i) = post.axis[a] {
-                    post.cross[a] = axes[a][i].at;
+                    post.cross[a] = list[i].at;
                 }
             }
         }
@@ -1329,7 +1378,8 @@ impl Frame {
                     {
                         let stretch = axis.stretch(pair[0]);
                         let mut here = held.iter().filter(|v| axis.stretch(**v) == stretch);
-                        let last = here.next() == Some(&pair[0]) || here.last() == Some(&pair[1]);
+                        let last =
+                            here.next() == Some(&pair[0]) || here.next_back() == Some(&pair[1]);
                         out.push(Span { from, to, last });
                     }
                 }

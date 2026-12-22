@@ -2,6 +2,8 @@
 
 #![allow(clippy::unwrap_used, clippy::panic, reason = "test code")]
 
+use std::collections::BTreeSet;
+
 use arc_base::{ObjectId, id::Identifier};
 use archbuilder_assist::brief::SiteBrief;
 use archbuilder_assist::plan::{DoorKind, Severity, Use};
@@ -707,5 +709,49 @@ fn a_wish_takes_the_place_of_the_usual_room() {
         ],
         [1, 0, 1, 0],
         "{list:?}"
+    );
+}
+
+#[test]
+fn shops_look_to_the_street_wherever_it_is() {
+    use archbuilder_assist::geom::Side;
+    let rules = Rules::named("tr").unwrap();
+    let brief = |street: Side, shops: u32| -> Brief {
+        serde_json::from_value(serde_json::json!({
+            "building_type": "apartment", "storeys": 5, "units": 8, "shop_count": shops,
+            "site": {"width": 24, "depth": 30}, "street": street, "rules": "tr",
+        }))
+        .unwrap()
+    };
+    let off = |plan: &Plan| -> Vec<Option<String>> {
+        let of = |f: &&archbuilder_assist::plan::Finding| f.rule.starts_with("brief.shops");
+        let found = plan.findings.iter().filter(of);
+        found.map(|f| f.room.clone()).collect()
+    };
+    for street in Side::ALL {
+        for shops in [2, 3] {
+            let plan = plan_with(&brief(street, shops), &rules).unwrap();
+            let ground = &plan.buildings[0].storeys[0];
+            let doors = ground.doors.iter().filter(|d| d.to.is_none());
+            let shop = |i: usize| ground.cells[i].use_ == Use::Shop;
+            let at: BTreeSet<_> = doors
+                .filter(|d| shop(d.from) && d.side == Some(street))
+                .map(|d| ground.cells[d.from].unit)
+                .collect();
+            assert_eq!(at.len(), shops as usize, "{street:?}");
+            assert_eq!(plan.metrics.units, 8, "{street:?}");
+            assert_eq!(off(&plan), [], "{street:?}");
+            let site = plan.brief.site.unwrap();
+            assert_eq!(
+                (site.width, site.depth, plan.brief.street),
+                (24.0, 30.0, street)
+            );
+        }
+    }
+    // On the short side there is no room for four; the one that is elsewhere is named.
+    let four = off(&plan_with(&brief(Side::South, 4), &rules).unwrap());
+    assert!(
+        four.iter().flatten().any(|room| room.starts_with("Dükkan")),
+        "{four:?}"
     );
 }

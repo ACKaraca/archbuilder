@@ -422,14 +422,33 @@ const TITLE_CHAR: f64 = 2.5;
 /// Boxes that reach less than this into each other do not print over each other.
 const TOUCH: f64 = 0.5;
 
-/// What `view` draws: its width and height in meters of the view and its scale; `None` for a view
-/// that draws nothing.
+/// What a view draws: the width and height of its lines in meters, its scale, and the
+/// millimetres of paper its texts add to the width. `None` when it draws nothing.
 #[must_use]
-pub fn drawn(snapshot: &Snapshot, view: ObjectId) -> Option<([f64; 2], f64)> {
+pub fn drawn(snapshot: &Snapshot, view: ObjectId) -> Option<([f64; 2], f64, f64)> {
     let object = spatial::get(snapshot, view)?;
     let drawing = crate::drawing::view_drawing(snapshot, &object, &arc_base::Cancel::new())?;
     let (lo, hi) = drawing.bounds()?;
-    (drawing.scale > 0.0).then(|| ([hi[0] - lo[0], hi[1] - lo[1]], drawing.scale))
+    // Texts are not in the bounds, and a level head sticks out past its line. The drawing stays
+    // centred on its lines, so both sides take the reach of the longer one. A text keeps its size
+    // on paper at any scale.
+    let centre = f64::midpoint(lo[0], hi[0]);
+    let mut half = (hi[0] - lo[0]) / 2.0;
+    for text in drawing
+        .texts
+        .iter()
+        .filter(|t| !t.centered && t.rotation == 0.0)
+    {
+        // The elevation adds a gap and a figure such as "+6,000".
+        let chars = text.name.chars().count() + text.elevation.map_or(0, |_| 8);
+        // A count of characters is small enough for the conversion to be exact.
+        #[expect(clippy::cast_precision_loss, reason = "a count of characters")]
+        let reach = chars as f64 * 0.6 * text.height;
+        let end = text.at[0] + if text.right { -reach } else { reach };
+        half = half.max((end - centre).abs());
+    }
+    let past = (2.0 * half - (hi[0] - lo[0])) * 1000.0 / drawing.scale;
+    (drawing.scale > 0.0).then(|| ([hi[0] - lo[0], hi[1] - lo[1]], drawing.scale, past))
 }
 
 /// The box a viewport takes with its title line: the drawing of `size` millimeters centered at
@@ -554,11 +573,11 @@ pub fn faults(snapshot: &Snapshot) -> Vec<String> {
             let name = spatial::get(snapshot, v.view)
                 .and_then(|o| crate::types::text(&o.values, 0).map(str::to_owned))
                 .unwrap_or_default();
-            let Some(([w, h], scale)) = drawn(snapshot, v.view) else {
+            let Some(([w, h], scale, past)) = drawn(snapshot, v.view) else {
                 out.push(format!("{number}: {name} draws nothing"));
                 continue;
             };
-            let size = [w * 1000.0 / scale, h * 1000.0 / scale];
+            let size = [w * 1000.0 / scale + past, h * 1000.0 / scale];
             boxes.push((
                 name,
                 viewport_box(size, [v.x, v.y], title_length(snapshot, v)),

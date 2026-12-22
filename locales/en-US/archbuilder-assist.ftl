@@ -7,7 +7,10 @@ ab-assist-program-too-large = The rooms do not fit. Allow more storeys or ask fo
 ab-assist-no-layout = No layout fits these values. Change the area, the storeys or the rooms.
 ab-assist-step-failed = The building was not made: { $command } was refused ({ $reason }). Nothing was changed.
 ab-assist-plan-refused = The plan breaks a rule that must hold, so it was not built.
-ab-assist-plot-exceeded = The plot of { $plot } m leaves { $room } m to build on with { $storeys } storeys: { $front } m are kept free toward the street, { $rear } m behind and { $sides } m at the sides. What was asked for does not fit there. The same brief fits with one of these changes: { $briefs }
+ab-assist-plot-exceeded = The plot of { $plot } m leaves { $room } m to build on with { $storeys } storeys: { $front } m are kept free toward the street, { $rear } m behind and { $sides } m at the sides. What was asked for does not fit there. { $largest ->
+        [none] No building of this kind fits between these distances.
+       *[other] The largest building found between these distances: { $largest }.
+    } With `attached` twin or row there is no distance at one side or at both. The same brief fits with one of these changes, each with the size of its building: { $briefs }
 ab-assist-plot-unfit = The plot of { $plot } m leaves { $room } m to build on with { $storeys } storeys: { $front } m are kept free toward the street, { $rear } m behind and { $sides } m at the sides. No building of this kind was found that fits there.
 
 # Messages owned by archbuilder-assist: the model providers and the assistant
@@ -99,6 +102,7 @@ ab-assist-say-moved = Moved: { $count }.
 ab-assist-say-new-room = { $room }: new, { $area } m²
 ab-assist-say-no-building = There is no building in the document yet. Describe one, for example "a two-storey house of 120 m²".
 ab-assist-say-no-door-now = Without a door now: { $list }
+ab-assist-say-no-entrance-now = Shops without an entrance from outside now: { $list }
 ab-assist-say-no-opening = No door, window or opening fits that.
 ab-assist-say-no-problems = No problems were found in the model.
 ab-assist-say-no-room = There is no "{ $room }" there. The rooms are: { $list }.
@@ -346,6 +350,7 @@ ab-assist-word-beside-room = beside { $a }
 ab-assist-word-side-of-building = on the { $a } side of the building
 ab-assist-word-middle-of-building = in the middle of the building
 ab-assist-did-shop = { $a } is now { $b }: an entrance on the { $c } side, shop windows: { $d }, and a toilet
+ab-assist-also-not-at-street = { $a } is not on the street side ({ $b })
 ab-assist-also-devices = sockets, switches and boards that hang on another wall now: { $a }
 ab-assist-why-which-dwellings = say which dwellings or which storey
 ab-assist-why-no-dwelling = there is no dwelling { $a } there
@@ -369,7 +374,7 @@ ab-assist-also-behind-outbuilding = gone, because it was behind it: { $a } of { 
 ab-assist-also-boundary-open = the wall around the plot is open where the driveway crosses it
 ab-assist-why-outbuilding-leaves-plot = { $a } would leave the plot; make it smaller, put it elsewhere or remove it first
 ab-assist-why-outbuilding-what-fits = it does not fit there; in the way: { $a }. What fits, width × length in metres: { $b }
-ab-assist-why-outbuilding-no-space = there is no space for it on the plot; in the way: { $a }. Give a smaller width and length, or take something else
+ab-assist-why-outbuilding-no-space = there is no space for it on the plot, not even for { $a } × { $b } m; in the way: { $c }. A larger plot or something else would help
 ab-assist-word-places = { $a } { $b } × { $c }; { $d }
 ab-assist-word-place = { $a } { $b } × { $c }
 ab-assist-word-apart = { $a }, { $b } from the house

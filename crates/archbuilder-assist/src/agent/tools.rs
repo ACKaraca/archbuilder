@@ -249,11 +249,13 @@ pub fn all() -> Vec<Tool> {
              sheets and schedules. Every field may be left out; fill in what the request says, \
              nothing else. Another `seed` gives another plan. A second call replaces everything \
              done in this run before. When the request names the rooms of an office, school, \
-             clinic, public building, hotel or student residence, list them in `rooms`; when it \
-             gives the whole list, set `only_these_rooms`. The plot in `site` is a limit: what is \
+             clinic, public building, hotel, student residence or of one house, list them in \
+             `rooms`; when it gives the whole list, set `only_these_rooms`. In a house a bathroom \
+             or dressing room beside a bedroom has the name of that bedroom in `of`, and `side` is \
+             the side of the site a room looks to; `street` is the side the street is at. The plot in `site` is a limit: what is \
              left open is chosen so that it fits, and what cannot fit is refused with changes to \
-             the brief that do fit; call again with one of them and tell the user. Answers with the completed brief, the \
-             figures, the rooms with their areas and the findings of the rule set.",
+             the brief that do fit; call again with one of them and tell the user. Answers with \
+             the completed brief, the figures, the rooms with their areas and the findings of the rule set.",
         ),
         tool::<CompleteProject>(
             "complete_project",
@@ -593,11 +595,13 @@ impl Toolbox<'_> {
         if self.reach.scope.is_some() {
             return Err("the request is limited to a part of the model".to_owned());
         }
-        if brief.building_type.residential() && !brief.rooms.is_empty() {
+        let one =
+            brief.building_type == crate::BuildingType::House && brief.buildings.unwrap_or(1) == 1;
+        if brief.building_type.residential() && !one && !brief.rooms.is_empty() {
             return Err(
-                "`rooms` is for buildings with a room list, not for dwellings: give `bedrooms` or \
-                 `unit_mix`, design, and then change rooms with `split_room`, `resize_room` or \
-                 `change_room`"
+                "`rooms` is for one house and for buildings with a room list, not for several \
+                 dwellings: give `bedrooms` or `unit_mix`, design, and then change rooms with \
+                 `split_room`, `resize_room` or `change_room`"
                     .to_owned(),
             );
         }
@@ -651,6 +655,7 @@ impl Toolbox<'_> {
             rules: &rules,
             turkish: self.language.starts_with("tr"),
             site: ask.site,
+            street: None,
             buildings: Some(&buildings),
         };
         let before = self.workspace.calls.len();

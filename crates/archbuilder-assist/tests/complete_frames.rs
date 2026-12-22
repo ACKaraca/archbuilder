@@ -8,6 +8,7 @@ mod common;
 use std::collections::BTreeSet;
 
 use arc_base::ObjectId;
+use arc_doc::Snapshot;
 use archbuilder_assist::brief::{BuildingType, Shape, SiteBrief};
 use archbuilder_assist::complete::{Part, Scene, complete};
 use archbuilder_assist::run::{RunOptions, run};
@@ -82,6 +83,7 @@ fn frames(building_type: BuildingType) {
                 rules: &rules,
                 turkish: false,
                 site: None,
+                street: None,
             };
             let done = complete(Part::Structure, &scene).unwrap();
             for b in done.report["buildings"].as_array().unwrap() {
@@ -168,6 +170,7 @@ fn ducts(building_type: BuildingType) {
             rules: &rules,
             turkish: false,
             site: None,
+            street: None,
         };
         let done = complete(Part::Services, &scene).unwrap();
         for b in done.report["buildings"].as_array().unwrap() {
@@ -267,6 +270,62 @@ fn piece(w: &Wall, [from, to]: [f64; 2], reach: f64) -> Box2 {
                     out[1][a] = out[1][a].max(p[a]);
                 }
             }
+        }
+    }
+    out
+}
+
+/// Beams of a storey off the axes, too long or too shallow.
+fn beam_faults(
+    s: &Snapshot,
+    storey: ObjectId,
+    grids: &[(String, [[f64; 2]; 2])],
+    widest: f64,
+) -> Vec<String> {
+    let mut out = Vec::new();
+    let beams: Vec<_> = spatial::children(s, types::BEAM, storey)
+        .into_iter()
+        .map(|o| (Beam::from_values(&o.values).unwrap(), o))
+        .collect();
+    for (b, o) in &beams {
+        let a = usize::from((b.start[1] - b.end[1]).abs() < (b.start[0] - b.end[0]).abs());
+        let on = grids.iter().any(|(_, g)| {
+            (g[0][a] - g[1][a]).abs() < 0.001
+                && (g[0][a] - b.start[a]).abs() < 0.001
+                && (g[0][a] - b.end[a]).abs() < 0.001
+        });
+        let mark = types::text(&o.values, 0).unwrap();
+        if !on {
+            out.push(format!(
+                "beam {mark} {:.2?} {:.2?} is off the axes",
+                b.start, b.end
+            ));
+        }
+        let span = (b.start[0] - b.end[0]).hypot(b.start[1] - b.end[1]);
+        // Only the last beam of a row at an end or a corner of the building may be longer.
+        let goes_on = |p: [f64; 2]| {
+            beams.iter().any(|(other, x)| {
+                x.id != o.id
+                    && (other.start[a] - other.end[a]).abs() < 0.001
+                    && [other.start, other.end]
+                        .iter()
+                        .any(|q| (q[0] - p[0]).hypot(q[1] - p[1]) < 0.01)
+            })
+        };
+        let limit = if goes_on(b.start) && goes_on(b.end) {
+            widest
+        } else {
+            10.0
+        };
+        let depth = structural::section(s, b.section).unwrap().depth;
+        if depth < span / 12.6 {
+            out.push(format!("beam {mark} spans {span:.2}, only {depth:.2} deep"));
+        }
+        if span > limit + 0.01 {
+            out.push(format!(
+                "beam {mark} {:.2?} {:.2?} spans {span:.2}",
+                b.start, b.end
+            ));
         }
     }
     out
@@ -401,51 +460,7 @@ fn faults(env: &Env, widest: f64) -> Vec<String> {
                 out.push(format!("the mark {mark} on storey {k}"));
             }
         }
-        let beams: Vec<_> = spatial::children(&s, types::BEAM, storey)
-            .into_iter()
-            .map(|o| (Beam::from_values(&o.values).unwrap(), o))
-            .collect();
-        for (b, o) in &beams {
-            let a = usize::from((b.start[1] - b.end[1]).abs() < (b.start[0] - b.end[0]).abs());
-            let on = grids.iter().any(|(_, g)| {
-                (g[0][a] - g[1][a]).abs() < 0.001
-                    && (g[0][a] - b.start[a]).abs() < 0.001
-                    && (g[0][a] - b.end[a]).abs() < 0.001
-            });
-            let mark = types::text(&o.values, 0).unwrap();
-            if !on {
-                out.push(format!(
-                    "beam {mark} {:.2?} {:.2?} is off the axes",
-                    b.start, b.end
-                ));
-            }
-            let span = (b.start[0] - b.end[0]).hypot(b.start[1] - b.end[1]);
-            // Only the last beam of a row at an end or a corner of the building may be longer.
-            let goes_on = |p: [f64; 2]| {
-                beams.iter().any(|(other, x)| {
-                    x.id != o.id
-                        && (other.start[a] - other.end[a]).abs() < 0.001
-                        && [other.start, other.end]
-                            .iter()
-                            .any(|q| (q[0] - p[0]).hypot(q[1] - p[1]) < 0.01)
-                })
-            };
-            let limit = if goes_on(b.start) && goes_on(b.end) {
-                widest
-            } else {
-                10.0
-            };
-            let depth = structural::section(&s, b.section).unwrap().depth;
-            if depth < span / 12.6 {
-                out.push(format!("beam {mark} spans {span:.2}, only {depth:.2} deep"));
-            }
-            if span > limit + 0.01 {
-                out.push(format!(
-                    "beam {mark} {:.2?} {:.2?} spans {span:.2}",
-                    b.start, b.end
-                ));
-            }
-        }
+        out.extend(beam_faults(&s, storey, &grids, widest));
     }
     for (label, g) in &grids {
         if !used.contains(label) {

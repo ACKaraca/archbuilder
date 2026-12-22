@@ -906,11 +906,8 @@ impl Emitter<'_> {
             (between((lo, hi), &piers, spec.count, spec.width), piers)
         };
         let widths: Vec<Mm> = if front {
-            let less = SHOP_WINDOWS.into_iter().filter(|w| *w < spec.width);
-            std::iter::once(spec.width)
-                .chain(less)
-                .chain([900])
-                .collect()
+            let less = SHOP_WINDOWS.into_iter().filter(|w| *w <= spec.width);
+            less.chain([900]).collect()
         } else {
             [6, 5, 4].map(|n| spec.width * n / 600 * 100).to_vec()
         };

@@ -23,6 +23,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::Rules;
+use crate::geom::Side;
 use crate::plan::Finding;
 use crate::steps::Step;
 
@@ -71,6 +72,8 @@ pub struct Scene<'a> {
     pub turkish: bool,
     /// The size of the site along x and y in meters, when it is known.
     pub site: Option<[f64; 2]>,
+    /// The side of the street, when it is known.
+    pub street: Option<Side>,
 }
 
 /// A part as commands.
@@ -106,6 +109,8 @@ pub struct Finish<'a> {
     pub turkish: bool,
     /// The size of the site along x and y in meters, when it is known.
     pub site: Option<[f64; 2]>,
+    /// The side of the street, when it is known.
+    pub street: Option<Side>,
     /// The buildings to complete; without them, those the steps made (`b0`, `b1`, …).
     pub buildings: Option<&'a [ObjectId]>,
 }

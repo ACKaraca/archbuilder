@@ -39,7 +39,7 @@ pub const GROUPS: [&str; 9] = [
 ];
 
 /// The families: key, group, English name, Turkish name.
-pub const FAMILIES: [(&str, &str, &str, &str); 62] = [
+pub const FAMILIES: [(&str, &str, &str, &str); 65] = [
     ("bed_single", "furniture", "Single bed", "Tek kişilik yatak"),
     (
         "bed_double",
@@ -61,6 +61,14 @@ pub const FAMILIES: [(&str, &str, &str, &str); 62] = [
     ("coffee_table", "furniture", "Coffee table", "Orta sehpa"),
     ("tv_unit", "furniture", "TV unit", "Televizyon ünitesi"),
     ("bookshelf", "furniture", "Bookshelf", "Kitaplık"),
+    (
+        "reception_desk",
+        "furniture",
+        "Reception desk",
+        "Danışma bankosu",
+    ),
+    ("sauna_bench", "furniture", "Sauna bench", "Sauna oturağı"),
+    ("server_rack", "furniture", "Server rack", "Sunucu kabini"),
     ("wc", "sanitary", "Toilet", "Klozet"),
     ("washbasin", "sanitary", "Washbasin", "Lavabo"),
     ("vanity", "sanitary", "Vanity unit", "Lavabo dolabı"),
@@ -860,6 +868,55 @@ fn of(key: &str) -> Option<Spec> {
                 p,
             )
         }
+        // The front, toward the visitors, is higher than the table behind it.
+        "reception_desk" => Spec {
+            types: &[[2.4, 0.8, 1.1]],
+            ..spec(
+                Furniture,
+                both(s(1.8, 1.2, 3.6), s(0.8, 0.7, 1.0), s(1.1, 1.0, 1.2)),
+                vec![
+                    bx(FW, (l(0.0), l(0.3)), (h(1.0, -0.04), h(1.0, 0.0))),
+                    bx(FW, (l(0.05), l(0.09)), (l(0.0), h(1.0, -0.04))),
+                    bx(FW, (l(0.09), d(1.0, 0.0)), (h(1.0, -0.4), h(1.0, -0.36))),
+                    bx(
+                        (l(0.0), l(0.04)),
+                        (l(0.09), d(1.0, -0.05)),
+                        (l(0.0), h(1.0, -0.4)),
+                    ),
+                    bx(
+                        (w(1.0, -0.04), w(1.0, 0.0)),
+                        (l(0.09), d(1.0, -0.05)),
+                        (l(0.0), h(1.0, -0.4)),
+                    ),
+                ],
+            )
+        },
+        "sauna_bench" => spec(
+            Furniture,
+            both(s(1.8, 1.0, 3.0), s(1.0, 0.8, 1.2), s(0.9, 0.8, 1.0)),
+            vec![
+                bx(FW, (l(0.0), d(0.5, 0.0)), (h(0.5, -0.05), h(0.5, 0.0))),
+                bx(FW, (d(0.5, 0.0), d(1.0, 0.0)), (h(1.0, -0.05), h(1.0, 0.0))),
+                bx(
+                    FW,
+                    (d(0.5, 0.0), d(0.5, 0.04)),
+                    (h(0.5, 0.0), h(1.0, -0.05)),
+                ),
+                bx(FW, (l(0.05), l(0.09)), (l(0.0), h(0.5, -0.05))),
+            ],
+        ),
+        "server_rack" => spec(
+            SpecialtyEquipment,
+            both(s(0.6, 0.6, 0.8), s(1.0, 0.8, 1.2), s(2.0, 1.0, 2.3)),
+            vec![
+                bx(FW, (l(0.03), d(1.0, 0.0)), (l(0.0), h(1.0, 0.0))),
+                bx(
+                    (l(0.03), w(1.0, -0.03)),
+                    (l(0.0), l(0.03)),
+                    (l(0.08), h(1.0, -0.05)),
+                ),
+            ],
+        ),
         "wc" => spec(
             PlumbingFixture,
             both(s(0.38, 0.34, 0.45), s(0.68, 0.6, 0.75), s(0.4, 0.38, 0.48)),

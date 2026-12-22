@@ -71,6 +71,7 @@ impl Env {
             rules: &rules,
             turkish: false,
             site: None,
+            street: None,
             buildings: Some(&buildings),
         });
         run(&self.registry, &self.document, &self.session, &[], &options).unwrap()
