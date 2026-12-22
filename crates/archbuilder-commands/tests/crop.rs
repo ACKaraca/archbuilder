@@ -1,0 +1,186 @@
+//! Cropped plans, callouts, dependent views and interior elevations through the registry.
+
+#![allow(clippy::unwrap_used, clippy::panic, reason = "test code")]
+
+mod common;
+
+use arc_base::ObjectId;
+use archbuilder_commands::crop as commands;
+use archbuilder_model::model_view::{ModelView, ViewKind};
+use archbuilder_model::plan::{self, Filter};
+use archbuilder_model::types::{MODEL_VIEW, PLAN_VIEW, ROOM, STOREY};
+use archbuilder_model::{annotation, crop, spatial, view};
+use common::Env;
+use serde_json::{Value as Json, json};
+
+fn storey(env: &Env) -> ObjectId {
+    spatial::objects(&env.snapshot(), STOREY)[0].id
+}
+
+fn wall(env: &Env, start: [f64; 2], end: [f64; 2]) -> ObjectId {
+    let made = env
+        .run(
+            "archbuilder.wall.create",
+            json!({"storey": storey(env).to_string(), "start": start, "end": end}),
+        )
+        .unwrap()
+        .value;
+    id_of(&made, "wall")
+}
+
+fn id_of(value: &Json, field: &str) -> ObjectId {
+    value[field].as_str().unwrap().parse().unwrap()
+}
+
+fn undo(env: &Env) {
+    assert!(env.document.undo().wait().unwrap().value);
+}
+
+fn drawn(env: &Env, view: arc_base::ObjectId, element: arc_base::ObjectId) -> usize {
+    let snapshot = env.document.snapshot();
+    let object = spatial::get(&snapshot, view).unwrap();
+    plan::build(
+        &snapshot,
+        &object,
+        &Filter::default(),
+        &arc_base::Cancel::new(),
+    )
+    .unwrap()
+    .results()
+    .into_iter()
+    .map(|r| r.primitives_of(element).len())
+    .sum()
+}
+
+#[test]
+fn a_crop_hides_what_lies_outside_it_and_a_callout_and_a_dependent_view_follow() {
+    let env = Env::new();
+    let storey = storey(&env);
+    let near = wall(&env, [0.0, 0.0], [4.0, 0.0]);
+    let far = wall(&env, [20.0, 0.0], [24.0, 0.0]);
+    let primary = view::of_storey(&env.document.snapshot(), storey)[0].id;
+    assert!(drawn(&env, primary, far) > 0);
+
+    env.run(
+        commands::VIEW_SET_CROP,
+        json!({ "view": primary.to_string(), "from": [-1.0, -2.0], "to": [6.0, 2.0] }),
+    )
+    .unwrap();
+    assert!(drawn(&env, primary, near) > 0);
+    assert_eq!(drawn(&env, primary, far), 0);
+    undo(&env);
+    assert!(drawn(&env, primary, far) > 0);
+
+    // A crop needs two corners apart, or elements.
+    for bad in [
+        json!({ "view": primary.to_string(), "from": [0.0, 0.0], "to": [0.0, 5.0] }),
+        json!({ "view": primary.to_string() }),
+    ] {
+        assert!(env.run(commands::VIEW_SET_CROP, bad).is_err());
+    }
+    // Fitted to an element, with the margin around it.
+    env.run(
+        commands::VIEW_SET_CROP,
+        json!({ "view": primary.to_string(), "elements": [far.to_string()], "margin": 1.0 }),
+    )
+    .unwrap();
+    assert_eq!(drawn(&env, primary, near), 0);
+    assert!(drawn(&env, primary, far) > 0);
+    env.run(
+        commands::VIEW_SET_CROP,
+        json!({ "view": primary.to_string(), "remove": true }),
+    )
+    .unwrap();
+
+    let callout = env
+        .run(
+            commands::VIEW_CREATE_CALLOUT,
+            json!({ "view": primary.to_string(), "from": [-1.0, -2.0], "to": [6.0, 2.0] }),
+        )
+        .unwrap();
+    let callout = id_of(&callout.value, "view");
+    let snapshot = env.document.snapshot();
+    let object = spatial::get(&snapshot, callout).unwrap();
+    assert_eq!(view::settings_of(&snapshot, &object).unwrap().scale, 50.0);
+    // The primary plan marks and names the callout.
+    assert!(drawn(&env, primary, callout) > 0);
+    assert!(
+        annotation::drawing(&snapshot, primary, '.')
+            .texts
+            .iter()
+            .any(|t| t.annotation == callout)
+    );
+    assert_eq!(drawn(&env, callout, far), 0);
+
+    let dependent = env
+        .run(
+            commands::VIEW_CREATE_DEPENDENT,
+            json!({ "view": primary.to_string(), "from": [18.0, -2.0], "to": [26.0, 2.0] }),
+        )
+        .unwrap();
+    let dependent = id_of(&dependent.value, "view");
+    env.run(
+        "archbuilder.view.set",
+        json!({ "view": primary.to_string(), "field": "scale", "value": 200.0 }),
+    )
+    .unwrap();
+    let snapshot = env.document.snapshot();
+    let object = spatial::get(&snapshot, dependent).unwrap();
+    assert!(crop::is_dependent(&object.values));
+    assert_eq!(view::settings_of(&snapshot, &object).unwrap().scale, 200.0);
+    assert_eq!(drawn(&env, dependent, near), 0);
+    // A dependent view of a dependent view is refused.
+    assert!(
+        env.run(
+            commands::VIEW_CREATE_DEPENDENT,
+            json!({ "view": dependent.to_string() }),
+        )
+        .is_err()
+    );
+    assert_eq!(spatial::children(&snapshot, PLAN_VIEW, storey).len(), 3);
+}
+
+#[test]
+fn interior_elevations_stand_inside_an_enclosed_room() {
+    let env = Env::new();
+    let storey = storey(&env);
+    for (a, b) in [
+        ([0.0, 0.0], [6.0, 0.0]),
+        ([6.0, 0.0], [6.0, 4.0]),
+        ([6.0, 4.0], [0.0, 4.0]),
+        ([0.0, 4.0], [0.0, 0.0]),
+    ] {
+        wall(&env, a, b);
+    }
+    env.run("archbuilder.room.place", json!({ "points": [[3.0, 2.0]] }))
+        .unwrap();
+    let room = spatial::children(&env.document.snapshot(), ROOM, storey)[0].id;
+    env.run(
+        commands::VIEW_CREATE_INTERIOR,
+        json!({ "room": room.to_string() }),
+    )
+    .unwrap();
+    let snapshot = env.document.snapshot();
+    let made: Vec<ModelView> = spatial::objects(&snapshot, MODEL_VIEW)
+        .iter()
+        .filter_map(|o| ModelView::from_values(&o.values))
+        .collect();
+    assert_eq!(made.len(), 4);
+    for elevation in &made {
+        assert_eq!(elevation.kind, ViewKind::Elevation);
+        let (a, b) = elevation.line.unwrap();
+        for p in [a, b] {
+            assert!((0.0..=6.0).contains(&p[0]) && (0.0..=4.0).contains(&p[1]));
+        }
+        // Each looks from the middle of the room at a wall.
+        let look = elevation.looking();
+        let mid = [(a[0] + b[0]) / 2.0, (a[1] + b[1]) / 2.0];
+        let reach = [
+            mid[0] + look[0] * elevation.depth,
+            mid[1] + look[1] * elevation.depth,
+        ];
+        assert!(!(0.1..=5.9).contains(&reach[0]) || !(0.1..=3.9).contains(&reach[1]));
+    }
+    undo(&env);
+    assert!(spatial::objects(&env.document.snapshot(), MODEL_VIEW).is_empty());
+}

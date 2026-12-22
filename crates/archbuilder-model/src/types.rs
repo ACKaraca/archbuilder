@@ -40,6 +40,9 @@ pub const COLUMN: &str = "archbuilder.column";
 /// A structural beam or brace spanning between two plan points of a storey.
 pub const BEAM: &str = "archbuilder.beam";
 
+/// A foundation: a footing, a strip, a raft, a pile cap or a pile.
+pub const FOUNDATION: &str = "archbuilder.foundation";
+
 /// The type key of the plan view of a storey.
 pub const PLAN_VIEW: &str = "archbuilder.plan_view";
 
@@ -233,7 +236,8 @@ pub const TYPE_KEYS: [&str; 6] = [
 
 /// The building elements: what is selected, copied, hidden, moved and deleted as an object of a
 /// storey (doors and windows through their wall). One list, so a new kind is added once.
-pub const ELEMENTS: [&str; 32] = [
+pub const ELEMENTS: [&str; 33] = [
+    FOUNDATION,
     COLUMN,
     BEAM,
     RUN,
@@ -270,7 +274,8 @@ pub const ELEMENTS: [&str; 32] = [
 
 /// The physical elements: the elements that carry project parameter values in their
 /// `parameters` field (every element but grids and reference planes).
-pub const PARAMETER_HOSTS: [&str; 26] = [
+pub const PARAMETER_HOSTS: [&str; 27] = [
+    FOUNDATION,
     COLUMN,
     BEAM,
     RUN,
@@ -309,7 +314,8 @@ pub fn is_datum(key: &str) -> bool {
 }
 
 /// The elements a storey owns directly.
-pub const STOREY_ELEMENTS: [&str; 18] = [
+pub const STOREY_ELEMENTS: [&str; 19] = [
+    FOUNDATION,
     COLUMN,
     BEAM,
     RUN,
@@ -346,8 +352,9 @@ pub fn is_storey_element(key: &str) -> bool {
 }
 
 /// Every type key of the model, from the root down.
-pub const KEYS: [&str; 70] = [
+pub const KEYS: [&str; 71] = [
     CIRCUIT,
+    FOUNDATION,
     TERRAIN,
     PAD,
     PROPERTY_LINE,
@@ -977,6 +984,12 @@ pub mod plan_view {
     pub const SHOW_PIPES: usize = 29;
     /// Whether trays, conduits and circuits are drawn; appended in schema 1.7.
     pub const SHOW_ELECTRICAL: usize = 30;
+    /// The crop rectangle (see [`crate::crop`]); appended in schema 1.8.
+    pub const CROP: usize = 31;
+    /// The plan view a callout or dependent view was made from; appended in schema 1.8.
+    pub const PARENT: usize = 32;
+    /// Whether the view follows the settings of its parent; appended in schema 1.8.
+    pub const DEPENDENT: usize = 33;
 }
 
 /// Field positions of `archbuilder.annotation` (see [`crate::annotation::Annotation`]); the
@@ -1200,6 +1213,46 @@ pub mod beam {
     pub const CUT_BACK: usize = 14;
     /// Whether the beam is pinned.
     pub const PINNED: usize = 15;
+}
+
+/// Field positions of `archbuilder.foundation`.
+pub mod foundation {
+    /// The field `name`.
+    pub const NAME: usize = 0;
+    /// The field `kind`.
+    pub const KIND: usize = 1;
+    /// The field `x`.
+    pub const X: usize = 2;
+    /// The field `y`.
+    pub const Y: usize = 3;
+    /// The field `rotation`.
+    pub const ROTATION: usize = 4;
+    /// The field `width`.
+    pub const WIDTH: usize = 5;
+    /// The field `length`.
+    pub const LENGTH: usize = 6;
+    /// The field `thickness`.
+    pub const THICKNESS: usize = 7;
+    /// The field `top_offset`.
+    pub const TOP_OFFSET: usize = 8;
+    /// The field `path`.
+    pub const PATH: usize = 9;
+    /// The field `column`.
+    pub const COLUMN: usize = 10;
+    /// The field `wall`.
+    pub const WALL: usize = 11;
+    /// The field `piles_x`.
+    pub const PILES_X: usize = 12;
+    /// The field `piles_y`.
+    pub const PILES_Y: usize = 13;
+    /// The field `spacing`.
+    pub const SPACING: usize = 14;
+    /// The field `pile_diameter`.
+    pub const PILE_DIAMETER: usize = 15;
+    /// The field `pile_length`.
+    pub const PILE_LENGTH: usize = 16;
+    /// The field `pinned`.
+    pub const PINNED: usize = 17;
 }
 
 /// Field positions of `archbuilder.sheet`.
@@ -2235,6 +2288,7 @@ pub fn register(registry: &mut TypeRegistry) -> Result<()> {
         (SECTION_TYPE, crate::structural::section_type_fields()),
         (COLUMN, crate::structural::column_fields()),
         (BEAM, crate::structural::beam_fields()),
+        (FOUNDATION, crate::foundation::fields()),
         (FOREIGN_ELEMENT, foreign_element_fields()),
         (PLAN_VIEW, plan_view_fields()),
         (VIEW_FILTER, view_filter_fields()),
@@ -3083,7 +3137,32 @@ fn plan_view_fields() -> Vec<FieldDecl> {
             .filter(|c| **c > crate::view::Category::Component)
             .map(|c| flag(c.field(), c.shown_by_default()).since_minor(7)),
     );
+    fields.extend(crop_fields(8));
     fields
+}
+
+fn crop_fields(minor: u32) -> Vec<FieldDecl> {
+    let corner = |name: &str| optional_length(name, COORDINATE_RANGE);
+    let mut parent = reference_to(PLAN_VIEW);
+    parent.rule.on_delete = OnDelete::Clear;
+    parent.rule.cardinality = Cardinality::Optional;
+    vec![
+        FieldDecl::new(
+            "crop_box",
+            ValueType::Record(["min_x", "min_y", "max_x", "max_y"].map(corner).to_vec()),
+        )
+        .optional()
+        .in_aspect("range")
+        .since_minor(minor),
+        FieldDecl::new("parent", ValueType::Reference(parent))
+            .optional()
+            .in_aspect("identity")
+            .since_minor(minor),
+        FieldDecl::new("dependent", ValueType::Bool)
+            .optional()
+            .in_aspect("identity")
+            .since_minor(minor),
+    ]
 }
 
 /// The boundary vertices of a floor, ceiling, shaft or vertical opening.
@@ -4241,6 +4320,7 @@ pub fn pinned_slot(key: &str) -> Option<usize> {
     Some(match key {
         COLUMN => column::PINNED,
         BEAM => beam::PINNED,
+        FOUNDATION => foundation::PINNED,
         SEPARATION => separation::PINNED,
         TERRAIN => terrain::PINNED,
         PAD => pad::PINNED,
