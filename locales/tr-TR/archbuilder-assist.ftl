@@ -7,10 +7,7 @@ ab-assist-program-too-large = Mahaller sığmıyor. Kat sayısını artırın ya
 ab-assist-no-layout = Bu değerlere uyan bir yerleşim yok. Alanı, kat sayısını ya da mahalleri değiştirin.
 ab-assist-step-failed = Bina oluşturulmadı: { $command } reddedildi ({ $reason }). Hiçbir şey değişmedi.
 ab-assist-plan-refused = Plan, sağlanması gereken bir kurala uymuyor; bu yüzden oluşturulmadı.
-ab-assist-plot-exceeded = { $plot } m parselde { $storeys } katlı bir yapı için { $room } m yapı alanı kalıyor: yola { $front } m, arkada { $rear } m, yanlarda { $sides } m boş bırakılıyor. İstenen yapı bu alana sığmıyor. { $largest ->
-        [none] Bu çekme mesafeleri arasına bu türden bir yapı sığmıyor.
-       *[other] Bu çekme mesafeleri arasında bulunan en büyük yapı: { $largest }.
-    } İkiz (`attached` twin) ya da bitişik (row) nizamda bir yanda ya da iki yanda mesafe bırakılmaz. Aynı istek, yapı büyüklüğüyle birlikte verilen şu değişikliklerden biriyle sığıyor: { $briefs }
+ab-assist-plot-exceeded = { $plot } m parselde { $storeys } katlı bir yapı için { $room } m yapı alanı kalıyor: yola { $front } m, arkada { $rear } m, yanlarda { $sides } m boş bırakılıyor. İstenen yapı bu alana sığmıyor. Bu çekme mesafeleri arasında bu türden bulunan en büyük yapı: { $largest }. İkiz (`attached` twin) ya da bitişik (row) nizamda bir yanda ya da iki yanda mesafe bırakılmaz. Aynı istek, yapı büyüklüğüyle birlikte verilen şu değişikliklerden biriyle sığıyor: { $briefs }
 ab-assist-plot-unfit = { $plot } m parselde { $storeys } katlı bir yapı için { $room } m yapı alanı kalıyor: yola { $front } m, arkada { $rear } m, yanlarda { $sides } m boş bırakılıyor. Bu türden, bu alana sığan bir yapı bulunamadı.
 
 # archbuilder-assist iletileri: model sağlayıcıları ve asistan

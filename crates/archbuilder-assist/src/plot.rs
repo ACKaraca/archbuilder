@@ -98,10 +98,13 @@ pub fn exceeds(plan: &Plan) -> bool {
 /// Whether a plan keeps the rules, its plot and the number of storeys that was asked for.
 #[must_use]
 pub fn suits(asked: &Brief, plan: &Plan) -> bool {
-    let broken = |f: &plan::Finding| {
-        f.severity == Severity::Error || f.rule == "brief.storeys" && asked.storeys.is_some()
-    };
-    !exceeds(plan) && !plan.findings.iter().any(broken)
+    let broken = |f: &plan::Finding| f.severity == Severity::Error;
+    !exceeds(plan) && !taller(asked, plan) && !plan.findings.iter().any(broken)
+}
+
+/// Whether a plan has another number of storeys than was asked for.
+fn taller(asked: &Brief, plan: &Plan) -> bool {
+    asked.storeys.is_some() && plan.findings.iter().any(|f| f.rule == "brief.storeys")
 }
 
 /// Whether no building with wings or a long corridor can do, so that none is tried: the ground is
@@ -455,7 +458,7 @@ pub fn within(asked: &Brief, rules: &Rules) -> Result<Plan, Error> {
         return Err(error);
     }
     let plan = crate::plan_with(asked, rules);
-    let too_large = plan.as_ref().map_or(true, exceeds);
+    let too_large = (plan.as_ref()).map_or(true, |p| exceeds(p) || taller(asked, p));
     too_large.then(refused).flatten().map_or(plan, Err)
 }
 
@@ -499,7 +502,7 @@ pub fn refusal(asked: &Brief, rules: &Rules) -> Option<Error> {
             .with_arg("sides", sides.join(" + "))
             .with_arg(
                 "largest",
-                largest(asked, rules).map_or_else(|| "none".into(), |p| extent(&p)),
+                largest(asked, rules).map_or_else(|| "0 m²".into(), |p| extent(&p)),
             )
             .with_arg("briefs", text.join(" ; ")),
     )
@@ -557,6 +560,11 @@ fn tried(asked: &Brief, rules: &Rules) -> Vec<(Map<String, Value>, Plan)> {
         let Some(plan) = fits(&brief, rules) else {
             continue;
         };
+        // Changing more for the same building is no other way.
+        let within = |c: &Map<String, Value>| c.iter().all(|(k, v)| change.get(k) == Some(v));
+        if (out.iter()).any(|(c, other)| within(c) && extent(other) == extent(&plan)) {
+            continue;
+        }
         out.push((change, plan));
         if out.len() == PROPOSALS {
             break;
