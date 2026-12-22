@@ -247,9 +247,143 @@ pub const DISCIPLINE_VIEW: &str = "discipline";
 
 /// Whether a callout is a drawing of its own, not marked on the plan it was made from.
 pub(crate) fn unmarked(snapshot: &Snapshot, view: ObjectId) -> bool {
-    [SITE_VIEW, DISCIPLINE_VIEW]
+    discipline_of(snapshot, view).is_some_and(|d| d != "architecture")
+}
+
+/// `site` for a site plan, else the discipline of the view, if it has one.
+fn discipline_of(snapshot: &Snapshot, view: ObjectId) -> Option<String> {
+    if crate::view_settings::of_view(snapshot, view, SITE_VIEW).is_some() {
+        return Some("site".to_owned());
+    }
+    crate::view_settings::of_view(snapshot, view, DISCIPLINE_VIEW)
+}
+
+/// What a plan of `discipline` (`site`, `architecture`, `structure`, `mechanical` or
+/// `electrical`) leaves out. It is a rule, so what is added later is left out or drawn too.
+#[must_use]
+pub fn outside_discipline(snapshot: &Snapshot, discipline: &str) -> BTreeSet<ObjectId> {
+    use crate::family::def::Category as Family;
+    use crate::family::loaded;
+    use crate::run::{Domain, Run};
+    // By the record of the loaded family: its category and the identifier of the family.
+    let families: BTreeMap<ObjectId, (Family, ObjectId)> = loaded::families(snapshot)
         .iter()
-        .any(|key| crate::view_settings::of_view(snapshot, view, key).is_some())
+        .filter_map(|f| Some((f.record, (f.definition().ok()?.header.category, f.family))))
+        .collect();
+    let types: BTreeMap<ObjectId, ObjectId> = loaded::family_types(snapshot)
+        .iter()
+        .map(|t| (t.id, t.family))
+        .collect();
+    let mut out: BTreeSet<ObjectId> = loaded::components(snapshot)
+        .iter()
+        .filter(|c| {
+            let Some(&(category, family)) = types.get(&c.family_type).and_then(|r| families.get(r))
+            else {
+                return false;
+            };
+            let electrical = matches!(
+                category,
+                Family::LightingFixture
+                    | Family::ElectricalEquipment
+                    | Family::ElectricalFixture
+                    | Family::LightingDevice
+                    | Family::DataDevice
+                    | Family::FireAlarmDevice
+            );
+            let mechanical = matches!(
+                category,
+                Family::MechanicalEquipment
+                    | Family::AirTerminal
+                    | Family::DuctAccessory
+                    | Family::PipeAccessory
+                    | Family::Sprinkler
+            );
+            match discipline {
+                "site" => !crate::family::library::is_outdoor(family),
+                "architecture" => electrical || mechanical,
+                "mechanical" => !(mechanical || category == Family::PlumbingFixture),
+                "electrical" => !electrical,
+                _ => true,
+            }
+        })
+        .map(|c| c.id)
+        .collect();
+    if discipline == "site" {
+        return out;
+    }
+    for object in spatial::objects(snapshot, crate::types::RUN) {
+        let kept = Run::from_values(&object.values).is_some_and(|run| {
+            let mechanical = matches!(run.domain, Domain::Duct | Domain::Pipe);
+            discipline
+                == if mechanical {
+                    "mechanical"
+                } else {
+                    "electrical"
+                }
+        });
+        if !kept {
+            out.insert(object.id);
+        }
+    }
+    let mut keys = vec![TERRAIN, PAD, PROPERTY_LINE];
+    if discipline != "electrical" {
+        keys.push(crate::types::CIRCUIT);
+    }
+    if discipline != "structure" {
+        keys.push(crate::types::FOUNDATION);
+    }
+    for key in keys {
+        out.extend(spatial::objects(snapshot, key).iter().map(|o| o.id));
+    }
+    out
+}
+
+/// The rule of the view's discipline; services plans draw the architecture pale.
+fn apply_discipline(def: &mut ViewDef, snapshot: &Snapshot, view: ObjectId) {
+    let Some(discipline) = discipline_of(snapshot, view) else {
+        return;
+    };
+    if discipline == "mechanical" || discipline == "electrical" {
+        for category in [
+            Category::Wall,
+            Category::Floor,
+            Category::Roof,
+            Category::Ceiling,
+            Category::Door,
+            Category::Window,
+            Category::Stair,
+            Category::Opening,
+            Category::Railing,
+            Category::Ramp,
+        ] {
+            def.overrides
+                .by_category
+                .entry(category.key().to_owned())
+                .or_insert_with(faint);
+        }
+    }
+    // What the plan is about is drawn black and heavy over the pale architecture.
+    let services: &[Category] = match discipline.as_str() {
+        "mechanical" => &[Category::Duct, Category::Pipe, Category::Component],
+        "electrical" => &[Category::Electrical, Category::Component],
+        _ => &[],
+    };
+    for category in services {
+        let over = def
+            .overrides
+            .by_category
+            .entry(category.key().to_owned())
+            .or_default();
+        over.color = Some(ColorValue {
+            // Drawing colors are those of a dark canvas: white prints black.
+            rgba: gray(1.0),
+            source: None,
+        });
+        over.lineweight = Some(Some(weight(0.35, def.scale)));
+    }
+    for id in outside_discipline(snapshot, &discipline) {
+        def.overrides.by_object.insert(id, hide());
+    }
 }
 
 struct PlanSource<'a> {
@@ -1738,6 +1872,7 @@ fn pass_result(
         crate::graphics::apply(snapshot, Some(&shown), || source.ids(), &mut def.overrides);
         phase_overrides(&mut def, &source.phased);
         hide_structure(&mut def, crate::types::PLAN_VIEW, view);
+        apply_discipline(&mut def, snapshot, view.id);
         if let Some(temporary) = &filter.reveal {
             for id in settings.hidden.iter().chain(temporary) {
                 let over = def.overrides.by_object.entry(*id).or_default();

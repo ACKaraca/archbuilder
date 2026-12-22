@@ -4,11 +4,12 @@
 
 mod common;
 
-use archbuilder_assist::plan::Use;
+use archbuilder_assist::plan::{DoorKind, StoreyPlan, Use};
 use archbuilder_assist::run::{RunOptions, run};
 use archbuilder_assist::steps::Step;
 use archbuilder_assist::{Brief, Plan, Shape, Target, emit, plan};
-use archbuilder_model::types::{ELEVATOR, ROOF, STAIR, WALL};
+use archbuilder_model::element_type::{self, TypeKind};
+use archbuilder_model::types::{DOOR, ELEVATOR, ROOF, STAIR, WALL};
 use archbuilder_model::validate::attach_problem;
 use archbuilder_model::wall::attachment;
 use archbuilder_model::{room, spatial};
@@ -39,7 +40,7 @@ fn built(brief: &str, shape: Shape) -> (Plan, common::Env) {
         let planned: std::collections::BTreeSet<&str> = storey
             .cells
             .iter()
-            .filter(|c| c.use_ != Use::Elevator)
+            .filter(|c| !matches!(c.use_, Use::Elevator | Use::AirShaft))
             .map(|c| c.number.as_str())
             .collect();
         assert_eq!(rooms.len(), planned.len());
@@ -114,4 +115,27 @@ fn a_house_in_an_l_is_built_under_every_roof() {
             assert_eq!(up.count(), gables, "{shape} {roof}");
         }
     }
+}
+
+#[test]
+fn a_block_of_fourteen_storeys_has_lobbies_with_doors_that_withstand_fire() {
+    let brief =
+        r#"{"building_type":"apartment","rules":"tr","shape":"bar","units":56,"storeys":14}"#;
+    let (plan, env) = built(brief, Shape::Bar);
+    let building = &plan.buildings[0];
+    assert_eq!(building.stairs_on(1), 2);
+    let planned = |s: &StoreyPlan| s.doors.iter().filter(|d| d.kind == DoorKind::Fire).count();
+    let planned: usize = building.storeys.iter().map(planned).sum();
+    let snapshot = env.document.snapshot();
+    let types = element_type::of_kind(&snapshot, TypeKind::Door);
+    let fire: Vec<_> = types
+        .iter()
+        .filter(|t| element_type::name(t) == "Yangın kapısı 90 dk")
+        .collect();
+    assert_eq!(fire.len(), 1);
+    let doors = spatial::objects(&snapshot, DOOR);
+    let of_type = doors
+        .iter()
+        .filter(|d| element_type::type_id(TypeKind::Door, &d.values) == Some(fire[0].id));
+    assert_eq!((of_type.count(), planned), (4 * 14, 4 * 14));
 }

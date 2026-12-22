@@ -175,6 +175,7 @@ use Thing as T;
 const MAIN: &[&str] = &["ebeveyn", "ana", "main", "master", "parent"];
 const CHILD: &[&str] = &["çocuk", "child", "kid", "nursery"];
 const GUEST: &[&str] = &["misafir", "guest"];
+const DINING: &[&str] = &["yemek", "dining"];
 
 /// The rows both languages have: the phrases of one meaning are separated by `|`.
 const COMMON: &[(Lex, &str)] = &[
@@ -275,7 +276,7 @@ const TURKISH: &[(Lex, &str)] = &[
     (L::Floor(Floor::Upper), "üst kat|yukarı kat"),
     (L::Floor(Floor::Lower), "alt kat|aşağı kat"),
     // Rooms.
-    (L::Use(Use::Living), "salon|oturma oda|oturma|yemek oda"),
+    (L::Use(Use::Living), "salon|oturma oda|oturma"),
     (L::Use(Use::Kitchen), "mutfak"),
     (L::Use(Use::Bedroom), "yatak oda|yatak"),
     (L::Use(Use::Bath), "banyo|duş"),
@@ -295,6 +296,7 @@ const TURKISH: &[(Lex, &str)] = &[
     (L::Which(MAIN), "ebeveyn|ana"),
     (L::Which(CHILD), "çocuk"),
     (L::Which(GUEST), "misafir"),
+    (L::Which(DINING), "yemek"),
     // Parts of a project.
     (
         L::Part(Part::Site),
@@ -471,7 +473,7 @@ const ENGLISH: &[(Lex, &str)] = &[
     ),
     (
         L::Use(Use::Living),
-        "living room|living|lounge|dining room|sitting room",
+        "living room|living|lounge|sitting room",
     ),
     (L::Use(Use::Kitchen), "kitchen"),
     (L::Use(Use::Bedroom), "bedroom|bed room"),
@@ -491,6 +493,7 @@ const ENGLISH: &[(Lex, &str)] = &[
     (L::Which(MAIN), "main|master"),
     (L::Which(CHILD), "children's|children|child|kid"),
     (L::Which(GUEST), "guest"),
+    (L::Which(DINING), "dining"),
     (
         L::Part(Part::Site),
         "site plan|site|plot|parking|landscape|garden|car park",

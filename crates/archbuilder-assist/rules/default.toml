@@ -438,3 +438,69 @@ value = 0.5
 unit = "times the height of the building"
 source = "project default"
 verified = false
+
+[values."fire.protected.height"]
+value = 21.5
+unit = "m"
+source = "project default"
+verified = false
+
+[values."fire.lobby.height"]
+value = 30.5
+unit = "m"
+source = "project default"
+verified = false
+
+[values."fire.elevator.height"]
+value = 51.5
+unit = "m"
+source = "project default"
+verified = false
+
+[values."fire.door.minutes"]
+value = 90.0
+unit = "min"
+source = "project default"
+verified = false
+
+[values."fire.lobby.area"]
+value = 3.0
+unit = "m2"
+source = "project default"
+verified = false
+
+[values."fire.lobby.max_area"]
+value = 6.0
+unit = "m2"
+source = "project default"
+verified = false
+
+[values."fire.lobby.depth"]
+value = 1.8
+unit = "m"
+source = "project default"
+verified = false
+
+[values."fire.lobby.elevator_area"]
+value = 6.0
+unit = "m2"
+source = "project default"
+verified = false
+
+[values."fire.lobby.elevator_max_area"]
+value = 10.0
+unit = "m2"
+source = "project default"
+verified = false
+
+[values."fire.lobby.elevator_depth"]
+value = 2.0
+unit = "m"
+source = "project default"
+verified = false
+
+[values."fire.elevator.car_area"]
+value = 1.8
+unit = "m2"
+source = "project default"
+verified = false

@@ -359,7 +359,7 @@ pub fn sketch(ui: &mut Ui, plan: &Plan, chosen: bool, colors: &Colors, tall: f32
         // The ways are tinted, so a layout is read at a glance.
         if matches!(
             cell.use_,
-            Use::Corridor | Use::Hall | Use::Stair | Use::Elevator | Use::Lobby
+            Use::Corridor | Use::Hall | Use::Stair | Use::Elevator | Use::Lobby | Use::FireLobby
         ) {
             painter.rect_filled(rect, 0.0, line.gamma_multiply(0.3));
         }

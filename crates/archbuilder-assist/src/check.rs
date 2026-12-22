@@ -5,8 +5,11 @@ use std::collections::{BTreeMap, BTreeSet};
 use serde::Serialize;
 
 use crate::brief::{BuildingType, Shape, UnitShare};
+use crate::core::Protection;
 use crate::geom::{Mm, Side, meters, square_meters};
-use crate::plan::{BuildingPlan, Cell, Finding, Metrics, Plan, Severity, StoreyPlan, Use};
+use crate::plan::{
+    BuildingPlan, Cell, DoorKind, Finding, Metrics, Plan, Severity, StoreyPlan, Use,
+};
 use crate::program;
 use crate::rules::Rules;
 use crate::walls::{self, clear_rect};
@@ -34,6 +37,7 @@ pub fn check(plan: &Plan, rules: &Rules) -> Vec<Finding> {
             };
             at.rooms(plan, storey, &building.blind);
             at.doors(storey, k == 0);
+            at.protection(plan, building, storey);
             at.ways(plan, building, storey, k);
         }
         let mut at = Checker {
@@ -295,7 +299,7 @@ impl Checker<'_> {
             }
             match door.to {
                 Some(to) => ways.push((storey.room_of(door.from), storey.room_of(to))),
-                None if ground && door.kind != crate::plan::DoorKind::Sliding => {
+                None if ground && door.kind != DoorKind::Sliding => {
                     reached.insert(storey.room_of(door.from));
                 }
                 None => {}
@@ -330,12 +334,89 @@ impl Checker<'_> {
         }
         let mut done = BTreeSet::new();
         for (i, cell) in storey.cells.iter().enumerate() {
-            if !matches!(cell.use_, Use::Elevator | Use::Services)
+            if !matches!(cell.use_, Use::Elevator | Use::Services | Use::AirShaft)
                 && done.insert(cell.room)
                 && !reached.contains(&cell.room)
             {
                 self.add(Severity::Error, "room.access", 0.0, 1.0, Some(i));
             }
+        }
+    }
+
+    /// The doors, the lobbies and the fire service elevator of protected stairs.
+    fn protection(&mut self, plan: &Plan, building: &BuildingPlan, storey: &StoreyPlan) {
+        let count = building.storeys.len();
+        let needs = Protection::of(&plan.brief, self.rules, count);
+        if !needs.doors && !needs.lobby {
+            return;
+        }
+        // The doors of a cell, with the cells on the other side.
+        let beside = |i: usize| {
+            storey.doors.iter().filter_map(move |d| match d.to {
+                Some(to) if to == i => Some((d, d.from)),
+                Some(to) if d.from == i => Some((d, to)),
+                _ => None,
+            })
+        };
+        let is = |i: usize, use_: Use| storey.cells.get(i).is_some_and(|c| c.use_ == use_);
+        let cells = storey.cells.iter().enumerate();
+        for (i, _) in cells.clone().filter(|(_, c)| c.use_ == Use::Stair) {
+            if beside(i).any(|(d, _)| d.kind != DoorKind::Fire) {
+                self.least("fire.door.minutes", 0.0, Some(i));
+            }
+            if needs.lobby && !beside(i).all(|(_, other)| is(other, Use::FireLobby)) {
+                // Only asked for, a lobby is a wish.
+                let top = building
+                    .storeys
+                    .last()
+                    .map_or(0, |s| s.elevation + s.height);
+                let must = top > self.rules.mm("fire.lobby.height");
+                let severity = if must {
+                    Severity::Error
+                } else {
+                    Severity::Warning
+                };
+                let limit = self.rules.num("fire.lobby.area");
+                self.add(severity, "fire.lobby.area", 0.0, limit, Some(i));
+            }
+        }
+        let mut served = false;
+        for (i, cell) in cells.filter(|(_, c)| c.use_ == Use::FireLobby) {
+            let clear = clear_rect(storey, cell);
+            let elevator = beside(i).any(|(_, other)| is(other, Use::Elevator));
+            served |= elevator;
+            let [area, most, depth] = if elevator {
+                [
+                    "fire.lobby.elevator_area",
+                    "fire.lobby.elevator_max_area",
+                    "fire.lobby.elevator_depth",
+                ]
+            } else {
+                ["fire.lobby.area", "fire.lobby.max_area", "fire.lobby.depth"]
+            };
+            self.least(area, square_meters(clear.area()), Some(i));
+            self.most(most, square_meters(clear.area()), Some(i));
+            // The way from the corridor to the stair is along the side the well takes.
+            let along = storey
+                .cells
+                .iter()
+                .filter(|c| c.use_ == Use::AirShaft)
+                .find_map(|c| cell.rect.shared_edge(&c.rect))
+                .map_or(0, |(side, ..)| {
+                    if side.vertical() {
+                        clear.depth()
+                    } else {
+                        clear.width()
+                    }
+                });
+            self.least(depth, meters(along), Some(i));
+        }
+        if needs.elevator && !served {
+            let height = building
+                .storeys
+                .last()
+                .map_or(0, |s| s.elevation + s.height);
+            self.most("fire.elevator.height", meters(height), None);
         }
     }
 
@@ -735,7 +816,7 @@ pub fn metrics(plan: &Plan, rules: &Rules) -> Metrics {
                 if !cell.use_.is_common() {
                     m.net_area += square_meters(clear_rect(storey, cell).area());
                 }
-                if cell.use_ != Use::Elevator && seen.insert(cell.room) {
+                if !matches!(cell.use_, Use::Elevator | Use::AirShaft) && seen.insert(cell.room) {
                     m.rooms += 1;
                     if let Some(unit) = cell.unit {
                         let house = plan.brief.building_type == BuildingType::House;

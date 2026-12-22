@@ -387,6 +387,10 @@ const EDITS: &[(&str, &str)] = &[
         "change_room {name: Misafir odası, room: Banyo 204, use: guest_room}",
     ),
     (
+        "çalışma odasını yemek odası yap",
+        "change_room {name: Yemek odası, room: Çalışma odası 104, use: living}",
+    ),
+    (
         "turn the study into a bedroom",
         "change_room {name: Bedroom, room: Çalışma odası 104, use: bedroom}",
     ),
@@ -948,6 +952,11 @@ fn what_is_not_understood_changes_nothing_or_is_named() {
         ("Bütün kapıları 1 m yap ama mutfak hariç", "koşul"),
         ("don't delete the kitchen", "condition"),
         ("5. katı sil", "Böyle bir kat yok"),
+        (
+            "mutfak ile yemek odasını birleştir",
+            "\"yemek odasını\" yok",
+        ),
+        ("make the dining room 2 m² larger", "no \"dining room\""),
         ("hamamı 2 m2 büyüt", "hamamı"),
         ("dış kapıları sürgülü yap", ""),
     ] {
@@ -1096,6 +1105,8 @@ fn a_new_building_and_small_talk_are_left_to_others() {
         "merhaba, nasılsın?",
         "what is the meaning of life",
         "mutfağa ada ekle",
+        // The verb is misspelled: 2 m² is not taken as the new size.
+        "salonu 2 metrekare kült",
         "",
         "?! ., ;",
     ] {
