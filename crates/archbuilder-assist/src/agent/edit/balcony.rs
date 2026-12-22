@@ -172,7 +172,10 @@ impl Toolbox<'_> {
 
     fn ground_of(&self, storey: ObjectId) -> Result<ObjectId, String> {
         let stack = self.stack(self.building_of(storey)?);
-        let ground = stack.iter().find(|f| f.rooms).ok_or("there are no rooms")?;
+        let ground = stack
+            .iter()
+            .find(|f| f.rooms)
+            .ok_or("the building has no storey with rooms")?;
         Ok(ground.id)
     }
 
@@ -312,7 +315,7 @@ impl Toolbox<'_> {
         let mut railing_type = self.guard_type()?;
         if let Some(old) = old {
             let snapshot = self.workspace.snapshot();
-            let slab = spatial::get(&snapshot, old.floor).ok_or("the balcony is gone")?;
+            let slab = spatial::get(&snapshot, old.floor).ok_or("the wall is gone")?;
             floor_type = element_type::type_of_object(&snapshot, &slab)
                 .map(|(_, t)| t.id)
                 .or(floor_type);

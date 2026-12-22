@@ -36,7 +36,6 @@ const STEP: f64 = 0.25;
 const TRIES: usize = 12;
 /// How far a railing stands inside the edge of the hole.
 const EDGE: f64 = 0.05;
-const NO_SPACE: &str = "has no space for it there";
 
 /// What to do.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, JsonSchema)]
@@ -241,7 +240,7 @@ impl Toolbox<'_> {
         let ask: EditStairs = read(input)?;
         let building = self.building(ask.building.as_deref())?;
         if ask.distance.is_some() && (ask.action != Action::Move || ask.side.is_none()) {
-            return Err("a distance goes with `move` and a side".to_owned());
+            return Err("give a distance only with `move` and a side".to_owned());
         }
         if ask.distance.is_some_and(|d| !(0.05..=100.0).contains(&d)) {
             return Err("give a distance between 0.05 and 100 m".to_owned());
@@ -436,26 +435,26 @@ impl Toolbox<'_> {
     /// shaft of an elevator.
     fn body_of(&self, kind: Kind, group: &[ObjectId]) -> Result<Body, String> {
         let snapshot = self.workspace.snapshot();
-        let get = |id: ObjectId| spatial::get(&snapshot, id).ok_or("a stair is gone");
+        let get = |id: ObjectId| spatial::get(&snapshot, id).ok_or("the stair cannot be read");
         let (mut points, mut dir) = (Vec::new(), None);
         let (mut landing, mut through) = (0.0_f64, false);
         for id in group {
             let object = get(*id)?;
             if kind == Kind::Elevator {
                 let lift = elevator::Elevator::from_values(&object.values)
-                    .ok_or("the elevator cannot be read")?;
+                    .ok_or("the stair cannot be read")?;
                 points.extend(lift.shaft_outline());
                 let [a, b] = lift.door_line();
                 let door = [f64::midpoint(a[0], b[0]), f64::midpoint(a[1], b[1])];
                 dir = unit(sub(lift.center, door));
                 continue;
             }
-            let placed = stair::Placed::of(&snapshot, &object).ok_or("a stair cannot be read")?;
+            let placed = stair::Placed::of(&snapshot, &object).ok_or("the stair cannot be read")?;
             let run = placed
                 .layout
                 .as_ref()
-                .map_err(|_| "the shape of the stair cannot be read")?;
-            let first = run.runs.first().ok_or("the stair has no steps")?;
+                .map_err(|_| "the stair cannot be read")?;
+            let first = run.runs.first().ok_or("the stair cannot be read")?;
             let width = placed.stair.width;
             let (at, away) = run.arrival();
             points.extend(run.footprint());
@@ -467,7 +466,7 @@ impl Toolbox<'_> {
             through |= dot(away, first.dir) > 0.5;
             dir = dir.or(Some(first.dir));
         }
-        let d = dir.ok_or("the stair has no direction")?;
+        let d = dir.ok_or("the stair cannot be read")?;
         let own: Vec<P> = points.iter().map(|p| local(*p, d)).collect();
         let (low, high) = bounds(&own);
         let middle = [
@@ -490,7 +489,7 @@ impl Toolbox<'_> {
             return Err("the building has only one storey with rooms".to_owned());
         }
         let rules = Rules::named(if self.turkish() { "tr" } else { "default" })
-            .map_err(|_| "there are no rules")?;
+            .map_err(|_| "the stair cannot be read")?;
         let snapshot = self.workspace.snapshot();
         let lifts = spatial::objects(&snapshot, types::ELEVATOR);
         if kind == Kind::Elevator {
@@ -617,19 +616,17 @@ impl Toolbox<'_> {
                         }
                         let mut answer = Map::new();
                         let name = self.name_of(group[0]);
-                        let verb = if new { "is new" } else { "moved" };
-                        answer.insert(
-                            "done".into(),
-                            json!(format!(
-                                "{name} {verb}: it stands {} in {} storeys",
-                                if walled {
-                                    format!("behind walls beside {shown}")
-                                } else {
-                                    format!("in {shown}")
-                                },
-                                levels.len()
-                            )),
-                        );
+                        let done = match (new, walled) {
+                            (true, true) => {
+                                format!("{name} is new, behind walls beside {shown}")
+                            }
+                            (true, false) => format!("{name} is new, in {shown}"),
+                            (false, true) => {
+                                format!("{name} stands behind walls beside {shown} now")
+                            }
+                            (false, false) => format!("{name} stands in {shown} now"),
+                        };
+                        answer.insert("done".into(), json!(done));
                         answer.insert("objects".into(), json!(ids(&group)));
                         if !notes.is_empty() {
                             answer.insert("also".into(), json!(notes));
@@ -642,7 +639,7 @@ impl Toolbox<'_> {
         }
         let mut why: Vec<(String, usize)> = why.into_iter().collect();
         // Most places fail at the walls of a room, which says little; what else is there says more.
-        why.sort_by_key(|(w, n)| (w.ends_with(NO_SPACE), std::cmp::Reverse(*n)));
+        why.sort_by_key(|(w, n)| (w.ends_with(" no space for it there"), std::cmp::Reverse(*n)));
         Err(format!(
             "there is no place of {} × {} m that is free on all {} storeys. {}. Name another room \
              or side, or first make room with `resize_room`.",
@@ -670,7 +667,7 @@ impl Toolbox<'_> {
         let way = (0..4)
             .map(|k| body.out(k))
             .find(|d| Side::of(*d) == side)
-            .ok_or("the stair stands at another angle")?;
+            .ok_or("it stands at another angle than the sides of the plan")?;
         let moved = Body {
             center: plus(body.center, way, by),
             ..*body
@@ -682,7 +679,7 @@ impl Toolbox<'_> {
                 .regions
                 .iter()
                 .position(|r| inside(&r.polygon, body.center))
-                .ok_or("it stands in no room")?;
+                .ok_or("the stair cannot be read")?;
             free(level, at, &moved, false)?;
             hosts.push(at);
         }
@@ -823,7 +820,7 @@ impl Toolbox<'_> {
         let mut lines = [([0.0; 2], [0.0; 2]); 4];
         for (k, line) in lines.iter_mut().enumerate() {
             *line = if spot.at_wall[k] {
-                let edge = beside(region, body, k).ok_or("the wall beside it is gone")?;
+                let edge = beside(region, body, k).ok_or("the wall is gone")?;
                 let wall = layout
                     .wall(edge.wall)
                     .filter(|w| !w.is_arc())
@@ -847,7 +844,7 @@ impl Toolbox<'_> {
             let ends = if k > 1 { [0, 1] } else { [2, 3] };
             for end in ends.iter().filter(|e| spot.at_wall[**e]) {
                 let p = cross(k, *end)?;
-                let edge = beside(region, body, *end).ok_or("the wall beside it is gone")?;
+                let edge = beside(region, body, *end).ok_or("the wall is gone")?;
                 if let Some(h) = layout.hosted.iter().find(|h| {
                     h.wall == edge.wall && length(sub(h.at, p)) < h.item.width / 2.0 + half + 0.05
                 }) {
@@ -897,8 +894,8 @@ impl Toolbox<'_> {
         }
         let now = self.layout(level.storey);
         let front = body.gate(spot.gate);
-        let edge = beside(&now.regions[new], body, spot.gate).ok_or("the front has no wall")?;
-        let wall = now.wall(edge.wall).ok_or("the front has no wall")?;
+        let edge = beside(&now.regions[new], body, spot.gate).ok_or("the wall is gone")?;
+        let wall = now.wall(edge.wall).ok_or("the wall is gone")?;
         let out = plus(
             front,
             body.out(spot.gate),
@@ -1052,7 +1049,7 @@ fn free(level: &Level, at: usize, body: &Body, walled: bool) -> Result<[bool; 4]
         half: [body.half[0] - 0.02, body.half[1] - 0.02],
         ..*body
     };
-    let narrow = || format!("{} {NO_SPACE}", region.label());
+    let narrow = || format!("{} has no space for it there", region.label());
     for k in 0..4 {
         if [-1.0, 0.0, 1.0]
             .iter()
@@ -1156,7 +1153,7 @@ fn places(
             };
             let (xs, ys) = (lines(0), lines(1));
             if xs.is_empty() || ys.is_empty() {
-                *why.entry(format!("{} {NO_SPACE}", region.label()))
+                *why.entry(format!("{} has no space for it there", region.label()))
                     .or_insert(0) += 1;
             }
             for x in &xs {
@@ -1212,7 +1209,7 @@ fn spots(
         let use_ = use_of(layout, region);
         let named = wish.room.is_some_and(|(w, _)| w == k);
         let room = &layout.regions[region];
-        let taken = || format!("nothing can go through {}", label());
+        let taken = || format!("{} has to stay whole", label());
         // A stair or an elevator can have stood there before.
         let spare = matches!(use_, Some(Use::Stair | Use::Storage));
         if room.room.is_none()

@@ -4,7 +4,7 @@
 
 use arc_base::ObjectId;
 use archbuilder_model::wall::Wall;
-use archbuilder_model::{elevator, insert, opening, phase, room, spatial, stair, types};
+use archbuilder_model::{elevator, insert, network, opening, phase, room, spatial, stair, types};
 
 use super::Scene;
 use crate::plan::Use;
@@ -117,6 +117,8 @@ pub(super) struct Level {
     pub rooms: Vec<Area>,
     /// Stairs, lifts and shafts.
     pub voids: Vec<(Use, Vec<P>)>,
+    /// Where sanitary objects take their pipes.
+    pub fixtures: Vec<P>,
 }
 
 impl Level {
@@ -344,6 +346,14 @@ fn block(scene: &Scene<'_>, id: ObjectId) -> Option<Block> {
     }
     let frame = frame_of(&all);
     let shafts = opening::shafts(s);
+    let pipes: Vec<(ObjectId, [f64; 3])> = network::equipment(s)
+        .into_iter()
+        .flat_map(|(o, list, _)| {
+            list.into_iter()
+                .filter(|c| c.domain == "pipe")
+                .map(move |c| (o, c.point))
+        })
+        .collect();
     let mut levels = Vec::new();
     for (index, storey) in storeys.iter().enumerate() {
         let Some(list) = walls.get(index).filter(|l| !l.is_empty()) else {
@@ -369,6 +379,14 @@ fn block(scene: &Scene<'_>, id: ObjectId) -> Option<Block> {
                     .collect(),
             })
             .collect();
+        let fixtures = pipes
+            .iter()
+            .filter(|(o, _)| {
+                spatial::get(s, *o).is_some_and(|o| o.header.owner == Some(storey.storey.id))
+                    && standing(*o)
+            })
+            .map(|(_, p)| frame.local([p[0], p[1]]))
+            .collect();
         let mut level = Level {
             id: storey.storey.id,
             elevation,
@@ -377,6 +395,7 @@ fn block(scene: &Scene<'_>, id: ObjectId) -> Option<Block> {
             walls: segs,
             rooms,
             voids: voids(scene, &storeys, index, height, &shafts, frame),
+            fixtures,
         };
         facades(&mut level);
         levels.push(level);

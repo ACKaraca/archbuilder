@@ -215,7 +215,7 @@ const TURKISH: &[(Lex, &str)] = &[
     (L::Do(A::Move), "taşı|kaydır|çek|ötele|it|al"),
     (L::Do(A::Change), "değiştir|dönüştür|çevir"),
     (L::Do(A::Make), "yap|olsun|ayarla|getir|olmalı|olacak"),
-    (L::Do(A::Rename), "adlandır"),
+    (L::Do(A::Rename), "adlandır|ad ver|isim ver"),
     (L::Do(A::Furnish), "döşe|tefriş et|mobilyala"),
     (L::Do(A::Clear), "boşalt|temizle"),
     (L::Do(A::Connect), "bağla|bağlansın"),
@@ -277,7 +277,7 @@ const TURKISH: &[(Lex, &str)] = &[
     (L::Floor(Floor::Lower), "alt kat|aşağı kat"),
     // Rooms.
     (L::Use(Use::Living), "salon|oturma oda|oturma"),
-    (L::Use(Use::Kitchen), "mutfak"),
+    (L::Use(Use::Kitchen), "mutfak|açık mutfak"),
     (L::Use(Use::Bedroom), "yatak oda|yatak"),
     (L::Use(Use::Bath), "banyo|duş"),
     (L::Use(Use::Wc), "tuvalet|lavabo|hela"),
@@ -325,7 +325,7 @@ const TURKISH: &[(Lex, &str)] = &[
     (L::Between, "arası|arasına|arasında|arasındaki"),
     (L::Above, "üstüne|üzerine|üstünde|üzerinde"),
     (L::Like, "gibi|aynısı|aynı|benzer|kopya"),
-    (L::More, "daha|biraz daha"),
+    (L::More, "daha"),
     (L::With, "ile"),
     (L::Outside, "dışarı|dışarıya|dışarıdan|sokağa"),
     (L::Outward, "dışa|dışa doğru|dışarı doğru"),
@@ -348,7 +348,10 @@ const TURKISH: &[(Lex, &str)] = &[
     (L::New, "yeni"),
     (L::Most, "en büyük|en küçük"),
     (L::Rules, "kural|kuralların|yönetmelik|standart|asgari"),
-    (L::Yes, "evet|tamam|olur|peki"),
+    (
+        L::Yes,
+        "evet|tamam|olur|peki|öyle yap|öyle yapalım|öyle olsun|böyle yap|bunu yap|onu yap|dediğini yap|uygun|kabul",
+    ),
     (L::Never, "hiçbiri|iptal|boşver|boş ver"),
     (
         L::Except,
@@ -361,7 +364,7 @@ const TURKISH: &[(Lex, &str)] = &[
     (L::Ask(Ask::HowMany), "kaç tane|kaç adet|kaç|sayısı"),
     (L::Ask(Ask::Which), "hangi|hangisi|hangileri"),
     (L::Ask(Ask::What), "ne|nedir|neler|nelerdir|nasıl"),
-    (L::And, "ve|hem|ayrıca"),
+    (L::And, "ve|hem|ayrıca|bir de"),
     (L::Then, "sonra|ardından|daha sonra|ondan sonra"),
     (
         L::Filler,
@@ -369,7 +372,13 @@ const TURKISH: &[(Lex, &str)] = &[
          musun|müsün|mısınız|misiniz|musunuz|müsünüz|istiyorum|isterim|istiyoruz|var|içeren|için|\
          şekilde|hale|haline|tarafından|hemen|şimdi|hadi|rica|ederim|kendi|bulunan|\
          içindeki|içinde|yanına|toplam|net|brüt|ölçüsü|olsa|güzelce|biçimde|adlı|isimli|\
-         kısım|kısmı|bölüm|parça|mevcut|şey|azıcık|çok|istediğinden|istediği|gereken|dakiler|büyüklüğü",
+         kısım|kısmı|bölüm|parça|mevcut|şey|azıcık|çok|istediğinden|istediği|gereken|dakiler|büyüklüğü|\
+         ortadan|ortasından|tam ortadan|eşit|acaba|rica etsem|zahmet olmazsa|zahmet|mümkünse|\
+         mümkün mü|mümkün|olur mu|nasıl olur|ne dersin|ne dersiniz|miyiz|muyuz|bi|bir şey|yani|\
+         merhaba|selam|günaydın|kolay gelsin|hocam|arkadaşlar|arkadaşım|abi|teşekkürler|\
+         teşekkür ederim|sağ ol|sağol|müşteri|işveren|bulmuş|bulmuşlar|istiyor|istiyorlar|diyor|\
+         dedi|kalmış|kalıyor|geldi|duruyor|görünüyor|bence|sanırım|galiba|sanki|aslında|orada|\
+         burada|oraya|buraya|bakar|bakan|bakacak|yaklaşık|civarı|civarında|biraz daha",
     ),
 ];
 
@@ -388,7 +397,11 @@ const ENGLISH: &[(Lex, &str)] = &[
         L::Do(A::Delete),
         "delete|remove|demolish|take away|take out|get rid of|erase",
     ),
-    (L::Do(A::Add), "add|insert|put|place|build|create|install"),
+    (
+        L::Do(A::Add),
+        "add|insert|put|place|build|create|install|would like a|would like an|need a|need an|\
+         needs a|needs an|want a|want an|wants a|wants an",
+    ),
     (L::Do(A::Move), "move|shift|slide|push|pull"),
     (L::Do(A::Change), "change|convert|turn|replace|switch"),
     (
@@ -475,7 +488,7 @@ const ENGLISH: &[(Lex, &str)] = &[
         L::Use(Use::Living),
         "living room|living|lounge|sitting room",
     ),
-    (L::Use(Use::Kitchen), "kitchen"),
+    (L::Use(Use::Kitchen), "kitchen|open kitchen"),
     (L::Use(Use::Bedroom), "bedroom|bed room"),
     (L::Use(Use::Bath), "bathroom|bath|shower room"),
     (L::Use(Use::Wc), "toilet|powder room|restroom"),
@@ -551,7 +564,10 @@ const ENGLISH: &[(Lex, &str)] = &[
     (L::New, "new"),
     (L::Most, "largest|biggest|smallest"),
     (L::Rules, "rule|regulation|minimum|standard"),
-    (L::Yes, "yes|ok|okay|sure"),
+    (
+        L::Yes,
+        "yes|ok|okay|sure|do that|do it|do so|go ahead|please do|agreed",
+    ),
     (L::Never, "none|neither|cancel|never mind|forget it"),
     (
         L::Except,
@@ -571,7 +587,11 @@ const ENGLISH: &[(Lex, &str)] = &[
         "a|an|the|of|on|in|at|for|is|are|be|there|please|can|could|would|you|i|me|my|we|our|us|want|\
          like to|i'd|need|do|does|have|has|bit|little|slightly|one|now|just|off|here|which is|\
          total|net|size|part|piece|stands|standing|ask|allow|require|direction|up|down|so|s|\
-         existing|current|look|looks|project's|too|well|together|open|opens|next",
+         existing|current|look|looks|project's|too|well|together|open|opens|next|\
+         think|about|roughly|around|approximately|possible|it be possible|is it possible|hi|hello|\
+         dear|thanks|thank you|many thanks|kindly|maybe|perhaps|actually|client|owner|also like|\
+         would like|wants|wants to|a bit|feels|feels narrow|is narrow|too narrow|is too narrow|\
+         feels too narrow|small|dark|tight|in the middle|equally|equal|half way",
     ),
 ];
 
@@ -590,7 +610,8 @@ const VERB_ENDINGS: &[&str] = &[
     "sene", "sana", "senize", "saniza", "mek", "mak", "meni", "mani", "mesi", "masi", "menizi",
     "manizi", "me", "ma", "yi", "ni", "ip", "up", "yip", "yup", "il", "ul", "in", "sek", "sak",
     "se", "sa", "k", "iyor", "uyor", "yor", "ecek", "acak", "yecek", "yacak", "meli", "mali",
-    "ilir", "ulur", "dir", "tir", "dur", "tur", "z", "um", "im", "e", "a",
+    "ilir", "ulur", "dir", "tir", "dur", "tur", "z", "um", "im", "e", "a", "mi", "mu", "misin",
+    "musun", "misiniz", "musunuz",
 ];
 
 /// The endings of a Turkish request that asks not to do something.

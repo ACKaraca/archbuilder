@@ -409,6 +409,12 @@ unit = "storeys"
 source = "preliminary estimate, to be checked by an engineer"
 verified = false
 
+[values."structure.shear_storeys"]
+value = 10.0
+unit = "storeys"
+source = "preliminary estimate, to be checked by an engineer"
+verified = false
+
 [values."structure.raft_storeys"]
 value = 8.0
 unit = "storeys"

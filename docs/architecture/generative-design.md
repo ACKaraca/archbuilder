@@ -262,7 +262,9 @@ is sent.
   stair only, and a finding says so. The fire rating of a door is in the name of its type; walls carry
   no rating. Stretcher-size elevators are not planned.
 - The structure is a preliminary scheme read from the walls (grid lines at sensible spans, columns out
-  of openings, sizes by rule of thumb, `structure.*` rule values); it is not calculated.
+  of openings, sizes by rule of thumb, `structure.*` rule values); it is not calculated. A span stays within 7.5 m where people live and 9 m elsewhere by columns
+  added along the grid lines (some free in a room or behind glazing), and above 10 storeys the inner
+  walls around stairs and elevators become concrete shear walls.
 - Services are a preliminary layout read from the rooms and sanitary objects (risers, radiators or
   supply and exhaust air, devices, panels, circuits); nothing is sized, waste has no fall, what cannot be
   reached is a finding, and there are no services plans yet.
@@ -271,6 +273,8 @@ is sent.
 - The site part reads the walls that stand: one street side, parking in straight rows (accessible bays
   as wide as the library's family, 3.6 m), paving as floors; what does not fit is a finding.
 - The drawings part adds what a building lacks, one set per kind of building. Where columns, beams,
-  foundations or runs stand, each arrangement of them gets a plan of its own (S, M and E sheets);
+  foundations or runs stand, each arrangement of them gets a plan of its own (S, M and E sheets, equal storeys
+  drawn once) and circuits a panel schedule. What a plan leaves out follows the view's
+  `discipline` setting by rule, so what is added later is left out or drawn too;
   there is no reflected ceiling plan. Schedules are laid out by `archbuilder.schedule.place_all`,
   on as many sheets as they need.

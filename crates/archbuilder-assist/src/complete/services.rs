@@ -458,11 +458,55 @@ impl<'p, 'a> Job<'p, 'a> {
     /// out of the columns.
     fn way(&self, level: usize, lead: &[[f64; 3]], to: P, z: f64) -> Option<Vec<P>> {
         let l = self.block.levels.get(level)?;
-        let o = self.obstacles.get(level)?;
+        // A run in the floor passes the columns of the storey below, which are no smaller.
+        let below = usize::from(z < 0.0 && level > 0);
+        let o = self.obstacles.get(level - below)?;
         let from = lead.last()?;
         lead.windows(2)
             .all(|w| o.clear(l, [w[0][0], w[0][1]], [w[1][0], w[1][1]], w[0][2]))
             .then(|| o.way(l, [from[0], from[1]], to, z))?
+    }
+
+    /// The lead and stack a fixture connects by: straight out of its wall to its own stack, else
+    /// round the column in the way, else to the next stack that can be reached.
+    fn around(
+        &self,
+        level: usize,
+        &[at, out]: &[[f64; 3]; 2],
+        stacks: &[Stack],
+        own: usize,
+        z: f64,
+    ) -> (Vec<[f64; 3]>, usize) {
+        let toward = [at[0] - out[0], at[1] - out[1]];
+        let step = |p: [f64; 3], v: [f64; 2], f: f64| [p[0] + v[0] * f, p[1] + v[1] * f, p[2]];
+        let mut leads = vec![vec![at, out], vec![at, step(at, toward, -0.25)]];
+        // `toward` is 0.2 m long, so these are jogs of 0.35 and 0.6 m along the wall.
+        for f in [1.75, -1.75, 3.0, -3.0] {
+            let aside = step(at, [-toward[1], toward[0]], f);
+            leads.push(vec![at, aside, step(aside, toward, -1.0)]);
+        }
+        let mut order: Vec<usize> = (0..stacks.len()).collect();
+        order.sort_by(|a, b| {
+            let near = |i: usize| stacks.get(i).map_or(0.0, |s| dist(s.at, [at[0], at[1]]));
+            (*a != own)
+                .cmp(&(*b != own))
+                .then(near(*a).total_cmp(&near(*b)))
+        });
+        for i in order {
+            let Some(stack) = stacks.get(i) else {
+                continue;
+            };
+            // A stack much farther off would take a run across the whole storey.
+            if i != own && dist(stack.at, [at[0], at[1]]) > 3.0 * WET_REACH {
+                continue;
+            }
+            for lead in &leads {
+                if self.way(level, lead, stack.at, z).is_some() {
+                    return (lead.clone(), i);
+                }
+            }
+        }
+        (vec![at, out], own)
     }
 
     /// A branch from `from` down or up to the height `z` and over to the stack, around columns.
@@ -627,6 +671,7 @@ impl<'p, 'a> Job<'p, 'a> {
                 .map(|p| self.upright([p.at[0] + aside, p.at[1]]))
                 .collect();
             for &&(_, k, lead, place) in &mine {
+                let (lead, place) = self.around(k, &lead, &stacks, place, z);
                 if let Some(stack) = stacks.get_mut(place) {
                     self.branch(k, &lead, stack, z, Size::Pipe(diameter.min(0.05)), &system);
                 }
