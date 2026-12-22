@@ -565,3 +565,59 @@ fn voids(
     }
     voids
 }
+
+/// The rectangles an outline of straight wings is made of, the longest first: each is as large as
+/// it can be, and together they cover what `contains` of the marks of the corners.
+pub(super) fn rectangles<'p>(
+    corners: impl Iterator<Item = &'p P> + Clone,
+    contains: impl Fn(P) -> bool,
+) -> Vec<(P, P)> {
+    let marks = |a: usize| {
+        let mut v: Vec<f64> = corners.clone().map(|p| p[a]).collect();
+        v.sort_by(f64::total_cmp);
+        v.dedup_by(|a, b| (*a - *b).abs() < 0.05);
+        v
+    };
+    let (x, y) = (marks(0), marks(1));
+    if x.len() < 2 || y.len() < 2 || x.len() * y.len() > 900 {
+        return Vec::new();
+    }
+    let cell = |i: usize, j: usize| {
+        contains([f64::midpoint(x[i], x[i + 1]), f64::midpoint(y[j], y[j + 1])])
+    };
+    let full =
+        |i: (usize, usize), j: (usize, usize)| (i.0..i.1).all(|a| (j.0..j.1).all(|b| cell(a, b)));
+    let mut found = Vec::new();
+    for i0 in 0..x.len() - 1 {
+        for i1 in i0 + 1..x.len() {
+            for j0 in 0..y.len() - 1 {
+                for j1 in j0 + 1..y.len() {
+                    let largest = full((i0, i1), (j0, j1))
+                        && !(i0 > 0 && full((i0 - 1, i0), (j0, j1)))
+                        && !(i1 + 1 < x.len() && full((i1, i1 + 1), (j0, j1)))
+                        && !(j0 > 0 && full((i0, i1), (j0 - 1, j0)))
+                        && !(j1 + 1 < y.len() && full((i0, i1), (j1, j1 + 1)));
+                    if largest {
+                        found.push((i0, i1, j0, j1));
+                    }
+                }
+            }
+        }
+    }
+    let long = |r: &(usize, usize, usize, usize)| (x[r.1] - x[r.0]).max(y[r.3] - y[r.2]);
+    found.sort_by(|a, b| long(b).total_cmp(&long(a)));
+    let mut covered = std::collections::BTreeSet::new();
+    found
+        .into_iter()
+        .filter(|r| {
+            let mut new = false;
+            for a in r.0..r.1 {
+                for b in r.2..r.3 {
+                    new |= covered.insert((a, b));
+                }
+            }
+            new
+        })
+        .map(|r| ([x[r.0], y[r.2]], [x[r.1], y[r.3]]))
+        .collect()
+}

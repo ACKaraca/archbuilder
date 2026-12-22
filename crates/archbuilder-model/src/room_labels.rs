@@ -6,15 +6,18 @@
 //! Heights are the annotation text height on paper times the view's scale, in meters of the view
 //! like [`crate::annotation`] texts. Nothing is stored: labels derive from the rooms.
 
+use std::sync::Mutex;
+
 use arc_base::ObjectId;
 use arc_doc::Snapshot;
 
 use arc_geom::Curve2;
 
 use crate::annotation::{self, paper};
+use crate::cleanup::{Store, cached};
 use crate::room::{self, Entry, State};
 use crate::units::UnitSettings;
-use crate::{spatial, view};
+use crate::{spatial, types, view};
 
 /// The size of a room on paper, in square millimeters, below which its number stands for it.
 pub const SMALL: f64 = 500.0;
@@ -257,18 +260,20 @@ fn area_labels(
 type Box2 = [f64; 4];
 
 impl RoomLabel {
-    /// The box the label occupies, estimated like the texts of [`crate::annotation`] (a monospace
-    /// width, the area line eight characters wide), centered on `at`.
+    /// The box the label occupies (a monospace width, 1.2 text heights a line, the area line
+    /// eight characters wide), centered on `at`.
     fn bounds(&self, at: [f64; 2]) -> Box2 {
-        let width = self.characters().max(8) as f64 * 0.6 * self.height;
-        let lines = if self.stacked { 1.5 } else { 1.0 };
+        // The number of a very small room stands alone, on one line.
+        let alone = self.name.is_empty() && self.area.is_none() && self.state == State::Enclosed;
+        let width = self.characters().max(if alone { 0 } else { 8 }) as f64 * WIDTH * self.height;
+        let lines = match (alone, self.stacked) {
+            (true, _) => 0.6,
+            (false, true) => 1.8,
+            (false, false) => 1.2,
+        };
         let (hw, hh) = (width / 2.0, lines * self.height);
         [at[0] - hw, at[1] - hh, at[0] + hw, at[1] + hh]
     }
-}
-
-fn boxes_meet(a: Box2, b: Box2) -> bool {
-    a[0] < b[2] && b[0] < a[2] && a[1] < b[3] && b[1] < a[3]
 }
 
 /// Whether the segment `p`-`q` crosses or lies in `b` (slab clipping).
@@ -309,86 +314,275 @@ fn inside(entry: &Entry, p: [f64; 2]) -> bool {
     crossings % 2 == 1
 }
 
-/// Moves the label of a room that overlaps a dimension (its text or its lines) or a component
-/// drawn in the plan `view` to the nearest of a few offsets that is clear and still wholly inside
-/// its room; where components fill the room, the label only avoids the dimensions. A label with
-/// no spot stays at the room's point. Deterministic: the offsets are tried in a fixed order.
+/// What a room name keeps off on a plan.
+#[derive(Debug, Default)]
+struct Taken {
+    /// Dimension figures and tags.
+    texts: Vec<Box2>,
+    /// Dimension lines.
+    lines: Vec<([f64; 2], [f64; 2])>,
+    /// Furniture, fixtures, stairs and columns.
+    things: Vec<Box2>,
+    /// Doors with their swing.
+    swings: Vec<Box2>,
+    /// The dashed outlines of beams.
+    dashes: Vec<([f64; 2], [f64; 2])>,
+}
+
+/// The smallest box around `points`; `None` for none.
+fn around(points: impl IntoIterator<Item = [f64; 2]>) -> Option<Box2> {
+    points.into_iter().fold(None, |b, p| {
+        let b = b.unwrap_or([p[0], p[1], p[0], p[1]]);
+        Some([
+            b[0].min(p[0]),
+            b[1].min(p[1]),
+            b[2].max(p[0]),
+            b[3].max(p[1]),
+        ])
+    })
+}
+
+impl Taken {
+    fn of(snapshot: &Snapshot, view: ObjectId) -> Self {
+        let mut out = Self {
+            things: component_boxes(snapshot, view),
+            ..Self::default()
+        };
+        let notes: Vec<ObjectId> = annotation::of_view(snapshot, view)
+            .iter()
+            .filter(|e| {
+                matches!(
+                    e.annotation.kind,
+                    annotation::Kind::Dimension | annotation::Kind::Tag
+                )
+            })
+            .map(|e| e.id)
+            .collect();
+        let drawing = annotation::drawing(snapshot, view, '.');
+        out.texts = drawing
+            .texts
+            .iter()
+            .filter(|t| notes.contains(&t.annotation))
+            .map(|t| {
+                let w = t.text.chars().count() as f64 * 0.6 * t.height;
+                let (c, s) = (t.rotation.cos(), t.rotation.sin());
+                let (hw, hh) = (w / 2.0 + t.height * 0.3, t.height * 0.7);
+                let (ex, ey) = (hw * c.abs() + hh * s.abs(), hw * s.abs() + hh * c.abs());
+                [t.at[0] - ex, t.at[1] - ey, t.at[0] + ex, t.at[1] + ey]
+            })
+            .collect();
+        out.lines = drawing
+            .strokes
+            .iter()
+            .filter(|s| notes.contains(&s.annotation))
+            .filter_map(|s| match &s.curve {
+                Curve2::Segment(g) => Some(([g.start().x, g.start().y], [g.end().x, g.end().y])),
+                _ => None,
+            })
+            .collect();
+        out.structure(snapshot, view);
+        out
+    }
+
+    /// The stairs, doors, columns and beams of the storey of `view`.
+    fn structure(&mut self, snapshot: &Snapshot, view: ObjectId) {
+        let Some(storey) = spatial::get(snapshot, view).and_then(|v| v.header.owner) else {
+            return;
+        };
+        let level = spatial::get(snapshot, storey)
+            .and_then(|s| spatial::level_of(snapshot, &s))
+            .map(|l| l.id);
+        for stair in spatial::objects(snapshot, types::STAIR) {
+            let Some(placed) = crate::stair::Placed::of(snapshot, &stair) else {
+                continue;
+            };
+            // One of this storey, or one that arrives at it from below.
+            if stair.header.owner == Some(storey) || (level.is_some() && placed.top_level == level)
+            {
+                self.things.extend(around(placed.outline()));
+            }
+        }
+        for wall in spatial::walls(snapshot, storey) {
+            let Some(shape) = crate::wall::Wall::of(snapshot, &wall) else {
+                continue;
+            };
+            for door in spatial::children(snapshot, types::DOOR, wall.id) {
+                let lines = crate::insert::Insert::of(snapshot, &door)
+                    .and_then(|i| crate::insert::symbol(&shape, 0.0, &i).ok())
+                    .unwrap_or_default();
+                self.swings
+                    .extend(around(lines.iter().flatten().map(|p| [p[0], p[1]])));
+            }
+        }
+        for key in [types::COLUMN, types::BEAM, types::BEAM_SYSTEM] {
+            for object in spatial::children(snapshot, key, storey) {
+                let Some(body) = crate::structural::body(snapshot, &object) else {
+                    continue;
+                };
+                for outline in &body.outlines {
+                    if key == types::COLUMN {
+                        self.things.extend(around(outline.iter().copied()));
+                    } else {
+                        let next = outline.iter().cycle().skip(1);
+                        self.dashes
+                            .extend(outline.iter().zip(next).map(|(a, b)| (*a, *b)));
+                    }
+                }
+            }
+        }
+    }
+
+    /// How much `b` covers of what is there; 0 where it is free. A figure or a tag counts for
+    /// more than a thing or a dimension line; a swing, which a name reads through, and the
+    /// dashes of a beam count for less.
+    fn cost(&self, b: Box2, height: f64) -> f64 {
+        let shared = |a: &Box2| {
+            (b[2].min(a[2]) - b[0].max(a[0])).max(0.0) * (b[3].min(a[3]) - b[1].max(a[1])).max(0.0)
+        };
+        let crossed = |lines: &[([f64; 2], [f64; 2])]| {
+            lines
+                .iter()
+                .filter(|(p, q)| segment_meets(*p, *q, b))
+                .count() as f64
+                * height
+                * height
+        };
+        8.0 * self.texts.iter().map(shared).sum::<f64>()
+            + crossed(&self.lines)
+            + self.things.iter().map(shared).sum::<f64>()
+            + 0.25 * self.swings.iter().map(shared).sum::<f64>()
+            + 0.25 * crossed(&self.dashes)
+    }
+}
+
+/// The place for `label` in `entry` and how much it covers there: where it is when that is free;
+/// else the free place wholly inside the room nearest to its middle; else the one that covers the
+/// least.
+fn place(entry: &Entry, label: &RoomLabel, taken: &Taken) -> (f64, [f64; 2]) {
+    let h = label.height;
+    let now = label.bounds(label.at);
+    let cost = taken.cost(now, h);
+    if cost <= 0.0 {
+        return (cost, label.at);
+    }
+    let Some([x0, y0, x1, y1]) = around(entry.footprint.polygon.iter().copied()) else {
+        return (cost, label.at);
+    };
+    let loops = entry.footprint.loops();
+    let walled = |b: Box2| {
+        let corners = [[b[0], b[1]], [b[2], b[1]], [b[2], b[3]], [b[0], b[3]]];
+        corners.iter().all(|&c| inside(entry, c))
+            && !loops
+                .iter()
+                .any(|l| (0..l.len()).any(|i| segment_meets(l[i], l[(i + 1) % l.len()], b)))
+    };
+    let middle = [f64::midpoint(x0, x1), f64::midpoint(y0, y1)];
+    // A quarter of a text height apart, and at most sixty steps across a large room.
+    let step = (0.25 * h).max((x1 - x0).max(y1 - y0) / 60.0);
+    // The grid, and the places that just clear the sides of what is there: a narrow slot is
+    // missed by the grid.
+    let half = [
+        (now[2] - now[0]) / 2.0 + 1e-4,
+        (now[3] - now[1]) / 2.0 + 1e-4,
+    ];
+    let along = |k: usize, from: f64, to: f64| {
+        let sides = taken
+            .things
+            .iter()
+            .chain(&taken.texts)
+            .filter(|t| t[0] < x1 && x0 < t[2] && t[1] < y1 && y0 < t[3])
+            .flat_map(move |t| [t[k] - half[k], t[k + 2] + half[k]]);
+        std::iter::successors(Some(from), move |at| Some(at + step))
+            .take_while(move |at| *at <= to)
+            .chain(sides)
+            .collect::<Vec<f64>>()
+    };
+    let (xs, ys) = (along(0, x0, x1), along(1, y0, y1));
+    let mut places: Vec<[f64; 2]> = xs
+        .iter()
+        .flat_map(|&x| ys.iter().map(move |&y| [x, y]))
+        .collect();
+    let away = |p: &[f64; 2]| (p[0] - middle[0]).hypot(p[1] - middle[1]);
+    places.sort_by(|a, b| away(a).total_cmp(&away(b)));
+    let mut best = (taken.cost(now, h), label.at);
+    for at in places {
+        let b = label.bounds(at);
+        if !walled(b) {
+            continue;
+        }
+        let cost = taken.cost(b, h);
+        if cost <= 0.0 {
+            return (cost, at);
+        }
+        if cost < best.0 {
+            best = (cost, at);
+        }
+    }
+    best
+}
+
+/// The place of `label` and whether its number goes below its name: where one line does not fit
+/// free, the narrower label takes the room when it covers less.
+fn settle(entry: &Entry, label: &RoomLabel, taken: &Taken) -> ([f64; 2], bool) {
+    let (cost, at) = place(entry, label, taken);
+    if cost > 0.0 && !label.stacked && !label.name.is_empty() && label.number.is_some() {
+        let mut narrow = label.clone();
+        narrow.stacked = true;
+        let (other, there) = place(entry, &narrow, taken);
+        if other < cost {
+            return (there, true);
+        }
+    }
+    (at, label.stacked)
+}
+
+/// Where the names stand, per plan view: the screen asks every frame.
+static PLACES: Store<Places> = Mutex::new(Vec::new());
+
+/// For each room, where its name stands and whether the number is below it.
+type Places = Vec<(ObjectId, ([f64; 2], bool))>;
+
+/// Moves the label of a room off what the plan `view` draws there ([`settle`]). Deterministic.
 fn clear_of_things(
     snapshot: &Snapshot,
     view: ObjectId,
     entries: &[Entry],
     labels: &mut [RoomLabel],
 ) {
-    let components = component_boxes(snapshot, view);
-    let dimensions: Vec<ObjectId> = annotation::of_view(snapshot, view)
-        .iter()
-        .filter(|e| e.annotation.kind == annotation::Kind::Dimension)
-        .map(|e| e.id)
-        .collect();
-    if (dimensions.is_empty() && components.is_empty()) || labels.is_empty() {
+    let Some(object) = spatial::get(snapshot, view) else {
         return;
-    }
-    let drawing = annotation::drawing(snapshot, view, '.');
-    let boxes: Vec<Box2> = drawing
-        .texts
-        .iter()
-        .filter(|t| dimensions.contains(&t.annotation))
-        .map(|t| {
-            let w = t.text.chars().count() as f64 * 0.6 * t.height;
-            let (c, s) = (t.rotation.cos(), t.rotation.sin());
-            let (hw, hh) = (w / 2.0 + t.height * 0.3, t.height * 0.7);
-            let (ex, ey) = (hw * c.abs() + hh * s.abs(), hw * s.abs() + hh * c.abs());
-            [t.at[0] - ex, t.at[1] - ey, t.at[0] + ex, t.at[1] + ey]
-        })
-        .collect();
-    let segments: Vec<([f64; 2], [f64; 2])> = drawing
-        .strokes
-        .iter()
-        .filter(|s| dimensions.contains(&s.annotation))
-        .filter_map(|s| match &s.curve {
-            Curve2::Segment(g) => Some(([g.start().x, g.start().y], [g.end().x, g.end().y])),
-            _ => None,
-        })
-        .collect();
-    let blocked = |b: Box2| {
-        boxes.iter().any(|t| boxes_meet(b, *t))
-            || segments.iter().any(|(p, q)| segment_meets(*p, *q, b))
     };
-    let covered = |b: Box2| components.iter().any(|c| boxes_meet(b, *c));
-    for label in labels.iter_mut() {
-        if !blocked(label.bounds(label.at)) && !covered(label.bounds(label.at)) {
-            continue;
-        }
-        let Some(entry) = entries.iter().find(|e| e.id == label.room) else {
-            continue;
-        };
-        let h = label.height;
-        let free = |furniture: bool| {
-            (0..=8)
-                .flat_map(|k| {
-                    let d = f64::from(k) * 1.5 * h;
-                    [
-                        [0.0, d],
-                        [0.0, -d],
-                        [d, 0.0],
-                        [-d, 0.0],
-                        [d, d],
-                        [-d, d],
-                        [d, -d],
-                        [-d, -d],
-                    ]
-                })
-                .map(|o| [label.at[0] + o[0], label.at[1] + o[1]])
-                .find(|&at| {
-                    let b = label.bounds(at);
-                    !(blocked(b) || furniture && covered(b))
-                        && [[b[0], b[1]], [b[2], b[1]], [b[2], b[3]], [b[0], b[3]]]
-                            .iter()
-                            .all(|&c| inside(entry, c))
-                })
-        };
-        if let Some(at) = free(true).or_else(|| free(false)) {
-            label.at = at;
+    let mut deps = vec![object];
+    for key in [
+        types::ANNOTATION,
+        types::ROOM,
+        types::SEPARATION,
+        types::COMPONENT,
+        types::WALL,
+        types::WALL_TYPE,
+        types::DOOR,
+        types::STAIR,
+        types::COLUMN,
+        types::BEAM,
+        types::BEAM_SYSTEM,
+        types::LEVEL,
+        types::STOREY,
+    ] {
+        deps.extend(spatial::objects(snapshot, key));
+    }
+    let places = cached(&PLACES, view, 0, deps, || {
+        let taken = Taken::of(snapshot, view);
+        labels
+            .iter()
+            .filter_map(|label| {
+                let entry = entries.iter().find(|e| e.id == label.room)?;
+                Some((label.room, settle(entry, label, &taken)))
+            })
+            .collect()
+    });
+    for label in labels {
+        if let Some(&(_, (at, stacked))) = places.iter().find(|p| p.0 == label.room) {
+            (label.at, label.stacked) = (at, stacked);
         }
     }
 }

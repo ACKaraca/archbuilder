@@ -4,6 +4,7 @@ use arc_base::ObjectId;
 
 use super::words::{Act, Ask, Case, Dim, Floor, Item, Lex, Mean, Name, Thing, Unit, plain, read};
 use crate::complete::Part;
+use crate::outside::Kind;
 use crate::plan::Use;
 
 /// What a name of the document belongs to.
@@ -18,6 +19,8 @@ pub(super) enum Named {
     Building,
     /// A stair or an elevator, by the number in its name.
     Climb,
+    /// What stands beside the house, by the number in its name.
+    Outside,
 }
 
 /// The names of the document, for one language.
@@ -146,6 +149,28 @@ impl Clause {
         self.things.iter().any(|(t, _)| *t == thing)
     }
 
+    /// What beside the house it names.
+    pub(super) fn outside(&self) -> Option<Kind> {
+        self.things.iter().find_map(|(t, _)| match t {
+            Thing::Outside(kind) => Some(*kind),
+            _ => None,
+        })
+    }
+
+    /// Whether what stands beside the house is only told of the building: "a house with a pool",
+    /// "havuzlu ev".
+    fn has_outside(&self) -> bool {
+        let with = self.items.iter().position(|i| i.is(Lex::With));
+        self.items.iter().enumerate().any(|(k, i)| {
+            matches!(i.mean, Mean::Lex(Lex::Thing(Thing::Outside(_))))
+                && if self.turkish {
+                    ["li", "lu"].iter().any(|e| plain(&i.text).ends_with(e))
+                } else {
+                    with.is_some_and(|w| w < k)
+                }
+        })
+    }
+
     /// Whether the thing stands in the plural.
     pub(super) fn plural(&self, thing: Thing) -> bool {
         self.things.iter().any(|(t, c)| *t == thing && c.plural)
@@ -265,7 +290,7 @@ impl Clause {
             matches!(
                 t.0,
                 Thing::Building | Thing::Storey | Thing::Room | Thing::Dwelling
-            )
+            ) || (matches!(t.0, Thing::Outside(_)) && self.has_outside())
         };
         matches!(act, Act::Add | Act::Make)
             && self.things.iter().any(whole)
@@ -623,7 +648,9 @@ fn split(items: &[Item], turkish: bool, names: &Names) -> Vec<Vec<Item>> {
                     let last = clause(last, turkish, names);
                     let part = clause(&part, turkish, names);
                     last.act() == Some(Act::Add)
-                        && (!last.openings().is_empty() || last.thing(Thing::Balcony))
+                        && (!last.openings().is_empty()
+                            || last.thing(Thing::Balcony)
+                            || last.outside().is_some())
                         && part.act() == Some(Act::Make)
                         && !part.has_target()
                         && !part.measures.is_empty()
@@ -902,9 +929,13 @@ impl Scan<'_> {
             Thing::Stair if case.to => {
                 return self.numbered(at, 1, |r| r.use_ = Some(Use::Stair));
             }
-            Thing::Stair | Thing::Elevator => {
+            Thing::Stair | Thing::Elevator | Thing::Outside(_) => {
                 if let Some((number, _)) = self.number(at + 1) {
-                    self.out.named.push((Named::Climb, number.to_string()));
+                    let kind = match thing {
+                        Thing::Outside(_) => Named::Outside,
+                        _ => Named::Climb,
+                    };
+                    self.out.named.push((kind, number.to_string()));
                     self.out.things.push((thing, case));
                     return 2;
                 }
