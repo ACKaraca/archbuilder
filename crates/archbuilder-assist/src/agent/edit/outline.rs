@@ -213,6 +213,7 @@ impl Toolbox<'_> {
             notes.extend(self.refit(storey, &contents)?);
         }
 
+        let mut stiff = 0;
         for (id, shape) in &shapes {
             if whole.contains(id) {
                 continue;
@@ -239,14 +240,23 @@ impl Toolbox<'_> {
                     // The one ahead first: two points of a run never fall together.
                     let ahead = |p: &[f64; 3]| dot([p[0], p[1]], n) * by.signum();
                     points.sort_by(|a, b| ahead(b.1).total_cmp(&ahead(a.1)));
-                    for (k, [x, y, z]) in points {
-                        if near([*x, *y]) {
-                            let [x, y] = plus([*x, *y], n, by);
-                            self.act(
-                                "archbuilder.run.move_point",
-                                json!({ "run": id.to_string(), "index": k, "to": [x, y, z] }),
-                            )?;
+                    let moved = self.attempt(|t| {
+                        for (k, [x, y, z]) in points {
+                            if near([*x, *y]) {
+                                let [x, y] = plus([*x, *y], n, by);
+                                t.act(
+                                    "archbuilder.run.move_point",
+                                    json!({ "run": id.to_string(), "index": k, "to": [x, y, z] }),
+                                )?;
+                            }
                         }
+                        Ok(())
+                    });
+                    match moved {
+                        Ok(()) => {}
+                        // It was as long as the way of the facade: nothing is left of it.
+                        Err(_) if old.len() == 2 => self.erase(vec![*id])?,
+                        Err(_) => stiff += 1,
                     }
                 }
                 Shape::Raft(old) => {
@@ -258,6 +268,11 @@ impl Toolbox<'_> {
                 }
                 Shape::Block(_) => {}
             }
+        }
+        if stiff > 0 {
+            notes.push(format!(
+                "{stiff} pipes or ducts could not follow the facade"
+            ));
         }
         self.move_lines(building, (n, cut), by)?;
 
