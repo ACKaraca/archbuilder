@@ -7,6 +7,7 @@
 
 pub mod clash;
 pub mod command;
+pub mod compare;
 pub mod error;
 pub mod ids;
 pub mod ifc;

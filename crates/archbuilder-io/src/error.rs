@@ -58,6 +58,12 @@ pub mod codes {
         category: Category::InvalidInput,
         message_id: "ab-io-ids-unreadable",
     };
+    /// The file to compare with cannot be read as a project.
+    pub const COMPARE_UNREADABLE: ErrorCode = ErrorCode {
+        code: "ab.io.compare_unreadable",
+        category: Category::InvalidInput,
+        message_id: "ab-io-compare-unreadable",
+    };
     /// A linked file cannot be read as a project or IFC file.
     pub const LINK_UNREADABLE: ErrorCode = ErrorCode {
         code: "ab.io.link_unreadable",

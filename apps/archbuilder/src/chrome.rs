@@ -2196,6 +2196,15 @@ pub fn command_tabs() -> Vec<CommandTab> {
                         ),
                         icon_button(
                             Message {
+                                message_id: "ab-tool-compare",
+                            },
+                            None,
+                            archbuilder_io::issue::ISSUE_FROM_COMPARE,
+                            "clash",
+                            ButtonSize::Large,
+                        ),
+                        icon_button(
+                            Message {
                                 message_id: "ab-tool-export-bcf",
                             },
                             None,
