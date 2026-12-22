@@ -3,6 +3,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 use arc_app::application::TabId;
 use arc_app::shell::{Action, PanelContext};
@@ -12,15 +13,16 @@ use arc_command::{Permission, Session, Surface};
 use arc_doc::Snapshot;
 use arc_ui::egui::{self, CollapsingHeader, Pos2, Sense, Stroke, Ui, vec2};
 use arc_ui::{Intent, Localize};
+use archbuilder_assist::agent::codes::STALE;
 use archbuilder_assist::agent::log::{Decision, Entry};
 use archbuilder_assist::agent::query::storey_of;
-use archbuilder_assist::agent::{Applied, ApplyOptions, Outcome, Proposal, apply};
+use archbuilder_assist::agent::{Applied, ApplyOptions, Applying, Outcome, Proposal};
 use archbuilder_model::insert::Insert;
 use archbuilder_model::room::Room;
 use archbuilder_model::wall::Wall;
 use archbuilder_model::{spatial, types};
 
-use super::{APPLIED, DISCARDED, Message, count, error_line, say};
+use super::{APPLIED, DISCARDED, Message, STEPS, STOP, count, error_line, say};
 
 const PROPOSAL: Message = Message {
     message_id: "ab-assist-proposal",
@@ -79,6 +81,8 @@ pub struct Review {
     floor: usize,
     /// The items to apply.
     chosen: BTreeSet<usize>,
+    /// The proposal while it is being applied, and what stops it.
+    applying: Option<(Applying, Cancel)>,
 }
 
 /// What the person decided.
@@ -91,7 +95,7 @@ impl Verdict {
     /// The line for the conversation, what the model is told, and the log entry. Without an entry
     /// the proposal stays open.
     pub fn tell(
-        self,
+        &self,
         review: &Review,
         cx: &PanelContext<'_>,
         localize: &dyn Localize,
@@ -100,7 +104,7 @@ impl Verdict {
             return (String::new(), None, None);
         };
         let (line, note, decision, items) = match self {
-            Self::Applied(Err(error)) => return (error_line(&error, localize), None, None),
+            Self::Applied(Err(error)) => return (error_line(error, localize), None, None),
             Self::Applied(Ok(applied)) => {
                 let whole = applied.items == proposal.items.len();
                 (
@@ -151,6 +155,7 @@ impl Review {
             floors,
             floor: 0,
             chosen: (0..items).collect(),
+            applying: None,
         })
     }
 
@@ -168,10 +173,12 @@ impl Review {
         verdict
     }
 
-    fn decide(&self, ui: &mut Ui, cx: &mut PanelContext<'_>, tab: TabId) -> Option<Verdict> {
+    fn decide(&mut self, ui: &mut Ui, cx: &mut PanelContext<'_>, tab: TabId) -> Option<Verdict> {
         let localize = cx.localize;
         let proposal = self.outcome.proposal.as_ref()?;
         let mut verdict = None;
+        let idle = self.applying.is_none();
+        let mut started = None;
         ui.horizontal_wrapped(|ui| {
             let whole = self.chosen.len() == proposal.items.len();
             let label = if whole { &APPLY } else { &APPLY_PART };
@@ -179,34 +186,81 @@ impl Review {
                 egui::RichText::new(say(localize, label, &[("count", count(self.chosen.len()))]))
                     .strong();
             if ui
-                .add_enabled(!self.chosen.is_empty(), egui::Button::new(text))
+                .add_enabled(idle && !self.chosen.is_empty(), egui::Button::new(text))
                 .clicked()
             {
-                let applied = self.apply(cx, tab, proposal, whole);
-                if applied.is_ok() {
-                    cx.actions
-                        .push(Action::Line(arc_ui::LineAction::Invoke(Intent::new(
-                            crate::shortcuts::ui::ZOOM_EXTENTS,
-                        ))));
-                }
-                verdict = Some(Verdict::Applied(applied));
+                started = Some(self.start(cx, tab, proposal, whole));
             }
-            if ui.button(say(localize, &DISCARD, &[])).clicked() {
+            let discard = egui::Button::new(say(localize, &DISCARD, &[]));
+            if ui.add_enabled(idle, discard).clicked() {
                 verdict = Some(Verdict::Discarded);
             }
         });
+        match started {
+            Some(Ok(applying)) => self.applying = Some(applying),
+            Some(Err(error)) => verdict = Some(Verdict::Applied(Err(error))),
+            None => {}
+        }
         verdict
     }
 
-    /// Runs the chosen items on the document. The window waits for it; a large building takes a
-    /// second or two.
-    fn apply(
+    /// Runs the next commands of the proposal that is being applied, for a part of a second, and
+    /// keeps the rest of the window closed until they are all done: what a person changed in
+    /// between would be a part of the same undo step.
+    pub fn advance(&mut self, ui: &Ui, cx: &mut PanelContext<'_>, tab: TabId) -> Option<Verdict> {
+        const FRAME: Duration = Duration::from_millis(40);
+        let (applying, cancel) = self.applying.as_mut()?;
+        let localize = cx.localize;
+        let (done, all) = applying.progress();
+        egui::Modal::new(egui::Id::unique("archbuilder-assist-apply")).show(ui.ctx(), |ui| {
+            ui.horizontal(|ui| {
+                ui.spinner();
+                let args = [("done", count(done)), ("all", count(all))];
+                ui.label(say(localize, &STEPS, &args));
+                if ui.button(say(localize, &STOP, &[])).clicked() {
+                    cancel.cancel();
+                }
+            });
+        });
+        ui.ctx().request_repaint();
+        let start = Instant::now();
+        let document = cx.app.tab(tab).ok()?.document();
+        let registry = &cx.app.product().headless().registry;
+        while start.elapsed() < FRAME {
+            let applied = match applying.step(registry, document) {
+                Ok(None) => continue,
+                Ok(Some(applied)) => Ok(applied),
+                Err(error) => Err(error),
+            };
+            let back = applying.takes_all_back();
+            self.applying = None;
+            if applied
+                .as_ref()
+                .is_err_and(|e| back && e.code() != STALE.code)
+                && let Some(proposal) = &mut self.outcome.proposal
+            {
+                // The content is what the proposal was made for, so it can be applied again.
+                proposal.base_revision = document.snapshot().revision();
+            }
+            if applied.is_ok() {
+                cx.actions
+                    .push(Action::Line(arc_ui::LineAction::Invoke(Intent::new(
+                        crate::shortcuts::ui::ZOOM_EXTENTS,
+                    ))));
+            }
+            return Some(Verdict::Applied(applied));
+        }
+        None
+    }
+
+    /// Gets ready to run the chosen items on the document ([`Self::advance`] runs them).
+    fn start(
         &self,
         cx: &PanelContext<'_>,
         tab: TabId,
         proposal: &Proposal,
         whole: bool,
-    ) -> Result<Applied> {
+    ) -> Result<(Applying, Cancel)> {
         let tab = cx.app.tab(tab)?;
         let product = cx.app.product().headless();
         // A document without edits refuses the commands: the session may only read.
@@ -219,8 +273,8 @@ impl Review {
         session.clock = Arc::clone(&product.clock);
         // A designed building is whole; single changes are collected until somebody looked at them.
         let set = say(cx.localize, &REVIEW_SET, &[]);
-        apply(
-            &product.registry,
+        let cancel = Cancel::new();
+        let applying = Applying::new(
             tab.document(),
             &session,
             proposal,
@@ -228,9 +282,10 @@ impl Review {
                 group: "assist",
                 only: (!whole).then_some(&self.chosen),
                 review_set: self.outcome.design.is_none().then_some(set.as_str()),
-                cancel: Cancel::new(),
+                cancel: cancel.clone(),
             },
-        )
+        )?;
+        Ok((applying, cancel))
     }
 
     /// The objects an answer is about.

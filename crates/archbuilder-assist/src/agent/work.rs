@@ -430,64 +430,159 @@ pub fn apply(
     proposal: &Proposal,
     options: &ApplyOptions<'_>,
 ) -> Result<Applied> {
-    if document.snapshot().revision() != proposal.base_revision {
-        return Err(Error::new(codes::STALE));
+    let mut applying = Applying::new(document, user, proposal, options)?;
+    loop {
+        if let Some(applied) = applying.step(registry, document)? {
+            return Ok(applied);
+        }
     }
-    let mut session = session(&proposal.language)?;
-    session.clock = Arc::clone(&user.clock);
-    session.permissions.retain(|p| user.permissions.contains(p));
-    let session = &session;
-    let chosen = match options.only {
-        Some(only) => proposal.runnable(only),
-        None => (0..proposal.items.len()).collect(),
-    };
-    let calls: Vec<&Call> = chosen
-        .iter()
-        .filter_map(|i| proposal.items.get(*i))
-        .collect();
-    let first = calls.iter().take_while(|c| c.initial).count();
-    let (initial, rest) = calls.split_at(first);
-    let run = |call: &Call, group: Option<&str>| -> Result<()> {
+}
+
+/// A proposal that is being applied, command by command, so a window can draw in between.
+pub struct Applying {
+    session: Session,
+    calls: Vec<Call>,
+    /// The commands before the undo step begins.
+    initial: usize,
+    done: usize,
+    /// The revision after the last command.
+    revision: u64,
+    grouped: bool,
+    group: String,
+    review_set: Option<String>,
+    cancel: Cancel,
+}
+
+impl Applying {
+    /// Gets ready to run `proposal`; nothing is changed yet. The rest is as in [`apply`].
+    ///
+    /// # Errors
+    /// `ab.assist.stale` when the document changed since the proposal was made.
+    pub fn new(
+        document: &Document,
+        user: &Session,
+        proposal: &Proposal,
+        options: &ApplyOptions<'_>,
+    ) -> Result<Self> {
         let revision = document.snapshot().revision();
-        let invocation = Invocation {
-            seed: call.seed_at(revision),
-            group: group.map(str::to_owned),
+        if revision != proposal.base_revision {
+            return Err(Error::new(codes::STALE));
+        }
+        let mut session = session(&proposal.language)?;
+        session.clock = Arc::clone(&user.clock);
+        session.permissions.retain(|p| user.permissions.contains(p));
+        let chosen = match options.only {
+            Some(only) => proposal.runnable(only),
+            None => (0..proposal.items.len()).collect(),
+        };
+        let calls: Vec<Call> = chosen
+            .iter()
+            .filter_map(|i| proposal.items.get(*i).cloned())
+            .collect();
+        Ok(Self {
+            session,
+            initial: calls.iter().take_while(|c| c.initial).count(),
+            calls,
+            done: 0,
+            revision,
+            grouped: false,
+            group: options.group.to_owned(),
+            review_set: options.review_set.map(str::to_owned),
             cancel: options.cancel.clone(),
-            expected_revision: Some(revision),
+        })
+    }
+
+    /// The commands that ran and all of them.
+    #[must_use]
+    pub fn progress(&self) -> (usize, usize) {
+        (self.done, self.calls.len())
+    }
+
+    /// Whether an error or a stop takes back everything: the commands that make a new project
+    /// stay.
+    #[must_use]
+    pub fn takes_all_back(&self) -> bool {
+        self.initial == 0
+    }
+
+    /// Runs the next command. After the last one the undo step is closed and what was applied is
+    /// given. After an error the document is back where it was and nothing more may be run.
+    ///
+    /// # Errors
+    /// The refusal of the command. `ab.assist.stale` when something else changed the document in
+    /// between; then the commands so far stay, as one undo step, so that change is not lost.
+    pub fn step(&mut self, registry: &Registry, document: &Document) -> Result<Option<Applied>> {
+        if document.snapshot().revision() != self.revision {
+            if self.grouped {
+                document.end_group().wait()?;
+            }
+            return Err(Error::new(codes::STALE));
+        }
+        if !self.grouped && self.done >= self.initial {
+            document.begin_group(self.group.as_str()).wait()?;
+            self.grouped = true;
+        }
+        let result = match self.calls.get(self.done) {
+            Some(call) => self.run(registry, document, call).map(|()| None),
+            None => self.finish(registry, document).map(Some),
+        };
+        match result {
+            Ok(None) => {
+                self.done += 1;
+                self.revision = document.snapshot().revision();
+                Ok(None)
+            }
+            Ok(Some(mut applied)) => {
+                document.end_group().wait()?;
+                applied.revision = document.snapshot().revision();
+                Ok(Some(applied))
+            }
+            Err(error) => {
+                if self.grouped {
+                    document.fail_group().wait()?;
+                }
+                Err(error)
+            }
+        }
+    }
+
+    fn run(&self, registry: &Registry, document: &Document, call: &Call) -> Result<()> {
+        let invocation = Invocation {
+            seed: call.seed_at(self.revision),
+            group: self.grouped.then(|| self.group.clone()),
+            cancel: self.cancel.clone(),
+            expected_revision: Some(self.revision),
             initial: call.initial,
             selection: call.selection.clone(),
             ..Invocation::new(call.command.clone(), call.params.clone())
         };
         Invoker::new(registry)
-            .invoke(document, session, invocation)
+            .invoke(document, &self.session, invocation)
             .map(|_| ())
-    };
-    for call in initial {
-        run(call, None)?;
     }
-    document.begin_group(options.group).wait()?;
-    let elements = elements(&calls);
-    let done = rest
-        .iter()
-        .try_for_each(|call| run(call, Some(options.group)))
-        .and_then(|()| match options.review_set {
-            Some(name) => mark(registry, document, session, options.group, name, &elements),
-            None => Ok(()),
-        });
-    if let Err(error) = done {
-        document.fail_group().wait()?;
-        return Err(error);
+
+    fn finish(&self, registry: &Registry, document: &Document) -> Result<Applied> {
+        let elements = elements(&self.calls);
+        if let Some(name) = &self.review_set {
+            mark(
+                registry,
+                document,
+                &self.session,
+                &self.group,
+                name,
+                &elements,
+            )?;
+        }
+        Ok(Applied {
+            items: self.calls.len(),
+            revision: self.revision,
+            elements,
+        })
     }
-    document.end_group().wait()?;
-    Ok(Applied {
-        items: calls.len(),
-        revision: document.snapshot().revision(),
-        elements,
-    })
 }
 
 /// The building elements the calls made or changed and did not delete again.
-fn elements(calls: &[&Call]) -> Vec<ObjectId> {
+fn elements(calls: &[Call]) -> Vec<ObjectId> {
     let mut out: BTreeMap<ObjectId, ()> = BTreeMap::new();
     for call in calls {
         for touched in call.created.iter().chain(&call.changed) {

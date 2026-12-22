@@ -192,7 +192,7 @@ pub fn dwelling(
             let bath = s.add(
                 row.rect([end, w], [0, WET]),
                 Use::Bath,
-                t("Ensuite bathroom", "Ebeveyn banyosu"),
+                t("En suite", "E. banyosu"),
                 id,
                 None,
             );

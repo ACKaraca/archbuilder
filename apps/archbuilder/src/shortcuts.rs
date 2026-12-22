@@ -66,6 +66,8 @@ pub mod ui {
     pub const SAVE_CAMERA: &str = "archbuilder.view.save_camera";
     /// Switches the section box of the open saved 3D view on or off.
     pub const SECTION_BOX: &str = "archbuilder.view.toggle_section_box";
+    /// Shows the hidden elements of the open view, colored, or hides them again.
+    pub const REVEAL: &str = "archbuilder.view.reveal_hidden";
     /// Hides the selected elements in the plan view that is open: the view's own list, saved and
     /// undone with the document.
     pub const HIDE_IN_VIEW: &str = "archbuilder.view.hide_in_view";
@@ -303,6 +305,8 @@ pub const ARGUMENT_NAMES: &[&str] = &[
 const TYPED_WORDS: &[&str] = &[
     "selectall",
     "unhide",
+    "reveal",
+    "goster",
     "slab",
     "doseme",
     "döşeme",

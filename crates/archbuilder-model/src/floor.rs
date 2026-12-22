@@ -646,6 +646,22 @@ impl Floor {
     }
 }
 
+/// Whether the closed loop through `points` crosses or touches itself or folds back.
+#[must_use]
+pub fn loop_crosses(points: &[[f64; 2]]) -> bool {
+    let n = points.len();
+    (0..n).any(|k| {
+        let (a, b) = (points[k], points[(k + 1) % n]);
+        let (d, e) = (sub(b, a), sub(points[(k + 2) % n], b));
+        let folds =
+            cross(d, e).abs() <= 1.0e-9 * d[0].hypot(d[1]) * e[0].hypot(e[1]) && dot(d, e) < 0.0;
+        folds
+            || (k + 2..n).any(|j| {
+                !(k == 0 && j == n - 1) && segments_touch(a, b, points[j], points[(j + 1) % n])
+            })
+    })
+}
+
 fn segments_touch(a: [f64; 2], b: [f64; 2], c: [f64; 2], d: [f64; 2]) -> bool {
     let eps = 1.0e-9;
     let o = |p: [f64; 2], q: [f64; 2], r: [f64; 2]| {
@@ -1193,6 +1209,15 @@ impl Derived {
     /// Reads the floor `object` of `snapshot`; `None` when the record or its edges are unreadable.
     #[must_use]
     pub fn of(snapshot: &Snapshot, object: &arc_doc::Object) -> Option<Self> {
+        let made = crate::made::Made::of(snapshot);
+        if !made.owns(object) {
+            return Self::make(snapshot, object);
+        }
+        let make = || Self::make(snapshot, object).map(std::sync::Arc::new);
+        crate::made::once(&made.floors, object.id, make).map(|d| d.as_ref().clone())
+    }
+
+    fn make(snapshot: &Snapshot, object: &arc_doc::Object) -> Option<Self> {
         let floor = Floor::from_values(&object.values)?;
         let level = object
             .header
