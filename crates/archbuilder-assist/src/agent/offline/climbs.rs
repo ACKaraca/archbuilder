@@ -260,7 +260,7 @@ impl Work<'_, '_> {
         let input = Value::Object(input.clone());
         let answer = self.run_tool("edit_stairs", &input)?;
         // "say which stair: Stair 1 (id), Stair 2 (id)"
-        let list: Vec<(String, String)> = answer
+        let mut list: Vec<(String, String)> = answer
             .as_ref()
             .err()
             .and_then(|r| r.strip_prefix("say which ")?.split_once(": "))
@@ -277,6 +277,8 @@ impl Work<'_, '_> {
             self.tell("edit_stairs", &input, answer);
             return Ok(Vec::new());
         }
+        // "the second" counts the names, not the order in the document.
+        list.sort_by_key(|(name, _)| (name.len(), name.clone()));
         let nth = clause
             .nth()
             .and_then(|n| usize::try_from(n).ok()?.checked_sub(1));

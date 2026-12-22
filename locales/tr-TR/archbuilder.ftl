@@ -1349,6 +1349,7 @@ ab-assist-step-storey-height = Kat yüksekliği değiştiriliyor
 ab-assist-step-roof = Çatı yenileniyor
 ab-assist-step-balcony = Balkon ekleniyor
 ab-assist-step-balcony-change = Balkon değiştiriliyor
+ab-assist-step-shops = Daireler dükkana çevriliyor
 ab-assist-step-stairs = Merdivenler ve asansörler değiştiriliyor
 ab-assist-step-outline = Binanın dış hatları değiştiriliyor
 ab-assist-step-furnish = Odalar döşeniyor

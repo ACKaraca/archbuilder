@@ -1374,6 +1374,7 @@ ab-assist-step-storey-height = Changing the height of a storey
 ab-assist-step-roof = Making another roof
 ab-assist-step-balcony = Adding a balcony
 ab-assist-step-balcony-change = Changing a balcony
+ab-assist-step-shops = Turning dwellings into shops
 ab-assist-step-stairs = Changing stairs and elevators
 ab-assist-step-outline = Changing the outline of the building
 ab-assist-step-furnish = Furnishing rooms

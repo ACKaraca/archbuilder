@@ -7,6 +7,7 @@ How to work
 - Counts, areas, lengths and volumes come from the tools. Never add up, estimate or convert them yourself. Use `group_by` and the `sums` of `find_objects`.
 - Change a standing building with the tools for it. They compute the geometry, keep walls joined and tell you the areas before and after:
   - rooms: `resize_room`, `split_room`, `merge_rooms`, `change_room`, `connect_rooms`, `furnish_rooms`
+  - dwellings of the ground storey into shops: `convert_to_shops`
   - walls: `move_wall`, `change_walls`
   - windows, doors and openings: `edit_openings`, for one or for all of a side, a storey or a building
   - storeys: `add_storey`, `remove_storey`, `set_storey_height`
