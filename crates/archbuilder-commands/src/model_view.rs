@@ -215,6 +215,26 @@ fn create_elevations(ctx: &mut Context<'_>, p: CreateElevations) -> Result<Eleva
     let used = spatial::children(ctx.snapshot(), MODEL_VIEW, building);
     let mut views = Vec::new();
     for (side, start, end) in mv::elevation_lines([lo[0], lo[1]], [hi[0], hi[1]]) {
+        // An elevation that already looks from this side stays the one of the side.
+        let looks = |a: [f64; 2], b: [f64; 2]| {
+            let (dx, dy) = (b[0] - a[0], b[1] - a[1]);
+            let length = dx.hypot(dy).max(1.0e-9);
+            [dx / length, dy / length]
+        };
+        let wanted = looks(start, end);
+        let there = used.iter().find(|v| {
+            ModelView::from_values(&v.values)
+                .filter(|v| v.kind == ViewKind::Elevation)
+                .and_then(|v| v.line)
+                .is_some_and(|(a, b)| {
+                    let d = looks(a, b);
+                    (d[0] - wanted[0]).hypot(d[1] - wanted[1]) < 1.0e-6
+                })
+        });
+        if let Some(there) = there {
+            views.push(IdParam(there.id));
+            continue;
+        }
         let base = archbuilder_model::defaults::elevation(&tongue, side);
         let name = free_name(&used, 1, |n| {
             if n == 1 {

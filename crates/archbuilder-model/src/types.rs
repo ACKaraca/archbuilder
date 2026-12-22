@@ -219,6 +219,8 @@ pub const FOREIGN_ELEMENT: &str = "archbuilder.foreign_element";
 pub const RUN: &str = "archbuilder.run";
 /// The type key of a run type: the material and roughness of runs; owned by the project.
 pub const RUN_TYPE: &str = "archbuilder.run_type";
+/// The type key of an electrical circuit; owned by the project.
+pub const CIRCUIT: &str = "archbuilder.circuit";
 /// The type key of a building services system; owned by the project.
 pub const SYSTEM: &str = "archbuilder.system";
 
@@ -350,7 +352,8 @@ pub fn is_storey_element(key: &str) -> bool {
 }
 
 /// Every type key of the model, from the root down.
-pub const KEYS: [&str; 70] = [
+pub const KEYS: [&str; 71] = [
+    CIRCUIT,
     FOUNDATION,
     TERRAIN,
     PAD,
@@ -2299,6 +2302,7 @@ pub fn register(registry: &mut TypeRegistry) -> Result<()> {
         (RUN, run_fields()),
         (RUN_TYPE, run_type_fields()),
         (SYSTEM, system_fields()),
+        (CIRCUIT, circuit_fields()),
         (SELECTION_SET, selection_set_fields()),
         (PHASE, phase_fields()),
         (SCHEDULE, crate::schedule::fields()),
@@ -4239,6 +4243,55 @@ fn run_type_fields() -> Vec<FieldDecl> {
             .with_bound(real((0.5, 10.0)))
             .in_aspect("geometry"),
     ]
+}
+
+fn circuit_fields() -> Vec<FieldDecl> {
+    let mut panel = reference_to(COMPONENT);
+    panel.rule.on_delete = OnDelete::Clear;
+    panel.rule.cardinality = Cardinality::Optional;
+    let load = FieldDecl::new("object", ValueType::Reference(panel.clone())).optional();
+    let number = |name: &str, range: (f64, f64), default: f64| {
+        FieldDecl::new(name, ValueType::F64)
+            .with_default(Value::F64(default))
+            .with_bound(real(range))
+            .in_aspect("data")
+    };
+    vec![
+        name_field("identity"),
+        FieldDecl::new("panel", ValueType::Reference(panel))
+            .optional()
+            .in_aspect("identity"),
+        FieldDecl::new("slot", ValueType::I64)
+            .with_default(Value::I64(1))
+            .in_aspect("data"),
+        number("breaker", crate::circuit::BREAKER_RANGE, 16.0),
+        number("wire_size", crate::circuit::WIRE_RANGE, 2.5),
+        FieldDecl::new(
+            "loads",
+            ValueType::List(Box::new(ValueType::Record(vec![load]))),
+        )
+        .with_bound(Bound::Length {
+            max: MAX_SET_MEMBERS as u64,
+        })
+        .optional()
+        .in_aspect("data"),
+    ]
+}
+
+/// The field positions of a circuit record.
+pub mod circuit {
+    /// The name.
+    pub const NAME: usize = 0;
+    /// The panel.
+    pub const PANEL: usize = 1;
+    /// The first slot.
+    pub const SLOT: usize = 2;
+    /// The breaker.
+    pub const BREAKER: usize = 3;
+    /// The conductor cross section.
+    pub const WIRE: usize = 4;
+    /// The devices.
+    pub const LOADS: usize = 5;
 }
 
 fn system_fields() -> Vec<FieldDecl> {

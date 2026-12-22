@@ -360,6 +360,15 @@ fn a_building_gets_four_elevations_that_see_it_from_outside_in_one_step() {
             .all(|l| l.class != VisibilityClass::Cut)
     );
     assert!(drawing.links.iter().any(|l| l.source == walls[0]));
+    // Asked again, the four stay the four.
+    let again = env
+        .run("archbuilder.view.create_elevations", json!({}))
+        .unwrap();
+    assert_eq!(again.value["views"], made.value["views"]);
+    assert_eq!(
+        spatial::objects(&env.document.snapshot(), MODEL_VIEW).len(),
+        4
+    );
     env.undo();
     assert!(spatial::objects(&env.document.snapshot(), MODEL_VIEW).is_empty());
 }

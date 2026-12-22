@@ -267,7 +267,7 @@ impl WallInteraction {
             .filter(|id| mv::settings(&snapshot, *id).is_some_and(|v| !v.is_drawing()))
     }
 
-    fn run(
+    pub(super) fn run(
         &mut self,
         cx: &InteractionContext<'_>,
         command: &str,
@@ -345,6 +345,30 @@ impl WallInteraction {
             }),
         )
         .map(drop)
+    }
+
+    /// The edges of the section box of the view shown, so what it cuts away has a visible border.
+    pub(super) fn section_box_edges(&self) -> Vec<arc_ui::ProductOverlay> {
+        let Some(SectionBox { min, max }) = self.habits.section.as_ref().and_then(|s| s.volume)
+        else {
+            return Vec::new();
+        };
+        let at = |i: usize| {
+            let pick = |bit: usize, lo: f64, hi: f64| if i & bit == 0 { lo } else { hi };
+            Point3::new(
+                pick(1, min.x, max.x),
+                pick(2, min.y, max.y),
+                pick(4, min.z, max.z),
+            )
+        };
+        (0..8)
+            .flat_map(|i| [1, 2, 4].map(|bit| (i, i | bit)))
+            .filter(|(i, j)| i != j)
+            .map(|(i, j)| arc_ui::ProductOverlay::Path {
+                points: vec![at(i), at(j)],
+                dashed: true,
+            })
+            .collect()
     }
 
     /// Switches the section box of the open saved 3D view on (around the whole model) or off;
