@@ -1647,7 +1647,10 @@ cmd-prompt-param =
         [percent] Yüzdeyi girin.
         [phase] Evreyi girin.
         [point] Noktayı girin.
+        [lists] Listeleri girin.
         [points] Noktaları girin.
+        [prefix] Pafta numarasının başını girin.
+        [sheet_name] Paftanın adını girin.
         [profile] Profili girin.
         [railing] Korkuluğu girin.
         [ramp] Rampayı girin.

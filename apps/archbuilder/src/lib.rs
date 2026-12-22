@@ -1162,8 +1162,9 @@ fn menu() -> Result<Menu> {
 }
 
 /// The shell configuration: the project browser above the property grid on the left, the viewport
-/// in the middle, the command line below; the menu bar and the command tabs; key bindings for the file
-/// commands and Delete for the storey; the level labels and the starting view. `seed` seeds the invocations (see [`ShellConfig::seed`]).
+/// in the middle, the assistant on the right, the command line below; the menu bar and the command
+/// tabs; key bindings for the file commands and Delete for the storey; the level labels and the
+/// starting view. `seed` seeds the invocations (see [`ShellConfig::seed`]).
 ///
 /// # Errors
 /// None for this layout and menu; their validation errors otherwise.
@@ -1174,14 +1175,20 @@ pub fn config(seed: u64) -> Result<ShellConfig> {
     let left = Dock::Split {
         axis: Axis::Vertical,
         fraction: 0.64,
-        first: Box::new(tabs(&[OUTLINER, ASSIST])),
+        first: Box::new(tabs(&[OUTLINER])),
         second: Box::new(tabs(&[PROPERTIES, TYPES, MATERIALS])),
     };
+    // The assistant stands beside the view: a conversation with previews is read, not glanced at.
     let top = Dock::Split {
         axis: Axis::Horizontal,
         fraction: 0.22,
         first: Box::new(left),
-        second: Box::new(tabs(&[VIEWPORT])),
+        second: Box::new(Dock::Split {
+            axis: Axis::Horizontal,
+            fraction: 0.69,
+            first: Box::new(tabs(&[VIEWPORT])),
+            second: Box::new(tabs(&[ASSIST])),
+        }),
     };
     let root = Dock::Split {
         axis: Axis::Vertical,
