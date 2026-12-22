@@ -1,5 +1,7 @@
 //! Questions about the building, answered from its rooms and elements.
 
+use std::collections::BTreeSet;
+
 use arc_base::ObjectId;
 use archbuilder_model::{spatial, types};
 
@@ -12,6 +14,7 @@ use super::{LISTED, Level, Place, Step, Stop, Work};
 use crate::agent::edit::{ask, uses};
 use crate::agent::query::storey_of;
 use crate::agent::tools::problems;
+use crate::plan::Use;
 use crate::rules::Rules;
 
 /// The things a person counts, with the types that are it.
@@ -391,12 +394,16 @@ impl Work<'_, '_> {
 
     fn dwellings(&mut self, clause: &Clause) -> Step<()> {
         let mut found: Vec<(String, usize, f64)> = Vec::new();
+        let mut shops = BTreeSet::new();
         for place in self
             .asked_rooms(clause)?
             .iter()
             .filter(|p| !p.dwelling.is_empty())
         {
             let area = place.area.unwrap_or(0.0);
+            if uses::of_name(&place.name) == Some(Use::Shop) {
+                shops.insert(place.dwelling.clone());
+            }
             match found.iter_mut().find(|(name, ..)| *name == place.dwelling) {
                 Some((_, rooms, sum)) => {
                     *rooms += 1;
@@ -405,14 +412,20 @@ impl Work<'_, '_> {
                 None => found.push((place.dwelling.clone(), 1, area)),
             }
         }
-        let count = found.len().to_string();
-        let line = self.say(
-            &Message {
-                message_id: "ab-assist-say-count-dwellings",
-            },
-            &[("count", &count)],
-        );
+        found.sort_by_key(|(name, ..)| shops.contains(name));
+        let dwellings = Message {
+            message_id: "ab-assist-say-count-dwellings",
+        };
+        let count = (found.len() - shops.len()).to_string();
+        let line = self.say(&dwellings, &[("count", &count)]);
         self.lines.push(line);
+        if !shops.is_empty() {
+            let message = Message {
+                message_id: "ab-assist-say-count-shops",
+            };
+            let line = self.say(&message, &[("count", &shops.len().to_string())]);
+            self.lines.push(line);
+        }
         let lines: Vec<String> = found
             .iter()
             .take(LISTED)

@@ -1024,6 +1024,17 @@ fn a_design_is_made_again_with_another_number() {
     assert_eq!((design.brief.shop_count, design.brief.units), (2, 4));
     assert!(!design.beside);
 
+    // A model that takes it back and then cannot design another leaves it.
+    let there = content(&house.snapshot());
+    let undo = Reply::call(&[("undo_applied", json!({ "steps": 1 }))]);
+    let wrong = json!({ "building_type": "apartment", "storeys": 400 });
+    let wrong = Reply::call(&[("design_building", wrong)]);
+    let done = talk.say("another", vec![undo, wrong, finish("")], || {});
+    assert!(done.unwrap().proposal.is_none());
+    assert_ne!(content(&house.snapshot()), there);
+    assert_eq!(talk.conversation.give_back(&house.document).unwrap(), 1);
+    assert_eq!(content(&house.snapshot()), there);
+
     // What the person changed since is not lost.
     house.run("archbuilder.storey.add", json!({ "name": "Mine" }));
     let mine = content(&house.snapshot());
@@ -1032,4 +1043,34 @@ fn a_design_is_made_again_with_another_number() {
         .unwrap();
     assert!(said.answer.contains("Kat ekle"), "{}", said.answer);
     assert_eq!(content(&house.snapshot()), mine);
+}
+
+#[test]
+fn a_design_tells_what_is_not_as_asked() {
+    let house = House::empty();
+    let design = |site: Option<[f64; 2]>| {
+        let brief: Brief = serde_json::from_value(json!({
+            "building_type": "apartment", "storeys": 5, "units": 10, "shop_count": 2,
+            "site": site.map(|[width, depth]| json!({ "width": width, "depth": depth })),
+            "parts": [], "furnished": false, "language": "tr",
+        }))
+        .unwrap();
+        let (empty, cancel) = (house.snapshot(), Cancel::new());
+        from_brief(&house.registry, &empty, &brief, "tr", 1, &cancel, None).unwrap()
+    };
+    // Four storeys with dwellings: rather three on each than two.
+    let more = design(None);
+    assert_eq!(more.design.unwrap().metrics.units, 12);
+    assert!(
+        more.answer.starts_with("10 daire istendi, 12 daire oldu"),
+        "{}",
+        more.answer
+    );
+    let fewer = design(Some([24.0, 30.0]));
+    assert_eq!(fewer.design.unwrap().metrics.units, 8);
+    assert!(
+        fewer.answer.starts_with("10 daire istendi, 8 daire sığdı"),
+        "{}",
+        fewer.answer
+    );
 }

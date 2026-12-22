@@ -1656,6 +1656,12 @@ fn flats_on_the_ground_storey_become_shops_by_a_sentence() {
         assert!(all.contains(said), "{text}: {all}");
         assert!(done.proposal.is_some(), "{text}: {}", done.answer);
     }
+    // A shop is not counted as a dwelling.
+    let mut talk = Talk::new(block());
+    talk.say("daire 1'i dükkan yap").unwrap();
+    let said = talk.say("kaç daire var").unwrap().answer;
+    assert!(said.contains("Daire sayısı: 3."), "{said}");
+    assert!(said.contains("Dükkan sayısı: 1."), "{said}");
     let done = Talk::new(block())
         .say("birinci kattaki daireleri dükkan yap")
         .unwrap();
@@ -1796,6 +1802,10 @@ fn what_stands_beside_the_house_is_read() {
                     "sınır duvarını sil",
                     "change_outbuilding {outbuilding: Sınır duvarı, remove: true}",
                 ),
+                (
+                    "arsanın çevresine bahçe duvarı yap",
+                    "add_outbuilding {kind: boundary_wall}",
+                ),
             ],
         ),
         (
@@ -1885,6 +1895,50 @@ fn the_front_garden_is_where_the_street_is() {
         talk.say("ön bahçeye bahçe duvarı ör").unwrap();
         let wanted = format!("side: {side}");
         assert!(talk.calls.contains(&wanted), "{text}: {}", talk.calls);
+    }
+}
+
+#[test]
+fn a_door_leads_from_the_garage_into_the_house() {
+    let house = Box::leak(Box::new(generated("iki katlı 3 yatak odalı ev", "tr")));
+    let way = " ile garaj arasında geçiş sağlıyor";
+    let (mut with, mut without) = (0, 0);
+    for side in ["batısına", "doğusuna"] {
+        let mut talk = Talk::new(house);
+        let built = talk.say(&format!("Evin {side} bir garaj ekle")).unwrap();
+        assert!(built.proposal.is_some(), "{}", built.answer);
+        let asked = talk.say("Garajdan eve kapı aç").unwrap().answer;
+        let Some(line) = built.answer.lines().find(|l| l.contains(way)) else {
+            without += 1;
+            assert!(asked.contains("Bu kapıya yer yok"), "{asked}");
+            continue;
+        };
+        with += 1;
+        assert!(asked.contains("zaten"), "{asked}");
+        let door = line.trim_start_matches("- ").split(',').next().unwrap();
+        talk.say(&format!("{door} kapısını sil")).unwrap();
+        let again = talk.say("add a door from the garage to the house").unwrap();
+        assert!(talk.calls.contains("change_outbuilding"), "{}", talk.calls);
+        assert!(again.answer.contains("into the garage"), "{}", again.answer);
+    }
+    assert_eq!((with, without), (1, 1));
+}
+
+#[test]
+fn a_storey_on_top_leaves_no_word_unread() {
+    for (text, not) in [
+        ("Üste bir kat daha ekle", "Anlaşılmayan"),
+        ("en üste bir kat ekle", "Anlaşılmayan"),
+        ("add another floor on top", "Not understood"),
+    ] {
+        let mut talk = Talk::new(plain_house());
+        let done = talk.say(text).unwrap();
+        assert!(
+            talk.calls.starts_with("add_storey"),
+            "{text}: {}",
+            talk.calls
+        );
+        assert!(!done.answer.contains(not), "{text}: {}", done.answer);
     }
 }
 

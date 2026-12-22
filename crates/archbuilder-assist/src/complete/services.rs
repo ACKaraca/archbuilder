@@ -1588,7 +1588,8 @@ fn by_facade(level: &Level, room: &Area, obstacles: &Obstacles) -> Option<Spot> 
             .map(|p| dist(s.at, *p))
             .fold(f64::INFINITY, f64::min)
     };
-    [1.0, 0.6]
+    // A little more than a radiator is wide leaves room for its pipes beside it.
+    [1.4, 1.0, 0.6]
         .into_iter()
         .find_map(|width| {
             route::wall_spots(level, room, obstacles, 0.16, width)

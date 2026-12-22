@@ -16,7 +16,7 @@ pub const PARTITION: Mm = 100;
 /// The distance kept between an opening and a corner or a wall that ends there.
 const CORNER: Mm = 60;
 /// The distance kept between two openings.
-const BETWEEN: Mm = 50;
+pub(crate) const BETWEEN: Mm = 50;
 
 /// The kind of a wall. The order is the order of precedence at crossings.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize)]
@@ -284,7 +284,7 @@ pub fn free_intervals(walls: &[WallRun], wall: usize) -> Vec<(Mm, Mm)> {
     subtract((lo + CORNER, hi - CORNER), &blocked)
 }
 
-fn subtract(whole: (Mm, Mm), sorted: &[(Mm, Mm)]) -> Vec<(Mm, Mm)> {
+pub(crate) fn subtract(whole: (Mm, Mm), sorted: &[(Mm, Mm)]) -> Vec<(Mm, Mm)> {
     let mut free = Vec::new();
     let mut at = whole.0;
     for &(a, b) in sorted {

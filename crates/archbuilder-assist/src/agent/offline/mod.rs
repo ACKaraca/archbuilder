@@ -21,7 +21,7 @@ use arc_doc::Snapshot;
 use archbuilder_model::{room, spatial, types};
 use serde_json::{Value, json};
 
-use super::design::from_brief;
+use super::design::{Design, from_brief};
 use super::history::{History, Undone, any_in};
 use super::policy::Known;
 use super::tools::Citation;
@@ -283,10 +283,10 @@ fn design_again(
             return Ok(None);
         };
         if let Some(answer) = own_changes(turkish, &conversation.history, steps) {
-            return Ok(Some(Outcome {
-                answer,
-                ..Outcome::empty()
-            }));
+            // The open proposal stays open.
+            let (known, most) = (Known::default(), Budget::default().objects);
+            let tools = toolbox(registry, task, task.earlier, most, known, cancel)?;
+            return Ok(Some(finish(tools, answer, &mut |_| {})));
         }
         let Ok((_, base)) = conversation.history.clone().back(steps) else {
             return Ok(None);
@@ -309,10 +309,45 @@ fn design_again(
     )?;
     conversation.offline = Memory::default();
     Ok(Some(Outcome {
-        answer,
+        answer: format!("{answer}\n{}", made.answer).trim().to_owned(),
         undone,
         ..made
     }))
+}
+
+/// What of the numbers in the request the design does not have, one line each: "10 dwellings were
+/// asked for, there are 8".
+pub(super) fn differences(turkish: bool, design: &Design) -> Vec<String> {
+    let asked = &design.asked;
+    let lines = design.findings.iter().filter_map(|f| {
+        let less = f.value < f.limit;
+        let message = match f.rule.as_str() {
+            "brief.units" if less => Message {
+                message_id: "ab-assist-say-fewer-units",
+            },
+            "brief.units" => Message {
+                message_id: "ab-assist-say-more-units",
+            },
+            "brief.shops" if asked.shop_count.is_none() => Message {
+                message_id: "ab-assist-say-no-shops",
+            },
+            "brief.shops" => Message {
+                message_id: "ab-assist-say-other-shops",
+            },
+            "brief.storeys" if asked.storeys.is_some() => Message {
+                message_id: "ab-assist-say-other-storeys",
+            },
+            "brief.gross_area" => Message {
+                message_id: "ab-assist-say-other-area",
+            },
+            _ => return None,
+        };
+        let shown = |v: f64| number(v.round(), turkish);
+        let (value, limit) = (shown(f.value), shown(f.limit));
+        let args = [("value", value.as_str()), ("limit", limit.as_str())];
+        Some(say(turkish, &message, &args))
+    });
+    lines.collect()
 }
 
 /// What the person changed since the last `steps` applied proposals, as the reason why they stay.

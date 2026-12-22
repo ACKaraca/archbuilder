@@ -139,7 +139,7 @@ pub(crate) fn shape(snapshot: &Snapshot) -> Vec<String> {
 }
 
 /// The plan view of a storey that is neither a part of another view nor a site plan.
-fn plan_of(snapshot: &Snapshot, storey: ObjectId) -> Option<ObjectId> {
+pub(super) fn plan_of(snapshot: &Snapshot, storey: ObjectId) -> Option<ObjectId> {
     view::of_storey(snapshot, storey)
         .iter()
         .find(|v| {
