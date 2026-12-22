@@ -39,6 +39,7 @@ pub const TYPED_WORDS: &[&str] = &[
     "hide",
     "isolate",
     "unhide",
+    "reveal",
     "createsimilar",
     "matchtype",
     "edittype",
@@ -1451,6 +1452,17 @@ pub fn command_tabs() -> Vec<CommandTab> {
                             "reveal",
                             ButtonSize::Small,
                         ),
+                        icon_button(
+                            Message {
+                                message_id: "ab-tool-reveal",
+                            },
+                            Some(Message {
+                                message_id: "ab-tool-reveal-hint",
+                            }),
+                            "reveal",
+                            "reveal-hidden",
+                            ButtonSize::Small,
+                        ),
                     ],
                 ),
             ],
@@ -2612,6 +2624,7 @@ pub fn icons() -> Vec<(String, String)> {
         "zoom-extents",
         "view-3d-new",
         "view-graphics",
+        "reveal-hidden",
         "revision-new",
         "revision-cloud",
         "revision-issue",

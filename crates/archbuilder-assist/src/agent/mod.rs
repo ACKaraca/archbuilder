@@ -28,7 +28,9 @@ use design::Design;
 use policy::Known;
 use tools::{Citation, MAX_ANSWER, Toolbox, problems};
 use work::Workspace;
-pub use work::{Applied, ApplyOptions, Call, Proposal, Reach, Touched, apply, review_set};
+pub use work::{
+    Applied, ApplyOptions, Applying, Call, Proposal, Reach, Touched, apply, review_set,
+};
 
 /// The instructions of the assistant.
 const PROMPT: &str = include_str!("prompt.md");
