@@ -802,7 +802,10 @@ fn set(ctx: &mut Context<'_>, p: SetAnnotation) -> Result<()> {
         return Err(Error::new(codes::REVISION_ISSUED));
     }
     if let Some([dx, dy]) = p.shift {
-        if matches!(a.kind, Kind::Dimension | Kind::Text | Kind::Tag) {
+        if matches!(
+            a.kind,
+            Kind::Dimension | Kind::Text | Kind::Tag | Kind::SpotElevation
+        ) {
             return Err(Error::new(codes::KIND_MISMATCH));
         }
         for anchor in &mut a.anchors {

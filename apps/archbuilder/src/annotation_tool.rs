@@ -15,7 +15,7 @@ use arc_base::{Error, ObjectId, Result};
 use arc_command::Invocation;
 use arc_command::prompt::{Feedback, Point, PointEntry, PromptInput, PromptSession};
 use arc_doc::Snapshot;
-use archbuilder_commands::annotation::{DIMENSION, SET, TAG, TEXT, WALL_DIMENSION};
+use archbuilder_commands::annotation::{DIMENSION, SET, SPOT, TAG, TEXT, WALL_DIMENSION};
 use archbuilder_model::annotation::{self as model, Anchor, Annotation, Kind, Role};
 use archbuilder_model::spatial;
 use archbuilder_model::types::{DOOR, GRID, WALL, WINDOW};
@@ -37,6 +37,8 @@ pub enum Mode {
     Tag,
     /// A text note at a clicked point.
     Text,
+    /// The elevation of a point of a section or elevation.
+    SpotElevation,
 }
 
 /// What the pointer is on: the element, the anchor a click would take and the outline to
@@ -95,7 +97,7 @@ pub fn hover(
             Mode::Dimension => matches!(key.as_str(), WALL | DOOR | WINDOW | GRID),
             Mode::WallDimension => key == WALL,
             Mode::Tag => matches!(key.as_str(), DOOR | WINDOW),
-            Mode::Text => false,
+            Mode::Text | Mode::SpotElevation => false,
         };
         if !accepted {
             continue;
@@ -161,9 +163,66 @@ pub fn hover(
     })
 }
 
+/// What `mode` would take at `at` (along the view and up) of the section or elevation `view`: a
+/// tag the element there, a dimension or spot elevation a level, sill, head or free point.
+#[must_use]
+pub fn side_hover(
+    snapshot: &Snapshot,
+    view: ObjectId,
+    mode: Mode,
+    at: [f64; 2],
+    aperture: f64,
+) -> Option<Hit> {
+    match mode {
+        Mode::Tag => {
+            let element = model::side_element(snapshot, view, at)?;
+            let (low, high) = model::side_extent(snapshot, view, element)?;
+            Some(Hit {
+                element: Some(element),
+                anchor: Anchor::free(at),
+                outline: vec![low, [high[0], low[1]], high, [low[0], high[1]], low],
+            })
+        }
+        Mode::Dimension | Mode::SpotElevation => {
+            let anchor = model::side_snap(snapshot, view, at, aperture);
+            // A snapped height is shown as a short level line.
+            let outline = anchor.object.map_or_else(Vec::new, |_| {
+                let (u, z, reach) = (anchor.at[0], anchor.at[1], aperture * 4.0);
+                vec![[u - reach, z], [u + reach, z]]
+            });
+            Some(Hit {
+                element: None,
+                anchor,
+                outline,
+            })
+        }
+        Mode::WallDimension | Mode::Text => None,
+    }
+}
+
+/// [`placement`] for a section or elevation, where a dimension measures a height or a width and
+/// never the slant between its points.
+#[must_use]
+pub fn side_placement(a: [f64; 2], b: [f64; 2], through: [f64; 2]) -> (&'static str, f64, f64) {
+    let v = [
+        through[0] - f64::midpoint(a[0], b[0]),
+        through[1] - f64::midpoint(a[1], b[1]),
+    ];
+    let height = (b[1] - a[1]).abs() > 1.0e-6;
+    let width = (b[0] - a[0]).abs() > 1.0e-6;
+    if height && (!width || v[0].abs() >= v[1].abs()) {
+        ("linear", std::f64::consts::FRAC_PI_2, a[0] - through[0])
+    } else {
+        ("linear", 0.0, through[1] - a[1])
+    }
+}
+
 /// The `anchors` entry of a command's parameters for `anchor`.
 fn param(anchor: &Anchor) -> Value {
     match anchor.object {
+        Some(object) if anchor.role.is_side() => {
+            json!({"role": anchor.role.name(), "object": object.to_string(), "at": anchor.at})
+        }
         Some(object) if anchor.role != Role::Free => {
             json!({"role": anchor.role.name(), "object": object.to_string()})
         }
@@ -212,7 +271,17 @@ pub struct Rubber {
 /// (the style and offset are those of [`placement`]).
 #[must_use]
 pub fn rubber(a: [f64; 2], b: [f64; 2], through: [f64; 2]) -> Rubber {
-    let (style, rotation, offset) = placement(a, b, through);
+    rubber_of(a, b, placement(a, b, through))
+}
+
+/// The rubber band of a dimension between `a` and `b` placed as [`placement`] or
+/// [`side_placement`] says.
+#[must_use]
+pub fn rubber_of(
+    a: [f64; 2],
+    b: [f64; 2],
+    (style, rotation, offset): (&'static str, f64, f64),
+) -> Rubber {
     let d = [b[0] - a[0], b[1] - a[1]];
     let l = d[0].hypot(d[1]).max(1.0e-9);
     let u = if style == "aligned" {
@@ -328,7 +397,33 @@ impl AnnotationTool {
         if self.awaiting_text() {
             return None;
         }
-        hover(snapshot, self.mode?, at, aperture, pixels_per_unit)
+        self.hit(snapshot, self.mode?, at, aperture, pixels_per_unit)
+    }
+
+    /// The view the next command goes to (`None`: the view the application shows).
+    pub fn set_view(&mut self, view: Option<ObjectId>) {
+        self.view = view;
+    }
+
+    /// The view of the tool when it is a section or elevation.
+    #[must_use]
+    pub fn side_view(&self, snapshot: &Snapshot) -> Option<ObjectId> {
+        self.view
+            .filter(|v| archbuilder_model::model_view::is_model_view(snapshot, *v))
+    }
+
+    fn hit(
+        &self,
+        snapshot: &Snapshot,
+        mode: Mode,
+        at: [f64; 2],
+        aperture: f64,
+        pixels_per_unit: Option<f64>,
+    ) -> Option<Hit> {
+        match self.side_view(snapshot) {
+            Some(view) => side_hover(snapshot, view, mode, at, aperture),
+            None => hover(snapshot, mode, at, aperture, pixels_per_unit),
+        }
     }
 
     /// The dimension a third click at `through` would place, for the rubber band: the anchors'
@@ -372,7 +467,7 @@ impl AnnotationTool {
             return Ok(None);
         };
         let snapshot = env.document.snapshot();
-        let hit = hover(&snapshot, mode, at, aperture, pixels_per_unit);
+        let hit = self.hit(&snapshot, mode, at, aperture, pixels_per_unit);
         match mode {
             Mode::Text => {
                 if self.note_at.is_none() {
@@ -390,6 +485,11 @@ impl AnnotationTool {
                     (WALL_DIMENSION, "wall")
                 };
                 self.run(env, run, command, json!({ key: element.to_string() }))
+                    .map(Some)
+            }
+            Mode::SpotElevation => {
+                let anchor = hit.map_or_else(|| Anchor::free(at), |h| h.anchor);
+                self.run(env, run, SPOT, json!({"point": param(&anchor)}))
                     .map(Some)
             }
             Mode::Dimension => {
@@ -412,7 +512,10 @@ impl AnnotationTool {
         through: [f64; 2],
     ) -> Result<Option<Value>> {
         let [a, b] = [self.anchors[0], self.anchors[1]];
-        let (style, rotation, offset) = placement(a.at, b.at, through);
+        let (style, rotation, offset) = match self.side_view(&env.document.snapshot()) {
+            Some(_) => side_placement(a.at, b.at, through),
+            None => placement(a.at, b.at, through),
+        };
         let made = self.run(
             env,
             run,
@@ -629,6 +732,7 @@ pub fn dragged(
                 anchor.at = [anchor.at[0] + delta[0], anchor.at[1] + delta[1]];
             }
         }
+        Kind::SpotElevation => return None,
         Kind::Text | Kind::Tag => {
             let p = a.position.unwrap_or_default();
             a.position = Some([p[0] + delta[0], p[1] + delta[1]]);
@@ -650,6 +754,8 @@ pub fn drag_params(
     Some(match a.kind {
         Kind::Dimension => json!({"annotation": id.to_string(), "offset": a.offset}),
         Kind::Text | Kind::Tag => json!({"annotation": id.to_string(), "position": a.position}),
+        // Not dragged: `dragged` has returned nothing.
+        Kind::SpotElevation => return None,
         // A detail item moves as a whole.
         Kind::Line
         | Kind::Region

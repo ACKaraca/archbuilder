@@ -1728,6 +1728,17 @@ pub fn command_tabs() -> Vec<CommandTab> {
                             "tag-all",
                             ButtonSize::Small,
                         ),
+                        icon_button(
+                            Message {
+                                message_id: "ab-tool-spot-elevation",
+                            },
+                            Some(Message {
+                                message_id: "ab-tool-spot-elevation-hint",
+                            }),
+                            archbuilder_commands::annotation::SPOT,
+                            "spot-elevation",
+                            ButtonSize::Small,
+                        ),
                     ],
                 ),
             ],
@@ -2627,6 +2638,7 @@ pub fn icons() -> Vec<(String, String)> {
         "text-note",
         "tag",
         "tag-all",
+        "spot-elevation",
         "edit-family",
         "new",
         "open",

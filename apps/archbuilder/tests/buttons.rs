@@ -229,3 +229,26 @@ fn sizing_with_no_flow_says_why_and_what_to_do() {
         ui.labels()
     );
 }
+
+#[test]
+fn in_a_section_the_spot_elevation_button_takes_a_click_on_the_drawing() {
+    let mut ui = Ui::new("section-spot");
+    ui.draw_walls();
+    ui.invoke(
+        "archbuilder.view.create_section",
+        json!({"start": [0.0, -3.0], "end": [6.0, -3.0]}),
+    );
+    let tab = ui.app.active().unwrap();
+    let snapshot = ui.app.tab(tab).unwrap().document().snapshot();
+    let view = spatial::objects(&snapshot, archbuilder_model::types::MODEL_VIEW)[0].id;
+    ui.invoke(ui::OPEN_VIEW, json!({"view": view.to_string()}));
+    ui.frame(Vec::new(), Vec::new());
+    ui.line("archbuilder.annotation.spot_elevation");
+    ui.click_viewport();
+    assert_eq!(
+        ui.count(archbuilder_model::types::ANNOTATION),
+        1,
+        "{}",
+        ui.labels()
+    );
+}

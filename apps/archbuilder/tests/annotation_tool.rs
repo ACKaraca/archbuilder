@@ -544,3 +544,34 @@ fn the_grid_edits_of_an_annotation_are_annotation_set_calls() {
     assert_eq!(a.text.as_deref(), Some("{} net"));
     assert!(archbuilder::properties::annotation_edits(&edit("kind", json!(1))).is_empty());
 }
+
+#[test]
+fn in_a_section_the_tools_take_levels_tags_and_heights() {
+    let mut rig = Rig::new();
+    rig.invoke(
+        "archbuilder.view.create_section",
+        json!({"start": [0.0, -3.0], "end": [10.0, -3.0]}),
+    );
+    let view = spatial::objects(&rig.snapshot(), archbuilder_model::types::MODEL_VIEW)[0].id;
+    let (low, high) = model::side_extent(&rig.snapshot(), view, rig.door).unwrap();
+    let middle = f64::midpoint(low[0], high[0]);
+    // The level to the head of the door, placed to the left: a height.
+    rig.tool.begin(Mode::Dimension, Some(view));
+    assert!(rig.click([0.5, low[1]]).is_none());
+    assert!(rig.click([middle, high[1]]).is_none());
+    assert!(rig.click([-1.0, 1.0]).is_some());
+    rig.tool.begin(Mode::Tag, Some(view));
+    assert!(rig.click([middle, 1.0]).is_some());
+    rig.tool.begin(Mode::SpotElevation, Some(view));
+    assert!(rig.click([middle, high[1]]).is_some());
+    let entries = model::of_view(&rig.snapshot(), view);
+    assert_eq!(entries.len(), 3);
+    let height = entries
+        .iter()
+        .find(|e| e.annotation.kind == Kind::Dimension)
+        .unwrap();
+    let roles: Vec<Role> = height.annotation.anchors.iter().map(|a| a.role).collect();
+    assert_eq!(roles, [Role::Level, Role::Head]);
+    let measured = model::measured(&rig.snapshot(), &height.annotation);
+    assert!((measured[0] - high[1]).abs() < 1e-6, "{measured:?}");
+}
