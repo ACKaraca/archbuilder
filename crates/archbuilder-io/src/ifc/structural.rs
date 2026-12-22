@@ -9,15 +9,20 @@ use arc_io_ifc::write::{
     Body, Element, ElementKind, ElementType, Placement, Profile, ProfileShape, Quantity,
     QuantitySet, QuantityValue, derived_id, role,
 };
+use archbuilder_model::foundation::{Foundation, FoundationKind};
 use archbuilder_model::profile::{Section, Shape};
 use archbuilder_model::structural::{self, Beam, BeamUsage};
-use archbuilder_model::types::COLUMN;
+use archbuilder_model::types::{COLUMN, FOUNDATION};
 
-use super::{Mapper, name_of, profile, psets};
+use super::{Mapper, WORLD, brep, name_of, profile, psets};
 use crate::error::reasons;
 
 /// The role of the type of a section in [`derived_id`]; the index is the kind of its occurrences.
 const SECTION_TYPE: u32 = role::CALLER_FIRST + 16;
+
+/// The role of a pile of a cap in [`derived_id`].
+const PILE: u32 = role::CALLER_FIRST + 17;
+const FOOTING_SET: &str = "Qto_FootingBaseQuantities";
 
 /// The section as a profile of the exchange format.
 fn shape(s: &Section) -> ProfileShape {
@@ -62,8 +67,70 @@ impl Mapper<'_> {
                 if self.cancel.is_cancelled() {
                     return;
                 }
-                self.member(key, &object, storey, level);
+                if key == FOUNDATION {
+                    self.footing(&object, storey, level);
+                } else {
+                    self.member(key, &object, storey, level);
+                }
             }
+        }
+    }
+
+    /// A foundation as an `IfcFooting`, a raft as an `IfcSlab` of type `BASESLAB`, a pile and the
+    /// piles of a cap as `IfcPile`.
+    fn footing(&mut self, object: &Object, storey: ObjectId, level: f64) {
+        let parts =
+            Foundation::from_values(&object.values).zip(structural::body(self.snapshot, object));
+        let Some((d, body)) = parts else {
+            return self.lose(reasons::NOT_EXPORTED, "IFCFOOTING", object);
+        };
+        let (kind, predefined, set) = match d.kind {
+            FoundationKind::Isolated => (ElementKind::Footing, "PAD_FOOTING", FOOTING_SET),
+            FoundationKind::Strip => (ElementKind::Footing, "STRIP_FOOTING", FOOTING_SET),
+            FoundationKind::PileCap => (ElementKind::Footing, "PILE_CAP", FOOTING_SET),
+            FoundationKind::Raft => (ElementKind::Slab, "BASESLAB", "Qto_SlabBaseQuantities"),
+            FoundationKind::Pile => (ElementKind::Pile, "BORED", "Qto_PileBaseQuantities"),
+        };
+        // A cap is its own element and each of its piles another.
+        let own = if d.kind == FoundationKind::PileCap {
+            1
+        } else {
+            body.solids.len()
+        };
+        let (cap, piles) = body.solids.split_at(own.min(body.solids.len()));
+        let Some(solid) = brep(cap, &WORLD, level) else {
+            return self.lose(reasons::BODY_NOT_EXPORTED, "IFCFOOTING", object);
+        };
+        let id = object.id.as_u128();
+        let mut element = Element::new(id, kind, &name_of(object), storey.as_u128());
+        element.predefined_type = Some(predefined.to_owned());
+        element.body = Some(solid);
+        let volume = if d.kind == FoundationKind::PileCap {
+            body.area * d.thickness
+        } else {
+            body.volume
+        };
+        element.quantity_sets.push(QuantitySet::new(
+            set,
+            vec![Quantity::new("NetVolume", QuantityValue::Volume(volume))],
+        ));
+        self.elements.push(element);
+        self.exported += 1;
+        for (k, pile) in piles.iter().enumerate() {
+            let Some(solid) = brep([pile], &WORLD, level) else {
+                return self.lose(reasons::BODY_NOT_EXPORTED, "IFCPILE", object);
+            };
+            let index = u32::try_from(k).unwrap_or(0);
+            let mut element = Element::new(
+                derived_id(id, PILE, index),
+                ElementKind::Pile,
+                &format!("{} {}", name_of(object), k + 1),
+                storey.as_u128(),
+            );
+            element.predefined_type = Some("BORED".to_owned());
+            element.body = Some(solid);
+            self.elements.push(element);
+            self.exported += 1;
         }
     }
 

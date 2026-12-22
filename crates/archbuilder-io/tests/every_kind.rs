@@ -158,6 +158,7 @@ fn a_document_with_every_element_kind_exports_and_validates() {
         json!({"center": [-8.0, 3.0]}),
     );
     r("archbuilder.column.create", json!({"at": [30.0, 3.0]}));
+    r("archbuilder.pile_cap.create", json!({"at": [36.0, 3.0]}));
     r(
         "archbuilder.beam.create",
         json!({"start": [30.0, 3.0], "end": [34.0, 3.0]}),
@@ -467,6 +468,8 @@ fn a_document_with_every_element_kind_exports_and_validates() {
     assert!(text.contains(".ELEVATOR."));
     assert!(text.contains("IFCCOLUMN(") && text.contains("IFCBEAM("));
     assert!(text.contains("IFCRECTANGLEPROFILEDEF("));
+    assert_eq!(count("IFCFOOTING"), 1);
+    assert_eq!(count("IFCPILE"), 4);
     // The gutter and the pipe run.
     assert_eq!(count("IFCPIPESEGMENT"), 2);
     assert!(text.contains(".GUTTER."));

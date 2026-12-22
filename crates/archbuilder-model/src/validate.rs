@@ -1370,6 +1370,7 @@ fn pin_free(key: &str) -> &'static [usize] {
         types::ELEVATOR => &[types::elevator::NAME, types::elevator::PINNED],
         types::COLUMN => &[types::column::NAME, types::column::PINNED],
         types::BEAM => &[types::beam::NAME, types::beam::PINNED],
+        types::FOUNDATION => &[types::foundation::NAME, types::foundation::PINNED],
         types::RUN => &[types::run::NAME, types::run::PINNED],
         types::SEPARATION => &[types::separation::NAME, types::separation::PINNED],
         types::AREA => &[types::area::NAME, types::area::PINNED],

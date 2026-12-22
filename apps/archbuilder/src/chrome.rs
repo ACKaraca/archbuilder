@@ -711,6 +711,90 @@ pub fn command_tabs() -> Vec<CommandTab> {
                         ),
                     ],
                 ),
+                group(
+                    Message {
+                        message_id: "ab-group-foundations",
+                    },
+                    vec![
+                        icon_button(
+                            Message {
+                                message_id: "ab-tool-footing",
+                            },
+                            Some(Message {
+                                message_id: "ab-tool-footing-hint",
+                            }),
+                            archbuilder_commands::foundation::FOOTING_CREATE,
+                            "footing",
+                            ButtonSize::Large,
+                        ),
+                        icon_button(
+                            Message {
+                                message_id: "ab-tool-footing-columns",
+                            },
+                            Some(Message {
+                                message_id: "ab-tool-footing-columns-hint",
+                            }),
+                            archbuilder_commands::foundation::FOOTING_UNDER_COLUMNS,
+                            "footing",
+                            ButtonSize::Small,
+                        ),
+                        icon_button(
+                            Message {
+                                message_id: "ab-tool-footing-strip",
+                            },
+                            Some(Message {
+                                message_id: "ab-tool-footing-strip-hint",
+                            }),
+                            archbuilder_commands::foundation::FOOTING_STRIP,
+                            "footing-strip",
+                            ButtonSize::Small,
+                        ),
+                        icon_button(
+                            Message {
+                                message_id: "ab-tool-footing-walls",
+                            },
+                            Some(Message {
+                                message_id: "ab-tool-footing-walls-hint",
+                            }),
+                            archbuilder_commands::foundation::FOOTING_UNDER_WALLS,
+                            "footing-strip",
+                            ButtonSize::Small,
+                        ),
+                        icon_button(
+                            Message {
+                                message_id: "ab-tool-raft",
+                            },
+                            Some(Message {
+                                message_id: "ab-tool-raft-hint",
+                            }),
+                            archbuilder_commands::foundation::RAFT_CREATE,
+                            "raft",
+                            ButtonSize::Small,
+                        ),
+                        icon_button(
+                            Message {
+                                message_id: "ab-tool-pile",
+                            },
+                            Some(Message {
+                                message_id: "ab-tool-pile-hint",
+                            }),
+                            archbuilder_commands::foundation::PILE_CREATE,
+                            "pile",
+                            ButtonSize::Small,
+                        ),
+                        icon_button(
+                            Message {
+                                message_id: "ab-tool-pile-cap",
+                            },
+                            Some(Message {
+                                message_id: "ab-tool-pile-cap-hint",
+                            }),
+                            archbuilder_commands::foundation::PILE_CAP_CREATE,
+                            "pile-cap",
+                            ButtonSize::Small,
+                        ),
+                    ],
+                ),
             ],
             context: None,
         },
@@ -2036,6 +2120,11 @@ pub fn icons() -> Vec<(String, String)> {
         };
     }
     icons![
+        "footing",
+        "footing-strip",
+        "raft",
+        "pile",
+        "pile-cap",
         "column",
         "column-grid",
         "column-top",

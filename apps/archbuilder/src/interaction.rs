@@ -93,7 +93,11 @@ const PROMPTED: [&str; 14] = [
 ];
 
 /// The commands whose button starts a tool that asks again after each element it made.
-const REPEATED: [&str; 9] = [
+const REPEATED: [&str; 13] = [
+    archbuilder_commands::foundation::FOOTING_CREATE,
+    archbuilder_commands::foundation::FOOTING_STRIP,
+    archbuilder_commands::foundation::PILE_CREATE,
+    archbuilder_commands::foundation::PILE_CAP_CREATE,
     archbuilder_commands::structural::COLUMN_CREATE,
     archbuilder_commands::structural::BEAM_CREATE,
     archbuilder_commands::structural::BRACE_CREATE,

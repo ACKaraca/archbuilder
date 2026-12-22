@@ -1826,6 +1826,12 @@ const KINDS: &[(&str, Message)] = &[
         },
     ),
     (
+        types::FOUNDATION,
+        Message {
+            message_id: "ab-kind-foundation",
+        },
+    ),
+    (
         types::SEPARATION,
         Message {
             message_id: "ab-kind-separation",
@@ -2440,6 +2446,84 @@ const CIRC_LABELS: [(&str, Message); 26] = [
 
 /// The names of the fields and choices of structural elements.
 const STRUCTURE_LABELS: &[(&str, Message)] = &[
+    (
+        "under_column",
+        Message {
+            message_id: "ab-prop-struct-under-column",
+        },
+    ),
+    (
+        "under_wall",
+        Message {
+            message_id: "ab-prop-struct-under-wall",
+        },
+    ),
+    (
+        "path",
+        Message {
+            message_id: "ab-prop-struct-path",
+        },
+    ),
+    (
+        "piles_x",
+        Message {
+            message_id: "ab-prop-struct-piles-x",
+        },
+    ),
+    (
+        "piles_y",
+        Message {
+            message_id: "ab-prop-struct-piles-y",
+        },
+    ),
+    (
+        "pile_spacing",
+        Message {
+            message_id: "ab-prop-struct-pile-spacing",
+        },
+    ),
+    (
+        "pile_diameter",
+        Message {
+            message_id: "ab-prop-struct-pile-diameter",
+        },
+    ),
+    (
+        "pile_length",
+        Message {
+            message_id: "ab-prop-struct-pile-length",
+        },
+    ),
+    (
+        "isolated",
+        Message {
+            message_id: "ab-prop-struct-isolated",
+        },
+    ),
+    (
+        "strip",
+        Message {
+            message_id: "ab-prop-struct-strip",
+        },
+    ),
+    (
+        "raft",
+        Message {
+            message_id: "ab-prop-struct-raft",
+        },
+    ),
+    (
+        "pile_cap",
+        Message {
+            message_id: "ab-prop-struct-pile-cap",
+        },
+    ),
+    (
+        "pile",
+        Message {
+            message_id: "ab-prop-struct-pile",
+        },
+    ),
     (
         "web",
         Message {
@@ -3809,7 +3893,7 @@ fn shown(
             }
         }
         // A column or beam names its section and levels, and shows its derived measures.
-        types::COLUMN | types::BEAM => {
+        types::COLUMN | types::BEAM | types::FOUNDATION => {
             structure_rows(snapshot, object, &mut fields, &mut values, &mut read_only)
         }
         // An area shows the size and the perimeter its boundary gives.
@@ -4254,8 +4338,14 @@ fn structure_rows(
         _ => None,
     };
     for (field, value) in fields.iter_mut().zip(values.iter_mut()) {
-        if matches!(field.name.as_str(), "section" | "top_level" | "top_host") {
-            if field.name == "top_host" {
+        if matches!(
+            field.name.as_str(),
+            "section" | "top_level" | "top_host" | "under_column" | "under_wall" | "path"
+        ) {
+            if matches!(
+                field.name.as_str(),
+                "top_host" | "under_column" | "under_wall" | "path"
+            ) {
                 read_only.push(field.name.clone());
             }
             let text = Value::String(named(value).unwrap_or_default());

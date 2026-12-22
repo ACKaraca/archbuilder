@@ -155,6 +155,11 @@ impl Rig {
         );
         self.run("archbuilder.column.create", json!({"at": [24.0, 8.0]}), &[]);
         self.run(
+            "archbuilder.footing.create",
+            json!({"at": [30.0, 8.0]}),
+            &[],
+        );
+        self.run(
             "archbuilder.beam.create",
             json!({"start": [24.0, 8.0], "end": [28.0, 8.0]}),
             &[],
