@@ -156,8 +156,9 @@ in a lower building.
 
 The assistant's `check`, and the answer to every edit, walk through the building as it stands in the
 document, whoever drew it. Reported are a room that no way leads to, because it has no door or a stair
-cuts the way; a main room that is reached only through a bedroom, a bathroom or a store; a door with a
-stair in front of it; and an elevator inside a room of another use. The walk begins at the doors to the
+cuts the way; a main room that is reached only through a bedroom, a bathroom, a sauna or a
+store, or, in a dwelling entered by its hall, only from outside; a door with a stair or furniture in
+front of it; and an elevator inside a room of another use. The walk begins at the doors to the
 outside on the lowest storey and at the stairs on the others. Under a flight one can walk where it is
 2 m high or more.
 
@@ -235,6 +236,11 @@ Tags and dimensions that lost what they show through a change of the run go with
 still open can be given to the next request: its commands run again first, with the same new
 identifiers, so the next proposal holds both and stays one undo step.
 
+What was applied is taken back with the tool `undo_applied` (`agent/history`). The run puts its
+working copy to the state before and goes on from there; the document follows with its ordinary undo
+when the run ends, and only when the undo stack has nothing else on top. Changes a person made since
+are named instead.
+
 Without a model a deterministic reader takes the place of the loop (`agent/offline`). A word table for
 each language gives every word its meaning, a small grammar cuts the sentence into requests with an
 action, a target and sizes, and each request becomes calls of the same tools on the same private copy.
@@ -290,7 +296,8 @@ is sent.
   no rating. Stretcher-size elevators are not planned.
 - The structure is a preliminary scheme read from the walls (grid lines at sensible spans, columns out
   of openings, sizes by rule of thumb, `structure.*` rule values); it is not calculated. A span stays within 7.5 m where people live and 9 m elsewhere by columns
-  added along the grid lines (some free in a room or behind glazing), and above 10 storeys the inner
+  added along the grid lines (each wing of a building has its own lines; outer columns stand in the
+  facade, or just behind a mostly glazed one, and some are free in a room where no wall can take them), and above 10 storeys the inner
   walls around stairs and elevators become concrete shear walls.
 - Services are a preliminary layout read from the rooms and sanitary objects (risers, radiators or
   supply and exhaust air, devices, panels, circuits); nothing is sized, waste has no fall, what cannot be

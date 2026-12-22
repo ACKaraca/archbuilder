@@ -7,8 +7,9 @@ use archbuilder_model::{spatial, types};
 use serde_json::{Map, Value, json};
 
 use super::climbs::climbs;
+use super::outside::beside_the_house;
 use super::parse::{Clause, Measure, Named, RoomRef, StoreyRef};
-use super::say::Message;
+use super::say::{Message, told};
 use super::words::{Act, Case, Dim, Floor, Lex, Mean, Thing, Unit, plain};
 use super::{Level, Place, Step, Stop, Work, text_of};
 use crate::agent::edit::{ask, uses};
@@ -27,6 +28,8 @@ enum Subject {
     Furniture,
     Parts,
     Balcony,
+    /// Garage, terrace, pool.
+    Outside,
     Roof,
     Name,
     /// Stairs, elevators, and the columns no sentence can change yet.
@@ -139,6 +142,8 @@ fn subject(clause: &Clause, act: Act) -> Subject {
         Subject::Climbs
     } else if opening_kind(clause).is_some() || named(Named::Opening) {
         Subject::Openings
+    } else if beside_the_house(clause, act).is_some() {
+        Subject::Outside
     } else if thing(Thing::Furniture) || matches!(act, Act::Furnish | Act::Clear) {
         Subject::Furniture
     } else if act == Act::Complete || (act == Act::Add && !clause.parts.is_empty()) {
@@ -253,6 +258,8 @@ impl Work<'_, '_> {
                 &[],
             );
         }
+        let in_garage = self.in_garage(clause, act);
+        let clause = in_garage.as_ref().unwrap_or(clause);
         let what = subject(clause, act);
         if !clause.without.is_empty()
             && clause.rooms.is_empty()
@@ -311,6 +318,7 @@ impl Work<'_, '_> {
             Subject::Furniture => self.furniture(clause, act),
             Subject::Parts => self.parts(clause),
             Subject::Balcony => self.balcony(clause, act),
+            Subject::Outside => self.outbuilding(clause, act),
             Subject::Roof => self.roof(clause, act),
             Subject::Name => self.rename(clause, before),
             Subject::Climbs => self.climbs(clause, act),
@@ -506,6 +514,14 @@ impl Work<'_, '_> {
             || !named.is_empty();
         if !scoped {
             self.wide(clause)?;
+        }
+        // "it" is the one of the request before.
+        if found.len() > 1 && !all && clause.has(Lex::It) {
+            let last = |f: &ask::Found| self.memory.openings.contains(&f.id);
+            if found.iter().any(last) {
+                found.retain(last);
+                return Ok(found);
+            }
         }
         // "the window" of a wall with three windows is not one of them.
         if found.len() > 1 && !all && !picked && named.is_empty() {
@@ -1519,7 +1535,10 @@ impl Work<'_, '_> {
                     }
                     Some(m) if m.is(Unit::Degree) => return Err(Stop::Unread),
                     None => {
-                        let more = ((area * PART * 2.0).round() / 2.0).max(0.5);
+                        let most = ((area * PART * 2.0).round() / 2.0).max(0.5);
+                        let Some(more) = self.good_size(room, &input, sign(act), most)? else {
+                            continue;
+                        };
                         input.insert("add_area".into(), json!(sign(act) * more));
                         let shown = self.number(more);
                         self.assume(
@@ -1569,6 +1588,101 @@ impl Work<'_, '_> {
             }
         }
         Ok(())
+    }
+
+    /// The largest change up to `most` m² that brings no new problem and takes no furniture away.
+    /// None fits: that is said, with what would help.
+    fn good_size(
+        &mut self,
+        room: &Place,
+        input: &Map<String, Value>,
+        sign: f64,
+        most: f64,
+    ) -> Step<Option<f64>> {
+        let mut input = input.clone();
+        let before = self.run.toolbox.workspace.calls.len();
+        let (mut harm, mut refused) = (Vec::new(), None);
+        let mut size = most;
+        loop {
+            self.cancel.check().map_err(Stop::Error)?;
+            input.insert("add_area".into(), json!(sign * size));
+            let answer = self.run.toolbox.call("resize_room", &json!(input));
+            self.run.toolbox.back_to(before).map_err(Stop::Refuse)?;
+            match answer {
+                Ok(value) => {
+                    harm = self.harm(&value);
+                    if harm.is_empty() {
+                        return Ok(Some(size));
+                    }
+                }
+                Err(reason) => refused = refused.or(Some((size, reason))),
+            }
+            if size < 1.5 {
+                break;
+            }
+            size -= 0.5;
+        }
+        if harm.is_empty() {
+            if let Some((size, reason)) = refused {
+                input.insert("add_area".into(), json!(sign * size));
+                self.tell("resize_room", &json!(input), Err(reason));
+            }
+            return Ok(None);
+        }
+        let shown = self.number(size);
+        let line = self.say(
+            &Message {
+                message_id: "ab-assist-say-no-good-size",
+            },
+            &[
+                ("room", &room.label()),
+                ("size", &shown),
+                ("list", &harm.join("; ")),
+            ],
+        );
+        self.lines.push(line);
+        // An outer wall can give the room more without taking it from the others.
+        let snapshot = self.snapshot();
+        let side = ask::outer_sides(&snapshot, room.storey, room.id)
+            .first()
+            .copied();
+        if let (Some(side), Some((long, _)), true) =
+            (side, ask::room(&snapshot, room.storey, room.id), sign > 0.0)
+        {
+            let along = long[usize::from(matches!(side, "east" | "west"))];
+            let out = (most / along.max(1.0) * 10.0).ceil() / 10.0;
+            let input = json!({ "room": room.id.to_string() });
+            let line = self.offer_facade(&input, side, out);
+            self.lines.extend(line);
+        }
+        Ok(None)
+    }
+
+    /// What an edit made worse: rooms below the usual size or without a door, new warnings and
+    /// furniture that found no place.
+    fn harm(&self, value: &Value) -> Vec<String> {
+        let texts = |key: &str| value[key].as_array().into_iter().flatten();
+        let mut out: Vec<String> = texts("below_the_usual_minimum")
+            .chain(
+                texts("furniture").filter(|t| t.as_str().is_some_and(|t| t.contains("taken away"))),
+            )
+            .filter_map(Value::as_str)
+            .map(|t| told(t, self.turkish))
+            .collect();
+        let shut: Vec<&str> = texts("rooms_without_a_door_now")
+            .filter_map(Value::as_str)
+            .collect();
+        if !shut.is_empty() {
+            out.push(self.say(
+                &Message {
+                    message_id: "ab-assist-say-no-door-now",
+                },
+                &[("list", &shut.join(", "))],
+            ));
+        }
+        let warnings = texts("new_warnings").filter_map(|w| w["problem"].as_str());
+        out.extend(warnings.map(|t| told(t, self.turkish)));
+        out
     }
 
     /// Makes one room of several; `stays` is the place of the one the others go into.

@@ -27,7 +27,7 @@ mod grow;
 mod layout;
 mod openings;
 mod orphans;
-mod outbuilding;
+pub(super) mod outbuilding;
 mod outline;
 mod plan;
 mod roof;
@@ -40,6 +40,7 @@ mod swap;
 pub(super) mod uses;
 mod walls;
 
+pub(super) use furnish::standing;
 use layout::{Layout, P};
 
 /// The rooms whose change an answer lists.

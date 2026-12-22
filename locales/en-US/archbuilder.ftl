@@ -1445,6 +1445,7 @@ ab-assist-stopped-refused = The model declined the request.
 ab-assist-stopped-by-you = Stopped. Nothing was changed.
 ab-assist-applied = Applied { $count } changes as one step. Undo takes all of them back.
 ab-assist-discarded = The proposal was discarded.
+ab-assist-undone = Took back { $count } applied changes. Redo brings them back.
 ab-assist-log-failed = The assistance log could not be written.
 ab-assist-proposal = Proposal
 ab-assist-understood = Understood: { $words }
