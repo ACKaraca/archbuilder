@@ -22,6 +22,8 @@ const TYPES: &[(BuildingType, &[&str])] = &[
     (
         BuildingType::Dormitory,
         &[
+            "öğrenci yurdu",
+            "öğrenci yurt",
             "yurdu",
             "yurt",
             "dormitor",
@@ -36,8 +38,12 @@ const TYPES: &[(BuildingType, &[&str])] = &[
         &[
             "klinik",
             "clinic",
+            "sağlık merkez",
+            "sağlık ocağı",
             "sağlık",
+            "health cent",
             "health",
+            "medical cent",
             "poliklinik",
             "medical",
             "hastane",
@@ -222,7 +228,10 @@ const FILLERS: &[&str] = &[
     "one",
     "roof",
     "çatı",
-    "is",
+    "centre",
+    "center",
+    "merkez",
+    "merkezi",
 ];
 
 /// What a number counts.
@@ -1000,6 +1009,24 @@ mod tests {
         assert_eq!(r.ignored, ["0 storeys", "purple", "3 helipads"]);
         let r = read("asdf qwerty", "en");
         assert_eq!((r.understood.len(), r.ignored.len()), (0, 1));
+        // The names the panel gives the kinds.
+        for text in [
+            "Apartment building",
+            "Housing estate",
+            "Office building",
+            "Health centre",
+            "Public building",
+            "Student residence",
+            "Konut sitesi",
+            "Ofis binası",
+            "Sağlık merkezi",
+            "Kamu binası",
+            "Öğrenci yurdu",
+        ] {
+            let r = read(text, "tr");
+            assert_eq!(r.ignored, Vec::<String>::new(), "{text}");
+            assert_eq!(r.understood.len(), 1, "{text}");
+        }
         // A clinic is not designed after its beds.
         assert_eq!(read("clinic with 20 beds", "en").ignored, ["20 beds"]);
     }

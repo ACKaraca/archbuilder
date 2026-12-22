@@ -1295,6 +1295,7 @@ ab-assist-no-model = Bağlı bir model yok. Tasarla sekmesinde model olmadan da 
 ab-assist-connect = Model bağla
 ab-assist-only-selection = Yalnızca seçili öğeleri değiştir
 ab-assist-working = Çalışıyor…
+ab-assist-finishing = Bina denetleniyor…
 ab-assist-steps = Adım { $done } / { $all }
 ab-assist-tokens = { $count } belirteç
 ab-assist-you = Siz

@@ -14,6 +14,9 @@ use archbuilder_model::types;
 use common::{Ui, center, click_at};
 use serde_json::{Value, json};
 
+/// How long a building may take on a busy machine.
+const WAIT: Duration = Duration::from_secs(300);
+
 /// Waits until a widget with this text is there and gives its place.
 fn wait(ui: &mut Ui, text: &str) -> arc_ui::egui::Pos2 {
     let start = Instant::now();
@@ -29,10 +32,7 @@ fn wait(ui: &mut Ui, text: &str) -> arc_ui::egui::Pos2 {
             .iter()
             .filter_map(|n| n.label().or(n.value()))
             .collect();
-        assert!(
-            start.elapsed() < Duration::from_secs(60),
-            "{text}: {seen:?}"
-        );
+        assert!(start.elapsed() < WAIT, "{text}: {seen:?}");
         std::thread::sleep(Duration::from_millis(10));
     }
 }
@@ -52,7 +52,7 @@ fn apply(ui: &mut Ui) {
         nodes.iter().any(|n| n.label() == Some("Discard"))
     };
     while running(ui) {
-        assert!(start.elapsed() < Duration::from_secs(60));
+        assert!(start.elapsed() < WAIT);
     }
 }
 

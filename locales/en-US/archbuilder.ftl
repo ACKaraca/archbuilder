@@ -1320,6 +1320,7 @@ ab-assist-no-model = No model is connected. Buildings can be designed without on
 ab-assist-connect = Connect a model
 ab-assist-only-selection = Change only the selected elements
 ab-assist-working = Working…
+ab-assist-finishing = Checking the building…
 ab-assist-steps = Step { $done } of { $all }
 ab-assist-tokens = { $count } tokens
 ab-assist-you = You

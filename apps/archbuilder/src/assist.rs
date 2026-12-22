@@ -88,6 +88,9 @@ const ONLY_SELECTION: Message = Message {
 const WORKING: Message = Message {
     message_id: "ab-assist-working",
 };
+const FINISHING: Message = Message {
+    message_id: "ab-assist-finishing",
+};
 const STEPS: Message = Message {
     message_id: "ab-assist-steps",
 };
@@ -194,6 +197,8 @@ impl Job {
         ui.horizontal_wrapped(|ui| {
             ui.spinner();
             ui.label(match self.progress {
+                // The changes are made: the document takes them in and the building is checked.
+                Some((done, all)) if done >= all => say(localize, &FINISHING, &[]),
                 Some((done, all)) => say(
                     localize,
                     &STEPS,
