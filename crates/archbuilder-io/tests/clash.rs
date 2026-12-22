@@ -174,3 +174,52 @@ fn walls_that_cross_clash_walls_apart_do_not_and_issues_round_trip_as_bcf() {
     );
     std::fs::remove_dir_all(&dir).unwrap();
 }
+
+#[test]
+fn a_requirements_file_names_the_walls_that_fail_it() {
+    let dir = std::env::temp_dir().join(format!("archbuilder-ids-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let env = Env::new(&dir);
+    env.wall([0.0, 0.0], [6.0, 0.0]);
+    let spec = |name: &str| {
+        format!(
+            r#"<?xml version="1.0" encoding="UTF-8"?>
+<ids xmlns="http://standards.buildingsmart.org/IDS" xmlns:xs="http://www.w3.org/2001/XMLSchema">
+  <info><title>Walls</title></info>
+  <specifications>
+    <specification name="{name}" ifcVersion="IFC4">
+      <applicability minOccurs="0" maxOccurs="unbounded">
+        <entity><name><simpleValue>IFCWALL</simpleValue></name></entity>
+      </applicability>
+      <requirements>
+        <attribute cardinality="required"><name><simpleValue>{name}</simpleValue></name></attribute>
+      </requirements>
+    </specification>
+  </specifications>
+</ids>"#
+        )
+    };
+    let file = dir.join("walls.ids");
+    let path = json!({"path": file.to_str().unwrap()});
+    std::fs::write(&file, spec("Name")).unwrap();
+    let passed = env
+        .run("archbuilder.model.check_ids", path.clone())
+        .unwrap();
+    assert_eq!(passed["passed"], json!(true), "{passed}");
+    std::fs::write(&file, spec("Description")).unwrap();
+    let failed = env
+        .run("archbuilder.model.check_ids", path.clone())
+        .unwrap();
+    assert_eq!(failed["passed"], json!(false), "{failed}");
+    let wall = spatial::objects(&env.document.snapshot(), types::WALL)[0].id;
+    assert_eq!(
+        failed["specifications"][0]["failures"][0]["element"],
+        json!(wall.to_string())
+    );
+    env.run("archbuilder.issue.from_ids", path.clone()).unwrap();
+    env.run("archbuilder.issue.from_ids", path.clone()).unwrap();
+    assert_eq!(env.issues(), 1);
+    std::fs::write(&file, "nonsense").unwrap();
+    assert!(env.run("archbuilder.model.check_ids", path).is_err());
+    std::fs::remove_dir_all(&dir).unwrap();
+}
