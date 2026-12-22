@@ -1480,6 +1480,28 @@ impl WallInteraction {
     }
 }
 
+/// The file command a typed line names, with its file (`path=<file>` or the file alone).
+fn file_line(text: &str) -> Option<Intent> {
+    let text = text.trim();
+    let (word, rest) = text.split_once(char::is_whitespace).unwrap_or((text, ""));
+    let command = FILE_COMMANDS.into_iter().find(|c| *c == word)?;
+    let mut intent = Intent::new(command);
+    let rest = rest.trim();
+    let path = rest.strip_prefix("path=").unwrap_or(rest).trim_matches('"');
+    if !path.is_empty() {
+        intent.params.insert("path".into(), path.into());
+    }
+    Some(intent)
+}
+
+/// The commands of the application that must work whatever prompt is pending.
+const FILE_COMMANDS: [&str; 4] = [
+    arc_app::commands::FILE_NEW,
+    arc_app::commands::FILE_OPEN,
+    arc_app::commands::FILE_SAVE,
+    arc_app::commands::FILE_SAVE_AS,
+];
+
 /// Invokes what a prompt completed. A command with a file `path` (answered at "Enter path.", or
 /// typed with the line) works in the folder of that file ([`WallInteraction::file_session`]); any
 /// other runs in the session of the shell.
@@ -1734,7 +1756,7 @@ impl Interaction for WallInteraction {
 
     fn handles(&self, command: &str) -> bool {
         // Undo steps back inside a running command and cancels it at its first prompt.
-        command == arc_app::commands::EDIT_UNDO
+        command == arc_app::commands::EDIT_UNDO || FILE_COMMANDS.contains(&command)
     }
 
     fn key(&mut self, cx: &InteractionContext<'_>, input: &KeyInput) -> KeyReply {
@@ -1797,6 +1819,28 @@ impl Interaction for WallInteraction {
         self.just_reported = false;
         // The prompts of this action are shown in the language of now ([`Self::with_point_format`]).
         let _ = self.localizer(cx.language());
+        // The application's file commands are asked of the shell directly: a prompt left on its
+        // own command line would otherwise read them as answers, and nothing could be saved.
+        let file = match &action {
+            LineAction::Submit(text) => file_line(text),
+            LineAction::Invoke(i) | LineAction::CancelThen(i) => FILE_COMMANDS
+                .contains(&i.command.as_str())
+                .then(|| i.clone()),
+            _ => None,
+        };
+        if let Some(intent) = file {
+            if ![
+                arc_app::commands::FILE_SAVE,
+                arc_app::commands::FILE_SAVE_AS,
+            ]
+            .contains(&intent.command.as_str())
+            {
+                self.stop_all();
+                crate::component_picker::close();
+            }
+            cx.ask(intent);
+            return Ok(());
+        }
         // Enter decided on an idle line can arrive after a command started in the same frame (a
         // typed shortcut and Enter typed at once): it answers that command, it does not repeat.
         let action = match action {
@@ -1826,6 +1870,7 @@ impl Interaction for WallInteraction {
         self.refresh_highlight(cx);
         self.update_view(cx, None);
         if matches!(action, LineAction::Cancel | LineAction::ClearInput) {
+            crate::component_picker::close();
             self.picker.reset();
             self.direct.cancel();
             self.band = None;
