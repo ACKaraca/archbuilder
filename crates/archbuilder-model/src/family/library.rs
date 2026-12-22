@@ -154,6 +154,15 @@ pub const FAMILIES: [(&str, &str, &str, &str); 62] = [
     ("junction_box", "services", "Junction box", "Buat"),
 ];
 
+/// Whether the family is a library family that stands outside a building: planting, parking
+/// or a vehicle.
+#[must_use]
+pub fn is_outdoor(family: ObjectId) -> bool {
+    FAMILIES
+        .iter()
+        .any(|f| matches!(f.1, "planting" | "parking" | "vehicle") && family_id(f.0) == family)
+}
+
 /// The stable identifier of the family `key`, the same in every document and language.
 #[must_use]
 pub fn family_id(key: &str) -> ObjectId {
