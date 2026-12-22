@@ -560,6 +560,7 @@ impl Toolbox<'_> {
             self.registry,
             &self.session,
             &brief,
+            true,
             &self.cancel,
             None,
         );

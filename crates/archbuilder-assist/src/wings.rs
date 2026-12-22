@@ -276,8 +276,10 @@ pub fn room_on_site(brief: &FullBrief, rules: &Rules, storeys: usize) -> Option<
     let above = Mm::try_from(storeys).unwrap_or(0).saturating_sub(4).max(0);
     let more = above * rules.mm("setback.per_storey_above_4");
     let wall = |rule: &str| rules.mm(rule) + more;
+    let sides = Mm::try_from(2 - brief.borders()).unwrap_or(2);
     Some([
-        mm(site.width) - 2 * wall("setback.side"),
+        // Nothing is left free at a side that is built up to the border.
+        mm(site.width) - sides * wall("setback.side"),
         mm(site.depth) - rules.mm("setback.front") - wall("setback.rear"),
     ])
 }

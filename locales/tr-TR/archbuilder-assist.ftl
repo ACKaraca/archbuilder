@@ -7,6 +7,8 @@ ab-assist-program-too-large = Mahaller sığmıyor. Kat sayısını artırın ya
 ab-assist-no-layout = Bu değerlere uyan bir yerleşim yok. Alanı, kat sayısını ya da mahalleri değiştirin.
 ab-assist-step-failed = Bina oluşturulmadı: { $command } reddedildi ({ $reason }). Hiçbir şey değişmedi.
 ab-assist-plan-refused = Plan, sağlanması gereken bir kurala uymuyor; bu yüzden oluşturulmadı.
+ab-assist-plot-exceeded = { $plot } m parselde { $storeys } katlı bir yapı için { $room } m yapı alanı kalıyor: yola { $front } m, arkada { $rear } m, yanlarda { $sides } m boş bırakılıyor. İstenen yapı bu alana sığmıyor. Aynı istek şu değişikliklerden biriyle sığıyor: { $briefs }
+ab-assist-plot-unfit = { $plot } m parselde { $storeys } katlı bir yapı için { $room } m yapı alanı kalıyor: yola { $front } m, arkada { $rear } m, yanlarda { $sides } m boş bırakılıyor. Bu türden, bu alana sığan bir yapı bulunamadı.
 
 # archbuilder-assist iletileri: model sağlayıcıları ve asistan
 # (crates/archbuilder-assist/src).

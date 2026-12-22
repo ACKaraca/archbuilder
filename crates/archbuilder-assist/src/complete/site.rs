@@ -539,6 +539,25 @@ fn front_depth(wanted: usize, width: f64) -> f64 {
     3.0 + full * MODULE + rest
 }
 
+/// The side of the street on a plot that is drawn: where the doors look, unless a building
+/// stands nearer to that border than the street allows and another side has the distance.
+fn street(plot: Rect, built: Rect, doors: [f64; 2], scene: &Scene<'_>) -> [f64; 2] {
+    let sides = [
+        ([0.0, -1.0], built.y0 - plot.y0),
+        ([0.0, 1.0], plot.y1 - built.y1),
+        ([-1.0, 0.0], built.x0 - plot.x0),
+        ([1.0, 0.0], plot.x1 - built.x1),
+    ];
+    let front = scene.rules.num("setback.front") - 1e-6;
+    let asked = Frame::facing(doors);
+    let near = |(out, yard): &([f64; 2], f64)| Frame::facing(*out) == asked && *yard < front;
+    if !sides.iter().any(near) {
+        return doors;
+    }
+    let other = sides.iter().find(|(_, yard)| *yard >= front);
+    other.map_or(doors, |(out, _)| *out)
+}
+
 /// The commands of this part.
 ///
 /// # Errors
@@ -580,17 +599,18 @@ pub fn complete(scene: &Scene<'_>) -> Result<Completion> {
     } else {
         doors.first().map_or([0.0, -1.0], |d| d.1.out)
     };
-    let frame = Frame::facing(side);
-    let needed = parking_needed(scene, &all);
-    let local = frame.local_rect(union);
-    let houses: Vec<Rect> = prints.iter().map(|p| frame.local_rect(p.1)).collect();
-
     let lines = spatial::objects(snapshot, types::PROPERTY_LINE);
     let drawn = lines
         .iter()
         .filter_map(|o| topo::line_points(&o.values))
         .filter_map(Rect::of)
         .reduce(Rect::union);
+    let side = drawn.map_or(side, |plot| street(plot, union, side, scene));
+    let frame = Frame::facing(side);
+    let needed = parking_needed(scene, &all);
+    let local = frame.local_rect(union);
+    let houses: Vec<Rect> = prints.iter().map(|p| frame.local_rect(p.1)).collect();
+
     let plot = if let Some(plot) = drawn {
         frame.local_rect(plot)
     } else {
@@ -702,6 +722,8 @@ pub fn complete(scene: &Scene<'_>) -> Result<Completion> {
     layout.taken.extend(bays_there.iter().copied());
     layout.taken.extend(paving.iter().copied());
     let mut paths = Vec::new();
+    let mut reached: Vec<ObjectId> = Vec::new();
+    let mut shut = Vec::new();
     for (i, (building, door)) in doors.iter().enumerate() {
         if !scene.buildings.is_empty() && !scene.buildings.contains(building) {
             continue;
@@ -712,8 +734,18 @@ pub fn complete(scene: &Scene<'_>) -> Result<Completion> {
             continue;
         }
         match layout.path(at, turned) {
-            Some(legs) => paths.extend(legs),
-            None => finding("site.entrance_path", count(i), 0.0),
+            Some(legs) => {
+                paths.extend(legs);
+                reached.push(*building);
+            }
+            None => shut.push((i, *building)),
+        }
+    }
+    for (i, building) in shut {
+        // Built up to both borders, the yard behind is reached through the house.
+        let through = local.x0 - plot.x0 < 1.0 && plot.x1 - local.x1 < 1.0;
+        if !(through && reached.contains(&building)) {
+            finding("site.entrance_path", count(i), 0.0);
         }
     }
     layout.taken.extend(paths.iter().copied());
