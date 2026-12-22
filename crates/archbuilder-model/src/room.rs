@@ -639,20 +639,23 @@ fn derive_storey(snapshot: &Snapshot, storey: ObjectId) -> Vec<Entry> {
 /// The rooms of the entries whose number another room of the list has too, as identifiers.
 #[must_use]
 pub fn duplicate_numbers(entries: &[Entry]) -> Vec<ObjectId> {
+    // Each number is folded once: this runs on every commit, over every room of the project.
+    let keys: Vec<_> = entries
+        .iter()
+        .map(|e| e.room.number.as_deref().map(number_key))
+        .collect();
+    let mut seen = std::collections::BTreeMap::new();
+    for key in keys.iter().flatten() {
+        *seen.entry(key).or_insert(0_usize) += 1;
+    }
     entries
         .iter()
-        .filter(|e| {
-            e.room.number.as_deref().is_some_and(|n| {
-                entries.iter().any(|o| {
-                    o.id != e.id
-                        && o.room
-                            .number
-                            .as_deref()
-                            .is_some_and(|m| number_key(m) == number_key(n))
-                })
-            })
+        .zip(&keys)
+        .filter(|(_, key)| {
+            key.as_ref()
+                .is_some_and(|k| seen.get(k).is_some_and(|n| *n > 1))
         })
-        .map(|e| e.id)
+        .map(|(e, _)| e.id)
         .collect()
 }
 

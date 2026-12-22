@@ -1761,8 +1761,7 @@ fn callout_names(snapshot: &Snapshot, view: ObjectId) -> Vec<Text> {
     let height = paper::TEXT * scale / 1000.0;
     crate::crop::children(snapshot, view, false)
         .iter()
-        // A site plan is not marked on the plan it was made from.
-        .filter(|v| crate::view_settings::of_view(snapshot, v.id, crate::plan::SITE_VIEW).is_none())
+        .filter(|v| !crate::plan::unmarked(snapshot, v.id))
         .filter_map(|v| {
             let crop = crate::crop::of(&v.values)?;
             Some(Text {
