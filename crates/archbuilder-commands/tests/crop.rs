@@ -8,8 +8,8 @@ use arc_base::ObjectId;
 use archbuilder_commands::crop as commands;
 use archbuilder_model::model_view::{ModelView, ViewKind};
 use archbuilder_model::plan::{self, Filter};
-use archbuilder_model::types::{MODEL_VIEW, PLAN_VIEW, ROOM, STOREY};
-use archbuilder_model::{annotation, crop, spatial, view};
+use archbuilder_model::types::{GRID, MODEL_VIEW, PLAN_VIEW, ROOM, STOREY};
+use archbuilder_model::{annotation, crop, drawing, spatial, view};
 use common::Env;
 use serde_json::{Value as Json, json};
 
@@ -183,4 +183,34 @@ fn interior_elevations_stand_inside_an_enclosed_room() {
     }
     undo(&env);
     assert!(spatial::objects(&env.document.snapshot(), MODEL_VIEW).is_empty());
+}
+
+#[test]
+fn a_plan_drawing_has_its_grids_with_bubbles_cut_at_the_crop() {
+    let env = Env::new();
+    let storey = storey(&env);
+    wall(&env, [0.0, 0.0], [4.0, 0.0]);
+    env.run(
+        "archbuilder.grid.create",
+        json!({"start": [-5.0, 1.0], "end": [30.0, 1.0]}),
+    )
+    .unwrap();
+    let grid = spatial::objects(&env.snapshot(), GRID)[0].id;
+    let primary = view::of_storey(&env.snapshot(), storey)[0].id;
+    let width = || {
+        let snapshot = env.snapshot();
+        let object = spatial::get(&snapshot, primary).unwrap();
+        let drawing = drawing::view_drawing(&snapshot, &object, &arc_base::Cancel::new()).unwrap();
+        assert!(drawing.texts.iter().any(|t| t.source == grid));
+        let (lo, hi) = drawing.bounds().unwrap();
+        hi[0] - lo[0]
+    };
+    assert!(width() > 35.0);
+    env.run(
+        commands::VIEW_SET_CROP,
+        json!({ "view": primary.to_string(), "from": [-1.0, -2.0], "to": [6.0, 2.0] }),
+    )
+    .unwrap();
+    // Cut at the crop, a bubble beyond each side of it.
+    assert!(width() < 10.0);
 }
