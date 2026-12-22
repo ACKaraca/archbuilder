@@ -890,7 +890,9 @@ impl Job<'_> {
                     Some(p) => p.top = p.top.max(k),
                     None => posts.push(Post {
                         at: *at,
-                        line: [0, 1].map(|a| lines[a].iter().position(|v| (v - at[a]).abs() < 0.3)),
+                        // As near as a new one: a column beside a line is not on it in either run.
+                        line: [0, 1]
+                            .map(|a| lines[a].iter().position(|v| (v - at[a]).abs() < 0.01)),
                         top: k,
                         refs: json!(id.to_string()),
                         area: 25.0,
