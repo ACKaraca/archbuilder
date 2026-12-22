@@ -54,6 +54,7 @@ macro_rules! coded {
     (@count $head:ident $($tail:ident)*) => { 1 + coded!(@count $($tail)*) };
 }
 
+pub mod analytical;
 pub mod annotation;
 pub mod area;
 pub mod ceiling;
@@ -76,6 +77,7 @@ pub mod floor;
 pub mod floor_edge;
 pub mod foreign;
 pub mod foundation;
+pub mod frame;
 pub mod framing;
 pub mod graphics;
 pub mod group;
