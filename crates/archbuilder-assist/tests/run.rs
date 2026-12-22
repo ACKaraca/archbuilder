@@ -335,6 +335,15 @@ fn a_building_stands_clear_of_walls_that_are_there() {
     assert!(outcome.design.unwrap().beside);
     let after = outcome.preview.unwrap();
     assert_eq!(spatial::storeys(&after, old).len(), storeys);
+    // No two storeys have one name.
+    let mut names: Vec<String> = spatial::objects(&after, STOREY)
+        .iter()
+        .filter_map(|s| archbuilder_model::types::text(&s.values, 0))
+        .map(str::to_lowercase)
+        .collect();
+    names.sort();
+    names.dedup();
+    assert_eq!(names.len(), spatial::objects(&after, STOREY).len());
     let drawn = spatial::objects(&before, WALL);
     for wall in spatial::objects(&after, WALL) {
         let line = Wall::of(&after, &wall).unwrap();

@@ -144,6 +144,61 @@ const LOADS_SAID: Message = Message {
 const SYSTEMS_SIZED: Message = Message {
     message_id: "ab-systems-sized",
 };
+const FRAME_SOLVED: Message = Message {
+    message_id: "ab-frame-solved",
+};
+
+/// The rows of the report of a solved frame that are listed.
+const FRAME_ROWS: usize = 20;
+
+/// One line per element of a solved frame, the largest values of its pieces, the most bent first.
+fn frame_table(value: &serde_json::Value) -> Vec<String> {
+    let mut rows: std::collections::BTreeMap<(&str, &str), [f64; 4]> =
+        std::collections::BTreeMap::new();
+    let members = value.get("members").and_then(serde_json::Value::as_array);
+    for m in members.into_iter().flatten() {
+        let text = |key| m.get(key).and_then(serde_json::Value::as_str);
+        let row = rows
+            .entry((
+                text("name").unwrap_or_default(),
+                text("element").unwrap_or_default(),
+            ))
+            .or_default();
+        for (slot, key) in row
+            .iter_mut()
+            .zip(["moment", "shear", "axial", "deflection"])
+        {
+            let n = m
+                .get(key)
+                .and_then(serde_json::Value::as_f64)
+                .unwrap_or(0.0);
+            if n.abs() >= slot.abs() {
+                *slot = n;
+            }
+        }
+    }
+    let mut rows: Vec<_> = rows.into_iter().collect();
+    rows.sort_by(|a, b| b.1[0].total_cmp(&a.1[0]));
+    let more = rows.len().saturating_sub(FRAME_ROWS);
+    let mut out: Vec<String> = rows
+        .into_iter()
+        .take(FRAME_ROWS)
+        .map(|((name, _), [moment, shear, axial, sag])| {
+            format!(
+                "{name}: M {:.1} kNm, V {:.1} kN, N {:.1} kN, f {:.1} mm",
+                moment / 1000.0,
+                shear / 1000.0,
+                axial / 1000.0,
+                sag * 1000.0
+            )
+        })
+        .collect();
+    if more > 0 {
+        out.push(format!("+{more}"));
+    }
+    out
+}
+
 const SYSTEMS_CHECKED: Message = Message {
     message_id: "ab-systems-checked",
 };
@@ -1480,6 +1535,28 @@ impl WallInteraction {
     }
 }
 
+/// The file command a typed line names, with its file (`path=<file>` or the file alone).
+fn file_line(text: &str) -> Option<Intent> {
+    let text = text.trim();
+    let (word, rest) = text.split_once(char::is_whitespace).unwrap_or((text, ""));
+    let command = FILE_COMMANDS.into_iter().find(|c| *c == word)?;
+    let mut intent = Intent::new(command);
+    let rest = rest.trim();
+    let path = rest.strip_prefix("path=").unwrap_or(rest).trim_matches('"');
+    if !path.is_empty() {
+        intent.params.insert("path".into(), path.into());
+    }
+    Some(intent)
+}
+
+/// The commands of the application that must work whatever prompt is pending.
+const FILE_COMMANDS: [&str; 4] = [
+    arc_app::commands::FILE_NEW,
+    arc_app::commands::FILE_OPEN,
+    arc_app::commands::FILE_SAVE,
+    arc_app::commands::FILE_SAVE_AS,
+];
+
 /// Whether `command` has a file dialog ([`crate::path_dialogs`]).
 fn takes_file(command: &str) -> bool {
     crate::path_dialogs().iter().any(|(c, _)| *c == command)
@@ -1739,7 +1816,7 @@ impl Interaction for WallInteraction {
 
     fn handles(&self, command: &str) -> bool {
         // Undo steps back inside a running command and cancels it at its first prompt.
-        command == arc_app::commands::EDIT_UNDO
+        command == arc_app::commands::EDIT_UNDO || FILE_COMMANDS.contains(&command)
     }
 
     fn key(&mut self, cx: &InteractionContext<'_>, input: &KeyInput) -> KeyReply {
@@ -1802,6 +1879,28 @@ impl Interaction for WallInteraction {
         self.just_reported = false;
         // The prompts of this action are shown in the language of now ([`Self::with_point_format`]).
         let _ = self.localizer(cx.language());
+        // The application's file commands are asked of the shell directly: a prompt left on its
+        // own command line would otherwise read them as answers, and nothing could be saved.
+        let file = match &action {
+            LineAction::Submit(text) => file_line(text),
+            LineAction::Invoke(i) | LineAction::CancelThen(i) => FILE_COMMANDS
+                .contains(&i.command.as_str())
+                .then(|| i.clone()),
+            _ => None,
+        };
+        if let Some(intent) = file {
+            if ![
+                arc_app::commands::FILE_SAVE,
+                arc_app::commands::FILE_SAVE_AS,
+            ]
+            .contains(&intent.command.as_str())
+            {
+                self.stop_all();
+                crate::component_picker::close();
+            }
+            cx.ask(intent);
+            return Ok(());
+        }
         // Enter decided on an idle line can arrive after a command started in the same frame (a
         // typed shortcut and Enter typed at once): it answers that command, it does not repeat.
         let action = match action {
@@ -1831,6 +1930,7 @@ impl Interaction for WallInteraction {
         self.refresh_highlight(cx);
         self.update_view(cx, None);
         if matches!(action, LineAction::Cancel | LineAction::ClearInput) {
+            crate::component_picker::close();
             self.picker.reset();
             self.direct.cancel();
             self.band = None;
@@ -3286,6 +3386,19 @@ impl WallInteraction {
             && let Some(text) = self.coordinates_text(cx, value)
         {
             self.push_notice(text);
+        }
+        if command == archbuilder_commands::analytical::ANALYTICAL_SOLVE
+            && let Some(l) = self.localizer(cx.language())
+        {
+            let sway = value.get("max_displacement");
+            let sway = sway.and_then(serde_json::Value::as_f64).unwrap_or(0.0);
+            let sway = format!("{:.1}", sway * 1000.0);
+            let arguments = [("displacement", arc_base::error::Value::Text(sway.into()))];
+            if let Some(text) = l.message(FRAME_SOLVED.message_id, &arguments) {
+                let mut lines = vec![text];
+                lines.extend(frame_table(value));
+                self.push_notice(lines.join("\n"));
+            }
         }
         if command == archbuilder_commands::run::SYSTEM_CHECK
             && let Some(l) = self.localizer(cx.language())
@@ -5110,5 +5223,25 @@ mod tests {
         assert_eq!(line("archbuilder.file.export_ifc path="), Some(None));
         assert_eq!(line("archbuilder.file.export_ifcx"), None);
         assert_eq!(line("wall"), None);
+    }
+}
+
+#[cfg(test)]
+mod frame_report {
+    #[test]
+    fn pieces_of_one_element_share_a_row_and_the_most_bent_comes_first() {
+        let piece = |name: &str, moment: f64| {
+            serde_json::json!({"element": name, "name": name, "moment": moment,
+                "shear": 0.0, "axial": -2000.0, "deflection": 0.001})
+        };
+        let value = serde_json::json!({"members":
+            [piece("A", 1000.0), piece("B", 5000.0), piece("A", 3000.0)]});
+        assert_eq!(
+            super::frame_table(&value),
+            [
+                "B: M 5.0 kNm, V 0.0 kN, N -2.0 kN, f 1.0 mm",
+                "A: M 3.0 kNm, V 0.0 kN, N -2.0 kN, f 1.0 mm",
+            ]
+        );
     }
 }

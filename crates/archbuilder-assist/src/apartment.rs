@@ -15,6 +15,9 @@ use crate::spine::{Bay, fill};
 use crate::units::{self, DEPTH, Row, apportion, dwelling};
 use crate::walls::{At, PARTY};
 
+/// From the gable to the middle of the stair: beyond it, a dwelling with its entrance beside the
+/// living room at the gable is too far from the stair.
+const FAR: Mm = 14_500;
 /// The longest block with one corridor.
 const MAX_LENGTH: Mm = 62_000;
 /// The most dwellings on one floor.
@@ -103,7 +106,7 @@ struct Floor {
     south_widths: Vec<Mm>,
     west_widths: Vec<Mm>,
     east_widths: Vec<Mm>,
-    /// What a row lacks to the length: a common room at its east end.
+    /// What a row lacks to the length: a storage room at its east end.
     south_rest: Mm,
     north_rest: Mm,
 }
@@ -210,13 +213,19 @@ fn storey(
     }
     let per_floor = floor.south.len() + floor.west.len() + floor.east.len();
     let mut unit = u32::try_from(k * per_floor).unwrap_or(0);
+    // A long first dwelling has its entrance at the inner end, or its way to the one stair would
+    // be too long.
+    let to_core = floor.west_widths.iter().sum::<Mm>() + core.stair.cell_width / 2;
+    let far = !two && to_core > FAR;
     let mut row = |s: &mut StoreyPlan, sizes: &[u32], widths: &[Mm], start: Mm, north: bool| {
         let mut x = start;
         for (bedrooms, &width) in sizes.iter().zip(widths) {
             // Living rooms at the ends of the block get windows to two sides.
             let last = x + width >= floor.length - 100;
             let first = x == 0;
-            let mirrored = if first || last {
+            let mirrored = if first && !north && far {
+                true
+            } else if first || last {
                 last && !first
             } else {
                 unit % 2 == 1
@@ -244,10 +253,10 @@ fn storey(
         true,
     );
     if floor.south_rest > 0 {
-        common(brief, s, corridor, Rect::new(end, 0, floor.length, ya));
+        storage(brief, s, corridor, Rect::new(end, 0, floor.length, ya));
     }
     if floor.north_rest > 0 {
-        common(
+        storage(
             brief,
             s,
             corridor,
@@ -266,9 +275,9 @@ fn storey(
     s.number_rooms(100 * u32::try_from(k + 1).unwrap_or(1) + 1);
 }
 
-fn common(brief: &FullBrief, s: &mut StoreyPlan, corridor: usize, rect: Rect) {
-    let name = brief.text("Common room", "Ortak oda");
-    let cell = s.add(rect, Use::Meeting, name, None, None);
+fn storage(brief: &FullBrief, s: &mut StoreyPlan, corridor: usize, rect: Rect) {
+    let name = brief.text("Shared storage", "Ortak depo");
+    let cell = s.add(rect, Use::Storage, name, None, None);
     s.door(corridor, cell, 900, DoorKind::Single, At::Low);
 }
 
@@ -307,8 +316,9 @@ fn split(sizes: &[u32], core: Mm, two: bool) -> Option<Floor> {
     } else {
         (0..=north.len())
             .min_by_key(|&i| {
-                let (a, b) = north.split_at(i);
-                (want(a) - want(b)).abs()
+                let middle = want(&south).max(want(&north) + core) / 2;
+                let (west, _) = north.split_at(i);
+                (want(west) + core / 2 - middle).abs()
             })
             .unwrap_or(0)
     };
@@ -329,13 +339,21 @@ fn split(sizes: &[u32], core: Mm, two: bool) -> Option<Floor> {
         .take(200)
         .find_map(|l| with(&south_bays, &north_bays, l).map(|w| (l, w, (0, 0))))
         .or_else(|| {
-            // The shorter row gets a common room.
-            let room = Bay::new(Use::Meeting, "", 3000, 2400, 7000);
+            // The shorter row gets a storage room of what its dwellings leave.
+            let (min, max) = (2400, 9000);
             let short_south = want(&south) < want(&north) + core;
-            let (mut a, mut b) = (south_bays.clone(), north_bays.clone());
-            if short_south { &mut a } else { &mut b }.push(room);
-            let least = least(&a).max(least(&b) + core);
-            (0..200).map(|i| least + i * 100).find_map(|l| {
+            let least = |list: &[Bay], short: bool| least(list) + if short { min } else { 0 };
+            let start =
+                least(&south_bays, short_south).max(least(&north_bays, !short_south) + core);
+            (0..200).map(|i| start + i * 100).find_map(|l| {
+                let left = if short_south {
+                    l - want(&south)
+                } else {
+                    l - core - want(&north)
+                };
+                let room = Bay::new(Use::Storage, "", left.clamp(min, max), min, max);
+                let (mut a, mut b) = (south_bays.clone(), north_bays.clone());
+                if short_south { &mut a } else { &mut b }.push(room);
                 let (mut s, mut n) = with(&a, &b, l)?;
                 let rest = if short_south { s.pop() } else { n.pop() }?;
                 let rests = if short_south { (rest, 0) } else { (0, rest) };
@@ -354,4 +372,39 @@ fn split(sizes: &[u32], core: Mm, two: bool) -> Option<Floor> {
         north_rest: rests.1,
         south,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::brief::{Brief, BuildingType, UnitShare};
+
+    #[test]
+    fn dwellings_that_divide_by_the_storeys_are_laid_out_as_asked() {
+        for (units, storeys, bedrooms) in [(12, 4, 3), (12, 4, 2), (9, 3, 3), (15, 5, 2), (6, 2, 1)]
+        {
+            let brief = Brief {
+                units: Some(units),
+                storeys: Some(storeys),
+                unit_mix: vec![UnitShare {
+                    bedrooms,
+                    share: 1.0,
+                }],
+                building_type: BuildingType::Apartment,
+                ..Brief::default()
+            };
+            let rules = Rules::named("default").unwrap();
+            let full = crate::brief::complete(&brief, &rules).unwrap();
+            for reverse in [false, true] {
+                let plan = fitted(&full, &rules, reverse).unwrap();
+                let dwellings: std::collections::BTreeSet<_> = plan
+                    .storeys
+                    .iter()
+                    .flat_map(|s| s.cells.iter().filter_map(|c| c.unit))
+                    .collect();
+                assert_eq!(dwellings.len(), units as usize, "{units} on {storeys}");
+                assert_eq!(plan.stairs_on(0), 1);
+            }
+        }
+    }
 }

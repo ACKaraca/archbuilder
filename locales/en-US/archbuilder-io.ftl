@@ -141,3 +141,4 @@ ab-cmd-export-cobie-label = Export COBie
 ab-cmd-export-cobie-description = Writes the facility handover data as a COBie spreadsheet.
 ab-cmd-export-gbxml-label = Export gbXML
 ab-cmd-export-gbxml-description = Writes the rooms with their surfaces, doors and windows for energy analysis.
+ab-io-loss-bolts-not-exported = The bolts of a connection are left out of the IFC file; its plate is in it.

@@ -23,9 +23,10 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::hash::{Hash, Hasher};
 use std::sync::{Arc, Mutex};
 
+use arc_base::math::Point2;
 use arc_base::{Cancel, Color, Limits, ObjectId, Result, Tolerance};
 use arc_doc::{ColorValue, Object, Snapshot};
-use arc_geom::{Curve2, Polyline2, PolylineVertex, Region, prism};
+use arc_geom::{Aabb2, BooleanOp, Curve2, Polyline2, PolylineVertex, Region, prism};
 use arc_view::{
     ClassStyles, CutFill, DetailLevel, Geometry, GraphicOverride, LineStyle, Part, PlanRange,
     SourceObject, Symbol, ViewDef, ViewResult, ViewSource, VisibilityClass, build_view,
@@ -175,6 +176,8 @@ fn styles(scale: f64, tone: f32) -> ClassStyles {
 const FLOOR_TINT: Color = Color::new(0.3, 0.3, 0.3, 0.22);
 /// The tint of a shadow; overlapping shadows read darker.
 const SHADOW_TINT: Color = Color::new(0.2, 0.22, 0.3, 0.3);
+/// How far around the walls of the storey shadows are drawn, in meters.
+const SHADOW_MARGIN: f64 = 4.0;
 
 fn fill_of(function: Function, core: bool) -> CutFill {
     let v = if core {
@@ -313,7 +316,8 @@ impl PlanSource<'_> {
                     .map(|o| o.id),
             );
             if self.sun.is_some() {
-                out.extend(crate::sun::casters(s));
+                // One drawing holds every shadow: the first caster stands for it.
+                out.extend(crate::sun::casters(s).first());
             }
             out.extend(self.colors.keys().copied());
             return out;
@@ -944,7 +948,7 @@ impl PlanSource<'_> {
             return None;
         }
         let solid = crate::floor::Boundary::polygons(loops)
-            .solid(self.cut - 0.003, 0.002)
+            .solid(self.cut + 0.001, 0.002)
             .ok()?;
         Some(
             SourceObject::new(Category::Room.key(), ClassStyles::default()).with_part(
@@ -953,15 +957,69 @@ impl PlanSource<'_> {
         )
     }
 
-    /// The shadow an element throws on the level of the view, a flat tint.
-    fn shadow_object(&self, object: &Object, throw: [f64; 2]) -> Option<SourceObject> {
-        let outline = crate::sun::shadow(self.snapshot, object, self.level, throw);
-        if outline.len() < 3 {
-            return None;
+    /// The shadows on the level of the view as one flat tint, off the building itself.
+    ///
+    /// shortcut: cut off a few meters around the storey, so a low sun does not cover the sheet.
+    fn shadow_object(&self, throw: [f64; 2]) -> Option<SourceObject> {
+        let (tolerance, limits) = (Tolerance::DEFAULT, Limits::DEFAULT);
+        let region =
+            |points: Vec<[f64; 2]>| crate::floor::Boundary::polygons(vec![points]).region().ok();
+        let mut all: Option<Region> = None;
+        for id in crate::sun::casters(self.snapshot) {
+            let Some(caster) = spatial::get(self.snapshot, id) else {
+                continue;
+            };
+            let outline = crate::sun::shadow(self.snapshot, &caster, self.level, throw);
+            let Some(next) = (outline.len() >= 3).then(|| region(outline)).flatten() else {
+                continue;
+            };
+            all = match all {
+                None => Some(next),
+                Some(a) => arc_geom::boolean(&a, &next, BooleanOp::Union, &tolerance, &limits)
+                    .unwrap_or(Some(a)),
+            };
         }
-        let solid = crate::floor::Boundary::polygons(vec![outline])
-            .solid(self.cut - 0.002, 0.002)
-            .ok()?;
+        // What the storey stands on takes no shadow: its floors, rooms and walls.
+        let floors = spatial::children(self.snapshot, FLOOR, self.storey)
+            .iter()
+            .filter_map(|f| cleanup::clean_floor(self.snapshot, f))
+            .map(|f| f.region.clone())
+            .collect::<Vec<_>>();
+        let walls = spatial::children(self.snapshot, WALL, self.storey)
+            .iter()
+            .filter_map(|w| Wall::of(self.snapshot, w))
+            .map(|w| w.plain_outline())
+            .collect::<Vec<_>>();
+        let rooms = crate::room::of_storey(self.snapshot, self.storey)
+            .into_iter()
+            .map(|r| r.footprint.polygon)
+            .filter(|p| p.len() >= 3);
+        let mut near = Aabb2::EMPTY;
+        for p in walls.iter().flatten() {
+            near = near.union(&Aabb2::from_points([&Point2::new(p[0], p[1])]));
+        }
+        for under in floors
+            .into_iter()
+            .chain(walls.into_iter().chain(rooms).filter_map(region))
+        {
+            let a = all?;
+            all = arc_geom::boolean(&a, &under, BooleanOp::Difference, &tolerance, &limits)
+                .unwrap_or(Some(a));
+        }
+        if !near.is_empty() {
+            let (lo, hi) = (near.min(), near.max());
+            let m = SHADOW_MARGIN;
+            let clip = region(vec![
+                [lo.x - m, lo.y - m],
+                [hi.x + m, lo.y - m],
+                [hi.x + m, hi.y + m],
+                [lo.x - m, hi.y + m],
+            ])?;
+            let a = all?;
+            all = arc_geom::boolean(&a, &clip, BooleanOp::Intersection, &tolerance, &limits)
+                .unwrap_or(Some(a));
+        }
+        let solid = prism(&all?, self.cut - 0.001, 0.002, CHORD, &tolerance, &limits).ok()?;
         Some(
             SourceObject::new(Category::Floor.key(), ClassStyles::default()).with_part(
                 Part::new(0, Geometry::Solid(solid)).with_fill(Some(CutFill::solid(SHADOW_TINT))),
@@ -1122,7 +1180,7 @@ impl PlanSource<'_> {
             if let Some(color) = self.colors.get(&id) {
                 return self.room_fill_object(id, *color);
             }
-            return self.shadow_object(&object, self.sun?);
+            return self.shadow_object(self.sun?);
         }
         let key = spatial::type_of(self.snapshot, id).unwrap_or_default();
         let detail = match def.detail {

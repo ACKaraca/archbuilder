@@ -603,12 +603,12 @@ impl SheetsBranch {
                         f64::from(sheet.bottom() - p.y) / k,
                     ]
                 };
-                for (loops, gray) in &data.fills {
+                for (loops, tint) in &data.fills {
                     // shortcut: a hole is painted in the paper color over what lies under the
                     // region, not cut out of it; a fill under a hole of another fill is hidden.
                     for (n, l) in loops.iter().enumerate() {
                         let color = if n == 0 {
-                            gray_color(*gray)
+                            tint_color(*tint)
                         } else {
                             Color32::WHITE
                         };
@@ -691,6 +691,16 @@ impl SheetsBranch {
 const WINDOW_WIDTH: f32 = 760.0;
 /// The least width of the sheet window, in points.
 const WINDOW_MIN: f32 = 320.0;
+
+fn tint_color(c: arc_base::Color) -> Color32 {
+    #[expect(
+        clippy::cast_possible_truncation,
+        clippy::cast_sign_loss,
+        reason = "0..=255"
+    )]
+    let level = |v: f32| (v.clamp(0.0, 1.0) * 255.0).round() as u8;
+    Color32::from_rgba_unmultiplied(level(c.r), level(c.g), level(c.b), level(c.a))
+}
 
 fn gray_color(gray: f32) -> Color32 {
     let level = (gray.clamp(0.0, 1.0) * 255.0).round();

@@ -241,6 +241,8 @@ struct Talk {
     review: Option<Review>,
     /// The layouts to choose from.
     options: Option<Options>,
+    /// What was read from the sentence of the design.
+    reading: Option<Reading>,
     /// Whether the window of a designed building was closed without a decision.
     hidden: bool,
 }
@@ -278,6 +280,22 @@ impl Default for AssistPanel {
             talks: Vec::new(),
             settings: settings::Form::default(),
             asked: 0,
+        }
+    }
+}
+
+/// Which words of the sentence are in the design, and which are not.
+fn understood(ui: &mut Ui, cx: &PanelContext<'_>, reading: &Reading, usual: bool) {
+    let list = |words: &[String]| [("words", Value::from(words.join(" · ")))];
+    if !reading.understood.is_empty() {
+        let line = say(cx.localize, &UNDERSTOOD, &list(&reading.understood));
+        ui.colored_label(cx.colors.info, line);
+    }
+    if !reading.ignored.is_empty() {
+        let line = say(cx.localize, &NOT_UNDERSTOOD, &list(&reading.ignored));
+        ui.colored_label(cx.colors.warning, line);
+        if reading.understood.is_empty() && usual {
+            ui.colored_label(cx.colors.warning, say(cx.localize, &USUAL_HOUSE, &[]));
         }
     }
 }
@@ -541,7 +559,7 @@ impl AssistPanel {
                 .desired_width(f32::INFINITY),
         );
         let reading = read(&self.sentence, cx.language);
-        self.understood(ui, cx, &reading);
+        let words = reading.clone();
         let busy = self.talk(tab).job.is_some();
         let connected = matches!(settings::provider(cx.app), Ok(Some(_)));
         ui.horizontal_wrapped(|ui| {
@@ -560,6 +578,7 @@ impl AssistPanel {
                 let found = Options::of(brief);
                 let talk = self.talk(tab);
                 talk.review = None;
+                talk.reading = Some(words.clone());
                 talk.hidden = false;
                 match found {
                     Ok(options) => {
@@ -589,24 +608,10 @@ impl AssistPanel {
                 self.ask(tab, cx, text);
             }
         });
+        // Below the buttons, so that these stay in place while the sentence is written.
+        understood(ui, cx, &words, self.form.is_open());
         // Below the buttons: the panel can be low, and one click without input is enough.
         self.form.show(ui, localize);
-    }
-
-    /// Which words of the sentence are in the design, and which are not.
-    fn understood(&self, ui: &mut Ui, cx: &PanelContext<'_>, reading: &Reading) {
-        let list = |words: &[String]| [("words", Value::from(words.join(" · ")))];
-        if !reading.understood.is_empty() {
-            let line = say(cx.localize, &UNDERSTOOD, &list(&reading.understood));
-            ui.colored_label(cx.colors.info, line);
-        }
-        if !reading.ignored.is_empty() {
-            let line = say(cx.localize, &NOT_UNDERSTOOD, &list(&reading.ignored));
-            ui.colored_label(cx.colors.warning, line);
-            if reading.understood.is_empty() && self.form.is_open() {
-                ui.colored_label(cx.colors.warning, say(cx.localize, &USUAL_HOUSE, &[]));
-            }
-        }
     }
 
     /// A designed building in a window over the drawing: the layouts and the decision at the
@@ -636,6 +641,10 @@ impl AssistPanel {
                     .default_size(300.0)
                     .show(ui, |ui| {
                         ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
+                            if let Some(reading) = &talk.reading {
+                                understood(ui, cx, reading, false);
+                                ui.separator();
+                            }
                             if let Some(job) = &talk.job {
                                 job.show(ui, localize);
                             }
@@ -657,6 +666,14 @@ impl AssistPanel {
                     }
                 });
             });
+        // Escape discards, like the button.
+        if ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape)) {
+            if talk.review.is_some() {
+                verdict = Some(Verdict::Discarded);
+            } else {
+                open = false;
+            }
+        }
         if !open {
             talk.hidden = true;
         }

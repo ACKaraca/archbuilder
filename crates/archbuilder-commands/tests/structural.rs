@@ -522,7 +522,7 @@ fn levels_keep_columns_piles_stay_under_their_cap_and_doubles_warn() {
         .id
         .to_string();
     let at = json!({"at": [0.0, 0.0], "top_level": upper});
-    run(&env, "archbuilder.column.create", at.clone());
+    let first = run(&env, "archbuilder.column.create", at.clone())["member"].clone();
     let dump = env.dump();
     let below = json!({"level": upper, "elevation": -2.0});
     assert!(env.run("archbuilder.level.set_elevation", below).is_err());
@@ -531,7 +531,11 @@ fn levels_keep_columns_piles_stay_under_their_cap_and_doubles_warn() {
         "piles_x": 3, "piles_y": 3, "spacing": 1.0});
     let refused = env.run("archbuilder.pile_cap.create", cap);
     assert_eq!(refused.unwrap_err().code(), "ab.model.piles_outside_cap");
-    run(&env, "archbuilder.column.create", at);
+    // A second column is not placed on the first; a copy left in place is listed.
+    let refused = env.run("archbuilder.column.create", at);
+    assert_eq!(refused.unwrap_err().code(), "ab.model.column_exists");
+    let copy = json!({"objects": [first], "displacement": [0.0, 0.0]});
+    run(&env, "archbuilder.modify.copy", copy);
     let listed = archbuilder_model::validate::register(&env.snapshot());
     assert!(
         listed
