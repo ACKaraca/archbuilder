@@ -41,6 +41,7 @@ pub mod stairs;
 pub mod steps;
 pub mod terrace;
 pub mod units;
+pub mod villa;
 pub mod walls;
 pub mod wings;
 
@@ -201,12 +202,26 @@ fn other_forms(full: &FullBrief, rules: &Rules, first: Option<&Plan>) -> Vec<(f6
 /// The plan of one seed, checked and measured.
 fn design(full: FullBrief, rules: &Rules) -> Result<Plan> {
     let mut rng = geom::Rng::new(full.seed);
-    let buildings = match full.building_type {
+    let mut buildings = match full.building_type {
         BuildingType::House => estate::houses(&full, rules, &mut rng)?,
         BuildingType::Apartment => vec![apartment::block(&full, rules, &mut rng)?],
         BuildingType::Estate => estate::estate(&full, rules, &mut rng)?,
         _ => vec![program::building(&full, rules, &mut rng)?],
     };
+    if let ([building], true) = (buildings.as_mut_slice(), full.street != geom::Side::South) {
+        let doors = |side| {
+            let ground = building.storeys.first().into_iter().flat_map(|s| &s.doors);
+            let ways = [plan::DoorKind::Single, plan::DoorKind::Double];
+            let mut ways = ground.filter(move |d| d.to.is_none() && ways.contains(&d.kind));
+            ways.any(|d| d.side == Some(side))
+        };
+        let plan = if doors(geom::Side::North) && !doors(geom::Side::South) {
+            building.clone().mirrored(false)
+        } else {
+            building.clone()
+        };
+        *building = plan.facing(full.street);
+    }
     for building in &buildings {
         plan::check_tiling(building)?;
     }

@@ -1,6 +1,7 @@
 //! Integer geometry in millimetres, and the repeatable random numbers of the planner.
 
-use serde::Serialize;
+use schemars::JsonSchema;
+use serde::{Deserialize, Serialize};
 
 /// Millimetres. Plan edges compare exactly.
 pub type Mm = i64;
@@ -109,7 +110,9 @@ impl Rect {
 }
 
 /// A side of a rectangle.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize)]
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, JsonSchema,
+)]
 #[serde(rename_all = "snake_case")]
 pub enum Side {
     /// Toward smaller x.
@@ -130,6 +133,17 @@ impl Side {
     #[must_use]
     pub fn vertical(self) -> bool {
         matches!(self, Self::West | Self::East)
+    }
+
+    /// The side it becomes when x and y change places.
+    #[must_use]
+    pub fn turned(self) -> Self {
+        match self {
+            Self::West => Self::South,
+            Self::South => Self::West,
+            Self::East => Self::North,
+            Self::North => Self::East,
+        }
     }
 
     /// A step of one toward the side.

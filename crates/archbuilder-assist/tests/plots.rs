@@ -3,6 +3,7 @@
 
 #![allow(clippy::unwrap_used, reason = "test code")]
 
+use archbuilder_assist::geom::Side;
 use archbuilder_assist::plan::{Severity, Use};
 use archbuilder_assist::{Brief, Plan, Rules, Target, emit, plan_with, plot, walls};
 use serde_json::{Value, json};
@@ -175,4 +176,157 @@ fn a_neighbours_side_has_no_windows_and_no_eaves() {
     let line = steps.iter().find(|s| s.command == line).unwrap();
     assert_eq!(line.params["points"][0], json!([0.0, -5.0]));
     assert_eq!(line.params["points"][2], json!([8.0, 15.0]));
+}
+
+/// The room with a name: its storey, clear area and the sides it has a facade to.
+fn room(plan: &Plan, name: &str) -> Option<(usize, f64, Vec<Side>)> {
+    let building = &plan.buildings[0];
+    building.storeys.iter().enumerate().find_map(|(k, storey)| {
+        let cell = storey.cells.iter().find(|c| c.name == name)?;
+        let cells = storey.cells.iter().filter(|c| c.room == cell.room);
+        let area: i64 = cells.map(|c| walls::clear_rect(storey, c).area()).sum();
+        let outer = |s: &&Side| !walls::facade(storey, cell, **s).is_empty();
+        let sides = Side::ALL.iter().filter(outer).copied().collect();
+        Some((k, area as f64 / 1e6, sides))
+    })
+}
+
+#[test]
+fn houses_have_the_rooms_of_their_list() {
+    let wanted = |value: Value, names: &[(&str, usize, f64)]| {
+        let asked = brief(value.clone());
+        let rules = Rules::named(asked.rules.as_deref().unwrap()).unwrap();
+        let plan = plan_with(&asked, &rules).unwrap();
+        assert_eq!(faults(&asked, &plan), [""; 0], "{value}");
+        for (name, storey, least) in names {
+            let (k, area, _) = room(&plan, name).unwrap_or_else(|| panic!("no {name}"));
+            assert_eq!(k, *storey, "{name}");
+            assert!(area >= *least, "{name}: {area}");
+        }
+        plan
+    };
+    wanted(
+        json!({
+            "building_type": "house", "rules": "tr", "attached": "row", "storeys": 2,
+            "site": {"width": 8, "depth": 22},
+            "rooms": [
+                {"use": "living", "name": "Salon"}, {"use": "kitchen", "name": "Ayrı mutfak"},
+                {"use": "bedroom", "count": 3}, {"use": "bath", "count": 2},
+                {"use": "office", "name": "Çalışma köşesi", "area": 6},
+            ],
+        }),
+        &[("Salon", 0, 16.0), ("Ayrı mutfak", 0, 5.0)],
+    );
+    let plan = wanted(
+        json!({
+            "building_type": "house", "rules": "tr", "storeys": 2,
+            "site": {"width": 20, "depth": 30},
+            "rooms": [
+                {"use": "living", "name": "Salon", "area": 40},
+                {"use": "kitchen", "name": "Açık mutfak"},
+                {"use": "guest_room", "name": "Misafir odası", "storey": "ground"},
+                {"use": "multi_purpose", "name": "Ev sineması", "storey": "ground"},
+                {"use": "bath", "name": "Sauna", "area": 6, "storey": "ground"},
+                {"use": "bedroom", "count": 3, "storey": "upper"},
+                {"use": "bedroom", "name": "Ebeveyn odası", "storey": "upper"},
+                {"use": "storage", "name": "Giyinme odası", "of": "Ebeveyn odası"},
+                {"use": "bath", "name": "Ebeveyn banyosu", "of": "Ebeveyn odası"},
+            ],
+        }),
+        &[
+            ("Salon", 0, 36.0),
+            ("Misafir odası", 0, 9.0),
+            ("Ev sineması", 0, 12.0),
+            ("Sauna", 0, 3.0),
+            ("Ebeveyn odası", 1, 12.0),
+        ],
+    );
+    // The rooms of the main bedroom are reached from it.
+    let storey = &plan.buildings[0].storeys[1];
+    for name in ["Giyinme odası", "Ebeveyn banyosu"] {
+        let from_bedroom = |d: &&archbuilder_assist::plan::Door| {
+            let to = d.to.map(|t| storey.cells[t].name.as_str());
+            [Some(storey.cells[d.from].name.as_str()), to].contains(&Some("Ebeveyn odası"))
+                && [Some(storey.cells[d.from].name.as_str()), to].contains(&Some(name))
+        };
+        assert!(storey.doors.iter().any(|d| from_bedroom(&d)), "{name}");
+    }
+    let plan = wanted(
+        json!({
+            "building_type": "house", "rules": "default", "storeys": 1, "street": "north",
+            "site": {"width": 15, "depth": 25},
+            "rooms": [
+                {"use": "bedroom", "count": 2},
+                {"use": "living", "name": "Living room", "area": 32, "side": "south"},
+                {"use": "office", "name": "Study"},
+                {"use": "bath", "name": "Accessible bathroom"},
+            ],
+        }),
+        &[("Living room", 0, 28.0), ("Study", 0, 7.0)],
+    );
+    let (_, _, sides) = room(&plan, "Living room").unwrap();
+    assert!(sides.contains(&Side::South), "{sides:?}");
+    // The entrance is at the street.
+    let storey = &plan.buildings[0].storeys[0];
+    let entrance = storey.doors.iter().find(|d| d.to.is_none()).unwrap();
+    assert_eq!(entrance.side, Some(Side::North));
+}
+
+#[test]
+fn a_room_without_a_place_is_not_left_out_in_silence() {
+    let rules = Rules::named("tr").unwrap();
+    let asked = brief(json!({
+        "building_type": "house", "rules": "tr", "storeys": 1, "site": {"width": 14, "depth": 20},
+        "rooms": [
+            {"use": "living", "area": 60}, {"use": "kitchen"}, {"use": "bedroom", "count": 6},
+            {"use": "multi_purpose", "name": "Ev sineması", "area": 40},
+        ],
+    }));
+    let plan = plan_with(&asked, &rules).unwrap();
+    assert!(plot::exceeds(&plan));
+    let mut missing = plan.findings.iter().filter(|f| f.rule == "brief.rooms");
+    assert!(missing.any(|f| f.room.as_deref() == Some("Ev sineması")));
+}
+
+#[test]
+fn deep_plots_get_deep_bungalows() {
+    for (width, depth, bedrooms, area) in [(15, 25, 2, 100), (14, 28, 3, 110)] {
+        for seed in 1..=3 {
+            let asked = brief(json!({
+                "building_type": "house", "bedrooms": bedrooms, "storeys": 1, "gross_area": area,
+                "site": {"width": width, "depth": depth}, "seed": seed,
+            }));
+            let rules = Rules::named("default").unwrap();
+            let plan = plan_with(&asked, &rules).unwrap();
+            assert_eq!(faults(&asked, &plan), [""; 0], "{width} x {depth}");
+            let cells = plan.buildings[0].storeys[0].cells.iter();
+            let rooms: std::collections::BTreeSet<u32> = cells
+                .filter(|c| c.use_ == Use::Bedroom)
+                .map(|c| c.room)
+                .collect();
+            assert_eq!(rooms.len(), bedrooms);
+        }
+    }
+}
+
+#[test]
+fn shallow_plots_get_shallow_houses() {
+    let rules = Rules::named("tr").unwrap();
+    // Next to nothing is left between the side borders: the refusal says so, and what fits.
+    let value = json!({
+        "building_type": "house", "storeys": 2, "gross_area": 80,
+        "site": {"width": 10, "depth": 14},
+    });
+    let asked = brief(value.clone());
+    assert!(plot::exceeds(&plan_with(&asked, &rules).unwrap()));
+    let error = plot::refusal(&asked, &rules).unwrap();
+    assert_eq!(error.code(), "ab.assist.plot_exceeded");
+    assert!(format!("{error:?}").contains("= 120 m²"));
+    let change = plot::proposals(&asked, &rules).remove(0);
+    assert_eq!(change["attached"], json!("row"));
+    let mut next = value;
+    next.as_object_mut().unwrap().extend(change);
+    let asked = brief(next);
+    let plan = plan_with(&asked, &rules).unwrap();
+    assert!(plot::suits(&asked, &plan), "{:?}", plan.findings);
 }

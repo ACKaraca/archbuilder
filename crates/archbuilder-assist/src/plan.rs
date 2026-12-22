@@ -525,6 +525,17 @@ impl BuildingPlan {
         self
     }
 
+    /// A plan that has its street to the south, turned so that it is on another side.
+    #[must_use]
+    pub fn facing(self, street: Side) -> Self {
+        match street {
+            Side::South => self,
+            Side::North => self.mirrored(false),
+            Side::West => self.turned(),
+            Side::East => self.turned().mirrored(true),
+        }
+    }
+
     /// The plan mirrored in x (`across_x`) or in y about the middle of the footprint.
     #[must_use]
     pub fn mirrored(mut self, across_x: bool) -> Self {

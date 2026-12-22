@@ -111,6 +111,12 @@ const REMARKS: [(&str, Message); 10] = [
         },
     ),
     (
+        "brief.rooms",
+        Message {
+            message_id: "ab-assist-remark-rooms",
+        },
+    ),
+    (
         "brief.gross_area",
         Message {
             message_id: "ab-assist-remark-gross-area",
