@@ -1480,6 +1480,11 @@ impl WallInteraction {
     }
 }
 
+/// Whether `command` has a file dialog ([`crate::path_dialogs`]).
+fn takes_file(command: &str) -> bool {
+    crate::path_dialogs().iter().any(|(c, _)| *c == command)
+}
+
 /// Invokes what a prompt completed. A command with a file `path` (answered at "Enter path.", or
 /// typed with the line) works in the folder of that file ([`WallInteraction::file_session`]); any
 /// other runs in the session of the shell.
@@ -1961,6 +1966,11 @@ impl Interaction for WallInteraction {
                         == archbuilder_commands::family_project::FAMILY_LOAD_SERVICES =>
             {
                 self.stop_all();
+                self.intent(cx, &Intent::new(text.trim()))
+            }
+            // The button or bare name of a command that takes a file asks for it, as its menu
+            // entry does.
+            LineAction::Submit(text) if takes_file(text.trim()) => {
                 self.intent(cx, &Intent::new(text.trim()))
             }
             // The buttons of grids, reference planes and sections start the datum tool, so that
@@ -2783,6 +2793,36 @@ impl WallInteraction {
             .is_some_and(|r| r.get(text.trim()).is_some())
     }
 
+    /// Asks for the file of a command that takes one: the shell shows the command's dialog and
+    /// sends the command back with the path. Behind it the path is asked at the command line, so a
+    /// cancelled or missing dialog leaves a way on.
+    fn ask_for_file(&mut self, cx: &InteractionContext<'_>, intent: &Intent) -> Result<()> {
+        // A template replaces the structure of an empty project only: say so before a file is
+        // asked for.
+        if intent.command == archbuilder_io::standards::NEW_FROM_TEMPLATE {
+            let snapshot = cx.document()?.snapshot();
+            let elements: usize = archbuilder_model::types::ELEMENTS
+                .iter()
+                .map(|k| spatial::objects(&snapshot, k).len())
+                .sum();
+            if elements > 0 {
+                let code = archbuilder_commands::error::codes::TEMPLATE_TARGET_HAS_ELEMENTS;
+                return Err(
+                    Error::new(code).with_arg("count", i64::try_from(elements).unwrap_or(i64::MAX))
+                );
+            }
+        }
+        self.stop_all();
+        // A command with preset values would lose them at the prompt: the dialog's hint says how
+        // to type those.
+        if intent.params.is_empty() {
+            let command = intent.command.clone();
+            self.with_tool(cx, |tool, env, run| tool.text(env, run, &command))?;
+        }
+        cx.ask(intent.clone());
+        Ok(())
+    }
+
     /// A command a menu, a key or a toolbar button started. The wall command without parameters
     /// starts the tool; any other command of the product runs with the selection and its
     /// parameters. Shell commands never arrive here.
@@ -2791,6 +2831,13 @@ impl WallInteraction {
         reason = "one block for each tool a command starts"
     )]
     fn intent(&mut self, cx: &InteractionContext<'_>, intent: &Intent) -> Result<()> {
+        if takes_file(&intent.command) {
+            if !intent.params.contains_key("path") {
+                return self.ask_for_file(cx, intent);
+            }
+            // The file came from the dialog: the prompt for it ends.
+            self.stop_all();
+        }
         if let Some(result) = self.ui_intent(cx, intent) {
             return result;
         }
@@ -3009,7 +3056,11 @@ impl WallInteraction {
             serde_json::Value::Object(intent.params.clone()),
         );
         invocation.seed = self.next_seed();
-        let outcome = cx.invoke(invocation)?;
+        let outcome = match &self.registry {
+            // A chosen file is read and written in its own folder.
+            Some(registry) => invoke_in_folder(cx, registry, invocation)?,
+            None => cx.invoke(invocation)?,
+        };
         self.after_command(cx);
         self.say_outcome(cx, command, &outcome.value);
         Ok(())
