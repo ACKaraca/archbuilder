@@ -4218,7 +4218,7 @@ impl WallInteraction {
                 },
             ),
             Mode::Text => point("point-0", "ab-prompt-annotation-text-point"),
-            Mode::SpotElevation => point("point-0", "ab-prompt-annotation-spot"),
+            Mode::SpotElevation => point("point-0", crate::chrome::spot_prompt()),
         })
     }
 
