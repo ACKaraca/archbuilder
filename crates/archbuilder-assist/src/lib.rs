@@ -72,6 +72,9 @@ const COMPACT: u64 = 3;
 /// # Errors
 /// As [`plan`].
 pub fn plan_with(brief: &Brief, rules: &Rules) -> Result<Plan> {
+    if let Some((seen, side)) = brief.seen_from_street() {
+        return plan_with(&seen, rules).map(|p| p.facing(side));
+    }
     let full = brief::complete(brief, rules)?;
     let nth = usize::try_from(full.seed.saturating_sub(1) % COMPACT).unwrap_or(0);
     let compact = || {
@@ -130,6 +133,10 @@ pub(crate) fn usual(full: FullBrief, rules: &Rules) -> Result<Plan> {
 /// # Errors
 /// As [`plan`], when no seed gives a plan.
 pub fn options(brief: &Brief, rules: &Rules, count: u32) -> Result<Vec<Plan>> {
+    if let Some((seen, side)) = brief.seen_from_street() {
+        let plans = options(&seen, rules, count)?;
+        return Ok(plans.into_iter().map(|p| p.facing(side)).collect());
+    }
     let full = brief::complete(brief, rules)?;
     let count = usize::try_from(count.clamp(1, 20)).unwrap_or(1);
     if plot::limits(&full)
@@ -206,6 +213,11 @@ fn design(full: FullBrief, rules: &Rules) -> Result<Plan> {
         BuildingType::Apartment => vec![apartment::block(&full, rules, &mut rng)?],
         BuildingType::Estate => estate::estate(&full, rules, &mut rng)?,
         _ => vec![program::building(&full, rules, &mut rng)?],
+    };
+    let buildings = match <[_; 1]>::try_from(buildings) {
+        Ok([one]) if full.street.is_some() && one.back_to_front() => vec![one.mirrored(false)],
+        Ok(one) => one.into(),
+        Err(several) => several,
     };
     for building in &buildings {
         plan::check_tiling(building)?;

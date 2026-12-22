@@ -5,6 +5,7 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 use crate::error::codes;
+use crate::geom::Side;
 use crate::program;
 use crate::rules::Rules;
 
@@ -205,6 +206,16 @@ pub struct SiteBrief {
     pub depth: f64,
 }
 
+impl SiteBrief {
+    /// The site with its sizes in each other's place.
+    pub(crate) fn turned(self) -> Self {
+        Self {
+            width: self.depth,
+            depth: self.width,
+        }
+    }
+}
+
 /// A room wished for in a building that is designed from a room list.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
@@ -273,6 +284,9 @@ pub struct Brief {
     pub furnished: Option<bool>,
     /// The size of the site.
     pub site: Option<SiteBrief>,
+    /// The side of the site where the street is: `south`, `north`, `east` or `west`. The entrance
+    /// and the shops look there, and the site is laid out from there.
+    pub street: Option<Side>,
     /// The parts added to the bare building: site, structure, services and drawings. All of them
     /// when it is left out; an empty list for none.
     pub parts: Option<Vec<crate::complete::Part>>,
@@ -288,6 +302,23 @@ pub struct Brief {
     pub language: Option<String>,
     /// The seed of the variations.
     pub seed: Option<u64>,
+}
+
+impl Brief {
+    /// The brief as seen from its street, with that to the south, and the side where it is; `None`
+    /// when it is there already or open. Every plan is drawn with the street to the south.
+    pub(crate) fn seen_from_street(&self) -> Option<(Self, Side)> {
+        let side = self.street.filter(|s| *s != Side::South)?;
+        let site = self
+            .site
+            .map(|s| if side.vertical() { s.turned() } else { s });
+        let seen = Self {
+            site,
+            street: Some(Side::South),
+            ..self.clone()
+        };
+        Some((seen, side))
+    }
 }
 
 /// A brief without open fields.
@@ -338,6 +369,8 @@ pub struct FullBrief {
     pub furnished: bool,
     /// The size of the site, when the brief gives one.
     pub site: Option<SiteBrief>,
+    /// The side of the street, when the brief gives it.
+    pub street: Option<Side>,
     /// The parts added to the bare building.
     pub parts: Vec<crate::complete::Part>,
     /// Extra rooms.
@@ -361,6 +394,7 @@ impl FullBrief {
             rules,
             turkish: self.turkish,
             site: self.site.map(|s| [s.width, s.depth]),
+            street: self.street,
             buildings: None,
         }
     }
@@ -585,6 +619,7 @@ pub fn complete(brief: &Brief, rules: &Rules) -> Result<FullBrief> {
         )),
         furnished: brief.furnished.unwrap_or(true),
         site: brief.site,
+        street: brief.street,
         parts: crate::complete::Part::ALL
             .into_iter()
             .filter(|p| brief.parts.as_ref().is_none_or(|parts| parts.contains(p)))

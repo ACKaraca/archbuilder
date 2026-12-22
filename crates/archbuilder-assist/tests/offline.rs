@@ -1762,6 +1762,7 @@ fn a_request_goes_on_from_the_one_before() {
 }
 
 #[test]
+#[allow(clippy::too_many_lines, reason = "one row per sentence")]
 fn what_stands_beside_the_house_is_read() {
     // Every sentence on the generated house with what the ones before it built.
     let talks: &[(&str, &[(&str, &str)])] = &[
@@ -1829,6 +1830,15 @@ fn what_stands_beside_the_house_is_read() {
                 done.answer
             );
         }
+        // What does not fit is refused with the sizes that do, the largest first.
+        if *language == "tr" {
+            let done = talk.say("arka bahçeye 8x4 metre havuz ekle").unwrap();
+            assert!(
+                done.answer.contains(" × 8;") || done.proposal.is_some(),
+                "{}",
+                done.answer
+            );
+        }
         // The street side is before the house, the garden across from it.
         let side = |talk: &mut Talk, text: &str| {
             talk.say(text).unwrap();
@@ -1858,6 +1868,20 @@ fn what_stands_beside_the_house_is_read() {
             across.contains(&(front.as_str(), back.as_str())),
             "{front} {back}"
         );
+    }
+}
+
+#[test]
+fn the_front_garden_is_where_the_street_is() {
+    for (text, side) in [
+        ("iki katlı ev, yol kuzeyde", "north"),
+        ("iki katlı ev, yol doğuda", "east"),
+    ] {
+        let house = Box::leak(Box::new(generated(text, "tr")));
+        let mut talk = Talk::new(house);
+        talk.say("ön bahçeye bahçe duvarı ör").unwrap();
+        let wanted = format!("side: {side}");
+        assert!(talk.calls.contains(&wanted), "{text}: {}", talk.calls);
     }
 }
 

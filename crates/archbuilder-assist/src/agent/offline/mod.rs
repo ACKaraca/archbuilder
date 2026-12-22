@@ -569,6 +569,32 @@ fn which_room(turkish: bool, text: &str, choices: &[Place]) -> String {
         + &list.join("\n")
 }
 
+/// What followed from an edit, by the key in its answer, with a heading where one is needed.
+const FOLLOWED: [(&str, Option<Message>); 7] = [
+    ("also", None),
+    ("notes", None),
+    ("furniture", None),
+    ("below_the_usual_minimum", None),
+    (
+        "left_out",
+        Some(Message {
+            message_id: "ab-assist-say-left-out",
+        }),
+    ),
+    (
+        "rooms_without_a_door_now",
+        Some(Message {
+            message_id: "ab-assist-say-no-door-now",
+        }),
+    ),
+    (
+        "shops_without_an_entrance_from_outside_now",
+        Some(Message {
+            message_id: "ab-assist-say-no-entrance-now",
+        }),
+    ),
+];
+
 impl Work<'_, '_> {
     /// Carries out the requests of a sentence one after the other.
     fn sentence(&mut self, clauses: &[Clause], names: &Names) -> Result<End> {
@@ -576,8 +602,11 @@ impl Work<'_, '_> {
         let mut read = false;
         for (k, clause) in clauses.iter().enumerate() {
             self.cancel.check()?;
-            // Said twice is asked once.
-            if clauses[..k].iter().any(|c| c.text() == clause.text())
+            // Said twice is asked once, also in other words: "undo it, it was better before".
+            let undo = |c: &Clause| c.act() == Some(Act::Undo);
+            if clauses[..k]
+                .iter()
+                .any(|c| c.text() == clause.text() || undo(c) && undo(clause))
                 || clauses
                     .get(k + 1)
                     .is_some_and(|next| clause.only_opens(next))
@@ -1441,24 +1470,7 @@ impl Work<'_, '_> {
         if rooms.len() > 8 {
             list.push(format!("… (+{})", rooms.len() - 8));
         }
-        for (key, heading) in [
-            ("also", None),
-            ("notes", None),
-            ("furniture", None),
-            ("below_the_usual_minimum", None),
-            (
-                "left_out",
-                Some(Message {
-                    message_id: "ab-assist-say-left-out",
-                }),
-            ),
-            (
-                "rooms_without_a_door_now",
-                Some(Message {
-                    message_id: "ab-assist-say-no-door-now",
-                }),
-            ),
-        ] {
+        for (key, heading) in FOLLOWED {
             let texts: Vec<String> = match &value[key] {
                 Value::String(text) => vec![told(text, turkish)],
                 Value::Array(all) => all
@@ -1468,11 +1480,11 @@ impl Work<'_, '_> {
                     .collect(),
                 _ => continue,
             };
-            let Some(heading) = heading.filter(|_| !texts.is_empty()) else {
+            let Some(heading) = heading.as_ref().filter(|_| !texts.is_empty()) else {
                 list.extend(texts);
                 continue;
             };
-            list.push(self.say(&heading, &[("list", &texts.join("; "))]));
+            list.push(self.say(heading, &[("list", &texts.join("; "))]));
         }
         if last.is_some() {
             out = list.remove(0);

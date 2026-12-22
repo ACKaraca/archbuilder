@@ -1399,6 +1399,7 @@ ab-assist-remark-shops = { $value ->
     [0] Binada dükkan yok: dükkanlar yalnızca apartmanların zemin katında, sokak tarafında yapılır.
    *[other] Binada { $limit } değil { $value } dükkan var: sokak tarafında daha fazlasına yer yok.
 }
+ab-assist-remark-shops-street = { $room } yol cephesinde değil: o cephede ona yer kalmadı.
 ab-assist-remark-main-rooms = Ana mahal sayısı { $limit } değil { $value }.
 ab-assist-remark-gross-area = Alan { $limit } m² değil { $value } m².
 ab-assist-remark-proportion = { $room } dar: uzunluğu genişliğinin { $value } katı.

@@ -92,7 +92,9 @@ pub fn exceeds(plan: &Plan) -> bool {
 #[must_use]
 pub fn suits(asked: &Brief, plan: &Plan) -> bool {
     let broken = |f: &plan::Finding| {
-        f.severity == Severity::Error || f.rule == "brief.storeys" && asked.storeys.is_some()
+        f.severity == Severity::Error
+            || f.rule == "brief.storeys" && asked.storeys.is_some()
+            || f.rule.starts_with("brief.shops")
     };
     !exceeds(plan) && !plan.findings.iter().any(broken)
 }
@@ -398,22 +400,38 @@ fn shares(beds: &[u32]) -> Vec<UnitShare> {
 /// # Errors
 /// As [`crate::plan`], and [`refusal`] when the building would be larger than its plot.
 pub fn within(asked: &Brief, rules: &Rules) -> Result<Plan, Error> {
+    if let Some((seen, side)) = asked.seen_from_street() {
+        let plan = on_plot(&seen, rules, side.vertical());
+        return plan.map(|p| p.facing(side));
+    }
+    on_plot(asked, rules, false)
+}
+
+/// [`within`] for a brief as seen from its street; `turned` when that swaps the sizes of the plot.
+fn on_plot(asked: &Brief, rules: &Rules, turned: bool) -> Result<Plan, Error> {
     let full = brief::complete(asked, rules)?;
     // No usual building is drawn where the ground is too small for any.
     let hopeless =
         limits(&full) && compact_only(&full, rules) && fitting(asked, rules, 1).is_empty();
-    let refused = || refusal(asked, rules);
-    if let Some(error) = hopeless.then(refused).flatten() {
+    let why = || refused(asked, rules, turned);
+    if let Some(error) = hopeless.then(why).flatten() {
         return Err(error);
     }
     let plan = crate::plan_with(asked, rules);
     let too_large = plan.as_ref().map_or(true, exceeds);
-    too_large.then(refused).flatten().map_or(plan, Err)
+    too_large.then(why).flatten().map_or(plan, Err)
 }
 
 /// Why nothing for the brief can stand on its plot, with briefs near it that can.
 #[must_use]
 pub fn refusal(asked: &Brief, rules: &Rules) -> Option<Error> {
+    match asked.seen_from_street() {
+        Some((seen, side)) => refused(&seen, rules, side.vertical()),
+        None => refused(asked, rules, false),
+    }
+}
+
+fn refused(asked: &Brief, rules: &Rules, turned: bool) -> Option<Error> {
     let full = brief::complete(asked, rules).ok()?;
     let site = full.site?;
     let room = Lot::of(&full, rules);
@@ -424,7 +442,13 @@ pub fn refusal(asked: &Brief, rules: &Rules) -> Option<Error> {
         .map(|v| format!("{v}"))
         .collect();
     let briefs = proposals(asked, rules);
-    let size = |w: f64, d: f64| format!("{w} x {d}");
+    let size = |w: f64, d: f64| {
+        if turned {
+            format!("{d} x {w}")
+        } else {
+            format!("{w} x {d}")
+        }
+    };
     let shown = |v: Mm| f64::from(i32::try_from(v.max(0)).unwrap_or(i32::MAX)) / 1000.0;
     let code = if briefs.is_empty() {
         codes::PLOT_UNFIT

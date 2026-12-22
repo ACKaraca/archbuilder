@@ -651,6 +651,7 @@ impl Toolbox<'_> {
             rules: &rules,
             turkish: self.language.starts_with("tr"),
             site: ask.site,
+            street: None,
             buildings: Some(&buildings),
         };
         let before = self.workspace.calls.len();

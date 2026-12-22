@@ -22,7 +22,7 @@ were not understood are named; what was assumed is stated.
 A standing building, designed or drawn by hand with straight walls, changes in terms of
 architecture: rooms (size, division, joining, use, doors between them, furniture), dwellings of
 the ground storey that become shops, walls, windows and
-doors by room, side, storey or building, storeys (copy, removal, height), stairs and
+doors by room, side, storey or building, storeys (copy, whose dwellings and rooms count on, removal, height), stairs and
 elevators through all storeys, the roof, balconies, the
 length of the building, and what stands beside it: garage, carport, terrace, veranda, pool and
 walls in the garden or around the plot. The tools compute the geometry, run ordinary commands and answer with the

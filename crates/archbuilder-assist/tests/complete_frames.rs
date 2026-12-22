@@ -77,6 +77,7 @@ fn frames(building_type: BuildingType) {
                 rules: &rules,
                 turkish: false,
                 site: None,
+                street: None,
             };
             let done = complete(Part::Structure, &scene).unwrap();
             for b in done.report["buildings"].as_array().unwrap() {
@@ -161,6 +162,7 @@ fn ducts(building_type: BuildingType) {
             rules: &rules,
             turkish: false,
             site: None,
+            street: None,
         };
         let done = complete(Part::Services, &scene).unwrap();
         for b in done.report["buildings"].as_array().unwrap() {

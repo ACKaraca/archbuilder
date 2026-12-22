@@ -7,6 +7,7 @@
 use std::ops::Range;
 
 use crate::brief::{Attached, Brief, BuildingType, RoofKind, Shape, SiteBrief, UnitShare};
+use crate::geom::Side;
 
 /// A piece of the text.
 #[derive(Debug, Clone, PartialEq)]
@@ -712,6 +713,7 @@ pub fn read(text: &str, language: &str) -> Reading {
     if !stands(&mut r) && named.is_none_or(|kind| kind == BuildingType::House) {
         houses(&mut r);
     }
+    street(&mut r);
     shops(&mut r, named.is_none());
     dwellings(&mut r, named.is_none());
     shape(&mut r);
@@ -774,6 +776,47 @@ fn stands(r: &mut Reader) -> bool {
     };
     r.brief.attached = Some(attached);
     true
+}
+
+const STREET: &[&str] = &["yol", "cadde", "sokak", "sokağ", "street", "road"];
+const SIDES: &[(Side, &[&str])] = &[
+    (Side::South, &["güney", "south"]),
+    (Side::North, &["kuzey", "north"]),
+    (Side::East, &["doğu", "east"]),
+    (Side::West, &["batı", "west"]),
+];
+/// Words between a street and its side, or after them.
+const LOOKS: &[&str] = &[
+    "taraf", "cephe", "yön", "bak", "var", "geç", "side", "facing", "faces", "runs", "of", "along",
+];
+
+/// On which side the street is: "yol güneyde", "a street to the north".
+fn street(r: &mut Reader) {
+    let at = |phrases: &[&str], i: usize| phrases.iter().any(|p| starts(&r.tokens, i, p));
+    let level = |i: usize| at(&["level"], i);
+    let same = |a: usize, b: usize| {
+        let between = r.tokens.get(a.min(b)..a.max(b)).unwrap_or_default();
+        let ends = |t: &Token| matches!(t, Token::Mark(',' | ';' | '.') | Token::Number(_));
+        a.abs_diff(b) <= 4 && !between.iter().any(ends)
+    };
+    let count = r.tokens.len();
+    let found = (0..count)
+        .filter(|i| at(STREET, *i) && !level(i + 1))
+        .flat_map(|i| (0..count).map(move |k| (i, k)))
+        .filter(|(i, k)| same(*i, *k))
+        .filter_map(|(i, k)| {
+            let (side, _) = SIDES.iter().find(|(_, words)| at(words, k))?;
+            Some((i.min(k), i.max(k), *side))
+        })
+        .min_by_key(|(from, to, _)| to - from);
+    let Some((from, mut to, side)) = found else {
+        return;
+    };
+    while at(LOOKS, to + 1) {
+        to += 1;
+    }
+    r.brief.street = Some(side);
+    r.mark(from..to + 1, true);
 }
 
 /// How the houses stand, and how many there are at least.
@@ -1291,6 +1334,31 @@ mod tests {
         let none = read("dükkansız 4 katlı apartman", "en").brief;
         assert_eq!(none.shops, Some(false));
         assert_eq!(read("4 storeys", "en").brief.shops, None);
+    }
+
+    #[test]
+    fn the_side_of_the_street_is_read() {
+        for (text, side) in [
+            (
+                "24 x 30 metre arsa, yol güneyde, zemin katta dükkanlar olan 4 katlı apartman",
+                Side::South,
+            ),
+            ("2 katlı ev, arsanın kuzeyinde yol var", Side::North),
+            ("doğu tarafı caddeye bakan 3 katlı apartman", Side::East),
+            ("a two storey house with the street to the west", Side::West),
+            (
+                "an office building, the road runs along the east side",
+                Side::East,
+            ),
+        ] {
+            let r = read(text, "en");
+            assert_eq!(r.brief.street, Some(side), "{text}");
+        }
+        let none = read(
+            "4 storeys, shops at street level, a garden to the south",
+            "en",
+        );
+        assert_eq!(none.brief.street, None);
     }
 
     #[test]

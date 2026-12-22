@@ -218,6 +218,7 @@ impl<'a> Runner<'a> {
                     rules: finish.rules,
                     turkish: finish.turkish,
                     site: finish.site,
+                    street: finish.street,
                 },
             )?;
             self.total += part_of.steps.len();

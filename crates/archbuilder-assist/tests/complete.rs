@@ -69,6 +69,7 @@ impl Env {
             rules: &rules,
             turkish: false,
             site,
+            street: None,
             buildings: Some(&buildings),
         });
         let report = run(&self.registry, &self.document, &self.session, &[], &options).unwrap();
@@ -88,6 +89,7 @@ impl Env {
                     rules: &rules,
                     turkish: false,
                     site: None,
+                    street: None,
                 };
                 complete(*part, &scene).unwrap().steps
             })

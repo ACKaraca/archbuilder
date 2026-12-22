@@ -242,7 +242,8 @@ impl Toolbox<'_> {
         self.set(&[main], "name", json!(shop))?;
         self.set(&[main, wet.0], "department", json!(shop))?;
         self.leave_the_house(storey, main, wet.0)?;
-        let (side, windows) = self.open_front(storey, main)?;
+        let street = self.street_side(false);
+        let (side, windows) = self.open_front(storey, main, street)?;
 
         let layout = self.layout(storey);
         let (at, toilet) = (layout.of_room(main)?, layout.of_room(wet.0)?);
@@ -267,6 +268,13 @@ impl Toolbox<'_> {
             let _ = self.attempt(|t| t.furnish_room(storey, main, Some(Use::Shop)));
         }
         let mut notes = self.rehang_devices(storey, main, &before)?;
+        if street.is_some_and(|s| s != side.name()) {
+            notes.push(format!(
+                "{} is not on the street side, {}",
+                self.name_of(main),
+                street.unwrap_or_default()
+            ));
+        }
         notes.extend(self.refit(storey, &before)?);
         Ok((
             format!(
@@ -386,9 +394,9 @@ impl Toolbox<'_> {
         self.erase(doors)
     }
 
-    /// The sides where a shop can open, best first: where shops of the storey have their
-    /// entrances, where the house has its own, then the longer ones.
-    fn open_sides(layout: &Layout, at: usize) -> Vec<Side> {
+    /// The sides where a shop can open, best first: the street, where shops of the storey have
+    /// their entrances, where the house has its own, then the longer ones.
+    fn open_sides(layout: &Layout, at: usize, street: Option<&str>) -> Vec<Side> {
         let doors: Vec<(bool, Side)> = layout
             .hosted
             .iter()
@@ -406,7 +414,14 @@ impl Toolbox<'_> {
         let mut sides = Side::ALL.to_vec();
         sides.retain(|s| longest(*s) >= FRONT);
         sides.sort_by(|a, b| {
-            let rank = |s: Side| (doors.contains(&(true, s)), doors.contains(&(false, s)));
+            let rank = |s: Side| {
+                let known = street == Some(s.name());
+                (
+                    known,
+                    doors.contains(&(true, s)),
+                    doors.contains(&(false, s)),
+                )
+            };
             let by_door = rank(*b).cmp(&rank(*a));
             by_door.then(longest(*b).total_cmp(&longest(*a)))
         });
@@ -415,10 +430,15 @@ impl Toolbox<'_> {
 
     /// Makes the entrance and the shop windows on the best side that takes them. Gives the side
     /// and the number of windows.
-    fn open_front(&mut self, storey: ObjectId, main: ObjectId) -> Result<(Side, usize), String> {
+    fn open_front(
+        &mut self,
+        storey: ObjectId,
+        main: ObjectId,
+        street: Option<&str>,
+    ) -> Result<(Side, usize), String> {
         let layout = self.layout(storey);
         let mut why = format!("none of its outer walls is {FRONT} m long");
-        for side in Self::open_sides(&layout, layout.of_room(main)?) {
+        for side in Self::open_sides(&layout, layout.of_room(main)?, street) {
             match self.attempt(|t| t.open_side(storey, main, side)) {
                 Ok(windows) => return Ok((side, windows)),
                 Err(reason) => why = reason,
