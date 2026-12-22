@@ -181,7 +181,10 @@ impl WallInteraction {
         view: ObjectId,
     ) {
         self.habits.shown_plan = Some(view);
-        let Some(settings) = mv::settings(snapshot, view) else {
+        let Some(settings) = spatial::get(snapshot, view)
+            .filter(|_| mv::is_model_view(snapshot, view))
+            .and_then(|o| mv::effective(snapshot, &o))
+        else {
             return;
         };
         if settings.is_drawing() {
@@ -214,6 +217,9 @@ impl WallInteraction {
                     .map(|o| o.id),
             );
         }
+        let (changed, filtered) = crate::view_tint::refresh(snapshot, Some(view));
+        cx.ask_extraction(&changed);
+        hidden.extend(filtered);
         // What the view's phase does not show. shortcut: 3D draws existing and demolished like
         // new work; plans and elevations grey and dash them. Add 3D tints when needed.
         if let Some(object) = spatial::get(snapshot, view)

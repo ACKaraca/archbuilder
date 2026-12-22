@@ -1,0 +1,911 @@
+//! A plan as a list of document commands.
+
+use std::collections::BTreeMap;
+
+use serde_json::{Map, Value, json};
+
+use crate::brief::RoofKind;
+use crate::geom::{Mm, Rect, Side, meters, square_meters};
+use crate::names;
+use crate::plan::{Balcony, BuildingPlan, Cell, Door, DoorKind, Plan, StoreyPlan, Use};
+use crate::steps::{Step, level_of, plan_view, reference, type_of};
+use crate::walls::{self, At, WallClass, WallRun};
+
+/// The height of doors.
+const DOOR_HEIGHT: Mm = 2100;
+/// The floor above and the lintel over a window.
+const LINTEL: Mm = 300;
+/// The height of the walls around a flat roof, from its underside.
+const PARAPET: Mm = 700;
+
+/// The document the steps are for.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Target {
+    /// An empty document: the project is made first.
+    NewProject,
+    /// A new project without any element: its building and storeys are used.
+    Untouched {
+        /// The building.
+        building: String,
+        /// Its storeys from the ground up.
+        storeys: Vec<String>,
+    },
+    /// A project with content: buildings are added.
+    Existing,
+}
+
+impl Target {
+    /// What `snapshot` is.
+    #[must_use]
+    pub fn of(snapshot: &arc_doc::Snapshot) -> Self {
+        use archbuilder_model::{spatial, types};
+        if spatial::project(snapshot).is_none() {
+            return Self::NewProject;
+        }
+        let buildings = spatial::buildings(snapshot);
+        let empty = [
+            types::WALL,
+            types::FLOOR,
+            types::ROOF,
+            types::STAIR,
+            types::ROOM,
+        ]
+        .iter()
+        .all(|key| spatial::objects(snapshot, key).is_empty());
+        match buildings.as_slice() {
+            [building] if empty => Self::Untouched {
+                building: building.id.to_string(),
+                storeys: spatial::storeys(snapshot, building.id)
+                    .iter()
+                    .map(|s| s.storey.id.to_string())
+                    .collect(),
+            },
+            _ => Self::Existing,
+        }
+    }
+
+    /// The names the runner must know before the first step.
+    #[must_use]
+    pub fn bound(&self) -> BTreeMap<String, String> {
+        let mut bound = BTreeMap::new();
+        if let Self::Untouched { building, storeys } = self {
+            bound.insert("b0".to_owned(), building.clone());
+            for (i, storey) in storeys.iter().enumerate() {
+                bound.insert(storey_name(0, i), storey.clone());
+            }
+        }
+        bound
+    }
+}
+
+/// The name steps give storey `k` of building `b`.
+#[must_use]
+pub fn storey_name(b: usize, k: usize) -> String {
+    format!("b{b}.s{k}")
+}
+
+/// The name steps give wall `w` of a storey.
+#[must_use]
+pub fn wall_name(b: usize, k: usize, w: usize) -> String {
+    format!("b{b}.s{k}.w{w}")
+}
+
+/// All steps that make `plan`, its drawings included.
+#[must_use]
+pub fn steps(plan: &Plan, target: &Target) -> Vec<Step> {
+    let mut out = Vec::new();
+    let mut tags = Vec::new();
+    let existing = match target {
+        Target::NewProject => {
+            let mut step = Step::new("archbuilder.project.new", json!({"name": plan.brief.name}))
+                .bind("b0", "building");
+            for i in 0..3 {
+                step = step.bind(storey_name(0, i), &format!("storeys/{i}"));
+            }
+            step.initial = true;
+            out.push(step);
+            3
+        }
+        Target::Untouched { storeys, .. } => storeys.len(),
+        Target::Existing => 0,
+    };
+    if *target != Target::Existing {
+        out.push(
+            Step::new(
+                "archbuilder.project.set_info",
+                json!({"name": plan.brief.name}),
+            )
+            .optional(),
+        );
+    }
+    for (b, building) in plan.buildings.iter().enumerate() {
+        let existing = if b == 0 { existing } else { 0 };
+        Emitter {
+            tags: &mut tags,
+            plan,
+            building,
+            b,
+            out: &mut out,
+        }
+        .building(existing);
+    }
+    out.extend(tags);
+    out.extend(crate::docs::steps(plan));
+    out
+}
+
+struct Emitter<'a> {
+    /// The tags of doors and windows, drawn after everything is built.
+    tags: &'a mut Vec<Step>,
+    plan: &'a Plan,
+    building: &'a BuildingPlan,
+    b: usize,
+    out: &'a mut Vec<Step>,
+}
+
+/// The walls of a storey and what is already taken on each of them.
+struct Facades {
+    runs: Vec<WallRun>,
+    taken: Vec<Vec<(Mm, Mm)>>,
+    doors: usize,
+    windows: usize,
+    /// Where room labels and marks stand.
+    labels: Vec<Rect>,
+}
+
+impl Emitter<'_> {
+    fn point(&self, p: [Mm; 2]) -> Value {
+        json!([
+            meters(p[0] + self.building.origin[0]),
+            meters(p[1] + self.building.origin[1])
+        ])
+    }
+
+    fn points(&self, points: &[[Mm; 2]]) -> Value {
+        points.iter().map(|p| self.point(*p)).collect()
+    }
+
+    fn storey(&self, k: usize) -> Value {
+        reference(storey_name(self.b, k))
+    }
+
+    fn push(&mut self, command: &str, params: Value) {
+        self.out.push(Step::new(command, params));
+    }
+
+    fn building(&mut self, existing: usize) {
+        self.levels(existing);
+        self.grids();
+        let storeys: Vec<Facades> = self
+            .building
+            .storeys
+            .iter()
+            .enumerate()
+            .map(|(k, s)| self.walls(k, s))
+            .collect();
+        for (k, (storey, facades)) in self.building.storeys.iter().zip(storeys).enumerate() {
+            self.openings(k, storey, facades);
+        }
+        for (k, storey) in self.building.storeys.iter().enumerate() {
+            self.push(
+                "archbuilder.floor.create",
+                json!({
+                    "storey": self.storey(k),
+                    "points": self.points(&storey.outline()),
+                    "type": type_of("floor.slab"),
+                }),
+            );
+            for (i, balcony) in storey.balconies.iter().enumerate() {
+                self.balcony(k, i, balcony);
+            }
+        }
+        self.circulation();
+        self.roof();
+        for (k, storey) in self.building.storeys.iter().enumerate() {
+            self.rooms(k, storey);
+        }
+    }
+
+    fn levels(&mut self, existing: usize) {
+        let b = self.b;
+        let id = reference(format!("b{b}"));
+        let name = self.building.name.clone();
+        let mut existing = existing;
+        if existing == 0 {
+            let step = Step::new(
+                "archbuilder.building.add",
+                json!({"name": name, "elevation": 0.0}),
+            )
+            .bind(format!("b{b}"), "building")
+            .bind(storey_name(b, 0), "storey");
+            self.out.push(step);
+            existing = 1;
+        } else {
+            self.push(
+                "archbuilder.building.rename",
+                json!({"building": id, "name": name}),
+            );
+        }
+        // The last level is the roof's.
+        let levels = self.levels_of_plan();
+        let count = levels.len();
+        for k in (count..existing).rev() {
+            self.push(
+                "archbuilder.storey.delete",
+                json!({"storey": self.storey(k)}),
+            );
+        }
+        // Levels move from the top when they move up, so that none passes another.
+        let kept: Vec<usize> = (0..count.min(existing)).collect();
+        for &k in &kept {
+            let Some((name, _)) = levels.get(k) else {
+                continue;
+            };
+            self.push(
+                "archbuilder.storey.rename",
+                json!({"storey": self.storey(k), "name": name}),
+            );
+            self.out.push(
+                Step::new(
+                    "archbuilder.view.rename",
+                    json!({"view": plan_view(storey_name(b, k)), "name": name}),
+                )
+                .optional(),
+            );
+        }
+        let up = self
+            .building
+            .storeys
+            .first()
+            .is_some_and(|s| s.height >= 3000);
+        let order: Vec<usize> = if up {
+            kept.iter().rev().copied().collect()
+        } else {
+            kept
+        };
+        for k in order.into_iter().filter(|k| *k > 0) {
+            if let Some((_, elevation)) = levels.get(k) {
+                self.push(
+                    "archbuilder.level.set_elevation",
+                    json!({"level": self.storey(k), "elevation": meters(*elevation)}),
+                );
+            }
+        }
+        for (k, (name, elevation)) in levels.iter().enumerate().skip(existing) {
+            let step = Step::new(
+                "archbuilder.storey.add",
+                json!({"building": id, "name": name, "elevation": meters(*elevation)}),
+            )
+            .bind(storey_name(b, k), "storey");
+            self.out.push(step);
+        }
+    }
+
+    /// The names and elevations of the storeys and of the roof.
+    fn levels_of_plan(&self) -> Vec<(String, Mm)> {
+        let mut levels: Vec<(String, Mm)> = self
+            .building
+            .storeys
+            .iter()
+            .map(|s| (s.name.clone(), s.elevation))
+            .collect();
+        let top = self.building.storeys.last();
+        let top = top.map_or(0, |s| s.elevation + s.height);
+        levels.push((names::roof(&self.plan.brief).to_owned(), top));
+        levels
+    }
+
+    fn grids(&mut self) {
+        const PAST: Mm = 1500;
+        let f = self.building.footprint;
+        let id = reference(format!("b{}", self.b));
+        let x = self.building.grid_x.iter().enumerate().map(|(i, &x)| {
+            let label = (i + 1).to_string();
+            (label, [x, f.y0 - PAST], [x, f.y1 + PAST])
+        });
+        let y = self.building.grid_y.iter().enumerate().map(|(i, &y)| {
+            let letter = u8::try_from(i % 26).map_or('A', |i| char::from(b'A' + i));
+            (letter.to_string(), [f.x0 - PAST, y], [f.x1 + PAST, y])
+        });
+        let lines: Vec<_> = x.chain(y).collect();
+        for (label, start, end) in lines {
+            self.push(
+                "archbuilder.grid.create",
+                json!({
+                    "start": self.point(start),
+                    "end": self.point(end),
+                    "label": label,
+                    "building": id,
+                }),
+            );
+        }
+    }
+
+    fn walls(&mut self, k: usize, storey: &StoreyPlan) -> Facades {
+        let runs = walls::walls(storey);
+        for (w, run) in runs.iter().enumerate() {
+            let (role, line) = match run.class {
+                WallClass::Exterior => ("wall.exterior", "exterior"),
+                WallClass::Party => ("wall.party", "center"),
+                WallClass::Partition => ("wall.partition", "center"),
+            };
+            let params = json!({
+                "start": self.point(run.start),
+                "end": self.point(run.end),
+                "storey": self.storey(k),
+                "type": type_of(role),
+                "location_line": line,
+            });
+            self.out.push(
+                Step::new("archbuilder.wall.create", params).bind(wall_name(self.b, k, w), "wall"),
+            );
+        }
+        let taken = vec![Vec::new(); runs.len()];
+        Facades {
+            runs,
+            taken,
+            doors: 0,
+            windows: 0,
+            labels: self.room_labels(storey),
+        }
+    }
+
+    fn openings(&mut self, k: usize, storey: &StoreyPlan, mut f: Facades) {
+        for door in &storey.doors {
+            self.door(k, storey, &mut f, door);
+        }
+        for balcony in &storey.balconies {
+            let door = walls::balcony_door(balcony);
+            self.door(k, storey, &mut f, &door);
+        }
+        for cell in &storey.cells {
+            for side in Side::ALL {
+                for part in walls::facade(storey, cell, side) {
+                    self.windows(k, storey, &mut f, cell, side, part);
+                }
+            }
+        }
+    }
+
+    fn door(&mut self, k: usize, storey: &StoreyPlan, f: &mut Facades, door: &Door) {
+        let Some((side, fixed, lo, hi)) = walls::door_edge(storey, door) else {
+            return;
+        };
+        // Into the room; from outside, into the building. The side on the left of the wall's
+        // direction is its exterior.
+        let inward = if door.to.is_some() {
+            side
+        } else {
+            side.opposite()
+        };
+        let command = if door.kind == DoorKind::Opening {
+            "archbuilder.opening.place"
+        } else {
+            "archbuilder.door.place"
+        };
+        let edge = (side, fixed, lo, hi);
+        let Some((wall, at, width)) = walls::seat(&f.runs, &f.taken, edge, door) else {
+            return;
+        };
+        let Some(run) = f.runs.get(wall).copied() else {
+            return;
+        };
+        let mut params = json!({
+            "wall": reference(wall_name(self.b, k, wall)),
+            "distance": meters(run.distance(at)),
+            "width": meters(width),
+            "height": meters(DOOR_HEIGHT),
+        });
+        if let Some(map) = params.as_object_mut() {
+            door_leaf(map, &run, door.kind, inward, at, (lo, hi));
+        }
+        let step = Step::new(command, params);
+        if door.kind == DoorKind::Opening {
+            self.out.push(step);
+        } else {
+            f.doors += 1;
+            let letter = self.plan.brief.text("D", "K");
+            let mark = format!("{letter}{}{:02}", k + 1, f.doors);
+            let place = (on(side, fixed, at), inward.opposite(), door.to.is_none());
+            self.marked(k, &mut f.labels, step, &mark, place);
+        }
+        if let Some(t) = f.taken.get_mut(wall) {
+            t.push((at - width / 2, at + width / 2));
+        }
+    }
+
+    /// Adds a door or window at `point` with a mark, and the tag that shows it on the side
+    /// `beside`, away from other labels. The middle of an `outer` opening has a dimension's line.
+    fn marked(
+        &mut self,
+        k: usize,
+        labels: &mut Vec<Rect>,
+        mut step: Step,
+        mark: &str,
+        (point, beside, outer): ([Mm; 2], Side, bool),
+    ) {
+        if let Some(map) = step.params.as_object_mut() {
+            map.insert("name".into(), json!(mark));
+        }
+        let name = format!("b{}.s{k}.{mark}", self.b);
+        self.out.push(step.bind(name.clone(), "insert"));
+        // In millimetres of paper times the scale: a mark of four signs is 7.5 by 3.
+        let scale = crate::docs::plan_scale(self.building);
+        let (away, along) = if beside.vertical() { (9, 4) } else { (7, 6) };
+        let mut places = vec![(away, along), (away, -along), (away + 5, 0)];
+        if !outer {
+            places.insert(0, (away, 0));
+            places.extend([(away + 5, along), (away + 5, -along), (away + 10, 0)]);
+        }
+        let offset = |(away, along): (Mm, Mm)| match beside {
+            Side::West => [-away * scale, along * scale],
+            Side::East => [away * scale, along * scale],
+            Side::South => [along * scale, -away * scale],
+            Side::North => [along * scale, away * scale],
+        };
+        let space =
+            |[dx, dy]: [Mm; 2]| around([point[0] + dx, point[1] + dy], [8 * scale, 7 * scale / 2]);
+        let free = |o: &[Mm; 2]| labels.iter().all(|l| !l.overlaps(&space(*o)));
+        let first = offset((away, if outer { along } else { 0 }));
+        let chosen = places.into_iter().map(offset).find(free).unwrap_or(first);
+        labels.push(space(chosen));
+        self.tags.push(
+            Step::new(
+                "archbuilder.annotation.tag",
+                json!({
+                    "view": self.storey(k),
+                    "element": reference(name),
+                    "offset": [meters(chosen[0]), meters(chosen[1])],
+                    "mark_only": true,
+                }),
+            )
+            .optional(),
+        );
+    }
+
+    /// The space the labels of the rooms take on the plan.
+    fn room_labels(&self, storey: &StoreyPlan) -> Vec<Rect> {
+        let scale = crate::docs::plan_scale(self.building);
+        storey
+            .cells
+            .iter()
+            .filter(|c| !matches!(c.use_, Use::Elevator | Use::Stair))
+            .map(|cell| {
+                let chars = cell.name.chars().count() + cell.number.chars().count() + 2;
+                let width = Mm::try_from(chars).unwrap_or(20) * 3 * scale / 2;
+                around(room_point(storey, cell), [width, 8 * scale])
+            })
+            .collect()
+    }
+
+    fn windows(
+        &mut self,
+        k: usize,
+        storey: &StoreyPlan,
+        f: &mut Facades,
+        cell: &Cell,
+        side: Side,
+        (lo, hi): (Mm, Mm),
+    ) {
+        let clear = walls::clear_rect(storey, cell);
+        let (_, clear_lo, clear_hi) = clear.side(side);
+        let (lo, hi) = (lo.max(clear_lo), hi.min(clear_hi));
+        let (fixed, _, _) = cell.rect.side(side);
+        let Some(spec) = window_spec(cell, storey.height, side, hi - lo) else {
+            return;
+        };
+        let (width, height, sill) = (spec.width, spec.height, spec.sill);
+        for i in 0..spec.count {
+            let from = lo + (hi - lo) * i / spec.count;
+            let to = lo + (hi - lo) * (i + 1) / spec.count;
+            for wall in walls::on_line(&f.runs, side.vertical(), fixed, from, to) {
+                let taken = f.taken.get(wall).map_or(&[][..], Vec::as_slice);
+                let at = At::Near((from + to) / 2);
+                let Some(at) = walls::place(&f.runs, wall, (from, to), width, at, taken) else {
+                    continue;
+                };
+                let Some(run) = f.runs.get(wall).copied() else {
+                    continue;
+                };
+                let step = Step::new(
+                    "archbuilder.window.place",
+                    json!({
+                        "wall": reference(wall_name(self.b, k, wall)),
+                        "distance": meters(run.distance(at)),
+                        "width": meters(width),
+                        "height": meters(height),
+                        "sill": meters(sill),
+                        "operation": spec.operation,
+                    }),
+                );
+                f.windows += 1;
+                let letter = self.plan.brief.text("W", "P");
+                let mark = format!("{letter}{}{:02}", k + 1, f.windows);
+                let point = on(side, fixed, at);
+                self.marked(k, &mut f.labels, step, &mark, (point, side, true));
+                if let Some(t) = f.taken.get_mut(wall) {
+                    t.push((at - width / 2, at + width / 2));
+                }
+                break;
+            }
+        }
+    }
+
+    fn balcony(&mut self, k: usize, i: usize, balcony: &Balcony) {
+        let r = balcony.rect;
+        self.push(
+            "archbuilder.floor.create",
+            json!({
+                "storey": self.storey(k),
+                "points": self.points(&[[r.x0, r.y0], [r.x1, r.y0], [r.x1, r.y1], [r.x0, r.y1]]),
+                "type": type_of("floor.plain"),
+                "name": self.plan.brief.text("Balcony", "Balkon").to_owned() + &format!(" {k}.{}", i + 1),
+            }),
+        );
+        // The rail stands inside the edge, on the three sides away from the facade.
+        let e = 60;
+        let (x0, y0, x1, y1) = (r.x0 + e, r.y0 + e, r.x1 - e, r.y1 - e);
+        let path = match balcony.side {
+            Side::South => [[r.x0 + e, r.y1], [x0, y0], [x1, y0], [r.x1 - e, r.y1]],
+            Side::North => [[x0, r.y0], [x0, y1], [x1, y1], [x1, r.y0]],
+            Side::West => [[r.x1, y0], [x0, y0], [x0, y1], [r.x1, y1]],
+            Side::East => [[r.x0, y0], [x1, y0], [x1, y1], [r.x0, y1]],
+        };
+        self.railing(k, &path);
+    }
+
+    /// A railing on the project's guard rail type, which the first one makes.
+    fn railing(&mut self, k: usize, path: &[[Mm; 2]]) {
+        const TYPE: &str = "railing.guard";
+        let defined = self
+            .out
+            .iter()
+            .any(|s| s.bind.iter().any(|(name, _)| name == TYPE));
+        if !defined {
+            self.out.push(
+                Step::new(
+                    "archbuilder.railing_type.define",
+                    json!({
+                        "name": self.plan.brief.text("Guard rail 1100", "Korkuluk 1100"),
+                        "height": 1.1,
+                    }),
+                )
+                .bind(TYPE, "type"),
+            );
+        }
+        self.push(
+            "archbuilder.railing.create",
+            json!({
+                "storey": self.storey(k),
+                "points": self.points(path),
+                "railing_type": reference(TYPE),
+            }),
+        );
+    }
+
+    fn circulation(&mut self) {
+        let last = self.building.storeys.len().saturating_sub(1);
+        for stair in &self.building.stairs {
+            let Some(storey) = self.building.storeys.get(stair.storey) else {
+                continue;
+            };
+            // Rounded up to a tenth of a millimetre, so that the count stays the planned one.
+            let riser = (storey.height * 10 + stair.risers - 1) / stair.risers.max(1);
+            self.push(
+                "archbuilder.stair.create",
+                json!({
+                    "storey": self.storey(stair.storey),
+                    "start": self.point(stair.start),
+                    "to": self.point(stair.to),
+                    "shape": "u_turn",
+                    "turn": if stair.turn_left { "left" } else { "right" },
+                    "width": meters(stair.width),
+                    "tread": meters(stair.tread),
+                    "max_riser": meters(riser) / 10.0,
+                }),
+            );
+            if stair.storey + 1 == last {
+                // The hole above the first flight of the last stair stays open.
+                let north = stair.to[1] > stair.start[1];
+                let left_is_low = north;
+                let half = stair.width / 2 + 50;
+                let y = stair.start[1] + if north { -40 } else { 40 };
+                let inner = if stair.turn_left == left_is_low {
+                    -1
+                } else {
+                    1
+                };
+                let x = stair.start[0];
+                self.railing(last, &[[x - inner * half, y], [x + inner * half, y]]);
+            }
+        }
+        for elevator in &self.building.elevators {
+            self.push(
+                "archbuilder.elevator.create",
+                json!({
+                    "storey": self.storey(0),
+                    "center": self.point(elevator.center),
+                    "to": self.point(elevator.to),
+                    "car_width": meters(elevator.car[0]),
+                    "car_depth": meters(elevator.car[1]),
+                    "door_width": meters(elevator.door),
+                    "top_level": level_of(storey_name(self.b, last)),
+                }),
+            );
+        }
+        if last > 0 {
+            for r in &self.building.shafts {
+                self.push(
+                    "archbuilder.shaft.create",
+                    json!({
+                        "storey": self.storey(0),
+                        "points": self.points(&[[r.x0, r.y0], [r.x1, r.y0], [r.x1, r.y1], [r.x0, r.y1]]),
+                        "top_level": level_of(storey_name(self.b, last)),
+                    }),
+                );
+            }
+        }
+    }
+
+    fn roof(&mut self) {
+        let Some(top) = self.building.storeys.last() else {
+            return;
+        };
+        let k = self.building.storeys.len();
+        let outline = top.outline();
+        if self.building.roof == RoofKind::Pitched {
+            // A slab over the last storey, and the roof on it.
+            self.push(
+                "archbuilder.floor.create",
+                json!({
+                    "storey": self.storey(k),
+                    "points": self.points(&outline),
+                    "type": type_of("floor.plain"),
+                }),
+            );
+            self.push(
+                "archbuilder.roof.create",
+                json!({
+                    "storey": self.storey(k),
+                    "points": self.points(&outline),
+                    "slope": "25 deg",
+                    "overhang": 0.5,
+                    "base_offset": 0.0,
+                    "type": type_of("roof.pitched"),
+                }),
+            );
+            return;
+        }
+        // Low walls around the roof, clockwise so that their outer face is outside, and the
+        // roof between them with the least slope the model has.
+        for (i, end) in outline.iter().enumerate() {
+            let Some(start) = outline.get((i + 1) % outline.len()) else {
+                continue;
+            };
+            self.push(
+                "archbuilder.wall.create",
+                json!({
+                    "start": self.point(*start),
+                    "end": self.point(*end),
+                    "storey": self.storey(k),
+                    "type": type_of("wall.exterior"),
+                    "location_line": "exterior",
+                    "height": meters(PARAPET),
+                }),
+            );
+        }
+        self.push(
+            "archbuilder.roof.create",
+            json!({
+                "storey": self.storey(k),
+                "points": self.points(&inset(&outline, walls::EXTERIOR)),
+                "slope": "1 deg",
+                "overhang": 0.0,
+                "base_offset": 0.0,
+                "type": type_of("roof.flat"),
+            }),
+        );
+    }
+
+    fn rooms(&mut self, k: usize, storey: &StoreyPlan) {
+        let mut done: Vec<u32> = Vec::new();
+        for cell in &storey.cells {
+            if done.contains(&cell.room) || cell.use_ == Use::Elevator {
+                continue;
+            }
+            done.push(cell.room);
+            let largest = storey
+                .cells
+                .iter()
+                .filter(|c| c.room == cell.room && c.use_ != Use::Stair)
+                .max_by_key(|c| c.rect.area())
+                .unwrap_or(cell);
+            let mut params = json!({
+                "storey": self.storey(k),
+                "points": [self.point(room_point(storey, largest))],
+                "name": cell.name,
+                "number": cell.number,
+            });
+            if let (Some(unit), true, Some(map)) =
+                (cell.unit, self.plan.brief.units > 1, params.as_object_mut())
+            {
+                let label = self.plan.brief.text("Apartment", "Daire");
+                map.insert(
+                    "department".into(),
+                    json!(names::numbered(label, unit as usize + 1)),
+                );
+            }
+            self.push("archbuilder.room.place", params);
+        }
+    }
+}
+
+/// A point at `at` along the side `side` of a cell, which lies at `fixed`.
+fn on(side: Side, fixed: Mm, at: Mm) -> [Mm; 2] {
+    if side.vertical() {
+        [fixed, at]
+    } else {
+        [at, fixed]
+    }
+}
+
+/// A rectangle of the size `size` around `center`.
+fn around(center: [Mm; 2], size: [Mm; 2]) -> Rect {
+    Rect::new(
+        center[0] - size[0] / 2,
+        center[1] - size[1] / 2,
+        center[0] + size[0] / 2,
+        center[1] + size[1] / 2,
+    )
+}
+
+/// The middle of the clear part of a cell, where the room's label goes.
+fn room_point(storey: &StoreyPlan, cell: &Cell) -> [Mm; 2] {
+    walls::clear_rect(storey, cell).center()
+}
+
+/// How a door's leaf opens: into `inward`, with the hinge at the nearer corner.
+fn door_leaf(
+    map: &mut Map<String, Value>,
+    run: &WallRun,
+    kind: DoorKind,
+    inward: Side,
+    at: Mm,
+    (lo, hi): (Mm, Mm),
+) {
+    let operation = match kind {
+        DoorKind::Opening => return,
+        DoorKind::Single => "single_swing",
+        DoorKind::Double => "double_swing",
+        DoorKind::Sliding => "sliding",
+    };
+    map.insert("operation".into(), json!(operation));
+    if kind == DoorKind::Sliding {
+        return;
+    }
+    let forward = if run.vertical() {
+        run.end[1] > run.start[1]
+    } else {
+        run.end[0] > run.start[0]
+    };
+    let left = match (run.vertical(), forward) {
+        (true, true) => Side::West,
+        (true, false) => Side::East,
+        (false, true) => Side::North,
+        (false, false) => Side::South,
+    };
+    map.insert("flip_facing".into(), json!(left != inward));
+    let near_low = at - lo < hi - at;
+    map.insert("flip_hand".into(), json!(near_low != forward));
+}
+
+/// The windows of one stretch of facade.
+struct WindowSpec {
+    count: Mm,
+    width: Mm,
+    height: Mm,
+    sill: Mm,
+    operation: &'static str,
+}
+
+/// Windows by the use of the room and the clear length of the facade; `None` for a room or a
+/// length without one.
+fn window_spec(cell: &Cell, storey: Mm, side: Side, length: Mm) -> Option<WindowSpec> {
+    let head = storey - LINTEL;
+    // A study in a dwelling has the windows of a bedroom.
+    let use_ = if cell.unit.is_some() && cell.use_ == Use::Office {
+        Use::Bedroom
+    } else {
+        cell.use_
+    };
+    let widest = |most: Mm| -> Option<Mm> {
+        [2100, 1800, 1500, 1200, 900, 600]
+            .into_iter()
+            .find(|w| *w <= most && *w + 200 <= length)
+    };
+    let (every, most, height, sill) = match use_ {
+        Use::Elevator | Use::Services => return None,
+        Use::Bath | Use::Wc | Use::Storage | Use::Archive | Use::Technical => {
+            let height = 600.min(head - 1500);
+            return (length >= 800 && height >= 300).then_some(WindowSpec {
+                count: 1.max(length / 3000),
+                width: 600,
+                height,
+                sill: 1500,
+                operation: "awning",
+            });
+        }
+        Use::Stair => (4000, 1200, 700, 1900),
+        Use::Kitchen => (4500, 1500, 1200, 1100),
+        Use::Hall | Use::Corridor => (4000, 1200, 1500, 900),
+        Use::Living => (3600, 2100, 1500, 900),
+        Use::Bedroom | Use::GuestRoom => (4200, 1500, 1500, 900),
+        _ => (2700, 1800, 1800, 900),
+    };
+    let height = height.min(head - sill);
+    if height < 300 {
+        return None;
+    }
+    let count = ((length + every / 2) / every).max(1);
+    // The short second facade of a corner room gets a smaller window.
+    let second = matches!(use_, Use::Bedroom | Use::Living) && side.vertical();
+    let most = (length / count - 600).min(if second { 1200 } else { most });
+    let width = widest(most)?;
+    // Enough light: about a tenth of the floor from one side, else a second window.
+    let glass = square_meters(count * width * height);
+    let enough = square_meters(cell.rect.area()) / 14.0;
+    let count = if glass < enough && length / (count + 1) >= width + 500 && !second {
+        count + 1
+    } else {
+        count
+    };
+    Some(WindowSpec {
+        count,
+        width,
+        height,
+        sill,
+        operation: if width > 1500 { "sliding" } else { "casement" },
+    })
+}
+
+/// A counter-clockwise outline of axis-parallel edges moved inward by `by`.
+#[must_use]
+pub fn inset(points: &[[Mm; 2]], by: Mm) -> Vec<[Mm; 2]> {
+    let n = points.len();
+    let shift = |a: [Mm; 2], b: [Mm; 2]| {
+        // The inside is on the left of a counter-clockwise edge.
+        let (dx, dy) = ((b[0] - a[0]).signum(), (b[1] - a[1]).signum());
+        [-dy * by, dx * by]
+    };
+    (0..n)
+        .filter_map(|i| {
+            let before = points.get((i + n - 1) % n)?;
+            let p = points.get(i)?;
+            let after = points.get((i + 1) % n)?;
+            let (s, t) = (shift(*before, *p), shift(*p, *after));
+            Some([p[0] + s[0] + t[0], p[1] + s[1] + t[1]])
+        })
+        .collect()
+}
+
+/// The rectangle around everything a building has on the ground, on the site.
+#[must_use]
+pub fn site_rect(building: &BuildingPlan) -> Rect {
+    let [x, y] = building.origin;
+    let f = building.footprint;
+    Rect::new(f.x0 + x, f.y0 + y, f.x1 + x, f.y1 + y)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_inset_outline_keeps_its_corners() {
+        let l = [[0, 0], [100, 0], [100, 40], [40, 40], [40, 100], [0, 100]];
+        assert_eq!(
+            inset(&l, 10),
+            vec![[10, 10], [90, 10], [90, 30], [30, 30], [30, 90], [10, 90]]
+        );
+    }
+}

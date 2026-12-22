@@ -661,6 +661,13 @@ pub mod codes {
         category: Category::InvalidInput,
         message_id: "ab-model-view-range",
     };
+    /// A view filter without a category or a rule that parses, an object style without a
+    /// category, or a color that is not `#rrggbb`.
+    pub const GRAPHICS_INVALID: ErrorCode = ErrorCode {
+        code: "ab.model.graphics_invalid",
+        category: Category::InvalidInput,
+        message_id: "ab-model-graphics-invalid",
+    };
     /// A formula identifier is not an ASCII identifier, or is `true`, `false`, a function or a
     /// unit.
     pub const PARAM_IDENTIFIER_INVALID: ErrorCode = ErrorCode {

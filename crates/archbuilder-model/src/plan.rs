@@ -1200,6 +1200,7 @@ fn deps(snapshot: &Snapshot, view: &Arc<Object>, pass: Pass) -> Deps {
     for key in keys {
         deps.extend(spatial::objects(snapshot, key));
     }
+    deps.extend(crate::graphics::dependencies(snapshot));
     if pass != Pass::Notes {
         for key in crate::types::TYPE_KEYS {
             deps.extend(spatial::objects(snapshot, key));
@@ -1302,6 +1303,8 @@ fn pass_result(
             false,
             &filtered,
         );
+        // A storey shown without a view record has no graphics of its own, only object styles.
+        crate::graphics::apply(snapshot, Some(view), || source.ids(), &mut def.overrides);
         phase_overrides(&mut def, &source.phased);
         let mut result = build_or_report(view.id, &def, source, cancel);
         dash(&mut result, &source.phased);
@@ -1515,10 +1518,24 @@ impl ViewSource for VerticalSource<'_> {
         else {
             return Ok(None);
         };
-        Ok(source.made(id, def).and_then(|mut o| {
-            o.symbols.clear();
-            (!o.parts.is_empty()).then(|| apart(o, self.phased.get(&id)))
-        }))
+        // Seen from the side, a door or window is its frame and leaf at every level of detail but
+        // the coarse one; without them the opening shows the room behind it.
+        let fine = (def.detail == DetailLevel::Medium
+            && matches!(
+                spatial::type_of(self.snapshot, id).as_deref(),
+                Some(DOOR | WINDOW)
+            ))
+        .then(|| {
+            let mut fine = def.clone();
+            fine.detail = DetailLevel::Fine;
+            fine
+        });
+        Ok(source
+            .made(id, fine.as_ref().unwrap_or(def))
+            .and_then(|mut o| {
+                o.symbols.clear();
+                (!o.parts.is_empty()).then(|| apart(o, self.phased.get(&id)))
+            }))
     }
 }
 
@@ -1582,7 +1599,7 @@ pub fn build_vertical(
     filter: &Filter,
     cancel: &Cancel,
 ) -> Option<Arc<ViewResult>> {
-    let settings = crate::model_view::ModelView::from_values(&view.values)
+    let settings = crate::model_view::effective(snapshot, view)
         .filter(crate::model_view::ModelView::is_drawing)?;
     let building = view.header.owner?;
     let mut source = VerticalSource {
@@ -1611,6 +1628,12 @@ pub fn build_vertical(
             };
             match vertical_definition(&settings, &filtered) {
                 Ok(mut def) => {
+                    crate::graphics::apply(
+                        snapshot,
+                        Some(view),
+                        || source.ids(),
+                        &mut def.overrides,
+                    );
                     phase_overrides(&mut def, &source.phased);
                     let mut result = build_view(&def, &source, &Tolerance::DEFAULT, cancel)
                         .unwrap_or_else(|error| failed(view.id, error));

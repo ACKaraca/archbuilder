@@ -272,8 +272,9 @@ impl ModelView {
         out.push(self.bottom.map(length));
         out.push(self.top.map(length));
         out.push(Some(Value::Bool(self.shows(Category::Component))));
-        // The named settings are not part of these values: writers leave them as they are.
-        out.push(None);
+        // The named settings, the template, the overrides and the filters are not part of these
+        // values: writers leave them as they are.
+        out.extend([None, None, None, None]);
         out.extend(
             Category::ALL
                 .iter()
@@ -364,6 +365,20 @@ pub fn all(snapshot: &Snapshot) -> Vec<Arc<Object>> {
 #[must_use]
 pub fn is_model_view(snapshot: &Snapshot, id: ObjectId) -> bool {
     spatial::type_of(snapshot, id).as_deref() == Some(MODEL_VIEW)
+}
+
+/// The settings a model view is drawn with: its own, with what its template sets replacing them.
+#[must_use]
+pub fn effective(snapshot: &Snapshot, object: &Object) -> Option<ModelView> {
+    let mut view = ModelView::from_values(&object.values)?;
+    if let Some(t) = crate::graphics::template_of(snapshot, MODEL_VIEW, &object.values) {
+        view.scale = t.scale.unwrap_or(view.scale);
+        view.detail = t.detail.unwrap_or(view.detail);
+        if let Some(hidden) = t.hidden {
+            view.shown = Category::ALL.map(|c| !hidden.contains(&c));
+        }
+    }
+    Some(view)
 }
 
 /// The settings of the model view `id`, when it is one.

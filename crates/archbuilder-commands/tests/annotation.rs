@@ -498,6 +498,16 @@ fn text_notes_wrap_and_lead_to_an_element_and_tags_read_the_live_mark() {
         "{:?}",
         drawing.texts
     );
+    // A tag that shows only the mark.
+    p.env
+        .run(
+            "archbuilder.annotation.tag",
+            json!({"view": p.view, "element": p.door, "mark_only": true}),
+        )
+        .unwrap();
+    let drawing = model::drawing(&p.env.snapshot(), p.view, '.');
+    assert_eq!(drawing.texts.iter().filter(|t| t.text == "D-07").count(), 1);
+    p.undo();
     // A wall cannot be tagged.
     assert!(
         p.env

@@ -48,6 +48,7 @@ pub mod floor;
 pub mod floor_edge;
 pub mod floor_slope;
 pub mod foreign;
+pub mod graphics;
 pub mod group;
 pub mod insert;
 pub mod model_view;
@@ -199,6 +200,7 @@ pub fn registry() -> Result<Registry> {
     element_type::register(&mut registry)?;
     curtain::register(&mut registry)?;
     view::register(&mut registry)?;
+    graphics::register(&mut registry)?;
     phase::register(&mut registry)?;
     annotation::register(&mut registry)?;
     model_view::register(&mut registry)?;

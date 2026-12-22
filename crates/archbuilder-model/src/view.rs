@@ -450,8 +450,9 @@ impl PlanView {
         out.push(datum_views_value(&self.datum_views));
         out.push((self.north != North::Project).then(|| Value::Enum(self.north.code())));
         out.extend(flags(plan_view::CATEGORY_COUNT..Category::Duct as usize));
-        // The named settings are not part of these values: writers leave them as they are.
-        out.push(None);
+        // The named settings, the template, the overrides and the filters are not part of these
+        // values: writers leave them as they are.
+        out.extend([None, None, None, None]);
         out.extend(flags(Category::Duct as usize..Category::ALL.len()));
         out
     }
@@ -561,7 +562,17 @@ pub fn is_shown_view(snapshot: &Snapshot, id: ObjectId) -> bool {
 #[must_use]
 pub fn settings_of(snapshot: &Snapshot, object: &Object) -> Option<PlanView> {
     match spatial::type_of(snapshot, object.id).as_deref() {
-        Some(PLAN_VIEW) => PlanView::from_values(&object.values),
+        // What the view's template sets replaces the view's own.
+        Some(PLAN_VIEW) => PlanView::from_values(&object.values).map(|mut view| {
+            if let Some(t) = crate::graphics::template_of(snapshot, PLAN_VIEW, &object.values) {
+                view.scale = t.scale.unwrap_or(view.scale);
+                view.detail = t.detail.unwrap_or(view.detail);
+                if let Some(hidden) = t.hidden {
+                    view.shown = Category::ALL.map(|c| !hidden.contains(&c));
+                }
+            }
+            view
+        }),
         Some(STOREY) => Some(PlanView::new(
             crate::types::text(&object.values, crate::types::storey::NAME).unwrap_or_default(),
         )),

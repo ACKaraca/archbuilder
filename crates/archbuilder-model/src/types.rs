@@ -39,6 +39,12 @@ pub const PLAN_VIEW: &str = "archbuilder.plan_view";
 /// The type key of a model view other than a plan: a saved 3D view, a section or an elevation
 /// (see [`crate::model_view`]).
 pub const MODEL_VIEW: &str = "archbuilder.model_view";
+/// A rule that picks elements for graphic overrides (see [`crate::graphics`]).
+pub const VIEW_FILTER: &str = "archbuilder.view_filter";
+/// Settings that views take from one place (see [`crate::graphics`]).
+pub const VIEW_TEMPLATE: &str = "archbuilder.view_template";
+/// The colors and line weight of a category in every view (see [`crate::graphics`]).
+pub const OBJECT_STYLE: &str = "archbuilder.object_style";
 
 /// The type key of an annotation of a plan view's detail layer: a dimension, a text note or a tag,
 /// owned by the plan view (see [`crate::annotation`]).
@@ -311,7 +317,7 @@ pub fn is_storey_element(key: &str) -> bool {
 }
 
 /// Every type key of the model, from the root down.
-pub const KEYS: [&str; 59] = [
+pub const KEYS: [&str; 62] = [
     RUN,
     RUN_TYPE,
     SYSTEM,
@@ -352,6 +358,9 @@ pub const KEYS: [&str; 59] = [
     VERTICAL_OPENING,
     CEILING_TYPE,
     PLAN_VIEW,
+    VIEW_FILTER,
+    VIEW_TEMPLATE,
+    OBJECT_STYLE,
     ANNOTATION,
     SELECTION_SET,
     FLOOR_EDGE,
@@ -919,12 +928,18 @@ pub mod plan_view {
     pub const SHOW_COMPONENTS: usize = 23;
     /// Named settings of the view (see [`crate::view_settings`]); appended in schema 1.5.
     pub const SETTINGS: usize = 24;
-    /// Whether ducts are drawn; appended in schema 1.6.
-    pub const SHOW_DUCTS: usize = 25;
-    /// Whether pipes are drawn; appended in schema 1.6.
-    pub const SHOW_PIPES: usize = 26;
-    /// Whether trays, conduits and circuits are drawn; appended in schema 1.6.
-    pub const SHOW_ELECTRICAL: usize = 27;
+    /// The view template the view is bound to; appended in schema 1.6.
+    pub const TEMPLATE: usize = 25;
+    /// The category overrides of the view (see [`crate::graphics`]); appended in schema 1.6.
+    pub const OVERRIDES: usize = 26;
+    /// The filters of the view with their overrides, the strongest first; appended in schema 1.6.
+    pub const FILTERS: usize = 27;
+    /// Whether ducts are drawn; appended in schema 1.7.
+    pub const SHOW_DUCTS: usize = 28;
+    /// Whether pipes are drawn; appended in schema 1.7.
+    pub const SHOW_PIPES: usize = 29;
+    /// Whether trays, conduits and circuits are drawn; appended in schema 1.7.
+    pub const SHOW_ELECTRICAL: usize = 30;
 }
 
 /// Field positions of `archbuilder.annotation` (see [`crate::annotation::Annotation`]); the
@@ -1048,12 +1063,18 @@ pub mod model_view {
     pub const SHOW_COMPONENTS: usize = 40;
     /// Named settings of the view (see [`crate::view_settings`]); appended in schema 1.2.
     pub const SETTINGS: usize = 41;
-    /// Whether ducts are drawn; appended in schema 1.3.
-    pub const SHOW_DUCTS: usize = 42;
-    /// Whether pipes are drawn; appended in schema 1.3.
-    pub const SHOW_PIPES: usize = 43;
-    /// Whether trays, conduits and circuits are drawn; appended in schema 1.3.
-    pub const SHOW_ELECTRICAL: usize = 44;
+    /// The view template the view is bound to; appended in schema 1.3.
+    pub const TEMPLATE: usize = 42;
+    /// The category overrides of the view (see [`crate::graphics`]); appended in schema 1.3.
+    pub const OVERRIDES: usize = 43;
+    /// The filters of the view with their overrides, the strongest first; appended in schema 1.3.
+    pub const FILTERS: usize = 44;
+    /// Whether ducts are drawn; appended in schema 1.4.
+    pub const SHOW_DUCTS: usize = 45;
+    /// Whether pipes are drawn; appended in schema 1.4.
+    pub const SHOW_PIPES: usize = 46;
+    /// Whether trays, conduits and circuits are drawn; appended in schema 1.4.
+    pub const SHOW_ELECTRICAL: usize = 47;
 }
 
 /// Field positions of `archbuilder.sheet`.
@@ -2050,6 +2071,9 @@ pub fn register(registry: &mut TypeRegistry) -> Result<()> {
     for (key, fields) in [
         (FOREIGN_ELEMENT, foreign_element_fields()),
         (PLAN_VIEW, plan_view_fields()),
+        (VIEW_FILTER, view_filter_fields()),
+        (VIEW_TEMPLATE, view_template_fields()),
+        (OBJECT_STYLE, object_style_fields()),
         (ANNOTATION, crate::annotation::fields()),
         (SHEET, sheet_fields()),
         (SHEET_VIEWPORT, sheet_viewport_fields()),
@@ -2627,13 +2651,109 @@ fn model_view_fields() -> Vec<FieldDecl> {
     fields.push(optional_length("top", ELEVATION_RANGE).in_aspect("range"));
     fields.push(flag(crate::view::Category::Component.field(), true, "graphics").since_minor(1));
     fields.push(settings_field(2));
+    fields.extend(graphics_fields(3));
     fields.extend(
         crate::view::Category::ALL
             .iter()
             .filter(|c| **c > crate::view::Category::Component)
-            .map(|c| flag(c.field(), true, "graphics").since_minor(3)),
+            .map(|c| flag(c.field(), true, "graphics").since_minor(4)),
     );
     fields
+}
+
+/// An optional reference that clears when its target is deleted.
+fn clearing_reference(target: &str) -> ValueType {
+    let mut spec = reference_to(target);
+    spec.rule.on_delete = OnDelete::Clear;
+    spec.rule.cardinality = Cardinality::Optional;
+    ValueType::Reference(spec)
+}
+
+/// A list of overrides, each a record that starts with `first` (see [`crate::graphics`]).
+fn overrides_field(name: &str, first: FieldDecl) -> FieldDecl {
+    let optional = |name: &str, value: ValueType| FieldDecl::new(name, value).optional();
+    FieldDecl::new(
+        name,
+        ValueType::List(Box::new(ValueType::Record(vec![
+            first,
+            optional("visible", ValueType::Bool),
+            optional("color", ValueType::String).with_bound(Bound::Length { max: 7 }),
+            optional("weight", ValueType::F64).with_bound(real(crate::graphics::WEIGHT_RANGE)),
+            optional("halftone", ValueType::Bool),
+        ]))),
+    )
+    .with_bound(Bound::Length {
+        max: crate::graphics::MAX_ENTRIES as u64,
+    })
+    .optional()
+    .in_aspect("graphics")
+}
+
+fn category_overrides_field() -> FieldDecl {
+    let category = FieldDecl::new("category", ValueType::String)
+        .with_default(Value::String(String::new()))
+        .with_bound(Bound::Length { max: 32 });
+    overrides_field("overrides", category)
+}
+
+fn filter_overrides_field() -> FieldDecl {
+    let filter = FieldDecl::new("filter", clearing_reference(VIEW_FILTER)).optional();
+    overrides_field("filters", filter)
+}
+
+/// The template, category overrides and filters of a view.
+fn graphics_fields(minor: u32) -> [FieldDecl; 3] {
+    [
+        FieldDecl::new("template", clearing_reference(VIEW_TEMPLATE))
+            .optional()
+            .in_aspect("graphics")
+            .since_minor(minor),
+        category_overrides_field().since_minor(minor),
+        filter_overrides_field().since_minor(minor),
+    ]
+}
+
+fn view_filter_fields() -> Vec<FieldDecl> {
+    vec![
+        name_field("identity"),
+        text_field("categories", 512),
+        text_field("rule", crate::graphics::MAX_RULE as u64),
+    ]
+}
+
+fn view_template_fields() -> Vec<FieldDecl> {
+    vec![
+        name_field("identity"),
+        FieldDecl::new("scale", ValueType::F64)
+            .optional()
+            .with_bound(real(VIEW_SCALE_RANGE))
+            .in_aspect("graphics"),
+        FieldDecl::new(
+            "detail",
+            ValueType::Enum(
+                crate::view::Detail::ALL
+                    .iter()
+                    .map(|d| EnumVariant::new(d.name(), d.code()))
+                    .collect(),
+            ),
+        )
+        .optional()
+        .in_aspect("graphics"),
+        text_field("hidden_categories", 512),
+        category_overrides_field(),
+        filter_overrides_field(),
+    ]
+}
+
+fn object_style_fields() -> Vec<FieldDecl> {
+    vec![
+        text_field("category", 32),
+        text_field("color", 7),
+        FieldDecl::new("weight", ValueType::F64)
+            .optional()
+            .with_bound(real(crate::graphics::WEIGHT_RANGE))
+            .in_aspect("graphics"),
+    ]
 }
 
 /// The named settings of a view: a list of key and value texts that features add to without a
@@ -2784,12 +2904,13 @@ fn plan_view_fields() -> Vec<FieldDecl> {
             }),
     );
     fields.push(settings_field(5));
-    // The services categories came in schema 1.6, after the named settings.
+    fields.extend(graphics_fields(6));
+    // The services categories came in schema 1.7, after the named settings.
     fields.extend(
         crate::view::Category::ALL
             .iter()
             .filter(|c| **c > crate::view::Category::Component)
-            .map(|c| flag(c.field(), c.shown_by_default()).since_minor(6)),
+            .map(|c| flag(c.field(), c.shown_by_default()).since_minor(7)),
     );
     fields
 }

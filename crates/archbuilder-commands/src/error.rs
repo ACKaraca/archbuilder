@@ -417,6 +417,12 @@ pub mod codes {
         category: Category::InvalidInput,
         message_id: "ab-cmd-no-host-selected",
     };
+    /// A setting of a view that its template sets.
+    pub const VIEW_CONTROLLED: ErrorCode = ErrorCode {
+        code: "ab.cmd.view_controlled",
+        category: Category::Conflict,
+        message_id: "ab-cmd-view-controlled",
+    };
     /// A named view setting is out of bounds.
     pub const VIEW_SETTING: ErrorCode = ErrorCode {
         code: "ab.cmd.view_setting",

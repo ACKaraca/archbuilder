@@ -1,0 +1,818 @@
+//! The commands of view graphics ([`archbuilder_model::graphics`]):
+//! `archbuilder.view.set_override` and `archbuilder.view.set_filter` (on a view or a view
+//! template), `archbuilder.view_filter.create`, `set` and `delete`,
+//! `archbuilder.view_template.create`, `set`, `apply` and `delete`, and
+//! `archbuilder.object_style.set`. Each is one transaction, so one undo step.
+
+use arc_base::{Error, ObjectId, Result};
+use arc_command::{CommandSpec, Context, IdParam, Registry};
+use arc_doc::{FieldPath, Snapshot, Value};
+use archbuilder_model::graphics::{self, Override, Template, filter_field, style_field};
+use archbuilder_model::types::{
+    MODEL_VIEW, OBJECT_STYLE, PLAN_VIEW, PROJECT, STOREY, VIEW_FILTER, VIEW_TEMPLATE,
+};
+use archbuilder_model::view::{Category, Detail};
+use archbuilder_model::{names, spatial, view};
+use schemars::JsonSchema;
+use serde::{Deserialize, Serialize};
+
+use crate::error::codes;
+use crate::structure::{create, ensure_valid, expect};
+
+/// The identifier of the category override command.
+pub const SET_OVERRIDE: &str = "archbuilder.view.set_override";
+/// The identifier of the view filter command.
+pub const SET_FILTER: &str = "archbuilder.view.set_filter";
+/// The identifier of the create-filter command.
+pub const FILTER_CREATE: &str = "archbuilder.view_filter.create";
+/// The identifier of the change-filter command.
+pub const FILTER_SET: &str = "archbuilder.view_filter.set";
+/// The identifier of the delete-filter command.
+pub const FILTER_DELETE: &str = "archbuilder.view_filter.delete";
+/// The identifier of the create-template command.
+pub const TEMPLATE_CREATE: &str = "archbuilder.view_template.create";
+/// The identifier of the change-template command.
+pub const TEMPLATE_SET: &str = "archbuilder.view_template.set";
+/// The identifier of the apply-template command.
+pub const TEMPLATE_APPLY: &str = "archbuilder.view_template.apply";
+/// The identifier of the delete-template command.
+pub const TEMPLATE_DELETE: &str = "archbuilder.view_template.delete";
+/// The identifier of the object style command.
+pub const STYLE_SET: &str = "archbuilder.object_style.set";
+
+/// A message of the catalog, named by identifier.
+struct Msg {
+    message_id: &'static str,
+}
+
+/// The kinds of element graphics are set for.
+#[derive(Debug, Clone, Copy, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum CategoryParam {
+    /// Walls.
+    Wall,
+    /// Floors.
+    Floor,
+    /// Roofs.
+    Roof,
+    /// Ceilings.
+    Ceiling,
+    /// Doors.
+    Door,
+    /// Windows.
+    Window,
+    /// Stairs.
+    Stair,
+    /// Rooms.
+    Room,
+    /// Shafts and openings.
+    Opening,
+    /// Railings.
+    Railing,
+    /// Ramps.
+    Ramp,
+    /// Components.
+    Component,
+}
+
+impl CategoryParam {
+    fn category(self) -> Category {
+        match self {
+            Self::Wall => Category::Wall,
+            Self::Floor => Category::Floor,
+            Self::Roof => Category::Roof,
+            Self::Ceiling => Category::Ceiling,
+            Self::Door => Category::Door,
+            Self::Window => Category::Window,
+            Self::Stair => Category::Stair,
+            Self::Room => Category::Room,
+            Self::Opening => Category::Opening,
+            Self::Railing => Category::Railing,
+            Self::Ramp => Category::Ramp,
+            Self::Component => Category::Component,
+        }
+    }
+}
+
+fn checked(p: Override) -> Result<Override> {
+    let bad = |what: &str| Error::new(codes::VALUE_INVALID).with_arg("field", what.to_owned());
+    if p.color
+        .as_deref()
+        .is_some_and(|c| graphics::parse_color(c).is_none())
+    {
+        return Err(bad("color"));
+    }
+    let (min, max) = graphics::WEIGHT_RANGE;
+    if p.weight.is_some_and(|w| !(min..=max).contains(&w)) {
+        return Err(bad("weight"));
+    }
+    Ok(p)
+}
+
+fn project_of(snapshot: &Snapshot) -> Option<ObjectId> {
+    spatial::objects(snapshot, PROJECT).first().map(|p| p.id)
+}
+
+/// The record of kind `key` named by `text`: its identifier or its name.
+fn named(snapshot: &Snapshot, key: &str, text: &str) -> Result<ObjectId> {
+    spatial::objects(snapshot, key)
+        .into_iter()
+        .find(|o| {
+            o.id.to_string() == text
+                || archbuilder_model::types::text(&o.values, 0)
+                    .is_some_and(|n| names::same(n, text))
+        })
+        .map(|o| o.id)
+        .ok_or_else(|| Error::new(codes::KIND_MISMATCH).with_arg("expected", key))
+}
+
+/// The view or view template graphics are written to, and whether it is a template. A storey
+/// takes its default view.
+fn target(ctx: &mut Context<'_>, id: ObjectId) -> Result<(ObjectId, bool)> {
+    match spatial::type_of(ctx.snapshot(), id).as_deref() {
+        Some(VIEW_TEMPLATE) => Ok((id, true)),
+        Some(PLAN_VIEW | MODEL_VIEW | STOREY) => Ok((crate::view::real_view(ctx, id)?, false)),
+        _ => Err(Error::new(codes::KIND_MISMATCH)),
+    }
+}
+
+/// The record's graphics list `field` and, for a view, the refusal when its template sets it.
+fn list_of(ctx: &Context<'_>, id: ObjectId, field: &str) -> Result<(Vec<Option<Value>>, usize)> {
+    let object =
+        spatial::get(ctx.snapshot(), id).ok_or_else(|| Error::new(codes::KIND_MISMATCH))?;
+    let key = spatial::type_of(ctx.snapshot(), id).unwrap_or_default();
+    if graphics::controls(ctx.snapshot(), &object, field) {
+        return Err(Error::new(codes::VIEW_CONTROLLED).with_arg("field", field.to_owned()));
+    }
+    let at = ctx
+        .snapshot()
+        .registry()
+        .get(&key)
+        .and_then(|d| d.schema.fields.iter().position(|f| f.name == field))
+        .ok_or_else(|| Error::new(codes::KIND_MISMATCH))?;
+    Ok((object.values.clone(), at))
+}
+
+fn write(ctx: &mut Context<'_>, id: ObjectId, field: &str, value: Option<Value>) -> Result<()> {
+    let at = list_of(ctx, id, field)?;
+    if at.0.get(at.1).cloned().flatten() != value {
+        ctx.txn()?.modify(id, FieldPath::new(field), value)?;
+    }
+    ensure_valid(ctx)
+}
+
+/// What a graphics command wrote to.
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct Written {
+    /// The view or template.
+    pub view: IdParam,
+}
+
+/// Parameters of `archbuilder.view.set_override`; with no graphics the override of the category
+/// is removed.
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct SetOverride {
+    /// The view, a storey for its default view, or a view template.
+    pub view: IdParam,
+    /// The category.
+    pub category: CategoryParam,
+    /// Whether it is drawn.
+    #[serde(default)]
+    pub visible: Option<bool>,
+    /// The color, `#rrggbb`.
+    #[serde(default)]
+    #[schemars(length(min = 7, max = 7))]
+    pub color: Option<String>,
+    /// The line weight on the sheet, in millimeters.
+    #[serde(default)]
+    #[schemars(range(min = 0.01, max = 5.0))]
+    pub weight: Option<f64>,
+    /// Whether it is drawn faint.
+    #[serde(default)]
+    pub halftone: Option<bool>,
+}
+
+fn set_override(ctx: &mut Context<'_>, p: SetOverride) -> Result<Written> {
+    let change = checked(Override {
+        visible: p.visible,
+        color: p.color,
+        weight: p.weight,
+        halftone: p.halftone,
+    })?;
+    let (id, template) = target(ctx, p.view.0)?;
+    let (values, at) = list_of(ctx, id, "overrides")?;
+    let category = p.category.category();
+    let mut list = graphics::read_categories(&values, at);
+    list.retain(|(c, _)| *c != category);
+    if !change.is_empty() {
+        list.push((category, change));
+    }
+    list.sort_by_key(|(c, _)| *c);
+    // A template keeps an empty list: it still sets the overrides of its views, to none.
+    let value = (template || !list.is_empty()).then(|| graphics::categories_value(&list));
+    write(ctx, id, "overrides", value)?;
+    Ok(Written { view: IdParam(id) })
+}
+
+/// Parameters of `archbuilder.view.set_filter`.
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct SetFilter {
+    /// The view, a storey for its default view, or a view template.
+    pub view: IdParam,
+    /// The filter: its identifier or name.
+    #[schemars(length(min = 1, max = 256))]
+    pub filter: String,
+    /// Whether it is drawn.
+    #[serde(default)]
+    pub visible: Option<bool>,
+    /// The color, `#rrggbb`.
+    #[serde(default)]
+    #[schemars(length(min = 7, max = 7))]
+    pub color: Option<String>,
+    /// The line weight on the sheet, in millimeters.
+    #[serde(default)]
+    #[schemars(range(min = 0.01, max = 5.0))]
+    pub weight: Option<f64>,
+    /// Whether it is drawn faint.
+    #[serde(default)]
+    pub halftone: Option<bool>,
+    /// Takes the filter off the view.
+    #[serde(default)]
+    pub remove: bool,
+    /// Where the filter stands among the view's filters, 0 the strongest; absent keeps its place,
+    /// or puts a new one last.
+    #[serde(default)]
+    #[schemars(range(max = 63))]
+    pub position: Option<usize>,
+}
+
+fn set_filter(ctx: &mut Context<'_>, p: SetFilter) -> Result<Written> {
+    let change = checked(Override {
+        visible: p.visible,
+        color: p.color,
+        weight: p.weight,
+        halftone: p.halftone,
+    })?;
+    let filter = named(ctx.snapshot(), VIEW_FILTER, &p.filter)?;
+    let (id, template) = target(ctx, p.view.0)?;
+    let (values, at) = list_of(ctx, id, "filters")?;
+    let mut list = graphics::read_filters(&values, at);
+    let old = list.iter().position(|(f, _)| *f == filter);
+    if let Some(k) = old {
+        list.remove(k);
+    }
+    if !p.remove {
+        if list.len() >= graphics::MAX_ENTRIES {
+            return Err(Error::new(codes::VALUE_INVALID).with_arg("field", "filter".to_owned()));
+        }
+        let k = p.position.or(old).unwrap_or(list.len()).min(list.len());
+        list.insert(k, (filter, change));
+    }
+    let value = (template || !list.is_empty()).then(|| graphics::filters_value(&list));
+    write(ctx, id, "filters", value)?;
+    Ok(Written { view: IdParam(id) })
+}
+
+/// Parameters of `archbuilder.view_filter.create`.
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct CreateFilter {
+    /// The name.
+    #[schemars(length(min = 1, max = 256))]
+    pub name: String,
+    /// The categories the filter looks at.
+    #[schemars(length(min = 1, max = 12))]
+    pub categories: Vec<CategoryParam>,
+    /// The rule, a formula that is true for the elements picked: it reads `name`, `type`, the
+    /// fields of the element and of its type, and parameters by their identifiers.
+    #[schemars(length(min = 1, max = 2048))]
+    pub rule: String,
+}
+
+/// What `archbuilder.view_filter.create` returns.
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct FilterMade {
+    /// The filter.
+    pub filter: IdParam,
+}
+
+fn categories_text(list: &[CategoryParam]) -> String {
+    let mut categories: Vec<Category> = list.iter().map(|c| c.category()).collect();
+    categories.sort_unstable();
+    categories.dedup();
+    graphics::categories_text(&categories)
+}
+
+/// The rule of a filter, refused with its parse error.
+fn rule_text(rule: &str) -> Result<String> {
+    Ok(archbuilder_model::expr::Formula::new(rule, None)?
+        .text()
+        .to_owned())
+}
+
+fn create_filter(ctx: &mut Context<'_>, p: CreateFilter) -> Result<FilterMade> {
+    let owner = project_of(ctx.snapshot());
+    let values = vec![
+        Some(Value::String(p.name.trim().to_owned())),
+        Some(Value::String(categories_text(&p.categories))),
+        Some(Value::String(rule_text(&p.rule)?)),
+    ];
+    let id = create(ctx, VIEW_FILTER, owner, values)?;
+    ensure_valid(ctx)?;
+    Ok(FilterMade {
+        filter: IdParam(id),
+    })
+}
+
+/// Parameters of `archbuilder.view_filter.set`.
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ChangeFilter {
+    /// The filter: its identifier or name.
+    #[schemars(length(min = 1, max = 256))]
+    pub filter: String,
+    /// A new name.
+    #[serde(default)]
+    #[schemars(length(min = 1, max = 256))]
+    pub name: Option<String>,
+    /// New categories.
+    #[serde(default)]
+    #[schemars(length(min = 1, max = 12))]
+    pub categories: Option<Vec<CategoryParam>>,
+    /// A new rule.
+    #[serde(default)]
+    #[schemars(length(min = 1, max = 2048))]
+    pub rule: Option<String>,
+}
+
+fn change_filter(ctx: &mut Context<'_>, p: ChangeFilter) -> Result<()> {
+    let id = named(ctx.snapshot(), VIEW_FILTER, &p.filter)?;
+    let object = expect(ctx.snapshot(), id, VIEW_FILTER)?;
+    let rule = p.rule.as_deref().map(rule_text).transpose()?;
+    for (at, field, value) in [
+        (
+            filter_field::NAME,
+            "name",
+            p.name.map(|n| n.trim().to_owned()),
+        ),
+        (
+            filter_field::CATEGORIES,
+            "categories",
+            p.categories.as_deref().map(categories_text),
+        ),
+        (filter_field::RULE, "rule", rule),
+    ] {
+        if let Some(value) = value
+            && archbuilder_model::types::text(&object.values, at) != Some(value.as_str())
+        {
+            ctx.txn()?
+                .modify(id, FieldPath::new(field), Some(Value::String(value)))?;
+        }
+    }
+    ensure_valid(ctx)
+}
+
+/// Parameters of `archbuilder.view_filter.delete`.
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct DeleteFilter {
+    /// The filter: its identifier or name.
+    #[schemars(length(min = 1, max = 256))]
+    pub filter: String,
+}
+
+/// Deletes the record `id`; references to it are cleared.
+fn delete(ctx: &mut Context<'_>, id: ObjectId) -> Result<()> {
+    let limits = *ctx.limits();
+    let txn = ctx.txn()?;
+    txn.delete(id)?;
+    txn.apply_delete_rules(&limits)?;
+    ensure_valid(ctx)
+}
+
+fn delete_filter(ctx: &mut Context<'_>, p: DeleteFilter) -> Result<()> {
+    let id = named(ctx.snapshot(), VIEW_FILTER, &p.filter)?;
+    delete(ctx, id)
+}
+
+/// The part of a view's settings a template sets.
+#[derive(Debug, Clone, Copy, PartialEq, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum Control {
+    /// The scale.
+    Scale,
+    /// The detail level.
+    Detail,
+    /// Which categories are drawn.
+    Visibility,
+    /// The category overrides.
+    Overrides,
+    /// The filters.
+    Filters,
+}
+
+/// The detail level of a template.
+#[derive(Debug, Clone, Copy, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum DetailParam {
+    /// One body per element.
+    Coarse,
+    /// Layers.
+    Medium,
+    /// Layers and parts.
+    Fine,
+}
+
+/// Parameters of `archbuilder.view_template.create`.
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct CreateTemplate {
+    /// The name.
+    #[schemars(length(min = 1, max = 256))]
+    pub name: String,
+    /// The view whose settings the template takes; a new plan view's without one.
+    #[serde(default)]
+    pub view: Option<IdParam>,
+    /// What the template sets; everything without.
+    #[serde(default)]
+    #[schemars(length(max = 5))]
+    pub controls: Option<Vec<Control>>,
+}
+
+/// What `archbuilder.view_template.create` returns.
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct TemplateMade {
+    /// The template.
+    pub template: IdParam,
+}
+
+/// The settings of the view `id` as a template that sets everything.
+fn template_of_view(snapshot: &Snapshot, id: ObjectId) -> Result<Template> {
+    let mismatch = || Error::new(codes::KIND_MISMATCH);
+    let object = spatial::get(snapshot, id).ok_or_else(mismatch)?;
+    let (scale, detail, hidden) = match spatial::type_of(snapshot, id).as_deref() {
+        Some(MODEL_VIEW) => {
+            let v =
+                archbuilder_model::model_view::effective(snapshot, &object).ok_or_else(mismatch)?;
+            let hidden: Vec<Category> =
+                Category::ALL.into_iter().filter(|c| !v.shows(*c)).collect();
+            (v.scale, v.detail, hidden)
+        }
+        _ => {
+            let v = view::settings_of(snapshot, &object).ok_or_else(mismatch)?;
+            let hidden = Category::ALL.into_iter().filter(|c| !v.shows(*c)).collect();
+            (v.scale, v.detail, hidden)
+        }
+    };
+    let graphics = graphics::of_view(snapshot, &object);
+    Ok(Template {
+        name: String::new(),
+        scale: Some(scale),
+        detail: Some(detail),
+        hidden: Some(hidden),
+        overrides: Some(graphics.categories),
+        filters: Some(graphics.filters),
+    })
+}
+
+fn create_template(ctx: &mut Context<'_>, p: CreateTemplate) -> Result<TemplateMade> {
+    let mut template = match p.view {
+        Some(IdParam(id)) => template_of_view(ctx.snapshot(), id)?,
+        None => {
+            let v = view::PlanView::new("");
+            Template {
+                name: String::new(),
+                scale: Some(v.scale),
+                detail: Some(v.detail),
+                hidden: Some(Category::ALL.into_iter().filter(|c| !v.shows(*c)).collect()),
+                overrides: Some(Vec::new()),
+                filters: Some(Vec::new()),
+            }
+        }
+    };
+    p.name.trim().clone_into(&mut template.name);
+    if let Some(controls) = p.controls {
+        let has = |c| controls.contains(&c);
+        template.scale = template.scale.filter(|_| has(Control::Scale));
+        template.detail = template.detail.filter(|_| has(Control::Detail));
+        template.hidden = template.hidden.filter(|_| has(Control::Visibility));
+        template.overrides = template.overrides.filter(|_| has(Control::Overrides));
+        template.filters = template.filters.filter(|_| has(Control::Filters));
+    }
+    let owner = project_of(ctx.snapshot());
+    let id = create(ctx, VIEW_TEMPLATE, owner, template.values())?;
+    ensure_valid(ctx)?;
+    Ok(TemplateMade {
+        template: IdParam(id),
+    })
+}
+
+/// Parameters of `archbuilder.view_template.set`.
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ChangeTemplate {
+    /// The template: its identifier or name.
+    #[schemars(length(min = 1, max = 256))]
+    pub template: String,
+    /// A new name.
+    #[serde(default)]
+    #[schemars(length(min = 1, max = 256))]
+    pub name: Option<String>,
+    /// The scale denominator the template sets.
+    #[serde(default)]
+    #[schemars(range(min = 1.0, max = 10000.0))]
+    pub scale: Option<f64>,
+    /// The detail level the template sets.
+    #[serde(default)]
+    pub detail: Option<DetailParam>,
+    /// The categories the template hides.
+    #[serde(default)]
+    #[schemars(length(max = 12))]
+    pub hidden: Option<Vec<CategoryParam>>,
+    /// What the template stops setting.
+    #[serde(default)]
+    #[schemars(length(max = 5))]
+    pub release: Vec<Control>,
+}
+
+fn change_template(ctx: &mut Context<'_>, p: ChangeTemplate) -> Result<()> {
+    let id = named(ctx.snapshot(), VIEW_TEMPLATE, &p.template)?;
+    let object = expect(ctx.snapshot(), id, VIEW_TEMPLATE)?;
+    let mut template = Template::from_values(&object.values);
+    if let Some(name) = p.name {
+        name.trim().clone_into(&mut template.name);
+    }
+    if let Some(scale) = p.scale {
+        let (min, max) = archbuilder_model::types::VIEW_SCALE_RANGE;
+        if !(min..=max).contains(&scale) {
+            return Err(Error::new(codes::VALUE_INVALID).with_arg("field", "scale".to_owned()));
+        }
+        template.scale = Some(scale);
+    }
+    if let Some(detail) = p.detail {
+        template.detail = Some(match detail {
+            DetailParam::Coarse => Detail::Coarse,
+            DetailParam::Medium => Detail::Medium,
+            DetailParam::Fine => Detail::Fine,
+        });
+    }
+    if let Some(hidden) = p.hidden {
+        template.hidden = Some(hidden.into_iter().map(CategoryParam::category).collect());
+    }
+    for control in p.release {
+        match control {
+            Control::Scale => template.scale = None,
+            Control::Detail => template.detail = None,
+            Control::Visibility => template.hidden = None,
+            Control::Overrides => template.overrides = None,
+            Control::Filters => template.filters = None,
+        }
+    }
+    let names: Vec<String> = ctx
+        .snapshot()
+        .registry()
+        .get(VIEW_TEMPLATE)
+        .map(|d| d.schema.fields.iter().map(|f| f.name.clone()).collect())
+        .unwrap_or_default();
+    for (at, (value, name)) in template.values().into_iter().zip(&names).enumerate() {
+        if object.values.get(at).cloned().flatten() != value {
+            ctx.txn()?
+                .modify(id, FieldPath::new(name.as_str()), value)?;
+        }
+    }
+    ensure_valid(ctx)
+}
+
+/// Parameters of `archbuilder.view_template.apply`.
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ApplyTemplate {
+    /// The views, or storeys for their default views.
+    #[schemars(length(min = 1, max = 1000))]
+    pub views: Vec<IdParam>,
+    /// The template: its identifier or name; absent frees the views.
+    #[serde(default)]
+    #[schemars(length(min = 1, max = 256))]
+    pub template: Option<String>,
+}
+
+/// What `archbuilder.view_template.apply` returns.
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct Applied {
+    /// The views changed.
+    pub views: usize,
+}
+
+fn apply_template(ctx: &mut Context<'_>, p: ApplyTemplate) -> Result<Applied> {
+    let template = p
+        .template
+        .as_deref()
+        .map(|t| named(ctx.snapshot(), VIEW_TEMPLATE, t))
+        .transpose()?;
+    let mut changed = 0;
+    for IdParam(view) in p.views {
+        let (id, is_template) = target(ctx, view)?;
+        if is_template {
+            return Err(Error::new(codes::KIND_MISMATCH));
+        }
+        let object =
+            spatial::get(ctx.snapshot(), id).ok_or_else(|| Error::new(codes::KIND_MISMATCH))?;
+        let key = spatial::type_of(ctx.snapshot(), id).unwrap_or_default();
+        let [at, ..] = graphics::slots(&key).ok_or_else(|| Error::new(codes::KIND_MISMATCH))?;
+        let value = template.map(Value::Reference);
+        if object.values.get(at).cloned().flatten() != value {
+            ctx.txn()?.modify(id, FieldPath::new("template"), value)?;
+            changed += 1;
+        }
+    }
+    ensure_valid(ctx)?;
+    Ok(Applied { views: changed })
+}
+
+/// Parameters of `archbuilder.view_template.delete`.
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct DeleteTemplate {
+    /// The template: its identifier or name.
+    #[schemars(length(min = 1, max = 256))]
+    pub template: String,
+}
+
+fn delete_template(ctx: &mut Context<'_>, p: DeleteTemplate) -> Result<()> {
+    let id = named(ctx.snapshot(), VIEW_TEMPLATE, &p.template)?;
+    delete(ctx, id)
+}
+
+/// Parameters of `archbuilder.object_style.set`.
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct SetStyle {
+    /// The category.
+    pub category: CategoryParam,
+    /// The color, `#rrggbb`; with no color and no weight the style is removed.
+    #[serde(default)]
+    #[schemars(length(min = 7, max = 7))]
+    pub color: Option<String>,
+    /// The line weight on the sheet, in millimeters.
+    #[serde(default)]
+    #[schemars(range(min = 0.01, max = 5.0))]
+    pub weight: Option<f64>,
+}
+
+fn set_style(ctx: &mut Context<'_>, p: SetStyle) -> Result<()> {
+    let change = checked(Override {
+        color: p.color,
+        weight: p.weight,
+        ..Override::default()
+    })?;
+    let key = p.category.category().key();
+    let existing = spatial::objects(ctx.snapshot(), OBJECT_STYLE)
+        .into_iter()
+        .find(|o| archbuilder_model::types::text(&o.values, style_field::CATEGORY) == Some(key));
+    let color = change.color.map(Value::String);
+    let weight = change.weight.map(Value::F64);
+    match existing {
+        Some(old) if color.is_none() && weight.is_none() => delete(ctx, old.id),
+        Some(old) => {
+            for (at, field, value) in [
+                (style_field::COLOR, "color", color),
+                (style_field::WEIGHT, "weight", weight),
+            ] {
+                if old.values.get(at).cloned().flatten() != value {
+                    ctx.txn()?.modify(old.id, FieldPath::new(field), value)?;
+                }
+            }
+            ensure_valid(ctx)
+        }
+        None if color.is_none() && weight.is_none() => Ok(()),
+        None => {
+            let owner = project_of(ctx.snapshot());
+            let values = vec![Some(Value::String(key.to_owned())), color, weight];
+            create(ctx, OBJECT_STYLE, owner, values)?;
+            ensure_valid(ctx)
+        }
+    }
+}
+
+fn spec<P, R, F>(id: &str, label: Msg, description: Msg, run: F) -> CommandSpec
+where
+    P: serde::de::DeserializeOwned + JsonSchema,
+    R: Serialize + JsonSchema,
+    F: Fn(&mut Context<'_>, P) -> Result<R> + Send + Sync + 'static,
+{
+    CommandSpec::new(id, label.message_id, description.message_id, run)
+}
+
+/// Registers the commands of this module.
+///
+/// # Errors
+/// `cmd.duplicate` when an identifier is already registered.
+pub fn register(registry: &mut Registry) -> Result<()> {
+    registry.register(spec(
+        SET_OVERRIDE,
+        Msg {
+            message_id: "ab-cmd-view-override-label",
+        },
+        Msg {
+            message_id: "ab-cmd-view-override-description",
+        },
+        set_override,
+    ))?;
+    registry.register(spec(
+        SET_FILTER,
+        Msg {
+            message_id: "ab-cmd-view-filter-apply-label",
+        },
+        Msg {
+            message_id: "ab-cmd-view-filter-apply-description",
+        },
+        set_filter,
+    ))?;
+    registry.register(spec(
+        FILTER_CREATE,
+        Msg {
+            message_id: "ab-cmd-filter-create-label",
+        },
+        Msg {
+            message_id: "ab-cmd-filter-create-description",
+        },
+        create_filter,
+    ))?;
+    registry.register(spec(
+        FILTER_SET,
+        Msg {
+            message_id: "ab-cmd-filter-set-label",
+        },
+        Msg {
+            message_id: "ab-cmd-filter-set-description",
+        },
+        change_filter,
+    ))?;
+    registry.register(spec(
+        FILTER_DELETE,
+        Msg {
+            message_id: "ab-cmd-filter-delete-label",
+        },
+        Msg {
+            message_id: "ab-cmd-filter-delete-description",
+        },
+        delete_filter,
+    ))?;
+    register_templates(registry)
+}
+
+fn register_templates(registry: &mut Registry) -> Result<()> {
+    registry.register(spec(
+        TEMPLATE_CREATE,
+        Msg {
+            message_id: "ab-cmd-template-create-label",
+        },
+        Msg {
+            message_id: "ab-cmd-template-create-description",
+        },
+        create_template,
+    ))?;
+    registry.register(spec(
+        TEMPLATE_SET,
+        Msg {
+            message_id: "ab-cmd-template-set-label",
+        },
+        Msg {
+            message_id: "ab-cmd-template-set-description",
+        },
+        change_template,
+    ))?;
+    registry.register(spec(
+        TEMPLATE_APPLY,
+        Msg {
+            message_id: "ab-cmd-template-apply-label",
+        },
+        Msg {
+            message_id: "ab-cmd-template-apply-description",
+        },
+        apply_template,
+    ))?;
+    registry.register(spec(
+        TEMPLATE_DELETE,
+        Msg {
+            message_id: "ab-cmd-template-delete-label",
+        },
+        Msg {
+            message_id: "ab-cmd-template-delete-description",
+        },
+        delete_template,
+    ))?;
+    registry.register(spec(
+        STYLE_SET,
+        Msg {
+            message_id: "ab-cmd-style-set-label",
+        },
+        Msg {
+            message_id: "ab-cmd-style-set-description",
+        },
+        set_style,
+    ))?;
+    Ok(())
+}
