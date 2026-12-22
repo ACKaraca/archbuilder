@@ -138,3 +138,5 @@ ab-cmd-compare-label = Compare models
 ab-cmd-compare-description = Reports what was added, removed and changed since another saved state of this model.
 ab-cmd-issue-from-compare-label = Issues from comparison
 ab-cmd-issue-from-compare-description = Records the objects added, changed and removed since another saved model as issues.
+ab-cmd-export-cobie-label = Export COBie
+ab-cmd-export-cobie-description = Writes the facility handover data as a COBie spreadsheet.
