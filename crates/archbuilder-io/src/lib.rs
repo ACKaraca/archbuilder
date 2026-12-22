@@ -9,6 +9,7 @@ pub mod command;
 pub mod error;
 pub mod ifc;
 pub mod import;
+pub mod link;
 pub mod mesh;
 pub mod publish;
 pub mod publish_dxf;

@@ -1389,6 +1389,7 @@ fn pin_free(key: &str) -> &'static [usize] {
         types::SEPARATION => &[types::separation::NAME, types::separation::PINNED],
         types::TERRAIN => &[types::terrain::NAME, types::terrain::PINNED],
         types::PAD => &[types::pad::NAME, types::pad::PINNED],
+        types::LINK => &[types::link::NAME, types::link::PINNED],
         types::PROPERTY_LINE => &[types::property_line::NAME, types::property_line::PINNED],
         types::AREA => &[types::area::NAME, types::area::PINNED],
         types::DORMER => &[types::dormer::NAME, types::dormer::PINNED],

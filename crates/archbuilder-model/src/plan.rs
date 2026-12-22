@@ -38,7 +38,7 @@ use crate::material::Library;
 use crate::phase::{Display, Phasing};
 use crate::types::{
     AREA, CEILING, COMPONENT, DOOR, ELEVATOR, FAMILY_INSERT, FLOOR, LEVEL, MODEL_VIEW, PAD,
-    PROPERTY_LINE, RAILING, RAMP, ROOF, ROOF_EXTRUSION, ROOM, SEPARATION, SHAFT, STAIR, STOREY,
+    FOREIGN_ELEMENT, LINK, PROPERTY_LINE, RAILING, RAMP, ROOF, ROOF_EXTRUSION, ROOM, SEPARATION, SHAFT, STAIR, STOREY,
     TERRAIN, VERTICAL_OPENING, WALL, WALL_OPENING, WINDOW,
 };
 use crate::view::{Category, Detail, PlanView};
@@ -304,6 +304,8 @@ impl PlanSource<'_> {
         }
         out.extend(own(COMPONENT).iter().map(|o| o.id));
         out.extend(own(SEPARATION).iter().map(|o| o.id));
+        out.extend(own(FOREIGN_ELEMENT).iter().map(|o| o.id));
+        out.extend(spatial::objects(s, LINK).iter().map(|o| o.id));
         // The site is drawn under the lowest storey of each building.
         if crate::topo::draws_site(s, self.storey) {
             for key in [TERRAIN, PAD, PROPERTY_LINE] {
@@ -1056,6 +1058,10 @@ impl PlanSource<'_> {
             crate::types::RUN => self.run_object(&object, def.detail),
             SEPARATION => self.separation_object(&object),
             TERRAIN | PAD | PROPERTY_LINE => self.site_object(&object, &key),
+            LINK => crate::link::placed(&object.values).map(|m| self.reference(m, 0.5)),
+            FOREIGN_ELEMENT => {
+                crate::foreign::mesh(&object.values).map(|m| self.reference(m, 0.62))
+            }
             COMPONENT => self.component_object(&object, def.detail),
             ROOM => self.room_object(id),
             AREA => self.area_object(id),
@@ -1063,6 +1069,13 @@ impl PlanSource<'_> {
             k if crate::structural::KINDS.contains(&k) => self.structural_object(&object),
             _ => None,
         }
+    }
+
+    /// Reference geometry (a link or an imported element): its mesh, cut and projected.
+    fn reference(&self, mesh: arc_mesh::TriMesh, v: f32) -> SourceObject {
+        SourceObject::new(Category::Component.key(), styles(self.scale, 0.7 * self.tone)).with_part(
+            Part::new(0, Geometry::Mesh(mesh)).with_fill(Some(CutFill::solid(gray(v)))),
+        )
     }
 
     /// The plan symbol of a terrain (its outline and contour lines, every fifth heavier), a pad
@@ -1331,6 +1344,8 @@ fn deps(snapshot: &Snapshot, view: &Arc<Object>, pass: Pass) -> Deps {
             TERRAIN,
             PAD,
             PROPERTY_LINE,
+            LINK,
+            FOREIGN_ELEMENT,
             VERTICAL_OPENING,
             MODEL_VIEW,
             crate::types::RUN,
@@ -1691,7 +1706,13 @@ impl ViewSource for VerticalSource<'_> {
                     apart(earth, self.phased.get(&id))
                 }));
         }
-        let Some(source) = storey_of_element(self.snapshot, id).and_then(|s| self.storey_source(s))
+        // A link stands on no storey either.
+        let link = spatial::type_of(self.snapshot, id).as_deref() == Some(LINK);
+        let storey = storey_of_element(self.snapshot, id).or_else(|| {
+            link.then(|| spatial::storeys(self.snapshot, self.building))
+                .and_then(|s| s.first().map(|s| s.storey.id))
+        });
+        let Some(source) = storey.and_then(|s| self.storey_source(s))
         else {
             return Ok(None);
         };

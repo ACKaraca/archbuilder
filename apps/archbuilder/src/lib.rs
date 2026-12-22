@@ -195,6 +195,19 @@ fn import_ifc_dialog() -> PathDialog {
     }
 }
 
+/// The open dialog of the link button.
+fn link_dialog() -> PathDialog {
+    PathDialog {
+        mode: PathMode::Open,
+        title: "ab-link-add-title".into(),
+        filters: vec![PathFilter {
+            message_id: "ab-link-filter".into(),
+            extensions: vec!["archb".into(), "ifc".into()],
+        }],
+        default_name: None,
+    }
+}
+
 /// The save dialog of File > Export > IFC.
 fn export_ifc_dialog() -> PathDialog {
     PathDialog {
@@ -421,6 +434,7 @@ pub fn product(clock: Arc<dyn Clock>, owner: LockOwner) -> Result<Product> {
     // File > Export > IFC asks for the file in a save dialog that starts with the document's name.
     builder.path_dialog(archbuilder_io::command::EXPORT_IFC, export_ifc_dialog());
     builder.path_dialog(archbuilder_io::import::IMPORT_IFC, import_ifc_dialog());
+    builder.path_dialog(archbuilder_io::link::LINK_ADD, link_dialog());
     builder.path_dialog(archbuilder_io::command::EXPORT_MESH, export_mesh_dialog());
     builder.path_dialog(archbuilder_io::publish::PUBLISH_PDF, publish_pdf_dialog());
     builder.path_dialog(
@@ -733,6 +747,15 @@ pub fn product(clock: Arc<dyn Clock>, owner: LockOwner) -> Result<Product> {
         factory: Arc::new(|| -> extract::Extractor {
             shell::extractor(|snapshot, object, cancel| {
                 extract_topo::extract_line(snapshot, object, cancel)
+            })
+        }),
+    })?;
+    builder.extractor(Extractor {
+        id: "archbuilder.link".into(),
+        types: vec![archbuilder_model::types::LINK.to_owned()],
+        factory: Arc::new(|| -> extract::Extractor {
+            shell::extractor(|snapshot, object, cancel| {
+                extract_topo::extract_link(snapshot, object, cancel)
             })
         }),
     })?;

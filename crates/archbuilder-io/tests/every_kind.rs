@@ -410,6 +410,33 @@ fn a_document_with_every_element_kind_exports_and_validates() {
         })
         .wait()
         .unwrap();
+    // A link: a record under the site, as `archbuilder.link.add` writes one.
+    let site = spatial::site(&document.snapshot()).unwrap().id;
+    let mut values: Vec<Option<arc_doc::Value>> = vec![None; types::link::PINNED + 4];
+    values[types::link::NAME] = Some(arc_doc::Value::String("Neighbor".to_owned()));
+    values[types::link::PATH] = Some(arc_doc::Value::String("neighbor.ifc".to_owned()));
+    values[types::link::KIND] = Some(arc_doc::Value::String("ifc".to_owned()));
+    values[types::link::HASH] = Some(arc_doc::Value::String("0".to_owned()));
+    for at in [types::link::X, types::link::Y, types::link::Z] {
+        values[at] = Some(types::length(0.0));
+    }
+    values[types::link::ROTATION] = Some(archbuilder_model::link::angle(0.0));
+    values[types::link::MESH] =
+        archbuilder_model::foreign::box_value([40.0, 0.0, 0.0], [41.0, 1.0, 3.0]);
+    document
+        .submit(move |txn| {
+            txn.create(
+                types::LINK,
+                arc_base::ObjectId::from_u128(0xF1),
+                arc_doc::Header {
+                    owner: Some(site),
+                    ..Default::default()
+                },
+                values,
+            )
+        })
+        .wait()
+        .unwrap();
     let s = document.snapshot();
     for key in ELEMENTS
         .iter()

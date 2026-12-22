@@ -240,7 +240,8 @@ const BODY_KINDS: [&str; 19] = [
 
 /// The kinds that are not geometry, with what the report says of each: rooms are volumes of air,
 /// the others are drawing aids and lists.
-const BODYLESS: [&str; 10] = [
+const BODYLESS: [&str; 11] = [
+    types::LINK,
     types::PAD,
     types::PROPERTY_LINE,
     types::SEPARATION,
@@ -834,6 +835,28 @@ fn measure(scene: &MeshScene) -> (usize, [[f64; 3]; 2]) {
         }
     }
     (triangles, [lo, hi])
+}
+
+/// Everything of `snapshot` that has a shape, as one mesh in meters. An element whose body
+/// fails is left out.
+///
+/// # Errors
+/// The mesh's limits.
+pub(crate) fn model_mesh(snapshot: &Snapshot, limits: &Limits) -> Result<TriMesh> {
+    let mut meshes = Vec::new();
+    for key in BODY_KINDS {
+        for object in spatial::objects(snapshot, key) {
+            if let Ok(Some(parts)) = bodies(snapshot, key, &object) {
+                for (_, solid) in parts {
+                    meshes.push(mesh_of(&solid, 1.0, limits)?);
+                }
+            }
+        }
+    }
+    for object in spatial::objects(snapshot, types::FOREIGN_ELEMENT) {
+        meshes.extend(archbuilder_model::foreign::mesh(&object.values));
+    }
+    join(&meshes.iter().collect::<Vec<_>>(), limits)
 }
 
 /// Writes the elements of `snapshot` as a mesh file.
