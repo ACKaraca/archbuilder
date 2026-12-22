@@ -299,7 +299,7 @@ is sent.
   drawn once) and circuits a panel schedule. What a plan leaves out follows the view's
   `discipline` setting by rule, so what is added later is left out or drawn too;
   there is no reflected ceiling plan. How services look (symbols, wiring, system lines, sizes) is
-  drawn by the model's plan view, so hand-drawn projects get the same. Schedules are laid out by `archbuilder.schedule.place_all`,
+  drawn by the model's plan view, so hand-drawn projects get the same. Services sheets get a legend item beside the plan, and dimensions are written without units, which the title block names. Schedules are laid out by `archbuilder.schedule.place_all`,
   on as many sheets as they need.
 - The set follows the building. After an edit through the tools that changes footprints, storeys,
   openings or the roof, the drawings part runs again. It then lays out only the sheets that no longer
