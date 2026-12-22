@@ -92,6 +92,7 @@ pub mod room_view;
 pub mod schedule_panel;
 pub mod section_view;
 pub mod selection;
+pub mod settings_panel;
 pub mod sheet_edit;
 pub mod sheet_panel;
 pub mod shortcuts;
@@ -563,7 +564,7 @@ pub fn product(clock: Arc<dyn Clock>, owner: LockOwner) -> Result<Product> {
             Message {
                 message_id: "ab-panel-settings",
             },
-            || shell::panel(shell::SettingsPanel::default()),
+            || shell::panel(settings_panel::SettingsPanel::default()),
         ),
         entry(
             GRAPHICS,
@@ -1262,6 +1263,12 @@ pub fn os_locales() -> Vec<String> {
         .collect()
 }
 
+/// The prompt of a required parameter, which the application's catalogs word per parameter in
+/// place of the shell's "enter the value of" text.
+const PROMPT_PARAM: Message = Message {
+    message_id: "cmd-prompt-param",
+};
+
 /// The message catalogs the application formats with, for the requested languages: the shell's
 /// ([`arc_app::locale::shell_catalogs`]) with the English and Turkish messages of the application
 /// and its crates appended.
@@ -1269,6 +1276,7 @@ pub fn os_locales() -> Vec<String> {
 /// # Errors
 /// `app.locale.catalog_invalid` when a catalog does not parse.
 pub fn localizer(requested: &[String]) -> Result<arc_app::locale::Localizer> {
+    debug_assert!(!PROMPT_PARAM.message_id.is_empty());
     let mut catalogs = arc_app::locale::shell_catalogs()?;
     let english = [
         include_str!("../../../locales/en-US/archbuilder.ftl"),

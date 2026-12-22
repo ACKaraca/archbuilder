@@ -115,7 +115,10 @@ const REPEATED: [&str; 17] = [
 ];
 
 /// The detail commands, whose points are clicked in the plan.
-const DETAILS: [&str; 6] = [
+const DETAILS: [&str; 9] = [
+    archbuilder_commands::detail::LEGENDS[0].0,
+    archbuilder_commands::detail::LEGENDS[1].0,
+    archbuilder_commands::detail::LEGENDS[2].0,
     archbuilder_commands::revision::REVISION_CLOUD,
     archbuilder_commands::detail::DETAIL_LINE,
     archbuilder_commands::detail::DETAIL_REGION,
