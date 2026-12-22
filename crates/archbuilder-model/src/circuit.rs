@@ -1,6 +1,8 @@
 //! Electrical circuits: a panel, a slot, a breaker, a wire and the devices it feeds. The load,
 //! current, length and voltage drop are derived from the devices where they stand.
 
+use std::collections::{BTreeMap, BTreeSet};
+
 use arc_base::ObjectId;
 use arc_doc::{Object, Snapshot, Value};
 
@@ -192,6 +194,37 @@ pub fn all(snapshot: &Snapshot) -> Vec<Circuit> {
     found
 }
 
+/// The name of each board on the drawings: its own, else `P` and its number by storey.
+#[must_use]
+pub fn board_names(snapshot: &Snapshot) -> BTreeMap<ObjectId, String> {
+    let mut boards: Vec<(f64, ObjectId, String)> = all(snapshot)
+        .iter()
+        .filter_map(|c| c.panel)
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .filter_map(|id| {
+            let component = Component::of(&*spatial::get(snapshot, id)?)?;
+            let z = component
+                .storey
+                .and_then(|s| spatial::get(snapshot, s))
+                .map_or(0.0, |s| spatial::storey_elevation(snapshot, &s));
+            Some((z, id, component.name))
+        })
+        .collect();
+    boards.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
+    (1..)
+        .zip(boards)
+        .map(|(n, (_, id, name))| {
+            let name = if name.trim().is_empty() {
+                format!("P{n}")
+            } else {
+                name
+            };
+            (id, name)
+        })
+        .collect()
+}
+
 /// The phase of `slot` in a three-phase panel: the rows of a two-column panel take L1, L2 and L3
 /// in turn.
 #[must_use]
@@ -239,12 +272,10 @@ pub fn diagram(snapshot: &Snapshot) -> Diagram {
         }
     }
     let mut out = Diagram::default();
+    let names = board_names(snapshot);
     let mut top = 0.0;
     for (panel, circuits) in panels {
-        let name = spatial::get(snapshot, panel)
-            .and_then(|o| Component::of(&o))
-            .map(|p| p.name)
-            .unwrap_or_default();
+        let name = names.get(&panel).cloned().unwrap_or_default();
         let totals: Vec<Totals> = circuits.iter().map(|c| totals(snapshot, c)).collect();
         let sum: f64 = totals.iter().map(|t| t.va).sum();
         out.texts

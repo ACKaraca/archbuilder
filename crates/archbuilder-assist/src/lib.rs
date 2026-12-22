@@ -34,6 +34,7 @@ pub mod program;
 pub mod provider;
 pub mod rules;
 pub mod run;
+pub mod shops;
 pub mod spine;
 pub mod stairs;
 pub mod steps;

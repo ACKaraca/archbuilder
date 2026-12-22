@@ -19,6 +19,8 @@ pub struct Design {
     pub brief: FullBrief,
     /// The figures.
     pub metrics: Metrics,
+    /// The rooms by name, how many of each, and from what to what area in m².
+    pub rooms: Vec<String>,
     /// What the checks of the plan found.
     pub findings: Vec<Finding>,
     /// Whether the document has a building, so that the new one stands beside it.
@@ -41,15 +43,11 @@ pub(super) fn design(
     progress: Option<&dyn Fn(usize, usize)>,
 ) -> Result<Design> {
     let rules = Rules::named(brief.rules.as_deref().unwrap_or("default"))?;
-    let plan = crate::plan_with(brief, &rules);
-    let exceeds = |plan: &Result<crate::Plan>| plan.as_ref().map_or(true, crate::plot::exceeds);
-    if let Some(error) = (strict && exceeds(&plan))
-        .then(|| crate::plot::refusal(brief, &rules))
-        .flatten()
-    {
-        return Err(error);
-    }
-    let plan = plan?;
+    let plan = if strict {
+        crate::plot::within(brief, &rules)?
+    } else {
+        crate::plan_with(brief, &rules)?
+    };
     if let Some(broken) = plan.findings.iter().find(|f| f.severity == Severity::Error) {
         return Err(Error::new(crate::error::codes::PLAN_REFUSED)
             .with_detail("rule", broken.rule.clone())
@@ -76,6 +74,7 @@ pub(super) fn design(
             .map(|(value, ..)| value)
     })?;
     Ok(Design {
+        rooms: crate::check::rooms(&plan),
         brief: plan.brief,
         metrics: plan.metrics,
         findings: plan.findings,

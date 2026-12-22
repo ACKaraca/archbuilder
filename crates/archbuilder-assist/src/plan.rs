@@ -64,6 +64,8 @@ pub enum Use {
     Archive,
     /// Technical room.
     Technical,
+    /// Shop, entered from the street.
+    Shop,
     /// The lobby in front of a protected stair.
     FireLobby,
     /// The well that brings air into a fire lobby.
@@ -311,6 +313,8 @@ pub struct Metrics {
     pub efficiency: f64,
     /// Dwellings.
     pub units: u32,
+    /// Shops.
+    pub shops: u32,
     /// The mix of dwelling sizes reached.
     pub mix: Vec<UnitShare>,
     /// Rooms.

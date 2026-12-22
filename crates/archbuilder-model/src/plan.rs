@@ -228,6 +228,9 @@ fn curve(points: &[[f64; 2]], closed: bool) -> Option<Curve2> {
 }
 
 mod services;
+pub mod symbols;
+
+pub use services::{dash_pieces, service_labels, size_text, system_line};
 
 // ----- the source -------------------------------------------------------------------------------
 
@@ -338,7 +341,8 @@ pub fn outside_discipline(snapshot: &Snapshot, discipline: &str) -> BTreeSet<Obj
     out
 }
 
-/// The rule of the view's discipline; services plans draw the architecture pale.
+/// The rule of the view's discipline; services plans draw the architecture pale. The services
+/// bring their own lines.
 fn apply_discipline(def: &mut ViewDef, snapshot: &Snapshot, view: ObjectId) {
     let Some(discipline) = discipline_of(snapshot, view) else {
         return;
@@ -355,31 +359,16 @@ fn apply_discipline(def: &mut ViewDef, snapshot: &Snapshot, view: ObjectId) {
             Category::Opening,
             Category::Railing,
             Category::Ramp,
+            Category::Column,
+            Category::Framing,
+            Category::Foundation,
+            Category::Rebar,
         ] {
             def.overrides
                 .by_category
                 .entry(category.key().to_owned())
                 .or_insert_with(faint);
         }
-    }
-    // What the plan is about is drawn black and heavy over the pale architecture.
-    let services: &[Category] = match discipline.as_str() {
-        "mechanical" => &[Category::Duct, Category::Pipe, Category::Component],
-        "electrical" => &[Category::Electrical, Category::Component],
-        _ => &[],
-    };
-    for category in services {
-        let over = def
-            .overrides
-            .by_category
-            .entry(category.key().to_owned())
-            .or_default();
-        over.color = Some(ColorValue {
-            // Drawing colors are those of a dark canvas: white prints black.
-            rgba: gray(1.0),
-            source: None,
-        });
-        over.lineweight = Some(Some(weight(0.35, def.scale)));
     }
     for id in outside_discipline(snapshot, &discipline) {
         def.overrides.by_object.insert(id, hide());
@@ -415,6 +404,8 @@ struct PlanSource<'a> {
     phased: BTreeMap<ObjectId, Display>,
     /// The plan view drawn, whose callouts are marked; `None` where no callout is.
     view: Option<ObjectId>,
+    /// The symbols of the services and the walls they stand on, read once.
+    signs: std::cell::OnceCell<symbols::Signs>,
 }
 
 impl PlanSource<'_> {
@@ -1284,7 +1275,21 @@ impl PlanSource<'_> {
             DetailLevel::Medium => Level::Medium,
             _ => Level::High,
         };
-        let mut out = SourceObject::new(Category::Component.key(), styles(self.scale, self.tone));
+        // On a service plan what is not a service (a sanitary fixture) steps back from the
+        // symbols and runs.
+        let tone = if self.discipline().is_some() {
+            0.82
+        } else {
+            self.tone
+        };
+        let mut out = SourceObject::new(Category::Component.key(), styles(self.scale, tone));
+        // A service plan draws the symbol of a device, over its outline where that is its size.
+        let sign = self.symbol_place(object);
+        if let Some(place) = &sign
+            && !place.sign.true_size()
+        {
+            return Some(self.with_sign(out, place));
+        }
         let (mut lo, mut hi) = ([f64::INFINITY; 2], [f64::NEG_INFINITY; 2]);
         for (k, s) in placed
             .solids
@@ -1332,7 +1337,10 @@ impl PlanSource<'_> {
         {
             out = out.with_symbol(Symbol::new(c, VisibilityClass::Visible, AREA_KEY));
         }
-        Some(out)
+        Some(match &sign {
+            Some(place) => self.with_sign(out, place),
+            None => out,
+        })
     }
 
     fn room_object(&self, id: ObjectId) -> Option<SourceObject> {
@@ -1937,6 +1945,7 @@ pub fn build(
             .collect(),
         phased: BTreeMap::new(),
         view: Some(view.id),
+        signs: std::cell::OnceCell::new(),
     };
     let source = |pass| {
         let mut made = source(pass);
@@ -2019,6 +2028,7 @@ pub fn underlay(
         colors: BTreeMap::new(),
         phased: BTreeMap::new(),
         view: None,
+        signs: std::cell::OnceCell::new(),
     };
     def.crop = crate::crop::of(&view.values).and_then(|c| c.region());
     source.phased = phased(
@@ -2093,6 +2103,7 @@ impl VerticalSource<'_> {
             colors: BTreeMap::new(),
             phased: BTreeMap::new(),
             view: None,
+            signs: std::cell::OnceCell::new(),
         })
     }
 
@@ -2748,6 +2759,7 @@ mod tests {
             colors: BTreeMap::new(),
             phased: BTreeMap::new(),
             view: None,
+            signs: std::cell::OnceCell::new(),
         };
         let mut def = ViewDef::plan(PlanRange::new(1.2, -0.01, Some(3.0)));
         def.scale = f64::NAN;

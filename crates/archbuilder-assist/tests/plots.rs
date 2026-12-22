@@ -68,6 +68,18 @@ fn small_plots_get_buildings_that_fit() {
                 json!({"storeys": 4}),
             ),
             (
+                "apartment",
+                "detached",
+                &[(18, 24), (22, 26)][..],
+                json!({"storeys": 5, "shop_count": 2}),
+            ),
+            (
+                "apartment",
+                "row",
+                &[(9, 26), (14, 26)][..],
+                json!({"storeys": 4, "shops": true}),
+            ),
+            (
                 "house",
                 "row",
                 &[(6, 22), (7, 22), (8, 20), (9, 24)][..],
@@ -113,6 +125,14 @@ fn what_does_not_fit_is_refused_with_briefs_that_do() {
         (
             json!({"building_type": "apartment", "storeys": 4, "units": 12, "site": {"width": 18, "depth": 24}}),
             2,
+        ),
+        // Two flats of three bedrooms on a floor above two shops.
+        (
+            json!({
+                "building_type": "apartment", "storeys": 5, "units": 8, "shop_count": 2,
+                "unit_mix": [{"bedrooms": 3, "share": 1}], "site": {"width": 18, "depth": 24}
+            }),
+            1,
         ),
         (
             json!({"building_type": "house", "storeys": 2, "site": {"width": 8, "depth": 20}}),

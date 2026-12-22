@@ -493,6 +493,16 @@ fn inner_dimensions(
         for room in &rooms {
             let size = high(room, v) - low(room, v);
             let clear = |solid: &[Area], figure: &Area| !solid.iter().any(|a| meets(a, figure));
+            // A corridor around a corner has more than one pair of walls; one is enough.
+            let measured = (1..20).any(|k| {
+                let found = at(low(room, v) + f64::from(k) * size / 20.0, &BTreeSet::new());
+                found
+                    .iter()
+                    .any(|f| std::ptr::eq(f.4, room) && done.contains(&f.0))
+            });
+            if measured {
+                continue;
+            }
             // Of the lines that measure this room with a clear figure, the one that measures
             // the most rooms so.
             let mut best: Option<(usize, f64)> = None;

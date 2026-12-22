@@ -59,6 +59,30 @@ pub mod codes {
         category: Category::InvalidInput,
         message_id: "ab-assist-plot-unfit",
     };
+    /// No way leads to a room.
+    pub const ROOM_NOT_REACHED: ErrorCode = ErrorCode {
+        code: "ab.assist.room_not_reached",
+        category: Category::Conflict,
+        message_id: "ab-assist-room-not-reached",
+    };
+    /// A room is reached only through a private one.
+    pub const ROOM_THROUGH_PRIVATE: ErrorCode = ErrorCode {
+        code: "ab.assist.room_through_private",
+        category: Category::Conflict,
+        message_id: "ab-assist-room-through-private",
+    };
+    /// A stair is in front of a door.
+    pub const DOOR_AT_STAIR: ErrorCode = ErrorCode {
+        code: "ab.assist.door_at_stair",
+        category: Category::Conflict,
+        message_id: "ab-assist-door-at-stair",
+    };
+    /// An elevator stands in a room of another use.
+    pub const ELEVATOR_IN_ROOM: ErrorCode = ErrorCode {
+        code: "ab.assist.elevator_in_room",
+        category: Category::Conflict,
+        message_id: "ab-assist-elevator-in-room",
+    };
 
     /// Every code of the crate, for the registry checks.
     pub const ALL: &[ErrorCode] = &[
@@ -71,5 +95,9 @@ pub mod codes {
         PLAN_REFUSED,
         PLOT_EXCEEDED,
         PLOT_UNFIT,
+        ROOM_NOT_REACHED,
+        ROOM_THROUGH_PRIVATE,
+        DOOR_AT_STAIR,
+        ELEVATOR_IN_ROOM,
     ];
 }

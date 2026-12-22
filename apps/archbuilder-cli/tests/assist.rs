@@ -211,3 +211,41 @@ fn without_a_provider_common_requests_are_read_by_rules() {
     assert!(answer.contains("mutfağı 3 metrekare büyüt"), "{answer}");
     std::fs::remove_dir_all(&dir).unwrap();
 }
+
+#[test]
+fn several_requests_are_one_conversation() {
+    let dir = std::env::temp_dir().join(format!("archbuilder-cli-talk-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let file = dir.join("house.archb").to_str().unwrap().to_owned();
+    let (exit, _) = cli(&["generate", &file, "--type", "house", "--parts", "none"]);
+    assert_eq!(exit, Exit::Success);
+    let next = json!({ "command": "archbuilder.storey.add", "params": { "name": "Second attic" } });
+    let more = vec![calls("run_command", &next), replies().remove(1)];
+    let (url, served) = serve([replies(), more].concat());
+    let (exit, report) = cli(&[
+        "assist",
+        &file,
+        "--prompt",
+        "Add a storey",
+        "--prompt",
+        "One more",
+        "--provider",
+        "chat",
+        "--url",
+        &url,
+        "--model",
+        "m",
+        "--apply",
+    ]);
+    assert_eq!(exit, Exit::Success, "{report}");
+    let turns = report["turns"].as_array().unwrap();
+    assert!(
+        turns.len() == 2 && turns.iter().all(|t| t["applied"].is_object()),
+        "{report}"
+    );
+    let bodies = served.join().unwrap();
+    let last = bodies.last().unwrap().to_string();
+    assert!(last.contains("Add a storey") && last.contains("applied the last proposal"));
+    let _ = std::fs::remove_dir_all(&dir);
+}

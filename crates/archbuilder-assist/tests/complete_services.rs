@@ -147,6 +147,21 @@ fn an_apartment_block_gets_a_panel_in_each_dwelling() {
 }
 
 #[test]
+fn shops_get_a_panel_and_water_of_their_own() {
+    let env = built(&Brief {
+        building_type: BuildingType::Apartment,
+        storeys: Some(4),
+        units: Some(6),
+        shops: Some(true),
+        ..Brief::default()
+    });
+    let report = services(&env);
+    assert_eq!(count(&report, "unconnected"), 0);
+    // Six dwellings, two shops and the building.
+    assert!(count(&report, "panels") >= 9, "{report}");
+}
+
+#[test]
 fn an_office_is_ventilated_from_the_corridor() {
     let report = services(&built(&Brief {
         building_type: BuildingType::Office,

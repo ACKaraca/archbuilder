@@ -67,6 +67,15 @@ impl Sketch {
         u32::try_from(self.beds.len()).unwrap_or(1)
     }
 
+    /// Dwellings of a floor that look to the street.
+    #[must_use]
+    pub fn toward_street(&self) -> u32 {
+        match self.kind {
+            Kind::FrontAndBack => 1,
+            _ => self.per_floor(),
+        }
+    }
+
     /// The area of a floor in square millimetres.
     #[must_use]
     pub fn area(&self) -> Mm {

@@ -416,6 +416,8 @@ const TURKISH: &[&str] = &[
     "projesi",
     "avlu",
     "merdiven",
+    "dükkan",
+    "mağaza",
     "korunumlu",
     "planlı",
 ];
@@ -710,6 +712,7 @@ pub fn read(text: &str, language: &str) -> Reading {
     if !stands(&mut r) && named.is_none_or(|kind| kind == BuildingType::House) {
         houses(&mut r);
     }
+    shops(&mut r, named.is_none());
     dwellings(&mut r, named.is_none());
     shape(&mut r);
     roof_and_balconies(&mut r);
@@ -824,6 +827,67 @@ fn plot_at(tokens: &[Token], at: usize, turkish: bool) -> Option<(f64, usize)> {
     }
 }
 
+/// Whether the word at `at` is a shop. "Store" is also the start of a storey.
+fn shop_at(tokens: &[Token], at: usize) -> bool {
+    let word = |w: &str| {
+        ["shop", "shops", "store", "stores"].contains(&w)
+            || w.starts_with("dükkan")
+            || w.starts_with("mağaza")
+    };
+    matches!(tokens.get(at), Some(Token::Word(w)) if word(w))
+}
+
+/// Where the shops stand that the text names.
+const BELOW: &[&str] = &[
+    "zemin kat",
+    "zemin",
+    "giriş kat",
+    "ground floor",
+    "ground storey",
+    "ground level",
+    "street level",
+];
+
+/// Takes a number of shops in: "6 dükkan", "2 adet dükkan", "two ground floor shops".
+fn shop_count(r: &mut Reader, at: usize, value: f64) -> bool {
+    let next = at + 1;
+    let place = BELOW.iter().find(|p| starts(&r.tokens, next, p));
+    let other = matches!(r.tokens.get(next), Some(Token::Word(_)));
+    let other = usize::from(other && unit_at(&r.tokens, next).is_none());
+    let far = next + place.map_or(other, |p| p.split(' ').count());
+    let Some(shop) = [next, far].into_iter().find(|i| shop_at(&r.tokens, *i)) else {
+        return false;
+    };
+    // "Altı" is six and also the storey below: "altı dükkan olan apartman".
+    let six = r.texts.get(at).is_some_and(|t| t == "altı") && !r.has(BELOW);
+    if !six {
+        r.brief.shop_count = whole(value);
+    }
+    r.mark(at..shop + 1, six || whole(value).is_some());
+    true
+}
+
+/// Whether there are shops, which a block of dwellings has on its ground storey. `open` is true
+/// when no word named the type.
+fn shops(r: &mut Reader, open: bool) {
+    let at: Vec<usize> = (0..r.tokens.len())
+        .filter(|at| shop_at(&r.tokens, *at))
+        .collect();
+    if at.is_empty() {
+        return;
+    }
+    let none = r.any(&["dükkansız", "mağazasız", "no shop", "without shop"]);
+    r.brief.shops = Some(!none);
+    for at in at {
+        r.mark(at..at + 1, true);
+    }
+    r.any(BELOW);
+    r.any(&["altı", "below", "underneath"]);
+    if open && !none {
+        r.brief.building_type = BuildingType::Apartment;
+    }
+}
+
 /// Takes the number at `at` in with the unit that follows it.
 fn quantity(r: &mut Reader, at: usize, value: f64) {
     // The 1 of 3+1 and the depth of a plot were read with the number before.
@@ -839,28 +903,30 @@ fn quantity(r: &mut Reader, at: usize, value: f64) {
         r.mark(at..end, true);
         return;
     }
+    if shop_count(r, at, value) {
+        return;
+    }
     let tokens = &r.tokens;
     let next = at + 1;
     let before = |back: usize| at.checked_sub(back).and_then(|i| tokens.get(i));
-    match (tokens.get(next), tokens.get(next + 1)) {
-        // 3+1: three bedrooms and a living room.
-        (Some(Token::Mark('+')), Some(Token::Number(_))) => {
-            let (count, from) = match (before(1), before(2)) {
-                (Some(Token::Number(n)), _) => (*n, at - 1),
-                (Some(Token::Word(w)), Some(Token::Number(n)))
-                    if ["adet", "tane"].contains(&w.as_str()) =>
-                {
-                    (*n, at - 2)
-                }
-                _ => (1.0, at),
-            };
-            if value.fract() == 0.0 && (0.0..=8.0).contains(&value) {
-                r.mix.push((whole(value).unwrap_or(0), count));
-                r.mark(from..next + 2, true);
+    // 3+1: three bedrooms and a living room.
+    if let (Some(Token::Mark('+')), Some(Token::Number(_))) =
+        (tokens.get(next), tokens.get(next + 1))
+    {
+        let (count, from) = match (before(1), before(2)) {
+            (Some(Token::Number(n)), _) => (*n, at - 1),
+            (Some(Token::Word(w)), Some(Token::Number(n)))
+                if ["adet", "tane"].contains(&w.as_str()) =>
+            {
+                (*n, at - 2)
             }
-            return;
+            _ => (1.0, at),
+        };
+        if value.fract() == 0.0 && (0.0..=8.0).contains(&value) {
+            r.mix.push((whole(value).unwrap_or(0), count));
+            r.mark(from..next + 2, true);
         }
-        _ => {}
+        return;
     }
     match (before(1), before(2)) {
         // Ground + 4 storeys.
@@ -1176,6 +1242,55 @@ mod tests {
             read("beşik çatılı ev", "en").brief.roof,
             Some(RoofKind::Gable)
         );
+    }
+
+    #[test]
+    fn shops_below_the_dwellings_are_read() {
+        for (text, storeys, units, shops) in [
+            ("altı dükkan olan 5 katlı apartman", Some(5), None, None),
+            ("5 katlı apartman, altı dükkan", Some(5), None, None),
+            ("altında dükkanlar olan 4 katlı bina", Some(4), None, None),
+            ("zemin katta iki dükkan", None, None, Some(2)),
+            (
+                "zemin katında altı dükkan olan 5 katlı 20 daireli apartman",
+                Some(5),
+                Some(20),
+                Some(6),
+            ),
+            ("2 adet dükkanlı 3 katlı bina", Some(3), None, Some(2)),
+            ("6 dükkanlı bina", None, None, Some(6)),
+            (
+                "4-storey apartment building with shops on the ground floor",
+                Some(4),
+                None,
+                None,
+            ),
+            (
+                "5 storey block of flats with two ground floor shops",
+                Some(5),
+                None,
+                Some(2),
+            ),
+            (
+                "three storeys, 8 flats and 3 stores at street level",
+                Some(3),
+                Some(8),
+                Some(3),
+            ),
+        ] {
+            let r = read(text, "en");
+            let b = &r.brief;
+            assert_eq!(
+                (b.building_type, b.storeys, b.units, b.shops, b.shop_count),
+                (BuildingType::Apartment, storeys, units, Some(true), shops),
+                "{text}"
+            );
+            assert_eq!(b.buildings, None, "{text}");
+            assert_eq!(r.ignored, Vec::<String>::new(), "{text}");
+        }
+        let none = read("dükkansız 4 katlı apartman", "en").brief;
+        assert_eq!(none.shops, Some(false));
+        assert_eq!(read("4 storeys", "en").brief.shops, None);
     }
 
     #[test]

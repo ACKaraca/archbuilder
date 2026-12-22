@@ -14,6 +14,7 @@ use crate::plan::{self, BuildingPlan, Plan, Severity};
 use crate::point;
 use crate::program::Compact;
 use crate::rules::Rules;
+use crate::shops;
 use crate::terrace;
 use crate::wings;
 
@@ -96,10 +97,13 @@ pub fn suits(asked: &Brief, plan: &Plan) -> bool {
     !exceeds(plan) && !plan.findings.iter().any(broken)
 }
 
-/// Whether the ground is too small for any building with wings or a long corridor, so that none is
-/// tried.
+/// Whether no building with wings or a long corridor can do, so that none is tried: the ground is
+/// too small, or there is a neighbor, for whom only the compact ones have a closed wall.
 #[must_use]
 pub fn compact_only(brief: &FullBrief, rules: &Rules) -> bool {
+    if brief.borders() > 0 {
+        return true;
+    }
     let lot = Lot::of(brief, rules);
     // The least of a dwelling with its share of the stair, by its bedrooms, square meters.
     let mix = brief.unit_mix.iter();
@@ -119,12 +123,14 @@ pub fn compact_only(brief: &FullBrief, rules: &Rules) -> bool {
             || ground < floor)
 }
 
+type Draw = Box<dyn Fn(&FullBrief, &Rules) -> Option<BuildingPlan>>;
+
 /// A building that is drawn only when nothing better fits.
 struct Candidate {
     /// How far it is from what is wished for.
     cost: Mm,
     brief: FullBrief,
-    draw: Box<dyn Fn(&FullBrief, &Rules) -> Option<BuildingPlan>>,
+    draw: Draw,
 }
 
 /// Compact buildings that fit the plot, the best first. What the brief leaves open is chosen so
@@ -207,7 +213,7 @@ fn blocks(asked: &Brief, full: &FullBrief, rules: &Rules) -> Vec<Candidate> {
     const WISH: [Mm; 5] = [45, 62, 95, 125, 150];
     let storeys: Vec<u32> = match (asked.storeys, asked.units) {
         (Some(n), _) => vec![n],
-        (None, Some(units)) => (1..=8).filter(|s| [*s, 2 * s].contains(&units)).collect(),
+        (None, Some(_)) => (1 + u32::from(full.shops)..=8).collect(),
         (None, None) => vec![5, 4, 3, 2],
     };
     let mut mix = asked.unit_mix.clone();
@@ -230,10 +236,18 @@ fn blocks(asked: &Brief, full: &FullBrief, rules: &Rules) -> Vec<Candidate> {
         let lot = Lot::of(&brief, rules);
         for sketch in point::Sketch::all(&brief, rules, &lot, &beds) {
             let per_floor = sketch.per_floor();
-            if asked.units.is_some_and(|units| units != per_floor * n) {
+            // The shops take the place of the dwellings toward the street.
+            let shops = if full.shops {
+                sketch.toward_street()
+            } else {
+                0
+            };
+            brief.units = per_floor * n - shops;
+            // Beside the shops a dwelling more on the ground is no harm.
+            let more = asked.units.map_or(0, |u| brief.units.abs_diff(u));
+            if more > 0 && (!full.shops || more > 1 || asked.units > Some(brief.units)) {
                 continue;
             }
-            brief.units = per_floor * n;
             brief.unit_mix = shares(sketch.beds());
             let area = sketch.area() / 1_000_000;
             let wish: Mm = sketch
@@ -254,11 +268,18 @@ fn blocks(asked: &Brief, full: &FullBrief, rules: &Rules) -> Vec<Candidate> {
                 .max()
                 .unwrap_or(0);
             cost += if per_floor == 1 { 60 } else { 0 };
+            cost += 30 * Mm::from(more);
             cost += 10 * Mm::from(n.abs_diff(5));
             out.push(Candidate {
                 cost,
                 brief: brief.clone(),
-                draw: Box::new(move |brief, rules| sketch.build(brief, rules)),
+                draw: Box::new(move |brief, rules| {
+                    let mut plan = sketch.build(brief, rules)?;
+                    if brief.shops {
+                        shops::on_the_ground(brief, &mut plan, Some(Side::South));
+                    }
+                    Some(plan)
+                }),
             });
         }
     }
@@ -367,6 +388,24 @@ fn shares(beds: &[u32]) -> Vec<UnitShare> {
             share: share(bedrooms),
         })
         .collect()
+}
+
+/// The plan of a brief when it fits its plot.
+///
+/// # Errors
+/// As [`crate::plan`], and [`refusal`] when the building would be larger than its plot.
+pub fn within(asked: &Brief, rules: &Rules) -> Result<Plan, Error> {
+    let full = brief::complete(asked, rules)?;
+    // No usual building is drawn where the ground is too small for any.
+    let hopeless =
+        limits(&full) && compact_only(&full, rules) && fitting(asked, rules, 1).is_empty();
+    let refused = || refusal(asked, rules);
+    if let Some(error) = hopeless.then(refused).flatten() {
+        return Err(error);
+    }
+    let plan = crate::plan_with(asked, rules);
+    let too_large = plan.as_ref().map_or(true, exceeds);
+    too_large.then(refused).flatten().map_or(plan, Err)
 }
 
 /// Why nothing for the brief can stand on its plot, with briefs near it that can.
