@@ -1261,12 +1261,14 @@ impl AssistPanel {
         };
         let mut example = None;
         let mut connect = false;
+        // The plan of a proposal is drawn after its answer and must not push the answer away.
+        let follow = self.talk(tab).review.as_ref().is_none_or(Review::is_design);
         ScrollArea::vertical()
             .id_salt("archbuilder-assist")
             .auto_shrink(false)
             // In a low dock it would else lie over the buttons of the proposal.
             .min_scrolled_height(0.0)
-            .stick_to_bottom(true)
+            .stick_to_bottom(follow)
             .show(ui, |ui| {
                 let talk = self.talk(tab);
                 if talk.lines.is_empty() && talk.job.is_none() {

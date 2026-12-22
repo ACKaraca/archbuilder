@@ -416,7 +416,7 @@ mod tests {
             ),
             (
                 "The object is not the kind of object this command works on. [ab.cmd.kind_mismatch] object=a",
-                ["nesne", "", ""],
+                ["modelin bir parçası", "", ""],
             ),
         ] {
             let text = told(tool, true);
