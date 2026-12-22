@@ -23,7 +23,7 @@ const TINT: OverlayColor = OverlayColor::Rgba([170, 80, 60, 38]);
 /// The ridges, hips and valleys: the thin, lighter lines.
 const LINES: OverlayColor = OverlayColor::Rgba([235, 130, 95, 150]);
 /// The slope arrows.
-const ARROW: OverlayColor = OverlayColor::Rgba([20, 90, 200, 255]);
+const ARROW: OverlayColor = OverlayColor::Accent;
 /// The length of a slope arrow, in pixels.
 const ARROW_PX: f64 = 34.0;
 /// How far inside its edge an arrow starts, in pixels.

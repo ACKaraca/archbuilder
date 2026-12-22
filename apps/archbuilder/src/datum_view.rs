@@ -6,15 +6,19 @@
 
 use arc_base::math::Point3;
 use arc_doc::Snapshot;
-use arc_ui::{OverlayColor, ProductOverlay};
+use arc_ui::{HAlign, LabelSize, OverlayColor, ProductOverlay, VAlign};
 use archbuilder_model::datum::{self, Grid, RefPlane};
 use archbuilder_model::spatial;
 use archbuilder_model::types::{GRID, REFERENCE_PLANE};
 
 /// The radius of a head, in meters.
 pub const HEAD: f64 = 0.45;
-const GRID_RGBA: OverlayColor = OverlayColor::Rgba([217, 89, 166, 255]);
-const PLANE_RGBA: OverlayColor = OverlayColor::Rgba([77, 191, 115, 255]);
+const PLANE: OverlayColor = OverlayColor::Muted;
+/// The height of a label in its head, in meters.
+const HEAD_TEXT: f64 = 0.42;
+/// The least radius of a head on the screen, in pixels, that holds its label; under it the label
+/// stands alone, at the size of the interface.
+const HEAD_PX: f64 = 8.0;
 const SEGMENTS: usize = 24;
 const MAX_DATUMS: usize = 2_000;
 
@@ -33,6 +37,25 @@ fn ring(center: [f64; 2], z: f64) -> Vec<Point3> {
         .collect()
 }
 
+/// The label of a grid in its head at `at`, turned by `turn` in plan; a head without room for it
+/// (`roomy` false) has the label alone, on a plate.
+pub(crate) fn head_label(at: Point3, text: String, turn: f64, roomy: bool) -> ProductOverlay {
+    ProductOverlay::AnchoredLabel {
+        at,
+        text,
+        horizontal: HAlign::Center,
+        vertical: VAlign::Middle,
+        rotation: turn,
+        size: if roomy {
+            LabelSize::World(HEAD_TEXT)
+        } else {
+            LabelSize::Points(11.0)
+        },
+        plate: !roomy,
+    }
+    .colored(OverlayColor::Datum)
+}
+
 /// The overlays of the datums of `snapshot`. `plan` is the view's storey and whether it is a plan
 /// view; `hidden` says what is hidden; `overrides` are the grid extents and heads the plan view
 /// sets itself.
@@ -44,6 +67,9 @@ pub fn overlays(
     hidden: &dyn Fn(arc_base::ObjectId) -> bool,
 ) -> Vec<ProductOverlay> {
     let mut out = Vec::new();
+    let ppu = plan
+        .and_then(|_| crate::room_view::shared().view())
+        .map(|v| v.ppu);
     for object in spatial::objects(snapshot, GRID).iter().take(MAX_DATUMS) {
         let Some(g) = Grid::from_values(&object.values) else {
             continue;
@@ -67,7 +93,7 @@ pub fn overlays(
                     .map(|p| Point3::new(p[0], p[1], z))
                     .collect(),
                 true,
-                GRID_RGBA,
+                OverlayColor::Datum,
             ));
         }
         for (on, end, dir) in [
@@ -78,14 +104,12 @@ pub fn overlays(
                 continue;
             }
             let center = [end[0] + dir[0] * HEAD, end[1] + dir[1] * HEAD];
-            out.push(path(ring(center, z), false, GRID_RGBA));
-            out.push(
-                ProductOverlay::Label {
-                    at: Point3::new(center[0], center[1], z),
-                    text: g.label.clone(),
-                }
-                .colored(GRID_RGBA),
-            );
+            let at = Point3::new(center[0], center[1], z);
+            let roomy = ppu.is_none_or(|p| HEAD * p >= HEAD_PX);
+            if roomy {
+                out.push(path(ring(center, z), false, OverlayColor::Datum));
+            }
+            out.push(head_label(at, g.label.clone(), 0.0, roomy));
         }
     }
     if let Some(level) = plan {
@@ -104,14 +128,14 @@ pub fn overlays(
             out.push(path(
                 line.iter().map(|p| Point3::new(p[0], p[1], z)).collect(),
                 true,
-                PLANE_RGBA,
+                PLANE,
             ));
             out.push(
                 ProductOverlay::Label {
                     at: Point3::new(r.start[0], r.start[1], z),
                     text: r.name,
                 }
-                .colored(PLANE_RGBA),
+                .colored(PLANE),
             );
         }
     }

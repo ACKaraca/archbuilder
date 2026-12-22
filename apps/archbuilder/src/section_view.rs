@@ -15,10 +15,8 @@ use archbuilder_model::spatial;
 use archbuilder_model::types::{self, GRID, level};
 use std::sync::Mutex;
 
-use crate::datum_view::HEAD;
+use crate::datum_view::{HEAD, head_label};
 
-const LEVEL_RGBA: OverlayColor = OverlayColor::Rgba([90, 150, 230, 255]);
-const GRID_RGBA: OverlayColor = OverlayColor::Rgba([217, 89, 166, 255]);
 /// How far the grid lines reach past the levels, in meters.
 const REACH: f64 = 1.0;
 const SEGMENTS: u32 = 24;
@@ -102,7 +100,7 @@ pub fn overlays(
                 points: vec![at(left, z), at(right, z)],
                 dashed: true,
             }
-            .colored(LEVEL_RGBA),
+            .colored(OverlayColor::Datum),
         );
         // At both ends of the view, so the datum reads on either side.
         let text = level_text(
@@ -112,15 +110,18 @@ pub fn overlays(
             separator,
         );
         for (x, horizontal) in [(left, HAlign::Right), (right, HAlign::Left)] {
-            out.push(ProductOverlay::AnchoredLabel {
-                at: at(x, z),
-                text: text.clone(),
-                horizontal,
-                vertical: VAlign::Bottom,
-                rotation: turn,
-                size: LabelSize::World(TEXT_MM * m),
-                plate: false,
-            });
+            out.push(
+                ProductOverlay::AnchoredLabel {
+                    at: at(x, z),
+                    text: text.clone(),
+                    horizontal,
+                    vertical: VAlign::Bottom,
+                    rotation: turn,
+                    size: LabelSize::World(TEXT_MM * m),
+                    plate: false,
+                }
+                .colored(OverlayColor::Datum),
+            );
         }
     }
     let (low, high) = levels
@@ -150,7 +151,7 @@ pub fn overlays(
                 points: vec![at(x, low), at(x, high)],
                 dashed: true,
             }
-            .colored(GRID_RGBA),
+            .colored(OverlayColor::Datum),
         );
         let center = high + HEAD;
         let ring: Vec<Point3> = (0..=SEGMENTS)
@@ -164,12 +165,10 @@ pub fn overlays(
                 points: ring,
                 dashed: false,
             }
-            .colored(GRID_RGBA),
+            .colored(OverlayColor::Datum),
         );
-        out.push(ProductOverlay::Label {
-            at: at(x, center),
-            text: grid.label.clone(),
-        });
+        let label = head_label(at(x, center), grid.label.clone(), turn, true);
+        out.push(label);
     }
     out
 }

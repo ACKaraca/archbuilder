@@ -16,6 +16,8 @@ fn say(localize: &dyn Localize, id: &str) -> String {
     localize.message(id, &[]).unwrap_or_else(|| id.to_owned())
 }
 
+use crate::properties::kit;
+
 struct Message {
     message_id: &'static str,
 }
@@ -90,6 +92,14 @@ fn category_label(category: Category) -> &'static str {
 const NO_VIEW: Message = Message {
     message_id: "ab-graphics-no-view",
 };
+const NO_VIEW_TITLE: Message = Message {
+    message_id: "ab-graphics-no-view-title",
+};
+const KINDS: Message = Message {
+    message_id: "ab-graphics-categories",
+};
+/// The width of the table of categories, in row heights.
+const TABLE: f32 = 26.0;
 const VIEW: Message = Message {
     message_id: "ab-graphics-view",
 };
@@ -248,6 +258,20 @@ fn color_button(ui: &mut Ui, color: Option<&str>) -> Option<String> {
         .and_then(graphics::parse_color)
         .unwrap_or([128, 128, 128]);
     let response = ui.color_edit_button_srgb(&mut rgb);
+    if color.is_none() {
+        // No color of its own: an empty field with a dash instead of a gray that looks chosen.
+        let t = arc_ui::theme::tokens(ui);
+        let (rect, radius) = (response.rect, t.metrics.radius_control);
+        let line = arc_ui::controls::hairline(&t);
+        ui.painter().rect_filled(rect, radius, t.colors.field);
+        ui.painter()
+            .rect_stroke(rect, radius, line, egui::StrokeKind::Inside);
+        let dash =
+            egui::Rect::from_center_size(rect.center(), egui::Vec2::splat(t.metrics.spacing));
+        let stroke = egui::Stroke::new(t.metrics.stroke, t.colors.text_muted);
+        ui.painter().hline(dash.x_range(), rect.center().y, stroke);
+        arc_ui::controls::focus_ring(ui.painter(), &response, rect, &t);
+    }
     // The picker reports every step of a drag; the command runs when the pointer is let go.
     let [r, g, b] = rgb;
     let id = response.id.with("ab-color");
@@ -278,7 +302,9 @@ fn style_cell(
             }
             actions.push(intent);
         }
-        if style.is_some() && ui.button(say(localize, RESET.message_id)).clicked() {
+        if style.is_some()
+            && kit::tool(ui, "undo", &say(localize, RESET.message_id), true).clicked()
+        {
             actions.push(style_intent());
         }
     });
@@ -298,53 +324,67 @@ impl GraphicsPanel {
             Some(Some(Value::Reference(id))) => templates.iter().find(|(t, _)| t == id),
             _ => None,
         });
-        ui.horizontal_wrapped(|ui| {
-            ui.label(say(localize, TEMPLATE.message_id));
-            egui::ComboBox::from_id_salt("ab-graphics-template")
-                .selected_text(
-                    current.map_or_else(|| say(localize, NONE.message_id), |(_, n)| n.clone()),
-                )
-                .show_ui(ui, |ui| {
-                    let apply = || {
-                        Intent::new(commands::TEMPLATE_APPLY)
-                            .with("views", vec![view.id.to_string()])
-                    };
-                    if ui
-                        .selectable_label(current.is_none(), say(localize, NONE.message_id))
-                        .clicked()
-                    {
-                        actions.push(apply());
-                    }
-                    for (id, name) in &templates {
-                        let on = current.is_some_and(|(c, _)| c == id);
-                        if ui.selectable_label(on, name).clicked() {
-                            actions.push(apply().with("template", id.to_string()));
+        let name = types::text(&view.values, 0).unwrap_or_default().to_owned();
+        let heading = localize
+            .message(VIEW.message_id, &[("name", Arg::Text(name.clone()))])
+            .unwrap_or(name);
+        kit::header(
+            ui,
+            |ui| {
+                let label = say(localize, TEMPLATE_DELETE.message_id);
+                if kit::delete(ui, &label, current.is_some()).clicked()
+                    && let Some((id, _)) = current
+                {
+                    actions.push(
+                        Intent::new(commands::TEMPLATE_DELETE).with("template", id.to_string()),
+                    );
+                }
+                let label = say(localize, TEMPLATE_NEW.message_id);
+                if kit::tool(ui, "plus", &label, true).clicked() {
+                    let base = types::text(&view.values, 0).unwrap_or_default();
+                    let free = std::iter::once(base.to_owned())
+                        .chain((2..).map(|n| format!("{base} {n}")))
+                        .find(|n| !templates.iter().any(|(_, t)| t == n))
+                        .unwrap_or_default();
+                    actions.push(
+                        Intent::new(commands::TEMPLATE_CREATE)
+                            .with("name", free)
+                            .with("view", view.id.to_string()),
+                    );
+                }
+                let chosen = kit::combo("ab-graphics-template")
+                    .selected_text(
+                        current.map_or_else(|| say(localize, NONE.message_id), |(_, n)| n.clone()),
+                    )
+                    .show_ui(ui, |ui| {
+                        let apply = || {
+                            Intent::new(commands::TEMPLATE_APPLY)
+                                .with("views", vec![view.id.to_string()])
+                        };
+                        if ui
+                            .selectable_label(current.is_none(), say(localize, NONE.message_id))
+                            .clicked()
+                        {
+                            actions.push(apply());
                         }
-                    }
-                });
-            if ui.button(say(localize, TEMPLATE_NEW.message_id)).clicked() {
-                let base = types::text(&view.values, 0).unwrap_or_default();
-                let free = std::iter::once(base.to_owned())
-                    .chain((2..).map(|n| format!("{base} {n}")))
-                    .find(|n| !templates.iter().any(|(_, t)| t == n))
-                    .unwrap_or_default();
-                actions.push(
-                    Intent::new(commands::TEMPLATE_CREATE)
-                        .with("name", free)
-                        .with("view", view.id.to_string()),
-                );
-            }
-            if let Some((id, _)) = current
-                && ui
-                    .button(say(localize, TEMPLATE_DELETE.message_id))
-                    .clicked()
-            {
-                actions
-                    .push(Intent::new(commands::TEMPLATE_DELETE).with("template", id.to_string()));
-            }
-        });
+                        for (id, name) in &templates {
+                            let on = current.is_some_and(|(c, _)| c == id);
+                            if ui.selectable_label(on, name).clicked() {
+                                actions.push(apply().with("template", id.to_string()));
+                            }
+                        }
+                    });
+                ui.add_space(arc_ui::theme::tokens(ui).metrics.spacing);
+                let label = kit::muted(ui, say(localize, TEMPLATE.message_id));
+                let _ = chosen.response.labelled_by(label.id);
+            },
+            |ui| {
+                kit::line(ui, arc_ui::fonts::title(heading));
+            },
+        );
     }
 
+    #[allow(clippy::too_many_lines, reason = "the cells of one row per category")]
     fn categories(
         ui: &mut Ui,
         localize: &dyn Localize,
@@ -366,11 +406,13 @@ impl GraphicsPanel {
         let own = graphics::of_view(snapshot, view).categories;
         let styles = graphics::object_styles(snapshot);
         let overrides_locked = graphics::controls(snapshot, view, "overrides");
+        let m = arc_ui::theme::tokens(ui).metrics;
         egui::Grid::new("ab-graphics-categories")
-            .striped(true)
+            .spacing(egui::vec2(m.margin * 2.0, m.spacing * 0.5))
+            .min_row_height(m.row_height)
             .show(ui, |ui| {
                 for heading in &HEADINGS {
-                    ui.strong(say(localize, heading.message_id));
+                    kit::muted(ui, say(localize, heading.message_id));
                 }
                 ui.end_row();
                 for category in Category::ALL {
@@ -411,6 +453,10 @@ impl GraphicsPanel {
                                 .speed(0.01)
                                 .update_while_editing(false)
                                 .custom_formatter(move |v, _| {
+                                    if v < graphics::WEIGHT_RANGE.0 {
+                                        // The weight of the kind, not one of this view.
+                                        return "\u{2013}".to_owned();
+                                    }
                                     format!("{v:.2}").replace('.', &separator.to_string())
                                 })
                                 .custom_parser(|t| t.trim().replace(',', ".").parse().ok()),
@@ -434,7 +480,8 @@ impl GraphicsPanel {
                             });
                         }
                         if !current.is_empty()
-                            && ui.button(say(localize, RESET.message_id)).clicked()
+                            && kit::tool(ui, "undo", &say(localize, RESET.message_id), true)
+                                .clicked()
                         {
                             change = Some(Override::default());
                         }
@@ -451,6 +498,10 @@ impl GraphicsPanel {
             });
     }
 
+    #[allow(
+        clippy::too_many_lines,
+        reason = "one row per filter and the form of a new one"
+    )]
     fn filters(
         &mut self,
         ui: &mut Ui,
@@ -462,7 +513,6 @@ impl GraphicsPanel {
         let all = named(snapshot, types::VIEW_FILTER);
         let used = graphics::of_view(snapshot, view).filters;
         let locked = graphics::controls(snapshot, view, "filters");
-        ui.strong(say(localize, FILTERS.message_id));
         ui.add_enabled_ui(!locked, |ui| {
             for (id, current) in &used {
                 let name = all
@@ -470,7 +520,6 @@ impl GraphicsPanel {
                     .find(|(f, _)| f == id)
                     .map_or("", |(_, n)| n.as_str());
                 ui.horizontal(|ui| {
-                    ui.label(name);
                     if let Some(color) = color_button(ui, current.color.as_deref()) {
                         let o = Override {
                             color: Some(color),
@@ -482,7 +531,8 @@ impl GraphicsPanel {
                     }
                     let mut visible = current.visible != Some(false);
                     if ui
-                        .checkbox(&mut visible, say(localize, HEADINGS[1].message_id))
+                        .checkbox(&mut visible, name)
+                        .on_hover_text(say(localize, HEADINGS[1].message_id))
                         .changed()
                     {
                         let o = Override {
@@ -493,7 +543,7 @@ impl GraphicsPanel {
                             set(commands::SET_FILTER, view.id, &o).with("filter", id.to_string()),
                         );
                     }
-                    if ui.button(say(localize, FILTER_REMOVE.message_id)).clicked() {
+                    if kit::delete(ui, &say(localize, FILTER_REMOVE.message_id), true).clicked() {
                         actions.push(
                             Intent::new(commands::SET_FILTER)
                                 .with("view", view.id.to_string())
@@ -503,27 +553,33 @@ impl GraphicsPanel {
                     }
                 });
             }
-            egui::ComboBox::from_id_salt("ab-graphics-filter-add")
-                .selected_text(say(localize, FILTER_ADD.message_id))
-                .show_ui(ui, |ui| {
-                    for (id, name) in &all {
-                        if !used.iter().any(|(u, _)| u == id)
-                            && ui.selectable_label(false, name).clicked()
-                        {
-                            actions.push(
-                                Intent::new(commands::SET_FILTER)
-                                    .with("view", view.id.to_string())
-                                    .with("filter", id.to_string()),
-                            );
-                        }
+            let add = kit::action(ui, "plus", &say(localize, FILTER_ADD.message_id), true);
+            egui::Popup::menu(&add).show(|ui| {
+                for (id, name) in &all {
+                    if !used.iter().any(|(u, _)| u == id)
+                        && ui.selectable_label(false, name).clicked()
+                    {
+                        actions.push(
+                            Intent::new(commands::SET_FILTER)
+                                .with("view", view.id.to_string())
+                                .with("filter", id.to_string()),
+                        );
                     }
-                });
+                }
+            });
         });
-        ui.collapsing(say(localize, FILTER_NEW.message_id), |ui| {
-            ui.label(say(localize, FILTER_NAME.message_id));
-            ui.text_edit_singleline(&mut self.name);
-            ui.label(say(localize, FILTER_RULE.message_id));
-            ui.text_edit_singleline(&mut self.rule);
+        let title = say(localize, FILTER_NEW.message_id);
+        kit::fold(ui, "graphics-filter-new", &title, false, |ui| {
+            for (message, text) in [
+                (&FILTER_NAME, &mut self.name),
+                (&FILTER_RULE, &mut self.rule),
+            ] {
+                kit::field(ui, &say(localize, message.message_id), |ui, label| {
+                    let wide = ui.available_width();
+                    ui.add(kit::edit(text).desired_width(wide))
+                        .labelled_by(label);
+                });
+            }
             ui.horizontal_wrapped(|ui| {
                 for category in Category::ALL {
                     let mut on = self.categories.contains(&category);
@@ -539,13 +595,7 @@ impl GraphicsPanel {
             let ready = !self.name.trim().is_empty()
                 && !self.rule.trim().is_empty()
                 && !self.categories.is_empty();
-            if ui
-                .add_enabled(
-                    ready,
-                    egui::Button::new(say(localize, FILTER_CREATE.message_id)),
-                )
-                .clicked()
-            {
+            if kit::primary(ui, &say(localize, FILTER_CREATE.message_id), ready).clicked() {
                 let keys: Vec<&str> = self.categories.iter().map(|c| c.key()).collect();
                 actions.push(
                     Intent::new(commands::FILTER_CREATE)
@@ -567,9 +617,6 @@ fn parts(
     selection: &[ObjectId],
     actions: &mut Vec<Intent>,
 ) {
-    if spatial::type_of(snapshot, view.id).as_deref() != Some(types::PLAN_VIEW) {
-        return;
-    }
     let elements: Vec<String> = selection
         .iter()
         .filter(|id| {
@@ -585,47 +632,45 @@ fn parts(
     let room = selection
         .iter()
         .find(|id| spatial::type_of(snapshot, **id).as_deref() == Some(types::ROOM));
-    ui.separator();
-    ui.strong(say(localize, PARTS.message_id));
-    ui.label(say(localize, PARTS_HINT.message_id));
+    kit::note(ui, &say(localize, PARTS_HINT.message_id));
     ui.horizontal_wrapped(|ui| {
         let some = !elements.is_empty();
-        let button = |ui: &mut Ui, on: bool, label: &Message| {
-            ui.add_enabled(on, egui::Button::new(say(localize, label.message_id)))
-                .clicked()
+        let button = |ui: &mut Ui, on: bool, icon: &str, label: &Message| {
+            kit::action(ui, icon, &say(localize, label.message_id), on).clicked()
         };
         let element = |ids: Vec<String>| {
             Intent::new(archbuilder_commands::graphics::OVERRIDE_ELEMENTS)
                 .with("view", view.id.to_string())
                 .with("elements", ids)
         };
-        if button(ui, some, &FAINT) {
+        if button(ui, some, "eye-off", &FAINT) {
             actions.push(element(elements.clone()).with("halftone", true));
         }
-        if button(ui, some, &HIGHLIGHT) {
+        if button(ui, some, "color-rooms", &HIGHLIGHT) {
             actions.push(element(elements.clone()).with("color", "#cc0000"));
         }
         let overridden = !archbuilder_model::graphics::read_elements(&view.values).is_empty();
-        if button(ui, overridden, &ELEMENTS_RESET) {
+        if button(ui, overridden, "undo", &ELEMENTS_RESET) {
             actions.push(element(Vec::new()).with("clear", true));
         }
-        if button(ui, some, &CROP) {
+        if button(ui, some, "isolate", &CROP) {
             actions.push(fitted(archbuilder_commands::crop::VIEW_SET_CROP));
         }
         let cropped = archbuilder_model::crop::of(&view.values).is_some();
-        if button(ui, cropped, &CROP_REMOVE) {
+        if button(ui, cropped, "close", &CROP_REMOVE) {
             actions.push(
                 Intent::new(archbuilder_commands::crop::VIEW_SET_CROP)
                     .with("view", view.id.to_string())
                     .with("remove", true),
             );
         }
-        if button(ui, some, &CALLOUT) {
+        if button(ui, some, "search", &CALLOUT) {
             actions.push(fitted(archbuilder_commands::crop::VIEW_CREATE_CALLOUT));
         }
         if button(
             ui,
             !archbuilder_model::crop::is_dependent(&view.values),
+            "copy",
             &DEPENDENT,
         ) {
             actions.push(if some {
@@ -635,7 +680,7 @@ fn parts(
                     .with("view", view.id.to_string())
             });
         }
-        if button(ui, room.is_some(), &INTERIOR)
+        if button(ui, room.is_some(), "elevation", &INTERIOR)
             && let Some(room) = room
         {
             actions.push(
@@ -652,7 +697,7 @@ fn extras(ui: &mut Ui, localize: &dyn Localize, tab: arc_app::application::TabId
     let before = crate::plan_state::extras(tab);
     let mut now = before;
     ui.horizontal_wrapped(|ui| {
-        ui.strong(say(localize, EXTRAS.message_id));
+        kit::muted(ui, say(localize, EXTRAS.message_id));
         ui.checkbox(&mut now.rooms, say(localize, EXTRA_ROOMS.message_id));
         ui.checkbox(&mut now.grids, say(localize, EXTRA_GRIDS.message_id));
         ui.checkbox(&mut now.levels, say(localize, EXTRA_LEVELS.message_id));
@@ -664,6 +709,10 @@ fn extras(ui: &mut Ui, localize: &dyn Localize, tab: arc_app::application::TabId
 }
 
 impl Panel for GraphicsPanel {
+    fn flush(&self) -> bool {
+        true
+    }
+
     fn show(&mut self, ui: &mut Ui, cx: &mut PanelContext<'_>) {
         let Some(tab) = cx.tab.and_then(|t| cx.app.tab(t).ok()) else {
             return;
@@ -676,10 +725,11 @@ impl Panel for GraphicsPanel {
                     .is_some_and(|s| !s.is_drawing())
             })
         {
-            extras(ui, cx.localize, tab);
+            kit::padded(ui, |ui| extras(ui, cx.localize, tab));
         }
         let Some(view) = view else {
-            ui.label(say(cx.localize, NO_VIEW.message_id));
+            let title = say(cx.localize, NO_VIEW_TITLE.message_id);
+            kit::empty(ui, &title, &say(cx.localize, NO_VIEW.message_id), None);
             return;
         };
         let mut actions = Vec::new();
@@ -689,21 +739,47 @@ impl Panel for GraphicsPanel {
             .as_deref()
             .map(|v| v.selection().to_vec())
             .unwrap_or_default();
-        egui::ScrollArea::both()
+        Self::template(ui, localize, &snapshot, &view, &mut actions);
+        let separator = archbuilder_model::units::decimal_separator(cx.language);
+        let plan = spatial::type_of(&snapshot, view.id).as_deref() == Some(types::PLAN_VIEW);
+        egui::ScrollArea::vertical()
             .id_salt("ab-graphics")
             .auto_shrink([false, false])
             .show(ui, |ui| {
-                let name = types::text(&view.values, 0).unwrap_or_default().to_owned();
-                let heading = localize
-                    .message(VIEW.message_id, &[("name", Arg::Text(name.clone()))])
-                    .unwrap_or(name);
-                ui.strong(heading);
-                Self::template(ui, localize, &snapshot, &view, &mut actions);
-                parts(ui, localize, &snapshot, &view, &selection, &mut actions);
-                let separator = archbuilder_model::units::decimal_separator(cx.language);
-                Self::categories(ui, localize, &snapshot, &view, &mut actions, separator);
-                ui.separator();
-                self.filters(ui, localize, &snapshot, &view, &mut actions);
+                kit::spread(ui, 2, TABLE, |ui, part| {
+                    if part == 0 {
+                        let title = say(localize, KINDS.message_id);
+                        kit::section(ui, "graphics-table", &title, |ui| {
+                            egui::ScrollArea::horizontal()
+                                .id_salt("ab-graphics-table")
+                                .show(ui, |ui| {
+                                    let out = &mut actions;
+                                    Self::categories(
+                                        ui, localize, &snapshot, &view, out, separator,
+                                    );
+                                });
+                        });
+                        return;
+                    }
+                    if plan {
+                        kit::section(
+                            ui,
+                            "graphics-parts",
+                            &say(localize, PARTS.message_id),
+                            |ui| {
+                                parts(ui, localize, &snapshot, &view, &selection, &mut actions);
+                            },
+                        );
+                    }
+                    kit::section(
+                        ui,
+                        "graphics-filters",
+                        &say(localize, FILTERS.message_id),
+                        |ui| {
+                            self.filters(ui, localize, &snapshot, &view, &mut actions);
+                        },
+                    );
+                });
             });
         cx.actions.extend(actions.into_iter().map(Action::Intent));
     }

@@ -8,7 +8,7 @@
 use arc_app::shell::{Action, Panel, PanelContext};
 use arc_base::ObjectId;
 use arc_doc::Snapshot;
-use arc_ui::egui::{self, ComboBox, RichText, ScrollArea, TextEdit, Ui};
+use arc_ui::egui::{self, ScrollArea, TextEdit, Ui};
 use arc_ui::{Intent, Localize};
 use archbuilder_commands::family_project::{
     CommitFamily, FAMILY_COMMIT, UpdateReport, preview_commit,
@@ -19,11 +19,18 @@ use archbuilder_model::family::templates::{STARTER_CATEGORIES, starter};
 use archbuilder_model::spatial;
 use archbuilder_model::types::{self, COMPONENT, FAMILY, FAMILY_INSERT};
 
+use arc_ui::theme::tokens;
+
+use crate::properties::kit;
+
 /// A message of the catalog, named by identifier.
 struct Message {
     message_id: &'static str,
 }
 
+const NONE_TITLE: Message = Message {
+    message_id: "ab-family-editor-none-title",
+};
 const NONE: Message = Message {
     message_id: "ab-family-editor-none",
 };
@@ -200,24 +207,37 @@ impl FamilyEditorPanel {
             .family
             .and_then(|f| spatial::get(&snapshot, f))
             .and_then(|o| Loaded::of(&o));
-        match &current {
-            Some(loaded) => {
-                ui.label(RichText::new(format!("{} {}", loaded.name, loaded.version)).strong());
-            }
-            None => {
-                ui.label(RichText::new(say(localize, &NEW_FAMILY, &[])).strong());
-            }
-        }
+        let title = match &current {
+            Some(loaded) => format!("{} {}", loaded.name, loaded.version),
+            None => say(localize, &NEW_FAMILY, &[]),
+        };
+        kit::header(
+            ui,
+            |ui| self.starter_row(ui, localize),
+            |ui| {
+                kit::line(ui, arc_ui::fonts::title(title));
+            },
+        );
         if current.is_none() && !self.dirty() && self.buffer.is_empty() {
-            ui.label(say(localize, &NONE, &[]));
+            let title = say(localize, &NONE_TITLE, &[]);
+            kit::empty(ui, &title, &say(localize, &NONE, &[]), None);
+            return;
         }
-        self.starter_row(ui, localize);
-        if self.dirty() {
-            ui.weak(say(localize, &UNSAVED, &[]));
-        }
+        egui::Panel::bottom("archbuilder-family-decision")
+            .resizable(false)
+            .frame(egui::Frame::new().inner_margin(tokens(ui).metrics.padding_x))
+            .show(ui, |ui| {
+                if let Some(report) = &self.preview {
+                    self.report(ui, localize, report);
+                }
+                if self.dirty() {
+                    kit::note(ui, &say(localize, &UNSAVED, &[]));
+                }
+                self.buttons(ui, cx, &snapshot, current.as_ref(), localize);
+            });
         ScrollArea::vertical()
             .id_salt("archbuilder-family-text")
-            .max_height(360.0)
+            .auto_shrink([false, false])
             .show(ui, |ui| {
                 ui.add(
                     TextEdit::multiline(&mut self.buffer)
@@ -226,36 +246,30 @@ impl FamilyEditorPanel {
                         .desired_width(f32::INFINITY),
                 );
             });
-        self.buttons(ui, cx, &snapshot, current.as_ref(), localize);
-        if let Some(report) = &self.preview {
-            self.report(ui, localize, report);
-        }
     }
 
     fn starter_row(&mut self, ui: &mut Ui, localize: &dyn Localize) {
-        ui.horizontal(|ui| {
-            ComboBox::from_id_salt("archbuilder-family-starter")
-                .selected_text(say(localize, &category_name(self.starter), &[]))
-                .show_ui(ui, |ui| {
-                    for category in STARTER_CATEGORIES {
-                        let label = say(localize, &category_name(category), &[]);
-                        if ui
-                            .selectable_label(self.starter == category, label)
-                            .clicked()
-                        {
-                            self.starter = category;
-                        }
+        if kit::action(ui, "plus", &say(localize, &FROM_STARTER, &[]), true).clicked()
+            && let Some(text) = starter(self.starter)
+        {
+            self.family = None;
+            self.loaded.clear();
+            self.buffer = text.to_owned();
+            self.preview = None;
+        }
+        kit::combo("archbuilder-family-starter")
+            .selected_text(say(localize, &category_name(self.starter), &[]))
+            .show_ui(ui, |ui| {
+                for category in STARTER_CATEGORIES {
+                    let label = say(localize, &category_name(category), &[]);
+                    if ui
+                        .selectable_label(self.starter == category, label)
+                        .clicked()
+                    {
+                        self.starter = category;
                     }
-                });
-            if ui.button(say(localize, &FROM_STARTER, &[])).clicked()
-                && let Some(text) = starter(self.starter)
-            {
-                self.family = None;
-                self.loaded.clear();
-                self.buffer = text.to_owned();
-                self.preview = None;
-            }
-        });
+                }
+            });
     }
 
     fn buttons(
@@ -267,47 +281,46 @@ impl FamilyEditorPanel {
         localize: &dyn Localize,
     ) {
         let editing = self.family.is_some() || !self.buffer.trim().is_empty();
-        ui.horizontal(|ui| {
-            if ui
-                .add_enabled(editing, egui::Button::new(say(localize, &PREVIEW, &[])))
-                .clicked()
-            {
-                let request = CommitFamily {
-                    family: self.family.map(|f| f.to_string()),
-                    text: self.buffer.clone(),
-                    mapping: Default::default(),
-                    preview: true,
-                };
-                match preview_commit(snapshot, &request) {
-                    Ok(report) => self.preview = Some(report),
-                    Err(error) => {
-                        self.preview = None;
-                        cx.actions.push(Action::Error(error));
-                    }
+        let dirty = self.dirty();
+        let (mut preview, mut commit, mut cancel) = (false, false, false);
+        kit::line_with(
+            ui,
+            |ui| {
+                ui.spacing_mut().item_spacing.x = tokens(ui).metrics.margin;
+                let ready = editing && dirty;
+                commit = kit::primary(ui, &say(localize, &COMMIT, &[]), ready).clicked();
+                let button = egui::Button::new(say(localize, &CANCEL, &[]));
+                cancel = ui.add_enabled(dirty, button).clicked();
+            },
+            |ui| preview = kit::action(ui, "eye", &say(localize, &PREVIEW, &[]), editing).clicked(),
+        );
+        if preview {
+            let request = CommitFamily {
+                family: self.family.map(|f| f.to_string()),
+                text: self.buffer.clone(),
+                mapping: Default::default(),
+                preview: true,
+            };
+            match preview_commit(snapshot, &request) {
+                Ok(report) => self.preview = Some(report),
+                Err(error) => {
+                    self.preview = None;
+                    cx.actions.push(Action::Error(error));
                 }
             }
-            if ui
-                .add_enabled(
-                    editing && self.dirty(),
-                    egui::Button::new(say(localize, &COMMIT, &[])),
-                )
-                .clicked()
-            {
-                let mut intent = Intent::new(FAMILY_COMMIT).with("text", self.buffer.clone());
-                if let Some(family) = self.family {
-                    intent = intent.with("family", family.to_string());
-                }
-                cx.actions.push(Action::Intent(intent));
-                self.committing = Some(current.map(|l| l.version.to_string()).unwrap_or_default());
+        }
+        if commit {
+            let mut intent = Intent::new(FAMILY_COMMIT).with("text", self.buffer.clone());
+            if let Some(family) = self.family {
+                intent = intent.with("family", family.to_string());
             }
-            if ui
-                .add_enabled(self.dirty(), egui::Button::new(say(localize, &CANCEL, &[])))
-                .clicked()
-            {
-                self.buffer.clone_from(&self.loaded);
-                self.preview = None;
-            }
-        });
+            cx.actions.push(Action::Intent(intent));
+            self.committing = Some(current.map(|l| l.version.to_string()).unwrap_or_default());
+        }
+        if cancel {
+            self.buffer.clone_from(&self.loaded);
+            self.preview = None;
+        }
     }
 
     fn report(&self, ui: &mut Ui, localize: &dyn Localize, report: &UpdateReport) {
@@ -322,24 +335,41 @@ impl FamilyEditorPanel {
             ],
         ));
         if report.major {
-            ui.label(say(localize, &MAJOR, &[]));
+            kit::remark(
+                ui,
+                "warning",
+                tokens(ui).colors.warning,
+                say(localize, &MAJOR, &[]),
+            );
         }
         if !report.needs_mapping.is_empty() {
-            ui.label(say(
-                localize,
-                &NEEDS_MAPPING,
-                &[(
-                    "parameters",
-                    arc_base::error::Value::from(report.needs_mapping.join(", ")),
-                )],
-            ));
+            let color = tokens(ui).colors.warning;
+            kit::remark(
+                ui,
+                "warning",
+                color,
+                say(
+                    localize,
+                    &NEEDS_MAPPING,
+                    &[(
+                        "parameters",
+                        arc_base::error::Value::from(report.needs_mapping.join(", ")),
+                    )],
+                ),
+            );
         }
         if !report.failing.is_empty() {
-            ui.label(say(
-                localize,
-                &FAILING,
-                &[("count", count(report.failing.len()))],
-            ));
+            let color = tokens(ui).colors.error;
+            kit::remark(
+                ui,
+                "error",
+                color,
+                say(
+                    localize,
+                    &FAILING,
+                    &[("count", count(report.failing.len()))],
+                ),
+            );
         }
         ui.label(say(
             localize,
@@ -350,6 +380,10 @@ impl FamilyEditorPanel {
 }
 
 impl Panel for FamilyEditorPanel {
+    fn flush(&self) -> bool {
+        true
+    }
+
     fn show(&mut self, ui: &mut Ui, cx: &mut PanelContext<'_>) {
         self.body(ui, cx);
     }

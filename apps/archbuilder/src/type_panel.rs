@@ -13,9 +13,8 @@
 use arc_app::shell::{Action, Panel, PanelContext};
 use arc_base::ObjectId;
 use arc_doc::Snapshot;
-use arc_ui::egui::{
-    self, Color32, ComboBox, Rect, RichText, Sense, Stroke, StrokeKind, TextEdit, Ui, Vec2,
-};
+use arc_ui::egui::{self, Color32, Rect, Sense, Stroke, StrokeKind, Ui, Vec2};
+use arc_ui::theme::{Colors, tokens};
 use arc_ui::{Intent, Localize};
 use archbuilder_commands::element_type::{TYPE_DELETE, TYPE_DUPLICATE, TYPE_SET};
 use archbuilder_model::element_type::{
@@ -26,6 +25,7 @@ use archbuilder_model::roof::{EaveCut, RafterCut};
 use archbuilder_model::spatial;
 
 use crate::circ_types::{self, CircKind};
+use crate::properties::kit;
 
 /// A message of the application.
 struct Message {
@@ -360,6 +360,27 @@ const EXTERIOR_SIDE: Message = Message {
 const TOP_SIDE: Message = Message {
     message_id: "ab-types-top-side",
 };
+const EMPTY_HINT: Message = Message {
+    message_id: "ab-types-empty-hint",
+};
+const IDENTITY: Message = Message {
+    message_id: "ab-types-section-identity",
+};
+const DIMENSIONS: Message = Message {
+    message_id: "ab-types-section-dimensions",
+};
+const BEHAVIOR: Message = Message {
+    message_id: "ab-types-section-behavior",
+};
+const LAYER_UP: Message = Message {
+    message_id: "ab-types-layer-up",
+};
+const LAYER_DOWN: Message = Message {
+    message_id: "ab-types-layer-down",
+};
+const LAYER_REMOVE: Message = Message {
+    message_id: "ab-types-layer-remove",
+};
 const EMPTY: Message = Message {
     message_id: "ab-types-empty",
 };
@@ -575,19 +596,19 @@ impl Draft {
     }
 }
 
-/// The color of a layer in the section strip.
-fn color(function: Function) -> Color32 {
+/// The color of a layer in the section strip and beside its row.
+fn color(function: Function, colors: &Colors) -> Color32 {
     match function {
-        Function::Structure => Color32::from_rgb(150, 150, 160),
-        Function::Substrate => Color32::from_rgb(190, 170, 130),
-        Function::Thermal => Color32::from_rgb(230, 210, 90),
-        Function::Membrane => Color32::from_rgb(70, 140, 220),
-        Function::Finish => Color32::from_rgb(215, 215, 205),
+        Function::Structure => colors.text_muted,
+        Function::Substrate => colors.text_disabled,
+        Function::Thermal => colors.warning,
+        Function::Membrane => colors.info,
+        Function::Finish => colors.control_hover,
     }
 }
 
 /// The section strip: the layers to scale across the panel's width, the core boundary as two
-/// red lines, a membrane as a blue line.
+/// lines in the accent color, a membrane as a line.
 fn strip(ui: &mut Ui, rows: &[Row], localize: &dyn Localize, kind: TypeKind) {
     let thick: Vec<f64> = rows
         .iter()
@@ -599,16 +620,18 @@ fn strip(ui: &mut Ui, rows: &[Row], localize: &dyn Localize, kind: TypeKind) {
     } else {
         &TOP_SIDE
     };
-    ui.weak(say(localize, side, &[]));
-    let width = ui.available_width().max(60.0);
-    let (response, painter) = ui.allocate_painter(Vec2::new(width, 46.0), Sense::hover());
-    let rect = response.rect;
-    painter.rect_stroke(
-        rect,
-        0.0,
-        Stroke::new(1.0, Color32::GRAY),
-        StrokeKind::Inside,
+    let theme = tokens(ui);
+    let line = Stroke::new(theme.metrics.stroke, theme.colors.border);
+    let over = theme.metrics.spacing;
+    let size = Vec2::new(
+        ui.available_width(),
+        theme.metrics.row_height * 2.0 + over * 2.0,
     );
+    let (response, painter) = ui.allocate_painter(size, Sense::hover());
+    let rect = response
+        .rect
+        .shrink2(Vec2::new(theme.metrics.indicator, over));
+    painter.rect_stroke(rect, 0.0, line, StrokeKind::Inside);
     if total <= 0.0 {
         return;
     }
@@ -622,18 +645,16 @@ fn strip(ui: &mut Ui, rows: &[Row], localize: &dyn Localize, kind: TypeKind) {
         if row.function == Function::Membrane {
             painter.line_segment(
                 [egui::pos2(x, rect.top()), egui::pos2(x, rect.bottom())],
-                Stroke::new(2.0, color(Function::Membrane)),
+                Stroke::new(
+                    theme.metrics.indicator,
+                    color(Function::Membrane, &theme.colors),
+                ),
             );
         } else {
             let cell =
                 Rect::from_min_max(egui::pos2(x, rect.top()), egui::pos2(x + w, rect.bottom()));
-            painter.rect_filled(cell, 0.0, color(row.function));
-            painter.rect_stroke(
-                cell,
-                0.0,
-                Stroke::new(1.0, Color32::from_gray(60)),
-                StrokeKind::Inside,
-            );
+            painter.rect_filled(cell, 0.0, color(row.function, &theme.colors));
+            painter.rect_stroke(cell, 0.0, line, StrokeKind::Middle);
         }
         x += w;
         let core_before = k > 0 && rows[k - 1].core;
@@ -648,12 +669,13 @@ fn strip(ui: &mut Ui, rows: &[Row], localize: &dyn Localize, kind: TypeKind) {
     for x in core_lines {
         painter.line_segment(
             [
-                egui::pos2(x, rect.top() - 3.0),
-                egui::pos2(x, rect.bottom() + 3.0),
+                egui::pos2(x, rect.top() - over),
+                egui::pos2(x, rect.bottom() + over),
             ],
-            Stroke::new(2.5, Color32::from_rgb(220, 50, 50)),
+            Stroke::new(theme.metrics.indicator, theme.colors.accent),
         );
     }
+    kit::muted(ui, say(localize, side, &[]));
 }
 
 /// The type editor panel.
@@ -684,6 +706,7 @@ fn family_menu(
     snapshot: &Snapshot,
     all: &[std::sync::Arc<arc_doc::Object>],
     current: Option<ObjectId>,
+    localize: &dyn Localize,
 ) -> Option<ObjectId> {
     use archbuilder_model::family::loaded::{FamilyType, Loaded, families};
     let family_of = |id: ObjectId| {
@@ -709,7 +732,7 @@ fn family_menu(
     };
     let families = families(snapshot);
     for family in &families {
-        ui.label(RichText::new(heading(family)).strong());
+        ui.label(arc_ui::fonts::title(heading(family)));
         for t in all
             .iter()
             .filter(|t| family_of(t.id) == Some(family.record))
@@ -725,7 +748,10 @@ fn family_menu(
             };
             ui.horizontal(|ui| {
                 ui.add_space(8.0);
-                ui.label(RichText::new(format!("nests {}", heading(child))).italics());
+                kit::muted(
+                    ui,
+                    say(localize, &NESTS, &[("family", heading(child).into())]),
+                );
             });
             for t in all.iter().filter(|t| family_of(t.id) == Some(child.record)) {
                 row(ui, 20.0, t);
@@ -736,7 +762,7 @@ fn family_menu(
 }
 
 /// The values of a family type, one row each: the parameter and its literal or formula.
-fn family_values(ui: &mut Ui, snapshot: &Snapshot, id: ObjectId, localize: &dyn Localize) {
+fn family_values(ui: &mut Ui, snapshot: &Snapshot, id: ObjectId) {
     use archbuilder_model::expr::{Evaluated, Stored};
     use archbuilder_model::family::loaded::{FamilyType, Loaded};
     let Some(ty) = spatial::get(snapshot, id).and_then(|o| FamilyType::of(&o)) else {
@@ -745,28 +771,24 @@ fn family_values(ui: &mut Ui, snapshot: &Snapshot, id: ObjectId, localize: &dyn 
     let definition = spatial::get(snapshot, ty.family)
         .and_then(|o| Loaded::of(&o))
         .and_then(|f| f.definition().ok());
-    ui.label(RichText::new(say(localize, &FAMILY_VALUES_HEADING, &[])).strong());
-    egui::Grid::new("archbuilder-types-family-values")
-        .striped(true)
-        .num_columns(2)
-        .show(ui, |ui| {
-            for (key, value) in &ty.values {
-                let name = definition
-                    .as_ref()
-                    .and_then(|d| d.parameter(key))
-                    .map_or_else(|| key.clone(), |p| p.name.clone());
-                ui.label(name);
-                ui.label(match value {
-                    Stored::Formula(f) => format!("= {}", f.text()),
-                    Stored::Literal(Evaluated::Number(v)) => v.to_string(),
-                    Stored::Literal(Evaluated::Bool(b)) => b.to_string(),
-                    Stored::Literal(Evaluated::Text(t)) => t.clone(),
-                });
-                ui.end_row();
-            }
-        });
+    for (key, value) in &ty.values {
+        let name = definition
+            .as_ref()
+            .and_then(|d| d.parameter(key))
+            .map_or_else(|| key.clone(), |p| p.name.clone());
+        let text = match value {
+            Stored::Formula(f) => format!("= {}", f.text()),
+            Stored::Literal(Evaluated::Number(v)) => v.to_string(),
+            Stored::Literal(Evaluated::Bool(b)) => b.to_string(),
+            Stored::Literal(Evaluated::Text(t)) => t.clone(),
+        };
+        kit::field(ui, &name, |ui, _| kit::line(ui, text));
+    }
 }
 
+const NESTS: Message = Message {
+    message_id: "ab-types-nests",
+};
 const FAMILY_VALUES_HEADING: Message = Message {
     message_id: "ab-types-family-values",
 };
@@ -777,7 +799,8 @@ const FAMILY_VALUES_HEADING: Message = Message {
 fn problem(ui: &mut egui::Ui, reason: Option<&str>) {
     ui.scope(|ui| {
         if let Some(reason) = reason {
-            ui.colored_label(Color32::from_rgb(230, 90, 80), reason);
+            let color = tokens(ui).colors.error;
+            kit::padded(ui, |ui| kit::remark(ui, "error", color, reason));
         }
     });
 }
@@ -795,12 +818,123 @@ fn combo_text<T: PartialEq + Copy>(
 }
 
 impl Panel for TypePanel {
+    fn flush(&self) -> bool {
+        true
+    }
+
     fn show(&mut self, ui: &mut Ui, cx: &mut PanelContext<'_>) {
         self.body(ui, cx);
     }
 }
 
 impl TypePanel {
+    /// The header: which kind and which type is shown, and the copy or the removal of it that
+    /// was asked for.
+    fn header(
+        &mut self,
+        ui: &mut Ui,
+        localize: &dyn Localize,
+        kind: Kind,
+        types: &Types<'_>,
+        id: Option<ObjectId>,
+    ) -> Option<Order> {
+        let mut order = None;
+        let replacement = &mut self.replacement;
+        let mut picked = (None, None);
+        kit::header(
+            ui,
+            |ui| {
+                let users = types.users;
+                let others: Vec<_> = types.names.iter().filter(|(t, _)| Some(*t) != id).collect();
+                let label = say(localize, &DELETE, &[]);
+                if users > 0 && !others.is_empty() {
+                    // The objects of a type in use get another one.
+                    kit::popup(ui, "delete", &label, |ui| {
+                        kit::note(ui, &in_use(users, localize));
+                        ui.label(say(localize, &REPLACE_WITH, &[]));
+                        let chosen = replacement
+                            .filter(|r| others.iter().any(|(t, _)| t == r))
+                            .unwrap_or(others[0].0);
+                        egui::ScrollArea::vertical()
+                            .max_height(tokens(ui).metrics.row_height * 8.0)
+                            .show(ui, |ui| {
+                                for (t, name) in &others {
+                                    if ui.radio(*t == chosen, name).clicked() {
+                                        *replacement = Some(*t);
+                                    }
+                                }
+                            });
+                        if kit::danger(ui, &label).clicked() {
+                            order = Some(Order::Delete(Some(chosen)));
+                            ui.close();
+                        }
+                    });
+                } else if kit::delete(ui, &label, id.is_some()).clicked() {
+                    order = Some(Order::Delete(None));
+                }
+                let label = say(localize, &DUPLICATE, &[]);
+                if kit::tool(ui, "copy", &label, id.is_some()).clicked() {
+                    order = Some(Order::Duplicate);
+                }
+            },
+            |ui| {
+                let (icon, name) = match kind {
+                    Kind::Element(k) => (kind_icon(k), combo_text(&KIND_LABELS, k, localize)),
+                    Kind::Circulation(c) => {
+                        let icon = if c == CircKind::Ramp {
+                            "ramp"
+                        } else {
+                            "railing"
+                        };
+                        (icon, combo_text(&CIRC_LABELS, c, localize))
+                    }
+                };
+                kit::picker(ui, icon, &name, |ui| {
+                    let elements = KIND_LABELS.iter().map(|(k, m)| (Kind::Element(*k), m));
+                    let others = CIRC_LABELS.iter().map(|(c, m)| (Kind::Circulation(*c), m));
+                    for (k, m) in elements.chain(others) {
+                        let label = say(localize, m, &[]);
+                        if ui.selectable_label(k == kind, label).clicked() {
+                            picked.0 = Some(k);
+                        }
+                    }
+                });
+                let current = types.names.iter().find(|(t, _)| Some(*t) == id);
+                let chosen = kit::combo("archbuilder-types-type")
+                    .width(ui.available_width().min(360.0))
+                    .selected_text(current.map(|(_, n)| n.clone()).unwrap_or_default())
+                    .show_ui(ui, |ui| {
+                        if let Some((snapshot, all)) = types.families {
+                            picked.1 = family_menu(ui, snapshot, all, id, localize);
+                            return;
+                        }
+                        for (t, name) in &types.names {
+                            if ui.selectable_label(Some(*t) == id, name).clicked() {
+                                picked.1 = Some(*t);
+                            }
+                        }
+                    });
+                chosen
+                    .response
+                    .on_hover_text(say(localize, &TYPE_LABEL, &[]));
+            },
+        );
+        if let Some(kind) = picked.0 {
+            self.chosen = None;
+            match kind {
+                Kind::Element(kind) => {
+                    self.kind = Some(kind);
+                    self.circ = None;
+                }
+                Kind::Circulation(circ) => self.circ = Some(circ),
+            }
+        }
+        if picked.1.is_some() {
+            self.chosen = picked.1;
+        }
+        order
+    }
+
     /// The railing or ramp types: the kind and type choosers, name, duplicate, delete, the
     /// fields of the draft and Apply.
     #[allow(clippy::too_many_lines, reason = "the panel's rows, top to bottom")]
@@ -825,51 +959,15 @@ impl TypePanel {
             .filter(|id| all.iter().any(|(t, _)| t == id))
             .or_else(|| all.first().map(|(t, _)| *t));
         let mut actions: Vec<Intent> = Vec::new();
-        ui.horizontal(|ui| {
-            ComboBox::from_id_salt("archbuilder-types-kind")
-                .selected_text(
-                    CIRC_LABELS
-                        .iter()
-                        .find(|(c, _)| *c == circ)
-                        .map(|(_, m)| say(localize, m, &[]))
-                        .unwrap_or_default(),
-                )
-                .show_ui(ui, |ui| {
-                    for (k, m) in &KIND_LABELS {
-                        if ui.selectable_label(false, say(localize, m, &[])).clicked() {
-                            self.kind = Some(*k);
-                            self.chosen = None;
-                            self.circ = None;
-                        }
-                    }
-                    for (c, m) in &CIRC_LABELS {
-                        if ui
-                            .selectable_label(*c == circ, say(localize, m, &[]))
-                            .clicked()
-                        {
-                            self.circ = Some(*c);
-                            self.chosen = None;
-                        }
-                    }
-                });
-            ui.label(say(localize, &TYPE_LABEL, &[]));
-            let current = all
-                .iter()
-                .find(|(t, _)| Some(*t) == id)
-                .map(|(_, n)| n.clone())
-                .unwrap_or_default();
-            ComboBox::from_id_salt("archbuilder-types-type")
-                .selected_text(current)
-                .show_ui(ui, |ui| {
-                    for (t, name) in &all {
-                        if ui.selectable_label(Some(*t) == id, name).clicked() {
-                            self.chosen = Some(*t);
-                        }
-                    }
-                });
-        });
+        let types = Types {
+            users: id.map_or(0, |id| circ_types::users(snapshot, id)),
+            names: all,
+            families: None,
+        };
+        let order = self.header(ui, localize, Kind::Circulation(circ), &types, id);
         let Some(id) = id else {
-            ui.weak(say(localize, &EMPTY, &[]));
+            let title = say(localize, &EMPTY, &[]);
+            kit::empty(ui, &title, &say(localize, &EMPTY_HINT, &[]), None);
             return;
         };
         let Some(fresh) = circ_types::Draft::of(snapshot, circ, id) else {
@@ -886,53 +984,6 @@ impl TypePanel {
             return;
         };
         let base = base.clone();
-        let users = circ_types::users(snapshot, id);
-        let mut copying = None;
-        ui.separator();
-        ui.horizontal(|ui| {
-            ui.label(say(localize, &NAME, &[]));
-            ui.add(TextEdit::singleline(draft.name_mut()).desired_width(180.0));
-            if ui.button(say(localize, &DUPLICATE, &[])).clicked() {
-                actions.push(Intent::new(TYPE_DUPLICATE).with("type", id.to_string()));
-                copying = Some(all.iter().map(|(t, _)| *t).collect::<Vec<_>>());
-            }
-        });
-        ui.horizontal(|ui| {
-            let count = arc_base::error::Value::Int(i64::try_from(users).unwrap_or(0));
-            ui.weak(say(localize, &IN_USE, &[("count", count)]));
-            let others: Vec<_> = all.iter().filter(|(t, _)| *t != id).collect();
-            if users > 0 && !others.is_empty() {
-                ui.label(say(localize, &REPLACE_WITH, &[]));
-                let replacement = self
-                    .replacement
-                    .filter(|r| others.iter().any(|(t, _)| t == r))
-                    .unwrap_or(others[0].0);
-                let name = others
-                    .iter()
-                    .find(|(t, _)| *t == replacement)
-                    .map(|(_, n)| n.clone())
-                    .unwrap_or_default();
-                ComboBox::from_id_salt("archbuilder-types-replacement")
-                    .selected_text(name)
-                    .show_ui(ui, |ui| {
-                        for (t, n) in &others {
-                            if ui.selectable_label(*t == replacement, n).clicked() {
-                                self.replacement = Some(*t);
-                            }
-                        }
-                    });
-                if ui.button(say(localize, &DELETE, &[])).clicked() {
-                    actions.push(
-                        Intent::new(TYPE_DELETE)
-                            .with("type", id.to_string())
-                            .with("replacement", replacement.to_string()),
-                    );
-                }
-            } else if ui.button(say(localize, &DELETE, &[])).clicked() {
-                actions.push(Intent::new(TYPE_DELETE).with("type", id.to_string()));
-            }
-        });
-        let edited = base != *draft;
         let params = draft.params(id);
         let invalid = params.as_ref().err().map(|label| {
             let field = localize
@@ -941,102 +992,70 @@ impl TypePanel {
             say(localize, &CIRC_INVALID, &[("field", field.into())])
         });
         problem(ui, invalid.as_deref());
-        ui.horizontal(|ui| {
-            let apply = ui.add_enabled(
-                edited && params.is_ok(),
-                egui::Button::new(say(localize, &APPLY, &[])),
-            );
-            if apply.clicked()
-                && let Ok((command, serde_json::Value::Object(map))) = &params
-            {
-                let mut intent = Intent::new(*command);
-                intent.params = map.clone();
-                actions.push(intent);
+        if base != *draft {
+            match decide(ui, localize, params.is_ok()) {
+                Some(true) => {
+                    if let Ok((command, serde_json::Value::Object(map))) = &params {
+                        let mut intent = Intent::new(*command);
+                        intent.params = map.clone();
+                        actions.push(intent);
+                    }
+                }
+                Some(false) => *draft = base.clone(),
+                None => {}
             }
-            if ui
-                .add_enabled(edited, egui::Button::new(say(localize, &REVERT, &[])))
-                .clicked()
-            {
-                *draft = base.clone();
-            }
-        });
-        ui.separator();
-        egui::ScrollArea::both()
+        }
+        egui::ScrollArea::vertical()
             .id_salt("archbuilder-types-details")
             .auto_shrink([false, false])
-            .show(ui, |ui| match draft {
-                circ_types::Draft::Railing(d) => {
-                    egui::Grid::new("archbuilder-types-railing")
-                        .num_columns(2)
-                        .show(ui, |ui| {
-                            for (label, text) in
-                                circ_types::RAILING_LABELS.iter().zip(d.lengths.iter_mut())
-                            {
-                                ui.label(
-                                    localize.message(label.message_id, &[]).unwrap_or_default(),
-                                );
-                                ui.add(TextEdit::singleline(text).desired_width(70.0));
-                                ui.end_row();
-                            }
-                            for (label, salt, value) in [
-                                (
-                                    &RAIL_PROFILE,
-                                    "archbuilder-types-rail-profile",
-                                    &mut d.rail_profile,
-                                ),
-                                (
-                                    &BALUSTER_PROFILE,
-                                    "archbuilder-types-baluster-profile",
-                                    &mut d.baluster_profile,
-                                ),
-                            ] {
-                                ui.label(say(localize, label, &[]));
-                                ComboBox::from_id_salt(salt)
-                                    .selected_text(combo_text(&PROFILE_LABELS, *value, localize))
-                                    .show_ui(ui, |ui| {
-                                        for (p, m) in &PROFILE_LABELS {
-                                            ui.selectable_value(value, *p, say(localize, m, &[]));
-                                        }
-                                    });
-                                ui.end_row();
-                            }
-                            ui.label(say(localize, &CORNER, &[]));
-                            ComboBox::from_id_salt("archbuilder-types-corner")
-                                .selected_text(combo_text(&CORNER_LABELS, d.corner, localize))
-                                .show_ui(ui, |ui| {
-                                    for (c, m) in &CORNER_LABELS {
-                                        ui.selectable_value(
-                                            &mut d.corner,
-                                            *c,
-                                            say(localize, m, &[]),
-                                        );
-                                    }
-                                });
-                            ui.end_row();
-                        });
-                }
-                circ_types::Draft::Ramp(d) => {
-                    egui::Grid::new("archbuilder-types-ramp")
-                        .num_columns(2)
-                        .show(ui, |ui| {
-                            for (label, text) in circ_types::RAMP_LABELS
-                                .iter()
-                                .zip([&mut d.max_slope, &mut d.thickness])
-                            {
-                                ui.label(
-                                    localize.message(label.message_id, &[]).unwrap_or_default(),
-                                );
-                                ui.add(TextEdit::singleline(text).desired_width(70.0));
-                                ui.end_row();
-                            }
-                        });
-                }
+            .show(ui, |ui| {
+                kit::section(ui, "types-identity", &say(localize, &IDENTITY, &[]), |ui| {
+                    text_field(ui, &say(localize, &NAME, &[]), draft.name_mut());
+                    kit::note(ui, &in_use(types.users, localize));
+                });
+                let title = say(localize, &DIMENSIONS, &[]);
+                kit::section(ui, "types-sizes", &title, |ui| match draft {
+                    circ_types::Draft::Railing(d) => {
+                        let labels = circ_types::RAILING_LABELS.iter();
+                        for (label, text) in labels.zip(d.lengths.iter_mut()) {
+                            let label = localize.message(label.message_id, &[]).unwrap_or_default();
+                            text_field(ui, &label, text);
+                        }
+                        choice(
+                            ui,
+                            localize,
+                            &RAIL_PROFILE,
+                            &PROFILE_LABELS,
+                            &mut d.rail_profile,
+                        );
+                        choice(
+                            ui,
+                            localize,
+                            &BALUSTER_PROFILE,
+                            &PROFILE_LABELS,
+                            &mut d.baluster_profile,
+                        );
+                        choice(ui, localize, &CORNER, &CORNER_LABELS, &mut d.corner);
+                    }
+                    circ_types::Draft::Ramp(d) => {
+                        let texts = [&mut d.max_slope, &mut d.thickness];
+                        for (label, text) in circ_types::RAMP_LABELS.iter().zip(texts) {
+                            let label = localize.message(label.message_id, &[]).unwrap_or_default();
+                            text_field(ui, &label, text);
+                        }
+                    }
+                });
             });
+        match order {
+            Some(Order::Duplicate) => {
+                actions.push(Intent::new(TYPE_DUPLICATE).with("type", id.to_string()));
+                self.circ_copying = Some(types.names.iter().map(|(t, _)| *t).collect());
+            }
+            Some(Order::Delete(replacement)) => actions.push(removal(id, replacement)),
+            None => {}
+        }
         if !actions.is_empty() {
             self.circ_draft = None;
-        }
-        if copying.is_some() {
-            self.circ_copying = copying;
         }
         cx.actions.extend(actions.into_iter().map(Action::Intent));
     }
@@ -1090,50 +1109,15 @@ impl TypePanel {
             .filter(|id| all.iter().any(|t| t.id == *id))
             .or_else(|| all.first().map(|t| t.id));
         let mut actions: Vec<Intent> = Vec::new();
-        ui.horizontal(|ui| {
-            ComboBox::from_id_salt("archbuilder-types-kind")
-                .selected_text(combo_text(&KIND_LABELS, kind, localize))
-                .show_ui(ui, |ui| {
-                    for (k, m) in &KIND_LABELS {
-                        if ui
-                            .selectable_label(*k == kind, say(localize, m, &[]))
-                            .clicked()
-                        {
-                            self.kind = Some(*k);
-                            self.chosen = None;
-                        }
-                    }
-                    for (c, m) in &CIRC_LABELS {
-                        if ui.selectable_label(false, say(localize, m, &[])).clicked() {
-                            self.circ = Some(*c);
-                            self.chosen = None;
-                        }
-                    }
-                });
-            ui.label(say(localize, &TYPE_LABEL, &[]));
-            let current = all
-                .iter()
-                .find(|t| Some(t.id) == id)
-                .map(|t| et::name(t).to_owned())
-                .unwrap_or_default();
-            ComboBox::from_id_salt("archbuilder-types-type")
-                .selected_text(current)
-                .show_ui(ui, |ui| {
-                    if kind == TypeKind::Family {
-                        if let Some(picked) = family_menu(ui, &snapshot, &all, id) {
-                            self.chosen = Some(picked);
-                        }
-                        return;
-                    }
-                    for t in &all {
-                        if ui.selectable_label(Some(t.id) == id, et::name(t)).clicked() {
-                            self.chosen = Some(t.id);
-                        }
-                    }
-                });
-        });
+        let types = Types {
+            users: id.map_or(0, |id| et::instances(&snapshot, kind, id).len()),
+            names: all.iter().map(|t| (t.id, et::name(t).to_owned())).collect(),
+            families: (kind == TypeKind::Family).then_some((&snapshot, all.as_slice())),
+        };
+        let order = self.header(ui, localize, Kind::Element(kind), &types, id);
         let Some(id) = id else {
-            ui.weak(say(localize, &EMPTY, &[]));
+            let title = say(localize, &EMPTY, &[]);
+            kit::empty(ui, &title, &say(localize, &EMPTY_HINT, &[]), None);
             return;
         };
         // The draft follows the document until it is edited.
@@ -1151,282 +1135,320 @@ impl TypePanel {
             return;
         };
         let base = base.clone();
-        let users = et::instances(&snapshot, kind, id).len();
-        let mut copying = None;
-        ui.separator();
-        ui.horizontal(|ui| {
-            ui.label(say(localize, &NAME, &[]));
-            ui.add(TextEdit::singleline(&mut draft.name).desired_width(180.0));
-            if ui.button(say(localize, &RENAME, &[])).clicked() {
-                actions.push(
-                    Intent::new(TYPE_SET)
-                        .with("type", id.to_string())
-                        .with("name", draft.name.trim()),
-                );
-            }
-            if ui.button(say(localize, &DUPLICATE, &[])).clicked() {
-                actions.push(Intent::new(TYPE_DUPLICATE).with("type", id.to_string()));
-                copying = Some((kind, all.iter().map(|t| t.id).collect()));
-            }
-        });
-        ui.horizontal(|ui| {
-            let count = arc_base::error::Value::Int(i64::try_from(users).unwrap_or(0));
-            ui.weak(say(localize, &IN_USE, &[("count", count)]));
-            let others: Vec<_> = all.iter().filter(|t| t.id != id).collect();
-            if users > 0 && !others.is_empty() {
-                ui.label(say(localize, &REPLACE_WITH, &[]));
-                let replacement = self
-                    .replacement
-                    .filter(|r| others.iter().any(|t| t.id == *r))
-                    .unwrap_or(others[0].id);
-                let name = others
-                    .iter()
-                    .find(|t| t.id == replacement)
-                    .map(|t| et::name(t).to_owned())
-                    .unwrap_or_default();
-                ComboBox::from_id_salt("archbuilder-types-replacement")
-                    .selected_text(name)
-                    .show_ui(ui, |ui| {
-                        for t in &others {
-                            if ui
-                                .selectable_label(t.id == replacement, et::name(t))
-                                .clicked()
-                            {
-                                self.replacement = Some(t.id);
-                            }
-                        }
-                    });
-                if ui.button(say(localize, &DELETE, &[])).clicked() {
-                    actions.push(
-                        Intent::new(TYPE_DELETE)
-                            .with("type", id.to_string())
-                            .with("replacement", replacement.to_string()),
-                    );
-                }
-            } else if ui.button(say(localize, &DELETE, &[])).clicked() {
-                actions.push(Intent::new(TYPE_DELETE).with("type", id.to_string()));
-            }
-        });
-        // Checked on the draft as edited so far; Apply stays in view above the details.
-        let edited = base != *draft;
+        // Checked on the draft as edited so far; the decision stays in view under the details.
         let params = draft.params(kind, localize);
         problem(ui, params.as_ref().err().map(String::as_str));
-        ui.horizontal(|ui| {
-            let apply = ui.add_enabled(
-                edited && params.is_ok(),
-                egui::Button::new(say(localize, &APPLY, &[])),
-            );
-            if apply.clicked()
-                && let Ok(serde_json::Value::Object(map)) = &params
-            {
-                let mut intent = Intent::new(TYPE_SET);
-                intent.params = map.clone();
-                actions.push(intent);
+        if base != *draft {
+            match decide(ui, localize, params.is_ok()) {
+                Some(true) => {
+                    if let Ok(serde_json::Value::Object(map)) = &params {
+                        let mut intent = Intent::new(TYPE_SET);
+                        intent.params = map.clone();
+                        actions.push(intent);
+                    }
+                }
+                Some(false) => *draft = base.clone(),
+                None => {}
             }
-            if ui
-                .add_enabled(edited, egui::Button::new(say(localize, &REVERT, &[])))
-                .clicked()
-            {
-                *draft = base.clone();
-            }
-        });
-        ui.separator();
-        // The details scroll; the name and the actions above stay in view.
-        egui::ScrollArea::both()
+        }
+        egui::ScrollArea::vertical()
             .id_salt("archbuilder-types-details")
             .auto_shrink([false, false])
             .show(ui, |ui| {
-                if kind == TypeKind::Wall {
-                    ui.horizontal(|ui| {
-                        ui.radio_value(
-                            &mut draft.exposure,
-                            Exposure::Exterior,
-                            say(localize, &EXTERIOR, &[]),
-                        );
-                        ui.radio_value(
-                            &mut draft.exposure,
-                            Exposure::Interior,
-                            say(localize, &INTERIOR, &[]),
-                        );
-                        ui.checkbox(&mut draft.load_bearing, say(localize, &LOAD_BEARING, &[]));
-                        ui.checkbox(&mut draft.room_bounding, say(localize, &ROOM_BOUNDING, &[]));
-                    });
-                    ui.horizontal(|ui| {
-                        for (label, salt, value) in [
-                            (
-                                &WRAP_ENDS,
-                                "archbuilder-types-wrap-ends",
-                                &mut draft.wrap_ends,
-                            ),
-                            (
-                                &WRAP_INSERTS,
-                                "archbuilder-types-wrap-inserts",
-                                &mut draft.wrap_inserts,
-                            ),
-                        ] {
-                            ui.label(say(localize, label, &[]));
-                            ComboBox::from_id_salt(salt)
-                                .selected_text(combo_text(&WRAP_LABELS, *value, localize))
-                                .show_ui(ui, |ui| {
-                                    for (w, m) in &WRAP_LABELS {
-                                        ui.selectable_value(value, *w, say(localize, m, &[]));
-                                    }
-                                });
+                kit::section(ui, "types-identity", &say(localize, &IDENTITY, &[]), |ui| {
+                    kit::field(ui, &say(localize, &NAME, &[]), |ui, label| {
+                        let room = ui.available_width() - ui.spacing().interact_size.y;
+                        let wide = room - ui.spacing().item_spacing.x;
+                        ui.add(kit::edit(&mut draft.name).desired_width(wide))
+                            .labelled_by(label);
+                        // The name alone, while the rest of the form is not ready.
+                        let renamed = draft.name != base.name;
+                        let label = say(localize, &RENAME, &[]);
+                        if kit::tool(ui, "check", &label, renamed).clicked() {
+                            actions.push(
+                                Intent::new(TYPE_SET)
+                                    .with("type", id.to_string())
+                                    .with("name", draft.name.trim()),
+                            );
                         }
+                    });
+                    kit::note(ui, &in_use(types.users, localize));
+                });
+                if kind == TypeKind::Wall {
+                    let title = say(localize, &BEHAVIOR, &[]);
+                    kit::section(ui, "types-behavior", &title, |ui| {
+                        behavior(ui, localize, draft);
                     });
                 }
                 if kind == TypeKind::Roof {
-                    ui.horizontal(|ui| {
-                        ui.label(say(localize, &EAVE_CUT, &[]));
-                        ComboBox::from_id_salt("archbuilder-types-eave-cut")
-                            .selected_text(combo_text(&EAVE_LABELS, draft.rafter_cut, localize))
-                            .show_ui(ui, |ui| {
-                                for (c, m) in &EAVE_LABELS {
-                                    ui.selectable_value(
-                                        &mut draft.rafter_cut,
-                                        *c,
-                                        say(localize, m, &[]),
-                                    );
-                                }
-                            });
+                    let title = say(localize, &EAVE_CUT, &[]);
+                    kit::section(ui, "types-eave", &title, |ui| {
+                        choice(ui, localize, &EAVE_CUT, &EAVE_LABELS, &mut draft.rafter_cut);
                         if matches!(
                             draft.rafter_cut,
                             RafterCut::TwoCutPlumb | RafterCut::TwoCutSquare
                         ) {
-                            ui.label(say(localize, &FASCIA_DEPTH, &[]));
-                            ui.add_sized(
-                                [60.0, 20.0],
-                                egui::TextEdit::singleline(&mut draft.fascia),
-                            );
+                            let label = say(localize, &FASCIA_DEPTH, &[]);
+                            text_field(ui, &label, &mut draft.fascia);
                         }
                     });
                 }
                 if kind == TypeKind::Family {
-                    family_values(ui, &snapshot, id, localize);
+                    let title = say(localize, &FAMILY_VALUES_HEADING, &[]);
+                    kit::section(ui, "types-values", &title, |ui| {
+                        family_values(ui, &snapshot, id);
+                    });
                 } else if kind.layered() {
-                    ui.label(RichText::new(say(localize, &LAYERS_HEADING, &[])).strong());
-                    let mut swap: Option<(usize, usize)> = None;
-                    let mut remove: Option<usize> = None;
-                    egui::Grid::new("archbuilder-types-layers")
-                        .striped(true)
-                        .num_columns(7)
-                        .show(ui, |ui| {
-                            ui.label(say(localize, &CORE, &[]));
-                            ui.label(say(localize, &FUNCTION, &[]));
-                            ui.label(say(localize, &MATERIAL, &[]));
-                            ui.label(say(localize, &THICKNESS, &[]));
-                            ui.label("");
-                            ui.label("");
-                            ui.label("");
-                            ui.end_row();
-                            let count = draft.rows.len();
-                            for (k, row) in draft.rows.iter_mut().enumerate() {
-                                ui.checkbox(&mut row.core, "");
-                                ComboBox::from_id_salt(("archbuilder-types-function", k))
-                                    .selected_text(combo_text(
-                                        &FUNCTION_LABELS,
-                                        row.function,
-                                        localize,
-                                    ))
-                                    .show_ui(ui, |ui| {
-                                        for (f, m) in &FUNCTION_LABELS {
-                                            ui.selectable_value(
-                                                &mut row.function,
-                                                *f,
-                                                say(localize, m, &[]),
-                                            );
-                                        }
-                                    });
-                                // Narrow enough for the thickness to show at the default width.
-                                ui.add_sized([96.0, 20.0], TextEdit::singleline(&mut row.material));
-                                ui.add_sized(
-                                    [60.0, 20.0],
-                                    TextEdit::singleline(&mut row.thickness),
-                                );
-                                if ui.add_enabled(k > 0, egui::Button::new("↑")).clicked() {
-                                    swap = Some((k - 1, k));
-                                }
-                                if ui
-                                    .add_enabled(k + 1 < count, egui::Button::new("↓"))
-                                    .clicked()
-                                {
-                                    swap = Some((k, k + 1));
-                                }
-                                if ui.add_enabled(count > 1, egui::Button::new("✕")).clicked() {
-                                    remove = Some(k);
-                                }
-                                ui.end_row();
-                            }
-                        });
-                    if let Some((a, b)) = swap {
-                        draft.rows.swap(a, b);
-                    }
-                    if let Some(k) = remove {
-                        draft.rows.remove(k);
-                    }
-                    if ui
-                        .add_enabled(
-                            draft.rows.len() < et::MAX_LAYERS,
-                            egui::Button::new(say(localize, &ADD_LAYER, &[])),
-                        )
-                        .clicked()
-                    {
-                        draft.rows.push(Row {
-                            function: Function::Finish,
-                            material: String::new(),
-                            thickness: "10".to_owned(),
-                            core: false,
-                        });
-                    }
-                    let total: f64 = draft.rows.iter().filter_map(|r| meters(&r.thickness)).sum();
-                    ui.label(say(localize, &TOTAL, &[("mm", mm(total).into())]));
-                    strip(ui, &draft.rows, localize, kind);
+                    let title = say(localize, &LAYERS_HEADING, &[]);
+                    kit::section(ui, "types-layers", &title, |ui| {
+                        layers(ui, localize, draft, kind);
+                    });
                 } else {
-                    let labels = [&WIDTH, &HEIGHT, &FRAME_WIDTH, &FRAME_DEPTH, &SILL];
-                    egui::Grid::new("archbuilder-types-sizes")
-                        .num_columns(2)
-                        .show(ui, |ui| {
-                            for (label, text) in labels.iter().zip(draft.sizes.iter_mut()) {
-                                ui.label(say(localize, label, &[]));
-                                ui.add(TextEdit::singleline(text).desired_width(70.0));
-                                ui.end_row();
-                            }
-                            ui.label(say(localize, &OPERATION, &[]));
-                            let insert = kind.insert();
-                            ComboBox::from_id_salt("archbuilder-types-operation")
-                                .selected_text(combo_text(
-                                    &OPERATION_LABELS,
-                                    draft.operation,
-                                    localize,
-                                ))
-                                .show_ui(ui, |ui| {
-                                    for (o, m) in &OPERATION_LABELS {
-                                        if insert.is_some_and(|i| o.allowed(i)) {
-                                            ui.selectable_value(
-                                                &mut draft.operation,
-                                                *o,
-                                                say(localize, m, &[]),
-                                            );
-                                        }
-                                    }
-                                });
-                            ui.end_row();
-                        });
+                    let title = say(localize, &DIMENSIONS, &[]);
+                    kit::section(ui, "types-sizes", &title, |ui| {
+                        let labels = [&WIDTH, &HEIGHT, &FRAME_WIDTH, &FRAME_DEPTH, &SILL];
+                        for (label, text) in labels.iter().zip(draft.sizes.iter_mut()) {
+                            text_field(ui, &say(localize, label, &[]), text);
+                        }
+                        let insert = kind.insert();
+                        choice_among(
+                            ui,
+                            localize,
+                            &OPERATION,
+                            &OPERATION_LABELS,
+                            &mut draft.operation,
+                            |o| insert.is_some_and(|i| o.allowed(i)),
+                        );
+                    });
                 }
             });
+        match order {
+            Some(Order::Duplicate) => {
+                actions.push(Intent::new(TYPE_DUPLICATE).with("type", id.to_string()));
+                self.copying = Some((kind, all.iter().map(|t| t.id).collect()));
+            }
+            Some(Order::Delete(replacement)) => actions.push(removal(id, replacement)),
+            None => {}
+        }
         if !actions.is_empty() {
             // After an edit the draft follows the document again.
             self.draft = None;
-        }
-        if copying.is_some() {
-            self.copying = copying;
         }
         cx.actions.extend(actions.into_iter().map(Action::Intent));
     }
 }
 
+/// The kind of types the panel shows.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Kind {
+    Element(TypeKind),
+    Circulation(CircKind),
+}
+
+/// The types of the shown kind.
+struct Types<'a> {
+    names: Vec<(ObjectId, String)>,
+    /// How many objects have the shown type.
+    users: usize,
+    /// The document and its family types, which the menu groups by family.
+    families: Option<(&'a Snapshot, &'a [std::sync::Arc<arc_doc::Object>])>,
+}
+
+/// What a button of the header asked for.
+enum Order {
+    Duplicate,
+    /// With the type the objects of the deleted one get.
+    Delete(Option<ObjectId>),
+}
+
+fn kind_icon(kind: TypeKind) -> &'static str {
+    match kind {
+        TypeKind::Wall => "wall",
+        TypeKind::Floor => "floor",
+        TypeKind::Door => "door",
+        TypeKind::Window => "window",
+        TypeKind::Roof => "roof",
+        TypeKind::Ceiling => "ceiling",
+        _ => "component",
+    }
+}
+
+fn removal(id: ObjectId, replacement: Option<ObjectId>) -> Intent {
+    let intent = Intent::new(TYPE_DELETE).with("type", id.to_string());
+    match replacement {
+        Some(r) => intent.with("replacement", r.to_string()),
+        None => intent,
+    }
+}
+
+fn in_use(users: usize, localize: &dyn Localize) -> String {
+    let count = arc_base::error::Value::Int(i64::try_from(users).unwrap_or(0));
+    say(localize, &IN_USE, &[("count", count)])
+}
+
+fn decide(ui: &mut Ui, localize: &dyn Localize, ready: bool) -> Option<bool> {
+    let (apply, revert) = (say(localize, &APPLY, &[]), say(localize, &REVERT, &[]));
+    kit::decision(ui, "archbuilder-types-decision", &apply, &revert, ready)
+}
+
+fn text_field(ui: &mut Ui, label: &str, text: &mut String) {
+    kit::field(ui, label, |ui, label| {
+        let wide = ui.available_width();
+        ui.add(kit::edit(text).desired_width(wide))
+            .labelled_by(label);
+    });
+}
+
+fn choice<T: PartialEq + Copy>(
+    ui: &mut Ui,
+    localize: &dyn Localize,
+    label: &Message,
+    items: &[(T, Message)],
+    value: &mut T,
+) {
+    choice_among(ui, localize, label, items, value, |_| true);
+}
+
+/// A choice among the `items` that `offered` admits.
+fn choice_among<T: PartialEq + Copy>(
+    ui: &mut Ui,
+    localize: &dyn Localize,
+    label: &Message,
+    items: &[(T, Message)],
+    value: &mut T,
+    offered: impl Fn(T) -> bool,
+) {
+    kit::field(ui, &say(localize, label, &[]), |ui, name| {
+        let _ = kit::combo(label.message_id)
+            .width(ui.available_width())
+            .selected_text(combo_text(items, *value, localize))
+            .show_ui(ui, |ui| {
+                for (item, message) in items.iter().filter(|(item, _)| offered(*item)) {
+                    ui.selectable_value(value, *item, say(localize, message, &[]));
+                }
+            })
+            .response
+            .labelled_by(name);
+    });
+}
+
+/// What a wall type does in the model.
+fn behavior(ui: &mut Ui, localize: &dyn Localize, draft: &mut Draft) {
+    ui.horizontal_wrapped(|ui| {
+        for (exposure, label) in [
+            (Exposure::Exterior, &EXTERIOR),
+            (Exposure::Interior, &INTERIOR),
+        ] {
+            ui.radio_value(&mut draft.exposure, exposure, say(localize, label, &[]));
+        }
+    });
+    ui.checkbox(&mut draft.load_bearing, say(localize, &LOAD_BEARING, &[]));
+    ui.checkbox(&mut draft.room_bounding, say(localize, &ROOM_BOUNDING, &[]));
+    choice(ui, localize, &WRAP_ENDS, &WRAP_LABELS, &mut draft.wrap_ends);
+    choice(
+        ui,
+        localize,
+        &WRAP_INSERTS,
+        &WRAP_LABELS,
+        &mut draft.wrap_inserts,
+    );
+}
+
+/// The layers from the outside in: the section to scale, then each layer on two lines, its
+/// material and thickness over its function and what moves and removes it.
+fn layers(ui: &mut Ui, localize: &dyn Localize, draft: &mut Draft, kind: TypeKind) {
+    let t = tokens(ui);
+    let m = &t.metrics;
+    strip(ui, &draft.rows, localize, kind);
+    let mut swap: Option<(usize, usize)> = None;
+    let mut remove: Option<usize> = None;
+    let count = draft.rows.len();
+    for (k, row) in draft.rows.iter_mut().enumerate() {
+        ui.push_id(("archbuilder-types-layer", k), |ui| {
+            let (thickness, material) = (&mut row.thickness, &mut row.material);
+            kit::line_with(
+                ui,
+                |ui| {
+                    kit::muted(ui, "mm");
+                    let field = kit::edit(thickness);
+                    ui.add(field.desired_width(m.row_height * 2.0))
+                        .on_hover_text(say(localize, &THICKNESS, &[]));
+                },
+                |ui| {
+                    let (mark, _) =
+                        ui.allocate_exact_size(Vec2::splat(m.icon * 0.75), Sense::hover());
+                    let color = color(row.function, &t.colors);
+                    ui.painter().rect_filled(mark, m.radius_small, color);
+                    let field = kit::edit(material).desired_width(ui.available_width());
+                    ui.add(field).on_hover_text(say(localize, &MATERIAL, &[]));
+                },
+            );
+            let mut order = None;
+            kit::line_with(
+                ui,
+                |ui| {
+                    let label = say(localize, &LAYER_REMOVE, &[]);
+                    if kit::delete(ui, &label, count > 1).clicked() {
+                        remove = Some(k);
+                    }
+                    let label = say(localize, &LAYER_DOWN, &[]);
+                    if kit::tool(ui, "chevron-down", &label, k + 1 < count).clicked() {
+                        order = Some((k, k + 1));
+                    }
+                    let label = say(localize, &LAYER_UP, &[]);
+                    if kit::tool(ui, "chevron-up", &label, k > 0).clicked() {
+                        order = Some((k - 1, k));
+                    }
+                },
+                |ui| {
+                    ui.add_space(m.icon * 0.75 + ui.spacing().item_spacing.x);
+                    ui.scope(|ui| {
+                        ui.set_max_width(m.row_height * 4.25);
+                        kit::combo("archbuilder-types-function")
+                            .width(m.row_height * 4.0)
+                            .selected_text(combo_text(&FUNCTION_LABELS, row.function, localize))
+                            .show_ui(ui, |ui| {
+                                for (f, m) in &FUNCTION_LABELS {
+                                    ui.selectable_value(
+                                        &mut row.function,
+                                        *f,
+                                        say(localize, m, &[]),
+                                    );
+                                }
+                            })
+                            .response
+                            .on_hover_text(say(localize, &FUNCTION, &[]));
+                    });
+                    ui.checkbox(&mut row.core, say(localize, &CORE, &[]));
+                },
+            );
+            swap = swap.or(order);
+        });
+        ui.add_space(m.spacing);
+    }
+    if let Some((a, b)) = swap {
+        draft.rows.swap(a, b);
+    }
+    if let Some(k) = remove {
+        draft.rows.remove(k);
+    }
+    let room = draft.rows.len() < et::MAX_LAYERS;
+    if kit::action(ui, "plus", &say(localize, &ADD_LAYER, &[]), room).clicked() {
+        draft.rows.push(Row {
+            function: Function::Finish,
+            material: String::new(),
+            thickness: "10".to_owned(),
+            core: false,
+        });
+    }
+    let total: f64 = draft.rows.iter().filter_map(|r| meters(&r.thickness)).sum();
+    ui.label(say(localize, &TOTAL, &[("mm", mm(total).into())]));
+}
+
 #[cfg(test)]
 mod tests {
+    use arc_ui::egui::TextEdit;
+
     use super::*;
 
     /// The fields after the reason keep their identity while it comes and goes, so typing goes on.

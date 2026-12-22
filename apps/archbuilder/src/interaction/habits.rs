@@ -159,7 +159,7 @@ impl Default for Habits {
             model: None,
             camera_3d: None,
             shown_plan: None,
-            style_3d: archbuilder_model::model_view::VisualStyle::Shaded,
+            style_3d: archbuilder_model::model_view::VisualStyle::ShadedEdges,
             shading: None,
             section: None,
             temporary: Lists::default(),
@@ -1296,6 +1296,9 @@ impl WallInteraction {
                 Ok(())
             }
             ui::ASSIST => {
+                if intent.params.contains_key("design") {
+                    crate::chrome::request_design();
+                }
                 cx.ask_panel(crate::ASSIST);
                 Ok(())
             }

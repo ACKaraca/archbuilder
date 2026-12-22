@@ -12,9 +12,9 @@ use archbuilder_model::spatial;
 
 /// How far above the level the annotations are drawn, in meters.
 const RISE: f64 = 3.06;
-const INK: OverlayColor = OverlayColor::Rgba([236, 236, 236, 255]);
-const OVERRIDDEN: OverlayColor = OverlayColor::Rgba([255, 176, 0, 255]);
-const ORPHANED: OverlayColor = OverlayColor::Rgba([240, 80, 80, 255]);
+const INK: OverlayColor = OverlayColor::Ink;
+const OVERRIDDEN: OverlayColor = OverlayColor::Warning;
+const ORPHANED: OverlayColor = OverlayColor::Error;
 
 /// The overlays of an annotation drawing at the height `z`.
 #[must_use]

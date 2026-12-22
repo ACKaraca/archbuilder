@@ -445,17 +445,30 @@ fn plan_highlight(
                 Shape::Stroke { curve, .. } => {
                     out.push(path(&archbuilder_model::plan::flatten(curve), false));
                 }
-                Shape::Region(region) => {
+                // A translucent region is a tint (a shadow, a floor below), not the body.
+                Shape::Region(region)
+                    if primitive
+                        .color
+                        .as_ref()
+                        .is_none_or(|c| c.value.rgba.a >= 1.0) =>
+                {
                     for (outer, holes) in archbuilder_model::cleanup::flatten_parts(region) {
                         out.push(path(&outer, true));
                         out.extend(holes.iter().map(|h| path(h, true)));
+                        let rings = std::iter::once(&outer).chain(&holes);
+                        let at = |p: &[f64; 2]| Point3::new(p[0], p[1], z);
+                        out.push(ProductOverlay::Fill {
+                            rings: rings.map(|r| r.iter().map(at).collect()).collect(),
+                        });
                     }
                 }
                 _ => {}
             }
         }
     }
-    out
+    out.into_iter()
+        .map(|o| o.colored(arc_ui::OverlayColor::Selection))
+        .collect()
 }
 
 /// The objects the drawing of the plan view `view` has under `at` (within `aperture`), in the
@@ -3923,10 +3936,12 @@ impl WallInteraction {
                 .map_or(0.0, |s| spatial::storey_elevation(&snapshot, &s));
             for line in archbuilder_model::insert::outline(&wall, level, &item).unwrap_or_default()
             {
-                self.highlight.push(ProductOverlay::Path {
+                let outline = ProductOverlay::Path {
                     points: line.iter().map(|p| Point3::new(p[0], p[1], p[2])).collect(),
                     dashed: false,
-                });
+                };
+                self.highlight
+                    .push(outline.colored(arc_ui::OverlayColor::Selection));
             }
         }
     }

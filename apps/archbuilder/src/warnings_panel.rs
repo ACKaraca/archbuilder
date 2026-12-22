@@ -8,12 +8,13 @@
 use arc_app::shell::{Action, Panel, PanelContext};
 use arc_base::ObjectId;
 use arc_doc::{Severity, Snapshot};
-use arc_ui::egui::{self, Color32, RichText, Ui};
+use arc_ui::egui::{self, Ui};
 use arc_ui::{Intent, Localize};
 use archbuilder_model::spatial;
 use archbuilder_model::types;
 use archbuilder_model::validate::{Warning, WarningKind, register};
 
+use crate::properties::kit::{self, Row as ListRow};
 use crate::shortcuts::ui;
 
 /// A message of the application.
@@ -29,6 +30,12 @@ const FILTERED: Message = Message {
 };
 const NONE: Message = Message {
     message_id: "ab-warnings-none",
+};
+const NONE_HINT: Message = Message {
+    message_id: "ab-warnings-none-hint",
+};
+const HINT_ALL: Message = Message {
+    message_id: "ab-warnings-hint-all",
 };
 const ALL: Message = Message {
     message_id: "ab-warnings-kind-all",
@@ -238,6 +245,11 @@ impl WarningsPanel {
 }
 
 impl Panel for WarningsPanel {
+    fn flush(&self) -> bool {
+        true
+    }
+
+    #[allow(clippy::too_many_lines, reason = "the header and the list")]
     fn show(&mut self, ui: &mut Ui, cx: &mut PanelContext<'_>) {
         let Some(tab) = cx.tab.and_then(|t| cx.app.tab(t).ok()) else {
             return;
@@ -258,73 +270,82 @@ impl Panel for WarningsPanel {
             .filter(|r| self.filter.is_none() || self.filter == r.kind)
             .collect();
         let localize = cx.localize;
-        ui.horizontal(|ui| {
-            let total = i64::try_from(rows.len()).unwrap_or(i64::MAX);
-            let heading = if self.filter.is_some() {
-                let seen = i64::try_from(shown.len()).unwrap_or(i64::MAX);
-                say(
-                    localize,
-                    FILTERED.message_id,
-                    &[
-                        ("shown", arc_base::error::Value::Int(seen)),
-                        ("count", arc_base::error::Value::Int(total)),
-                    ],
-                )
-            } else {
-                say(
-                    localize,
-                    COUNT.message_id,
-                    &[("count", arc_base::error::Value::Int(total))],
-                )
-            };
-            ui.strong(heading);
-            let current = say(
+        let total = i64::try_from(rows.len()).unwrap_or(i64::MAX);
+        let heading = if self.filter.is_some() {
+            let seen = i64::try_from(shown.len()).unwrap_or(i64::MAX);
+            say(
                 localize,
-                self.filter.map_or(ALL.message_id, kind_label),
-                &[],
-            );
-            egui::ComboBox::from_id_salt("ab-warnings-filter")
-                .selected_text(current)
-                .show_ui(ui, |ui| {
-                    ui.selectable_value(&mut self.filter, None, say(localize, ALL.message_id, &[]));
-                    for (kind, label) in &KINDS {
-                        ui.selectable_value(
-                            &mut self.filter,
-                            Some(*kind),
-                            say(localize, label.message_id, &[]),
-                        );
-                    }
-                });
-        });
+                FILTERED.message_id,
+                &[
+                    ("shown", arc_base::error::Value::Int(seen)),
+                    ("count", arc_base::error::Value::Int(total)),
+                ],
+            )
+        } else {
+            say(
+                localize,
+                COUNT.message_id,
+                &[("count", arc_base::error::Value::Int(total))],
+            )
+        };
+        let filter = &mut self.filter;
+        kit::header(
+            ui,
+            |ui| {
+                let current = say(localize, filter.map_or(ALL.message_id, kind_label), &[]);
+                kit::combo("ab-warnings-filter")
+                    .selected_text(current)
+                    .show_ui(ui, |ui| {
+                        ui.selectable_value(filter, None, say(localize, ALL.message_id, &[]));
+                        for (kind, label) in &KINDS {
+                            let label = say(localize, label.message_id, &[]);
+                            ui.selectable_value(filter, Some(*kind), label);
+                        }
+                    });
+            },
+            |ui| {
+                if !rows.is_empty() {
+                    ui.label(arc_ui::fonts::title(&heading));
+                }
+                if !shown.is_empty() {
+                    let hint = egui::RichText::new(say(localize, HINT.message_id, &[]));
+                    kit::line(ui, hint.color(cx.colors.text_muted));
+                }
+            },
+        );
         if shown.is_empty() {
-            ui.label(say(localize, NONE.message_id, &[]));
+            let (title, hint) = if rows.is_empty() {
+                (&heading, NONE_HINT)
+            } else {
+                (&say(localize, NONE.message_id, &[]), HINT_ALL)
+            };
+            kit::empty(ui, title, &say(localize, hint.message_id, &[]), None);
             return;
         }
-        ui.label(RichText::new(say(localize, HINT.message_id, &[])).weak());
         let mut zoom = None;
         egui::ScrollArea::vertical()
             .id_salt("ab-warnings-rows")
             .auto_shrink([false, false])
             .show(ui, |ui| {
+                ui.spacing_mut().item_spacing.y = 0.0;
                 for row in shown {
-                    let (label, color) = if row.severity == Severity::Error {
-                        (ERROR.message_id, Color32::from_rgb(0xe0, 0x50, 0x50))
+                    let (severity, icon, tint) = if row.severity == Severity::Error {
+                        (ERROR.message_id, "error", cx.colors.error)
                     } else {
-                        (WARNING.message_id, Color32::from_rgb(0xe0, 0xb0, 0x30))
+                        (WARNING.message_id, "warning", cx.colors.warning)
                     };
-                    let message = say(localize, row.message_id, &row.args);
-                    ui.horizontal(|ui| {
-                        ui.label(RichText::new(say(localize, label, &[])).color(color));
-                        let text = if row.names.is_empty() {
-                            message
-                        } else {
-                            format!("{message}  [{}]", row.names)
-                        };
-                        let response = ui.selectable_label(false, text);
-                        if response.double_clicked() {
-                            zoom = Some(row.objects.clone());
-                        }
-                    });
+                    let line = ListRow {
+                        label: &say(localize, row.message_id, &row.args),
+                        note: &row.names,
+                        icon: Some(icon),
+                        tint: Some(tint),
+                        ..ListRow::default()
+                    };
+                    let response = kit::row(ui, &line, |_| {});
+                    if response.double_clicked() {
+                        zoom = Some(row.objects.clone());
+                    }
+                    response.on_hover_text(say(localize, severity, &[]));
                 }
             });
         if let Some(objects) = zoom.filter(|o| !o.is_empty()) {

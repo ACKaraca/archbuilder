@@ -2,12 +2,13 @@
 //! each can be closed, reopened and deleted, and new ones come from a clash check or the selection.
 
 use arc_app::shell::{Action, Panel, PanelContext};
-use arc_ui::egui::{self, RichText, Ui};
+use arc_ui::egui::{self, Ui};
 use arc_ui::{Intent, Localize};
 use archbuilder_io::issue::{ISSUE_CREATE, ISSUE_DELETE, ISSUE_FROM_CLASHES, ISSUE_SET};
 use archbuilder_model::spatial;
 use archbuilder_model::types::{self, ISSUE, issue as field};
 
+use crate::properties::kit::{self, Row};
 use crate::shortcuts::ui::ZOOM_TO;
 
 /// A message of the application.
@@ -17,6 +18,9 @@ struct Message {
 
 const EMPTY: Message = Message {
     message_id: "ab-issues-empty",
+};
+const EMPTY_HINT: Message = Message {
+    message_id: "ab-issues-empty-hint",
 };
 const HINT: Message = Message {
     message_id: "ab-issues-hint",
@@ -54,6 +58,10 @@ pub struct IssuePanel {
 }
 
 impl Panel for IssuePanel {
+    fn flush(&self) -> bool {
+        true
+    }
+
     fn show(&mut self, ui: &mut Ui, cx: &mut PanelContext<'_>) {
         let Some(tab_id) = cx.tab else {
             return;
@@ -65,67 +73,73 @@ impl Panel for IssuePanel {
         let localize = cx.localize;
         let mut run: Vec<Intent> = Vec::new();
         let mut zoom = None;
-        ui.horizontal(|ui| {
-            if ui.button(say(localize, &CHECK)).clicked() {
-                run.push(Intent::new(ISSUE_FROM_CLASHES));
-            }
-            ui.add(
-                egui::TextEdit::singleline(&mut self.title)
-                    .hint_text(say(localize, &NEW_TITLE))
-                    .desired_width(220.0),
-            );
-            let typed = !self.title.trim().is_empty();
-            if ui
-                .add_enabled(typed, egui::Button::new(say(localize, &NEW)))
-                .clicked()
-            {
-                run.push(Intent::new(ISSUE_CREATE).with("title", std::mem::take(&mut self.title)));
-            }
-        });
         let issues = spatial::objects(&snapshot, ISSUE);
+        let title = &mut self.title;
+        let mut check = false;
+        let mut new = false;
+        kit::header(
+            ui,
+            |ui| check = kit::action(ui, "clash", &say(localize, &CHECK), true).clicked(),
+            |ui| {
+                let wide = ui.available_width() - ui.spacing().interact_size.x * 3.0;
+                ui.add(
+                    kit::edit(title)
+                        .hint_text(say(localize, &NEW_TITLE))
+                        .desired_width(wide.clamp(80.0, 320.0)),
+                );
+                let typed = !title.trim().is_empty();
+                new = kit::action(ui, "plus", &say(localize, &NEW), typed).clicked();
+            },
+        );
+        if check {
+            run.push(Intent::new(ISSUE_FROM_CLASHES));
+        }
+        if new {
+            run.push(Intent::new(ISSUE_CREATE).with("title", std::mem::take(title)));
+        }
         if issues.is_empty() {
-            ui.label(say(localize, &EMPTY));
-        } else {
-            ui.label(RichText::new(say(localize, &HINT)).weak());
+            let hint = say(localize, &EMPTY_HINT);
+            kit::empty(ui, &say(localize, &EMPTY), &hint, None);
         }
         egui::ScrollArea::vertical()
             .id_salt("ab-issues")
             .auto_shrink([false, false])
             .show(ui, |ui| {
+                ui.spacing_mut().item_spacing.y = 0.0;
                 for o in &issues {
                     let id = o.id.to_string();
                     let closed = types::text(&o.values, field::STATUS) == Some("closed");
-                    let mut title =
-                        RichText::new(types::text(&o.values, field::NAME).unwrap_or_default());
-                    if closed {
-                        title = title.strikethrough().weak();
-                    }
-                    ui.horizontal(|ui| {
-                        let row = ui.selectable_label(false, title);
-                        if row.double_clicked() {
-                            zoom = Some(archbuilder_io::issue::elements_of(&o.values));
+                    let row = Row {
+                        label: types::text(&o.values, field::NAME).unwrap_or_default(),
+                        note: types::text(&o.values, field::NOTE).unwrap_or_default(),
+                        icon: Some(if closed { "success" } else { "issues" }),
+                        tint: (!closed).then_some(cx.colors.warning),
+                        faint: closed,
+                        ..Row::default()
+                    };
+                    let response = kit::row(ui, &row, |ui| {
+                        if kit::delete(ui, &say(localize, &DELETE), true).clicked() {
+                            run.push(Intent::new(ISSUE_DELETE).with("issue", id.clone()));
                         }
-                        if let Some(note) =
-                            types::text(&o.values, field::NOTE).filter(|n| !n.is_empty())
-                        {
-                            row.on_hover_text(note);
-                        }
-                        let (label, to) = if closed {
-                            (&REOPEN, "open")
+                        let (label, icon, to) = if closed {
+                            (&REOPEN, "undo", "open")
                         } else {
-                            (&CLOSE, "closed")
+                            (&CLOSE, "check", "closed")
                         };
-                        if ui.small_button(say(localize, label)).clicked() {
+                        if kit::tool(ui, icon, &say(localize, label), true).clicked() {
                             run.push(
                                 Intent::new(ISSUE_SET)
                                     .with("issue", id.clone())
                                     .with("status", to),
                             );
                         }
-                        if ui.small_button(say(localize, &DELETE)).clicked() {
-                            run.push(Intent::new(ISSUE_DELETE).with("issue", id.clone()));
-                        }
                     });
+                    if response.double_clicked() {
+                        zoom = Some(archbuilder_io::issue::elements_of(&o.values));
+                    }
+                }
+                if !issues.is_empty() {
+                    kit::padded(ui, |ui| kit::muted(ui, say(localize, &HINT)));
                 }
             });
         cx.actions.extend(run.into_iter().map(Action::Intent));

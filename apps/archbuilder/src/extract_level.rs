@@ -5,7 +5,7 @@
 //! place in space; changing an elevation re-extracts the level, so the plane moves with it.
 
 use arc_base::math::Point3;
-use arc_base::{Cancel, Color, Result};
+use arc_base::{Cancel, Result};
 use arc_doc::events::Changes;
 use arc_doc::{Object, Snapshot};
 use arc_gpu::{Extraction, LineItem, LinePath, LineStyle, LineWidth, RenderItem};
@@ -39,8 +39,8 @@ pub fn extract_level(snapshot: &Snapshot, object: &Object, _cancel: &Cancel) -> 
         items: vec![RenderItem::Lines(LineItem {
             origin: Point3::new(0.0, 0.0, elevation),
             paths: vec![outline],
-            style: LineStyle::round(LineWidth::Screen(2.0)),
-            color: Color::new(0.25, 0.62, 0.95, 1.0),
+            style: LineStyle::round(LineWidth::Screen(1.0)),
+            color: crate::extract_datum::GRID_COLOR,
         })],
         ..Extraction::default()
     })

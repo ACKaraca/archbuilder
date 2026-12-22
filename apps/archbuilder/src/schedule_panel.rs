@@ -16,6 +16,8 @@ use archbuilder_commands::schedules::{SCHEDULE_CREATE, SCHEDULE_SELECT, SCHEDULE
 use archbuilder_model::schedule::{self as sched, Category, Cell, Measure, Table};
 use archbuilder_model::units::{UnitKind, UnitSettings};
 
+use crate::properties::kit::{self, Row};
+
 /// A message of the application.
 struct Message {
     message_id: &'static str,
@@ -23,6 +25,12 @@ struct Message {
 
 const NONE: Message = Message {
     message_id: "ab-schedules-none",
+};
+const NONE_HINT: Message = Message {
+    message_id: "ab-schedules-none-hint",
+};
+const COUNT: Message = Message {
+    message_id: "ab-schedules-count",
 };
 const SAVE_XLSX: Message = Message {
     message_id: "ab-schedules-save-xlsx",
@@ -640,6 +648,11 @@ impl SchedulePanel {
 }
 
 impl Panel for SchedulePanel {
+    fn flush(&self) -> bool {
+        true
+    }
+
+    #[allow(clippy::too_many_lines, reason = "the header, the list and the window")]
     fn show(&mut self, ui: &mut Ui, cx: &mut PanelContext<'_>) {
         let Some(tab) = cx.tab.and_then(|t| cx.app.tab(t).ok()) else {
             return;
@@ -673,44 +686,67 @@ impl Panel for SchedulePanel {
         if !self.chosen.is_some_and(|c| all.iter().any(|s| s.id == c)) {
             self.chosen = all.first().map(|s| s.id);
         }
-        ui.horizontal(|ui| {
-            let name = all
-                .iter()
-                .find(|s| Some(s.id) == self.chosen)
-                .map_or_else(|| say(cx.localize, NONE.message_id), |s| s.name.clone());
-            egui::ComboBox::from_id_salt("ab-schedules-choose")
-                .selected_text(name)
-                .show_ui(ui, |ui| {
-                    for s in &all {
-                        ui.selectable_value(&mut self.chosen, Some(s.id), &s.name);
+        let chosen = self.chosen;
+        let (window_open, created) = (&mut self.window_open, &mut self.created);
+        kit::header(
+            ui,
+            |ui| {
+                let label = say(cx.localize, TABLE.message_id);
+                let there = chosen.is_some();
+                if kit::toggle(ui, "window-frame", &label, there, there && *window_open).clicked() {
+                    *window_open = !*window_open;
+                }
+                kit::menu(ui, "plus", &say(cx.localize, ADD.message_id), |ui| {
+                    for (category, message) in &NEW {
+                        if ui.button(say(cx.localize, message.message_id)).clicked() {
+                            let name = free_name(&all, &say(cx.localize, message.message_id));
+                            *created = Some(name.clone());
+                            cx.actions.push(Action::Intent(
+                                Intent::new(SCHEDULE_CREATE)
+                                    .with("name", name)
+                                    .with("category", category.name()),
+                            ));
+                            ui.close();
+                        }
                     }
                 });
-            // A menu: a button per category would run out of the strip.
-            ui.menu_button(say(cx.localize, ADD.message_id), |ui| {
-                for (category, message) in &NEW {
-                    if ui.button(say(cx.localize, message.message_id)).clicked() {
-                        let name = free_name(&all, &say(cx.localize, message.message_id));
-                        self.created = Some(name.clone());
-                        cx.actions.push(Action::Intent(
-                            Intent::new(SCHEDULE_CREATE)
-                                .with("name", name)
-                                .with("category", category.name()),
-                        ));
-                        ui.close();
+            },
+            |ui| {
+                let count = i64::try_from(all.len()).unwrap_or(i64::MAX);
+                let count = [("count", arc_base::error::Value::Int(count))];
+                let text = cx.localize.message(COUNT.message_id, &count);
+                kit::line(ui, arc_ui::fonts::title(text.unwrap_or_default()));
+            },
+        );
+        let Some(id) = self.chosen else {
+            let title = say(cx.localize, NONE.message_id);
+            kit::empty(ui, &title, &say(cx.localize, NONE_HINT.message_id), None);
+            return;
+        };
+        egui::ScrollArea::vertical()
+            .id_salt("ab-schedules")
+            .auto_shrink([false, false])
+            .show(ui, |ui| {
+                ui.spacing_mut().item_spacing.y = 0.0;
+                for s in &all {
+                    let row = Row {
+                        label: &s.name,
+                        icon: Some("schedule"),
+                        selected: s.id == id,
+                        ..Row::default()
+                    };
+                    if kit::row(ui, &row, |_| {}).clicked() {
+                        self.chosen = Some(s.id);
+                        self.window_open = true;
                     }
                 }
             });
-        });
-        let Some(id) = self.chosen else {
-            return;
-        };
         // The table is in a window of its own, which can be dragged larger: the strip the panel
         // docks in is only a few rows high.
         if self.windowed != Some(id) {
             self.windowed = Some(id);
             self.window_open = true;
         }
-        ui.toggle_value(&mut self.window_open, say(cx.localize, TABLE.message_id));
         let Some(title) = all.iter().find(|s| s.id == id).map(|s| s.name.clone()) else {
             return;
         };
@@ -740,8 +776,15 @@ impl SchedulePanel {
         let units = shown.units;
         let table = shown.table.clone();
         ui.horizontal(|ui| {
-            ui.label(format!("{}: {totals}", say(localize, TOTAL.message_id)));
-            if ui.button(say(localize, SAVE_XLSX.message_id)).clicked() {
+            kit::muted(ui, format!("{}: {totals}", say(localize, TOTAL.message_id)));
+            if kit::action(
+                ui,
+                "export-data",
+                &say(localize, SAVE_XLSX.message_id),
+                true,
+            )
+            .clicked()
+            {
                 cx.actions.push(Action::Intent(
                     Intent::new(archbuilder_io::xlsx::SCHEDULE_EXPORT_XLSX)
                         .with("schedule", id.to_string()),

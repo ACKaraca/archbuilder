@@ -10,7 +10,7 @@
 use arc_app::application::{Application, TabId};
 use arc_base::math::Point3;
 use arc_doc::{Object, Snapshot};
-use arc_ui::ProductOverlay;
+use arc_ui::{OverlayColor, ProductOverlay};
 use archbuilder_model::spatial;
 use archbuilder_model::types::{self, level};
 use archbuilder_model::units::UnitSettings;
@@ -225,17 +225,31 @@ fn layer_lines(
 /// The height of the plan cut above a wall's base, in meters.
 const CUT: f64 = 1.0;
 
-/// The overlay probe of the shell: the labels of the active tab's levels.
+/// The overlay probe of the shell: the labels of the active tab's levels, each with a leader from
+/// the corner of the building at its height in a view that is not from above.
 #[must_use]
 pub fn overlays(app: &Application, tab: TabId, language: &str) -> Vec<ProductOverlay> {
-    app.tab(tab).map_or_else(
-        |_| Vec::new(),
-        |t| {
-            of_snapshot_in(
-                &t.document().snapshot(),
-                language,
-                crate::room_view::shared().view().as_ref(),
-            )
-        },
-    )
+    let Ok(tab) = app.tab(tab) else {
+        return Vec::new();
+    };
+    let view = crate::room_view::shared().view();
+    let mut out = of_snapshot_in(&tab.document().snapshot(), language, view.as_ref());
+    if view.is_none() {
+        let reach = archbuilder_model::pick::LEVEL_MARGIN;
+        let leaders: Vec<ProductOverlay> = out
+            .iter()
+            .filter_map(|label| match label {
+                ProductOverlay::Label { at, .. } => Some(
+                    ProductOverlay::Path {
+                        points: vec![Point3::new(at.x - reach, at.y - reach, at.z), *at],
+                        dashed: false,
+                    }
+                    .colored(OverlayColor::Datum),
+                ),
+                _ => None,
+            })
+            .collect();
+        out.extend(leaders);
+    }
+    out
 }

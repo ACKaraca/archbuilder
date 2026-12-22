@@ -109,37 +109,32 @@ fn start() -> Result<(), String> {
         recent,
     };
     let mut app = Application::new(product, config);
-    // The first document is named in the saved interface language, not the system's.
-    let language = match archbuilder::startup_language(
+    // Start-up reports are in the saved interface language, not the system's.
+    match archbuilder::startup_language(
         &mut app,
         &dir.join("settings.toml"),
         &mut localizer,
         &os_locales,
     ) {
-        Ok((language, set_aside)) => {
-            if let Some(problem) = set_aside {
-                report(&problem, &localizer);
-            }
-            language
-        }
-        Err(e) => {
-            report(&e, &localizer);
-            localizer.active().language.as_str().to_owned()
-        }
-    };
+        Ok((_, Some(problem))) | Err(problem) => report(&problem, &localizer),
+        Ok((_, None)) => {}
+    }
+    let mut problems = Vec::new();
     for file in std::env::args_os().skip(1).map(PathBuf::from) {
         // A file that cannot be opened is reported, in the window too, and the application still
         // starts.
         if let Err(e) = app.open(&file) {
             report(&e, &localizer);
-            if let Ok(mut lines) = notices.lock() {
-                lines.push(archbuilder::not_opened(&file, &e, &localizer));
-            }
+            problems.push((file, e));
         }
     }
-    if app.tabs().is_empty() {
-        // The new document starts with its project, named in the language of the interface.
-        app.new_document_in(&language).map_err(with)?;
+    // A document tells what did not open in its command line; without one the start screen shows,
+    // and a notification tells it.
+    if !app.tabs().is_empty()
+        && let Ok(mut lines) = notices.lock()
+    {
+        let line = |(file, e): (PathBuf, Error)| archbuilder::not_opened(&file, &e, &localizer);
+        lines.extend(problems.drain(..).map(line));
     }
     let gpu = Gpu::new(&GpuSettings::default()).map_err(with)?;
     let title = archbuilder::title(&localizer);
@@ -155,6 +150,7 @@ fn start() -> Result<(), String> {
             recent: recent_path,
         }),
         os_locales,
+        problems: problems.into_iter().map(|(_, e)| e).collect(),
         log_dir: Some(dir.join("logs")),
         instance: None,
         automation_dir: None,

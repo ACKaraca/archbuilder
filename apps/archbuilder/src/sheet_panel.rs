@@ -15,6 +15,7 @@ use archbuilder_commands::structure::OBJECT_SELECT;
 use archbuilder_io::sheet_items::default_position;
 use archbuilder_model::sheet::{self, ItemKind};
 
+use crate::properties::kit::{self, Row};
 use crate::sheet_edit::{Drag, hit};
 
 /// A message of the application.
@@ -60,6 +61,15 @@ const SHEET_SINGLE_LINE: Message = Message {
 };
 const SHEET_SCALE_BAR: Message = Message {
     message_id: "ab-sheet-add-scale-bar",
+};
+const ITEM_NORTH_ARROW: Message = Message {
+    message_id: "ab-sheet-item-north-arrow",
+};
+const ITEM_SCALE_BAR: Message = Message {
+    message_id: "ab-sheet-item-scale-bar",
+};
+const ITEM_SINGLE_LINE: Message = Message {
+    message_id: "ab-sheet-item-single-line",
 };
 const SHEET_REMOVE_ITEM: Message = Message {
     message_id: "ab-sheet-remove-item",
@@ -296,233 +306,290 @@ fn place_intent(
     intent
 }
 
+/// The row of what stands on a sheet.
+fn part<'a>(label: &'a str, icon: &'a str) -> Row<'a> {
+    Row {
+        label,
+        icon: Some(icon),
+        depth: 3,
+        tree_item: true,
+        ..Row::default()
+    }
+}
+
 impl SheetsBranch {
-    /// Draws the branch and, when a sheet is open, its window.
+    /// Draws the branch, narrowed to what matches `filter`, and, when a sheet is open, its window.
     #[allow(clippy::too_many_lines, reason = "one menu per kind of row")]
-    pub fn show(&mut self, ui: &mut Ui, cx: &mut PanelContext<'_>, snapshot: &Snapshot) {
-        let sheets = sheet::sheets(snapshot);
-        egui::CollapsingHeader::new(say(cx.localize, &SHEETS))
-            .default_open(true)
-            .show(ui, |ui| {
-                if ui.button(say(cx.localize, &SHEET_NEW)).clicked() {
-                    cx.actions.push(Action::Intent(
-                        Intent::new(commands::SHEET_CREATE).with("number", next_number(snapshot)),
-                    ));
-                }
-                ui.menu_button(say(cx.localize, &SHEET_NEW_MANY), |ui| {
-                    for count in [2, 5, 10] {
-                        if ui.button(count.to_string()).clicked() {
-                            cx.actions.push(Action::Intent(new_sheets(snapshot, count)));
-                            ui.close();
-                        }
+    pub fn show(
+        &mut self,
+        ui: &mut Ui,
+        cx: &mut PanelContext<'_>,
+        snapshot: &Snapshot,
+        filter: &str,
+    ) {
+        let sheets: Vec<_> = sheet::sheets(snapshot)
+            .into_iter()
+            .filter_map(|o| sheet::Sheet::from_values(&o.values).map(|p| (o, p.label())))
+            .filter(|(_, label)| arc_ui::matches_filter(label, filter, cx.language))
+            .collect();
+        let sets: Vec<_> = set_names(snapshot)
+            .into_iter()
+            .filter(|name| arc_ui::matches_filter(name, filter, cx.language))
+            .collect();
+        let forced = !filter.is_empty();
+        if forced && sheets.is_empty() && sets.is_empty() {
+            self.window(ui, snapshot, cx);
+            return;
+        }
+        let head = Row {
+            label: &say(cx.localize, &SHEETS),
+            note: &sheets.len().to_string(),
+            strong: true,
+            tree: true,
+            ..Row::default()
+        };
+        let mut make = None;
+        let (open, _) = kit::group(ui, "sheets", head, forced, |ui| {
+            if kit::tool(ui, "plus", &say(cx.localize, &SHEET_NEW), true).clicked() {
+                make =
+                    Some(Intent::new(commands::SHEET_CREATE).with("number", next_number(snapshot)));
+            }
+            kit::menu(ui, "more", &say(cx.localize, &SHEET_NEW_MANY), |ui| {
+                kit::muted(ui, say(cx.localize, &SHEET_NEW_MANY));
+                for count in [2, 5, 10] {
+                    if ui.button(count.to_string()).clicked() {
+                        make = Some(new_sheets(snapshot, count));
+                        ui.close();
                     }
-                });
-                if sheets.is_empty() {
-                    ui.weak(say(cx.localize, &SHEET_EMPTY));
                 }
-                for object in &sheets {
-                    let Some(paper) = sheet::Sheet::from_values(&object.values) else {
-                        continue;
-                    };
-                    let r = ui.selectable_label(
-                        self.shown.as_ref().is_some_and(|s| s.sheet == object.id),
-                        paper.label(),
-                    );
-                    if r.double_clicked() {
+            });
+        });
+        cx.actions.extend(make.map(Action::Intent));
+        if open {
+            if sheets.is_empty() && !forced {
+                kit::padded(ui, |ui| kit::muted(ui, say(cx.localize, &SHEET_EMPTY)));
+            }
+            for (object, label) in &sheets {
+                let row = Row {
+                    label,
+                    icon: Some("sheet"),
+                    depth: 1,
+                    tree: true,
+                    selected: self.shown.as_ref().is_some_and(|s| s.sheet == object.id),
+                    ..Row::default()
+                };
+                let placed_views = sheet::viewports(snapshot, object.id);
+                let placed_items = sheet::items(snapshot, object.id);
+                let salt = object.id.to_string();
+                let (inside, r) = if placed_views.is_empty() && placed_items.is_empty() {
+                    (false, kit::row(ui, &row, |_| {}))
+                } else {
+                    kit::branch(ui, &salt, row, forced)
+                };
+                if r.double_clicked() {
+                    self.shown = Some(Shown::new(object.id));
+                }
+                r.context_menu(|ui| {
+                    if ui.button(say(cx.localize, &SHEET_SHOW)).clicked() {
                         self.shown = Some(Shown::new(object.id));
+                        ui.close();
                     }
-                    r.context_menu(|ui| {
-                        if ui.button(say(cx.localize, &SHEET_SHOW)).clicked() {
-                            self.shown = Some(Shown::new(object.id));
-                            ui.close();
+                    if ui.button(say(cx.localize, &SHEET_PUBLISH)).clicked() {
+                        cx.actions.push(Action::Intent(
+                            Intent::new(archbuilder_io::publish::PUBLISH_PDF)
+                                .with("sheets", arc_ui::object_list(&[object.id])),
+                        ));
+                        ui.close();
+                    }
+                    if ui.button(say(cx.localize, &SHEET_SVG)).clicked() {
+                        cx.actions.push(Action::Intent(
+                            Intent::new(archbuilder_io::publish::EXPORT_SVG)
+                                .with("sheet", object.id.to_string()),
+                        ));
+                        ui.close();
+                    }
+                    ui.menu_button(say(cx.localize, &SHEET_PLACE_SCHEDULE), |ui| {
+                        let schedules = archbuilder_model::schedule::all(snapshot);
+                        if schedules.is_empty() {
+                            ui.weak(say(cx.localize, &SHEET_NO_SCHEDULES));
                         }
-                        if ui.button(say(cx.localize, &SHEET_PUBLISH)).clicked() {
-                            cx.actions.push(Action::Intent(
-                                Intent::new(archbuilder_io::publish::PUBLISH_PDF)
-                                    .with("sheets", arc_ui::object_list(&[object.id])),
-                            ));
-                            ui.close();
-                        }
-                        if ui.button(say(cx.localize, &SHEET_SVG)).clicked() {
-                            cx.actions.push(Action::Intent(
-                                Intent::new(archbuilder_io::publish::EXPORT_SVG)
-                                    .with("sheet", object.id.to_string()),
-                            ));
-                            ui.close();
-                        }
-                        ui.menu_button(say(cx.localize, &SHEET_PLACE_SCHEDULE), |ui| {
-                            let schedules = archbuilder_model::schedule::all(snapshot);
-                            if schedules.is_empty() {
-                                ui.weak(say(cx.localize, &SHEET_NO_SCHEDULES));
-                            }
-                            for schedule in schedules {
-                                if ui.button(&schedule.name).clicked() {
-                                    cx.actions.push(Action::Intent(place_intent(
-                                        snapshot,
-                                        object.id,
-                                        ItemKind::Schedule,
-                                        Some(schedule.id),
-                                        None,
-                                    )));
-                                    ui.close();
-                                }
-                            }
-                        });
-                        if ui.button(say(cx.localize, &SHEET_NORTH_ARROW)).clicked() {
-                            cx.actions.push(Action::Intent(place_intent(
-                                snapshot,
-                                object.id,
-                                ItemKind::NorthArrow,
-                                None,
-                                None,
-                            )));
-                            ui.close();
-                        }
-                        if ui.button(say(cx.localize, &SHEET_SINGLE_LINE)).clicked() {
-                            cx.actions.push(Action::Intent(place_intent(
-                                snapshot,
-                                object.id,
-                                ItemKind::SingleLine,
-                                None,
-                                None,
-                            )));
-                            ui.close();
-                        }
-                        ui.menu_button(say(cx.localize, &SHEET_SCALE_BAR), |ui| {
-                            for placed in sheet::viewports(snapshot, object.id) {
-                                let label = format!(
-                                    "{}  {}",
-                                    placed.detail,
-                                    viewport_title(snapshot, &placed)
-                                );
-                                if ui.button(label).clicked() {
-                                    cx.actions.push(Action::Intent(place_intent(
-                                        snapshot,
-                                        object.id,
-                                        ItemKind::ScaleBar,
-                                        None,
-                                        Some(placed.object.id),
-                                    )));
-                                    ui.close();
-                                }
-                            }
-                        });
-                        if ui.button(say(cx.localize, &SHEET_PUBLISH_DXF)).clicked() {
-                            cx.actions.push(Action::Intent(
-                                Intent::new(archbuilder_io::publish_dxf::PUBLISH_DXF)
-                                    .with("sheet", object.id.to_string()),
-                            ));
-                            ui.close();
-                        }
-                        ui.menu_button(say(cx.localize, &SHEET_SETS), |ui| {
-                            let names = set_names(snapshot);
-                            for name in &names {
-                                let inside = sheet::set_of(snapshot, name)
-                                    .is_some_and(|(_, m)| m.contains(&object.id));
-                                if ui.selectable_label(inside, name).clicked() {
-                                    cx.actions.push(Action::Intent(toggle_in_set(
-                                        snapshot, name, object.id,
-                                    )));
-                                    ui.close();
-                                }
-                            }
-                            if ui.button(say(cx.localize, &SHEET_SET_NEW)).clicked() {
-                                let word = say(cx.localize, &SHEET_SET_NAME);
-                                let name = (1..)
-                                    .map(|n| format!("{word} {n}"))
-                                    .find(|n| sheet::set_of(snapshot, n).is_none())
-                                    .unwrap_or_default();
-                                cx.actions.push(Action::Intent(toggle_in_set(
-                                    snapshot, &name, object.id,
+                        for schedule in schedules {
+                            if ui.button(&schedule.name).clicked() {
+                                cx.actions.push(Action::Intent(place_intent(
+                                    snapshot,
+                                    object.id,
+                                    ItemKind::Schedule,
+                                    Some(schedule.id),
+                                    None,
                                 )));
                                 ui.close();
                             }
-                        });
-                        if ui.button(say(cx.localize, &SHEET_DELETE)).clicked() {
-                            cx.actions.push(Action::Intent(
-                                Intent::new(commands::SHEET_DELETE)
-                                    .with("sheet", object.id.to_string()),
-                            ));
+                        }
+                    });
+                    if ui.button(say(cx.localize, &SHEET_NORTH_ARROW)).clicked() {
+                        cx.actions.push(Action::Intent(place_intent(
+                            snapshot,
+                            object.id,
+                            ItemKind::NorthArrow,
+                            None,
+                            None,
+                        )));
+                        ui.close();
+                    }
+                    if ui.button(say(cx.localize, &SHEET_SINGLE_LINE)).clicked() {
+                        cx.actions.push(Action::Intent(place_intent(
+                            snapshot,
+                            object.id,
+                            ItemKind::SingleLine,
+                            None,
+                            None,
+                        )));
+                        ui.close();
+                    }
+                    ui.menu_button(say(cx.localize, &SHEET_SCALE_BAR), |ui| {
+                        for placed in sheet::viewports(snapshot, object.id) {
+                            let label =
+                                format!("{}  {}", placed.detail, viewport_title(snapshot, &placed));
+                            if ui.button(label).clicked() {
+                                cx.actions.push(Action::Intent(place_intent(
+                                    snapshot,
+                                    object.id,
+                                    ItemKind::ScaleBar,
+                                    None,
+                                    Some(placed.object.id),
+                                )));
+                                ui.close();
+                            }
+                        }
+                    });
+                    if ui.button(say(cx.localize, &SHEET_PUBLISH_DXF)).clicked() {
+                        cx.actions.push(Action::Intent(
+                            Intent::new(archbuilder_io::publish_dxf::PUBLISH_DXF)
+                                .with("sheet", object.id.to_string()),
+                        ));
+                        ui.close();
+                    }
+                    ui.menu_button(say(cx.localize, &SHEET_SETS), |ui| {
+                        let names = set_names(snapshot);
+                        for name in &names {
+                            let inside = sheet::set_of(snapshot, name)
+                                .is_some_and(|(_, m)| m.contains(&object.id));
+                            if ui.selectable_label(inside, name).clicked() {
+                                cx.actions
+                                    .push(Action::Intent(toggle_in_set(snapshot, name, object.id)));
+                                ui.close();
+                            }
+                        }
+                        if ui.button(say(cx.localize, &SHEET_SET_NEW)).clicked() {
+                            let word = say(cx.localize, &SHEET_SET_NAME);
+                            let name = (1..)
+                                .map(|n| format!("{word} {n}"))
+                                .find(|n| sheet::set_of(snapshot, n).is_none())
+                                .unwrap_or_default();
+                            cx.actions
+                                .push(Action::Intent(toggle_in_set(snapshot, &name, object.id)));
                             ui.close();
                         }
                     });
-                    for placed in sheet::viewports(snapshot, object.id) {
-                        let title = viewport_title(snapshot, &placed);
-                        let row = ui.label(format!("    {}  {title}", placed.detail));
-                        row.context_menu(|ui| {
-                            ui.menu_button(say(cx.localize, &SHEET_ALIGN), |ui| {
-                                let others = aligns_with(snapshot, placed.object.id);
-                                if others.is_empty() {
-                                    ui.weak(say(cx.localize, &SHEET_ALIGN_NONE));
-                                }
-                                for (with, label) in others {
-                                    if ui.button(label).clicked() {
-                                        cx.actions.push(Action::Intent(
-                                            Intent::new(commands::SHEET_ALIGN_VIEW)
-                                                .with("viewport", placed.object.id.to_string())
-                                                .with("with", with.to_string()),
-                                        ));
-                                        ui.close();
-                                    }
-                                }
-                            });
-                            if ui.button(say(cx.localize, &SHEET_REMOVE_VIEW)).clicked() {
-                                cx.actions.push(Action::Intent(
-                                    Intent::new(commands::SHEET_REMOVE_VIEW)
-                                        .with("viewport", placed.object.id.to_string()),
-                                ));
-                                ui.close();
-                            }
-                        });
+                    if ui.button(say(cx.localize, &SHEET_DELETE)).clicked() {
+                        cx.actions.push(Action::Intent(
+                            Intent::new(commands::SHEET_DELETE)
+                                .with("sheet", object.id.to_string()),
+                        ));
+                        ui.close();
                     }
-                    for (record, item) in sheet::items(snapshot, object.id) {
-                        let name = match item.kind {
-                            ItemKind::Schedule => item
-                                .schedule
-                                .and_then(|s| archbuilder_model::spatial::get(snapshot, s))
-                                .and_then(|s| {
-                                    archbuilder_model::types::text(&s.values, 0).map(str::to_owned)
-                                })
-                                .unwrap_or_default(),
-                            ItemKind::NorthArrow => say(cx.localize, &SHEET_NORTH_ARROW),
-                            ItemKind::ScaleBar => say(cx.localize, &SHEET_SCALE_BAR),
-                            ItemKind::SingleLine => say(cx.localize, &SHEET_SINGLE_LINE),
-                        };
-                        let row = ui.label(format!("    · {name}"));
-                        row.context_menu(|ui| {
-                            if ui.button(say(cx.localize, &SHEET_REMOVE_ITEM)).clicked() {
-                                cx.actions.push(Action::Intent(
-                                    Intent::new(commands::SHEET_REMOVE_ITEM)
-                                        .with("item", record.id.to_string()),
-                                ));
-                                ui.close();
-                            }
-                        });
-                    }
+                });
+                if !inside {
+                    continue;
                 }
-                for name in set_names(snapshot) {
-                    let count = sheet::set_of(snapshot, &name).map_or(0, |(_, m)| m.len());
-                    let row = ui.label(format!(
-                        "{}: {name} ({count})",
-                        say(cx.localize, &SHEET_SETS)
-                    ));
+                for placed in placed_views {
+                    let label = format!("{}  {}", placed.detail, viewport_title(snapshot, &placed));
+                    let row = kit::row(ui, &part(&label, "plan-view"), |_| {});
                     row.context_menu(|ui| {
-                        if ui.button(say(cx.localize, &SHEET_SET_PUBLISH)).clicked() {
+                        ui.menu_button(say(cx.localize, &SHEET_ALIGN), |ui| {
+                            let others = aligns_with(snapshot, placed.object.id);
+                            if others.is_empty() {
+                                ui.weak(say(cx.localize, &SHEET_ALIGN_NONE));
+                            }
+                            for (with, label) in others {
+                                if ui.button(label).clicked() {
+                                    cx.actions.push(Action::Intent(
+                                        Intent::new(commands::SHEET_ALIGN_VIEW)
+                                            .with("viewport", placed.object.id.to_string())
+                                            .with("with", with.to_string()),
+                                    ));
+                                    ui.close();
+                                }
+                            }
+                        });
+                        if ui.button(say(cx.localize, &SHEET_REMOVE_VIEW)).clicked() {
                             cx.actions.push(Action::Intent(
-                                Intent::new(archbuilder_io::publish::PUBLISH_PDF)
-                                    .with("set", name.clone()),
-                            ));
-                            ui.close();
-                        }
-                        if ui.button(say(cx.localize, &SHEET_SET_DELETE)).clicked() {
-                            cx.actions.push(Action::Intent(
-                                Intent::new(commands::SHEET_SET_DELETE).with("name", name.clone()),
+                                Intent::new(commands::SHEET_REMOVE_VIEW)
+                                    .with("viewport", placed.object.id.to_string()),
                             ));
                             ui.close();
                         }
                     });
                 }
-            });
+                for (record, item) in placed_items {
+                    let name = match item.kind {
+                        ItemKind::Schedule => item
+                            .schedule
+                            .and_then(|s| archbuilder_model::spatial::get(snapshot, s))
+                            .and_then(|s| {
+                                archbuilder_model::types::text(&s.values, 0).map(str::to_owned)
+                            })
+                            .unwrap_or_default(),
+                        ItemKind::NorthArrow => say(cx.localize, &ITEM_NORTH_ARROW),
+                        ItemKind::ScaleBar => say(cx.localize, &ITEM_SCALE_BAR),
+                        ItemKind::SingleLine => say(cx.localize, &ITEM_SINGLE_LINE),
+                    };
+                    let icon = match item.kind {
+                        ItemKind::Schedule => "schedule",
+                        ItemKind::NorthArrow => "recenter",
+                        ItemKind::ScaleBar => "units",
+                        ItemKind::SingleLine => "circuit",
+                    };
+                    let row = kit::row(ui, &part(&name, icon), |_| {});
+                    row.context_menu(|ui| {
+                        if ui.button(say(cx.localize, &SHEET_REMOVE_ITEM)).clicked() {
+                            cx.actions.push(Action::Intent(
+                                Intent::new(commands::SHEET_REMOVE_ITEM)
+                                    .with("item", record.id.to_string()),
+                            ));
+                            ui.close();
+                        }
+                    });
+                }
+            }
+            for name in sets {
+                let count = sheet::set_of(snapshot, &name).map_or(0, |(_, m)| m.len());
+                let row = Row {
+                    label: &format!("{}: {name}", say(cx.localize, &SHEET_SETS)),
+                    note: &count.to_string(),
+                    icon: Some("set"),
+                    depth: 1,
+                    tree: true,
+                    ..Row::default()
+                };
+                let row = kit::row(ui, &row, |_| {});
+                row.context_menu(|ui| {
+                    if ui.button(say(cx.localize, &SHEET_SET_PUBLISH)).clicked() {
+                        cx.actions.push(Action::Intent(
+                            Intent::new(archbuilder_io::publish::PUBLISH_PDF)
+                                .with("set", name.clone()),
+                        ));
+                        ui.close();
+                    }
+                    if ui.button(say(cx.localize, &SHEET_SET_DELETE)).clicked() {
+                        cx.actions.push(Action::Intent(
+                            Intent::new(commands::SHEET_SET_DELETE).with("name", name.clone()),
+                        ));
+                        ui.close();
+                    }
+                });
+            }
+        }
         self.window(ui, snapshot, cx);
     }
 
@@ -589,6 +656,7 @@ impl SheetsBranch {
                 let sheet =
                     egui::Rect::from_min_size(rect.min + zoom.pan, page * fit * zoom.factor);
                 let painter = ui.painter_at(rect);
+                painter.rect_filled(rect, 0.0, cx.colors.viewport);
                 painter.rect_filled(sheet, 0.0, Color32::WHITE);
                 #[expect(clippy::cast_possible_truncation, reason = "screen points")]
                 let point = |p: &[f64; 2]| {
@@ -641,9 +709,11 @@ impl SheetsBranch {
                         StrokeKind::Outside,
                     );
                 };
-                let blue = Color32::from_rgb(40, 110, 220);
+                // The paper is light in every theme, so its marks take the color of the light one.
+                let paper = arc_ui::ThemeId::Light.theme();
+                let mark = paper.colors.viewport_selection;
                 for h in data.handles.iter().filter(|h| selected.contains(&h.id)) {
-                    outline(h.rect, blue, 1.0);
+                    outline(h.rect, mark, paper.metrics.stroke);
                 }
                 let pointer = response.interact_pointer_pos().map(millimeters);
                 let page = [data.width, data.height];
@@ -662,7 +732,7 @@ impl SheetsBranch {
                     zoom.pan += response.drag_delta();
                 }
                 if let Some((d, at)) = drag.as_ref().zip(pointer) {
-                    outline(d.outline(at), blue, 2.0);
+                    outline(d.outline(at), mark, paper.metrics.focus_stroke);
                 }
                 if response.drag_stopped()
                     && let Some(d) = drag.take()
@@ -733,7 +803,7 @@ fn fill(painter: &egui::Painter, points: &[Pos2], color: Color32) {
 ///
 /// shortcut: a loop with more than 1000 vertices is cut as a fan, which is right only for a convex
 /// one; a self-crossing loop gets some triangles wrong. Upgrade with `arc_geom::triangulate`.
-fn ear_clip(polygon: &[[f64; 2]]) -> Vec<[usize; 3]> {
+pub(crate) fn ear_clip(polygon: &[[f64; 2]]) -> Vec<[usize; 3]> {
     let n = polygon.len();
     if n < 3 {
         return Vec::new();

@@ -1323,6 +1323,8 @@ pub fn config(seed: u64) -> Result<ShellConfig> {
         initial_view: Some(InitialView {
             toward_camera: [1.0, -1.4, 0.9],
         }),
+        start_title: Some(TITLE.message_id.into()),
+        start_items: chrome::start_items(),
         toolbar: Vec::new(),
         command_tabs: chrome::command_tabs(),
         quick_access: chrome::quick_access(),

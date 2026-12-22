@@ -18,7 +18,7 @@ use crate::wall::Wall;
 /// Half the width and depth of the level outline, in meters (the viewport draws it).
 pub const LEVEL_HALF: [f64; 2] = [12.0, 8.0];
 /// How far the level plane reaches past the walls of a model, in meters.
-const LEVEL_MARGIN: f64 = 2.0;
+pub const LEVEL_MARGIN: f64 = 2.0;
 
 /// The rectangle (lowest, highest corner) of the level planes: the plan extent of the walls plus a
 /// margin, so a 3D view that frames the scene frames the model; [`LEVEL_HALF`] around the origin

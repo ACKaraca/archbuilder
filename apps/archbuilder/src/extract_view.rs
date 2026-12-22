@@ -30,8 +30,9 @@ use archbuilder_model::plan;
 use archbuilder_model::spatial;
 use archbuilder_model::types::{PLAN_VIEW, STOREY};
 
-/// Pixels per millimeter of lineweight: a cut line of 0.5 mm is three pixels wide.
-const PX_PER_MM: f32 = 6.0;
+/// Pixels per millimeter of lineweight on the screen: a cut line of 0.5 mm is about two pixels
+/// wide, so the lines behind the cut, at one pixel, stay clearly lighter. Sheets do not use it.
+pub(crate) const PX_PER_MM: f32 = 3.6;
 /// The length of a dash and of its gap on the sheet, in meters.
 const DASH: [f64; 2] = [0.003, 0.0015];
 /// The most dashes one stroke is cut into.
@@ -165,29 +166,49 @@ fn dashed(p: &Primitive, scale: f64) -> Primitive {
     }
 }
 
-fn collect(into: &mut Vec<Primitive>, result: &ViewResult, scale: f64) {
+/// Adds the primitives of `result` to `into`, and the color tints of rooms to `tints`.
+fn collect(into: &mut Vec<Primitive>, tints: &mut Vec<Primitive>, result: &ViewResult, scale: f64) {
     for (p, link) in result.list.primitives.iter().zip(&result.links) {
         let mut p = if link.class == VisibilityClass::Overhead {
             dashed(p, scale)
         } else {
             p.clone()
         };
+        let mut tint = false;
         if !matches!(p.shape, Shape::Stroke { .. })
             && let Some(color) = &mut p.color
         {
-            color.value.rgba = over_background(color.value.rgba);
+            let c = color.value.rgba;
+            tint = c.a < 1.0 && !is_gray(c);
+            color.value.rgba = over_background(c);
         }
-        into.push(p);
+        if tint {
+            tints.push(p);
+        } else {
+            into.push(p);
+        }
     }
 }
 
-/// The viewport's background, linear.
-const BACKGROUND: [f32; 3] = [0.023, 0.026, 0.031];
+/// The background of the dark viewport, linear. Drawings are made for it; on a light one the
+/// renderer turns their lightness over.
+const BACKGROUND: [f32; 3] = [0.016, 0.020, 0.024];
+
+fn is_gray(c: arc_base::Color) -> bool {
+    c.r.max(c.g).max(c.b) - c.r.min(c.g).min(c.b) < 0.15
+}
 
 /// A translucent fill as the opaque color it has over the background: the viewport draws faces
 /// opaque and would leave the alpha in the image, which then shows much too light.
 fn over_background(c: arc_base::Color) -> arc_base::Color {
-    let mix = |v: f32, b: f32| v * c.a + b * (1.0 - c.a);
+    // The gray tints of floors and shadows are made for paper; on the screen half of them is enough
+    // to set a floor off, and the lines on it keep their contrast.
+    let a = if is_gray(c) && c.a < 1.0 {
+        c.a * 0.5
+    } else {
+        c.a
+    };
+    let mix = |v: f32, b: f32| v * a + b * (1.0 - a);
     let [r, g, b] = BACKGROUND;
     arc_base::Color::new(mix(c.r, r), mix(c.g, g), mix(c.b, b), 1.0)
 }
@@ -246,10 +267,13 @@ pub fn extract_view(snapshot: &Snapshot, object: &Object, cancel: &Cancel) -> Re
             Extraction::default()
         });
     }
-    let mut primitives = Vec::new();
+    // Fills are opaque and lie in one plane, where the first one drawn stays: the color of a room
+    // comes before the tint of the floor under it.
+    let (mut rest, mut primitives) = (Vec::new(), Vec::new());
     for result in &held {
-        collect(&mut primitives, result, built.scale);
+        collect(&mut rest, &mut primitives, result, built.scale);
     }
+    primitives.append(&mut rest);
     let options = DraftOptions {
         lineweight_px_per_mm: PX_PER_MM,
         ..DraftOptions::default()
