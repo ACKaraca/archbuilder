@@ -272,7 +272,7 @@ fn solids(snapshot: &Snapshot, storey: ObjectId) -> Vec<Area> {
         .map(|s| s.outline());
     components
         .chain(stairs)
-        .filter_map(|points| Rect::of(points.into_iter()))
+        .filter_map(|points| Rect::of(points))
         .map(|r| [r.x0, r.y0, r.x1, r.y1])
         .collect()
 }
@@ -369,7 +369,7 @@ fn inner_dimensions(
     let stairs: Vec<[f64; 2]> = spatial::children(snapshot, types::STAIR, storey)
         .into_iter()
         .filter_map(|o| Placed::of(snapshot, &o))
-        .filter_map(|s| Rect::of(s.outline().into_iter()))
+        .filter_map(|s| Rect::of(s.outline()))
         .map(|r| r.middle())
         .collect();
     let entries = room::of_storey(snapshot, storey);
