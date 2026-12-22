@@ -1,0 +1,286 @@
+//! The site and the drawings of a building that stands: made once, nothing over a building.
+
+#![allow(clippy::unwrap_used, clippy::panic, reason = "test code")]
+
+use std::collections::BTreeSet;
+use std::sync::Arc;
+
+use arc_base::{Cancel, ObjectId};
+use arc_command::{Invocation, Invoker, Permission, Registry, Session, Surface};
+use arc_doc::graph::Evaluators;
+use arc_doc::{Document, DocumentConfig, Snapshot};
+use archbuilder_assist::complete::{Finish, Part, Scene, complete};
+use archbuilder_assist::run::{RunOptions, run};
+use archbuilder_assist::{Brief, BuildingType, Rules, Target, emit, plan};
+use archbuilder_model::annotation::{self, Kind};
+use archbuilder_model::family::loaded::Component;
+use archbuilder_model::sheet::{self, Viewport};
+use archbuilder_model::wall::Wall;
+use archbuilder_model::{drawing, spatial, topo, types, view};
+use serde_json::{Value, json};
+
+const PARTS: [Part; 2] = [Part::Site, Part::Drawings];
+
+struct Env {
+    document: Document,
+    session: Session,
+    registry: Registry,
+}
+
+impl Env {
+    fn new() -> Self {
+        let document = Document::open(
+            Snapshot::empty(Arc::new(archbuilder_commands::types().unwrap())),
+            Arc::new(Evaluators::new()),
+            DocumentConfig {
+                workers: 0,
+                ..DocumentConfig::default()
+            },
+        )
+        .unwrap();
+        archbuilder_commands::install(&document);
+        Self {
+            document,
+            session: Session::new(Surface::Automation, [Permission::Read, Permission::Edit]),
+            registry: archbuilder_commands::registry().unwrap(),
+        }
+    }
+
+    fn command(&self, command: &str, params: Value) -> Value {
+        let invocation = Invocation {
+            seed: 7,
+            ..Invocation::new(command, params)
+        };
+        Invoker::new(&self.registry)
+            .invoke(&self.document, &self.session, invocation)
+            .unwrap()
+            .value
+    }
+
+    /// Adds the parts and fails on a step that was skipped.
+    fn finish(&self, site: Option<[f64; 2]>) {
+        let rules = Rules::named("default").unwrap();
+        let snapshot = self.document.snapshot();
+        let buildings: Vec<ObjectId> = spatial::buildings(&snapshot).iter().map(|b| b.id).collect();
+        let mut options = RunOptions::new(3, "complete");
+        options.finish = Some(Finish {
+            parts: &PARTS,
+            rules: &rules,
+            turkish: false,
+            site,
+            buildings: Some(&buildings),
+        });
+        let report = run(&self.registry, &self.document, &self.session, &[], &options).unwrap();
+        assert!(report.skipped.is_empty(), "{:?}", report.skipped);
+    }
+
+    /// The steps each part would still add.
+    fn lacking(&self) -> Vec<String> {
+        let rules = Rules::named("default").unwrap();
+        let snapshot = self.document.snapshot();
+        PARTS
+            .iter()
+            .flat_map(|part| {
+                let scene = Scene {
+                    snapshot: &snapshot,
+                    buildings: &[],
+                    rules: &rules,
+                    turkish: false,
+                    site: None,
+                };
+                complete(*part, &scene).unwrap().steps
+            })
+            .map(|s| format!("{} {}", s.command, s.params))
+            .collect()
+    }
+
+    fn generate(building_type: BuildingType, change: impl FnOnce(&mut Brief)) -> Self {
+        let env = Self::new();
+        let mut brief = Brief {
+            building_type,
+            ..Brief::default()
+        };
+        change(&mut brief);
+        let steps = emit::steps(&plan(&brief).unwrap(), &Target::NewProject);
+        let options = RunOptions::new(1, "generate");
+        run(&env.registry, &env.document, &env.session, &steps, &options).unwrap();
+        env
+    }
+
+    fn count(&self, key: &str) -> usize {
+        spatial::objects(&self.document.snapshot(), key).len()
+    }
+
+    /// What every completed project keeps.
+    fn check(&self) {
+        let snapshot = self.document.snapshot();
+        let buildings: Vec<[f64; 4]> = spatial::buildings(&snapshot)
+            .iter()
+            .map(|b| {
+                let corners = spatial::storeys(&snapshot, b.id)
+                    .iter()
+                    .flat_map(|s| spatial::walls(&snapshot, s.storey.id))
+                    .filter_map(|w| Wall::of(&snapshot, &w))
+                    .flat_map(|w| w.plain_footprint())
+                    .collect::<Vec<_>>();
+                box_of(&corners)
+            })
+            .collect();
+        let plot: Vec<[f64; 2]> = spatial::objects(&snapshot, types::PROPERTY_LINE)
+            .iter()
+            .flat_map(|o| topo::line_points(&o.values).unwrap())
+            .collect();
+        let plot = box_of(&plot);
+        // Outdoor bays and trees: on the plot and over no building.
+        for object in spatial::objects(&snapshot, types::COMPONENT) {
+            let c = Component::of(&object).unwrap();
+            let [x, y] = c.origin;
+            if buildings
+                .iter()
+                .any(|b| x > b[0] && x < b[2] && y > b[1] && y < b[3])
+            {
+                continue;
+            }
+            assert!(
+                x >= plot[0] - 0.01 && x <= plot[2] + 0.01,
+                "{x} outside {plot:?}"
+            );
+            assert!(
+                y >= plot[1] - 0.01 && y <= plot[3] + 0.01,
+                "{y} outside {plot:?}"
+            );
+        }
+        let mut shown = BTreeSet::new();
+        for s in sheet::sheets(&snapshot) {
+            let on = sheet::viewports(&snapshot, s.id);
+            for placed in &on {
+                let viewport: &Viewport = &placed.viewport;
+                assert!(shown.insert(viewport.view), "a view on two sheets");
+            }
+            assert!(
+                !on.is_empty() || !sheet::items(&snapshot, s.id).is_empty(),
+                "an empty sheet"
+            );
+        }
+        let mut names = BTreeSet::new();
+        for v in view::all(&snapshot) {
+            let name = types::text(&v.values, 0).unwrap().to_owned();
+            assert!(names.insert((v.header.owner, name)), "a view twice");
+        }
+        assert!(self.lacking().is_empty(), "{:#?}", self.lacking());
+    }
+
+    fn view_named(&self, name: &str) -> Arc<arc_doc::Object> {
+        view::all(&self.document.snapshot())
+            .into_iter()
+            .find(|v| types::text(&v.values, 0) == Some(name))
+            .unwrap()
+    }
+
+    fn width_of(&self, view: &Arc<arc_doc::Object>) -> f64 {
+        let drawing = drawing::view_drawing(&self.document.snapshot(), view, &Cancel::new());
+        let (low, high) = drawing.unwrap().bounds().unwrap();
+        high[0] - low[0]
+    }
+}
+
+fn box_of(points: &[[f64; 2]]) -> [f64; 4] {
+    let mut out = [f64::MAX, f64::MAX, f64::MIN, f64::MIN];
+    for [x, y] in points {
+        out = [
+            out[0].min(*x),
+            out[1].min(*y),
+            out[2].max(*x),
+            out[3].max(*y),
+        ];
+    }
+    out
+}
+
+#[test]
+fn a_drawn_two_room_building_gets_a_site_and_drawings_once() {
+    let env = Env::new();
+    env.command("archbuilder.project.new", json!({}));
+    let wall = |start: [f64; 2], end: [f64; 2]| {
+        let made = env.command(
+            "archbuilder.wall.create",
+            json!({"start": start, "end": end, "thickness": 0.2, "height": 3.0}),
+        );
+        made["wall"].as_str().unwrap().to_owned()
+    };
+    let south = wall([0.0, 0.0], [9.0, 0.0]);
+    wall([9.0, 0.0], [9.0, 6.0]);
+    wall([9.0, 6.0], [0.0, 6.0]);
+    wall([0.0, 6.0], [0.0, 0.0]);
+    wall([5.0, 0.0], [5.0, 6.0]);
+    env.command(
+        "archbuilder.door.place",
+        json!({"wall": south, "distance": 2.0}),
+    );
+    for (x, name) in [(2.0, "Living room"), (7.0, "Bedroom")] {
+        env.command(
+            "archbuilder.room.place",
+            json!({"points": [[x, 3.0]], "name": name}),
+        );
+    }
+    env.finish(None);
+    env.check();
+    assert_eq!(env.count(types::PROPERTY_LINE), 1);
+    assert_eq!(env.count(types::TERRAIN), 1);
+    assert_eq!(env.count(types::PAD), 1);
+    // Two widths and one depth: the two rooms have the same pair of walls along the depth.
+    let inner = view::all(&env.document.snapshot())
+        .iter()
+        .flat_map(|v| annotation::of_view(&env.document.snapshot(), v.id))
+        .filter(|a| {
+            a.annotation.kind == Kind::Dimension
+                && a.annotation
+                    .anchors
+                    .iter()
+                    .all(|p| format!("{:?}", p.role).starts_with("Face"))
+        })
+        .count();
+    assert_eq!(inner, 3);
+}
+
+#[test]
+fn a_house_keeps_the_given_site_size() {
+    for site in [None, Some([22.0, 34.0])] {
+        let env = Env::generate(BuildingType::House, |_| {});
+        env.finish(site);
+        env.check();
+        if let Some([width, depth]) = site {
+            let snapshot = env.document.snapshot();
+            let line = &spatial::objects(&snapshot, types::PROPERTY_LINE)[0];
+            let [x0, y0, x1, y1] = box_of(&topo::line_points(&line.values).unwrap());
+            assert!((x1 - x0 - width).abs() < 0.01 && (y1 - y0 - depth).abs() < 0.01);
+        }
+    }
+}
+
+#[test]
+fn an_office_and_an_apartment_block_get_their_parking() {
+    for kind in [BuildingType::Office, BuildingType::Apartment] {
+        let env = Env::generate(kind, |b| b.storeys = Some(2));
+        env.finish(None);
+        env.check();
+        assert!(env.count(types::COMPONENT) > 5, "{kind:?}");
+    }
+}
+
+#[test]
+fn every_kind_of_an_estate_is_drawn_and_a_plan_shows_its_own_block() {
+    let env = Env::generate(BuildingType::Estate, |b| {
+        b.buildings = Some(3);
+        b.storeys = Some(2);
+    });
+    env.finish(None);
+    env.check();
+    let site = env.view_named("Site plan");
+    let ground = env.view_named("Ground floor");
+    // The site plan is not marked on the plan it was made from.
+    let marks = annotation::drawing(&env.document.snapshot(), ground.id, '.');
+    assert!(marks.texts.iter().all(|t| !t.text.ends_with("A-1")));
+    // The other blocks, their elevators and the site are not on the plan of one block.
+    assert!(env.width_of(&ground) < env.width_of(&site) * 0.75);
+}
