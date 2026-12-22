@@ -592,3 +592,67 @@ fn blocks_with_shops_keep_the_rules() {
     };
     assert!(plan_with(&low, &Rules::named("tr").unwrap()).is_err());
 }
+
+#[test]
+fn a_room_list_is_kept_and_a_small_building_stays_small() {
+    use archbuilder_assist::check::rooms;
+    let brief: Brief = serde_json::from_value(serde_json::json!({
+        "building_type": "school", "storeys": 2, "only_these_rooms": true,
+        "rooms": [
+            { "use": "classroom", "count": 8, "area": 50 },
+            { "use": "office", "name": "Head's office", "area": 20 },
+            { "use": "multi_purpose", "name": "Cafeteria", "area": 60, "storey": "ground" }
+        ]
+    }))
+    .unwrap();
+    let rules = Rules::named("default").unwrap();
+    let list = rooms(&plan_with(&brief, &rules).unwrap());
+    let has = |start: &str| list.iter().any(|line| line.starts_with(start));
+    assert!(has("8 x Classroom:") && has("1 x Head's office:") && has("1 x Cafeteria:"));
+    for other in [
+        "Library",
+        "Teachers' room",
+        "Laboratory",
+        "Workshop",
+        "Store",
+    ] {
+        assert!(!list.iter().any(|line| line.contains(other)), "{list:?}");
+    }
+
+    for building_type in ["clinic", "office", "public"] {
+        let brief: Brief = serde_json::from_value(serde_json::json!({
+            "building_type": building_type, "storeys": 1, "gross_area": 150
+        }))
+        .unwrap();
+        let plan = plan_with(&brief, &rules).unwrap();
+        assert!(
+            plan.metrics.gross_area < 180.0,
+            "{building_type} {:?}",
+            rooms(&plan)
+        );
+    }
+}
+
+#[test]
+fn a_wish_takes_the_place_of_the_usual_room() {
+    let brief: Brief = serde_json::from_value(serde_json::json!({
+        "building_type": "school", "rooms": [
+            { "use": "library", "name": "Book room" },
+            { "use": "meeting", "name": "Head's Office" }
+        ]
+    }))
+    .unwrap();
+    let plan = plan_with(&brief, &Rules::named("default").unwrap()).unwrap();
+    let list = archbuilder_assist::check::rooms(&plan);
+    let lines = |name: &str| list.iter().filter(|line| line.contains(name)).count();
+    assert_eq!(
+        [
+            lines("1 x Book room:"),
+            lines("Library"),
+            lines("1 x Head's Office:"),
+            lines("Head's office")
+        ],
+        [1, 0, 1, 0],
+        "{list:?}"
+    );
+}

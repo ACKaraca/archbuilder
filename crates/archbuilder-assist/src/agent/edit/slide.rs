@@ -16,6 +16,8 @@ use crate::agent::tools::Toolbox;
 const KEEP: f64 = 0.5;
 /// The space between an opening and the next wall.
 const CLEAR: f64 = 0.1;
+/// The least width a window keeps when its wall gets shorter.
+const NARROWEST: f64 = 0.6;
 /// How deep the free floor at the foot and at the top of a stair is.
 const FOOT: f64 = 0.8;
 /// How the free floor beside a stair is called.
@@ -521,7 +523,7 @@ impl Toolbox<'_> {
                 placed.push((h.wall, at - half, at + half));
                 continue;
             }
-            let rooms = |p: P| -> Vec<Option<usize>> {
+            let rooms = |p: P, half: f64| -> Vec<Option<usize>> {
                 let reach = layout.wall(h.wall).map_or(0.2, |w| w.thickness) + 0.1;
                 [-half, half]
                     .iter()
@@ -529,7 +531,7 @@ impl Toolbox<'_> {
                     .map(|q| layout.regions.iter().position(|r| inside(&r.polygon, q)))
                     .collect()
             };
-            let same = |to: f64| {
+            let same = |to: f64, half: f64| {
                 let p = plus(h.at, n, to - at);
                 let free = placed
                     .iter()
@@ -547,20 +549,32 @@ impl Toolbox<'_> {
                     .all(|(w, low, high)| {
                         *w != h.wall || to + half + CLEAR < *low || to - half - CLEAR > *high
                     });
-                free && rooms(p) == rooms(h.at)
+                free && rooms(p, half) == rooms(h.at, half)
             };
             // The nearest place beyond the side, between the other doors of the wall.
-            let next = (0..80)
-                .map(|k| to + f64::from(k) * 0.05 * by.signum())
-                .find(|to| same(*to));
-            if let Some(to) = next {
+            let next = |half: f64| {
+                let to = to + by.signum() * (half - h.item.width / 2.0);
+                (0..80)
+                    .map(|k| to + f64::from(k) * 0.05 * by.signum())
+                    .find(|to| same(*to, half))
+            };
+            // A window without one gets narrower.
+            let less = (0..40)
+                .map(|k| h.item.width - f64::from(k) * 0.1)
+                .take_while(|w| *w >= NARROWEST && h.kind == "window")
+                .find_map(|w| Some((next(w / 2.0)?, w)));
+            if let Some((to, width)) = less.or_else(|| Some((next(half)?, h.item.width))) {
                 let wall = straight(layout, h.wall)?;
                 let step = (to - at) * dot(direction(wall), n);
                 self.set(&[h.id], "distance", json!(h.item.distance + step))?;
                 notes.push(format!("{} moved {} m", h.name, round((to - at).abs())));
-                placed.push((h.wall, to - half, to + half));
+                if width < h.item.width {
+                    self.narrow(h.id, width)?;
+                    notes.push(format!("{} is only {} m wide now", h.name, round(width)));
+                }
+                placed.push((h.wall, to - width / 2.0, to + width / 2.0));
             } else if h.kind != "window" {
-                let on = rooms(h.at);
+                let on = rooms(h.at, half);
                 let room = |k: usize| -> Option<ObjectId> {
                     Some(layout.regions[on[k]?].room.as_ref()?.id)
                 };

@@ -112,6 +112,7 @@ pub fn decode(answer: &Value) -> Result<Reply> {
             input: number(answer, "/usage/input_tokens")
                 .saturating_add(number(answer, "/usage/cache_read_input_tokens"))
                 .saturating_add(number(answer, "/usage/cache_creation_input_tokens")),
+            cached: number(answer, "/usage/cache_read_input_tokens"),
             output: number(answer, "/usage/output_tokens"),
         },
         raw: Value::Array(content.clone()),

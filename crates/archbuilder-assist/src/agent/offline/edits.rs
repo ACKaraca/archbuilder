@@ -636,15 +636,7 @@ impl Work<'_, '_> {
         let rooms = self.rooms(clause)?;
         let side = self.side(clause)?;
         let levels = self.storeys(clause)?;
-        let mut input = Map::new();
-        for measure in clause.measures.iter().filter(|m| m.is_length()) {
-            let key = match measure.dim {
-                Some(Dim::Height) => "height",
-                Some(Dim::Sill) => "sill",
-                _ => "width",
-            };
-            input.insert(key.to_owned(), json!(measure.value));
-        }
+        let mut input = sizes_of(clause);
         // "bahçeye kapı": a garden is outside.
         let outside = clause.has(Lex::Outside)
             || clause.has(Lex::Outward)
@@ -721,10 +713,21 @@ impl Work<'_, '_> {
         } else {
             levels
         };
+        // Each storey answers for itself: what was done comes first.
+        let several = levels.len() > 1;
+        let mut refused = Vec::new();
         for level in levels {
             input.insert("storey".into(), json!(level.id.to_string()));
-            self.call("edit_openings", Value::Object(input.clone()))?;
+            let at = self.lines.len();
+            let done = self.call("edit_openings", Value::Object(input.clone()))?;
+            if several && let Some(line) = self.lines.get_mut(at) {
+                *line = format!("{}: {line}", level.name);
+            }
+            if done.is_none() {
+                refused.extend(self.lines.drain(at..));
+            }
         }
+        self.lines.extend(refused);
         Ok(())
     }
 
@@ -1839,4 +1842,19 @@ pub(super) fn capital(text: &str, turkish: bool) -> Option<String> {
     };
     out.push_str(chars.as_str());
     Some(out)
+}
+
+/// The sizes of a window or door that a clause names.
+fn sizes_of(clause: &Clause) -> Map<String, Value> {
+    let lengths = clause.measures.iter().filter(|m| m.is_length());
+    lengths
+        .map(|measure| {
+            let key = match measure.dim {
+                Some(Dim::Height) => "height",
+                Some(Dim::Sill) => "sill",
+                _ => "width",
+            };
+            (key.to_owned(), json!(measure.value))
+        })
+        .collect()
 }

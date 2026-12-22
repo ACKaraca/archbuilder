@@ -102,14 +102,18 @@ impl ProviderConfig {
             base_url: base_url.to_owned(),
             model: model.to_owned(),
             key_env,
-            max_tokens: default_max_tokens(),
+            // What the model thinks counts too; a local runtime may hold no more than the default.
+            max_tokens: match kind {
+                Kind::Chat => default_max_tokens(),
+                Kind::Messages => 64_000,
+            },
             effort: None,
             stream: true,
         }
     }
 
     /// The settings of the environment: `ARCHBUILDER_ASSIST_PROVIDER` (`chat` or `messages`),
-    /// `_URL`, `_MODEL` and `_KEY_ENV`. `None` when no provider is named.
+    /// `_URL`, `_MODEL`, `_KEY_ENV` and `_EFFORT`. `None` when no provider is named.
     ///
     /// # Errors
     ///
@@ -133,6 +137,7 @@ impl ProviderConfig {
         if let Some(name) = read("ARCHBUILDER_ASSIST_KEY_ENV") {
             config.key_env = Some(name);
         }
+        config.effort = read("ARCHBUILDER_ASSIST_EFFORT");
         Ok(Some(config))
     }
 

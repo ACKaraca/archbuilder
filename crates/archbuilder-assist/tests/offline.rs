@@ -1619,3 +1619,18 @@ fn a_command_that_fails_is_told_without_its_code() {
     assert!(!done.answer.contains("[ab."), "{}", done.answer);
     assert!(!done.answer.contains(" the "), "{}", done.answer);
 }
+
+#[test]
+fn each_storey_answers_for_itself_and_what_was_done_comes_first() {
+    let done = Talk::new(house())
+        .say("kuzey cephesine 40 cm genişliğinde bir pencere ekle")
+        .expect("read");
+    let first = done.answer.split("\n\n").next().unwrap_or_default();
+    assert!(first.contains("kat: Eklendi"), "{}", done.answer);
+    let refused = done.answer.find("yapılamadı").unwrap_or(usize::MAX);
+    assert!(
+        done.answer.rfind("Eklendi").is_some_and(|at| at < refused),
+        "{}",
+        done.answer
+    );
+}

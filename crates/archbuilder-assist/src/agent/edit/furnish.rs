@@ -298,7 +298,7 @@ impl Toolbox<'_> {
             let use_ = uses::of_name(&room.name);
             let set = match use_ {
                 Some(use_) if alone || hit.iter().any(|(_, f)| *f) => {
-                    self.furnish(&layout, at, use_, before)?
+                    self.furnish(&layout, at, use_, before)?.filter(|n| *n > 0)
                 }
                 _ => None,
             };
@@ -330,15 +330,16 @@ impl Toolbox<'_> {
         let Some(clear) = clear_rect(region, u) else {
             return Ok(None);
         };
-        self.empty(region, before)?;
         let free: Vec<Rect> = door_space(layout, u, |_| true)
             .into_iter()
             .map(rect_of)
             .collect();
         let pieces = furniture::of_room(rect_of(clear), outer(layout, at, clear, u), free, use_);
+        // What stands there stays where nothing else would fit.
         if pieces.is_empty() {
             return Ok(Some(0));
         }
+        self.empty(region, before)?;
         let wanted: BTreeSet<&str> = pieces.iter().map(|p| p.family).collect();
         let loaded = self.act(
             "archbuilder.family.load_library",

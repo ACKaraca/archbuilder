@@ -230,7 +230,10 @@ fn messages_two_turns_streamed_then_whole() {
         ("Odalara bakıyorum.", "Odalara bakıyorum.")
     );
     assert_eq!(reply.stop, Stop::Tools);
-    assert_eq!((reply.usage.input, reply.usage.output), (120, 42));
+    assert_eq!(
+        (reply.usage.input, reply.usage.cached, reply.usage.output),
+        (120, 100, 42)
+    );
     assert_eq!(reply.calls.len(), 1);
     assert_eq!(reply.calls[0].input, json!({ "kind": "room" }));
     assert_eq!(reply.calls[0].malformed, None);
