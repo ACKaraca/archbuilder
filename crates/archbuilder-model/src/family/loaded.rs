@@ -429,9 +429,11 @@ pub fn evaluate_in(
     let variables = variable::evaluate(snapshot)?;
     let lookup = |name: &str| variable::lookup(&variables, name);
     // A nested use pins a family identifier and a version; the project holds the copy it loaded.
-    let loaded = families(snapshot);
+    // Read only when there is a nested use: this runs for every component of the project.
+    let loaded = std::cell::OnceCell::new();
     let children = |id: ObjectId, version: Version| -> Option<Arc<Definition>> {
         loaded
+            .get_or_init(|| families(snapshot))
             .iter()
             .find(|f| f.family == id && f.version == version)
             .and_then(|f| f.definition().ok())

@@ -1539,6 +1539,19 @@ impl Placed {
 /// Whether two plan outlines share an area of more than a square centimeter.
 #[must_use]
 pub fn outlines_overlap(a: &[[f64; 2]], b: &[[f64; 2]]) -> bool {
+    // Outlines apart along an axis share nothing, and most pairs of a building are.
+    let apart = |k: usize| {
+        let range = |o: &[[f64; 2]]| {
+            o.iter().fold((f64::INFINITY, f64::NEG_INFINITY), |r, p| {
+                (r.0.min(p[k]), r.1.max(p[k]))
+            })
+        };
+        let (ra, rb) = (range(a), range(b));
+        ra.1 < rb.0 || rb.1 < ra.0
+    };
+    if apart(0) || apart(1) {
+        return false;
+    }
     let (Ok(ra), Ok(rb)) = (region(a), region(b)) else {
         return false;
     };

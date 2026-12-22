@@ -1366,7 +1366,8 @@ pub fn table(snapshot: &Snapshot, schedule: &Schedule) -> Result<Table> {
         items.push((id, values));
     }
 
-    // Without a sort the rows follow the first column, so a mark list reads in order.
+    // Without a sort the rows follow the first two columns, so a mark list reads in order and
+    // the circuits of a panel by their slots.
     let mut order: Vec<(&str, bool)> = schedule
         .sort
         .iter()
@@ -1375,10 +1376,14 @@ pub fn table(snapshot: &Snapshot, schedule: &Schedule) -> Result<Table> {
                 .map_or((k.as_str(), false), |k| (k, true))
         })
         .collect();
-    if order.is_empty()
-        && let Some(first) = schedule.fields.first()
-    {
-        order.push((first.key.as_str(), false));
+    if order.is_empty() {
+        order.extend(
+            schedule
+                .fields
+                .iter()
+                .take(2)
+                .map(|f| (f.key.as_str(), false)),
+        );
     }
     let group_of = |values: &BTreeMap<&str, Cell>| {
         schedule
