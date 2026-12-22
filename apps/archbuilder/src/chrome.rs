@@ -76,6 +76,15 @@ pub fn publish(tab: TabId, selected: usize, element: bool, storey: Option<String
     seen.insert(tab, (selected, element, storey));
 }
 
+/// The number of objects `tab` has selected.
+#[must_use]
+pub fn selected(tab: TabId) -> usize {
+    SEEN.lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .get(&tab)
+        .map_or(0, |(n, ..)| *n)
+}
+
 /// Whether `tab` has an element selected: something the tools of the Selection tab work on, not
 /// only a storey, a view or another record of the project's structure.
 #[must_use]
