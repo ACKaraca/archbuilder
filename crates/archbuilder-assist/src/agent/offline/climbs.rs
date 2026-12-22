@@ -14,7 +14,7 @@ use crate::agent::edit::ask;
 use crate::agent::query::storey_of;
 
 /// By how much a balcony changes when no size is given, in meters.
-const STEP: f64 = 0.5;
+pub(super) const STEP: f64 = 0.5;
 
 /// A stair or an elevator in a sentence.
 #[derive(Debug, Clone, Copy)]
@@ -150,7 +150,7 @@ impl Work<'_, '_> {
         Ok(())
     }
 
-    fn not_yet(&self) -> Step<()> {
+    pub(super) fn not_yet(&self) -> Step<()> {
         self.refuse(
             &Message {
                 message_id: "ab-assist-say-not-yet",

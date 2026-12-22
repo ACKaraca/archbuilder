@@ -503,10 +503,14 @@ pub(crate) fn clear_tags(snapshot: &Snapshot) -> Vec<Step> {
                 [x - w, y - h, x + w, y + h]
             };
             let clear = |area: &Area| {
+                // Two marks that only touch read as one.
+                let gap = 0.4 * height;
+                let [x0, y0, x1, y1] = *area;
+                let spaced = [x0 - gap, y0 - gap, x1 + gap, y1 + gap];
                 !fixed.iter().any(|a| meets(a, area))
                     && !written
                         .iter()
-                        .any(|(id, a)| *id != tag.id && meets(a, area))
+                        .any(|(id, a)| *id != tag.id && meets(a, &spaced))
             };
             let open = |area: &Area| !soft.iter().any(|a| meets(a, area));
             if clear(&at(now)) && open(&at(now)) {
@@ -614,8 +618,9 @@ fn inside(a: &annotation::Annotation) -> bool {
             .all(|p| format!("{:?}", p.role).starts_with("Face"))
 }
 
-/// What prints over something in the plan view `view`: an inner dimension figure over a room
-/// name, a text, furniture or a stair, and a tag over a text, a room name or a dimension line.
+/// What prints over something on the plan view `view`: a room name over furniture or a stair, an
+/// inner dimension figure over a room name, a text, furniture or a stair, and a tag over a text, a
+/// room name or a dimension line.
 #[must_use]
 pub fn clashes(snapshot: &Snapshot, view: ObjectId) -> Vec<String> {
     let Some(storey) = spatial::get(snapshot, view).and_then(|v| v.header.owner) else {
@@ -629,7 +634,11 @@ pub fn clashes(snapshot: &Snapshot, view: ObjectId) -> Vec<String> {
     let written = texts(snapshot, view);
     let names = names(snapshot, view);
     let solids = solids(snapshot, storey);
-    let mut out = Vec::new();
+    let mut out: Vec<String> = names
+        .iter()
+        .filter(|n| solids.iter().any(|b| meets(n, b)))
+        .map(|n| format!("{n:?}: a room name over furniture or a stair"))
+        .collect();
     let lines = dimension_lines(snapshot, view);
     let tags: BTreeSet<ObjectId> = annotation::of_view(snapshot, view)
         .iter()
@@ -744,6 +753,13 @@ fn inner_dimensions(
             }
         }
     }
+    let columns: Vec<Area> = spatial::children(snapshot, types::COLUMN, storey)
+        .iter()
+        .filter_map(|o| structural::body(snapshot, o))
+        .flat_map(|b| b.outlines)
+        .filter_map(Rect::of)
+        .map(|r| [r.x0, r.y0, r.x1, r.y1])
+        .collect();
     // The pairs of walls a dimension of the view measures already.
     let mut done: BTreeSet<[ObjectId; 2]> = existing
         .map(|v| annotation::of_view(snapshot, v))
@@ -813,7 +829,7 @@ fn inner_dimensions(
         for room in &rooms {
             let size = high(room, v) - low(room, v);
             // A figure stays between the walls of its room.
-            let clear = |solid: &[Area], figure: &Area, r: &Rect| {
+            let inside_room = |solid: &[Area], figure: &Area, r: &Rect| {
                 figure[0] >= r.x0
                     && figure[1] >= r.y0
                     && figure[2] <= r.x1
@@ -831,36 +847,58 @@ fn inner_dimensions(
                 continue;
             }
             // Of the lines that measure this room with a clear figure, the one that measures
-            // the most rooms so.
-            let mut best: Option<((usize, f64), f64)> = None;
-            for k in 1..20 {
-                let c = low(room, v) + f64::from(k) * size / 20.0;
-                let found = at(c, &done);
-                if !found
-                    .iter()
-                    .any(|f| std::ptr::eq(f.4, room) && clear(&solid, &f.3, f.4))
-                {
-                    continue;
-                }
-                let count = found.iter().filter(|f| clear(&solid, &f.3, f.4)).count();
-                // Among equal lines the one that stands furthest from the walls, as far as it
-                // matters.
-                let away = (c - low(room, v)).min(high(room, v) - c).min(5.0 * height);
-                let score = (count, away);
-                if best
-                    .is_none_or(|(s, _)| score.0 > s.0 || (score.0 == s.0 && score.1 > s.1 + 1e-9))
-                {
-                    best = Some((score, c));
-                }
-            }
+            // the most rooms so. A line stands off the walls, where the windows and doors are,
+            // and off the columns; only a room that leaves no such line has one along a wall.
+            let chosen = [(2.0 * height).min(size / 4.0), 0.0]
+                .into_iter()
+                .find_map(|margin| {
+                    let mut best: Option<((usize, f64), f64)> = None;
+                    for k in 1..20 {
+                        let c = low(room, v) + f64::from(k) * size / 20.0;
+                        let clear = |solid: &[Area], figure: &Area, r: &Rect| {
+                            let crosses = |b: &Area| {
+                                c > b[v] - 0.05
+                                    && c < b[v + 2] + 0.05
+                                    && b[u] < high(r, u)
+                                    && b[u + 2] > low(r, u)
+                            };
+                            inside_room(solid, figure, r)
+                                && (margin == 0.0
+                                    || c - low(r, v) >= margin - 1e-9
+                                        && high(r, v) - c >= margin - 1e-9
+                                        && !columns.iter().any(crosses))
+                        };
+                        let found = at(c, &done);
+                        if !found
+                            .iter()
+                            .any(|f| std::ptr::eq(f.4, room) && clear(&solid, &f.3, f.4))
+                        {
+                            continue;
+                        }
+                        let count = found.iter().filter(|f| clear(&solid, &f.3, f.4)).count();
+                        // Among equal lines the one that stands furthest from the walls, as far
+                        // as it matters.
+                        let away = (c - low(room, v)).min(high(room, v) - c).min(5.0 * height);
+                        let score = (count, away);
+                        if best.is_none_or(|(s, _)| {
+                            score.0 > s.0 || (score.0 == s.0 && score.1 > s.1 + 1e-9)
+                        }) {
+                            best = Some((score, c));
+                        }
+                    }
+                    best.map(|b| (b.1, margin))
+                });
             // shortcut: a room with no clear place for its figure is left without it; move the
             // figure along the line when the product can.
-            let Some((_, c)) = best else {
+            let Some((c, margin)) = chosen else {
                 continue;
             };
             let found = at(c, &done);
             for (pair, a, b, figure, r) in found {
-                if !clear(&solid, &figure, r) {
+                // Another room on the same line must take it as well.
+                if !inside_room(&solid, &figure, r)
+                    || margin > 0.0 && (c - low(r, v) < margin || high(r, v) - c < margin)
+                {
                     continue;
                 }
                 done.insert(pair);
