@@ -304,6 +304,8 @@ impl Component {
             // The phases it is created and demolished in, set by the command that creates it.
             None,
             None,
+            // The design option it belongs to.
+            None,
         ]
     }
 }

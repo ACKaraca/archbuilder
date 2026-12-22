@@ -52,6 +52,10 @@ pub fn objects(snapshot: &Snapshot, key: &str) -> Vec<Arc<Object>> {
     if !objects_raw(snapshot, GROUP).is_empty() {
         found.retain(|o| !in_definition(snapshot, o));
     }
+    if !objects_raw(snapshot, crate::types::OPTION).is_empty() {
+        let visible = crate::design_option::visible(snapshot);
+        found.retain(|o| !crate::design_option::hidden(snapshot, o, &visible));
+    }
     found
 }
 

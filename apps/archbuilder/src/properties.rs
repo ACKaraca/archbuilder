@@ -34,6 +34,12 @@ const PENDING: &str = "…";
 /// The readable name of every field, enum variant and aspect the grid can show.
 const LABELS: &[(&str, Message)] = &[
     (
+        "option",
+        Message {
+            message_id: "ab-prop-design-option",
+        },
+    ),
+    (
         "path",
         Message {
             message_id: "ab-prop-link-path",
@@ -4352,6 +4358,19 @@ fn phase_rows(
     read_only: &mut Vec<String>,
 ) {
     let phases = archbuilder_model::phase::all(snapshot);
+    // The design option too: the phases panel changes it.
+    if let Some(at) = fields.iter().position(|f| f.name == "option") {
+        fields.remove(at);
+        let value = (at < values.len()).then(|| values.remove(at)).flatten();
+        if let Some(Value::Reference(id)) = value {
+            let name = spatial::get(snapshot, id)
+                .and_then(|o| types::text(&o.values, 0).map(str::to_owned))
+                .unwrap_or_default();
+            fields.push(text_field("option"));
+            values.push(Some(Value::String(name)));
+            read_only.push("option".to_owned());
+        }
+    }
     for name in ["phase_created", "phase_demolished"] {
         let Some(at) = fields.iter().position(|f| f.name == name) else {
             continue;

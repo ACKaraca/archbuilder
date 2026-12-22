@@ -290,7 +290,7 @@ fn changed_by(txn: &arc_doc::Txn, id: ObjectId) -> bool {
                     .and_then(|k| archbuilder_model::parameter::field_at(base, k));
                 let phases = key
                     .as_deref()
-                    .map_or([None; 2], |k| archbuilder_model::phase::slots(base, k));
+                    .map_or([None; 3], |k| archbuilder_model::phase::slots(base, k));
                 before.header.owner != after.header.owner
                     || (1..before.values.len().max(after.values.len())).any(|k| {
                         Some(k) != pin
@@ -392,7 +392,15 @@ pub(crate) fn create(
 /// A new physical element is created in the current phase; a phase it brought along (a copy)
 /// stays, and one of another document (a paste) is dropped.
 fn stamp_phase(snapshot: &Snapshot, key: &str, values: &mut [Option<Value>]) {
-    let [created, demolished] = archbuilder_model::phase::slots(snapshot, key);
+    let [created, demolished, option] = archbuilder_model::phase::slots(snapshot, key);
+    // A new element goes into the option being edited; a copy keeps its own.
+    if let Some(slot) = option.and_then(|at| values.get_mut(at)) {
+        let kept = matches!(slot, Some(Value::Reference(o))
+            if spatial::type_of(snapshot, *o).as_deref() == Some(types::OPTION));
+        if !kept {
+            *slot = archbuilder_model::design_option::editing(snapshot).map(Value::Reference);
+        }
+    }
     for (at, fallback) in [
         (created, archbuilder_model::phase::current(snapshot)),
         (demolished, None),

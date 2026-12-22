@@ -84,8 +84,9 @@ pub fn field_at(snapshot: &Snapshot, key: &str, name: &str) -> Option<usize> {
 /// The positions of the phase fields in records of type `key`. Like parameter values they are
 /// data about an element, not its placement: a pinned element takes them.
 #[must_use]
-pub fn slots(snapshot: &Snapshot, key: &str) -> [Option<usize>; 2] {
-    ["phase_created", "phase_demolished"].map(|name| field_at(snapshot, key, name))
+pub fn slots(snapshot: &Snapshot, key: &str) -> [Option<usize>; 3] {
+    // The design option rides along: assigning it changes no geometry either.
+    ["phase_created", "phase_demolished", "option"].map(|name| field_at(snapshot, key, name))
 }
 
 /// The phases `object` names itself: created and demolished.

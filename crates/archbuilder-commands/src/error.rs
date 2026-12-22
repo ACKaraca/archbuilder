@@ -236,6 +236,12 @@ pub mod codes {
         category: Category::InvalidInput,
         message_id: "ab-cmd-mirror-axis",
     };
+    /// The primary option of a set cannot be deleted.
+    pub const OPTION_PRIMARY: ErrorCode = ErrorCode {
+        code: "ab.option.primary",
+        category: Category::InvalidInput,
+        message_id: "ab-option-primary",
+    };
     /// A foreign element (an imported shape) cannot be mirrored: nothing is changed.
     pub const FOREIGN_MIRROR: ErrorCode = ErrorCode {
         code: "ab.cmd.foreign_mirror",
