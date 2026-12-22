@@ -77,6 +77,9 @@ pub(super) fn tools() -> Vec<Tool> {
     ]
 }
 
+/// A wall gets no step smaller than this, in meters.
+const LEAST_STEP: f64 = 0.2;
+
 /// The side a word names, in English or Turkish.
 pub(super) fn side_of(word: &str) -> Option<Side> {
     let same = archbuilder_model::names::same;
@@ -171,7 +174,7 @@ impl Toolbox<'_> {
                 t.way(&layout, ask, edge.wall, edge.direction())?,
                 edge.outward(),
             );
-            let mut notes = t.slide(&layout, from, &run, by)?;
+            let mut notes = t.slide_side(&layout, from, &run, by)?;
             notes.extend(t.refit(storey, &before)?);
             let mut answer = Map::new();
             answer.insert(
@@ -190,6 +193,86 @@ impl Toolbox<'_> {
         })
     }
 
+    /// Moves a wall in its whole length. Gives what moved along.
+    fn slide_whole(&mut self, layout: &Layout, id: ObjectId, by: P) -> Result<Vec<String>, String> {
+        let wall = *layout.wall(id).ok_or("the wall cannot be read")?;
+        let d = unit(sub(wall.end, wall.start))
+            .filter(|_| !wall.is_arc())
+            .ok_or("a curved wall cannot be moved sideways")?;
+        let sides: Vec<(usize, Run)> = layout
+            .regions
+            .iter()
+            .enumerate()
+            .flat_map(|(k, r)| runs(r).into_iter().map(move |run| (k, run)))
+            .filter(|(_, run)| run.edges.iter().any(|e| e.wall == id))
+            .collect();
+        let (mut notes, mut homeless) = (Vec::new(), Vec::new());
+        // The rooms behind the wall get larger; what their sides may do, the wall may do.
+        for (k, run) in &sides {
+            let out = dot(by, run.edges[0].outward());
+            self.may_slide(layout, *k, run, out, false)?;
+        }
+        for (_, run) in sides
+            .iter()
+            .filter(|(_, r)| dot(by, r.edges[0].outward()) > 0.0)
+        {
+            let out = dot(by, run.edges[0].outward());
+            let (moved, doors) = self.carry_openings(layout, run, out)?;
+            notes.extend(moved);
+            homeless.extend(doors);
+        }
+        // The walls this one goes on into stay; a step closes the line.
+        let mut corners = Vec::new();
+        for end in [wall.start, wall.end] {
+            let meets = layout.walls.iter().find(|(o, (_, w))| {
+                let across = unit(sub(w.end, w.start)).is_some_and(|u| dot(u, d).abs() < 1e-3);
+                **o != id
+                    && across
+                    && archbuilder_model::join::baseline_distance(w, end)
+                        <= archbuilder_model::join::JOIN_TOLERANCE
+            });
+            if let Some((side, _)) = meets {
+                corners.push((end, *side));
+            }
+        }
+        self.shift(&[id], by)?;
+        for (end, side) in corners {
+            self.close_step(layout.storey, end, plus(end, by, 1.0), side)?;
+        }
+        for (k, run) in &sides {
+            let out = dot(by, run.edges[0].outward());
+            self.seat_rooms(layout, *k, run, out)?;
+        }
+        notes.extend(self.rehang(layout.storey, homeless)?);
+        Ok(notes)
+    }
+
+    /// Moves a side; for a step too small for a piece of wall, the whole wall it is a part of.
+    pub(super) fn slide_side(
+        &mut self,
+        layout: &Layout,
+        at: usize,
+        run: &Run,
+        by: f64,
+    ) -> Result<Vec<String>, String> {
+        if let [edge] = run.edges.as_slice()
+            && by.abs() < LEAST_STEP
+            && layout
+                .wall(edge.wall)
+                .is_some_and(|w| w.length() > run.length() + 0.5)
+        {
+            let mut notes =
+                self.slide_whole(layout, edge.wall, plus([0.0; 2], edge.outward(), by))?;
+            notes.push(format!(
+                "{} moved in its whole length, because {} m is too little for a step in it",
+                layout.wall_name(edge.wall),
+                round(by.abs())
+            ));
+            return Ok(notes);
+        }
+        self.slide(layout, at, run, by)
+    }
+
     fn move_whole(&mut self, storey: ObjectId, id: ObjectId, ask: &MoveWall) -> Answer {
         self.edit(|t| {
             let before = t.contents(storey);
@@ -199,51 +282,7 @@ impl Toolbox<'_> {
                 .filter(|_| !wall.is_arc())
                 .ok_or("a curved wall cannot be moved sideways")?;
             let by = t.way(&layout, ask, id, d)?;
-            let sides: Vec<(usize, Run)> = layout
-                .regions
-                .iter()
-                .enumerate()
-                .flat_map(|(k, r)| runs(r).into_iter().map(move |run| (k, run)))
-                .filter(|(_, run)| run.edges.iter().any(|e| e.wall == id))
-                .collect();
-            let (mut notes, mut homeless) = (Vec::new(), Vec::new());
-            // The rooms behind the wall get larger; what their sides may do, the wall may do.
-            for (k, run) in &sides {
-                let out = dot(by, run.edges[0].outward());
-                t.may_slide(&layout, *k, run, out, false)?;
-            }
-            for (_, run) in sides
-                .iter()
-                .filter(|(_, r)| dot(by, r.edges[0].outward()) > 0.0)
-            {
-                let out = dot(by, run.edges[0].outward());
-                let (moved, doors) = t.carry_openings(&layout, run, out)?;
-                notes.extend(moved);
-                homeless.extend(doors);
-            }
-            // The walls this one goes on into stay; a step closes the line.
-            let mut corners = Vec::new();
-            for end in [wall.start, wall.end] {
-                let meets = layout.walls.iter().find(|(o, (_, w))| {
-                    let across = unit(sub(w.end, w.start)).is_some_and(|u| dot(u, d).abs() < 1e-3);
-                    **o != id
-                        && across
-                        && archbuilder_model::join::baseline_distance(w, end)
-                            <= archbuilder_model::join::JOIN_TOLERANCE
-                });
-                if let Some((side, _)) = meets {
-                    corners.push((end, *side));
-                }
-            }
-            t.shift(&[id], by)?;
-            for (end, side) in corners {
-                t.close_step(storey, end, plus(end, by, 1.0), side)?;
-            }
-            for (k, run) in &sides {
-                let out = dot(by, run.edges[0].outward());
-                t.seat_rooms(&layout, *k, run, out)?;
-            }
-            notes.extend(t.rehang(storey, homeless)?);
+            let mut notes = t.slide_whole(&layout, id, by)?;
             notes.extend(t.refit(storey, &before)?);
             let mut answer = Map::new();
             answer.insert(

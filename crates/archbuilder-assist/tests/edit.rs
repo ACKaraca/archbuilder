@@ -64,7 +64,7 @@ impl Model {
     /// An L-shaped house drawn by hand: its inner walls stand on no grid.
     fn drawn() -> Self {
         static DRAWN: OnceLock<Snapshot> = OnceLock::new();
-        Self::of(DRAWN.get_or_init(draw).clone())
+        Self::of(DRAWN.get_or_init(|| draw(0.0)).clone())
     }
 
     fn generated(text: &str) -> Snapshot {
@@ -185,11 +185,16 @@ impl Model {
     }
 }
 
-fn draw() -> Snapshot {
+/// A drawn house of one storey, turned by some degrees.
+fn draw(turn: f64) -> Snapshot {
+    let (s, c) = turn.to_radians().sin_cos();
+    let at = |[x, y]: [f64; 2]| [x * c - y * s, x * s + y * c];
     let m = Model::empty();
     m.run("archbuilder.project.new", json!({}));
     let wall = |start: [f64; 2], end: [f64; 2], thickness: f64| {
-        let params = json!({ "start": start, "end": end, "thickness": thickness, "height": 3.0 });
+        let params = json!({
+            "start": at(start), "end": at(end), "thickness": thickness, "height": 3.0,
+        });
         m.run("archbuilder.wall.create", params)["wall"].clone()
     };
     let corners = [
@@ -231,9 +236,10 @@ fn draw() -> Snapshot {
     ] {
         m.run(
             "archbuilder.room.place",
-            json!({ "points": [point], "name": name }),
+            json!({ "points": [at(point)], "name": name }),
         );
     }
+    let corners = corners.map(at);
     m.run("archbuilder.floor.create", json!({ "walls": outer }));
     m.run(
         "archbuilder.roof.create",
@@ -735,6 +741,84 @@ fn a_turned_building_moves_its_side_and_a_bent_facade_is_refused() {
     let m = one_room(&[[0.0, 0.0], [6.0, 0.0], [9.0, 1.5], [9.0, 6.0], [0.0, 6.0]]);
     let said = m.refused("extend_building", json!({ "side": "south", "distance": 1 }));
     assert!(said.contains("at an angle"), "{said}");
+}
+
+#[test]
+fn a_turned_building_is_edited_as_a_straight_one() {
+    let edits = [
+        ("resize_room", json!({ "room": "Kitchen", "width": 4.0 })),
+        ("resize_room", json!({ "room": "Kitchen", "add_area": 2 })),
+        (
+            "resize_room",
+            json!({ "room": "Bedroom", "side": "west", "distance": 0.3 }),
+        ),
+        (
+            "split_room",
+            json!({ "room": "Kitchen", "side": "west", "area": 6, "use": "storage" }),
+        ),
+        (
+            "furnish_rooms",
+            json!({ "rooms": ["Living room", "Bedroom", "Bathroom"] }),
+        ),
+        (
+            "resize_room",
+            json!({ "room": "Living room", "add_area": 1 }),
+        ),
+        (
+            "connect_rooms",
+            json!({ "room": "Kitchen", "with": "outside", "kind": "sliding_door" }),
+        ),
+        (
+            "edit_openings",
+            json!({ "action": "add", "side": "north", "kind": "window", "width": 1.3 }),
+        ),
+        (
+            "add_balcony",
+            json!({ "rooms": ["Living room"], "side": "west", "depth": 1.2 }),
+        ),
+        (
+            "extend_building",
+            json!({ "side": "south", "distance": 1.0 }),
+        ),
+        ("replace_roof", json!({ "shape": "gable", "side": "east" })),
+        ("add_storey", json!({ "copy_of": "Ground floor" })),
+        ("replace_roof", json!({ "shape": "hip" })),
+        (
+            "merge_rooms",
+            json!({ "room": "Living room", "with": "Kitchen", "storey": "Ground floor" }),
+        ),
+    ];
+    let result = |turn: f64| -> Vec<(String, usize)> {
+        let m = Model::of(draw(turn));
+        for (tool, input) in &edits {
+            m.edit(tool, input.clone());
+        }
+        let snapshot = m.document.snapshot();
+        let mut out: Vec<(String, usize)> = spatial::objects(&snapshot, types::STOREY)
+            .iter()
+            .flat_map(|s| room::of_storey(&snapshot, s.id))
+            .map(|r| {
+                (
+                    r.room.name.clone(),
+                    (r.area().unwrap() * 10.0).round() as usize,
+                )
+            })
+            .collect();
+        for key in [
+            types::WALL,
+            types::WINDOW,
+            types::DOOR,
+            types::COMPONENT,
+            types::RAILING,
+        ] {
+            out.push((key.to_owned(), m.count(key)));
+        }
+        out
+    };
+    let straight = result(0.0);
+    for turn in [30.0, 45.0] {
+        assert_eq!(result(turn), straight, "{turn}");
+    }
 }
 
 /// One request of a conversation, with the open proposal of the one before.

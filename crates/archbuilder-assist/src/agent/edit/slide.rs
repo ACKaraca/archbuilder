@@ -446,6 +446,10 @@ impl Toolbox<'_> {
         Ok(notes)
     }
 
+    #[allow(
+        clippy::too_many_lines,
+        reason = "one pass over the openings: reached, moved, taken out"
+    )]
     /// Doors and windows in the walls that end at a moving side stay in their rooms: those the
     /// side would reach move along. A door without another place in its wall is taken out and
     /// given back, for [`Self::rehang`] once the walls stand.

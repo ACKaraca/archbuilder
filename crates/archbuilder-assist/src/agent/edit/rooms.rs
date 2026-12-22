@@ -267,7 +267,7 @@ impl Toolbox<'_> {
                 }
                 open.push(run);
                 let done = t.attempt(|t| {
-                    let mut notes = t.slide(&layout, at, run, by)?;
+                    let mut notes = t.slide_side(&layout, at, run, by)?;
                     notes.extend(t.refit(storey, &before)?);
                     Ok(notes)
                 });
