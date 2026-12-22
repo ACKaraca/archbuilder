@@ -711,7 +711,17 @@ fn inner_dimensions(
         .filter(|r| !stairs.iter().any(|s| r.contains(*s)))
         .collect();
     let existing = plan_of(snapshot, storey);
-    let written = existing.map(|v| texts(snapshot, v)).unwrap_or_default();
+    let mut written = existing.map(|v| texts(snapshot, v)).unwrap_or_default();
+    // Tags move off the dimensions afterwards, and their places at the doors are kept clear below:
+    // where one has been moved to must not count, or a second run finds a place the first did not.
+    let tags: BTreeSet<ObjectId> = existing
+        .map(|v| annotation::of_view(snapshot, v))
+        .unwrap_or_default()
+        .iter()
+        .filter(|e| e.annotation.kind == Kind::Tag)
+        .map(|e| e.id)
+        .collect();
+    written.retain(|(id, _)| !tags.contains(id));
     // A figure that stands takes the room a new one would, or more: what was in the way of a
     // figure in one run is then in its way in the next.
     let figures: BTreeSet<ObjectId> = existing
