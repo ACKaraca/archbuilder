@@ -260,6 +260,20 @@ impl Review {
         })
     }
 
+    /// The proposal with the items that are chosen; `None` without any.
+    pub fn chosen(&self) -> Option<Proposal> {
+        let proposal = self.outcome.proposal.as_ref()?;
+        let items: Vec<_> = proposal
+            .runnable(&self.chosen)
+            .into_iter()
+            .filter_map(|i| proposal.items.get(i).cloned())
+            .collect();
+        (!items.is_empty()).then(|| Proposal {
+            items,
+            ..proposal.clone()
+        })
+    }
+
     /// Whether it is a whole building, which has a window of its own.
     pub fn is_design(&self) -> bool {
         self.outcome.design.is_some()
