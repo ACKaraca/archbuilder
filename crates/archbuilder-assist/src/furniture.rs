@@ -62,7 +62,8 @@ fn size(family: &str) -> [Mm; 2] {
         "bathtub" => [1700, 750],
         "sink_unit" => [800, 600],
         "refrigerator" => [600, 650],
-        // Office chair, base cabinet, cooker.
+        "base_cabinet" => [400, 600],
+        // Office chair, cooker.
         _ => [600, 600],
     }
 }
@@ -698,27 +699,23 @@ fn furnish(room: &mut Room, use_: Use, shared: bool) {
 /// The kitchen units along a wall, and a table in a large kitchen.
 fn kitchen(room: &mut Room, all: &[Side], area: Mm) {
     let row = Group::row;
+    // One worktop: the cabinets close the gaps between the others.
     let runs = [
-        &[
-            "refrigerator",
-            "base_cabinet",
-            "sink_unit",
-            "base_cabinet",
-            "cooker",
-            "base_cabinet",
-        ][..],
-        &[
-            "refrigerator",
-            "sink_unit",
-            "base_cabinet",
-            "cooker",
-            "base_cabinet",
-        ],
-        &["refrigerator", "sink_unit", "base_cabinet", "cooker"],
-        &["refrigerator", "sink_unit", "cooker"],
-        &["sink_unit", "cooker"],
-    ];
-    for run in runs {
+        &[1, 2, 2][..],
+        &[1, 2, 1],
+        &[1, 1, 1],
+        &[0, 2, 0],
+        &[0, 1, 0],
+        &[0, 0, 0],
+    ]
+    .map(|cabinets| {
+        let units = ["refrigerator", "sink_unit", "cooker"];
+        let with = units.iter().zip(cabinets);
+        with.flat_map(|(unit, n)| std::iter::once(*unit).chain(vec!["base_cabinet"; *n]))
+            .collect::<Vec<_>>()
+    });
+    let small = vec!["sink_unit", "cooker"];
+    for run in runs.iter().chain([&small]) {
         if room.wall(&row(run, 0, 900), all, false).is_some() {
             break;
         }
@@ -759,6 +756,20 @@ mod tests {
 
     use super::*;
     use crate::brief::{Brief, BuildingType};
+    use archbuilder_model::family::library;
+
+    #[test]
+    fn pieces_have_the_size_of_the_type_that_is_placed() {
+        for family in FAMILIES {
+            let definition = library::definition(family, false).unwrap().unwrap();
+            // A document lists the types by name, and the first one is placed.
+            let first = definition.types.iter().map(|t| &t.name).min().unwrap();
+            let sizes: Vec<Mm> = first.split('x').map(|v| v.parse().unwrap()).collect();
+            // A round one has a diameter and a height.
+            let depth = if sizes.len() < 3 { sizes[0] } else { sizes[1] };
+            assert_eq!([sizes[0], depth], size(family), "{family}");
+        }
+    }
 
     #[test]
     fn furniture_stands_in_its_room_clear_of_doors_and_of_each_other() {
