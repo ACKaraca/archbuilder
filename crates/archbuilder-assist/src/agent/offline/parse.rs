@@ -218,8 +218,10 @@ impl Clause {
         if self.ask.is_some() || self.dos.contains(&Act::List) {
             return None;
         }
-        // "kitchen 20 m²" says enough.
-        let sized = !self.measures.is_empty() && self.has_target();
+        // "kitchen 20 m²" says enough, unless a word that was not understood could be the verb.
+        let verb = |w: &String| w.chars().any(char::is_alphanumeric);
+        let sized =
+            !self.measures.is_empty() && self.has_target() && !self.unknown.iter().any(verb);
         self.adjectives
             .first()
             .or_else(|| self.dos.iter().find(|a| **a == Act::Make))

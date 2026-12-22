@@ -299,7 +299,7 @@ enum News {
     /// What the run of a model does.
     Event(Event),
     /// The end, with the conversation it went on with and the problems the changes would cause.
-    Done(Box<Result<Outcome>>, Option<Conversation>, Vec<Error>),
+    Done(Box<Result<Outcome>>, Option<Box<Conversation>>, Vec<Error>),
     /// The sentence needs a model.
     NeedsModel,
     /// The log could not be written.
@@ -548,7 +548,7 @@ impl Ask {
             }
         }
         let problems = new_problems(&self.snapshot, &done);
-        let news = News::Done(Box::new(done), Some(self.conversation), problems);
+        let news = News::Done(Box::new(done), Some(Box::new(self.conversation)), problems);
         let _ = send.send(news);
     }
 
@@ -724,7 +724,7 @@ impl Talk {
                 }
                 Ok(News::Done(done, conversation, problems)) => {
                     match conversation {
-                        Some(conversation) => self.conversation = conversation,
+                        Some(conversation) => self.conversation = *conversation,
                         // A new design does not go on from the open proposal.
                         None if done.is_ok() && self.held.is_some() => {
                             self.conversation.note(NOT_APPLIED);
@@ -1053,7 +1053,7 @@ impl AssistPanel {
                 let news = match done.transpose() {
                     Some(done) => {
                         let problems = new_problems(&snapshot, &done);
-                        News::Done(Box::new(done), Some(conversation), problems)
+                        News::Done(Box::new(done), Some(Box::new(conversation)), problems)
                     }
                     None => News::NeedsModel,
                 };
