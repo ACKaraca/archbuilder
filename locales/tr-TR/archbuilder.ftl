@@ -1687,3 +1687,6 @@ ab-kind-mass = Kütle
 ab-prop-mass-floors = Kat sayısı
 ab-prop-mass-area = Brüt kat alanı
 ab-schedules-new-masses = Kütleler
+ab-tool-export-gbxml = gbXML
+ab-gbxml-save-title = gbXML dışa aktar
+ab-gbxml-filter = Enerji modelleri

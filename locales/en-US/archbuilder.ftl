@@ -1608,3 +1608,6 @@ ab-kind-mass = Mass
 ab-prop-mass-floors = Floors
 ab-prop-mass-area = Gross floor area
 ab-schedules-new-masses = Masses
+ab-tool-export-gbxml = gbXML
+ab-gbxml-save-title = Export gbXML
+ab-gbxml-filter = Energy models
