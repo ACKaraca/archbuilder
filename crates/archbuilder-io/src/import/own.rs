@@ -273,8 +273,11 @@ pub(crate) fn restore(ctx: &mut Context<'_>, bytes: &[u8]) -> Result<Option<Rest
             .filter(|o| o.header.owner == owner)
             .collect();
         let only_one = matches!(key, PROJECT | SITE | BUILDING);
+        // Each record of the document takes one of the file's at most: a second building of the
+        // file does not fall onto the one building of a template.
         if let Some(there) = siblings
             .iter()
+            .filter(|o| !map.values().any(|taken| *taken == o.id))
             .find(|o| only_one || o.values == record.values)
         {
             map.insert(old, there.id);
