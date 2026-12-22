@@ -31,6 +31,8 @@ pub const ISSUE_SET: &str = "archbuilder.issue.set";
 pub const ISSUE_DELETE: &str = "archbuilder.issue.delete";
 /// Records an issue for each clash that has none yet.
 pub const ISSUE_FROM_CLASHES: &str = "archbuilder.issue.from_clashes";
+/// Records an issue for each information requirement the model fails.
+pub const ISSUE_FROM_IDS: &str = "archbuilder.issue.from_ids";
 /// Writes the issues as a BCF file.
 pub const EXPORT_BCF: &str = "archbuilder.file.export_bcf";
 /// Reads a BCF file into issues.
@@ -275,6 +277,33 @@ fn from_clashes(ctx: &mut Context<'_>, p: CheckParams) -> Result<Issued> {
             status: "open".to_owned(),
             elements: ids,
             point: Some(clash.point),
+            guid: None,
+        };
+        made.push(IdParam(create_record(ctx, &record)?));
+    }
+    Ok(Issued { issues: made })
+}
+
+fn from_ids(ctx: &mut Context<'_>, p: BcfFile) -> Result<Issued> {
+    ctx.checkpoint()?;
+    let failed = crate::ids::failures(ctx, p.path)?;
+    let known: BTreeSet<String> = spatial::objects(ctx.snapshot(), ISSUE)
+        .iter()
+        .filter(|o| types::text(&o.values, field::STATUS) == Some("open"))
+        .filter_map(|o| types::text(&o.values, field::NAME).map(str::to_owned))
+        .collect();
+    let mut made = Vec::new();
+    for (name, note, elements) in failed {
+        let title = clip(&format!("IDS: {name}"), MAX_TITLE);
+        if known.contains(&title) {
+            continue;
+        }
+        let record = Record {
+            title,
+            note: clip(&note, MAX_NOTE),
+            status: "open".to_owned(),
+            elements,
+            point: None,
             guid: None,
         };
         made.push(IdParam(create_record(ctx, &record)?));
@@ -630,6 +659,21 @@ pub fn register(registry: &mut Registry) -> Result<()> {
             from_clashes,
         )
         .with_permissions(edit),
+    )?;
+    registry.register(
+        CommandSpec::new(
+            ISSUE_FROM_IDS,
+            Msg {
+                message_id: "ab-cmd-issue-from-ids-label",
+            }
+            .message_id,
+            Msg {
+                message_id: "ab-cmd-issue-from-ids-description",
+            }
+            .message_id,
+            from_ids,
+        )
+        .with_permissions([Permission::Read, Permission::Edit, Permission::FileRead]),
     )?;
     registry.register(
         CommandSpec::new(

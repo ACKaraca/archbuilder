@@ -269,6 +269,74 @@ fn sides(loops: &[&Vec<[f64; 2]>], walls: &[(ObjectId, Wall)]) -> Vec<Side> {
     out
 }
 
+/// What the outside walls of one storey are made of.
+struct Shell<'a> {
+    snapshot: &'a Snapshot,
+    library: &'a Library,
+    design: &'a Design,
+    walls: &'a [(ObjectId, Wall)],
+    /// Each door and window with the wall that owns it.
+    inserts: &'a [(Option<ObjectId>, Insert)],
+}
+
+impl Shell<'_> {
+    /// The watts per kelvin through the outside walls of `entry`, `height` high; adds their
+    /// areas and the sun through their windows to `load`.
+    fn walls(&self, entry: &room::Entry, height: f64, load: &mut Load) -> f64 {
+        let (snapshot, library, design) = (self.snapshot, self.library, self.design);
+        let (walls, inserts) = (self.walls, self.inserts);
+        let loops: Vec<&Vec<[f64; 2]>> = std::iter::once(&entry.footprint.polygon)
+            .chain(entry.footprint.holes.iter())
+            .collect();
+        let sides = sides(&loops, walls);
+        let beyond: Vec<[f64; 2]> = sides.iter().map(|s| s.beyond).collect();
+        let outside = room::footprints(walls, &beyond);
+        // Watts per kelvin through the envelope.
+        let mut through = 0.0;
+        for (side, _) in sides
+            .iter()
+            .zip(&outside)
+            .filter(|(_, print)| print.state == State::Unenclosed)
+        {
+            let length = (side.to[0] - side.from[0]).hypot(side.to[1] - side.from[1]);
+            let gross = length * height;
+            let mut openings = 0.0;
+            let wall = walls.iter().find(|(id, _)| *id == side.wall);
+            for (_, insert) in inserts.iter().filter(|(host, _)| *host == Some(side.wall)) {
+                let Some((_, w)) = wall else {
+                    continue;
+                };
+                let d = [w.end[0] - w.start[0], w.end[1] - w.start[1]];
+                let n = d[0].hypot(d[1]).max(1.0e-9);
+                let at = [
+                    w.start[0] + d[0] / n * insert.distance,
+                    w.start[1] + d[1] / n * insert.distance,
+                ];
+                let t = ((at[0] - side.from[0]) * (side.to[0] - side.from[0])
+                    + (at[1] - side.from[1]) * (side.to[1] - side.from[1]))
+                    / (length * length);
+                if !(0.0..=1.0).contains(&t) {
+                    continue;
+                }
+                let opening = insert.width * insert.height;
+                openings += opening;
+                if insert.kind == Kind::Window {
+                    load.window_area += opening;
+                    load.solar += opening * GLASS * SUN[facing(side.normal)];
+                    through += opening * design.window;
+                } else {
+                    through += opening * design.door;
+                }
+            }
+            let u = spatial::get(snapshot, side.wall).and_then(|o| u_value(snapshot, library, &o));
+            load.assumed |= u.is_none();
+            through += (gross - openings).max(0.0) * u.unwrap_or(PLAIN_WALL);
+            load.wall_area += gross;
+        }
+        through
+    }
+}
+
 /// The loads of every enclosed room under `design`, by storey and number.
 #[must_use]
 pub fn of(snapshot: &Snapshot, design: &Design) -> Vec<Load> {
@@ -293,22 +361,19 @@ pub fn of(snapshot: &Snapshot, design: &Design) -> Vec<Load> {
             .flat_map(|key| spatial::objects(snapshot, key))
             .filter_map(|o| Insert::of(snapshot, &o).map(|i| (o.header.owner, i)))
             .collect();
+        let shell = Shell {
+            snapshot,
+            library: &library,
+            design,
+            walls: &walls,
+            inserts: &inserts,
+        };
         for entry in entries.iter().filter(|e| e.state() == State::Enclosed) {
             let space = data
                 .get(&entry.id)
                 .map_or_else(Space::default, |(_, s)| s.clone());
             let area = room::net_area(snapshot, entry).unwrap_or(0.0);
             let height = (entry.top - entry.base).max(0.0);
-            let loops: Vec<&Vec<[f64; 2]>> = std::iter::once(&entry.footprint.polygon)
-                .chain(entry.footprint.holes.iter())
-                .collect();
-            let sides = sides(&loops, &walls);
-            let beyond: Vec<[f64; 2]> = sides.iter().map(|s| s.beyond).collect();
-            let outside = room::footprints(&walls, &beyond);
-            let cold = space.heating - design.winter;
-            let warm = (design.summer - space.cooling).max(0.0);
-            // Watts per kelvin through the envelope.
-            let mut through = 0.0;
             let mut load = Load {
                 room: Some(entry.id),
                 name: entry.room.number.as_ref().map_or_else(
@@ -319,47 +384,9 @@ pub fn of(snapshot: &Snapshot, design: &Design) -> Vec<Load> {
                 area,
                 ..Load::default()
             };
-            for (side, _) in sides
-                .iter()
-                .zip(&outside)
-                .filter(|(_, print)| print.state == State::Unenclosed)
-            {
-                let length = (side.to[0] - side.from[0]).hypot(side.to[1] - side.from[1]);
-                let gross = length * height;
-                let mut openings = 0.0;
-                let wall = walls.iter().find(|(id, _)| *id == side.wall);
-                for (_, insert) in inserts.iter().filter(|(host, _)| *host == Some(side.wall)) {
-                    let Some((_, w)) = wall else {
-                        continue;
-                    };
-                    let d = [w.end[0] - w.start[0], w.end[1] - w.start[1]];
-                    let n = d[0].hypot(d[1]).max(1.0e-9);
-                    let at = [
-                        w.start[0] + d[0] / n * insert.distance,
-                        w.start[1] + d[1] / n * insert.distance,
-                    ];
-                    let t = ((at[0] - side.from[0]) * (side.to[0] - side.from[0])
-                        + (at[1] - side.from[1]) * (side.to[1] - side.from[1]))
-                        / (length * length);
-                    if !(0.0..=1.0).contains(&t) {
-                        continue;
-                    }
-                    let opening = insert.width * insert.height;
-                    openings += opening;
-                    if insert.kind == Kind::Window {
-                        load.window_area += opening;
-                        load.solar += opening * GLASS * SUN[facing(side.normal)];
-                        through += opening * design.window;
-                    } else {
-                        through += opening * design.door;
-                    }
-                }
-                let u =
-                    spatial::get(snapshot, side.wall).and_then(|o| u_value(snapshot, &library, &o));
-                load.assumed |= u.is_none();
-                through += (gross - openings).max(0.0) * u.unwrap_or(PLAIN_WALL);
-                load.wall_area += gross;
-            }
+            let mut through = shell.walls(entry, height, &mut load);
+            let cold = space.heating - design.winter;
+            let warm = (design.summer - space.cooling).max(0.0);
             if order == top {
                 through += area * design.roof;
             }

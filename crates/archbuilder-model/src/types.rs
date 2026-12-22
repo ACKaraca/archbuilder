@@ -72,6 +72,8 @@ pub const VIEW_TEMPLATE: &str = "archbuilder.view_template";
 pub const OBJECT_STYLE: &str = "archbuilder.object_style";
 /// A revision of the drawing set.
 pub const REVISION: &str = "archbuilder.revision";
+/// A named list of sheets published together: its name and members.
+pub const SHEET_SET: &str = "archbuilder.sheet_set";
 
 /// Field positions of `archbuilder.revision`.
 pub mod revision {
@@ -442,7 +444,7 @@ pub fn is_storey_element(key: &str) -> bool {
 }
 
 /// Every type key of the model, from the root down.
-pub const KEYS: [&str; 83] = [
+pub const KEYS: [&str; 84] = [
     LOAD_CASE,
     LOAD_COMBINATION,
     LOAD,
@@ -507,6 +509,7 @@ pub const KEYS: [&str; 83] = [
     VIEW_TEMPLATE,
     OBJECT_STYLE,
     REVISION,
+    SHEET_SET,
     ANNOTATION,
     SELECTION_SET,
     FLOOR_EDGE,
@@ -1097,6 +1100,8 @@ pub mod plan_view {
     pub const DEPENDENT: usize = 33;
     /// Whether the view is a drafting view, which draws no model; appended in schema 1.9.
     pub const DRAFTING: usize = 34;
+    /// The graphics of single elements in this view; appended in schema 1.10.
+    pub const ELEMENT_OVERRIDES: usize = 35;
 }
 
 /// Field positions of `archbuilder.annotation` (see [`crate::annotation::Annotation`]); the
@@ -2542,6 +2547,7 @@ pub fn register(registry: &mut TypeRegistry) -> Result<()> {
         (VIEW_TEMPLATE, view_template_fields()),
         (OBJECT_STYLE, object_style_fields()),
         (REVISION, revision_fields()),
+        (SHEET_SET, sheet_set_fields()),
         (ANNOTATION, crate::annotation::fields()),
         (SHEET, sheet_fields()),
         (SHEET_VIEWPORT, sheet_viewport_fields()),
@@ -3226,6 +3232,22 @@ fn view_template_fields() -> Vec<FieldDecl> {
     ]
 }
 
+fn sheet_set_fields() -> Vec<FieldDecl> {
+    let mut member = reference_to(SHEET);
+    member.rule.on_delete = OnDelete::Clear;
+    member.rule.cardinality = Cardinality::Optional;
+    vec![
+        name_field("identity"),
+        FieldDecl::new(
+            "members",
+            ValueType::List(Box::new(ValueType::Record(vec![
+                FieldDecl::new("sheet", ValueType::Reference(member)).optional(),
+            ]))),
+        )
+        .optional(),
+    ]
+}
+
 fn revision_fields() -> Vec<FieldDecl> {
     vec![
         text_field("number", 16),
@@ -3409,6 +3431,15 @@ fn plan_view_fields() -> Vec<FieldDecl> {
             .in_aspect("identity")
             .since_minor(9),
     );
+    let mut object = reference_to(ELEMENTS[0]);
+    object.targets = ELEMENTS
+        .iter()
+        .filter_map(|k| TypeKey::new(*k).ok())
+        .collect();
+    object.rule.on_delete = OnDelete::Clear;
+    object.rule.cardinality = Cardinality::Optional;
+    let object = FieldDecl::new("object", ValueType::Reference(object)).optional();
+    fields.push(overrides_field("element_overrides", object).since_minor(10));
     fields
 }
 
