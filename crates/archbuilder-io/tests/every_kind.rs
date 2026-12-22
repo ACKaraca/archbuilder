@@ -132,6 +132,11 @@ fn a_document_with_every_element_kind_exports_and_validates() {
     );
     r("archbuilder.room.place", json!({"points": [[5.0, 3.0]]}));
     r("archbuilder.ceiling.create", json!({"picks": [[5.0, 3.0]]}));
+    r(
+        "archbuilder.separation.create",
+        json!({"points": [[120.0, 0.0], [124.0, 0.0]]}),
+    );
+    r("archbuilder.area.create", json!({"points": [[5.0, 3.0]]}));
     let roof = r(
         "archbuilder.roof.create",
         json!({"picks": [[5.0, 3.0]], "slope": 0.5}),

@@ -44,6 +44,8 @@ pub const TYPED_WORDS: &[&str] = &[
     "edittype",
     "editfamily",
     "warnings",
+    "materials",
+    "visibility",
     "plan",
     "3d",
     "style wireframe",
@@ -441,6 +443,39 @@ pub fn command_tabs() -> Vec<CommandTab> {
                             }),
                             ROOM_PLACE_ALL,
                             "room-all",
+                            ButtonSize::Small,
+                        ),
+                        icon_button(
+                            Message {
+                                message_id: "ab-tool-separation",
+                            },
+                            Some(Message {
+                                message_id: "ab-tool-separation-hint",
+                            }),
+                            archbuilder_commands::spaces::SEPARATION_CREATE,
+                            "separation",
+                            ButtonSize::Small,
+                        ),
+                        icon_button(
+                            Message {
+                                message_id: "ab-tool-area",
+                            },
+                            Some(Message {
+                                message_id: "ab-tool-area-hint",
+                            }),
+                            archbuilder_commands::spaces::AREA_CREATE,
+                            "area",
+                            ButtonSize::Small,
+                        ),
+                        icon_button(
+                            Message {
+                                message_id: "ab-tool-area-plan",
+                            },
+                            Some(Message {
+                                message_id: "ab-tool-area-plan-hint",
+                            }),
+                            archbuilder_commands::spaces::VIEW_CREATE_AREA_PLAN,
+                            "area-plan",
                             ButtonSize::Small,
                         ),
                     ],
@@ -867,6 +902,22 @@ pub fn command_tabs() -> Vec<CommandTab> {
                 ),
                 group(
                     Message {
+                        message_id: "ab-group-graphics",
+                    },
+                    vec![icon_button(
+                        Message {
+                            message_id: "ab-tool-graphics",
+                        },
+                        Some(Message {
+                            message_id: "ab-tool-graphics-hint",
+                        }),
+                        "visibility",
+                        "view-graphics",
+                        ButtonSize::Small,
+                    )],
+                ),
+                group(
+                    Message {
                         message_id: "ab-group-model-views",
                     },
                     vec![
@@ -1192,19 +1243,59 @@ pub fn command_tabs() -> Vec<CommandTab> {
                 ),
                 group(
                     Message {
+                        message_id: "ab-group-materials",
+                    },
+                    vec![
+                        icon_button(
+                            Message {
+                                message_id: "ab-panel-materials",
+                            },
+                            Some(Message {
+                                message_id: "ab-tool-materials-hint",
+                            }),
+                            "materials",
+                            "materials",
+                            ButtonSize::Large,
+                        ),
+                        icon_button(
+                            Message {
+                                message_id: "ab-materials-from-types",
+                            },
+                            None,
+                            archbuilder_commands::material::MATERIAL_CREATE_MISSING,
+                            "parameters",
+                            ButtonSize::Small,
+                        ),
+                    ],
+                ),
+                group(
+                    Message {
                         message_id: "ab-group-families",
                     },
-                    vec![icon_button(
-                        Message {
-                            message_id: "ab-tool-load-family",
-                        },
-                        Some(Message {
-                            message_id: "ab-tool-load-family-hint",
-                        }),
-                        archbuilder_commands::family_project::FAMILY_LOAD,
-                        "load-family",
-                        ButtonSize::Large,
-                    )],
+                    vec![
+                        icon_button(
+                            Message {
+                                message_id: "ab-tool-library",
+                            },
+                            Some(Message {
+                                message_id: "ab-tool-library-hint",
+                            }),
+                            archbuilder_commands::family_project::FAMILY_LOAD_LIBRARY,
+                            "library",
+                            ButtonSize::Large,
+                        ),
+                        icon_button(
+                            Message {
+                                message_id: "ab-tool-load-family",
+                            },
+                            Some(Message {
+                                message_id: "ab-tool-load-family-hint",
+                            }),
+                            archbuilder_commands::family_project::FAMILY_LOAD,
+                            "load-family",
+                            ButtonSize::Large,
+                        ),
+                    ],
                 ),
                 group(
                     Message {
@@ -1889,11 +1980,15 @@ pub fn icons() -> Vec<(String, String)> {
         "dormer",
         "roof-edge",
         "stair-sketch",
+        "separation",
+        "area",
+        "area-plan",
         "set",
         "statistics",
         "variables",
         "parameters",
         "component",
+        "library",
         "load-family",
         "group-create",
         "group-place",
@@ -1933,6 +2028,7 @@ pub fn icons() -> Vec<(String, String)> {
         "view-3d",
         "zoom-extents",
         "view-3d-new",
+        "view-graphics",
         "save-camera",
         "section-box",
         "section",
@@ -1948,6 +2044,7 @@ pub fn icons() -> Vec<(String, String)> {
         "types",
         "settings",
         "warnings",
+        "materials",
         "shortcuts",
         "properties",
         "outliner",

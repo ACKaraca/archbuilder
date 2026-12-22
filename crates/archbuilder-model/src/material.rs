@@ -1,0 +1,633 @@
+//! Materials (`archbuilder.material`): a named record with the graphics a drawing and the 3D view
+//! use (color, transparency, cut pattern) and the physical, carbon and cost values that material
+//! takeoffs read. A layer of a type names its material by text; the record of that name (compared
+//! by [`crate::names::fold`]) supplies the rest, so a layer whose name has no record still works
+//! and draws in the default gray.
+
+use std::collections::BTreeMap;
+
+use arc_base::math::Point2;
+use arc_base::{Color, ObjectId};
+use arc_doc::{Bound, ColorValue, EnumVariant, FieldDecl, Object, Snapshot, Value, ValueType};
+use arc_draft::hatch_pattern::PatternLine;
+use arc_view::CutFill;
+
+use crate::names;
+use crate::spatial;
+use crate::types::{self, MATERIAL};
+
+/// Field positions of `archbuilder.material`.
+pub mod field {
+    /// The name, which layers refer to.
+    pub const NAME: usize = 0;
+    /// The class.
+    pub const CLASS: usize = 1;
+    /// The shading color.
+    pub const COLOR: usize = 2;
+    /// The transparency of the shading, 0 to 1.
+    pub const TRANSPARENCY: usize = 3;
+    /// The cut pattern.
+    pub const CUT_PATTERN: usize = 4;
+    /// The color of the cut pattern; absent is the drawing's gray.
+    pub const CUT_COLOR: usize = 5;
+    /// The surface roughness, 0 to 1.
+    pub const ROUGHNESS: usize = 6;
+    /// The density in kg per cubic meter.
+    pub const DENSITY: usize = 7;
+    /// The thermal conductivity in W per meter and kelvin.
+    pub const CONDUCTIVITY: usize = 8;
+    /// The specific heat capacity in J per kg and kelvin.
+    pub const HEAT_CAPACITY: usize = 9;
+    /// The embodied carbon in kg of CO2 equivalent per kg.
+    pub const CARBON_FACTOR: usize = 10;
+    /// The cost of one cubic meter, in the project's currency.
+    pub const UNIT_COST: usize = 11;
+    /// A description.
+    pub const DESCRIPTION: usize = 12;
+    /// The key of the keynote of the material.
+    pub const KEYNOTE: usize = 13;
+}
+
+coded! {
+    /// What a material is.
+    Class {
+        /// Anything else.
+        #[default]
+        Generic = 0, "generic";
+        /// Concrete.
+        Concrete = 1, "concrete";
+        /// Brick and block.
+        Masonry = 2, "masonry";
+        /// Steel and other metals.
+        Metal = 3, "metal";
+        /// Timber and wood panels.
+        Wood = 4, "wood";
+        /// Thermal insulation.
+        Insulation = 5, "insulation";
+        /// Gypsum boards and plasterboard.
+        Gypsum = 6, "gypsum";
+        /// Glass.
+        Glass = 7, "glass";
+        /// Soil, sand and gravel.
+        Earth = 8, "earth";
+        /// Plaster, screed, tiles and other finishes.
+        Finish = 9, "finish";
+    }
+}
+
+coded! {
+    /// How the cut face of a material is filled.
+    Pattern {
+        /// The gray fill of the layer's function, as for a material without a record.
+        #[default]
+        None = 0, "none";
+        /// One solid color.
+        Solid = 1, "solid";
+        /// Concrete: dashes and dots.
+        Concrete = 2, "concrete";
+        /// Brick: diagonal lines.
+        Brick = 3, "brick";
+        /// Soft insulation: a fine diamond.
+        InsulationSoft = 4, "insulation_soft";
+        /// Rigid insulation: a crossed diagonal.
+        InsulationRigid = 5, "insulation_rigid";
+        /// Wood: grain dashes.
+        Wood = 6, "wood";
+        /// Earth: crossed dashes.
+        Earth = 7, "earth";
+        /// Gravel: dots and short strokes.
+        Gravel = 8, "gravel";
+        /// Gypsum: a dot grid.
+        Gypsum = 9, "gypsum";
+        /// Steel: paired diagonals.
+        Steel = 10, "steel";
+        /// Tiles: a square grid.
+        Tile = 11, "tile";
+        /// Sand, plaster and screed: sparse dots.
+        Sand = 12, "sand";
+    }
+}
+
+/// `(angle in degrees, origin, shift, spacing, dashes)`: one family of lines in millimeters on
+/// the sheet.
+type Family = (f64, (f64, f64), f64, f64, &'static [f64]);
+
+impl Pattern {
+    /// The line families of the pattern, in millimeters on the sheet; empty for [`Self::None`]
+    /// and [`Self::Solid`].
+    #[must_use]
+    pub const fn families(self) -> &'static [Family] {
+        match self {
+            Self::None | Self::Solid => &[],
+            Self::Concrete => &[
+                (45.0, (0.0, 0.0), 1.0, 2.4, &[1.6, -2.2]),
+                (-30.0, (0.7, 0.3), 1.3, 1.9, &[0.0, -2.9]),
+            ],
+            Self::Brick => &[(45.0, (0.0, 0.0), 0.0, 1.4, &[])],
+            Self::InsulationSoft => &[
+                (60.0, (0.0, 0.0), 0.0, 1.8, &[]),
+                (120.0, (0.0, 0.0), 0.0, 1.8, &[]),
+            ],
+            Self::InsulationRigid => &[
+                (45.0, (0.0, 0.0), 0.0, 1.6, &[]),
+                (135.0, (0.0, 0.0), 0.0, 4.8, &[]),
+            ],
+            Self::Wood => &[(20.0, (0.0, 0.0), 1.7, 0.9, &[3.6, -1.0])],
+            Self::Earth => &[
+                (45.0, (0.0, 0.0), 0.0, 2.6, &[2.0, -1.6]),
+                (135.0, (0.0, 0.0), 0.0, 5.2, &[1.4, -2.6]),
+            ],
+            Self::Gravel => &[
+                (15.0, (0.0, 0.0), 1.1, 1.6, &[0.0, -2.1]),
+                (60.0, (0.8, 0.5), 0.9, 2.3, &[0.7, -2.4]),
+            ],
+            Self::Gypsum => &[(0.0, (0.0, 0.0), 0.6, 1.0, &[0.0, -1.2])],
+            Self::Steel => &[
+                (45.0, (0.0, 0.0), 0.0, 2.2, &[]),
+                (45.0, (0.6, 0.0), 0.0, 2.2, &[]),
+            ],
+            Self::Tile => &[
+                (0.0, (0.0, 0.0), 0.0, 2.0, &[]),
+                (90.0, (0.0, 0.0), 0.0, 2.0, &[]),
+            ],
+            Self::Sand => &[(37.0, (0.0, 0.0), 1.2, 1.4, &[0.0, -2.0])],
+        }
+    }
+
+    /// The pattern lines for a drawing, in millimeters on the sheet.
+    #[must_use]
+    pub fn lines(self) -> Vec<PatternLine> {
+        self.families()
+            .iter()
+            .map(|&(angle, (x, y), shift, spacing, dashes)| PatternLine {
+                angle,
+                origin: Point2::new(x, y),
+                shift,
+                spacing,
+                dashes: dashes.to_vec(),
+            })
+            .collect()
+    }
+}
+
+/// The gray of a pattern or solid fill without a cut color of its own.
+const CUT_GRAY: Color = Color::new(0.55, 0.55, 0.55, 1.0);
+
+/// A material.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Material {
+    /// The name.
+    pub name: String,
+    /// The class.
+    pub class: Class,
+    /// The shading color, linear.
+    pub color: Color,
+    /// The transparency, 0 to 1.
+    pub transparency: f64,
+    /// The cut pattern.
+    pub cut_pattern: Pattern,
+    /// The color of the cut pattern.
+    pub cut_color: Option<Color>,
+    /// The roughness, 0 to 1.
+    pub roughness: f64,
+    /// Kilograms per cubic meter; zero is unknown.
+    pub density: f64,
+    /// Watts per meter and kelvin; zero is unknown.
+    pub conductivity: f64,
+    /// Joules per kilogram and kelvin; zero is unknown.
+    pub heat_capacity: f64,
+    /// Kilograms of CO2 equivalent per kilogram.
+    pub carbon_factor: f64,
+    /// The cost of one cubic meter; zero is unknown.
+    pub unit_cost: f64,
+    /// A description.
+    pub description: String,
+    /// The keynote key.
+    pub keynote: String,
+}
+
+/// The ranges of the numbers of a material: transparency and roughness, density, conductivity,
+/// heat capacity, carbon factor and unit cost.
+pub const UNIT_RANGE: (f64, f64) = (0.0, 1.0);
+/// The range of a density, in kg per cubic meter.
+pub const DENSITY_RANGE: (f64, f64) = (0.0, 30_000.0);
+/// The range of a thermal conductivity, in W per meter and kelvin.
+pub const CONDUCTIVITY_RANGE: (f64, f64) = (0.0, 500.0);
+/// The range of a specific heat capacity, in J per kg and kelvin.
+pub const HEAT_CAPACITY_RANGE: (f64, f64) = (0.0, 10_000.0);
+/// The range of a carbon factor, in kg of CO2 equivalent per kg.
+pub const CARBON_RANGE: (f64, f64) = (-100.0, 1000.0);
+/// The range of the cost of a cubic meter.
+pub const COST_RANGE: (f64, f64) = (0.0, 1.0e9);
+
+impl Material {
+    /// A material of `class` with the usual graphics and physical values of the class.
+    #[must_use]
+    pub fn of_class(name: &str, class: Class) -> Self {
+        // Shading color in linear RGB, pattern, density, conductivity, heat capacity, carbon.
+        let (rgb, pattern, density, conductivity, heat, carbon) = match class {
+            Class::Generic => ([0.62, 0.58, 0.50], Pattern::None, 0.0, 0.0, 0.0, 0.0),
+            Class::Concrete => (
+                [0.50, 0.50, 0.48],
+                Pattern::Concrete,
+                2400.0,
+                2.3,
+                1000.0,
+                0.13,
+            ),
+            Class::Masonry => (
+                [0.45, 0.16, 0.09],
+                Pattern::Brick,
+                1800.0,
+                0.77,
+                840.0,
+                0.24,
+            ),
+            Class::Metal => (
+                [0.35, 0.38, 0.42],
+                Pattern::Steel,
+                7850.0,
+                50.0,
+                470.0,
+                1.55,
+            ),
+            Class::Wood => ([0.40, 0.22, 0.09], Pattern::Wood, 500.0, 0.13, 1600.0, 0.45),
+            Class::Insulation => (
+                [0.75, 0.60, 0.20],
+                Pattern::InsulationSoft,
+                40.0,
+                0.035,
+                1030.0,
+                1.28,
+            ),
+            Class::Gypsum => (
+                [0.78, 0.76, 0.72],
+                Pattern::Gypsum,
+                800.0,
+                0.25,
+                1000.0,
+                0.39,
+            ),
+            Class::Glass => ([0.45, 0.72, 0.92], Pattern::None, 2500.0, 1.0, 750.0, 1.44),
+            Class::Earth => ([0.25, 0.17, 0.10], Pattern::Earth, 1700.0, 1.5, 900.0, 0.02),
+            Class::Finish => ([0.72, 0.68, 0.60], Pattern::Sand, 1600.0, 0.8, 1000.0, 0.15),
+        };
+        Self {
+            name: name.trim().to_owned(),
+            class,
+            color: Color::new(rgb[0], rgb[1], rgb[2], 1.0),
+            transparency: if class == Class::Glass { 0.65 } else { 0.0 },
+            cut_pattern: pattern,
+            cut_color: None,
+            roughness: 0.8,
+            density,
+            conductivity,
+            heat_capacity: heat,
+            carbon_factor: carbon,
+            unit_cost: 0.0,
+            description: String::new(),
+            keynote: String::new(),
+        }
+    }
+
+    /// The material a layer's material name suggests: its class and pattern from words of the
+    /// name in English or Turkish. A name that says nothing is a generic material.
+    #[must_use]
+    pub fn guess(name: &str) -> Self {
+        // In order: the first word found decides, so "concrete block" is a block and
+        // "insulated rafters" are insulation.
+        const WORDS: &[(&[&str], Class, Option<Pattern>)] = &[
+            (&["air", "hava"], Class::Generic, None),
+            (
+                &["barrier", "membrane", "kesici", "örtü"],
+                Class::Generic,
+                None,
+            ),
+            (
+                &["rigid", "xps", "eps", "sert yalıtım", "köpük"],
+                Class::Insulation,
+                Some(Pattern::InsulationRigid),
+            ),
+            (
+                &["insulat", "yalıtım", "wool", "yünü"],
+                Class::Insulation,
+                None,
+            ),
+            (
+                &["gypsum", "plasterboard", "alçı", "board", "levha"],
+                Class::Gypsum,
+                None,
+            ),
+            (
+                &["brick", "block", "masonry", "tuğla", "blok", "briket"],
+                Class::Masonry,
+                None,
+            ),
+            (&["concrete", "beton"], Class::Concrete, None),
+            (
+                &["steel", "metal", "çelik", "alumin", "alümin"],
+                Class::Metal,
+                None,
+            ),
+            (
+                &["wood", "timber", "batten", "ahşap", "çıta", "parke"],
+                Class::Wood,
+                None,
+            ),
+            (&["glass", "cam"], Class::Glass, None),
+            (
+                &["tile", "karo", "kiremit", "seramik", "fayans"],
+                Class::Finish,
+                Some(Pattern::Tile),
+            ),
+            (
+                &["gravel", "çakıl", "mıcır"],
+                Class::Earth,
+                Some(Pattern::Gravel),
+            ),
+            (&["sand", "kum"], Class::Earth, Some(Pattern::Sand)),
+            (&["earth", "soil", "toprak", "dolgu"], Class::Earth, None),
+            (
+                &["plaster", "screed", "finish", "sıva", "şap", "kaplama"],
+                Class::Finish,
+                None,
+            ),
+        ];
+        let folded = names::fold(name);
+        // A short word ("air", "cam", "kum", "sand") matches whole words only.
+        let has = |word: &str| {
+            let word = names::fold(word);
+            if word.chars().count() > 4 {
+                folded.contains(&word)
+            } else {
+                folded
+                    .split(|c: char| !c.is_alphanumeric())
+                    .any(|w| w == word)
+            }
+        };
+        let found = WORDS
+            .iter()
+            .find(|(words, _, _)| words.iter().any(|w| has(w)));
+        let mut out = Self::of_class(name, found.map_or(Class::Generic, |f| f.1));
+        if let Some((_, _, Some(pattern))) = found {
+            out.cut_pattern = *pattern;
+        }
+        out
+    }
+
+    /// The material stored in `object`.
+    #[must_use]
+    pub fn of(object: &Object) -> Self {
+        let v = &object.values;
+        let number = |at: usize| match v.get(at) {
+            Some(Some(Value::F64(x))) => *x,
+            _ => 0.0,
+        };
+        let color = |at: usize| match v.get(at) {
+            Some(Some(Value::Color(c))) => Some(c.rgba),
+            _ => None,
+        };
+        let text = |at: usize| types::text(v, at).unwrap_or_default().to_owned();
+        Self {
+            name: text(field::NAME),
+            class: Class::of_field(v, field::CLASS),
+            color: color(field::COLOR).unwrap_or(CUT_GRAY),
+            transparency: number(field::TRANSPARENCY),
+            cut_pattern: Pattern::of_field(v, field::CUT_PATTERN),
+            cut_color: color(field::CUT_COLOR),
+            roughness: number(field::ROUGHNESS),
+            density: number(field::DENSITY),
+            conductivity: number(field::CONDUCTIVITY),
+            heat_capacity: number(field::HEAT_CAPACITY),
+            carbon_factor: number(field::CARBON_FACTOR),
+            unit_cost: number(field::UNIT_COST),
+            description: text(field::DESCRIPTION),
+            keynote: text(field::KEYNOTE),
+        }
+    }
+
+    /// The values of the record.
+    #[must_use]
+    pub fn values(&self) -> Vec<Option<Value>> {
+        let color = |c: Color| {
+            Value::Color(Box::new(ColorValue {
+                rgba: c,
+                source: None,
+            }))
+        };
+        let text = |t: &str| {
+            let t = t.trim();
+            (!t.is_empty()).then(|| Value::String(t.to_owned()))
+        };
+        vec![
+            Some(Value::String(self.name.trim().to_owned())),
+            Some(Value::Enum(self.class.code())),
+            Some(color(self.color)),
+            Some(Value::F64(self.transparency)),
+            Some(Value::Enum(self.cut_pattern.code())),
+            self.cut_color.map(color),
+            Some(Value::F64(self.roughness)),
+            Some(Value::F64(self.density)),
+            Some(Value::F64(self.conductivity)),
+            Some(Value::F64(self.heat_capacity)),
+            Some(Value::F64(self.carbon_factor)),
+            Some(Value::F64(self.unit_cost)),
+            text(&self.description),
+            text(&self.keynote),
+        ]
+    }
+
+    /// The shading color with the transparency as its alpha.
+    #[must_use]
+    pub fn shade(&self) -> Color {
+        // Narrowing is the intent: a color channel needs no more precision.
+        #[expect(clippy::cast_possible_truncation, reason = "an alpha in [0, 1]")]
+        let a = (1.0 - self.transparency.clamp(0.0, 1.0)) as f32;
+        Color { a, ..self.color }
+    }
+
+    /// The fill of the material's cut face in a drawing at the scale denominator `scale`;
+    /// `None` keeps the drawing's default fill.
+    #[must_use]
+    pub fn cut_fill(&self, scale: f64) -> Option<CutFill> {
+        let color = self.cut_color.unwrap_or(CUT_GRAY);
+        match self.cut_pattern {
+            Pattern::None => None,
+            Pattern::Solid => Some(CutFill::solid(color)),
+            // A millimeter on the sheet is `scale / 1000` meters in the model.
+            pattern => Some(CutFill::pattern(
+                pattern.lines(),
+                scale.max(1.0) / 1000.0,
+                0.0,
+                color,
+            )),
+        }
+    }
+}
+
+/// The materials of a document, looked up by name.
+#[derive(Debug, Clone, Default)]
+pub struct Library(BTreeMap<String, (ObjectId, Material)>);
+
+impl Library {
+    /// The materials of `snapshot`.
+    #[must_use]
+    pub fn of(snapshot: &Snapshot) -> Self {
+        Self(
+            spatial::objects(snapshot, MATERIAL)
+                .into_iter()
+                .map(|o| {
+                    let material = Material::of(&o);
+                    (names::fold(&material.name), (o.id, material))
+                })
+                .collect(),
+        )
+    }
+
+    /// The material named `name`.
+    #[must_use]
+    pub fn get(&self, name: &str) -> Option<&Material> {
+        self.0.get(&names::fold(name)).map(|(_, m)| m)
+    }
+
+    /// The record of the material named `name`.
+    #[must_use]
+    pub fn id(&self, name: &str) -> Option<ObjectId> {
+        self.0.get(&names::fold(name)).map(|(id, _)| *id)
+    }
+
+    /// Whether there is no material.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+
+    /// The materials by name.
+    pub fn iter(&self) -> impl Iterator<Item = (ObjectId, &Material)> {
+        self.0.values().map(|(id, m)| (*id, m))
+    }
+}
+
+/// The names of every material that a layer of a layered type uses, each once, in name order.
+#[must_use]
+pub fn used_names(snapshot: &Snapshot) -> Vec<String> {
+    let mut out: BTreeMap<String, String> = BTreeMap::new();
+    for key in types::TYPE_KEYS {
+        for object in spatial::objects(snapshot, key) {
+            if let Some(layers) = crate::element_type::Layers::from_values(&object.values) {
+                for layer in layers.layers {
+                    let name = layer.material.trim();
+                    if !name.is_empty() {
+                        out.entry(names::fold(name))
+                            .or_insert_with(|| name.to_owned());
+                    }
+                }
+            }
+        }
+    }
+    out.into_values().collect()
+}
+
+/// The declaration of the record's fields.
+#[must_use]
+pub fn fields() -> Vec<FieldDecl> {
+    let choice = |name: &str, variants: Vec<EnumVariant>| {
+        FieldDecl::new(name, ValueType::Enum(variants))
+            .with_default(Value::Enum(0))
+            .in_aspect("data")
+    };
+    let number = |name: &str, (min, max): (f64, f64)| {
+        FieldDecl::new(name, ValueType::F64)
+            .with_default(Value::F64(0.0))
+            .with_bound(Bound::Real { min, max })
+            .in_aspect("data")
+    };
+    let text = |name: &str, max: u64| {
+        FieldDecl::new(name, ValueType::String)
+            .optional()
+            .with_bound(Bound::Length { max })
+            .in_aspect("identity")
+    };
+    vec![
+        types::name_field("identity"),
+        choice(
+            "class",
+            Class::ALL
+                .iter()
+                .map(|c| EnumVariant::new(c.name(), c.code()))
+                .collect(),
+        ),
+        FieldDecl::new("color", ValueType::Color).in_aspect("data"),
+        number("transparency", UNIT_RANGE),
+        choice(
+            "cut_pattern",
+            Pattern::ALL
+                .iter()
+                .map(|p| EnumVariant::new(p.name(), p.code()))
+                .collect(),
+        ),
+        FieldDecl::new("cut_color", ValueType::Color)
+            .optional()
+            .in_aspect("data"),
+        number("roughness", UNIT_RANGE),
+        number("density", DENSITY_RANGE),
+        number("conductivity", CONDUCTIVITY_RANGE),
+        number("heat_capacity", HEAT_CAPACITY_RANGE),
+        number("carbon_factor", CARBON_RANGE),
+        number("unit_cost", COST_RANGE),
+        text("description", 512),
+        text("keynote", 64),
+    ]
+}
+
+#[cfg(test)]
+mod tests {
+    use arc_base::id::Identifier;
+
+    use super::*;
+
+    #[test]
+    fn a_name_suggests_its_class_in_both_languages() {
+        for (name, class, pattern) in [
+            ("Concrete block", Class::Masonry, Pattern::Brick),
+            ("Beton", Class::Concrete, Pattern::Concrete),
+            ("BETON BLOK", Class::Masonry, Pattern::Brick),
+            ("Tuğla", Class::Masonry, Pattern::Brick),
+            ("Yalıtım", Class::Insulation, Pattern::InsulationSoft),
+            ("Alçı levha", Class::Gypsum, Pattern::Gypsum),
+            ("Air gap", Class::Generic, Pattern::None),
+            ("Buhar kesici", Class::Generic, Pattern::None),
+            ("Camera", Class::Generic, Pattern::None),
+            ("Sıva", Class::Finish, Pattern::Sand),
+        ] {
+            let m = Material::guess(name);
+            assert_eq!((m.class, m.cut_pattern), (class, pattern), "{name}");
+        }
+    }
+
+    #[test]
+    fn every_pattern_is_a_valid_hatch() {
+        for pattern in Pattern::ALL {
+            for line in pattern.lines() {
+                assert!(line.spacing.abs() > 0.0);
+                assert!(line.dashes.is_empty() || line.dashes.iter().any(|d| *d != 0.0));
+            }
+            let drawn = !matches!(pattern, Pattern::None | Pattern::Solid);
+            assert_eq!(drawn, !pattern.lines().is_empty(), "{pattern:?}");
+        }
+    }
+
+    #[test]
+    fn a_record_round_trips() {
+        let mut m = Material::of_class("Wool", Class::Insulation);
+        m.cut_color = Some(Color::new(0.5, 0.25, 0.0, 1.0));
+        m.keynote = "07.21".to_owned();
+        let object = Object::new(
+            ObjectId::from_u128(1),
+            arc_doc::SchemaVersion::new(1, 0),
+            arc_doc::Header::default(),
+            m.values(),
+        );
+        assert_eq!(Material::of(&object), m);
+    }
+}

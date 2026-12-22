@@ -205,6 +205,24 @@ impl Cli {
         Ok(answer)
     }
 
+    /// Imports the IFC file beside `file` into the new document `back`.
+    ///
+    /// # Errors
+    ///
+    /// The CLI's answer when the import fails.
+    pub fn import_ifc(&self, file: &Path, back: &Path) -> Result<Value, Failure> {
+        let output = self.execute(vec![
+            OsString::from("import-ifc"),
+            back.as_os_str().to_owned(),
+            file.with_extension("ifc").into_os_string(),
+        ])?;
+        let answer = first_object(&output);
+        if !output.status.success() {
+            return Err(refusal("import-ifc", &answer));
+        }
+        Ok(answer)
+    }
+
     /// The CSV of one saved schedule of `file`, as `archbuilder-cli schedule` prints it.
     ///
     /// # Errors

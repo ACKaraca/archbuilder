@@ -12,7 +12,6 @@
 //! meters (`$INSUNITS` 6) in model space, with the line weights of a sheet.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::io::Write;
 use std::path::Path;
 
 use arc_base::{Cancel, Error, ObjectId, Result};
@@ -998,10 +997,7 @@ fn publish_command(ctx: &mut Context<'_>, p: PublishDxfParams) -> Result<Publish
     };
     ctx.txn()?
         .create(types::PUBLICATION, id, header, record.values())?;
-    let mut out = ctx.create_write(path)?;
-    out.write_all(&published.bytes)
-        .and_then(|()| out.flush())
-        .map_err(|e| Error::new(arc_command::error::codes::PATH_IO).with_source(e))?;
+    archbuilder_commands::export_file::write(ctx, path, &published.bytes)?;
     Ok(PublishedDxfResult {
         file,
         bytes: u64::try_from(published.bytes.len()).unwrap_or(u64::MAX),

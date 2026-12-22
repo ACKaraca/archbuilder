@@ -211,6 +211,12 @@ pub fn anchors(object: &arc_doc::Object, key: &str) -> Vec<[f64; 2]> {
         types::ROOM => crate::room::Room::from_values(v)
             .map(|r| vec![r.point])
             .unwrap_or_default(),
+        types::SEPARATION => crate::separation::Separation::from_values(v)
+            .map(|l| vec![l.start, l.end])
+            .unwrap_or_default(),
+        types::AREA => crate::area::Area::from_values(v)
+            .map(|a| vec![a.point])
+            .unwrap_or_default(),
         types::STAIR => crate::stair::Stair::from_values(v)
             .map(|s| vec![s.start])
             .unwrap_or_default(),

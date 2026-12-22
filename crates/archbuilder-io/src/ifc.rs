@@ -267,6 +267,16 @@ impl Mapper<'_> {
             self.cancel.check()?;
             self.elevator(&lift, storey, level);
         }
+        // Separation lines and areas have no entity in the writer yet: named, never dropped
+        // silently.
+        for (key, entity) in [
+            (archbuilder_model::types::SEPARATION, "IFCVIRTUALELEMENT"),
+            (archbuilder_model::types::AREA, "IFCSPATIALZONE"),
+        ] {
+            for object in spatial::children(self.snapshot, key, storey) {
+                self.lose(reasons::NOT_EXPORTED, entity, &object);
+            }
+        }
         // Family instances: the entity of the category or of the family's own assignment; an
         // entity the writer cannot write is named in the loss report, never a silent proxy.
         for component in
@@ -1733,6 +1743,7 @@ pub fn export_ifc(snapshot: &Snapshot, options: &ExportOptions) -> Result<Export
     model.elements = std::mem::take(&mut mapper.elements);
     project::Info::of(&project, &building).apply(&mut model, project.id.as_u128());
     hooks.augment(&mut model);
+    psets::phase_status(snapshot, &mut model.elements);
     model.types = element_types(snapshot);
     model.types.append(&mut mapper.types);
     mapper.groups(&mut model);
@@ -1754,6 +1765,25 @@ pub fn export_ifc(snapshot: &Snapshot, options: &ExportOptions) -> Result<Export
     let info = project::Info::of(&project, &building);
     if info.issue_date.is_some() {
         mapper.lose(reasons::ISSUE_DATE_NOT_WRITTEN, "IFCPROJECT", &project);
+    }
+    // The layer sets name the materials; values given to a material beyond what its name gives
+    // are not written.
+    let library = archbuilder_model::material::Library::of(snapshot);
+    for name in archbuilder_model::material::used_names(snapshot) {
+        let edited = library
+            .get(&name)
+            .is_some_and(|m| *m != archbuilder_model::material::Material::guess(&m.name));
+        if let Some(object) = library
+            .id(&name)
+            .filter(|_| edited)
+            .and_then(|id| spatial::get(snapshot, id))
+        {
+            mapper.lose(
+                reasons::MATERIAL_DATA_NOT_WRITTEN,
+                "IFCMATERIALPROPERTIES",
+                &object,
+            );
+        }
     }
     let mut report = written.report;
     report.header.file_name = Some(options.file_name.clone());

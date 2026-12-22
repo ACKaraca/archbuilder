@@ -26,7 +26,7 @@ use crate::error::codes;
 use crate::expr::{self, DataType, Evaluated, Formula};
 use crate::quantity::{self, Quantities};
 use crate::spatial;
-use crate::types::{self, DOOR, ROOM, SCHEDULE, STOREY, WALL, WINDOW};
+use crate::types::{self, AREA, DOOR, ROOM, SCHEDULE, STOREY, WALL, WINDOW};
 
 /// The most columns of one schedule.
 pub const MAX_FIELDS: usize = 64;
@@ -67,6 +67,8 @@ coded! {
         Rooms = 2, "rooms";
         /// Walls.
         Walls = 3, "walls";
+        /// Areas of area schemes.
+        Areas = 4, "areas";
     }
 }
 
@@ -79,6 +81,7 @@ impl Category {
             Self::Windows => WINDOW,
             Self::Rooms => ROOM,
             Self::Walls => WALL,
+            Self::Areas => AREA,
         }
     }
 
@@ -95,6 +98,7 @@ impl Category {
             Self::Doors | Self::Windows => &INSERT_COLUMNS,
             Self::Rooms => &ROOM_COLUMNS,
             Self::Walls => &WALL_COLUMNS,
+            Self::Areas => &AREA_COLUMNS,
         }
     }
 
@@ -105,6 +109,7 @@ impl Category {
             Self::Doors | Self::Windows => &["mark", "type", "width", "height"],
             Self::Rooms => &["number", "name", "area", "perimeter"],
             Self::Walls => &["mark", "type", "length", "height"],
+            Self::Areas => &["name", "scheme", "usage", "area"],
         }
     }
 }
@@ -217,6 +222,19 @@ impl Source<'_> {
             .map_or(Cell::Empty, |w| {
                 Cell::Text(types::text(&w.values, 0).unwrap_or_default().to_owned())
             })
+    }
+
+    fn area_entry(&self, pick: fn(&crate::area::Entry) -> Option<f64>) -> Cell {
+        crate::area::entry(self.snapshot, self.object)
+            .and_then(|e| pick(&e))
+            .map_or(Cell::Empty, Cell::Number)
+    }
+
+    fn scheme(&self) -> Cell {
+        crate::area::Area::from_values(&self.object.values)
+            .and_then(|a| spatial::get(self.snapshot, a.scheme))
+            .and_then(|o| types::text(&o.values, 0).map(|n| Cell::Text(n.to_owned())))
+            .unwrap_or(Cell::Empty)
     }
 
     fn sill(&self) -> Cell {
@@ -363,6 +381,24 @@ const ROOM_COLUMNS: [Column; 13] = [
     }),
     col("volume", Measure::Volume, Edit::Read, true, |s| {
         s.q(|q| q.net_volume)
+    }),
+    col("storey", Measure::Text, Edit::Read, false, |s| s.storey()),
+    COUNT_COLUMN,
+];
+
+const AREA_COLUMNS: [Column; 7] = [
+    col("name", Measure::Text, Edit::Field("name"), false, |s| {
+        s.text(types::area::NAME)
+    }),
+    col("scheme", Measure::Text, Edit::Read, false, |s| s.scheme()),
+    col("usage", Measure::Text, Edit::Field("usage"), false, |s| {
+        s.text(types::area::USAGE)
+    }),
+    col("area", Measure::Area, Edit::Read, true, |s| {
+        s.area_entry(crate::area::Entry::square_meters)
+    }),
+    col("perimeter", Measure::Length, Edit::Read, false, |s| {
+        s.area_entry(crate::area::Entry::perimeter)
     }),
     col("storey", Measure::Text, Edit::Read, false, |s| s.storey()),
     COUNT_COLUMN,

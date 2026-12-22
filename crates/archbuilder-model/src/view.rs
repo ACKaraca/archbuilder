@@ -205,7 +205,7 @@ impl Category {
             t::RAMP => Self::Ramp,
             t::COMPONENT | t::FAMILY_INSERT | t::FOREIGN_ELEMENT => Self::Component,
             t::RAILING => Self::Railing,
-            t::ROOM => Self::Room,
+            t::ROOM | t::SEPARATION | t::AREA => Self::Room,
             t::SHAFT | t::ELEVATOR | t::WALL_OPENING | t::VERTICAL_OPENING => Self::Opening,
             t::DORMER | t::ROOF_EDGE => Self::Roof,
             t::COLUMN => Self::Column,
@@ -548,7 +548,17 @@ pub fn is_shown_view(snapshot: &Snapshot, id: ObjectId) -> bool {
 #[must_use]
 pub fn settings_of(snapshot: &Snapshot, object: &Object) -> Option<PlanView> {
     match spatial::type_of(snapshot, object.id).as_deref() {
-        Some(PLAN_VIEW) => PlanView::from_values(&object.values),
+        // What the view's template sets replaces the view's own.
+        Some(PLAN_VIEW) => PlanView::from_values(&object.values).map(|mut view| {
+            if let Some(t) = crate::graphics::template_of(snapshot, PLAN_VIEW, &object.values) {
+                view.scale = t.scale.unwrap_or(view.scale);
+                view.detail = t.detail.unwrap_or(view.detail);
+                if let Some(hidden) = t.hidden {
+                    view.shown = Category::ALL.map(|c| !hidden.contains(&c));
+                }
+            }
+            view
+        }),
         Some(STOREY) => Some(PlanView::new(
             crate::types::text(&object.values, crate::types::storey::NAME).unwrap_or_default(),
         )),
