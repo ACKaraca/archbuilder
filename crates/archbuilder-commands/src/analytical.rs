@@ -306,12 +306,16 @@ pub struct Reaction {
 pub struct Forces {
     /// The element the member is part of.
     pub element: IdParam,
+    /// Its name.
+    pub name: String,
     /// Axial force, N; positive in tension.
     pub axial: f64,
     /// Shear, N.
     pub shear: f64,
     /// Bending moment, N m.
     pub moment: f64,
+    /// Sag of the middle from the line between the ends, m.
+    pub deflection: f64,
 }
 
 /// The result of an analysis.
@@ -349,6 +353,13 @@ fn solve(ctx: &mut Context<'_>, p: &SolveParams) -> Result<Solved> {
     // No solution: no members, too many, or the frame can move.
     let solution =
         solution.ok_or_else(|| Error::new(archbuilder_model::error::codes::STRUCTURE_INVALID))?;
+    let snapshot = ctx.snapshot();
+    let name = |id| {
+        let object = spatial::get(snapshot, id);
+        object
+            .and_then(|o| types::text(&o.values, 0).map(str::to_owned))
+            .unwrap_or_default()
+    };
     Ok(Solved {
         max_displacement: solution
             .displacements
@@ -373,6 +384,8 @@ fn solve(ctx: &mut Context<'_>, p: &SolveParams) -> Result<Solved> {
             .zip(&solution.members)
             .map(|(m, f)| Forces {
                 element: IdParam(m.source),
+                name: name(m.source),
+                deflection: f.deflection,
                 axial: f.axial,
                 shear: f.shear,
                 moment: f.moment,

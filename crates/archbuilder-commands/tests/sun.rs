@@ -43,7 +43,20 @@ fn shadows_turn_on_draw_and_turn_off() {
     let view = archbuilder_model::spatial::get(&snapshot, id).unwrap();
     let filter = archbuilder_model::plan::Filter::default();
     let built = archbuilder_model::plan::build(&snapshot, &view, &filter, &arc_base::Cancel::new());
-    assert!(built.is_some(), "the plan with shadows builds");
+    // The tints are filled, not only built.
+    let built = built.unwrap();
+    let filled = built.results()[0]
+        .list
+        .primitives
+        .iter()
+        .zip(&built.results()[0].links);
+    assert!(
+        filled.into_iter().any(|(_, link)| {
+            archbuilder_model::spatial::type_of(&snapshot, link.source).as_deref()
+                == Some(archbuilder_model::types::WALL)
+        }),
+        "the plan fills its shadows"
+    );
 
     let night = env
         .run("archbuilder.view.sun", json!({"time": "02:00"}))

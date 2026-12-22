@@ -1386,8 +1386,8 @@ ab-assist-remark-storeys = { $value ->
    *[other] The building has { $value } storeys, not { $limit }: the rooms did not fit.
 }
 ab-assist-remark-units = { $value ->
-    [one] A building has 1 dwelling, not { $limit }: every storey has the same number.
-   *[other] A building has { $value } dwellings, not { $limit }: every storey has the same number.
+    [one] A building has 1 dwelling, not { $limit }: every storey has the same number, each near enough to a stair.
+   *[other] A building has { $value } dwellings, not { $limit }: every storey has the same number, each near enough to a stair.
 }
 ab-assist-remark-main-rooms = There are { $value } of the main rooms, not { $limit }.
 ab-assist-remark-gross-area = The area is { $value } m², not { $limit } m².
@@ -1688,6 +1688,9 @@ ab-tool-arc-dimension = Arc length
 ab-tool-arc-dimension-hint = Click a curved wall, then the place of the dimension.
 ab-tool-replace-text = Find and replace
 ab-tool-replace-text-hint = Replaces words in the text notes.
+ab-tool-analytical-solve = Solve frame
+ab-tool-analytical-solve-hint = Solve the frame and list the forces and sag of each element
+ab-frame-solved = Frame solved. Largest displacement { $displacement } mm.
 ab-tool-color-rooms = Colour rooms
 ab-tool-color-rooms-hint = Colour the rooms by name, then department, then off
 ab-prompt-annotation-angle-first = Angle: click the first wall.

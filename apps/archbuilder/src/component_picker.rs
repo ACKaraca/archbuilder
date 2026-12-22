@@ -7,6 +7,7 @@ use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
+use arc_app::application::TabId;
 use arc_app::shell::{Action, PanelContext};
 use arc_doc::Snapshot;
 use arc_ui::Intent;
@@ -39,6 +40,8 @@ type Footprint = Vec<[f64; 4]>;
 
 #[derive(Default)]
 struct Picker {
+    /// The document the list was opened for.
+    tab: Option<TabId>,
     search: String,
     preview: Option<(String, Footprint)>,
 }
@@ -174,6 +177,14 @@ pub fn show(ui: &Ui, cx: &mut PanelContext<'_>) {
         let Some(picker) = open else {
             return;
         };
+        // Another document, or Escape, closes the list.
+        if picker.tab.is_some_and(|t| Some(t) != cx.tab)
+            || ui.input(|i| i.key_pressed(egui::Key::Escape))
+        {
+            *open = None;
+            return;
+        }
+        picker.tab = cx.tab;
         let Some(tab) = cx.tab.and_then(|t| cx.app.tab(t).ok()) else {
             return;
         };
@@ -226,7 +237,7 @@ pub fn show(ui: &Ui, cx: &mut PanelContext<'_>) {
         if let Some(param) = chosen {
             let mut params = serde_json::Map::new();
             params.insert("type".to_owned(), param.into());
-            cx.actions.push(Action::Intent(Intent {
+            cx.actions.push(Action::Start(Intent {
                 command: archbuilder_commands::family_project::COMPONENT_PLACE.to_owned(),
                 params,
             }));

@@ -18,7 +18,7 @@ const DOOR_HEIGHT: Mm = 2100;
 /// The floor above and the lintel over a window.
 const LINTEL: Mm = 300;
 /// The height of the walls around a flat roof, from its underside.
-const PARAPET: Mm = 700;
+pub const PARAPET: Mm = 700;
 
 /// The document the steps are for.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -40,6 +40,8 @@ pub enum Target {
         origin: [Mm; 2],
         /// Whether it has schedules.
         schedules: bool,
+        /// The names of its storeys in small letters.
+        storeys: Vec<String>,
     },
 }
 
@@ -73,6 +75,14 @@ impl Target {
                 buildings: buildings.len(),
                 origin: beside(snapshot),
                 schedules: !archbuilder_model::schedule::all(snapshot).is_empty(),
+                storeys: buildings
+                    .iter()
+                    .flat_map(|b| spatial::storeys(snapshot, b.id))
+                    .filter_map(|s| {
+                        let name = types::text(&s.storey.values, types::storey::NAME)?;
+                        Some(name.to_lowercase())
+                    })
+                    .collect(),
             },
         }
     }
@@ -118,6 +128,12 @@ fn beside(snapshot: &arc_doc::Snapshot) -> [Mm; 2] {
 #[must_use]
 pub fn storey_name(b: usize, k: usize) -> String {
     format!("b{b}.s{k}")
+}
+
+/// The name of the roof of a building.
+#[must_use]
+pub fn roof_name(b: usize) -> String {
+    format!("b{b}.roof")
 }
 
 /// The name steps give wall `w` of a storey.
@@ -197,9 +213,14 @@ fn all(plan: &Plan, target: &Target) -> Vec<Step> {
     }
     for (b, building) in plan.buildings.iter().enumerate() {
         let existing = if b == 0 { existing } else { 0 };
+        let taken = match target {
+            Target::Existing { storeys, .. } => storeys,
+            _ => &Vec::new(),
+        };
         Emitter {
             tags: &mut tags,
             plan,
+            taken,
             building,
             b,
             out: &mut out,
@@ -239,6 +260,8 @@ struct Emitter<'a> {
     /// The tags of doors and windows, drawn after everything is built.
     tags: &'a mut Vec<Step>,
     plan: &'a Plan,
+    /// The storey names of the project in small letters.
+    taken: &'a [String],
     building: &'a BuildingPlan,
     b: usize,
     out: &'a mut Vec<Step>,
@@ -398,6 +421,19 @@ impl Emitter<'_> {
         let top = self.building.storeys.last();
         let top = top.map_or(0, |s| s.elevation + s.height);
         levels.push((names::roof(&self.plan.brief).to_owned(), top));
+        // A name that the project has gets the building's name before it.
+        for (name, _) in &mut levels {
+            let plain = name.clone();
+            let mut n = 1;
+            while self.taken.contains(&name.to_lowercase()) {
+                *name = if n == 1 {
+                    format!("{} - {plain}", self.building.name)
+                } else {
+                    format!("{} {n} - {plain}", self.building.name)
+                };
+                n += 1;
+            }
+        }
         levels
     }
 
@@ -617,7 +653,7 @@ impl Emitter<'_> {
             let (ax, ay) = if dx == 0 { (wide, 0) } else { (0, wide) };
             taken.push(Rect::new(x - ax, y - ay, x + dx + ax, y + dy + ay));
         }
-        let [x, y] = crate::docs::cuts(self.building);
+        let [x, y] = crate::docs::cuts(self.building, self.b, self.out);
         let f = self.building.footprint;
         taken.push(Rect::new(x - scale, f.y0, x + scale, f.y1));
         taken.push(Rect::new(f.x0, y - scale, f.x1, y + scale));
@@ -824,16 +860,19 @@ impl Emitter<'_> {
                     "type": type_of("floor.plain"),
                 }),
             );
-            self.push(
-                "archbuilder.roof.create",
-                json!({
-                    "storey": self.storey(k),
-                    "points": self.points(&outline),
-                    "slope": "25 deg",
-                    "overhang": 0.5,
-                    "base_offset": 0.0,
-                    "type": type_of("roof.pitched"),
-                }),
+            self.out.push(
+                Step::new(
+                    "archbuilder.roof.create",
+                    json!({
+                        "storey": self.storey(k),
+                        "points": self.points(&outline),
+                        "slope": "25 deg",
+                        "overhang": 0.5,
+                        "base_offset": 0.0,
+                        "type": type_of("roof.pitched"),
+                    }),
+                )
+                .bind(roof_name(self.b), "roof"),
             );
             return;
         }

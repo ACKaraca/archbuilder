@@ -8,7 +8,7 @@ mod common;
 use archbuilder::component_picker;
 use archbuilder_commands::family_project::COMPONENT_PLACE;
 use archbuilder_model::types::{COMPONENT, FAMILY};
-use common::Ui;
+use common::{Ui, center, click_at};
 use serde_json::json;
 
 #[test]
@@ -32,4 +32,29 @@ fn an_unknown_type_is_refused_at_the_prompt_and_a_choice_places() {
     assert_eq!(ui.count(FAMILY), 1);
     ui.line("1,1");
     assert_eq!(ui.count(COMPONENT), 1);
+}
+
+/// The real path: the row of the list is clicked, the point is typed, the document is saved.
+#[test]
+fn a_clicked_row_asks_for_the_point_places_and_leaves_save_working() {
+    let mut ui = Ui::new("component-click");
+    ui.line(COMPONENT_PLACE);
+    let nodes = ui.frame(Vec::new(), Vec::new());
+    let row = nodes
+        .iter()
+        .find(|n| n.label() == Some("Double bed"))
+        .unwrap();
+    ui.frame(click_at(center(row)), Vec::new());
+    ui.frame(Vec::new(), Vec::new());
+    ui.frame(Vec::new(), Vec::new());
+    assert_eq!(ui.count(FAMILY), 1, "{}", ui.labels());
+    ui.line("1,1");
+    assert_eq!(ui.count(COMPONENT), 1, "{}", ui.labels());
+    ui.key(arc_ui::egui::Key::Escape);
+    let file =
+        std::env::temp_dir().join(format!("ab-component-click-{}.archb", std::process::id()));
+    let _ = std::fs::remove_file(&file);
+    ui.line(&format!("app.file.save_as path={}", file.display()));
+    assert!(file.exists(), "{}", ui.labels());
+    let _ = std::fs::remove_file(&file);
 }

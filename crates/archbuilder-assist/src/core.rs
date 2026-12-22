@@ -116,7 +116,7 @@ impl Core {
                 corridor,
                 elevator,
                 self.car[2],
-                DoorKind::Opening,
+                DoorKind::Sliding,
                 At::Middle,
             );
         }

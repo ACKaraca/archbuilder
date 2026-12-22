@@ -406,6 +406,24 @@ fn name_of(given: Option<&str>) -> Option<String> {
         .map(str::to_owned)
 }
 
+/// Refuses `column` where a standing column of `storey` has the same point and base.
+fn refuse_double(snapshot: &Snapshot, storey: ObjectId, column: &Column) -> Result<()> {
+    let there = spatial::children(snapshot, COLUMN, storey)
+        .into_iter()
+        .filter(|o| !archbuilder_model::phase::is_demolished(snapshot, o.id))
+        .find(|o| {
+            Column::from_values(&o.values).is_some_and(|c| {
+                (c.at[0] - column.at[0]).hypot(c.at[1] - column.at[1]) < 0.05
+                    && (c.base_offset - column.base_offset).abs() < 0.01
+            })
+        });
+    match there {
+        Some(o) => Err(Error::new(archbuilder_model::error::codes::COLUMN_EXISTS)
+            .with_arg("name", types::text(&o.values, 0).unwrap_or_default())),
+        None => Ok(()),
+    }
+}
+
 fn create_column(ctx: &mut Context<'_>, p: ColumnParams) -> Result<MemberCreated> {
     let at = p.at.filter(|_| p.grids.is_none()).ok_or_else(invalid)?;
     let (storey, mut column) = column_at(ctx, &p)?;
@@ -413,6 +431,7 @@ fn create_column(ctx: &mut Context<'_>, p: ColumnParams) -> Result<MemberCreated
     if !column.sizes_ok() {
         return Err(invalid());
     }
+    refuse_double(ctx.snapshot(), storey, &column)?;
     let tongue = language(ctx);
     let name = name_of(p.name.as_deref())
         .unwrap_or_else(|| next_name(ctx.snapshot(), COLUMN, storey, &tongue));

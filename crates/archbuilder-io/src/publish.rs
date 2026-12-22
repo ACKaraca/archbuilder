@@ -33,6 +33,7 @@ use arc_draft::text_layout::{
 use arc_geom::{Curve2, Polyline2, PolylineVertex};
 use arc_io_pdf::{OutlineEntry, WriteOptions, write_pdf, write_svg};
 use archbuilder_model::annotation;
+use archbuilder_model::color_scheme;
 use archbuilder_model::drawing::{ViewDrawing, view_drawing};
 use archbuilder_model::room::State;
 use archbuilder_model::room_labels;
@@ -590,6 +591,11 @@ fn pen_of(p: &Primitive, fill: bool) -> Pen {
     let transparency = p.transparency.as_ref().map_or(0.0, |t| t.value);
     let gray = paper_gray(base, fill);
     let mut pen = ink(gray, 0.0);
+    // A tint with a hue of its own (a room colour scheme) prints as it is; the rest in gray.
+    let spread = base.r.max(base.g).max(base.b) - base.r.min(base.g).min(base.b);
+    if fill && spread > 0.12 {
+        pen.color = base;
+    }
     // Narrowing to the file's precision is the intent: an opacity needs no more.
     #[expect(clippy::cast_possible_truncation, reason = "an opacity in [0, 1]")]
     let opacity = (1.0 - transparency.clamp(0.0, 1.0)) as f32;
@@ -701,6 +707,56 @@ pub(crate) fn view_items(
     Ok(items)
 }
 
+/// The legend of a plan's room colour scheme, from `at` downwards: a swatch and a value per line.
+///
+/// shortcut: it stands right of the drawing, so a drawing that reaches the paper's edge pushes it
+/// off; a legend item that can be moved is the next step.
+fn legend_items(
+    snapshot: &Snapshot,
+    fonts: &Fonts,
+    (source, view): (ObjectId, &Object),
+    at: (f64, f64),
+    notes: &mut Vec<Note>,
+) -> Result<Vec<Item>> {
+    let Some((by, (storey, ..))) = color_scheme::of_view(snapshot, view.id)
+        .zip(archbuilder_model::view::levels_of(snapshot, view))
+    else {
+        return Ok(Vec::new());
+    };
+    let mut items = Vec::new();
+    let mut y = at.1;
+    for entry in color_scheme::legend(snapshot, storey, by) {
+        let swatch = [(0.0, 0.0), (5.0, 0.0), (5.0, 3.5), (0.0, 3.5)];
+        let vertices = swatch
+            .iter()
+            .map(|(dx, dy)| PolylineVertex::new(Point2::new(at.0 + dx, y + dy), 0.0))
+            .collect();
+        let mut pen = ink(0.0, 0.0);
+        pen.color = entry.color;
+        items.push(Item {
+            source,
+            part: 0,
+            layer: None,
+            clip: None,
+            kind: ItemKind::Fill {
+                region: Polyline2::new(vertices, true)?,
+                pen,
+            },
+        });
+        items.extend(text_items(
+            fonts,
+            source,
+            &cut(&entry.value),
+            3.0,
+            (at.0 + 7.0, y + 0.5),
+            ink(0.0, 0.1),
+            notes,
+        )?);
+        y -= 5.5;
+    }
+    Ok(items)
+}
+
 /// Draws one viewport: the view's drawing at its scale, and its title line. `None` when the view
 /// draws nothing.
 fn viewport_items(
@@ -748,6 +804,16 @@ fn viewport_items(
         (&to_sheet, k),
         (&mut *notes, &mut *failed),
     )?;
+    items.extend(legend_items(
+        snapshot,
+        fonts,
+        (placed.object.id, &view),
+        (
+            placed.viewport.x + k * (hi[0] - lo[0]) / 2.0 + 8.0,
+            placed.viewport.y + k * (hi[1] - lo[1]) / 2.0 - 4.0,
+        ),
+        notes,
+    )?);
     // The title line under the drawing: number, title, scale.
     let (left, right) = (
         placed.viewport.x - k * (hi[0] - lo[0]) / 2.0,
@@ -1003,8 +1069,8 @@ pub struct Preview {
     /// The lines: points in millimeters from the lower left corner, gray (0 black), width in mm.
     pub lines: Vec<(Vec<[f64; 2]>, f32, f64)>,
     /// The filled regions: the loops of each (the outer loop first, then its holes) in
-    /// millimeters from the lower left corner, and the gray (0 black).
-    pub fills: Vec<(Vec<Vec<[f64; 2]>>, f32)>,
+    /// millimeters from the lower left corner, and the color.
+    pub fills: Vec<(Vec<Vec<[f64; 2]>>, Color)>,
     /// The texts.
     pub texts: Vec<PreviewText>,
     /// The viewports and sheet items, in drawing order.
@@ -1142,7 +1208,7 @@ pub fn preview(snapshot: &Snapshot, sheet: ObjectId, language: &str) -> Result<P
                 for p in &outer {
                     cover(item.source, *p);
                 }
-                fills.push((vec![outer], pen.color.r));
+                fills.push((vec![outer], pen.color));
             }
             ItemKind::RegionFill { region, pen } => {
                 for part in region.parts() {
@@ -1150,7 +1216,7 @@ pub fn preview(snapshot: &Snapshot, sheet: ObjectId, language: &str) -> Result<P
                     for p in loops.iter().flatten() {
                         cover(item.source, *p);
                     }
-                    fills.push((loops, pen.color.r));
+                    fills.push((loops, pen.color));
                 }
             }
             ItemKind::Point { .. } | ItemKind::Mask { .. } | ItemKind::Glyphs { .. } => {}
