@@ -1737,3 +1737,6 @@ ab-tool-replace-text = Bul ve değiştir
 ab-tool-replace-text-hint = Metin notlarındaki sözcükleri değiştirir.
 ab-tool-color-rooms = Odaları renklendir
 ab-tool-color-rooms-hint = Odaları önce ada, sonra bölüme göre renklendir, sonra kapat
+ab-prompt-annotation-angle-first = Açı: birinci duvara tıklayın.
+ab-prompt-annotation-angle-second = Açı: ikinci duvara tıklayın.
+ab-prompt-annotation-arc-wall = Eğri bir duvara tıklayın.

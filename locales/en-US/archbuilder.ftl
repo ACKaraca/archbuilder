@@ -1690,3 +1690,6 @@ ab-tool-replace-text = Find and replace
 ab-tool-replace-text-hint = Replaces words in the text notes.
 ab-tool-color-rooms = Colour rooms
 ab-tool-color-rooms-hint = Colour the rooms by name, then department, then off
+ab-prompt-annotation-angle-first = Angle: click the first wall.
+ab-prompt-annotation-angle-second = Angle: click the second wall.
+ab-prompt-annotation-arc-wall = Click a curved wall.

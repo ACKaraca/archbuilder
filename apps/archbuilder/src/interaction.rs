@@ -4283,10 +4283,11 @@ impl WallInteraction {
                 if mode.walls().is_some_and(|n| picked >= n) {
                     point("point-2", "ab-prompt-annotation-dimension-line")
                 } else {
+                    let [first, second, arc] = crate::chrome::wall_prompts();
                     let id = match (mode, picked) {
-                        (Mode::AngleDimension, 0) => "ab-prompt-annotation-angle-first",
-                        (Mode::AngleDimension, _) => "ab-prompt-annotation-angle-second",
-                        _ => "ab-prompt-annotation-arc-wall",
+                        (Mode::AngleDimension, 0) => first,
+                        (Mode::AngleDimension, _) => second,
+                        _ => arc,
                     };
                     pick(id, &[archbuilder_model::types::WALL])
                 }

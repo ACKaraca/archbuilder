@@ -33,6 +33,22 @@ struct Message {
     message_id: &'static str,
 }
 
+/// The ids of the prompts of the angle tool (first and second wall) and of the arc tools.
+pub(crate) fn wall_prompts() -> [&'static str; 3] {
+    [
+        Message {
+            message_id: "ab-prompt-annotation-angle-first",
+        },
+        Message {
+            message_id: "ab-prompt-annotation-angle-second",
+        },
+        Message {
+            message_id: "ab-prompt-annotation-arc-wall",
+        },
+    ]
+    .map(|m| m.message_id)
+}
+
 /// The id of the spot elevation tool's prompt, here so the catalog check sees it is used.
 pub(crate) fn spot_prompt() -> &'static str {
     Message {
