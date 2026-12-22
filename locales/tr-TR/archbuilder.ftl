@@ -1669,3 +1669,6 @@ ab-components-none = Eşleşen yok.
 ab-svg-title = Paftayı SVG olarak dışa aktar
 ab-svg-filter = SVG çizimi
 ab-sheet-export-svg = SVG olarak yaz
+ab-tool-compare = Karşılaştır
+ab-compare-open-title = Kayıtlı bir modelle karşılaştır
+ab-compare-filter = ArchBuilder projeleri

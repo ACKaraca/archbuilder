@@ -313,6 +313,10 @@ fn beam_systems_and_trusses_regenerate_their_members() {
     close(body(&env, system).length, 6.0);
     assert!(env.document.undo().wait().unwrap().value);
     assert_eq!(env.dump(), dump);
+    // Too many members or bars to show are refused, not cut off.
+    let huge = json!({"points": [[0.0, 0.0], [99.0, 0.0], [99.0, 99.0], [0.0, 99.0]],
+        "spacing": 0.1});
+    assert!(env.run("archbuilder.beam_system.create", huge).is_err());
     let truss = id(&run(
         &env,
         "archbuilder.truss.create",
@@ -609,4 +613,61 @@ fn steel_connections_follow_their_member_and_are_copied_with_it() {
     }
     let thin = json!({"hosts": [id(&copy["created"][0]).to_string()], "thickness": 0.0});
     assert!(env.run("archbuilder.connection.end_plate", thin).is_err());
+}
+
+#[test]
+fn structure_survives_rotate_mirror_array_storey_delete_and_undo() {
+    let env = Env::new();
+    let column = json!({"at": [2.0, 1.0], "section": "HEB200"});
+    let column = id(&run(&env, "archbuilder.column.create", column)["member"]);
+    let beam = json!({"start": [2.0, 1.0], "end": [7.0, 1.0], "section": "IPE300"});
+    let beam = id(&run(&env, "archbuilder.beam.create", beam)["member"]);
+    let hosts = json!({"hosts": [column.to_string()]});
+    run(&env, "archbuilder.connection.base_plate", hosts);
+    let footing = run(&env, "archbuilder.footing.under_columns", json!({}));
+    let footing = id(&footing["members"][0]);
+    let truss = json!({"start": [0.0, 8.0], "end": [12.0, 8.0]});
+    let truss = id(&run(&env, "archbuilder.truss.create", truss)["member"]);
+    let all = json!([
+        column.to_string(),
+        beam.to_string(),
+        footing.to_string(),
+        truss.to_string()
+    ]);
+    let dump = env.dump();
+    let steps = [
+        (
+            "archbuilder.modify.rotate",
+            json!({"objects": all, "base": [0.0, 0.0], "angle": "90 deg"}),
+        ),
+        (
+            "archbuilder.modify.mirror",
+            json!({"objects": all, "axis": [[0.0, 0.0], [0.0, 1.0]], "keep": true}),
+        ),
+        (
+            "archbuilder.modify.array",
+            json!({"objects": all, "count": 3, "displacement": [0.0, 20.0]}),
+        ),
+    ];
+    for (command, params) in steps {
+        run(&env, command, params);
+        let s = env.snapshot();
+        for key in structural::KINDS {
+            for object in spatial::objects(&s, key) {
+                assert!(structural::body(&s, &object).is_some(), "{command}: {key}");
+            }
+        }
+        assert!(env.document.undo().wait().unwrap().value);
+        assert_eq!(env.dump(), dump, "{command}");
+    }
+    // Deleting the storey takes its structure or is refused; either way undo restores.
+    let storey = spatial::lowest_storey(&env.snapshot()).unwrap().id;
+    let params = json!({"storey": storey.to_string()});
+    if env.run("archbuilder.storey.delete", params).is_ok() {
+        for key in structural::KINDS {
+            assert!(spatial::children(&env.snapshot(), key, storey).is_empty());
+        }
+        assert!(env.document.undo().wait().unwrap().value);
+    }
+    assert_eq!(env.dump(), dump);
 }

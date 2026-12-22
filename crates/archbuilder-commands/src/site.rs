@@ -565,6 +565,7 @@ fn moved_values(
 ///
 /// # Errors
 /// `cmd.duplicate` when an identifier is already registered.
+#[allow(clippy::too_many_lines, reason = "one registration per command")]
 pub fn register(registry: &mut Registry) -> Result<()> {
     registry.register(
         CommandSpec::new(
