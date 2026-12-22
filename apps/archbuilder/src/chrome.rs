@@ -33,6 +33,14 @@ struct Message {
     message_id: &'static str,
 }
 
+/// The id of the spot elevation tool's prompt, here so the catalog check sees it is used.
+pub(crate) fn spot_prompt() -> &'static str {
+    Message {
+        message_id: "ab-prompt-annotation-spot",
+    }
+    .message_id
+}
+
 /// The words of the command line that the buttons of the application start besides registered
 /// commands (see `habits::typed_word`).
 pub const TYPED_WORDS: &[&str] = &[
@@ -1774,6 +1782,17 @@ pub fn command_tabs() -> Vec<CommandTab> {
                             "tag-all",
                             ButtonSize::Small,
                         ),
+                        icon_button(
+                            Message {
+                                message_id: "ab-tool-spot-elevation",
+                            },
+                            Some(Message {
+                                message_id: "ab-tool-spot-elevation-hint",
+                            }),
+                            archbuilder_commands::annotation::SPOT,
+                            "spot-elevation",
+                            ButtonSize::Small,
+                        ),
                     ],
                 ),
             ],
@@ -2700,6 +2719,7 @@ pub fn icons() -> Vec<(String, String)> {
         "text-note",
         "tag",
         "tag-all",
+        "spot-elevation",
         "edit-family",
         "new",
         "open",

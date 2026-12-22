@@ -2285,6 +2285,9 @@ impl WallInteraction {
         self.side_point = event
             .model
             .filter(|m| side.is_some_and(|p| (m - p.origin).dot(&p.normal).abs() < 1.0e-6));
+        if let Some(taken) = self.side_annotate(cx, event) {
+            return taken;
+        }
         let level_event = PointerEvent {
             model: event.model.filter(|_| self.side_point.is_none()),
             ..*event
@@ -2315,6 +2318,7 @@ impl WallInteraction {
             return self.datum_pointer(cx, event);
         }
         if self.annotate.mode().is_some() {
+            self.annotate.set_view(None);
             return self.annotate_pointer(cx, event);
         }
         if self.floors.running() {
@@ -2331,7 +2335,7 @@ impl WallInteraction {
         }
         let Some(chain) = self.tool.chain().cloned() else {
             if !self.tool.active()
-                && let Some(taken) = self.annotate_drag_pointer(cx, event)
+                && let Some(taken) = self.annotate_drag_pointer(cx, event, self.habits.plan)
             {
                 return taken;
             }
@@ -4131,6 +4135,7 @@ fn annotation_mode(command: &str) -> Option<crate::annotation_tool::Mode> {
         a::WALL_DIMENSION => Some(Mode::WallDimension),
         a::TEXT => Some(Mode::Text),
         a::TAG => Some(Mode::Tag),
+        a::SPOT => Some(Mode::SpotElevation),
         _ => None,
     }
 }
@@ -4213,6 +4218,7 @@ impl WallInteraction {
                 },
             ),
             Mode::Text => point("point-0", "ab-prompt-annotation-text-point"),
+            Mode::SpotElevation => point("point-0", crate::chrome::spot_prompt()),
         })
     }
 
@@ -4225,6 +4231,37 @@ impl WallInteraction {
             self.notice_error(cx, &error);
         }
         Ok(())
+    }
+
+    /// The pointer on the plane of a section or elevation, for its annotations: the running tool,
+    /// else a drag of one of them (a click selects it). `None` when the event is not for them.
+    fn side_annotate(&mut self, cx: &InteractionContext<'_>, event: &PointerEvent) -> Option<bool> {
+        let at = self.side_point?;
+        let snapshot = cx.document().ok()?.snapshot();
+        let view = crate::plan_state::model_in(cx.tab(), &snapshot)?;
+        let p = crate::annotation_view::Side::of(&snapshot, view)?.drawn(at);
+        // The event with its point in the coordinates of the drawing.
+        let drawn = PointerEvent {
+            model: Some(Point3::new(p[0], p[1], 0.0)),
+            ..*event
+        };
+        if let Some(ppu) = event.pixels_per_unit.filter(|p| *p > 0.0) {
+            self.ppu = ppu;
+        }
+        if self.annotate.mode().is_some() {
+            self.annotate.set_view(Some(view));
+            return Some(self.annotate_pointer(cx, &drawn));
+        }
+        let still = (event.kind == PointerKind::Release)
+            .then_some(self.annotate_drag)
+            .flatten()
+            .filter(|(_, from, _)| *from == p)
+            .map(|(id, ..)| id);
+        let taken = self.annotate_drag_pointer(cx, &drawn, Some(view))?;
+        if let Some(id) = still {
+            cx.ask(band::select(&[id], "replace", "click"));
+        }
+        Some(taken)
     }
 
     /// The pointer while the annotation tool runs: it highlights what a click would take, a click
@@ -4245,7 +4282,12 @@ impl WallInteraction {
                     .plan
                     .and_then(|v| crate::annotation_view::height_of(&snapshot, v))
                     .unwrap_or(0.0);
-                let at3 = |p: [f64; 2]| Point3::new(p[0], p[1], z);
+                let side = self
+                    .annotate
+                    .side_view(&snapshot)
+                    .and_then(|v| crate::annotation_view::Side::of(&snapshot, v));
+                let at3 =
+                    |p: [f64; 2]| side.map_or_else(|| Point3::new(p[0], p[1], z), |s| s.model(p));
                 let mut out = Vec::new();
                 if let Some(hit) = self.annotate.hover(&snapshot, at, aperture, ppu) {
                     if hit.outline.len() >= 2 {
@@ -4269,7 +4311,12 @@ impl WallInteraction {
                         dashed: true,
                     }),
                     [a, b] => {
-                        let r = crate::annotation_tool::rubber(a.at, b.at, at);
+                        let placed = if side.is_some() {
+                            crate::annotation_tool::side_placement(a.at, b.at, at)
+                        } else {
+                            crate::annotation_tool::placement(a.at, b.at, at)
+                        };
+                        let r = crate::annotation_tool::rubber_of(a.at, b.at, placed);
                         for e in r.extensions {
                             out.push(ProductOverlay::Path {
                                 points: e.iter().map(|p| at3(*p)).collect(),
@@ -4310,8 +4357,9 @@ impl WallInteraction {
         &mut self,
         cx: &InteractionContext<'_>,
         event: &PointerEvent,
+        view: Option<ObjectId>,
     ) -> Option<bool> {
-        let (view, model, Ok(document)) = (self.habits.plan?, event.model?, cx.document()) else {
+        let (view, model, Ok(document)) = (view?, event.model?, cx.document()) else {
             return None;
         };
         let at = [model.x, model.y];

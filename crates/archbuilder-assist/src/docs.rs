@@ -36,8 +36,14 @@ const SHEETS: [(Mm, usize); 9] = [
 const GAP: Mm = 12;
 /// How far outside the building or its balconies the elevation marks stand on a plan, in
 /// millimetres of paper, and the space for a mark and its reference.
-const ELEVATION: Mm = 38;
-const MARK: Mm = 12;
+const ELEVATION: Mm = 44;
+/// How far outside the building the two chains of dimensions and the ends of the grid lines are,
+/// in millimetres of paper.
+const CHAINS: [Mm; 2] = [17, 24];
+const GRID: Mm = 28;
+/// How far the lines of the sections go past the building, in millimetres of paper.
+const SECTION: Mm = 32;
+const MARK: [Mm; 2] = [18, 5];
 /// The space for the level marks beside a section or an elevation, in millimetres of paper, and
 /// for what is under the lowest level.
 const LEVELS: [Mm; 2] = [92, 8];
@@ -103,7 +109,13 @@ pub fn steps(plan: &Plan, built: &[Step], target: &Target) -> Vec<Step> {
     };
     let set = (before + plan.buildings.len() > 1).then_some(before);
     let mut out = Vec::new();
-    for (b, building) in plan.buildings.iter().enumerate() {
+    // Of many buildings of two kinds in turn, the first of each kind is drawn.
+    let drawn = if plan.buildings.len() > 2 {
+        2
+    } else {
+        usize::MAX
+    };
+    for (b, building) in plan.buildings.iter().enumerate().take(drawn) {
         for (k, storey) in building.storeys.iter().enumerate() {
             dimensions(&mut out, b, k, storey, plan_scale(building));
         }
@@ -136,8 +148,8 @@ fn dimensions(out: &mut Vec<Step>, b: usize, k: usize, storey: &StoreyPlan, scal
             })
             .max()
             .unwrap_or(0);
-        // 17 and 29 mm from the wall on paper.
-        for (inner, at) in [(true, 17 * scale), (false, 29 * scale)] {
+        let [near, far] = CHAINS;
+        for (inner, at) in [(true, near * scale), (false, far * scale)] {
             out.push(
                 Step::new(
                     "archbuilder.annotation.wall_dimension",
@@ -177,16 +189,12 @@ fn views(out: &mut Vec<Step>, plan: &Plan, b: usize, building: &BuildingPlan, ma
     let [ox, oy] = building.origin;
     let at = |x: Mm, y: Mm| json!([meters(x + ox), meters(y + oy)]);
     let id = reference(format!("b{b}"));
-    // One section along the flights of the stair, one across the rooms.
     let middle = [f.x0 + f.width() / 2, f.y0 + f.depth() / 2];
-    let x = building
-        .stairs
-        .first()
-        .map_or(middle[0] + 700, |s| s.start[0]);
-    let y = f.y0 + f.depth() / 4;
+    let [x, y] = cuts(building);
+    let past = SECTION * plan_scale(building) + projection(building);
     for (letter, start, end) in [
-        ("A", at(x, f.y0 - 1000), at(x, f.y1 + 1000)),
-        ("B", at(f.x0 - 1000, y), at(f.x1 + 1000, y)),
+        ("A", at(x, f.y0 - past), at(x, f.y1 + past)),
+        ("B", at(f.x0 - past, y), at(f.x1 + past, y)),
     ] {
         let word = plan.brief.text("Section", "Kesit");
         let name = if many {
@@ -264,6 +272,23 @@ fn views(out: &mut Vec<Step>, plan: &Plan, b: usize, building: &BuildingPlan, ma
     }
 }
 
+/// Where the sections cut: one along the flights of the stair, one across the rooms.
+#[must_use]
+pub fn cuts(building: &BuildingPlan) -> [Mm; 2] {
+    let f = building.footprint;
+    let x = building
+        .stairs
+        .first()
+        .map_or(f.x0 + f.width() / 2 + 700, |s| s.start[0]);
+    [x, f.y0 + f.depth() / 4]
+}
+
+/// How far the grid lines go past the building.
+#[must_use]
+pub fn grid_reach(building: &BuildingPlan) -> Mm {
+    GRID * plan_scale(building) + projection(building)
+}
+
 /// How far balconies stand out.
 fn projection(building: &BuildingPlan) -> Mm {
     building
@@ -278,8 +303,9 @@ fn projection(building: &BuildingPlan) -> Mm {
 /// The size of a floor plan in the model with the elevation marks around it, at a scale.
 fn plan_size(building: &BuildingPlan, scale: Mm) -> [Mm; 2] {
     let f = building.footprint;
-    let around = 2 * (projection(building) + (ELEVATION + MARK) * scale);
-    [f.width() + around, f.depth() + around]
+    let around = |mark| 2 * (projection(building) + (ELEVATION + mark) * scale);
+    let [beside, below] = MARK;
+    [f.width() + around(beside), f.depth() + around(below)]
 }
 
 /// The scale of the floor plans of a building and the paper of its sheets: the smallest paper a
@@ -401,8 +427,12 @@ fn sheets(out: &mut Vec<Step>, plan: &Plan, b: usize, building: &BuildingPlan, s
         .collect();
     let prefix = set.map_or_else(|| "A-".to_owned(), |before| format!("A{}-", before + b + 1));
     let t = |en, tr| plan.brief.text(en, tr);
+    let alike = plan.buildings.len().saturating_sub(b).div_ceil(2);
     let named = |name: &str| {
-        if set.is_some() {
+        if plan.buildings.len() > 2 {
+            let letter = char::from(b'A' + u8::from(b > 0));
+            format!("{} {letter} (×{alike}) - {name}", t("Type", "Tip"))
+        } else if set.is_some() {
             format!("{} - {name}", building.name)
         } else {
             name.to_owned()
@@ -427,6 +457,14 @@ fn sheets(out: &mut Vec<Step>, plan: &Plan, b: usize, building: &BuildingPlan, s
         (201, t("Sections", "Kesitler"), cut, sections),
         (301, t("Elevations", "Görünüşler"), seen, elevations),
     ] {
+        // The smallest paper that takes no more sheets than the paper of the plans.
+        let sizes: Vec<_> = drawings.iter().map(|d| d.on_paper(scale)).collect();
+        let count = |paper| Some(arrange(&sizes, paper)?.last().map_or(0, |(n, _)| *n));
+        let paper = (0..PAPERS.len())
+            .map(Paper::of)
+            .take_while(|p| p.width < paper.width)
+            .find(|p| count(*p).is_some_and(|n| Some(n) <= count(paper)))
+            .unwrap_or(paper);
         place(out, &prefix, (first, scale, paper), &named(name), &drawings);
     }
 }

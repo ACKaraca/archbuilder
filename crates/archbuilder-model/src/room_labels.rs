@@ -16,6 +16,11 @@ use crate::room::{self, Entry, State};
 use crate::units::UnitSettings;
 use crate::{spatial, view};
 
+/// The size of a room on paper, in square millimeters, below which its number stands for it.
+pub const SMALL: f64 = 500.0;
+/// The width of a character of a label, in heights of the text.
+const WIDTH: f64 = 0.55;
+
 /// The label of one room.
 #[derive(Debug, Clone, PartialEq)]
 pub struct RoomLabel {
@@ -33,6 +38,8 @@ pub struct RoomLabel {
     pub at: [f64; 2],
     /// The text height in meters of the view.
     pub height: f64,
+    /// Whether the number has a line of its own, because the room is too narrow for both.
+    pub stacked: bool,
 }
 
 impl RoomLabel {
@@ -47,10 +54,59 @@ impl RoomLabel {
             state: entry.state(),
             at: entry.room.point,
             height: paper::TEXT * scale / 1000.0,
+            stacked: false,
         }
     }
 
-    /// The text: `name  number` on the first line; on the second the area in `unit` with
+    /// The number of characters of the lines with the name and the number.
+    fn characters(&self) -> usize {
+        let name = self.name.chars().count();
+        let number = self.number.as_ref().map_or(0, |n| n.chars().count());
+        match (number, self.stacked) {
+            (0, _) => name,
+            (_, true) => name.max(number),
+            (_, false) => name + number + 2,
+        }
+    }
+
+    /// Puts the number below the name where both do not fit between the walls of `entry`; where
+    /// the name alone does not fit either, the number stands for the room.
+    fn fit(&mut self, entry: &Entry) {
+        let fits = |label: &Self| {
+            let half = label.characters() as f64 * WIDTH * label.height / 2.0;
+            let [x, y] = label.at;
+            let edges = entry.footprint.loops();
+            !edges.iter().any(|l| {
+                (0..l.len()).any(|i| {
+                    let (a, b) = (l[i], l[(i + 1) % l.len()]);
+                    segment_meets(
+                        a,
+                        b,
+                        [x - half, y - label.height, x + half, y + label.height],
+                    )
+                })
+            })
+        };
+        if self.number.is_none() {
+            return;
+        }
+        // Square meters of the view to square millimeters of paper.
+        let paper = (paper::TEXT / self.height).powi(2);
+        if self.area.is_some_and(|a| a * paper < SMALL) {
+            self.name.clear();
+            self.area = None;
+            return;
+        }
+        if fits(self) {
+            return;
+        }
+        self.stacked = true;
+        if !fits(self) {
+            self.name.clear();
+        }
+    }
+
+    /// The text: `name  number` on the first line, or on two when it is stacked; on the next the area in `unit` with
     /// `separator` as decimal separator for an enclosed room, else `state_text` of the state.
     #[must_use]
     pub fn text(
@@ -60,6 +116,8 @@ impl RoomLabel {
         state_text: &dyn Fn(State) -> String,
     ) -> String {
         let first = match &self.number {
+            Some(n) if self.name.is_empty() => n.clone(),
+            Some(n) if self.stacked => format!("{}\n{n}", self.name),
             Some(n) => format!("{}  {n}", self.name),
             None => self.name.clone(),
         };
@@ -100,8 +158,16 @@ pub fn labels(snapshot: &Snapshot, view: ObjectId) -> Vec<RoomLabel> {
         .iter()
         .map(|e| RoomLabel::of(e, room::net_area(snapshot, e), scale))
         .collect();
+    fit(&entries, &mut labels);
     clear_of_dimensions(snapshot, view, &entries, &mut labels);
     cropped(snapshot, view, labels)
+}
+
+/// Fits each label into its room.
+fn fit(entries: &[Entry], labels: &mut [RoomLabel]) {
+    for (entry, label) in entries.iter().zip(labels) {
+        label.fit(entry);
+    }
 }
 
 /// The labels that lie inside the crop of `view`.
@@ -127,6 +193,7 @@ pub fn labels_ready(snapshot: &Snapshot, view: ObjectId) -> Option<Vec<RoomLabel
         .iter()
         .map(|e| Some(RoomLabel::of(e, room::net_area_ready(snapshot, e)?, scale)))
         .collect::<Option<Vec<_>>>()?;
+    fit(&entries, &mut labels);
     clear_of_dimensions(snapshot, view, &entries, &mut labels);
     Some(cropped(snapshot, view, labels))
 }
@@ -148,6 +215,7 @@ fn area_labels(
             name: e.area.name,
             number: None,
             height: paper::TEXT * scale / 1000.0,
+            stacked: false,
         })
         .collect()
 }
@@ -159,10 +227,9 @@ impl RoomLabel {
     /// The box the label occupies, estimated like the texts of [`crate::annotation`] (a monospace
     /// width, the area line eight characters wide), centered on `at`.
     fn bounds(&self, at: [f64; 2]) -> Box2 {
-        let first =
-            self.name.chars().count() + self.number.as_ref().map_or(0, |n| n.chars().count() + 2);
-        let width = first.max(8) as f64 * 0.6 * self.height;
-        let (hw, hh) = (width / 2.0, self.height);
+        let width = self.characters().max(8) as f64 * 0.6 * self.height;
+        let lines = if self.stacked { 1.5 } else { 1.0 };
+        let (hw, hh) = (width / 2.0, lines * self.height);
         [at[0] - hw, at[1] - hh, at[0] + hw, at[1] + hh]
     }
 }

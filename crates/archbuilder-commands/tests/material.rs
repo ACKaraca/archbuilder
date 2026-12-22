@@ -1,7 +1,7 @@
 //! Materials: a new project has one for every layer material, edits are one undo step, a rename
 //! reaches the types, a used material is not deleted, and the plan hatches the layers.
 
-#![allow(clippy::unwrap_used, reason = "test code")]
+#![allow(clippy::unwrap_used, clippy::panic, reason = "test code")]
 
 mod common;
 

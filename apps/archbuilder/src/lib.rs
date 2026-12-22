@@ -1322,9 +1322,13 @@ fn section_overlays(
     let id = plan_state::model_in(tab, &snapshot)?;
     let object = archbuilder_model::spatial::get(&snapshot, id)?;
     let settings = archbuilder_model::model_view::settings(&snapshot, id)?;
-    settings
-        .is_drawing()
-        .then(|| section_view::overlays(&snapshot, &object, &settings, language))
+    let side = annotation_view::Side::of(&snapshot, id)?;
+    let mut out = section_view::overlays(&snapshot, &object, &settings, language);
+    let separator = archbuilder_model::units::decimal_separator(language);
+    out.extend(side.overlays(&archbuilder_model::annotation::drawing(
+        &snapshot, id, separator,
+    )));
+    Some(out)
 }
 
 /// A small pin drawn at the middle of every pinned element, so pinned elements stand out in plan:

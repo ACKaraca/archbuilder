@@ -92,6 +92,7 @@ pub(crate) struct Labels {
     sheet: &'static str,
     sheet_number: &'static str,
     date: &'static str,
+    scale: &'static str,
     issued_by: &'static str,
     /// The decimal separator of measured values in annotations.
     pub separator: char,
@@ -111,6 +112,7 @@ pub(crate) fn labels(language: &str) -> Labels {
             sheet: "Pafta",
             sheet_number: "Pafta no",
             date: "Tarih",
+            scale: "Ölçek",
             issued_by: "Hazırlayan",
             separator: ',',
             unenclosed: "(kapalı değil)",
@@ -126,6 +128,7 @@ pub(crate) fn labels(language: &str) -> Labels {
             sheet: "Sheet",
             sheet_number: "Sheet no.",
             date: "Date",
+            scale: "Scale",
             issued_by: "Issued by",
             separator: '.',
             unenclosed: "(not enclosed)",
@@ -401,6 +404,68 @@ fn fitted(fonts: &Fonts, text: &str, height: f64, width: f64) -> Result<(String,
     Ok(best)
 }
 
+/// The scale denominator a view is drawn at.
+fn view_scale(snapshot: &Snapshot, view: ObjectId) -> Option<f64> {
+    let view = spatial::get(snapshot, view)?;
+    archbuilder_model::view::settings_of(snapshot, &view)
+        .map(|s| s.scale)
+        .or_else(|| {
+            archbuilder_model::model_view::ModelView::from_values(&view.values).map(|v| v.scale)
+        })
+}
+
+/// The scales of the drawings on a sheet, each once.
+fn scales(snapshot: &Snapshot, sheet: ObjectId) -> String {
+    let mut scales: Vec<f64> = archbuilder_model::sheet::viewports(snapshot, sheet)
+        .iter()
+        .filter_map(|v| view_scale(snapshot, v.viewport.view))
+        .collect();
+    scales.sort_by(f64::total_cmp);
+    scales.dedup();
+    let scales: Vec<String> = scales.iter().map(|s| format!("1:{s}")).collect();
+    scales.join(", ")
+}
+
+/// The revisions with a cloud on this sheet, the latest on top, above the title block.
+fn revisions(
+    snapshot: &Snapshot,
+    fonts: &Fonts,
+    id: ObjectId,
+    paper: &Sheet,
+    notes: &mut Vec<Note>,
+) -> Result<Vec<Item>> {
+    let width = BLOCK_WIDTH.min(paper.width - 2.0 * BORDER);
+    let right = paper.width - BORDER;
+    let left = right - width;
+    let (thin, value_pen) = (ink(0.0, 0.25), ink(0.0, 0.1));
+    let mut items = Vec::new();
+    let mut foot = BORDER + BLOCK_HEIGHT;
+    for r in archbuilder_model::revision::on_sheet(snapshot, id) {
+        if foot + 6.0 > paper.height - BORDER {
+            break;
+        }
+        items.push(rectangle(id, (left, right), (foot, foot + 6.0), thin)?);
+        for (value, at, wide) in [
+            (r.number, left, 16.0),
+            (r.date, left + 16.0, 24.0),
+            (r.description, left + 40.0, width - 40.0),
+        ] {
+            let (value, height) = fitted(fonts, &value, 3.0, wide - 3.0)?;
+            items.extend(text_block(
+                fonts,
+                id,
+                &value,
+                height,
+                (shift(at + 1.5, foot + 1.0), HAlign::Left, VAlign::Bottom),
+                value_pen,
+                notes,
+            )?);
+        }
+        foot += 6.0;
+    }
+    Ok(items)
+}
+
 fn title_block(
     snapshot: &Snapshot,
     fonts: &Fonts,
@@ -431,6 +496,13 @@ fn title_block(
         thin,
     )?);
     items.push(line(id, (split, bottom), (split, top), thin)?);
+    let half = (split + right) / 2.0;
+    items.push(line(
+        id,
+        (half, bottom + row),
+        (half, bottom + 2.0 * row),
+        thin,
+    )?);
     let date = if paper.date.is_empty() {
         field(project::ISSUE_DATE)
     } else {
@@ -454,41 +526,18 @@ fn title_block(
         .collect::<Vec<_>>()
         .join(", ");
     // (label, value, column left, row from the top, value height)
-    let cells: [(&str, String, f64, usize, f64); 6] = [
+    let cells: [(&str, String, f64, usize, f64); 7] = [
         (l.project, project_line, left, 0, 4.5),
         (l.sheet_number, paper.number.clone(), split, 0, 6.0),
         (l.sheet, paper.name.clone(), left, 1, 5.0),
-        (l.date, date, split, 1, 4.5),
+        (l.date, date, split, 1, 4.0),
+        (l.scale, scales(snapshot, id), half, 1, 4.0),
         (l.client, client, left, 2, 3.5),
         (l.issued_by, issued, split, 2, 3.5),
     ];
     let label_pen = ink(0.35, 0.1);
     let value_pen = ink(0.0, 0.1);
-    // The revisions with a cloud on this sheet, the latest on top, above the block.
-    let mut foot = top;
-    for r in archbuilder_model::revision::on_sheet(snapshot, id) {
-        if foot + 6.0 > paper.height - BORDER {
-            break;
-        }
-        items.push(rectangle(id, (left, right), (foot, foot + 6.0), thin)?);
-        for (value, at, wide) in [
-            (r.number, left, 16.0),
-            (r.date, left + 16.0, 24.0),
-            (r.description, left + 40.0, width - 40.0),
-        ] {
-            let (value, height) = fitted(fonts, &value, 3.0, wide - 3.0)?;
-            items.extend(text_block(
-                fonts,
-                id,
-                &value,
-                height,
-                (shift(at + 1.5, foot + 1.0), HAlign::Left, VAlign::Bottom),
-                value_pen,
-                notes,
-            )?);
-        }
-        foot += 6.0;
-    }
+    items.extend(revisions(snapshot, fonts, id, paper, notes)?);
     for (label, value, x, from_top, height) in cells {
         let row_bottom = bottom + (2.0 - f64::from(u8::try_from(from_top).unwrap_or(0))) * row;
         items.extend(text_items(
@@ -500,7 +549,12 @@ fn title_block(
             label_pen,
             notes,
         )?);
-        let cell = if x < split { split } else { right } - x - 3.0;
+        let end = match from_top {
+            _ if x < split => split,
+            1 if x < half => half,
+            _ => right,
+        };
+        let cell = end - x - 3.0;
         let (value, height) = fitted(fonts, &value, height, cell)?;
         // One line stands on its baseline; several are stacked from the foot of the cell.
         let (anchor, y) = if value.contains('\n') {
@@ -630,19 +684,20 @@ pub(crate) fn view_items(
             to_sheet,
             notes,
         )?);
-        items.extend(annotation_items(
-            snapshot,
-            fonts,
-            l.separator,
-            view.id,
-            to_sheet,
-            k,
-            (&mut *notes, &mut *failed),
-        )?);
         items.extend(crate::sheet_items::marker_items(
             snapshot, fonts, view.id, to_sheet, notes,
         )?);
     }
+    // Plans, sections and elevations: empty for any other view.
+    items.extend(annotation_items(
+        snapshot,
+        fonts,
+        l.separator,
+        view.id,
+        to_sheet,
+        k,
+        (notes, failed),
+    )?);
     Ok(items)
 }
 

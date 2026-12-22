@@ -323,3 +323,35 @@ fn the_rooms_of_a_plan_are_text_entities_with_their_name_number_and_area() {
         assert!(on_layer >= 2);
     }
 }
+
+#[test]
+fn the_annotations_of_a_section_are_written_alone_and_on_its_sheet() {
+    let (env, _, sheet_id) = plan_set();
+    env.run(
+        "archbuilder.view.create_section",
+        json!({"start": [0.0, -3.0], "end": [10.0, -3.0]}),
+    );
+    let section = spatial::objects(
+        &env.document.snapshot(),
+        archbuilder_model::types::MODEL_VIEW,
+    )[0]
+    .id;
+    env.run(
+        "archbuilder.annotation.text",
+        json!({"view": section.to_string(), "text": "Saçak", "at": [1.0, 4.0]}),
+    );
+    env.run(
+        "archbuilder.annotation.dimension",
+        json!({"view": section.to_string(), "anchors": [
+            {"role": "free", "at": [2.0, 0.0]}, {"role": "free", "at": [2.0, 2.75]}]}),
+    );
+    env.run(
+        "archbuilder.sheet.place_view",
+        json!({"sheet": sheet_id.to_string(), "view": section.to_string()}),
+    );
+    for target in [Target::Plan(section), Target::Sheet(sheet_id)] {
+        let found = texts(&back(&publish(&env, target).bytes));
+        assert!(found.iter().any(|t| t.contains("Saçak")), "{found:?}");
+        assert!(found.iter().any(|t| t.contains("2,75")), "{found:?}");
+    }
+}

@@ -558,12 +558,11 @@ fn read_topics(
             }
             let found = nodes(&archive.read_entry(k)?, options)?;
             for n in &found {
-                if ends(n, &["Selection", "Component"]) {
-                    if let Some(id) = attribute(n, "IfcGuid").and_then(|g| known.get(g)) {
-                        if !r.elements.contains(id) {
-                            r.elements.push(*id);
-                        }
-                    }
+                if ends(n, &["Selection", "Component"])
+                    && let Some(id) = attribute(n, "IfcGuid").and_then(|g| known.get(g))
+                    && !r.elements.contains(id)
+                {
+                    r.elements.push(*id);
                 }
             }
             let camera = |part: &str| {
@@ -642,6 +641,7 @@ fn import_bcf(ctx: &mut Context<'_>, p: BcfFile) -> Result<Issued> {
 ///
 /// # Errors
 /// `cmd.duplicate` when an identifier is already registered.
+#[allow(clippy::too_many_lines, reason = "one registration per command")]
 pub fn register(registry: &mut Registry) -> Result<()> {
     let edit = [Permission::Read, Permission::Edit];
     registry.register(

@@ -122,6 +122,7 @@ pub struct Imported {
 ///
 /// # Errors
 /// `ab.io.import_unreadable` for a file the reader refuses, and the errors of the transaction.
+#[allow(clippy::too_many_lines, reason = "one import from open to result")]
 pub fn import_bytes(
     ctx: &mut Context<'_>,
     bytes: &[u8],
