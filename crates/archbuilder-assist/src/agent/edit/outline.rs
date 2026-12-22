@@ -35,7 +35,7 @@ const BESIDE: f64 = 0.2;
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 struct ExtendBuilding {
-    /// The side that moves.
+    /// The side that moves: `north`, `south`, `east` or `west`.
     side: Side,
     /// How far it moves outward, in meters; negative makes the building shorter.
     distance: f64,

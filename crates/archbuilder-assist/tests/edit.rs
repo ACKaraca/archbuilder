@@ -1450,9 +1450,32 @@ fn furniture_without_space_gets_smaller_or_goes_and_is_told() {
     let east = east.map(|w| w.start[0].max(w.end[0])).fold(0.0, f64::max);
     for object in spatial::objects(&snapshot, types::COMPONENT) {
         let piece = archbuilder_model::family::loaded::Component::of(&object).unwrap();
+        // The trees stand in front of the building.
+        let outside = piece.origin[1] < 0.0;
         assert!(
-            !(east - 0.1..east + 0.4).contains(&piece.origin[0]),
+            outside || !(east - 0.1..east + 0.4).contains(&piece.origin[0]),
             "{piece:?}"
         );
     }
+}
+
+#[test]
+fn a_smaller_bedroom_keeps_its_furniture_and_new_windows_face_the_asked_side() {
+    let m = Model::apartments();
+    let storey = &storeys(&m)[0];
+    let (plan, _) = m.ask(&[("storey_plan", json!({ "storey": storey }))]);
+    let plan = plan[0].clone().unwrap();
+    let rooms = plan["rooms"].as_array().unwrap();
+    let bedroom = rooms
+        .iter()
+        .filter_map(|r| r["room"].as_str())
+        .find(|r| r.starts_with("Main bedroom"))
+        .unwrap();
+    let pieces = m.count(types::COMPONENT);
+    let answer = m.edit("resize_room", json!({ "room": bedroom, "add_area": -0.5 }));
+    assert_eq!(m.count(types::COMPONENT), pieces, "{answer:#}");
+    let answer = m.edit("edit_openings", json!({ "action": "add", "side": "west" }));
+    let made = answer["openings"].as_array().unwrap();
+    assert!(!made.is_empty() && made.iter().all(|o| o["side"] == "west"));
+    assert_eq!(answer["sides"]["west"], made.len());
 }
