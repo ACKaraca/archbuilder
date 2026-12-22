@@ -451,6 +451,7 @@ pub fn layout(walls: &[Wall], specs: &[Spec]) -> Layout {
 /// patches, the second value names those stars and the layout is not finished.
 #[allow(
     clippy::too_many_lines,
+    clippy::cognitive_complexity,
     reason = "one pass over the nodes of the walls"
 )]
 fn layout_with(

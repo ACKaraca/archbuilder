@@ -1643,7 +1643,33 @@ pub const MAX_WARNINGS: usize = 2_000;
 /// and windows and of types), so a condition that no longer holds is no longer listed. Recomputed
 /// from the document; nothing of it is stored.
 #[must_use]
+#[allow(
+    clippy::too_many_lines,
+    clippy::cognitive_complexity,
+    reason = "one block per kind of warning"
+)]
 pub fn register(snapshot: &Snapshot) -> Vec<Warning> {
+    let mut out = register_of_model(snapshot);
+    for (sheet, viewport, view) in crate::sheet_layout::outside_frame(snapshot) {
+        if out.len() >= MAX_WARNINGS {
+            break;
+        }
+        let error = Error::new(codes::SHEET_VIEWPORT_OUTSIDE)
+            .with_arg("name", view)
+            .with_arg("sheet", sheet);
+        out.push(Warning {
+            kind: WarningKind::of(&error),
+            severity: Severity::Warning,
+            error,
+            objects: vec![viewport],
+        });
+    }
+    out
+}
+
+/// The [`register`] without the drawings on the sheets, which are all made to be measured.
+#[must_use]
+pub fn register_of_model(snapshot: &Snapshot) -> Vec<Warning> {
     let mut touched = BTreeMap::new();
     for key in types::ELEMENTS {
         for object in objects(snapshot, key) {
@@ -1722,12 +1748,6 @@ pub fn register(snapshot: &Snapshot) -> Vec<Warning> {
             let error = Error::new(codes::OPENING_ROOF_UNCUT).with_arg("name", display_name(&roof));
             push(Severity::Warning, error, vec![roof.id]);
         }
-    }
-    for (sheet, viewport, view) in crate::sheet_layout::outside_frame(snapshot) {
-        let error = Error::new(codes::SHEET_VIEWPORT_OUTSIDE)
-            .with_arg("name", view)
-            .with_arg("sheet", sheet);
-        push(Severity::Warning, error, vec![viewport]);
     }
     for (label, found) in crate::datum::duplicate_labels(snapshot) {
         let error = Error::new(codes::DATUM_LABEL_DUPLICATE)

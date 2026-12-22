@@ -1607,6 +1607,12 @@ pub fn drawing(snapshot: &Snapshot, view: ObjectId, separator: char) -> Drawing 
 
 /// The lowest and highest point of the element `id`, in model meters.
 fn heights(snapshot: &Snapshot, id: ObjectId) -> Option<(f64, f64)> {
+    // The outline of a roof is flat; its ridge and its eaves are what is asked for.
+    if spatial::type_of(snapshot, id).as_deref() == Some(types::ROOF) {
+        let object = spatial::get(snapshot, id)?;
+        let surface = crate::roof::Derived::of(snapshot, &object).ok()?.surface;
+        return Some((surface.base - surface.drop, surface.top()));
+    }
     crate::pick::outline(snapshot, &[], id)
         .concat()
         .iter()
@@ -1708,6 +1714,7 @@ pub fn side_element(snapshot: &Snapshot, view: ObjectId, at: [f64; 2]) -> Option
         (low[0]..=high[0]).contains(&at[0]) && (low[1]..=high[1]).contains(&at[1])
     };
     let area = |(low, high): &([f64; 2], [f64; 2])| (high[0] - low[0]) * (high[1] - low[1]);
+    #[allow(clippy::type_complexity, reason = "the shape is used once")]
     let smallest = |found: Vec<(ObjectId, ([f64; 2], [f64; 2]))>| {
         found
             .into_iter()

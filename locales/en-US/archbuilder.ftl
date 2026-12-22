@@ -1386,8 +1386,8 @@ ab-assist-remark-storeys = { $value ->
    *[other] The building has { $value } storeys, not { $limit }: the rooms did not fit.
 }
 ab-assist-remark-units = { $value ->
-    [one] A building has 1 dwelling, not { $limit }: every storey has the same number.
-   *[other] A building has { $value } dwellings, not { $limit }: every storey has the same number.
+    [one] A building has 1 dwelling, not { $limit }: every storey has the same number, each near enough to a stair.
+   *[other] A building has { $value } dwellings, not { $limit }: every storey has the same number, each near enough to a stair.
 }
 ab-assist-remark-main-rooms = There are { $value } of the main rooms, not { $limit }.
 ab-assist-remark-gross-area = The area is { $value } m², not { $limit } m².

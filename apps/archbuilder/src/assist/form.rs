@@ -4,7 +4,9 @@
 use arc_base::Result;
 use arc_base::error::Value;
 use arc_ui::Localize;
-use arc_ui::egui::{ComboBox, DragValue, Pos2, Rect, Sense, Stroke, StrokeKind, Ui, vec2};
+use arc_ui::egui::{
+    ComboBox, DragValue, Pos2, Rect, Sense, Stroke, StrokeKind, TextStyle, Ui, vec2,
+};
 use arc_ui::theme::Colors;
 use archbuilder_assist::plan::{Plan, Use};
 use archbuilder_assist::{Brief, BuildingType, Rules, options};
@@ -129,33 +131,32 @@ impl Form {
                 })
                 .response
                 .labelled_by(label.id);
-            let label = ui.label(say(localize, &STOREYS, &[]));
-            ui.add(
-                DragValue::new(&mut self.storeys)
-                    .range(0..=40)
-                    .speed(0.1)
-                    .custom_formatter(|v, _| or_automatic(v)),
-            )
-            .labelled_by(label.id);
-            let label = ui.label(say(localize, &AREA, &[]));
-            ui.add(
-                DragValue::new(&mut self.area)
-                    .range(0.0..=100_000.0)
-                    .speed(5.0)
-                    .custom_formatter(|v, _| or_automatic(v)),
-            )
-            .labelled_by(label.id);
+            let mut number = |message: &Message, value: DragValue<'_>| {
+                // The label and its value go to the next line together.
+                let text = say(localize, message, &[]);
+                let font = TextStyle::Body.resolve(ui.style());
+                let wide = ui
+                    .painter()
+                    .layout_no_wrap(text.clone(), font, ui.visuals().text_color())
+                    .size()
+                    .x;
+                ui.allocate_ui(vec2(wide + 90.0, ui.spacing().interact_size.y), |ui| {
+                    ui.horizontal(|ui| {
+                        let label = ui.label(text);
+                        ui.add(value.custom_formatter(|v, _| or_automatic(v)))
+                            .labelled_by(label.id);
+                    });
+                });
+            };
+            let storeys = DragValue::new(&mut self.storeys);
+            number(&STOREYS, storeys.range(0..=40).speed(0.1));
+            let area = DragValue::new(&mut self.area);
+            number(&AREA, area.range(0.0..=100_000.0).speed(5.0));
             if self.kind.is_some_and(BuildingType::residential)
                 && self.kind != Some(BuildingType::House)
             {
-                let label = ui.label(say(localize, &DWELLINGS, &[]));
-                ui.add(
-                    DragValue::new(&mut self.units)
-                        .range(0..=400)
-                        .speed(0.2)
-                        .custom_formatter(|v, _| or_automatic(v)),
-                )
-                .labelled_by(label.id);
+                let units = DragValue::new(&mut self.units);
+                number(&DWELLINGS, units.range(0..=400).speed(0.2));
             }
         });
     }

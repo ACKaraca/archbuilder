@@ -351,7 +351,7 @@ pub fn changes(id: ObjectId, saved: &Material, draft: &Material) -> Option<Inten
     for (name, _, _, value) in &NUMBERS {
         let new = *value(&mut b);
         if (*value(&mut a) - new).abs() > f64::EPSILON {
-            intent = intent.with(*name, new);
+            intent = intent.with(name, new);
         }
     }
     Some(intent)

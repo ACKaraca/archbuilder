@@ -45,7 +45,20 @@ fn rooms_colour_by_name_then_department_then_not_at_all() {
     let view = archbuilder_model::spatial::get(&snapshot, id).unwrap();
     let filter = archbuilder_model::plan::Filter::default();
     let built = archbuilder_model::plan::build(&snapshot, &view, &filter, &arc_base::Cancel::new());
-    assert!(built.is_some(), "the plan with colours builds");
+    // The tints are filled, not only built.
+    let built = built.unwrap();
+    let filled = built.results()[0]
+        .list
+        .primitives
+        .iter()
+        .zip(&built.results()[0].links);
+    assert!(
+        filled.into_iter().any(|(_, link)| {
+            archbuilder_model::spatial::type_of(&snapshot, link.source).as_deref()
+                == Some(archbuilder_model::types::ROOM)
+        }),
+        "the plan fills its colours"
+    );
 
     let next = env
         .run("archbuilder.view.color_rooms", json!({}))

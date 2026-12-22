@@ -465,7 +465,7 @@ pub fn notched(soup: &Soup) -> Option<Prism> {
             a - from <= reach && to - b <= reach
         });
         let at_end = pair[0] <= z0 || pair[1] >= z1;
-        if !whole && !(at_end && pair[1] - pair[0] <= MAX_COVERED * (z1 - z0)) {
+        if !(whole || at_end && pair[1] - pair[0] <= MAX_COVERED * (z1 - z0)) {
             return None;
         }
     }

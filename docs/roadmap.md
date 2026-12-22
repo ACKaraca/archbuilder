@@ -133,6 +133,8 @@ and photoreal visualization.
 - AB-WALL-015, AB-SLAB-017, AB-FAM-020, AB-FAM-023
 - AB-VIS-007 to AB-VIS-012
 - AB-AUTO-010
+- AB-ASSIST-035 to AB-ASSIST-040, AB-ASSIST-042 to AB-ASSIST-046: whole buildings from a brief, with
+  their drawing set, and the connected model that steers them.
 - AB-ASSIST-013, AB-ASSIST-015, AB-ASSIST-019 to AB-ASSIST-022, AB-ASSIST-024 to AB-ASSIST-026,
   AB-ASSIST-028 to AB-ASSIST-030: the layout option engine, brief and massing options, findings
   explained, analysis pre-checks, data sheets, estimates and drawing-to-model proposals
@@ -161,6 +163,7 @@ connectors, browser and tablet builds for massing and review, and optional assis
 - [22-steel-detailing.md](product/capabilities/22-steel-detailing.md) and
   [27-fabrication-detailing.md](product/capabilities/27-fabrication-detailing.md), and rows of the
   other reserved files planned for phase 5
+- AB-ASSIST-041, AB-ASSIST-047: generated estates and furnished rooms.
 - AB-ASSIST-023, AB-ASSIST-031 to AB-ASSIST-033: candidate to construction, scan to model, services
   and structural layout options
 - [30-application-connectors.md](product/capabilities/30-application-connectors.md) and AB-IO-020:

@@ -87,7 +87,7 @@ pub fn entries(snapshot: &Snapshot, turkish: bool, query: &str) -> Vec<Entry> {
             })
         })
         .collect();
-    out.sort_by(|a, b| fold(&a.label).cmp(&fold(&b.label)));
+    out.sort_by_key(|e| fold(&e.label));
     out.extend(
         library::FAMILIES
             .iter()

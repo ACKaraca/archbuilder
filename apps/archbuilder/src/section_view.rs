@@ -61,6 +61,7 @@ fn drawn(snapshot: &Snapshot, view: &std::sync::Arc<arc_doc::Object>) -> Bounds 
 
 /// The overlays of the section or elevation `view` (its settings `settings`), in `language`.
 #[must_use]
+#[allow(clippy::too_many_lines, reason = "one block per kind of overlay")]
 pub fn overlays(
     snapshot: &Snapshot,
     view: &std::sync::Arc<arc_doc::Object>,

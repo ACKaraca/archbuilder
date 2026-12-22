@@ -113,7 +113,11 @@ fn areas_at(snapshot: &Snapshot, at: [f64; 2], aperture: f64, out: &mut Vec<Obje
 /// finds the door or window whose opening it enters first (a vertical ray through `at` without
 /// one).
 #[must_use]
-#[allow(clippy::too_many_lines, reason = "one list of the pickable kinds")]
+#[allow(
+    clippy::too_many_lines,
+    clippy::cognitive_complexity,
+    reason = "one list of the pickable kinds"
+)]
 pub fn stack(
     snapshot: &Snapshot,
     rooms: &[Entry],

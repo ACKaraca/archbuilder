@@ -649,7 +649,7 @@ fn list_problems(snapshot: &Snapshot) -> Vec<(String, &'static str, String, Vec<
         Severity::Error => "error",
         Severity::Warning => "warning",
     };
-    let warnings = validate::register(snapshot)
+    let warnings = validate::register_of_model(snapshot)
         .into_iter()
         .map(|w| (w.severity, w.error, w.objects));
     let audit = health::audit(snapshot)

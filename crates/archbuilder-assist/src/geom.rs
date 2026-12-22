@@ -216,6 +216,17 @@ pub fn meters(value: Mm) -> f64 {
     v / 1000.0
 }
 
+/// Meters to whole millimetres.
+#[must_use]
+pub fn millimetres(value: f64) -> Mm {
+    #[allow(
+        clippy::cast_possible_truncation,
+        reason = "clamped to a range that a whole number holds"
+    )]
+    let v = (value * 1000.0).round().clamp(-1e12, 1e12) as Mm;
+    v
+}
+
 /// Square millimetres to square meters.
 #[must_use]
 pub fn square_meters(value: Mm) -> f64 {

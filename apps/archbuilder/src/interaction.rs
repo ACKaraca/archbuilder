@@ -2385,6 +2385,7 @@ impl Interaction for WallInteraction {
 }
 
 impl WallInteraction {
+    #[allow(clippy::too_many_lines, reason = "one branch per tool in use")]
     fn pointer_inner(&mut self, cx: &InteractionContext<'_>, event: &PointerEvent) -> bool {
         // The tools place on levels: a point on the plane of a section or elevation is for the
         // selection only (a point on an active work plane stays theirs).
@@ -3374,6 +3375,7 @@ impl WallInteraction {
     }
 
     /// The notices a command's result asks for: slivers, frozen floor edges, removed inserts.
+    #[allow(clippy::too_many_lines, reason = "one notice per kind of outcome")]
     fn say_outcome(
         &mut self,
         cx: &InteractionContext<'_>,

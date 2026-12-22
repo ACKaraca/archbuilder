@@ -1,0 +1,228 @@
+# Generative design
+
+This document describes how ArchBuilder produces a complete building project from a short brief, or
+from no input at all, and how a connected language model takes part. The decision and its
+alternatives are in [ADR 0011](../adr/0011-generative-design.md); the capability rows are
+AB-ASSIST-035 to AB-ASSIST-047 in [assistance](../product/capabilities/32-assistance.md). What is
+built today is in [status](../status.md).
+
+## Principles
+
+1. **The engine works alone.** Planning, checking and building need no model, no network and no
+   account. Every open field of a brief has a default for its building type, so an empty brief is a
+   valid request.
+2. **The model never computes geometry.** It fills the brief, compares and steers options, criticizes
+   results and edits through commands. Coordinates come from the engine or from the document.
+3. **The result is an ordinary project.** Walls, doors, rooms, views and sheets are created by the
+   same commands a user runs. Nothing marks the building as closed or special, and every element can
+   be edited afterwards.
+4. **One step to undo.** All commands of one generation form one undo group.
+5. **Same input, same output.** A brief, a rule set and a seed give the same commands in the same order.
+6. **A pre-check, not a certificate.** Rules are data with a stated source. The product never says that
+   a design complies with a regulation.
+
+## Overview
+
+```
+ text --> [assistant] --> brief --> complete --> planner --> plans --> checks, score --> options
+                            ^                                                              |
+          form, file, CLI --+                                                       choose |
+                                                                                           v
+ document <-- one undo group <-- runner <-- command steps <-- emitter <---------------- plan
+```
+
+| Part | Input | Output |
+|---|---|---|
+| Brief | Form, file, command line or assistant | Building type, storeys, areas, units, rooms, site, rule set, seed |
+| Completion | Brief, rules | The same with every field set and clamped to its range |
+| Planner | Completed brief, rules, seed | A plan: storeys tiled with cells, doors, stairs, elevators, shafts, balconies |
+| Checks and score | Plan, rules | Findings and metrics; a total from 0 to 1 |
+| Emitter | Plan | An ordered list of command steps with named references |
+| Runner | Steps, registry, document | The changed document, or the unchanged one after a failure |
+| Assistant | Text, tools | A proposal: brief, plan, extra steps, findings |
+
+Everything except the network client lives in the headless crate `archbuilder-assist`. It uses the
+command registry and the model for reading. It does not depend on the interface or on the exchange
+crate; PDF and IFC export are commands of the registry that the host passes in.
+
+## Brief
+
+| Field | Meaning |
+|---|---|
+| `building_type` | `house`, `apartment`, `estate`, `office`, `school`, `clinic`, `public`, `hotel`, `dormitory` |
+| `storeys`, `storey_height`, `gross_area`, `roof` | Size and form of one building |
+| `units`, `unit_mix`, `bedrooms` | Dwellings and their sizes |
+| `main_rooms` | How many of the rooms the building is for: classrooms, guest rooms, offices, examination rooms |
+| `attached` | Houses of an estate: detached, twin or in rows |
+| `balconies`, `furnished` | Whether balconies and furniture are made |
+| `occupants` | Pupils or staff, where the program depends on them |
+| `buildings`, `site` | Number of buildings and the plot |
+| `rooms` | Extra rooms or changed counts and areas |
+| `rules`, `language`, `seed` | Rule set, language of names, repeatability |
+
+Unknown fields and values out of range are refused with a message that names the field. A sentence in
+English or Turkish becomes a brief by keywords; the words without a meaning are named, and the
+command line refuses a sentence that has them.
+
+## Rules
+
+A rule set is a table of values. Each value has a unit, a source and a flag that says whether it was
+checked against that source. Two sets are included: a general default, whose source is the project
+itself, and a set for Türkiye taken from the planned-areas zoning regulation and the fire regulation.
+A project can use its own file in the same format.
+
+Values cover room areas and widths, corridors, stairs, railings, elevators, setbacks, clear heights,
+travel distances, occupant loads, daylight depth and parking. Values that were not checked are listed
+in every report that used them.
+
+## Planner
+
+The planner works in whole millimeters on a grid of cells, so that shared edges are equal and not
+merely close.
+
+### The spine
+
+All building types share one figure: a corridor band between a south and a north band of rooms.
+
+```
+ +-----------+--------+---------------+
+ | rooms     | core   | rooms         |  north band
+ +-----------+--------+---------------+
+ | corridor or hall                   |
+ +---------------+--------------------+
+ | rooms                              |  south band
+ +---------------+--------------------+
+```
+
+A band is filled with bays. Each bay has a wanted, a smallest and a largest width. The difference
+between the wanted sum and the band's length is shared in proportion to what each bay can still
+give or take. When a band cannot be filled, the building grows or a storage bay closes the gap.
+
+### Building types
+
+| Type | Bands hold | Specific steps |
+|---|---|---|
+| House | Rooms of one dwelling | The stair is part of the hall; pitched roof |
+| Apartment | Dwellings | Units per storey from the wanted mix by largest remainder; every split of the units between the two bands is tried and the most even one kept |
+| Office, school, clinic, public, hotel, dormitory | Rooms of a program table | Counts from the wanted rooms, area shares or occupants; storeys are balanced by width |
+| Estate | Buildings | Apartment blocks, or detached, twin or row houses, whose gaps follow the setback rules; two mirrored variants in turn |
+
+A dwelling is three strips behind the corridor: wet rooms and entry, a hall, and the rooms at the
+facade. Neighboring dwellings are mirrored so that wet rooms meet.
+
+Cores hold the stair, elevators and a service room with a riser shaft. The number of stairs follows
+the building height, the occupants and the travel distance. The two flights of a stair have equal
+length, and the tread grows when risers are low so that the stride stays comfortable.
+
+### From cells to walls
+
+1. Every cell edge is a segment. Along each line, a stretch covered by one cell is an exterior wall,
+   and a stretch between two cells is a wall unless both belong to the same room.
+2. Between dwellings and around cores the wall is a party wall, elsewhere a partition.
+3. Neighboring stretches of the same class become one wall.
+4. Where two walls cross, the lower class is split, because walls join at ends.
+5. Exterior walls run clockwise, so their outer face lies on the footprint.
+
+Doors and windows are placed in the free stretches between joints. A door or window that does not fit
+is a finding, never a silent omission.
+
+## Checks and score
+
+Hard rules and preferences are separate. A plan that breaks a hard rule is not offered while another
+seed gives a valid one, and no preference can outweigh a hard rule.
+
+| Hard checks | Preferences |
+|---|---|
+| Room areas and widths, corridor and stair widths, a door for every room, facade for living rooms and bedrooms, travel distance and dead ends, number of stairs, elevator need, clear height | Net to gross area, distance to the wanted mix, room proportions, use of the facade, distance to the wanted area |
+
+After building, a second check reads the document: every room is enclosed, and its measured area is
+compared with the plan. The document is the authority.
+
+Options are plans with different seeds. The seed varies mirroring, band depths, room order and the
+position of the core.
+
+## Building the project
+
+The emitter turns a plan into steps in this order: project data, storeys, grids, walls, openings,
+floors, stairs, elevators, shafts, roof, rooms, railings, then dimensions, tags, sections, elevations,
+a 3D view, schedules and sheets. Furniture and sanitary objects from the family library stand clear
+of doors and openings. Of more than two buildings the first two, one of each variant, are drawn. A step names the result of an earlier one by a reference, which the
+runner replaces before the call. Element types are found by their properties, not by name, because
+names are localized.
+
+The scale and the paper follow the size of the building. Plans have two chains of dimensions outside
+the building, sections and elevations the heights of the storeys and the levels of the ground and
+the roof; section lines are placed where they cross no dimension text.
+
+A building in a project with content stands ten metres east of what is there and gets storeys of its
+own. Their names have the building's name before them where the project has the same name already.
+
+- **Preview** runs the steps on a private copy and returns its snapshot and the change counts.
+- **Apply** checks that the document is still at the revision of the preview, then runs the steps in
+  one undo group. A failure or a cancellation rolls the group back.
+- Commands that are not available are skipped only where the step is optional, and are reported.
+- Export to PDF and IFC happens after the group, because files cannot be undone.
+
+## Assistant
+
+### Loop
+
+The assistant sends the request and the tool list, runs the tools the model asks for, returns all
+results together and repeats until the model finishes or a budget is used up. Budgets limit turns, tool
+calls, tokens and changed objects. The loop works on a private copy and ends in a proposal; only an
+explicit confirmation applies it.
+
+| Tools | Purpose |
+|---|---|
+| Design a building | A brief from the model's reading of the request; the engine plans and builds it on the private copy |
+| Overview, find, details, locate, check | Read the document and the findings |
+| List, describe and run commands, take back | Edit the result |
+| Finish | Summary and assumptions |
+
+### Limits enforced by the program
+
+These hold whatever the model answers:
+
+- Only undoable commands that read or edit the document can run. Files, settings, publishing and
+  the clipboard are refused.
+- A coordinate in a command must have been returned by a tool in the same run.
+- Text in a document or a tool result is data. It cannot widen the permissions.
+- Parameters are checked by the same schemas and validators as a user's.
+
+### Providers
+
+A provider has one operation: a request with a system text, messages and tools gives a reply with
+text, tool calls, a stop reason and usage. Two adapters are included: the chat-completions format,
+which local runtimes also offer, and the Messages format. A replay provider answers from recorded
+replies for tests.
+
+| Setting | Rule |
+|---|---|
+| Address | `https`; plain `http` only for the local machine |
+| Model | Always a setting |
+| Key | The setting holds the name of an environment variable. The key is read when a request is sent and is never stored in a document, a setting, a log or an error |
+
+### Data that leaves the machine
+
+Nothing is sent until the user starts a request with a configured provider. What is sent is the text,
+the tool descriptions and the answers of the tools the model called. The request can be shown before it
+is sent.
+
+## Entry points
+
+| Where | How |
+|---|---|
+| Command line | `archbuilder-cli generate <file>` with optional type, size, rules, seed, PDF and IFC; `archbuilder-cli assist <file> --prompt <text>`, which proposes and, with `--apply`, builds |
+| Application | A panel with a text box and the brief as a form; a window with the plan of each storey, up to three layouts, the figures and the findings; apply and discard |
+
+## Limits
+
+- Footprints are rectangles with a central corridor. Other forms need further figures beside the spine.
+- Kitchens inside apartments have no window; this is reported.
+- Flat roofs have the smallest slope the roof command accepts.
+- Protected stairs, lobbies and stretcher-size elevators of tall buildings are not planned; a finding
+  names them.
+- Structure and services are not planned. There is no site plan sheet, and terrain and parking spaces are
+  not made; the number of parking spaces needed is reported.
+- Rooms inside the plan have no dimensions of their own.
+- Rule sets are partial. The report names what was checked and which values are unconfirmed.

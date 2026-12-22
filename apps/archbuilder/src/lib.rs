@@ -1054,6 +1054,7 @@ fn tabs(panels: &[&str]) -> Dock {
 
 /// The menu bar: the shell's File and Edit menus, with an Export submenu in File, and the Structure
 /// menu with the storey commands.
+#[allow(clippy::too_many_lines, reason = "one entry per menu item")]
 fn menu() -> Result<Menu> {
     let mut items = shell::default_menu()?.items().to_vec();
     // After Save As: File > Export > IFC.
