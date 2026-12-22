@@ -1863,6 +1863,7 @@ pub fn regions(walls: &[(ObjectId, Wall)]) -> Option<Vec<WallRegion>> {
     };
     let mut seen = vec![false; pieces.len()];
     let mut found: Vec<WallRegion> = Vec::new();
+    let mut sides: Vec<Vec<usize>> = Vec::new();
     for start in 0..pieces.len() {
         if seen[start] {
             continue;
@@ -1886,27 +1887,38 @@ pub fn regions(walls: &[(ObjectId, Wall)]) -> Option<Vec<WallRegion>> {
         if area <= 0.0 {
             continue;
         }
-        let mut order: Vec<usize> = Vec::new();
-        for &k in &stack {
-            let wall = pieces[k].wall;
-            if order.last() != Some(&wall) {
-                order.push(wall);
-            }
-        }
-        // The loop closes: the last wall may be the first one continued.
-        if order.len() > 1 && order.first() == order.last() {
-            order.pop();
-        }
         found.push(WallRegion {
             area,
             polygon,
-            walls: (order.len() >= 3).then(|| order.into_iter().map(|k| walls[k].0).collect()),
+            walls: chain_of(&stack, &pieces, walls),
             holes: Vec::new(),
             center_area: area,
         });
+        sides.push(stack);
     }
-    nest(&mut found);
+    nest(&mut found, &sides, &pieces, walls);
     Some(found)
+}
+
+/// The walls along `sides` (indices of `pieces`, a closed walk), each once; `None` for fewer than
+/// three.
+fn chain_of(
+    sides: &[usize],
+    pieces: &[Piece],
+    walls: &[(ObjectId, Wall)],
+) -> Option<Vec<ObjectId>> {
+    let mut order: Vec<usize> = Vec::new();
+    for &k in sides {
+        let wall = pieces[k].wall;
+        if order.last() != Some(&wall) {
+            order.push(wall);
+        }
+    }
+    // The loop closes: the last wall may be the first one continued.
+    if order.len() > 1 && order.first() == order.last() {
+        order.pop();
+    }
+    (order.len() >= 3).then(|| order.into_iter().map(|k| walls[k].0).collect())
 }
 
 /// `walls` with each end that lands in the body of another wall (not at its ends, not on its
@@ -1959,36 +1971,72 @@ fn without_spurs(cycle: &[usize], pieces: &[Piece]) -> Vec<usize> {
     stack[lo..hi].to_vec()
 }
 
-/// Gives each region the regions directly inside it as holes. A region is inside another when all
-/// its corners are inside the other's center-line loop; faces of one plan never overlap, so only a
-/// loop that touches no wall of the other can be inside it. A region with a hole whose walls do
-/// make no chain (fewer than three walls) loses its own chain, so no room or floor is made of it.
-fn nest(found: &mut [WallRegion]) {
-    let parents: Vec<Option<usize>> = (0..found.len())
-        .map(|s| {
-            (0..found.len())
-                .filter(|&r| {
-                    r != s
-                        && found[s].area < found[r].area
-                        && found[s]
-                            .polygon
-                            .iter()
-                            .all(|q| inside(&found[r].polygon, *q))
-                })
-                .min_by(|&a, &b| found[a].area.total_cmp(&found[b].area))
-        })
-        .collect();
-    for (s, parent) in parents.into_iter().enumerate() {
-        let Some(r) = parent else { continue };
-        match found[s].walls.clone() {
-            Some(chain) => {
-                let area = found[s].area;
-                found[r].holes.push(chain);
-                found[r].center_area -= area;
-            }
-            None => found[r].walls = None,
+/// Gives each region the regions directly inside it as holes; regions that share a side, such as
+/// the rooms of a core in an open floor, make one hole together. A region is inside another when
+/// all its corners are inside the other's center-line loop; faces of one plan never overlap, so
+/// only a loop that touches no wall of the other can be inside it. A region with a hole whose
+/// walls do make no chain (fewer than three walls) loses its own chain, so no room or floor is made
+/// of it.
+fn nest(
+    found: &mut [WallRegion],
+    sides: &[Vec<usize>],
+    pieces: &[Piece],
+    walls: &[(ObjectId, Wall)],
+) {
+    let mut inner: Vec<Vec<usize>> = vec![Vec::new(); found.len()];
+    for s in 0..found.len() {
+        let parent = (0..found.len())
+            .filter(|&r| {
+                r != s
+                    && found[s].area < found[r].area
+                    && found[s]
+                        .polygon
+                        .iter()
+                        .all(|q| inside(&found[r].polygon, *q))
+            })
+            .min_by(|&a, &b| found[a].area.total_cmp(&found[b].area));
+        if let Some(r) = parent {
+            inner[r].push(s);
         }
     }
+    for (r, inner) in inner.into_iter().enumerate() {
+        for &s in &inner {
+            found[r].center_area -= found[s].area;
+        }
+        for hole in outlines_of(&inner, sides, pieces) {
+            match chain_of(&hole, pieces, walls) {
+                Some(chain) => found[r].holes.push(chain),
+                None => found[r].walls = None,
+            }
+        }
+    }
+}
+
+/// The outlines of the regions `inner` as closed walks: the sides that no two of them share, in
+/// the order of the regions.
+fn outlines_of(inner: &[usize], sides: &[Vec<usize>], pieces: &[Piece]) -> Vec<Vec<usize>> {
+    let all: Vec<usize> = inner.iter().flat_map(|&s| sides[s].clone()).collect();
+    let used: std::collections::BTreeSet<(usize, usize)> = all
+        .iter()
+        .map(|&k| (pieces[k].from, pieces[k].to))
+        .collect();
+    let mut open: Vec<usize> = all
+        .into_iter()
+        .filter(|&k| !used.contains(&(pieces[k].to, pieces[k].from)))
+        .collect();
+    let mut out = Vec::new();
+    while !open.is_empty() {
+        let mut walk = vec![open.remove(0)];
+        while let Some(at) = walk
+            .last()
+            .and_then(|&k| open.iter().position(|&n| pieces[n].from == pieces[k].to))
+            .filter(|_| pieces[walk[walk.len() - 1]].to != pieces[walk[0]].from)
+        {
+            walk.push(open.remove(at));
+        }
+        out.push(walk);
+    }
+    out
 }
 
 #[cfg(test)]
@@ -2062,6 +2110,29 @@ mod tests {
         assert_eq!(wall_at(&walls, [5.0, 1.0]), Some(id(9)));
         assert_eq!(wall_at(&walls, [0.0, 3.0]), Some(id(1)));
         assert_eq!(wall_at(&walls, [3.0, 3.0]), None);
+    }
+
+    #[test]
+    fn rooms_side_by_side_in_a_larger_room_are_one_hole_of_it() {
+        let mut walls = house(true);
+        // Two rooms of 2 x 2 m in the middle, and a third one that stands alone.
+        let rooms = [
+            ([3.0, 2.0], [7.0, 2.0]),
+            ([7.0, 2.0], [7.0, 4.0]),
+            ([7.0, 4.0], [3.0, 4.0]),
+            ([3.0, 4.0], [3.0, 2.0]),
+            ([5.0, 2.0], [5.0, 4.0]),
+            ([1.0, 1.0], [2.0, 1.0]),
+            ([2.0, 1.0], [2.0, 5.0]),
+            ([2.0, 5.0], [1.0, 5.0]),
+            ([1.0, 5.0], [1.0, 1.0]),
+        ];
+        walls.extend((10..).zip(rooms).map(|(n, (a, b))| (id(n), wall(a, b))));
+        let print = &crate::room::footprints(&walls, &[[8.5, 3.0]])[0];
+        assert_eq!(print.holes.len(), 2);
+        let net = 9.8 * 5.8 - 4.2 * 2.2 - 1.2 * 4.2;
+        assert!((print.area().unwrap() - net).abs() < 1e-9);
+        assert!((print.gross_area().unwrap() - (60.0 - 8.0 - 4.0)).abs() < 1e-9);
     }
 
     #[test]
