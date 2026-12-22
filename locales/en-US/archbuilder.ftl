@@ -928,6 +928,7 @@ ab-family-category-furniture = Furniture
 ab-family-category-casework = Casework
 ab-family-category-generic = Generic model
 ab-warnings-kind-annotation = Annotations
+ab-warnings-kind-sheet = Sheets
 ab-tab-annotate = Annotate
 ab-group-dimension = Dimension
 ab-group-text = Text and tags

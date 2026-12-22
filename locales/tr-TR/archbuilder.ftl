@@ -903,6 +903,7 @@ ab-family-category-furniture = Mobilya
 ab-family-category-casework = Dolap işi
 ab-family-category-generic = Genel model
 ab-warnings-kind-annotation = Ek açıklamalar
+ab-warnings-kind-sheet = Paftalar
 ab-tab-annotate = Açıklama
 ab-group-dimension = Ölçü
 ab-group-text = Metin ve etiketler

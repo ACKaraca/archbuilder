@@ -584,33 +584,7 @@ impl Surface {
         check_outline(&over_outline)?;
         let skeleton = skeleton_of(&under_outline, &speeds)?;
         let over = skeleton_of(&over_outline, &speeds)?;
-        let region = Boundary {
-            loops: vec![outline.clone()],
-            ..Boundary::default()
-        }
-        .region()
-        .map_err(|_| Refusal::Outline)?;
-        let mesh = arc_geom::triangulate(&region, CHORD, std::f64::consts::PI, 4 * MAX_EDGES)
-            .map_err(|_| Refusal::Outline)?;
-        let triangles = mesh
-            .triangles()
-            .iter()
-            .filter_map(|t| {
-                let v: Option<Vec<[f64; 2]>> = t
-                    .iter()
-                    .map(|i| {
-                        mesh.vertices()
-                            .get(usize::try_from(*i).ok()?)
-                            .map(|p| [p.x, p.y])
-                    })
-                    .collect();
-                let mut v = v?;
-                if terrain::double_area(&v) < 0.0 {
-                    v.reverse();
-                }
-                Some(v)
-            })
-            .collect();
+        let triangles = triangles_of(&outline).map_err(|_| Refusal::Outline)?;
         Ok(Self {
             footprint,
             outline,
@@ -793,12 +767,42 @@ impl Surface {
     /// The solid kernel's errors; `ab.model.roof_cut_conflict` for eave ends that would need a
     /// step.
     pub fn solid(&self) -> Result<Polyhedron> {
+        self.solid_without(&[])
+    }
+
+    /// The slab with a plumb hole for each of the plan outlines `cuts`, which may cross ridges,
+    /// hips and valleys: the holes are taken out of the pieces in plan before they are raised.
+    ///
+    /// # Errors
+    /// As [`Surface::solid`], and when the cuts leave more than one body or touch in a point.
+    pub fn solid_without(&self, cuts: &[Vec<[f64; 2]>]) -> Result<Polyhedron> {
         if let Some(at) = self.cut_conflict() {
             return Err(refusal_error(Refusal::CutConflict(at), ""));
         }
-        let mut body = terrain::solid(&self.slab_pieces(), 0.0, Bottom::Pieces(0.0), &|_, _| {
-            FaceTag::Untagged
-        })?;
+        let mut pieces = self.slab_pieces();
+        for cut in cuts {
+            for triangle in triangles_of(cut)? {
+                pieces = pieces
+                    .into_iter()
+                    .flat_map(|p| {
+                        let (plane, upper) = (p.plane, p.upper);
+                        terrain::subtract_convex(
+                            vec![p.points],
+                            &triangle,
+                            Tolerance::DEFAULT.linear,
+                        )
+                        .into_iter()
+                        .map(move |points| Piece {
+                            points,
+                            plane,
+                            upper,
+                        })
+                    })
+                    .collect();
+            }
+        }
+        let mut body =
+            terrain::solid(&pieces, 0.0, Bottom::Pieces(0.0), &|_, _| FaceTag::Untagged)?;
         if self.cut.cut.is_square() {
             for k in 0..self.tans.len() {
                 if let Some(plane) = self.square_plane(k) {
@@ -883,6 +887,31 @@ impl Surface {
     }
 }
 
+/// The simple loop `outline` cut into counterclockwise triangles.
+fn triangles_of(outline: &[[f64; 2]]) -> Result<Vec<Vec<[f64; 2]>>> {
+    let region = Boundary::polygons(vec![outline.to_vec()]).region()?;
+    let mesh = arc_geom::triangulate(&region, CHORD, std::f64::consts::PI, 4 * MAX_EDGES)?;
+    Ok(mesh
+        .triangles()
+        .iter()
+        .filter_map(|t| {
+            let v: Option<Vec<[f64; 2]>> = t
+                .iter()
+                .map(|i| {
+                    mesh.vertices()
+                        .get(usize::try_from(*i).ok()?)
+                        .map(|p| [p.x, p.y])
+                })
+                .collect();
+            let mut v = v?;
+            if terrain::double_area(&v) < 0.0 {
+                v.reverse();
+            }
+            Some(v)
+        })
+        .collect())
+}
+
 /// The roofs derived from the last snapshot asked about.
 type Cache = Option<(
     Snapshot,
@@ -909,9 +938,8 @@ pub struct Derived {
 }
 
 impl Derived {
-    /// The slab with the openings cut out when the solid kernel can cut them (a cut that crosses
-    /// a ridge, a hip or a valley it cannot), else the whole slab; the flag says whether the cuts
-    /// are in it.
+    /// The slab with the openings cut out when they can be cut, else the whole slab; the flag says
+    /// whether the cuts are in it.
     ///
     /// # Errors
     /// The solid kernel's errors for the slab itself.
@@ -930,7 +958,10 @@ impl Derived {
     pub fn solid(&self) -> Result<Polyhedron> {
         let body = self.surface.solid()?;
         let z = (self.surface.base - self.surface.drop, self.surface.top());
+        // The solid kernel cuts within one slope; a cut across a ridge, a hip or a valley is
+        // taken out in plan.
         crate::opening::cut_vertical(body, &self.cuts, z)
+            .or_else(|_| self.surface.solid_without(&self.cuts))
     }
 
     /// Reads the roof `object` of `snapshot`.

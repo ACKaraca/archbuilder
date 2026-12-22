@@ -223,7 +223,7 @@ fn create_stair(ctx: &mut Context<'_>, p: CreateStair) -> Result<StairCreated> {
     }
     let top_level = match p.top_level {
         Some(IdParam(id)) => Some(expect(ctx.snapshot(), id, LEVEL)?.id),
-        None => None,
+        None => level_over(ctx.snapshot(), storey),
     };
     let stair = Stair {
         shape: p.shape.map_or(Shape::Straight, Into::into),
@@ -264,6 +264,13 @@ fn create_stair(ctx: &mut Context<'_>, p: CreateStair) -> Result<StairCreated> {
     })
 }
 
+/// The level above `storey`, which a new stair is tied to: it follows that level when the level
+/// moves, also past others.
+fn level_over(snapshot: &Snapshot, storey: ObjectId) -> Option<ObjectId> {
+    let storey = spatial::get(snapshot, storey)?;
+    spatial::level_above(snapshot, &storey).map(|l| l.id)
+}
+
 fn create_stair_sketch(ctx: &mut Context<'_>, p: CreateStairSketch) -> Result<StairCreated> {
     use archbuilder_model::stair::{MAX_RUN_LINES, RunLine, run_values};
     let storey = crate::wall::storey_for(ctx, p.storey)?.id;
@@ -293,7 +300,7 @@ fn create_stair_sketch(ctx: &mut Context<'_>, p: CreateStairSketch) -> Result<St
     }
     let top_level = match p.top_level {
         Some(IdParam(id)) => Some(expect(ctx.snapshot(), id, LEVEL)?.id),
-        None => None,
+        None => level_over(ctx.snapshot(), storey),
     };
     let stair = Stair {
         shape: Shape::Sketch,
