@@ -437,6 +437,7 @@ fn a_batch_that_mixes_annotations_and_model_elements_is_rejected() {
 }
 
 #[test]
+#[allow(clippy::too_many_lines, reason = "one story from text to tag")]
 fn text_notes_wrap_and_lead_to_an_element_and_tags_read_the_live_mark() {
     let p = plan();
     let note = p

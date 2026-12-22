@@ -80,6 +80,7 @@ pub struct Purged {
 /// An item is unused when nothing outside the unused items refers to it; the last type of a kind
 /// is kept.
 #[must_use]
+#[allow(clippy::too_many_lines, reason = "one block per kind of item")]
 pub fn unused_items(snapshot: &Snapshot) -> Vec<PurgeItem> {
     // Family types are candidates too, without the rule that the last type of a kind stays.
     let candidates: Vec<(ObjectId, &str, String)> = crate::transfer::TYPE_KINDS

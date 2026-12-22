@@ -218,12 +218,12 @@ pub fn plan_points(snapshot: &Snapshot, id: ObjectId) -> Vec<[f64; 2]> {
             archbuilder_model::topo::plan_points(key, &object)
         }
         Some(types::AREA) => archbuilder_model::area::entry(snapshot, &object)
-            .and_then(|e| {
+            .map(|e| {
                 let mut points: Vec<[f64; 2]> = e.loops.into_iter().flatten().collect();
                 if points.is_empty() {
                     points.push(e.area.point);
                 }
-                Some(points)
+                points
             })
             .unwrap_or_default(),
         Some(types::ELEVATOR) => archbuilder_model::elevator::span(snapshot, &object)

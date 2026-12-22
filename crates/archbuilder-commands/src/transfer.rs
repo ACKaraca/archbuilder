@@ -125,6 +125,7 @@ fn name_of(object: &Object) -> String {
 /// # Errors
 /// `ab.cmd.template_invalid` when `source` has no project with a site, a building and a storey;
 /// `ab.cmd.template_target_has_elements` when the open document has elements.
+#[allow(clippy::too_many_lines, reason = "one pass over the template")]
 pub fn from_template(
     ctx: &mut Context<'_>,
     source: &Snapshot,

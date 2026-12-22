@@ -1643,6 +1643,11 @@ pub const MAX_WARNINGS: usize = 2_000;
 /// and windows and of types), so a condition that no longer holds is no longer listed. Recomputed
 /// from the document; nothing of it is stored.
 #[must_use]
+#[allow(
+    clippy::too_many_lines,
+    clippy::cognitive_complexity,
+    reason = "one block per kind of warning"
+)]
 pub fn register(snapshot: &Snapshot) -> Vec<Warning> {
     let mut out = register_of_model(snapshot);
     for (sheet, viewport, view) in crate::sheet_layout::outside_frame(snapshot) {

@@ -197,6 +197,7 @@ pub struct PhasePanel {
 }
 
 impl Panel for PhasePanel {
+    #[allow(clippy::too_many_lines, reason = "one block per part of the panel")]
     fn show(&mut self, ui: &mut Ui, cx: &mut PanelContext<'_>) {
         let Some(tab_id) = cx.tab else {
             return;

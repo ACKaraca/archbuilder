@@ -778,7 +778,7 @@ impl PromptMachine for SketchPrompts {
             params.insert("runs".into(), Json::Array(runs));
             return Ok(Step::Done(params));
         }
-        let message = if points.len() % 2 == 0 {
+        let message = if points.len().is_multiple_of(2) {
             Msg {
                 message_id: "ab-prompt-stair-run-start",
             }
@@ -795,7 +795,7 @@ impl PromptMachine for SketchPrompts {
             },
         )
         .with_arg("run", (points.len() / 2 + 1).to_string());
-        if points.len() >= 2 && points.len() % 2 == 0 {
+        if points.len() >= 2 && points.len().is_multiple_of(2) {
             prompt = prompt
                 .or(Accept::keywords([KeywordOption::new(
                     "done",

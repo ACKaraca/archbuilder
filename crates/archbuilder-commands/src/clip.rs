@@ -124,7 +124,11 @@ fn with_group_elements(snapshot: &Snapshot, selected: &[ObjectId]) -> Vec<Object
 ///
 /// # Errors
 /// `ab.cmd.nothing_selected` when none of `ids` can be copied.
-#[allow(clippy::too_many_lines, reason = "one arm for each kind captured")]
+#[allow(
+    clippy::too_many_lines,
+    clippy::cognitive_complexity,
+    reason = "one arm for each kind captured"
+)]
 pub fn capture(snapshot: &Snapshot, selected: &[ObjectId]) -> Result<Json> {
     let ids = with_group_elements(snapshot, selected);
     let mut items: Vec<Json> = Vec::new();
@@ -731,9 +735,9 @@ pub(crate) fn paste_content(
         let moved = crate::spaces::moved_values(&key, &values, &name, &xf)?;
         created.push(create(ctx, &key, Some(storey), moved)?);
     }
-    for (key, _, _, values) in decoded.iter().cloned() {
-        if archbuilder_model::topo::is_site_key(&key) {
-            created.push(crate::site::paste(ctx, &key, &values, &xf)?);
+    for (key, _, _, values) in &decoded {
+        if archbuilder_model::topo::is_site_key(key) {
+            created.push(crate::site::paste(ctx, key, values, &xf)?);
         }
     }
     // A component moves with the paste; its family type stays (the type must exist here).
@@ -943,6 +947,11 @@ pub(crate) fn paste_content(
 /// grids, reference planes and roofs by extrusion (open lines). A ghost of the paste draws them
 /// moved.
 #[must_use]
+#[allow(
+    clippy::too_many_lines,
+    clippy::cognitive_complexity,
+    reason = "one arm for each kind drawn"
+)]
 pub fn outlines(content: &Json) -> Vec<Vec<[f64; 2]>> {
     let items = content.get("items").and_then(Json::as_array);
     let mut out = Vec::new();

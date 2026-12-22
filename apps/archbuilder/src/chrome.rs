@@ -89,6 +89,10 @@ const MAX_TABS: usize = 256;
 
 /// How many objects each tab has selected and the name of its working storey, as the controller
 /// of the tab last saw them (the probes of the shell get no selection).
+#[allow(
+    clippy::type_complexity,
+    reason = "the shape is described above and used once"
+)]
 static SEEN: Mutex<BTreeMap<TabId, (usize, bool, Option<String>)>> = Mutex::new(BTreeMap::new());
 
 /// Records what `tab` has selected, whether an element is in it, and which storey the tab works
@@ -145,6 +149,7 @@ fn group(label: Message, items: Vec<ToolItem>) -> CommandGroup {
 }
 
 /// The Services tab: ducts, pipes, trays, conduits and their systems.
+#[allow(clippy::too_many_lines, reason = "one entry per button")]
 fn services_tab() -> CommandTab {
     CommandTab {
         label: Message {
