@@ -1,4 +1,5 @@
-//! The frame of every kind and form of building: no column left out and no span too wide.
+//! Every kind and form of building: no column left out, no span too wide, and no run outside the
+//! walls.
 
 #![allow(clippy::unwrap_used, clippy::panic, reason = "test code")]
 
@@ -9,14 +10,26 @@ use archbuilder_assist::brief::{BuildingType, Shape};
 use archbuilder_assist::complete::{Part, Scene, complete};
 use archbuilder_assist::run::{RunOptions, run};
 use archbuilder_assist::{Brief, Rules, Target, emit, plan};
-use archbuilder_model::spatial;
+use archbuilder_model::wall::Wall;
+use archbuilder_model::{opening, room, spatial};
 use common::*;
 
 /// The building of a brief as far as the structure reads it; `None` when it cannot be planned.
 fn shell(brief: &Brief) -> Option<Env> {
-    const NEEDED: [&str; 11] = [
-        "building", "storey", "project", "level", "wall", "door", "window", "room", "stair",
-        "elevator", "shaft",
+    const NEEDED: [&str; 13] = [
+        "building",
+        "storey",
+        "project",
+        "level",
+        "wall",
+        "door",
+        "window",
+        "room",
+        "stair",
+        "elevator",
+        "shaft",
+        "component",
+        "family",
     ];
     let env = env();
     let steps: Vec<_> = emit::steps(&plan(brief).ok()?, &Target::NewProject)
@@ -42,7 +55,7 @@ fn shell(brief: &Brief) -> Option<Env> {
 fn frames(building_type: BuildingType) {
     let rules = Rules::named("default").unwrap();
     let mut wrong = Vec::new();
-    for shape in [Shape::Bar, Shape::L, Shape::U, Shape::Courtyard] {
+    for shape in [Shape::Bar, Shape::L, Shape::U, Shape::Courtyard, Shape::T] {
         for seed in [1, 3] {
             let brief = Brief {
                 building_type,
@@ -99,4 +112,112 @@ table! {
     frames_of_public_buildings: Public,
     frames_of_hotels: Hotel,
     frames_of_dormitories: Dormitory,
+}
+
+/// Whether `p` is in a room of the storey or in one of its walls.
+fn indoors(rooms: &[room::Entry], walls: &[Wall], shafts: &[Vec<[f64; 2]>], p: [f64; 2]) -> bool {
+    let near = |w: &Wall| {
+        let (dx, dy) = (w.end[0] - w.start[0], w.end[1] - w.start[1]);
+        let t = ((p[0] - w.start[0]) * dx + (p[1] - w.start[1]) * dy) / (dx * dx + dy * dy);
+        let t = t.clamp(0.0, 1.0);
+        (p[0] - w.start[0] - t * dx).hypot(p[1] - w.start[1] - t * dy) < 0.5
+    };
+    let inside = |polygon: &[[f64; 2]]| {
+        let next = polygon.iter().cycle().skip(1);
+        let crossed = polygon.iter().zip(next).filter(|(a, b)| {
+            (a[1] > p[1]) != (b[1] > p[1])
+                && p[0] < (b[0] - a[0]) * (p[1] - a[1]) / (b[1] - a[1]) + a[0]
+        });
+        crossed.count() % 2 == 1
+    };
+    let room = |r: &room::Entry| {
+        inside(&r.footprint.polygon) && !r.footprint.holes.iter().any(|h| inside(h))
+    };
+    rooms.iter().any(room) || shafts.iter().any(|s| inside(s)) || walls.iter().any(near)
+}
+
+/// The ducts and pipes of the winged forms of `building_type` stay indoors and reach every terminal.
+fn ducts(building_type: BuildingType) {
+    let rules = Rules::named("default").unwrap();
+    let mut wrong = Vec::new();
+    for shape in [Shape::L, Shape::U, Shape::Courtyard, Shape::T] {
+        let brief = Brief {
+            building_type,
+            shape,
+            seed: Some(3),
+            storeys: Some(2),
+            parts: Some(Vec::new()),
+            ..Brief::default()
+        };
+        let Some(env) = shell(&brief) else {
+            continue;
+        };
+        env.add(&[Part::Structure]);
+        let snapshot = env.document.snapshot();
+        let buildings: Vec<ObjectId> = spatial::buildings(&snapshot).iter().map(|b| b.id).collect();
+        let scene = Scene {
+            snapshot: &snapshot,
+            buildings: &buildings,
+            rules: &rules,
+            turkish: false,
+            site: None,
+        };
+        let done = complete(Part::Services, &scene).unwrap();
+        for b in done.report["buildings"].as_array().unwrap() {
+            if b["unconnected"] != 0 || b["air_terminals"] == 0 {
+                wrong.push(format!(
+                    "{shape:?}: {} of {} terminals unconnected",
+                    b["unconnected"], b["air_terminals"]
+                ));
+            }
+        }
+        for step in done
+            .steps
+            .iter()
+            .filter(|s| s.command.ends_with("duct.create") || s.command.ends_with("pipe.create"))
+        {
+            let storey: ObjectId = step.params["storey"].as_str().unwrap().parse().unwrap();
+            let rooms = room::of_storey(&snapshot, storey);
+            let walls: Vec<Wall> = spatial::walls(&snapshot, storey)
+                .iter()
+                .filter_map(|o| Wall::of(&snapshot, o))
+                .collect();
+            // Risers stand in the shafts, which have no room.
+            let shafts: Vec<Vec<[f64; 2]>> = opening::shafts(&snapshot)
+                .into_iter()
+                .map(|s| s.outline)
+                .collect();
+            let points: Vec<[f64; 3]> =
+                serde_json::from_value(step.params["points"].clone()).unwrap();
+            for pair in points.windows(2) {
+                let out = (0..=40).map(|i| {
+                    let t = f64::from(i) / 40.0;
+                    [0, 1].map(|a| pair[0][a] + (pair[1][a] - pair[0][a]) * t)
+                });
+                if let Some(p) = out
+                    .into_iter()
+                    .find(|p| !indoors(&rooms, &walls, &shafts, *p))
+                {
+                    wrong.push(format!("{shape:?}: a run outside at {p:?}"));
+                    break;
+                }
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{building_type:?}\n{}", wrong.join("\n"));
+}
+
+#[test]
+fn ducts_of_schools_stay_indoors() {
+    ducts(BuildingType::School);
+}
+
+#[test]
+fn ducts_of_offices_stay_indoors() {
+    ducts(BuildingType::Office);
+}
+
+#[test]
+fn ducts_of_clinics_stay_indoors() {
+    ducts(BuildingType::Clinic);
 }
