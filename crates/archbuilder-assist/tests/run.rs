@@ -135,14 +135,14 @@ fn rooms_are_as_planned(brief: &str) {
                 let planned: i64 = storey
                     .cells
                     .iter()
-                    .filter(|c| c.number == entry.room.number)
+                    .filter(|c| Some(&c.number) == entry.room.number.as_ref())
                     .map(|c| walls::clear_rect(storey, c).area())
                     .sum();
                 let planned = planned as f64 / 1e6;
                 let area = entry.area().unwrap_or(0.0);
                 assert!(
                     (area - planned).abs() < 0.05 * planned + 0.3,
-                    "{brief} {} {}: {area} {planned}",
+                    "{brief} {:?} {:?}: {area} {planned}",
                     entry.room.number,
                     entry.room.name
                 );
@@ -152,12 +152,15 @@ fn rooms_are_as_planned(brief: &str) {
 }
 
 #[test]
-fn the_rooms_of_every_apartment_layout_are_closed() {
+fn the_rooms_of_every_kind_of_building_are_closed() {
     for brief in [
         r#"{"building_type":"apartment","units":6,"storeys":3}"#,
         r#"{"building_type":"apartment","units":8,"storeys":4}"#,
         r#"{"building_type":"apartment","units":9,"storeys":3}"#,
         r#"{"building_type":"apartment","units":8,"storeys":2,"unit_mix":[{"bedrooms":0,"share":1},{"bedrooms":4,"share":1}]}"#,
+        r#"{"building_type":"office","storeys":2,"gross_area":900}"#,
+        r#"{"building_type":"hotel","storeys":2,"gross_area":1200}"#,
+        r#"{"building_type":"estate","buildings":2,"units":4,"storeys":2}"#,
     ] {
         rooms_are_as_planned(brief);
     }

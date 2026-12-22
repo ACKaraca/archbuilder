@@ -19,11 +19,13 @@ pub mod core;
 pub mod docs;
 pub mod emit;
 pub mod error;
+pub mod estate;
 pub mod geom;
 pub mod house;
 pub mod names;
 pub mod pair;
 pub mod plan;
+pub mod program;
 pub mod provider;
 pub mod rules;
 pub mod run;
@@ -63,6 +65,11 @@ pub fn plan_with(brief: &Brief, rules: &Rules) -> Result<Plan> {
     for i in 0..TRIES {
         let mut full = full.clone();
         full.seed = full.seed.wrapping_add(i.wrapping_mul(7919));
+        // More rooms than the area takes: the last tries are for a house that is larger.
+        let larger = f64::from(u32::try_from(i.saturating_sub(TRIES / 2)).unwrap_or(0));
+        if full.building_type == BuildingType::House {
+            full.gross_area *= 1.0 + 0.12 * larger;
+        }
         match design(full, rules) {
             Ok(plan) => {
                 let errors = plan
@@ -120,7 +127,8 @@ fn design(full: FullBrief, rules: &Rules) -> Result<Plan> {
     let buildings = match full.building_type {
         BuildingType::House => vec![house::house(&full, rules, &mut rng)?],
         BuildingType::Apartment => vec![apartment::block(&full, rules, &mut rng)?],
-        _ => return Err(Error::new(error::codes::NO_LAYOUT)),
+        BuildingType::Estate => estate::estate(&full, rules, &mut rng)?,
+        _ => vec![program::building(&full, rules, &mut rng)?],
     };
     for building in &buildings {
         plan::check_tiling(building)?;

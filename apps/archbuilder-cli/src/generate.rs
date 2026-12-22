@@ -23,7 +23,7 @@ use serde_json::{Value, json};
 const MAX_FILE: u64 = 1 << 20;
 
 /// The help line of the subcommand.
-pub const USAGE: &str = "  generate <file.archb> [--type house|apartment|estate|office|school|clinic|public|hotel|dormitory] [--storeys N] [--area M2] [--units N] [--buildings N] [--bedrooms N] [--occupants N] [--rules default|tr|<file.toml>] [--brief <file.json>] [--language en|tr] [--seed N] [--options N] [--pdf <out.pdf>] [--ifc <out.ifc>] [--dry-run] [--force]   design a building and write it as a document; every option may be left out";
+pub const USAGE: &str = "  generate <file.archb> [--type house|apartment|estate|office|school|clinic|public|hotel|dormitory] [--storeys N] [--area M2] [--units N] [--buildings N] [--bedrooms N] [--occupants N] [--rules default|tr|<file.toml>] [--brief <file.json>] [--language en|tr] [--seed N] [--options N] [--pdf <out.pdf>] [--ifc <out.ifc>] [--dry-run] [--force] [--read-root <dir>]... [--write-root <dir>]...   design a building and write it as a document; every option may be left out";
 
 #[derive(Default)]
 struct Args {
@@ -35,6 +35,8 @@ struct Args {
     ifc: Option<PathBuf>,
     dry_run: bool,
     force: bool,
+    read_roots: Vec<PathBuf>,
+    write_roots: Vec<PathBuf>,
 }
 
 fn usage(reason: &str) -> Error {
@@ -116,6 +118,8 @@ fn option(parsed: &mut Args, name: &str, value: &str) -> Result<()> {
         "--seed" => brief.seed = Some(number(name, value)?),
         "--options" => parsed.options = number(name, value)?,
         "--pdf" => parsed.pdf = Some(value.into()),
+        "--read-root" => parsed.read_roots.push(value.into()),
+        "--write-root" => parsed.write_roots.push(value.into()),
         "--ifc" => parsed.ifc = Some(value.into()),
         "--rules" if Rules::NAMES.contains(&value) => brief.rules = Some(value.to_owned()),
         "--rules" => parsed.rules = Some(value.into()),
@@ -256,12 +260,18 @@ fn session(args: &Args, product: &Product, plan: &Plan) -> Result<Session> {
         [Permission::Read, Permission::Edit, Permission::FileWrite],
     );
     session.clock = Arc::clone(&product.clock);
-    let roots = [&args.pdf, &args.ifc]
+    // The folders of the exports, unless the folders that may be written are given.
+    let folders = [&args.pdf, &args.ifc]
         .into_iter()
         .flatten()
         .map(|p| folder(p))
         .collect::<Result<Vec<_>>>()?;
-    session.roots = Roots::new(Vec::<PathBuf>::new(), roots)?;
+    let writable = if args.write_roots.is_empty() {
+        folders
+    } else {
+        args.write_roots.clone()
+    };
+    session.roots = Roots::new(args.read_roots.clone(), writable)?;
     let language = plan.brief.text("en-US", "tr-TR");
     session.set_setting(
         archbuilder_commands::structure::LANGUAGE_SETTING,
