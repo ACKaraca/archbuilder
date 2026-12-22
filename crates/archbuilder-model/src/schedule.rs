@@ -173,6 +173,13 @@ impl std::fmt::Debug for Column {
 /// The key of the column that counts the elements of a row.
 pub const COUNT: &str = "count";
 
+/// A cell of a circuit column: from the circuit, its totals and the name of its panel.
+type CircuitCell = fn(
+    &crate::circuit::Circuit,
+    &crate::circuit::Totals,
+    &dyn Fn(&crate::circuit::Circuit) -> String,
+) -> Cell;
+
 /// What a column reads: one element with its quantities.
 pub struct Source<'a> {
     snapshot: &'a Snapshot,
@@ -237,14 +244,7 @@ impl Source<'_> {
             .map_or(Cell::Empty, Cell::Number)
     }
 
-    fn circuit(
-        &self,
-        pick: fn(
-            &crate::circuit::Circuit,
-            &crate::circuit::Totals,
-            &dyn Fn(&crate::circuit::Circuit) -> String,
-        ) -> Cell,
-    ) -> Cell {
+    fn circuit(&self, pick: CircuitCell) -> Cell {
         let panel = |c: &crate::circuit::Circuit| {
             c.panel
                 .and_then(|p| spatial::get(self.snapshot, p))

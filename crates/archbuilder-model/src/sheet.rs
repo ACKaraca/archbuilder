@@ -284,6 +284,8 @@ pub enum ItemKind {
     NorthArrow,
     /// A graphic scale that measures true length at the scale of a viewport.
     ScaleBar,
+    /// The single-line diagram of the panels and their circuits.
+    SingleLine,
 }
 
 impl ItemKind {
@@ -294,15 +296,21 @@ impl ItemKind {
             Self::Schedule => "schedule",
             Self::NorthArrow => "north_arrow",
             Self::ScaleBar => "scale_bar",
+            Self::SingleLine => "single_line",
         }
     }
 
     /// The kind stored as `name`.
     #[must_use]
     pub fn of_name(name: &str) -> Option<Self> {
-        [Self::Schedule, Self::NorthArrow, Self::ScaleBar]
-            .into_iter()
-            .find(|k| k.name() == name)
+        [
+            Self::Schedule,
+            Self::NorthArrow,
+            Self::ScaleBar,
+            Self::SingleLine,
+        ]
+        .into_iter()
+        .find(|k| k.name() == name)
     }
 }
 
@@ -398,7 +406,7 @@ pub(crate) fn item_problem(snapshot: &Snapshot, object: &Object) -> Option<Error
     let item = Item::from_values(&object.values)?;
     let ok = match item.kind {
         ItemKind::Schedule => item.schedule.is_some(),
-        ItemKind::NorthArrow => true,
+        ItemKind::NorthArrow | ItemKind::SingleLine => true,
         ItemKind::ScaleBar => item
             .viewport
             .and_then(|v| spatial::get(snapshot, v))

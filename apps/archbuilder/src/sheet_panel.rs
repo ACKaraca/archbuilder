@@ -52,6 +52,9 @@ const SHEET_NO_SCHEDULES: Message = Message {
 const SHEET_NORTH_ARROW: Message = Message {
     message_id: "ab-sheet-add-north-arrow",
 };
+const SHEET_SINGLE_LINE: Message = Message {
+    message_id: "ab-sheet-add-single-line",
+};
 const SHEET_SCALE_BAR: Message = Message {
     message_id: "ab-sheet-add-scale-bar",
 };
@@ -245,6 +248,16 @@ impl SheetsBranch {
                             )));
                             ui.close();
                         }
+                        if ui.button(say(cx.localize, &SHEET_SINGLE_LINE)).clicked() {
+                            cx.actions.push(Action::Intent(place_intent(
+                                snapshot,
+                                object.id,
+                                ItemKind::SingleLine,
+                                None,
+                                None,
+                            )));
+                            ui.close();
+                        }
                         ui.menu_button(say(cx.localize, &SHEET_SCALE_BAR), |ui| {
                             for placed in sheet::viewports(snapshot, object.id) {
                                 let label = format!(
@@ -303,6 +316,7 @@ impl SheetsBranch {
                                 .unwrap_or_default(),
                             ItemKind::NorthArrow => say(cx.localize, &SHEET_NORTH_ARROW),
                             ItemKind::ScaleBar => say(cx.localize, &SHEET_SCALE_BAR),
+                            ItemKind::SingleLine => say(cx.localize, &SHEET_SINGLE_LINE),
                         };
                         let row = ui.label(format!("    · {name}"));
                         row.context_menu(|ui| {

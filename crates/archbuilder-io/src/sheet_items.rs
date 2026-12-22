@@ -188,6 +188,45 @@ pub(crate) fn north_arrow_items(
     Ok(items)
 }
 
+/// The single-line diagram with its top left corner at `item.x, item.y`.
+fn single_line_items(
+    snapshot: &Snapshot,
+    fonts: &Fonts,
+    source: ObjectId,
+    item: &sheet::Item,
+    notes: &mut Vec<Note>,
+) -> Result<Vec<Item>> {
+    let diagram = archbuilder_model::circuit::diagram(snapshot);
+    let at = |p: [f64; 2]| (item.x + p[0], item.y + p[1]);
+    let mut items = Vec::new();
+    for [a, b] in diagram.lines {
+        items.push(Item {
+            source,
+            part: 0,
+            layer: None,
+            clip: None,
+            kind: ItemKind::Stroke {
+                curve: polyline(&[at(a), at(b)], false)?,
+                pieces: None,
+                pen: ink(0.0, 0.25),
+            },
+        });
+    }
+    for (p, text) in diagram.texts {
+        let (x, y) = at(p);
+        items.extend(text_block(
+            fonts,
+            source,
+            &text,
+            2.5,
+            (shift(x, y), HAlign::Left, VAlign::Middle),
+            ink(0.0, 0.1),
+            notes,
+        )?);
+    }
+    Ok(items)
+}
+
 /// A graphic scale bar centered at `item.x, item.y` that measures true length at the scale of the
 /// viewport it names: `length` meters of the model are `length * 1000 / scale` millimeters.
 pub(crate) fn scale_bar_items(
@@ -311,6 +350,7 @@ pub(crate) fn sheet_item_items(
             }
             Kind::NorthArrow => north_arrow_items(snapshot, fonts, object.id, &item, notes)?,
             Kind::ScaleBar => scale_bar_items(snapshot, fonts, object.id, &item, separator, notes)?,
+            Kind::SingleLine => single_line_items(snapshot, fonts, object.id, &item, notes)?,
         });
     }
     Ok(out)
@@ -345,6 +385,7 @@ pub fn default_position(
             width - BORDER - 15.0,
             BORDER + BLOCK_HEIGHT + sheet::DEFAULT_ARROW_HEIGHT,
         ),
+        Kind::SingleLine => (BORDER + 5.0, height - BORDER - 5.0),
         Kind::ScaleBar => {
             let at = viewport
                 .and_then(|v| spatial::get(snapshot, v))

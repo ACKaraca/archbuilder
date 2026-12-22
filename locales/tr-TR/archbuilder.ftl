@@ -1429,3 +1429,4 @@ ab-tool-revision-issue = Yayınla
 ab-tool-revision-new-hint = Çizim takımına bir revizyon ekler
 ab-tool-revision-cloud-hint = Açık olan son revizyonun değiştirdiği yeri bulutla işaretler
 ab-tool-revision-issue-hint = Revizyonu yayınlar; kendisi ve bulutları kilitlenir
+ab-sheet-add-single-line = Tek hat şeması
