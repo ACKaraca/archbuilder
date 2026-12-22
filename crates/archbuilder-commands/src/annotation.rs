@@ -650,18 +650,16 @@ fn tag(ctx: &mut Context<'_>, p: MakeTag) -> Result<Made> {
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct MakeSpot {
-    /// The section or elevation; the one the application shows when absent.
+    /// The section, elevation or plan view; the one the application shows when absent.
     #[serde(default)]
     pub view: Option<IdParam>,
-    /// The point: a free point (along the view and up, in meters), a level, a sill or a head.
+    /// The point: in a section or elevation a free point (along the view and up, in meters), a
+    /// level, a sill or a head; in a plan a point, whose elevation is that of the floor under it.
     pub point: AnchorParam,
 }
 
 fn spot(ctx: &mut Context<'_>, p: MakeSpot) -> Result<Made> {
     let view = any_view_of(ctx, p.view)?;
-    if !is_side(ctx.snapshot(), view) {
-        return Err(Error::new(codes::KIND_MISMATCH));
-    }
     let a = Annotation {
         kind: Kind::SpotElevation,
         anchors: vec![anchor(ctx, view, &p.point)?],
