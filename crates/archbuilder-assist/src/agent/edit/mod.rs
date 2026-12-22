@@ -32,6 +32,7 @@ mod plan;
 mod roof;
 mod rooms;
 mod slide;
+mod stairs;
 mod storeys;
 pub(super) mod uses;
 mod walls;
@@ -51,6 +52,7 @@ pub(super) fn tools() -> Vec<Tool> {
         storeys::tools(),
         roof::tools(),
         balcony::tools(),
+        stairs::tools(),
         outline::tools(),
         furnish::tools(),
     ]
@@ -160,6 +162,8 @@ impl Toolbox<'_> {
             "set_storey_height" => self.set_storey_height(input),
             "replace_roof" => self.replace_roof(input),
             "add_balcony" => self.add_balcony(input),
+            "change_balcony" => self.change_balcony(input),
+            "edit_stairs" => self.edit_stairs(input),
             "extend_building" => self.extend_building(input),
             "furnish_rooms" => self.furnish_rooms(input),
             _ => return None,

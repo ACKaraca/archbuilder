@@ -21,10 +21,11 @@ were not understood are named; what was assumed is stated.
 
 A standing building, designed or drawn by hand with straight walls, changes in terms of
 architecture: rooms (size, division, joining, use, doors between them, furniture), walls, windows and
-doors by room, side, storey or building, storeys (copy, removal, height), the roof, balconies and the
+doors by room, side, storey or building, storeys (copy, removal, height), stairs and
+elevators through all storeys, the roof, balconies and the
 length of the building. The tools compute the geometry, run ordinary commands and answer with the
 areas before and after and the warnings that are new. What does not fit is refused or left out with
-its reason. Stairs are not moved or added this way, and rotated walls are refused. A message written
+its reason. A message written
 while a proposal is open goes on from it: the next proposal holds both.
 
 ## Domain objects

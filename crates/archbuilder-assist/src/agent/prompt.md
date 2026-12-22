@@ -10,7 +10,8 @@ How to work
   - walls: `move_wall`, `change_walls`
   - windows, doors and openings: `edit_openings`, for one or for all of a side, a storey or a building
   - storeys: `add_storey`, `remove_storey`, `set_storey_height`
-  - the whole: `extend_building`, `replace_roof`, `add_balcony`
+  - stairs and elevators through all storeys: `edit_stairs`
+  - the whole: `extend_building`, `replace_roof`, `add_balcony`, `change_balcony`
 - Name rooms by their number where a name stands on several storeys. North, south, east and west are the sides of the plan.
 - When such a tool refuses, its reason says what stands in the way and often what would fit. Take the nearest change that does what the person wants, or the next idea: another side, another neighbor, a smaller amount. A room at a facade gets larger with `extend_building` when no neighbor can give space.
 - Only for what no tool does use `run_command`. Look a command up with `list_commands` and read its parameters with `describe_command` before you use it the first time. To change a value on many objects use `archbuilder.property.set` with the objects of an earlier answer: write `{"$found": "f1"}` where a list of identifiers is expected.

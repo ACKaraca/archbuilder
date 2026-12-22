@@ -237,6 +237,11 @@ impl Toolbox<'_> {
     /// What stands on a storey that no wall can move over: stairs with the floor in front of
     /// them and the openings above them, elevators, shafts, columns.
     pub(super) fn obstacles(&self, storey: ObjectId) -> Vec<Obstacle> {
+        self.obstacles_but(storey, &[])
+    }
+
+    /// [`Self::obstacles`] without some objects.
+    pub(super) fn obstacles_but(&self, storey: ObjectId, skip: &[ObjectId]) -> Vec<Obstacle> {
         let snapshot = self.workspace.snapshot();
         let Some(object) = spatial::get(&snapshot, storey) else {
             return Vec::new();
@@ -264,6 +269,9 @@ impl Toolbox<'_> {
             let Some(placed) = stair::Placed::of(&snapshot, &stair) else {
                 continue;
             };
+            if skip.contains(&stair.id) {
+                continue;
+            }
             let name = self.name_of(stair.id);
             let here = stair.header.owner == Some(storey);
             let Ok(run) = &placed.layout else {
@@ -290,7 +298,7 @@ impl Toolbox<'_> {
             .into_iter()
             .chain(opening::shafts(&snapshot))
         {
-            if span.z.0 < level + 0.5 && span.z.1 > level - 0.5 {
+            if !skip.contains(&span.id) && span.z.0 < level + 0.5 && span.z.1 > level - 0.5 {
                 add(self.name_of(span.id), span.outline);
             }
         }

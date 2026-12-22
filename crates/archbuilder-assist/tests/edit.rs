@@ -1072,3 +1072,89 @@ fn rooms_of_an_office_in_the_form_of_an_l_get_their_size() {
     let text = "An L shaped office building with 2 storeys";
     most_rooms_get_their_size(text, &["Floor 1"], &["office", "wc", "meeting", "kitchen"]);
 }
+
+#[test]
+fn a_stair_is_taken_out_and_put_in_again_with_its_railings() {
+    let m = Model::house();
+    let stairs = m.count(types::STAIR);
+    m.edit("edit_stairs", json!({ "action": "remove" }));
+    assert_eq!((m.count(types::STAIR), m.count(types::RAILING)), (0, 0));
+    m.edit("edit_stairs", json!({ "action": "add" }));
+    assert_eq!(m.count(types::STAIR), stairs);
+    // Where nobody arrives, the hole in the upper floor has a railing.
+    assert!(m.count(types::RAILING) > 0);
+    let why = m.refused(
+        "edit_stairs",
+        json!({ "action": "add", "kind": "elevator" }),
+    );
+    assert!(why.contains("there is no place of 1.8 × 1.5 m"), "{why}");
+}
+
+#[test]
+fn an_elevator_goes_back_into_its_shaft_and_an_office_gets_a_stair_behind_walls() {
+    let m = Model::of(Model::generated(
+        "An L shaped office building with 2 storeys",
+    ));
+    let rooms = m.count(types::ROOM);
+    m.edit(
+        "edit_stairs",
+        json!({ "action": "remove", "kind": "elevator" }),
+    );
+    assert_eq!(m.count(types::ELEVATOR), 0);
+    assert_eq!(
+        m.count(types::ROOM),
+        rooms + 2,
+        "its shaft is a storage now"
+    );
+    let walls = m.count(types::WALL);
+    m.edit(
+        "edit_stairs",
+        json!({ "action": "add", "kind": "elevator" }),
+    );
+    assert_eq!(
+        (
+            m.count(types::ELEVATOR),
+            m.count(types::ROOM),
+            m.count(types::WALL)
+        ),
+        (1, rooms, walls)
+    );
+
+    let (rooms, stairs) = (m.count(types::ROOM), m.count(types::STAIR));
+    let answer = m.edit("edit_stairs", json!({ "action": "add" }));
+    assert_eq!(m.count(types::STAIR), stairs + 1);
+    assert_eq!(m.count(types::ROOM), rooms + 2);
+    assert!(answer.get("rooms_without_a_door_now").is_none(), "{answer}");
+    let why = m.refused("edit_stairs", json!({ "action": "remove" }));
+    assert!(why.starts_with("say which stair"), "{why}");
+}
+
+#[test]
+fn a_balcony_gets_another_size_and_goes_away() {
+    let m = Model::house();
+    let (floors, railings) = (m.count(types::FLOOR), m.count(types::RAILING));
+    let windows = m.count(types::WINDOW);
+    let room = json!(["Main bedroom"]);
+    m.edit("add_balcony", json!({ "rooms": room }));
+    let answer = m.edit(
+        "change_balcony",
+        json!({ "rooms": room, "width": 2.4, "depth": 2.0 }),
+    );
+    assert_eq!(answer["balconies"][0]["size"], json!("2.4 × 2 m"));
+    assert_eq!(
+        (m.count(types::FLOOR), m.count(types::RAILING)),
+        (floors + 1, railings + 1)
+    );
+    m.edit("change_balcony", json!({ "rooms": room, "remove": true }));
+    assert_eq!(
+        (
+            m.count(types::FLOOR),
+            m.count(types::RAILING),
+            m.count(types::WINDOW)
+        ),
+        (floors, railings, windows),
+        "the door upstairs is a window again"
+    );
+    let why = m.refused("change_balcony", json!({ "rooms": room, "remove": true }));
+    assert!(why.contains("has no balcony"), "{why}");
+}
