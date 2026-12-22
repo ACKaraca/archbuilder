@@ -1965,7 +1965,7 @@ const SERVICE_PLANS: [&str; 3] = ["structure", "mechanical", "electrical"];
 // shortcut: a lamp or socket out there is left off the services plans too; draw outbuildings
 // whole on them when they get services of their own.
 fn hide_beside(out: &mut Vec<Step>, snapshot: &Snapshot, houses: &[House]) {
-    let parts = outside::parts(snapshot);
+    let mut parts = outside::parts(snapshot);
     if parts.is_empty() {
         return;
     }
@@ -1977,6 +1977,13 @@ fn hide_beside(out: &mut Vec<Step>, snapshot: &Snapshot, houses: &[House]) {
         .iter()
         .filter_map(|id| spatial::get(snapshot, *id)?.header.owner)
         .collect();
+    // Hiding a wall does not hide the doors and windows in it.
+    let hosted: Vec<ObjectId> = parts
+        .iter()
+        .flat_map(|id| insert::hosted(snapshot, *id))
+        .map(|(o, _)| o.id)
+        .collect();
+    parts.extend(hosted);
     let mut views: Vec<(Value, Vec<ObjectId>)> = view::all(snapshot)
         .iter()
         .filter(|v| {
