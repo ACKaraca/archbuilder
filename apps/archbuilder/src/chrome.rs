@@ -1875,6 +1875,40 @@ pub fn command_tabs() -> Vec<CommandTab> {
                 ),
                 group(
                     Message {
+                        message_id: "ab-group-coordination",
+                    },
+                    vec![
+                        icon_button(
+                            Message {
+                                message_id: "ab-tool-clash",
+                            },
+                            None,
+                            archbuilder_io::issue::ISSUE_FROM_CLASHES,
+                            "clash",
+                            ButtonSize::Large,
+                        ),
+                        icon_button(
+                            Message {
+                                message_id: "ab-tool-export-bcf",
+                            },
+                            None,
+                            archbuilder_io::issue::EXPORT_BCF,
+                            "export-ifc",
+                            ButtonSize::Large,
+                        ),
+                        icon_button(
+                            Message {
+                                message_id: "ab-tool-import-bcf",
+                            },
+                            None,
+                            archbuilder_io::issue::IMPORT_BCF,
+                            "import-ifc",
+                            ButtonSize::Large,
+                        ),
+                    ],
+                ),
+                group(
+                    Message {
                         message_id: "ab-group-publish",
                     },
                     vec![icon_button(
@@ -2257,6 +2291,7 @@ pub fn icons() -> Vec<(String, String)> {
         };
     }
     icons![
+        "clash",
         "link",
         "footing",
         "footing-strip",

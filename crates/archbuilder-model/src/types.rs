@@ -73,6 +73,28 @@ pub const PUBLICATION: &str = "archbuilder.publication";
 
 /// The type key of a phase of work (see [`crate::phase`]), owned by the project.
 pub const PHASE: &str = "archbuilder.phase";
+/// The type key of a coordination issue, owned by the project.
+pub const ISSUE: &str = "archbuilder.issue";
+
+/// Field positions of [`ISSUE`].
+pub mod issue {
+    /// The title.
+    pub const NAME: usize = 0;
+    /// The note.
+    pub const NOTE: usize = 1;
+    /// `open` or `closed`.
+    pub const STATUS: usize = 2;
+    /// The element ids, separated by spaces.
+    pub const ELEMENTS: usize = 3;
+    /// The place.
+    pub const X: usize = 4;
+    /// The place.
+    pub const Y: usize = 5;
+    /// The place.
+    pub const Z: usize = 6;
+    /// The topic identifier of the BCF file it came from.
+    pub const GUID: usize = 7;
+}
 
 /// Field positions of [`PHASE`].
 pub mod phase {
@@ -356,7 +378,8 @@ pub fn is_storey_element(key: &str) -> bool {
 }
 
 /// Every type key of the model, from the root down.
-pub const KEYS: [&str; 72] = [
+pub const KEYS: [&str; 73] = [
+    ISSUE,
     LINK,
     CIRCUIT,
     FOUNDATION,
@@ -2334,6 +2357,7 @@ pub fn register(registry: &mut TypeRegistry) -> Result<()> {
         (CIRCUIT, circuit_fields()),
         (SELECTION_SET, selection_set_fields()),
         (PHASE, phase_fields()),
+        (ISSUE, issue_fields()),
         (SCHEDULE, crate::schedule::fields()),
         (VARIABLE, crate::variable::fields()),
         (MATERIAL, crate::material::fields()),
@@ -3758,6 +3782,20 @@ fn phase_ref(name: &str, fields: &[FieldDecl]) -> FieldDecl {
         .optional()
         .in_aspect("data")
         .since_minor(minor)
+}
+
+fn issue_fields() -> Vec<FieldDecl> {
+    let at = |name| length_field(name, Some(real(COORDINATE_RANGE))).optional();
+    vec![
+        name_field("identity"),
+        text_field("note", 16_384),
+        text_field("status", 8),
+        text_field("elements", 4096),
+        at("x"),
+        at("y"),
+        at("z"),
+        text_field("guid", 64),
+    ]
 }
 
 fn phase_fields() -> Vec<FieldDecl> {
