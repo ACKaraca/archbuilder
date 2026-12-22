@@ -493,6 +493,69 @@ impl AnnotationTool {
     }
 }
 
+/// The center and the size of the box a text of a drawing fills.
+fn text_box(text: &model::Text) -> ([f64; 2], [f64; 2]) {
+    let lines = text.text.lines().count().max(1) as f64;
+    let width = text
+        .text
+        .lines()
+        .map(|l| l.chars().count())
+        .max()
+        .unwrap_or(0) as f64
+        * 0.6
+        * text.height;
+    let height = lines * text.height;
+    let center = match text.align {
+        model::Align::Center => text.at,
+        model::Align::TopLeft => [text.at[0] + width / 2.0, text.at[1] - height / 2.0],
+    };
+    (center, [width, height])
+}
+
+/// The annotations of the plan view `view` a rubber band takes, as
+/// [`archbuilder_model::plan::in_band`] takes elements.
+#[must_use]
+pub fn annotations_in(
+    snapshot: &Snapshot,
+    view: ObjectId,
+    to: &dyn Fn([f64; 2]) -> [f64; 2],
+    band: ([f64; 2], [f64; 2]),
+    crossing: bool,
+) -> Vec<ObjectId> {
+    let drawing = model::drawing(snapshot, view, '.');
+    let mut found = std::collections::BTreeMap::new();
+    let lines = drawing
+        .strokes
+        .iter()
+        .map(|s| (s.annotation, archbuilder_model::plan::flatten(&s.curve)))
+        .chain(drawing.texts.iter().map(|t| {
+            let ([x, y], [w, h]) = text_box(t);
+            let corner = |i: f64, j: f64| [x + i * w / 2.0, y + j * h / 2.0];
+            let corners = [
+                corner(-1.0, -1.0),
+                corner(1.0, -1.0),
+                corner(1.0, 1.0),
+                corner(-1.0, 1.0),
+                corner(-1.0, -1.0),
+            ];
+            (t.annotation, corners.to_vec())
+        }));
+    for (id, line) in lines {
+        let line: Vec<[f64; 2]> = line.into_iter().map(to).collect();
+        let taken = archbuilder_model::plan::band_takes(&line, band, crossing);
+        let entry = found.entry(id).or_insert(!crossing);
+        *entry = if crossing {
+            *entry || taken
+        } else {
+            *entry && taken
+        };
+    }
+    found
+        .into_iter()
+        .filter_map(|(id, taken)| taken.then_some(id))
+        .collect()
+}
+
 /// The annotation of the plan view `view` that has a line or text within `aperture` meters of
 /// `at`: what a drag would move.
 #[must_use]
@@ -516,20 +579,7 @@ pub fn annotation_at(
         }
     }
     for text in &drawing.texts {
-        let lines = text.text.lines().count().max(1) as f64;
-        let width = text
-            .text
-            .lines()
-            .map(|l| l.chars().count())
-            .max()
-            .unwrap_or(0) as f64
-            * 0.6
-            * text.height;
-        let height = lines * text.height;
-        let center = match text.align {
-            model::Align::Center => text.at,
-            model::Align::TopLeft => [text.at[0] + width / 2.0, text.at[1] - height / 2.0],
-        };
+        let (center, [width, height]) = text_box(text);
         let out = [
             ((at[0] - center[0]).abs() - width / 2.0).max(0.0),
             ((at[1] - center[1]).abs() - height / 2.0).max(0.0),

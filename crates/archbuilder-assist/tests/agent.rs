@@ -10,7 +10,9 @@ use arc_base::{Cancel, ObjectId, Result};
 use arc_command::{Invocation, Invoker, Permission, Registry, Session, Surface};
 use arc_doc::graph::Evaluators;
 use arc_doc::{Document, DocumentConfig, Snapshot, compare};
+use archbuilder_assist::agent::design::from_brief;
 use archbuilder_assist::agent::log::{Decision, Entry};
+use archbuilder_assist::agent::sentence::brief_from_text;
 use archbuilder_assist::agent::{
     Agent, Applied, ApplyOptions, Budget, Conversation, Event, Outcome, Proposal, Reach, Stopped,
     Task, apply, review_set,
@@ -706,4 +708,69 @@ fn the_log_names_what_was_sent_and_keeps_texts_out() {
     assert!(lines[0]["sent_bytes"].as_u64().unwrap() > 1000);
     assert_eq!(lines[1]["decision"], "discarded");
     assert!(!text.contains("Two doors"));
+}
+
+#[test]
+fn a_sentence_becomes_a_building_with_and_without_a_model() {
+    let house = House::empty();
+    house.run("archbuilder.project.new", json!({}));
+    let before = content(&house.snapshot());
+    let brief = brief_from_text("İki katlı, 4 yatak odalı bir ev tasarla", "en");
+    let offline = from_brief(
+        &house.registry,
+        &house.snapshot(),
+        &brief,
+        "en",
+        5,
+        &Cancel::new(),
+        None,
+    )
+    .unwrap();
+    let (asked, answers) = house.ask(vec![
+        Reply::call(&[(
+            "design_building",
+            json!({ "building_type": "house", "storeys": 2, "bedrooms": 4, "language": "tr" }),
+        )]),
+        finish("Bir ev."),
+    ]);
+    assert_eq!(answers[0]["metrics"]["units"], 1, "{answers:#?}");
+    assert_eq!(content(&house.snapshot()), before);
+    for outcome in [offline, asked] {
+        // Another document with the same content and revision.
+        let house = House::empty();
+        house.run("archbuilder.project.new", json!({}));
+        let design = outcome.design.unwrap();
+        assert_eq!((design.brief.bedrooms, design.brief.turkish), (4, true));
+        assert_eq!(outcome.findings.unwrap()["new_errors"], 0);
+        house.apply(&outcome.proposal.unwrap(), None).unwrap();
+        assert_eq!(
+            content(&house.snapshot()),
+            content(&outcome.preview.unwrap())
+        );
+        assert!(house.ids(types::ROOM).len() > 6);
+        assert!(house.document.undo().wait().unwrap().value);
+        assert_eq!(content(&house.snapshot()), before);
+    }
+}
+
+#[test]
+fn an_apartment_block_is_one_undo_step() {
+    let house = House::empty();
+    let outcome = from_brief(
+        &house.registry,
+        &house.snapshot(),
+        &brief_from_text("5 katlı 20 daireli apartman", "en"),
+        "en",
+        5,
+        &Cancel::new(),
+        None,
+    )
+    .unwrap();
+    house.apply(&outcome.proposal.unwrap(), None).unwrap();
+    assert_eq!(
+        content(&house.snapshot()),
+        content(&outcome.preview.unwrap())
+    );
+    assert!(house.document.undo().wait().unwrap().value);
+    assert!(house.ids(types::WALL).is_empty());
 }

@@ -65,6 +65,12 @@ fn frame_of(settings: &ModelView) -> Option<Frame> {
     })
 }
 
+/// What maps a point of the drawing of `settings` into the world; `None` without a line.
+pub(crate) fn world_of(settings: &ModelView) -> Option<impl Fn([f64; 2]) -> Point3 + use<>> {
+    let frame = frame_of(settings)?;
+    Some(move |p: [f64; 2]| frame.point(Point3::new(p[0], p[1], 0.0)))
+}
+
 /// Turns `item`, made in view coordinates, into the world.
 fn stand_up(item: RenderItem, frame: &Frame) -> Option<RenderItem> {
     Some(match item {

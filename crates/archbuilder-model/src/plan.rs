@@ -1714,6 +1714,10 @@ impl ViewSource for VerticalSource<'_> {
             .made(id, fine.as_ref().unwrap_or(def))
             .and_then(|mut o| {
                 o.symbols.clear();
+                o.styles = vertical_styles(self.scale);
+                if spatial::type_of(self.snapshot, id).as_deref() == Some(WALL) {
+                    lap(&mut o.parts);
+                }
                 (!o.parts.is_empty()).then(|| apart(o, self.phased.get(&id)))
             }))
     }
@@ -1820,6 +1824,7 @@ pub fn build_vertical(
                     let mut result = build_view(&def, &source, &Tolerance::DEFAULT, cancel)
                         .unwrap_or_else(|error| failed(view.id, error));
                     dash(&mut result, &source.phased);
+                    without_seams(snapshot, &settings, &mut result);
                     result
                 }
                 Err(error) => failed(view.id, error),
@@ -1831,6 +1836,205 @@ pub fn build_vertical(
         return None;
     }
     Some(stored)
+}
+
+/// The line styles of a section or elevation: what is cut is heavy and what is seen beyond it a
+/// full dark line, so the building stands out from its datums, which are lighter than both.
+fn vertical_styles(scale: f64) -> ClassStyles {
+    let line = |v: f32, w: f64| LineStyle::solid(gray(v)).with_lineweight(Some(weight(w, scale)));
+    ClassStyles::default()
+        .with(VisibilityClass::Cut, Some(line(1.0, 0.5)))
+        .with(VisibilityClass::Beyond, Some(line(1.0, 0.25)))
+        .with(VisibilityClass::Overhead, Some(line(0.6, 0.18)))
+        .with(VisibilityClass::Visible, Some(line(1.0, 0.25)))
+}
+
+/// How far the solids of a wall reach over each other in a section or elevation, in meters.
+const LAP: f64 = 1.0e-4;
+
+/// Lets the solids of a wall, which meet at the sill and the head of its openings, reach over each
+/// other by a tenth of a millimeter: through the joint of two that only touch, a line lying behind
+/// at the same height would show.
+fn lap(parts: &mut [Part]) {
+    let span = |part: &Part| match &part.geometry {
+        Geometry::Solid(solid) => {
+            let b = solid.bounding_box();
+            Some((b.min().z, b.max().z))
+        }
+        _ => None,
+    };
+    let (low, high) = parts
+        .iter()
+        .filter_map(span)
+        .fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), (a, b)| {
+            (lo.min(a), hi.max(b))
+        });
+    for part in parts {
+        let Some((a, b)) = span(part) else { continue };
+        let from = if a > low + LAP { a - LAP } else { a };
+        let to = if b < high - LAP { b + LAP } else { b };
+        if b - a <= LAP || (from >= a && to <= b) {
+            continue;
+        }
+        let k = (to - from) / (b - a);
+        let stretch =
+            arc_base::math::Transform3::from_matrix_unchecked(arc_base::math::Matrix4::new(
+                1.0,
+                0.0,
+                0.0,
+                0.0, //
+                0.0,
+                1.0,
+                0.0,
+                0.0, //
+                0.0,
+                0.0,
+                k,
+                from - a * k, //
+                0.0,
+                0.0,
+                0.0,
+                1.0,
+            ));
+        if let Geometry::Solid(solid) = &mut part.geometry
+            && let Ok(longer) = solid.transformed(&stretch, &Tolerance::DEFAULT, &Limits::DEFAULT)
+        {
+            *solid = longer;
+        }
+    }
+}
+
+/// Takes away the lines where the bands of heights a wall is built in meet: its solids part at the
+/// sill and the head of every opening, and such a line belongs to the drawing only along the
+/// opening itself.
+fn without_seams(
+    snapshot: &Snapshot,
+    settings: &crate::model_view::ModelView,
+    result: &mut ViewResult,
+) {
+    use arc_draft::display::Shape;
+    const NEAR: f64 = 1.0e-6;
+    let (Some((a, b)), width) = (settings.line, settings.width()) else {
+        return;
+    };
+    if width <= 0.0 {
+        return;
+    }
+    let along = [(b[0] - a[0]) / width, (b[1] - a[1]) / width];
+    // For each wall the elevations of its seams, each with the spans its openings keep.
+    let mut walls: BTreeMap<ObjectId, Vec<(f64, Vec<(f64, f64)>)>> = BTreeMap::new();
+    let mut seams = |id: ObjectId| {
+        walls
+            .entry(id)
+            .or_insert_with(|| wall_seams(snapshot, id, a, along))
+            .clone()
+    };
+    let primitives = std::mem::take(&mut result.list.primitives);
+    let links = std::mem::take(&mut result.links);
+    for (primitive, link) in primitives.into_iter().zip(links) {
+        let level = match &primitive.shape {
+            Shape::Stroke { curve, .. } if link.class != VisibilityClass::Cut => {
+                let points = flatten(curve);
+                match points.as_slice() {
+                    [p, q] if (p[1] - q[1]).abs() < NEAR => {
+                        Some((p[1], p[0].min(q[0]), p[0].max(q[0])))
+                    }
+                    _ => None,
+                }
+            }
+            _ => None,
+        };
+        let kept = level.and_then(|(z, x0, x1)| {
+            seams(link.source)
+                .into_iter()
+                .find(|(at, _)| (at - z).abs() < 2.0 * LAP)
+                .map(|(_, spans)| {
+                    spans
+                        .into_iter()
+                        .map(|(from, to)| (from.max(x0), to.min(x1), z))
+                        .filter(|(from, to, _)| to - from > NEAR)
+                        .collect::<Vec<_>>()
+                })
+        });
+        let Some(spans) = kept else {
+            result.list.primitives.push(primitive);
+            result.links.push(link);
+            continue;
+        };
+        for (from, to, z) in spans {
+            if let Some(curve) = curve(&[[from, z], [to, z]], false) {
+                let mut piece = primitive.clone();
+                piece.shape = Shape::Stroke { curve, drawn: None };
+                result.list.primitives.push(piece);
+                result.links.push(link.clone());
+            }
+        }
+    }
+}
+
+/// The elevations at which the solids of the wall `id` part for its openings, each with the
+/// spans of those openings along the line from `a` in the direction `along`, joined where they
+/// overlap. Empty for anything else than a wall.
+fn wall_seams(
+    snapshot: &Snapshot,
+    id: ObjectId,
+    a: [f64; 2],
+    along: [f64; 2],
+) -> Vec<(f64, Vec<(f64, f64)>)> {
+    const NEAR: f64 = 1.0e-6;
+    let Some(object) = spatial::get(snapshot, id) else {
+        return Vec::new();
+    };
+    let (Some(wall), Some((base, height))) = (
+        crate::wall::Wall::of(snapshot, &object),
+        cleanup::wall_range(snapshot, &object),
+    ) else {
+        return Vec::new();
+    };
+    // The border of a stacked wall's segments is a line of its own.
+    let borders: Vec<f64> = cleanup::stack_ranges_of(snapshot, &object)
+        .into_iter()
+        .flat_map(|(from, to)| [from, to])
+        .collect();
+    let mut out: Vec<(f64, Vec<(f64, f64)>)> = Vec::new();
+    for insert in crate::insert::openings_of(snapshot, id) {
+        let (from, to) = insert.extent();
+        let (p, q) = (wall.point_at(from), wall.point_at(to));
+        let (dx, dy) = (q[0] - p[0], q[1] - p[1]);
+        let chord = dx.hypot(dy).max(1.0e-9);
+        // The corners of the opening on both faces, as the reveal is seen from an angle.
+        let half = wall.thickness;
+        let normal = [-dy / chord * half, dx / chord * half];
+        let seen = [p, q].into_iter().flat_map(|c| {
+            [-1.0, 1.0].map(|side| {
+                (c[0] + side * normal[0] - a[0]) * along[0]
+                    + (c[1] + side * normal[1] - a[1]) * along[1]
+            })
+        });
+        let (x0, x1) = seen.fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), x| {
+            (lo.min(x), hi.max(x))
+        });
+        for h in [insert.sill, insert.top()] {
+            if h < NEAR || h > height - NEAR || borders.iter().any(|b| (b - h).abs() < NEAR) {
+                continue;
+            }
+            match out.iter_mut().find(|(z, _)| (z - base - h).abs() < NEAR) {
+                Some((_, spans)) => spans.push((x0, x1)),
+                None => out.push((base + h, vec![(x0, x1)])),
+            }
+        }
+    }
+    for (_, spans) in &mut out {
+        spans.sort_by(|p, q| p.0.total_cmp(&q.0));
+        spans.dedup_by(|next, last| {
+            let joins = next.0 <= last.1;
+            if joins {
+                last.1 = last.1.max(next.1);
+            }
+            joins
+        });
+    }
+    out
 }
 
 fn failed(view: ObjectId, error: arc_base::Error) -> ViewResult {
@@ -1951,6 +2155,82 @@ pub fn hits(built: &Built, at: [f64; 2], aperture: f64) -> Hits {
         }
     }
     out
+}
+
+/// The objects a rubber band takes of a drawing: with `crossing` every object with a line that
+/// passes through the rectangle from `lo` to `hi`, else those whose lines all lie in it. `to` maps
+/// the coordinates of the drawing to those of the band. A fill joined from several objects says
+/// nothing of any one of them, so only the lines of an object's own count.
+#[must_use]
+pub fn in_band(
+    results: &[&ViewResult],
+    to: &dyn Fn([f64; 2]) -> [f64; 2],
+    (lo, hi): ([f64; 2], [f64; 2]),
+    crossing: bool,
+) -> Vec<ObjectId> {
+    use arc_draft::display::Shape;
+    let mut found: BTreeMap<ObjectId, bool> = BTreeMap::new();
+    for result in results {
+        for (p, link) in result.list.primitives.iter().zip(&result.links) {
+            if !link.joined.is_empty() {
+                continue;
+            }
+            let lines: Vec<Vec<[f64; 2]>> = match &p.shape {
+                Shape::Stroke { curve, .. } => vec![flatten(curve)],
+                Shape::Region(region) => cleanup::flatten_parts(region)
+                    .into_iter()
+                    .flat_map(|(outer, holes)| std::iter::once(outer).chain(holes))
+                    .map(|mut l| {
+                        l.extend(l.first().copied());
+                        l
+                    })
+                    .collect(),
+                _ => continue,
+            };
+            for line in lines.iter().filter(|l| !l.is_empty()) {
+                let line: Vec<[f64; 2]> = line.iter().map(|p| to(*p)).collect();
+                let taken = band_takes(&line, (lo, hi), crossing);
+                let entry = found.entry(link.source).or_insert(!crossing);
+                *entry = if crossing {
+                    *entry || taken
+                } else {
+                    *entry && taken
+                };
+            }
+        }
+    }
+    found
+        .into_iter()
+        .filter_map(|(id, taken)| taken.then_some(id))
+        .collect()
+}
+
+/// Whether a band from `lo` to `hi` takes a polyline: touches it when `crossing`, else holds it.
+#[must_use]
+pub fn band_takes(line: &[[f64; 2]], (lo, hi): ([f64; 2], [f64; 2]), crossing: bool) -> bool {
+    let holds = |p: &[f64; 2]| (0..2).all(|i| p[i] >= lo[i] && p[i] <= hi[i]);
+    if !crossing {
+        return line.iter().all(holds);
+    }
+    line.iter().any(holds)
+        || line.windows(2).any(|w| {
+            // The part of the segment within both slabs of the rectangle is not empty.
+            let (a, b) = (w[0], w[1]);
+            let (mut t0, mut t1) = (0.0_f64, 1.0_f64);
+            for i in 0..2 {
+                let d = b[i] - a[i];
+                if d.abs() < 1.0e-12 {
+                    if a[i] < lo[i] || a[i] > hi[i] {
+                        return false;
+                    }
+                } else {
+                    let (u, v) = ((lo[i] - a[i]) / d, (hi[i] - a[i]) / d);
+                    t0 = t0.max(u.min(v));
+                    t1 = t1.min(u.max(v));
+                }
+            }
+            t0 <= t1
+        })
 }
 
 /// The drawing of `view` with `filter` when it is already built from what the snapshot holds

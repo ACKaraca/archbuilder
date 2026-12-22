@@ -44,6 +44,7 @@ pub const TYPED_WORDS: &[&str] = &[
     "edittype",
     "editfamily",
     "warnings",
+    "assistant",
     "materials",
     "visibility",
     "plan",
@@ -659,6 +660,22 @@ pub fn command_tabs() -> Vec<CommandTab> {
                         message_id: "ab-group-type",
                     },
                     vec![crate::tool_type::toolbar_item()],
+                ),
+                group(
+                    Message {
+                        message_id: "ab-group-assist",
+                    },
+                    vec![icon_button(
+                        Message {
+                            message_id: "ab-panel-assist",
+                        },
+                        Some(Message {
+                            message_id: "ab-tool-assist-hint",
+                        }),
+                        "assistant",
+                        "assist",
+                        ButtonSize::Large,
+                    )],
                 ),
             ],
             context: None,
@@ -2188,6 +2205,7 @@ pub fn icons() -> Vec<(String, String)> {
         "settings",
         "warnings",
         "materials",
+        "assist",
         "shortcuts",
         "properties",
         "outliner",

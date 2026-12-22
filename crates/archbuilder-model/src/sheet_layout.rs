@@ -195,6 +195,100 @@ pub fn grid(
 /// The distance of the sheet border from the edge of the paper, in millimeters.
 pub const BORDER: f64 = 10.0;
 
+/// The width of the title block, in millimeters (less on a narrow sheet).
+pub const BLOCK_WIDTH: f64 = 180.0;
+/// The height of the title block, in millimeters.
+pub const BLOCK_HEIGHT: f64 = 36.0;
+
+/// The room kept around a drawing, and under it for its title, in millimeters.
+const MARGIN: f64 = 5.0;
+const UNDER: f64 = 14.0;
+/// The step in which free places on a sheet are looked for, in millimeters.
+const STEP: f64 = 10.0;
+
+/// Half the width and half the height of the drawing of `view` on paper, in millimeters.
+fn half_size(snapshot: &Snapshot, view: arc_base::ObjectId) -> Option<(f64, f64)> {
+    let object = spatial::get(snapshot, view)?;
+    let drawing = crate::drawing::view_drawing(snapshot, &object, &arc_base::Cancel::new())?;
+    let (lo, hi) = drawing.bounds()?;
+    let mm = 1000.0 / drawing.scale / 2.0;
+    Some(((hi[0] - lo[0]) * mm, (hi[1] - lo[1]) * mm))
+}
+
+/// Where the center of the drawing of `view` goes on `sheet` when no place is given: within the
+/// frame and clear of the title block, the drawings and the items already there, as near the
+/// center of the paper as it can. Where the sheet has no such place, the one that covers the
+/// least; a drawing larger than the frame is centered.
+#[must_use]
+pub fn free_place(
+    snapshot: &Snapshot,
+    sheet: arc_base::ObjectId,
+    paper: &sheet::Sheet,
+    view: arc_base::ObjectId,
+) -> (f64, f64) {
+    let center = (paper.width / 2.0, paper.height / 2.0);
+    let around = |x: f64, y: f64, (w, h): (f64, f64)| {
+        [
+            x - w - MARGIN,
+            y - h - UNDER,
+            x + w + MARGIN,
+            y + h + MARGIN,
+        ]
+    };
+    let size = half_size(snapshot, view).unwrap_or((0.0, 0.0));
+    let [x0, y0, x1, y1] = frame(paper.width, paper.height);
+    let mut taken = vec![[x1 - BLOCK_WIDTH.min(x1 - x0), y0, x1, y0 + BLOCK_HEIGHT]];
+    for placed in sheet::viewports(snapshot, sheet) {
+        let v = &placed.viewport;
+        taken.push(around(
+            v.x,
+            v.y,
+            half_size(snapshot, v.view).unwrap_or((0.0, 0.0)),
+        ));
+    }
+    taken.extend(
+        sheet::items(snapshot, sheet)
+            .iter()
+            .map(|(_, item)| extent(snapshot, item)),
+    );
+    // The places of the center that keep the drawing in the frame, the nearest to the center first.
+    let places = |from: f64, to: f64, middle: f64| {
+        if to < from {
+            return vec![middle];
+        }
+        let mut out = vec![middle.clamp(from, to), from, to];
+        let mut at = from + STEP;
+        while at < to && out.len() < 1_000 {
+            out.push(at);
+            at += STEP;
+        }
+        out
+    };
+    let columns = places(x0 + size.0 + MARGIN, x1 - size.0 - MARGIN, center.0);
+    let rows = places(y0 + size.1 + UNDER, y1 - size.1 - MARGIN, center.1);
+    let covered = |x: f64, y: f64| -> f64 {
+        let a = around(x, y, size);
+        taken
+            .iter()
+            .map(|b| {
+                let w = (a[2].min(b[2]) - a[0].max(b[0])).max(0.0);
+                let h = (a[3].min(b[3]) - a[1].max(b[1])).max(0.0);
+                w * h
+            })
+            .sum()
+    };
+    let mut best = (f64::INFINITY, f64::INFINITY, center);
+    for x in &columns {
+        for y in &rows {
+            let cost = (covered(*x, *y), (x - center.0).hypot(y - center.1));
+            if cost.0 < best.0 - 1.0e-6 || (cost.0 <= best.0 + 1.0e-6 && cost.1 < best.1) {
+                best = (cost.0, cost.1, (*x, *y));
+            }
+        }
+    }
+    best.2
+}
+
 /// The frame of a sheet `width` by `height`: min x, min y, max x, max y.
 #[must_use]
 pub fn frame(width: f64, height: f64) -> [f64; 4] {
