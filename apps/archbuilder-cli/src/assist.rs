@@ -179,6 +179,7 @@ fn assist(args: &Args, product: &Product) -> Result<Value> {
         reach: Reach::default(),
         language: args.language.as_deref().unwrap_or("en"),
         seed: args.seed.unwrap_or_else(crate::os_seed),
+        earlier: None,
     };
     if !args.calls.is_empty() {
         let (answers, outcome) = run_tools(&product.registry, &task, &args.calls, &Cancel::new())?;

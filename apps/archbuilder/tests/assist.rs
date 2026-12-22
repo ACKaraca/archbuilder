@@ -38,9 +38,17 @@ fn wait(ui: &mut Ui, text: &str) -> arc_ui::egui::Pos2 {
 }
 
 fn click(ui: &mut Ui, text: &str) {
+    // The panels take a frame to settle around a widget that is new.
+    wait(ui, text);
     let at = wait(ui, text);
     ui.frame(click_at(at), Vec::new());
     ui.frame(Vec::new(), Vec::new());
+}
+
+/// Opens the window that describes a building and presses one of its buttons.
+fn design(ui: &mut Ui, button: &str) {
+    click(ui, "Design a building");
+    click(ui, button);
 }
 
 /// Applies the proposal and waits for its end.
@@ -65,7 +73,7 @@ fn undo(ui: &Ui) {
 fn one_click_without_input_designs_a_building_and_one_undo_removes_it() {
     let mut ui = Ui::new("assist-design");
     ui.line("assistant");
-    click(&mut ui, "Design a building");
+    design(&mut ui, "Design");
     wait(&mut ui, "Apply");
     assert_eq!(ui.walls(), 0);
     apply(&mut ui);
@@ -74,7 +82,7 @@ fn one_click_without_input_designs_a_building_and_one_undo_removes_it() {
     undo(&ui);
     assert_eq!((ui.walls(), ui.count(types::ROOM)), (0, 0));
 
-    click(&mut ui, "Design a building");
+    design(&mut ui, "Design");
     click(&mut ui, "Discard");
     assert_eq!(ui.walls(), 0);
 }
@@ -83,9 +91,10 @@ fn one_click_without_input_designs_a_building_and_one_undo_removes_it() {
 fn another_kind_of_building_has_layouts_to_choose_from_and_stop_takes_all_back() {
     let mut ui = Ui::new("assist-kinds");
     ui.line("assistant");
+    click(&mut ui, "Design a building");
     click(&mut ui, "As described");
     click(&mut ui, "Health centre");
-    click(&mut ui, "Design a building");
+    click(&mut ui, "Design");
     wait(&mut ui, "Apply");
     let choice = |ui: &mut Ui, number: &str| {
         let nodes = ui.frame(Vec::new(), Vec::new());
@@ -161,6 +170,60 @@ fn call(name: &str, input: &Value) -> Value {
     ] } }] })
 }
 
+/// Lets the assistant ask the model at `url`, without a log.
+fn connect(ui: &mut Ui, url: &str) {
+    for (key, value) in [("provider", "chat"), ("url", url), ("model", "m")] {
+        let key = format!("archbuilder.assist.{key}");
+        let value = SettingValue::Text(value.to_owned());
+        ui.app.settings_mut().set(Scope::User, &key, value).unwrap();
+    }
+    let off = SettingValue::Bool(false);
+    ui.app
+        .settings_mut()
+        .set(Scope::User, "archbuilder.assist.log", off)
+        .unwrap();
+}
+
+#[test]
+fn a_message_goes_on_from_the_open_proposal_and_a_failed_one_leaves_it_open() {
+    let mut ui = Ui::new("assist-follow");
+    ui.draw_walls();
+    let set = |field: &str, value: f64| {
+        let params = json!({ "objects": { "$found": "f1" }, "field": field, "value": value });
+        json!({ "command": "archbuilder.property.set", "params": params })
+    };
+    let (url, served) = serve(vec![
+        call("find_objects", &json!({ "kind": "wall" })),
+        call("run_command", &set("height", 2.7)),
+        call("finish", &json!({ "summary": "Four walls are lower." })),
+        call("find_objects", &json!({ "kind": "wall" })),
+        call("run_command", &set("base_offset", 0.1)),
+        call("finish", &json!({ "summary": "They stand higher too." })),
+    ]);
+    connect(&mut ui, &url);
+    ui.line("assistant");
+    design(&mut ui, "Design with the model");
+    wait(&mut ui, "Four walls are lower.");
+    wait(&mut ui, "Apply");
+    design(&mut ui, "Design with the model");
+    wait(&mut ui, "They stand higher too.");
+    assert_eq!(served.join().unwrap().len(), 6);
+    // Nobody answers any more: the proposal stays.
+    design(&mut ui, "Design with the model");
+    apply(&mut ui);
+    let tab = ui.app.active().unwrap();
+    let snapshot = ui.app.tab(tab).unwrap().document().snapshot();
+    let walls = archbuilder_model::spatial::objects(&snapshot, types::WALL);
+    assert_eq!(walls.len(), 4);
+    for wall in walls {
+        let meters = |at| types::meters(&wall.values, at).unwrap();
+        assert!((meters(types::wall::HEIGHT) - 2.7).abs() < 1e-9);
+        assert!((meters(types::wall::BASE_OFFSET) - 0.1).abs() < 1e-9);
+    }
+    undo(&ui);
+    assert_eq!(ui.count(types::SELECTION_SET), 0);
+}
+
 #[test]
 fn a_connected_model_proposes_and_the_person_applies() {
     let mut ui = Ui::new("assist-ask");
@@ -172,21 +235,9 @@ fn a_connected_model_proposes_and_the_person_applies() {
         call("run_command", &walls),
         call("finish", &json!({ "summary": "Four walls are lower." })),
     ]);
-    for (key, value) in [("provider", "chat"), ("url", &url), ("model", "m")] {
-        let key = format!("archbuilder.assist.{key}");
-        let value = SettingValue::Text(value.to_owned());
-        ui.app.settings_mut().set(Scope::User, &key, value).unwrap();
-    }
-    ui.app
-        .settings_mut()
-        .set(
-            Scope::User,
-            "archbuilder.assist.log",
-            SettingValue::Bool(false),
-        )
-        .unwrap();
+    connect(&mut ui, &url);
     ui.line("assistant");
-    click(&mut ui, "Design with the model");
+    design(&mut ui, "Design with the model");
     wait(&mut ui, "Four walls are lower.");
     assert_eq!(served.join().unwrap().len(), 3);
     let heights = |ui: &Ui| -> Vec<f64> {

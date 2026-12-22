@@ -187,17 +187,54 @@ impl Workspace {
         reach: &Reach,
         invocation: Invocation,
     ) -> Result<(Value, Vec<arc_doc::Diagnostic>, Option<&Call>)> {
-        let before = self.copy.snapshot();
         let seed = Self::mix(self.seed, self.ran);
         self.ran += 1;
+        self.record(registry, session, reach, Invocation { seed, ..invocation })
+    }
+
+    /// Runs the calls of an earlier proposal on the copy. New objects keep the identifiers they
+    /// had in it. A person has seen these changes, so only the later ones have a `reach`.
+    ///
+    /// # Errors
+    /// The refusal of a command: the document changed in the meantime.
+    pub(super) fn replay(
+        &mut self,
+        registry: &Registry,
+        session: &Session,
+        earlier: &Proposal,
+        cancel: &Cancel,
+    ) -> Result<()> {
+        let reach = Reach {
+            objects: usize::MAX,
+            ..Reach::default()
+        };
+        for call in &earlier.items {
+            let invocation = Invocation {
+                seed: call.seed_at(self.copy.snapshot().revision()),
+                selection: call.selection.clone(),
+                initial: call.initial,
+                cancel: cancel.clone(),
+                ..Invocation::new(call.command.clone(), call.params.clone())
+            };
+            self.record(registry, session, &reach, invocation)?;
+        }
+        Ok(())
+    }
+
+    /// Runs `invocation` with its seed and keeps it when it changed the copy.
+    fn record(
+        &mut self,
+        registry: &Registry,
+        session: &Session,
+        reach: &Reach,
+        invocation: Invocation,
+    ) -> Result<(Value, Vec<arc_doc::Diagnostic>, Option<&Call>)> {
+        let before = self.copy.snapshot();
+        let seed = invocation.seed;
         let (command, params) = (invocation.command.clone(), invocation.params.clone());
         let selection = invocation.selection.clone();
         let initial = invocation.initial;
-        let outcome = Invoker::new(registry).invoke(
-            &self.copy,
-            session,
-            Invocation { seed, ..invocation },
-        )?;
+        let outcome = Invoker::new(registry).invoke(&self.copy, session, invocation)?;
         let after = self.copy.snapshot();
         if after.revision() == before.revision() {
             return Ok((outcome.value, outcome.diagnostics, None));

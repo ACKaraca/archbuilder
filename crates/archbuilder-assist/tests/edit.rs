@@ -12,7 +12,10 @@ use arc_doc::graph::Evaluators;
 use arc_doc::{Document, DocumentConfig, Snapshot};
 use archbuilder_assist::agent::design::from_brief;
 use archbuilder_assist::agent::sentence::brief_from_text;
-use archbuilder_assist::agent::{ApplyOptions, Outcome, Reach, Task, apply, run_tools};
+use archbuilder_assist::agent::{
+    Agent, ApplyOptions, Budget, Conversation, Outcome, Proposal, Reach, Task, apply, run_tools,
+};
+use archbuilder_assist::provider::{Replay, Reply};
 use archbuilder_model::insert::Insert;
 use archbuilder_model::wall::Wall;
 use archbuilder_model::{annotation, room, spatial, types};
@@ -118,6 +121,7 @@ impl Model {
             reach: Reach::default(),
             language: "en",
             seed: 3,
+            earlier: None,
         };
         let calls: Vec<(String, Value)> = calls
             .iter()
@@ -731,4 +735,109 @@ fn a_turned_building_moves_its_side_and_a_bent_facade_is_refused() {
     let m = one_room(&[[0.0, 0.0], [6.0, 0.0], [9.0, 1.5], [9.0, 6.0], [0.0, 6.0]]);
     let said = m.refused("extend_building", json!({ "side": "south", "distance": 1 }));
     assert!(said.contains("at an angle"), "{said}");
+}
+
+/// One request of a conversation, with the open proposal of the one before.
+fn say(
+    m: &Model,
+    conversation: &mut Conversation,
+    earlier: Option<&Proposal>,
+    text: &str,
+    calls: &[(&str, Value)],
+) -> Outcome {
+    let provider = Replay::new(vec![
+        Reply::call(calls),
+        Reply::call(&[("finish", json!({ "summary": "Done." }))]),
+    ]);
+    let agent = Agent {
+        provider: &provider,
+        registry: &m.registry,
+        budget: Budget::default(),
+    };
+    let snapshot = m.document.snapshot();
+    let task = Task {
+        text,
+        snapshot: &snapshot,
+        selection: &[],
+        reach: Reach::default(),
+        language: "en",
+        seed: 40 + text.len() as u64,
+        earlier,
+    };
+    agent
+        .run(conversation, &task, &Cancel::new(), &mut |_| {})
+        .unwrap()
+}
+
+#[test]
+fn a_follow_up_goes_on_from_the_open_proposal() {
+    let m = Model::drawn();
+    let before = content(&m.document.snapshot());
+    let mut talk = Conversation::default();
+    let add = json!({ "action": "add", "rooms": ["Living room"], "side": "west", "width": 1.0 });
+    let first = say(
+        &m,
+        &mut talk,
+        None,
+        "A window in the living room",
+        &[("edit_openings", add)],
+    );
+    let first = first.proposal.unwrap();
+    let made = |p: &Proposal| {
+        let mut all = p.items.iter().flat_map(|i| &i.created);
+        all.find(|t| t.kind == "window").unwrap().id
+    };
+    let window = made(&first);
+
+    // "it" is the window of the proposal: it has the same identifier in the next run.
+    let mut other = talk.clone();
+    let wider = json!({ "action": "change", "openings": [window.to_string()], "width": 1.6 });
+    let second = say(
+        &m,
+        &mut talk,
+        Some(&first),
+        "Make it wider",
+        &[("edit_openings", wider)],
+    );
+    let second = second.proposal.unwrap();
+    assert!(second.items.len() > first.items.len());
+    assert_eq!(made(&second), window);
+    let options = ApplyOptions {
+        group: "assist",
+        only: None,
+        review_set: None,
+        cancel: Cancel::new(),
+    };
+    apply(&m.registry, &m.document, &m.session, &second, &options).unwrap();
+    let snapshot = m.document.snapshot();
+    let made = spatial::get(&snapshot, window).unwrap();
+    near(Insert::of(&snapshot, &made).unwrap().width, 1.6);
+    assert!(m.document.undo().wait().unwrap().value);
+    assert_eq!(content(&m.document.snapshot()), before);
+
+    // Something else instead: the open proposal goes, all of it at once.
+    let calls = [
+        ("take_back", json!({})),
+        ("change_room", json!({ "room": "Bedroom", "name": "Study" })),
+    ];
+    let instead = say(
+        &m,
+        &mut other,
+        Some(&first),
+        "No, rename the bedroom",
+        &calls,
+    );
+    let instead = instead.proposal.unwrap();
+    assert_eq!((instead.created, instead.changed), (0, 1));
+
+    // A proposal the document has moved away from is left out, and the model is told.
+    let west = made.header.owner.unwrap();
+    m.run(
+        "archbuilder.wall.delete",
+        json!({ "walls": [west.to_string()] }),
+    );
+    let calls = [("change_room", json!({ "room": "Bedroom", "name": "Study" }))];
+    let mut late = Conversation::default();
+    let alone = say(&m, &mut late, Some(&first), "Rename the bedroom", &calls);
+    assert_eq!(alone.proposal.unwrap().items.len(), 1);
 }
