@@ -172,6 +172,14 @@ fn a_document_with_every_element_kind_exports_and_validates() {
     r("archbuilder.column.create", json!({"at": [30.0, 3.0]}));
     r("archbuilder.pile_cap.create", json!({"at": [36.0, 3.0]}));
     r(
+        "archbuilder.truss.create",
+        json!({"start": [40.0, 20.0], "end": [52.0, 20.0]}),
+    );
+    r(
+        "archbuilder.beam_system.create",
+        json!({"points": [[60.0, 20.0], [66.0, 20.0], [66.0, 24.0], [60.0, 24.0]]}),
+    );
+    r(
         "archbuilder.beam.create",
         json!({"start": [30.0, 3.0], "end": [34.0, 3.0]}),
     );
@@ -509,6 +517,7 @@ fn a_document_with_every_element_kind_exports_and_validates() {
     assert!(text.contains("IFCRECTANGLEPROFILEDEF("));
     assert_eq!(count("IFCFOOTING"), 1);
     assert_eq!(count("IFCPILE"), 4);
+    assert_eq!(count("IFCELEMENTASSEMBLY"), 1);
     // The gutter and the pipe run.
     assert_eq!(count("IFCPIPESEGMENT"), 2);
     assert!(text.contains(".GUTTER."));

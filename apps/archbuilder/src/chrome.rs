@@ -208,6 +208,28 @@ fn services_tab() -> CommandTab {
                     ),
                     icon_button(
                         Message {
+                            message_id: "ab-tool-system-size",
+                        },
+                        Some(Message {
+                            message_id: "ab-tool-system-size-hint",
+                        }),
+                        archbuilder_commands::sizing::SYSTEM_SIZE,
+                        "system",
+                        ButtonSize::Large,
+                    ),
+                    icon_button(
+                        Message {
+                            message_id: "ab-tool-loads",
+                        },
+                        Some(Message {
+                            message_id: "ab-tool-loads-hint",
+                        }),
+                        archbuilder_commands::loads::SPACE_LOADS,
+                        "system",
+                        ButtonSize::Large,
+                    ),
+                    icon_button(
+                        Message {
                             message_id: "ab-tool-system-check",
                         },
                         Some(Message {
@@ -817,6 +839,28 @@ pub fn command_tabs() -> Vec<CommandTab> {
                             }),
                             archbuilder_commands::structural::BRACE_CREATE,
                             "brace",
+                            ButtonSize::Small,
+                        ),
+                        icon_button(
+                            Message {
+                                message_id: "ab-tool-beam-system",
+                            },
+                            Some(Message {
+                                message_id: "ab-tool-beam-system-hint",
+                            }),
+                            archbuilder_commands::framing::BEAM_SYSTEM_CREATE,
+                            "beam-system",
+                            ButtonSize::Small,
+                        ),
+                        icon_button(
+                            Message {
+                                message_id: "ab-tool-truss",
+                            },
+                            Some(Message {
+                                message_id: "ab-tool-truss-hint",
+                            }),
+                            archbuilder_commands::framing::TRUSS_CREATE,
+                            "truss",
                             ButtonSize::Small,
                         ),
                     ],
@@ -2292,6 +2336,8 @@ pub fn icons() -> Vec<(String, String)> {
     }
     icons![
         "clash",
+        "beam-system",
+        "truss",
         "link",
         "footing",
         "footing-strip",

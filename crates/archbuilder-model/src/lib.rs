@@ -74,6 +74,7 @@ pub mod floor;
 pub mod floor_edge;
 pub mod foreign;
 pub mod foundation;
+pub mod framing;
 pub mod graphics;
 pub mod group;
 pub mod headroom;
@@ -82,6 +83,7 @@ pub mod insert;
 pub mod join;
 pub mod layered;
 pub mod link;
+pub mod loads;
 pub mod material;
 pub mod mep_calc;
 pub mod model_view;
@@ -108,6 +110,7 @@ pub mod selection;
 pub mod separation;
 pub mod sheet;
 pub mod sheet_layout;
+pub mod sizing;
 pub mod sketch;
 pub mod spatial;
 pub mod stair;
@@ -522,6 +525,26 @@ pub mod defaults {
             format!("Temel {n}")
         } else {
             format!("Footing {n}")
+        }
+    }
+
+    /// The name of the beam system numbered `n` in `language`.
+    #[must_use]
+    pub fn beam_system(language: &str, n: usize) -> String {
+        if turkish(language) {
+            format!("Kiriş sistemi {n}")
+        } else {
+            format!("Beam system {n}")
+        }
+    }
+
+    /// The name of the truss numbered `n` in `language`.
+    #[must_use]
+    pub fn truss(language: &str, n: usize) -> String {
+        if turkish(language) {
+            format!("Makas {n}")
+        } else {
+            format!("Truss {n}")
         }
     }
 
