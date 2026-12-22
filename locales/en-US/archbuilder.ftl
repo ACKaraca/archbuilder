@@ -1414,7 +1414,10 @@ ab-tool-export-bcf = Export BCF
 ab-tool-import-bcf = Import BCF
 ab-tool-system-size = Size
 ab-tool-system-size-hint = Size ducts and pipes from the flows of their terminals.
-ab-systems-sized = Runs sized: {$runs}, changed: {$changed}.
+ab-systems-sized = { $runs ->
+    [0] No run was sized: none carries a flow. Draw run ends on the connectors of air terminals or fixtures, put pipes in a system (select them, then New system), and size again.
+   *[other] Runs sized: {$runs}, changed: {$changed}.
+}
 ab-kind-rebar = Reinforcement
 ab-group-reinforcement = Reinforcement
 ab-prop-struct-layout = Layout

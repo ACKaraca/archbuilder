@@ -1389,7 +1389,10 @@ ab-tool-export-bcf = BCF yaz
 ab-tool-import-bcf = BCF oku
 ab-tool-system-size = Boyutlandır
 ab-tool-system-size-hint = Kanal ve boruları uç elemanların debilerine göre boyutlandırır.
-ab-systems-sized = Boyutlandırılan hat: {$runs}, değişen: {$changed}.
+ab-systems-sized = { $runs ->
+    [0] Hiçbir hat boyutlandırılmadı: debi taşıyan hat yok. Hat uçlarını menfez veya armatür bağlantılarına çizin, boruları bir sisteme alın (seçip Yeni sistem) ve yeniden boyutlandırın.
+   *[other] Boyutlandırılan hat: {$runs}, değişen: {$changed}.
+}
 ab-kind-rebar = Donatı
 ab-group-reinforcement = Donatı
 ab-prop-struct-layout = Düzen
