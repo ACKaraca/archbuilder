@@ -1708,6 +1708,7 @@ pub fn side_element(snapshot: &Snapshot, view: ObjectId, at: [f64; 2]) -> Option
         (low[0]..=high[0]).contains(&at[0]) && (low[1]..=high[1]).contains(&at[1])
     };
     let area = |(low, high): &([f64; 2], [f64; 2])| (high[0] - low[0]) * (high[1] - low[1]);
+    #[allow(clippy::type_complexity, reason = "the shape is used once")]
     let smallest = |found: Vec<(ObjectId, ([f64; 2], [f64; 2]))>| {
         found
             .into_iter()

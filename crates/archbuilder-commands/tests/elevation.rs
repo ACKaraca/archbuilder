@@ -85,6 +85,7 @@ fn elevations_show_every_kind_that_has_a_body_with_no_repeated_or_invisible_line
 }
 
 #[test]
+#[allow(clippy::too_many_lines, reason = "one story in one section")]
 fn a_section_takes_dimensions_notes_tags_and_spot_elevations_that_follow_the_model() {
     use archbuilder_model::annotation;
     let env = Env::new();
@@ -186,12 +187,8 @@ fn a_section_takes_dimensions_notes_tags_and_spot_elevations_that_follow_the_mod
     let after = annotation::measured(&env.document.snapshot(), &entry.annotation);
     assert!((after[0] - values[0] - 0.2).abs() < 1e-3, "{after:?}");
     assert!(env.document.undo().wait().unwrap().value);
-    // A plan role has no meaning in a section, and a spot elevation none in a plan.
-    for (command, params) in [(
-        "archbuilder.annotation.dimension",
-        json!({"view": section, "anchors": [{"role": "start", "object": wall.to_string()},
-                   {"role": "free", "at": [0.0, 0.0]}]}),
-    )] {
-        assert!(env.run(command, params).is_err(), "{command}");
-    }
+    // A plan role has no meaning in a section.
+    let params = json!({"view": section, "anchors": [{"role": "start", "object": wall.to_string()},
+        {"role": "free", "at": [0.0, 0.0]}]});
+    assert!(env.run("archbuilder.annotation.dimension", params).is_err());
 }

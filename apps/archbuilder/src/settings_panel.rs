@@ -255,7 +255,6 @@ fn shown(value: &SettingValue) -> String {
         SettingValue::Int(v) => v.to_string(),
         SettingValue::Float(v) => v.to_string(),
         SettingValue::Text(v) => v.clone(),
-        _ => String::new(),
     }
 }
 

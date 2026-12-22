@@ -55,7 +55,7 @@ fn the_text_note_and_tag_buttons_ask_for_their_input() {
     ui.line("Kitchen wall to be rebuilt");
     assert_eq!(ui.count(ANNOTATION), 1);
     ui.line(TAG);
-    assert!(ui.prompt().contains("door or a window"), "{}", ui.prompt());
+    assert!(ui.prompt().contains("click an element"), "{}", ui.prompt());
 }
 
 #[test]

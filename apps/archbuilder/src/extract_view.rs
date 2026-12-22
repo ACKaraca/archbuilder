@@ -192,19 +192,6 @@ fn over_background(c: arc_base::Color) -> arc_base::Color {
     arc_base::Color::new(mix(c.r, r), mix(c.g, g), mix(c.b, b), 1.0)
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_translucent_fill_is_drawn_opaque_and_near_the_background() {
-        let c = over_background(arc_base::Color::new(0.3, 0.3, 0.3, 0.22));
-        assert!((c.a - 1.0).abs() < 1e-6 && c.r > BACKGROUND[0] && c.r < 0.1);
-        let solid = arc_base::Color::new(0.5, 0.4, 0.3, 1.0);
-        assert_eq!(over_background(solid), solid);
-    }
-}
-
 /// The extraction of a plan view.
 ///
 /// # Errors
@@ -334,4 +321,17 @@ pub fn dependents(snapshot: &Snapshot, changes: &Changes) -> Vec<ObjectId> {
         .collect();
     out.extend(spatial::objects(snapshot, STOREY).iter().map(|s| s.id));
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_translucent_fill_is_drawn_opaque_and_near_the_background() {
+        let c = over_background(arc_base::Color::new(0.3, 0.3, 0.3, 0.22));
+        assert!((c.a - 1.0).abs() < 1e-6 && c.r > BACKGROUND[0] && c.r < 0.1);
+        let solid = arc_base::Color::new(0.5, 0.4, 0.3, 1.0);
+        assert_eq!(over_background(solid), solid);
+    }
 }

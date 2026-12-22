@@ -712,7 +712,7 @@ fn structure_is_grouped_placed_captured_and_separated() {
     let grouped = env.dump();
     let storey = spatial::lowest_storey(&env.snapshot()).unwrap().id;
     let place = json!({"group": group["group"], "storey": storey.to_string(),
-        "origin": [20.0, 0.0], "rotation": 1.570796, "mirror": true});
+        "origin": [20.0, 0.0], "rotation": std::f64::consts::FRAC_PI_2, "mirror": true});
     run(&env, "archbuilder.group.place", place);
     let after = count(&env);
     // The footing left unchosen is not repeated.

@@ -440,6 +440,7 @@ fn tee_ends(r: &Ray, spec: &Spec, through: &Through, near_left: &Stack) -> Optio
 #[must_use]
 #[allow(
     clippy::too_many_lines,
+    clippy::cognitive_complexity,
     reason = "one pass over the nodes of the walls"
 )]
 pub fn layout(walls: &[Wall], specs: &[Spec]) -> Layout {

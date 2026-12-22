@@ -277,7 +277,7 @@ impl Mapper<'_> {
             (archbuilder_model::types::MASS, "IFCBUILDINGELEMENTPROXY"),
         ] {
             for object in spatial::children(self.snapshot, key, storey) {
-                self.lose(reasons::NOT_EXPORTED, entity, &object);
+                self.lose(reasons::NOT_SUPPORTED, entity, &object);
             }
         }
         // Family instances: the entity of the category or of the family's own assignment; an

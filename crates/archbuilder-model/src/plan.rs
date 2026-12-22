@@ -294,6 +294,7 @@ impl PlanSource<'_> {
         out
     }
 
+    #[allow(clippy::too_many_lines, reason = "one line per kind of record")]
     fn ids(&self) -> Vec<ObjectId> {
         let s = self.snapshot;
         let mut out: Vec<ObjectId> = Vec::new();
@@ -2108,6 +2109,7 @@ fn without_seams(
     }
     let along = [(b[0] - a[0]) / width, (b[1] - a[1]) / width];
     // For each wall the elevations of its seams, each with the spans its openings keep.
+    #[allow(clippy::type_complexity, reason = "the shape is used once")]
     let mut walls: BTreeMap<ObjectId, Vec<(f64, Vec<(f64, f64)>)>> = BTreeMap::new();
     let mut seams = |id: ObjectId| {
         walls

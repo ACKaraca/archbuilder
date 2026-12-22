@@ -84,7 +84,7 @@ pub(crate) fn view_of(ctx: &mut Context<'_>, given: Option<IdParam>) -> Result<O
 }
 
 fn view_sun(ctx: &mut Context<'_>, p: ViewSun) -> Result<SunShown> {
-    let view = view_of(ctx, p.view.clone())?;
+    let view = view_of(ctx, p.view)?;
     let old = sun::of_view(ctx.txn()?.snapshot(), view);
     let bare = p.latitude.is_none()
         && p.longitude.is_none()
