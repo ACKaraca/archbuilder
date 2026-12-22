@@ -303,11 +303,19 @@ is sent.
 - A block of two dwellings on each floor has no room for a fire lobby: asked for, it gets a protected
   stair only, and a finding says so. The fire rating of a door is in the name of its type; walls carry
   no rating. Stretcher-size elevators are not planned.
-- The structure is a preliminary scheme read from the walls (grid lines at sensible spans, columns out
-  of openings, sizes by rule of thumb, `structure.*` rule values); it is not calculated. A span stays within 7.5 m where people live and 9 m elsewhere by columns
-  added along the grid lines (each wing of a building has its own lines; outer columns stand in the
-  facade, or just behind a mostly glazed one, and some are free in a room where no wall can take them), and above 10 storeys the inner
-  walls around stairs and elevators become concrete shear walls.
+- The structure is a preliminary scheme read from the walls, sized by rule of thumb (`structure.*`
+  rule values); it is not calculated. Rows of columns run along each wing on its facades and corridor
+  walls, lines cross it 4 to 9 m apart where most rows have a cross wall or a pier between two windows
+  to hide a column in. The rows and lines are the axes of the building: numbers across, letters along,
+  every column on two of them. They replace the axes the building was drawn with as long as no column
+  stands. A column stands in its row's wall on every storey it goes through, never before a door or
+  window or in a shaft or stair; shops, lobbies and halls of the ground storey may show columns.
+  Marks count per storey: C101 and B101, in Turkish S101 and KR101.
+- Bays stay within 8 m where people live and 9 m elsewhere; the last bay of an axis, at an end or a
+  corner, may reach 10 m with a beam of a twelfth of its span. A span that stays longer is a finding.
+  So that columns find a pier on all storeys, the openings of the facades line up with those of the
+  usual storey. Above 10 storeys the inner walls around stairs and elevators become concrete shear
+  walls.
 - Services are a preliminary layout read from the rooms and sanitary objects (risers, radiators or
   supply and exhaust air, devices, panels, circuits); nothing is sized, waste has no fall, what cannot be
   reached is a finding. Runs stay inside the outline of their storey and out of lift shafts and

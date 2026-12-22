@@ -462,6 +462,14 @@ impl Job<'_> {
     fn beams_between(&mut self, frame: &Frame, spec: &Spec) -> BTreeSet<String> {
         let mut sections = BTreeSet::new();
         let letter = if self.scene.turkish { "KR" } else { "B" };
+        // One section for all long beams, for few sizes in a building.
+        let long = |s: &frame::Span| dist(s.from, s.to) > 9.05;
+        let mut levels = self.block.levels.iter().enumerate();
+        let deepest = if levels.any(|(k, level)| frame.spans(level, k).iter().any(long)) {
+            "30x85"
+        } else {
+            "30x75"
+        };
         for (k, level) in self.block.levels.iter().enumerate() {
             // A storey that has beams keeps them as they are.
             if !spatial::children(self.scene.snapshot, types::BEAM, level.id).is_empty() {
@@ -483,8 +491,7 @@ impl Job<'_> {
                 let section = match length {
                     s if s <= 5.4 => "30x45",
                     s if s <= 7.5 => "30x60",
-                    s if s <= 9.05 => "30x75",
-                    _ => "30x85",
+                    _ => deepest,
                 };
                 sections.insert(section.to_owned());
                 self.beam(level, [span.from, span.to], section, marks.next());

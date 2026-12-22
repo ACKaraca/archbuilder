@@ -695,7 +695,9 @@ impl Plan<'_> {
         while k + 1 < rows.len() {
             let (a, b) = (rows[k].at, rows[k + 1].at);
             k += 1;
-            if b - a <= widest {
+            // A single bay from facade to facade may be as wide as the last one of an axis.
+            let single = rows.len() == 2 && b - a <= self.spec.last;
+            if b - a <= widest || single {
                 continue;
             }
             let gables: Vec<f64> = (0..2)

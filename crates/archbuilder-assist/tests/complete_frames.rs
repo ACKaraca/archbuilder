@@ -480,7 +480,8 @@ fn sound(brief: Brief) {
         9.0
     };
     let env = shell(&brief).unwrap();
-    env.add(&[Part::Structure]);
+    let report = env.add(&[Part::Structure]);
+    assert!(report.skipped.is_empty(), "{:?}", report.skipped);
     let found = faults(&env, widest);
     assert!(
         found.is_empty(),
