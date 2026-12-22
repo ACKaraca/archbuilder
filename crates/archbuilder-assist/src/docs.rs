@@ -3,7 +3,7 @@
 use serde_json::{Value, json};
 
 use crate::brief::RoofKind;
-use crate::emit::{storey_name, wall_name};
+use crate::emit::{Target, storey_name, wall_name};
 use crate::geom::{Mm, Side, meters};
 use crate::plan::{BuildingPlan, Plan, StoreyPlan};
 use crate::steps::{Step, plan_view, reference};
@@ -11,7 +11,7 @@ use crate::walls::{self, WallClass, WallRun};
 
 /// The space between the edge of the paper and the drawings, and the height the title block takes
 /// at the bottom, in millimetres.
-const EDGE: Mm = 18;
+const EDGE: Mm = 11;
 const BLOCK: Mm = 50;
 /// The papers by name with their width and height in millimetres.
 const PAPERS: [(&str, Mm, Mm); 4] = [
@@ -36,7 +36,7 @@ const SHEETS: [(Mm, usize); 9] = [
 const GAP: Mm = 12;
 /// How far outside the building or its balconies the elevation marks stand on a plan, in
 /// millimetres of paper, and the space for a mark and its reference.
-const ELEVATION: Mm = 44;
+const ELEVATION: Mm = 38;
 const MARK: Mm = 12;
 /// The space for the level marks beside a section or an elevation, in millimetres of paper, and
 /// for what is under the lowest level.
@@ -91,16 +91,29 @@ impl Drawing {
 
 /// The steps that draw `plan`; they follow the steps that built it.
 #[must_use]
-pub fn steps(plan: &Plan, built: &[Step]) -> Vec<Step> {
+pub fn steps(plan: &Plan, built: &[Step], target: &Target) -> Vec<Step> {
+    // The buildings before the first of the plan; more than one have their name on the drawings.
+    let (before, scheduled) = match target {
+        Target::Existing {
+            buildings,
+            schedules,
+            ..
+        } => (*buildings, *schedules),
+        _ => (0, false),
+    };
+    let set = (before + plan.buildings.len() > 1).then_some(before);
     let mut out = Vec::new();
     for (b, building) in plan.buildings.iter().enumerate() {
         for (k, storey) in building.storeys.iter().enumerate() {
             dimensions(&mut out, b, k, storey, plan_scale(building));
         }
-        views(&mut out, plan, b, building);
-        sheets(&mut out, plan, b, building);
+        views(&mut out, plan, b, building, set.is_some());
+        sheets(&mut out, plan, b, building, set);
     }
-    schedules(&mut out, plan, built);
+    // Schedules that are there list the new buildings too.
+    if !scheduled {
+        schedules(&mut out, plan, built);
+    }
     out
 }
 
@@ -159,7 +172,7 @@ fn height(building: &BuildingPlan) -> Mm {
     building.storeys.iter().map(|s| s.height).sum::<Mm>()
 }
 
-fn views(out: &mut Vec<Step>, plan: &Plan, b: usize, building: &BuildingPlan) {
+fn views(out: &mut Vec<Step>, plan: &Plan, b: usize, building: &BuildingPlan, many: bool) {
     let f = building.footprint;
     let [ox, oy] = building.origin;
     let at = |x: Mm, y: Mm| json!([meters(x + ox), meters(y + oy)]);
@@ -171,7 +184,6 @@ fn views(out: &mut Vec<Step>, plan: &Plan, b: usize, building: &BuildingPlan) {
         .first()
         .map_or(middle[0] + 700, |s| s.start[0]);
     let y = f.y0 + f.depth() / 4;
-    let many = plan.buildings.len() > 1;
     for (letter, start, end) in [
         ("A", at(x, f.y0 - 1000), at(x, f.y1 + 1000)),
         ("B", at(f.x0 - 1000, y), at(f.x1 + 1000, y)),
@@ -231,11 +243,18 @@ fn views(out: &mut Vec<Step>, plan: &Plan, b: usize, building: &BuildingPlan) {
         let size = meters(f.width().max(f.depth()).max(height(building)));
         let (cx, cy) = (meters(middle[0] + ox), meters(middle[1] + oy));
         let half = meters(height(building)) / 2.0;
+        let word = plan.brief.text("Perspective", "Perspektif");
+        // One view shows all the buildings of a plan.
+        let name = if many && plan.buildings.len() == 1 {
+            format!("{} - {word}", building.name)
+        } else {
+            word.to_owned()
+        };
         out.push(
             Step::new(
                 "archbuilder.view.create_3d",
                 json!({
-                    "name": plan.brief.text("Perspective", "Perspektif"),
+                    "name": name,
                     "eye": [cx - 1.1 * size, cy - 1.5 * size, half + 0.8 * size],
                     "target": [cx, cy, half],
                 }),
@@ -342,7 +361,7 @@ fn arrange(sizes: &[[Mm; 2]], paper: Paper) -> Option<Vec<(usize, [Mm; 2])>> {
     Some(out)
 }
 
-fn sheets(out: &mut Vec<Step>, plan: &Plan, b: usize, building: &BuildingPlan) {
+fn sheets(out: &mut Vec<Step>, plan: &Plan, b: usize, building: &BuildingPlan, set: Option<usize>) {
     let f = building.footprint;
     // The roof rises 25 degrees from the longer sides; a flat one ends in a low wall.
     let rise = match building.roof {
@@ -380,14 +399,10 @@ fn sheets(out: &mut Vec<Step>, plan: &Plan, b: usize, building: &BuildingPlan) {
             around: LEVELS,
         })
         .collect();
-    let prefix = if plan.buildings.len() > 1 {
-        format!("A{}-", b + 1)
-    } else {
-        "A-".to_owned()
-    };
+    let prefix = set.map_or_else(|| "A-".to_owned(), |before| format!("A{}-", before + b + 1));
     let t = |en, tr| plan.brief.text(en, tr);
     let named = |name: &str| {
-        if plan.buildings.len() > 1 {
+        if set.is_some() {
             format!("{} - {name}", building.name)
         } else {
             name.to_owned()

@@ -43,7 +43,7 @@ use crate::types::{
 };
 use crate::view::{Category, Detail, PlanView};
 use crate::wall::Wall;
-use crate::{cleanup, spatial};
+use crate::{cleanup, occluded, spatial};
 
 /// The sub-key of a symbol that stands for the area of its object: a click inside it picks the
 /// object. The loops of an area are `AREA_KEY + k`.
@@ -1906,7 +1906,8 @@ pub fn build_vertical(
                     );
                     phase_overrides(&mut def, &source.phased);
                     hide_structure(&mut def, MODEL_VIEW, view);
-                    let mut result = build_view(&def, &source, &Tolerance::DEFAULT, cancel)
+                    let mut result = occluded::seen(&source, &def)
+                        .and_then(|seen| build_view(&def, &seen, &Tolerance::DEFAULT, cancel))
                         .unwrap_or_else(|error| failed(view.id, error));
                     dash(&mut result, &source.phased);
                     without_seams(snapshot, &settings, &mut result);

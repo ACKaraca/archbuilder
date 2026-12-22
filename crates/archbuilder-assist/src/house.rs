@@ -437,7 +437,7 @@ fn with_bathroom(
     let bathroom = s.add(
         Rect::new(strip, bath.0, strip + ENSUITE, bath.1),
         Use::Bath,
-        brief.text("Ensuite bathroom", "Ebeveyn banyosu"),
+        brief.text("En suite", "E. banyosu"),
         unit,
         None,
     );
