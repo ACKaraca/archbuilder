@@ -1008,6 +1008,30 @@ impl Mapper<'_> {
 
     /// A dormer: the opening that voids its roof, a wall for each of its front and cheek walls and
     /// a roof for its own roof (IFC4 has no dormer element).
+    /// The terrains with their pads laid in are the body of the site; a property line has no
+    /// entity the writer makes and is named.
+    fn site(&mut self, model: &mut WriteModel) {
+        let terrains = spatial::objects(self.snapshot, archbuilder_model::types::TERRAIN);
+        let mut solids = Vec::new();
+        for terrain in &terrains {
+            match archbuilder_model::topo::solid(self.snapshot, terrain) {
+                Ok(solid) => solids.push(solid),
+                Err(_) => self.lose(reasons::BODY_NOT_EXPORTED, "IFCSITE", terrain),
+            }
+        }
+        if !solids.is_empty() {
+            let frame = Frame {
+                origin: [0.0, 0.0],
+                u: [1.0, 0.0],
+            };
+            model.site.body = brep(&solids, &frame, 0.0);
+            self.exported += solids.len();
+        }
+        for line in spatial::objects(self.snapshot, archbuilder_model::types::PROPERTY_LINE) {
+            self.lose(reasons::NOT_EXPORTED, "IFCANNOTATION", &line);
+        }
+    }
+
     fn dormer(
         &mut self,
         object: &Object,
@@ -1721,6 +1745,7 @@ pub fn export_ifc(snapshot: &Snapshot, options: &ExportOptions) -> Result<Export
         mapper.elements.extend(foreign);
     }
     mapper.grids(&mut model, building.id);
+    mapper.site(&mut model);
     // Reference planes and work planes are drawing aids with no IFC entity; each is reported.
     for key in [
         archbuilder_model::types::REFERENCE_PLANE,

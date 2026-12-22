@@ -330,6 +330,7 @@ dependencies = [
  "arc-mesh",
  "arc-ui",
  "arc-view",
+ "archbuilder-assist",
  "archbuilder-commands",
  "archbuilder-io",
  "archbuilder-model",

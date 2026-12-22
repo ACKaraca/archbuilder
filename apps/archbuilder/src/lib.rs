@@ -40,6 +40,7 @@ use archbuilder_model::types::{DOOR, FLOOR, LEVEL, ROOF, STAIR, WALL, WINDOW};
 
 pub mod annotation_tool;
 pub mod annotation_view;
+pub mod assist;
 pub mod ceiling_view;
 pub mod chrome;
 pub mod circ_types;
@@ -64,6 +65,7 @@ pub mod extract_run;
 pub mod extract_spaces;
 pub mod extract_stair;
 pub mod extract_structure;
+pub mod extract_topo;
 pub mod extract_view;
 pub mod extract_wall;
 pub mod family_editor;
@@ -125,6 +127,8 @@ pub const SCHEDULES: &str = "archbuilder.schedules";
 pub const MATERIALS: &str = "archbuilder.materials";
 /// The identifier of the phases panel.
 pub const PHASES: &str = "archbuilder.phases";
+/// The assistance panel.
+pub const ASSIST: &str = "archbuilder.assist";
 /// The family editor panel.
 pub const FAMILY_EDITOR: &str = "archbuilder.family_editor";
 
@@ -335,7 +339,42 @@ fn register_settings(builder: &mut ProductBuilder) -> Result<()> {
         default: SettingValue::Int(10),
         scope: Scope::User,
         message_id: "ab-setting-snap-grid",
-    })
+    })?;
+    assist::register(builder)
+}
+
+/// The first of the environment variables that is set, or `fallback`.
+#[must_use]
+pub fn env(names: &[&str], fallback: &str) -> String {
+    names
+        .iter()
+        .find_map(|name| std::env::var(name).ok().filter(|v| !v.is_empty()))
+        .unwrap_or_else(|| fallback.to_owned())
+}
+
+/// The per-user data directory: `ARCHBUILDER_DATA`, else the platform's application data
+/// directory with `archbuilder` appended.
+#[must_use]
+pub fn data_dir() -> std::path::PathBuf {
+    if let Ok(dir) = std::env::var("ARCHBUILDER_DATA")
+        && !dir.is_empty()
+    {
+        return std::path::PathBuf::from(dir);
+    }
+    let base = if cfg!(target_os = "windows") {
+        std::path::PathBuf::from(env(&["APPDATA"], "."))
+    } else if cfg!(target_os = "macos") {
+        std::path::PathBuf::from(env(&["HOME"], ".")).join("Library/Application Support")
+    } else {
+        std::env::var("XDG_DATA_HOME")
+            .ok()
+            .filter(|v| !v.is_empty())
+            .map_or_else(
+                || std::path::PathBuf::from(env(&["HOME"], ".")).join(".local/share"),
+                std::path::PathBuf::from,
+            )
+    };
+    base.join("archbuilder")
 }
 
 /// The product of the application: the type set and commands of `archbuilder-commands`, the shell
@@ -369,6 +408,7 @@ pub fn product(clock: Arc<dyn Clock>, owner: LockOwner) -> Result<Product> {
         out.extend(extract_level::dependents(snapshot, changes));
         out.extend(extract_view::dependents(snapshot, changes));
         out.extend(extract_spaces::dependents(snapshot, changes));
+        out.extend(extract_topo::dependents(snapshot, changes));
         out.extend(extract_component::dependents(snapshot, changes));
         out.extend(extract_structure::dependents(snapshot, changes));
         out.extend(material_panel::dependents(snapshot, changes));
@@ -459,6 +499,13 @@ pub fn product(clock: Arc<dyn Clock>, owner: LockOwner) -> Result<Product> {
                 message_id: "ab-panel-family-editor",
             },
             || shell::panel(family_editor::FamilyEditorPanel::default()),
+        ),
+        entry(
+            ASSIST,
+            Message {
+                message_id: "ab-panel-assist",
+            },
+            || shell::panel(assist::AssistPanel::default()),
         ),
         entry(
             SETTINGS,
@@ -665,6 +712,27 @@ pub fn product(clock: Arc<dyn Clock>, owner: LockOwner) -> Result<Product> {
         factory: Arc::new(|| -> extract::Extractor {
             shell::extractor(|snapshot, object, cancel| {
                 extract_spaces::extract_area(snapshot, object, cancel)
+            })
+        }),
+    })?;
+    builder.extractor(Extractor {
+        id: "archbuilder.terrain".into(),
+        types: vec![archbuilder_model::types::TERRAIN.to_owned()],
+        factory: Arc::new(|| -> extract::Extractor {
+            shell::extractor(|snapshot, object, cancel| {
+                extract_topo::extract_terrain(snapshot, object, cancel)
+            })
+        }),
+    })?;
+    builder.extractor(Extractor {
+        id: "archbuilder.site_line".into(),
+        types: vec![
+            archbuilder_model::types::PAD.to_owned(),
+            archbuilder_model::types::PROPERTY_LINE.to_owned(),
+        ],
+        factory: Arc::new(|| -> extract::Extractor {
+            shell::extractor(|snapshot, object, cancel| {
+                extract_topo::extract_line(snapshot, object, cancel)
             })
         }),
     })?;
@@ -887,7 +955,7 @@ pub fn config(seed: u64) -> Result<ShellConfig> {
     let left = Dock::Split {
         axis: Axis::Vertical,
         fraction: 0.64,
-        first: Box::new(tabs(&[OUTLINER])),
+        first: Box::new(tabs(&[OUTLINER, ASSIST])),
         second: Box::new(tabs(&[PROPERTIES, TYPES, MATERIALS, SETTINGS])),
     };
     let top = Dock::Split {
@@ -1103,6 +1171,7 @@ pub fn localizer(requested: &[String]) -> Result<arc_app::locale::Localizer> {
     let mut catalogs = arc_app::locale::shell_catalogs()?;
     let english = [
         include_str!("../../../locales/en-US/archbuilder.ftl"),
+        include_str!("../../../locales/en-US/archbuilder-assist.ftl"),
         include_str!("../../../locales/en-US/archbuilder-commands.ftl"),
         include_str!("../../../locales/en-US/archbuilder-io.ftl"),
         include_str!("../../../locales/en-US/archbuilder-model.ftl"),
@@ -1111,6 +1180,7 @@ pub fn localizer(requested: &[String]) -> Result<arc_app::locale::Localizer> {
     catalogs.append("en-US", &english)?;
     let turkish = [
         include_str!("../../../locales/tr-TR/archbuilder.ftl"),
+        include_str!("../../../locales/tr-TR/archbuilder-assist.ftl"),
         include_str!("../../../locales/tr-TR/archbuilder-commands.ftl"),
         include_str!("../../../locales/tr-TR/archbuilder-io.ftl"),
         include_str!("../../../locales/tr-TR/archbuilder-model.ftl"),

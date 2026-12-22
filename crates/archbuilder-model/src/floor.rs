@@ -682,7 +682,7 @@ pub fn signed_area(points: &[[f64; 2]]) -> f64 {
         / 2.0
 }
 
-fn inside(points: &[[f64; 2]], p: [f64; 2]) -> bool {
+pub(crate) fn inside(points: &[[f64; 2]], p: [f64; 2]) -> bool {
     let n = points.len();
     let mut result = false;
     for k in 0..n {

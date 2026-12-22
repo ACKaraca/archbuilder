@@ -53,6 +53,7 @@ pub mod family;
 pub mod floors;
 pub mod generate;
 pub mod import;
+pub mod locks;
 pub mod rooms;
 pub mod schedule;
 pub mod stairs;
@@ -106,6 +107,11 @@ where
     {
         args.insert(1, OsString::from("--seed"));
         args.insert(2, OsString::from(os_seed().to_string()));
+    }
+    if let Err(error) = locks::clear_abandoned(&args, product) {
+        let object = arc_command::protocol::errors::error_object(&error, serde_json::Map::new());
+        let _ = writeln!(stderr, "{}", serde_json::json!({ "error": object }));
+        return Exit::Failed;
     }
     let setup = |document: &arc_doc::Document| {
         archbuilder_commands::install(document);
