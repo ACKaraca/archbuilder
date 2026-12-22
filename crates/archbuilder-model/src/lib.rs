@@ -57,6 +57,7 @@ macro_rules! coded {
 pub mod annotation;
 pub mod area;
 pub mod ceiling;
+pub mod circuit;
 pub mod cleanup;
 pub mod coordinates;
 pub mod crop;
@@ -82,6 +83,7 @@ pub mod join;
 pub mod layered;
 pub mod link;
 pub mod material;
+pub mod mep_calc;
 pub mod model_view;
 pub mod names;
 pub mod network;
@@ -548,6 +550,16 @@ pub mod defaults {
             (D::Conduit, true) => "Kablo borusu",
         };
         format!("{word} {n}")
+    }
+
+    /// The default name of the `n`th circuit.
+    #[must_use]
+    pub fn circuit(language: &str, n: usize) -> String {
+        if language.to_ascii_lowercase().starts_with("tr") {
+            format!("Devre {n}")
+        } else {
+            format!("Circuit {n}")
+        }
     }
 
     /// The name of the system of `class` numbered `n` in `language`: `Supply air 1`.

@@ -653,7 +653,12 @@ pub fn connectors(
     let Ok(r) = resolve(snapshot, component) else {
         return (Vec::new(), numbers);
     };
-    if r.definition.connectors.is_empty() {
+    let rated = r
+        .definition
+        .parameters
+        .iter()
+        .any(|p| p.key == "apparent_load" || p.key == "flow");
+    if r.definition.connectors.is_empty() && !rated {
         return (Vec::new(), numbers);
     }
     let Ok(evaluation) = evaluate_in(snapshot, &r.definition, &r.ty, &component.values) else {

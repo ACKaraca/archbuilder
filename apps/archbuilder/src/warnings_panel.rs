@@ -322,9 +322,12 @@ impl Panel for WarningsPanel {
                 }
             });
         if let Some(objects) = zoom.filter(|o| !o.is_empty()) {
-            cx.actions.push(Action::Start(Intent::new(ui::ZOOM_TO).with(
-                "objects",
-                objects.iter().map(ToString::to_string).collect::<Vec<_>>(),
+            // Handed to the controller as a toolbar button does it, which the history leaves out.
+            cx.actions.push(Action::Line(arc_ui::LineAction::Invoke(
+                Intent::new(ui::ZOOM_TO).with(
+                    "objects",
+                    objects.iter().map(ToString::to_string).collect::<Vec<_>>(),
+                ),
             )));
         }
     }
