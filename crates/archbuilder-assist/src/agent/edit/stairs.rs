@@ -78,10 +78,12 @@ struct EditStairs {
     /// The storey of that room, when its name or number stands on several.
     #[serde(default)]
     storey: Option<String>,
-    /// Toward which side of the room, or of the building, it comes.
+    /// Toward which side of the room, or of the building, it comes: `north`, `south`, `east` or
+    /// `west`.
     #[serde(default)]
     side: Option<Side>,
-    /// Only to move: exactly this many meters toward `side`.
+    /// Only to push it a little within its place: exactly this many meters toward `side`. Leave
+    /// it out to find a new place.
     #[serde(default)]
     distance: Option<f64>,
     /// The building, when there are several.
@@ -94,7 +96,10 @@ pub(super) fn tools() -> Vec<Tool> {
         "edit_stairs",
         "Adds, moves or removes a stair or an elevator in all storeys at once, with the holes in \
          the floors, the railings, and walls and doors around it where it needs a room of its \
-         own. It looks for a place that is free on every storey, beside a hall or a corridor.",
+         own. It finds the place itself: free on every storey, beside a hall or a corridor, with \
+         another shape of flight where that fits, or by changing places with the room beside it. \
+         To move a stair, `action` move is enough; `room` and `side` say where to. A refusal \
+         names what works: use one of those in the next call.",
     )]
 }
 

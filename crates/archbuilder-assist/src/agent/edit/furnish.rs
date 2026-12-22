@@ -13,7 +13,8 @@ use serde::Deserialize;
 use serde_json::{Map, Value, json};
 
 use super::layout::{
-    Edge, Layout, P, Region, Side, axis, bounds, dot, inside, local, plus, sub, world,
+    Edge, Layout, P, Region, Side, axis, bounds, depth, dot, inside, length, local, plus, sub,
+    world,
 };
 use super::uses;
 use crate::agent::Answer;
@@ -248,6 +249,69 @@ const AGAIN: usize = 1;
 const MOVED: usize = 2;
 const GONE: usize = 3;
 
+/// How far the pieces `lost` go to stand against the walls of `now` as they did against those of
+/// `was`; none when they would not all go the same way, would leave a row, or do not all fit there,
+/// clear of `doors` and of the pieces that stay.
+fn along_with(
+    (was, now): (&[P], &[P]),
+    lost: &[(P, P)],
+    stay: &[(P, P)],
+    doors: &[(P, P)],
+) -> Option<P> {
+    // The distance to the wall, from the middle of the side.
+    let gap = |polygon: &[P], (low, high): (P, P), k: usize| {
+        let middle = [
+            f64::midpoint(low[0], high[0]),
+            f64::midpoint(low[1], high[1]),
+        ];
+        let d = Side::ALL[k].direction();
+        let half = if d[0] == 0.0 {
+            high[1] - low[1]
+        } else {
+            high[0] - low[0]
+        } / 2.0;
+        depth(polygon, middle, d) - half
+    };
+    let mut by: Option<P> = None;
+    for piece in lost {
+        let mut own = [0.0; 2];
+        for k in 0..4 {
+            let old = gap(was, *piece, k);
+            if old < NEAR {
+                own = plus(own, Side::ALL[k].direction(), gap(now, *piece, k) - old);
+            }
+        }
+        let first = *by.get_or_insert(own);
+        if !own.iter().all(|v| v.is_finite()) || length(sub(own, first)) > 1e-3 {
+            return None;
+        }
+    }
+    let by = by?;
+    // A row, as in a kitchen, stays together.
+    if lost
+        .iter()
+        .any(|l| stay.iter().any(|s| overlap(*l, *s, -NEAR)))
+    {
+        return None;
+    }
+    let fits = lost.iter().all(|(low, high)| {
+        let (low, high) = (plus(*low, by, 1.0), plus(*high, by, 1.0));
+        [
+            [low[0] + SLACK, low[1] + SLACK],
+            [high[0] - SLACK, low[1] + SLACK],
+            [high[0] - SLACK, high[1] - SLACK],
+            [low[0] + SLACK, high[1] - SLACK],
+        ]
+        .iter()
+        .all(|c| inside(now, *c))
+            && stay
+                .iter()
+                .chain(doors)
+                .all(|o| !overlap(*o, (low, high), SLACK))
+    });
+    fits.then_some(by)
+}
+
 impl Toolbox<'_> {
     /// What was placed, moved and taken away since `before` on the storeys that were there, room
     /// by room, as the model has it.
@@ -373,7 +437,8 @@ impl Toolbox<'_> {
             let doors = door_space(&layout, u, |id| !before.doors.contains(id));
             let shape = before.shapes.get(&room.id).map(|s| own(s));
             let mut hit = Vec::new();
-            let mut alone = false;
+            // What stands against a wall that moved, or in its way, and what does not.
+            let (mut lost, mut stay) = (Vec::new(), Vec::new());
             for (id, _) in before.pieces.iter().filter(|(_, r)| **r == room.id) {
                 let Some(component) = spatial::get(&snapshot, *id)
                     .as_deref()
@@ -400,25 +465,44 @@ impl Toolbox<'_> {
                 if theirs {
                     continue;
                 }
-                if outside(&polygon) > shape.as_deref().map_or(0, outside)
-                    || doors.iter().any(|d| overlap(*d, (low, high), SLACK))
-                {
-                    hit.push((*id, is_furniture(&snapshot, &component)));
+                let furniture = is_furniture(&snapshot, &component);
+                let in_way = outside(&polygon) > shape.as_deref().map_or(0, outside)
+                    || doors.iter().any(|d| overlap(*d, (low, high), SLACK));
+                if in_way {
+                    hit.push((*id, furniture));
                 }
                 // A piece that stood against a wall that is gone.
-                alone = alone
-                    || shape.as_ref().is_some_and(|old| {
-                        let now = against(&polygon, (low, high));
-                        let was = against(old, (low, high));
-                        was.iter().zip(now).any(|(was, now)| *was && !now)
-                    }) && is_furniture(&snapshot, &component);
+                let alone = shape.as_ref().is_some_and(|old| {
+                    let now = against(&polygon, (low, high));
+                    let was = against(old, (low, high));
+                    was.iter().zip(now).any(|(was, now)| *was && !now)
+                });
+                if furniture {
+                    let list = if in_way || alone {
+                        &mut lost
+                    } else {
+                        &mut stay
+                    };
+                    list.push((*id, (low, high)));
+                }
             }
-            if hit.is_empty() && !alone {
+            if hit.is_empty() && lost.is_empty() {
                 continue;
+            }
+            let places = |list: &[(ObjectId, (P, P))]| list.iter().map(|l| l.1).collect::<Vec<_>>();
+            let follow = shape.as_ref().and_then(|was| {
+                let doors = door_space(&layout, u, |_| true);
+                along_with((was, &polygon), &places(&lost), &places(&stay), &doors)
+            });
+            if let Some(by) = follow {
+                let ids: Vec<ObjectId> = lost.iter().map(|l| l.0).collect();
+                self.shift(&ids, world(by, u))?;
+                hit.retain(|(_, furniture)| !furniture);
+                lost.clear();
             }
             let use_ = uses::of_name(&room.name);
             let set = match use_ {
-                Some(use_) if alone || hit.iter().any(|(_, f)| *f) => self
+                Some(use_) if !lost.is_empty() => self
                     .furnish(&layout, at, use_, before)?
                     .is_some_and(|n| n > 0),
                 _ => false,

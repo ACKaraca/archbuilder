@@ -104,6 +104,25 @@ pub(super) fn size(polygon: &[P]) -> P {
     sub(high, low)
 }
 
+/// The distance from `from` to the boundary of the polygon in direction `d`.
+pub(super) fn depth(polygon: &[P], from: P, d: P) -> f64 {
+    let n = polygon.len();
+    (0..n)
+        .filter_map(|k| {
+            let (a, b) = (polygon[k], polygon[(k + 1) % n]);
+            let along = unit(sub(b, a))?;
+            let normal = [along[1], -along[0]];
+            let speed = dot(d, normal);
+            if speed < 1e-6 {
+                return None;
+            }
+            let far = dot(sub(a, from), normal) / speed;
+            let at = dot(sub(plus(from, d, far), a), along);
+            (far > 1e-3 && at > -1e-6 && at < length(sub(b, a)) + 1e-6).then_some(far)
+        })
+        .fold(f64::INFINITY, f64::min)
+}
+
 /// Whether `p` is inside the polygon.
 pub(super) fn inside(polygon: &[P], p: P) -> bool {
     floor::Boundary {
@@ -234,21 +253,7 @@ impl Region {
 
     /// The clear distance from `from`, on its boundary, to the boundary across in direction `d`.
     pub(super) fn depth(&self, from: P, d: P) -> f64 {
-        let n = self.polygon.len();
-        (0..n)
-            .filter_map(|k| {
-                let (a, b) = (self.polygon[k], self.polygon[(k + 1) % n]);
-                let along = unit(sub(b, a))?;
-                let normal = [along[1], -along[0]];
-                let speed = dot(d, normal);
-                if speed < 1e-6 {
-                    return None;
-                }
-                let far = dot(sub(a, from), normal) / speed;
-                let at = dot(sub(plus(from, d, far), a), along);
-                (far > 1e-3 && at > -1e-6 && at < length(sub(b, a)) + 1e-6).then_some(far)
-            })
-            .fold(f64::INFINITY, f64::min)
+        depth(&self.polygon, from, d)
     }
 }
 
