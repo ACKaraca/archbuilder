@@ -420,10 +420,11 @@ pub fn pieces(snapshot: &Snapshot, object: &Object) -> Vec<Piece> {
         .then(|| Truss::from_values(&object.values))
         .flatten()
     {
-        return d
-            .sizes_ok()
-            .then(|| d.pieces(level + d.z))
-            .unwrap_or_default();
+        return if d.sizes_ok() {
+            d.pieces(level + d.z)
+        } else {
+            Vec::new()
+        };
     }
     BeamSystem::from_values(&object.values)
         .filter(BeamSystem::sizes_ok)
