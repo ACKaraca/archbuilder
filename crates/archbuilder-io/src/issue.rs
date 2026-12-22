@@ -570,72 +570,95 @@ fn import_bcf(ctx: &mut Context<'_>, p: BcfFile) -> Result<Issued> {
 /// # Errors
 /// `cmd.duplicate` when an identifier is already registered.
 pub fn register(registry: &mut Registry) -> Result<()> {
-    macro_rules! command {
-        ($id:expr, $label:literal, $description:literal, $run:expr) => {
-            CommandSpec::new(
-                $id,
-                Msg { message_id: $label }.message_id,
-                Msg {
-                    message_id: $description,
-                }
-                .message_id,
-                $run,
-            )
-        };
-    }
     let edit = [Permission::Read, Permission::Edit];
     registry.register(
-        command!(
+        CommandSpec::new(
             ISSUE_CREATE,
-            "ab-cmd-issue-create-label",
-            "ab-cmd-issue-create-description",
-            create
+            Msg {
+                message_id: "ab-cmd-issue-create-label",
+            }
+            .message_id,
+            Msg {
+                message_id: "ab-cmd-issue-create-description",
+            }
+            .message_id,
+            create,
         )
         .with_permissions(edit),
     )?;
     registry.register(
-        command!(
+        CommandSpec::new(
             ISSUE_SET,
-            "ab-cmd-issue-set-label",
-            "ab-cmd-issue-set-description",
-            set
+            Msg {
+                message_id: "ab-cmd-issue-set-label",
+            }
+            .message_id,
+            Msg {
+                message_id: "ab-cmd-issue-set-description",
+            }
+            .message_id,
+            set,
         )
         .with_permissions(edit),
     )?;
     registry.register(
-        command!(
+        CommandSpec::new(
             ISSUE_DELETE,
-            "ab-cmd-issue-delete-label",
-            "ab-cmd-issue-delete-description",
-            delete
+            Msg {
+                message_id: "ab-cmd-issue-delete-label",
+            }
+            .message_id,
+            Msg {
+                message_id: "ab-cmd-issue-delete-description",
+            }
+            .message_id,
+            delete,
         )
         .with_permissions(edit),
     )?;
     registry.register(
-        command!(
+        CommandSpec::new(
             ISSUE_FROM_CLASHES,
-            "ab-cmd-issue-from-clashes-label",
-            "ab-cmd-issue-from-clashes-description",
-            from_clashes
+            Msg {
+                message_id: "ab-cmd-issue-from-clashes-label",
+            }
+            .message_id,
+            Msg {
+                message_id: "ab-cmd-issue-from-clashes-description",
+            }
+            .message_id,
+            from_clashes,
         )
         .with_permissions(edit),
     )?;
     registry.register(
-        command!(
+        CommandSpec::new(
             EXPORT_BCF,
-            "ab-cmd-export-bcf-label",
-            "ab-cmd-export-bcf-description",
-            export_bcf
+            Msg {
+                message_id: "ab-cmd-export-bcf-label",
+            }
+            .message_id,
+            Msg {
+                message_id: "ab-cmd-export-bcf-description",
+            }
+            .message_id,
+            export_bcf,
         )
         .with_undo(UndoBehavior::NotUndoable)
         .with_permissions([Permission::Read, Permission::FileWrite]),
     )?;
     registry.register(
-        command!(
+        CommandSpec::new(
             IMPORT_BCF,
-            "ab-cmd-import-bcf-label",
-            "ab-cmd-import-bcf-description",
-            import_bcf
+            Msg {
+                message_id: "ab-cmd-import-bcf-label",
+            }
+            .message_id,
+            Msg {
+                message_id: "ab-cmd-import-bcf-description",
+            }
+            .message_id,
+            import_bcf,
         )
         .with_permissions([Permission::Read, Permission::Edit, Permission::FileRead]),
     )
