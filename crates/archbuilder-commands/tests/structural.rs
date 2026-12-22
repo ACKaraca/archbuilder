@@ -613,6 +613,15 @@ fn steel_connections_follow_their_member_and_are_copied_with_it() {
     }
     let thin = json!({"hosts": [id(&copy["created"][0]).to_string()], "thickness": 0.0});
     assert!(env.run("archbuilder.connection.end_plate", thin).is_err());
+    // A member takes its connections with it.
+    let delete = Invocation {
+        selection: vec![beam],
+        ..Invocation::new("archbuilder.object.delete", json!({}))
+    };
+    Invoker::new(&env.registry)
+        .invoke(&env.document, &env.session, delete)
+        .unwrap();
+    assert_eq!(spatial::objects(&env.snapshot(), CONNECTION).len(), 3);
 }
 
 #[test]
