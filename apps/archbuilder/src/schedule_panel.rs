@@ -455,16 +455,21 @@ impl SchedulePanel {
                 .into_iter()
                 .find(|s| s.id == id)
                 .and_then(|s| sched::table(snapshot, &s).ok())
-                .map(|table| Shown {
-                    units: archbuilder_model::spatial::unit_settings(snapshot),
+                .map(|table| (archbuilder_model::spatial::unit_settings(snapshot), table))
+                .map(|(units, table)| Shown {
+                    units,
                     headers: table
                         .columns
                         .iter()
                         .map(|c| {
-                            COLUMNS
-                                .iter()
-                                .find(|(k, _)| *k == c.key)
-                                .map_or_else(|| c.key.clone(), |(_, m)| say(localize, m.message_id))
+                            let name = COLUMNS.iter().find(|(k, _)| *k == c.key).map_or_else(
+                                || c.key.clone(),
+                                |(_, m)| say(localize, m.message_id),
+                            );
+                            match sched::unit_of(&units, c.measure) {
+                                Some(u) => format!("{name} ({})", u.symbol),
+                                None => name,
+                            }
                         })
                         .collect(),
                     table,

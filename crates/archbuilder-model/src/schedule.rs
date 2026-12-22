@@ -1187,16 +1187,29 @@ pub fn unit_of(units: &UnitSettings, measure: Measure) -> Option<&'static arc_ba
         .and_then(|f| arc_base::Unit::by_name(f.unit.name).ok())
 }
 
-/// `value`, in base units, as a number of the unit of its column.
+/// `value`, in base units, as written in a column of `measure`: in the project's unit with the
+/// decimals and rounding of the plans, without the unit; a plain number for a column without one.
 #[must_use]
-pub fn in_units(units: &UnitSettings, measure: Measure, value: f64) -> f64 {
-    unit_of(units, measure).map_or(value, |u| u.from_si(value))
+pub fn number_text(units: &UnitSettings, measure: Measure, value: f64, separator: char) -> String {
+    let kind = match measure {
+        Measure::Length => Some(UnitKind::Length),
+        Measure::Area => Some(UnitKind::Area),
+        Measure::Volume => Some(UnitKind::Volume),
+        _ => None,
+    };
+    kind.and_then(|k| units.format(k))
+        .and_then(|mut format| {
+            format.show_symbol = false;
+            let quantity = arc_base::Quantity::new(value, format.unit.dimension);
+            format.format(quantity, separator).ok()
+        })
+        .unwrap_or_else(|| plain(value).replace('.', &separator.to_string()))
 }
 
 /// The table as CSV (RFC 4180, `\r\n` line ends) behind a byte order mark: a header of the column
-/// keys with their units, one line per row, and the totals. Numbers are in the project's units
-/// with at most six decimals; a text that a spreadsheet would read as a formula is prefixed with
-/// `'`.
+/// keys with their units, one line per row, and the totals. Numbers are in the project's units,
+/// rounded as on the plans, with a decimal point; a text that a spreadsheet would read as a
+/// formula is prefixed with `'`.
 #[must_use]
 pub fn csv(table: &Table, units: &UnitSettings) -> String {
     fn field(out: &mut String, text: &str) {
@@ -1218,12 +1231,8 @@ pub fn csv(table: &Table, units: &UnitSettings) -> String {
         out.push_str("\r\n");
     }
     let number = |i: usize, v: f64| {
-        plain(
-            table
-                .columns
-                .get(i)
-                .map_or(v, |c| in_units(units, c.measure, v)),
-        )
+        let measure = table.columns.get(i).map_or(Measure::Number, |c| c.measure);
+        number_text(units, measure, v, '.')
     };
     let mut out = String::from('\u{feff}');
     line(

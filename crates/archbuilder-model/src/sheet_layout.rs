@@ -161,11 +161,11 @@ pub fn grid(
         })
         .collect();
     let number = |i: usize, v: f64| {
-        let v = table
+        let measure = table
             .columns
             .get(i)
-            .map_or(v, |c| schedule::in_units(units, c.measure, v));
-        cell_text(&Cell::Number(v), separator)
+            .map_or(schedule::Measure::Number, |c| c.measure);
+        schedule::number_text(units, measure, v, separator)
     };
     let mut rows: Vec<Vec<String>> = table
         .rows

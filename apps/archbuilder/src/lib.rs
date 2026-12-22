@@ -1025,7 +1025,7 @@ pub fn config(seed: u64) -> Result<ShellConfig> {
         axis: Axis::Vertical,
         fraction: 0.64,
         first: Box::new(tabs(&[OUTLINER, ASSIST])),
-        second: Box::new(tabs(&[PROPERTIES, TYPES, MATERIALS, SETTINGS])),
+        second: Box::new(tabs(&[PROPERTIES, TYPES, MATERIALS])),
     };
     let top = Dock::Split {
         axis: Axis::Horizontal,
@@ -1044,6 +1044,8 @@ pub fn config(seed: u64) -> Result<ShellConfig> {
             PHASES,
             ISSUES,
             GRAPHICS,
+            // Here and not on the left, whose strip is too narrow for a fourth tab.
+            SETTINGS,
         ])),
     };
     let binding = |keys: &str, command: &str| Binding {
