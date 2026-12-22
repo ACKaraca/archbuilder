@@ -2,6 +2,8 @@
 //! footings and ring beams for a small house that stands on its walls. Sizes are rules of thumb
 //! from the `structure.*` values of the rule set; an engineer has to check them.
 
+use std::collections::{BTreeMap, BTreeSet};
+
 use arc_base::{ObjectId, Result};
 use archbuilder_model::floor::Derived as FloorOutline;
 use archbuilder_model::foundation::{Foundation, FoundationKind};
@@ -18,10 +20,8 @@ use crate::steps::{Step, reference};
 const SAME_LINE: f64 = 0.35;
 /// A column that stands is taken for the one this scheme would put within this distance.
 const SAME_COLUMN: f64 = 1.5;
-/// The width of a column that has to fit a narrow pier.
-const SLIM: f64 = 0.3;
-/// How far behind a facade without piers the columns stand.
-const SET_BACK: f64 = 1.6;
+/// The width of a column that hides in a wall.
+const SLIM: f64 = 0.25;
 /// Interior walls at least this thick carry floors in a wall-bearing house.
 const BEARING: f64 = 0.15;
 
@@ -41,6 +41,7 @@ pub fn complete(scene: &Scene<'_>) -> Result<Completion> {
             out: &mut out,
             columns: 0,
             beams: 0,
+            dwelling: block.dwelling(),
             footings: 0,
             longest: 0.0,
         };
@@ -73,19 +74,10 @@ struct Job<'a> {
     out: &'a mut Completion,
     columns: usize,
     beams: usize,
+    /// Whether people live in the building: its columns hide in the walls.
+    dwelling: bool,
     footings: usize,
     longest: f64,
-}
-
-/// A column a grid crossing asks for.
-struct Want {
-    at: P,
-    /// The highest storey it reaches.
-    top: usize,
-    /// Whether a wall is under it on every storey.
-    wall: bool,
-    line: [Option<usize>; 2],
-    slim: bool,
 }
 
 /// A column of the scheme.
@@ -97,6 +89,10 @@ struct Post {
     top: usize,
     /// The identifier, or the name its step binds, when it stands on the ground.
     refs: Value,
+    /// The floor area whose load it carries on each storey.
+    area: f64,
+    /// Whether it stands already.
+    stands: bool,
 }
 
 impl Job<'_> {
@@ -232,27 +228,20 @@ impl Job<'_> {
     /// Columns where grid lines along the walls cross, beams between them and their foundations.
     fn frame(&mut self) -> Value {
         let mut lines = [self.grid(0), self.grid(1)];
-        self.set_back(&mut lines);
-        let (span_max, stress, load) = (
-            self.num("span_max"),
-            self.num("concrete_stress"),
-            self.num("floor_load"),
-        );
-        // The widest bays say how much one column carries.
+        let span_max = self.num("span_max");
+        let storeys = self.block.levels.len();
+        // The widest bays say how much a column or a beam carries.
         let bay = |l: &[f64]| l.windows(2).map(|w| w[1] - w[0]).fold(0.0, f64::max);
         let (bx, by) = (bay(&lines[0]).min(span_max), bay(&lines[1]).min(span_max));
-        #[allow(clippy::cast_precision_loss, reason = "a storey count")]
-        let storeys = self.block.levels.len() as f64;
-        let side = up((bx * by * load * storeys / stress).sqrt(), 0.05).max(self.num("column_min"));
+        // Lines move as a whole, so that every row of columns and every beam stays straight.
+        self.align(&mut lines);
         let depth = up(bx.max(by) / 12.0, 0.05).clamp(0.4, 0.7);
-        let column = format!("{0:.0}x{0:.0}", side * 100.0);
         let beam = format!("30x{:.0}", depth * 100.0);
-
-        let posts = self.columns(&lines, side, &column);
-        self.beams_between(&posts, &lines, side, &beam);
-        let foundation = self.foundations(&posts, bx * by * load * (storeys + 1.0));
+        let (posts, sections) = self.columns(&lines);
+        self.beams_between(&posts, &lines, &beam);
+        let foundation = self.foundations(&posts, storeys);
         json!({
-            "column_section": column,
+            "column_sections": sections,
             "beam_section": beam,
             "foundation": foundation,
         })
@@ -348,27 +337,49 @@ impl Job<'_> {
         if all > 0.0 { hit / all } else { 0.0 }
     }
 
-    /// Whether a column may stand at `p` on the storey; and whether a wall is there.
-    fn fits(level: &Level, p: P, half: f64) -> Option<bool> {
+    /// Whether a column of half sizes `half` may stand at `p` on the storey; and whether a wall
+    /// is there.
+    fn fits(level: &Level, p: P, half: [f64; 2]) -> Option<bool> {
         let mut on_wall = false;
         for w in &level.walls {
             let (along, across) = w.project(p);
-            if across < w.thickness / 2.0 + half
-                && along > -half - w.thickness
-                && along < w.length() + half + w.thickness
+            let x = w.dir()[0].abs() > 0.7;
+            let (long, short) = if x {
+                (half[0], half[1])
+            } else {
+                (half[1], half[0])
+            };
+            let length = w.length();
+            // The doorway and the floor a person needs before and behind it.
+            let blocked = w.holes.iter().any(|h| {
+                let beside = along > h.from - long - 0.02 && along < h.to + long + 0.02;
+                let reach = if h.window {
+                    0.0
+                } else {
+                    (h.to - h.from).min(1.0)
+                };
+                beside && across < w.thickness / 2.0 + short + reach
+            });
+            if blocked {
+                return None;
+            }
+            if across < w.thickness / 2.0 + short
+                && along > -long - w.thickness
+                && along < length + long + w.thickness
             {
-                if w.holes
-                    .iter()
-                    .any(|h| along > h.from - half - 0.02 && along < h.to + half + 0.02)
-                {
-                    return None;
-                }
                 on_wall |= across < 0.05 + w.thickness / 2.0;
+                // Not past the outer face of the facade.
+                if let Some(inward) = w.inward {
+                    let q = w.nearest(p);
+                    let inside = (p[0] - q[0]) * inward[0] + (p[1] - q[1]) * inward[1];
+                    if across < 0.6 && inside < short - w.thickness / 2.0 - 0.02 {
+                        return None;
+                    }
+                }
             }
         }
         for (_, outline) in &level.voids {
-            let near_wall = level.wall_gap(p) < 0.05;
-            if inside(outline, p) && !near_wall {
+            if inside(outline, p) && level.wall_gap(p) >= 0.05 {
                 return None;
             }
         }
@@ -387,60 +398,106 @@ impl Job<'_> {
         Some(on_wall)
     }
 
-    /// The column of a grid crossing: at the crossing, or moved along a grid line or onto a wall
-    /// until it keeps out of the openings on every storey it passes.
-    fn place(&self, at: P, half: f64) -> Option<(P, usize, bool)> {
-        let levels = &self.block.levels;
-        let mut tries = vec![(0.0, at)];
-        // Fine steps: the common part of the piers of several storeys can be narrow.
-        for step in 1..=60 {
-            let d = f64::from(step) * 0.05;
-            for q in [
-                [at[0] + d, at[1]],
-                [at[0] - d, at[1]],
-                [at[0], at[1] + d],
-                [at[0], at[1] - d],
-            ] {
-                tries.push((d, q));
-            }
-        }
-        for level in levels {
-            for w in &level.walls {
-                let q = w.nearest(at);
-                if dist(at, q) < 1.5 {
-                    tries.push((dist(at, q), q));
+    /// The half sizes of the column of `area` square meters of floor over `floors` storeys at
+    /// `p`: in a dwelling a slim one that runs along its wall, else a square one.
+    fn half_sizes(&self, p: P, area: f64, floors: usize) -> [f64; 2] {
+        #[allow(clippy::cast_precision_loss, reason = "a storey count")]
+        let need = area * self.num("floor_load") * floors as f64 / self.num("concrete_stress");
+        let least = self.num("column_min");
+        let along = self.dwelling.then(|| {
+            self.block.levels.first().and_then(|l| {
+                l.walls.iter().find(|w| {
+                    let (along, across) = w.project(p);
+                    across < w.thickness / 2.0 && along > -0.2 && along < w.length() + 0.2
+                })
+            })
+        });
+        match along.flatten() {
+            Some(w) => {
+                let long = up(need / SLIM, 0.05).clamp(least, 0.9);
+                let short = if long < 0.9 {
+                    SLIM
+                } else {
+                    up(need / long, 0.05).max(SLIM)
+                };
+                if w.dir()[0].abs() > 0.7 {
+                    [long / 2.0, short / 2.0]
+                } else {
+                    [short / 2.0, long / 2.0]
                 }
             }
+            None => [up(need.sqrt(), 0.05).max(least) / 2.0; 2],
         }
-        let mut found: Option<(f64, P, usize, bool)> = None;
-        for (moved, q) in tries {
-            let count = levels
-                .iter()
-                .take_while(|l| {
-                    // In a room or in a wall, never beside the facade.
-                    l.covers(q)
-                        && (l.wall_gap(q) < 0.02
-                            || l.rooms.is_empty()
-                            || l.rooms.iter().any(|r| inside(&r.polygon, q)))
-                })
-                .count();
-            if count == 0 {
-                continue;
-            }
-            let walls: Option<Vec<bool>> = levels
-                .iter()
-                .take(count)
-                .map(|l| Self::fits(l, q, half))
-                .collect();
-            let Some(walls) = walls else { continue };
-            let off = walls.iter().filter(|w| !**w).count();
-            #[allow(clippy::cast_precision_loss, reason = "a storey count")]
-            let score = moved + off as f64 / count as f64;
-            if found.is_none_or(|f| score < f.0) {
-                found = Some((score, q, count - 1, off == 0));
+    }
+
+    /// The highest storey a column at `p` reaches, and on how many of its storeys no wall holds
+    /// it; `None` when it may not stand there.
+    fn stands_at(&self, p: P, area: f64) -> Option<(usize, usize)> {
+        let levels = &self.block.levels;
+        let count = levels
+            .iter()
+            .take_while(|l| {
+                // In a room or in a wall, never beside the facade.
+                l.covers(p)
+                    && (l.wall_gap(p) < 0.02
+                        || l.rooms.is_empty()
+                        || l.rooms.iter().any(|r| inside(&r.polygon, p)))
+            })
+            .count();
+        if count == 0 {
+            return None;
+        }
+        let half = self.half_sizes(p, area, count);
+        let mut off = 0;
+        for level in levels.iter().take(count) {
+            off += usize::from(!Self::fits(level, p, half)?);
+        }
+        Some((count - 1, off))
+    }
+
+    /// Moves each grid line to where most of its columns may stand.
+    fn align(&self, lines: &mut [Vec<f64>; 2]) {
+        for axis in [0, 1, 0, 1] {
+            for i in 0..lines[axis].len() {
+                let last = lines[axis].len() - 1;
+                let was = lines[axis][i];
+                let cost = |v: f64| {
+                    let mut cost = 0.0;
+                    for (j, &other) in lines[1 - axis].iter().enumerate() {
+                        let mut p = [other; 2];
+                        p[axis] = v;
+                        if !self.block.levels.first().is_some_and(|l| l.covers(p)) {
+                            continue;
+                        }
+                        let mut index = [j; 2];
+                        index[axis] = i;
+                        cost += match self.stands_at(p, area_at(lines, index)) {
+                            Some((_, off)) => f64::from(u8::from(off > 0)),
+                            None => 8.0,
+                        };
+                    }
+                    cost
+                };
+                let mut best = (cost(was), was);
+                for step in 1..=40 {
+                    for v in [was + f64::from(step) * 0.05, was - f64::from(step) * 0.05] {
+                        let crowded = lines[axis]
+                            .iter()
+                            .enumerate()
+                            .any(|(k, o)| k != i && (o - v).abs() < 1.8);
+                        // The outer lines only move inward.
+                        if crowded || (i == 0 && v < was) || (i == last && v > was) {
+                            continue;
+                        }
+                        let found = cost(v) + (v - was).abs() * 0.8;
+                        if found < best.0 {
+                            best = (found, v);
+                        }
+                    }
+                }
+                lines[axis][i] = (best.1 * 1000.0).round() / 1000.0;
             }
         }
-        found.map(|(_, q, top, wall)| (q, top, wall))
     }
 
     /// The columns that stand, by storey.
@@ -463,76 +520,12 @@ impl Job<'_> {
             .collect()
     }
 
-    /// Where the columns should stand, one for each crossing of the grid lines that has room.
-    fn crossings(&mut self, lines: &[Vec<f64>; 2], half: f64) -> Vec<Want> {
-        let mut wanted: Vec<Want> = Vec::new();
-        for (i, &x) in lines[0].iter().enumerate() {
-            for (j, &y) in lines[1].iter().enumerate() {
-                let covered = self.block.levels.first().is_some_and(|l| l.covers([x, y]));
-                if !covered {
-                    continue;
-                }
-                let full = self.place([x, y], half);
-                // Where the piers between the windows are too narrow, a slimmer column.
-                let slim = if full.is_none_or(|f| !f.2) {
-                    self.place([x, y], SLIM / 2.0).filter(|f| f.2)
-                } else {
-                    None
-                };
-                let Some((at, top, wall)) = slim.or(full) else {
-                    self.finding("column_skipped", 1.0, 0.0, 0);
-                    continue;
-                };
-                let want = Want {
-                    at,
-                    top,
-                    wall,
-                    line: [Some(i), Some(j)],
-                    slim: slim.is_some(),
-                };
-                match wanted.iter_mut().find(|w| dist(w.at, at) < SAME_COLUMN) {
-                    Some(other) if wall && !other.wall => *other = want,
-                    Some(_) => {}
-                    None => wanted.push(want),
-                }
-            }
-        }
-        wanted
-    }
-
-    /// A facade of windows without piers to stand on: its columns move inward as one line, so
-    /// that the beams stay straight.
-    fn set_back(&self, lines: &mut [Vec<f64>; 2]) {
-        let half = self.num("column_min") / 2.0;
-        for axis in 0..2 {
-            let Some(last) = lines[axis].len().checked_sub(1).filter(|l| *l > 1) else {
-                continue;
-            };
-            for (end, inward) in [(0, SET_BACK), (last, -SET_BACK)] {
-                let (mut failed, mut all) = (0, 0);
-                for &other in &lines[1 - axis] {
-                    let mut at = [other; 2];
-                    at[axis] = lines[axis][end];
-                    if self.block.levels.first().is_some_and(|l| l.covers(at)) {
-                        all += 1;
-                        let near = self.place(at, half).filter(|f| f.2 && dist(f.0, at) < 1.0);
-                        failed += usize::from(near.is_none());
-                    }
-                }
-                if failed * 3 > all {
-                    lines[axis][end] += inward;
-                }
-            }
-        }
-    }
-
-    fn columns(&mut self, lines: &[Vec<f64>; 2], side: f64, section: &str) -> Vec<Post> {
-        let half = side / 2.0;
-        let standing = self.standing();
-        let wanted = self.crossings(lines, half);
+    /// Adds a column at each crossing of the grid lines where one may stand, sized by what it
+    /// carries in groups of three storeys, and gives the sizes used.
+    fn columns(&mut self, lines: &[Vec<f64>; 2]) -> (Vec<Post>, BTreeSet<String>) {
         let mut posts: Vec<Post> = Vec::new();
         // Columns that stand carry the scheme too.
-        for (k, list) in standing.iter().enumerate() {
+        for (k, list) in self.standing().iter().enumerate() {
             for (id, at) in list {
                 match posts.iter_mut().find(|p| dist(p.at, *at) < 0.3) {
                     Some(p) => p.top = p.top.max(k),
@@ -541,110 +534,69 @@ impl Job<'_> {
                         line: [0, 1].map(|a| lines[a].iter().position(|v| (v - at[a]).abs() < 0.6)),
                         top: k,
                         refs: json!(id.to_string()),
+                        area: 25.0,
+                        stands: true,
                     }),
                 }
             }
         }
         let had = posts.len();
-        for Want {
-            at,
-            top,
-            line,
-            slim,
-            ..
-        } in wanted
-        {
-            if posts.iter().take(had).any(|p| dist(p.at, at) < SAME_COLUMN) {
-                continue;
-            }
-            let name = format!("structure.{}.{}", self.index, posts.len());
-            // A slim column is as deep as it takes, across the wall it stands in.
-            let deep = up(side * side / SLIM, 0.05).clamp(SLIM, 0.8);
-            let upright = slim && self.runs_along_y(at);
-            let section = if slim {
-                format!("{:.0}x{:.0}", SLIM * 100.0, deep * 100.0)
-            } else {
-                section.to_owned()
-            };
-            let flush = self.flush(at, if slim { [SLIM, deep] } else { [side, side] });
-            for k in 0..=top {
-                let Some(level) = self.block.levels.get(k) else {
+        let mut sections = BTreeSet::new();
+        for (i, &x) in lines[0].iter().enumerate() {
+            for (j, &y) in lines[1].iter().enumerate() {
+                let at = [x, y];
+                let covered = self.block.levels.first().is_some_and(|l| l.covers(at));
+                if !covered || posts.iter().take(had).any(|p| dist(p.at, at) < SAME_COLUMN) {
+                    continue;
+                }
+                let area = area_at(lines, [i, j]);
+                let Some((top, _)) = self.stands_at(at, area) else {
+                    self.finding("column_skipped", 1.0, 0.0, 0);
                     continue;
                 };
-                let mut params = json!({
-                    "storey": level.id.to_string(),
-                    "at": self.block.frame.world(flush),
-                    "section": section,
+                let name = format!("structure.{}.{}", self.index, posts.len());
+                for (k, level) in self.block.levels.iter().enumerate().take(top + 1) {
+                    // Groups of three storeys, counted from the top, share a size.
+                    let below = top - (top - k) / 3 * 3;
+                    let group = below.saturating_sub(2);
+                    let [hx, hy] = self.half_sizes(at, area, top + 1 - group);
+                    let section = format!("{:.0}x{:.0}", hx * 200.0, hy * 200.0);
+                    let mut params = json!({
+                        "storey": level.id.to_string(),
+                        "at": self.block.frame.world(at),
+                        "section": section,
+                    });
+                    if let Some(map) = params.as_object_mut() {
+                        if !level.roofed {
+                            map.insert("height".into(), json!(level.height));
+                        }
+                        let turn = self.block.frame.turn();
+                        if turn != 0.0 {
+                            map.insert("rotation".into(), json!(turn));
+                        }
+                    }
+                    let mut step = Step::new("archbuilder.column.create", params).optional();
+                    if k == 0 {
+                        step = step.bind(name.clone(), "member");
+                    }
+                    self.out.steps.push(step);
+                    self.columns += 1;
+                    sections.insert(section);
+                }
+                posts.push(Post {
+                    at,
+                    line: [Some(i), Some(j)],
+                    top,
+                    refs: reference(name),
+                    area,
+                    stands: false,
                 });
-                if !level.roofed
-                    && let Some(map) = params.as_object_mut()
-                {
-                    map.insert("height".into(), json!(level.height));
-                }
-                if upright && let Some(map) = params.as_object_mut() {
-                    map.insert("rotation".into(), json!("90"));
-                }
-                let mut step = Step::new("archbuilder.column.create", params).optional();
-                if k == 0 {
-                    step = step.bind(name.clone(), "member");
-                }
-                self.out.steps.push(step);
-                self.columns += 1;
-            }
-            posts.push(Post {
-                at: flush,
-                line,
-                top,
-                refs: reference(name),
-            });
-        }
-        posts
-    }
-
-    /// The point moved inward so that a column wider than the facade wall stands flush outside.
-    fn flush(&self, at: P, size: [f64; 2]) -> P {
-        let mut at = at;
-        let mut done = [false; 2];
-        let Some(level) = self.block.levels.first() else {
-            return at;
-        };
-        for w in &level.walls {
-            let (along, across) = w.project(at);
-            let Some(inward) = w.inward else { continue };
-            let axis = usize::from(inward[1].abs() > inward[0].abs());
-            if across < 0.05 && along > -0.3 && along < w.length() + 0.3 && !done[axis] {
-                // The depth goes across the wall.
-                let shift = ((size[1] - w.thickness) / 2.0).max(0.0);
-                let moved = [at[0] + inward[0] * shift, at[1] + inward[1] * shift];
-                // Not into an opening.
-                if self
-                    .block
-                    .levels
-                    .iter()
-                    .all(|l| Self::fits(l, moved, size[0] / 2.0).is_some())
-                {
-                    at = moved;
-                    done[axis] = true;
-                }
             }
         }
-        at
+        (posts, sections)
     }
 
-    /// Whether the wall at the point runs along y.
-    fn runs_along_y(&self, at: P) -> bool {
-        self.block.levels.first().is_some_and(|l| {
-            l.walls.iter().any(|w| {
-                let (along, across) = w.project(at);
-                across < w.thickness / 2.0
-                    && along > 0.0
-                    && along < w.length()
-                    && w.dir()[1].abs() > 0.9
-            })
-        })
-    }
-
-    fn beams_between(&mut self, posts: &[Post], lines: &[Vec<f64>; 2], side: f64, section: &str) {
+    fn beams_between(&mut self, posts: &[Post], lines: &[Vec<f64>; 2], section: &str) {
         let span_max = self.num("span_max");
         for k in 0..self.block.levels.len() {
             let Some(level) = self.block.levels.get(k) else {
@@ -666,7 +618,7 @@ impl Job<'_> {
                         let [a, b] = [pair[0].at, pair[1].at];
                         let span = dist(a, b);
                         let middle = [(a[0] + b[0]) / 2.0, (a[1] + b[1]) / 2.0];
-                        if span < side + 0.1 || !level.covers(middle) {
+                        if span < 0.6 || !level.covers(middle) {
                             continue;
                         }
                         self.longest = self.longest.max(span);
@@ -683,7 +635,7 @@ impl Job<'_> {
     }
 
     /// Pads under the columns, or one raft when the building is tall or the pads would meet.
-    fn foundations(&mut self, posts: &[Post], load: f64) -> &'static str {
+    fn foundations(&mut self, posts: &[Post], storeys: usize) -> &'static str {
         let snapshot = self.scene.snapshot;
         let Some(ground) = self.block.levels.first() else {
             return "none";
@@ -695,12 +647,18 @@ impl Job<'_> {
         if there.iter().any(|f| f.kind == FoundationKind::Raft) {
             return "raft";
         }
-        let pad = up((load / self.num("soil_bearing")).sqrt(), 0.1).max(1.0);
+        let (load, bearing) = (self.num("floor_load"), self.num("soil_bearing"));
+        // The side of the pad under a column, for its floors and the ground slab.
+        let side = |p: &Post| {
+            #[allow(clippy::cast_precision_loss, reason = "a storey count")]
+            let floors = (p.top + 2) as f64;
+            up((p.area * load * floors / bearing).sqrt(), 0.1).max(1.0)
+        };
         let bare: Vec<&Post> = posts
             .iter()
             .filter(|p| {
                 !there.iter().any(|f| {
-                    f.column.is_some_and(|c| p.refs == json!(c.to_string()))
+                    (p.stands && f.column.is_some_and(|c| p.refs == json!(c.to_string())))
                         || dist(self.block.frame.local(f.at), p.at) < 0.5
                 })
             })
@@ -711,16 +669,14 @@ impl Job<'_> {
         let (low, high) = ground.bounds();
         let area = (high[0] - low[0]) * (high[1] - low[1]);
         let meet = posts.iter().enumerate().any(|(i, a)| {
-            posts
-                .iter()
-                .skip(i + 1)
-                .any(|b| (a.at[0] - b.at[0]).abs() < pad && (a.at[1] - b.at[1]).abs() < pad)
+            posts.iter().skip(i + 1).any(|b| {
+                let apart = f64::midpoint(side(a), side(b));
+                (a.at[0] - b.at[0]).abs() < apart && (a.at[1] - b.at[1]).abs() < apart
+            })
         });
-        #[allow(clippy::cast_precision_loss, reason = "counts")]
-        let (storeys, covered) = (
-            self.block.levels.len() as f64,
-            posts.len() as f64 * pad * pad,
-        );
+        let covered: f64 = posts.iter().map(|p| side(p).powi(2)).sum();
+        #[allow(clippy::cast_precision_loss, reason = "a storey count")]
+        let storeys = storeys as f64;
         if there.is_empty() && (storeys >= self.num("raft_storeys") || covered > area / 2.0 || meet)
         {
             // The ground slab, not the paving around the building.
@@ -753,17 +709,27 @@ impl Job<'_> {
             return "raft";
         }
         self.footings = bare.len();
-        let hosts: Vec<&Value> = bare.iter().map(|p| &p.refs).collect();
-        self.push(
-            "archbuilder.footing.under_columns",
-            json!({
-                "storey": ground.id.to_string(),
-                "hosts": hosts,
-                "width": pad,
-                "length": pad,
-                "thickness": up(pad / 4.0, 0.05).max(0.5),
-            }),
-        );
+        let mut sizes: BTreeMap<String, (f64, Vec<&Value>)> = BTreeMap::new();
+        for p in bare {
+            let pad = side(p);
+            sizes
+                .entry(format!("{pad:.1}"))
+                .or_insert((pad, Vec::new()))
+                .1
+                .push(&p.refs);
+        }
+        for (pad, hosts) in sizes.into_values() {
+            self.push(
+                "archbuilder.footing.under_columns",
+                json!({
+                    "storey": ground.id.to_string(),
+                    "hosts": hosts,
+                    "width": pad,
+                    "length": pad,
+                    "thickness": up(pad / 4.0, 0.05).max(0.5),
+                }),
+            );
+        }
         "pads"
     }
 }
@@ -810,6 +776,19 @@ fn ring(points: &[[f64; 2]]) -> f64 {
         .map(|(a, b)| a[0] * b[1] - b[0] * a[1])
         .sum();
     twice.abs() / 2.0
+}
+
+/// The floor a column at the crossing `[i, j]` of the lines carries.
+fn area_at(lines: &[Vec<f64>; 2], index: [usize; 2]) -> f64 {
+    let half = |a: usize| {
+        let l = &lines[a];
+        let k = index[a];
+        let at = l.get(k).copied().unwrap_or(0.0);
+        let before = l.get(k.wrapping_sub(1)).map_or(0.0, |v| at - v);
+        let after = l.get(k + 1).map_or(0.0, |v| v - at);
+        ((before + after) / 2.0).clamp(1.0, 8.0)
+    };
+    half(0) * half(1)
 }
 
 fn up(value: f64, step: f64) -> f64 {
