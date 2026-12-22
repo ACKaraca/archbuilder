@@ -126,6 +126,12 @@ pub mod codes {
         category: Category::Conflict,
         message_id: "ab-model-element-overlap",
     };
+    /// A column asked for where one already stands.
+    pub const COLUMN_EXISTS: ErrorCode = ErrorCode {
+        code: "ab.model.column_exists",
+        category: Category::Conflict,
+        message_id: "ab-model-column-exists",
+    };
     /// A level moved to or below the base of walls whose top follows it.
     pub const LEVEL_BELOW_WALLS: ErrorCode = ErrorCode {
         code: "ab.model.level_below_walls",

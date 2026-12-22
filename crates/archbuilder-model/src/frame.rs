@@ -49,6 +49,8 @@ pub struct MemberForces {
     pub shear: f64,
     /// The largest bending moment at an end or the middle, N m.
     pub moment: f64,
+    /// How far the middle sags from the straight line between the ends, m.
+    pub deflection: f64,
 }
 
 /// The result of a solve.
@@ -269,7 +271,12 @@ fn member_forces(elements: &[Element], u: &[f64], size: usize) -> (Vec<f64>, Vec
             f[10].hypot(f[11]),
             middle_y.hypot(middle_z),
         ];
+        // Hermite shape of the end rotations, and the sag of the held member under its own load.
+        let held = |load: f64, stiffness: f64| load * e.length / (32.0 * stiffness);
+        let sag_y = e.length / 8.0 * (d[5] - d[11]) + held(e.w[1], e.k[1][1]);
+        let sag_z = -e.length / 8.0 * (d[4] - d[10]) + held(e.w[2], e.k[2][2]);
         members.push(MemberForces {
+            deflection: sag_y.hypot(sag_z),
             axial: largest(-f[0], f[6]),
             shear: f[1].hypot(f[2]).max(f[7].hypot(f[8])),
             moment: moment.into_iter().fold(0.0, f64::max),
@@ -414,6 +421,8 @@ mod tests {
         close(s.reactions[0].z, 6000.0);
         close(s.reactions[1].z, 6000.0);
         close(s.members[0].moment, 6000.0);
+        // wL⁴/384EI.
+        close(s.members[0].deflection, 2000.0 * 1296.0 / (384.0 * 2.0e7));
         // Without supports it is a mechanism.
         frame.supports.clear();
         assert!(solve(&frame).is_none());

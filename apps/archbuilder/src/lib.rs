@@ -466,6 +466,86 @@ fn register_settings(builder: &mut ProductBuilder) -> Result<()> {
     assist::register(builder)
 }
 
+/// The commands that take a file, each with the dialog that asks for it. A menu entry, a button or
+/// the bare command name opens the dialog; without one, or when it is cancelled, the history says
+/// how to type the path.
+#[must_use]
+pub fn path_dialogs() -> Vec<(&'static str, PathDialog)> {
+    let mut out = Vec::new();
+    let mut add = |command, dialog| out.push((command, dialog));
+    // File > Export > IFC asks for the file in a save dialog that starts with the document's name.
+    add(archbuilder_io::command::EXPORT_IFC, export_ifc_dialog());
+    add(archbuilder_io::import::IMPORT_IFC, import_ifc_dialog());
+    add(archbuilder_io::link::LINK_ADD, link_dialog());
+    add(archbuilder_io::issue::ISSUE_FROM_IDS, ids_dialog());
+    add(archbuilder_io::issue::ISSUE_FROM_COMPARE, compare_dialog());
+    add(archbuilder_io::cobie::EXPORT_COBIE, cobie_dialog());
+    add(archbuilder_io::gbxml::EXPORT_GBXML, gbxml_dialog());
+    add(
+        archbuilder_io::issue::EXPORT_BCF,
+        bcf_dialog(PathMode::Save),
+    );
+    add(
+        archbuilder_io::issue::IMPORT_BCF,
+        bcf_dialog(PathMode::Open),
+    );
+    add(archbuilder_io::command::EXPORT_MESH, export_mesh_dialog());
+    add(archbuilder_io::publish::PUBLISH_PDF, publish_pdf_dialog());
+    add(
+        archbuilder_io::publish::EXPORT_SVG,
+        PathDialog {
+            mode: PathMode::Save,
+            title: SVG_TITLE.message_id.into(),
+            filters: vec![PathFilter {
+                message_id: SVG_FILTER.message_id.into(),
+                extensions: vec!["svg".into()],
+            }],
+            default_name: Some("{document}.svg".into()),
+        },
+    );
+    add(
+        archbuilder_io::publish_dxf::PUBLISH_DXF,
+        publish_dxf_dialog(),
+    );
+    // The shortcut table goes to and comes from a small JSON file.
+    add(
+        archbuilder_io::command::EXPORT_SHORTCUTS,
+        shortcuts_dialog(PathMode::Save, SHORTCUTS_EXPORT_TITLE.message_id),
+    );
+    add(
+        archbuilder_io::command::IMPORT_SHORTCUTS,
+        shortcuts_dialog(PathMode::Open, SHORTCUTS_IMPORT_TITLE.message_id),
+    );
+    // The workbook of a schedule is saved where the person says.
+    add(
+        archbuilder_io::xlsx::SCHEDULE_EXPORT_XLSX,
+        PathDialog {
+            mode: PathMode::Save,
+            title: XLSX_TITLE.message_id.into(),
+            filters: vec![PathFilter {
+                message_id: XLSX_FILTER.message_id.into(),
+                extensions: vec!["xlsx".into()],
+            }],
+            default_name: Some("schedule.xlsx".into()),
+        },
+    );
+    // A template and the document standards come from are chosen in an open dialog.
+    add(
+        archbuilder_io::standards::NEW_FROM_TEMPLATE,
+        document_dialog(TEMPLATE_TITLE.message_id),
+    );
+    add(
+        archbuilder_io::standards::TRANSFER_STANDARDS,
+        document_dialog(TRANSFER_STANDARDS_TITLE.message_id),
+    );
+    // Architecture > Component and Manage > Load family ask for the file in an open dialog.
+    add(
+        archbuilder_commands::family_project::FAMILY_LOAD,
+        family_dialog(),
+    );
+    out
+}
+
 /// The first of the environment variables that is set, or `fallback`.
 #[must_use]
 pub fn env(names: &[&str], fallback: &str) -> String {
@@ -559,76 +639,9 @@ pub fn product_with(clock: Arc<dyn Clock>, owner: LockOwner, notices: Notices) -
     });
     shell::prefs::register_settings(&mut builder)?;
     register_settings(&mut builder)?;
-    // File > Export > IFC asks for the file in a save dialog that starts with the document's name.
-    builder.path_dialog(archbuilder_io::command::EXPORT_IFC, export_ifc_dialog());
-    builder.path_dialog(archbuilder_io::import::IMPORT_IFC, import_ifc_dialog());
-    builder.path_dialog(archbuilder_io::link::LINK_ADD, link_dialog());
-    builder.path_dialog(archbuilder_io::issue::ISSUE_FROM_IDS, ids_dialog());
-    builder.path_dialog(archbuilder_io::issue::ISSUE_FROM_COMPARE, compare_dialog());
-    builder.path_dialog(archbuilder_io::cobie::EXPORT_COBIE, cobie_dialog());
-    builder.path_dialog(archbuilder_io::gbxml::EXPORT_GBXML, gbxml_dialog());
-    builder.path_dialog(
-        archbuilder_io::issue::EXPORT_BCF,
-        bcf_dialog(PathMode::Save),
-    );
-    builder.path_dialog(
-        archbuilder_io::issue::IMPORT_BCF,
-        bcf_dialog(PathMode::Open),
-    );
-    builder.path_dialog(archbuilder_io::command::EXPORT_MESH, export_mesh_dialog());
-    builder.path_dialog(archbuilder_io::publish::PUBLISH_PDF, publish_pdf_dialog());
-    builder.path_dialog(
-        archbuilder_io::publish::EXPORT_SVG,
-        PathDialog {
-            mode: PathMode::Save,
-            title: SVG_TITLE.message_id.into(),
-            filters: vec![PathFilter {
-                message_id: SVG_FILTER.message_id.into(),
-                extensions: vec!["svg".into()],
-            }],
-            default_name: Some("{document}.svg".into()),
-        },
-    );
-    builder.path_dialog(
-        archbuilder_io::publish_dxf::PUBLISH_DXF,
-        publish_dxf_dialog(),
-    );
-    // The shortcut table goes to and comes from a small JSON file.
-    builder.path_dialog(
-        archbuilder_io::command::EXPORT_SHORTCUTS,
-        shortcuts_dialog(PathMode::Save, SHORTCUTS_EXPORT_TITLE.message_id),
-    );
-    builder.path_dialog(
-        archbuilder_io::command::IMPORT_SHORTCUTS,
-        shortcuts_dialog(PathMode::Open, SHORTCUTS_IMPORT_TITLE.message_id),
-    );
-    // The workbook of a schedule is saved where the person says.
-    builder.path_dialog(
-        archbuilder_io::xlsx::SCHEDULE_EXPORT_XLSX,
-        PathDialog {
-            mode: PathMode::Save,
-            title: XLSX_TITLE.message_id.into(),
-            filters: vec![PathFilter {
-                message_id: XLSX_FILTER.message_id.into(),
-                extensions: vec!["xlsx".into()],
-            }],
-            default_name: Some("schedule.xlsx".into()),
-        },
-    );
-    // A template and the document standards come from are chosen in an open dialog.
-    builder.path_dialog(
-        archbuilder_io::standards::NEW_FROM_TEMPLATE,
-        document_dialog(TEMPLATE_TITLE.message_id),
-    );
-    builder.path_dialog(
-        archbuilder_io::standards::TRANSFER_STANDARDS,
-        document_dialog(TRANSFER_STANDARDS_TITLE.message_id),
-    );
-    // Architecture > Component and Manage > Load family ask for the file in an open dialog.
-    builder.path_dialog(
-        archbuilder_commands::family_project::FAMILY_LOAD,
-        family_dialog(),
-    );
+    for (command, dialog) in path_dialogs() {
+        builder.path_dialog(command, dialog);
+    }
     builder.package_extension("archb");
     // A new document is created with its project in one step: the starting content is no undo
     // step, and the document saves like any other.
