@@ -16,7 +16,6 @@
 //!
 //! One bookmark per sheet is written through `WriteOptions::outline`.
 
-use std::io::Write;
 use std::path::Path;
 
 use arc_base::math::{Matrix3, Point2, Transform2};
@@ -1163,11 +1162,7 @@ fn publish_command(ctx: &mut Context<'_>, p: PublishParams) -> Result<PublishedP
     };
     ctx.txn()?
         .create(types::PUBLICATION, id, header, record.values())?;
-    let mut target = ctx.create_write(path)?;
-    target
-        .write_all(&published.bytes)
-        .and_then(|()| target.flush())
-        .map_err(|e| Error::new(arc_command::error::codes::PATH_IO).with_source(e))?;
+    archbuilder_commands::export_file::write(ctx, path, &published.bytes)?;
     Ok(PublishedPdf {
         file,
         bytes: u64::try_from(published.bytes.len()).unwrap_or(u64::MAX),

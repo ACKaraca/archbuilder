@@ -34,6 +34,7 @@ use arc_view::{
 use crate::cleanup::{Deps, Store, cached};
 use crate::element_type::{Function, Layers, TypeKind, type_of};
 use crate::insert::{Insert, Kind, Role};
+use crate::material::Library;
 use crate::phase::{Display, Phasing};
 use crate::types::{
     AREA, CEILING, COMPONENT, DOOR, ELEVATOR, FAMILY_INSERT, FLOOR, LEVEL, MODEL_VIEW, RAILING,
@@ -240,6 +241,8 @@ struct PlanSource<'a> {
     pass: Pass,
     /// The rooms of the storey, derived once for the whole pass.
     rooms: std::cell::OnceCell<Vec<crate::room::Entry>>,
+    /// The materials of the document, read once for the whole pass.
+    materials: std::cell::OnceCell<Arc<Library>>,
     /// The area scheme an area plan shows instead of rooms.
     scheme: Option<ObjectId>,
     /// The areas of that scheme on the storey, derived once.
@@ -249,6 +252,16 @@ struct PlanSource<'a> {
 }
 
 impl PlanSource<'_> {
+    /// The cut fill of a layer of `material`: the material's pattern, or the gray of its
+    /// function when there is no such material or it has no pattern.
+    fn layer_fill(&self, material: &str, function: Function, core: bool) -> CutFill {
+        self.materials
+            .get_or_init(|| Arc::new(Library::of(self.snapshot)))
+            .get(material)
+            .and_then(|m| m.cut_fill(self.scale))
+            .unwrap_or_else(|| fill_of(function, core))
+    }
+
     fn ids(&self) -> Vec<ObjectId> {
         let s = self.snapshot;
         let mut out: Vec<ObjectId> = Vec::new();
@@ -450,7 +463,10 @@ impl PlanSource<'_> {
             let (fill, join) = if detail == Detail::Coarse {
                 (fill_of(Function::Structure, true), join_key("wall"))
             } else {
-                (fill_of(function, core), join_key(material))
+                (
+                    self.layer_fill(material, function, core),
+                    join_key(material),
+                )
             };
             out = out.with_part(
                 Part::new(piece.key, Geometry::Solid(piece.solid))
@@ -485,7 +501,11 @@ impl PlanSource<'_> {
                     {
                         out = out.with_part(
                             Part::new(u32::try_from(k).unwrap_or(0), Geometry::Solid(solid))
-                                .with_fill(Some(fill_of(layer.function, core)))
+                                .with_fill(Some(self.layer_fill(
+                                    &layer.material,
+                                    layer.function,
+                                    core,
+                                )))
                                 .with_join(Some(join_key(&layer.material))),
                         );
                     }
@@ -577,7 +597,7 @@ impl PlanSource<'_> {
             if let Ok(solid) = derived.boundary.solid(top, layer.thickness) {
                 out = out.with_part(
                     Part::new(u32::try_from(k).unwrap_or(0), Geometry::Solid(solid))
-                        .with_fill(Some(fill_of(layer.function, core)))
+                        .with_fill(Some(self.layer_fill(&layer.material, layer.function, core)))
                         .with_join(Some(join_key(&layer.material))),
                 );
             }
@@ -1189,6 +1209,7 @@ fn deps(snapshot: &Snapshot, view: &Arc<Object>, pass: Pass) -> Deps {
             crate::types::FAMILY,
             crate::types::FAMILY_TYPE,
             crate::types::VARIABLE,
+            crate::types::MATERIAL,
         ],
     };
     for key in keys {
@@ -1341,6 +1362,7 @@ pub fn build(
         tone: 1.0,
         pass,
         rooms: std::cell::OnceCell::new(),
+        materials: std::cell::OnceCell::new(),
         scheme: crate::area::of_view(snapshot, view.id),
         areas: std::cell::OnceCell::new(),
         phased: BTreeMap::new(),
@@ -1415,6 +1437,7 @@ pub fn underlay(
         tone: 0.7,
         pass: Pass::Geometry,
         rooms: std::cell::OnceCell::new(),
+        materials: std::cell::OnceCell::new(),
         scheme: None,
         areas: std::cell::OnceCell::new(),
         phased: BTreeMap::new(),
@@ -1456,6 +1479,7 @@ struct VerticalSource<'a> {
     snapshot: &'a Snapshot,
     building: ObjectId,
     scale: f64,
+    materials: std::cell::OnceCell<Arc<Library>>,
     /// The elements the view's phase draws differently.
     phased: BTreeMap<ObjectId, Display>,
 }
@@ -1476,6 +1500,10 @@ impl VerticalSource<'_> {
             tone: 1.0,
             pass: Pass::Geometry,
             rooms: std::cell::OnceCell::new(),
+            materials: std::cell::OnceCell::from(Arc::clone(
+                self.materials
+                    .get_or_init(|| Arc::new(Library::of(self.snapshot))),
+            )),
             scheme: None,
             areas: std::cell::OnceCell::new(),
             phased: BTreeMap::new(),
@@ -1600,6 +1628,7 @@ pub fn build_vertical(
         snapshot,
         building,
         scale: settings.scale,
+        materials: std::cell::OnceCell::new(),
         phased: BTreeMap::new(),
     };
     source.phased = phased(snapshot, view, source.ids());
@@ -1815,6 +1844,7 @@ mod tests {
             tone: 1.0,
             pass: Pass::Geometry,
             rooms: std::cell::OnceCell::new(),
+            materials: std::cell::OnceCell::new(),
             scheme: None,
             areas: std::cell::OnceCell::new(),
             phased: BTreeMap::new(),

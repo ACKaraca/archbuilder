@@ -201,6 +201,14 @@ pub mod reasons {
         severity: Severity::Info,
         message_id: "ab-io-loss-issue-date-not-written",
     };
+    /// The color, hatch and physical, carbon and cost values given to a material: the file names
+    /// the material in its layer sets and holds nothing else of it.
+    pub const MATERIAL_DATA_NOT_WRITTEN: Reason = Reason {
+        code: "ab.io.ifc.material_data_not_written",
+        outcome: Outcome::Dropped,
+        severity: Severity::Info,
+        message_id: "ab-io-loss-material-data-not-written",
+    };
     /// A reference plane or work plane: a drawing aid with no IFC building element, left out.
     pub const DATUM_NOT_WRITTEN: Reason = Reason {
         code: "ab.io.ifc.datum_not_written",
@@ -359,6 +367,14 @@ pub mod reasons {
         outcome: Outcome::Approximated,
         severity: Severity::Warning,
         message_id: "ab-io-loss-import-no-geometry",
+    };
+
+    /// A wall cut by the slabs that meet it is imported whole; the model cuts it again.
+    pub const IMPORT_NOTCH_REGENERATED: Reason = Reason {
+        code: "ab.io.ifc.import_notch_regenerated",
+        outcome: Outcome::Approximated,
+        severity: Severity::Info,
+        message_id: "ab-io-loss-import-notch-regenerated",
     };
 
     /// A product whose body is not the shape its native kind has, kept as a foreign element.

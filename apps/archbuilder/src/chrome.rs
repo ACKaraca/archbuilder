@@ -44,6 +44,7 @@ pub const TYPED_WORDS: &[&str] = &[
     "edittype",
     "editfamily",
     "warnings",
+    "materials",
     "visibility",
     "plan",
     "3d",
@@ -1152,6 +1153,33 @@ pub fn command_tabs() -> Vec<CommandTab> {
                 ),
                 group(
                     Message {
+                        message_id: "ab-group-materials",
+                    },
+                    vec![
+                        icon_button(
+                            Message {
+                                message_id: "ab-panel-materials",
+                            },
+                            Some(Message {
+                                message_id: "ab-tool-materials-hint",
+                            }),
+                            "materials",
+                            "materials",
+                            ButtonSize::Large,
+                        ),
+                        icon_button(
+                            Message {
+                                message_id: "ab-materials-from-types",
+                            },
+                            None,
+                            archbuilder_commands::material::MATERIAL_CREATE_MISSING,
+                            "parameters",
+                            ButtonSize::Small,
+                        ),
+                    ],
+                ),
+                group(
+                    Message {
                         message_id: "ab-group-families",
                     },
                     vec![
@@ -1920,6 +1948,7 @@ pub fn icons() -> Vec<(String, String)> {
         "types",
         "settings",
         "warnings",
+        "materials",
         "shortcuts",
         "properties",
         "outliner",
