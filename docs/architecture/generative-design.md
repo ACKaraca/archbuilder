@@ -247,9 +247,10 @@ is sent.
 - Protected stairs, lobbies and stretcher-size elevators of tall buildings are not planned; a finding
   names them.
 - The structure is a preliminary scheme read from the walls (grid lines at sensible spans, columns out
-  of openings, sizes by rule of thumb, `structure.*` rule values); it is not calculated. Services are not
-  planned. There is no site plan sheet, and terrain and parking spaces are
-  not made; the number of parking spaces needed is reported.
+  of openings, sizes by rule of thumb, `structure.*` rule values); it is not calculated.
+- Services are a preliminary layout read from the rooms and sanitary objects (risers, radiators or
+  supply and exhaust air, devices, panels, circuits); nothing is sized, waste has no fall, what cannot be
+  reached is a finding, and there are no services plans yet.
 - Rooms inside the plan have no dimensions of their own.
 - Rule sets are partial. The report names what was checked and which values are unconfirmed.
 - The site part reads the walls that stand: one street side, parking in straight rows (accessible bays
