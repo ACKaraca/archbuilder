@@ -25,6 +25,8 @@ use crate::{crop, spatial, types, view_settings};
 const INK: Color = Color::new(1.0, 1.0, 1.0, 1.0);
 /// The height of a circuit number and of a size on paper, in millimeters.
 const TEXT: f64 = 1.8;
+/// The height of a room name on a services plan, in millimeters of paper.
+const ROOM_TEXT: f64 = 2.0;
 /// A vertical piece at least this long is a riser; a shorter one is a drop to a device.
 const RISER: f64 = 1.5;
 /// The bulge of a wire: its sagitta is a tenth of its chord, up to [`SAG`].
@@ -32,7 +34,7 @@ const WIRE_BULGE: f64 = 0.2;
 /// The largest sagitta of a wire on paper, in millimeters.
 const SAG: f64 = 5.0;
 /// Devices farther apart than this are not joined on the plan: each group has its home run.
-const LONG_WIRE: f64 = 10.0;
+const LONG_WIRE: f64 = 8.5;
 /// The sub-key of the first piece of a dashed line.
 const DASH_KEY: u32 = 1000;
 /// The most dashes of one line.
@@ -95,7 +97,10 @@ pub fn dash_pieces(line: &Curve2, pattern: &[f64], paper: f64) -> Vec<Curve2> {
     }
 }
 
-fn bent((points, closed): &Stroke, place: impl Fn([f64; 2]) -> [f64; 2]) -> Option<Curve2> {
+pub(super) fn bent(
+    (points, closed): &Stroke,
+    place: impl Fn([f64; 2]) -> [f64; 2],
+) -> Option<Curve2> {
     let vertices = points
         .iter()
         .map(|&[x, y, bulge]| {
@@ -352,6 +357,7 @@ fn through(area: &Area, a: [f64; 2], b: [f64; 2]) -> bool {
 struct Labels {
     taken: Vec<Area>,
     height: f64,
+    muted: bool,
     out: Vec<DatumText>,
 }
 
@@ -383,13 +389,14 @@ impl Labels {
             centered: true,
             right: false,
             rotation,
+            muted: self.muted,
         });
         true
     }
 }
 
 /// Where `run` rises or falls through much of a storey.
-fn risers(run: &crate::run::Run) -> Vec<[f64; 2]> {
+pub(super) fn risers(run: &crate::run::Run) -> Vec<[f64; 2]> {
     let mut out: Vec<([f64; 2], f64, f64)> = Vec::new();
     for w in run.path.windows(2) {
         let [a, b] = [w[0], w[1]];
@@ -461,7 +468,8 @@ pub fn service_labels(snapshot: &Snapshot, view: &Arc<Object>) -> Arc<Vec<DatumT
     let Some(electrical) = discipline(snapshot, view.id) else {
         return Arc::default();
     };
-    let deps = super::deps(snapshot, view, super::Pass::Geometry);
+    let mut deps = super::deps(snapshot, view, super::Pass::Geometry);
+    deps.extend(spatial::objects(snapshot, types::ROOM));
     cached(&LABELS, view.id, 0, deps, || {
         made_labels(snapshot, view, electrical)
     })
@@ -478,6 +486,7 @@ fn made_labels(snapshot: &Snapshot, view: &Object, electrical: bool) -> Vec<Datu
     let mut labels = Labels {
         taken: Vec::new(),
         height: TEXT * paper,
+        muted: false,
         out: Vec::new(),
     };
     let signs = Signs::of(snapshot, storey);
@@ -508,14 +517,29 @@ fn made_labels(snapshot: &Snapshot, view: &Object, electrical: bool) -> Vec<Datu
             });
         } else if !electrical {
             // Sanitary fixtures stand in the way of a size too.
-            let outline = crate::family::loaded::outline(snapshot, &component);
-            if let (Some(a), Some(b)) = (outline.first(), outline.get(2)) {
-                labels.taken.push([a[0], a[1], b[0], b[1]]);
-            }
+            labels.taken.extend(signs.bounds(snapshot, &component));
         }
     }
+    // The rooms first: every other text keeps clear of where it is written.
+    // The wiring is made once: the room names keep off it and the circuits are written by it.
+    let wired: Vec<Wired> = if electrical {
+        circuits_of(snapshot, storey)
+            .map(|circuit| {
+                let (nodes, board) = circuit_nodes(snapshot, &signs, &circuit, paper);
+                let made = wiring(&nodes, board, &signs, paper);
+                Wired {
+                    circuit,
+                    nodes,
+                    made,
+                }
+            })
+            .collect()
+    } else {
+        Vec::new()
+    };
+    room_names(snapshot, &signs, storey, (paper, &wired), &mut labels);
     if electrical {
-        circuit_labels(snapshot, &signs, storey, paper, &mut labels);
+        circuit_labels(snapshot, &signs, (storey, &wired), paper, &mut labels);
     } else {
         run_labels(snapshot, &signs, storey, paper, &mut labels);
     }
@@ -525,6 +549,101 @@ fn made_labels(snapshot: &Snapshot, view: &Object, electrical: bool) -> Vec<Datu
         .out
         .retain(|t| crop.is_none_or(|c| c.contains(t.at)) && !hidden.contains(&t.source));
     labels.out
+}
+
+/// The circuits fed from a board on `storey`.
+fn circuits_of(snapshot: &Snapshot, storey: ObjectId) -> impl Iterator<Item = Circuit> + '_ {
+    crate::circuit::all(snapshot).into_iter().filter(move |c| {
+        c.panel
+            .and_then(|p| spatial::get(snapshot, p))
+            .is_some_and(|p| p.header.owner == Some(storey))
+    })
+}
+
+/// A circuit of a storey with what is drawn for it.
+struct Wired {
+    circuit: Circuit,
+    nodes: Vec<Node>,
+    made: Wiring,
+}
+
+/// The lines of the services of `storey`, which a room name keeps off: the wires as their two
+/// halves, and the runs.
+fn service_lines(
+    snapshot: &Snapshot,
+    storey: ObjectId,
+    wired: &[Wired],
+) -> Vec<([f64; 2], [f64; 2])> {
+    let mut out = Vec::new();
+    for &(a, b, bulge) in wired.iter().flat_map(|w| &w.made.wires) {
+        // The top of the arc stands off the chord by half the chord times the bulge.
+        let mid = [
+            f64::midpoint(a[0], b[0]) + (b[1] - a[1]) * bulge / 2.0,
+            f64::midpoint(a[1], b[1]) - (b[0] - a[0]) * bulge / 2.0,
+        ];
+        out.extend([(a, mid), (mid, b)]);
+    }
+    for d in spatial::children(snapshot, types::RUN, storey)
+        .iter()
+        .filter_map(|o| crate::run::derived(snapshot, o))
+        .filter(|d| matches!(d.run.domain, Domain::Duct | Domain::Pipe))
+    {
+        out.extend(
+            d.run
+                .path
+                .windows(2)
+                .map(|w| ([w[0][0], w[0][1]], [w[1][0], w[1][1]])),
+        );
+    }
+    out
+}
+
+/// The name and number of each room, small and gray, at its point or as near as it is free; the
+/// number alone where the name does not fit.
+fn room_names(
+    snapshot: &Snapshot,
+    signs: &Signs,
+    storey: ObjectId,
+    (paper, wired): (f64, &[Wired]),
+    labels: &mut Labels,
+) {
+    let walls = wall_edges(signs);
+    let mut busy = walls.clone();
+    busy.extend(service_lines(snapshot, storey, wired));
+    (labels.height, labels.muted) = (ROOM_TEXT * paper, true);
+    for object in spatial::children(snapshot, types::ROOM, storey) {
+        let Some(room) = crate::room::Room::from_values(&object.values) else {
+            continue;
+        };
+        let full = match &room.number {
+            Some(n) => format!("{}  {n}", room.name),
+            None => room.name.clone(),
+        };
+        let [x, y] = room.point;
+        let h = ROOM_TEXT * paper;
+        let places = [
+            (0.0, 0.0),
+            (0.0, 2.0),
+            (0.0, -2.0),
+            (0.0, 4.0),
+            (0.0, -4.0),
+            (4.0, 0.0),
+            (-4.0, 0.0),
+            (4.0, 3.0),
+            (-4.0, -3.0),
+            (0.0, 6.5),
+            (0.0, -6.5),
+        ]
+        .map(|(dx, dy)| ([x + dx * h, y + dy * h], 0.0));
+        let short = room.number.as_deref().unwrap_or(&room.name);
+        // Clear of the lines of the services where there is such a place; a whole name over a
+        // line says more than a number beside it.
+        let _placed = labels.put(object.id, &full, &places, &busy)
+            || labels.put(object.id, &full, &places, &walls)
+            || labels.put(object.id, short, &places, &busy)
+            || labels.put(object.id, short, &places, &walls);
+    }
+    (labels.height, labels.muted) = (TEXT * paper, false);
 }
 
 /// The sides of the walls' outlines.
@@ -540,7 +659,7 @@ fn wall_edges(signs: &Signs) -> Vec<([f64; 2], [f64; 2])> {
 fn circuit_labels(
     snapshot: &Snapshot,
     signs: &Signs,
-    storey: ObjectId,
+    (storey, wired): (ObjectId, &[Wired]),
     paper: f64,
     labels: &mut Labels,
 ) {
@@ -559,44 +678,62 @@ fn circuit_labels(
             .map(|p| (place.point([p[0] * paper, p[1] * paper]), 0.0));
         labels.put(*id, name, &places, &[]);
     }
+    let walls = wall_edges(signs);
     // The home runs first: a plan is read from them.
-    for circuit in crate::circuit::all(snapshot) {
+    for Wired {
+        circuit,
+        nodes,
+        made,
+    } in wired
+    {
         let Some(name) = circuit.panel.and_then(|p| boards.get(&p)) else {
             continue;
         };
-        let (mut nodes, board) = circuit_nodes(snapshot, signs, &circuit, paper);
-        // Only the circuits of this storey's boards are drawn here.
-        if circuit
-            .panel
-            .and_then(|p| spatial::get(snapshot, p))
-            .is_none_or(|p| p.header.owner != Some(storey))
-        {
-            continue;
-        }
-        for (_, at) in wiring(&nodes, board, signs, paper).homes {
+        for &(_, at) in &made.homes {
             let text = format!("{name}/{}", circuit.slot);
             let step = 2.2 * paper;
             let places: Vec<_> = [0.0, 1.0, -1.0, 2.0, -2.0]
                 .iter()
                 .map(|k| ([at[0], at[1] + k * step], 0.0))
                 .collect();
-            labels.put(circuit.id, &text, &places, &[]);
+            // Off the walls where there is room for it.
+            let _placed = labels.put(circuit.id, &text, &places, &walls)
+                || labels.put(circuit.id, &text, &places, &[]);
         }
-        numbered.extend(nodes.drain(..).map(|n| (circuit.id, circuit.slot, n)));
+        numbered.extend(nodes.iter().map(|n| (circuit.id, circuit.slot, *n)));
     }
-    let walls = wall_edges(signs);
     for (id, slot, node) in numbered {
         let (gap, up) = (node.r + 1.2 * paper, node.r + 0.6 * paper);
         let [x, y] = node.at;
-        let places = [
-            [x + gap, y - up],
-            [x - gap, y - up],
-            [x + gap, y + up],
-            [x - gap, y + up],
-            [x, y - up - 1.0 * paper],
-            [x, y + up + 1.0 * paper],
-        ]
-        .map(|p| (p, 0.0));
+        // A device on a wall is numbered on the room side of it.
+        let places = match node.into {
+            Some([nx, ny]) => {
+                let out = node.r + 1.3 * paper;
+                [
+                    (gap, 0.6 * paper),
+                    (-gap, 0.6 * paper),
+                    (0.0, out),
+                    (gap, out),
+                    (-gap, out),
+                    (0.0, out + 2.0 * paper),
+                ]
+                .map(|(along, off)| [x + ny * along + nx * off, y - nx * along + ny * off])
+            }
+            None => [
+                [x + gap, y - up],
+                [x - gap, y - up],
+                [x + gap, y + up],
+                [x - gap, y + up],
+                [x, y - up - 1.0 * paper],
+                [x, y + up + 1.0 * paper],
+            ],
+        };
+        // A text within a wall touches none of its sides.
+        let places: Vec<_> = places
+            .into_iter()
+            .filter(|p| !signs.walls().iter().any(|w| super::inside(w, *p)))
+            .map(|p| (p, 0.0))
+            .collect();
         labels.put(id, &slot.to_string(), &places, &walls);
     }
 }
@@ -682,7 +819,7 @@ fn run_labels(
 }
 
 /// Whether `view` is an electrical (`true`) or a mechanical (`false`) plan.
-fn discipline(snapshot: &Snapshot, view: ObjectId) -> Option<bool> {
+pub(super) fn discipline(snapshot: &Snapshot, view: ObjectId) -> Option<bool> {
     match view_settings::of_view(snapshot, view, DISCIPLINE_VIEW)?.as_str() {
         "electrical" => Some(true),
         "mechanical" => Some(false),
@@ -747,16 +884,7 @@ impl PlanSource<'_> {
                 .map(|o| o.id),
         );
         // The home runs of the panels of this storey.
-        out.extend(
-            crate::circuit::all(s)
-                .into_iter()
-                .filter(|c| {
-                    c.panel
-                        .and_then(|p| spatial::get(s, p))
-                        .is_some_and(|p| p.header.owner == Some(self.storey))
-                })
-                .map(|c| c.id),
-        );
+        out.extend(circuits_of(s, self.storey).map(|c| c.id));
     }
 
     /// A circuit: arcs from device to device and the home run toward its board.

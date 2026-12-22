@@ -1,5 +1,6 @@
 //! The drawing set of a plan: dimensions, tags, sections, elevations, schedules and sheets.
 
+use archbuilder_model::annotation::DIMENSION_UNITS;
 use serde_json::{Value, json};
 
 use crate::brief::{RoofKind, Shape};
@@ -146,7 +147,27 @@ pub fn steps(plan: &Plan, built: &[Step], target: &Target) -> Vec<Step> {
             out.push(schedule_step(text, None, |_| true));
         }
     }
+    plain_dimensions(&mut out);
     out
+}
+
+/// Every view that gets dimensions writes them without their unit, which its sheet names.
+pub(crate) fn plain_dimensions(out: &mut Vec<Step>) {
+    let mut views: Vec<Value> = Vec::new();
+    for step in out.iter().filter(|s| s.command.ends_with("dimension")) {
+        if let Some(view) = step.params.get("view")
+            && !views.contains(view)
+        {
+            views.push(view.clone());
+        }
+    }
+    out.extend(views.into_iter().map(|view| {
+        Step::new(
+            "archbuilder.view.set_setting",
+            json!({"view": view, "key": DIMENSION_UNITS, "value": "hidden"}),
+        )
+        .optional()
+    }));
 }
 
 /// Two chains outside every side of the building: openings and walls, and the whole length.
@@ -568,6 +589,11 @@ fn roof_plan(out: &mut Vec<Step>, plan: &Plan, b: usize, building: &BuildingPlan
                 t(
                     "Roof slope 25°, gables at the ends",
                     "Çatı eğimi 25°, uçlarda kalkan duvar",
+                )
+            } else if plan.brief.borders() > 0 {
+                t(
+                    "Roof slope 25°, gable walls at the neighbors",
+                    "Çatı eğimi 25°, komşu sınırında kalkan duvar",
                 )
             } else {
                 t("Roof slope 25° on all sides", "Çatı eğimi dört yönde 25°")

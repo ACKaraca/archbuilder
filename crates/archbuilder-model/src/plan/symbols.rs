@@ -2,6 +2,7 @@
 //! paper at every scale, and one that belongs to a wall stands on its face, turned into the room.
 //! What is drawn at its true size (radiators, air terminals) only gets the lines that tell it apart.
 
+use std::cell::RefCell;
 use std::collections::BTreeMap;
 
 use arc_base::ObjectId;
@@ -292,6 +293,28 @@ pub struct Signs {
     types: BTreeMap<ObjectId, Sign>,
     /// The outline of each wall of the storey.
     walls: Vec<Vec<[f64; 2]>>,
+    /// The box of each family type placed as it is (and mirrored): a family is evaluated once
+    /// for all its devices.
+    boxes: RefCell<BTreeMap<(ObjectId, bool), Option<LocalBox>>>,
+}
+
+/// The least and most x and y of a device about its origin, in its own directions.
+type LocalBox = ([f64; 2], [f64; 2]);
+
+fn local_box(snapshot: &Snapshot, component: &Component) -> Option<LocalBox> {
+    let placed = loaded::place(snapshot, component).ok()?;
+    let (sin, cos) = component.rotation.sin_cos();
+    let [ox, oy] = component.origin;
+    let (mut lo, mut hi) = ([f64::INFINITY; 2], [f64::NEG_INFINITY; 2]);
+    for v in placed.solids.iter().flat_map(|s| s.solid.vertices()) {
+        let (x, y) = (v.x - ox, v.y - oy);
+        let local = [x * cos + y * sin, y * cos - x * sin];
+        for i in 0..2 {
+            lo[i] = lo[i].min(local[i]);
+            hi[i] = hi[i].max(local[i]);
+        }
+    }
+    lo[0].is_finite().then_some((lo, hi))
 }
 
 fn nearest(p: [f64; 2], a: [f64; 2], b: [f64; 2]) -> ([f64; 2], f64) {
@@ -334,7 +357,53 @@ impl Signs {
             .filter_map(|w| Wall::of(snapshot, w))
             .map(|w| w.plain_outline())
             .collect();
-        Self { types, walls }
+        Self {
+            types,
+            walls,
+            boxes: RefCell::default(),
+        }
+    }
+
+    /// The box of a component in its own directions, kept for the types placed as they are.
+    fn local_box(&self, snapshot: &Snapshot, component: &Component) -> Option<LocalBox> {
+        if !component.values.is_empty() {
+            return local_box(snapshot, component);
+        }
+        *self
+            .boxes
+            .borrow_mut()
+            .entry((component.family_type, component.mirror))
+            .or_insert_with(|| local_box(snapshot, component))
+    }
+
+    /// The box of a component on the plan.
+    pub(super) fn bounds(&self, snapshot: &Snapshot, component: &Component) -> Option<[f64; 4]> {
+        let (lo, hi) = self.local_box(snapshot, component)?;
+        let (sin, cos) = component.rotation.sin_cos();
+        let [ox, oy] = component.origin;
+        let corners = [
+            [lo[0], lo[1]],
+            [hi[0], lo[1]],
+            [hi[0], hi[1]],
+            [lo[0], hi[1]],
+        ]
+        .map(|[x, y]| [ox + x * cos - y * sin, oy + x * sin + y * cos]);
+        Some(corners.iter().fold(
+            [
+                f64::INFINITY,
+                f64::INFINITY,
+                f64::NEG_INFINITY,
+                f64::NEG_INFINITY,
+            ],
+            |b, p| {
+                [
+                    b[0].min(p[0]),
+                    b[1].min(p[1]),
+                    b[2].max(p[0]),
+                    b[3].max(p[1]),
+                ]
+            },
+        ))
     }
 
     /// The walls' outlines.
@@ -371,22 +440,13 @@ impl Signs {
     #[must_use]
     pub fn place(&self, snapshot: &Snapshot, component: &Component) -> Option<Place> {
         let sign = *self.types.get(&component.family_type)?;
-        let placed = loaded::place(snapshot, component).ok()?;
-        // The box of the device in its own directions.
         let (sin, cos) = component.rotation.sin_cos();
-        let (mut lo, mut hi) = ([f64::INFINITY; 2], [f64::NEG_INFINITY; 2]);
-        for v in placed.solids.iter().flat_map(|s| s.solid.vertices()) {
-            let local = [v.x * cos + v.y * sin, v.y * cos - v.x * sin];
-            for i in 0..2 {
-                lo[i] = lo[i].min(local[i]);
-                hi[i] = hi[i].max(local[i]);
-            }
-        }
-        if !lo[0].is_finite() {
-            return None;
-        }
+        let (lo, hi) = self.local_box(snapshot, component)?;
         let mid = [(lo[0] + hi[0]) / 2.0, (lo[1] + hi[1]) / 2.0];
-        let mid = [mid[0] * cos - mid[1] * sin, mid[0] * sin + mid[1] * cos];
+        let mid = [
+            component.origin[0] + mid[0] * cos - mid[1] * sin,
+            component.origin[1] + mid[0] * sin + mid[1] * cos,
+        ];
         let half = [(hi[0] - lo[0]) / 2.0, (hi[1] - lo[1]) / 2.0];
         let face = sign
             .on_wall()

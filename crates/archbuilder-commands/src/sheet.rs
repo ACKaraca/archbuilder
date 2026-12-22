@@ -347,12 +347,13 @@ pub struct RemoveView {
 pub struct PlaceItem {
     /// The sheet.
     pub sheet: IdParam,
-    /// `schedule`, `north_arrow`, `scale_bar` or `single_line`.
+    /// `schedule`, `north_arrow`, `scale_bar`, `single_line` or `legend`.
     pub kind: String,
     /// The schedule a `schedule` item shows.
     #[serde(default)]
     pub schedule: Option<IdParam>,
-    /// The viewport, on the same sheet, whose scale a `scale_bar` measures.
+    /// The viewport, on the same sheet, whose scale a `scale_bar` measures; any one of the sheet
+    /// for a `legend`, which finds its own place without `x` and `y`.
     #[serde(default)]
     pub viewport: Option<IdParam>,
     /// The x in millimeters: the left of a schedule, else the center of the symbol (the sheet's
@@ -581,18 +582,29 @@ fn place_item(ctx: &mut Context<'_>, p: PlaceItem) -> Result<ItemPlaced> {
         _ => None,
     };
     let viewport = match (kind, p.viewport) {
-        (ItemKind::ScaleBar, Some(v)) => Some(expect(ctx.snapshot(), v.0, SHEET_VIEWPORT)?.id),
-        (ItemKind::ScaleBar, None) => return Err(Error::new(codes::VALUE_INVALID)),
+        (ItemKind::ScaleBar | ItemKind::Legend, Some(v)) => {
+            Some(expect(ctx.snapshot(), v.0, SHEET_VIEWPORT)?.id)
+        }
+        (ItemKind::ScaleBar | ItemKind::Legend, None) => {
+            return Err(Error::new(codes::VALUE_INVALID));
+        }
         _ => None,
     };
     let size = p.size.unwrap_or(0.0);
     if !size.is_finite() || size < 0.0 {
         return Err(Error::new(codes::VALUE_INVALID));
     }
+    // A legend finds its own place beside its drawing.
+    let at = match (kind, viewport) {
+        (ItemKind::Legend, Some(v)) if p.x.is_none() || p.y.is_none() => {
+            sheet_layout::legend_place(ctx.snapshot(), p.sheet.0, &paper, v)
+        }
+        _ => (paper.width / 2.0, paper.height / 2.0),
+    };
     let item = Item {
         kind,
-        x: p.x.unwrap_or(paper.width / 2.0),
-        y: p.y.unwrap_or(paper.height / 2.0),
+        x: p.x.unwrap_or(at.0),
+        y: p.y.unwrap_or(at.1),
         schedule,
         viewport,
         size,

@@ -7,6 +7,7 @@ use archbuilder_model::wall::Wall;
 use archbuilder_model::{elevator, insert, network, opening, phase, room, spatial, stair, types};
 
 use super::Scene;
+use crate::outside;
 use crate::plan::Use;
 
 /// A point in the turned frame, in meters.
@@ -340,7 +341,8 @@ pub(super) fn blocks(scene: &Scene<'_>) -> Vec<Block> {
 fn block(scene: &Scene<'_>, id: ObjectId) -> Option<Block> {
     let s = scene.snapshot;
     let storeys = spatial::storeys(s, id);
-    let standing = |o: ObjectId| !phase::is_demolished(s, o);
+    let beside = outside::parts(s);
+    let standing = |o: ObjectId| !phase::is_demolished(s, o) && !beside.contains(&o);
     let walls: Vec<Vec<(ObjectId, Wall)>> = storeys
         .iter()
         .map(|storey| {

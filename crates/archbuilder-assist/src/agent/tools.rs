@@ -242,7 +242,9 @@ pub fn all() -> Vec<Tool> {
              nothing else. Another `seed` gives another plan. A second call replaces everything \
              done in this run before. When the request names the rooms of an office, school, \
              clinic, public building, hotel or student residence, list them in `rooms`; when it \
-             gives the whole list, set `only_these_rooms`. Answers with the completed brief, the \
+             gives the whole list, set `only_these_rooms`. The plot in `site` is a limit: what is \
+             left open is chosen so that it fits, and what cannot fit is refused with changes to \
+             the brief that do fit; call again with one of them and tell the user. Answers with the completed brief, the \
              figures, the rooms with their areas and the findings of the rule set.",
         ),
         tool::<CompleteProject>(
@@ -570,6 +572,7 @@ impl Toolbox<'_> {
             self.registry,
             &self.session,
             &brief,
+            true,
             &self.cancel,
             None,
         );
