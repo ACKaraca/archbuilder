@@ -37,9 +37,9 @@ use crate::insert::{Insert, Kind, Role};
 use crate::material::Library;
 use crate::phase::{Display, Phasing};
 use crate::types::{
-    AREA, CEILING, COMPONENT, DOOR, ELEVATOR, FAMILY_INSERT, FLOOR, LEVEL, MODEL_VIEW, RAILING,
-    RAMP, ROOF, ROOF_EXTRUSION, ROOM, SEPARATION, PAD, PROPERTY_LINE, TERRAIN, SHAFT, STAIR, STOREY, VERTICAL_OPENING, WALL,
-    WALL_OPENING, WINDOW,
+    AREA, CEILING, COMPONENT, DOOR, ELEVATOR, FAMILY_INSERT, FLOOR, LEVEL, MODEL_VIEW, PAD,
+    PROPERTY_LINE, RAILING, RAMP, ROOF, ROOF_EXTRUSION, ROOM, SEPARATION, SHAFT, STAIR, STOREY,
+    TERRAIN, VERTICAL_OPENING, WALL, WALL_OPENING, WINDOW,
 };
 use crate::view::{Category, Detail, PlanView};
 use crate::wall::Wall;
@@ -1102,11 +1102,8 @@ impl PlanSource<'_> {
             }
             PAD => line(&mut out, &corners, true, 0.7, 0.25),
             _ => {
-                let (long, dot, gap) = (
-                    0.008 * self.scale,
-                    0.001 * self.scale,
-                    0.0015 * self.scale,
-                );
+                let (long, dot, gap) =
+                    (0.008 * self.scale, 0.001 * self.scale, 0.0015 * self.scale);
                 let mut left = MAX_SITE_LINES;
                 for w in corners.windows(2) {
                     let (a, b) = (w[0], w[1]);

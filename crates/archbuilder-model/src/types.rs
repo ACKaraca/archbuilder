@@ -3306,8 +3306,7 @@ fn terrain_fields() -> Vec<FieldDecl> {
         name_field("identity"),
         point_list("points", &["x", "y", "z"], MAX_POINTS),
         length_field("depth", Some(real(DEPTH_RANGE))).with_default(length(DEFAULT_DEPTH)),
-        length_field("interval", Some(real(INTERVAL_RANGE)))
-            .with_default(length(DEFAULT_INTERVAL)),
+        length_field("interval", Some(real(INTERVAL_RANGE))).with_default(length(DEFAULT_INTERVAL)),
         text_field("material", NAME_BYTES),
         pinned_field(0),
     ]

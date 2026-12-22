@@ -50,7 +50,10 @@ fn a_pad_cuts_and_fills_the_analytic_volume() {
     let report = env.run("archbuilder.site.earthwork", json!({})).unwrap();
     // Above 1 m between x = 10 and 15: a wedge of 0.1 * 5^2 / 2 per meter of width.
     for key in ["cut", "fill"] {
-        assert!((report.value[key].as_f64().unwrap() - 12.5).abs() < 1e-6, "{key}");
+        assert!(
+            (report.value[key].as_f64().unwrap() - 12.5).abs() < 1e-6,
+            "{key}"
+        );
     }
     assert!((report.value["pads"][0]["area"].as_f64().unwrap() - 100.0).abs() < 1e-6);
     // Equal cut and fill leave the volume of the solid as it was.
@@ -104,7 +107,12 @@ fn the_site_is_drawn_in_the_lowest_plan_and_edited_copied_and_undone() {
     let view = spatial::children(&s, PLAN_VIEW, storey)[0].clone();
     let built = plan::build(&s, &view, &Filter::default(), &Cancel::new()).unwrap();
     assert!(!built.geometry.primitives_of(terrain).is_empty());
-    assert!(!built.geometry.primitives_of(id(&line.value["element"])).is_empty());
+    assert!(
+        !built
+            .geometry
+            .primitives_of(id(&line.value["element"]))
+            .is_empty()
+    );
 
     let before = env.dump();
     env.run(
@@ -153,7 +161,11 @@ fn bad_input_changes_nothing() {
             "ab.cmd.value_invalid",
         ),
     ] {
-        assert_eq!(env.run(command, params).unwrap_err().code(), code, "{command}");
+        assert_eq!(
+            env.run(command, params).unwrap_err().code(),
+            code,
+            "{command}"
+        );
         assert_eq!(env.dump(), before);
     }
     assert!(spatial::objects(&env.snapshot(), PAD).is_empty());
@@ -185,7 +197,10 @@ fn a_point_file_makes_a_terrain_and_names_its_bad_line() {
     let made = run(&good).unwrap();
     let s = env.snapshot();
     let terrain = spatial::get(&s, id(&made.value["element"])).unwrap();
-    assert_eq!(Terrain::from_values(&terrain.values).unwrap().points.len(), 4);
+    assert_eq!(
+        Terrain::from_values(&terrain.values).unwrap().points.len(),
+        4
+    );
     let error = run(&bad).unwrap_err();
     assert_eq!(error.code(), "ab.cmd.point_file");
     std::fs::remove_dir_all(&dir).unwrap();

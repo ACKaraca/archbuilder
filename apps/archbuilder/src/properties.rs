@@ -3917,7 +3917,8 @@ fn shown(
                     let (mut cut, mut fill) = (0.0, 0.0);
                     for terrain in spatial::objects(snapshot, types::TERRAIN) {
                         if let Ok(graded) = topo::graded(snapshot, &terrain) {
-                            for (_, work) in graded.earthwork.iter().filter(|(p, _)| *p == object.id)
+                            for (_, work) in
+                                graded.earthwork.iter().filter(|(p, _)| *p == object.id)
                             {
                                 cut += work.cut;
                                 fill += work.fill;

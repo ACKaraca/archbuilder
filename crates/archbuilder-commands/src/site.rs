@@ -217,9 +217,9 @@ fn next_name(ctx: &Context<'_>, key: &str) -> String {
     (used.len() + 1..)
         .map(|n| defaults::site(&language, key, n))
         .find(|name| {
-            !used.iter().any(|o| {
-                types::text(&o.values, 0).is_some_and(|other| names::same(other, name))
-            })
+            !used
+                .iter()
+                .any(|o| types::text(&o.values, 0).is_some_and(|other| names::same(other, name)))
         })
         .unwrap_or_default()
 }
@@ -368,7 +368,9 @@ fn checked_corners(points: &[[f64; 2]], least: usize) -> Result<()> {
     if !(least..=MAX_CORNERS).contains(&points.len())
         || !points.iter().flatten().all(|v| v.is_finite())
     {
-        return Err(Error::new(archbuilder_model::error::codes::BOUNDARY_INVALID));
+        return Err(Error::new(
+            archbuilder_model::error::codes::BOUNDARY_INVALID,
+        ));
     }
     Ok(())
 }
@@ -507,7 +509,12 @@ fn moved_values(
     let (at, list) = match key {
         TERRAIN => (
             types::terrain::POINTS,
-            topo::list(&Terrain::from_values(values).ok_or_else(bad)?.moved(xf).points),
+            topo::list(
+                &Terrain::from_values(values)
+                    .ok_or_else(bad)?
+                    .moved(xf)
+                    .points,
+            ),
         ),
         PAD => (
             types::pad::BOUNDARY,
