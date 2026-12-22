@@ -13,6 +13,8 @@ pub mod services;
 pub mod site;
 pub mod structure;
 
+pub(crate) use structure::BEARING;
+
 use arc_base::{ObjectId, Result};
 use arc_doc::Snapshot;
 use schemars::JsonSchema;

@@ -13,7 +13,7 @@ use serde::Deserialize;
 use serde_json::{Map, Value, json};
 
 use super::layout::{
-    Edge, Layout, P, Region, Side, axis, bounds, dot, inside, local, plus, sub, world,
+    Edge, Layout, P, Region, Side, axis, bounds, dot, inside, length, local, plus, sub, unit, world,
 };
 use super::uses;
 use crate::agent::Answer;
@@ -27,6 +27,8 @@ use crate::provider::Tool;
 const NEAR: f64 = 0.1;
 /// How far a piece may reach over the edge of its room.
 const SLACK: f64 = 0.03;
+/// A device with its middle this near to a wall hangs on it.
+const ON_WALL: f64 = 0.3;
 
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
@@ -369,7 +371,7 @@ impl Toolbox<'_> {
     }
 
     /// Takes the furniture of a region away. Gives the number of pieces.
-    fn empty(&mut self, region: &Region, before: &Contents) -> Result<usize, String> {
+    pub(super) fn empty(&mut self, region: &Region, before: &Contents) -> Result<usize, String> {
         let snapshot = self.workspace.snapshot();
         let Some(room) = &region.room else {
             return Ok(0);
@@ -389,6 +391,114 @@ impl Toolbox<'_> {
         let count = pieces.len();
         self.erase(pieces)?;
         Ok(count)
+    }
+
+    /// The outlines of what is no furniture on a storey: lights, sockets, radiators.
+    pub(super) fn outlines(&self, storey: ObjectId) -> Vec<Vec<P>> {
+        let snapshot = self.workspace.snapshot();
+        spatial::children(&snapshot, types::COMPONENT, storey)
+            .iter()
+            .filter_map(|o| Component::of(o))
+            .filter(|c| !is_furniture(&snapshot, c))
+            .map(|c| footprint(&snapshot, &c))
+            .collect()
+    }
+
+    /// Hangs the sockets, switches and boards whose wall is gone, or has a new door there, on
+    /// the nearest free wall of `room`. They keep their circuits.
+    pub(super) fn rehang_devices(
+        &mut self,
+        storey: ObjectId,
+        room: ObjectId,
+        before: &Contents,
+    ) -> Result<Vec<String>, String> {
+        let snapshot = self.workspace.snapshot();
+        let layout = self.layout(storey);
+        let region = &layout.regions[layout.of_room(room)?];
+        let mut taken: Vec<P> = Vec::new();
+        let mut moved = 0;
+        for (id, old) in &before.pieces {
+            if *old != room && spatial::get(&snapshot, *old).is_some() {
+                continue;
+            }
+            let device = spatial::get(&snapshot, *id)
+                .and_then(|o| Component::of(&o))
+                .filter(|c| !is_furniture(&snapshot, c));
+            let (Some(device), Some(shape)) = (device, before.shapes.get(old)) else {
+                continue;
+            };
+            let (low, high) = bounds(&footprint(&snapshot, &device));
+            let middle = [(low[0] + high[0]) / 2.0, (low[1] + high[1]) / 2.0];
+            let half = (high[0] - low[0]).max(high[1] - low[1]) / 2.0;
+            // The nearest place on a side from `a` to `b`, its distance and the way outward.
+            let nearest = |a: P, b: P, margin: f64| -> Option<(f64, P, P)> {
+                let (d, long) = (unit(sub(b, a))?, length(sub(b, a)));
+                (long >= 2.0 * margin).then(|| {
+                    let t = dot(sub(middle, a), d).clamp(margin, long - margin);
+                    let p = plus(a, d, t);
+                    (length(sub(middle, p)), p, [d[1], -d[0]])
+                })
+            };
+            let by_distance = |x: &(f64, P, P), y: &(f64, P, P)| x.0.total_cmp(&y.0);
+            let side = |shape: &[P]| {
+                let ends = shape.iter().zip(shape.iter().cycle().skip(1));
+                ends.filter_map(|(a, b)| nearest(*a, *b, 0.0))
+                    .min_by(by_distance)
+            };
+            let (Some(was), Some(is)) = (side(shape), side(&region.polygon)) else {
+                continue;
+            };
+            // What hangs on no wall is a light.
+            if was.0 > half.max(ON_WALL) {
+                continue;
+            }
+            let hidden = layout.hosted.iter().any(|h| {
+                !before.doors.contains(&h.id)
+                    && h.kind == "door"
+                    && length(sub(h.at, middle)) < h.item.width / 2.0 + half
+            });
+            if is.0 < was.0 + 0.05 && !hidden {
+                continue;
+            }
+            let margin = half + 0.1;
+            let mut free: Vec<(f64, P, P)> = Vec::new();
+            for edge in &region.edges {
+                let d = edge.direction();
+                let mut spans: Vec<(f64, f64)> = vec![(0.0, edge.length())];
+                for h in layout.hosted.iter().filter(|h| h.wall == edge.wall) {
+                    let at = dot(sub(h.at, edge.a), d);
+                    let cut = (at - h.item.width / 2.0, at + h.item.width / 2.0);
+                    spans = spans
+                        .into_iter()
+                        .flat_map(|(a, b)| [(a, b.min(cut.0)), (a.max(cut.1), b)])
+                        .filter(|(a, b)| b > a)
+                        .collect();
+                }
+                free.extend(spans.iter().filter_map(|(a, b)| {
+                    nearest(plus(edge.a, d, *a), plus(edge.a, d, *b), margin)
+                }));
+            }
+            let to = free
+                .into_iter()
+                .filter(|(_, p, _)| taken.iter().all(|t| length(sub(*t, *p)) > margin))
+                .min_by(by_distance);
+            let Some((_, at, out)) = to else { continue };
+            taken.push(at);
+            let turn = out[1].atan2(out[0]) - was.2[1].atan2(was.2[0]);
+            if turn.abs() > 1e-6 {
+                self.act(
+                    "archbuilder.modify.rotate",
+                    json!({ "objects": [id.to_string()], "base": middle, "angle": turn }),
+                )?;
+            }
+            self.shift(&[*id], sub(plus(at, out, -was.0), middle))?;
+            moved += 1;
+        }
+        Ok(if moved > 0 {
+            vec![format!("{moved} devices hang on another wall now")]
+        } else {
+            Vec::new()
+        })
     }
 
     /// Furnishes a room by `use_`, or by its name.

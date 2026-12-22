@@ -27,7 +27,7 @@ const SLIM: f64 = 0.25;
 /// How far from its crossing a column may move along a grid line.
 const MOVE: f64 = 3.5;
 /// Interior walls at least this thick carry floors in a wall-bearing house.
-const BEARING: f64 = 0.15;
+pub(crate) const BEARING: f64 = 0.15;
 
 /// The commands of this part.
 ///

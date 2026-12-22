@@ -18,6 +18,7 @@ use super::Answer;
 use super::texts;
 use super::tools::{Toolbox, problems};
 use crate::Rules;
+use crate::plan::Use;
 use crate::provider::Tool;
 
 pub(super) mod ask;
@@ -31,6 +32,7 @@ mod outline;
 mod plan;
 mod roof;
 mod rooms;
+mod shops;
 mod slide;
 mod stairs;
 mod storeys;
@@ -47,6 +49,7 @@ pub(super) fn tools() -> Vec<Tool> {
     [
         plan::tools(),
         rooms::tools(),
+        shops::tools(),
         walls::tools(),
         openings::tools(),
         storeys::tools(),
@@ -110,12 +113,26 @@ fn shut(snapshot: &Snapshot, storeys: &BTreeSet<ObjectId>) -> BTreeMap<ObjectId,
             if let Some(room) = &region.room
                 && layout.regions.len() > 1
                 && !layout.joined(at)
+                && !entrance(&layout, at, &room.name)
             {
                 out.insert(room.id, room.label.clone());
             }
         }
     }
     out
+}
+
+/// Whether a room is one people enter from outside, and has a door for it.
+fn entrance(layout: &Layout, at: usize, name: &str) -> bool {
+    let way_in = matches!(
+        uses::of_name(name),
+        Some(Use::Stair | Use::Hall | Use::Corridor | Use::Lobby | Use::Shop)
+    );
+    way_in
+        && layout.hosted.iter().any(|h| {
+            let site = openings::site(layout, h);
+            h.kind == "door" && site.facade.is_some() && site.rooms.contains(&at)
+        })
 }
 
 /// The enclosed rooms of the document by identifier.
@@ -153,6 +170,7 @@ impl Toolbox<'_> {
             "split_room" => self.split_room(input),
             "merge_rooms" => self.merge_rooms(input),
             "change_room" => self.change_room(input),
+            "convert_to_shops" => self.convert_to_shops(input),
             "connect_rooms" => self.connect_rooms(input),
             "move_wall" => self.move_wall(input),
             "change_walls" => self.change_walls(input),
@@ -306,7 +324,8 @@ impl Toolbox<'_> {
             let Some(storey) = view.header.owner else {
                 continue;
             };
-            if view_settings::of_view(&now, view.id, DISCIPLINE_VIEW).is_none() {
+            let discipline = view_settings::of_view(&now, view.id, DISCIPLINE_VIEW);
+            if discipline.is_none_or(|d| d == "architecture") {
                 continue;
             }
             let new: Vec<ObjectId> = spatial::children(&now, types::COMPONENT, storey)
