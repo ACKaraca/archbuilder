@@ -1,9 +1,12 @@
 //! Whole buildings: a brief becomes a plan, and the plan becomes calls on the working copy, so a
 //! designed building is a proposal like any other change.
 
-use arc_base::{Cancel, Error, Result};
+use std::collections::BTreeSet;
+
+use arc_base::{Cancel, Error, ObjectId, Result};
 use arc_command::{Registry, Session};
 use arc_doc::Snapshot;
+use archbuilder_model::{spatial, types};
 use serde::Serialize;
 
 use super::work::{Reach, Workspace, session};
@@ -15,6 +18,12 @@ use crate::{Brief, FullBrief, Rules, Target, emit};
 /// The building of a proposal.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct Design {
+    /// The brief it was made from.
+    #[serde(skip)]
+    pub asked: Brief,
+    /// Its walls. The building itself can be part of the starting content of an empty project.
+    #[serde(skip)]
+    pub walls: BTreeSet<ObjectId>,
     /// The brief with nothing left open.
     pub brief: FullBrief,
     /// The figures.
@@ -54,6 +63,11 @@ pub(super) fn design(
             .with_detail("value", broken.value)
             .with_detail("limit", broken.limit));
     }
+    let walls = |s: &Snapshot| -> BTreeSet<ObjectId> {
+        let walls = spatial::objects(s, types::WALL);
+        walls.iter().map(|w| w.id).collect()
+    };
+    let standing = walls(&workspace.snapshot());
     let target = Target::of(&workspace.snapshot());
     let steps = emit::steps(&plan, &target);
     let options = RunOptions {
@@ -74,6 +88,8 @@ pub(super) fn design(
             .map(|(value, ..)| value)
     })?;
     Ok(Design {
+        asked: brief.clone(),
+        walls: &walls(&workspace.snapshot()) - &standing,
         rooms: crate::check::rooms(&plan),
         brief: plan.brief,
         metrics: plan.metrics,

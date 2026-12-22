@@ -4,12 +4,15 @@
 //! [`Outcome::undone`] says so; [`Conversation::take_back`] then does it in the document, with its
 //! ordinary undo, and only while nothing else changed there.
 
-use arc_base::{Error, Result, TransactionId};
+use std::collections::BTreeSet;
+
+use arc_base::{Error, ObjectId, Result, TransactionId};
 use arc_doc::{Document, Snapshot};
 use serde::Serialize;
 use serde_json::{Value, json};
 
-use super::{Conversation, Outcome, Proposal, codes, texts};
+use super::{Conversation, Outcome, Proposal, codes, sentence, texts};
+use crate::Brief;
 
 /// The undo step of an applied proposal, with the document before it.
 #[derive(Debug, Clone)]
@@ -54,6 +57,13 @@ impl History {
         self.0.len()
     }
 
+    /// How many proposals are to be taken back until none of `objects` is there; `None` when
+    /// they do not go with them.
+    pub(super) fn since(&self, objects: &BTreeSet<ObjectId>) -> Option<usize> {
+        let before = |k: &Kept| !any_in(&k.step.before, objects);
+        self.0.iter().rev().position(before).map(|n| n + 1)
+    }
+
     /// Drops the last `steps` proposals: what they did, and the document before them.
     pub(super) fn back(
         &mut self,
@@ -89,6 +99,11 @@ impl History {
     }
 }
 
+/// Whether one of the objects is in the document.
+pub(super) fn any_in(snapshot: &Snapshot, objects: &BTreeSet<ObjectId>) -> bool {
+    objects.iter().any(|id| snapshot.resolve(*id).is_ok())
+}
+
 /// The message identifier in the label of an undo step.
 fn label(text: &str) -> String {
     let value: Option<Value> = serde_json::from_str(text).ok();
@@ -97,6 +112,21 @@ fn label(text: &str) -> String {
 }
 
 impl Conversation {
+    /// Remembers the building `outcome` designed, for a later request for the same with another
+    /// number; call it with the outcome of each design.
+    pub fn designed(&mut self, outcome: &Outcome) {
+        if let Some(design) = &outcome.design {
+            self.designed = Some((design.asked.clone(), design.walls.clone()));
+        }
+    }
+
+    /// The brief of the last design with the numbers `text` wants instead, when it is only about
+    /// them: "üç dükkan yapabilir misin?". [`super::offline::edit_without_model`] designs it.
+    #[must_use]
+    pub fn design_again(&self, text: &str) -> Option<Brief> {
+        sentence::with_other_numbers(text, &self.designed.as_ref()?.0)
+    }
+
     /// Remembers that `proposal` was applied, and tells the model `note` with the next request.
     pub fn applied(&mut self, proposal: &Proposal, step: Option<&UndoStep>, note: &str) {
         self.note(note);

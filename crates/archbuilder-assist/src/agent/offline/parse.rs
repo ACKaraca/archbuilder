@@ -265,6 +265,17 @@ impl Clause {
             .or_else(|| self.dos.iter().find(|a| **a == Act::Make))
             .copied()
             .or(sized.then_some(Act::Make))
+            .or(self.copies_a_storey().then_some(Act::Add))
+    }
+
+    /// "4. katı kopyala", "copy the top floor": one like it is to be added.
+    fn copies_a_storey(&self) -> bool {
+        let copy = |i: &Item| {
+            let text = plain(&i.text);
+            i.is(Lex::Like) && (text == "copy" || text.starts_with("kopyala"))
+        };
+        let storey = self.thing(Thing::Storey) || !self.storeys.is_empty();
+        storey && self.rooms.is_empty() && self.items.iter().any(copy)
     }
 
     /// Whether an adjective is a wish; in Turkish the bare word also says how a thing is.

@@ -10,7 +10,7 @@ mod edits;
 mod outside;
 mod parse;
 mod questions;
-mod say;
+pub(in crate::agent) mod say;
 mod words;
 
 use std::collections::BTreeMap;
@@ -21,6 +21,8 @@ use arc_doc::Snapshot;
 use archbuilder_model::{room, spatial, types};
 use serde_json::{Value, json};
 
+use super::design::from_brief;
+use super::history::{History, Undone, any_in};
 use super::policy::Known;
 use super::tools::Citation;
 use super::{Budget, Conversation, Event, Outcome, Run, Task, texts, toolbox};
@@ -161,8 +163,9 @@ pub fn edit_without_model(
     on: &mut dyn FnMut(Event),
 ) -> Result<Option<Outcome>> {
     let text = task.text.trim();
-    if text.is_empty() || text.len() > MAX_TEXT {
-        return Ok(None);
+    let again = design_again(registry, conversation, task, cancel)?;
+    if text.is_empty() || text.len() > MAX_TEXT || again.is_some() {
+        return Ok(again);
     }
     let memory = conversation.offline.clone();
     let closed = Memory {
@@ -173,14 +176,8 @@ pub fn edit_without_model(
     let tools = |earlier| {
         let mut known = Known::default();
         known.learn_text(text);
-        toolbox(
-            registry,
-            task,
-            earlier,
-            Budget::default().objects,
-            known,
-            cancel,
-        )
+        let most = Budget::default().objects;
+        toolbox(registry, task, earlier, most, known, cancel)
     };
     let mut first = match tools(earlier) {
         // The document changed since the proposal was made: the work starts without it.
@@ -223,6 +220,8 @@ pub fn edit_without_model(
             outcome: Outcome::empty(),
             calls: 0,
             revisions: 0,
+            request: task.text,
+            refused: None,
             on,
         },
         turkish,
@@ -261,6 +260,74 @@ pub fn edit_without_model(
             Ok(Some(finish(tools(earlier)?, question, work.run.on)))
         }
     }
+}
+
+/// Designs the last building again when the text wants another number of shops or dwellings. What
+/// was applied of it is taken back first.
+fn design_again(
+    registry: &Registry,
+    conversation: &mut Conversation,
+    task: &Task<'_>,
+    cancel: &Cancel,
+) -> Result<Option<Outcome>> {
+    let (Some(brief), Some((_, walls))) =
+        (conversation.design_again(task.text), &conversation.designed)
+    else {
+        return Ok(None);
+    };
+    let turkish = brief.language.as_deref().unwrap_or(task.language) == "tr";
+    let mut answer = String::new();
+    let mut undone = None;
+    if any_in(task.snapshot, walls) {
+        let Some(steps) = conversation.history.since(walls) else {
+            return Ok(None);
+        };
+        if let Some(answer) = own_changes(turkish, &conversation.history, steps) {
+            return Ok(Some(Outcome {
+                answer,
+                ..Outcome::empty()
+            }));
+        }
+        let Ok((_, base)) = conversation.history.clone().back(steps) else {
+            return Ok(None);
+        };
+        let message = Message {
+            message_id: "ab-assist-say-designed-again",
+        };
+        answer = say(turkish, &message, &[("count", &steps.to_string())]);
+        undone = Some(Undone { steps, base });
+    }
+    let base = undone.as_ref().map_or(task.snapshot, |u| &u.base);
+    let made = from_brief(
+        registry,
+        base,
+        &brief,
+        task.language,
+        task.seed,
+        cancel,
+        None,
+    )?;
+    conversation.offline = Memory::default();
+    Ok(Some(Outcome {
+        answer,
+        undone,
+        ..made
+    }))
+}
+
+/// What the person changed since the last `steps` applied proposals, as the reason why they stay.
+fn own_changes(turkish: bool, applied: &History, steps: usize) -> Option<String> {
+    let labels = texts::messages(turkish);
+    let own = applied.own(steps);
+    let list: Vec<&str> = own
+        .iter()
+        .map(|id| labels.get(id).map_or(*id, String::as_str))
+        .collect();
+    let message = Message {
+        message_id: "ab-assist-say-own-changes",
+    };
+    let (count, list) = (own.len().to_string(), list.join(", "));
+    (!own.is_empty()).then(|| say(turkish, &message, &[("count", &count), ("list", &list)]))
 }
 
 /// Whether `text` asks to change or to tell something, in words this module knows.
@@ -304,6 +371,8 @@ fn finish(toolbox: super::Toolbox<'_>, answer: String, on: &mut dyn FnMut(Event)
         outcome: Outcome::empty(),
         calls: 0,
         revisions: 0,
+        request: "",
+        refused: None,
         on,
     };
     Outcome {
@@ -928,20 +997,8 @@ impl Work<'_, '_> {
                 &[],
             );
         }
-        let labels = texts::messages(self.turkish);
-        let own = applied.own(1);
-        let list: Vec<&str> = own
-            .iter()
-            .map(|id| labels.get(id).map_or(*id, String::as_str))
-            .collect();
-        if !own.is_empty() {
-            let (count, list) = (own.len().to_string(), list.join(", "));
-            return self.refuse(
-                &Message {
-                    message_id: "ab-assist-say-own-changes",
-                },
-                &[("count", &count), ("list", &list)],
-            );
+        if let Some(reason) = own_changes(self.turkish, applied, 1) {
+            return Err(Stop::Refuse(reason));
         }
         if let Err(reason) = self.run_tool("undo_applied", &json!({}))? {
             return Err(Stop::Refuse(self.told_refused(&reason)));
@@ -1413,8 +1470,8 @@ impl Work<'_, '_> {
             },
             |t| told(t, turkish),
         );
-        // Each wall that moved is a text of its own.
-        if tool == "resize_room"
+        // Each wall that moved, and each room that gave space, is a text of its own.
+        if matches!(tool, "resize_room" | "move_wall")
             && let Some(text) = value["done"].as_str()
         {
             let parts: Vec<String> = text.split("; ").map(|t| told(t, turkish)).collect();

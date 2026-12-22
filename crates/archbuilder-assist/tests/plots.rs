@@ -3,9 +3,9 @@
 
 #![allow(clippy::unwrap_used, reason = "test code")]
 
-use archbuilder_assist::geom::Side;
-use archbuilder_assist::plan::{Severity, Use};
-use archbuilder_assist::{Brief, Plan, Rules, Target, emit, plan_with, plot, walls};
+use archbuilder_assist::geom::{Rect, Side};
+use archbuilder_assist::plan::{Severity, StoreyPlan, Use};
+use archbuilder_assist::{Brief, Plan, Rules, Target, emit, furniture, plan_with, plot, walls};
 use serde_json::{Value, json};
 
 fn brief(value: Value) -> Brief {
@@ -394,5 +394,67 @@ fn an_office_has_a_desk_for_everybody() {
         // One room at least, and no more than 1.5 m² for each of many.
         let most = (1.5 * f64::from(people)).max(25.0);
         assert!(meeting <= most, "{value}: {meeting}");
+    }
+}
+
+/// The families of the pieces in the rooms whose name begins with `name`, room by room.
+fn furnished(storey: &StoreyPlan, name: &str) -> Vec<Vec<&'static str>> {
+    let all = furniture::pieces(storey);
+    let rooms = storey.cells.iter().filter(|c| c.name.starts_with(name));
+    let inside = |r: Rect| all.iter().filter(move |p| r.contains(p.rect.center()));
+    rooms
+        .map(|c| inside(c.rect).map(|p| p.family).collect())
+        .collect()
+}
+
+#[test]
+fn small_public_buildings_are_in_proportion() {
+    let rules = Rules::named("tr").unwrap();
+    let of = |value| plan_with(&brief(value), &rules).unwrap();
+
+    let clinic = of(json!({
+        "building_type": "clinic", "storeys": 2, "site": {"width": 18, "depth": 20},
+    }));
+    let storeys = &clinic.buildings[0].storeys;
+    let hall = furnished(&storeys[0], "Giriş");
+    assert!(
+        hall.iter().any(|h| h.contains(&"reception_desk")),
+        "{hall:?}"
+    );
+    assert!(furnished(&storeys[1], "Muayene").len() >= 3);
+
+    // Thirteen people on a storey.
+    let office = of(json!({"building_type": "office", "storeys": 2, "occupants": 25}));
+    for storey in &office.buildings[0].storeys {
+        for toilet in furnished(storey, "WC") {
+            assert_eq!(toilet.iter().filter(|f| **f == "wc").count(), 1);
+        }
+    }
+}
+
+#[test]
+fn an_armchair_stands_clear_of_the_table() {
+    let house = brief(json!({
+        "building_type": "house", "storeys": 1, "site": {"width": 15, "depth": 25},
+    }));
+    let plan = plan_with(&house, &Rules::named("tr").unwrap()).unwrap();
+    let pieces = furniture::pieces(&plan.buildings[0].storeys[0]);
+    let of = |family| pieces.iter().filter(move |p| p.family == family);
+    for table in of("dining_table") {
+        let around = table.rect.inset(-900).unwrap();
+        assert!(of("armchair").all(|a| !a.rect.overlaps(&around)));
+    }
+}
+
+#[test]
+fn the_storeys_asked_for_are_kept_or_the_brief_is_refused() {
+    let asked = brief(json!({
+        "building_type": "office", "occupants": 25, "storeys": 2,
+        "site": {"width": 22, "depth": 26},
+    }));
+    let rules = Rules::named("tr").unwrap();
+    match plot::within(&asked, &rules) {
+        Ok(plan) => assert_eq!(plan.buildings[0].storeys.len(), 2),
+        Err(error) => assert_eq!(error.code(), "ab.assist.plot_exceeded"),
     }
 }
