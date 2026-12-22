@@ -218,6 +218,9 @@ impl Category {
         if key == crate::types::RUN {
             return crate::run::Run::from_values(values).map(|r| Self::of_domain(r.domain));
         }
+        if key == crate::types::CIRCUIT {
+            return Some(Self::Electrical);
+        }
         Self::of_key(key)
     }
 
@@ -593,6 +596,8 @@ pub fn is_shown_view(snapshot: &Snapshot, id: ObjectId) -> bool {
 /// file stays as it was.
 #[must_use]
 pub fn settings_of(snapshot: &Snapshot, object: &Object) -> Option<PlanView> {
+    // A dependent view shows its parent's settings.
+    let object = &*crate::crop::effective(snapshot, object);
     match spatial::type_of(snapshot, object.id).as_deref() {
         // What the view's template sets replaces the view's own.
         Some(PLAN_VIEW) => PlanView::from_values(&object.values).map(|mut view| {

@@ -2926,7 +2926,17 @@ fn view_rows(
             _ => None,
         })
         .and_then(|t| types::text(&t.values, 0).map(str::to_owned));
-    for name in ["settings", "template", "overrides", "filters"] {
+    let follows = archbuilder_model::crop::parent(snapshot, object).is_some()
+        && archbuilder_model::crop::is_dependent(&object.values);
+    for name in [
+        "settings",
+        "template",
+        "overrides",
+        "filters",
+        "crop_box",
+        "parent",
+        "dependent",
+    ] {
         if let Some(at) = fields.iter().position(|f| f.name == name) {
             fields.remove(at);
             if at < values.len() {
@@ -2938,7 +2948,11 @@ fn view_rows(
     read_only.extend(
         fields
             .iter()
-            .filter(|f| archbuilder_model::graphics::controls(snapshot, object, &f.name))
+            .filter(|f| {
+                // A dependent view takes everything but its name from the view it was made from.
+                (follows && f.name != "name")
+                    || archbuilder_model::graphics::controls(snapshot, object, &f.name)
+            })
             .map(|f| f.name.clone()),
     );
     fields.push(text_field("view_template"));
