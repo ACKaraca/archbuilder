@@ -72,6 +72,7 @@ pub fn needed(snapshot: &Snapshot, only: &[ObjectId], clearance: f64) -> Plan {
     let runs: Vec<_> = run::all(snapshot)
         .into_iter()
         .filter(|d| only.is_empty() || only.contains(&d.id))
+        .filter(|d| !crate::phase::is_demolished(snapshot, d.id))
         .collect();
     let mut out = Plan::default();
     let shell = Shell {
@@ -121,7 +122,9 @@ fn walls(snapshot: &Snapshot) -> Vec<(ObjectId, Wall, f64)> {
         walls.extend(
             found
                 .into_iter()
-                .filter(|(id, _)| facets.get(id) == Some(&1))
+                .filter(|(id, _)| {
+                    facets.get(id) == Some(&1) && !crate::phase::is_demolished(snapshot, *id)
+                })
                 .map(|(id, w)| (id, w, level)),
         );
     }
