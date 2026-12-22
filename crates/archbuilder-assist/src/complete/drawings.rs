@@ -10,6 +10,7 @@ use arc_doc::Snapshot;
 use archbuilder_model::annotation::{self, Align, Kind, Role};
 use archbuilder_model::family::loaded;
 use archbuilder_model::family::loaded::Component;
+use archbuilder_model::floor::Floor;
 use archbuilder_model::model_view::{ModelView, ViewKind};
 use archbuilder_model::plan::{DISCIPLINE_VIEW, SITE_VIEW, outside_discipline};
 use archbuilder_model::run::Run;
@@ -25,7 +26,7 @@ use serde_json::{Value, json};
 use super::site::{self, Rect, outward, walls_of};
 use super::{Completion, Scene};
 use crate::docs::{self, Drawing};
-use crate::geom::{Mm, millimetres};
+use crate::geom::{Mm, meters, millimetres};
 use crate::steps::{Step, reference};
 
 /// A building with what its drawings need.
@@ -832,7 +833,230 @@ fn schedules(out: &mut Vec<Step>, scene: &Scene<'_>, completed: &[&House], many:
     }
 }
 
-/// The largest scale and the smallest paper that take a drawing of the plot.
+/// The room on paper for the dimensions around the plot.
+const SITE_DIMENSIONS: Mm = 28;
+/// The width on paper of the figures beside the plot.
+const FIGURES: Mm = 52;
+
+/// The figures of the plot: its area, what is built on it and the ratios.
+fn site_figures(snapshot: &Snapshot, plot: Rect, turkish: bool) -> String {
+    let t = |en: &'static str, tr: &'static str| if turkish { tr } else { en };
+    let mut footprint = 0.0;
+    let mut gross = 0.0;
+    let mut storeys = 0;
+    for b in &spatial::buildings(snapshot) {
+        let levels = spatial::storeys(snapshot, b.id);
+        for (k, s) in levels.iter().enumerate() {
+            let places: Vec<[f64; 2]> = room::of_storey(snapshot, s.storey.id)
+                .iter()
+                .filter_map(|r| Rect::of(r.footprint.polygon.iter().copied()))
+                .map(Rect::middle)
+                .collect();
+            // Slabs that carry rooms: not the paving and not the balconies.
+            let area: f64 = spatial::children(snapshot, types::FLOOR, s.storey.id)
+                .iter()
+                .filter(|f| !site::is_paving(snapshot, f))
+                .filter_map(|f| Floor::from_values(&f.values)?.boundary_in(snapshot))
+                .filter(|b| {
+                    let slab = Rect::of(b.loops.iter().flatten().copied());
+                    slab.is_some_and(|r| places.iter().any(|p| r.contains(*p)))
+                })
+                .map(|b| b.area())
+                .sum();
+            gross += area;
+            if k == 0 {
+                footprint += area;
+            }
+        }
+        storeys = storeys.max(used(snapshot, b.id));
+    }
+    let size = plot.width() * plot.depth();
+    let bays = bays(snapshot);
+    let accessible = bays.iter().filter(|b| b.1).count();
+    let ratio = |v: f64| {
+        let text = format!("{:.2}", v / size);
+        if turkish {
+            text.replace('.', ",")
+        } else {
+            text
+        }
+    };
+    let mut rows = vec![
+        format!("{}: {size:.0} m²", t("Plot area", "Arsa alanı")),
+        format!("{}: {footprint:.0} m²", t("Footprint", "Taban alanı")),
+        format!(
+            "{}: {gross:.0} m²",
+            t("Gross floor area", "Toplam kat alanı")
+        ),
+        format!("{}: {}", t("Site coverage", "TAKS"), ratio(footprint)),
+        format!("{}: {}", t("Floor area ratio", "KAKS"), ratio(gross)),
+        format!("{}: {storeys}", t("Storeys", "Kat sayısı")),
+    ];
+    if !bays.is_empty() {
+        rows.push(format!(
+            "{}: {}",
+            t("Parking spaces", "Otopark yeri"),
+            bays.len()
+        ));
+    }
+    if accessible > 0 {
+        rows.push(format!(
+            "{}: {accessible}",
+            t("of these accessible", "Engelli yeri")
+        ));
+    }
+    rows.join("\n")
+}
+
+/// The number of storeys with rooms.
+fn used(snapshot: &Snapshot, building: ObjectId) -> usize {
+    spatial::storeys(snapshot, building)
+        .iter()
+        .filter(|s| !room::of_storey(snapshot, s.storey.id).is_empty())
+        .count()
+}
+
+/// The parking bays outdoors: the middle of the aisle in front of each, and whether it is an
+/// accessible one.
+fn bays(snapshot: &Snapshot) -> Vec<([f64; 2], bool)> {
+    spatial::objects(snapshot, types::COMPONENT)
+        .iter()
+        .filter_map(|o| {
+            let c = Component::of(o)?;
+            let accessible = match site::family_key(snapshot, &c)? {
+                "parking_bay" => false,
+                "parking_bay_accessible" => true,
+                _ => return None,
+            };
+            let [x, y] = [site::bay_width(accessible) / 2.0, -site::AISLE / 2.0];
+            let (sin, cos) = c.rotation.sin_cos();
+            Some((
+                [
+                    c.origin[0] + x * cos - y * sin,
+                    c.origin[1] + x * sin + y * cos,
+                ],
+                accessible,
+            ))
+        })
+        .collect()
+}
+
+/// Writes the names on the site plan: the street, the entrances, the parking, the buildings and,
+/// beside the plot, its figures.
+fn site_names(out: &mut Vec<Step>, scene: &Scene<'_>, houses: &[House], (plot, scale): (Rect, Mm)) {
+    let snapshot = scene.snapshot;
+    let t = |en: &'static str, tr: &'static str| if scene.turkish { tr } else { en };
+    let paper = f64::from(u32::try_from(scale).unwrap_or(100)) / 1000.0;
+    let height = 2.5 * paper;
+    let mut note = |text: &str, at: [f64; 2], centred: bool| {
+        let [x0, y0, x1, y1] = text_box(text, at, height, 0.0, centred);
+        let at = if centred { [x0, y1] } else { at };
+        out.push(
+            Step::new(
+                "archbuilder.annotation.text",
+                json!({"view": reference("drawings.site"), "text": text, "at": at}),
+            )
+            .optional(),
+        );
+        [x1 - x0, y1 - y0]
+    };
+    let doors: Vec<_> = houses
+        .iter()
+        .flat_map(|h| {
+            let all = site::entrances(snapshot, h.id);
+            all.into_iter().map(move |e| (h.id, e))
+        })
+        .collect();
+    let street = site::street(&doors).world([0.0, -1.0]);
+    let middle = plot.middle();
+    // Below the plot nothing else is written; on the other sides past the dimensions.
+    let away = if street[1] < -0.5 { 5.0 } else { 24.0 } * paper;
+    note(
+        t("STREET", "YOL"),
+        [
+            middle[0] + street[0] * (plot.width() / 2.0 + away),
+            middle[1] + street[1] * (plot.depth() / 2.0 + away),
+        ],
+        true,
+    );
+    for (of, door) in &doors {
+        // On the small scales the shops stand closer than the word is long.
+        if door.shop && scale > 200 {
+            continue;
+        }
+        let text = if door.shop {
+            t("Shop", "Dükkan")
+        } else if door.main || !doors.iter().any(|d| d.0 == *of && d.1.main) {
+            t("Entrance", "Giriş")
+        } else {
+            t("Exit", "Çıkış")
+        };
+        let [x0, y0, x1, y1] = text_box(text, [0.0, 0.0], height, 0.0, true);
+        let half = (door.out[0] * (x1 - x0))
+            .abs()
+            .max((door.out[1] * (y1 - y0)).abs())
+            / 2.0;
+        let off = half + 1.5 * paper;
+        note(
+            text,
+            [
+                door.at[0] + door.out[0] * off,
+                door.at[1] + door.out[1] * off,
+            ],
+            true,
+        );
+    }
+    if let Some(all) = Rect::of(bays(snapshot).iter().map(|b| b.0)) {
+        // On the aisle nearest to the middle of the parking.
+        let far = |p: &[f64; 2]| {
+            let m = all.middle();
+            (p[0] - m[0]).hypot(p[1] - m[1])
+        };
+        let near = bays(snapshot).into_iter().map(|b| b.0);
+        if let Some(at) = near.min_by(|a, b| far(a).total_cmp(&far(b))) {
+            note(t("PARKING", "OTOPARK"), at, true);
+        }
+    }
+    for house in houses {
+        let storeys = match (scene.turkish, used(snapshot, house.id)) {
+            (true, n) => format!("{n} kat"),
+            (false, 1) => "1 storey".to_owned(),
+            (false, n) => format!("{n} storeys"),
+        };
+        note(
+            &format!("{}\n{storeys}", house.name),
+            house.print.middle(),
+            true,
+        );
+    }
+    note(
+        &site_figures(snapshot, plot, scene.turkish),
+        [plot.x1 + 18.0 * paper, plot.y1],
+        false,
+    );
+}
+
+/// Brings the figures of a site plan that stands up to date.
+fn refresh_site(out: &mut Vec<Step>, scene: &Scene<'_>, view: ObjectId, plot: Rect) {
+    let now = site_figures(scene.snapshot, plot, scene.turkish);
+    let start = now.split(':').next().unwrap_or_default();
+    for entry in annotation::of_view(scene.snapshot, view) {
+        let Some(old) = entry.annotation.text else {
+            continue;
+        };
+        if old.starts_with(start) && old != now {
+            out.push(
+                Step::new(
+                    "archbuilder.annotation.replace_text",
+                    json!({"view": view.to_string(), "find": old, "replace": now}),
+                )
+                .optional(),
+            );
+        }
+    }
+}
+
+/// The largest scale and the smallest paper that take a drawing of the plot and its figures.
 fn site_sheet([width, depth]: [Mm; 2]) -> (Mm, docs::Paper) {
     [
         (100, 0),
@@ -846,7 +1070,14 @@ fn site_sheet([width, depth]: [Mm; 2]) -> (Mm, docs::Paper) {
     .into_iter()
     .map(|(scale, paper)| (scale, docs::Paper::of(paper)))
     .find(|&(scale, paper)| {
-        docs::arrange(&[[width / scale, depth / scale + docs::TITLE]], paper).is_some()
+        docs::arrange(
+            &[[
+                width / scale + 2 * SITE_DIMENSIONS + FIGURES,
+                depth / scale + 2 * SITE_DIMENSIONS + docs::TITLE,
+            ]],
+            paper,
+        )
+        .is_some()
     })
     .unwrap_or((1000, docs::Paper::of(2)))
 }
@@ -872,10 +1103,11 @@ fn site_plan(
     ) else {
         return;
     };
-    let exists = view::all(snapshot)
-        .iter()
-        .any(|v| view_settings::of_view(snapshot, v.id, SITE_VIEW).is_some());
-    if exists {
+    let there = view::all(snapshot)
+        .into_iter()
+        .find(|v| view_settings::of_view(snapshot, v.id, SITE_VIEW).is_some());
+    if let Some(view) = there {
+        refresh_site(out, scene, view.id, plot);
         return;
     }
     let name = if scene.turkish {
@@ -883,9 +1115,12 @@ fn site_plan(
     } else {
         "Site plan"
     };
-    // Room around the plot for its dimensions, the title and the sheet items.
-    let shown = plot.grown(4.0);
-    let (scale, paper) = site_sheet([mm(shown.width()), mm(shown.depth())]);
+    let (scale, paper) = site_sheet([mm(plot.width()), mm(plot.depth())]);
+    let shown = plot.grown(meters(SITE_DIMENSIONS * scale));
+    let shown = Rect {
+        x1: shown.x1 + meters(FIGURES * scale),
+        ..shown
+    };
     let parent = plan_of(snapshot, ground.0).unwrap_or(ground.0).to_string();
     let site = reference("drawings.site");
     out.push(
@@ -975,6 +1210,7 @@ fn site_plan(
         2.0 * chain,
     ));
     out.push(free([plot.x0, plot.y0], [plot.x0, plot.y1], up, chain));
+    site_names(out, scene, houses, (plot, scale));
     let drawing = Drawing {
         view: site,
         width: mm(shown.width()),
