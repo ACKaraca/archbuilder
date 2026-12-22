@@ -126,7 +126,7 @@ AB-ASSIST-020 to AB-ASSIST-025 cover options inside a given model; the rows belo
 | AB-ASSIST-044 | Steering and editing a generated project | The assistant compares options, explains findings, chooses with the user and changes the result through commands. Only undoable document commands are open to it, and a coordinate that no tool returned in the same run is refused. | T3 | 4 |
 | AB-ASSIST-045 | Provider connection | The user sets the format (chat-completions or Messages), address, model and the name of the environment variable with the key. Local runtimes work without a key. The key is never stored or shown, the request can be inspected before it is sent, and turns, tokens and changes have limits. | T3 | 4 |
 | AB-ASSIST-046 | Headless generation | The command line makes a project from flags or a brief file and prints the brief, metrics, findings and skipped steps as JSON, with optional PDF and IFC output. A dry run writes nothing. | T3 | 4 |
-| AB-ASSIST-047 | Furnishing generated rooms | Bedrooms, living rooms, kitchens, wet rooms and workplaces get furniture and fixtures from the family library, clear of doors and of each other. What does not fit is left out and counted. | T3 | 5 |
+| AB-ASSIST-047 | Furnishing generated rooms | Bedrooms, living rooms, kitchens, wet rooms and workplaces get furniture and fixtures from the family library, clear of doors and of each other; an accessible toilet or bathroom keeps a turning circle of 1.5 m and free space beside the toilet. What does not fit is left out and counted. | T3 | 5 |
 
 ## Content and data
 

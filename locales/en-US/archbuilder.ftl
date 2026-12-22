@@ -1462,6 +1462,7 @@ ab-assist-remark-shops = { $value ->
    *[other] The building has { $value } shops, not { $limit }: there is no more room for them on the street side.
 }
 ab-assist-remark-shops-street = { $room } is not on the street: there is no more room for it on that side.
+ab-assist-remark-entrance-street = The main entrance ({ $room }) does not face the street: this form of plan has it on another side.
 ab-assist-remark-main-rooms = There are { $value } of the main rooms, not { $limit }.
 ab-assist-remark-desks = There are { $value } desks for { $limit } people.
 ab-assist-remark-rooms = There is no place for this room of the list: { $room }.

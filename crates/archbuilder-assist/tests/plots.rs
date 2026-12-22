@@ -272,6 +272,92 @@ fn houses_have_the_rooms_of_their_list() {
     assert_eq!(entrance.side, Some(Side::North));
 }
 
+/// The names of the rooms that a room has a door to.
+fn doors_to(storey: &StoreyPlan, name: &str) -> Vec<String> {
+    let cell = |i: usize| storey.cells[i].name.clone();
+    let doors = storey.doors.iter().filter_map(|d| {
+        let ends = [cell(d.from), cell(d.to?)];
+        let at = ends.iter().position(|n| n == name)?;
+        Some(ends[1 - at].clone())
+    });
+    doors.collect()
+}
+
+#[test]
+fn the_dressing_room_and_the_bathroom_of_the_main_bedroom_open_into_it() {
+    for (rooms, site) in [
+        // By name, by the word for the main bedroom, and without a word about the bedroom.
+        (
+            json!([
+                {"use": "bedroom", "name": "Yatak odası", "count": 3},
+                {"use": "bedroom", "name": "Ebeveyn yatak odası"},
+                {"use": "storage", "name": "Giyinme", "of": "Ebeveyn yatak odası"},
+                {"use": "bath", "name": "Özel banyo", "of": "Ebeveyn yatak odası"},
+            ]),
+            json!(null),
+        ),
+        (
+            json!([
+                {"use": "bedroom", "name": "Yatak odası"},
+                {"use": "storage", "name": "Giyinme", "of": "Master bedroom"},
+                {"use": "bath", "name": "Özel banyo", "of": "Master bedroom"},
+                {"use": "bedroom", "name": "Ebeveyn yatak odası"},
+            ]),
+            json!({"width": 24, "depth": 20}),
+        ),
+        (json!([{"use": "storage", "name": "Giyinme"}]), json!(null)),
+        (json!([]), json!({"width": 9.5, "depth": 30})),
+    ] {
+        let value = json!({
+            "building_type": "house", "rules": "tr", "storeys": 2, "gross_area": 200,
+            "bedrooms": 4, "rooms": rooms, "site": site,
+            "attached": if rooms == json!([]) { "row" } else { "detached" },
+        });
+        let asked = brief(value.clone());
+        let plan = plan_with(&asked, &Rules::named("tr").unwrap()).unwrap();
+        let main = "Ebeveyn yatak odası";
+        let mut dressing = 0;
+        for storey in &plan.buildings[0].storeys {
+            for cell in &storey.cells {
+                let mut to = doors_to(storey, &cell.name);
+                if cell.name.starts_with("Giyinme") {
+                    dressing += 1;
+                    assert!(to.iter().any(|n| n == main), "{value}: {to:?}");
+                    to.retain(|n| n.starts_with("Yatak odası"));
+                    assert_eq!(to, [""; 0], "{value}");
+                } else if ["Özel banyo", "E. banyosu"].contains(&&*cell.name) {
+                    assert!(
+                        to[0] == main || to[0].starts_with("Giyinme"),
+                        "{value}: {to:?}"
+                    );
+                }
+            }
+        }
+        assert_eq!(dressing, 1, "{value}");
+    }
+}
+
+#[test]
+fn the_entrance_hall_is_at_the_street_also_on_a_narrow_plot() {
+    for kind in ["hotel", "public", "clinic", "school", "dormitory", "office"] {
+        for (site, street) in [([25, 60], "south"), ([25, 60], "north"), ([60, 25], "west")] {
+            for seed in 1..=2 {
+                let value = json!({
+                    "building_type": kind, "street": street, "seed": seed,
+                    "site": {"width": site[0], "depth": site[1]},
+                });
+                let plan = archbuilder_assist::plan(&brief(value.clone())).unwrap();
+                let ground = &plan.buildings[0].storeys[0];
+                let mut halls = ground
+                    .doors
+                    .iter()
+                    .filter(|d| d.to.is_none() && ground.cells[d.from].use_ == Use::Lobby);
+                assert!(halls.any(|d| d.side == Some(plan.brief.street)), "{value}");
+            }
+        }
+    }
+}
+
 #[test]
 fn a_room_without_a_place_is_not_left_out_in_silence() {
     let rules = Rules::named("tr").unwrap();
@@ -367,6 +453,19 @@ fn an_office_has_a_desk_for_everybody() {
             "occupants": 25, "storeys": 2, "gross_area": 600,
             "rooms": [{"use": "technical", "name": "Server room"}],
         }),
+        // The open office is on the list of the brief, with an area that is too small for all.
+        json!({
+            "occupants": 25, "storeys": 1, "gross_area": 300,
+            "rooms": [{"use": "open_office"}, {"use": "meeting"}],
+        }),
+        json!({
+            "occupants": 25, "storeys": 2, "gross_area": 450,
+            "rooms": [{"use": "open_office", "area": 60}],
+        }),
+        json!({
+            "occupants": 25, "storeys": 2, "only_these_rooms": true,
+            "rooms": [{"use": "open_office"}, {"use": "kitchen"}],
+        }),
     ] {
         let mut value = value;
         value["building_type"] = json!("office");
@@ -457,4 +556,84 @@ fn the_storeys_asked_for_are_kept_or_the_brief_is_refused() {
         Ok(plan) => assert_eq!(plan.buildings[0].storeys.len(), 2),
         Err(error) => assert_eq!(error.code(), "ab.assist.plot_exceeded"),
     }
+}
+
+#[test]
+fn a_wheelchair_turns_in_an_accessible_toilet_and_bathroom() {
+    for value in [
+        json!({"building_type": "clinic", "rooms": [{"use": "bath", "name": "Engelli banyosu"}]}),
+        json!({
+            "building_type": "public", "storeys": 1, "gross_area": 350,
+            "rooms": [
+                {"use": "library", "area": 120},
+                {"use": "wc", "name": "Engelli WC", "area": 14},
+            ],
+        }),
+        json!({
+            "building_type": "house",
+            "rooms": [{"use": "bath", "name": "Erişilebilir banyo"}],
+        }),
+    ] {
+        let plan = plan_with(&brief(value.clone()), &Rules::named("tr").unwrap()).unwrap();
+        let mut found = 0;
+        for storey in &plan.buildings[0].storeys {
+            let all = furniture::pieces(storey);
+            for cell in &storey.cells {
+                if !furniture::is_accessible(&cell.name) {
+                    continue;
+                }
+                found += 1;
+                let room = walls::clear_rect(storey, cell);
+                let here: Vec<Rect> = all
+                    .iter()
+                    .map(|p| p.rect)
+                    .filter(|r| room.contains(r.center()))
+                    .collect();
+                let of = |family: &str| {
+                    all.iter()
+                        .filter(|p| p.family == family && room.contains(p.rect.center()))
+                        .count()
+                };
+                let shower = usize::from(cell.use_ == Use::Bath);
+                let has = [of("wc"), of("washbasin"), of("shower"), of("bathtub")];
+                assert_eq!(has, [1, 1, shower, 0], "{value}: {}", cell.name);
+                // A square is a little more than the circle needs, so the corners may be taken.
+                let turns = (room.x0..=room.x1 - 1500).step_by(50).any(|x| {
+                    (room.y0..=room.y1 - 1500).step_by(50).any(|y| {
+                        let (x, y) = (x + 750, y + 750);
+                        here.iter().all(|r| {
+                            let dx = (r.x0 - x).max(x - r.x1).max(0);
+                            let dy = (r.y0 - y).max(y - r.y1).max(0);
+                            dx * dx + dy * dy >= 750 * 750
+                        })
+                    })
+                });
+                assert!(turns, "{value}: {} {here:?}", cell.name);
+            }
+        }
+        assert!(found > 0, "{value}");
+    }
+}
+
+#[test]
+fn a_lounge_has_sofas_and_a_library_has_shelves() {
+    let asked = brief(json!({
+        "building_type": "public", "storeys": 1, "gross_area": 400, "language": "en",
+        "rooms": [
+            {"use": "library", "area": 100},
+            {"use": "waiting", "name": "Lounge", "area": 40},
+            {"use": "waiting", "name": "Staff lounge", "area": 40},
+        ],
+    }));
+    let plan = plan_with(&asked, &Rules::named("default").unwrap()).unwrap();
+    let storey = &plan.buildings[0].storeys[0];
+    let count = |name: &str, families: &[&str]| {
+        let rooms = furnished(storey, name);
+        rooms[0].iter().filter(|f| families.contains(f)).count()
+    };
+    assert!(count("Library", &["bookshelf"]) >= 20);
+    assert!(count("Library", &["dining_table"]) >= 3);
+    assert!(count("Lounge", &["sofa_two", "sofa_three"]) >= 2);
+    assert!(count("Lounge", &["chair"]) <= 4);
+    assert!(count("Staff lounge", &["dining_table", "round_table"]) >= 1);
 }

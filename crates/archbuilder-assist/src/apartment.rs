@@ -122,7 +122,7 @@ pub fn block(brief: &FullBrief, rules: &Rules, rng: &mut Rng) -> Result<Building
 
 /// Lays out a block of dwellings only.
 fn dwellings(brief: &FullBrief, rules: &Rules, rng: &mut Rng) -> Result<BuildingPlan> {
-    wings::choose(brief, rules, rng, |shape, limit, rng| {
+    wings::choose(brief, rules, rng, |shape, limit, _, rng| {
         formed(brief, rules, shape, limit, rng)
     })
 }

@@ -115,9 +115,7 @@ pub(crate) fn usual(full: FullBrief, rules: &Rules) -> Result<Plan> {
                 let errors = plan
                     .findings
                     .iter()
-                    .filter(|f| {
-                        f.severity == plan::Severity::Error || grows && f.rule == "brief.desks"
-                    })
+                    .filter(|f| f.severity == plan::Severity::Error || f.rule == "brief.desks")
                     .count();
                 if errors == 0 {
                     return Ok(plan);

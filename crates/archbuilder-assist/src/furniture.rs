@@ -484,6 +484,20 @@ impl Room {
         true
     }
 
+    /// Whether a circle of this size is free of furniture.
+    fn has_circle(&self, size: Mm) -> bool {
+        let (r, half) = (self.rect, size / 2);
+        let at = |low: Mm, high: Mm| (low + half..=high - half).step_by(50);
+        let clear = |x: Mm, y: Mm| {
+            self.pieces.iter().all(|p| {
+                let dx = (p.rect.x0 - x).max(x - p.rect.x1).max(0);
+                let dy = (p.rect.y0 - y).max(y - p.rect.y1).max(0);
+                dx * dx + dy * dy >= half * half
+            })
+        };
+        at(r.x0, r.x1).any(|x| at(r.y0, r.y1).any(|y| clear(x, y)))
+    }
+
     /// Puts a group at the wall across from the entrance, where a visitor sees it.
     fn facing_entrance(&mut self, group: &Group, inner: &[Side]) {
         let front = self.entrance();
@@ -531,10 +545,15 @@ impl Room {
                 pieces: pairs.collect(),
                 ..Group::desk()
             };
-            self.grid(&group, [600, 1000], 24 / n);
-            let placed = self.pieces.split_off(before);
-            if placed.len() > best.len() {
-                best = placed;
+            for across in [
+                self.rect.width() > self.rect.depth(),
+                self.rect.width() <= self.rect.depth(),
+            ] {
+                self.rows(&group, [600, 1000], 24 / n, across);
+                let placed = self.pieces.split_off(before);
+                if placed.len() > best.len() {
+                    best = placed;
+                }
             }
         }
         self.pieces.extend(best);
@@ -542,10 +561,14 @@ impl Room {
 
     /// Fills the room with rows of a group, with `aisle` between and around them.
     fn grid(&mut self, group: &Group, aisle: [Mm; 2], most: Mm) {
+        // Rows stand across the long side, as a class looks along it.
+        self.rows(group, aisle, most, self.rect.width() > self.rect.depth());
+    }
+
+    /// The same with the side the rows stand across; `across` for the width of the room.
+    fn rows(&mut self, group: &Group, aisle: [Mm; 2], most: Mm, across: bool) {
         let r = self.rect;
         let count = |long: Mm, size: Mm, aisle: Mm| (long - aisle).max(0) / (size + aisle);
-        let across = r.width() > r.depth();
-        // Rows stand across the long side, as a class looks along it.
         let (w, d, turns) = if across {
             (group.depth, group.width, 3)
         } else {
@@ -614,8 +637,8 @@ pub(crate) fn pieces_clear(storey: &StoreyPlan, gates: &[Rect]) -> Vec<Piece> {
                 let row = [3, 2, 1].map(|n| Group::row(&["washing_machine"].repeat(n), 0, 700));
                 let most = usize::from(cell.unit.is_some()) * 2;
                 room.first(row.get(most..).unwrap_or(&[]), &SIDES, false);
-            } else if let Some(special) = Special::of(cell) {
-                special.furnish(&mut room);
+            } else if let Some(special) = Special::of(&cell.name, cell.use_, cell.rect.area()) {
+                special.furnish(&mut room, cell.use_);
             } else if !(cell.name.starts_with("Fitness")
                 || small && matches!(cell.use_, Use::Bedroom | Use::GuestRoom | Use::Shop))
             {
@@ -641,10 +664,32 @@ enum Special {
     /// A couch for the patient, never a table to sit around.
     Treatment,
     Laboratory,
+    /// A bathroom or toilet in which a wheelchair turns.
+    Accessible,
+    Dressing,
+    /// Sofas around low tables.
+    Lounge,
+}
+
+const ACCESSIBLE: &[&str] = &[
+    "accessible",
+    "wheelchair",
+    "disabled",
+    "engelli",
+    "erişilebilir",
+];
+
+/// Whether a wheelchair turns in a room of this name.
+#[must_use]
+pub fn is_accessible(name: &str) -> bool {
+    let name = name.to_lowercase();
+    ACCESSIBLE.iter().any(|w| name.contains(w))
 }
 
 /// The words of the names, in both languages.
-const SPECIAL: [(Special, &[&str]); 8] = [
+const SPECIAL: [(Special, &[&str]); 11] = [
+    (Special::Accessible, ACCESSIBLE),
+    (Special::Dressing, &["dressing", "walk-in", "giyinme"]),
     (Special::Servers, &["server", "sunucu"]),
     (Special::Sauna, &["sauna"]),
     (
@@ -662,9 +707,11 @@ const SPECIAL: [(Special, &[&str]); 8] = [
         Special::Break,
         &[
             "staff room",
+            "staff lounge",
             "break room",
             "personel odası",
             "dinlenme odası",
+            "personel dinlenme",
         ],
     ),
     (Special::Cinema, &["cinema", "sinema"]),
@@ -673,21 +720,36 @@ const SPECIAL: [(Special, &[&str]); 8] = [
         &["treatment", "tedavi", "x-ray", "röntgen"],
     ),
     (Special::Laboratory, &["laboratory", "laboratuvar"]),
+    (
+        Special::Lounge,
+        &[
+            "lounge",
+            "common room",
+            "ortak oda",
+            "kat salonu",
+            "ziyaretçi salonu",
+            "dinlenme salonu",
+            "dinlenme alanı",
+        ],
+    ),
 ];
 
 impl Special {
-    fn of(cell: &Cell) -> Option<Self> {
-        let name = cell.name.to_lowercase();
+    /// What a room of this name, use and area is.
+    fn of(name: &str, use_: Use, area: Mm) -> Option<Self> {
+        let name = name.to_lowercase();
         let called = |(_, words): &&(Self, &[&str])| words.iter().any(|w| name.contains(w));
         let (special, _) = SPECIAL.iter().find(called)?;
         // Wet rooms, corridors and the like keep the furniture of their use.
         let fits = match special {
             Self::Sauna => true,
-            Self::Laboratory => cell.use_ == Use::Laboratory && cell.rect.area() < 45_000_000,
+            Self::Laboratory => use_ == Use::Laboratory && area < 45_000_000,
+            Self::Accessible => matches!(use_, Use::Bath | Use::Wc),
+            Self::Dressing => use_ == Use::Storage,
             _ => {
-                cell.use_.is_habitable()
+                use_.is_habitable()
                     || matches!(
-                        cell.use_,
+                        use_,
                         Use::Lobby | Use::Technical | Use::Storage | Use::Services
                     )
             }
@@ -695,8 +757,10 @@ impl Special {
         fits.then_some(*special)
     }
 
-    fn furnish(self, room: &mut Room) {
+    #[allow(clippy::too_many_lines, reason = "one arm for each kind of room")]
+    fn furnish(self, room: &mut Room, use_: Use) {
         let row = Group::row;
+        let area = room.rect.area() / 1_000_000;
         let mut inner = SIDES;
         inner.sort_by_key(|s| room.outer.contains(s));
         let shelf = row(&["bookshelf", "bookshelf"], 0, 600).tall();
@@ -718,10 +782,37 @@ impl Special {
                     let _ = room.center(&Group::table(1), 100) || room.center(&Group::round(), 50);
                 }
             }
+            Self::Accessible => accessible(room, use_ == Use::Bath),
+            Self::Dressing => {
+                let wardrobes = [3, 2, 1].map(|n| row(&["wardrobe"].repeat(n), 0, 600).tall());
+                for side in inner {
+                    room.first(&wardrobes, &[side], false);
+                }
+            }
+            Self::Lounge => {
+                room.wall(&shelf, &inner, false);
+                let seats = [
+                    Group::sofa(),
+                    row(&["sofa_two"], 0, 600),
+                    row(&["armchair"], 0, 300),
+                ];
+                for i in 0..(area / 9).clamp(1, 6) {
+                    // Armchairs between the sofas.
+                    let from = if i % 3 == 2 { 2 } else { 0 };
+                    room.first(seats.get(from..).unwrap_or(&[]), &SIDES, i == 0);
+                }
+                for _ in 0..(area / 25).min(3) {
+                    room.center(&Group::round(), 500);
+                }
+            }
             Self::Break => {
                 let sofas = [Group::sofa(), row(&["sofa_two"], 0, 600)];
-                room.first(&sofas, &inner, false);
-                let _ = room.center(&Group::table(1), 200) || room.center(&Group::round(), 100);
+                for _ in 0..(area / 25).clamp(1, 3) {
+                    room.first(&sofas, &inner, false);
+                }
+                for _ in 0..(area / 18).clamp(1, 4) {
+                    let _ = room.center(&Group::table(1), 200) || room.center(&Group::round(), 100);
+                }
                 room.wall(&row(&["wardrobe"], 0, 600).tall(), &inner, false);
             }
             Self::Cinema => {
@@ -835,6 +926,10 @@ pub fn outward(storey: &StoreyPlan) -> Vec<usize> {
     let inward = doors(storey, &[]);
     let lacks = |cell: &Cell, doors: &[Rect]| {
         let mut room = room(storey, cell, doors);
+        if let Some(Special::Accessible) = Special::of(&cell.name, cell.use_, 0) {
+            // The leaf never takes the place in which a wheelchair turns.
+            return !accessible_fits(&mut room, cell.use_ == Use::Bath);
+        }
         furnish(&mut room, cell.use_, false);
         let has = |f: &str| room.pieces.iter().any(|p| p.family == f);
         let washes = cell.use_ != Use::Bath || has("shower") || has("bathtub");
@@ -1009,12 +1104,7 @@ fn furnish(room: &mut Room, use_: Use, shared: bool) {
             ];
             room.grid(&bench, [500, 400], 18);
         }
-        Use::Library => {
-            for _ in 0..4 {
-                room.wall(&shelf, &all, false);
-            }
-            room.grid(&Group::table(1), [900, 900], 6);
-        }
+        Use::Library => library(room, &shelf, area),
         // The counter faces the entrance, away from the windows; shelves along the other walls.
         Use::Shop => {
             room.facing_entrance(&Group::counter(), &inner);
@@ -1023,13 +1113,7 @@ fn furnish(room: &mut Room, use_: Use, shared: bool) {
             }
             // Shelves back to back stand free in a large shop.
             if area >= 30 {
-                let mut island = Group::row(&["bookshelf", "bookshelf"], 0, 0);
-                island.pieces.extend([
-                    ("bookshelf", [0, 300], true),
-                    ("bookshelf", [800, 300], true),
-                ]);
-                island.depth = 600;
-                room.grid(&island, [1200, 1200], 8);
+                room.grid(&island(), [1200, 1200], 8);
             }
         }
         Use::Archive => {
@@ -1039,9 +1123,14 @@ fn furnish(room: &mut Room, use_: Use, shared: bool) {
         }
         Use::MultiPurpose => room.grid(&Group::table(2), [900, 900], 16),
         Use::Waiting => {
+            // A seat for each 2 m², in rows across from each other.
             let chairs = [6, 4, 2].map(|n| row(&["chair"].repeat(n), 100, 700));
-            for side in all {
+            let rows = usize::try_from((area / 12).clamp(1, 3)).unwrap_or(1);
+            for side in all.into_iter().take(rows) {
                 room.first(&chairs, &[side], true);
+            }
+            if area >= 30 {
+                room.center(&Group::sofa(), 300);
             }
         }
         Use::Lobby => {
@@ -1106,6 +1195,102 @@ fn sofa_and_table(room: &mut Room, sides: &[Side]) -> bool {
                         room.free.truncate(free);
                     }
                 }
+            }
+        }
+    }
+    false
+}
+
+/// Shelves along the walls and tables to read at.
+fn library(room: &mut Room, shelf: &Group, area: Mm) {
+    for _ in 0..(area / 6).clamp(4, 14) {
+        room.wall(shelf, &SIDES, false);
+    }
+    // Shelves back to back stand in one half of a large library, tables in the other.
+    let whole = room.rect;
+    if area >= 40 {
+        let Rect { x0, y0, x1, y1 } = whole;
+        let (x, y) = ((x0 + x1) / 2, (y0 + y1) / 2);
+        let halves = if whole.width() > whole.depth() {
+            [Rect::new(x0, y0, x, y1), Rect::new(x, y0, x1, y1)]
+        } else {
+            [Rect::new(x0, y0, x1, y), Rect::new(x0, y, x1, y1)]
+        };
+        room.rect = halves[0];
+        room.grid(&island(), [1200, 1200], 12);
+        room.rect = halves[1];
+    }
+    room.grid(&Group::table(1), [900, 900], 8);
+    room.rect = whole;
+}
+
+/// Shelves back to back.
+fn island() -> Group {
+    let mut island = Group::row(&["bookshelf", "bookshelf"], 0, 0);
+    island.pieces.extend([
+        ("bookshelf", [0, 300], true),
+        ("bookshelf", [800, 300], true),
+    ]);
+    island.depth = 600;
+    island
+}
+
+/// A toilet with free space beside it, a basin, a shower without a tub in a bathroom, and a place
+/// in which a wheelchair turns.
+fn accessible(room: &mut Room, washes: bool) {
+    if accessible_fits(room, washes) {
+        return;
+    }
+    let one = |family: &'static str, front| Group::row(&[family], 0, front);
+    let sets = [
+        vec![one("shower", 400), one("wc", 500), one("washbasin", 450)],
+        vec![one("shower", 300), one("wc", 450), one("washbasin", 250)],
+        vec![one("wc", 450), one("washbasin", 250)],
+    ];
+    let from = if washes { 0 } else { 2 };
+    let _ = sets.iter().skip(from).any(|set| room.all(set, &SIDES));
+}
+
+/// The same, or nothing when they have no place together.
+fn accessible_fits(room: &mut Room, washes: bool) -> bool {
+    /// The free space beside the toilet, and what it keeps from the wall at its other side.
+    const BESIDE: Mm = 900;
+    const WALL: Mm = 260;
+    const TURN: Mm = 1500;
+    let toilet = |low: bool| Group {
+        width: WALL + 380 + BESIDE,
+        depth: 680,
+        front: 600,
+        tall: false,
+        pieces: vec![("wc", [if low { WALL } else { BESIDE }, 0], false)],
+    };
+    let one = |family: &'static str| Group::row(&[family], 0, 500);
+    for toilet in [toilet(true), toilet(false)] {
+        for side in SIDES {
+            let long = if side.vertical() {
+                room.rect.depth()
+            } else {
+                room.rect.width()
+            };
+            let spare = long - toilet.width;
+            for along in [0, spare] {
+                let (body, front) = room.against(&toilet, side, along);
+                if spare < 0 || !room.fits(&body, &front) {
+                    continue;
+                }
+                let kept = room.free.len();
+                room.put(&toilet, body, front, turns_of(side));
+                // Nothing else stands beside the toilet.
+                room.free.push(body);
+                let mut rest = vec![one("washbasin")];
+                if washes {
+                    rest.push(one("shower"));
+                }
+                if room.all(&rest, &SIDES) && room.has_circle(TURN) {
+                    return true;
+                }
+                room.pieces.clear();
+                room.free.truncate(kept);
             }
         }
     }
