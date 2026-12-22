@@ -793,6 +793,37 @@ pub fn longest_way(building: &BuildingPlan) -> Mm {
         .unwrap_or(0)
 }
 
+/// The rooms of a plan by name: how many of each, and their least and largest area.
+#[must_use]
+pub fn rooms(plan: &Plan) -> Vec<String> {
+    let mut all: BTreeMap<String, (usize, f64, f64)> = BTreeMap::new();
+    for storey in plan.buildings.iter().flat_map(|b| &b.storeys) {
+        let mut seen = BTreeSet::new();
+        for cell in &storey.cells {
+            if matches!(cell.use_, Use::Elevator | Use::AirShaft) || !seen.insert(cell.room) {
+                continue;
+            }
+            let cells = storey.room_cells(cell.room);
+            let parts = cells.iter().filter_map(|i| storey.cells.get(*i));
+            let area = square_meters(parts.map(|c| clear_rect(storey, c).area()).sum());
+            let name = cell
+                .name
+                .trim_end_matches(|c: char| c.is_ascii_digit() || c == ' ');
+            let entry = all.entry(name.to_owned()).or_insert((0, area, area));
+            *entry = (entry.0 + 1, entry.1.min(area), entry.2.max(area));
+        }
+    }
+    all.into_iter()
+        .map(|(name, (count, least, most))| {
+            if most - least < 0.1 {
+                format!("{count} x {name}: {most:.1} m²")
+            } else {
+                format!("{count} x {name}: {least:.1} to {most:.1} m²")
+            }
+        })
+        .collect()
+}
+
 /// The figures of a plan.
 #[must_use]
 pub fn metrics(plan: &Plan, rules: &Rules) -> Metrics {

@@ -269,8 +269,12 @@ pub struct Brief {
     /// The parts added to the bare building: site, structure, services and drawings. All of them
     /// when it is left out; an empty list for none.
     pub parts: Option<Vec<crate::complete::Part>>,
-    /// Extra rooms for buildings designed from a room list.
+    /// Rooms of an office, school, clinic, public building, hotel or student residence. One with
+    /// the name or the use of a usual room takes its place; others are added.
     pub rooms: Vec<RoomWish>,
+    /// Whether `rooms` is the whole room list. Only an entrance hall, corridors, stairs and
+    /// toilets are added then, and the size of the building follows from the rooms.
+    pub only_these_rooms: Option<bool>,
     /// The rule set: `default` or `tr`.
     pub rules: Option<String>,
     /// The language of names on the drawings: `en` or `tr`.
@@ -325,6 +329,8 @@ pub struct FullBrief {
     pub parts: Vec<crate::complete::Part>,
     /// Extra rooms.
     pub rooms: Vec<RoomWish>,
+    /// Whether `rooms` is the whole room list.
+    pub only_these_rooms: bool,
     /// The rule set.
     pub rules: String,
     /// Whether names are Turkish; English otherwise.
@@ -431,6 +437,18 @@ fn meters_len(n: usize) -> f64 {
     f64::from(u32::try_from(n).unwrap_or(u32::MAX))
 }
 
+fn is_turkish(brief: &Brief, rules: &Rules) -> Result<bool> {
+    match brief.language.as_deref() {
+        None => Ok(rules.id == "tr"),
+        Some("tr" | "tr-TR") => Ok(true),
+        Some("en" | "en-US") => Ok(false),
+        Some(_) => Err(Error::new(codes::BRIEF_INVALID)
+            .with_arg("field", "language")
+            .with_arg("low", "en")
+            .with_arg("high", "tr")),
+    }
+}
+
 /// Fills every open field from the defaults of the building type.
 ///
 /// # Errors
@@ -450,12 +468,16 @@ pub fn complete(brief: &Brief, rules: &Rules) -> Result<FullBrief> {
     ranged("buildings", f64::from(buildings), 1.0, 40.0)?;
     let occupants = brief.occupants.unwrap_or(0);
     ranged("occupants", f64::from(occupants), 0.0, 5000.0)?;
+    let only = brief.only_these_rooms.unwrap_or(false) && !brief.rooms.is_empty();
     let mut main_rooms = brief.main_rooms.unwrap_or(0);
     ranged("main_rooms", f64::from(main_rooms), 0.0, 400.0)?;
-    if main_rooms == 0 {
+    if only {
+        main_rooms = 0;
+    } else if main_rooms == 0 {
         main_rooms = occupants.div_ceil(program::people_in_a_room(kind).unwrap_or(u32::MAX));
     }
     let area = match (brief.gross_area, kind) {
+        _ if only && !kind.residential() => program::area_of(kind, &brief.rooms, storeys),
         (Some(a), _) => a,
         (None, BuildingType::House) => 60.0 + 30.0 * f64::from(bedrooms),
         (None, BuildingType::Apartment | BuildingType::Estate) => d.area,
@@ -488,17 +510,7 @@ pub fn complete(brief: &Brief, rules: &Rules) -> Result<FullBrief> {
         )?;
         ranged("rooms.area", wish.area.unwrap_or(20.0), 2.0, 600.0)?;
     }
-    let turkish = match brief.language.as_deref() {
-        None => rules.id == "tr",
-        Some("tr" | "tr-TR") => true,
-        Some("en" | "en-US") => false,
-        Some(_) => {
-            return Err(Error::new(codes::BRIEF_INVALID)
-                .with_arg("field", "language")
-                .with_arg("low", "en")
-                .with_arg("high", "tr"));
-        }
-    };
+    let turkish = is_turkish(brief, rules)?;
     Ok(FullBrief {
         building_type: kind,
         name: brief
@@ -508,7 +520,7 @@ pub fn complete(brief: &Brief, rules: &Rules) -> Result<FullBrief> {
             .unwrap_or_else(|| (if turkish { names.1 } else { names.0 }).to_owned()),
         storeys,
         gross_area: area,
-        area_asked: brief.gross_area.is_some(),
+        area_asked: brief.gross_area.is_some() && !only,
         units: units.max(u32::from(kind.residential())),
         unit_mix: mix(&brief.unit_mix)?,
         buildings,
@@ -531,6 +543,7 @@ pub fn complete(brief: &Brief, rules: &Rules) -> Result<FullBrief> {
             .filter(|p| brief.parts.as_ref().is_none_or(|parts| parts.contains(p)))
             .collect(),
         rooms: brief.rooms.clone(),
+        only_these_rooms: only,
         rules: rules.id.clone(),
         turkish,
         seed: brief.seed.unwrap_or(1),

@@ -74,6 +74,27 @@ pub(crate) fn delete_selected(ctx: &mut Context<'_>) -> Result<usize> {
     delete_all(ctx, &ids)
 }
 
+/// Whether `id` got nothing but another name, number or mark: that moves no element, and a storey
+/// with new numbers takes hundreds of such commands.
+fn only_renamed(base: &Snapshot, now: &Snapshot, id: ObjectId) -> bool {
+    let (Some(old), Some(new)) = (spatial::get(base, id), spatial::get(now, id)) else {
+        return false;
+    };
+    let Some(declared) = spatial::type_of(now, id).and_then(|key| now.registry().get(&key)) else {
+        return false;
+    };
+    old.header.owner == new.header.owner
+        && old.values.len() == new.values.len()
+        && declared
+            .schema
+            .fields
+            .iter()
+            .zip(old.values.iter().zip(&new.values))
+            .all(|(field, (a, b))| {
+                a == b || ["name", "number", "mark"].contains(&field.name.as_str())
+            })
+}
+
 /// Brings the last known point of every anchor of every annotation up to where its element is now,
 /// in the transaction of the model edit that moved it, so an annotation orphaned later draws where
 /// its element last was and undo restores both together. Nothing runs for a transaction that
@@ -101,6 +122,13 @@ pub(crate) fn refresh_anchors(ctx: &mut Context<'_>) -> Result<()> {
         .touched()
         .keys()
         .all(|id| spatial::type_of(&snapshot, *id).is_some_and(|key| paper.contains(&key.as_str())))
+    {
+        return Ok(());
+    }
+    if txn
+        .touched()
+        .keys()
+        .all(|id| only_renamed(txn.base(), &snapshot, *id))
     {
         return Ok(());
     }

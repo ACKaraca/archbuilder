@@ -59,7 +59,8 @@ crate; PDF and IFC export are commands of the registry that the host passes in.
 | `balconies`, `furnished` | Whether balconies and furniture are made |
 | `occupants` | Pupils or staff, where the program depends on them |
 | `buildings`, `site` | Number of buildings and the plot |
-| `rooms` | Extra rooms or changed counts and areas |
+| `rooms` | Rooms of a building with a room list; one with the name or the kind of a usual room takes its place |
+| `only_these_rooms` | `rooms` is the whole list: only an entrance hall, corridors, stairs and toilets are added, and the size follows from the rooms |
 | `rules`, `language`, `seed` | Rule set, language of names, repeatability |
 
 Unknown fields and values out of range are refused with a message that names the field. A sentence in

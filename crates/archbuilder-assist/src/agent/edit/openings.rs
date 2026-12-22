@@ -511,6 +511,24 @@ impl Toolbox<'_> {
         self.set(&objects, "sill", json!(sill))
     }
 
+    /// Makes a door or a window `width` wide, about its middle, with a type of that size.
+    pub(super) fn narrow(&mut self, id: ObjectId, width: f64) -> Result<(), String> {
+        let snapshot = self.workspace.snapshot();
+        let (base, mut size) = type_of_insert(&snapshot, id)
+            .and_then(|t| {
+                let object = spatial::get(&snapshot, t)?;
+                Some((t, InsertType::from_values(&object.values)?))
+            })
+            .ok_or("its type comes from a family; give it another type")?;
+        size.width = width;
+        let kind = self.sized_type(base, &size)?;
+        self.act(
+            "archbuilder.type.assign",
+            json!({ "type": kind.to_string(), "objects": [id.to_string()] }),
+        )
+        .map(|_| ())
+    }
+
     /// The type like `base` with this size and operation; a new one when the document has none.
     fn sized_type(&mut self, base: ObjectId, size: &InsertType) -> Result<ObjectId, String> {
         let snapshot = self.workspace.snapshot();

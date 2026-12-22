@@ -1,7 +1,8 @@
 //! `assist <file.archb> --prompt "…" [options]`: a request to the assistant about a document. It
 //! works on a copy; without `--apply` the proposal is printed and the file stays as it is. The
 //! result is one JSON line: the answer, the assumptions, the cited objects, the proposal with its
-//! findings, and the tokens used.
+//! findings, and the tokens used. Several `--prompt` are one conversation: each request knows the
+//! ones before, and the line holds the `turns`; with `--apply` each is applied before the next.
 //!
 //! The provider comes from `--provider`, `--url`, `--model`, `--key-env` and `--effort`, or from the
 //! variables `ARCHBUILDER_ASSIST_PROVIDER`, `_URL`, `_MODEL`, `_KEY_ENV` and `_EFFORT`. The key is read from the
@@ -25,7 +26,7 @@ use archbuilder_assist::agent::log::{Decision, Entry};
 use archbuilder_assist::agent::offline::{asks_for_an_edit, edit_without_model, what_can_be_asked};
 use archbuilder_assist::agent::sentence::{brief_from_text, names_a_building};
 use archbuilder_assist::agent::{
-    Agent, ApplyOptions, Budget, Conversation, Outcome, Reach, Task, apply, run_tools,
+    Agent, ApplyOptions, Budget, Conversation, Outcome, Proposal, Reach, Task, apply, run_tools,
 };
 use archbuilder_assist::provider::http::{Http, Timeouts};
 use archbuilder_assist::provider::{Client, Kind, Provider, ProviderConfig};
@@ -33,12 +34,13 @@ use archbuilder_model::{spatial, types};
 use serde_json::{Value, json};
 
 /// The help line of the subcommand.
-pub const USAGE: &str = "  assist <file.archb> (--prompt <text> | --calls <[{\"name\":…,\"input\":{…}}] or @file.json>) [--provider chat|messages] [--url U] [--model M] [--key-env NAME] [--effort LEVEL] [--language en|tr] [--seed N] [--log <file.jsonl>] [--apply] [--show-request]   ask the assistant about a document or for changes; prints the answer and the proposal, and applies it only with --apply; without a provider common edits and questions work as well; --calls runs the tools of the assistant without a model";
+pub const USAGE: &str = "  assist <file.archb> (--prompt <text> [--prompt <next text>]… | --calls <[{\"name\":…,\"input\":{…}}] or @file.json>) [--provider chat|messages] [--url U] [--model M] [--key-env NAME] [--effort LEVEL] [--language en|tr] [--seed N] [--log <file.jsonl>] [--apply] [--show-request]   ask the assistant about a document or for changes; prints the answer and the proposal, and applies it only with --apply; without a provider common edits and questions work as well; --calls runs the tools of the assistant without a model";
 
 #[derive(Default)]
 struct Args {
     file: PathBuf,
-    prompt: String,
+    /// The requests of a conversation, in order.
+    prompts: Vec<String>,
     provider: Option<String>,
     url: Option<String>,
     model: Option<String>,
@@ -73,7 +75,7 @@ fn parse(args: &[OsString]) -> Result<Args> {
                     .ok_or_else(|| usage(&format!("missing_value:{name}")))?
                     .to_owned();
                 match name {
-                    "--prompt" => parsed.prompt = value,
+                    "--prompt" => parsed.prompts.push(value),
                     "--calls" => parsed.calls = calls(&value)?,
                     "--provider" => parsed.provider = Some(value),
                     "--url" => parsed.url = Some(value),
@@ -96,7 +98,8 @@ fn parse(args: &[OsString]) -> Result<Args> {
         return Err(usage("expected:<file.archb>"));
     };
     parsed.file.clone_from(file);
-    if parsed.prompt.trim().is_empty() && parsed.calls.is_empty() {
+    let empty = parsed.prompts.iter().any(|p| p.trim().is_empty());
+    if empty || parsed.prompts.is_empty() == parsed.calls.is_empty() {
         return Err(usage("missing_value:--prompt"));
     }
     Ok(parsed)
@@ -182,8 +185,8 @@ fn assist(args: &Args, product: &Product) -> Result<Value> {
     let mut package = Package::open(&args.file, mode, &Limits::DEFAULT)?;
     let document = open(&package, product)?;
     let snapshot = document.snapshot();
-    let task = Task {
-        text: &args.prompt,
+    let first = Task {
+        text: args.prompts.first().map_or("", String::as_str),
         snapshot: &snapshot,
         selection: &[],
         reach: Reach::default(),
@@ -192,7 +195,7 @@ fn assist(args: &Args, product: &Product) -> Result<Value> {
         earlier: None,
     };
     if !args.calls.is_empty() {
-        let (answers, outcome) = run_tools(&product.registry, &task, &args.calls, &Cancel::new())?;
+        let (answers, outcome) = run_tools(&product.registry, &first, &args.calls, &Cancel::new())?;
         let answers: Vec<Value> = answers
             .into_iter()
             .map(|a| a.map_or_else(|e| json!({ "refused": e }), |v| json!({ "ok": v })))
@@ -202,45 +205,73 @@ fn assist(args: &Args, product: &Product) -> Result<Value> {
     }
     let asks_model =
         args.provider.is_some() || args.url.is_some() || args.model.is_some() || args.show;
-    if !asks_model && ProviderConfig::from_env()?.is_none() {
-        let outcome = without_model(product, &task)?;
-        let report = json!({ "outcome": outcome });
-        return settle(args, product, &mut package, &document, &outcome, report);
-    }
-    let client = Client::new(provider(args)?, Http::new(Timeouts::default()))?;
-    let agent = Agent {
-        provider: &client,
-        registry: &product.registry,
-        budget: Budget::default(),
+    let client = if asks_model || ProviderConfig::from_env()?.is_some() {
+        Some(Client::new(
+            provider(args)?,
+            Http::new(Timeouts::default()),
+        )?)
+    } else {
+        None
     };
     let mut conversation = Conversation::default();
-    if args.show {
-        let (url, body) = client.show(&agent.request(&conversation, &task));
-        return Ok(json!({ "url": url, "body": body }));
+    let mut turns = Vec::new();
+    let mut open: Option<Proposal> = None;
+    for (turn, text) in (0..).zip(&args.prompts) {
+        let snapshot = document.snapshot();
+        let task = Task {
+            text,
+            snapshot: &snapshot,
+            seed: first.seed.wrapping_add(turn),
+            earlier: open.as_ref(),
+            reach: Reach::default(),
+            ..first
+        };
+        let outcome = match &client {
+            Some(client) => {
+                let agent = Agent {
+                    provider: client,
+                    registry: &product.registry,
+                    budget: Budget::default(),
+                };
+                if args.show {
+                    let (url, body) = client.show(&agent.request(&conversation, &task));
+                    return Ok(json!({ "url": url, "body": body }));
+                }
+                let done = agent.run(&mut conversation, &task, &Cancel::new(), &mut |_| {});
+                let now = product.clock.now_unix_millis();
+                let entry = match &done {
+                    Ok(outcome) => Entry::of(now, client.name(), outcome, None),
+                    Err(error) => Entry::failed(now, client.name(), &conversation.last, error),
+                };
+                log(args.log.as_deref(), &entry)?;
+                done?
+            }
+            None => without_model(product, &mut conversation, &task)?,
+        };
+        let report = json!({ "outcome": outcome });
+        let report = settle(args, product, &mut package, &document, &outcome, report)?;
+        if report.get("applied").is_some() {
+            conversation.note("The person applied the last proposal.");
+        }
+        // As in the application: an answer without changes leaves the open proposal as it is.
+        open = outcome.proposal.or(open).filter(|_| !args.apply);
+        turns.push(report);
     }
-    let done = agent.run(&mut conversation, &task, &Cancel::new(), &mut |_| {});
-    let now = product.clock.now_unix_millis();
-    let entry = match &done {
-        Ok(outcome) => Entry::of(now, client.name(), outcome, None),
-        Err(error) => Entry::failed(now, client.name(), &conversation.last, error),
-    };
-    log(args.log.as_deref(), &entry)?;
-    let outcome = done?;
-    let report = json!({ "outcome": outcome });
-    settle(args, product, &mut package, &document, &outcome, report)
+    Ok(if turns.len() == 1 {
+        turns.remove(0)
+    } else {
+        json!({ "turns": turns })
+    })
 }
 
 /// The answer to a request nobody but the program itself reads.
-fn without_model(product: &Product, task: &Task<'_>) -> Result<Outcome> {
+fn without_model(
+    product: &Product,
+    conversation: &mut Conversation,
+    task: &Task<'_>,
+) -> Result<Outcome> {
     let cancel = Cancel::new();
-    let mut conversation = Conversation::default();
-    let done = edit_without_model(
-        &product.registry,
-        &mut conversation,
-        task,
-        &cancel,
-        &mut |_| {},
-    )?;
+    let done = edit_without_model(&product.registry, conversation, task, &cancel, &mut |_| {})?;
     // "make two flats of this house" is no design of another building.
     let changes =
         asks_for_an_edit(task.text) && !spatial::objects(task.snapshot, types::ROOM).is_empty();
