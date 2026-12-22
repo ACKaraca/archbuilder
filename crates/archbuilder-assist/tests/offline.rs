@@ -1056,7 +1056,11 @@ fn the_size_of_the_room_is_said_first_and_its_walls_last() {
         &kitchen,
     );
     assert!(lines.last().unwrap().contains("duvarı"), "{}", done.answer);
-    assert!(!done.answer.contains("wall") && !done.answer.contains("moved"));
+    assert!(
+        !done.answer.contains("wall") && !done.answer.contains("moved"),
+        "{}",
+        done.answer
+    );
 }
 
 #[test]

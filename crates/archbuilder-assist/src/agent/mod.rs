@@ -364,6 +364,7 @@ fn toolbox<'a>(
         design: None,
         steps,
         finished: None,
+        across_dwellings: false,
     })
 }
 

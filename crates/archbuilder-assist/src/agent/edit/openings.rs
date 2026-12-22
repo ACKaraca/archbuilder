@@ -598,7 +598,7 @@ impl Toolbox<'_> {
         rooms: &[ObjectId],
     ) -> Result<Map<String, Value>, String> {
         let count = ask.count.unwrap_or(1).clamp(1, 20);
-        let (mut made, mut left_out) = (Vec::new(), Vec::new());
+        let (mut made, mut left_out, mut notes) = (Vec::new(), Vec::new(), Vec::new());
         for storey in storeys {
             let before = self.contents(*storey);
             let mut layout = self.layout(*storey);
@@ -711,7 +711,7 @@ impl Toolbox<'_> {
                 }
             }
             if here && ask.kind != What::Window {
-                self.refit(*storey, &before)?;
+                notes.extend(self.refit(*storey, &before)?);
             }
         }
         if made.is_empty() {
@@ -728,6 +728,9 @@ impl Toolbox<'_> {
             made.truncate(LISTED);
         }
         answer.insert("openings".into(), json!(made));
+        if !notes.is_empty() {
+            answer.insert("also".into(), json!(notes));
+        }
         if !left_out.is_empty() {
             answer.insert("left_out".into(), json!(left_out));
         }
