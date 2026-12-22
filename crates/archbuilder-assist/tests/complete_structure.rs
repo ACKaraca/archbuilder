@@ -10,7 +10,7 @@ use archbuilder_assist::brief::BuildingType;
 use archbuilder_assist::complete::Part;
 use archbuilder_model::foundation::{Foundation, FoundationKind};
 use archbuilder_model::structural::{self, Beam, Column};
-use archbuilder_model::types::{BEAM, COLUMN, FOUNDATION};
+use archbuilder_model::types::{BEAM, COLUMN, DOOR, FOUNDATION};
 use archbuilder_model::wall::Wall;
 use archbuilder_model::{insert, room, spatial};
 use common::*;
@@ -35,12 +35,16 @@ fn check(env: &Env) -> usize {
     for building in spatial::buildings(&s) {
         let mut below: Vec<P> = Vec::new();
         for (k, storey) in spatial::storeys(&s, building.id).iter().enumerate() {
-            let columns: Vec<(P, f64)> = spatial::children(&s, COLUMN, storey.storey.id)
+            // Each column's middle and half sizes.
+            let columns: Vec<(P, P)> = spatial::children(&s, COLUMN, storey.storey.id)
                 .iter()
                 .map(|o| {
                     let c = Column::from_values(&o.values).unwrap();
                     let section = structural::section(&s, c.section).unwrap();
-                    (c.center(&section), section.width)
+                    (
+                        c.center(&section),
+                        [section.width / 2.0, section.depth / 2.0],
+                    )
                 })
                 .collect();
             let walls: Vec<(_, Wall)> = spatial::walls(&s, storey.storey.id)
@@ -49,7 +53,7 @@ fn check(env: &Env) -> usize {
                 .filter(|(_, w)| w.height > 1.8)
                 .collect();
             let rooms = room::of_storey(&s, storey.storey.id);
-            for &(at, width) in &columns {
+            for &(at, half) in &columns {
                 if k > 0 {
                     assert!(
                         below.iter().any(|b| gap(*b, at) < 0.01),
@@ -61,15 +65,24 @@ fn check(env: &Env) -> usize {
                     let (along, across) = project(w, at);
                     let beside = (along.clamp(0.0, w.length()) - along).hypot(across);
                     nearest = nearest.min(beside);
-                    if across < w.thickness {
-                        for (_, item) in insert::hosted(&s, *id) {
-                            let (from, to) = item.extent();
-                            assert!(
-                                along < from - width / 2.0 + 0.02
-                                    || along > to + width / 2.0 - 0.02,
-                                "column in an opening: {at:?} storey {k}"
-                            );
-                        }
+                    let x = (w.end[0] - w.start[0]).abs() > (w.end[1] - w.start[1]).abs();
+                    let (long, short) = if x {
+                        (half[0], half[1])
+                    } else {
+                        (half[1], half[0])
+                    };
+                    for (hole, item) in insert::hosted(&s, *id) {
+                        let (from, to) = item.extent();
+                        // A door also keeps the floor before and behind it.
+                        let door = spatial::type_of(&s, hole.id).as_deref() == Some(DOOR);
+                        let reach = if door { 0.7 } else { 0.0 };
+                        // The wall's line is its outer face on the facade.
+                        assert!(
+                            across > w.thickness + short + reach - 0.02
+                                || along < from - long + 0.02
+                                || along > to + long - 0.02,
+                            "column in an opening: {at:?} {across} {along} {from} {to} storey {k}"
+                        );
                     }
                 }
                 let in_room = rooms.iter().any(|r| inside(&r.footprint.polygon, at));
@@ -80,6 +93,12 @@ fn check(env: &Env) -> usize {
             }
             for o in spatial::children(&s, BEAM, storey.storey.id) {
                 let b = Beam::from_values(&o.values).unwrap();
+                assert!(
+                    (b.start[0] - b.end[0]).abs() < 0.001 || (b.start[1] - b.end[1]).abs() < 0.001,
+                    "a skewed beam: {:?} {:?}",
+                    b.start,
+                    b.end
+                );
                 for end in [b.start, b.end] {
                     let on_column = columns.iter().any(|c| gap(c.0, end) < 0.05);
                     let on_wall = walls.iter().any(|(_, w)| {
