@@ -1688,3 +1688,75 @@ fn each_storey_answers_for_itself_and_what_was_done_comes_first() {
         done.answer
     );
 }
+
+#[test]
+fn a_request_goes_on_from_the_one_before() {
+    // The calls of a conversation, each sentence on what the one before left.
+    let talks: &[&[(&str, &str)]] = &[
+        &[
+            ("Mutfağı 1 metrekare büyüt", "resize_room"),
+            (
+                "Biraz daha büyüt",
+                "resize_room {add_area: 3.0, room: Mutfak 102}",
+            ),
+            (
+                "Bir pencere daha ekle",
+                "edit_openings {action: add, kind: window, rooms: [Mutfak 102]}",
+            ),
+            ("biraz küçült", "edit_openings {action: change"),
+            ("onu sil", "edit_openings {action: remove, kind: window"),
+        ],
+        &[
+            ("Mutfağa bir pencere ekle", "edit_openings {action: add"),
+            (
+                "aynısını salona da yap",
+                "edit_openings {action: add, kind: window, rooms: [Salon 101]}",
+            ),
+            // The new window, not the others of the room.
+            (
+                "onu 20 cm daralt",
+                "edit_openings {action: change, kind: window",
+            ),
+        ],
+        &[
+            ("Mutfağa bir pencere ekle", "edit_openings {action: add"),
+            ("onu 10 cm daralt", "edit_openings {action: change"),
+            // The size of the request before does not make a change of it.
+            ("onu sil", "edit_openings {action: remove, kind: window"),
+        ],
+        &[
+            ("make the kitchen 1 m² bigger", "resize_room"),
+            (
+                "a bit bigger still",
+                "resize_room {add_area: 1.0, room: Mutfak 102}",
+            ),
+            (
+                "add another window",
+                "edit_openings {action: add, kind: window, rooms: [Mutfak 102]}",
+            ),
+            (
+                "do the same for the living room",
+                "edit_openings {action: add, kind: window, rooms: [Salon 101]}",
+            ),
+        ],
+    ];
+    for sentences in talks {
+        let mut talk = Talk::new(plain_house());
+        for (text, call) in *sentences {
+            let done = talk.say(text).unwrap_or_else(|| panic!("{text}: not read"));
+            assert!(
+                talk.calls.starts_with(call),
+                "{text}: {}\n{}",
+                talk.calls,
+                done.answer
+            );
+        }
+    }
+    // Nothing before: what is meant is asked, and no room gets another name.
+    for text in ["aynısını salona da yap", "do the same"] {
+        let mut talk = Talk::new(plain_house());
+        let done = talk.say(text).unwrap();
+        assert!(done.proposal.is_none(), "{text}: {}", done.answer);
+        assert_eq!(talk.calls, "", "{text}");
+    }
+}

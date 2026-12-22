@@ -141,6 +141,8 @@ pub(super) enum Lex {
     Between,
     Above,
     Like,
+    /// The request before, done to something else: `do the same`.
+    Same,
     More,
     To,
     By,
@@ -336,7 +338,8 @@ const TURKISH: &[(Lex, &str)] = &[
     (L::Between, "arası|arasına|arasında|arasındaki"),
     (L::Above, "üstüne|üzerine|üstünde|üzerinde"),
     (L::Like, "gibi|aynısı|aynı|benzer|kopya"),
-    (L::More, "daha"),
+    (L::Same, "aynı şeyi|aynı işlemi|aynı değişikliği"),
+    (L::More, "daha|biraz daha"),
     (L::With, "ile"),
     (L::Outside, "dışarı|dışarıya|dışarıdan|sokağa"),
     (L::Outward, "dışa|dışa doğru|dışarı doğru"),
@@ -393,7 +396,7 @@ const TURKISH: &[(Lex, &str)] = &[
          merhaba|selam|günaydın|kolay gelsin|hocam|arkadaşlar|arkadaşım|abi|teşekkürler|\
          teşekkür ederim|sağ ol|sağol|müşteri|işveren|bulmuş|bulmuşlar|istiyor|istiyorlar|diyor|\
          dedi|kalmış|kalıyor|geldi|duruyor|görünüyor|bence|sanırım|galiba|sanki|aslında|orada|\
-         burada|oraya|buraya|bakar|bakan|bakacak|yaklaşık|civarı|civarında|biraz daha",
+         burada|oraya|buraya|bakar|bakan|bakacak|yaklaşık|civarı|civarında",
     ),
 ];
 
@@ -551,6 +554,10 @@ const ENGLISH: &[(Lex, &str)] = &[
     (L::Between, "between"),
     (L::Above, "above|on top of"),
     (L::Like, "like|same as|copy of|identical to"),
+    (
+        L::Same,
+        "do the same|do the same thing|same thing|the same thing",
+    ),
     (L::More, "more|another|again"),
     (L::To, "to|into|toward|towards|as"),
     (L::By, "by"),
@@ -616,7 +623,7 @@ const ENGLISH: &[(Lex, &str)] = &[
          existing|current|look|looks|project's|too|well|together|open|opens|next|\
          think|about|roughly|around|approximately|possible|it be possible|is it possible|hi|hello|\
          dear|thanks|thank you|many thanks|kindly|maybe|perhaps|actually|client|owner|also like|\
-         would like|wants|wants to|a bit|feels|feels narrow|is narrow|too narrow|is too narrow|\
+         would like|wants|wants to|a bit|still|feels|feels narrow|is narrow|too narrow|is too narrow|\
          feels too narrow|small|dark|tight|in the middle|equally|equal|half way",
     ),
 ];
