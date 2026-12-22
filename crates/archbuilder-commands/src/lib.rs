@@ -37,6 +37,7 @@ pub mod ceiling;
 pub mod circuit;
 pub mod circulation;
 pub mod clip;
+pub mod connection;
 pub mod coordinates;
 pub mod crop;
 pub mod curtain;
@@ -194,6 +195,7 @@ pub fn registry() -> Result<Registry> {
     foundation::register(&mut registry)?;
     framing::register(&mut registry)?;
     rebar::register(&mut registry)?;
+    connection::register(&mut registry)?;
     analytical::register(&mut registry)?;
     wall::register(&mut registry)?;
     group::register(&mut registry)?;

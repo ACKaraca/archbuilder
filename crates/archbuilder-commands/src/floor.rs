@@ -40,7 +40,9 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value as Json};
 
 use crate::error::codes;
-use crate::structure::{LANGUAGE_SETTING, create, ensure_valid, expect, language, named};
+use crate::structure::{
+    LANGUAGE_SETTING, create, ensure_valid, expect, language, named, refuse_identical,
+};
 
 /// The identifier of the create-floor command.
 pub const FLOOR_CREATE: &str = "archbuilder.floor.create";
@@ -423,6 +425,7 @@ fn create_floor(ctx: &mut Context<'_>, p: CreateFloor) -> Result<FloorCreated> {
     )?;
     crate::element_type::assign(ctx, id, TypeKind::Floor, floor_type)?;
     crate::datum::store_work_plane(ctx, id, p.work_plane)?;
+    refuse_identical(ctx, id)?;
     ensure_valid(ctx)?;
     let thickness = spatial::get(ctx.txn()?.snapshot(), id)
         .and_then(|f| types::meters(&f.values, types::floor::THICKNESS))

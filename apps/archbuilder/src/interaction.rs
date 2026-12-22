@@ -34,7 +34,7 @@ use arc_app::shell::{
 };
 use arc_base::math::{Point3, Vector3};
 use arc_base::{Error, ObjectId, Result};
-use arc_command::prompt::Accept;
+use arc_command::prompt::{Accept, Prompt};
 use arc_command::{Invocation, Invoker, Registry, Roots, Session};
 use arc_ui::egui::PointerButton;
 use arc_ui::{
@@ -115,7 +115,10 @@ const REPEATED: [&str; 17] = [
 ];
 
 /// The detail commands, whose points are clicked in the plan.
-const DETAILS: [&str; 6] = [
+const DETAILS: [&str; 9] = [
+    archbuilder_commands::detail::LEGENDS[0].0,
+    archbuilder_commands::detail::LEGENDS[1].0,
+    archbuilder_commands::detail::LEGENDS[2].0,
     archbuilder_commands::revision::REVISION_CLOUD,
     archbuilder_commands::detail::DETAIL_LINE,
     archbuilder_commands::detail::DETAIL_REGION,
@@ -983,7 +986,7 @@ impl WallInteraction {
             seed: mixed(self.seed),
         };
         step(&mut self.tool, &env, &mut |invocation| {
-            cx.invoke(invocation)
+            invoke_in_folder(cx, registry, invocation)
         })
     }
 
@@ -1013,7 +1016,7 @@ impl WallInteraction {
             seed: mixed(self.seed),
         };
         step(&mut self.inserts, &env, &mut |invocation| {
-            cx.invoke(invocation)
+            invoke_in_folder(cx, registry, invocation)
         })
     }
 
@@ -1043,7 +1046,7 @@ impl WallInteraction {
             seed: mixed(self.seed),
         };
         step(&mut self.floors, &env, &mut |invocation| {
-            cx.invoke(invocation)
+            invoke_in_folder(cx, registry, invocation)
         })
     }
 
@@ -1073,7 +1076,7 @@ impl WallInteraction {
             seed: mixed(self.seed),
         };
         step(&mut self.rooms, &env, &mut |invocation| {
-            cx.invoke(invocation)
+            invoke_in_folder(cx, registry, invocation)
         })
     }
 
@@ -1107,7 +1110,7 @@ impl WallInteraction {
         let mut chosen: Option<Vec<arc_base::ObjectId>> = None;
         let mut read: Option<serde_json::Value> = None;
         let result = step(&mut self.stairs, &env, &mut |invocation| {
-            let outcome = cx.invoke(invocation)?;
+            let outcome = invoke_in_folder(cx, registry, invocation)?;
             if outcome.command == SET_SELECT {
                 chosen.clone_from(&outcome.selection);
             }
@@ -1155,7 +1158,7 @@ impl WallInteraction {
             seed: mixed(self.seed),
         };
         step(&mut self.datums, &env, &mut |invocation| {
-            cx.invoke(invocation)
+            invoke_in_folder(cx, registry, invocation)
         })
     }
 
@@ -1185,7 +1188,7 @@ impl WallInteraction {
             seed: mixed(self.seed),
         };
         step(&mut self.modify, &env, &mut |invocation| {
-            cx.invoke(invocation)
+            invoke_in_folder(cx, registry, invocation)
         })
     }
 
@@ -1413,20 +1416,143 @@ impl WallInteraction {
     }
 
     /// `text` as the active prompt reads it: a decimal comma becomes a point where the language
-    /// writes one and the prompt takes no point (a point's coordinates are comma-separated).
+    /// writes one ([`comma_entry`]).
     fn typed(&mut self, cx: &InteractionContext<'_>, text: &str) -> String {
         if let Some(id) = self.keyword_named(cx, text) {
             return id;
         }
-        let takes_point = self
-            .current_line()
-            .active()
-            .and_then(|s| s.prompt())
-            .is_some_and(|p| p.accepts.iter().any(|a| matches!(a, Accept::Point { .. })));
-        if cx.decimal_separator() == ',' && !takes_point {
-            text.replace(',', ".")
+        if cx.decimal_separator() != ',' {
+            return text.to_owned();
+        }
+        let prompt = self.current_line().active().and_then(|s| s.prompt());
+        if prompt.is_some_and(takes_point) {
+            comma_entry(text)
         } else {
-            text.to_owned()
+            text.replace(',', ".")
+        }
+    }
+
+    /// `prompt` with how a point is typed after it, in a language with a decimal comma, where a
+    /// comma does not part the coordinates.
+    fn with_point_format(&self, mut prompt: Prompt) -> Prompt {
+        let Some((language, localizer)) = &self.messages else {
+            return prompt;
+        };
+        if archbuilder_model::units::decimal_separator(language) != ','
+            || !takes_point(&prompt) && self.annotate.mode().is_none()
+            || self.annotate.awaiting_text()
+        {
+            return prompt;
+        }
+        let args: Vec<(&str, arc_base::error::Value)> = prompt
+            .message
+            .args
+            .iter()
+            .map(|(k, v)| (k.as_str(), v.clone().into()))
+            .collect();
+        let text = localizer.format(&prompt.message.id, &args).text;
+        let hint = localizer.format(POINT_FORMAT.message_id, &[]).text;
+        prompt.message.id = format!("{text} {hint}");
+        prompt.message.args.clear();
+        prompt
+    }
+}
+
+/// Invokes what a prompt completed. A command with a file `path` (answered at "Enter path.", or
+/// typed with the line) works in the folder of that file ([`WallInteraction::file_session`]); any
+/// other runs in the session of the shell.
+fn invoke_in_folder(
+    cx: &InteractionContext<'_>,
+    registry: &Registry,
+    mut invocation: Invocation,
+) -> Result<arc_command::Outcome> {
+    let Some(path) = invocation
+        .params
+        .get("path")
+        .and_then(serde_json::Value::as_str)
+        .map(str::to_owned)
+    else {
+        return cx.invoke(invocation);
+    };
+    let (target, session) = WallInteraction::file_session(cx, &path)?;
+    if let Some(params) = invocation.params.as_object_mut() {
+        params.insert("path".to_owned(), target.display().to_string().into());
+    }
+    invocation.selection = cx.selection().to_vec();
+    Invoker::new(registry).invoke(cx.document()?, &session, invocation)
+}
+
+/// How a point is typed where the comma is the decimal mark.
+const POINT_FORMAT: Message = Message {
+    message_id: "ab-prompt-point-format",
+};
+
+fn takes_point(prompt: &Prompt) -> bool {
+    prompt
+        .accepts
+        .iter()
+        .any(|a| matches!(a, Accept::Point { .. }))
+}
+
+/// A point or distance typed with decimal commas, as the prompts read it. A comma between two
+/// digits is the decimal mark, so one number is a distance; coordinates are parted by `;`, by a
+/// space, or by a comma that is not inside a number (`5, 3`). A text that already has a decimal
+/// point (`3.5,4.2`) is left as it is.
+fn comma_entry(text: &str) -> String {
+    let text = text.trim();
+    if text.contains('.') && !text.contains(';') {
+        return text.to_owned();
+    }
+    let chars: Vec<char> = text.chars().collect();
+    let digit = |at: Option<usize>| {
+        at.and_then(|k| chars.get(k))
+            .is_some_and(char::is_ascii_digit)
+    };
+    let marked: String = chars
+        .iter()
+        .enumerate()
+        .map(|(k, c)| match c {
+            ',' if digit(k.checked_sub(1)) && digit(Some(k + 1)) => '.',
+            ',' => ';',
+            c => *c,
+        })
+        .collect();
+    if marked.contains(';') {
+        return marked.replace(';', ",");
+    }
+    // Spaces part coordinates only when each word is a number: `3 m` is one length.
+    let words: Vec<&str> = marked.split_whitespace().collect();
+    let number = |w: &&str| {
+        w.trim_start_matches(['@', '#', '+', '-'])
+            .starts_with(|c: char| c.is_ascii_digit())
+    };
+    if words.len() > 1 && words.iter().all(number) {
+        words.join(",")
+    } else {
+        marked
+    }
+}
+
+#[cfg(test)]
+mod entry_tests {
+    use super::comma_entry;
+
+    #[test]
+    fn a_decimal_comma_is_part_of_a_number_and_a_semicolon_or_space_parts_coordinates() {
+        for (typed, read) in [
+            ("3,5", "3.5"),
+            ("3,5 m", "3.5 m"),
+            ("3,5;4,2", "3.5,4.2"),
+            ("3,5 4,2", "3.5,4.2"),
+            ("5, 3", "5, 3"),
+            ("3;4", "3,4"),
+            ("3 -4,5", "3,-4.5"),
+            ("@3,5;0", "@3.5,0"),
+            ("@3,5<45", "@3.5<45"),
+            ("3.5,4.2", "3.5,4.2"),
+            ("", ""),
+        ] {
+            assert_eq!(comma_entry(typed), read, "{typed}");
         }
     }
 }
@@ -1592,6 +1718,8 @@ impl Interaction for WallInteraction {
     )]
     fn line(&mut self, cx: &InteractionContext<'_>, action: LineAction) -> Result<()> {
         self.just_reported = false;
+        // The prompts of this action are shown in the language of now ([`Self::with_point_format`]).
+        let _ = self.localizer(cx.language());
         // Enter decided on an idle line can arrive after a command started in the same frame (a
         // typed shortcut and Enter typed at once): it answers that command, it does not repeat.
         let action = match action {
@@ -1688,6 +1816,11 @@ impl Interaction for WallInteraction {
                     self.stop_all();
                     return Ok(());
                 }
+                let text = if self.annotate.awaiting_text() || cx.decimal_separator() != ',' {
+                    text
+                } else {
+                    comma_entry(&text)
+                };
                 self.annotate_text(cx, &text)
             }
             LineAction::Cancel if datuming => {
@@ -1961,7 +2094,8 @@ impl Interaction for WallInteraction {
             .or_else(|| self.annotate_prompt())
             .or_else(|| self.match_prompt())
             .or_else(|| self.attach_prompt())
-            .or_else(|| self.sketch_prompt());
+            .or_else(|| self.sketch_prompt())
+            .map(|p| self.with_point_format(p));
         let options = prompt
             .as_ref()
             .map_or_else(PromptControls::default, |p| PromptControls {
@@ -2696,10 +2830,22 @@ impl WallInteraction {
             self.stop_all();
             return self.with_datums(cx, |tool, env, run| tool.begin(env, run, made));
         }
+        // A choice of the component list: its type is preset, the point is asked.
+        if command == archbuilder_commands::family_project::COMPONENT_PLACE
+            && intent.params.len() == 1
+            && let Some(pick) = intent
+                .params
+                .get("type")
+                .and_then(serde_json::Value::as_str)
+        {
+            return self.place_chosen(cx, pick);
+        }
         // A component of a family hosted by walls goes into a wall: the insert tool asks for it.
         if command == archbuilder_commands::family_project::COMPONENT_PLACE
             && intent.params.is_empty()
         {
+            // The list of types opens beside the prompt, which still takes a typed name.
+            crate::component_picker::open();
             let snapshot = cx.document()?.snapshot();
             let picked = crate::tool_type::current_param(
                 &snapshot,
@@ -2834,6 +2980,49 @@ impl WallInteraction {
         }
         self.with_stairs(cx, |tool, env, run| {
             tool.begin_once(env, run, command, preset)
+        })
+    }
+
+    /// Starts placing the family type the component list sent: a library family is loaded
+    /// first, a family hosted by walls goes to the insert tool.
+    fn place_chosen(&mut self, cx: &InteractionContext<'_>, pick: &str) -> Result<()> {
+        use archbuilder_commands::family_project::{
+            COMPONENT_PLACE, FAMILY_LOAD_LIBRARY, hosted_by_walls,
+        };
+        self.stop_all();
+        let family = if let Some(key) = pick.strip_prefix(crate::component_picker::LIBRARY) {
+            let Some(registry) = self.registry.as_ref() else {
+                return Ok(());
+            };
+            if cx.read_only() {
+                return Ok(());
+            }
+            self.seed = self.seed.wrapping_add(0x9E37_79B9_7F4A_7C15);
+            let loaded = invoke_in_folder(
+                cx,
+                registry,
+                Invocation {
+                    seed: mixed(self.seed),
+                    ..Invocation::new(FAMILY_LOAD_LIBRARY, serde_json::json!({"families": [key]}))
+                },
+            )?;
+            let id = loaded.value["families"][0]["types"][0]["id"].as_str();
+            id.map(str::to_owned)
+                .ok_or_else(|| Error::new(archbuilder_commands::error::codes::KIND_MISMATCH))?
+        } else {
+            pick.to_owned()
+        };
+        if let Ok(id) = family.parse() {
+            crate::tool_type::choose(archbuilder_model::element_type::TypeKind::Family, id);
+        }
+        let snapshot = cx.document()?.snapshot();
+        if hosted_by_walls(&snapshot, &family) {
+            return self.with_inserts(cx, |tool, env, run| tool.begin_family(env, run, family));
+        }
+        let mut preset = serde_json::Map::new();
+        preset.insert("type".into(), family.into());
+        self.with_stairs(cx, |tool, env, run| {
+            tool.begin_once(env, run, COMPONENT_PLACE, preset)
         })
     }
 
@@ -3904,7 +4093,7 @@ impl WallInteraction {
             seed: mixed(self.seed),
         };
         f(&mut self.annotate, &env, &mut |invocation| {
-            cx.invoke(invocation)
+            invoke_in_folder(cx, registry, invocation)
         })
         .map(Some)
     }

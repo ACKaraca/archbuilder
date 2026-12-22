@@ -293,6 +293,7 @@ pub struct Checked {
 ///
 /// # Errors
 /// `ab.io.clash_parameter` for a tolerance or clearance out of range or an unknown kind.
+#[allow(clippy::too_many_lines, reason = "one pass: gather, pair, report")]
 pub fn check(ctx: &Context<'_>, snapshot: &Snapshot, p: &CheckParams) -> Result<Checked> {
     let tolerance = p.tolerance.unwrap_or(0.005);
     let clearance = p.clearance.unwrap_or(0.0);

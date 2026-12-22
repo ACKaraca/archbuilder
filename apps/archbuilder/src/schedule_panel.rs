@@ -24,7 +24,91 @@ struct Message {
 const NONE: Message = Message {
     message_id: "ab-schedules-none",
 };
-const NEW: [(Category, Message); 6] = [
+const SAVE_XLSX: Message = Message {
+    message_id: "ab-schedules-save-xlsx",
+};
+const ADD: Message = Message {
+    message_id: "ab-schedules-add",
+};
+const NEW: [(Category, Message); 19] = [
+    (
+        Category::Materials,
+        Message {
+            message_id: "ab-schedules-new-materials",
+        },
+    ),
+    (
+        Category::Floors,
+        Message {
+            message_id: "ab-schedules-new-floors",
+        },
+    ),
+    (
+        Category::Roofs,
+        Message {
+            message_id: "ab-schedules-new-roofs",
+        },
+    ),
+    (
+        Category::Ceilings,
+        Message {
+            message_id: "ab-schedules-new-ceilings",
+        },
+    ),
+    (
+        Category::Stairs,
+        Message {
+            message_id: "ab-schedules-new-stairs",
+        },
+    ),
+    (
+        Category::Ramps,
+        Message {
+            message_id: "ab-schedules-new-ramps",
+        },
+    ),
+    (
+        Category::Railings,
+        Message {
+            message_id: "ab-schedules-new-railings",
+        },
+    ),
+    (
+        Category::Components,
+        Message {
+            message_id: "ab-schedules-new-components",
+        },
+    ),
+    (
+        Category::Foundations,
+        Message {
+            message_id: "ab-schedules-new-foundations",
+        },
+    ),
+    (
+        Category::Runs,
+        Message {
+            message_id: "ab-schedules-new-runs",
+        },
+    ),
+    (
+        Category::StructuralColumns,
+        Message {
+            message_id: "ab-schedules-new-structural-columns",
+        },
+    ),
+    (
+        Category::Framing,
+        Message {
+            message_id: "ab-schedules-new-framing",
+        },
+    ),
+    (
+        Category::Rebar,
+        Message {
+            message_id: "ab-schedules-new-rebar",
+        },
+    ),
     (
         Category::Circuits,
         Message {
@@ -72,7 +156,31 @@ const LEFT_COLUMN: f32 = 330.0;
 const TOTAL: Message = Message {
     message_id: "ab-schedules-total",
 };
-const COLUMNS: [(&str, Message); 35] = [
+const COLUMNS: [(&str, Message); 44] = [
+    (
+        "material",
+        Message {
+            message_id: "ab-schedule-col-material",
+        },
+    ),
+    (
+        "class",
+        Message {
+            message_id: "ab-schedule-col-class",
+        },
+    ),
+    (
+        "cost",
+        Message {
+            message_id: "ab-schedule-col-cost",
+        },
+    ),
+    (
+        "carbon",
+        Message {
+            message_id: "ab-schedule-col-carbon",
+        },
+    ),
     (
         "panel",
         Message {
@@ -173,6 +281,36 @@ const COLUMNS: [(&str, Message); 35] = [
         "area",
         Message {
             message_id: "ab-schedule-col-area",
+        },
+    ),
+    (
+        "section",
+        Message {
+            message_id: "ab-schedule-col-section",
+        },
+    ),
+    (
+        "mass",
+        Message {
+            message_id: "ab-schedule-col-mass",
+        },
+    ),
+    (
+        "host",
+        Message {
+            message_id: "ab-schedule-col-host",
+        },
+    ),
+    (
+        "diameter",
+        Message {
+            message_id: "ab-schedule-col-diameter",
+        },
+    ),
+    (
+        "bars",
+        Message {
+            message_id: "ab-schedule-col-bars",
         },
     ),
     (
@@ -291,7 +429,7 @@ fn say(localize: &dyn Localize, id: &str) -> String {
 
 /// The text of a cell in the project's units.
 #[must_use]
-pub fn cell_text(units: &UnitSettings, measure: Measure, cell: &Cell) -> String {
+pub fn cell_text(units: &UnitSettings, measure: Measure, cell: &Cell, separator: char) -> String {
     let kind = match measure {
         Measure::Length => Some(UnitKind::Length),
         Measure::Area => Some(UnitKind::Area),
@@ -299,9 +437,9 @@ pub fn cell_text(units: &UnitSettings, measure: Measure, cell: &Cell) -> String 
         _ => None,
     };
     match (cell, kind) {
-        (Cell::Number(v), Some(kind)) => units.text(kind, *v, '.'),
+        (Cell::Number(v), Some(kind)) => units.text(kind, *v, separator),
         (Cell::Error(code), _) => format!("#{code}"),
-        (cell, _) => cell.display(),
+        (cell, _) => archbuilder_model::sheet_layout::cell_text(cell, separator),
     }
 }
 
@@ -315,11 +453,12 @@ pub fn edit_intent(
     row: usize,
     column: usize,
     text: &str,
+    separator: char,
 ) -> Option<Intent> {
     let (row, column) = (table.rows.get(row)?, table.columns.get(column)?);
     let value = match column.measure {
         Measure::Length => units
-            .parse(UnitKind::Length, text, '.')
+            .parse(UnitKind::Length, text, separator)
             .map_or_else(|| serde_json::Value::from(text), serde_json::Value::from),
         _ => serde_json::Value::from(text),
     };
@@ -356,6 +495,7 @@ struct Shown {
     units: UnitSettings,
     table: Table,
     headers: Vec<String>,
+    language: String,
 }
 
 impl TableSource for Shown {
@@ -388,7 +528,11 @@ impl TableSource for Shown {
                         (Some(row), Some(col)) => row
                             .cells
                             .get(c)
-                            .map(|cell| cell_text(&self.units, col.measure, cell))
+                            .map(|cell| {
+                                let separator =
+                                    archbuilder_model::units::decimal_separator(&self.language);
+                                cell_text(&self.units, col.measure, cell, separator)
+                            })
                             .unwrap_or_default(),
                         _ => String::new(),
                     },
@@ -418,6 +562,10 @@ impl TableSource for Shown {
 pub struct SchedulePanel {
     /// The schedule chosen in the panel.
     chosen: Option<ObjectId>,
+    /// The schedule last selected outside the panel: it is followed when it changes.
+    selected: Option<ObjectId>,
+    /// The name of a schedule asked for here, to show it once it exists.
+    created: Option<String>,
     /// The schedule the table window was last opened for.
     windowed: Option<ObjectId>,
     /// Whether the table window is open: it opens when another schedule is chosen.
@@ -435,29 +583,35 @@ impl SchedulePanel {
         snapshot: &Snapshot,
         id: ObjectId,
         localize: &dyn Localize,
+        language: &str,
     ) -> Option<&Shown> {
-        let fresh = self
-            .cache
-            .as_ref()
-            .is_some_and(|(s, i, _)| s.ptr_eq(snapshot) && *i == id);
+        let fresh = self.cache.as_ref().is_some_and(|(s, i, shown)| {
+            s.ptr_eq(snapshot) && *i == id && shown.as_ref().is_none_or(|s| s.language == language)
+        });
         if !fresh {
             let shown = sched::all(snapshot)
                 .into_iter()
                 .find(|s| s.id == id)
                 .and_then(|s| sched::table(snapshot, &s).ok())
-                .map(|table| Shown {
-                    units: archbuilder_model::spatial::unit_settings(snapshot),
+                .map(|table| (archbuilder_model::spatial::unit_settings(snapshot), table))
+                .map(|(units, table)| Shown {
+                    units,
                     headers: table
                         .columns
                         .iter()
                         .map(|c| {
-                            COLUMNS
-                                .iter()
-                                .find(|(k, _)| *k == c.key)
-                                .map_or_else(|| c.key.clone(), |(_, m)| say(localize, m.message_id))
+                            let name = COLUMNS.iter().find(|(k, _)| *k == c.key).map_or_else(
+                                || c.key.clone(),
+                                |(_, m)| say(localize, m.message_id),
+                            );
+                            match sched::unit_of(&units, c.measure) {
+                                Some(u) => format!("{name} ({})", u.symbol),
+                                None => name,
+                            }
                         })
                         .collect(),
                     table,
+                    language: language.to_owned(),
                 });
             self.cache = Some((snapshot.clone(), id, shown));
         }
@@ -482,8 +636,19 @@ impl Panel for SchedulePanel {
                     .find(|i| all.iter().any(|s| s.id == **i))
             })
             .copied();
-        if let Some(id) = selected {
-            self.chosen = Some(id);
+        if selected != self.selected {
+            self.selected = selected;
+            if selected.is_some() {
+                self.chosen = selected;
+            }
+        }
+        if let Some(made) = self
+            .created
+            .as_ref()
+            .and_then(|name| all.iter().find(|s| s.name == *name))
+        {
+            self.chosen = Some(made.id);
+            self.created = None;
         }
         if !self.chosen.is_some_and(|c| all.iter().any(|s| s.id == c)) {
             self.chosen = all.first().map(|s| s.id);
@@ -500,16 +665,21 @@ impl Panel for SchedulePanel {
                         ui.selectable_value(&mut self.chosen, Some(s.id), &s.name);
                     }
                 });
-            for (category, message) in &NEW {
-                if ui.button(say(cx.localize, message.message_id)).clicked() {
-                    let name = free_name(&all, &say(cx.localize, message.message_id));
-                    cx.actions.push(Action::Intent(
-                        Intent::new(SCHEDULE_CREATE)
-                            .with("name", name)
-                            .with("category", category.name()),
-                    ));
+            // A menu: a button per category would run out of the strip.
+            ui.menu_button(say(cx.localize, ADD.message_id), |ui| {
+                for (category, message) in &NEW {
+                    if ui.button(say(cx.localize, message.message_id)).clicked() {
+                        let name = free_name(&all, &say(cx.localize, message.message_id));
+                        self.created = Some(name.clone());
+                        cx.actions.push(Action::Intent(
+                            Intent::new(SCHEDULE_CREATE)
+                                .with("name", name)
+                                .with("category", category.name()),
+                        ));
+                        ui.close();
+                    }
                 }
-            }
+            });
         });
         let Some(id) = self.chosen else {
             return;
@@ -543,13 +713,22 @@ impl SchedulePanel {
     fn table(&mut self, ui: &mut Ui, cx: &mut PanelContext<'_>, snapshot: &Snapshot, id: ObjectId) {
         let localize = cx.localize;
         let language = cx.language.to_owned();
-        let Some(shown) = self.shown(snapshot, id, localize) else {
+        let Some(shown) = self.shown(snapshot, id, localize, &language) else {
             return;
         };
         let totals = shown.table.total.count;
         let units = shown.units;
         let table = shown.table.clone();
-        ui.label(format!("{}: {totals}", say(localize, TOTAL.message_id)));
+        ui.horizontal(|ui| {
+            ui.label(format!("{}: {totals}", say(localize, TOTAL.message_id)));
+            if ui.button(say(localize, SAVE_XLSX.message_id)).clicked() {
+                cx.actions.push(Action::Intent(
+                    Intent::new(archbuilder_io::xlsx::SCHEDULE_EXPORT_XLSX)
+                        .with("schedule", id.to_string()),
+                ));
+            }
+        });
+        let separator = archbuilder_model::units::decimal_separator(&language);
         self.view.language = language;
         self.view.edit = Some("archbuilder.schedule.edit".to_owned());
         let commands = TableCommands {
@@ -577,7 +756,7 @@ impl SchedulePanel {
                 .unwrap_or_default();
             if let Some(edit) = at("row")
                 .zip(at("column"))
-                .and_then(|(r, c)| edit_intent(&units, id, &table, r, c, text))
+                .and_then(|(r, c)| edit_intent(&units, id, &table, r, c, text, separator))
             {
                 cx.actions.push(Action::Intent(edit));
             }
@@ -635,5 +814,39 @@ mod tests {
         assert!((column_width("Mark", &texts[..1]) - 80.0).abs() < 1e-6);
         let long = ["x".repeat(500)];
         assert!((column_width("Type", &long) - 320.0).abs() < 1e-6);
+    }
+
+    #[test]
+    fn a_turkish_width_reads_and_shows_a_decimal_comma() {
+        let units = UnitSettings::default();
+        let table = Table {
+            name: "Doors".to_owned(),
+            category: Category::Doors,
+            columns: vec![sched::TableColumn {
+                key: "width".to_owned(),
+                measure: Measure::Length,
+                edit: sched::Edit::Field("width"),
+                calculated: false,
+                sum: false,
+            }],
+            rows: vec![sched::Row {
+                elements: Vec::new(),
+                group: None,
+                cells: vec![Cell::Number(0.9)],
+            }],
+            groups: Vec::new(),
+            total: sched::Totals {
+                group: None,
+                count: 1,
+                sums: vec![None],
+            },
+        };
+        let id = <ObjectId as arc_base::id::Identifier>::from_u128(1);
+        let intent = edit_intent(&units, id, &table, 0, 0, "1,2", ',');
+        assert_eq!(
+            intent.and_then(|i| i.params.get("value").and_then(serde_json::Value::as_f64)),
+            Some(1.2)
+        );
+        assert!(cell_text(&units, Measure::Length, &Cell::Number(0.9), ',').starts_with("0,9"));
     }
 }

@@ -623,7 +623,8 @@ pub fn dragged(
         | Kind::Mask
         | Kind::Insulation
         | Kind::BreakLine
-        | Kind::RevisionCloud => {
+        | Kind::RevisionCloud
+        | Kind::Legend => {
             for anchor in &mut a.anchors {
                 anchor.at = [anchor.at[0] + delta[0], anchor.at[1] + delta[1]];
             }
@@ -655,7 +656,8 @@ pub fn drag_params(
         | Kind::Mask
         | Kind::Insulation
         | Kind::BreakLine
-        | Kind::RevisionCloud => {
+        | Kind::RevisionCloud
+        | Kind::Legend => {
             json!({"annotation": id.to_string(), "shift": [to[0] - from[0], to[1] - from[1]]})
         }
     })

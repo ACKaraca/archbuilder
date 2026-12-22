@@ -101,9 +101,34 @@ fn six_sockets_on_a_circuit_add_up_and_follow_a_deleted_device() {
     env.document.undo().wait().unwrap();
     assert_eq!(env.dump(), before);
 
+    drawn_on_a_sheet(&env, &panel, &sockets);
     env.run(
         "archbuilder.schedule.create",
         json!({"category": "circuits", "name": "Circuits"}),
+    )
+    .unwrap();
+}
+
+/// The circuit again, in the single-line diagram of a sheet.
+fn drawn_on_a_sheet(env: &Env, panel: &str, sockets: &[String]) {
+    env.run(
+        "archbuilder.circuit.create",
+        json!({"panel": panel, "objects": sockets}),
+    )
+    .unwrap();
+    let diagram = circuit::diagram(&env.snapshot());
+    assert!(diagram.texts.iter().any(|(_, t)| t.contains("1200 VA")));
+    assert!(diagram.height > 0.0 && diagram.width > 0.0);
+    let sheet = env
+        .run(
+            "archbuilder.sheet.create",
+            json!({"number": "E-1", "name": "Panels"}),
+        )
+        .unwrap()
+        .value;
+    env.run(
+        "archbuilder.sheet.place_item",
+        json!({"sheet": sheet["sheet"], "kind": "single_line"}),
     )
     .unwrap();
 }

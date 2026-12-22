@@ -31,6 +31,9 @@ const SHEET_NEW: Message = Message {
 const SHEET_SHOW: Message = Message {
     message_id: "ab-sheet-show",
 };
+const SHEET_SVG: Message = Message {
+    message_id: "ab-sheet-export-svg",
+};
 const SHEET_PUBLISH: Message = Message {
     message_id: "ab-sheet-publish",
 };
@@ -51,6 +54,9 @@ const SHEET_NO_SCHEDULES: Message = Message {
 };
 const SHEET_NORTH_ARROW: Message = Message {
     message_id: "ab-sheet-add-north-arrow",
+};
+const SHEET_SINGLE_LINE: Message = Message {
+    message_id: "ab-sheet-add-single-line",
 };
 const SHEET_SCALE_BAR: Message = Message {
     message_id: "ab-sheet-add-scale-bar",
@@ -217,6 +223,13 @@ impl SheetsBranch {
                             ));
                             ui.close();
                         }
+                        if ui.button(say(cx.localize, &SHEET_SVG)).clicked() {
+                            cx.actions.push(Action::Intent(
+                                Intent::new(archbuilder_io::publish::EXPORT_SVG)
+                                    .with("sheet", object.id.to_string()),
+                            ));
+                            ui.close();
+                        }
                         ui.menu_button(say(cx.localize, &SHEET_PLACE_SCHEDULE), |ui| {
                             let schedules = archbuilder_model::schedule::all(snapshot);
                             if schedules.is_empty() {
@@ -240,6 +253,16 @@ impl SheetsBranch {
                                 snapshot,
                                 object.id,
                                 ItemKind::NorthArrow,
+                                None,
+                                None,
+                            )));
+                            ui.close();
+                        }
+                        if ui.button(say(cx.localize, &SHEET_SINGLE_LINE)).clicked() {
+                            cx.actions.push(Action::Intent(place_intent(
+                                snapshot,
+                                object.id,
+                                ItemKind::SingleLine,
                                 None,
                                 None,
                             )));
@@ -303,6 +326,7 @@ impl SheetsBranch {
                                 .unwrap_or_default(),
                             ItemKind::NorthArrow => say(cx.localize, &SHEET_NORTH_ARROW),
                             ItemKind::ScaleBar => say(cx.localize, &SHEET_SCALE_BAR),
+                            ItemKind::SingleLine => say(cx.localize, &SHEET_SINGLE_LINE),
                         };
                         let row = ui.label(format!("    · {name}"));
                         row.context_menu(|ui| {

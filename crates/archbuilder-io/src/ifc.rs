@@ -1028,10 +1028,10 @@ impl Mapper<'_> {
             self.exported += solids.len();
         }
         for link in spatial::objects(self.snapshot, archbuilder_model::types::LINK) {
-            self.lose(reasons::NOT_EXPORTED, "IFCBUILDINGELEMENTPROXY", &link);
+            self.lose(reasons::NOT_SUPPORTED, "IFCBUILDINGELEMENTPROXY", &link);
         }
         for line in spatial::objects(self.snapshot, archbuilder_model::types::PROPERTY_LINE) {
-            self.lose(reasons::NOT_EXPORTED, "IFCANNOTATION", &line);
+            self.lose(reasons::NOT_SUPPORTED, "IFCANNOTATION", &line);
         }
     }
 
@@ -1829,8 +1829,10 @@ pub fn export_ifc(snapshot: &Snapshot, options: &ExportOptions) -> Result<Export
         &foreign_ids,
     );
     report.items.extend(hooks.take_losses());
+    // The way back of our own files (see `import::own`).
+    let bytes = crate::import::own::append(written.bytes, snapshot, &options.limits)?;
     Ok(Export {
-        bytes: written.bytes,
+        bytes,
         elements: mapper.exported,
         report,
         valid: checked.valid,

@@ -814,6 +814,42 @@ fn wall_thickness(total: f64) -> Result<()> {
         .with_arg("most", format!("{:.0}", types::THICKNESS_RANGE.1 * 1000.0)))
 }
 
+/// Refuses a wall or a wall type this change makes thinner than [`types::MIN_WALL_THICKNESS`],
+/// whichever command writes it. A thickness the document already had is let through, so an old
+/// thin wall can still be moved, split and copied.
+pub(crate) fn refuse_thin_walls(txn: &arc_doc::Txn) -> Result<()> {
+    let thickness = |snapshot: &Snapshot, id: ObjectId| -> Option<f64> {
+        let key = spatial::type_of(snapshot, id)?;
+        let object = spatial::get(snapshot, id)?;
+        match key.as_str() {
+            types::WALL => types::meters(&object.values, types::wall::THICKNESS),
+            types::WALL_TYPE => Layers::from_values(&object.values).map(|l| l.total()),
+            _ => None,
+        }
+    };
+    for (id, change) in txn.touched() {
+        if *change == arc_doc::Change::Deleted {
+            continue;
+        }
+        let Some(now) = thickness(txn.snapshot(), *id) else {
+            continue;
+        };
+        if let Err(error) = wall_thickness(now) {
+            let base = txn.base();
+            let known = [types::WALL, types::WALL_TYPE].iter().any(|key| {
+                spatial::objects(base, key)
+                    .iter()
+                    .filter_map(|o| thickness(base, o.id))
+                    .any(|t| (t - now).abs() < SAME)
+            });
+            if !known {
+                return Err(error);
+            }
+        }
+    }
+    Ok(())
+}
+
 /// The type of `kind` that `text` names: its identifier or its name.
 ///
 /// # Errors

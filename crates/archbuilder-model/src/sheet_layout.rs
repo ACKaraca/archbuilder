@@ -3,9 +3,10 @@
 //! layout (the sheet items of `archbuilder-io`) and the sheet commands measure with it, so an item is
 //! kept inside the frame by the size it is drawn at.
 
-use crate::schedule::{self, Cell, Measure, Schedule, Table};
+use crate::schedule::{self, Cell, Schedule, Table};
 use crate::sheet::{self, Item, ItemKind};
 use crate::spatial;
+use crate::units::UnitSettings;
 use arc_doc::Snapshot;
 
 /// The most characters of a value on a sheet; longer text is cut.
@@ -45,7 +46,12 @@ pub struct Grid {
 
 /// The headers of the built-in columns on paper: key, English, Turkish (the texts of the schedule
 /// panel's catalog; the file writer has no catalog of its own).
-const HEADERS: [(&str, &str, &str); 35] = [
+const HEADERS: [(&str, &str, &str); 40] = [
+    ("material", "Material", "Malzeme"),
+    ("class", "Class", "Sınıf"),
+    ("mass", "Mass (kg)", "Kütle (kg)"),
+    ("cost", "Cost", "Maliyet"),
+    ("carbon", "Carbon (kg CO2e)", "Karbon (kg CO2e)"),
     ("scheme", "Area scheme", "Alan şeması"),
     ("usage", "Use", "Kullanım"),
     ("area", "Area", "Alan"),
@@ -67,7 +73,7 @@ const HEADERS: [(&str, &str, &str); 35] = [
     ("sill", "Sill", "Denizlik"),
     ("storey", "Storey", "Kat"),
     ("thickness", "Thickness", "Kalınlık"),
-    ("type", "Type", "Tür"),
+    ("type", "Type", "Tip"),
     ("volume", "Volume", "Hacim"),
     ("wall", "Wall", "Duvar"),
     ("wall_finish", "Wall finish", "Duvar kaplaması"),
@@ -123,19 +129,6 @@ pub fn cell_text(cell: &Cell, separator: char) -> String {
     }
 }
 
-/// A cell as a sheet shows it: areas and volumes to two decimals, lengths to the millimeter.
-fn printed(cell: &Cell, measure: Measure) -> Cell {
-    let steps = match measure {
-        Measure::Area | Measure::Volume => 100.0,
-        Measure::Length => 1000.0,
-        _ => return cell.clone(),
-    };
-    match cell {
-        Cell::Number(v) => Cell::Number((v * steps).round() / steps),
-        other => other.clone(),
-    }
-}
-
 /// The rows that fit one column of `height` millimeters, at least one.
 #[must_use]
 pub fn rows_per_block(height: f64) -> usize {
@@ -162,20 +155,34 @@ pub fn grid(
     separator: char,
     language: &str,
     total_label: &str,
+    units: &UnitSettings,
 ) -> Grid {
     let header: Vec<String> = table
         .columns
         .iter()
-        .map(|c| header(&c.key, language))
+        .map(|c| match schedule::unit_of(units, c.measure) {
+            Some(u) => format!("{} ({})", header(&c.key, language), u.symbol),
+            None => header(&c.key, language),
+        })
         .collect();
+    let number = |i: usize, v: f64| {
+        let measure = table
+            .columns
+            .get(i)
+            .map_or(schedule::Measure::Number, |c| c.measure);
+        schedule::number_text(units, measure, v, separator)
+    };
     let mut rows: Vec<Vec<String>> = table
         .rows
         .iter()
         .map(|r| {
             r.cells
                 .iter()
-                .zip(&table.columns)
-                .map(|(c, column)| cell_text(&printed(c, column.measure), separator))
+                .enumerate()
+                .map(|(i, c)| match c {
+                    Cell::Number(v) => number(i, *v),
+                    c => cell_text(c, separator),
+                })
                 .collect()
         })
         .collect();
@@ -183,11 +190,8 @@ pub fn grid(
         .total
         .sums
         .iter()
-        .zip(&table.columns)
-        .map(|(s, column)| {
-            s.map(|v| cell_text(&printed(&Cell::Number(v), column.measure), separator))
-                .unwrap_or_default()
-        })
+        .enumerate()
+        .map(|(i, s)| s.map(|v| number(i, v)).unwrap_or_default())
         .collect();
     if let Some(first) = total.first_mut()
         && first.is_empty()
@@ -242,6 +246,37 @@ fn half_size(snapshot: &Snapshot, view: arc_base::ObjectId) -> Option<(f64, f64)
     let (lo, hi) = drawing.bounds()?;
     let mm = 1000.0 / drawing.scale / 2.0;
     Some(((hi[0] - lo[0]) * mm, (hi[1] - lo[1]) * mm))
+}
+
+/// The viewports whose drawing reaches over the frame of their sheet: the sheet's number, the
+/// viewport and the name of its view.
+#[must_use]
+pub fn outside_frame(snapshot: &Snapshot) -> Vec<(String, arc_base::ObjectId, String)> {
+    let mut out = Vec::new();
+    for object in spatial::objects(snapshot, crate::types::SHEET) {
+        let Some(paper) = sheet::Sheet::from_values(&object.values) else {
+            continue;
+        };
+        let [x0, y0, x1, y1] = frame(paper.width, paper.height);
+        for placed in sheet::viewports(snapshot, object.id) {
+            let v = &placed.viewport;
+            let Some((w, h)) = half_size(snapshot, v.view) else {
+                continue;
+            };
+            // Less than a printed line's width over the frame is not seen.
+            let over = (x0 - (v.x - w))
+                .max(v.x + w - x1)
+                .max(y0 - (v.y - h))
+                .max(v.y + h - y1);
+            if over > 0.5 {
+                let name = spatial::get(snapshot, v.view)
+                    .and_then(|o| crate::types::text(&o.values, 0).map(str::to_owned))
+                    .unwrap_or_default();
+                out.push((paper.number.clone(), placed.object.id, name));
+            }
+        }
+    }
+    out
 }
 
 /// Where the center of the drawing of `view` goes on `sheet` when no place is given: within the
@@ -357,9 +392,11 @@ pub fn extent(snapshot: &Snapshot, item: &Item) -> [f64; 4] {
             } else {
                 sheet::DEFAULT_COLUMN_HEIGHT
             };
+            let units = spatial::unit_settings(snapshot);
             let (en, tr) = (
-                grid(&table, height, '.', "en", ""),
-                grid(&table, height, ',', "tr", ""),
+                // With the labels of the total row, which can be the widest cell of its column.
+                grid(&table, height, '.', "en", "Total", &units),
+                grid(&table, height, ',', "tr", "Toplam", &units),
             );
             let width = |g: &Grid| g.widths.iter().sum::<f64>();
             let g = if width(&tr) > width(&en) { tr } else { en };
@@ -371,5 +408,9 @@ pub fn extent(snapshot: &Snapshot, item: &Item) -> [f64; 4] {
             [item.x, item.y - TITLE - ROW * rows, item.x + w, item.y]
         }
         ItemKind::ScaleBar => point,
+        ItemKind::SingleLine => {
+            let d = crate::circuit::diagram(snapshot);
+            [item.x, item.y - d.height, item.x + d.width, item.y]
+        }
     }
 }

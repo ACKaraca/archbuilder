@@ -45,6 +45,7 @@ pub mod ceiling_view;
 pub mod chrome;
 pub mod circ_types;
 pub mod clipboard;
+pub mod component_picker;
 pub mod datum_tool;
 pub mod datum_view;
 pub mod direct;
@@ -92,6 +93,7 @@ pub mod room_view;
 pub mod schedule_panel;
 pub mod section_view;
 pub mod selection;
+pub mod settings_panel;
 pub mod sheet_edit;
 pub mod sheet_panel;
 pub mod shortcuts;
@@ -198,6 +200,38 @@ fn import_ifc_dialog() -> PathDialog {
     }
 }
 
+/// The open dialog of the requirements check.
+fn ids_dialog() -> PathDialog {
+    let title = Message {
+        message_id: "ab-ids-open-title",
+    };
+    PathDialog {
+        mode: PathMode::Open,
+        title: title.message_id.into(),
+        filters: vec![PathFilter {
+            message_id: "ab-ids-filter".into(),
+            extensions: vec!["ids".into()],
+        }],
+        default_name: None,
+    }
+}
+
+/// The open dialog of the model comparison.
+fn compare_dialog() -> PathDialog {
+    let title = Message {
+        message_id: "ab-compare-open-title",
+    };
+    PathDialog {
+        mode: PathMode::Open,
+        title: title.message_id.into(),
+        filters: vec![PathFilter {
+            message_id: "ab-compare-filter".into(),
+            extensions: vec!["archb".into()],
+        }],
+        default_name: None,
+    }
+}
+
 /// The dialogs of the BCF buttons.
 fn bcf_dialog(mode: PathMode) -> PathDialog {
     let title = if mode == PathMode::Save {
@@ -281,6 +315,13 @@ fn family_dialog() -> PathDialog {
     }
 }
 
+const SVG_TITLE: Message = Message {
+    message_id: "ab-svg-title",
+};
+const SVG_FILTER: Message = Message {
+    message_id: "ab-svg-filter",
+};
+
 const PUBLISH_PDF_TITLE: Message = Message {
     message_id: "ab-publish-pdf-title",
 };
@@ -345,6 +386,13 @@ fn export_mesh_dialog() -> PathDialog {
         default_name: Some("{document}.obj".into()),
     }
 }
+
+const XLSX_TITLE: Message = Message {
+    message_id: "ab-xlsx-title",
+};
+const XLSX_FILTER: Message = Message {
+    message_id: "ab-xlsx-filter",
+};
 
 /// The dialog of the shortcut file commands: a JSON file.
 fn shortcuts_dialog(mode: PathMode, title: &str) -> PathDialog {
@@ -464,6 +512,8 @@ pub fn product(clock: Arc<dyn Clock>, owner: LockOwner) -> Result<Product> {
     builder.path_dialog(archbuilder_io::command::EXPORT_IFC, export_ifc_dialog());
     builder.path_dialog(archbuilder_io::import::IMPORT_IFC, import_ifc_dialog());
     builder.path_dialog(archbuilder_io::link::LINK_ADD, link_dialog());
+    builder.path_dialog(archbuilder_io::issue::ISSUE_FROM_IDS, ids_dialog());
+    builder.path_dialog(archbuilder_io::issue::ISSUE_FROM_COMPARE, compare_dialog());
     builder.path_dialog(
         archbuilder_io::issue::EXPORT_BCF,
         bcf_dialog(PathMode::Save),
@@ -474,6 +524,18 @@ pub fn product(clock: Arc<dyn Clock>, owner: LockOwner) -> Result<Product> {
     );
     builder.path_dialog(archbuilder_io::command::EXPORT_MESH, export_mesh_dialog());
     builder.path_dialog(archbuilder_io::publish::PUBLISH_PDF, publish_pdf_dialog());
+    builder.path_dialog(
+        archbuilder_io::publish::EXPORT_SVG,
+        PathDialog {
+            mode: PathMode::Save,
+            title: SVG_TITLE.message_id.into(),
+            filters: vec![PathFilter {
+                message_id: SVG_FILTER.message_id.into(),
+                extensions: vec!["svg".into()],
+            }],
+            default_name: Some("{document}.svg".into()),
+        },
+    );
     builder.path_dialog(
         archbuilder_io::publish_dxf::PUBLISH_DXF,
         publish_dxf_dialog(),
@@ -486,6 +548,19 @@ pub fn product(clock: Arc<dyn Clock>, owner: LockOwner) -> Result<Product> {
     builder.path_dialog(
         archbuilder_io::command::IMPORT_SHORTCUTS,
         shortcuts_dialog(PathMode::Open, SHORTCUTS_IMPORT_TITLE.message_id),
+    );
+    // The workbook of a schedule is saved where the person says.
+    builder.path_dialog(
+        archbuilder_io::xlsx::SCHEDULE_EXPORT_XLSX,
+        PathDialog {
+            mode: PathMode::Save,
+            title: XLSX_TITLE.message_id.into(),
+            filters: vec![PathFilter {
+                message_id: XLSX_FILTER.message_id.into(),
+                extensions: vec!["xlsx".into()],
+            }],
+            default_name: Some("schedule.xlsx".into()),
+        },
     );
     // A template and the document standards come from are chosen in an open dialog.
     builder.path_dialog(
@@ -563,7 +638,7 @@ pub fn product(clock: Arc<dyn Clock>, owner: LockOwner) -> Result<Product> {
             Message {
                 message_id: "ab-panel-settings",
             },
-            || shell::panel(shell::SettingsPanel::default()),
+            || shell::panel(settings_panel::SettingsPanel::default()),
         ),
         entry(
             GRAPHICS,
@@ -1024,7 +1099,7 @@ pub fn config(seed: u64) -> Result<ShellConfig> {
         axis: Axis::Vertical,
         fraction: 0.64,
         first: Box::new(tabs(&[OUTLINER, ASSIST])),
-        second: Box::new(tabs(&[PROPERTIES, TYPES, MATERIALS, SETTINGS])),
+        second: Box::new(tabs(&[PROPERTIES, TYPES, MATERIALS])),
     };
     let top = Dock::Split {
         axis: Axis::Horizontal,
@@ -1043,6 +1118,8 @@ pub fn config(seed: u64) -> Result<ShellConfig> {
             PHASES,
             ISSUES,
             GRAPHICS,
+            // Here and not on the left, whose strip is too narrow for a fourth tab.
+            SETTINGS,
         ])),
     };
     let binding = |keys: &str, command: &str| Binding {
@@ -1262,6 +1339,12 @@ pub fn os_locales() -> Vec<String> {
         .collect()
 }
 
+/// The prompt of a required parameter, which the application's catalogs word per parameter in
+/// place of the shell's "enter the value of" text.
+const PROMPT_PARAM: Message = Message {
+    message_id: "cmd-prompt-param",
+};
+
 /// The message catalogs the application formats with, for the requested languages: the shell's
 /// ([`arc_app::locale::shell_catalogs`]) with the English and Turkish messages of the application
 /// and its crates appended.
@@ -1269,6 +1352,7 @@ pub fn os_locales() -> Vec<String> {
 /// # Errors
 /// `app.locale.catalog_invalid` when a catalog does not parse.
 pub fn localizer(requested: &[String]) -> Result<arc_app::locale::Localizer> {
+    debug_assert!(!PROMPT_PARAM.message_id.is_empty());
     let mut catalogs = arc_app::locale::shell_catalogs()?;
     let english = [
         include_str!("../../../locales/en-US/archbuilder.ftl"),

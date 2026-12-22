@@ -60,6 +60,7 @@ pub mod area;
 pub mod ceiling;
 pub mod circuit;
 pub mod cleanup;
+pub mod connection;
 pub mod coordinates;
 pub mod crop;
 pub mod curtain;
@@ -125,6 +126,7 @@ pub mod spatial;
 pub mod stair;
 pub mod structural;
 pub mod terrain;
+mod tidy;
 pub mod time;
 pub mod topo;
 pub mod transform;
@@ -492,7 +494,7 @@ pub mod defaults {
     #[must_use]
     pub fn separation(language: &str, n: usize) -> String {
         if turkish(language) {
-            format!("Oda ayırıcı {n}")
+            format!("Mahal ayırıcı {n}")
         } else {
             format!("Room separator {n}")
         }
@@ -575,6 +577,16 @@ pub mod defaults {
             format!("Donatı {n}")
         } else {
             format!("Rebar {n}")
+        }
+    }
+
+    /// The name of the connection numbered `n` in `language`.
+    #[must_use]
+    pub fn connection(language: &str, n: usize) -> String {
+        if turkish(language) {
+            format!("Birleşim {n}")
+        } else {
+            format!("Connection {n}")
         }
     }
 
@@ -689,7 +701,7 @@ pub mod defaults {
     /// The name of a room in `language`: `Room`, `Oda`. Rooms are told apart by number.
     #[must_use]
     pub fn room(language: &str) -> &'static str {
-        if turkish(language) { "Oda" } else { "Room" }
+        if turkish(language) { "Mahal" } else { "Room" }
     }
 
     /// The name of the storey numbered `n` above the ground floor in `language`: `Floor 3`,

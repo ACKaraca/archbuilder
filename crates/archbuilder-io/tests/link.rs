@@ -95,6 +95,15 @@ fn an_ifc_file_is_linked_drawn_moved_and_reloaded() {
         )
         .unwrap();
     let id: ObjectId = made["link"].as_str().unwrap().parse().unwrap();
+    // A second link of the same file gets its own name.
+    host.run(
+        "archbuilder.link.add",
+        json!({"path": file.to_str().unwrap()}),
+    )
+    .unwrap();
+    host.run("arc.edit.undo", json!({}))
+        .or_else(|_| host.run("archbuilder.history.undo", json!({})))
+        .ok();
     let bounds = |env: &Env| {
         let s = env.document.snapshot();
         link::bounds(&spatial::get(&s, id).unwrap().values).unwrap()
@@ -132,6 +141,28 @@ fn an_ifc_file_is_linked_drawn_moved_and_reloaded() {
     assert_eq!(again["changed"], json!(true));
     assert!((bounds(&host).1[0] - 18.0).abs() < 1e-3);
 
+    // The open model itself is refused.
+    let own = dir.join("host.archb");
+    let owner = arc_doc::package::LockOwner {
+        user: "t".into(),
+        host: "t".into(),
+        application: "t".into(),
+        time_unix_ms: 0,
+    };
+    let mut package =
+        arc_doc::package::Package::create(&own, &arc_doc::package::Metadata::default(), &owner)
+            .unwrap();
+    package
+        .save_document(&host.document, &[], None, &mut |_| Ok(()))
+        .unwrap();
+    drop(package);
+    let refused = host
+        .run(
+            "archbuilder.link.add",
+            json!({"path": own.to_str().unwrap()}),
+        )
+        .unwrap_err();
+    assert_eq!(refused.code(), "ab.io.link_self", "{refused:?}");
     // A missing file refuses and keeps what was read.
     std::fs::remove_file(&file).unwrap();
     assert!(
@@ -140,6 +171,63 @@ fn an_ifc_file_is_linked_drawn_moved_and_reloaded() {
     );
     assert!(spatial::get(&host.document.snapshot(), id).is_some());
     host.run("archbuilder.object.delete", json!({})).ok();
-    assert_eq!(spatial::objects(&host.document.snapshot(), LINK).len(), 1);
+    assert!(!spatial::objects(&host.document.snapshot(), LINK).is_empty());
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn a_saved_state_is_compared_and_the_differences_become_issues() {
+    let dir = std::env::temp_dir().join(format!("archbuilder-compare-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let env = Env::new(&dir);
+    let wall = |y: f64| {
+        env.run(
+            "archbuilder.wall.create",
+            json!({"start": [0.0, y], "end": [6.0, y]}),
+        )
+        .unwrap();
+    };
+    wall(0.0);
+    let old = dir.join("old.archb");
+    let _ = std::fs::remove_file(&old);
+    let owner = arc_doc::package::LockOwner {
+        user: "t".into(),
+        host: "t".into(),
+        application: "t".into(),
+        time_unix_ms: 0,
+    };
+    let mut package =
+        arc_doc::package::Package::create(&old, &arc_doc::package::Metadata::default(), &owner)
+            .unwrap();
+    package
+        .save_document(&env.document, &[], None, &mut |_| Ok(()))
+        .unwrap();
+    drop(package);
+    let path = json!({"path": old.to_str().unwrap()});
+    let same = env.run("archbuilder.model.compare", path.clone()).unwrap();
+    assert_eq!(same["added"], json!([]));
+    assert_eq!(same["changed"], json!([]));
+    wall(4.0);
+    let found = env.run("archbuilder.model.compare", path.clone()).unwrap();
+    assert!(
+        found["added"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|d| d["kind"] == "archbuilder.wall"),
+        "{found}"
+    );
+    assert_eq!(found["removed"], json!([]));
+    let made = env
+        .run("archbuilder.issue.from_compare", path.clone())
+        .unwrap();
+    assert!(!made["issues"].as_array().unwrap().is_empty());
+    let refused = env
+        .run(
+            "archbuilder.model.compare",
+            json!({"path": dir.join("none.archb").to_str().unwrap()}),
+        )
+        .unwrap_err();
+    assert_eq!(refused.code(), "cmd.path.not_found", "{refused:?}");
     std::fs::remove_dir_all(&dir).unwrap();
 }

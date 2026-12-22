@@ -53,6 +53,12 @@ pub mod codes {
         category: Category::Conflict,
         message_id: "ab-cmd-document-not-empty",
     };
+    /// No loaded family type has the name or identifier given.
+    pub const FAMILY_TYPE_UNKNOWN: ErrorCode = ErrorCode {
+        code: "ab.cmd.family_type_unknown",
+        category: Category::InvalidInput,
+        message_id: "ab-cmd-family-type-unknown",
+    };
     /// The object is not of the kind the command works on.
     pub const KIND_MISMATCH: ErrorCode = ErrorCode {
         code: "ab.cmd.kind_mismatch",
@@ -126,6 +132,12 @@ pub mod codes {
         code: "ab.cmd.last_storey",
         category: Category::Conflict,
         message_id: "ab-cmd-last-storey",
+    };
+    /// A floor or ceiling is made where the same one already is.
+    pub const ELEMENT_IDENTICAL: ErrorCode = ErrorCode {
+        code: "ab.cmd.element_identical",
+        category: Category::Conflict,
+        message_id: "ab-cmd-element-identical",
     };
     /// A storey is given the elevation of another storey of its building.
     pub const STOREY_ELEVATION_TAKEN: ErrorCode = ErrorCode {
@@ -241,6 +253,12 @@ pub mod codes {
         code: "ab.cmd.mirror_axis",
         category: Category::InvalidInput,
         message_id: "ab-cmd-mirror-axis",
+    };
+    /// Two terrain points at one place in plan have different heights.
+    pub const TERRAIN_TWO_HEIGHTS: ErrorCode = ErrorCode {
+        code: "ab.site.two_heights",
+        category: Category::InvalidInput,
+        message_id: "ab-site-two-heights",
     };
     /// The primary option of a set cannot be deleted.
     pub const OPTION_PRIMARY: ErrorCode = ErrorCode {
@@ -458,6 +476,18 @@ pub mod codes {
         code: "ab.cmd.view_controlled",
         category: Category::Conflict,
         message_id: "ab-cmd-view-controlled",
+    };
+    /// Two points of a detail item in a row are the same.
+    pub const DETAIL_POINTS_COINCIDE: ErrorCode = ErrorCode {
+        code: "ab.cmd.detail_points_coincide",
+        category: Category::InvalidInput,
+        message_id: "ab-error-detail-points-coincide",
+    };
+    /// The outline of a region crosses itself.
+    pub const DETAIL_SELF_CROSSING: ErrorCode = ErrorCode {
+        code: "ab.cmd.detail_self_crossing",
+        category: Category::InvalidInput,
+        message_id: "ab-error-detail-self-crossing",
     };
     /// An issued revision is locked.
     pub const REVISION_ISSUED: ErrorCode = ErrorCode {

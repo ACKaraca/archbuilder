@@ -31,12 +31,27 @@ use arc_draft::dimension::{self, Definition, Sizes, ToleranceText};
 use arc_draft::leader::leader_geometry;
 use arc_geom::{Curve2, Polyline2, PolylineVertex};
 
+use crate::element_type::{self, TypeKind};
 use crate::insert::Insert;
 use crate::types::{
     self, ANNOTATION, DOOR, ELEMENTS, GRID, PLAN_VIEW, WALL, WINDOW, annotation as f,
 };
 use crate::wall::Wall;
 use crate::{datum, spatial};
+
+/// The most rows of one legend.
+const MAX_LEGEND_ROWS: usize = 200;
+
+/// The element types a legend's category name stands for.
+#[must_use]
+pub fn legend_category(name: &str) -> Option<TypeKind> {
+    Some(match name {
+        "walls" => TypeKind::Wall,
+        "doors" => TypeKind::Door,
+        "windows" => TypeKind::Window,
+        _ => return None,
+    })
+}
 
 /// The most anchors of one annotation (the points of a dimension chain).
 pub const MAX_ANCHORS: usize = 64;
@@ -93,6 +108,8 @@ coded! {
         BreakLine = 7, "break_line";
         /// A cloud around what a revision changed (its text names the revision).
         RevisionCloud = 8, "revision_cloud";
+        /// A table of the types of a category in use (its text): a sample and the name of each.
+        Legend = 9, "legend";
     }
 }
 
@@ -437,7 +454,7 @@ pub fn resolve(snapshot: &Snapshot, anchor: &Anchor) -> Option<[f64; 2]> {
                 key.as_str(),
                 DOOR | WINDOW | types::WALL_OPENING | types::FAMILY_INSERT
             ) {
-                return None;
+                return taggable(&key).then(|| middle_of(snapshot, id)).flatten();
             }
             let object = spatial::get(snapshot, id)?;
             let (_, wall) = wall_of(snapshot, object.header.owner?)?;
@@ -757,24 +774,101 @@ pub fn wrap(text: &str, width: Option<f64>, height: f64) -> Vec<String> {
 /// The text of a tag that shows only the mark of its door or window, without the type.
 pub const TAG_MARK: &str = "{mark}";
 
-/// The text a tag shows: the mark of the door or window (its name) and the name of its type.
+/// The middle of the plan extent of the element `id`, where its tag stands.
+fn middle_of(snapshot: &Snapshot, id: ObjectId) -> Option<[f64; 2]> {
+    let points: Vec<[f64; 3]> = crate::pick::outline(snapshot, &[], id).concat();
+    let first = points.first()?;
+    let (low, high) = points.iter().fold((*first, *first), |(l, h), p| {
+        (
+            [l[0].min(p[0]), l[1].min(p[1]), l[2]],
+            [h[0].max(p[0]), h[1].max(p[1]), h[2]],
+        )
+    });
+    Some([
+        f64::midpoint(low[0], high[0]),
+        f64::midpoint(low[1], high[1]),
+    ])
+}
+
+/// Whether a tag can name an element of the type `key`. Rooms carry their own labels.
 #[must_use]
-pub fn tag_text(snapshot: &Snapshot, element: ObjectId) -> Option<String> {
+pub fn taggable(key: &str) -> bool {
+    use crate::types as t;
+    [
+        DOOR,
+        WINDOW,
+        t::WALL_OPENING,
+        t::FAMILY_INSERT,
+        t::WALL,
+        t::FLOOR,
+        t::ROOF,
+        t::ROOF_EXTRUSION,
+        t::CEILING,
+        t::STAIR,
+        t::RAMP,
+        t::RAILING,
+        t::COMPONENT,
+        t::COLUMN,
+        t::BEAM,
+        t::FOUNDATION,
+        t::RUN,
+    ]
+    .contains(&key)
+}
+
+/// The text a tag shows. Without a `template`: the mark of the element (its name) and the name
+/// of its type. A template is that text with `{mark}`, `{type}`, `{width}`, `{height}`,
+/// `{material}` and `{keynote}` (of the outer layer's material) filled in.
+#[must_use]
+pub fn tag_text(
+    snapshot: &Snapshot,
+    element: ObjectId,
+    template: Option<&str>,
+    separator: char,
+) -> Option<String> {
     let object = spatial::get(snapshot, element)?;
-    if !matches!(
-        spatial::type_of(snapshot, element).as_deref(),
-        Some(DOOR | WINDOW)
-    ) {
+    if !spatial::type_of(snapshot, element).is_some_and(|k| taggable(&k)) {
         return None;
     }
-    let mark = types::text(&object.values, 0)?.to_owned();
-    Some(
-        match crate::element_type::type_of_object(snapshot, &object)
-            .and_then(|(_, t)| types::text(&t.values, 0).map(str::to_owned))
-        {
+    let mark = types::text(&object.values, 0)
+        .unwrap_or_default()
+        .to_owned();
+    let element_type = crate::element_type::type_of_object(snapshot, &object).map(|(_, t)| t);
+    let kind = element_type
+        .as_ref()
+        .and_then(|t| types::text(&t.values, 0).map(str::to_owned));
+    let Some(template) = template else {
+        return Some(match kind {
             Some(kind) => format!("{mark}\n{kind}"),
             None => mark,
-        },
+        });
+    };
+    let q = crate::quantity::of(snapshot, &object);
+    let units = spatial::unit_settings(snapshot);
+    let length = |v: Option<f64>| {
+        v.map(|v| {
+            crate::schedule::number_text(&units, crate::schedule::Measure::Length, v, separator)
+        })
+        .unwrap_or_default()
+    };
+    let material = element_type
+        .and_then(|t| crate::element_type::Layers::from_values(&t.values))
+        .and_then(|l| l.layers.into_iter().find(|l| l.thickness > 1.0e-9))
+        .map(|l| l.material)
+        .unwrap_or_default();
+    let keynote = crate::material::Library::of(snapshot)
+        .get(&material)
+        .map(|m| m.keynote.clone())
+        .unwrap_or_default();
+    Some(
+        template
+            .replace("{mark}", &mark)
+            .replace("{type}", kind.as_deref().unwrap_or_default())
+            .replace("{width}", &length(q.as_ref().and_then(|q| q.width)))
+            .replace("{height}", &length(q.as_ref().and_then(|q| q.height)))
+            .replace("{material}", &material)
+            .replace("{keynote}", &keynote)
+            .replace("\\n", "\n"),
     )
 }
 
@@ -983,6 +1077,88 @@ impl Pen<'_> {
         }
     }
 
+    /// A row for each type of the category that the model uses, below and right of the anchor:
+    /// a swatch with the layers of the type, its name and its thickness.
+    fn legend(&mut self, id: ObjectId, a: &Annotation) {
+        let Some(kind) = a.text.as_deref().and_then(legend_category) else {
+            return;
+        };
+        let Some(at) = a.anchors.first().map(|n| point(n.at)) else {
+            return;
+        };
+        let used: std::collections::BTreeMap<ObjectId, _> =
+            spatial::objects(self.snapshot, kind.instance_key())
+                .iter()
+                .filter_map(|o| element_type::type_of(self.snapshot, kind, &o.values))
+                .map(|t| (t.id, t))
+                .collect();
+        let mut rows: Vec<(String, _)> = used
+            .into_values()
+            .map(|t| {
+                let name = crate::types::text(&t.values, 0).unwrap_or_default();
+                (name.to_owned(), t)
+            })
+            .collect();
+        rows.sort_by(|a, b| a.0.cmp(&b.0));
+        rows.truncate(MAX_LEGEND_ROWS);
+        let h = self.height;
+        let (row, swatch) = (h * 3.0, h * 6.0);
+        let mut drawn = Drawn::default();
+        let mut line = |points: &[[f64; 2]]| {
+            let points: Vec<Point2> = points.iter().map(|p| point(*p)).collect();
+            let _ = drawn.polyline(Part::Frame, &points);
+        };
+        let mut widest = 0_usize;
+        for (k, (name, t)) in (0_u32..).zip(&rows) {
+            let top = at.y - row * f64::from(k);
+            let (low, high) = (top - row * 0.8, top - row * 0.2);
+            let (left, right) = (at.x, at.x + swatch);
+            line(&[
+                [left, low],
+                [right, low],
+                [right, high],
+                [left, high],
+                [left, low],
+            ]);
+            let mut label = name.clone();
+            if let Some(layers) = element_type::Layers::from_values(&t.values)
+                && layers.total() > 0.0
+            {
+                let mut depth = 0.0;
+                for layer in layers.layers.iter().take(layers.layers.len() - 1) {
+                    depth += layer.thickness;
+                    let y = high - (high - low) * depth / layers.total();
+                    line(&[[left, y], [right, y]]);
+                }
+                label = format!("{name}  ({:.0} mm)", layers.total() * 1000.0);
+            }
+            widest = widest.max(label.chars().count());
+            self.out.texts.push(Text {
+                annotation: id,
+                text: label,
+                at: [right + h, (low + high) / 2.0 + h / 2.0],
+                align: Align::TopLeft,
+                rotation: 0.0,
+                height: h,
+                overridden: false,
+                orphaned: false,
+            });
+        }
+        // The frame also gives a sheet the extent of the texts.
+        #[allow(clippy::cast_precision_loss, reason = "a short name's length")]
+        let width = swatch + h * 2.0 + h * 0.6 * widest as f64;
+        let height = row * f64::from(u32::try_from(rows.len().max(1)).unwrap_or(1));
+        let (left, right) = (at.x - h, at.x + width);
+        line(&[
+            [left, at.y],
+            [right, at.y],
+            [right, at.y - height],
+            [left, at.y - height],
+            [left, at.y],
+        ]);
+        self.add(id, drawn, false);
+    }
+
     /// A rectangle of `width` by `height` about `center`, turned by `rotation`.
     fn frame(
         &mut self,
@@ -1125,12 +1301,9 @@ impl Pen<'_> {
         let at = [base[0] + off[0], base[1] + off[1]];
         let text = match anchor.object.filter(|_| !orphaned) {
             Some(element) => {
-                let text = tag_text(self.snapshot, element).unwrap_or_default();
-                if a.text.as_deref() == Some(TAG_MARK) {
-                    text.lines().next().unwrap_or_default().to_owned()
-                } else {
-                    text
-                }
+                // The mark-only template is the first line of the plain text.
+                tag_text(self.snapshot, element, a.text.as_deref(), self.separator)
+                    .unwrap_or_default()
             }
             None => UNAVAILABLE.to_owned(),
         };
@@ -1197,7 +1370,10 @@ fn callout_names(snapshot: &Snapshot, view: ObjectId) -> Vec<Text> {
             let crop = crate::crop::of(&v.values)?;
             Some(Text {
                 annotation: v.id,
-                text: crate::types::text(&v.values, crate::types::plan_view::NAME)?.to_owned(),
+                // On a sheet the callout is named by its short `detail/sheet` reference.
+                text: crate::sheet::reference_label(snapshot, v.id).or_else(|| {
+                    crate::types::text(&v.values, crate::types::plan_view::NAME).map(str::to_owned)
+                })?,
                 at: [crop.min[0], crop.max[1] + height * 1.5],
                 align: Align::TopLeft,
                 rotation: 0.0,
@@ -1267,6 +1443,7 @@ fn draw(snapshot: &Snapshot, view: ObjectId, separator: char, entries: &[Entry])
             Kind::Dimension => pen.dimension(entry.id, a, orphaned),
             Kind::Text => pen.note(entry.id, a, orphaned),
             Kind::RevisionCloud => pen.cloud(entry.id, a),
+            Kind::Legend => pen.legend(entry.id, a),
             Kind::Line | Kind::Region | Kind::Mask | Kind::Insulation | Kind::BreakLine => {
                 pen.detail(entry.id, a);
             }

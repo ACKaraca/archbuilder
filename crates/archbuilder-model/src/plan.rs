@@ -1378,6 +1378,7 @@ fn deps(snapshot: &Snapshot, view: &Arc<Object>, pass: Pass) -> Deps {
             crate::types::BEAM_SYSTEM,
             crate::types::TRUSS,
             crate::types::REBAR,
+            crate::types::CONNECTION,
             crate::types::SECTION_TYPE,
             SHAFT,
             ELEVATOR,
@@ -1800,19 +1801,19 @@ impl ViewSource for VerticalSource<'_> {
             .and_then(|mut o| {
                 o.symbols.clear();
                 o.styles = vertical_styles(self.scale);
-                match spatial::type_of(self.snapshot, id).as_deref() {
-                    Some(WALL) => lap(&mut o.parts),
-                    // A plan shows a railing as a line, a view from the side its bars.
-                    Some(RAILING) => {
-                        let bars = spatial::get(self.snapshot, id)
-                            .and_then(|r| crate::railing::Derived::of(self.snapshot, &r).ok())
-                            .and_then(|r| r.solids().ok())
-                            .unwrap_or_default();
-                        let bars = (0_u32..).zip(bars);
-                        o.parts
-                            .extend(bars.map(|(k, bar)| Part::new(k, Geometry::Solid(bar))));
-                    }
-                    _ => {}
+                // A railing is only a line in plan; seen from the side it is its solids.
+                if spatial::type_of(self.snapshot, id).as_deref() == Some(RAILING)
+                    && let Some(solids) = spatial::get(self.snapshot, id)
+                        .and_then(|r| crate::railing::Derived::of(self.snapshot, &r).ok())
+                        .and_then(|d| d.solids().ok())
+                {
+                    o.parts = (0..)
+                        .zip(solids)
+                        .map(|(k, solid)| Part::new(k, Geometry::Solid(solid)))
+                        .collect();
+                }
+                if spatial::type_of(self.snapshot, id).as_deref() == Some(WALL) {
+                    lap(&mut o.parts);
                 }
                 (!o.parts.is_empty()).then(|| apart(o, self.phased.get(&id)))
             }))

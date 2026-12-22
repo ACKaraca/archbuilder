@@ -1006,6 +1006,46 @@ pub fn command_tabs() -> Vec<CommandTab> {
                         ButtonSize::Large,
                     )],
                 ),
+                group(
+                    Message {
+                        message_id: "ab-group-connections",
+                    },
+                    vec![
+                        icon_button(
+                            Message {
+                                message_id: "ab-tool-base-plate",
+                            },
+                            Some(Message {
+                                message_id: "ab-tool-base-plate-hint",
+                            }),
+                            archbuilder_commands::connection::BASE_PLATE,
+                            "base-plate",
+                            ButtonSize::Small,
+                        ),
+                        icon_button(
+                            Message {
+                                message_id: "ab-tool-end-plate",
+                            },
+                            Some(Message {
+                                message_id: "ab-tool-end-plate-hint",
+                            }),
+                            archbuilder_commands::connection::END_PLATE,
+                            "end-plate",
+                            ButtonSize::Small,
+                        ),
+                        icon_button(
+                            Message {
+                                message_id: "ab-tool-fin-plate",
+                            },
+                            Some(Message {
+                                message_id: "ab-tool-fin-plate-hint",
+                            }),
+                            archbuilder_commands::connection::FIN_PLATE,
+                            "fin-plate",
+                            ButtonSize::Small,
+                        ),
+                    ],
+                ),
             ],
             context: None,
         },
@@ -1575,6 +1615,39 @@ pub fn command_tabs() -> Vec<CommandTab> {
                             "view-drafting",
                             ButtonSize::Small,
                         ),
+                        icon_button(
+                            Message {
+                                message_id: "ab-tool-wall-legend",
+                            },
+                            Some(Message {
+                                message_id: "ab-tool-wall-legend-hint",
+                            }),
+                            archbuilder_commands::detail::LEGENDS[0].0,
+                            "legend",
+                            ButtonSize::Small,
+                        ),
+                        icon_button(
+                            Message {
+                                message_id: "ab-tool-door-legend",
+                            },
+                            Some(Message {
+                                message_id: "ab-tool-door-legend-hint",
+                            }),
+                            archbuilder_commands::detail::LEGENDS[1].0,
+                            "legend",
+                            ButtonSize::Small,
+                        ),
+                        icon_button(
+                            Message {
+                                message_id: "ab-tool-window-legend",
+                            },
+                            Some(Message {
+                                message_id: "ab-tool-window-legend-hint",
+                            }),
+                            archbuilder_commands::detail::LEGENDS[2].0,
+                            "legend",
+                            ButtonSize::Small,
+                        ),
                     ],
                 ),
                 group(
@@ -2114,6 +2187,24 @@ pub fn command_tabs() -> Vec<CommandTab> {
                         ),
                         icon_button(
                             Message {
+                                message_id: "ab-tool-check-ids",
+                            },
+                            None,
+                            archbuilder_io::issue::ISSUE_FROM_IDS,
+                            "clash",
+                            ButtonSize::Large,
+                        ),
+                        icon_button(
+                            Message {
+                                message_id: "ab-tool-compare",
+                            },
+                            None,
+                            archbuilder_io::issue::ISSUE_FROM_COMPARE,
+                            "clash",
+                            ButtonSize::Large,
+                        ),
+                        icon_button(
+                            Message {
                                 message_id: "ab-tool-export-bcf",
                             },
                             None,
@@ -2516,6 +2607,9 @@ pub fn icons() -> Vec<(String, String)> {
         };
     }
     icons![
+        "base-plate",
+        "end-plate",
+        "fin-plate",
         "analytical",
         "rebar-cage",
         "rebar-area",
@@ -2624,6 +2718,7 @@ pub fn icons() -> Vec<(String, String)> {
         "zoom-extents",
         "view-3d-new",
         "view-graphics",
+        "legend",
         "reveal-hidden",
         "revision-new",
         "revision-cloud",

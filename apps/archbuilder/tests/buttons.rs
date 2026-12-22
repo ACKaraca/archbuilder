@@ -193,3 +193,39 @@ fn the_elevator_and_the_stair_sketch_buttons_place_with_points_only() {
     // The tool asks for the next one.
     assert!(ui.prompt().contains("middle of the car"), "{}", ui.prompt());
 }
+
+/// Where the comma is the decimal mark, `3,5` is a distance and `3,5;4,2` a point, and the prompt
+/// says so.
+#[test]
+fn a_decimal_comma_is_not_a_point_in_turkish() {
+    let mut ui = Ui::new("decimal-comma");
+    ui.language = "tr-TR";
+    ui.localizer = archbuilder::localizer(&["tr-TR".to_owned()]).unwrap();
+    ui.line("wall");
+    assert!(ui.prompt().contains("3,5;4,2"), "{}", ui.prompt());
+    ui.line("0;0");
+    ui.line("3,5;4,2");
+    assert_eq!(ui.walls(), 1);
+    ui.line("3,5");
+    let tab = ui.app.active().unwrap();
+    let s = ui.app.tab(tab).unwrap().document().snapshot();
+    let walls: Vec<archbuilder_model::wall::Wall> =
+        archbuilder_model::spatial::objects(&s, archbuilder_model::types::WALL)
+            .iter()
+            .map(|w| archbuilder_model::wall::Wall::from_values(&w.values).unwrap())
+            .collect();
+    assert!(walls.iter().any(|w| w.end == [3.5, 4.2]), "{walls:?}");
+    // The bare number is a length along the direction of the pointer or refused, never (3, 5).
+    assert!(walls.iter().all(|w| w.end != [3.0, 5.0]), "{walls:?}");
+}
+
+#[test]
+fn sizing_with_no_flow_says_why_and_what_to_do() {
+    let mut ui = Ui::new("size-nothing");
+    ui.line(archbuilder_commands::sizing::SYSTEM_SIZE);
+    assert!(
+        ui.labels().contains("none carries a flow"),
+        "{}",
+        ui.labels()
+    );
+}

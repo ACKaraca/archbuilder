@@ -7,7 +7,9 @@
 
 pub mod clash;
 pub mod command;
+pub mod compare;
 pub mod error;
+pub mod ids;
 pub mod ifc;
 pub mod import;
 pub mod issue;
@@ -19,6 +21,7 @@ pub mod sheet_items;
 pub mod standards;
 pub use archbuilder_model::time;
 mod validate;
+pub mod xlsx;
 
 pub use command::register;
 pub use ifc::{Export, ExportOptions, export_ifc};

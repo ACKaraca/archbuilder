@@ -114,6 +114,18 @@ pub mod codes {
         category: Category::InvalidInput,
         message_id: "ab-model-wall-top-invalid",
     };
+    /// The piles of a cap reach past its edge.
+    pub const PILES_OUTSIDE_CAP: ErrorCode = ErrorCode {
+        code: "ab.model.piles_outside_cap",
+        category: Category::Conflict,
+        message_id: "ab-model-piles-outside-cap",
+    };
+    /// Two structural elements lie on top of each other.
+    pub const ELEMENT_OVERLAP: ErrorCode = ErrorCode {
+        code: "ab.model.element_overlap",
+        category: Category::Conflict,
+        message_id: "ab-model-element-overlap",
+    };
     /// A level moved to or below the base of walls whose top follows it.
     pub const LEVEL_BELOW_WALLS: ErrorCode = ErrorCode {
         code: "ab.model.level_below_walls",
@@ -536,6 +548,18 @@ pub mod codes {
         code: "ab.model.opening_footprint",
         category: Category::InvalidInput,
         message_id: "ab-model-opening-footprint",
+    };
+    /// The shafts and openings of a roof could not be cut out of it (a warning).
+    pub const OPENING_ROOF_UNCUT: ErrorCode = ErrorCode {
+        code: "ab.model.opening_roof_uncut",
+        category: Category::Conflict,
+        message_id: "ab-model-opening-roof-uncut",
+    };
+    /// The drawing of a viewport reaches over the frame of its sheet (a warning).
+    pub const SHEET_VIEWPORT_OUTSIDE: ErrorCode = ErrorCode {
+        code: "ab.model.sheet_viewport_outside",
+        category: Category::Conflict,
+        message_id: "ab-model-sheet-viewport-outside",
     };
     /// A vertical opening lies outside the element that hosts it (a warning).
     pub const OPENING_ABOVE_HOST: ErrorCode = ErrorCode {

@@ -524,3 +524,37 @@ fn drawings_placed_one_after_the_other_find_free_places_in_the_frame() {
         taken.push(b);
     }
 }
+
+/// A drawing placed over the edge of the frame is listed until it is moved back in.
+#[test]
+fn a_viewport_over_the_frame_is_in_the_warnings_list() {
+    let env = Env::new();
+    let view = plan_view(&env);
+    env.run(
+        "archbuilder.wall.create",
+        json!({"start": [0.0, 0.0], "end": [10.0, 0.0]}),
+    )
+    .unwrap();
+    let sheet = sheet_made(&env, "A-101");
+    let placed = env
+        .run(
+            "archbuilder.sheet.place_view",
+            json!({"sheet": sheet.to_string(), "view": view.to_string(), "x": 15.0, "y": 300.0}),
+        )
+        .unwrap();
+    let viewport = id(&placed, "viewport");
+    let listed = || {
+        archbuilder_model::validate::register(&env.snapshot())
+            .iter()
+            .filter(|w| w.kind == archbuilder_model::validate::WarningKind::Sheet)
+            .map(|w| w.objects.clone())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(listed(), [vec![viewport]]);
+    env.run(
+        "archbuilder.sheet.set_view",
+        json!({"viewport": viewport.to_string(), "x": 400.0}),
+    )
+    .unwrap();
+    assert!(listed().is_empty());
+}

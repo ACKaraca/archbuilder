@@ -238,6 +238,23 @@ fn add(ctx: &mut Context<'_>, key: &str, values: Vec<Option<Value>>) -> Result<O
     Ok(id)
 }
 
+/// Refuses two heights for one place in plan: the surface would keep only one of them.
+fn one_height(points: &[[f64; 3]]) -> Result<()> {
+    let mut sorted: Vec<&[f64; 3]> = points.iter().collect();
+    sorted.sort_by(|a, b| a[0].total_cmp(&b[0]).then(a[1].total_cmp(&b[1])));
+    for (i, p) in sorted.iter().enumerate() {
+        let clash = sorted[..i].iter().rev().take(16).any(|q| {
+            (q[0] - p[0]).abs() < 1e-4 && (q[1] - p[1]).abs() < 1e-4 && (q[2] - p[2]).abs() > 1e-4
+        });
+        if clash {
+            return Err(Error::new(codes::TERRAIN_TWO_HEIGHTS)
+                .with_arg("x", format!("{}", p[0]))
+                .with_arg("y", format!("{}", p[1])));
+        }
+    }
+    Ok(())
+}
+
 fn add_terrain(ctx: &mut Context<'_>, name: Option<String>, terrain: &Terrain) -> Result<ObjectId> {
     if !(3..=MAX_POINTS).contains(&terrain.points.len())
         || !terrain.points.iter().flatten().all(|v| v.is_finite())
@@ -245,6 +262,7 @@ fn add_terrain(ctx: &mut Context<'_>, name: Option<String>, terrain: &Terrain) -
         return Err(Error::new(archbuilder_model::error::codes::TERRAIN_INVALID));
     }
     terrain.surface()?;
+    one_height(&terrain.points)?;
     let name = name_of(ctx, TERRAIN, name);
     add(ctx, TERRAIN, terrain.values(&name))
 }
@@ -353,6 +371,7 @@ fn edit_points(ctx: &mut Context<'_>, p: EditPoints) -> Result<SiteCreated> {
         return Err(Error::new(archbuilder_model::error::codes::TERRAIN_INVALID));
     }
     terrain.surface()?;
+    one_height(&terrain.points)?;
     ctx.txn()?.modify(
         id,
         FieldPath::new("points"),
@@ -546,6 +565,7 @@ fn moved_values(
 ///
 /// # Errors
 /// `cmd.duplicate` when an identifier is already registered.
+#[allow(clippy::too_many_lines, reason = "one registration per command")]
 pub fn register(registry: &mut Registry) -> Result<()> {
     registry.register(
         CommandSpec::new(

@@ -15,6 +15,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value as Json};
 
 use crate::annotation::{make, view_of};
+use crate::error::codes;
 
 /// The identifier of the detail-line command.
 pub const DETAIL_LINE: &str = "archbuilder.detail.line";
@@ -26,6 +27,13 @@ pub const DETAIL_MASK: &str = "archbuilder.detail.mask";
 pub const DETAIL_INSULATION: &str = "archbuilder.detail.insulation";
 /// The identifier of the break-line command.
 pub const DETAIL_BREAK: &str = "archbuilder.detail.break_line";
+
+/// The identifiers of the legend commands, with the category each lists.
+pub const LEGENDS: [(&str, &str); 3] = [
+    ("archbuilder.detail.wall_legend", "walls"),
+    ("archbuilder.detail.door_legend", "doors"),
+    ("archbuilder.detail.window_legend", "windows"),
+];
 
 /// The fill patterns of a region.
 pub const PATTERNS: [&str; 4] = ["solid", "diagonal", "cross", "none"];
@@ -63,7 +71,13 @@ pub struct DetailMade {
     pub annotation: IdParam,
 }
 
-fn detail(ctx: &mut Context<'_>, kind: Kind, p: MakeDetail) -> Result<DetailMade> {
+fn detail(ctx: &mut Context<'_>, kind: Kind, mut p: MakeDetail) -> Result<DetailMade> {
+    let same = |a: &[f64; 2], b: &[f64; 2]| (a[0] - b[0]).hypot(a[1] - b[1]) < 1.0e-6;
+    let region = matches!(kind, Kind::Region | Kind::Mask);
+    // Clicking the first point again closes a region; it is not a corner of its own.
+    if region && p.points.len() > 3 && same(&p.points[0], &p.points[p.points.len() - 1]) {
+        p.points.pop();
+    }
     let invalid = || Error::new(arc_command::error::codes::PARAMS_INVALID);
     let count = p.points.len();
     let enough = match kind {
@@ -79,6 +93,12 @@ fn detail(ctx: &mut Context<'_>, kind: Kind, p: MakeDetail) -> Result<DetailMade
             .all(|v| v.is_finite() && v.abs() <= model::COORDINATE_RANGE.1)
     {
         return Err(invalid());
+    }
+    if p.points.windows(2).any(|w| same(&w[0], &w[1])) {
+        return Err(Error::new(codes::DETAIL_POINTS_COINCIDE));
+    }
+    if region && archbuilder_model::floor::loop_crosses(&p.points) {
+        return Err(Error::new(codes::DETAIL_SELF_CROSSING));
     }
     let pattern = match (kind, p.pattern) {
         (Kind::Region, pattern) => {
@@ -107,6 +127,47 @@ fn detail(ctx: &mut Context<'_>, kind: Kind, p: MakeDetail) -> Result<DetailMade
         rotation: 0.0,
         offset: width,
         text: pattern,
+        wrap: None,
+        position: None,
+        leader: false,
+    };
+    Ok(DetailMade {
+        annotation: IdParam(make(ctx, view, &a)?),
+    })
+}
+
+/// Parameters of the legend commands.
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct MakeLegend {
+    /// The view; else the open one.
+    #[serde(default)]
+    pub view: Option<IdParam>,
+    /// The upper left corner of the legend: one point.
+    #[schemars(length(min = 1, max = 1))]
+    pub points: Vec<[f64; 2]>,
+}
+
+fn legend(ctx: &mut Context<'_>, category: &str, p: MakeLegend) -> Result<DetailMade> {
+    let at = p
+        .points
+        .first()
+        .copied()
+        .filter(|at| {
+            p.points.len() == 1
+                && at
+                    .iter()
+                    .all(|v| v.is_finite() && v.abs() <= model::COORDINATE_RANGE.1)
+        })
+        .ok_or_else(|| Error::new(arc_command::error::codes::PARAMS_INVALID))?;
+    let view = view_of(ctx, p.view)?;
+    let a = Annotation {
+        kind: Kind::Legend,
+        anchors: vec![Anchor::free(at)],
+        style: Style::Aligned,
+        rotation: 0.0,
+        offset: 0.0,
+        text: Some(category.to_owned()),
         wrap: None,
         position: None,
         leader: false,
@@ -179,11 +240,62 @@ impl PromptMachine for PathPrompt {
     }
 }
 
+fn register_legends(registry: &mut Registry) -> Result<()> {
+    let legends = [
+        (
+            LEGENDS[0],
+            (
+                Msg {
+                    message_id: "ab-cmd-detail-wall-legend-label",
+                },
+                Msg {
+                    message_id: "ab-cmd-detail-wall-legend-description",
+                },
+            ),
+        ),
+        (
+            LEGENDS[1],
+            (
+                Msg {
+                    message_id: "ab-cmd-detail-door-legend-label",
+                },
+                Msg {
+                    message_id: "ab-cmd-detail-door-legend-description",
+                },
+            ),
+        ),
+        (
+            LEGENDS[2],
+            (
+                Msg {
+                    message_id: "ab-cmd-detail-window-legend-label",
+                },
+                Msg {
+                    message_id: "ab-cmd-detail-window-legend-description",
+                },
+            ),
+        ),
+    ];
+    for ((id, category), (label, description)) in legends {
+        registry.register(
+            CommandSpec::new(
+                id,
+                label.message_id,
+                description.message_id,
+                move |ctx: &mut Context<'_>, p: MakeLegend| legend(ctx, category, p),
+            )
+            .with_prompt(Arc::new(PathPrompt { least: 1, most: 1 })),
+        )?;
+    }
+    Ok(())
+}
+
 /// Registers the commands of this module.
 ///
 /// # Errors
 /// `cmd.duplicate` when an identifier is already registered.
 pub fn register(registry: &mut Registry) -> Result<()> {
+    register_legends(registry)?;
     let commands = [
         (
             DETAIL_LINE,

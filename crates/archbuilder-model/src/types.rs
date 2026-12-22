@@ -58,6 +58,9 @@ pub const LOAD_COMBINATION: &str = "archbuilder.load_combination";
 /// A load on a column, beam or floor.
 pub const LOAD: &str = "archbuilder.load";
 
+/// A bolted steel connection.
+pub const CONNECTION: &str = "archbuilder.connection";
+
 /// The type key of the plan view of a storey.
 pub const PLAN_VIEW: &str = "archbuilder.plan_view";
 
@@ -72,6 +75,8 @@ pub const VIEW_TEMPLATE: &str = "archbuilder.view_template";
 pub const OBJECT_STYLE: &str = "archbuilder.object_style";
 /// A revision of the drawing set.
 pub const REVISION: &str = "archbuilder.revision";
+/// A named list of sheets published together: its name and members.
+pub const SHEET_SET: &str = "archbuilder.sheet_set";
 
 /// Field positions of `archbuilder.revision`.
 pub mod revision {
@@ -315,7 +320,8 @@ pub const TYPE_KEYS: [&str; 6] = [
 
 /// The building elements: what is selected, copied, hidden, moved and deleted as an object of a
 /// storey (doors and windows through their wall). One list, so a new kind is added once.
-pub const ELEMENTS: [&str; 37] = [
+pub const ELEMENTS: [&str; 38] = [
+    CONNECTION,
     REBAR,
     BEAM_SYSTEM,
     TRUSS,
@@ -357,7 +363,8 @@ pub const ELEMENTS: [&str; 37] = [
 
 /// The physical elements: the elements that carry project parameter values in their
 /// `parameters` field (every element but grids and reference planes).
-pub const PARAMETER_HOSTS: [&str; 31] = [
+pub const PARAMETER_HOSTS: [&str; 32] = [
+    CONNECTION,
     REBAR,
     BEAM_SYSTEM,
     TRUSS,
@@ -401,7 +408,8 @@ pub fn is_datum(key: &str) -> bool {
 }
 
 /// The elements a storey owns directly.
-pub const STOREY_ELEMENTS: [&str; 22] = [
+pub const STOREY_ELEMENTS: [&str; 23] = [
+    CONNECTION,
     REBAR,
     BEAM_SYSTEM,
     TRUSS,
@@ -442,7 +450,8 @@ pub fn is_storey_element(key: &str) -> bool {
 }
 
 /// Every type key of the model, from the root down.
-pub const KEYS: [&str; 83] = [
+pub const KEYS: [&str; 85] = [
+    CONNECTION,
     LOAD_CASE,
     LOAD_COMBINATION,
     LOAD,
@@ -507,6 +516,7 @@ pub const KEYS: [&str; 83] = [
     VIEW_TEMPLATE,
     OBJECT_STYLE,
     REVISION,
+    SHEET_SET,
     ANNOTATION,
     SELECTION_SET,
     FLOOR_EDGE,
@@ -1097,6 +1107,8 @@ pub mod plan_view {
     pub const DEPENDENT: usize = 33;
     /// Whether the view is a drafting view, which draws no model; appended in schema 1.9.
     pub const DRAFTING: usize = 34;
+    /// The graphics of single elements in this view; appended in schema 1.10.
+    pub const ELEMENT_OVERRIDES: usize = 35;
 }
 
 /// Field positions of `archbuilder.annotation` (see [`crate::annotation::Annotation`]); the
@@ -1470,6 +1482,32 @@ pub mod load {
     pub const FZ: usize = 6;
     /// The field `position`.
     pub const POSITION: usize = 7;
+}
+
+/// Field positions of `archbuilder.connection`.
+pub mod connection {
+    /// The field `name`.
+    pub const NAME: usize = 0;
+    /// The field `host`.
+    pub const HOST: usize = 1;
+    /// The field `kind`.
+    pub const KIND: usize = 2;
+    /// The field `end`.
+    pub const END: usize = 3;
+    /// The field `thickness`.
+    pub const THICKNESS: usize = 4;
+    /// The field `width`.
+    pub const WIDTH: usize = 5;
+    /// The field `height`.
+    pub const HEIGHT: usize = 6;
+    /// The field `bolt`.
+    pub const BOLT: usize = 7;
+    /// The field `rows`.
+    pub const ROWS: usize = 8;
+    /// The field `columns`.
+    pub const COLUMNS: usize = 9;
+    /// The field `pinned`.
+    pub const PINNED: usize = 10;
 }
 
 /// Field positions of `archbuilder.sheet`.
@@ -2533,6 +2571,7 @@ pub fn register(registry: &mut TypeRegistry) -> Result<()> {
         (BEAM_SYSTEM, crate::framing::beam_system_fields()),
         (TRUSS, crate::framing::truss_fields()),
         (REBAR, crate::rebar::fields()),
+        (CONNECTION, crate::connection::fields()),
         (LOAD_CASE, crate::analytical::case_fields()),
         (LOAD_COMBINATION, crate::analytical::combination_fields()),
         (LOAD, crate::analytical::load_fields()),
@@ -2542,6 +2581,7 @@ pub fn register(registry: &mut TypeRegistry) -> Result<()> {
         (VIEW_TEMPLATE, view_template_fields()),
         (OBJECT_STYLE, object_style_fields()),
         (REVISION, revision_fields()),
+        (SHEET_SET, sheet_set_fields()),
         (ANNOTATION, crate::annotation::fields()),
         (SHEET, sheet_fields()),
         (SHEET_VIEWPORT, sheet_viewport_fields()),
@@ -3226,6 +3266,22 @@ fn view_template_fields() -> Vec<FieldDecl> {
     ]
 }
 
+fn sheet_set_fields() -> Vec<FieldDecl> {
+    let mut member = reference_to(SHEET);
+    member.rule.on_delete = OnDelete::Clear;
+    member.rule.cardinality = Cardinality::Optional;
+    vec![
+        name_field("identity"),
+        FieldDecl::new(
+            "members",
+            ValueType::List(Box::new(ValueType::Record(vec![
+                FieldDecl::new("sheet", ValueType::Reference(member)).optional(),
+            ]))),
+        )
+        .optional(),
+    ]
+}
+
 fn revision_fields() -> Vec<FieldDecl> {
     vec![
         text_field("number", 16),
@@ -3409,6 +3465,15 @@ fn plan_view_fields() -> Vec<FieldDecl> {
             .in_aspect("identity")
             .since_minor(9),
     );
+    let mut object = reference_to(ELEMENTS[0]);
+    object.targets = ELEMENTS
+        .iter()
+        .filter_map(|k| TypeKey::new(*k).ok())
+        .collect();
+    object.rule.on_delete = OnDelete::Clear;
+    object.rule.cardinality = Cardinality::Optional;
+    let object = FieldDecl::new("object", ValueType::Reference(object)).optional();
+    fields.push(overrides_field("element_overrides", object).since_minor(10));
     fields
 }
 
@@ -4717,6 +4782,7 @@ pub fn pinned_slot(key: &str) -> Option<usize> {
         BEAM_SYSTEM => beam_system::PINNED,
         TRUSS => truss::PINNED,
         REBAR => rebar::PINNED,
+        CONNECTION => connection::PINNED,
         SEPARATION => separation::PINNED,
         TERRAIN => terrain::PINNED,
         PAD => pad::PINNED,

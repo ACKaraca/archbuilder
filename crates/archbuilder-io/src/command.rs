@@ -305,6 +305,9 @@ pub fn register(registry: &mut Registry) -> Result<()> {
     crate::link::register(registry)?;
     crate::clash::register(registry)?;
     crate::issue::register(registry)?;
+    crate::xlsx::register(registry)?;
+    crate::ids::register(registry)?;
+    crate::compare::register(registry)?;
     registry.register(
         CommandSpec::new(EXPORT_IFC, LABEL.message_id, DESCRIPTION.message_id, export)
             .with_undo(UndoBehavior::NotUndoable)

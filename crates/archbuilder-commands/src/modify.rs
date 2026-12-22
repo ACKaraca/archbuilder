@@ -840,6 +840,7 @@ pub(crate) fn ensure_valid_lenient(ctx: &mut Context<'_>) -> Result<Vec<[String;
     {
         return Err(error);
     }
+    crate::element_type::refuse_thin_walls(txn)?;
     let mut meets = Vec::new();
     for error in archbuilder_model::validate::check(txn.snapshot(), txn.touched()) {
         if !archbuilder_model::validate::is_warning(&error)

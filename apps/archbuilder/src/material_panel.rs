@@ -393,6 +393,7 @@ pub struct MaterialPanel {
 impl MaterialPanel {
     fn form(&mut self, ui: &mut Ui, cx: &mut PanelContext<'_>) {
         let localize = cx.localize;
+        let separator = archbuilder_model::units::decimal_separator(cx.language);
         let Some((id, saved, draft)) = self.form.as_mut() else {
             return;
         };
@@ -454,7 +455,12 @@ impl MaterialPanel {
                     ui.add(
                         egui::DragValue::new(value(draft))
                             .range(*low..=*high)
-                            .speed(step),
+                            .speed(step)
+                            .custom_formatter(move |v, _| {
+                                archbuilder_model::schedule::plain(v)
+                                    .replace('.', &separator.to_string())
+                            })
+                            .custom_parser(|t| t.trim().replace(',', ".").parse().ok()),
                     );
                     ui.end_row();
                 }

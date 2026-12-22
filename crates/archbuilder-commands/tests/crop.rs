@@ -160,6 +160,12 @@ fn interior_elevations_stand_inside_an_enclosed_room() {
         json!({ "room": room.to_string() }),
     )
     .unwrap();
+    // Asked again, the same four elevations are kept.
+    env.run(
+        commands::VIEW_CREATE_INTERIOR,
+        json!({ "room": room.to_string() }),
+    )
+    .unwrap();
     let snapshot = env.document.snapshot();
     let made: Vec<ModelView> = spatial::objects(&snapshot, MODEL_VIEW)
         .iter()
@@ -299,4 +305,65 @@ fn reveal_draws_what_the_view_hides() {
         ..plan::Filter::default()
     });
     assert!(revealed > hidden, "{revealed} {hidden}");
+}
+
+#[test]
+fn degenerate_details_are_refused_and_a_closing_click_is_not_a_corner() {
+    let env = Env::new();
+    let line = json!({"points": [[0.0, 0.0], [0.0, 0.0]]});
+    let refused = env.run("archbuilder.detail.line", line).unwrap_err();
+    assert_eq!(refused.code(), "ab.cmd.detail_points_coincide");
+    let bowtie = json!({"points": [[0.0, 0.0], [1.0, 1.0], [1.0, 0.0], [0.0, 1.0]]});
+    let refused = env.run("archbuilder.detail.region", bowtie).unwrap_err();
+    assert_eq!(refused.code(), "ab.cmd.detail_self_crossing");
+    let closed = json!({"points": [[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 0.0]]});
+    env.run("archbuilder.detail.region", closed).unwrap();
+}
+
+#[test]
+fn a_wall_legend_names_the_types_in_use() {
+    let env = Env::new();
+    wall(&env, [0.0, 0.0], [4.0, 0.0]);
+    let view = spatial::objects(&env.snapshot(), PLAN_VIEW)[0].id;
+    let made = env
+        .run(
+            "archbuilder.detail.wall_legend",
+            json!({"view": view.to_string(), "points": [[0.0, -2.0]]}),
+        )
+        .unwrap();
+    let legend = id_of(&made.value, "annotation");
+    let drawn = annotation::drawing(&env.snapshot(), view, '.');
+    let rows: Vec<_> = drawn
+        .texts
+        .iter()
+        .filter(|t| t.annotation == legend)
+        .collect();
+    assert_eq!(rows.len(), 1, "one type is used");
+    assert!(rows[0].text.ends_with(" mm)"), "{}", rows[0].text);
+    assert!(drawn.strokes.iter().any(|s| s.annotation == legend));
+}
+
+#[test]
+fn one_element_takes_its_own_color_in_one_view_and_loses_it_again() {
+    let env = Env::new();
+    let w = wall(&env, [0.0, 0.0], [4.0, 0.0]);
+    let view = spatial::objects(&env.snapshot(), PLAN_VIEW)[0].id;
+    let red = json!({"view": view.to_string(), "elements": [w.to_string()], "color": "#cc0000"});
+    env.run("archbuilder.view.override_elements", red).unwrap();
+    let count = || {
+        let snapshot = env.snapshot();
+        let object = spatial::get(&snapshot, view).unwrap();
+        archbuilder_model::graphics::read_elements(&object.values).len()
+    };
+    assert_eq!(count(), 1);
+    let none = json!({"view": view.to_string(), "clear": true});
+    env.run("archbuilder.view.override_elements", none).unwrap();
+    assert_eq!(count(), 0);
+    undo(&env);
+    assert_eq!(count(), 1);
+    let nothing = json!({"view": view.to_string(), "elements": [w.to_string()]});
+    assert!(
+        env.run("archbuilder.view.override_elements", nothing)
+            .is_err()
+    );
 }
