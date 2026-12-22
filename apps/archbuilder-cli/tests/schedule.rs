@@ -169,8 +169,9 @@ fn the_schedule_subcommand_lists_and_exports_csv() {
         Exit::Success
     );
     let text = std::fs::read_to_string(csv).unwrap();
+    // A byte order mark for spreadsheet programs, and the unit in the header.
     assert!(
-        text.starts_with("number,area\r\n101,56.84\r\ntotal,56.84\r\n"),
+        text.starts_with("\u{feff}number,area (m\u{b2})\r\n101,56.84\r\ntotal,56.84\r\n"),
         "{text}"
     );
     assert_eq!(cli(&["schedule", file, "Nope"]).0, Exit::Usage);
