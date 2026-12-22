@@ -13,6 +13,7 @@ use archbuilder_model::spatial;
 /// How far above the level the annotations are drawn, in meters.
 const RISE: f64 = 3.06;
 const INK: OverlayColor = OverlayColor::Rgba([236, 236, 236, 255]);
+const MUTED: OverlayColor = OverlayColor::Rgba([150, 150, 150, 255]);
 const OVERRIDDEN: OverlayColor = OverlayColor::Rgba([255, 176, 0, 255]);
 const ORPHANED: OverlayColor = OverlayColor::Rgba([240, 80, 80, 255]);
 
@@ -212,7 +213,7 @@ pub fn service_labels(snapshot: &Snapshot, view: arc_base::ObjectId) -> Vec<Prod
                 size: LabelSize::World(t.height),
                 plate: false,
             }
-            .colored(INK)
+            .colored(if t.muted { MUTED } else { INK })
         })
         .collect()
 }

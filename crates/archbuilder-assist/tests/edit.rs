@@ -454,6 +454,77 @@ fn what_edits_make_is_in_the_floor_plan_and_furniture_not_in_the_structural_plan
     );
 }
 
+/// The rooms of a storey by department: the name and the use of each.
+fn dwellings_of(m: &Model, storey: &str) -> std::collections::BTreeMap<String, Vec<String>> {
+    let snapshot = m.document.snapshot();
+    let id = spatial::objects(&snapshot, types::STOREY)
+        .into_iter()
+        .find(|s| types::text(&s.values, 0) == Some(storey))
+        .unwrap()
+        .id;
+    let mut out = std::collections::BTreeMap::<String, Vec<String>>::new();
+    for entry in room::of_storey(&snapshot, id) {
+        assert!(entry.area().is_some_and(|a| a > 0.5), "{}", entry.room.name);
+        out.entry(entry.room.department.clone().unwrap_or_default())
+            .or_default()
+            .push(entry.room.name.clone());
+    }
+    out
+}
+
+#[test]
+fn dwellings_of_the_ground_storey_become_shops() {
+    for text in [
+        "A 2 storey apartment building with 4 units",
+        "A 4 storey apartment building with 8 units",
+    ] {
+        let m = Model::of(Model::generated(text));
+        let walls = m.count(types::WALL);
+        let before = dwellings_of(&m, "Ground floor");
+        let answer = m.edit("convert_to_shops", json!({ "storey": "Ground floor" }));
+        let after = dwellings_of(&m, "Ground floor");
+        let made = answer["done"].as_array().unwrap().len();
+        assert_eq!(
+            made,
+            before.keys().filter(|k| !k.is_empty()).count(),
+            "{answer:#}"
+        );
+        for n in 1..=made {
+            let shop = format!("Shop {n}");
+            let mut rooms = after[&shop].clone();
+            rooms.sort();
+            assert_eq!(rooms, [shop.as_str(), "WC"], "{text}: {answer:#}");
+        }
+        assert_eq!(after[""], before[""], "the hall and the stair stay");
+        assert!(answer["new_warnings"].is_null(), "{answer:#}");
+        assert!(answer["rooms_without_a_door_now"].is_null(), "{answer:#}");
+        assert!(m.count(types::WALL) < walls);
+        assert!(m.count(types::DOOR) >= 2 * made);
+    }
+}
+
+#[test]
+fn one_dwelling_becomes_a_shop_and_the_others_stay() {
+    let m = Model::apartments();
+    let before = dwellings_of(&m, "Ground floor");
+    let name = before.keys().find(|k| k.ends_with('1')).unwrap().clone();
+    m.edit(
+        "convert_to_shops",
+        json!({ "dwellings": ["1"], "storey": "Ground floor" }),
+    );
+    let after = dwellings_of(&m, "Ground floor");
+    assert!(after.contains_key("Shop 1") && !after.contains_key(&name));
+    assert_eq!(after.len(), before.len());
+
+    let above = m.refused("convert_to_shops", json!({ "storey": "Floor 1" }));
+    assert!(
+        above.contains("only a dwelling on the ground storey"),
+        "{above}"
+    );
+    let none = m.refused("convert_to_shops", json!({ "dwellings": ["99"] }));
+    assert!(none.contains("no dwelling 99"), "{none}");
+}
+
 #[test]
 fn what_cannot_be_done_is_refused_with_the_reason() {
     let m = Model::drawn();

@@ -653,6 +653,12 @@ pub mod defaults {
     /// The name of the system of `class` numbered `n` in `language`: `Supply air 1`.
     #[must_use]
     pub fn system(language: &str, class: crate::run::Class, n: usize) -> String {
+        format!("{} {n}", system_class(language, class))
+    }
+
+    /// What a system of `class` is called in `language`: `Supply air`.
+    #[must_use]
+    pub fn system_class(language: &str, class: crate::run::Class) -> &'static str {
         use crate::run::Class as C;
         let (en, tr) = match class {
             C::Supply => ("Supply air", "Besleme havası"),
@@ -676,7 +682,7 @@ pub mod defaults {
             C::Data => ("Data", "Veri"),
             C::FireAlarm => ("Fire alarm", "Yangın algılama"),
         };
-        format!("{} {n}", if turkish(language) { tr } else { en })
+        if turkish(language) { tr } else { en }
     }
 
     /// The name of the dormer numbered `n` in `language`: `Dormer 2`, `Çatı penceresi 2`.

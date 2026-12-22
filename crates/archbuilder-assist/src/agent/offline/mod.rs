@@ -1287,6 +1287,11 @@ impl Work<'_, '_> {
     /// What a tool says it did.
     fn told_deed(&self, tool: &str, value: &Value) -> String {
         let turkish = self.turkish;
+        if let Some(all) = value["done"].as_array() {
+            let all = all.iter().filter_map(Value::as_str);
+            let all: Vec<String> = all.map(|t| told(t, turkish)).collect();
+            return all.join("; ");
+        }
         let mut out = value["done"].as_str().map_or_else(
             || {
                 self.say(

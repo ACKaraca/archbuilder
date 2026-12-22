@@ -1242,15 +1242,11 @@ struct WindowSpec {
 /// The widths of shop windows.
 const SHOP_WINDOWS: [Mm; 7] = [3000, 2700, 2400, 2100, 1800, 1500, 1200];
 
-/// The windows of a shop toward the street, from a low sill to under the ceiling: on both sides
-/// of a `door`, else as wide as can be.
+/// The windows of a shop toward the street, from a low sill to under the ceiling: between the
+/// doors where there is a `door`, else as wide as can be.
 fn shop_window(storey: Mm, length: Mm, door: bool) -> Option<WindowSpec> {
     let sill = 300;
-    let count = if door {
-        2
-    } else {
-        1.max((length + 1600) / 3300)
-    };
+    let count = ((length + 1600) / 3300).max(1 + Mm::from(door));
     let most = if door {
         length - 2200
     } else {

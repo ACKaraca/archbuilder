@@ -79,21 +79,36 @@ impl Page {
             .any(|(_, i)| matches!(i.kind, ItemKind::Schedule | ItemKind::SingleLine))
     }
 
-    /// The title block and the items that are not tables.
+    /// The title block and the items a drawing keeps clear of: a legend moves out of its way.
     fn fixed(&self, snapshot: &Snapshot) -> Vec<[f64; 4]> {
         std::iter::once(layout::title_area(snapshot, self.id, &self.paper))
             .chain(
                 self.items
                     .iter()
+                    .filter(|(_, i)| i.kind != ItemKind::Legend)
                     .map(|(_, i)| layout::item_box(snapshot, i)),
             )
             .collect()
+    }
+
+    /// The legends of the sheet and the viewport each belongs to.
+    fn legends(&self) -> impl Iterator<Item = (ObjectId, Option<ObjectId>)> + '_ {
+        self.items
+            .iter()
+            .filter(|(_, i)| i.kind == ItemKind::Legend)
+            .map(|(id, i)| (*id, i.viewport))
     }
 
     /// Whether anything on the page prints over another thing or over the frame.
     fn faulty(&self, snapshot: &Snapshot) -> bool {
         let mut boxes = self.fixed(snapshot);
         boxes.extend(self.views.iter().map(|v| v.area(v.at)));
+        boxes.extend(
+            self.items
+                .iter()
+                .filter(|(_, i)| i.kind == ItemKind::Legend)
+                .map(|(_, i)| layout::item_box(snapshot, i)),
+        );
         boxes.iter().enumerate().any(|(i, a)| {
             (i > 0 && over_frame(*a, &self.paper)) || boxes.iter().take(i).any(|b| overlap(a, b))
         })
@@ -287,6 +302,23 @@ fn symbols(out: &mut Vec<Step>, page: &Page, width: f64) {
     }
 }
 
+/// A legend for the drawing in `viewport` on `sheet`, in the free place beside it.
+fn legend(sheet: &serde_json::Value, viewport: &serde_json::Value) -> Step {
+    Step::new(
+        "archbuilder.sheet.place_item",
+        json!({"sheet": sheet, "kind": "legend", "viewport": viewport}),
+    )
+    .optional()
+}
+
+fn remove_item(item: ObjectId) -> Step {
+    Step::new(
+        "archbuilder.sheet.remove_item",
+        json!({"item": item.to_string()}),
+    )
+    .optional()
+}
+
 /// A sheet number of the series that is free.
 fn free_number(taken: &mut BTreeSet<String>, after: &str) -> String {
     let Some(((prefix, _), n)) = number_of(after) else {
@@ -341,6 +373,10 @@ fn relayout(
         #[expect(clippy::cast_precision_loss, reason = "a paper width")]
         symbols(out, page, paper.width as f64);
     }
+    // A legend goes again where the drawings leave room, on every sheet they are spread over.
+    let legends = page.legends().next().is_some();
+    out.extend(page.legends().map(|(id, _)| remove_item(id)));
+    let mut first: BTreeMap<usize, (serde_json::Value, serde_json::Value)> = BTreeMap::new();
     let mut more: BTreeMap<usize, serde_json::Value> = BTreeMap::new();
     for (view, (n, at)) in page.views.iter().zip(places) {
         let (_, scale) = view.paper_size(steps);
@@ -355,6 +391,9 @@ fn relayout(
         }
         if n == 0 {
             out.push(move_view(view.viewport, at));
+            first
+                .entry(0)
+                .or_insert_with(|| (json!(page.id.to_string()), json!(view.viewport.to_string())));
             continue;
         }
         let other = more.entry(n).or_insert_with(|| {
@@ -368,12 +407,23 @@ fn relayout(
             )
             .optional(),
         );
-        out.push(
-            Step::new(
-                "archbuilder.sheet.place_view",
-                json!({"sheet": other, "view": view.view.to_string(), "x": at[0], "y": at[1]}),
-            )
-            .optional(),
+        let mut place = Step::new(
+            "archbuilder.sheet.place_view",
+            json!({"sheet": other, "view": view.view.to_string(), "x": at[0], "y": at[1]}),
+        )
+        .optional();
+        if legends && !first.contains_key(&n) {
+            let bound = format!("viewport.moved.{}", view.viewport);
+            first.insert(n, (other.clone(), reference(&bound)));
+            place = place.bind(bound, "viewport");
+        }
+        out.push(place);
+    }
+    if legends {
+        out.extend(
+            first
+                .values()
+                .map(|(sheet, viewport)| legend(sheet, viewport)),
         );
     }
 }
@@ -396,6 +446,13 @@ fn drawings(
         let (mut smaller, mut larger) = (0, 0);
         for page in group.iter().filter(|p| p.faulty(snapshot)) {
             if nudge(out, snapshot, page) {
+                for (id, viewport) in page.legends() {
+                    out.push(remove_item(id));
+                    if let Some(viewport) = viewport {
+                        let sheet = json!(page.id.to_string());
+                        out.push(legend(&sheet, &json!(viewport.to_string())));
+                    }
+                }
                 continue;
             }
             if let Some((steps, paper)) = way(page) {
