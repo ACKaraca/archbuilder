@@ -33,9 +33,11 @@
 pub mod annotation;
 pub mod audit;
 pub mod ceiling;
+pub mod circuit;
 pub mod circulation;
 pub mod clip;
 pub mod coordinates;
+pub mod crop;
 pub mod curtain;
 pub mod datum;
 pub mod edit;
@@ -199,6 +201,7 @@ pub fn registry() -> Result<Registry> {
     spaces::register(&mut registry)?;
     stair::register(&mut registry)?;
     run::register(&mut registry)?;
+    circuit::register(&mut registry)?;
     circulation::register(&mut registry)?;
     roof::register(&mut registry)?;
     roof_extrusion::register(&mut registry)?;
@@ -210,6 +213,7 @@ pub fn registry() -> Result<Registry> {
     curtain::register(&mut registry)?;
     view::register(&mut registry)?;
     graphics::register(&mut registry)?;
+    crop::register(&mut registry)?;
     phase::register(&mut registry)?;
     site::register(&mut registry)?;
     annotation::register(&mut registry)?;

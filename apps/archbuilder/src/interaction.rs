@@ -408,6 +408,23 @@ pub fn work_plane(app: &Application, tab: TabId, selection: &[ObjectId]) -> Opti
     crate::chrome::publish(
         tab,
         selection.len(),
+        selection.iter().any(|id| {
+            use archbuilder_model::types;
+            spatial::type_of(&snapshot, *id).is_some_and(|k| {
+                ![
+                    types::PROJECT,
+                    types::SITE,
+                    types::BUILDING,
+                    types::STOREY,
+                    types::LEVEL,
+                    types::PLAN_VIEW,
+                    types::MODEL_VIEW,
+                    types::SHEET,
+                    types::SCHEDULE,
+                ]
+                .contains(&k.as_str())
+            })
+        }),
         found
             .and_then(|(id, _)| spatial::get(&snapshot, id))
             .and_then(|o| archbuilder_model::types::text(&o.values, 0).map(str::to_owned)),
@@ -1700,10 +1717,13 @@ impl Interaction for WallInteraction {
             // A button of these commands starts its prompts (or, for statistics, its report).
             LineAction::Submit(text)
                 if PROMPTED.contains(&text.trim())
+                    || habits::OPENS_PROPERTIES.contains(&text.trim())
+                    || text.trim() == archbuilder_commands::structure::STOREY_DELETE
                     || REPEATED.contains(&text.trim())
                     || text.trim() == archbuilder_commands::curtain::CURTAIN_WALL
                     || text.trim() == STATISTICS
                     || text.trim() == archbuilder_commands::run::SYSTEM_CHECK
+                    || text.trim() == archbuilder_commands::circuit::CIRCUIT_CREATE
                     || text.trim()
                         == archbuilder_commands::family_project::FAMILY_LOAD_SERVICES =>
             {
@@ -1958,6 +1978,7 @@ impl Interaction for WallInteraction {
                 .chain(self.datum_ghost.iter().cloned())
                 .chain(self.annotate_hover.iter().cloned())
                 .chain(self.band_overlay())
+                .chain(self.section_box_edges())
                 .chain(self.pick_hover.iter().cloned())
                 .chain(self.ghost.iter().cloned())
                 .chain(self.direct_overlays.iter().cloned())

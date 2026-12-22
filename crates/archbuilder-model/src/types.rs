@@ -224,6 +224,8 @@ pub const FOREIGN_ELEMENT: &str = "archbuilder.foreign_element";
 pub const RUN: &str = "archbuilder.run";
 /// The type key of a run type: the material and roughness of runs; owned by the project.
 pub const RUN_TYPE: &str = "archbuilder.run_type";
+/// The type key of an electrical circuit; owned by the project.
+pub const CIRCUIT: &str = "archbuilder.circuit";
 /// The type key of a building services system; owned by the project.
 pub const SYSTEM: &str = "archbuilder.system";
 
@@ -361,9 +363,10 @@ pub fn is_storey_element(key: &str) -> bool {
 }
 
 /// Every type key of the model, from the root down.
-pub const KEYS: [&str; 72] = [
+pub const KEYS: [&str; 73] = [
     BEAM_SYSTEM,
     TRUSS,
+    CIRCUIT,
     FOUNDATION,
     TERRAIN,
     PAD,
@@ -994,6 +997,12 @@ pub mod plan_view {
     pub const SHOW_PIPES: usize = 29;
     /// Whether trays, conduits and circuits are drawn; appended in schema 1.7.
     pub const SHOW_ELECTRICAL: usize = 30;
+    /// The crop rectangle (see [`crate::crop`]); appended in schema 1.8.
+    pub const CROP: usize = 31;
+    /// The plan view a callout or dependent view was made from; appended in schema 1.8.
+    pub const PARENT: usize = 32;
+    /// Whether the view follows the settings of its parent; appended in schema 1.8.
+    pub const DEPENDENT: usize = 33;
 }
 
 /// Field positions of `archbuilder.annotation` (see [`crate::annotation::Annotation`]); the
@@ -2358,6 +2367,7 @@ pub fn register(registry: &mut TypeRegistry) -> Result<()> {
         (RUN, run_fields()),
         (RUN_TYPE, run_type_fields()),
         (SYSTEM, system_fields()),
+        (CIRCUIT, circuit_fields()),
         (SELECTION_SET, selection_set_fields()),
         (PHASE, phase_fields()),
         (SCHEDULE, crate::schedule::fields()),
@@ -3192,7 +3202,32 @@ fn plan_view_fields() -> Vec<FieldDecl> {
             .filter(|c| **c > crate::view::Category::Component)
             .map(|c| flag(c.field(), c.shown_by_default()).since_minor(7)),
     );
+    fields.extend(crop_fields(8));
     fields
+}
+
+fn crop_fields(minor: u32) -> Vec<FieldDecl> {
+    let corner = |name: &str| optional_length(name, COORDINATE_RANGE);
+    let mut parent = reference_to(PLAN_VIEW);
+    parent.rule.on_delete = OnDelete::Clear;
+    parent.rule.cardinality = Cardinality::Optional;
+    vec![
+        FieldDecl::new(
+            "crop_box",
+            ValueType::Record(["min_x", "min_y", "max_x", "max_y"].map(corner).to_vec()),
+        )
+        .optional()
+        .in_aspect("range")
+        .since_minor(minor),
+        FieldDecl::new("parent", ValueType::Reference(parent))
+            .optional()
+            .in_aspect("identity")
+            .since_minor(minor),
+        FieldDecl::new("dependent", ValueType::Bool)
+            .optional()
+            .in_aspect("identity")
+            .since_minor(minor),
+    ]
 }
 
 /// The boundary vertices of a floor, ceiling, shaft or vertical opening.
@@ -4273,6 +4308,55 @@ fn run_type_fields() -> Vec<FieldDecl> {
             .with_bound(real((0.5, 10.0)))
             .in_aspect("geometry"),
     ]
+}
+
+fn circuit_fields() -> Vec<FieldDecl> {
+    let mut panel = reference_to(COMPONENT);
+    panel.rule.on_delete = OnDelete::Clear;
+    panel.rule.cardinality = Cardinality::Optional;
+    let load = FieldDecl::new("object", ValueType::Reference(panel.clone())).optional();
+    let number = |name: &str, range: (f64, f64), default: f64| {
+        FieldDecl::new(name, ValueType::F64)
+            .with_default(Value::F64(default))
+            .with_bound(real(range))
+            .in_aspect("data")
+    };
+    vec![
+        name_field("identity"),
+        FieldDecl::new("panel", ValueType::Reference(panel))
+            .optional()
+            .in_aspect("identity"),
+        FieldDecl::new("slot", ValueType::I64)
+            .with_default(Value::I64(1))
+            .in_aspect("data"),
+        number("breaker", crate::circuit::BREAKER_RANGE, 16.0),
+        number("wire_size", crate::circuit::WIRE_RANGE, 2.5),
+        FieldDecl::new(
+            "loads",
+            ValueType::List(Box::new(ValueType::Record(vec![load]))),
+        )
+        .with_bound(Bound::Length {
+            max: MAX_SET_MEMBERS as u64,
+        })
+        .optional()
+        .in_aspect("data"),
+    ]
+}
+
+/// The field positions of a circuit record.
+pub mod circuit {
+    /// The name.
+    pub const NAME: usize = 0;
+    /// The panel.
+    pub const PANEL: usize = 1;
+    /// The first slot.
+    pub const SLOT: usize = 2;
+    /// The breaker.
+    pub const BREAKER: usize = 3;
+    /// The conductor cross section.
+    pub const WIRE: usize = 4;
+    /// The devices.
+    pub const LOADS: usize = 5;
 }
 
 fn system_fields() -> Vec<FieldDecl> {

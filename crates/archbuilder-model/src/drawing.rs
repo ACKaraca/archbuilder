@@ -36,8 +36,8 @@ pub struct ViewDrawing {
     pub scale: f64,
     /// The primitives in draw order, in the view's coordinates in meters.
     pub primitives: Vec<Primitive>,
-    /// The texts of a section's or elevation's datums (level heads, grid labels); empty for a
-    /// plan view, whose annotations are read from [`crate::annotation`].
+    /// The texts of the view's datums (grid labels, a section's or elevation's level heads);
+    /// annotations are read from [`crate::annotation`].
     pub texts: Vec<DatumText>,
 }
 
@@ -138,11 +138,13 @@ pub fn view_drawing(
             for result in built.results() {
                 collect(&mut primitives, result, built.scale);
             }
+            let grids = section_datums::plan_grids(snapshot, view, &settings, built.level);
+            primitives.extend(grids.primitives);
             Some(ViewDrawing {
                 source_revision: built.source_revision,
                 scale: built.scale,
                 primitives,
-                texts: Vec::new(),
+                texts: grids.texts,
             })
         }
         Some(MODEL_VIEW) => {

@@ -26,7 +26,7 @@ use crate::error::codes;
 use crate::expr::{self, DataType, Evaluated, Formula};
 use crate::quantity::{self, Quantities};
 use crate::spatial;
-use crate::types::{self, AREA, DOOR, ROOM, SCHEDULE, STOREY, WALL, WINDOW};
+use crate::types::{self, AREA, CIRCUIT, DOOR, ROOM, SCHEDULE, STOREY, WALL, WINDOW};
 
 /// The most columns of one schedule.
 pub const MAX_FIELDS: usize = 64;
@@ -69,6 +69,8 @@ coded! {
         Walls = 3, "walls";
         /// Areas of area schemes.
         Areas = 4, "areas";
+        /// Electrical circuits of the panels.
+        Circuits = 5, "circuits";
     }
 }
 
@@ -82,6 +84,7 @@ impl Category {
             Self::Rooms => ROOM,
             Self::Walls => WALL,
             Self::Areas => AREA,
+            Self::Circuits => CIRCUIT,
         }
     }
 
@@ -99,6 +102,7 @@ impl Category {
             Self::Rooms => &ROOM_COLUMNS,
             Self::Walls => &WALL_COLUMNS,
             Self::Areas => &AREA_COLUMNS,
+            Self::Circuits => &CIRCUIT_COLUMNS,
         }
     }
 
@@ -110,6 +114,9 @@ impl Category {
             Self::Rooms => &["number", "name", "area", "perimeter"],
             Self::Walls => &["mark", "type", "length", "height"],
             Self::Areas => &["name", "scheme", "usage", "area"],
+            Self::Circuits => &[
+                "panel", "slot", "name", "load", "current", "breaker", "wire",
+            ],
         }
     }
 }
@@ -228,6 +235,27 @@ impl Source<'_> {
         crate::area::entry(self.snapshot, self.object)
             .and_then(|e| pick(&e))
             .map_or(Cell::Empty, Cell::Number)
+    }
+
+    fn circuit(
+        &self,
+        pick: fn(
+            &crate::circuit::Circuit,
+            &crate::circuit::Totals,
+            &dyn Fn(&crate::circuit::Circuit) -> String,
+        ) -> Cell,
+    ) -> Cell {
+        let panel = |c: &crate::circuit::Circuit| {
+            c.panel
+                .and_then(|p| spatial::get(self.snapshot, p))
+                .and_then(|o| crate::family::loaded::Component::of(&o))
+                .map(|p| p.name)
+                .unwrap_or_default()
+        };
+        crate::circuit::Circuit::of(self.object).map_or(Cell::Empty, |c| {
+            let totals = crate::circuit::totals(self.snapshot, &c);
+            pick(&c, &totals, &panel)
+        })
     }
 
     fn scheme(&self) -> Cell {
@@ -401,6 +429,43 @@ const AREA_COLUMNS: [Column; 7] = [
         s.area_entry(crate::area::Entry::perimeter)
     }),
     col("storey", Measure::Text, Edit::Read, false, |s| s.storey()),
+    COUNT_COLUMN,
+];
+
+const CIRCUIT_COLUMNS: [Column; 12] = [
+    col("panel", Measure::Text, Edit::Read, false, |s| {
+        s.circuit(|c, _, panel| Cell::Text(panel(c)))
+    }),
+    col("slot", Measure::Count, Edit::Read, false, |s| {
+        s.circuit(|c, _, _| Cell::Number(f64::from(c.slot)))
+    }),
+    col("phase", Measure::Text, Edit::Read, false, |s| {
+        s.circuit(|c, t, _| Cell::Text(crate::circuit::phase(c.slot, t.poles).to_owned()))
+    }),
+    col("name", Measure::Text, Edit::Field("name"), false, |s| {
+        s.text(types::circuit::NAME)
+    }),
+    col("load", Measure::Number, Edit::Read, true, |s| {
+        s.circuit(|_, t, _| Cell::Number(t.va))
+    }),
+    col("voltage", Measure::Number, Edit::Read, false, |s| {
+        s.circuit(|_, t, _| Cell::Number(t.volts))
+    }),
+    col("current", Measure::Number, Edit::Read, false, |s| {
+        s.circuit(|_, t, _| Cell::Number((t.amperes * 100.0).round() / 100.0))
+    }),
+    col("breaker", Measure::Number, Edit::Read, false, |s| {
+        s.circuit(|c, _, _| Cell::Number(c.breaker))
+    }),
+    col("wire", Measure::Number, Edit::Read, false, |s| {
+        s.circuit(|c, _, _| Cell::Number(c.wire))
+    }),
+    col("length", Measure::Length, Edit::Read, false, |s| {
+        s.circuit(|_, t, _| Cell::Number(t.length))
+    }),
+    col("drop", Measure::Number, Edit::Read, false, |s| {
+        s.circuit(|_, t, _| Cell::Number((t.drop_percent * 100.0).round() / 100.0))
+    }),
     COUNT_COLUMN,
 ];
 

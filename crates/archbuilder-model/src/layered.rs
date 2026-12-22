@@ -459,13 +459,9 @@ pub fn layout(walls: &[Wall], specs: &[Spec]) -> Layout {
         .iter()
         .map(|w| w.length() >= crate::types::MIN_WALL_LENGTH && w.length().is_finite())
         .collect();
-    let rays: Vec<Ray> = (0..n)
-        .flat_map(|i| [(i, false), (i, true)])
-        .filter_map(|(i, at_end)| Ray::new(walls, i, at_end))
-        .filter(|r| r.style != JoinStyle::Disallowed)
-        .collect();
     let index = join::Index::new(walls, &valid);
-    for group in join::nodes(&rays) {
+    let (rays, groups) = join::joined_rays(walls, &index);
+    for group in groups {
         let members: Vec<Ray> = group.iter().filter_map(|&k| rays.get(k).copied()).collect();
         let owners: Vec<usize> = members.iter().map(|r| r.wall).collect();
         let Some(first) = members.first() else {
