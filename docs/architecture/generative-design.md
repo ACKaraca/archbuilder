@@ -200,6 +200,12 @@ Tags and dimensions that lost what they show through a change of the run go with
 still open can be given to the next request: its commands run again first, with the same new
 identifiers, so the next proposal holds both and stays one undo step.
 
+Without a model a deterministic reader takes the place of the loop (`agent/offline`). A word table for
+each language gives every word its meaning, a small grammar cuts the sentence into requests with an
+action, a target and sizes, and each request becomes calls of the same tools on the same private copy.
+An open question stays in the conversation; the reply runs the whole sentence again with it. The
+English answers of the tools are told in the language of the person through the message catalogs.
+
 ### Limits enforced by the program
 
 These hold whatever the model answers:
