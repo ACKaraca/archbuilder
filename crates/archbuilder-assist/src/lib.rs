@@ -21,6 +21,7 @@ pub mod docs;
 pub mod emit;
 pub mod error;
 pub mod estate;
+pub mod furniture;
 pub mod geom;
 pub mod house;
 pub mod names;
@@ -126,7 +127,7 @@ pub fn options(brief: &Brief, rules: &Rules, count: u32) -> Result<Vec<Plan>> {
 fn design(full: FullBrief, rules: &Rules) -> Result<Plan> {
     let mut rng = geom::Rng::new(full.seed);
     let buildings = match full.building_type {
-        BuildingType::House => vec![house::house(&full, rules, &mut rng)?],
+        BuildingType::House => estate::houses(&full, rules, &mut rng)?,
         BuildingType::Apartment => vec![apartment::block(&full, rules, &mut rng)?],
         BuildingType::Estate => estate::estate(&full, rules, &mut rng)?,
         _ => vec![program::building(&full, rules, &mut rng)?],

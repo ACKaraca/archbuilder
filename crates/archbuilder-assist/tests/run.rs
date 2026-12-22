@@ -8,6 +8,9 @@ use arc_base::{Cancel, ObjectId};
 use arc_command::{Permission, Registry, Session, Surface};
 use arc_doc::graph::Evaluators;
 use arc_doc::{Document, DocumentConfig, Snapshot};
+use archbuilder_assist::agent::design::from_brief;
+use archbuilder_assist::agent::sentence::read;
+use archbuilder_assist::agent::{ApplyOptions, apply};
 use archbuilder_assist::run::{RunOptions, preview, run};
 use archbuilder_assist::steps::Step;
 use archbuilder_assist::{Brief, Target, emit, plan, walls};
@@ -199,5 +202,146 @@ fn the_rooms_of_every_kind_of_building_are_closed() {
         r#"{"building_type":"estate","buildings":2,"units":4,"storeys":2}"#,
     ] {
         rooms_are_as_planned(brief);
+    }
+}
+
+/// The figures of a proposal are the figures of the document after it was applied, and both are
+/// what the sentence asked for.
+#[test]
+fn what_the_sentence_asks_for_and_the_proposal_states_is_built() {
+    // The storeys, the buildings, and a room name with how many there are of it.
+    for (text, storeys, buildings, room, rooms) in [
+        (
+            "1 storey primary school with 4 classrooms",
+            1,
+            1,
+            "Classroom",
+            4,
+        ),
+        (
+            "3 storey primary school with 12 classrooms",
+            3,
+            1,
+            "Classroom",
+            12,
+        ),
+        ("2 katlı 14 odalı otel", 2, 1, "Oda", 14),
+        ("40 room hotel, 4 floors", 4, 1, "Guest room", 40),
+        ("20 room hotel, 3 floors", 3, 1, "Guest room", 20),
+        (
+            "2 storey clinic with 9 consulting rooms",
+            2,
+            1,
+            "Consulting room",
+            9,
+        ),
+        ("2 storey office, 10 offices", 2, 1, "Office", 10),
+        ("3 storey dormitory for 40 students", 3, 1, "Room", 20),
+        ("1 storey public building with 6 offices", 1, 1, "Office", 6),
+        ("3 villalık site", 2, 3, "Salon", 3),
+        ("2 katlı ikiz ev", 2, 2, "Salon", 2),
+        ("3 storeys, 6 flats", 3, 1, "Kitchen", 6),
+    ] {
+        let env = env();
+        let reading = read(text, "en");
+        assert!(reading.ignored.is_empty(), "{text}: {:?}", reading.ignored);
+        let brief = Brief {
+            furnished: Some(false),
+            ..reading.brief
+        };
+        let before = env.document.snapshot();
+        let outcome = from_brief(
+            &env.registry,
+            &before,
+            &brief,
+            "en",
+            1,
+            &Cancel::new(),
+            None,
+        )
+        .unwrap_or_else(|e| panic!("{text}: {:?}", e.details()));
+        let design = outcome.design.unwrap();
+        let options = ApplyOptions {
+            group: "assist",
+            only: None,
+            review_set: None,
+            cancel: Cancel::new(),
+        };
+        let proposal = outcome.proposal.unwrap();
+        apply(
+            &env.registry,
+            &env.document,
+            &env.session,
+            &proposal,
+            &options,
+        )
+        .unwrap();
+        let snapshot = env.document.snapshot();
+        let storey_ids = spatial::objects(&snapshot, STOREY);
+        let of = |id: ObjectId| room::of_storey(&snapshot, id);
+        let used = storey_ids.iter().filter(|s| !of(s.id).is_empty()).count();
+        let all: Vec<_> = storey_ids.iter().flat_map(|s| of(s.id)).collect();
+        let named = |name: &str| {
+            let rest = |n: &str| n.strip_prefix(name).map(str::trim).map(str::to_owned);
+            all.iter()
+                .filter_map(|e| rest(&e.room.name))
+                .filter(|rest| rest.chars().all(|c| c.is_ascii_digit()))
+                .count()
+        };
+        let m = &design.metrics;
+        assert_eq!(
+            (used, spatial::buildings(&snapshot).len(), named(room)),
+            (storeys * buildings, buildings, rooms),
+            "{text}"
+        );
+        assert_eq!(
+            (m.storeys as usize, m.buildings as usize, m.rooms as usize),
+            (storeys, buildings, all.len()),
+            "{text}"
+        );
+        assert_eq!(design.skipped, Vec::new(), "{text}");
+    }
+}
+
+/// Walls that somebody drew stay as they are, and the new building stands clear of them.
+#[test]
+fn a_building_stands_clear_of_walls_that_are_there() {
+    let env = env();
+    let mut steps = vec![Step::new("archbuilder.project.new", json!({"name": "Old"}))];
+    for (start, end) in [
+        ([0.0, 0.0], [8.0, 0.0]),
+        ([8.0, 0.0], [8.0, 6.0]),
+        ([20.0, 20.0], [26.0, 20.0]),
+    ] {
+        let wall = json!({"start": start, "end": end});
+        steps.push(Step::new("archbuilder.wall.create", wall));
+    }
+    let options = RunOptions::new(1, "walls");
+    run(&env.registry, &env.document, &env.session, &steps, &options)
+        .unwrap_or_else(|e| panic!("{:?}", e.details()));
+    let before = env.document.snapshot();
+    let old = spatial::buildings(&before)[0].id;
+    let storeys = spatial::storeys(&before, old).len();
+    let outcome = from_brief(
+        &env.registry,
+        &before,
+        &Brief::default(),
+        "en",
+        1,
+        &Cancel::new(),
+        None,
+    )
+    .unwrap();
+    assert!(outcome.design.unwrap().beside);
+    let after = outcome.preview.unwrap();
+    assert_eq!(spatial::storeys(&after, old).len(), storeys);
+    let drawn = spatial::objects(&before, WALL);
+    for wall in spatial::objects(&after, WALL) {
+        let line = Wall::of(&after, &wall).unwrap();
+        if let Some(was) = drawn.iter().find(|w| w.id == wall.id) {
+            assert_eq!(was.values, wall.values);
+        } else {
+            assert!(line.start[0].min(line.end[0]) > 35.9, "{line:?}");
+        }
     }
 }

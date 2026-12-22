@@ -35,6 +35,8 @@ pub const WALL_DIMENSION: &str = "archbuilder.annotation.wall_dimension";
 pub const TEXT: &str = "archbuilder.annotation.text";
 /// The identifier of the command that tags a door or window.
 pub const TAG: &str = "archbuilder.annotation.tag";
+/// The id of the command that marks the elevation of a point of a section or elevation.
+pub const SPOT: &str = "archbuilder.annotation.spot_elevation";
 /// The identifier of the command that tags every door and window of a view that has no tag.
 pub const TAG_ALL: &str = "archbuilder.annotation.tag_all";
 /// The identifier of the command that changes an annotation.
@@ -144,6 +146,14 @@ pub enum RoleParam {
     GridStart,
     /// The end of a grid line.
     GridEnd,
+    /// In a section or elevation: a level (`at` gives the position along the view).
+    Level,
+    /// In a section or elevation: the sill of an element.
+    Sill,
+    /// In a section or elevation: the head of an element.
+    Head,
+    /// In a section or elevation: the middle of an element.
+    Center,
 }
 
 impl From<RoleParam> for Role {
@@ -160,6 +170,10 @@ impl From<RoleParam> for Role {
             RoleParam::Crossing => Self::Crossing,
             RoleParam::GridStart => Self::GridStart,
             RoleParam::GridEnd => Self::GridEnd,
+            RoleParam::Level => Self::Level,
+            RoleParam::Sill => Self::Sill,
+            RoleParam::Head => Self::Head,
+            RoleParam::Center => Self::Center,
         }
     }
 }
@@ -206,6 +220,53 @@ pub(crate) fn view_of(ctx: &mut Context<'_>, view: Option<IdParam>) -> Result<Ob
     })
 }
 
+/// The view a dimension, note, tag or spot elevation goes to: a section or elevation named or
+/// shown, else a plan view as [`view_of`].
+fn any_view_of(ctx: &mut Context<'_>, view: Option<IdParam>) -> Result<ObjectId> {
+    let named = view.as_ref().map(|IdParam(id)| *id).or_else(|| {
+        ctx.setting(VIEW_SETTING)
+            .and_then(|v| v.as_str().and_then(|s| s.parse().ok()))
+    });
+    match named.filter(|id| is_side(ctx.snapshot(), *id)) {
+        Some(id) => Ok(id),
+        None => view_of(ctx, view),
+    }
+}
+
+/// Whether `view` is a section or an elevation.
+fn is_side(snapshot: &Snapshot, view: ObjectId) -> bool {
+    archbuilder_model::model_view::settings(snapshot, view).is_some_and(|s| s.is_drawing())
+}
+
+/// An anchor of a section or elevation: a free point, or a level, sill, head or element center of
+/// the view's building.
+fn side_anchor(ctx: &Context<'_>, view: ObjectId, role: Role, p: &AnchorParam) -> Result<Anchor> {
+    let snapshot = ctx.snapshot();
+    let unresolved = || Error::new(codes::ANNOTATION_ANCHOR_UNRESOLVED);
+    let object = p.object.map(|IdParam(id)| id).ok_or_else(unresolved)?;
+    let building = spatial::get(snapshot, view).and_then(|v| v.header.owner);
+    if model::building_of(snapshot, object) != building {
+        return Err(Error::new(codes::ANNOTATION_OTHER_STOREY));
+    }
+    let mut made = Anchor::on(role, object, [0.0, 0.0]);
+    made.other = (role == Role::Center).then_some(view);
+    made.at = match p.at {
+        Some(at)
+            if at
+                .iter()
+                .all(|v| v.is_finite() && v.abs() <= model::COORDINATE_RANGE.1) =>
+        {
+            at
+        }
+        Some(_) => return Err(Error::new(arc_command::error::codes::PARAMS_INVALID)),
+        // Where along the view the point stands when none is given: the middle of the element.
+        None => model::side_extent(snapshot, view, object)
+            .map_or([0.0, 0.0], |(l, h)| [f64::midpoint(l[0], h[0]), 0.0]),
+    };
+    made.at = model::resolve(snapshot, &made).ok_or_else(unresolved)?;
+    Ok(made)
+}
+
 /// The storey an element of a plan is on; a grid has none.
 fn storey_of(snapshot: &Snapshot, id: ObjectId) -> Option<ObjectId> {
     let object = spatial::get(snapshot, id)?;
@@ -222,6 +283,12 @@ fn storey_of(snapshot: &Snapshot, id: ObjectId) -> Option<ObjectId> {
 fn anchor(ctx: &Context<'_>, view: ObjectId, p: &AnchorParam) -> Result<Anchor> {
     let snapshot = ctx.snapshot();
     let role = Role::from(p.role);
+    if role != Role::Free && role.is_side() != is_side(snapshot, view) {
+        return Err(Error::new(codes::ANNOTATION_ANCHOR_UNRESOLVED));
+    }
+    if role.is_side() {
+        return side_anchor(ctx, view, role, p);
+    }
     let found = if role == Role::Free {
         let at =
             p.at.ok_or_else(|| Error::new(codes::ANNOTATION_ANCHOR_UNRESOLVED))?;
@@ -356,7 +423,7 @@ impl From<StyleParam> for Style {
 }
 
 fn dimension(ctx: &mut Context<'_>, p: MakeDimension) -> Result<Made> {
-    let view = view_of(ctx, p.view)?;
+    let view = any_view_of(ctx, p.view)?;
     if !(2..=model::MAX_ANCHORS).contains(&p.anchors.len()) {
         return Err(Error::new(codes::ANNOTATION_ANCHORS));
     }
@@ -465,7 +532,7 @@ pub struct MakeText {
 }
 
 fn text(ctx: &mut Context<'_>, p: MakeText) -> Result<Made> {
-    let view = view_of(ctx, p.view)?;
+    let view = any_view_of(ctx, p.view)?;
     let body = clean_text(Some(&p.text)).ok_or_else(|| Error::new(codes::ANNOTATION_TEXT_EMPTY))?;
     if !p
         .at
@@ -528,11 +595,16 @@ fn tag_anchor(ctx: &Context<'_>, view: ObjectId, element: ObjectId) -> Result<An
     if !spatial::type_of(ctx.snapshot(), element).is_some_and(|k| model::taggable(&k)) {
         return Err(Error::new(codes::ANNOTATION_TAG_TARGET));
     }
+    let role = if is_side(ctx.snapshot(), view) {
+        RoleParam::Center
+    } else {
+        RoleParam::Insertion
+    };
     anchor(
         ctx,
         view,
         &AnchorParam {
-            role: RoleParam::Insertion,
+            role,
             object: Some(IdParam(element)),
             other: None,
             at: None,
@@ -555,7 +627,7 @@ fn new_tag(anchor: Anchor, offset: [f64; 2], text: Option<String>) -> Annotation
 }
 
 fn tag(ctx: &mut Context<'_>, p: MakeTag) -> Result<Made> {
-    let view = view_of(ctx, p.view)?;
+    let view = any_view_of(ctx, p.view)?;
     let offset = p.offset.unwrap_or(TAG_OFFSET);
     if !offset
         .iter()
@@ -568,6 +640,40 @@ fn tag(ctx: &mut Context<'_>, p: MakeTag) -> Result<Made> {
         .template
         .or_else(|| p.mark_only.then(|| model::TAG_MARK.to_owned()));
     let id = make(ctx, view, &new_tag(anchor, offset, text))?;
+    Ok(Made {
+        annotation: IdParam(id),
+        view: IdParam(view),
+    })
+}
+
+/// Parameters of `archbuilder.annotation.spot_elevation`.
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct MakeSpot {
+    /// The section or elevation; the one the application shows when absent.
+    #[serde(default)]
+    pub view: Option<IdParam>,
+    /// The point: a free point (along the view and up, in meters), a level, a sill or a head.
+    pub point: AnchorParam,
+}
+
+fn spot(ctx: &mut Context<'_>, p: MakeSpot) -> Result<Made> {
+    let view = any_view_of(ctx, p.view)?;
+    if !is_side(ctx.snapshot(), view) {
+        return Err(Error::new(codes::KIND_MISMATCH));
+    }
+    let a = Annotation {
+        kind: Kind::SpotElevation,
+        anchors: vec![anchor(ctx, view, &p.point)?],
+        style: Style::Aligned,
+        rotation: 0.0,
+        offset: 0.0,
+        text: None,
+        wrap: None,
+        position: None,
+        leader: false,
+    };
+    let id = make(ctx, view, &a)?;
     Ok(Made {
         annotation: IdParam(id),
         view: IdParam(view),
@@ -728,7 +834,10 @@ fn set(ctx: &mut Context<'_>, p: SetAnnotation) -> Result<()> {
         return Err(Error::new(codes::REVISION_ISSUED));
     }
     if let Some([dx, dy]) = p.shift {
-        if matches!(a.kind, Kind::Dimension | Kind::Text | Kind::Tag) {
+        if matches!(
+            a.kind,
+            Kind::Dimension | Kind::Text | Kind::Tag | Kind::SpotElevation
+        ) {
             return Err(Error::new(codes::KIND_MISMATCH));
         }
         for anchor in &mut a.anchors {
@@ -1162,6 +1271,16 @@ pub fn register(registry: &mut Registry) -> Result<()> {
             types: &[DOOR, WINDOW],
         })),
     )?;
+    registry.register(spec(
+        SPOT,
+        Message {
+            message_id: "ab-cmd-annotation-spot-label",
+        },
+        Message {
+            message_id: "ab-cmd-annotation-spot-description",
+        },
+        spot,
+    ))?;
     registry.register(spec(
         TAG_ALL,
         Message {
