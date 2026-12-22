@@ -398,11 +398,15 @@ impl Form {
         if self.test.as_ref().is_some_and(|t| t.fields != *fields) {
             self.test = None;
         }
+        let mut arrived = false;
         if let Some(test) = &mut self.test
             && test.done.is_none()
         {
             match test.answer.try_recv() {
-                Ok(done) => test.done = Some(done),
+                Ok(done) => {
+                    test.done = Some(done);
+                    arrived = true;
+                }
                 Err(TryRecvError::Empty) => ui.ctx().request_repaint(),
                 Err(TryRecvError::Disconnected) => self.test = None,
             }
@@ -430,6 +434,10 @@ impl Form {
                 ui.colored_label(cx.colors.error, problem(error, localize));
             }
             None => {}
+        }
+        // The settings may be longer than the panel is high.
+        if arrived {
+            ui.scroll_to_cursor(None);
         }
     }
 }

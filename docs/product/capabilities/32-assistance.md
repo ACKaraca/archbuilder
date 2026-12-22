@@ -9,6 +9,10 @@ panel itself is [AB-AUTO-015](18-automation-and-extensibility.md) and the protoc
 [AB-AUTO-006](18-automation-and-extensibility.md). No capability in this file is required for any
 workflow; each has a manual and scripted path.
 
+In the desktop application one conversation serves designing and editing: without a model it
+designs new buildings, with a model it also answers and proposes changes. Conversations are kept
+per document file in the user data folder, never in the document.
+
 ## Domain objects
 
 | Object | Key properties | Relationships |

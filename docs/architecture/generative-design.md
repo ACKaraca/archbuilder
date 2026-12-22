@@ -213,7 +213,7 @@ is sent.
 | Where | How |
 |---|---|
 | Command line | `archbuilder-cli generate <file>` with optional type, size, rules, seed, PDF and IFC; `archbuilder-cli assist <file> --prompt <text>`, which proposes and, with `--apply`, builds |
-| Application | A panel with a text box and the brief as a form; a window with the plan of each storey, up to three layouts, the figures and the findings; apply and discard |
+| Application | One conversation in a panel, a form and a window with up to three layouts for a new building, a proposal with plan preview, apply and discard; conversations kept per file in the data folder |
 
 ## Limits
 
