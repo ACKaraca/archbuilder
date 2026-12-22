@@ -4,10 +4,10 @@
 use arc_base::{Error, Result};
 
 use crate::apartment::elevators;
-use crate::brief::FullBrief;
+use crate::brief::{FullBrief, Shape};
 use crate::core::Core;
 use crate::error::codes;
-use crate::geom::{Mm, Rect, Side, mm, round_up};
+use crate::geom::{Axes, Mm, Rect, Side, mm, round_up};
 use crate::names;
 use crate::plan::{Balcony, BuildingPlan, DoorKind, ElevatorPlan, StoreyPlan, Use};
 use crate::rules::Rules;
@@ -112,8 +112,17 @@ pub fn pair(brief: &FullBrief, rules: &Rules) -> Result<BuildingPlan> {
         storeys,
         stairs,
         elevators,
-        shafts: core.riser(core_x, landing).into_iter().collect(),
+        shafts: core
+            .riser(&Axes {
+                at: [core_x, landing],
+                along: Side::East,
+                facade: Side::North,
+            })
+            .into_iter()
+            .collect(),
         roof: brief.roof,
+        shape: Shape::Bar,
+        court: None,
         blind: Vec::new(),
         grid_x: vec![GRID, core_x, core_x + core.width(), length - GRID],
         grid_y: vec![GRID, SOUTH, SOUTH + HALL, depth - GRID],

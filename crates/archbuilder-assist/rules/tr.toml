@@ -402,3 +402,27 @@ value = 8.0
 unit = "storeys"
 source = "preliminary estimate, to be checked by an engineer"
 verified = false
+
+[values."egress.dormitory.single"]
+value = 15.0
+unit = "m"
+source = "Binaların Yangından Korunması Hakkında Yönetmelik, Ek-5/B"
+verified = true
+
+[values."egress.dormitory.two_way"]
+value = 45.0
+unit = "m"
+source = "Binaların Yangından Korunması Hakkında Yönetmelik, Ek-5/B"
+verified = true
+
+[values."court.min_width"]
+value = 8.0
+unit = "m"
+source = "to be confirmed for the municipality"
+verified = false
+
+[values."court.width_per_height"]
+value = 0.5
+unit = "times the height of the building"
+source = "to be confirmed for the municipality"
+verified = false

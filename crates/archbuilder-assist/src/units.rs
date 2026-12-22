@@ -3,7 +3,7 @@
 //! wet rooms along the corridor.
 
 use crate::brief::{FullBrief, UnitShare};
-use crate::geom::{Mm, Rect, Side};
+use crate::geom::{Axes, Mm, Rect};
 use crate::names;
 use crate::plan::{Balcony, DoorKind, StoreyPlan, Use};
 use crate::spine::{Bay, fill};
@@ -66,42 +66,38 @@ pub fn apportion(units: u32, mix: &[UnitShare]) -> Vec<u32> {
     counts
 }
 
-/// The row a dwelling is in: `u` runs along the corridor from `x`, `v` from the corridor to the
-/// facade.
+/// The place of a dwelling in a row of them.
 #[derive(Debug, Clone, Copy)]
 pub struct Row {
-    /// The west end of the dwelling.
-    pub x: Mm,
+    /// The axes of the row from the dwelling's end on.
+    pub axes: Axes,
     /// The width of the dwelling.
     pub width: Mm,
-    /// The edge of the corridor.
-    pub y: Mm,
-    /// Whether the facade is to the north.
-    pub north: bool,
-    /// Whether the living room is at the east end.
+    /// Whether the living room is at the far end.
     pub mirrored: bool,
 }
 
 impl Row {
     fn rect(&self, u: [Mm; 2], v: [Mm; 2]) -> Rect {
-        let x = |u: Mm| {
-            if self.mirrored {
-                self.x + self.width - u
-            } else {
-                self.x + u
-            }
-        };
-        let y = |v: Mm| if self.north { self.y + v } else { self.y - v };
-        Rect::new(x(u[0]), y(v[0]), x(u[1]), y(v[1]))
+        let along = |u: Mm| if self.mirrored { self.width - u } else { u };
+        self.axes.rect([along(u[0]), along(u[1])], v)
     }
 
-    /// The end of a wall along x that is nearer to `u` = 0.
+    /// The end of a wall along the corridor that is nearer to `u` = 0.
     fn low(&self) -> At {
-        if self.mirrored { At::High } else { At::Low }
+        if self.mirrored == self.axes.along.upward() {
+            At::High
+        } else {
+            At::Low
+        }
     }
 
     fn high(&self) -> At {
-        if self.mirrored { At::Low } else { At::High }
+        if self.low() == At::Low {
+            At::High
+        } else {
+            At::Low
+        }
     }
 }
 
@@ -319,7 +315,7 @@ fn balcony(row: &Row, living: Mm, cell: usize) -> Balcony {
     Balcony {
         rect: row.rect([400, living - 400], [DEPTH, DEPTH + BALCONY]),
         cell,
-        side: if row.north { Side::North } else { Side::South },
+        side: row.axes.facade,
     }
 }
 

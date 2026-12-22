@@ -1,22 +1,24 @@
 //! Buildings designed from a room list: offices, schools, health centres, public buildings,
-//! hotels and student residences. Every storey has a corridor with a row of rooms on both sides;
-//! the stairs, the elevators and the toilets are in the north row at the same place on every
-//! storey, and the entrance hall is in the middle of the south row.
+//! hotels and student residences. Every storey has corridors with a row of rooms on both sides, or
+//! on the outer side of a slim building with wings; the stairs, the elevators and the toilets are
+//! at the same place on every storey, and the entrance hall is in the middle of the row at the
+//! street.
 
 use std::collections::{BTreeMap, BTreeSet};
 
 use arc_base::{Error, Result};
 
-use crate::brief::{BuildingType, FullBrief, StoreyWish};
-use crate::check::{corridor_rule, egress_rules, load_rule, longest_way};
+use crate::brief::{BuildingType, FullBrief, Shape, StoreyWish};
+use crate::check::{corridor_rule, dead_end, egress_rules, load_rule, longest_way};
 use crate::core::Core;
 use crate::error::codes;
-use crate::geom::{Mm, Rect, Rng, Side, mm, round_up, square_meters};
+use crate::geom::{Axes, Mm, Rect, Rng, Side, mm, round_up, square_meters};
 use crate::names;
 use crate::plan::{BuildingPlan, DoorKind, Plan, StoreyPlan, Use};
 use crate::rules::Rules;
 use crate::spine::{Bay, fill};
 use crate::walls::{At, EXTERIOR, PARTY};
+use crate::wings::{self, Section, Wings};
 
 /// Grid lines run in the inner leaf of the outer walls.
 const GRID: Mm = 250;
@@ -26,6 +28,9 @@ const MORE_STOREYS: usize = 4;
 const BATH: [Mm; 2] = [1950, 2400];
 /// The area from which a room gets a door with two leaves.
 const LARGE: f64 = 60.0;
+
+/// The length from which a hall gets a second door in a building with wings.
+const LONG_HALL: Mm = 12_000;
 
 /// How many of a room.
 #[derive(Clone, Copy)]
@@ -515,109 +520,260 @@ fn toilets(brief: &FullBrief) -> Vec<Bay> {
     bays
 }
 
-/// The frame every storey has.
+/// What every storey of a building has in common, whatever its form.
 struct Frame {
     program: &'static Program,
     core: Option<Core>,
-    /// How many stairs there are: near the middle, at both ends, or at both ends and in the
-    /// middle.
-    stairs: Mm,
     toilets: Vec<Bay>,
     /// What a storey of guest rooms has in their place.
     instead: [Bay; 2],
-    length: Mm,
-    /// The edges of the corridor and the north facade.
-    y: [Mm; 3],
+    /// The depth of a row of rooms.
+    band: Mm,
+    /// The width of the corridor with its walls.
+    corridor: Mm,
+}
+
+/// Where everything stands on a storey: the parts of the rows that are free for rooms, and the
+/// fixed parts between them.
+struct Layout {
+    shape: Shape,
+    size: [Mm; 2],
+    court: Option<Rect>,
+    corridors: Vec<Rect>,
+    exits: Vec<(usize, Side)>,
+    /// The entrance hall is in the first one.
+    free: Vec<(Axes, Mm)>,
+    core: Axes,
+    /// The stairs after the first.
+    stairs: Vec<Axes>,
+    toilets: Axes,
+    /// Whether another wing stands in front of the toilets.
+    unlit: bool,
+    /// Ends of rows without a facade, and what is there.
+    dark: Vec<(Axes, Vec<Bay>)>,
+    grid: [Vec<Mm>; 2],
 }
 
 impl Frame {
-    fn core_width(&self) -> Mm {
-        self.core.map_or(0, |c| c.width())
-    }
-
-    fn second_width(&self) -> Mm {
-        match self.core {
-            Some(core) if self.stairs > 1 => core.stair.cell_width,
-            _ => 0,
-        }
-    }
-
     /// A room of about this area in a row.
     fn bay(&self, use_: Use, name: &str, area: f64) -> Bay {
         // The clear depth of a row, and the walls beside a room.
-        let clear = self.y[0] - EXTERIOR - PARTY / 2;
+        let clear = self.band - EXTERIOR - PARTY / 2;
         let least = if use_ == Use::GuestRoom { 3700 } else { 2400 };
         let want = round_up(mm(area) * 1000 / clear + 150, 100).max(least);
         Bay::new(use_, name, want, (want * 9 / 10).max(least), want * 14 / 10)
     }
 
-    /// Where the stair in the middle of three begins.
-    fn middle(&self) -> Option<Mm> {
-        let x = (self.length - self.second_width()) / 2 / 100 * 100;
-        (self.stairs == 3).then_some(x)
+    fn depth(&self) -> Mm {
+        2 * self.band + self.corridor
     }
 
-    /// Where the stairs after the first begin.
-    fn others(&self) -> Vec<Mm> {
-        let end = (self.stairs > 1).then_some(self.length - self.second_width());
-        self.middle().into_iter().chain(end).collect()
-    }
-
-    fn fixed(&self) -> Mm {
+    /// The core, the toilets and the other stairs in a row.
+    fn fixed(&self, stairs: Mm) -> Mm {
         let toilets: Mm = self.toilets.iter().map(|b| b.want).sum();
-        self.core_width() + (self.stairs - 1).max(0) * self.second_width() + toilets
+        let (core, stair) = self
+            .core
+            .map_or((0, 0), |c| (c.width(), c.stair.cell_width));
+        core + (stairs - 1).max(0) * stair + toilets
     }
 
-    /// Where the core begins: at the west end when there are two stairs, else near the middle.
-    fn core_x(&self) -> Mm {
-        if self.stairs != 1 {
-            0
+    /// A straight building with so many stairs: near the middle, at both ends, or at both ends
+    /// and in the middle.
+    fn bar(&self, length: Mm, stairs: Mm) -> Layout {
+        let [ya, yb] = [self.band, self.band + self.corridor];
+        let row = |x: Mm, north: bool| Axes {
+            at: [x, if north { yb } else { ya }],
+            along: Side::East,
+            facade: if north { Side::North } else { Side::South },
+        };
+        let stair = self.core.map_or(0, |c| c.stair.cell_width);
+        let core = if stairs == 1 {
+            (length - self.fixed(1)) / 2 / 300 * 300
         } else {
-            (self.length - self.fixed()) / 2 / 300 * 300
+            0
+        };
+        let toilets = core + self.core.map_or(0, |c| c.width());
+        let end = core + self.fixed(1);
+        let middle = (length - stair) / 2 / 100 * 100;
+        let (free, stairs) = match stairs {
+            0 => (vec![(0, 0), (end, length)], vec![]),
+            1 => (vec![(0, core), (end, length)], vec![]),
+            2 => (vec![(0, 0), (end, length - stair)], vec![length - stair]),
+            _ => (
+                vec![(end, middle), (middle + stair, length - stair)],
+                vec![middle, length - stair],
+            ),
+        };
+        let depth = self.depth();
+        Layout {
+            shape: Shape::Bar,
+            size: [length, depth],
+            court: None,
+            corridors: vec![Rect::new(0, ya, length, yb)],
+            exits: vec![(0, Side::West), (0, Side::East)],
+            free: std::iter::once((row(0, false), length))
+                .chain(free.into_iter().map(|(a, b)| (row(a, true), b - a)))
+                .collect(),
+            core: row(core, true),
+            stairs: stairs.into_iter().map(|x| row(x, true)).collect(),
+            toilets: row(toilets, true),
+            unlit: false,
+            dark: Vec::new(),
+            grid: [grid(length, &[]), vec![GRID, ya, yb, depth - GRID]],
         }
     }
 
-    /// The parts of the rows that are free for rooms, as start and end: south, north-west,
-    /// north-east.
-    fn parts(&self) -> [(Mm, Mm); 3] {
-        let core = self.core_x();
-        let end = core + self.fixed() - (self.stairs - 1).max(0) * self.second_width();
-        if let Some(middle) = self.middle() {
-            let past = middle + self.second_width();
-            return [
-                (0, self.length),
-                (end, middle),
-                (past, self.length - self.second_width()),
-            ];
+    /// A building with wings and stairs at some of the places for them; `None` when a row is too short for what is in it.
+    fn winged(
+        &self,
+        brief: &FullBrief,
+        wings: &Wings,
+        shape: Shape,
+        places: &[usize],
+    ) -> Option<Layout> {
+        let t = |en, tr| brief.text(en, tr);
+        let stair = self.core.map_or(0, |c| c.stair.cell_width);
+        let toilets: Mm = self.toilets.iter().map(|b| b.want).sum();
+        // What each end of each row has.
+        let mut taken = vec![[0; 2]; wings.strips.len()];
+        let mut core = None;
+        let mut others = Vec::new();
+        let mut dark = Vec::new();
+        let mut toilets_at = None;
+        // The toilets are at the first place, also without a stair.
+        let mut order: Vec<(usize, bool, Option<bool>)> = std::iter::once(&0)
+            .chain(places.iter().skip(1))
+            .filter_map(|i| Some((*i, *wings.stairs.get(*i)?)))
+            .map(|(i, (row, end))| (row, end, Some(i == 0)))
+            .collect();
+        for row in 0..wings.strips.len() {
+            for end in [false, true] {
+                if !order.iter().any(|&(r, e, _)| (r, e) == (row, end)) {
+                    order.push((row, end, None));
+                }
+            }
         }
-        [
-            (0, self.length),
-            (0, core),
-            (end, self.length - self.second_width()),
-        ]
+        for (row, end, first) in order {
+            let strip = wings.strips.get(row)?;
+            let (axes, unlit) = (strip.from(end), strip.dark_at(end));
+            let mut u = 0;
+            if first == Some(true) {
+                // The toilets in the dark corner, else beside the stair.
+                let width = self.core.map_or(0, |c| c.width());
+                let (at, stair_at) = if unlit > 0 { (0, toilets) } else { (width, 0) };
+                toilets_at = Some(axes.moved(at));
+                core = Some(axes.moved(stair_at));
+                u = toilets + width;
+            } else {
+                if unlit > 0 {
+                    let half = unlit / 2;
+                    let store = Bay::fixed(Use::Storage, t("Store", "Depo"), half);
+                    let plant = t("Technical room", "Teknik oda");
+                    dark.push((
+                        axes,
+                        vec![store, Bay::fixed(Use::Technical, plant, unlit - half)],
+                    ));
+                    u = unlit;
+                }
+                if first.is_some() {
+                    others.push(axes.moved(u));
+                    u += stair;
+                }
+            }
+            *taken.get_mut(row)?.get_mut(usize::from(end))? = u;
+        }
+        let free: Vec<(Axes, Mm)> = wings
+            .strips
+            .iter()
+            .zip(&taken)
+            .map(|(s, [a, b])| (s.axes.moved(*a), s.length - a - b))
+            .collect();
+        if free.iter().any(|(_, length)| *length < 0) {
+            return None;
+        }
+        let [a, h] = wings.size;
+        Some(Layout {
+            shape,
+            size: wings.size,
+            court: wings.court,
+            corridors: wings.corridors.clone(),
+            exits: wings.exits.clone(),
+            free,
+            core: core?,
+            stairs: others,
+            toilets: toilets_at?,
+            unlit: wings
+                .stairs
+                .first()
+                .and_then(|(row, end)| Some(wings.strips.get(*row)?.dark_at(*end)))?
+                > 0,
+            dark,
+            grid: [grid(a, &wings.lines[0]), grid(h, &wings.lines[1])],
+        })
     }
+}
+
+/// Grid lines: both outer walls, the walls along the corridors, and between them a regular grid
+/// of about 6.6 m.
+fn grid(length: Mm, walls: &[Mm]) -> Vec<Mm> {
+    let mut lines = vec![0, length];
+    lines.extend(walls);
+    lines.sort_unstable();
+    let mut out = Vec::new();
+    for pair in lines.windows(2) {
+        let &[a, b] = pair else { continue };
+        let spans = ((b - a + 3300) / 6600).max(1);
+        out.extend((0..spans).map(|i| (a + (b - a) * i / spans / 50 * 50).max(GRID)));
+    }
+    out.push(length - GRID);
+    out
 }
 
 /// Lays out a building from its room list.
 ///
 /// # Errors
-/// `ab.assist.program_too_large` when the rooms do not fit in a building of a length people can
+/// `ab.assist.program_too_large` when the rooms do not fit in a building of a size people can
 /// leave in time, also with more storeys.
 pub fn building(brief: &FullBrief, rules: &Rules, rng: &mut Rng) -> Result<BuildingPlan> {
+    wings::choose(brief, rules, rng, |shape, limit, rng| {
+        formed(brief, rules, shape, limit, rng)
+    })
+}
+
+/// A building of one form that keeps to a width and depth.
+fn formed(
+    brief: &FullBrief,
+    rules: &Rules,
+    shape: Shape,
+    limit: Option<[Mm; 2]>,
+    rng: &mut Rng,
+) -> Result<BuildingPlan> {
     let asked = usize::try_from(brief.storeys).unwrap_or(1).max(1);
     let shuffle = rng.next_u64();
     for storeys in asked..=asked + MORE_STOREYS {
-        let stairs = match storeys {
-            1 => 0..=0,
-            2 | 3 => 1..=3,
-            _ => 2..=3,
+        let least = match storeys {
+            1 => 0,
+            2 | 3 => 1,
+            _ => 2,
         };
-        for stairs in stairs {
-            let Some(plan) = arrange(brief, rules, storeys, stairs, &mut Rng::new(shuffle)) else {
+        // Where the ways are too long in wings of the seed's proportions, a square is tried.
+        let sets = wings::stair_sets(shape, least).into_iter();
+        let tries = sets.flat_map(|places| {
+            let square = (shape != Shape::Bar).then(|| (places.clone(), true));
+            std::iter::once((places, false)).chain(square)
+        });
+        for (places, square) in tries {
+            let stairs = places.len();
+            let mut order = Rng::new(shuffle);
+            let form = (shape, limit, square);
+            let plan = arrange(brief, rules, storeys, &places, form, &mut order);
+            let Some(plan) = plan.filter(|p| wings::fits(p, limit)) else {
                 continue;
             };
             let [_, two_way] = egress_rules(brief.building_type);
-            let near = stairs < 2 || longest_way(&plan) <= rules.mm(two_way);
+            let near = stairs < 2
+                || (longest_way(&plan) <= rules.mm(two_way)
+                    && dead_end(&plan) <= rules.mm("egress.dead_end"));
             if near && (stairs != 1 || one_stair_will_do(brief, rules, &plan)) {
                 return Ok(if rng.flip() {
                     plan.mirrored(true)
@@ -642,7 +798,8 @@ fn arrange(
     brief: &FullBrief,
     rules: &Rules,
     storeys: usize,
-    stairs: Mm,
+    places: &[usize],
+    (shape, limit, square): (Shape, Option<[Mm; 2]>, bool),
     rng: &mut Rng,
 ) -> Option<BuildingPlan> {
     let program = program(brief.building_type);
@@ -658,8 +815,7 @@ fn arrange(
     let width = program
         .corridor
         .max(rules.mm(corridor_rule(brief.building_type)));
-    let depth = 2 * band + width + PARTY;
-    let mut frame = Frame {
+    let frame = Frame {
         toilets: toilets(brief),
         instead: [
             Bay::fixed(Use::GuestRoom, brief.text("Guest room", "Oda"), 4600),
@@ -667,9 +823,8 @@ fn arrange(
         ],
         program,
         core,
-        stairs,
-        length: 0,
-        y: [band, band + width + PARTY, depth],
+        band,
+        corridor: width + PARTY,
     };
     let bays = share_out(brief, &frame, storeys);
     // The length the area asks for, and no less than the fullest storey needs.
@@ -679,31 +834,123 @@ fn arrange(
         .map(|list| list.iter().map(|b| b.want).sum::<Mm>())
         .max()
         .unwrap_or(0);
-    let [single, two_way] = egress_rules(brief.building_type);
-    let way = rules.mm(if stairs == 1 { single } else { two_way });
-    // From the far corner of a room halfway between the stairs, or between the exits at the ends.
-    let longest = (stairs - 1).max(1) * (2 * way - 2 * band - 6000);
-    let longest = longest.clamp(24_000, 84_000);
-    frame.length = round_up((floor / depth).max((need + frame.fixed()) / 2), 300);
     let turn = rng.flip();
-    for _ in 0..60 {
-        if frame.length > longest {
-            return None;
-        }
+    let filled = |ground: Layout| {
         // The special rooms that fill a row are there once.
         let mut special = BTreeSet::new();
         let rows: Option<Vec<_>> = bays
             .iter()
             .enumerate()
-            .map(|(k, list)| rows(brief, &frame, list, k == 0, turn, &mut special))
+            .map(|(k, list)| rows(brief, &frame, &ground, list, k == 0, turn, &mut special))
             .collect();
-        if let Some(mut rows) = rows {
-            number(&mut rows);
-            return Some(assemble(brief, &frame, &rows));
-        }
-        frame.length += 300;
+        let mut rows = rows?;
+        number(&mut rows);
+        Some(assemble(brief, &frame, &ground, &rows))
+    };
+    if shape != Shape::Bar {
+        let height = mm(brief.storey_height) * Mm::try_from(storeys).unwrap_or(1);
+        let court = wings::court_width(rules, height);
+        // About as deep as wide.
+        let ratio = 70 + 10 * Mm::try_from(rng.below(7)).unwrap_or(0);
+        let ratio = if square { 100 } else { ratio };
+        let sizes = Sizes {
+            floor,
+            need,
+            court,
+            ratio,
+            limit,
+        };
+        return frame.layouts(brief, shape, places, &sizes).find_map(filled);
     }
-    None
+    let stairs = Mm::try_from(places.len()).unwrap_or(0);
+    let [single, two_way] = egress_rules(brief.building_type);
+    let way = rules.mm(if stairs == 1 { single } else { two_way });
+    // From the far corner of a room halfway between the stairs, or between the exits at the ends.
+    let longest = (stairs - 1).max(1) * (2 * way - 2 * band - 6000);
+    let longest = longest.clamp(24_000, 84_000);
+    let start = round_up(
+        (floor / frame.depth()).max((need + frame.fixed(stairs)) / 2),
+        300,
+    );
+    (0..60)
+        .map(|i| start + 300 * i)
+        .take_while(|length| *length <= longest)
+        .find_map(|length| filled(frame.bar(length, stairs)))
+}
+
+/// What the size of a building with wings follows from.
+struct Sizes {
+    /// The area of a storey.
+    floor: Mm,
+    /// The widths of the rooms of the fullest storey, one after the other.
+    need: Mm,
+    court: Mm,
+    /// The depth in percent of the width.
+    ratio: Mm,
+    limit: Option<[Mm; 2]>,
+}
+
+impl Frame {
+    /// Buildings of a form, larger and larger: first with rooms on both sides of the corridors,
+    /// or only on the outer side when the storey is too small for that.
+    fn layouts<'a>(
+        &'a self,
+        brief: &'a FullBrief,
+        shape: Shape,
+        places: &'a [usize],
+        sizes: &'a Sizes,
+    ) -> impl Iterator<Item = Layout> + 'a {
+        let deep = Section {
+            outer: self.band,
+            corridor: self.corridor,
+            inner: self.band,
+        };
+        let slim = Section {
+            // The wall at the court is thicker than one between rooms.
+            corridor: self.corridor + EXTERIOR - PARTY / 2,
+            inner: 0,
+            ..deep
+        };
+        let area = |s: &Section| {
+            let size = s.least(shape, sizes.court);
+            let rects = s.wings(shape, size);
+            let court = rects.court.map_or(0, |c| c.area());
+            size[0] * size[1] - court - s.open(shape, size)
+        };
+        let sections = if shape != Shape::T && area(&deep) > sizes.floor * 11 / 10 {
+            [slim, deep]
+        } else {
+            [deep, slim]
+        };
+        let sections = sections
+            .into_iter()
+            .filter(move |s| shape != Shape::T || s.inner > 0);
+        sections.flat_map(move |section| {
+            let [w, d] = section.least(shape, sizes.court);
+            let width = section.width(shape, sizes.floor, sizes.ratio);
+            let start = [
+                round_up(width, 300),
+                round_up(width * sizes.ratio / 100, 300),
+            ];
+            // Every way to share the growth out over the two directions, up to the limit.
+            (0..160).filter_map(move |i| {
+                let mut size = [
+                    (start[0] + 300 * ((i + 1) / 2)).max(round_up(w, 300)),
+                    (start[1] + 300 * (i / 2)).max(round_up(d, 300)),
+                ];
+                if let Some(limit) = sizes.limit {
+                    let over = [0, 1].map(|k| (size[k] - limit[k] / 100 * 100).max(0));
+                    size = [size[0] - over[0] + over[1], size[1] - over[1] + over[0]];
+                    if size[0] < w || size[1] < d || size[0] > limit[0] || size[1] > limit[1] {
+                        return None;
+                    }
+                }
+                let ground = self.winged(brief, &section.wings(shape, size), shape, places)?;
+                let free: Mm = ground.free.iter().map(|(_, length)| length).sum();
+                (free * 10 >= sizes.need * 9).then_some(ground)
+            })
+        })
+    }
 }
 
 /// The rooms of every storey, without the toilets.
@@ -777,29 +1024,30 @@ fn whole(value: f64) -> usize {
         .map_or(2000, |n: u32| usize::try_from(n).unwrap_or(1))
 }
 
-type Rows = [Vec<(Bay, Mm)>; 3];
+/// The rooms of a storey with their widths, by the free part of a row they are in.
+type Rows = Vec<Vec<(Bay, Mm)>>;
 
 /// Puts the rooms of a storey in its rows and makes them fill the rows; `None` when they do not
 /// fit.
 fn rows(
     brief: &FullBrief,
     f: &Frame,
+    g: &Layout,
     list: &[Bay],
     ground: bool,
     turn: bool,
     special: &mut BTreeSet<&'static str>,
 ) -> Option<Rows> {
-    let parts = f.parts();
-    let mut rows: [Vec<Bay>; 3] = Default::default();
-    let mut left = parts.map(|(a, b)| b - a);
+    let mut left: Vec<Mm> = g.free.iter().map(|(_, length)| *length).collect();
+    let mut rows: Vec<Vec<Bay>> = vec![Vec::new(); left.len()];
     let mut order: Vec<&Bay> = list.iter().collect();
-    // The entrance hall first, so that it is in the south row; then the widest.
+    // The entrance hall first, so that it is at the street; then the widest.
     order.sort_by_key(|b| (b.use_ != Use::Lobby, -b.want));
     for bay in order {
         let pick = if bay.use_ == Use::Lobby {
             0
         } else {
-            (0..3)
+            (0..left.len())
                 .filter(|i| left.get(*i).is_some_and(|l| *l >= bay.min))
                 .max_by_key(|i| left.get(*i))?
         };
@@ -809,12 +1057,11 @@ fn rows(
     let spare = f.program.spare.get(usize::from(!ground))?;
     // More of the main rooms, when their number is open.
     let more = f.program.lines.iter().find(|l| {
-        let there = l.storey != Upper || !ground;
+        let there = l.storey != Upper || !ground || g.shape != Shape::Bar;
         brief.main_rooms == 0 && there && is_main(brief.building_type, l)
     });
-    let mut out: Rows = Default::default();
-    for ((row, (a, b)), done) in rows.iter_mut().zip(parts).zip(&mut out) {
-        let length = b - a;
+    let mut out: Rows = vec![Vec::new(); rows.len()];
+    for ((row, &(_, length)), done) in rows.iter_mut().zip(&g.free).zip(&mut out) {
         if length == 0 {
             continue;
         }
@@ -836,6 +1083,13 @@ fn rows(
                     l.name.0,
                     f.bay(l.use_, brief.text(l.name.0, l.name.1), l.area),
                 ))
+            });
+            // The many rows of a building with wings take the same rooms again.
+            let next = next.or_else(|| {
+                let (use_, en, tr) = spare.iter().cycle().nth(special.len() + row.len())?;
+                let want = open.clamp(2800, 9000);
+                let bay = Bay::new(*use_, brief.text(en, tr), want, 2600, 9600);
+                (g.shape != Shape::Bar).then_some((*en, bay))
             });
             let fits = |b: &Bay| open > 0 && least(row) + b.min <= length;
             let Some((name, bay)) = next.filter(|(_, b)| fits(b)) else {
@@ -892,9 +1146,8 @@ fn number(rows: &mut [Rows]) {
     });
 }
 
-fn assemble(brief: &FullBrief, f: &Frame, rows: &[Rows]) -> BuildingPlan {
+fn assemble(brief: &FullBrief, f: &Frame, g: &Layout, rows: &[Rows]) -> BuildingPlan {
     let height = mm(brief.storey_height);
-    let [ya, yb, depth] = f.y;
     let storeys: Vec<StoreyPlan> = rows
         .iter()
         .enumerate()
@@ -905,127 +1158,132 @@ fn assemble(brief: &FullBrief, f: &Frame, rows: &[Rows]) -> BuildingPlan {
                 height,
                 ..StoreyPlan::default()
             };
-            storey(brief, f, rows, k, &mut s);
+            storey(brief, f, g, rows, k, &mut s);
             s
         })
         .collect();
     let count = storeys.len();
-    let core_x = f.core_x();
-    let mut stairs = Vec::new();
-    if let Some(core) = f.core {
-        stairs.extend(core.stairs(count, core_x, [yb, depth]));
-        for x in f.others() {
-            stairs.extend(core.stairs(count, x, [yb, depth]));
-        }
-    }
-    // A regular grid of about 6.6 m.
-    let spans = ((f.length + 3300) / 6600).max(1);
-    let grid_x = (0..=spans)
-        .map(|i| (f.length * i / spans / 50 * 50).clamp(GRID, f.length - GRID))
-        .collect();
+    let core = f.core.iter();
+    let stairs = core.flat_map(|core| {
+        std::iter::once(&g.core)
+            .chain(&g.stairs)
+            .flat_map(|axes| core.stairs(count, axes, f.band))
+    });
     BuildingPlan {
         name: brief.name.clone(),
         origin: [0, 0],
-        footprint: Rect::new(0, 0, f.length, depth),
+        footprint: Rect::new(0, 0, g.size[0], g.size[1]),
+        stairs: stairs.collect(),
         storeys,
-        stairs,
-        elevators: f.core.map_or_else(Vec::new, |c| c.elevators(core_x, yb)),
-        shafts: f
-            .core
-            .and_then(|c| c.riser(core_x, yb))
-            .into_iter()
-            .collect(),
+        elevators: f.core.map_or_else(Vec::new, |c| c.elevators(&g.core)),
+        shafts: f.core.and_then(|c| c.riser(&g.core)).into_iter().collect(),
         roof: brief.roof,
+        shape: g.shape,
+        court: g.court,
         blind: Vec::new(),
-        grid_x,
-        grid_y: vec![GRID, ya, yb, depth - GRID],
+        grid_x: g.grid[0].clone(),
+        grid_y: g.grid[1].clone(),
     }
 }
 
-fn storey(brief: &FullBrief, f: &Frame, rows: &Rows, k: usize, s: &mut StoreyPlan) {
-    let t = |en, tr| brief.text(en, tr);
-    let [ya, yb, depth] = f.y;
-    let corridor = s.add(
-        Rect::new(0, ya, f.length, yb),
-        Use::Corridor,
-        t("Corridor", "Koridor"),
-        None,
-        None,
-    );
+fn storey(brief: &FullBrief, f: &Frame, g: &Layout, rows: &Rows, k: usize, s: &mut StoreyPlan) {
+    let corridor = corridors(brief, s, &g.corridors);
     if k == 0 {
-        s.outer_door(corridor, Side::West, 1500, DoorKind::Double, At::Middle);
-        s.outer_door(corridor, Side::East, 1500, DoorKind::Double, At::Middle);
-    }
-    for ((row, (start, _)), north) in rows.iter().zip(f.parts()).zip([false, true, true]) {
-        let y = if north { [yb, depth] } else { [0, ya] };
-        let mut x = start;
-        for (bay, width) in row {
-            let [x0, x1] = [x, x + width];
-            if bay.use_ == Use::GuestRoom && brief.building_type == BuildingType::Hotel {
-                guest_room(
-                    brief,
-                    s,
-                    bay,
-                    Rect::new(x0, y[0], x1, y[1]),
-                    north,
-                    corridor,
-                );
-            } else {
-                room(s, bay, [x0, x1], y, north, corridor);
-            }
-            x += width;
+        for (i, side) in &g.exits {
+            s.outer_door(corridor + i, *side, 1500, DoorKind::Double, At::Middle);
         }
     }
-    let core_x = f.core_x();
-    if let Some(core) = f.core {
-        core.cells(brief, s, corridor, core_x, [yb, depth]);
-        for x in f.others() {
-            let stair = Core {
-                elevators: 0,
-                ..core
-            };
-            stair.cells(brief, s, corridor, x, [yb, depth]);
-        }
-    }
-    let mut x = core_x + f.core_width();
     let hotel = brief.building_type == BuildingType::Hotel;
-    let beside = if hotel && k > 0 {
-        &f.instead[..]
-    } else {
-        &f.toilets
-    };
-    for bay in beside {
-        let r = Rect::new(x, yb, x + bay.want, depth);
+    let put = |s: &mut StoreyPlan, axes: &Axes, bay: &Bay, width: Mm| {
+        let from = g.corridor_at(axes, corridor);
         if hotel && bay.use_ == Use::GuestRoom {
-            guest_room(brief, s, bay, r, true, corridor);
+            guest_room(brief, s, bay, (axes, width, f.band), from);
         } else {
-            room(s, bay, [r.x0, r.x1], [yb, depth], true, corridor);
+            room(s, bay, (axes, width, f.band), from, g.shape != Shape::Bar);
         }
-        x += bay.want;
+        axes.moved(width)
+    };
+    for (row, (axes, _)) in rows.iter().zip(&g.free) {
+        let mut axes = *axes;
+        for (bay, width) in row {
+            axes = put(s, &axes, bay, *width);
+        }
+    }
+    if let Some(core) = f.core {
+        core.cells(brief, s, g.corridor_at(&g.core, corridor), &g.core, f.band);
+        for axes in &g.stairs {
+            let from = g.corridor_at(axes, corridor);
+            core.plain().cells(brief, s, from, axes, f.band);
+        }
+    }
+    // In the dark corner of a winged hotel no guest room can stand in the place of the toilets.
+    let service = Bay::fixed(Use::Storage, brief.text("Store", "Depo"), f.instead[0].want);
+    let swapped = [service, f.instead[1].clone()];
+    let beside = match (hotel && k > 0, g.unlit) {
+        (true, false) => &f.instead[..],
+        (true, true) => &swapped,
+        _ => &f.toilets,
+    };
+    let mut axes = g.toilets;
+    for bay in beside {
+        axes = put(s, &axes, bay, bay.want);
+    }
+    for (axes, bays) in &g.dark {
+        let mut axes = *axes;
+        for bay in bays {
+            axes = put(s, &axes, bay, bay.want);
+        }
+    }
+    if k == 0 {
+        wings::court_door(s, g.court);
     }
     s.number_rooms(100 * u32::try_from(k + 1).unwrap_or(1) + 1);
 }
 
-/// One room with its door to the corridor.
+/// Adds the corridors as one room; the index of the first one.
+pub(crate) fn corridors(brief: &FullBrief, s: &mut StoreyPlan, rects: &[Rect]) -> usize {
+    let first = s.cells.len();
+    for rect in rects {
+        let room = (s.cells.len() > first).then(|| s.room_of(first));
+        let name = brief.text("Corridor", "Koridor");
+        s.add(*rect, Use::Corridor, name, None, room);
+    }
+    first
+}
+
+impl Layout {
+    /// The corridor cell that a row runs along.
+    fn corridor_at(&self, axes: &Axes, first: usize) -> usize {
+        first + wings::corridor_at(&self.corridors, axes)
+    }
+}
+
+/// The place of a room: the axes from its own start, its width and the depth of the row.
+type Place<'a> = (&'a Axes, Mm, Mm);
+
+/// One room with its door to the corridor; `two` when a long hall gets two of them.
 fn room(
     s: &mut StoreyPlan,
     bay: &Bay,
-    [x0, x1]: [Mm; 2],
-    [y0, y1]: [Mm; 2],
-    north: bool,
+    (axes, width, depth): Place<'_>,
     corridor: usize,
+    two: bool,
 ) {
-    let cell = s.add(Rect::new(x0, y0, x1, y1), bay.use_, &bay.name, None, None);
-    let area = square_meters(s.cells.get(cell).map_or(0, |c| c.rect.area()));
+    let rect = axes.rect([0, width], [0, depth]);
+    let cell = s.add(rect, bay.use_, &bay.name, None, None);
+    let area = square_meters(rect.area());
     if bay.use_ == Use::Lobby {
         // Open to the corridor, and the main entrance.
         s.door(corridor, cell, 3000, DoorKind::Opening, At::Middle);
         if s.elevation == 0 {
-            let side = if north { Side::North } else { Side::South };
-            s.outer_door(cell, side, 1800, DoorKind::Double, At::Middle);
+            s.outer_door(cell, axes.facade, 1800, DoorKind::Double, At::Middle);
         }
     } else if bay.use_ == Use::Waiting && area < LARGE {
         s.door(corridor, cell, 1800, DoorKind::Opening, At::Middle);
+    } else if two && width >= LONG_HALL {
+        // Two ways out of a long hall.
+        s.door(corridor, cell, 1500, DoorKind::Double, At::Low);
+        s.door(corridor, cell, 1500, DoorKind::Double, At::High);
     } else if area >= LARGE && bay.use_ != Use::Classroom {
         s.door(corridor, cell, 1500, DoorKind::Double, At::Middle);
     } else {
@@ -1043,22 +1301,11 @@ fn guest_room(
     brief: &FullBrief,
     s: &mut StoreyPlan,
     bay: &Bay,
-    r: Rect,
-    north: bool,
+    (axes, width, depth): Place<'_>,
     corridor: usize,
 ) {
-    let split = if north {
-        r.y0 + BATH[1]
-    } else {
-        r.y1 - BATH[1]
-    };
-    let (back, front) = if north {
-        ([r.y0, split], [split, r.y1])
-    } else {
-        ([split, r.y1], [r.y0, split])
-    };
     let cell = s.add(
-        Rect::new(r.x0, front[0], r.x1, front[1]),
+        axes.rect([0, width], [BATH[1], depth]),
         bay.use_,
         &bay.name,
         None,
@@ -1066,14 +1313,14 @@ fn guest_room(
     );
     let room = Some(s.room_of(cell));
     let way = s.add(
-        Rect::new(r.x0 + BATH[0], back[0], r.x1, back[1]),
+        axes.rect([BATH[0], width], [0, BATH[1]]),
         bay.use_,
         &bay.name,
         None,
         room,
     );
     let bath = s.add(
-        Rect::new(r.x0, back[0], r.x0 + BATH[0], back[1]),
+        axes.rect([0, BATH[0]], [0, BATH[1]]),
         Use::Bath,
         brief.text("Bathroom", "Banyo"),
         None,

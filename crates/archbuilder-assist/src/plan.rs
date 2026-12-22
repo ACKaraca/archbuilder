@@ -5,7 +5,7 @@ use arc_base::{Error, Result};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-use crate::brief::{FullBrief, RoofKind, UnitShare};
+use crate::brief::{FullBrief, RoofKind, Shape, UnitShare};
 use crate::error::codes;
 use crate::geom::{Mm, Rect, Side};
 use crate::walls::At;
@@ -236,6 +236,10 @@ pub struct BuildingPlan {
     pub shafts: Vec<Rect>,
     /// The form of the roof.
     pub roof: RoofKind,
+    /// The form of the plan.
+    pub shape: Shape,
+    /// The open court inside a ring of four wings.
+    pub court: Option<Rect>,
     /// The sides against the next house of a row, which have no windows.
     pub blind: Vec<Side>,
     /// The x coordinates of the grid lines.
@@ -310,6 +314,8 @@ pub struct Metrics {
     pub stairs: u32,
     /// Elevators.
     pub elevators: u32,
+    /// The form of the plan of the first building.
+    pub shape: Shape,
 }
 
 /// A complete design, before it is a document.
@@ -409,10 +415,16 @@ impl StoreyPlan {
     }
 
     /// The outline of the storey, counter-clockwise from its lowest left corner. Empty when the
-    /// cells do not form one closed outline.
+    /// cells do not form one closed region.
     #[must_use]
     pub fn outline(&self) -> Vec<[Mm; 2]> {
-        outline(&self.cells.iter().map(|c| c.rect).collect::<Vec<_>>())
+        self.outlines().into_iter().next().unwrap_or_default()
+    }
+
+    /// The outline of the storey, and clockwise those of the courts inside it.
+    #[must_use]
+    pub fn outlines(&self) -> Vec<Vec<[Mm; 2]>> {
+        outlines(&self.cells.iter().map(|c| c.rect).collect::<Vec<_>>())
     }
 
     /// The gross area in square millimetres.
@@ -423,6 +435,70 @@ impl StoreyPlan {
 }
 
 impl BuildingPlan {
+    /// The plan moved up by `by`, away from the x axis.
+    #[must_use]
+    pub fn raised(mut self, by: Mm) -> Self {
+        let rect = |r: &mut Rect| {
+            r.y0 += by;
+            r.y1 += by;
+        };
+        rect(&mut self.footprint);
+        self.court.iter_mut().chain(&mut self.shafts).for_each(rect);
+        for storey in &mut self.storeys {
+            storey.cells.iter_mut().for_each(|c| rect(&mut c.rect));
+            storey.balconies.iter_mut().for_each(|b| rect(&mut b.rect));
+        }
+        for stair in &mut self.stairs {
+            stair.start[1] += by;
+            stair.to[1] += by;
+        }
+        for elevator in &mut self.elevators {
+            elevator.center[1] += by;
+            elevator.to[1] += by;
+        }
+        self.grid_y.iter_mut().for_each(|y| *y += by);
+        self
+    }
+
+    /// The plan with x and y in each other's place, so that what ran along x runs along y.
+    #[must_use]
+    pub fn turned(mut self) -> Self {
+        let point = |[x, y]: [Mm; 2]| [y, x];
+        let rect = |r: Rect| Rect::new(r.y0, r.x0, r.y1, r.x1);
+        let side = |s: Side| match s {
+            Side::West => Side::South,
+            Side::South => Side::West,
+            Side::East => Side::North,
+            Side::North => Side::East,
+        };
+        self.footprint = rect(self.footprint);
+        self.court = self.court.map(rect);
+        for storey in &mut self.storeys {
+            for door in &mut storey.doors {
+                door.side = door.side.map(side);
+            }
+            for cell in &mut storey.cells {
+                cell.rect = rect(cell.rect);
+            }
+            for balcony in &mut storey.balconies {
+                balcony.rect = rect(balcony.rect);
+                balcony.side = side(balcony.side);
+            }
+        }
+        for stair in &mut self.stairs {
+            stair.start = point(stair.start);
+            stair.to = point(stair.to);
+            stair.turn_left = !stair.turn_left;
+        }
+        for elevator in &mut self.elevators {
+            elevator.center = point(elevator.center);
+            elevator.to = point(elevator.to);
+        }
+        self.shafts = self.shafts.into_iter().map(rect).collect();
+        std::mem::swap(&mut self.grid_x, &mut self.grid_y);
+        self
+    }
+
     /// The plan mirrored in x (`across_x`) or in y about the middle of the footprint.
     #[must_use]
     pub fn mirrored(mut self, across_x: bool) -> Self {
@@ -487,6 +563,7 @@ impl BuildingPlan {
         for shaft in &mut self.shafts {
             *shaft = rect(*shaft);
         }
+        self.court = self.court.map(rect);
         let grid = if across_x {
             &mut self.grid_x
         } else {
@@ -500,29 +577,39 @@ impl BuildingPlan {
     }
 }
 
-/// The outer line around rectangles that tile a region without holes, counter-clockwise with the
-/// inside on the left, only the corners.
+/// The lines around rectangles that tile one region: the outer one counter-clockwise with the
+/// inside on the left, then clockwise those of the holes; only the corners. Empty for more than
+/// one region.
 #[must_use]
-pub fn outline(rects: &[Rect]) -> Vec<[Mm; 2]> {
+pub fn outlines(rects: &[Rect]) -> Vec<Vec<[Mm; 2]>> {
     let mut edges = outer_edges(rects);
-    let Some(first) = edges.iter().min().copied() else {
-        return Vec::new();
-    };
-    let mut points = vec![first.0];
-    let mut at = first.1;
-    edges.retain(|e| *e != first);
-    while at != first.0 {
-        let Some(i) = edges.iter().position(|e| e.0 == at) else {
+    let mut loops = Vec::new();
+    while let Some(first) = edges.iter().min().copied() {
+        let mut points = vec![first.0];
+        let mut at = first.1;
+        edges.retain(|e| *e != first);
+        while at != first.0 {
+            let Some(i) = edges.iter().position(|e| e.0 == at) else {
+                return Vec::new();
+            };
+            let edge = edges.remove(i);
+            points.push(at);
+            at = edge.1;
+        }
+        // Another region goes around counter-clockwise too.
+        if !loops.is_empty() && twice_area(&points) > 0 {
             return Vec::new();
-        };
-        let edge = edges.remove(i);
-        points.push(at);
-        at = edge.1;
+        }
+        loops.push(straighten(&points));
     }
-    if !edges.is_empty() {
-        return Vec::new();
-    }
-    straighten(&points)
+    loops
+}
+
+/// Twice the area inside a line, negative when it goes around clockwise.
+fn twice_area(points: &[[Mm; 2]]) -> Mm {
+    let next = points.iter().cycle().skip(1);
+    let cross = |(p, q): (&[Mm; 2], &[Mm; 2])| p[0] * q[1] - q[0] * p[1];
+    points.iter().zip(next).map(cross).sum()
 }
 
 /// Unit edges covered by exactly one rectangle, directed with the inside on the left.
@@ -582,8 +669,19 @@ fn straighten(points: &[[Mm; 2]]) -> Vec<[Mm; 2]> {
     out
 }
 
+/// The rectangle around points; `None` when it has no area.
+#[must_use]
+pub fn bounds(points: &[[Mm; 2]]) -> Option<Rect> {
+    let range = |axis: usize| {
+        let values = || points.iter().filter_map(move |p| p.get(axis).copied());
+        values().min().zip(values().max())
+    };
+    let ((x0, x1), (y0, y1)) = (range(0)?, range(1)?);
+    (x0 < x1 && y0 < y1).then(|| Rect::new(x0, y0, x1, y1))
+}
+
 /// Checks the invariant of every storey: cells are real rectangles that do not overlap and form
-/// one region without holes; doors name existing cells that touch.
+/// one region without holes but the court; doors name existing cells that touch.
 ///
 /// # Errors
 /// `ab.assist.no_layout` with the storey and the cells.
@@ -607,14 +705,11 @@ pub fn check_tiling(building: &BuildingPlan) -> Result<()> {
                 return bad(format!("{} overlaps {}", a.name, b.name));
             }
         }
-        let points = storey.outline();
-        let mut twice = 0;
-        for (i, p) in points.iter().enumerate() {
-            if let Some(q) = points.get((i + 1) % points.len()) {
-                twice += p[0] * q[1] - q[0] * p[1];
-            }
-        }
-        if points.len() < 4 || twice != 2 * storey.area() {
+        let loops = storey.outlines();
+        let twice: Mm = loops.iter().map(|l| twice_area(l)).sum();
+        let holes: Vec<Rect> = loops.iter().skip(1).filter_map(|l| bounds(l)).collect();
+        let courts: Vec<Rect> = building.court.into_iter().collect();
+        if holes != courts || twice != 2 * storey.area() || twice == 0 {
             return bad("the cells leave a gap".into());
         }
         for door in &storey.doors {
@@ -639,12 +734,16 @@ mod tests {
 
     #[test]
     fn the_outline_of_an_l_has_six_corners() {
-        let points = outline(&[Rect::new(0, 0, 10, 4), Rect::new(0, 4, 4, 10)]);
+        let loops = outlines(&[Rect::new(0, 0, 10, 4), Rect::new(0, 4, 4, 10)]);
         assert_eq!(
-            points,
-            vec![[0, 0], [10, 0], [10, 4], [4, 4], [4, 10], [0, 10]]
+            loops,
+            vec![vec![[0, 0], [10, 0], [10, 4], [4, 4], [4, 10], [0, 10]]]
         );
-        // A hole and two pieces are refused.
-        assert!(outline(&[Rect::new(0, 0, 1, 1), Rect::new(5, 0, 6, 1)]).is_empty());
+        // Two pieces are refused, and a court has a line of its own.
+        assert!(outlines(&[Rect::new(0, 0, 1, 1), Rect::new(5, 0, 6, 1)]).is_empty());
+        let ring = [[0, 0, 9, 3], [0, 6, 9, 9], [0, 3, 3, 6], [6, 3, 9, 6]];
+        let loops = outlines(&ring.map(|[a, b, c, d]| Rect::new(a, b, c, d)));
+        assert_eq!(loops.len(), 2);
+        assert_eq!(bounds(&loops[1]), Some(Rect::new(3, 3, 6, 6)));
     }
 }

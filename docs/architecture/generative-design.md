@@ -50,7 +50,8 @@ crate; PDF and IFC export are commands of the registry that the host passes in.
 | Field | Meaning |
 |---|---|
 | `building_type` | `house`, `apartment`, `estate`, `office`, `school`, `clinic`, `public`, `hotel`, `dormitory` |
-| `storeys`, `storey_height`, `gross_area`, `roof` | Size and form of one building |
+| `storeys`, `storey_height`, `gross_area`, `roof` | Size of one building, and a `flat`, `pitched` or `gable` roof |
+| `shape` | Form of the plan: `automatic`, `bar`, `l`, `u`, `courtyard`, `t`; a house is a bar or an L |
 | `units`, `unit_mix`, `bedrooms` | Dwellings and their sizes |
 | `main_rooms` | How many of the rooms the building is for: classrooms, guest rooms, offices, examination rooms |
 | `attached` | Houses of an estate: detached, twin or in rows |
@@ -97,6 +98,19 @@ All building types share one figure: a corridor band between a south and a north
 A band is filled with bays. Each bay has a wanted, a smallest and a largest width. The difference
 between the wanted sum and the band's length is shared in proportion to what each bay can still
 give or take. When a band cannot be filled, the building grows or a storage bay closes the gap.
+
+### Wings
+
+An L, a U, a T and a ring are such figures too. Each wing is a corridor with a band on its outer side
+and, in a deep building, one toward the court. The corridors meet in the corners and are one room.
+Where another wing stands in front of the end of an inner band, that end has no facade: it takes the
+core, toilets, stores and technical rooms, never a room people stay in. Bays, cores and dwellings are
+placed along the axes of their band, so the same code serves every direction.
+
+`automatic` tries a bar, an L, a U and a ring and takes the first that fits the site, is at most
+60 m long, keeps the storeys asked for and is not more than a fifth too large; when none is, the one
+that misses least. On a site the building may also be turned by a quarter. Options differ in form
+when the brief leaves the form open.
 
 ### Building types
 
@@ -217,7 +231,10 @@ is sent.
 
 ## Limits
 
-- Footprints are rectangles with a central corridor. Other forms need further figures beside the spine.
+- Wings stand at right angles. A ring whose dwellings take up every side of the court on the ground
+  floor has no common way into the court.
+- A flat roof over a U or a ring is made in parts that fall outward: one roof with a very small slope
+  toward both sides of a court cannot be computed.
 - Kitchens inside apartments have no window; this is reported.
 - Flat roofs have the smallest slope the roof command accepts.
 - Protected stairs, lobbies and stretcher-size elevators of tall buildings are not planned; a finding

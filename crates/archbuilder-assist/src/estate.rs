@@ -3,7 +3,7 @@
 use arc_base::Result;
 
 use crate::apartment;
-use crate::brief::{Attached, FullBrief, RoofKind};
+use crate::brief::{Attached, FullBrief, RoofKind, Shape};
 use crate::geom::{Mm, Rng, Side, mm};
 use crate::house;
 use crate::plan::BuildingPlan;
@@ -25,7 +25,12 @@ const IN_A_ROW: usize = 6;
 /// # Errors
 /// As [`apartment::block`].
 pub fn estate(brief: &FullBrief, rules: &Rules, rng: &mut Rng) -> Result<Vec<BuildingPlan>> {
-    let first = apartment::block(brief, rules, rng)?;
+    // The site is for all blocks together.
+    let one = FullBrief {
+        site: None,
+        ..brief.clone()
+    };
+    let first = apartment::block(&one, rules, rng)?;
     let variants = [first.clone(), first.mirrored(true)];
     let [length, depth] = variants
         .first()
@@ -66,7 +71,17 @@ fn named(kind: &str, i: usize) -> String {
 /// As [`house::house`].
 pub fn houses(brief: &FullBrief, rules: &Rules, rng: &mut Rng) -> Result<Vec<BuildingPlan>> {
     let count = usize::try_from(brief.buildings).unwrap_or(1).max(1);
-    let mut first = house::house(brief, rules, rng)?;
+    let one = FullBrief {
+        // The site is for all houses together, and attached ones have no room for a wing.
+        site: brief.site.filter(|_| count == 1),
+        shape: if count > 1 && brief.attached != Attached::Detached {
+            Shape::Bar
+        } else {
+            brief.shape
+        },
+        ..brief.clone()
+    };
+    let mut first = house::house(&one, rules, rng)?;
     if count == 1 {
         return Ok(vec![first]);
     }

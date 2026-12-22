@@ -9,7 +9,7 @@ use crate::brief::RoofKind;
 use crate::furniture;
 use crate::geom::{Mm, Rect, Side, meters, mm, square_meters};
 use crate::names;
-use crate::plan::{Balcony, BuildingPlan, Cell, Door, DoorKind, Plan, StoreyPlan, Use};
+use crate::plan::{Balcony, BuildingPlan, Cell, Door, DoorKind, Plan, StoreyPlan, Use, bounds};
 use crate::steps::{Step, level_of, plan_view, reference, type_of};
 use crate::walls::{self, At, WallClass, WallRun};
 
@@ -311,14 +311,7 @@ impl Emitter<'_> {
             self.openings(k, storey, facades);
         }
         for (k, storey) in self.building.storeys.iter().enumerate() {
-            self.push(
-                "archbuilder.floor.create",
-                json!({
-                    "storey": self.storey(k),
-                    "points": self.points(&storey.outline()),
-                    "type": type_of("floor.slab"),
-                }),
-            );
+            self.slab(k, storey, "floor.slab");
             for (i, balcony) in storey.balconies.iter().enumerate() {
                 self.balcony(k, i, balcony);
             }
@@ -333,6 +326,24 @@ impl Emitter<'_> {
                 self.furniture(k, storey);
             }
         }
+    }
+
+    /// A floor over the whole storey, open at the court.
+    fn slab(&mut self, k: usize, storey: &StoreyPlan, role: &str) {
+        let loops = storey.outlines();
+        let Some((outer, courts)) = loops.split_first() else {
+            return;
+        };
+        let mut params = json!({
+            "storey": self.storey(k),
+            "points": self.points(outer),
+            "type": type_of(role),
+        });
+        if let (false, Some(map)) = (courts.is_empty(), params.as_object_mut()) {
+            let holes: Vec<Value> = courts.iter().map(|c| self.points(c)).collect();
+            map.insert("holes".into(), json!(holes));
+        }
+        self.push("archbuilder.floor.create", params);
     }
 
     fn levels(&mut self, existing: usize) {
@@ -803,17 +814,18 @@ impl Emitter<'_> {
             );
             if stair.storey + 1 == last {
                 // The hole above the first flight of the last stair stays open.
-                let north = stair.to[1] > stair.start[1];
-                let left_is_low = north;
-                let half = stair.width / 2 + 50;
-                let y = stair.start[1] + if north { -40 } else { 40 };
-                let inner = if stair.turn_left == left_is_low {
-                    -1
+                let ahead = [0, 1].map(|i| (stair.to[i] - stair.start[i]).signum());
+                // Across the flight, toward the second one.
+                let across = if stair.turn_left {
+                    [-ahead[1], ahead[0]]
                 } else {
-                    1
+                    [ahead[1], -ahead[0]]
                 };
-                let x = stair.start[0];
-                self.railing(last, &[[x - inner * half, y], [x + inner * half, y]]);
+                let half = stair.width / 2 + 50;
+                let at = |way: Mm| {
+                    [0, 1].map(|i| stair.start[i] - 40 * ahead[i] + way * half * across[i])
+                };
+                self.railing(last, &[at(-1), at(1)]);
             }
         }
         for elevator in &self.building.elevators {
@@ -849,62 +861,112 @@ impl Emitter<'_> {
             return;
         };
         let k = self.building.storeys.len();
-        let outline = top.outline();
-        if self.building.roof == RoofKind::Pitched {
+        if self.building.roof.sloped() {
             // A slab over the last storey, and the roof on it.
-            self.push(
-                "archbuilder.floor.create",
-                json!({
-                    "storey": self.storey(k),
-                    "points": self.points(&outline),
-                    "type": type_of("floor.plain"),
-                }),
-            );
-            self.out.push(
-                Step::new(
-                    "archbuilder.roof.create",
-                    json!({
-                        "storey": self.storey(k),
-                        "points": self.points(&outline),
-                        "slope": "25 deg",
-                        "overhang": 0.5,
-                        "base_offset": 0.0,
-                        "type": type_of("roof.pitched"),
-                    }),
-                )
-                .bind(roof_name(self.b), "roof"),
-            );
+            self.slab(k, top, "floor.plain");
+            let outline = top.outline();
+            for (i, (points, seams)) in halves(self.building, &outline).iter().enumerate() {
+                let ends = if self.building.roof == RoofKind::Gable && seams.is_empty() {
+                    wing_ends(points)
+                } else {
+                    Vec::new()
+                };
+                let gables: Vec<usize> = seams.iter().chain(&ends).copied().collect();
+                self.roof_over(k, i, points, (&gables, seams), RoofKind::Pitched);
+                for end in ends {
+                    self.gable(k, i, points, end);
+                }
+            }
             return;
         }
         // Low walls around the roof, clockwise so that their outer face is outside, and the
         // roof between them with the least slope the model has.
-        for (i, end) in outline.iter().enumerate() {
-            let Some(start) = outline.get((i + 1) % outline.len()) else {
-                continue;
-            };
+        for outline in top.outlines() {
+            for (i, end) in outline.iter().enumerate() {
+                let Some(start) = outline.get((i + 1) % outline.len()) else {
+                    continue;
+                };
+                self.push(
+                    "archbuilder.wall.create",
+                    json!({
+                        "start": self.point(*start),
+                        "end": self.point(*end),
+                        "storey": self.storey(k),
+                        "type": type_of("wall.exterior"),
+                        "location_line": "exterior",
+                        "height": meters(PARAPET),
+                    }),
+                );
+            }
+        }
+        for (i, (points, gables)) in falls(&top.outlines()).iter().enumerate() {
+            self.roof_over(k, i, points, (gables, &[]), RoofKind::Flat);
+        }
+    }
+
+    /// Takes the wall of the top storey at the end of a wing up to the roof.
+    fn gable(&mut self, k: usize, i: usize, points: &[[Mm; 2]], edge: usize) {
+        let ends = points.get(edge).zip(points.get((edge + 1) % points.len()));
+        let below = k.checked_sub(1);
+        let storey = below.and_then(|k| self.building.storeys.get(k));
+        let (Some((a, b)), Some(below), Some(storey)) = (ends, below, storey) else {
+            return;
+        };
+        let on = |p: [Mm; 2]| (0..2).all(|x| p[x] >= a[x].min(b[x]) && p[x] <= a[x].max(b[x]));
+        let walls: Vec<_> = walls::walls(storey)
+            .iter()
+            .enumerate()
+            .filter(|(_, r)| r.class == WallClass::Exterior && on(r.start) && on(r.end))
+            .map(|(w, _)| reference(wall_name(self.b, below, w)))
+            .collect();
+        self.push(
+            "archbuilder.wall.attach_top",
+            json!({"walls": walls, "target": reference(self.roof_ref(i))}),
+        );
+    }
+
+    /// The name of the roof `i` of the building.
+    fn roof_ref(&self, i: usize) -> String {
+        match i {
+            0 => roof_name(self.b),
+            _ => format!("{}.{i}", roof_name(self.b)),
+        }
+    }
+
+    /// A roof over `points`; the edges `gables` have no slope, and at `seams` it meets another
+    /// one.
+    fn roof_over(
+        &mut self,
+        k: usize,
+        i: usize,
+        points: &[[Mm; 2]],
+        (gables, seams): (&[usize], &[usize]),
+        kind: RoofKind,
+    ) {
+        let (slope, overhang, role) = match kind {
+            RoofKind::Pitched | RoofKind::Gable => ("25 deg", 0.5, "roof.pitched"),
+            RoofKind::Flat => ("1 deg", 0.0, "roof.flat"),
+        };
+        let name = self.roof_ref(i);
+        let mut params = json!({
+            "storey": self.storey(k),
+            "points": self.points(points),
+            "slope": slope,
+            "overhang": overhang,
+            "base_offset": 0.0,
+            "type": type_of(role),
+        });
+        if let (false, Some(map)) = (gables.is_empty(), params.as_object_mut()) {
+            map.insert("gables".into(), json!(gables));
+        }
+        let step = Step::new("archbuilder.roof.create", params);
+        self.out.push(step.bind(name.clone(), "roof"));
+        if !seams.is_empty() {
             self.push(
-                "archbuilder.wall.create",
-                json!({
-                    "start": self.point(*start),
-                    "end": self.point(*end),
-                    "storey": self.storey(k),
-                    "type": type_of("wall.exterior"),
-                    "location_line": "exterior",
-                    "height": meters(PARAPET),
-                }),
+                "archbuilder.roof.set_edge",
+                json!({"roof": reference(name), "edges": seams, "overhang": 0.0}),
             );
         }
-        self.push(
-            "archbuilder.roof.create",
-            json!({
-                "storey": self.storey(k),
-                "points": self.points(&inset(&outline, walls::EXTERIOR)),
-                "slope": "1 deg",
-                "overhang": 0.0,
-                "base_offset": 0.0,
-                "type": type_of("roof.flat"),
-            }),
-        );
     }
 
     fn furniture(&mut self, k: usize, storey: &StoreyPlan) {
@@ -1159,6 +1221,121 @@ fn window_spec(cell: &Cell, storey: Mm, side: Side, length: Mm) -> Option<Window
     })
 }
 
+/// The outlines of the flat roofs between the low walls around `loops`, with the edges that have no
+/// slope. Around a court every wing falls to its outer edge, and the wings meet in the diagonals:
+/// roofs with so little slope toward both sides of a court cannot be made.
+fn falls(loops: &[Vec<[Mm; 2]>]) -> Vec<(Vec<[Mm; 2]>, Vec<usize>)> {
+    let Some(outline) = loops.first() else {
+        return Vec::new();
+    };
+    let whole = vec![(inset(outline, walls::EXTERIOR), Vec::new())];
+    let Some(f) = bounds(outline) else {
+        return whole;
+    };
+    // The court is a loop of its own, or a notch between two corners of the building.
+    let corner = |p: &&[Mm; 2]| (p[0] == f.x0 || p[0] == f.x1) && (p[1] == f.y0 || p[1] == f.y1);
+    let notch: Vec<[Mm; 2]> = outline.iter().filter(|p| !corner(p)).copied().collect();
+    let four = outline.len() - notch.len() == 4 && notch.len() == 4;
+    let court = match loops.get(1) {
+        Some(court) => bounds(court),
+        None => bounds(&notch).filter(|_| four),
+    };
+    let Some(c) = court else { return whole };
+    let by = walls::EXTERIOR;
+    let f = Rect::new(f.x0 + by, f.y0 + by, f.x1 - by, f.y1 - by);
+    // At the open side the court ends with the wings.
+    let c = Rect::new(
+        (c.x0 - by).max(f.x0),
+        (c.y0 - by).max(f.y0),
+        (c.x1 + by).min(f.x1),
+        (c.y1 + by).min(f.y1),
+    );
+    let wing = |outer: [[Mm; 2]; 2], inner: [[Mm; 2]; 2]| {
+        let [a, b] = outer;
+        let [d, e] = inner;
+        vec![a, b, e, d]
+    };
+    let mut out = Vec::new();
+    for (open, outer, inner) in [
+        (
+            c.y0 == f.y0,
+            [[f.x0, f.y0], [f.x1, f.y0]],
+            [[c.x0, c.y0], [c.x1, c.y0]],
+        ),
+        (
+            c.x1 == f.x1,
+            [[f.x1, f.y0], [f.x1, f.y1]],
+            [[c.x1, c.y0], [c.x1, c.y1]],
+        ),
+        (
+            c.y1 == f.y1,
+            [[f.x1, f.y1], [f.x0, f.y1]],
+            [[c.x1, c.y1], [c.x0, c.y1]],
+        ),
+        (
+            c.x0 == f.x0,
+            [[f.x0, f.y1], [f.x0, f.y0]],
+            [[c.x0, c.y1], [c.x0, c.y0]],
+        ),
+    ] {
+        if !open {
+            out.push((wing(outer, inner), vec![1, 2, 3]));
+        }
+    }
+    out
+}
+
+/// The edges of a counter-clockwise outline that are the ends of wings: the short sides of a bar,
+/// else those between two corners outward of which one is beside a corner inward.
+fn wing_ends(points: &[[Mm; 2]]) -> Vec<usize> {
+    let n = points.len();
+    let at = |i: usize| points.get(i % n).copied().unwrap_or_default();
+    let inward = |i: usize| {
+        let (a, b, c) = (at(i + n - 1), at(i), at(i + 1));
+        (b[0] - a[0]) * (c[1] - b[1]) - (b[1] - a[1]) * (c[0] - b[0]) < 0
+    };
+    let length = |i: usize| (at(i + 1)[0] - at(i)[0]).abs() + (at(i + 1)[1] - at(i)[1]).abs();
+    let outward = (0..n).filter(|i| !inward(*i) && !inward(i + 1));
+    if (0..n).any(inward) {
+        outward
+            .filter(|i| inward(i + n - 1) || inward(i + 2))
+            .collect()
+    } else {
+        outward.filter(|i| length(*i) < length(i + 1)).collect()
+    }
+}
+
+/// The outlines of the hip roofs of a building with the edges at which they meet. A roof has no
+/// hole, so the one over a ring is made in two halves.
+fn halves(building: &BuildingPlan, outline: &[[Mm; 2]]) -> Vec<(Vec<[Mm; 2]>, Vec<usize>)> {
+    let Some(c) = building.court else {
+        return vec![(outline.to_vec(), Vec::new())];
+    };
+    let f = building.footprint;
+    let m = Mm::midpoint(c.y0, c.y1);
+    let south = vec![
+        [f.x0, f.y0],
+        [f.x1, f.y0],
+        [f.x1, m],
+        [c.x1, m],
+        [c.x1, c.y0],
+        [c.x0, c.y0],
+        [c.x0, m],
+        [f.x0, m],
+    ];
+    let north = vec![
+        [f.x1, f.y1],
+        [f.x0, f.y1],
+        [f.x0, m],
+        [c.x0, m],
+        [c.x0, c.y1],
+        [c.x1, c.y1],
+        [c.x1, m],
+        [f.x1, m],
+    ];
+    vec![(south, vec![2, 6]), (north, vec![2, 6])]
+}
+
 /// A counter-clockwise outline of axis-parallel edges moved inward by `by`.
 #[must_use]
 pub fn inset(points: &[[Mm; 2]], by: Mm) -> Vec<[Mm; 2]> {
@@ -1198,5 +1375,37 @@ mod tests {
             inset(&l, 10),
             vec![[10, 10], [90, 10], [90, 30], [30, 30], [30, 90], [10, 90]]
         );
+    }
+
+    #[test]
+    fn a_flat_roof_around_a_court_falls_to_the_outer_edges() {
+        let u = vec![
+            [0, 0],
+            [30_000, 0],
+            [30_000, 20_000],
+            [20_000, 20_000],
+            [20_000, 10_000],
+            [10_000, 10_000],
+            [10_000, 20_000],
+            [0, 20_000],
+        ];
+        let roofs = falls(&[u]);
+        assert_eq!(roofs.len(), 3);
+        let west = vec![[365, 19_635], [365, 365], [9635, 9635], [9635, 19_635]];
+        assert_eq!(roofs[2], (west, vec![1, 2, 3]));
+        let l = vec![[0, 0], [9, 0], [9, 4], [4, 4], [4, 9], [0, 9]];
+        assert_eq!(wing_ends(&l), vec![1, 4]);
+        assert_eq!(wing_ends(&[[0, 0], [9, 0], [9, 4], [0, 4]]), vec![1, 3]);
+        assert_eq!(falls(&[l]).len(), 1);
+        let ring = [
+            vec![[0, 0], [30_000, 0], [30_000, 30_000], [0, 30_000]],
+            vec![
+                [9000, 9000],
+                [9000, 21_000],
+                [21_000, 21_000],
+                [21_000, 9000],
+            ],
+        ];
+        assert_eq!(falls(&ring).len(), 4);
     }
 }
