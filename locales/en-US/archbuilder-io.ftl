@@ -140,3 +140,5 @@ ab-cmd-issue-from-compare-label = Issues from comparison
 ab-cmd-issue-from-compare-description = Records the objects added, changed and removed since another saved model as issues.
 ab-cmd-export-cobie-label = Export COBie
 ab-cmd-export-cobie-description = Writes the facility handover data as a COBie spreadsheet.
+ab-cmd-export-gbxml-label = Export gbXML
+ab-cmd-export-gbxml-description = Writes the rooms with their surfaces, doors and windows for energy analysis.

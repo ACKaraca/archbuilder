@@ -1013,3 +1013,5 @@ ab-prompt-mass-first = Kütlenin ilk köşesi
 ab-prompt-mass-next = Sonraki köşe (şu ana kadar { $count }), bitirmek için Enter
 ab-cmd-no-mass-selected = Önce bir kütle seçin.
 ab-cmd-mass-no-storey = Kütlenin yüksekliği içinde kat yok.
+ab-cmd-view-sun-label = Gölgeler
+ab-cmd-view-sun-description = Bir plan görünümünde bir yer, tarih ve saatin gölgelerini gösterir; boş olarak yeniden çağrılırsa kapatır.

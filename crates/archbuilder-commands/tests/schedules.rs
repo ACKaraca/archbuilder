@@ -487,6 +487,22 @@ fn the_material_takeoff_adds_up_to_the_wall_volumes() {
         .position(|c| c.key == "volume")
         .unwrap();
     assert!((table.total.sums[volume].unwrap() - walls).abs() < 1e-6);
+    // Keynote and description come from the material record: the schedule is a keynote legend.
+    env.run(
+        "archbuilder.schedule.create",
+        json!({"name": "Keynotes", "category": "materials",
+            "fields": ["keynote", "material", "description"], "sort": ["keynote"]}),
+    )
+    .unwrap();
+    let snapshot = snapshot_of(&env);
+    let legend = schedule::all(&snapshot)
+        .into_iter()
+        .find(|d| d.name == "Keynotes")
+        .unwrap();
+    let table = schedule::table(&snapshot, &legend).unwrap();
+    let keys: Vec<&str> = table.columns.iter().map(|c| c.key.as_str()).collect();
+    assert_eq!(keys, ["keynote", "material", "description"]);
+    assert_eq!(table.rows.len(), rows.len());
 }
 
 fn snapshot_of(env: &Env) -> arc_doc::Snapshot {

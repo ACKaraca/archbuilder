@@ -272,3 +272,46 @@ fn the_handover_sheets_name_floors_spaces_types_and_components() {
     assert!(std::fs::read(&file).unwrap().starts_with(b"PK"));
     std::fs::remove_dir_all(&dir).unwrap();
 }
+
+#[test]
+fn a_room_is_written_as_a_space_with_its_surfaces_and_window() {
+    let dir = std::env::temp_dir().join(format!("archbuilder-gbxml-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let env = Env::new(&dir);
+    let mut walls = Vec::new();
+    for (start, end) in [
+        ([0.0, 0.0], [6.0, 0.0]),
+        ([6.0, 0.0], [6.0, 4.0]),
+        ([6.0, 4.0], [0.0, 4.0]),
+        ([0.0, 4.0], [0.0, 0.0]),
+    ] {
+        walls.push(
+            env.run(
+                "archbuilder.wall.create",
+                json!({"start": start, "end": end}),
+            )
+            .unwrap(),
+        );
+    }
+    env.run(
+        "archbuilder.window.place",
+        json!({"wall": walls[0]["wall"], "distance": 3.0}),
+    )
+    .unwrap();
+    env.run("archbuilder.room.place", json!({"points": [[3.0, 2.0]]}))
+        .unwrap();
+    let file = dir.join("energy.xml");
+    let out = env
+        .run(
+            "archbuilder.file.export_gbxml",
+            json!({"path": file.to_str().unwrap()}),
+        )
+        .unwrap();
+    assert_eq!(out["spaces"], 1, "{out}");
+    assert_eq!(out["surfaces"], 6, "{out}");
+    assert_eq!(out["openings"], 1, "{out}");
+    let text = std::fs::read_to_string(&file).unwrap();
+    assert!(text.contains("surfaceType=\"ExteriorWall\""));
+    assert!(text.contains("openingType=\"FixedWindow\""));
+    std::fs::remove_dir_all(&dir).unwrap();
+}

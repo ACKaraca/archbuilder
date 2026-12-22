@@ -140,3 +140,5 @@ ab-cmd-issue-from-compare-label = Karşılaştırmadan sorunlar
 ab-cmd-issue-from-compare-description = Başka bir kayıtlı modelden bu yana eklenen, değişen ve silinen nesneleri sorun olarak kaydeder.
 ab-cmd-export-cobie-label = COBie dışa aktar
 ab-cmd-export-cobie-description = Tesis teslim verilerini COBie çalışma kitabı olarak yazar.
+ab-cmd-export-gbxml-label = gbXML dışa aktar
+ab-cmd-export-gbxml-description = Odaları yüzeyleri, kapıları ve pencereleriyle enerji analizi için yazar.
