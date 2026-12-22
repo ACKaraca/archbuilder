@@ -910,3 +910,6 @@ ab-cmd-space-loads-label = Isıtma ve soğutma yükleri
 ab-cmd-space-loads-description = Her mahal ve bölgenin ısıtma ve soğutma yükünü listeler.
 ab-cmd-run-openings-label = Hat geçişleri
 ab-cmd-run-openings-description = Kanal, boru ve tavaların geçtiği duvar ve döşemelerde boşluk açar.
+ab-cmd-run-fabrication-label = Askılar ve parçalar
+ab-cmd-run-fabrication-description = Her hattın askılarını çubuk boylarıyla ve stok boyuna bölünmüş parçalarını listeler, CSV olarak da verir.
+ab-cmd-no-circuit-selected = Önce bir pano ve devrenin cihazlarını seçin.

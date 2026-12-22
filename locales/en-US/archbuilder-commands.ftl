@@ -911,3 +911,6 @@ ab-cmd-space-loads-label = Heating and cooling loads
 ab-cmd-space-loads-description = Lists the steady heating and cooling load of every room and zone.
 ab-cmd-run-openings-label = Openings for runs
 ab-cmd-run-openings-description = Cuts openings where ducts, pipes and carriers pass walls and floors.
+ab-cmd-run-fabrication-label = Hangers and spools
+ab-cmd-run-fabrication-description = Lists the hangers of every run with their rods and the run cut to stock lengths, also as CSV.
+ab-cmd-no-circuit-selected = Select a panel and the devices of the circuit first.
