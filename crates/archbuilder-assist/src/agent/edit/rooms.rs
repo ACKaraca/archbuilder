@@ -513,17 +513,32 @@ impl Toolbox<'_> {
             if moved {
                 done.push_str("; the wall stands beside a window or door, not exactly where asked");
             }
-            // Every part needs a way in.
-            let closed = |k: usize| {
-                !now.regions[k].edges.iter().any(|e| {
-                    now.along(e, (0.0, e.length()))
-                        .iter()
-                        .any(|h| h.kind != "window")
-                })
-            };
-            if ask.door.unwrap_or(closed(new) || closed(rest)) {
+            // Every part needs a way in from inside: from a hall beside it, else from the other.
+            if ask.door == Some(true) {
                 t.join(&now, new, Some(rest), Joint::Door, None)?;
                 done.push_str(", with a door between them");
+            } else if ask.door.is_none() {
+                for (part, other) in [(new, rest), (rest, new)] {
+                    let now = t.layout(storey);
+                    if now.joined(part) {
+                        continue;
+                    }
+                    let to = now.halls(part).into_iter().chain([other]);
+                    let into = to
+                        .into_iter()
+                        .find(|k| {
+                            t.attempt(|t| t.join(&now, part, Some(*k), Joint::Door, None))
+                                .is_ok()
+                        })
+                        .ok_or("no wall of the new room has a place for a door")?;
+                    let whom = now.regions[into].label();
+                    let into = if into == other {
+                        ", with a door between them".to_owned()
+                    } else {
+                        format!(", with a door to {whom}")
+                    };
+                    done.push_str(&into);
+                }
             }
             answer.insert("done".into(), json!(done));
             answer.insert("wall".into(), json!(wall.to_string()));

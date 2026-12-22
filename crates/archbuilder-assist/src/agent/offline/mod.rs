@@ -43,6 +43,8 @@ pub(super) struct Memory {
     made: Option<ObjectId>,
     /// The commands of the open proposal before and after each sentence.
     marks: Vec<(usize, usize)>,
+    /// The call that a refusal named as a way out; "do that" makes it.
+    offer: Option<(&'static str, Value)>,
 }
 
 /// A question that waits for its answer.
@@ -264,6 +266,23 @@ pub fn asks_for_an_edit(text: &str) -> bool {
                             .is_some_and(|a| c.dos.contains(&a) && !c.new_building(a))
                 })
         })
+}
+
+/// The answer to a text that is no request for the project: what can be asked without a model.
+#[must_use]
+pub fn what_can_be_asked(text: &str, language: &str) -> Outcome {
+    let read = sentence(text, language.starts_with("tr"), &Names::default());
+    let turkish = read.turkish || text.contains(['ı', 'ğ', 'ş', 'İ', 'Ğ', 'Ş']);
+    Outcome {
+        answer: say(
+            turkish,
+            &Message {
+                message_id: "ab-assist-say-what-can-be-asked",
+            },
+            &[],
+        ),
+        ..Outcome::empty()
+    }
 }
 
 /// An outcome that only says something and leaves the open proposal as it is.
@@ -666,6 +685,14 @@ impl Work<'_, '_> {
         if clause.act() == Some(Act::Undo) {
             return self.undo();
         }
+        let offer = self.memory.offer.take();
+        if clause.has(Lex::Yes) && clause.act().is_none() && !clause.has_target() {
+            let Some((tool, input)) = offer else {
+                return Err(Stop::Unread);
+            };
+            self.call(tool, input)?;
+            return Ok(());
+        }
         let mut clause = clause.clone();
         if clause.asks() {
             // "how large are they": the rooms of the answer before.
@@ -1056,16 +1083,93 @@ impl Work<'_, '_> {
     fn call(&mut self, tool: &str, input: Value) -> Step<Option<Value>> {
         match self.run_tool(tool, &input)? {
             Ok(value) => {
-                let line = self.told_done(&value);
+                let line = self.told_done(tool, &value);
                 self.lines.push(line);
                 Ok(Some(value))
             }
             Err(reason) => {
                 let line = self.told_refused(&reason);
                 self.lines.push(line);
+                if let Some(line) = self.offer(tool, &input, &reason) {
+                    self.lines.push(line);
+                }
                 Ok(None)
             }
         }
+    }
+
+    /// Keeps what a refusal of a room size names as a way out, and says how to take it.
+    fn offer(&mut self, tool: &str, input: &Value, reason: &str) -> Option<String> {
+        if tool != "resize_room" {
+            return None;
+        }
+        // The first text between `before` and `after`, and what follows.
+        let cut = |text: &'_ str, before: &str, after: &str| {
+            let (_, rest) = text.split_once(before)?;
+            let (found, rest) = rest.split_once(after)?;
+            Some((found.to_owned(), rest.to_owned()))
+        };
+        let shown = |text: &str| told(text, self.turkish);
+        if reason.contains("`extend_building` moves the facade")
+            && let (Some(side), Some(distance)) =
+                (input["side"].as_str(), input["distance"].as_f64())
+            && distance > 0.0
+        {
+            return self.offer_facade(input, side, distance);
+        }
+        if let Some((side, rest)) = cut(reason, "`extend_building` with side ", " and distance ")
+            && let Some((by, _)) = rest.split_once(" would")
+            && let Ok(distance) = by.parse::<f64>()
+        {
+            return self.offer_facade(input, &side, distance);
+        }
+        if let Some((side, rest)) = cut(reason, ". Moving the ", " wall by ")
+            && let Some((by, rest)) = rest.split_once(" m would work, which is ")
+            && let Ok(distance) = by.parse::<f64>()
+        {
+            let area = rest.split_once(" m²").map_or("", |(a, _)| a);
+            let line = self.say(
+                &Message {
+                    message_id: "ab-assist-offer-area",
+                },
+                &[("area", &shown(area))],
+            );
+            let input = json!({ "room": input["room"], "side": side, "distance": distance });
+            self.memory.offer = Some(("resize_room", input));
+            return Some(line);
+        }
+        let (area, _) = cut(reason, " What fits is ", " m²")?;
+        let more = area.parse::<f64>().ok()?;
+        let line = self.say(
+            &Message {
+                message_id: "ab-assist-offer-area",
+            },
+            &[("area", &shown(&area))],
+        );
+        let mut next = json!({ "room": input["room"], "add_area": more });
+        if input["side"].is_string() {
+            next["side"] = input["side"].clone();
+        }
+        self.memory.offer = Some(("resize_room", next));
+        Some(line)
+    }
+
+    fn offer_facade(&mut self, input: &Value, side: &str, distance: f64) -> Option<String> {
+        let by = self.number(distance.abs());
+        let room = input["room"].as_str().and_then(|id| id.parse().ok());
+        let storey = self.places().iter().find(|p| Some(p.id) == room)?.storey;
+        let building = self.levels().iter().find(|l| l.id == storey)?.building?;
+        let line = self.say(
+            &Message {
+                message_id: "ab-assist-offer-facade",
+            },
+            &[("side", &told(side, self.turkish)), ("distance", &by)],
+        );
+        let input = json!({
+            "side": side, "distance": distance, "building": building.to_string(),
+        });
+        self.memory.offer = Some(("extend_building", input));
+        Some(line)
     }
 
     fn run_tool(&mut self, tool: &str, input: &Value) -> Step<std::result::Result<Value, String>> {
@@ -1085,8 +1189,8 @@ impl Work<'_, '_> {
         )
     }
 
-    /// The answer of a tool as text: what it did, the rooms that changed, and what else happened.
-    fn told_done(&mut self, value: &Value) -> String {
+    /// What a tool says it did.
+    fn told_deed(&self, tool: &str, value: &Value) -> String {
         let turkish = self.turkish;
         let mut out = value["done"].as_str().map_or_else(
             || {
@@ -1099,11 +1203,40 @@ impl Work<'_, '_> {
             },
             |t| told(t, turkish),
         );
+        // Each wall that moved is a text of its own.
+        if tool == "resize_room"
+            && let Some(text) = value["done"].as_str()
+        {
+            let parts: Vec<String> = text.split("; ").map(|t| told(t, turkish)).collect();
+            out = parts
+                .iter()
+                .map(|p| p.trim_end_matches('.'))
+                .collect::<Vec<_>>()
+                .join("; ");
+        }
         if let Some(text) = edits::capital(&out, turkish) {
             out = text;
         }
+        out
+    }
+
+    /// The answer of a tool as text: what it did, the rooms that changed, and what else happened.
+    fn told_done(&mut self, tool: &str, value: &Value) -> String {
+        let turkish = self.turkish;
+        let mut out = self.told_deed(tool, value);
         let mut list: Vec<String> = Vec::new();
-        let rooms = value["rooms"].as_array().cloned().unwrap_or_default();
+        let mut rooms = value["rooms"].as_array().cloned().unwrap_or_default();
+        // The size of the room comes first, then the others, and last which wall moved.
+        let sizes = tool == "resize_room" && rooms.iter().any(|r| r["area_before"].is_number());
+        let last = sizes.then(|| {
+            let asked: Vec<String> = self.memory.rooms.iter().map(ToString::to_string).collect();
+            rooms.sort_by_key(|r| {
+                !r["id"]
+                    .as_str()
+                    .is_some_and(|id| asked.iter().any(|a| a == id))
+            });
+            std::mem::take(&mut out)
+        });
         for room in rooms.iter().filter(|r| r["room"].is_string()).take(8) {
             let name = room["room"].as_str().unwrap_or_default();
             let area = |key: &str| room[key].as_f64().map(|a| number(a, turkish));
@@ -1160,7 +1293,10 @@ impl Work<'_, '_> {
             };
             list.push(self.say(&heading, &[("list", &texts.join("; "))]));
         }
-        for line in list {
+        if last.is_some() {
+            out = list.remove(0);
+        }
+        for line in list.into_iter().chain(last) {
             out.push_str("\n- ");
             out.push_str(line.trim_end_matches('.'));
         }

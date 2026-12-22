@@ -22,7 +22,7 @@ use arc_doc::package::{Mode, Package};
 use arc_doc::{Document, DocumentConfig, LoadOptions};
 use archbuilder_assist::agent::design::from_brief;
 use archbuilder_assist::agent::log::{Decision, Entry};
-use archbuilder_assist::agent::offline::edit_without_model;
+use archbuilder_assist::agent::offline::{edit_without_model, what_can_be_asked};
 use archbuilder_assist::agent::sentence::{brief_from_text, names_a_building};
 use archbuilder_assist::agent::{
     Agent, ApplyOptions, Budget, Conversation, Outcome, Reach, Task, apply, run_tools,
@@ -246,9 +246,7 @@ fn without_model(product: &Product, task: &Task<'_>) -> Result<Outcome> {
             &cancel,
             None,
         ),
-        None => Err(usage(
-            "not_understood:--prompt, connect a model with --provider",
-        )),
+        None => Ok(what_can_be_asked(task.text, task.language)),
     }
 }
 

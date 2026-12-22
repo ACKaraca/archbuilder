@@ -27,6 +27,8 @@ enum Subject {
     Balcony,
     Roof,
     Name,
+    /// What no sentence can change yet.
+    Fixed,
     Walls,
     Storeys,
     Outline,
@@ -57,6 +59,8 @@ fn subject(clause: &Clause, act: Act) -> Subject {
         || clause.count.is_some();
     if names_something && matches!(act, Act::Rename | Act::Make | Act::Change) {
         Subject::Name
+    } else if thing(Thing::Stair) || thing(Thing::Column) {
+        Subject::Fixed
     } else if opening_kind(clause).is_some() || named(Named::Opening) {
         Subject::Openings
     } else if thing(Thing::Furniture) || matches!(act, Act::Furnish | Act::Clear) {
@@ -160,10 +164,16 @@ impl Work<'_, '_> {
             Subject::Balcony => self.balcony(clause, act),
             Subject::Roof => self.roof(clause, act),
             Subject::Name => self.rename(clause, before),
+            Subject::Fixed => self.refuse(
+                &Message {
+                    message_id: "ab-assist-say-not-yet",
+                },
+                &[],
+            ),
             Subject::Walls => self.walls(clause, act),
             Subject::Storeys => self.storey(clause, act),
             Subject::Outline => self.outline(clause, act),
-            Subject::Rooms => self.room_edit(clause, act),
+            Subject::Rooms => self.room_edit(clause, act, before),
             Subject::Picked => self.picked(clause, act),
         }
     }
@@ -513,7 +523,7 @@ impl Work<'_, '_> {
                 &args,
             )
         };
-        let line = self.told_done(&json!({ "done": done, "left_out": left }));
+        let line = self.told_done("edit_openings", &json!({ "done": done, "left_out": left }));
         self.lines.push(line);
         Ok(())
     }
@@ -1246,7 +1256,7 @@ impl Work<'_, '_> {
 
     // ---- Rooms
 
-    fn room_edit(&mut self, clause: &Clause, act: Act) -> Step<()> {
+    fn room_edit(&mut self, clause: &Clause, act: Act, before: &[ObjectId]) -> Step<()> {
         if clause.rooms.is_empty() {
             // "every room", or a room that is not said.
             if !(clause.all() || clause.plural(Thing::Room)) {
@@ -1270,7 +1280,7 @@ impl Work<'_, '_> {
                 ids,
                 ..RoomRef::default()
             }];
-            return self.room_edit(&clause, act);
+            return self.room_edit(&clause, act, before);
         }
         let last = clause.rooms.len() - 1;
         let new_use = clause.rooms[last].use_.is_some()
@@ -1301,6 +1311,23 @@ impl Work<'_, '_> {
             }
             Act::Change | Act::Make if clause.measures.is_empty() && last > 0 && new_use => {
                 self.new_use(clause, last)
+            }
+            // "take the wall away and make it an open kitchen"
+            Act::Change | Act::Make
+                if clause.measures.is_empty()
+                    && new_use
+                    && !clause.rooms[last].case.object
+                    && !before.is_empty() =>
+            {
+                let mut clause = clause.clone();
+                clause.rooms.insert(
+                    0,
+                    RoomRef {
+                        ids: before.to_vec(),
+                        ..RoomRef::default()
+                    },
+                );
+                self.new_use(&clause, 1)
             }
             Act::Change | Act::Make if clause.measures.is_empty() => self.ask(
                 &Message {
