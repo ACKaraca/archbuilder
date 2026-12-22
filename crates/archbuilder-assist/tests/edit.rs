@@ -766,6 +766,28 @@ fn a_storey_is_copied_on_top_raised_and_removed() {
 }
 
 #[test]
+fn columns_have_marks_of_their_storey_that_are_no_sheet_numbers() {
+    let m = Model::of(Model::generated("İki katlı, 4 daireli apartman"));
+    let find = |kind: &str, field: &str, mark: &str| {
+        let search = json!({
+            "kind": kind,
+            "where": [{ "field": field, "is": "equal", "value": mark }],
+        });
+        let (answers, _) = m.ask(&[("find_objects", search)]);
+        answers[0].as_ref().unwrap()["count"].as_u64().unwrap()
+    };
+    assert_eq!(find("column", "name", "S101"), 1);
+    assert_eq!(find("column", "name", "S-101"), 0);
+    assert_eq!(find("sheet", "number", "S-101"), 1);
+    assert_eq!(find("sheet", "number", "S101"), 0);
+
+    m.edit("add_storey", json!({ "copy_of": "1. kat" }));
+    assert_eq!(find("column", "name", "S201"), 1);
+    assert_eq!(find("column", "name", "S301"), 1);
+    assert_eq!(find("beam", "name", "KR301"), 1);
+}
+
+#[test]
 fn a_drawn_house_gets_a_storey_under_its_roof() {
     let m = Model::drawn();
     m.edit("add_storey", json!({ "copy_of": "Ground Floor" }));

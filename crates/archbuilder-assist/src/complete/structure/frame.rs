@@ -21,6 +21,8 @@ const PROUD: f64 = 0.1;
 pub(super) struct Spec {
     /// The least, the best and the widest distance of columns.
     pub span: [f64; 3],
+    /// The widest distance in the last bay of an axis, at the ends and corners of the building.
+    pub last: f64,
     /// Square meters of concrete for each square meter of floor a column carries.
     pub concrete: f64,
     /// The least long side of a column.
@@ -188,7 +190,7 @@ pub(super) fn design(
         let levels = block.levels.iter().enumerate();
         let long: f64 = levels
             .flat_map(|(k, level)| f.spans(level, k))
-            .map(|s| (dist(s.from, s.to) - spec.span[2] - 0.01).max(0.0))
+            .map(|s| s.excess(spec))
             .sum();
         #[allow(clippy::cast_precision_loss, reason = "a count of columns")]
         let new = f.posts.iter().filter(|p| p.stands.is_none()).count() as f64;
@@ -345,9 +347,70 @@ impl Plan<'_> {
             posts,
             sizes: self.sizes,
         };
+        // One more short axis wherever a beam would still be too long; a few do.
+        for _ in 0..20 {
+            if !self.split(&mut frame) {
+                break;
+            }
+        }
         frame.trim();
         frame.load(&self.block.levels);
         frame
+    }
+
+    /// Puts a column into the first beam that is too long and has a place for one, on a new axis
+    /// that ends at the next one beside.
+    fn split(&self, frame: &mut Frame) -> bool {
+        let Some(ground) = self.kinds.first() else {
+            return false;
+        };
+        let widest = self.spec.span[2];
+        let levels = self.block.levels.iter().enumerate();
+        let long: Vec<Span> = levels
+            .flat_map(|(k, level)| frame.spans(level, k))
+            .filter(|s| s.excess(self.spec) > 0.0)
+            .collect();
+        for span in long {
+            let dir = usize::from((span.from[0] - span.to[0]).abs() < 0.01);
+            let (from, to, line) = (span.from[dir], span.to[dir], span.from[1 - dir]);
+            let point = |v: f64, line: f64| {
+                let mut p = [v; 2];
+                p[1 - dir] = line;
+                p
+            };
+            let ideal = from + (to - from) / ((to - from) / widest).ceil();
+            let mut best: Option<(f64, f64)> = None;
+            let mut v = mm(from + 1.0);
+            while v < (to - 1.0).min(from + widest) {
+                let near = |x: &Axis| (x.at - v).abs() < 0.5 && x.crosses([line - 1.0, line + 1.0]);
+                if let Some(place) = self.stand(point(v, line))
+                    && !frame.axes[dir].iter().any(near)
+                {
+                    let cost = place.cost + 0.3 * (v - ideal).abs();
+                    if best.is_none_or(|b| cost < b.0) {
+                        best = Some((cost, v));
+                    }
+                }
+                v = mm(v + 0.1);
+            }
+            let Some((_, at)) = best else { continue };
+            let next = frame.axes[1 - dir]
+                .iter()
+                .filter(|x| (x.at - line).abs() > 0.5 && x.meets(at))
+                .map(|x| x.at)
+                .filter(|v| {
+                    let [a, b] = [point(at, line), point(at, *v)];
+                    covered(ground, a, b) && !over_void(ground, a, b)
+                })
+                .min_by(|a, b| (a - line).abs().total_cmp(&(b - line).abs()));
+            let other = next.unwrap_or(line);
+            let reach = vec![(line.min(other), line.max(other))];
+            frame.axes[dir].push(Axis { at, reach });
+            frame.axes[dir].sort_by(|a, b| a.at.total_cmp(&b.at));
+            frame.posts = self.posts(&frame.axes);
+            return true;
+        }
+        false
     }
 
     /// The wings of the ground storey, the longest first. Where two cross, the longer one keeps
@@ -1082,13 +1145,14 @@ fn clear(level: &Level, walls: &[&Seg], ground: bool, at: P, half: P) -> Option<
             ];
             all += 1.0;
             y += 1.0;
+            // Not in the walls either: the corner of a shaft may reach into them.
+            if level.voids.iter().any(|v| inside(&v.1, p)) {
+                return None;
+            }
             if touched.iter().any(|w| within(w, p)) {
                 continue;
             }
             out += 1.0;
-            if level.voids.iter().any(|v| inside(&v.1, p)) {
-                return None;
-            }
             if level.rooms.is_empty() {
                 continue;
             }
@@ -1150,6 +1214,18 @@ fn covered(level: &Level, a: P, b: P) -> bool {
 pub(super) struct Span {
     pub from: P,
     pub to: P,
+    /// Whether it is the last one of its axis.
+    pub last: bool,
+}
+
+impl Span {
+    pub fn limit(&self, spec: &Spec) -> f64 {
+        if self.last { spec.last } else { spec.span[2] }
+    }
+
+    fn excess(&self, spec: &Spec) -> f64 {
+        (dist(self.from, self.to) - self.limit(spec) - 0.01).max(0.0)
+    }
 }
 
 impl Frame {
@@ -1251,7 +1327,10 @@ impl Frame {
                         && axis.stretch(pair[0]) == axis.stretch(pair[1])
                         && covered(level, from, to)
                     {
-                        out.push(Span { from, to });
+                        let stretch = axis.stretch(pair[0]);
+                        let mut here = held.iter().filter(|v| axis.stretch(**v) == stretch);
+                        let last = here.next() == Some(&pair[0]) || here.last() == Some(&pair[1]);
+                        out.push(Span { from, to, last });
                     }
                 }
             }

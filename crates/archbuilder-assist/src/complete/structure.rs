@@ -231,6 +231,7 @@ impl Job<'_> {
         let widest = self.num("span_max") * if dwelling { 1.0 } else { 1.125 };
         let spec = Spec {
             span: [self.num("span_min"), self.num("span_ideal"), widest],
+            last: self.num("span_max") * 1.25,
             concrete: self.num("floor_load") / self.num("concrete_stress"),
             least: self.num("column_min"),
             slim: if dwelling { 0.25 } else { 0.3 },
@@ -248,7 +249,7 @@ impl Job<'_> {
         let frame = frame::design(self.block, &spec, &standing, &grid);
         self.axes(&frame.axes, !standing.is_empty());
         let (sections, feet) = self.members(&frame, &ids);
-        let beams = self.beams_between(&frame, widest);
+        let beams = self.beams_between(&frame, &spec);
         let storeys = self.block.levels.len();
         let foundation = self.foundations(&feet, storeys);
         #[allow(clippy::cast_precision_loss, reason = "a storey count")]
@@ -458,7 +459,7 @@ impl Job<'_> {
     }
 
     /// Beams along the axes, their depth by their span; the sizes used.
-    fn beams_between(&mut self, frame: &Frame, widest: f64) -> BTreeSet<String> {
+    fn beams_between(&mut self, frame: &Frame, spec: &Spec) -> BTreeSet<String> {
         let mut sections = BTreeSet::new();
         let letter = if self.scene.turkish { "KR" } else { "B" };
         for (k, level) in self.block.levels.iter().enumerate() {
@@ -474,13 +475,16 @@ impl Job<'_> {
                 }
                 let length = dist(span.from, span.to);
                 self.longest = self.longest.max(length);
-                if length > widest + 0.01 {
-                    self.finding("long_span", length, widest, k);
+                let limit = span.limit(spec);
+                if length > limit + 0.01 {
+                    self.finding("long_span", length, limit, k);
                 }
+                // As deep as a twelfth of the span.
                 let section = match length {
                     s if s <= 5.4 => "30x45",
                     s if s <= 7.5 => "30x60",
-                    _ => "30x75",
+                    s if s <= 9.05 => "30x75",
+                    _ => "30x85",
                 };
                 sections.insert(section.to_owned());
                 self.beam(level, [span.from, span.to], section, marks.next());

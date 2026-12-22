@@ -15,7 +15,7 @@ use archbuilder_assist::{Brief, Rules, Target, emit, plan};
 use archbuilder_model::datum::Grid;
 use archbuilder_model::structural::{self, Beam, Column};
 use archbuilder_model::wall::Wall;
-use archbuilder_model::{insert, opening, room, spatial, types};
+use archbuilder_model::{elevator, insert, opening, room, spatial, stair, types};
 use common::*;
 
 /// The building of a brief as far as the structure reads it; `None` when it cannot be planned.
@@ -236,6 +236,18 @@ fn meet(a: &Box2, b: &Box2) -> bool {
     (0..2).all(|i| a[0][i] < b[1][i] - 0.01 && a[1][i] > b[0][i] + 0.01)
 }
 
+/// The box around some points.
+fn around(points: &[[f64; 2]]) -> Box2 {
+    let mut out = [[f64::INFINITY; 2], [f64::NEG_INFINITY; 2]];
+    for p in points {
+        for a in 0..2 {
+            out[0][a] = out[0][a].min(p[a]);
+            out[1][a] = out[1][a].max(p[a]);
+        }
+    }
+    out
+}
+
 /// A wall's footprint between `from` and `to` along it, `reach` wider on both sides.
 fn piece(w: &Wall, [from, to]: [f64; 2], reach: f64) -> Box2 {
     let length = (w.end[0] - w.start[0]).hypot(w.end[1] - w.start[1]);
@@ -273,7 +285,8 @@ fn faults(env: &Env, widest: f64) -> Vec<String> {
         .map(|g| (g.label, [g.start, g.end]))
         .collect();
     let mut used = BTreeSet::new();
-    for (k, storey) in spatial::storeys(&s, building).iter().enumerate() {
+    let storeys = spatial::storeys(&s, building);
+    for (k, storey) in storeys.iter().enumerate() {
         let storey = storey.storey.id;
         let objects = spatial::walls(&s, storey);
         let walls: Vec<(ObjectId, Wall)> = objects
@@ -300,6 +313,17 @@ fn faults(env: &Env, widest: f64) -> Vec<String> {
             }
         }
         let rooms = room::of_storey(&s, storey);
+        let mut voids: Vec<Box2> = Vec::new();
+        for o in spatial::objects(&s, types::ELEVATOR) {
+            let e = elevator::Elevator::from_values(&o.values).unwrap();
+            voids.push(around(&e.shaft_outline()));
+        }
+        for o in spatial::children(&s, types::STAIR, storey) {
+            let st = stair::Stair::from_values(&o.values).unwrap();
+            let height = storeys[k + 1].elevation() - storeys[k].elevation();
+            let layout = stair::Layout::new(&st, height).unwrap();
+            voids.push(around(&layout.footprint()));
+        }
         let mut marks = BTreeSet::new();
         for o in spatial::children(&s, types::COLUMN, storey) {
             let mark = types::text(&o.values, 0).unwrap().to_owned();
@@ -341,6 +365,9 @@ fn faults(env: &Env, widest: f64) -> Vec<String> {
                     }
                 }
             }
+            if voids.iter().any(|v| meet(&column, v)) {
+                out.push(format!("{mark} at {at:.2?} is in a shaft or a stair"));
+            }
             // How far it stands out of the walls.
             let mut proud = 0.0_f64;
             let mut into = String::new();
@@ -374,8 +401,11 @@ fn faults(env: &Env, widest: f64) -> Vec<String> {
                 out.push(format!("the mark {mark} on storey {k}"));
             }
         }
-        for o in spatial::children(&s, types::BEAM, storey) {
-            let b = Beam::from_values(&o.values).unwrap();
+        let beams: Vec<_> = spatial::children(&s, types::BEAM, storey)
+            .into_iter()
+            .map(|o| (Beam::from_values(&o.values).unwrap(), o))
+            .collect();
+        for (b, o) in &beams {
             let a = usize::from((b.start[1] - b.end[1]).abs() < (b.start[0] - b.end[0]).abs());
             let on = grids.iter().any(|(_, g)| {
                 (g[0][a] - g[1][a]).abs() < 0.001
@@ -390,7 +420,26 @@ fn faults(env: &Env, widest: f64) -> Vec<String> {
                 ));
             }
             let span = (b.start[0] - b.end[0]).hypot(b.start[1] - b.end[1]);
-            if span > widest + 0.01 {
+            // Only the last beam of a row at an end or a corner of the building may be longer.
+            let goes_on = |p: [f64; 2]| {
+                beams.iter().any(|(other, x)| {
+                    x.id != o.id
+                        && (other.start[a] - other.end[a]).abs() < 0.001
+                        && [other.start, other.end]
+                            .iter()
+                            .any(|q| (q[0] - p[0]).hypot(q[1] - p[1]) < 0.01)
+                })
+            };
+            let limit = if goes_on(b.start) && goes_on(b.end) {
+                widest
+            } else {
+                10.0
+            };
+            let depth = structural::section(&s, b.section).unwrap().depth;
+            if depth < span / 12.6 {
+                out.push(format!("beam {mark} spans {span:.2}, only {depth:.2} deep"));
+            }
+            if span > limit + 0.01 {
                 out.push(format!(
                     "beam {mark} {:.2?} {:.2?} spans {span:.2}",
                     b.start, b.end

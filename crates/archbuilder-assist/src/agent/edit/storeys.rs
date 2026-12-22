@@ -697,7 +697,7 @@ impl Toolbox<'_> {
         Ok(closed)
     }
 
-    /// Numbers of rooms, doors and windows that start with the storey get the next free start.
+    /// Numbers of rooms, doors, windows, columns and beams that start with the storey get the next free start.
     fn number_like(&mut self, source: ObjectId, new: ObjectId) -> Result<(), String> {
         let snapshot = self.workspace.snapshot();
         let start = spatial::objects(&snapshot, types::ROOM)
@@ -737,6 +737,24 @@ impl Toolbox<'_> {
                 .and_then(|h| renumbered(&h.name, start));
             if let Some(name) = name {
                 self.set(&[hosted.id], "name", json!(name))?;
+            }
+        }
+        for kind in [types::COLUMN, types::BEAM] {
+            let copies: Vec<(ObjectId, String)> = spatial::children(&snapshot, kind, new)
+                .iter()
+                .filter_map(|o| Some((o.id, types::text(&o.values, 0)?.to_owned())))
+                .collect();
+            // The first of them has the number of the storey; a storey may have more than 99.
+            let Some(old) = copies.iter().filter_map(|(_, n)| hundreds(n)).min() else {
+                continue;
+            };
+            let old = old.to_string();
+            for (id, name) in &copies {
+                let digits = name.find(|c: char| c.is_ascii_digit()).unwrap_or(0);
+                let (head, digits) = name.split_at(digits);
+                if let Some(rest) = digits.strip_prefix(&old).filter(|r| r.len() >= 2) {
+                    self.set(&[*id], "name", json!(format!("{head}{start}{rest}")))?;
+                }
             }
         }
         Ok(())
