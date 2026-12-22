@@ -4133,10 +4133,7 @@ impl WallInteraction {
             ),
             Mode::Tag => pick(
                 "ab-prompt-annotation-tag",
-                &[
-                    archbuilder_model::types::DOOR,
-                    archbuilder_model::types::WINDOW,
-                ],
+                archbuilder_model::annotation::TAGGABLE,
             ),
             Mode::Text if self.annotate.awaiting_text() => Prompt::new(
                 "text-1",

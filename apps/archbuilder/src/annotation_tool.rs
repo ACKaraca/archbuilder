@@ -94,7 +94,7 @@ pub fn hover(
         let accepted = match mode {
             Mode::Dimension => matches!(key.as_str(), WALL | DOOR | WINDOW | GRID),
             Mode::WallDimension => key == WALL,
-            Mode::Tag => matches!(key.as_str(), DOOR | WINDOW),
+            Mode::Tag => model::taggable(&key),
             Mode::Text => false,
         };
         if !accepted {
@@ -102,7 +102,7 @@ pub fn hover(
         }
         let roles: &[Role] = match key.as_str() {
             WALL if mode == Mode::Dimension => &WALL_ROLES,
-            WALL => &[Role::Start],
+            WALL if mode != Mode::Tag => &[Role::Start],
             GRID => &[Role::GridStart, Role::GridEnd],
             _ => &[Role::Insertion],
         };
@@ -605,8 +605,15 @@ pub fn dragged(
         Kind::Dimension => {
             let points = model::points(snapshot, &a);
             let (first, last) = (*points.first()?, *points.last()?);
+            if a.style.anchors().is_some() {
+                // A round dimension's line moves toward or away from its first anchor.
+                let reach = |p: [f64; 2]| (p[0] - first[0]).hypot(p[1] - first[1]);
+                a.offset = (a.offset.abs() + reach(to) - reach(from)).max(0.0);
+                return Some(a);
+            }
             let u = match a.style {
-                model::Style::Aligned => {
+                model::Style::Linear => [a.rotation.cos(), a.rotation.sin()],
+                _ => {
                     let d = [last[0] - first[0], last[1] - first[1]];
                     let l = d[0].hypot(d[1]);
                     if l <= 0.0 {
@@ -614,7 +621,6 @@ pub fn dragged(
                     }
                     [d[0] / l, d[1] / l]
                 }
-                model::Style::Linear => [a.rotation.cos(), a.rotation.sin()],
             };
             a.offset += -u[1] * delta[0] + u[0] * delta[1];
         }
