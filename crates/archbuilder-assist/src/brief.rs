@@ -238,6 +238,11 @@ pub struct Brief {
     pub gross_area: Option<f64>,
     /// Dwellings in one building.
     pub units: Option<u32>,
+    /// Whether an apartment block has shops on its ground storey, in the place of the dwellings
+    /// toward the street: each with its own entrance from there, wide shop windows and a toilet.
+    pub shops: Option<bool>,
+    /// How many shops, 1 to 40; without it each of those dwellings makes one.
+    pub shop_count: Option<u32>,
     /// The mix of dwelling sizes.
     pub unit_mix: Vec<UnitShare>,
     /// Buildings of an estate, or houses on a site, 1 to 40.
@@ -299,6 +304,12 @@ pub struct FullBrief {
     pub area_asked: bool,
     /// Dwellings in one building.
     pub units: u32,
+    /// Whether the brief gives their number.
+    pub units_asked: bool,
+    /// Whether a block has shops on its ground storey.
+    pub shops: bool,
+    /// How many shops; 0 when it follows from the dwellings they replace.
+    pub shop_count: u32,
     /// The mix of dwelling sizes, with a sum of 1.
     pub unit_mix: Vec<UnitShare>,
     /// The number of buildings.
@@ -437,6 +448,23 @@ fn meters_len(n: usize) -> f64 {
     f64::from(u32::try_from(n).unwrap_or(u32::MAX))
 }
 
+/// How many shops the brief asks for, 0 when that is open; `None` without shops.
+fn shops(brief: &Brief, storeys: u32) -> Result<Option<u32>> {
+    let count = brief.shop_count.unwrap_or(1);
+    ranged("shop_count", f64::from(count), 1.0, 40.0)?;
+    if !brief.shops.unwrap_or(brief.shop_count.is_some()) {
+        return Ok(None);
+    }
+    if matches!(
+        brief.building_type,
+        BuildingType::Apartment | BuildingType::Estate
+    ) {
+        // The dwellings stand above them.
+        ranged("storeys", f64::from(storeys), 2.0, 40.0)?;
+    }
+    Ok(Some(brief.shop_count.unwrap_or(0)))
+}
+
 fn is_turkish(brief: &Brief, rules: &Rules) -> Result<bool> {
     match brief.language.as_deref() {
         None => Ok(rules.id == "tr"),
@@ -453,6 +481,7 @@ fn is_turkish(brief: &Brief, rules: &Rules) -> Result<bool> {
 ///
 /// # Errors
 /// `ab.assist.brief_invalid` with the field and its range when a value is out of range.
+#[allow(clippy::too_many_lines, reason = "one line per field of the brief")]
 pub fn complete(brief: &Brief, rules: &Rules) -> Result<FullBrief> {
     let kind = brief.building_type;
     let d = defaults(kind);
@@ -462,6 +491,7 @@ pub fn complete(brief: &Brief, rules: &Rules) -> Result<FullBrief> {
     ranged("bedrooms", f64::from(bedrooms), 1.0, 8.0)?;
     let units = brief.units.unwrap_or(d.units);
     ranged("units", f64::from(units), 0.0, 400.0)?;
+    let shops = shops(brief, storeys)?;
     let buildings = brief
         .buildings
         .unwrap_or(if kind == BuildingType::Estate { 4 } else { 1 });
@@ -522,6 +552,9 @@ pub fn complete(brief: &Brief, rules: &Rules) -> Result<FullBrief> {
         gross_area: area,
         area_asked: brief.gross_area.is_some() && !only,
         units: units.max(u32::from(kind.residential())),
+        units_asked: brief.units.is_some(),
+        shops: shops.is_some(),
+        shop_count: shops.unwrap_or(0),
         unit_mix: mix(&brief.unit_mix)?,
         buildings,
         attached: brief.attached.unwrap_or_default(),

@@ -200,6 +200,8 @@ fn the_rooms_of_every_kind_of_building_are_closed() {
         r#"{"building_type":"apartment","units":8,"storeys":4}"#,
         r#"{"building_type":"apartment","units":9,"storeys":3}"#,
         r#"{"building_type":"apartment","units":8,"storeys":2,"unit_mix":[{"bedrooms":0,"share":1},{"bedrooms":4,"share":1}]}"#,
+        r#"{"building_type":"apartment","units":8,"storeys":4,"shops":true}"#,
+        r#"{"building_type":"apartment","storeys":3,"shop_count":4}"#,
         r#"{"building_type":"office","storeys":2,"gross_area":900}"#,
         r#"{"building_type":"hotel","storeys":2,"gross_area":1200}"#,
         r#"{"building_type":"estate","buildings":2,"units":4,"storeys":2}"#,
@@ -246,6 +248,7 @@ fn what_the_sentence_asks_for_and_the_proposal_states_is_built() {
         ("3 villalık site", 2, 3, "Salon", 3),
         ("2 katlı ikiz ev", 2, 2, "Salon", 2),
         ("3 storeys, 6 flats", 3, 1, "Kitchen", 6),
+        ("altı dükkan olan 4 katlı apartman", 4, 1, "Dükkan", 3),
     ] {
         let env = env();
         let reading = read(text, "en");

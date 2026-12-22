@@ -53,6 +53,7 @@ crate; PDF and IFC export are commands of the registry that the host passes in.
 | `storeys`, `storey_height`, `gross_area`, `roof` | Size of one building, and a `flat`, `pitched` or `gable` roof |
 | `shape` | Form of the plan: `automatic`, `bar`, `l`, `u`, `courtyard`, `t`; a house is a bar or an L |
 | `units`, `unit_mix`, `bedrooms` | Dwellings and their sizes |
+| `shops`, `shop_count` | Shops on the ground storey of a block, in the place of the dwellings toward the street |
 | `main_rooms` | How many of the rooms the building is for: classrooms, guest rooms, offices, examination rooms |
 | `attached` | Houses of an estate: detached, twin or in rows |
 | `protected_stairs` | Fire doors and lobbies also where the height does not ask for them |
@@ -122,6 +123,11 @@ when the brief leaves the form open.
 | Apartment | Dwellings | Units per storey from the wanted mix by largest remainder; every split of the units between the two bands is tried and the most even one kept |
 | Office, school, clinic, public, hotel, dormitory | Rooms of a program table | Counts from the wanted rooms, area shares or occupants; storeys are balanced by width |
 | Estate | Buildings | Apartment blocks, or detached, twin or row houses, whose gaps follow the setback rules; two mirrored variants in turn |
+
+Shops take the place of the dwellings toward the street, the side of the ground storey where most
+dwellings look. The walls inside such a dwelling go, one wet room stays as the toilet, the door to
+the corridor is left out, and the shop gets its entrance and wide windows on the street. When more
+are asked for, a wide dwelling makes two or more.
 
 A dwelling is three strips behind the corridor: wet rooms and entry, a hall, and the rooms at the
 facade. Neighboring dwellings are mirrored so that wet rooms meet.
@@ -288,5 +294,6 @@ is sent.
   foundations or runs stand, each arrangement of them gets a plan of its own (S, M and E sheets, equal storeys
   drawn once) and circuits a panel schedule. What a plan leaves out follows the view's
   `discipline` setting by rule, so what is added later is left out or drawn too;
-  there is no reflected ceiling plan. Schedules are laid out by `archbuilder.schedule.place_all`,
+  there is no reflected ceiling plan. How services look (symbols, wiring, system lines, sizes) is
+  drawn by the model's plan view, so hand-drawn projects get the same. Schedules are laid out by `archbuilder.schedule.place_all`,
   on as many sheets as they need.

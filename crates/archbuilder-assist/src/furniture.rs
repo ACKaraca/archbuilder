@@ -9,7 +9,7 @@ use crate::plan::{Cell, StoreyPlan, Use};
 use crate::{walls, walls::clear_rect};
 
 /// The families of the starter library that are placed.
-pub const FAMILIES: [&str; 22] = [
+pub const FAMILIES: [&str; 23] = [
     "bed_single",
     "bed_double",
     "nightstand",
@@ -19,6 +19,7 @@ pub const FAMILIES: [&str; 22] = [
     "chair",
     "dining_table",
     "round_table",
+    "sofa_two",
     "sofa_three",
     "armchair",
     "coffee_table",
@@ -49,6 +50,7 @@ fn size(family: &str) -> [Mm; 2] {
         "chair" => [450, 500],
         "dining_table" => [1600, 900],
         "round_table" => [1100, 1100],
+        "sofa_two" => [1600, 900],
         "sofa_three" => [2200, 900],
         "armchair" => [850, 850],
         "coffee_table" => [1100, 600],
@@ -435,7 +437,7 @@ pub fn pieces(storey: &StoreyPlan) -> Vec<Piece> {
             if dining {
                 let _ = [2, 1].iter().any(|n| room.center(&Group::table(*n), 400));
             } else if !(cell.name.starts_with("Fitness")
-                || small && matches!(cell.use_, Use::Bedroom | Use::GuestRoom))
+                || small && matches!(cell.use_, Use::Bedroom | Use::GuestRoom | Use::Shop))
             {
                 let shared = ["Room", "Oda"].contains(&&*cell.name);
                 furnish(&mut room, cell.use_, shared);
@@ -564,7 +566,13 @@ fn furnish(room: &mut Room, use_: Use, shared: bool) {
         }
         Use::Living => {
             // The rest of a large room is for the table.
-            if let Some(side) = room.wall(&Group::sofa(), &inner, area < 20) {
+            let sofas = [
+                Group::sofa(),
+                row(&["sofa_three"], 0, 600),
+                row(&["sofa_two"], 0, 600),
+                row(&["armchair"], 0, 300),
+            ];
+            if let Some(side) = room.first(&sofas, &inner, area < 20) {
                 let sofa = room.pieces.first().map_or(room.rect, |p| p.rect);
                 let tv = row(&["tv_unit"], 0, 300);
                 room.wall_at(&tv, &[side.opposite()], Place::Across(sofa));
@@ -663,6 +671,13 @@ fn furnish(room: &mut Room, use_: Use, shared: bool) {
                 room.wall(&shelf, &all, false);
             }
             room.grid(&Group::table(1), [900, 900], 6);
+        }
+        // Shelves along the walls, and the counter.
+        Use::Shop => {
+            for _ in 0..4 {
+                room.wall(&shelf, &inner, false);
+            }
+            room.wall(&Group::desk(), &inner, false);
         }
         Use::MultiPurpose => room.grid(&Group::table(2), [900, 900], 16),
         Use::Waiting => {

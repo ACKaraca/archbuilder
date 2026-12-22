@@ -203,6 +203,8 @@ pub(super) struct Named {
     pub(super) label: String,
     pub(super) name: String,
     pub(super) point: P,
+    /// The dwelling, in a building with several.
+    pub(super) home: Option<String>,
 }
 
 /// A space closed by walls.
@@ -355,7 +357,21 @@ impl Layout {
                 label: super::label(&entry.room),
                 name: entry.room.name.clone(),
                 point: entry.room.point,
+                home: entry.room.department,
             });
+        }
+        // Departments are dwellings where people live in them.
+        let lived = regions.iter().filter_map(|r| r.room.as_ref()).any(|r| {
+            r.home.is_some()
+                && matches!(
+                    uses::of_name(&r.name),
+                    Some(Use::Living | Use::Bedroom | Use::Kitchen)
+                )
+        });
+        if !lived {
+            for room in regions.iter_mut().filter_map(|r| r.room.as_mut()) {
+                room.home = None;
+            }
         }
         Self {
             storey,
@@ -376,6 +392,22 @@ impl Layout {
             return Err("the shape of the room cannot be read from its walls".to_owned());
         }
         Ok(at)
+    }
+
+    /// Why the wall at an edge stays: a room behind it is of another dwelling, or of all.
+    pub(super) fn border(&self, at: usize, edge: &Edge) -> Option<String> {
+        let home = |k: usize| self.regions[k].room.as_ref().map(|r| &r.home);
+        let own = home(at)?;
+        let other = self
+            .across(at, edge)
+            .into_iter()
+            .filter_map(|a| a.region)
+            .find(|k| home(*k).is_some_and(|h| h != own))?;
+        Some(format!(
+            "{} is not of the same dwelling, and the wall to it moves only with \
+             `from_neighbor_dwelling`",
+            self.regions[other].label()
+        ))
     }
 
     pub(super) fn wall(&self, id: ObjectId) -> Option<&Wall> {

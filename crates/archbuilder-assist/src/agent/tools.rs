@@ -300,6 +300,8 @@ pub struct Toolbox<'a> {
     pub(super) steps: Vec<(usize, String)>,
     /// Set by `finish`.
     pub finished: Option<Finished>,
+    /// Whether the running tool may move the walls between dwellings.
+    pub(super) across_dwellings: bool,
 }
 
 use super::Answer;
