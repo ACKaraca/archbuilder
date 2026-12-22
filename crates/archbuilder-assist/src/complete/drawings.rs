@@ -272,7 +272,7 @@ fn solids(snapshot: &Snapshot, storey: ObjectId) -> Vec<Area> {
         .map(|s| s.outline());
     components
         .chain(stairs)
-        .filter_map(|points| Rect::of(points))
+        .filter_map(Rect::of)
         .map(|r| [r.x0, r.y0, r.x1, r.y1])
         .collect()
 }
