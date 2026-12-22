@@ -415,3 +415,90 @@ fn a_beam_cage_matches_the_hand_calculation_follows_and_leaves_with_its_beam() {
         );
     }
 }
+
+#[test]
+fn a_two_bay_frame_has_its_nodes_reports_a_floating_end_and_carries_its_loads() {
+    let env = Env::new();
+    for x in [0.0, 5.0, 10.0] {
+        for y in [0.0, 4.0] {
+            run(&env, "archbuilder.column.create", json!({"at": [x, y]}));
+        }
+    }
+    let mut beams = Vec::new();
+    for (a, b) in [
+        ([0.0, 0.0], [5.0, 0.0]),
+        ([5.0, 0.0], [10.0, 0.0]),
+        ([0.0, 4.0], [5.0, 4.0]),
+        ([5.0, 4.0], [10.0, 4.0]),
+        ([0.0, 0.0], [0.0, 4.0]),
+        ([5.0, 0.0], [5.0, 4.0]),
+        ([10.0, 0.0], [10.0, 4.0]),
+    ] {
+        let made = run(
+            &env,
+            "archbuilder.beam.create",
+            json!({"start": a, "end": b}),
+        );
+        beams.push(id(&made["member"]).to_string());
+    }
+    let checked = run(&env, "archbuilder.analytical.check", json!({}));
+    assert_eq!(checked["nodes"], 12);
+    assert_eq!(checked["members"], 13);
+    assert_eq!(checked["supports"], 6);
+    assert_eq!(checked["floating"], json!([]));
+    run(&env, "archbuilder.load_case.create", json!({"name": "G"}));
+    let dump = env.dump();
+    run(
+        &env,
+        "archbuilder.load.create",
+        json!({"case": "G", "hosts": beams, "fz": -10000.0}),
+    );
+    let solved = run(&env, "archbuilder.analytical.solve", json!({"case": "G"}));
+    // 32 m of beams at 10 kN/m reach the ground.
+    let total: f64 = solved["reactions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|r| r["force"][2].as_f64().unwrap())
+        .sum();
+    assert!((total - 320_000.0).abs() < 1.0, "{total}");
+    assert!(solved["max_displacement"].as_f64().unwrap() > 0.0);
+    run(
+        &env,
+        "archbuilder.load_combination.create",
+        json!({"name": "ULS", "dead": 1.4}),
+    );
+    let ultimate = run(
+        &env,
+        "archbuilder.analytical.solve",
+        json!({"combination": "ULS"}),
+    );
+    let ratio = ultimate["max_displacement"].as_f64().unwrap()
+        / solved["max_displacement"].as_f64().unwrap();
+    assert!((ratio - 1.4).abs() < 1.0e-6);
+    // The two changes since: the loads and the combination.
+    for _ in 0..2 {
+        assert!(env.document.undo().wait().unwrap().value);
+    }
+    assert_eq!(env.dump(), dump);
+    let stray = run(
+        &env,
+        "archbuilder.beam.create",
+        json!({"start": [10.0, 4.0], "end": [13.0, 4.0]}),
+    );
+    let checked = run(&env, "archbuilder.analytical.check", json!({}));
+    assert_eq!(checked["floating"], json!([stray["member"]]));
+    let exported = run(&env, "archbuilder.analytical.export", json!({}));
+    assert!(exported["json"].as_str().unwrap().contains("\"floating\""));
+    for bad in [
+        json!({"case": "G", "hosts": [], "fz": -1.0}),
+        json!({"case": "nothing", "hosts": [stray["member"]], "fz": -1.0}),
+        json!({"case": "G", "hosts": [stray["member"]]}),
+        json!({"case": "G", "hosts": [stray["member"]], "fz": -1.0, "kind": "area"}),
+    ] {
+        assert!(
+            env.run("archbuilder.load.create", bad.clone()).is_err(),
+            "{bad}"
+        );
+    }
+}
