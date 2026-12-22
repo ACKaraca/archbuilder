@@ -1,6 +1,6 @@
 [package]
 name = "archbuilder-assist"
-description = "Assistance of ArchBuilder (headless): model providers behind one trait and the assistant's tool loop over the command registry."
+description = "Generative building design and the assistant of ArchBuilder (headless): a brief to a checked plan and the plan to document commands; model providers and the tool loop over the command registry."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

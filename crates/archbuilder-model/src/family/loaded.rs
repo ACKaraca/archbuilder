@@ -301,6 +301,9 @@ impl Component {
             values_value(&self.values),
             // The project parameter values of the element (`parameters`), none yet.
             None,
+            // The phases it is created and demolished in, set by the command that creates it.
+            None,
+            None,
         ]
     }
 }

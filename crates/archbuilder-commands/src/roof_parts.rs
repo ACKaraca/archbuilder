@@ -10,6 +10,7 @@
 //! defines a slope).
 
 use arc_base::{Dimension, Error, ObjectId, Result};
+use arc_command::prompt::{Accept, PointDims, PromptSequence, PromptStep};
 use arc_command::{CommandSpec, Context, IdParam, QuantityParam, Registry};
 use archbuilder_model::dormer::{
     DEFAULT_DEPTH, DEFAULT_PITCH, DEFAULT_THICKNESS, DEFAULT_WALL_HEIGHT, DEFAULT_WIDTH, Dormer,
@@ -482,18 +483,31 @@ struct Msg {
 /// # Errors
 /// `cmd.duplicate` when an identifier is already registered.
 pub fn register(registry: &mut Registry) -> Result<()> {
-    registry.register(CommandSpec::new(
-        DORMER_CREATE,
+    let prompts = PromptSequence::new().step(PromptStep::new(
+        "center",
         Msg {
-            message_id: "ab-cmd-dormer-create-label",
+            message_id: "ab-prompt-dormer-center",
         }
         .message_id,
-        Msg {
-            message_id: "ab-cmd-dormer-create-description",
-        }
-        .message_id,
-        |ctx: &mut Context<'_>, p: CreateDormer| create_dormer(ctx, p),
-    ))?;
+        Accept::Point {
+            dims: PointDims::Two,
+        },
+    ));
+    registry.register(
+        CommandSpec::new(
+            DORMER_CREATE,
+            Msg {
+                message_id: "ab-cmd-dormer-create-label",
+            }
+            .message_id,
+            Msg {
+                message_id: "ab-cmd-dormer-create-description",
+            }
+            .message_id,
+            |ctx: &mut Context<'_>, p: CreateDormer| create_dormer(ctx, p),
+        )
+        .with_prompts(prompts),
+    )?;
     registry.register(CommandSpec::new(
         ROOF_EDGE_CREATE,
         Msg {

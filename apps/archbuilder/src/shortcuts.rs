@@ -94,6 +94,8 @@ pub mod ui {
     pub const EDIT_FAMILY: &str = "archbuilder.view.family_editor";
     /// Brings the warnings panel to the front.
     pub const WARNINGS: &str = "archbuilder.view.warnings";
+    /// Brings the visibility and graphics panel of the open view to the front.
+    pub const GRAPHICS: &str = "archbuilder.view.graphics";
     /// Selects the objects of the `objects` parameter and frames them in the view.
     pub const ZOOM_TO: &str = "archbuilder.view.zoom_to";
 }
@@ -141,6 +143,7 @@ pub fn defaults() -> Vec<(&'static str, &'static str)> {
         ("PN", edit::ELEMENT_PIN),
         ("UP", edit::ELEMENT_UNPIN),
         ("WR", ui::WARNINGS),
+        ("VG", ui::GRAPHICS),
         ("DL", OBJECT_DELETE),
         ("CB", ui::COPY),
         ("CU", ui::CUT),

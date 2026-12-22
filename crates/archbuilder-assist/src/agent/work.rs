@@ -11,8 +11,7 @@ use std::sync::Arc;
 use arc_base::{Cancel, Error, ObjectId, Result};
 use arc_command::{Invocation, Invoker, Permission, Registry, Session, Surface};
 use arc_doc::compare::{ChangeKind, compare};
-use arc_doc::graph::Evaluators;
-use arc_doc::{Document, DocumentConfig, Snapshot};
+use arc_doc::{Document, Snapshot};
 use archbuilder_commands::selection::{SET_CREATE, SET_UPDATE};
 use archbuilder_commands::structure::LANGUAGE_SETTING;
 use archbuilder_model::{names, spatial, types};
@@ -21,6 +20,7 @@ use serde_json::{Value, json};
 
 use super::codes;
 use super::query::kind_of;
+use crate::run::private_copy;
 
 /// The factor `arc-command` mixes the revision into the seed of new identifiers with.
 /// [`Call::seed_at`] cancels it, so that a call gives the same identifiers at another revision.
@@ -109,23 +109,6 @@ impl Proposal {
         }
         out
     }
-}
-
-/// A document of its own with the content of `snapshot`.
-///
-/// # Errors
-/// The errors of opening a document.
-pub fn private_copy(snapshot: &Snapshot) -> Result<Document> {
-    let copy = Document::open(
-        snapshot.clone(),
-        Arc::new(Evaluators::new()),
-        DocumentConfig {
-            workers: 0,
-            ..DocumentConfig::default()
-        },
-    )?;
-    archbuilder_commands::install(&copy);
-    Ok(copy)
 }
 
 /// A session that can only read and edit, for commands that name new objects in `language`. A
