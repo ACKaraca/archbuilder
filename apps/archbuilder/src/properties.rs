@@ -1916,6 +1916,12 @@ const KINDS: &[(&str, Message)] = &[
         },
     ),
     (
+        types::CONNECTION,
+        Message {
+            message_id: "ab-kind-connection",
+        },
+    ),
+    (
         types::SEPARATION,
         Message {
             message_id: "ab-kind-separation",
@@ -2566,6 +2572,66 @@ const CIRC_LABELS: [(&str, Message); 26] = [
 
 /// The names of the fields and choices of structural elements.
 const STRUCTURE_LABELS: &[(&str, Message)] = &[
+    (
+        "at_end",
+        Message {
+            message_id: "ab-prop-struct-at-end",
+        },
+    ),
+    (
+        "bolt_diameter",
+        Message {
+            message_id: "ab-prop-struct-bolt-diameter",
+        },
+    ),
+    (
+        "rows",
+        Message {
+            message_id: "ab-prop-struct-rows",
+        },
+    ),
+    (
+        "columns",
+        Message {
+            message_id: "ab-prop-struct-columns",
+        },
+    ),
+    (
+        "base_plate",
+        Message {
+            message_id: "ab-prop-struct-base-plate",
+        },
+    ),
+    (
+        "end_plate",
+        Message {
+            message_id: "ab-prop-struct-end-plate",
+        },
+    ),
+    (
+        "fin_plate",
+        Message {
+            message_id: "ab-prop-struct-fin-plate",
+        },
+    ),
+    (
+        "start",
+        Message {
+            message_id: "ab-prop-struct-start",
+        },
+    ),
+    (
+        "end",
+        Message {
+            message_id: "ab-prop-struct-end",
+        },
+    ),
+    (
+        "host",
+        Message {
+            message_id: "ab-prop-struct-host",
+        },
+    ),
     (
         "b420c",
         Message {
@@ -4184,7 +4250,8 @@ fn shown(
         | types::FOUNDATION
         | types::BEAM_SYSTEM
         | types::TRUSS
-        | types::REBAR => {
+        | types::REBAR
+        | types::CONNECTION => {
             structure_rows(snapshot, object, &mut fields, &mut values, &mut read_only)
         }
         // A mass shows the floors inside its height and their area.

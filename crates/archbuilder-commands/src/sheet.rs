@@ -632,8 +632,10 @@ fn keep_inside(snapshot: &arc_doc::Snapshot, paper: &Sheet, item: &mut Item) -> 
     };
     let dx = into(x0, x1, frame[0], frame[2], true);
     let dy = into(y0, y1, frame[1], frame[3], false);
-    item.x += dx;
-    item.y += dy;
+    // To a nanometer on paper, so that a moved item ends on the frame and not a rounding past it.
+    let snap = |v: f64| (v * 1.0e6).round() / 1.0e6;
+    item.x = snap(item.x + dx);
+    item.y = snap(item.y + dy);
     if (x1 - x0) > frame[2] - frame[0] || (y1 - y0) > frame[3] - frame[1] {
         Fit::TooLarge
     } else if dx == 0.0 && dy == 0.0 {

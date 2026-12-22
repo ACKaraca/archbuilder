@@ -464,3 +464,62 @@ fn a_roof_by_extrusion_thickens_its_profile_normally_and_bounds_the_rooms_under_
     env.document.undo().wait().unwrap();
     assert!(spatial::get(&env.snapshot(), roof).is_some());
 }
+
+/// Making the same floor or ceiling again in the same room is refused; another height or type is
+/// another element.
+#[test]
+fn the_same_floor_or_ceiling_is_not_made_twice() {
+    let env = Env::new();
+    let ground = env.storeys()[0];
+    env.house(ground);
+    for (command, other) in [
+        (
+            "archbuilder.floor.create",
+            json!({"picks": [[5.0, 3.0]], "offset": -0.5}),
+        ),
+        (
+            "archbuilder.ceiling.create",
+            json!({"picks": [[5.0, 3.0]], "offset": 2.2}),
+        ),
+    ] {
+        env.run(command, json!({"picks": [[5.0, 3.0]]})).unwrap();
+        // Another point of the same room gives the same outline.
+        let error = env
+            .run(command, json!({"picks": [[2.0, 1.0]]}))
+            .unwrap_err();
+        assert_eq!(error.code(), "ab.cmd.element_identical", "{command}");
+        env.run(command, other).unwrap();
+    }
+}
+
+/// A stair arrives at the level it was made to, wherever that level goes, with the risers that
+/// takes.
+#[test]
+fn a_stair_follows_its_top_level_past_the_levels_above_it() {
+    let env = Env::new();
+    let storeys = env.storeys();
+    let made = env
+        .run(
+            "archbuilder.stair.create",
+            json!({"start": [1.0, 1.0], "storey": storeys[0].to_string()}),
+        )
+        .unwrap();
+    let stair = Env::id(&made, "stair");
+    let layout = |env: &Env| {
+        let s = env.snapshot();
+        archbuilder_model::stair::Placed::of(&s, &spatial::get(&s, stair).unwrap())
+            .unwrap()
+            .layout
+            .unwrap()
+    };
+    let before = layout(&env);
+    assert!((before.riser * before.risers as f64 - 3.0).abs() < 1e-9);
+    env.run(
+        "archbuilder.property.set",
+        json!({"objects": [storeys[1].to_string()], "field": "elevation", "value": 10.0}),
+    )
+    .unwrap();
+    let after = layout(&env);
+    assert!((after.riser * after.risers as f64 - 10.0).abs() < 1e-9);
+    assert!(after.risers > before.risers && after.riser <= after.stair.max_riser + 1e-9);
+}

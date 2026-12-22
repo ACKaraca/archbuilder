@@ -903,6 +903,7 @@ ab-family-category-furniture = Mobilya
 ab-family-category-casework = Dolap işi
 ab-family-category-generic = Genel model
 ab-warnings-kind-annotation = Ek açıklamalar
+ab-warnings-kind-sheet = Paftalar
 ab-tab-annotate = Açıklama
 ab-group-dimension = Ölçü
 ab-group-text = Metin ve etiketler
@@ -1568,6 +1569,8 @@ cmd-prompt-param =
         [segments] Parçaları girin.
         [set] Kümeyi girin.
         [sheet] Paftayı girin.
+        [sheets] Paftaları girin.
+        [with] Birlikte işlenecek öğeyi girin.
         [side] Tarafı girin.
         [slope] Eğimi girin.
         [source] Kaynağı girin.
@@ -1614,6 +1617,24 @@ ab-tool-door-legend = Kapı lejandı
 ab-tool-door-legend-hint = Kullanılan kapı tiplerinin tablosunu yerleştirir
 ab-tool-window-legend = Pencere lejandı
 ab-tool-window-legend-hint = Kullanılan pencere tiplerinin tablosunu yerleştirir
+ab-kind-connection = Birleşim
+ab-group-connections = Birleşimler
+ab-prop-struct-at-end = Uç
+ab-prop-struct-bolt-diameter = Bulon çapı
+ab-prop-struct-rows = Bulon sırası
+ab-prop-struct-columns = Bulon sütunu
+ab-prop-struct-base-plate = Taban levhası
+ab-prop-struct-end-plate = Alın levhası
+ab-prop-struct-fin-plate = Gövde levhası
+ab-prop-struct-start = Başlangıç
+ab-prop-struct-end = Bitiş
+ab-prop-struct-host = Taşıyıcı eleman
+ab-tool-base-plate = Taban levhası
+ab-tool-base-plate-hint = Çelik kolonların altına taban levhası koy
+ab-tool-end-plate = Alın levhası
+ab-tool-end-plate-hint = Çelik kirişlere alın levhası koy
+ab-tool-fin-plate = Gövde levhası
+ab-tool-fin-plate-hint = Çelik kirişlere gövde levhası koy
 ab-graphics-cat-duct = Hava kanalları
 ab-graphics-cat-pipe = Borular
 ab-graphics-cat-electrical = Elektrik
@@ -1621,12 +1642,33 @@ ab-graphics-cat-column = Kolonlar
 ab-graphics-cat-framing = Kirişler ve çerçeve
 ab-graphics-cat-foundation = Temeller
 ab-graphics-cat-rebar = Donatı
+ab-schedules-add = Yeni çizelge
+ab-schedules-new-materials = Malzeme metrajı
+ab-schedules-new-floors = Döşeme çizelgesi
+ab-schedules-new-roofs = Çatı çizelgesi
+ab-schedules-new-ceilings = Tavan çizelgesi
+ab-schedules-new-stairs = Merdiven çizelgesi
+ab-schedules-new-ramps = Rampa çizelgesi
+ab-schedules-new-railings = Korkuluk çizelgesi
+ab-schedules-new-components = Bileşen çizelgesi
+ab-schedules-new-foundations = Temel çizelgesi
+ab-schedules-new-runs = Kanal ve boru çizelgesi
+ab-schedule-col-material = Malzeme
+ab-schedule-col-class = Sınıf
+ab-schedule-col-cost = Maliyet
+ab-schedule-col-carbon = Karbon (kg CO2e)
+ab-xlsx-title = Çizelgeyi dışa aktar
+ab-xlsx-filter = Elektronik tablo
+ab-schedules-save-xlsx = XLSX olarak kaydet
 ab-graphics-element-halftone = Seçimi soluk göster
 ab-graphics-element-color = Seçimi kırmızı göster
 ab-graphics-element-clear = Öğe grafiklerini temizle
 ab-components-title = Bileşenler
 ab-components-search = Ara
 ab-components-none = Eşleşen yok.
+ab-svg-title = Paftayı SVG olarak dışa aktar
+ab-svg-filter = SVG çizimi
+ab-sheet-export-svg = SVG olarak yaz
 ab-tool-mass = Kütle
 ab-tool-mass-hint = Konsept kütle çiz; yüksekliğini Özellikler'den ayarla
 ab-tool-mass-build = Kütleden oluştur

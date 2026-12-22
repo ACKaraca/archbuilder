@@ -299,6 +299,13 @@ fn family_dialog() -> PathDialog {
     }
 }
 
+const SVG_TITLE: Message = Message {
+    message_id: "ab-svg-title",
+};
+const SVG_FILTER: Message = Message {
+    message_id: "ab-svg-filter",
+};
+
 const PUBLISH_PDF_TITLE: Message = Message {
     message_id: "ab-publish-pdf-title",
 };
@@ -363,6 +370,13 @@ fn export_mesh_dialog() -> PathDialog {
         default_name: Some("{document}.obj".into()),
     }
 }
+
+const XLSX_TITLE: Message = Message {
+    message_id: "ab-xlsx-title",
+};
+const XLSX_FILTER: Message = Message {
+    message_id: "ab-xlsx-filter",
+};
 
 /// The dialog of the shortcut file commands: a JSON file.
 fn shortcuts_dialog(mode: PathMode, title: &str) -> PathDialog {
@@ -494,6 +508,18 @@ pub fn product(clock: Arc<dyn Clock>, owner: LockOwner) -> Result<Product> {
     builder.path_dialog(archbuilder_io::command::EXPORT_MESH, export_mesh_dialog());
     builder.path_dialog(archbuilder_io::publish::PUBLISH_PDF, publish_pdf_dialog());
     builder.path_dialog(
+        archbuilder_io::publish::EXPORT_SVG,
+        PathDialog {
+            mode: PathMode::Save,
+            title: SVG_TITLE.message_id.into(),
+            filters: vec![PathFilter {
+                message_id: SVG_FILTER.message_id.into(),
+                extensions: vec!["svg".into()],
+            }],
+            default_name: Some("{document}.svg".into()),
+        },
+    );
+    builder.path_dialog(
         archbuilder_io::publish_dxf::PUBLISH_DXF,
         publish_dxf_dialog(),
     );
@@ -505,6 +531,19 @@ pub fn product(clock: Arc<dyn Clock>, owner: LockOwner) -> Result<Product> {
     builder.path_dialog(
         archbuilder_io::command::IMPORT_SHORTCUTS,
         shortcuts_dialog(PathMode::Open, SHORTCUTS_IMPORT_TITLE.message_id),
+    );
+    // The workbook of a schedule is saved where the person says.
+    builder.path_dialog(
+        archbuilder_io::xlsx::SCHEDULE_EXPORT_XLSX,
+        PathDialog {
+            mode: PathMode::Save,
+            title: XLSX_TITLE.message_id.into(),
+            filters: vec![PathFilter {
+                message_id: XLSX_FILTER.message_id.into(),
+                extensions: vec!["xlsx".into()],
+            }],
+            default_name: Some("schedule.xlsx".into()),
+        },
     );
     // A template and the document standards come from are chosen in an open dialog.
     builder.path_dialog(

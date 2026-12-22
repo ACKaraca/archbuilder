@@ -58,6 +58,9 @@ pub const LOAD_COMBINATION: &str = "archbuilder.load_combination";
 /// A load on a column, beam or floor.
 pub const LOAD: &str = "archbuilder.load";
 
+/// A bolted steel connection.
+pub const CONNECTION: &str = "archbuilder.connection";
+
 /// The type key of the plan view of a storey.
 pub const PLAN_VIEW: &str = "archbuilder.plan_view";
 
@@ -320,8 +323,9 @@ pub const MASS: &str = "archbuilder.mass";
 
 /// The building elements: what is selected, copied, hidden, moved and deleted as an object of a
 /// storey (doors and windows through their wall). One list, so a new kind is added once.
-pub const ELEMENTS: [&str; 38] = [
+pub const ELEMENTS: [&str; 39] = [
     MASS,
+    CONNECTION,
     REBAR,
     BEAM_SYSTEM,
     TRUSS,
@@ -363,7 +367,8 @@ pub const ELEMENTS: [&str; 38] = [
 
 /// The physical elements: the elements that carry project parameter values in their
 /// `parameters` field (every element but grids and reference planes).
-pub const PARAMETER_HOSTS: [&str; 31] = [
+pub const PARAMETER_HOSTS: [&str; 32] = [
+    CONNECTION,
     REBAR,
     BEAM_SYSTEM,
     TRUSS,
@@ -407,8 +412,9 @@ pub fn is_datum(key: &str) -> bool {
 }
 
 /// The elements a storey owns directly.
-pub const STOREY_ELEMENTS: [&str; 23] = [
+pub const STOREY_ELEMENTS: [&str; 24] = [
     MASS,
+    CONNECTION,
     REBAR,
     BEAM_SYSTEM,
     TRUSS,
@@ -449,8 +455,9 @@ pub fn is_storey_element(key: &str) -> bool {
 }
 
 /// Every type key of the model, from the root down.
-pub const KEYS: [&str; 85] = [
+pub const KEYS: [&str; 86] = [
     MASS,
+    CONNECTION,
     LOAD_CASE,
     LOAD_COMBINATION,
     LOAD,
@@ -1481,6 +1488,32 @@ pub mod load {
     pub const FZ: usize = 6;
     /// The field `position`.
     pub const POSITION: usize = 7;
+}
+
+/// Field positions of `archbuilder.connection`.
+pub mod connection {
+    /// The field `name`.
+    pub const NAME: usize = 0;
+    /// The field `host`.
+    pub const HOST: usize = 1;
+    /// The field `kind`.
+    pub const KIND: usize = 2;
+    /// The field `end`.
+    pub const END: usize = 3;
+    /// The field `thickness`.
+    pub const THICKNESS: usize = 4;
+    /// The field `width`.
+    pub const WIDTH: usize = 5;
+    /// The field `height`.
+    pub const HEIGHT: usize = 6;
+    /// The field `bolt`.
+    pub const BOLT: usize = 7;
+    /// The field `rows`.
+    pub const ROWS: usize = 8;
+    /// The field `columns`.
+    pub const COLUMNS: usize = 9;
+    /// The field `pinned`.
+    pub const PINNED: usize = 10;
 }
 
 /// Field positions of `archbuilder.sheet`.
@@ -2558,6 +2591,7 @@ pub fn register(registry: &mut TypeRegistry) -> Result<()> {
         (BEAM_SYSTEM, crate::framing::beam_system_fields()),
         (TRUSS, crate::framing::truss_fields()),
         (REBAR, crate::rebar::fields()),
+        (CONNECTION, crate::connection::fields()),
         (LOAD_CASE, crate::analytical::case_fields()),
         (LOAD_COMBINATION, crate::analytical::combination_fields()),
         (LOAD, crate::analytical::load_fields()),
@@ -4781,6 +4815,7 @@ pub fn pinned_slot(key: &str) -> Option<usize> {
         TRUSS => truss::PINNED,
         REBAR => rebar::PINNED,
         MASS => mass::PINNED,
+        CONNECTION => connection::PINNED,
         SEPARATION => separation::PINNED,
         TERRAIN => terrain::PINNED,
         PAD => pad::PINNED,

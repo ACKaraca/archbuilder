@@ -1830,8 +1830,10 @@ pub fn export_ifc(snapshot: &Snapshot, options: &ExportOptions) -> Result<Export
         &foreign_ids,
     );
     report.items.extend(hooks.take_losses());
+    // The way back of our own files (see `import::own`).
+    let bytes = crate::import::own::append(written.bytes, snapshot, &options.limits)?;
     Ok(Export {
-        bytes: written.bytes,
+        bytes,
         elements: mapper.exported,
         report,
         valid: checked.valid,

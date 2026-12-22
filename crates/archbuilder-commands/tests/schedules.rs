@@ -439,3 +439,56 @@ fn csv_areas_are_rounded_and_carry_their_unit() {
         "{csv:?}"
     );
 }
+
+#[test]
+fn every_category_makes_a_table() {
+    let env = Env::new();
+    env.house();
+    for category in archbuilder_model::schedule::Category::ALL {
+        env.run(
+            "archbuilder.schedule.create",
+            json!({"name": category.name(), "category": category.name()}),
+        )
+        .unwrap_or_else(|e| panic!("{}: {e}", category.name()));
+        env.table(category.name());
+    }
+}
+
+#[test]
+fn the_material_takeoff_adds_up_to_the_wall_volumes() {
+    use archbuilder_model::schedule::{self, takeoff};
+    let env = Env::new();
+    env.house();
+    let snapshot = env.document.snapshot();
+    use archbuilder_model::types::{CEILING, FLOOR, WALL};
+    let walls: f64 = [WALL, FLOOR, CEILING]
+        .iter()
+        .flat_map(|k| archbuilder_model::spatial::objects(&snapshot, k))
+        .filter_map(|w| archbuilder_model::quantity::of(&snapshot, &w)?.net_volume)
+        .sum();
+    let rows = takeoff(&snapshot);
+    let layers: f64 = rows.iter().map(|r| r.volume).sum();
+    assert!(
+        walls > 1.0 && (layers - walls).abs() < 1e-6,
+        "{layers} {walls}"
+    );
+    env.run(
+        "archbuilder.schedule.create",
+        json!({"name": "Takeoff", "category": "materials"}),
+    )
+    .unwrap();
+    let definition = schedule::all(&snapshot_of(&env)).remove(0);
+    let table = schedule::table(&snapshot_of(&env), &definition).unwrap();
+    assert_eq!(table.rows.len(), rows.len());
+    assert_eq!(table.rows[0].elements, rows[0].elements);
+    let volume = table
+        .columns
+        .iter()
+        .position(|c| c.key == "volume")
+        .unwrap();
+    assert!((table.total.sums[volume].unwrap() - walls).abs() < 1e-6);
+}
+
+fn snapshot_of(env: &Env) -> arc_doc::Snapshot {
+    env.document.snapshot()
+}

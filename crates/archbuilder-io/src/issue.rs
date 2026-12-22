@@ -311,7 +311,7 @@ fn from_ids(ctx: &mut Context<'_>, p: BcfFile) -> Result<Issued> {
     Ok(Issued { issues: made })
 }
 
-fn escape(text: &str) -> String {
+pub(crate) fn escape(text: &str) -> String {
     text.chars()
         .filter(|c| !c.is_control() || matches!(c, '\n' | '\t'))
         .map(|c| match c {
