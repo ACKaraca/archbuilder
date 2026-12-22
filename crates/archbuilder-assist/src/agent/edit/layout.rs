@@ -1,6 +1,6 @@
 //! The rooms of a storey with what is on each of their sides, read from the walls.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use arc_base::ObjectId;
 use arc_doc::Snapshot;
@@ -12,6 +12,7 @@ use schemars::JsonSchema;
 use serde::Deserialize;
 
 use super::uses;
+use crate::outside;
 use crate::plan::Use;
 
 /// A point or a vector in meters.
@@ -288,9 +289,22 @@ pub(super) struct Layout {
 
 impl Layout {
     pub(super) fn read(snapshot: &Snapshot, storey: ObjectId) -> Self {
+        // A garage or a garden wall is not of the house: to its rooms it is outside.
+        Self::without(snapshot, storey, &outside::parts(snapshot))
+    }
+
+    /// The storey as if the walls and rooms in `beside` were not there.
+    pub(super) fn without(
+        snapshot: &Snapshot,
+        storey: ObjectId,
+        beside: &BTreeSet<ObjectId>,
+    ) -> Self {
         let mut walls = BTreeMap::new();
         let mut hosted = Vec::new();
         for object in spatial::walls(snapshot, storey) {
+            if beside.contains(&object.id) {
+                continue;
+            }
             let Some(wall) = Wall::of(snapshot, &object) else {
                 continue;
             };
@@ -312,7 +326,8 @@ impl Layout {
             let name = types::text(&object.values, 0).unwrap_or_default();
             walls.insert(object.id, (name.to_owned(), wall));
         }
-        let bounds = separation::room_bounds(snapshot, storey);
+        let mut bounds = separation::room_bounds(snapshot, storey);
+        bounds.retain(|(id, _)| !beside.contains(id));
         let found = floor::regions(&bounds).unwrap_or_default();
         let by_id: BTreeMap<ObjectId, Wall> = bounds.iter().copied().collect();
         let mut regions: Vec<Region> = found
@@ -351,6 +366,9 @@ impl Layout {
             })
             .collect();
         for entry in room::of_storey(snapshot, storey) {
+            if beside.contains(&entry.id) {
+                continue;
+            }
             let Some(at) = floor::smallest_around(&found, entry.room.point) else {
                 continue;
             };

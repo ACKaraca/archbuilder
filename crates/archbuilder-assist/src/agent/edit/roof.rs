@@ -18,6 +18,7 @@ use crate::agent::tools::{Toolbox, read, tool};
 use crate::catalog::Catalog;
 use crate::emit::{falls, halves};
 use crate::geom::{Mm, Rect, meters, mm};
+use crate::outside;
 use crate::plan;
 use crate::provider::Tool;
 
@@ -99,8 +100,10 @@ pub(super) fn footprints(toolbox: &Toolbox<'_>, storey: ObjectId) -> Vec<Vec<P>>
     let snapshot = toolbox.workspace.snapshot();
     let layout = toolbox.layout(storey);
     let walls = spatial::walls(&snapshot, storey);
+    let beside = outside::parts(&snapshot);
     let loops = walls
         .iter()
+        .filter(|w| !beside.contains(&w.id))
         .flat_map(|w| cleanup::wall_outline(&snapshot, w))
         .chain(layout.regions.iter().map(|r| r.polygon.clone()));
     let polys: Vec<layered::Poly> = loops

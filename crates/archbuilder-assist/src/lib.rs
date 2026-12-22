@@ -26,6 +26,7 @@ pub mod furniture;
 pub mod geom;
 pub mod house;
 pub mod names;
+pub mod outside;
 pub mod pair;
 pub mod plan;
 pub mod program;

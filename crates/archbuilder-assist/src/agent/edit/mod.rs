@@ -26,6 +26,7 @@ mod grow;
 mod layout;
 mod openings;
 mod orphans;
+mod outbuilding;
 mod outline;
 mod plan;
 mod roof;
@@ -52,6 +53,7 @@ pub(super) fn tools() -> Vec<Tool> {
         storeys::tools(),
         roof::tools(),
         balcony::tools(),
+        outbuilding::tools(),
         stairs::tools(),
         outline::tools(),
         furnish::tools(),
@@ -169,6 +171,8 @@ impl Toolbox<'_> {
             "replace_roof" => self.replace_roof(input),
             "add_balcony" => self.add_balcony(input),
             "change_balcony" => self.change_balcony(input),
+            "add_outbuilding" => self.add_outbuilding(input),
+            "change_outbuilding" => self.change_outbuilding(input),
             "edit_stairs" => self.edit_stairs(input),
             "extend_building" => self.extend_building(input),
             "furnish_rooms" => self.furnish_rooms(input),

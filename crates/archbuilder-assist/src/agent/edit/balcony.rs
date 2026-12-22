@@ -405,7 +405,7 @@ impl Toolbox<'_> {
     }
 
     /// A door in the stretch a balcony lies on; the window there gives way.
-    fn balcony_door(
+    pub(super) fn balcony_door(
         &mut self,
         storey: ObjectId,
         edge: &Edge,

@@ -11,7 +11,7 @@ use archbuilder_model::{spatial, types};
 use serde_json::{Value, json};
 
 use super::ids;
-use super::layout::{P, inside, length, plus, sub, unit};
+use super::layout::{Layout, P, inside, length, plus, sub, unit};
 use crate::agent::tools::Toolbox;
 
 /// The anchor as a parameter; none for one on the outline of an element in a section or elevation.
@@ -117,7 +117,7 @@ impl Toolbox<'_> {
             ) else {
                 continue;
             };
-            let layout = self.layout(storey);
+            let layout = Layout::without(&now, storey, &BTreeSet::new());
             let mut taken: Vec<P> = tags
                 .iter()
                 .filter_map(|(_, a)| {

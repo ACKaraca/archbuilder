@@ -442,8 +442,8 @@ impl PlanSource<'_> {
         out
     }
 
-    /// What a site plan draws, from above: the site, the roofs, and what stands on the lowest
-    /// storey of each building. A building without a roof shows its walls.
+    /// What a site plan draws, from above: the site, the roofs, the walls under no roof, and what
+    /// stands on the lowest storey of each building.
     fn site_ids(&self) -> Vec<ObjectId> {
         let s = self.snapshot;
         if self.pass == Pass::Notes {
@@ -468,9 +468,25 @@ impl PlanSource<'_> {
             }
             if self.pass != Pass::Floors {
                 let roofs: Vec<_> = of(ROOF).collect();
-                if roofs.is_empty() {
-                    out.extend(of(WALL));
-                }
+                let covers: Vec<_> = roofs
+                    .iter()
+                    .filter_map(|r| {
+                        crate::roof::Roof::from_values(&spatial::get(s, *r)?.values)?
+                            .footprint_in(s)
+                    })
+                    .map(|points| crate::floor::Boundary {
+                        loops: vec![points],
+                        ..Default::default()
+                    })
+                    .collect();
+                out.extend(of(WALL).filter(|id| {
+                    let wall = spatial::get(s, *id).and_then(|o| crate::wall::Wall::of(s, &o));
+                    wall.is_some_and(|w| {
+                        let middle = w.point_at(w.length() / 2.0);
+                        // The walls of a pool lie in the ground.
+                        w.base_offset + w.height > 0.0 && !covers.iter().any(|c| c.contains(middle))
+                    })
+                }));
                 out.extend(roofs);
             }
         }
