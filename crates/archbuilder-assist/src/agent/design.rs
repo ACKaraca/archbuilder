@@ -19,6 +19,8 @@ pub struct Design {
     pub brief: FullBrief,
     /// The figures.
     pub metrics: Metrics,
+    /// The rooms by name, how many of each, and from what to what area in m².
+    pub rooms: Vec<String>,
     /// What the checks of the plan found.
     pub findings: Vec<Finding>,
     /// Whether the document has a building, so that the new one stands beside it.
@@ -66,6 +68,7 @@ pub(super) fn design(
             .map(|(value, ..)| value)
     })?;
     Ok(Design {
+        rooms: crate::check::rooms(&plan),
         brief: plan.brief,
         metrics: plan.metrics,
         findings: plan.findings,

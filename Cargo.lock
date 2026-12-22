@@ -380,6 +380,7 @@ dependencies = [
  "arc-command",
  "arc-doc",
  "arc-draft",
+ "arc-geom",
  "arc-view",
  "archbuilder-model",
  "fluent-bundle",

@@ -437,7 +437,7 @@ pub fn pieces(storey: &StoreyPlan) -> Vec<Piece> {
             if dining {
                 let _ = [2, 1].iter().any(|n| room.center(&Group::table(*n), 400));
             } else if !(cell.name.starts_with("Fitness")
-                || small && matches!(cell.use_, Use::Bedroom | Use::GuestRoom))
+                || small && matches!(cell.use_, Use::Bedroom | Use::GuestRoom | Use::Shop))
             {
                 let shared = ["Room", "Oda"].contains(&&*cell.name);
                 furnish(&mut room, cell.use_, shared);
@@ -671,6 +671,13 @@ fn furnish(room: &mut Room, use_: Use, shared: bool) {
                 room.wall(&shelf, &all, false);
             }
             room.grid(&Group::table(1), [900, 900], 6);
+        }
+        // Shelves along the walls, and the counter.
+        Use::Shop => {
+            for _ in 0..4 {
+                room.wall(&shelf, &inner, false);
+            }
+            room.wall(&Group::desk(), &inner, false);
         }
         Use::MultiPurpose => room.grid(&Group::table(2), [900, 900], 16),
         Use::Waiting => {

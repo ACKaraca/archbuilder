@@ -28,7 +28,7 @@ use serde_json::{Value, json};
 const MAX_FILE: u64 = 1 << 20;
 
 /// The help line of the subcommand.
-pub const USAGE: &str = "  generate <file.archb> [--type house|apartment|estate|office|school|clinic|public|hotel|dormitory] [--shape automatic|bar|l|u|courtyard|t] [--storeys N] [--area M2] [--units N] [--buildings N] [--bedrooms N] [--rooms N] [--occupants N] [--rules default|tr|<file.toml>] [--brief <file.json>] [--text <sentence>] [--language en|tr] [--seed N] [--options N] [--pdf <out.pdf>] [--ifc <out.ifc>] [--parts site,structure,services,drawings|none] [--dry-run] [--force] [--read-root <dir>]... [--write-root <dir>]...   design a building and write it as a document; every option may be left out";
+pub const USAGE: &str = "  generate <file.archb> [--type house|apartment|estate|office|school|clinic|public|hotel|dormitory] [--shape automatic|bar|l|u|courtyard|t] [--storeys N] [--area M2] [--units N] [--shops N] [--buildings N] [--bedrooms N] [--rooms N] [--occupants N] [--rules default|tr|<file.toml>] [--brief <file.json>] [--text <sentence>] [--language en|tr] [--seed N] [--options N] [--pdf <out.pdf>] [--ifc <out.ifc>] [--parts site,structure,services,drawings|none] [--dry-run] [--force] [--read-root <dir>]... [--write-root <dir>]...   design a building and write it as a document; every option may be left out";
 
 #[derive(Default)]
 struct Args {
@@ -150,6 +150,7 @@ fn option(parsed: &mut Args, name: &str, value: &str) -> Result<()> {
         "--storeys" => brief.storeys = Some(number(name, value)?),
         "--area" => brief.gross_area = Some(number(name, value)?),
         "--units" => brief.units = Some(number(name, value)?),
+        "--shops" => brief.shop_count = Some(number(name, value)?),
         "--buildings" => brief.buildings = Some(number(name, value)?),
         "--bedrooms" => brief.bedrooms = Some(number(name, value)?),
         "--rooms" => brief.main_rooms = Some(number(name, value)?),
