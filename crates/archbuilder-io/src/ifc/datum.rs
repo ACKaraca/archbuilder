@@ -129,7 +129,9 @@ impl Mapper<'_> {
         let mut arcs: Vec<GridAxis> = Vec::new();
         let mut kept = Vec::new();
         for object in archbuilder_model::spatial::objects(self.snapshot, GRID) {
-            if object.header.owner != Some(building) {
+            // shortcut: the grids of every building are written on the lowest storey; give each
+            // building its own when the writer takes several buildings.
+            if object.header.owner.is_none() {
                 self.lose(reasons::NOT_EXPORTED, "IFCGRID", &object);
                 continue;
             }
