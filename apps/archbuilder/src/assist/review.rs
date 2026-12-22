@@ -322,7 +322,7 @@ impl Review {
     /// keeps the rest of the window closed until they are all done: what a person changed in
     /// between would be a part of the same undo step.
     pub fn advance(&mut self, ui: &Ui, cx: &mut PanelContext<'_>, tab: TabId) -> Option<Verdict> {
-        const FRAME: Duration = Duration::from_millis(40);
+        const FRAME: Duration = Duration::from_millis(100);
         let (applying, cancel) = self.applying.as_mut()?;
         let localize = cx.localize;
         let (done, all) = applying.progress();
