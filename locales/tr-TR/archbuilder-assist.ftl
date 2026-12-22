@@ -340,7 +340,6 @@ ab-assist-did-stair-gone = { $a } bütün katlardan kaldırıldı.
 ab-assist-also-stiff = cepheyle birlikte kayamayan boru ya da kanal: { $a }
 ab-assist-also-balcony-doors = pencereye dönüşen balkon kapısı: { $a }
 ab-assist-also-no-stair-left = üst katlara çıkan merdiven kalmadı
-ab-assist-also-its-place = yeri artık { $a }
 ab-assist-why-no-place-for-stair = { $a } × { $b } m boyutunda, { $c } katın hepsinde boş bir yer yok: { $d }. Başka bir mahal ya da cephe söyleyin veya önce bir mahalli büyütün
 ab-assist-why-no-place-but-slides = { $a } × { $b } m boyutunda, { $c } katın hepsinde boş bir yer yok: { $d }. Biraz kaydırılabilir: { $e }
 ab-assist-why-no-place-but-rooms = istenen yerde boşluk yok: { $a }. Gidebileceği yerler: { $b }

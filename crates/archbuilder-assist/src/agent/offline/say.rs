@@ -103,12 +103,13 @@ const SAID: &[Said] = said! {
     "the wall between {} and {} moved {} m" => M { message_id: "ab-assist-did-wall-between" },
     "the {} side moved {} m {}" => M { message_id: "ab-assist-did-side" },
     "{} moved in its whole length, because {} m is too little for a step in it" => M { message_id: "ab-assist-also-whole-length" },
+    "{} moved {} m {} in all storeys" => M { message_id: "ab-assist-did-stair-shifted" },
     "{} moved {} m {}" => M { message_id: "ab-assist-did-wall-moved" },
     "{} is now at another place between the same rooms" => M { message_id: "ab-assist-also-door-moved" },
     "{} is only {} m wide now" => M { message_id: "ab-assist-also-narrower" },
     "{} moved {} m" => M { message_id: "ab-assist-also-moved" },
-    "{} is divided; the new room {} is on the {} side{}" => M { message_id: "ab-assist-did-divided" },
     "{} is divided; the new room {} is on the {} side" => M { message_id: "ab-assist-did-divided-plain" },
+    "{} is divided; the new room {} is on the {} side{}" => M { message_id: "ab-assist-did-divided" },
     "{} is now part of {}; {} m of wall were taken away" => M { message_id: "ab-assist-did-merged" },
     "{} is now {}: an entrance on the {} side, {} shop windows and a toilet" => M { message_id: "ab-assist-did-shop" },
     "{} is not on the street side, {}" => M { message_id: "ab-assist-also-not-at-street" },
@@ -123,13 +124,13 @@ const SAID: &[Said] = said! {
     "{} is new, in {}" => M { message_id: "ab-assist-did-stair-new-open" },
     "{} stands behind walls beside {} now" => M { message_id: "ab-assist-did-stair-moved-walled" },
     "{} stands in {} now" => M { message_id: "ab-assist-did-stair-moved-open" },
-    "{} moved {} m {} in all storeys" => M { message_id: "ab-assist-did-stair-shifted" },
     "{} is gone from all storeys" => M { message_id: "ab-assist-did-stair-gone" },
     "{} pipes or ducts could not follow the facade" => M { message_id: "ab-assist-also-stiff" },
     "{} doors to a balcony became windows" => M { message_id: "ab-assist-also-balcony-doors" },
     "no stair leads to the upper storeys now" => M { message_id: "ab-assist-also-no-stair-left" },
     "a wall or a door of {} is now in the way of {}" => M { message_id: "ab-assist-also-in-the-way" },
-    "its place is now {}" => M { message_id: "ab-assist-also-its-place" },
+    "the {} side is now {} m from the boundary of the plot, and the roof reaches {} m over it; {} m are usual there at least" => M { message_id: "ab-assist-also-roof-over-boundary" },
+    "the {} side is now {} m from the boundary of the plot; {} m are usual there at least" => M { message_id: "ab-assist-also-near-boundary" },
     "the house keeps its one kitchen and living room: {} is now {}, and {} is now {}" => M { message_id: "ab-assist-also-one-kitchen" },
     "{} is now {}" => M { message_id: "ab-assist-did-renamed" },
     "{} joins {} and {}" => M { message_id: "ab-assist-did-joined" },
@@ -160,8 +161,6 @@ const SAID: &[Said] = said! {
     "outer doors of the copied ground floor became windows, because there is no ground in front of them" => M { message_id: "ab-assist-also-doors-to-windows" },
     "the new plans have no dimensions, tags or sheets yet: `complete_project` with `drawings` makes them" => M { message_id: "ab-assist-also-new-plans" },
     "the stair goes on up to {}: it starts on {} in {} and ends in {}" => M { message_id: "ab-assist-also-way-up" },
-    "the {} side is now {} m from the boundary of the plot; {} m are usual there at least" => M { message_id: "ab-assist-also-near-boundary" },
-    "the {} side is now {} m from the boundary of the plot, and the roof reaches {} m over it; {} m are usual there at least" => M { message_id: "ab-assist-also-roof-over-boundary" },
     "{} trees and shrubs were in the way and are gone" => M { message_id: "ab-assist-also-plants-gone" },
     "{} stands at the place of the parking space, and the car goes into it" => M { message_id: "ab-assist-also-parking-taken" },
     "{} is in the way: {} m are free up to it" => M { message_id: "ab-assist-why-free-up-to" },
@@ -267,6 +266,7 @@ const SAID: &[Said] = said! {
     "its wall is {} m high; {} m of sill and height do not fit" => M { message_id: "ab-assist-why-wall-too-low" },
     "its wall is {} m high" => M { message_id: "ab-assist-why-wall-height" },
     "there is room for {} m of width between the walls and openings beside it" => M { message_id: "ab-assist-why-room-for-width" },
+    "a curved wall cannot be moved sideways" => M { message_id: "ab-assist-why-curved-wall" },
     "a {} cannot be {}" => M { message_id: "ab-assist-why-operation" },
     "its type comes from a family; give it another type" => M { message_id: "ab-assist-why-family" },
     "it has no outer wall there" => M { message_id: "ab-assist-why-no-outer-wall" },
@@ -314,7 +314,6 @@ const SAID: &[Said] = said! {
     "the wall is gone" => M { message_id: "ab-assist-why-model-gap" },
     "a wall is gone" => M { message_id: "ab-assist-why-model-gap" },
     "the wall cannot be read" => M { message_id: "ab-assist-why-model-gap" },
-    "a curved wall cannot be moved sideways" => M { message_id: "ab-assist-why-curved-wall" },
     "there is no straight wall" => M { message_id: "ab-assist-why-no-straight-wall" },
     "a side of the room there is no straight wall" => M { message_id: "ab-assist-why-no-straight-wall" },
     // Single words of those texts.
@@ -496,6 +495,19 @@ fn of_command(text: &str, turkish: bool) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn no_text_is_taken_for_a_shorter_one_before_it() {
+        let wrong: Vec<(&str, &str)> = SAID
+            .iter()
+            .filter_map(|said| {
+                let text = said.tool.replace("{}", "Hol");
+                let first = SAID.iter().find(|s| holes(&text, s.tool).is_some())?;
+                (first.tool != said.tool).then_some((said.tool, first.tool))
+            })
+            .collect();
+        assert!(wrong.is_empty(), "{wrong:#?}");
+    }
 
     #[test]
     fn reasons_of_the_tools_are_told_in_turkish() {

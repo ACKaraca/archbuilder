@@ -1971,3 +1971,21 @@ fn small_talk_is_no_part_that_was_not_understood() {
         assert!(done.assumptions.is_empty(), "{:?}", done.assumptions);
     }
 }
+
+#[test]
+fn rooms_of_a_clinic_are_named_as_people_say_them() {
+    let clinic = Box::leak(Box::new(generated("iki katlı sağlık ocağı", "tr")));
+    let done = Talk::new(clinic)
+        .say("Zemin kattaki bekleme salonuna bir pencere daha ekle")
+        .unwrap();
+    assert!(done.proposal.is_some(), "{}", done.answer);
+    // The second part counts on.
+    let done = Talk::new(clinic)
+        .say("Muayene odası 1'i ikiye böl")
+        .unwrap();
+    let new = done.answer.split("yeni mahal ").nth(1).unwrap_or_default();
+    assert!(new.starts_with("Muayene odası "), "{}", done.answer);
+    assert!(!new.starts_with("Muayene odası 1 "), "{}", done.answer);
+    let done = Talk::new(clinic).say("Binayı doğuya 3 metre uzat").unwrap();
+    assert!(!done.answer.contains(" the "), "{}", done.answer);
+}
