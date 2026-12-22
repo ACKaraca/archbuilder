@@ -276,5 +276,6 @@ is sent.
   foundations or runs stand, each arrangement of them gets a plan of its own (S, M and E sheets, equal storeys
   drawn once) and circuits a panel schedule. What a plan leaves out follows the view's
   `discipline` setting by rule, so what is added later is left out or drawn too;
-  there is no reflected ceiling plan. Schedules are laid out by `archbuilder.schedule.place_all`,
+  there is no reflected ceiling plan. How services look (symbols, wiring, system lines, sizes) is
+  drawn by the model's plan view, so hand-drawn projects get the same. Schedules are laid out by `archbuilder.schedule.place_all`,
   on as many sheets as they need.

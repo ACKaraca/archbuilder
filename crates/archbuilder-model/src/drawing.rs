@@ -152,7 +152,11 @@ pub fn view_drawing(
                 source_revision: built.source_revision,
                 scale: built.scale,
                 primitives,
-                texts: grids.texts,
+                texts: grids
+                    .texts
+                    .into_iter()
+                    .chain(plan::service_labels(snapshot, view).iter().cloned())
+                    .collect(),
             })
         }
         Some(MODEL_VIEW) => {
