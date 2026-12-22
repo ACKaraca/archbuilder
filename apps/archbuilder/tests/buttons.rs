@@ -300,6 +300,22 @@ fn the_round_dimension_buttons_ask_for_walls_and_find_and_replace_takes_two_line
 }
 
 #[test]
+fn the_curved_wall_button_asks_for_a_third_point_and_draws_an_arc() {
+    let mut ui = Ui::new("curved-wall-button");
+    ui.line(archbuilder_commands::wall::WALL_CREATE_ARC);
+    ui.line("0,0");
+    ui.line("4,0");
+    assert!(ui.prompt().contains("point on the arc"), "{}", ui.prompt());
+    ui.line("2,1");
+    let tab = ui.app.active().unwrap();
+    let snapshot = ui.app.tab(tab).unwrap().document().snapshot();
+    let walls = spatial::objects(&snapshot, archbuilder_model::types::WALL);
+    assert_eq!(walls.len(), 1, "{}", ui.labels());
+    let wall = archbuilder_model::wall::Wall::from_values(&walls[0].values).unwrap();
+    assert!(wall.bulge.abs() > 0.1, "{}", wall.bulge);
+}
+
+#[test]
 fn a_clicked_schedule_cell_is_a_text_field_that_keeps_ctrl_a_and_the_typing() {
     use common::{center, click_at};
     use egui::accesskit;

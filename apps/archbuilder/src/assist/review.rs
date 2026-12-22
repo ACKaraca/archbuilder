@@ -689,10 +689,11 @@ fn floors(snapshot: &Snapshot, proposal: &Proposal) -> Vec<Floor> {
             let mut name = named(&storey);
             if several && let Some(building) = storey.header.owner {
                 let building = spatial::get(snapshot, building);
-                name = format!(
-                    "{} · {name}",
-                    building.as_deref().map_or_else(String::new, named)
-                );
+                let building = building.as_deref().map_or_else(String::new, named);
+                // The storeys of an added building carry its name already.
+                if !name.starts_with(&building) {
+                    name = format!("{building} · {name}");
+                }
             }
             let floor = Floor {
                 name,

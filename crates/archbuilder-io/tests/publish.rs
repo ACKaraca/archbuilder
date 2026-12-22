@@ -860,7 +860,7 @@ fn a_schedule_is_written_as_a_workbook() {
         .unwrap();
     let sheet = String::from_utf8(archive.read_entry(at).unwrap()).unwrap();
     assert!(
-        sheet.contains(">width (m)<") && sheet.contains("<v>0.9</v>"),
+        sheet.contains(">Width (m)<") && sheet.contains("<v>0.9</v>"),
         "{sheet}"
     );
     std::fs::remove_dir_all(&folder).unwrap();

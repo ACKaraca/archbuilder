@@ -2057,6 +2057,7 @@ impl Interaction for WallInteraction {
                     || REPEATED.contains(&text.trim())
                     || DETAILS.contains(&text.trim())
                     || text.trim() == archbuilder_commands::curtain::CURTAIN_WALL
+                    || text.trim() == archbuilder_commands::wall::WALL_CREATE_ARC
                     || text.trim() == STATISTICS
                     || text.trim() == archbuilder_commands::run::SYSTEM_CHECK
                     || text.trim() == archbuilder_commands::circuit::CIRCUIT_CREATE

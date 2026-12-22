@@ -149,6 +149,9 @@ pub struct CreateWall {
     /// A prompt aid: the point the keyword `close` ends the wall at. The command ignores it.
     #[serde(default)]
     pub close_to: Option<[f64; 2]>,
+    /// A prompt aid: whether the prompts ask for a point on the arc. The command ignores it.
+    #[serde(default)]
+    pub arc: Option<bool>,
     /// The bulge of the baseline: the tangent of a quarter of its sweep from the start to the
     /// end, positive counter-clockwise, so the wall is an arc; absent or 0 for a straight wall.
     /// Not together with `through`.
@@ -1164,8 +1167,6 @@ impl WallPrompts {
             }
         }
         let mut params = over;
-        // The arc switch is a prompt option, not a parameter of the command.
-        params.remove("arc");
         if let Some(via) = through {
             params.insert("through".to_owned(), Json::from(via.to_vec()));
         }

@@ -1491,10 +1491,6 @@ fn deps(snapshot: &Snapshot, view: &Arc<Object>, pass: Pass) -> Deps {
             crate::types::PHASE,
         ],
         Pass::Geometry | Pass::Floors => &[
-            crate::types::MASS,
-            crate::types::PROJECT,
-            ROOM,
-            SEPARATION,
             WALL,
             DOOR,
             WINDOW,
@@ -1541,6 +1537,14 @@ fn deps(snapshot: &Snapshot, view: &Arc<Object>, pass: Pass) -> Deps {
     }
     deps.extend(crate::graphics::dependencies(snapshot));
     if pass != Pass::Notes {
+        // The place of the project turns the shadows, and the rooms carry the colors: read only by
+        // a view that shows them, so renaming either leaves the drawing of the others.
+        if crate::sun::of_view(snapshot, view.id).is_some() {
+            deps.extend(spatial::objects(snapshot, crate::types::PROJECT));
+        }
+        if crate::color_scheme::of_view(snapshot, view.id).is_some() {
+            deps.extend(spatial::objects(snapshot, ROOM));
+        }
         for key in crate::types::TYPE_KEYS {
             deps.extend(spatial::objects(snapshot, key));
         }
