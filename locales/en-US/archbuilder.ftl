@@ -1613,3 +1613,5 @@ ab-gbxml-save-title = Export gbXML
 ab-gbxml-filter = Energy models
 ab-schedule-col-keynote = Keynote
 ab-schedule-col-description = Description
+ab-tool-shadows = Shadows
+ab-tool-shadows-hint = Shadows of the sun in this plan, on or off

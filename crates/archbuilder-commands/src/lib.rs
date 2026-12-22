@@ -89,6 +89,7 @@ pub mod stair;
 pub mod stats;
 pub mod structural;
 pub mod structure;
+pub mod sun;
 pub mod transfer;
 pub mod view;
 pub mod wall;
@@ -212,6 +213,7 @@ pub fn registry() -> Result<Registry> {
     room::register(&mut registry)?;
     mass::register(&mut registry)?;
     spaces::register(&mut registry)?;
+    sun::register(&mut registry)?;
     stair::register(&mut registry)?;
     run::register(&mut registry)?;
     circuit::register(&mut registry)?;

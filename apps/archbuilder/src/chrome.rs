@@ -1356,17 +1356,30 @@ pub fn command_tabs() -> Vec<CommandTab> {
                     Message {
                         message_id: "ab-group-graphics",
                     },
-                    vec![icon_button(
-                        Message {
-                            message_id: "ab-tool-graphics",
-                        },
-                        Some(Message {
-                            message_id: "ab-tool-graphics-hint",
-                        }),
-                        "visibility",
-                        "view-graphics",
-                        ButtonSize::Small,
-                    )],
+                    vec![
+                        icon_button(
+                            Message {
+                                message_id: "ab-tool-shadows",
+                            },
+                            Some(Message {
+                                message_id: "ab-tool-shadows-hint",
+                            }),
+                            archbuilder_commands::sun::VIEW_SUN,
+                            "shadows",
+                            ButtonSize::Small,
+                        ),
+                        icon_button(
+                            Message {
+                                message_id: "ab-tool-graphics",
+                            },
+                            Some(Message {
+                                message_id: "ab-tool-graphics-hint",
+                            }),
+                            "visibility",
+                            "view-graphics",
+                            ButtonSize::Small,
+                        ),
+                    ],
                 ),
                 group(
                     Message {
@@ -2712,6 +2725,7 @@ pub fn icons() -> Vec<(String, String)> {
         "separation",
         "mass",
         "mass-build",
+        "shadows",
         "area",
         "area-plan",
         "set",

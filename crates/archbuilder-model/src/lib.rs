@@ -126,6 +126,7 @@ pub mod sketch;
 pub mod spatial;
 pub mod stair;
 pub mod structural;
+pub mod sun;
 pub mod terrain;
 mod tidy;
 pub mod topo;
