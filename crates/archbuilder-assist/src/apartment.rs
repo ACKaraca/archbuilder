@@ -265,7 +265,7 @@ fn corridor(
 fn core(brief: &FullBrief, rules: &Rules) -> Core {
     let width = rules.mm("stair.min_width.residential").max(1200);
     let storeys = usize::try_from(brief.storeys).unwrap_or(1);
-    Core::new(brief, rules, width, 900, elevators(brief, rules)).guarded(
+    Core::new(brief, rules, width, width, elevators(brief, rules)).guarded(
         brief,
         rules,
         storeys,

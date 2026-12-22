@@ -340,3 +340,7 @@ ab-assist-word-in-room = { $a } içinde
 ab-assist-word-beside-room = { $a } yanında
 ab-assist-word-side-of-building = binanın { $a } tarafında
 ab-assist-word-middle-of-building = binanın ortasında
+ab-assist-room-not-reached = { $room } mahaline ulaşılamıyor: kapısı yok ya da yolu merdiven kesiyor.
+ab-assist-room-through-private = { $room } mahaline yalnızca { $through } içinden geçiliyor.
+ab-assist-door-at-stair = { $door } kapısının önünde, { $room } içindeki merdiven duruyor.
+ab-assist-elevator-in-room = Asansör { $room } mahalinin içinde duruyor.

@@ -340,3 +340,7 @@ ab-assist-word-in-room = in { $a }
 ab-assist-word-beside-room = beside { $a }
 ab-assist-word-side-of-building = on the { $a } side of the building
 ab-assist-word-middle-of-building = in the middle of the building
+ab-assist-room-not-reached = { $room } cannot be reached: no door leads to it, or a stair is in the way.
+ab-assist-room-through-private = { $room } can only be reached through { $through }.
+ab-assist-door-at-stair = The stair in { $room } is in front of the door { $door }.
+ab-assist-elevator-in-room = The elevator stands in { $room }.

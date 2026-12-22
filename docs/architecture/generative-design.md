@@ -134,7 +134,9 @@ facade. Neighboring dwellings are mirrored so that wet rooms meet.
 
 Cores hold the stair, elevators and a service room with a riser shaft. The number of stairs follows
 the building height, the occupants and the travel distance. The two flights of a stair have equal
-length, and the tread grows when risers are low so that the stride stays comfortable.
+length, the landing they arrive on is as deep as a flight is wide, and the tread grows when risers are
+low so that the stride stays comfortable. The service room has its door to the corridor or to the hall
+in front of the stair, never beside the flights.
 
 The height of the building (storeys times storey height) decides how the stairs are protected, by the
 `fire.*` rule values: from the first limit the stair doors are of a type that withstands fire, from
@@ -142,6 +144,15 @@ the second there is a lobby with a pressurization shaft between the corridor and
 the third the first elevator opens to that lobby for the fire service. Doors open the way people
 leave, and the services are reached from the corridor only. `protected_stairs` asks for the first two
 in a lower building.
+
+### Ways through a building
+
+The assistant's `check`, and the answer to every edit, walk through the building as it stands in the
+document, whoever drew it. Reported are a room that no way leads to, because it has no door or a stair
+cuts the way; a main room that is reached only through a bedroom, a bathroom or a store; a door with a
+stair in front of it; and an elevator inside a room of another use. The walk begins at the doors to the
+outside on the lowest storey and at the stairs on the others. Under a flight one can walk where it is
+2 m high or more.
 
 ### From cells to walls
 
