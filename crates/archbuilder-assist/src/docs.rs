@@ -244,36 +244,14 @@ fn views(
         elevations = elevations.bind(format!("b{b}.elevation.{i}"), &format!("views/{i}"));
     }
     out.push(elevations);
-    // Close to the building, past the dimensions.
-    let away = ELEVATION * plan_scale(building) + projection(building);
     let past = |side| PAST * 100 + overhang(building, side, |_| true);
-    let (west, east) = (f.x0 - past(Side::West) + ox, f.x1 + past(Side::East) + ox);
-    let (south, north) = (f.y0 - past(Side::South) + oy, f.y1 + past(Side::North) + oy);
-    let (left, right) = (f.x0 - away + ox, f.x1 + away + ox);
-    let (below, above) = (f.y0 - away + oy, f.y1 + away + oy);
-    for (i, start, end) in [
-        (0, [east, above], [west, above]),
-        (1, [right, south], [right, north]),
-        (2, [west, below], [east, below]),
-        (3, [left, north], [left, south]),
-    ] {
-        for (field, value) in ["start_x", "start_y", "end_x", "end_y"]
-            .into_iter()
-            .zip(start.into_iter().chain(end))
-        {
-            out.push(
-                Step::new(
-                    "archbuilder.view.set",
-                    json!({
-                        "view": reference(format!("b{b}.elevation.{i}")),
-                        "field": field,
-                        "value": meters(value),
-                    }),
-                )
-                .optional(),
-            );
-        }
-    }
+    close_elevations(
+        out,
+        &std::array::from_fn(|i| reference(format!("b{b}.elevation.{i}"))),
+        [f.x0 + ox, f.y0 + oy, f.x1 + ox, f.y1 + oy],
+        [Side::West, Side::East, Side::South, Side::North].map(past),
+        ELEVATION * plan_scale(building) + projection(building),
+    );
     if b == 0 {
         let size = meters(f.width().max(f.depth()).max(height(building)));
         let (cx, cy) = (meters(middle[0] + ox), meters(middle[1] + oy));
@@ -373,6 +351,45 @@ fn clear_cut(
         .find(|x| taken.iter().all(|(m, half)| (x - m).abs() >= *half))
         .unwrap_or(at)
 }
+
+/// Moves the four elevations (north, east, south, west) close to the building, past its
+/// dimensions: `past` is how far each line goes beyond the west, east, south and north ends, and
+/// `away` how far it stands from the face it looks at.
+pub(crate) fn close_elevations(
+    out: &mut Vec<Step>,
+    views: &[Value; 4],
+    [x0, y0, x1, y1]: [Mm; 4],
+    [w, e, s, n]: [Mm; 4],
+    away: Mm,
+) {
+    let (west, east) = (x0 - w, x1 + e);
+    let (south, north) = (y0 - s, y1 + n);
+    let lines = [
+        ([east, y1 + away], [west, y1 + away]),
+        ([x1 + away, south], [x1 + away, north]),
+        ([west, y0 - away], [east, y0 - away]),
+        ([x0 - away, north], [x0 - away, south]),
+    ];
+    for (view, (start, end)) in views.iter().zip(lines) {
+        for (field, value) in ["start_x", "start_y", "end_x", "end_y"]
+            .into_iter()
+            .zip(start.into_iter().chain(end))
+        {
+            out.push(
+                Step::new(
+                    "archbuilder.view.set",
+                    json!({"view": view, "field": field, "value": meters(value)}),
+                )
+                .optional(),
+            );
+        }
+    }
+}
+
+/// How far the roof reaches past the walls, when nothing tells it.
+pub(crate) const EAVE: Mm = 500;
+
+pub(crate) const PAST_DIMENSIONS: [Mm; 2] = [ELEVATION, PAST];
 
 /// How far the eaves and the balconies that are `seen` stand out of a side of the building.
 fn overhang(building: &BuildingPlan, side: Side, seen: impl Fn(&Rect) -> bool) -> Mm {

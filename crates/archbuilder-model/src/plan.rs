@@ -458,8 +458,10 @@ impl PlanSource<'_> {
             );
         }
         out.extend(self.rising_from_below());
-        // The markers of the building's sections and elevations.
-        if let Some(building) = spatial::get(s, self.storey).and_then(|o| o.header.owner) {
+        // The markers of the building's sections and elevations, not on a discipline plan.
+        if !self.view.is_some_and(|v| unmarked(s, v))
+            && let Some(building) = spatial::get(s, self.storey).and_then(|o| o.header.owner)
+        {
             out.extend(
                 crate::model_view::markers(s, building)
                     .iter()
