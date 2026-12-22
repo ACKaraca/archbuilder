@@ -304,15 +304,35 @@ impl Job<'_> {
             .collect()
     }
 
-    /// Draws the axes. Those of the plan, on which no column stands yet, make way for them; an
-    /// axis ends at its last column where the building goes on.
+    /// Whether the grid lines are those a planner of this crate draws with a building: the outer
+    /// ones 0.25 m inside the walls, and all of them equally far beyond the building.
+    fn planned(there: &[(ObjectId, [P; 2])], low: P, high: P) -> bool {
+        let same = |a: f64, b: f64| (a - b).abs() < 0.002;
+        let mut past = Vec::new();
+        for a in 0..2 {
+            let o = 1 - a;
+            let lines = || there.iter().map(|g| g.1).filter(|[p, q]| same(p[a], q[a]));
+            let first = lines().map(|l| l[0][a]).fold(f64::MAX, f64::min);
+            let last = lines().map(|l| l[0][a]).fold(f64::MIN, f64::max);
+            if !same(first, low[a] + 0.25) || !same(last, high[a] - 0.25) {
+                return false;
+            }
+            past.extend(
+                lines().flat_map(|[p, q]| [low[o] - p[o].min(q[o]), p[o].max(q[o]) - high[o]]),
+            );
+        }
+        past.len() == there.len() * 2 && past.iter().all(|p| same(*p, past[0]))
+    }
+
+    /// Draws the axes. Those of a planner, on which no column stands yet, make way for them, and
+    /// those a person drew stay; an axis ends at its last column where the building goes on.
     fn axes(&mut self, axes: &[Vec<Axis>; 2], standing: bool) {
         let Some(ground) = self.block.levels.first() else {
             return;
         };
         let (low, high) = ground.bounds();
         let there = self.grids();
-        let keep = standing && !there.is_empty();
+        let keep = !there.is_empty() && (standing || !Self::planned(&there, low, high));
         let mut far = [low.map(|v| v - PAST), high.map(|v| v + PAST)];
         if !there.is_empty() {
             let ends = || there.iter().flat_map(|g| g.1);

@@ -10,10 +10,11 @@ use archbuilder_assist::brief::BuildingType;
 use archbuilder_assist::complete::Part;
 use archbuilder_model::foundation::{Foundation, FoundationKind};
 use archbuilder_model::structural::{self, Beam, Column};
-use archbuilder_model::types::{BEAM, COLUMN, DOOR, FOUNDATION};
+use archbuilder_model::types::{BEAM, COLUMN, DOOR, FOUNDATION, GRID};
 use archbuilder_model::wall::Wall;
 use archbuilder_model::{insert, room, spatial};
 use common::*;
+use serde_json::json;
 
 type P = [f64; 2];
 
@@ -246,4 +247,29 @@ fn a_tall_block_gets_shear_walls_around_its_core() {
 #[test]
 fn two_rooms_drawn_by_hand() {
     structure(&drawn());
+}
+
+#[test]
+fn axes_a_person_drew_stay() {
+    let env = built(&Brief {
+        building_type: BuildingType::Office,
+        storeys: Some(2),
+        ..Brief::default()
+    });
+    let grids = |env: &Env| -> Vec<String> {
+        let found = spatial::objects(&env.document.snapshot(), GRID);
+        found.iter().map(|g| g.id.to_string()).collect()
+    };
+    let planned = grids(&env);
+    let building = spatial::buildings(&env.document.snapshot())[0].id;
+    let line = json!({
+        "start": [3.0, -2.0], "end": [3.0, 20.0], "label": "K", "building": building.to_string(),
+    });
+    let own = env.call("archbuilder.grid.create", line)["grid"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    env.add(&[Part::Structure]);
+    let now = grids(&env);
+    assert!(now.contains(&own) && planned.iter().all(|g| now.contains(g)));
 }
