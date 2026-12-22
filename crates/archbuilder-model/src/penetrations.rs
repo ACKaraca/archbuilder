@@ -9,7 +9,6 @@ use crate::floor::{self, FLOOR_SLOTS, Floor, VERTICAL_SLOTS};
 use crate::insert::Insert;
 use crate::run;
 use crate::types::{self, FLOOR, STOREY};
-use crate::wall::Wall;
 use crate::{spatial, topo};
 
 /// An opening a run needs.

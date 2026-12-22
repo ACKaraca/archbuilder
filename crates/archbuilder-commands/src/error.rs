@@ -248,6 +248,12 @@ pub mod codes {
         category: Category::InvalidInput,
         message_id: "ab-cmd-mirror-axis",
     };
+    /// The primary option of a set cannot be deleted.
+    pub const OPTION_PRIMARY: ErrorCode = ErrorCode {
+        code: "ab.option.primary",
+        category: Category::InvalidInput,
+        message_id: "ab-option-primary",
+    };
     /// A foreign element (an imported shape) cannot be mirrored: nothing is changed.
     pub const FOREIGN_MIRROR: ErrorCode = ErrorCode {
         code: "ab.cmd.foreign_mirror",
@@ -440,6 +446,12 @@ pub mod codes {
         code: "ab.cmd.no_line",
         category: Category::InvalidInput,
         message_id: "ab-cmd-no-line",
+    };
+    /// No panel and devices are named or selected to make a circuit of.
+    pub const NO_CIRCUIT_SELECTED: ErrorCode = ErrorCode {
+        code: "ab.cmd.no_circuit_selected",
+        category: Category::InvalidInput,
+        message_id: "ab-cmd-no-circuit-selected",
     };
     /// No floor, roof or ceiling is named or selected to host a vertical opening.
     pub const NO_HOST_SELECTED: ErrorCode = ErrorCode {

@@ -10,7 +10,7 @@ use arc_geom::Polyhedron;
 use arc_gpu::{Extraction, MeshInstance, MeshItem, RenderItem};
 use arc_mesh::TriMesh;
 use archbuilder_model::spatial;
-use archbuilder_model::types::{LEVEL, RUN, STOREY, SYSTEM};
+use archbuilder_model::types::{FLOOR, LEVEL, RUN, STOREY, SYSTEM};
 
 /// Adds `solid` to `extraction` in `color`.
 ///
@@ -38,7 +38,8 @@ pub fn extract_run(snapshot: &Snapshot, object: &Object, _cancel: &Cancel) -> Re
     let Some(d) = archbuilder_model::run::derived(snapshot, object) else {
         return Ok(extraction);
     };
-    for solid in d.run.solids(d.base)? {
+    let rods = archbuilder_model::fabrication::rods(snapshot, &d)?;
+    for solid in d.run.solids(d.base)?.into_iter().chain(rods) {
         add(&mut extraction, &solid, d.color())?;
     }
     Ok(extraction)
@@ -52,7 +53,7 @@ pub fn dependents(snapshot: &Snapshot, changes: &Changes) -> Vec<ObjectId> {
         return Vec::new();
     };
     let any = by_type.iter().any(|(key, group)| {
-        matches!(key.as_str(), STOREY | LEVEL | SYSTEM)
+        matches!(key.as_str(), STOREY | LEVEL | SYSTEM | FLOOR)
             && (!group.created.is_empty()
                 || !group.modified.is_empty()
                 || !group.recreated.is_empty()

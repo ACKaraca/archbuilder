@@ -51,6 +51,13 @@ pub const TRUSS: &str = "archbuilder.truss";
 /// A set of reinforcing bars in a host.
 pub const REBAR: &str = "archbuilder.rebar";
 
+/// A load case.
+pub const LOAD_CASE: &str = "archbuilder.load_case";
+/// Factors on the load cases.
+pub const LOAD_COMBINATION: &str = "archbuilder.load_combination";
+/// A load on a column, beam or floor.
+pub const LOAD: &str = "archbuilder.load";
+
 /// The type key of the plan view of a storey.
 pub const PLAN_VIEW: &str = "archbuilder.plan_view";
 
@@ -95,6 +102,30 @@ pub const PUBLICATION: &str = "archbuilder.publication";
 
 /// The type key of a phase of work (see [`crate::phase`]), owned by the project.
 pub const PHASE: &str = "archbuilder.phase";
+/// The type key of a set of design alternatives, owned by the project.
+pub const OPTION_SET: &str = "archbuilder.option_set";
+/// The type key of one design alternative of a set.
+pub const OPTION: &str = "archbuilder.design_option";
+
+/// Field positions of [`OPTION_SET`].
+pub mod option_set {
+    /// The name.
+    pub const NAME: usize = 0;
+    /// The option the model shows; the primary one when absent.
+    pub const SHOWN: usize = 1;
+}
+
+/// Field positions of [`OPTION`].
+pub mod design_option {
+    /// The name.
+    pub const NAME: usize = 0;
+    /// The set.
+    pub const SET: usize = 1;
+    /// Whether it is the primary option of its set.
+    pub const PRIMARY: usize = 2;
+    /// Whether new elements go into it.
+    pub const EDITING: usize = 3;
+}
 /// The type key of a coordination issue, owned by the project.
 pub const ISSUE: &str = "archbuilder.issue";
 
@@ -411,7 +442,12 @@ pub fn is_storey_element(key: &str) -> bool {
 }
 
 /// Every type key of the model, from the root down.
-pub const KEYS: [&str; 78] = [
+pub const KEYS: [&str; 83] = [
+    LOAD_CASE,
+    LOAD_COMBINATION,
+    LOAD,
+    OPTION_SET,
+    OPTION,
     REBAR,
     ISSUE,
     SPACE,
@@ -1404,6 +1440,36 @@ pub mod rebar {
     pub const FACE: usize = 11;
     /// The field `pinned`.
     pub const PINNED: usize = 12;
+}
+
+/// Field positions of `archbuilder.load_case`.
+pub mod load_case {
+    /// The field `name`.
+    pub const NAME: usize = 0;
+    /// The field `category`.
+    pub const CATEGORY: usize = 1;
+    /// The field `self_weight`.
+    pub const SELF_WEIGHT: usize = 2;
+}
+
+/// Field positions of `archbuilder.load`.
+pub mod load {
+    /// The field `name`.
+    pub const NAME: usize = 0;
+    /// The field `case`.
+    pub const CASE: usize = 1;
+    /// The field `host`.
+    pub const HOST: usize = 2;
+    /// The field `kind`.
+    pub const KIND: usize = 3;
+    /// The field `fx`.
+    pub const FX: usize = 4;
+    /// The field `fy`.
+    pub const FY: usize = 5;
+    /// The field `fz`.
+    pub const FZ: usize = 6;
+    /// The field `position`.
+    pub const POSITION: usize = 7;
 }
 
 /// Field positions of `archbuilder.sheet`.
@@ -2467,6 +2533,9 @@ pub fn register(registry: &mut TypeRegistry) -> Result<()> {
         (BEAM_SYSTEM, crate::framing::beam_system_fields()),
         (TRUSS, crate::framing::truss_fields()),
         (REBAR, crate::rebar::fields()),
+        (LOAD_CASE, crate::analytical::case_fields()),
+        (LOAD_COMBINATION, crate::analytical::combination_fields()),
+        (LOAD, crate::analytical::load_fields()),
         (FOREIGN_ELEMENT, foreign_element_fields()),
         (PLAN_VIEW, plan_view_fields()),
         (VIEW_FILTER, view_filter_fields()),
@@ -2485,6 +2554,8 @@ pub fn register(registry: &mut TypeRegistry) -> Result<()> {
         (SPACE, space_fields()),
         (SELECTION_SET, selection_set_fields()),
         (PHASE, phase_fields()),
+        (OPTION_SET, option_set_fields()),
+        (OPTION, option_fields()),
         (ISSUE, issue_fields()),
         (SCHEDULE, crate::schedule::fields()),
         (VARIABLE, crate::variable::fields()),
@@ -2553,6 +2624,9 @@ pub fn register(registry: &mut TypeRegistry) -> Result<()> {
                 let field = phase_ref(name, &fields);
                 fields.push(field);
             }
+            let minor = fields.iter().map(|f| f.since_minor).max().unwrap_or(0) + 1;
+            let field = option_ref(crate::design_option::FIELD, OPTION).since_minor(minor);
+            fields.push(field);
         }
         let mut decl = declaration(key, fields)?;
         match key {
@@ -3941,6 +4015,34 @@ fn issue_fields() -> Vec<FieldDecl> {
     ]
 }
 
+/// An optional reference field named `name` to a `target` record, cleared when it is deleted.
+fn option_ref(name: &str, target: &str) -> FieldDecl {
+    let mut reference = reference_to(target);
+    reference.rule.on_delete = OnDelete::Clear;
+    reference.rule.cardinality = Cardinality::Optional;
+    FieldDecl::new(name, ValueType::Reference(reference))
+        .optional()
+        .in_aspect("data")
+}
+
+fn option_set_fields() -> Vec<FieldDecl> {
+    vec![name_field("identity"), option_ref("shown", OPTION)]
+}
+
+fn option_fields() -> Vec<FieldDecl> {
+    let flag = |name| {
+        FieldDecl::new(name, ValueType::Bool)
+            .with_default(Value::Bool(false))
+            .in_aspect("identity")
+    };
+    vec![
+        name_field("identity"),
+        option_ref("set", OPTION_SET),
+        flag("primary"),
+        flag("editing"),
+    ]
+}
+
 fn phase_fields() -> Vec<FieldDecl> {
     vec![
         name_field("identity"),
@@ -5153,8 +5255,8 @@ mod tests {
             // physical element or element type with its parameter values.
             let stored = usize::from(ON_WORK_PLANE.contains(&key));
             let values = usize::from(PARAMETER_HOSTS.contains(&key) || TYPE_KEYS.contains(&key));
-            // A physical element then names the phases it is created and demolished in.
-            let phases = 2 * usize::from(PARAMETER_HOSTS.contains(&key));
+            // A physical element then names its two phases and its design option.
+            let phases = 3 * usize::from(PARAMETER_HOSTS.contains(&key));
             assert_eq!(
                 decl.schema.fields.len(),
                 fields.len() + stored + values + phases,

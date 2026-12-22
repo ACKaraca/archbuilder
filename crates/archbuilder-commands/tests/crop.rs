@@ -275,3 +275,28 @@ fn a_drafting_view_holds_detail_items_and_a_mask_prints_as_paper() {
         assert!(env.run("archbuilder.detail.region", bad).is_err());
     }
 }
+
+#[test]
+fn reveal_draws_what_the_view_hides() {
+    let env = Env::new();
+    let w = wall(&env, [0.0, 0.0], [4.0, 0.0]);
+    let snapshot = env.snapshot();
+    let view = spatial::objects(&snapshot, PLAN_VIEW)[0].id;
+    env.run(
+        archbuilder_commands::view::VIEW_HIDE,
+        json!({"view": view.to_string(), "objects": [w.to_string()]}),
+    )
+    .unwrap();
+    let snapshot = env.snapshot();
+    let object = spatial::get(&snapshot, view).unwrap();
+    let count = |filter: &plan::Filter| {
+        let built = plan::build(&snapshot, &object, filter, &arc_base::Cancel::new()).unwrap();
+        built.primitives_of(w).len()
+    };
+    let hidden = count(&plan::Filter::default());
+    let revealed = count(&plan::Filter {
+        reveal: Some(std::collections::BTreeSet::new()),
+        ..plan::Filter::default()
+    });
+    assert!(revealed > hidden, "{revealed} {hidden}");
+}

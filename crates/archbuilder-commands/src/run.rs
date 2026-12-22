@@ -19,6 +19,7 @@ use arc_command::{
     CommandSpec, Context, IdParam, Permission, QuantityParam, Registry, UndoBehavior,
 };
 use arc_doc::{FieldPath, Snapshot, Value};
+use archbuilder_model::fabrication;
 use archbuilder_model::family::loaded;
 use archbuilder_model::floor::{Floor, Vertex};
 use archbuilder_model::network::{self, FittingKind, Issue, Network};
@@ -388,8 +389,13 @@ fn move_point(ctx: &mut Context<'_>, p: MoveRunPoint) -> Result<RunChanged> {
 pub struct CreateSystem {
     /// The class: supply, return, exhaust, outside, cold_water, hot_water, circulation,
     /// heating_supply, heating_return, chilled_supply, chilled_return, soil, rain, vent, gas,
+<<<<<<< HEAD
     /// fire, power, lighting, data or fire_alarm. Without it the first class that fits the first
     /// run, and the selected runs go into the system unless others are given.
+=======
+    /// fire, power, lighting, data or fire_alarm. Without it the first selected run decides:
+    /// supply air for a duct, cold water for a pipe, power for a tray or conduit.
+>>>>>>> 8309d4290b5dbd589c7e8e70a87d75f97f8ec74f
     #[serde(default)]
     pub class: Option<String>,
     /// The name; else the class and the first free number.
@@ -410,6 +416,7 @@ pub struct SystemResult {
 }
 
 fn create_system(ctx: &mut Context<'_>, p: CreateSystem) -> Result<SystemResult> {
+<<<<<<< HEAD
     let mut objects: Option<Vec<ObjectId>> =
         p.objects.map(|l| l.into_iter().map(|i| i.0).collect());
     let class = match p.class.as_deref().map(str::trim).filter(|c| !c.is_empty()) {
@@ -428,6 +435,27 @@ fn create_system(ctx: &mut Context<'_>, p: CreateSystem) -> Result<SystemResult>
                 .find(|c| c.carries(domain))
                 .ok_or_else(invalid)?
         }
+=======
+    let snapshot = ctx.snapshot();
+    let selected: Vec<ObjectId> = ctx
+        .selection()
+        .iter()
+        .copied()
+        .filter(|id| spatial::type_of(snapshot, *id).as_deref() == Some(RUN))
+        .collect();
+    let class = match p.class.as_deref() {
+        Some(class) => Class::parse(class).ok_or_else(invalid)?,
+        None => match selected
+            .first()
+            .and_then(|id| spatial::get(snapshot, *id))
+            .and_then(|o| Run::from_values(&o.values))
+            .map(|r| r.domain)
+        {
+            Some(Domain::Pipe) => Class::ColdWater,
+            Some(Domain::Tray | Domain::Conduit) => Class::Power,
+            _ => Class::Supply,
+        },
+>>>>>>> 8309d4290b5dbd589c7e8e70a87d75f97f8ec74f
     };
     let owner = project(ctx.snapshot())?;
     let name = match p.name.as_deref().map(str::trim).filter(|n| !n.is_empty()) {
@@ -445,9 +473,16 @@ fn create_system(ctx: &mut Context<'_>, p: CreateSystem) -> Result<SystemResult>
         Some(owner),
         vec![Some(Value::String(name)), Some(Value::Enum(class.code()))],
     )?;
+<<<<<<< HEAD
     let runs = match objects {
         Some(list) => assign(ctx, Some(id), list)?,
         None => 0,
+=======
+    let runs = match p.objects {
+        Some(list) => assign(ctx, Some(id), list.into_iter().map(|i| i.0).collect())?,
+        None if selected.is_empty() => 0,
+        None => assign(ctx, Some(id), selected)?,
+>>>>>>> 8309d4290b5dbd589c7e8e70a87d75f97f8ec74f
     };
     ensure_valid(ctx)?;
     Ok(SystemResult {
@@ -1047,6 +1082,96 @@ fn run_openings(ctx: &mut Context<'_>, p: RunOpenings) -> Result<RunOpeningsResu
     })
 }
 
+/// The identifier of the hanger and spool list.
+pub const RUN_FABRICATION: &str = "archbuilder.run.fabrication";
+/// The stock lengths allowed, in meters.
+const STOCK_RANGE: (f64, f64) = (0.3, 24.0);
+
+/// Parameters of `archbuilder.run.fabrication`.
+#[derive(Debug, Default, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct RunFabrication {
+    /// The stock length in meters; else 1.5 for ducts, 6 for pipes and 3 for carriers.
+    #[serde(default)]
+    pub stock: Option<f64>,
+}
+
+/// The hangers and spools of one run.
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct FabricatedRun {
+    /// The run.
+    pub run: IdParam,
+    /// Its name.
+    pub name: String,
+    /// The number of hangers.
+    pub hangers: usize,
+    /// The length of rod of its hangers together, in meters.
+    pub rod: f64,
+    /// The spool lengths in order, in meters.
+    pub spools: Vec<f64>,
+}
+
+/// What `archbuilder.run.fabrication` returns.
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct Fabrication {
+    /// The runs by name.
+    pub runs: Vec<FabricatedRun>,
+    /// One line per spool and per hanger.
+    pub csv: String,
+}
+
+fn run_fabrication(ctx: &Context<'_>, p: &RunFabrication) -> Result<Fabrication> {
+    if p.stock
+        .is_some_and(|s| !(STOCK_RANGE.0..=STOCK_RANGE.1).contains(&s))
+    {
+        return Err(Error::new(arc_command::error::codes::PARAMS_INVALID));
+    }
+    let snapshot = ctx.snapshot();
+    let mut found = run::all(snapshot);
+    found.sort_by(|a, b| a.name.cmp(&b.name).then(a.id.cmp(&b.id)));
+    let mut csv = String::from("run,part,number,length_m,x_m,y_m,z_m\n");
+    let runs = found
+        .into_iter()
+        .map(|d| {
+            let stock = p.stock.unwrap_or(match d.run.domain {
+                Domain::Duct => 1.5,
+                Domain::Pipe => 6.0,
+                Domain::Tray | Domain::Conduit => 3.0,
+            });
+            let text = d.name.replace('"', "\"\"");
+            let safe = if text.starts_with(['=', '+', '-', '@']) {
+                "'"
+            } else {
+                ""
+            };
+            let spools = fabrication::spools(&d, stock);
+            for (k, length) in spools.iter().enumerate() {
+                csv.push_str(&format!(
+                    "\"{safe}{text}\",spool,{},{length:.3},,,\n",
+                    k + 1
+                ));
+            }
+            let hangers = fabrication::hangers(snapshot, &d);
+            for (k, h) in hangers.iter().enumerate() {
+                let [x, y, z] = h.point;
+                csv.push_str(&format!(
+                    "\"{safe}{text}\",hanger,{},{:.3},{x:.3},{y:.3},{z:.3}\n",
+                    k + 1,
+                    h.rod
+                ));
+            }
+            FabricatedRun {
+                run: IdParam(d.id),
+                name: d.name,
+                hangers: hangers.len(),
+                rod: hangers.iter().map(|h| h.rod).sum(),
+                spools,
+            }
+        })
+        .collect();
+    Ok(Fabrication { runs, csv })
+}
+
 /// Registers the commands of this module.
 ///
 /// # Errors
@@ -1177,6 +1302,22 @@ fn register_edits(registry: &mut Registry) -> Result<()> {
         .message_id,
         |ctx: &mut Context<'_>, p: DeleteSystem| delete_system(ctx, p),
     ))?;
+    registry.register(
+        CommandSpec::new(
+            RUN_FABRICATION,
+            Msg {
+                message_id: "ab-cmd-run-fabrication-label",
+            }
+            .message_id,
+            Msg {
+                message_id: "ab-cmd-run-fabrication-description",
+            }
+            .message_id,
+            |ctx: &mut Context<'_>, p: RunFabrication| run_fabrication(ctx, &p),
+        )
+        .with_undo(UndoBehavior::NotUndoable)
+        .with_permissions([Permission::Read]),
+    )?;
     registry.register(CommandSpec::new(
         RUN_OPENINGS,
         Msg {

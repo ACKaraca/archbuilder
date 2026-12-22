@@ -1193,6 +1193,15 @@ impl Derived {
     /// Reads the floor `object` of `snapshot`; `None` when the record or its edges are unreadable.
     #[must_use]
     pub fn of(snapshot: &Snapshot, object: &arc_doc::Object) -> Option<Self> {
+        let made = crate::made::Made::of(snapshot);
+        if !made.owns(object) {
+            return Self::make(snapshot, object);
+        }
+        let make = || Self::make(snapshot, object).map(std::sync::Arc::new);
+        crate::made::once(&made.floors, object.id, make).map(|d| d.as_ref().clone())
+    }
+
+    fn make(snapshot: &Snapshot, object: &arc_doc::Object) -> Option<Self> {
         let floor = Floor::from_values(&object.values)?;
         let level = object
             .header

@@ -205,6 +205,7 @@ mod tests {
         let hide = Filter {
             hidden: [wall].into(),
             only: None,
+            reveal: None,
         };
         assert!(!set_filter(view, Filter::default()));
         assert!(set_filter(view, hide.clone()));

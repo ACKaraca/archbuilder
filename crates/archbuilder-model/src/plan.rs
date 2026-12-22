@@ -24,7 +24,7 @@ use std::hash::{Hash, Hasher};
 use std::sync::{Arc, Mutex};
 
 use arc_base::{Cancel, Color, Limits, ObjectId, Result, Tolerance};
-use arc_doc::{Object, Snapshot};
+use arc_doc::{ColorValue, Object, Snapshot};
 use arc_geom::{Curve2, Polyline2, PolylineVertex, Region, prism};
 use arc_view::{
     ClassStyles, CutFill, DetailLevel, Geometry, GraphicOverride, LineStyle, Part, PlanRange,
@@ -43,7 +43,7 @@ use crate::types::{
 };
 use crate::view::{Category, Detail, PlanView};
 use crate::wall::Wall;
-use crate::{cleanup, spatial};
+use crate::{cleanup, occluded, spatial};
 
 /// The sub-key of a symbol that stands for the area of its object: a click inside it picks the
 /// object. The loops of an area are `AREA_KEY + k`.
@@ -66,13 +66,16 @@ pub struct Filter {
     pub hidden: BTreeSet<ObjectId>,
     /// When set, the only elements drawn.
     pub only: Option<BTreeSet<ObjectId>>,
+    /// Reveal hidden elements: the temporarily hidden ones named here and those the view's own
+    /// list hides are drawn, colored.
+    pub reveal: Option<BTreeSet<ObjectId>>,
 }
 
 impl Filter {
     /// Whether the filter hides nothing.
     #[must_use]
     pub fn is_empty(&self) -> bool {
-        self.hidden.is_empty() && self.only.is_none()
+        self.hidden.is_empty() && self.only.is_none() && self.reveal.is_none()
     }
 
     /// Whether the filter shows `id`.
@@ -1409,6 +1412,9 @@ fn deps(snapshot: &Snapshot, view: &Arc<Object>, pass: Pass) -> Deps {
     deps
 }
 
+/// The color of a revealed hidden element.
+const REVEALED: [u8; 4] = [200, 0, 200, 255];
+
 fn hide() -> GraphicOverride {
     let mut o = GraphicOverride::default();
     o.visible = Some(false);
@@ -1519,6 +1525,16 @@ fn pass_result(
         crate::graphics::apply(snapshot, Some(&shown), || source.ids(), &mut def.overrides);
         phase_overrides(&mut def, &source.phased);
         hide_structure(&mut def, crate::types::PLAN_VIEW, view);
+        if let Some(temporary) = &filter.reveal {
+            for id in settings.hidden.iter().chain(temporary) {
+                let over = def.overrides.by_object.entry(*id).or_default();
+                over.visible = None;
+                over.color = Some(ColorValue {
+                    rgba: Color::from_srgb8(REVEALED),
+                    source: None,
+                });
+            }
+        }
         let mut result = build_or_report(view.id, &def, source, cancel);
         dash(&mut result, &source.phased);
         result
@@ -1890,7 +1906,8 @@ pub fn build_vertical(
                     );
                     phase_overrides(&mut def, &source.phased);
                     hide_structure(&mut def, MODEL_VIEW, view);
-                    let mut result = build_view(&def, &source, &Tolerance::DEFAULT, cancel)
+                    let mut result = occluded::seen(&source, &def)
+                        .and_then(|seen| build_view(&def, &seen, &Tolerance::DEFAULT, cancel))
                         .unwrap_or_else(|error| failed(view.id, error));
                     dash(&mut result, &source.phased);
                     without_seams(snapshot, &settings, &mut result);

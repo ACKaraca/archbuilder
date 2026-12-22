@@ -45,6 +45,16 @@ fn a_house_is_generated_published_and_reopened() {
     // A second time only with --force; a dry run writes nothing.
     let (exit, _) = cli(&["generate", &file]);
     assert_ne!(exit, Exit::Success);
+    let seed = report["seed"].to_string();
+    for _ in 0..2 {
+        let (exit, again) = cli(&[
+            "generate", &file, "--rules", "tr", "--seed", &seed, "--force",
+        ]);
+        assert_eq!(exit, Exit::Success, "{again}");
+        assert_eq!(again["steps"], report["steps"]);
+    }
+    let left = std::fs::read_dir(&dir).unwrap().count();
+    assert_eq!(left, 2, "the work folder is gone");
     let other = path("other.archb");
     let (exit, report) = cli(&["generate", &other, "--type", "apartment", "--dry-run"]);
     assert_eq!(exit, Exit::Success);

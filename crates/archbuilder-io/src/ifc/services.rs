@@ -85,6 +85,9 @@ impl Mapper<'_> {
             if element.body.is_none() {
                 self.lose(reasons::BODY_NOT_EXPORTED, entity, &object);
             }
+            if !d.run.hangers().is_empty() {
+                self.lose(reasons::NOT_EXPORTED, "IFCDISCRETEACCESSORY", &object);
+            }
             element.quantity_sets.push(QuantitySet::new(
                 set,
                 vec![Quantity::new(
