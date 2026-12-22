@@ -637,7 +637,10 @@ fn viewport_items(
     let Some(drawing) = view_drawing(snapshot, &view, cancel) else {
         return Ok(None);
     };
-    let Some((lo, hi)) = drawing.bounds() else {
+    let Some((lo, hi)) = drawing
+        .bounds()
+        .or_else(|| annotation_bounds(snapshot, view.id))
+    else {
         return Ok(None);
     };
     if !(drawing.scale.is_finite() && drawing.scale > 0.0) {
@@ -714,6 +717,18 @@ fn viewport_items(
         placed.viewport.y + half.1,
     ];
     Ok(Some((items, frame)))
+}
+
+/// The box of the annotations of a view that draws nothing else (a drafting view).
+fn annotation_bounds(snapshot: &Snapshot, view: ObjectId) -> Option<([f64; 2], [f64; 2])> {
+    let notes = annotation::drawing(snapshot, view, '.');
+    ViewDrawing {
+        source_revision: 0,
+        scale: 1.0,
+        primitives: annotation::primitives(&notes),
+        texts: Vec::new(),
+    }
+    .bounds()
 }
 
 /// The room labels of the plan view `view` (name and number, area or state), centered on each

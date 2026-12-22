@@ -29,7 +29,7 @@ use arc_doc::{
 use arc_draft::annotation::{Arrow, Drawn, Part, angle_of, direction, perp, unit};
 use arc_draft::dimension::{self, Definition, Sizes, ToleranceText};
 use arc_draft::leader::leader_geometry;
-use arc_geom::{Curve2, Polyline2};
+use arc_geom::{Curve2, Polyline2, PolylineVertex};
 
 use crate::insert::Insert;
 use crate::types::{
@@ -81,6 +81,16 @@ coded! {
         Text = 1, "text";
         /// A tag that reads the mark and type of the door or window it is anchored to.
         Tag = 2, "tag";
+        /// Lines of a detail, through its points.
+        Line = 3, "detail_line";
+        /// A closed region of a detail with a fill pattern (its text).
+        Region = 4, "filled_region";
+        /// A closed region that covers the model behind it.
+        Mask = 5, "masking_region";
+        /// Batt insulation from the first point to the second; its width is the offset.
+        Insulation = 6, "insulation";
+        /// A break line from the first point to the second.
+        BreakLine = 7, "break_line";
     }
 }
 
@@ -658,6 +668,9 @@ pub struct Stroke {
 /// A filled region of an annotation (a filled arrowhead).
 #[derive(Debug, Clone, PartialEq)]
 pub struct Fill {
+    /// The screen lightness of a region of a detail (1 covers as paper, less prints gray);
+    /// `None` for an arrowhead.
+    pub background: Option<f32>,
     /// The annotation it belongs to.
     pub annotation: ObjectId,
     /// The closed outline.
@@ -772,6 +785,36 @@ struct Pen<'a> {
     arrow: f64,
 }
 
+/// The segments of the parallel lines at `angle`, `spacing` apart, inside the loop `points`.
+fn hatch(points: &[Point2], angle: f64, spacing: f64) -> Vec<[Point2; 2]> {
+    let u = direction(angle);
+    let n = perp(u);
+    let across: Vec<f64> = points.iter().map(|p| n.dot(&p.coords)).collect();
+    let low = across.iter().copied().fold(f64::INFINITY, f64::min);
+    let high = across.iter().copied().fold(f64::NEG_INFINITY, f64::max);
+    let mut out = Vec::new();
+    let mut t = low + spacing / 2.0;
+    while spacing > 0.0 && t < high && out.len() < MAX_HATCH_LINES {
+        let mut cuts: Vec<f64> = points
+            .iter()
+            .zip(points.iter().cycle().skip(1))
+            .filter_map(|(a, b)| {
+                let (p, q) = (n.dot(&a.coords) - t, n.dot(&b.coords) - t);
+                ((p < 0.0) != (q < 0.0)).then(|| u.dot(&(a + (b - a) * (p / (p - q))).coords))
+            })
+            .collect();
+        cuts.sort_by(f64::total_cmp);
+        for pair in cuts.chunks_exact(2) {
+            out.push([pair[0], pair[1]].map(|s| Point2::from(u * s + n * t)));
+        }
+        t += spacing;
+    }
+    out
+}
+
+/// The most hatch lines of one region and direction.
+const MAX_HATCH_LINES: usize = 2_000;
+
 fn point(p: [f64; 2]) -> Point2 {
     Point2::new(p[0], p[1])
 }
@@ -788,11 +831,101 @@ impl Pen<'_> {
         }
         for (_, outline) in drawn.fills {
             self.out.fills.push(Fill {
+                background: None,
                 annotation,
                 outline,
                 orphaned,
             });
         }
+    }
+
+    /// The lines and fill of a detail item through the points of its anchors.
+    fn detail(&mut self, id: ObjectId, a: &Annotation) {
+        let points: Vec<Point2> = a.anchors.iter().map(|n| point(n.at)).collect();
+        let mut drawn = Drawn::default();
+        let mut stroke = |line: &[Point2]| {
+            // A point clicked twice leaves no segment; the rest still draws.
+            let _ = drawn.polyline(Part::Frame, line);
+        };
+        match (a.kind, points.as_slice()) {
+            (Kind::Line, _) => stroke(&points),
+            (Kind::Region | Kind::Mask, [first, .., _]) if points.len() >= 3 => {
+                let mut closed = points.clone();
+                closed.push(*first);
+                stroke(&closed);
+                let pattern = a.text.as_deref().unwrap_or_default();
+                let background = match (a.kind, pattern) {
+                    (Kind::Mask, _) => Some(1.0),
+                    (_, "solid") => Some(0.5),
+                    _ => None,
+                };
+                if let Some(background) = background {
+                    let vertices = points
+                        .iter()
+                        .map(|p| PolylineVertex::new(*p, 0.0))
+                        .collect();
+                    if let Ok(outline) = Polyline2::new(vertices, true) {
+                        self.out.fills.push(Fill {
+                            background: Some(background),
+                            annotation: id,
+                            outline,
+                            orphaned: false,
+                        });
+                    }
+                }
+                // Hatch lines 2 mm apart on paper.
+                let spacing = self.height * 0.8;
+                let angles: &[f64] = match pattern {
+                    "diagonal" => &[std::f64::consts::FRAC_PI_4],
+                    "cross" => &[std::f64::consts::FRAC_PI_4, -std::f64::consts::FRAC_PI_4],
+                    _ => &[],
+                };
+                for angle in angles {
+                    for line in hatch(&points, *angle, spacing) {
+                        stroke(&line);
+                    }
+                }
+            }
+            (Kind::Insulation, [from, to]) => {
+                let (length, width) = ((to - from).norm(), a.offset.abs());
+                if length > 0.0 && width > 0.0 {
+                    let u = (to - from) / length;
+                    let n = perp(u) * (width / 2.0);
+                    let mut steps = 1_u32;
+                    while f64::from(steps) * width / 2.0 < length && steps < 1_000 {
+                        steps += 1;
+                    }
+                    let line: Vec<Point2> = (0..=steps)
+                        .map(|k| {
+                            let at = from + u * (length * f64::from(k) / f64::from(steps));
+                            if k % 2 == 0 { at - n } else { at + n }
+                        })
+                        .collect();
+                    stroke(&line);
+                }
+            }
+            (Kind::BreakLine, [from, to]) => {
+                let length = (to - from).norm();
+                if length > 0.0 {
+                    let u = (to - from) / length;
+                    let (mid, step, side) = (
+                        from + u * (length / 2.0),
+                        u * self.height,
+                        perp(u) * self.height,
+                    );
+                    stroke(&[
+                        *from,
+                        mid - step,
+                        mid - step / 3.0 + side,
+                        mid + step / 3.0 - side,
+                        mid + step,
+                        *to,
+                    ]);
+                }
+            }
+            _ => {}
+        }
+        self.add(id, drawn, false);
     }
 
     /// A rectangle of `width` by `height` about `center`, turned by `rotation`.
@@ -1067,6 +1200,9 @@ fn draw(snapshot: &Snapshot, view: ObjectId, separator: char, entries: &[Entry])
         match a.kind {
             Kind::Dimension => pen.dimension(entry.id, a, orphaned),
             Kind::Text => pen.note(entry.id, a, orphaned),
+            Kind::Line | Kind::Region | Kind::Mask | Kind::Insulation | Kind::BreakLine => {
+                pen.detail(entry.id, a);
+            }
             Kind::Tag => pen.tag(entry.id, a, orphaned),
         }
     }
@@ -1119,6 +1255,9 @@ pub(crate) fn primitive(
     }
 }
 
+/// The part of the fill of a masking region; an output without opaque fills leaves it out.
+pub const MASK_PART: u32 = u32::MAX - 1;
+
 /// The strokes and fills of `drawing` as display primitives of `arc-draft`, in the plan's
 /// coordinates, for the extraction of a plan view and for sheets: one primitive per stroke and per
 /// filled arrowhead, sourced at the annotation, with the part of the annotation as `part`.
@@ -1148,15 +1287,29 @@ pub fn primitives(drawing: &Drawing) -> Vec<arc_draft::display::Primitive> {
             s.orphaned,
         )
     });
-    let fills = drawing.fills.iter().map(|f| {
-        make(
-            f.annotation,
-            Shape::Fill(f.outline.clone()),
-            Part::Arrow as u32,
-            f.orphaned,
-        )
-    });
-    strokes.chain(fills).collect()
+    let fill = |f: &Fill| {
+        let shape = Shape::Fill(f.outline.clone());
+        match f.background {
+            Some(light) => {
+                let color = Color::new(light, light, light, 1.0);
+                let part = if light >= 1.0 {
+                    MASK_PART
+                } else {
+                    Part::Frame as u32
+                };
+                primitive(f.annotation, shape, part, color, LINEWEIGHT)
+            }
+            None => make(f.annotation, shape, Part::Arrow as u32, f.orphaned),
+        }
+    };
+    // A region lies under every line, so a mask covers the model and no annotation.
+    let under = drawing.fills.iter().filter(|f| f.background.is_some());
+    let arrows = drawing.fills.iter().filter(|f| f.background.is_none());
+    under
+        .map(fill)
+        .chain(strokes)
+        .chain(arrows.map(fill))
+        .collect()
 }
 
 /// The value a dimension measures now, in meters, for each of its segments; empty while it is

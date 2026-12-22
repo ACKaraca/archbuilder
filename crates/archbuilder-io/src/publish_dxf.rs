@@ -343,6 +343,8 @@ impl Sink<'_> {
                     }
                 }
             }
+            // DXF has no covering fill: a masking region keeps only its boundary.
+            ItemKind::Fill { .. } if item.part == archbuilder_model::annotation::MASK_PART => {}
             ItemKind::Fill { region, pen } => {
                 let vertices = region
                     .vertices()

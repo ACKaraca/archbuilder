@@ -29,6 +29,12 @@ pub const VIEW_CREATE_DEPENDENT: &str = "archbuilder.view.create_dependent";
 /// The identifier of the command that makes the four interior elevations of a room.
 pub const VIEW_CREATE_INTERIOR: &str = "archbuilder.view.create_interior_elevations";
 
+/// The identifier of the create-drafting-view command.
+pub const VIEW_CREATE_DRAFTING: &str = "archbuilder.view.create_drafting";
+
+/// The scale of a new drafting view.
+const DRAFTING_SCALE: f64 = 10.0;
+
 /// The most elements a rectangle is taken from.
 const MAX_ELEMENTS: usize = 1_000;
 /// The space around elements a rectangle is taken from, in meters.
@@ -288,6 +294,61 @@ fn create_dependent(ctx: &mut Context<'_>, p: CreateDependent) -> Result<ViewMad
     part_of(ctx, &parent, values, p.name, rect, true)
 }
 
+/// Parameters of `archbuilder.view.create_drafting`.
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct CreateDrafting {
+    /// The name; else the first free `Drafting <n>` in the interface language.
+    #[serde(default)]
+    #[schemars(length(min = 1, max = 256))]
+    pub name: Option<String>,
+    /// The scale denominator; 1:10 by default.
+    #[serde(default)]
+    pub scale: Option<f64>,
+}
+
+fn create_drafting(ctx: &mut Context<'_>, p: CreateDrafting) -> Result<ViewMade> {
+    let storey = spatial::lowest_storey(ctx.snapshot())
+        .map(|s| s.id)
+        .ok_or_else(|| Error::new(codes::NO_BUILDING))?;
+    let scale = p.scale.unwrap_or(DRAFTING_SCALE);
+    let (low, high) = types::VIEW_SCALE_RANGE;
+    if !(low..=high).contains(&scale) {
+        return Err(Error::new(codes::VALUE_INVALID));
+    }
+    let siblings = spatial::children(ctx.snapshot(), PLAN_VIEW, storey);
+    let tongue = language(ctx);
+    let name = match p
+        .name
+        .map(|n| n.trim().to_owned())
+        .filter(|n| !n.is_empty())
+    {
+        Some(name) => name,
+        None => (1..)
+            .map(|n| defaults::drafting(&tongue, n))
+            .find(|name| {
+                !siblings
+                    .iter()
+                    .any(|v| types::text(&v.values, f::NAME).is_some_and(|n| names::same(n, name)))
+            })
+            .unwrap_or_default(),
+    };
+    let mut values = view::PlanView::new(&name).values();
+    values.resize(values.len().max(f::DRAFTING + 1), None);
+    for (at, value) in [
+        (f::SCALE, Value::F64(scale)),
+        (f::DRAFTING, Value::Bool(true)),
+    ] {
+        if let Some(slot) = values.get_mut(at) {
+            *slot = Some(value);
+        }
+    }
+    let id = create(ctx, PLAN_VIEW, Some(storey), values)?;
+    ensure_valid(ctx)?;
+    ctx.set_selection_after(vec![id]);
+    Ok(ViewMade { view: IdParam(id) })
+}
+
 fn create_interior(ctx: &mut Context<'_>, p: CreateInterior) -> Result<InteriorMade> {
     let record = expect(ctx.snapshot(), p.room.0, ROOM)?;
     let not_enclosed = || Error::new(codes::ROOM_NOT_ENCLOSED);
@@ -399,6 +460,16 @@ pub fn register(registry: &mut Registry) -> Result<()> {
             message_id: "ab-cmd-dependent-description",
         },
         create_dependent,
+    ))?;
+    registry.register(spec(
+        VIEW_CREATE_DRAFTING,
+        Msg {
+            message_id: "ab-cmd-drafting-label",
+        },
+        Msg {
+            message_id: "ab-cmd-drafting-description",
+        },
+        create_drafting,
     ))?;
     registry.register(spec(
         VIEW_CREATE_INTERIOR,

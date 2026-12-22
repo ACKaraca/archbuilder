@@ -114,6 +114,15 @@ const REPEATED: [&str; 17] = [
     archbuilder_commands::site::PROPERTY_LINE_CREATE,
 ];
 
+/// The detail commands, whose points are clicked in the plan.
+const DETAILS: [&str; 5] = [
+    archbuilder_commands::detail::DETAIL_LINE,
+    archbuilder_commands::detail::DETAIL_REGION,
+    archbuilder_commands::detail::DETAIL_MASK,
+    archbuilder_commands::detail::DETAIL_INSULATION,
+    archbuilder_commands::detail::DETAIL_BREAK,
+];
+
 /// The commands whose button starts the datum tool: its points are clicked in the plan.
 const DATUM_COMMANDS: [&str; 3] = [
     archbuilder_commands::datum::GRID_CREATE,
@@ -121,6 +130,12 @@ const DATUM_COMMANDS: [&str; 3] = [
     archbuilder_commands::model_view::VIEW_CREATE_SECTION,
 ];
 
+const OPENINGS_SAID: Message = Message {
+    message_id: "ab-openings-said",
+};
+const LOADS_SAID: Message = Message {
+    message_id: "ab-loads-said",
+};
 const SYSTEMS_SIZED: Message = Message {
     message_id: "ab-systems-sized",
 };
@@ -1723,11 +1738,14 @@ impl Interaction for WallInteraction {
                     || habits::OPENS_PROPERTIES.contains(&text.trim())
                     || text.trim() == archbuilder_commands::structure::STOREY_DELETE
                     || REPEATED.contains(&text.trim())
+                    || DETAILS.contains(&text.trim())
                     || text.trim() == archbuilder_commands::curtain::CURTAIN_WALL
                     || text.trim() == STATISTICS
                     || text.trim() == archbuilder_commands::run::SYSTEM_CHECK
                     || text.trim() == archbuilder_commands::circuit::CIRCUIT_CREATE
                     || text.trim() == archbuilder_commands::sizing::SYSTEM_SIZE
+                    || text.trim() == archbuilder_commands::loads::SPACE_LOADS
+                    || text.trim() == archbuilder_commands::run::RUN_OPENINGS
                     || text.trim()
                         == archbuilder_commands::family_project::FAMILY_LOAD_SERVICES =>
             {
@@ -2709,6 +2727,14 @@ impl WallInteraction {
             self.stop_all();
             return self.with_stairs(cx, |tool, env, run| tool.begin(env, run, command));
         }
+        if let Some(command) = DETAILS
+            .into_iter()
+            .find(|c| *c == command)
+            .filter(|_| intent.params.is_empty())
+        {
+            self.stop_all();
+            return self.with_stairs(cx, |tool, env, run| tool.begin(env, run, command));
+        }
         if command == archbuilder_commands::floor::FLOOR_EDIT_BOUNDARY && intent.params.is_empty() {
             return self.start_sketch(cx, None);
         }
@@ -2975,6 +3001,44 @@ impl WallInteraction {
                 ),
             ];
             if let Some(text) = l.message(SYSTEMS_SIZED.message_id, &arguments) {
+                self.push_notice(text);
+            }
+        }
+        if command == archbuilder_commands::loads::SPACE_LOADS
+            && let Some(l) = self.localizer(cx.language())
+        {
+            let number = |key: &str| {
+                #[allow(clippy::cast_possible_truncation, reason = "whole watts of a building")]
+                let n = value
+                    .get(key)
+                    .and_then(serde_json::Value::as_f64)
+                    .unwrap_or(0.0)
+                    .round() as i64;
+                arc_base::error::Value::Int(n)
+            };
+            let rooms = value.get("rooms").and_then(serde_json::Value::as_array);
+            let count = i64::try_from(rooms.map_or(0, Vec::len)).unwrap_or(0);
+            let arguments = [
+                ("rooms", arc_base::error::Value::Int(count)),
+                ("heating", number("heating")),
+                ("cooling", number("cooling")),
+            ];
+            if let Some(text) = l.message(LOADS_SAID.message_id, &arguments) {
+                self.push_notice(text);
+            }
+        }
+        if command == archbuilder_commands::run::RUN_OPENINGS
+            && let Some(l) = self.localizer(cx.language())
+        {
+            let count = |key: &str| {
+                let n = value.get(key).and_then(serde_json::Value::as_array);
+                arc_base::error::Value::Int(i64::try_from(n.map_or(0, Vec::len)).unwrap_or(0))
+            };
+            let arguments = [
+                ("openings", count("openings")),
+                ("blocked", count("blocked")),
+            ];
+            if let Some(text) = l.message(OPENINGS_SAID.message_id, &arguments) {
                 self.push_notice(text);
             }
         }

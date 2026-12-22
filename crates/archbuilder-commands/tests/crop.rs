@@ -214,3 +214,64 @@ fn a_plan_drawing_has_its_grids_with_bubbles_cut_at_the_crop() {
     // Cut at the crop, a bubble beyond each side of it.
     assert!(width() < 10.0);
 }
+
+#[test]
+fn a_drafting_view_holds_detail_items_and_a_mask_prints_as_paper() {
+    let env = Env::new();
+    wall(&env, [0.0, 0.0], [4.0, 0.0]);
+    let made = env
+        .run("archbuilder.view.create_drafting", json!({}))
+        .unwrap();
+    let view = id_of(&made.value, "view");
+    let points = json!([[0.0, 0.0], [1.0, 0.0], [1.0, 0.5], [0.0, 0.5]]);
+    let item = |command: &str, params: Json| {
+        let made = env.run(command, params).unwrap();
+        id_of(&made.value, "annotation")
+    };
+    let v = view.to_string();
+    let region = item(
+        "archbuilder.detail.region",
+        json!({"view": v, "points": points, "pattern": "cross"}),
+    );
+    let mask = item(
+        "archbuilder.detail.mask",
+        json!({"view": v, "points": points}),
+    );
+    let insulation = item(
+        "archbuilder.detail.insulation",
+        json!({"view": v, "points": [[0.0, 1.0], [2.0, 1.0]]}),
+    );
+    item(
+        "archbuilder.detail.break_line",
+        json!({"view": v, "points": [[0.0, 2.0], [2.0, 2.0]]}),
+    );
+    let snapshot = env.snapshot();
+    let drawn = annotation::drawing(&snapshot, view, '.');
+    let strokes = |id| drawn.strokes.iter().filter(|s| s.annotation == id).count();
+    // The boundary and the hatch lines of both directions; the mask has its boundary only.
+    assert!(strokes(region) > strokes(mask) + 10);
+    assert!(strokes(insulation) > 0);
+    assert!(
+        drawn
+            .fills
+            .iter()
+            .any(|f| f.annotation == mask && f.background == Some(1.0))
+    );
+    // No model in a drafting view.
+    let object = spatial::get(&snapshot, view).unwrap();
+    let drawing = drawing::view_drawing(&snapshot, &object, &arc_base::Cancel::new()).unwrap();
+    assert!(drawing.primitives.is_empty());
+
+    env.run(
+        "archbuilder.annotation.set",
+        json!({"annotation": mask.to_string(), "shift": [1.0, 0.0]}),
+    )
+    .unwrap();
+    undo(&env);
+    for bad in [
+        json!({"view": v, "points": [[0.0, 0.0], [1.0, 0.0]]}),
+        json!({"view": v, "points": points, "pattern": "dots"}),
+    ] {
+        assert!(env.run("archbuilder.detail.region", bad).is_err());
+    }
+}
