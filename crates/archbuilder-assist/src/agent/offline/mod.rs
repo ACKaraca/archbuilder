@@ -7,6 +7,7 @@
 
 mod climbs;
 mod edits;
+mod outside;
 mod parse;
 mod questions;
 pub(in crate::agent) mod say;
@@ -750,7 +751,8 @@ impl Work<'_, '_> {
             return self.undo();
         }
         let offer = self.memory.offer.take();
-        if clause.has(Lex::Yes) && clause.act().is_none() && !clause.has_target() {
+        let agrees = clause.has(Lex::Yes) && !clause.asks();
+        if agrees && clause.act().is_none() && !clause.has_target() {
             let Some((tool, input)) = offer else {
                 return Err(Stop::Unread);
             };

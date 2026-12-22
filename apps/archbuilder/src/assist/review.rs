@@ -60,8 +60,11 @@ const CONSULTING_ROOMS: Message = Message {
 const OFFICES: Message = Message {
     message_id: "ab-assist-count-offices",
 };
+const DESKS: Message = Message {
+    message_id: "ab-assist-count-desks",
+};
 /// The remarks a design can be built with, by the key of the rule.
-const REMARKS: [(&str, Message); 10] = [
+const REMARKS: [(&str, Message); 12] = [
     (
         "fire.lobby.area",
         Message {
@@ -108,6 +111,18 @@ const REMARKS: [(&str, Message); 10] = [
         "brief.main_rooms",
         Message {
             message_id: "ab-assist-remark-main-rooms",
+        },
+    ),
+    (
+        "brief.desks",
+        Message {
+            message_id: "ab-assist-remark-desks",
+        },
+    ),
+    (
+        "brief.rooms",
+        Message {
+            message_id: "ab-assist-remark-rooms",
         },
     ),
     (
@@ -659,6 +674,7 @@ fn figures(design: &Design, localize: &dyn Localize) -> String {
         (&STOREYS, m.storeys),
         (&DWELLINGS, m.units),
         (main, m.main_rooms),
+        (&DESKS, m.desks),
         (&ROOMS, m.rooms),
     ]
     .into_iter()

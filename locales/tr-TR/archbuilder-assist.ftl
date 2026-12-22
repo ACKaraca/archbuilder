@@ -15,7 +15,10 @@ ab-assist-program-too-large = Mahaller sığmıyor. Kat sayısını artırın ya
 ab-assist-no-layout = Bu değerlere uyan bir yerleşim yok. Alanı, kat sayısını ya da mahalleri değiştirin.
 ab-assist-step-failed = Bina oluşturulmadı: { $command } reddedildi ({ $reason }). Hiçbir şey değişmedi.
 ab-assist-plan-refused = Plan, sağlanması gereken bir kurala uymuyor; bu yüzden oluşturulmadı.
-ab-assist-plot-exceeded = { $plot } m parselde { $storeys } katlı bir yapı için { $room } m yapı alanı kalıyor: yola { $front } m, arkada { $rear } m, yanlarda { $sides } m boş bırakılıyor. İstenen yapı bu alana sığmıyor. Aynı istek şu değişikliklerden biriyle sığıyor: { $briefs }
+ab-assist-plot-exceeded = { $plot } m parselde { $storeys } katlı bir yapı için { $room } m yapı alanı kalıyor: yola { $front } m, arkada { $rear } m, yanlarda { $sides } m boş bırakılıyor. İstenen yapı bu alana sığmıyor. { $largest ->
+        [none] Bu çekme mesafeleri arasına bu türden bir yapı sığmıyor.
+       *[other] Bu çekme mesafeleri arasında bulunan en büyük yapı: { $largest }.
+    } İkiz (`attached` twin) ya da bitişik (row) nizamda bir yanda ya da iki yanda mesafe bırakılmaz. Aynı istek, yapı büyüklüğüyle birlikte verilen şu değişikliklerden biriyle sığıyor: { $briefs }
 ab-assist-plot-unfit = { $plot } m parselde { $storeys } katlı bir yapı için { $room } m yapı alanı kalıyor: yola { $front } m, arkada { $rear } m, yanlarda { $sides } m boş bırakılıyor. Bu türden, bu alana sığan bir yapı bulunamadı.
 
 # archbuilder-assist iletileri: model sağlayıcıları ve asistan
@@ -113,6 +116,7 @@ ab-assist-say-no-room = Orada "{ $room }" yok. Mahaller: { $list }.
 ab-assist-say-no-storey = Böyle bir kat yok. Katlar: { $list }.
 ab-assist-say-none-fits = Buna uyan bir mahal yok.
 ab-assist-say-not-understood = Anlaşılmayan kısım: { $words }
+ab-assist-say-no-good-size = { $room } için { $size } m² bile zarar verir: { $list }. Yine de yapmak için bir ölçü söyleyin.
 ab-assist-say-nothing-open = Geri alınacak açık bir öneri ya da bu konuşmada uygulanmış bir değişiklik yok. Kendi yaptığınız değişiklikler Geri Al (Ctrl+Z) ile alınır.
 ab-assist-say-own-changes = Hiçbir şey geri alınmadı: o değişiklikten sonra siz { $count } değişiklik yaptınız, onlar da kaybolurdu: { $list }. Önce bunları Geri Al (Ctrl+Z) ile alın, sonra yeniden isteyin.
 ab-assist-say-applied-taken-back = Uygulanan son değişiklik geri alındı; model ondan önceki haline döndü.
@@ -386,6 +390,7 @@ ab-assist-room-not-reached = { $room } mahaline ulaşılamıyor: kapısı yok ya
 ab-assist-room-through-private = { $room } mahaline yalnızca { $through } içinden geçiliyor.
 ab-assist-door-at-stair = { $door } kapısının önünde, { $room } içindeki merdiven duruyor.
 ab-assist-beyond-plot = { $element } arsa sınırını { $by } m aşıyor.
+ab-assist-door-behind-furniture = { $door } kapısının önünde duruyor: { $what }.
 ab-assist-elevator-in-room = Asansör { $room } mahalinin içinde duruyor.
 ab-assist-also-behind-outbuilding = arkasında kaldığı için kaldırıldı: { $a } ({ $b })
 ab-assist-also-boundary-open = arsanın çevresindeki duvar, araç yolunun geçtiği yerde açılıyor

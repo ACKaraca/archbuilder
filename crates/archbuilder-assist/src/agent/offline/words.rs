@@ -62,6 +62,8 @@ pub(super) enum Thing {
     Dwelling,
     Roof,
     Balcony,
+    /// A garage, a terrace, a pool and what else stands beside the house.
+    Outside(crate::outside::Kind),
     Building,
     Facade,
     Furniture,
@@ -150,6 +152,8 @@ pub(super) enum Lex {
     With,
     Ask(Ask),
     Outside,
+    /// `3 metre uzağa`: how far from the house.
+    Away,
     Outward,
     Inward,
     Half,
@@ -175,6 +179,7 @@ pub(super) enum Lex {
     Filler,
 }
 
+use crate::outside::Kind as O;
 use Act as A;
 use Lex as L;
 use Thing as T;
@@ -217,7 +222,7 @@ const TURKISH: &[(Lex, &str)] = &[
     (L::Do(A::Delete), "sil|kaldır|yık|çıkar|iptal et|yok et"),
     (
         L::Do(A::Add),
-        "ekle|koy|aç|yerleştir|oluştur|kondur|çık|ilave et",
+        "ekle|koy|aç|yerleştir|oluştur|kondur|çık|ilave et|inşa et|ör",
     ),
     (L::Do(A::Move), "taşı|kaydır|çek|ötele|it|al"),
     (L::Do(A::Change), "değiştir|dönüştür|çevir"),
@@ -227,7 +232,10 @@ const TURKISH: &[(Lex, &str)] = &[
     (L::Do(A::Clear), "boşalt|temizle"),
     (L::Do(A::Connect), "bağla|bağlansın"),
     (L::Do(A::Complete), "tamamla|bitir"),
-    (L::Do(A::Undo), "geri al|vazgeç"),
+    (
+        L::Do(A::Undo),
+        "geri al|vazgeç|eskisi daha iyiydi|eskisi daha iyi|eski hali daha iyiydi|eski haline getir|eski haline döndür",
+    ),
     (L::Do(A::List), "göster|listele|sırala|say|söyle|anlat"),
     (L::As(A::Grow), "büyük|fazla"),
     (L::As(A::Shrink), "küçük|az"),
@@ -247,7 +255,27 @@ const TURKISH: &[(Lex, &str)] = &[
     (L::Thing(T::Storey), "kat"),
     (L::Thing(T::Dwelling), "daire|konut"),
     (L::Thing(T::Roof), "çatı|dam"),
-    (L::Thing(T::Balcony), "balkon|teras"),
+    (L::Thing(T::Balcony), "balkon"),
+    (
+        L::Thing(T::Outside(O::Garage)),
+        "garaj|kapalı garaj|oto garaj",
+    ),
+    (
+        L::Thing(T::Outside(O::Carport)),
+        "araç sundurma|araba sundurma|otopark sundurma|açık garaj|carport",
+    ),
+    (L::Thing(T::Outside(O::Terrace)), "teras"),
+    (
+        L::Thing(T::Outside(O::Veranda)),
+        "veranda|üstü kapalı teras|kapalı teras|örtülü teras",
+    ),
+    (L::Thing(T::Outside(O::Pool)), "havuz|yüzme havuz"),
+    (L::Thing(T::Outside(O::GardenWall)), "bahçe duvar"),
+    (
+        L::Thing(T::Outside(O::BoundaryWall)),
+        "sınır duvar|parsel duvar|arsa duvar|çevre duvar|ihata duvar|çit",
+    ),
+    (L::Away, "uzak|uzaklık|mesafe"),
     (L::Thing(T::Building), "ev|bina|yapı|apartman|villa"),
     (L::Thing(T::Facade), "cephe|kenar|taraf|yön|yan"),
     (L::Thing(T::Furniture), "mobilya|eşya|tefriş"),
@@ -396,7 +424,8 @@ const TURKISH: &[(Lex, &str)] = &[
          merhaba|selam|günaydın|kolay gelsin|hocam|arkadaşlar|arkadaşım|abi|teşekkürler|\
          teşekkür ederim|sağ ol|sağol|müşteri|işveren|bulmuş|bulmuşlar|istiyor|istiyorlar|diyor|\
          dedi|kalmış|kalıyor|geldi|duruyor|görünüyor|bence|sanırım|galiba|sanki|aslında|orada|\
-         burada|oraya|buraya|bakar|bakan|bakacak|yaklaşık|civarı|civarında",
+         burada|oraya|buraya|bakar|bakan|bakacak|yaklaşık|civarı|civarında|oldu|oluyor|olmuş|artık|harika|süper|güzel|araçlık|arabalık|\
+         etrafına|etrafındaki|etrafını",
     ),
 ];
 
@@ -433,7 +462,7 @@ const ENGLISH: &[(Lex, &str)] = &[
     (L::Do(A::Complete), "complete|finish"),
     (
         L::Do(A::Undo),
-        "undo|take back|revert|take it back|take that back",
+        "undo|take back|revert|take it back|take that back|it was better before",
     ),
     (L::Do(A::List), "show|list|tell me|tell|describe"),
     (
@@ -456,7 +485,22 @@ const ENGLISH: &[(Lex, &str)] = &[
     (L::Thing(T::Storey), "storey|story|stories|floor|level"),
     (L::Thing(T::Dwelling), "flat|apartment|dwelling|unit"),
     (L::Thing(T::Roof), "roof"),
-    (L::Thing(T::Balcony), "balcony|balconies|terrace"),
+    (L::Thing(T::Balcony), "balcony|balconies"),
+    (L::Thing(T::Outside(O::Garage)), "garage"),
+    (L::Thing(T::Outside(O::Carport)), "carport|car port"),
+    (L::Thing(T::Outside(O::Terrace)), "terrace|patio|deck"),
+    (
+        L::Thing(T::Outside(O::Veranda)),
+        "veranda|porch|covered terrace|roofed terrace",
+    ),
+    (L::Thing(T::Outside(O::Pool)), "pool|swimming pool"),
+    (L::Thing(T::Outside(O::GardenWall)), "garden wall"),
+    (
+        L::Thing(T::Outside(O::BoundaryWall)),
+        "boundary wall|perimeter wall|plot wall|fence",
+    ),
+    (L::OtherSide, "behind"),
+    (L::Away, "away|distance"),
     (L::Thing(T::Building), "house|building|block|project|model"),
     (L::Thing(T::Facade), "side|facade|façade|face|end"),
     (L::Thing(T::Furniture), "furniture"),
@@ -623,7 +667,7 @@ const ENGLISH: &[(Lex, &str)] = &[
          existing|current|look|looks|project's|too|well|together|open|opens|next|\
          think|about|roughly|around|approximately|possible|it be possible|is it possible|hi|hello|\
          dear|thanks|thank you|many thanks|kindly|maybe|perhaps|actually|client|owner|also like|\
-         would like|wants|wants to|a bit|still|feels|feels narrow|is narrow|too narrow|is too narrow|\
+         would like|wants|wants to|a bit|still|became|become|great|nice|perfect|car|cars|beside the house|next to the house|near the house|feels|feels narrow|is narrow|too narrow|is too narrow|\
          feels too narrow|small|dark|tight|in the middle|equally|equal|half way",
     ),
 ];

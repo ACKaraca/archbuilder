@@ -77,6 +77,12 @@ pub mod codes {
         category: Category::Conflict,
         message_id: "ab-assist-door-at-stair",
     };
+    /// Furniture is in front of a door.
+    pub const DOOR_BEHIND_FURNITURE: ErrorCode = ErrorCode {
+        code: "ab.assist.door_behind_furniture",
+        category: Category::Conflict,
+        message_id: "ab-assist-door-behind-furniture",
+    };
     /// An elevator stands in a room of another use.
     pub const ELEVATOR_IN_ROOM: ErrorCode = ErrorCode {
         code: "ab.assist.elevator_in_room",
@@ -105,6 +111,7 @@ pub mod codes {
         ROOM_NOT_REACHED,
         ROOM_THROUGH_PRIVATE,
         DOOR_AT_STAIR,
+        DOOR_BEHIND_FURNITURE,
         ELEVATOR_IN_ROOM,
         BEYOND_PLOT,
     ];

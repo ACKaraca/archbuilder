@@ -539,6 +539,26 @@ pub(crate) fn paving_name(turkish: bool) -> &'static str {
     if turkish { "Kaplama" } else { "Paving" }
 }
 
+/// What of a ground storey belongs to the site rather than the house: paving, and what stands
+/// outside the walls, such as trees and cars.
+pub(crate) fn yard(snapshot: &Snapshot, storey: ObjectId) -> BTreeSet<ObjectId> {
+    let Some(print) = around(&walls_of(snapshot, storey)) else {
+        return BTreeSet::new();
+    };
+    let paving = spatial::children(snapshot, types::FLOOR, storey)
+        .iter()
+        .filter(|f| is_paving(snapshot, f))
+        .map(|f| f.id)
+        .collect::<Vec<_>>();
+    spatial::children(snapshot, types::COMPONENT, storey)
+        .iter()
+        .filter_map(|o| Component::of(o))
+        .filter(|c| !print.contains(c.origin))
+        .map(|c| c.id)
+        .chain(paving)
+        .collect()
+}
+
 /// Whether `floor` is of a paving type.
 pub(crate) fn is_paving(snapshot: &Snapshot, floor: &arc_doc::Object) -> bool {
     let kind = match floor.values.get(types::floor::FLOOR_TYPE) {

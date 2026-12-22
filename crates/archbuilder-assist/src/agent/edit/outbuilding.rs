@@ -140,6 +140,17 @@ pub(super) fn tools() -> Vec<Tool> {
     ]
 }
 
+/// An outbuilding as it stands, in the sizes of `add_outbuilding`.
+pub(in crate::agent) struct Standing {
+    pub(in crate::agent) name: String,
+    pub(in crate::agent) kind: Kind,
+    pub(in crate::agent) side: Option<&'static str>,
+    pub(in crate::agent) width: Option<f64>,
+    pub(in crate::agent) length: Option<f64>,
+    pub(in crate::agent) height: Option<f64>,
+    pub(in crate::agent) distance: Option<f64>,
+}
+
 /// A piece of an outer wall of a room: the region, its edge and the span on it.
 type OuterWall = (usize, Edge, (f64, f64));
 
@@ -720,13 +731,7 @@ impl Toolbox<'_> {
             });
         }
         usable(old.kind, sizes)?;
-        let storey = old
-            .parts
-            .iter()
-            .filter_map(|p| spatial::get(&snapshot, *p)?.header.owner)
-            .find(|o| spatial::type_of(&snapshot, *o).as_deref() == Some(types::STOREY))
-            .ok_or("nothing is left of the outbuilding; add a new one")?;
-        let building = self.building_of(storey)?;
+        let building = self.house_of(&old)?;
         let ground = self.ground(building, Some(&old))?;
         let mut wish = self
             .as_built(&ground, &old)
@@ -743,6 +748,56 @@ impl Toolbox<'_> {
             t.take_down(&old)?;
             t.build_outside(building, &wish, "changed")
         })
+    }
+
+    /// The building an outbuilding belongs to.
+    fn house_of(&self, one: &Outbuilding) -> Result<ObjectId, String> {
+        let snapshot = self.workspace.snapshot();
+        let storey = one
+            .parts
+            .iter()
+            .filter_map(|p| spatial::get(&snapshot, *p)?.header.owner)
+            .find(|o| spatial::type_of(&snapshot, *o).as_deref() == Some(types::STOREY))
+            .ok_or("nothing is left of the outbuilding; add a new one")?;
+        self.building_of(storey)
+    }
+
+    /// The outbuildings that stand; a size that cannot be told is left out.
+    pub(in crate::agent) fn standing_outside(&self) -> Vec<Standing> {
+        outside::all(&self.workspace.snapshot())
+            .into_iter()
+            .map(|one| {
+                let wish = self
+                    .house_of(&one)
+                    .and_then(|building| self.ground(building, Some(&one)))
+                    .ok()
+                    .and_then(|ground| self.as_built(&ground, &one));
+                let of = |get: fn(&Wish) -> Option<f64>| wish.as_ref().and_then(get);
+                Standing {
+                    side: wish.as_ref().and_then(|w| w.side).map(Side::name),
+                    width: of(|w| w.width),
+                    length: of(|w| w.length),
+                    height: of(|w| w.height),
+                    distance: of(|w| w.distance),
+                    kind: one.kind,
+                    name: one.name,
+                }
+            })
+            .collect()
+    }
+
+    /// The side the street is on, or the one across from it.
+    pub(in crate::agent) fn street_side(&self, across: bool) -> Option<&'static str> {
+        let rules = Rules::named("default").ok()?;
+        let [x, y] = site::toward_street(&self.workspace.snapshot(), &rules);
+        let side = Side::of(if across { [-x, -y] } else { [x, y] });
+        Some(side.name())
+    }
+
+    /// Whether a storey is the one on the ground.
+    pub(in crate::agent) fn on_ground(&self, storey: ObjectId) -> bool {
+        let building = self.building_of(storey);
+        building.and_then(|b| self.at_ground(b)) == Ok(storey)
     }
 
     /// The storey that stands on the ground.

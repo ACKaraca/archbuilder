@@ -15,7 +15,10 @@ ab-assist-program-too-large = The rooms do not fit. Allow more storeys or ask fo
 ab-assist-no-layout = No layout fits these values. Change the area, the storeys or the rooms.
 ab-assist-step-failed = The building was not made: { $command } was refused ({ $reason }). Nothing was changed.
 ab-assist-plan-refused = The plan breaks a rule that must hold, so it was not built.
-ab-assist-plot-exceeded = The plot of { $plot } m leaves { $room } m to build on with { $storeys } storeys: { $front } m are kept free toward the street, { $rear } m behind and { $sides } m at the sides. What was asked for does not fit there. The same brief fits with one of these changes: { $briefs }
+ab-assist-plot-exceeded = The plot of { $plot } m leaves { $room } m to build on with { $storeys } storeys: { $front } m are kept free toward the street, { $rear } m behind and { $sides } m at the sides. What was asked for does not fit there. { $largest ->
+        [none] No building of this kind fits between these distances.
+       *[other] The largest building found between these distances: { $largest }.
+    } With `attached` twin or row there is no distance at one side or at both. The same brief fits with one of these changes, each with the size of its building: { $briefs }
 ab-assist-plot-unfit = The plot of { $plot } m leaves { $room } m to build on with { $storeys } storeys: { $front } m are kept free toward the street, { $rear } m behind and { $sides } m at the sides. No building of this kind was found that fits there.
 
 # Messages owned by archbuilder-assist: the model providers and the assistant
@@ -113,6 +116,7 @@ ab-assist-say-no-room = There is no "{ $room }" there. The rooms are: { $list }.
 ab-assist-say-no-storey = There is no such storey. There are: { $list }.
 ab-assist-say-none-fits = No room fits that.
 ab-assist-say-not-understood = Not understood: { $words }
+ab-assist-say-no-good-size = Even { $size } m² for { $room } would do harm: { $list }. Say a size to do it anyway.
 ab-assist-say-nothing-open = There is neither an open proposal nor an applied change of this conversation to take back. Your own changes are taken back with Undo (Ctrl+Z).
 ab-assist-say-own-changes = Nothing was taken back: after that change you made { $count } changes yourself, which would be lost: { $list }. Take these back first with Undo (Ctrl+Z), then ask again.
 ab-assist-say-applied-taken-back = The last applied change was taken back; the model is as it was before it.
@@ -386,6 +390,7 @@ ab-assist-room-not-reached = { $room } cannot be reached: no door leads to it, o
 ab-assist-room-through-private = { $room } can only be reached through { $through }.
 ab-assist-door-at-stair = The stair in { $room } is in front of the door { $door }.
 ab-assist-beyond-plot = { $element } reaches { $by } m over the boundary of the plot.
+ab-assist-door-behind-furniture = { $what } stands in front of the door { $door }.
 ab-assist-elevator-in-room = The elevator stands in { $room }.
 ab-assist-also-behind-outbuilding = gone, because it was behind it: { $a } of { $b }
 ab-assist-also-boundary-open = the wall around the plot opens where the driveway crosses it

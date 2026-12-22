@@ -8,11 +8,12 @@ mod route;
 use std::collections::{BTreeMap, BTreeSet};
 
 use arc_base::{ObjectId, Result};
+use arc_doc::Snapshot;
 use archbuilder_model::family::library;
 use archbuilder_model::family::loaded::{self, Component};
 use archbuilder_model::run::{self, System};
 use archbuilder_model::view::{self, Category, PlanView};
-use archbuilder_model::{network, phase, spatial, structural, types};
+use archbuilder_model::{circuit, network, phase, spatial, structural, types};
 use serde_json::{Value, json};
 
 use self::route::{Obstacles, Spot};
@@ -102,6 +103,75 @@ pub fn complete(scene: &Scene<'_>) -> Result<Completion> {
         report: json!({ "buildings": reports }),
         findings,
     })
+}
+
+/// Circuits for the devices of the storey `new`, a copy of `source`, like those of `source`: each
+/// on the copy of its panel, which gets a mark of its own.
+pub(crate) fn circuits_like(snapshot: &Snapshot, source: ObjectId, new: ObjectId) -> Vec<Step> {
+    let all = loaded::components(snapshot);
+    let at = |id: ObjectId| all.iter().find(|c| c.id == id);
+    let twin = |c: &Component| {
+        all.iter().find(|n| {
+            n.storey == Some(new)
+                && n.family_type == c.family_type
+                && dist(n.origin, c.origin) < 0.01
+                && (n.offset - c.offset).abs() < 0.01
+        })
+    };
+    let mut steps = Vec::new();
+    let mut marked = BTreeSet::new();
+    // Panel marks are "P-2.1": the storey's number, then the panel's.
+    let number = |name: &str| -> Option<(String, u32, String)> {
+        let (before, panel) = name.rsplit_once('.')?;
+        let digits = before.len() - before.trim_end_matches(|c: char| c.is_ascii_digit()).len();
+        let (letters, storey) = before.split_at(before.len() - digits);
+        Some((letters.to_owned(), storey.parse().ok()?, panel.to_owned()))
+    };
+    let next = all
+        .iter()
+        .filter_map(|c| number(&c.name).map(|n| n.1))
+        .max()
+        .map(|n| n + 1);
+    for circuit in circuit::all(snapshot) {
+        let loads: Vec<String> = circuit
+            .loads
+            .iter()
+            .filter_map(|id| at(*id).filter(|c| c.storey == Some(source)))
+            .filter_map(twin)
+            .map(|c| c.id.to_string())
+            .collect();
+        let Some(panel) = circuit.panel.and_then(at) else {
+            continue;
+        };
+        if loads.is_empty() {
+            continue;
+        }
+        let copy = (panel.storey == Some(source))
+            .then(|| twin(panel))
+            .flatten();
+        if let (Some(copy), Some((letters, _, n)), Some(next)) = (copy, number(&panel.name), next)
+            && marked.insert(copy.id)
+        {
+            steps.push(Step::new(
+                "archbuilder.property.set",
+                json!({
+                    "objects": [copy.id.to_string()], "field": "name",
+                    "value": format!("{letters}{next}.{n}"),
+                }),
+            ));
+        }
+        steps.push(
+            Step::new(
+                "archbuilder.circuit.create",
+                json!({
+                    "panel": copy.unwrap_or(panel).id.to_string(), "objects": loads,
+                    "breaker": circuit.breaker, "wire_size": circuit.wire,
+                }),
+            )
+            .optional(),
+        );
+    }
+    steps
 }
 
 /// Wires, pipes and ducts are not drawn on the architectural plans of the storeys.
@@ -434,7 +504,17 @@ impl<'p, 'a> Job<'p, 'a> {
     /// A stack at `at`, or just beside it, that no column of any storey and no other stack is in
     /// the way of.
     fn upright(&mut self, at: P) -> Stack {
-        let free = (0..=12)
+        // Against a wall, or in its shaft, on every storey it may pass.
+        let held = |p: P| {
+            self.block.levels.iter().all(|l| {
+                !l.covers(p)
+                    || l.wall_gap(p) < 0.15
+                    || l.voids
+                        .iter()
+                        .any(|v| v.0 == Use::Services && read::inside(&v.1, p))
+            })
+        };
+        let mut free = (0..=12)
             .flat_map(|n| {
                 let d = f64::from(n) * 0.2;
                 [
@@ -449,14 +529,19 @@ impl<'p, 'a> Job<'p, 'a> {
                 ]
                 .map(|v| [at[0] + v[0], at[1] + v[1]])
             })
-            .find(|p| {
+            .filter(|p| {
                 !self
                     .obstacles
                     .iter()
                     .any(|o| o.hits(*p, 0.1) || o.near_closed(*p, RISER_CLEAR))
                     && !self.stacks.iter().any(|s| dist(*s, *p) < 0.11)
             });
-        let at = free.unwrap_or(at);
+        let first = free.next();
+        let at = first
+            .filter(|p| held(*p))
+            .or_else(|| free.find(|p| held(*p)))
+            .or(first)
+            .unwrap_or(at);
         self.stacks.push(at);
         Stack::new(at)
     }
@@ -471,7 +556,10 @@ impl<'p, 'a> Job<'p, 'a> {
         reach: f64,
         aside: f64,
     ) -> usize {
-        if let Some(i) = stacks.iter().position(|s| dist(s.at, near) <= reach) {
+        if let Some(i) = stacks
+            .iter()
+            .position(|s| dist(s.at, near) <= reach && !self.across_corridor(level, s.at, near))
+        {
             return i;
         }
         let shaft = self
@@ -489,7 +577,7 @@ impl<'p, 'a> Job<'p, 'a> {
                 voids.chain(rooms.map(|r| &r.polygon))
             })
             .map(|p| route::middle(p))
-            .filter(|p| dist(*p, near) <= reach)
+            .filter(|p| dist(*p, near) <= reach && !self.across_corridor(level, *p, near))
             .min_by(|a, b| dist(*a, near).total_cmp(&dist(*b, near)));
         let mut at = shaft.unwrap_or_else(|| {
             self.block
@@ -504,20 +592,35 @@ impl<'p, 'a> Job<'p, 'a> {
         stacks.len() - 1
     }
 
+    /// Whether the straight line between the points crosses a common corridor.
+    fn across_corridor(&self, level: usize, a: P, b: P) -> bool {
+        self.block.levels.get(level).is_some_and(|l| {
+            (1..20).any(|i| {
+                let t = f64::from(i) / 20.0;
+                let p = [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t];
+                l.rooms
+                    .iter()
+                    .any(|r| r.use_ == Use::Corridor && r.contains(p))
+            })
+        })
+    }
+
     /// The level path from the end of `lead` to `to` at height `z`, when the lead and it stay
     /// out of the columns.
     fn way(&self, level: usize, lead: &[[f64; 3]], to: P, z: f64) -> Option<Vec<P>> {
         let l = self.block.levels.get(level)?;
         // A run in the floor passes the columns of the storey below, which are no smaller.
         let below = usize::from(z < 0.0 && level > 0);
-        let o = self.obstacles.get(level - below)?;
         let from = lead.last()?;
         // A column the fixture itself stands against does not stop its own pipe.
         let at = lead.first()?;
-        let o = &o.without([at[0], at[1]]);
-        lead.windows(2)
-            .all(|w| o.clear(l, [w[0][0], w[0][1]], [w[1][0], w[1][1]], w[0][2]))
-            .then(|| o.way(l, [from[0], from[1]], to, z))?
+        // Where the storey below is closed, as over a stair hall, the run stays in the screed.
+        [level - below, level].into_iter().find_map(|k| {
+            let o = &self.obstacles.get(k)?.without([at[0], at[1]]);
+            lead.windows(2)
+                .all(|w| o.clear(l, [w[0][0], w[0][1]], [w[1][0], w[1][1]], w[0][2]))
+                .then(|| o.way(l, [from[0], from[1]], to, z))?
+        })
     }
 
     /// The lead and stack a fixture connects by: straight out of its wall to its own stack, else
@@ -555,7 +658,10 @@ impl<'p, 'a> Job<'p, 'a> {
                 continue;
             };
             // A stack much farther off would take a run across the whole storey.
-            if i != own && dist(stack.at, [at[0], at[1]]) > 3.0 * WET_REACH {
+            if i != own
+                && (dist(stack.at, [at[0], at[1]]) > 3.0 * WET_REACH
+                    || self.across_corridor(level, stack.at, [at[0], at[1]]))
+            {
                 continue;
             }
             for lead in &leads {
@@ -955,7 +1061,23 @@ impl<'p, 'a> Job<'p, 'a> {
                 if room.use_ == Use::Shop {
                     spots = inner_radiators(level, room, o, spots.len());
                 }
-                spots.retain(|s| !o.hits(s.at, 0.62));
+                // Along its window a radiator moves off a column.
+                spots = spots
+                    .into_iter()
+                    .filter_map(|spot| {
+                        let (sin, cos) = spot.turn.sin_cos();
+                        [0.0, 0.3, -0.3, 0.6, -0.6, 0.9, -0.9]
+                            .map(|by| [spot.at[0] + cos * by, spot.at[1] + sin * by])
+                            .into_iter()
+                            .find(|at| {
+                                room.contains(*at)
+                                    && [-0.5, -0.25, 0.0, 0.25, 0.5]
+                                        .iter()
+                                        .all(|t| !o.hits([at[0] + cos * t, at[1] + sin * t], 0.08))
+                            })
+                            .map(|at| Spot { at, ..spot })
+                    })
+                    .collect();
                 if spots.is_empty() {
                     spots.extend(by_facade(level, room, o));
                 }
@@ -1352,10 +1474,12 @@ impl<'p, 'a> Job<'p, 'a> {
         let entries = ranked
             .iter()
             .flat_map(|u| rooms.iter().copied().filter(|r| r.use_ == *u));
-        // A sketch whose rooms say nothing of their use takes it where it can.
-        let sketch = (!self.block.dwelling())
-            .then(|| rooms.first().copied())
-            .flatten();
+        // Common parts and sketches whose rooms say nothing of their use take it where they can.
+        let common = !at_home && rooms.iter().all(|r| r.unit.is_none());
+        let sketch = rooms
+            .iter()
+            .copied()
+            .find(|r| common && !matches!(r.use_, Use::Stair | Use::Elevator));
         let Some(panel_spot) = technical.chain(entries).chain(sketch).find_map(|r| {
             let mut spots = route::wall_spots(level, r, obstacles, 0.15, 0.55);
             let i = route::by_door(level, r, &spots)?;
