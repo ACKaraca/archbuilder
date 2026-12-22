@@ -228,3 +228,7 @@ is sent.
   not made; the number of parking spaces needed is reported.
 - Rooms inside the plan have no dimensions of their own.
 - Rule sets are partial. The report names what was checked and which values are unconfirmed.
+- The site part reads the walls that stand: one street side, parking in straight rows (accessible bays
+  as wide as the library's family, 3.6 m), paving as floors; what does not fit is a finding.
+- The drawings part adds what a building lacks, one set per kind of building. A project has no ceiling
+  or structural plan view yet, so none is made.
