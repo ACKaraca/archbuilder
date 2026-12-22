@@ -316,6 +316,14 @@ fn reach(r: Rect, n: P) -> ((f64, f64), (f64, f64)) {
     (range(&|p| dot(p, n)), range(&|p| tangent(n, p)))
 }
 
+/// Whether a wall stands on the edge of the plot in direction `n`.
+fn fences(wall: &[P], plot: Rect, n: P) -> bool {
+    Rect::of(wall.iter().copied()).is_some_and(|r| {
+        let ((low, high), _) = reach(r, n);
+        high - low < 2.0 * WALL && reach(plot, n).0.1 - high < WALL
+    })
+}
+
 /// Steps from `a` to `b`, both ends included.
 fn steps(a: f64, b: f64, every: f64) -> impl Iterator<Item = f64> {
     let first = std::iter::successors(Some(a), move |v| Some(v + every));
@@ -1395,13 +1403,8 @@ impl Toolbox<'_> {
         };
         let blocked = Side::ALL.iter().any(|s| {
             let n = s.direction();
-            there.fence.iter().any(|w| {
-                let on = Rect::of(w.iter().copied()).is_some_and(|r| {
-                    let ((low, high), _) = reach(r, n);
-                    high - low < 2.0 * WALL && reach(field, n).0.1 - high < WALL
-                });
-                on && there.crossings(n).iter().any(|r| hits(*r, w))
-            })
+            let mut walls = there.fence.iter().filter(|w| fences(w, field, n));
+            walls.any(|w| there.crossings(n).iter().any(|r| hits(*r, w)))
         });
         if !blocked {
             return Ok(false);
@@ -2016,10 +2019,13 @@ impl Toolbox<'_> {
         let height = wish.height.unwrap_or(1.8);
         let mut walls = Vec::new();
         let mut gates = Vec::new();
-        for side in Side::ALL {
-            if wish.side.is_some_and(|s| s != side) {
-                continue;
-            }
+        let stands = |s: &Side| ground.fence.iter().any(|w| fences(w, area, s.direction()));
+        let mut sides = Side::ALL.to_vec();
+        sides.retain(|s| wish.side.is_none_or(|w| w == *s) && !stands(s));
+        if sides.is_empty() {
+            return Err("the wall around the plot stands already".to_owned());
+        }
+        for side in sides {
             let n = side.direction();
             let (out, along) = reach(area, n);
             let line = out.1 - WALL / 2.0;

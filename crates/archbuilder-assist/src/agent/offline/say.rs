@@ -84,6 +84,7 @@ const SAID: &[Said] = said! {
     "{}, which is in the way to the street" => M { message_id: "ab-assist-word-before-street" },
     "the only window of {}" => M { message_id: "ab-assist-word-only-window" },
     "the edge of the plot" => M { message_id: "ab-assist-word-plot-edge" },
+    "the wall around the plot stands already" => M { message_id: "ab-assist-why-plot-wall-stands" },
     "the wall around the plot" => M { message_id: "ab-assist-word-plot-wall" },
     "the way to the street" => M { message_id: "ab-assist-word-way-to-street" },
     "the paving is cut where {} stands" => M { message_id: "ab-assist-also-paving-cut" },

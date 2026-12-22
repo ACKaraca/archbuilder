@@ -1809,6 +1809,45 @@ fn paving_and_parking_make_room_for_what_is_built() {
     assert!(notes(&m).iter().any(|t| t == "PARKING"));
 }
 
+#[test]
+fn a_garage_at_the_edge_of_the_plot_changes_within_its_place() {
+    let m = Model::house();
+    m.edit(
+        "add_outbuilding",
+        json!({ "kind": "garage", "side": "east" }),
+    );
+    let door = |m: &Model| -> Option<ObjectId> {
+        let now = m.document.snapshot();
+        let mut walls = beside(m, "Garage", types::WALL).into_iter();
+        walls.find_map(|w| Some(spatial::children(&now, types::DOOR, w).first()?.id))
+    };
+    // The door for the car is deleted; the garage in its own size has it again.
+    let gone = door(&m).unwrap();
+    m.edit(
+        "run_command",
+        json!({ "command": "archbuilder.object.delete", "selection": [gone.to_string()] }),
+    );
+    assert_eq!(door(&m), None);
+    let answer = m.edit("change_outbuilding", json!({ "height": 2.4 }));
+    assert_eq!(answer["size"], "3 × 5.5 m");
+    assert_eq!(answer["side"], "east");
+    assert!(door(&m).is_some());
+}
+
+#[test]
+fn a_second_wall_around_the_plot_is_not_built() {
+    let m = Model::house();
+    let north = json!({ "kind": "boundary_wall", "side": "north" });
+    m.edit("add_outbuilding", north.clone());
+    let why = m.refused("add_outbuilding", north);
+    assert_eq!(why, "the wall around the plot stands already");
+    // The other sides come to the one that stands.
+    let all = json!({ "kind": "boundary_wall" });
+    m.edit("add_outbuilding", all.clone());
+    let why = m.refused("add_outbuilding", all);
+    assert_eq!(why, "the wall around the plot stands already");
+}
+
 /// A bungalow with a storey put on it, and what the edit answered.
 fn raised() -> (Model, Value) {
     static RAISED: OnceLock<(Snapshot, Value)> = OnceLock::new();

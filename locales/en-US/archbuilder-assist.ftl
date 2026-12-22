@@ -423,6 +423,7 @@ ab-assist-why-outbuilding-limits = the { $a } is between { $b } and { $c } m
 ab-assist-why-garage-street = the garage has no side to the street
 ab-assist-why-no-plot = the model has no plot; complete the site first, or take a garden wall
 ab-assist-why-plot-open = the plot has no outline
+ab-assist-why-plot-wall-stands = the wall around the plot stands already.
 ab-assist-why-plot-shape = the plot is not a rectangle; take a garden wall on each side
 ab-assist-word-house-before-street = the house, which is in the way to the street
 ab-assist-word-before-street = { $a }, which is in the way to the street

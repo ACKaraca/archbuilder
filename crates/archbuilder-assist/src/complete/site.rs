@@ -477,8 +477,11 @@ pub(crate) fn toward_street(snapshot: &Snapshot, rules: &Rules) -> [f64; 2] {
 /// The side of the plot that the most paving reaches: its ways lead to the street.
 fn paved_to(snapshot: &Snapshot, plot: Rect) -> Option<Frame> {
     let mut reach = [0.0; 4];
-    for floor in spatial::objects(snapshot, types::FLOOR) {
-        let paving = is_paving(snapshot, &floor).then(|| Floor::from_values(&floor.values));
+    // The drive of a garage at the edge of the plot runs along it.
+    let beside = outside::parts(snapshot);
+    let floors = spatial::objects(snapshot, types::FLOOR);
+    for floor in floors.iter().filter(|f| !beside.contains(&f.id)) {
+        let paving = is_paving(snapshot, floor).then(|| Floor::from_values(&floor.values));
         let outline = paving.flatten().and_then(|f| f.boundary_in(snapshot));
         let outline = outline.and_then(|b| b.loops.into_iter().next());
         let Some(r) = outline.and_then(Rect::of) else {

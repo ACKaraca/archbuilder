@@ -423,6 +423,7 @@ ab-assist-why-outbuilding-limits = ölçü sınırı ({ $a }): { $b } ile { $c }
 ab-assist-why-garage-street = garajın sokağa bakan bir kenarı yok
 ab-assist-why-no-plot = modelde arsa yok; önce vaziyeti tamamlayın ya da bir bahçe duvarı seçin
 ab-assist-why-plot-open = arsanın sınırı çizilmemiş
+ab-assist-why-plot-wall-stands = arsanın çevresindeki duvar zaten var.
 ab-assist-why-plot-shape = arsa dikdörtgen değil; her kenar için bir bahçe duvarı seçin
 ab-assist-word-house-before-street = sokağa giden yolun üstündeki ev
 ab-assist-word-before-street = sokağa giden yolun üstünde: { $a }
