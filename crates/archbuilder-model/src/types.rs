@@ -315,9 +315,13 @@ pub const TYPE_KEYS: [&str; 6] = [
     CEILING_TYPE,
 ];
 
+/// A concept mass: an outline drawn up by a height from a storey.
+pub const MASS: &str = "archbuilder.mass";
+
 /// The building elements: what is selected, copied, hidden, moved and deleted as an object of a
 /// storey (doors and windows through their wall). One list, so a new kind is added once.
-pub const ELEMENTS: [&str; 37] = [
+pub const ELEMENTS: [&str; 38] = [
+    MASS,
     REBAR,
     BEAM_SYSTEM,
     TRUSS,
@@ -403,7 +407,8 @@ pub fn is_datum(key: &str) -> bool {
 }
 
 /// The elements a storey owns directly.
-pub const STOREY_ELEMENTS: [&str; 22] = [
+pub const STOREY_ELEMENTS: [&str; 23] = [
+    MASS,
     REBAR,
     BEAM_SYSTEM,
     TRUSS,
@@ -444,7 +449,8 @@ pub fn is_storey_element(key: &str) -> bool {
 }
 
 /// Every type key of the model, from the root down.
-pub const KEYS: [&str; 84] = [
+pub const KEYS: [&str; 85] = [
+    MASS,
     LOAD_CASE,
     LOAD_COMBINATION,
     LOAD,
@@ -1966,6 +1972,20 @@ pub mod property_line {
     pub const PINNED: usize = 2;
 }
 
+/// Field positions of `archbuilder.mass`.
+pub mod mass {
+    /// The name.
+    pub const NAME: usize = 0;
+    /// The outline, records of x and y.
+    pub const POINTS: usize = 1;
+    /// The height, in meters.
+    pub const HEIGHT: usize = 2;
+    /// The base above the storey's level, in meters.
+    pub const OFFSET: usize = 3;
+    /// Whether it is pinned.
+    pub const PINNED: usize = 4;
+}
+
 /// Field positions of `archbuilder.separation`.
 pub mod separation {
     /// The name.
@@ -2583,6 +2603,7 @@ pub fn register(registry: &mut TypeRegistry) -> Result<()> {
         (VERTICAL_OPENING, vertical_opening_fields()),
         (FLOOR_EDGE, floor_edge_fields()),
         (ELEVATOR, elevator_fields()),
+        (MASS, mass_fields()),
         (SEPARATION, separation_fields()),
         (TERRAIN, terrain_fields()),
         (PAD, pad_fields()),
@@ -3738,6 +3759,17 @@ fn property_line_fields() -> Vec<FieldDecl> {
     ]
 }
 
+fn mass_fields() -> Vec<FieldDecl> {
+    use crate::mass::HEIGHT_RANGE;
+    vec![
+        name_field("identity"),
+        point_list("points", &["x", "y"], crate::topo::MAX_CORNERS),
+        length_field("height", Some(real(HEIGHT_RANGE))).with_default(length(HEIGHT_RANGE.0)),
+        length_field("offset", Some(real(COORDINATE_RANGE))),
+        pinned_field(0),
+    ]
+}
+
 fn separation_fields() -> Vec<FieldDecl> {
     let at = |name| length_field(name, Some(real(COORDINATE_RANGE)));
     vec![
@@ -4748,6 +4780,7 @@ pub fn pinned_slot(key: &str) -> Option<usize> {
         BEAM_SYSTEM => beam_system::PINNED,
         TRUSS => truss::PINNED,
         REBAR => rebar::PINNED,
+        MASS => mass::PINNED,
         SEPARATION => separation::PINNED,
         TERRAIN => terrain::PINNED,
         PAD => pad::PINNED,
@@ -4943,7 +4976,17 @@ mod tests {
             ("insert_type", insert::INSERT_TYPE),
             ("pinned", insert::PINNED),
         ];
-        let expect: [(&str, &[(&str, usize)]); 24] = [
+        let expect: [(&str, &[(&str, usize)]); 25] = [
+            (
+                MASS,
+                &[
+                    ("name", mass::NAME),
+                    ("points", mass::POINTS),
+                    ("height", mass::HEIGHT),
+                    ("offset", mass::OFFSET),
+                    ("pinned", mass::PINNED),
+                ],
+            ),
             (
                 ROOF,
                 &[

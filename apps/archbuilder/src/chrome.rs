@@ -567,6 +567,28 @@ pub fn command_tabs() -> Vec<CommandTab> {
                         ),
                         icon_button(
                             Message {
+                                message_id: "ab-tool-mass",
+                            },
+                            Some(Message {
+                                message_id: "ab-tool-mass-hint",
+                            }),
+                            archbuilder_commands::mass::MASS_CREATE,
+                            "mass",
+                            ButtonSize::Small,
+                        ),
+                        icon_button(
+                            Message {
+                                message_id: "ab-tool-mass-build",
+                            },
+                            Some(Message {
+                                message_id: "ab-tool-mass-build-hint",
+                            }),
+                            archbuilder_commands::mass::MASS_BUILD,
+                            "mass-build",
+                            ButtonSize::Small,
+                        ),
+                        icon_button(
+                            Message {
                                 message_id: "ab-tool-separation",
                             },
                             Some(Message {
@@ -2618,6 +2640,8 @@ pub fn icons() -> Vec<(String, String)> {
         "roof-edge",
         "stair-sketch",
         "separation",
+        "mass",
+        "mass-build",
         "area",
         "area-plan",
         "set",

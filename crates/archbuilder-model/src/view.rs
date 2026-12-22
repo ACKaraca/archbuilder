@@ -250,6 +250,7 @@ impl Category {
             t::COMPONENT | t::FAMILY_INSERT | t::FOREIGN_ELEMENT => Self::Component,
             t::RAILING => Self::Railing,
             t::ROOM | t::SEPARATION | t::AREA => Self::Room,
+            t::MASS => Self::Component,
             t::SHAFT | t::ELEVATOR | t::WALL_OPENING | t::VERTICAL_OPENING => Self::Opening,
             t::DORMER | t::ROOF_EDGE => Self::Roof,
             t::COLUMN => Self::Column,

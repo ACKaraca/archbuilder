@@ -274,6 +274,7 @@ impl Mapper<'_> {
         for (key, entity) in [
             (archbuilder_model::types::SEPARATION, "IFCVIRTUALELEMENT"),
             (archbuilder_model::types::AREA, "IFCSPATIALZONE"),
+            (archbuilder_model::types::MASS, "IFCBUILDINGELEMENTPROXY"),
         ] {
             for object in spatial::children(self.snapshot, key, storey) {
                 self.lose(reasons::NOT_EXPORTED, entity, &object);

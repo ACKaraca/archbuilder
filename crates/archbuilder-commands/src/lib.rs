@@ -59,6 +59,7 @@ pub mod graphics;
 pub mod group;
 pub mod insert;
 pub mod loads;
+pub mod mass;
 pub mod material;
 pub mod model_view;
 pub mod modify;
@@ -207,6 +208,7 @@ pub fn registry() -> Result<Registry> {
     modify::register(&mut registry)?;
     edit::register(&mut registry)?;
     room::register(&mut registry)?;
+    mass::register(&mut registry)?;
     spaces::register(&mut registry)?;
     stair::register(&mut registry)?;
     run::register(&mut registry)?;

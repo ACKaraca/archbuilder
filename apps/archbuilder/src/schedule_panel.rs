@@ -24,7 +24,13 @@ struct Message {
 const NONE: Message = Message {
     message_id: "ab-schedules-none",
 };
-const NEW: [(Category, Message); 9] = [
+const NEW: [(Category, Message); 10] = [
+    (
+        Category::Masses,
+        Message {
+            message_id: "ab-schedules-new-masses",
+        },
+    ),
     (
         Category::StructuralColumns,
         Message {

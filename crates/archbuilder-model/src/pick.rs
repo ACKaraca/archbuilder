@@ -69,6 +69,24 @@ fn runs_near(snapshot: &Snapshot, at: [f64; 2], aperture: f64) -> Vec<ObjectId> 
         .collect()
 }
 
+/// Adds the masses whose outline passes within `aperture` of `at`.
+fn masses_at(snapshot: &Snapshot, at: [f64; 2], aperture: f64, out: &mut Vec<ObjectId>) {
+    for o in spatial::objects(snapshot, crate::types::MASS)
+        .iter()
+        .take(MAX_PER_KIND)
+    {
+        let near = crate::mass::Mass::from_values(&o.values).is_some_and(|m| {
+            m.points
+                .iter()
+                .zip(m.points.iter().cycle().skip(1))
+                .any(|(a, b)| segment_distance(*a, *b, at) <= aperture)
+        });
+        if near {
+            out.push(o.id);
+        }
+    }
+}
+
 /// Adds the areas whose outline passes within `aperture` of `at`.
 fn areas_at(snapshot: &Snapshot, at: [f64; 2], aperture: f64, out: &mut Vec<ObjectId>) {
     let storeys: std::collections::BTreeSet<ObjectId> =
@@ -425,6 +443,7 @@ pub fn stack(
         }
     }
     out.extend(over.into_iter().map(|(_, id)| id));
+    masses_at(snapshot, at, aperture, &mut out);
     // The site is picked on its lines, under everything that stands on it.
     for key in [
         crate::types::PROPERTY_LINE,
@@ -639,6 +658,18 @@ pub fn outline(snapshot: &Snapshot, rooms: &[Entry], id: ObjectId) -> Vec<Vec<[f
                 })
                 .unwrap_or_default()
         }
+        Some(crate::types::MASS) => crate::mass::Mass::from_values(&object.values)
+            .map(|m| {
+                let z = crate::mass::base(snapshot, &object, &m);
+                let ring = |z: f64| {
+                    let mut ring: Vec<[f64; 3]> =
+                        m.points.iter().map(|p| [p[0], p[1], z]).collect();
+                    ring.extend(ring.first().copied());
+                    ring
+                };
+                vec![ring(z), ring(z + m.height)]
+            })
+            .unwrap_or_default(),
         Some(crate::types::AREA) => crate::area::entry(snapshot, &object)
             .map(|e| {
                 let z = storey_elevation(snapshot, object.header.owner);

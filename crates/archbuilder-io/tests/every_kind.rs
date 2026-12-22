@@ -138,6 +138,10 @@ fn a_document_with_every_element_kind_exports_and_validates() {
     );
     r("archbuilder.area.create", json!({"points": [[5.0, 3.0]]}));
     r(
+        "archbuilder.mass.create",
+        json!({"points": [[130.0, 0.0], [134.0, 0.0], [134.0, 4.0]]}),
+    );
+    r(
         "archbuilder.terrain.create",
         json!({"points": [[-30.0, -30.0], [30.0, -30.0, 1.0], [30.0, 30.0], [-30.0, 30.0]]}),
     );

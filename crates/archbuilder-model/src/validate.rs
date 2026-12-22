@@ -915,6 +915,11 @@ fn check_roof_elements(
                     .is_some_and(|p| crate::topo::measure(&p).length > crate::topo::CLOSED),
                 codes::BOUNDARY_INVALID,
             ),
+            types::MASS => (
+                crate::mass::Mass::from_values(&object.values)
+                    .is_some_and(|m| m.solid(0.0).is_ok()),
+                codes::BOUNDARY_INVALID,
+            ),
             types::SEPARATION => (
                 crate::separation::Separation::from_values(&object.values)
                     .is_some_and(|l| l.length() >= crate::separation::MIN_LENGTH),
@@ -1476,6 +1481,7 @@ fn pin_free(key: &str) -> &'static [usize] {
         types::TRUSS => &[types::truss::NAME, types::truss::PINNED],
         types::REBAR => &[types::rebar::NAME, types::rebar::PINNED],
         types::RUN => &[types::run::NAME, types::run::PINNED],
+        types::MASS => &[types::mass::NAME, types::mass::PINNED],
         types::SEPARATION => &[types::separation::NAME, types::separation::PINNED],
         types::TERRAIN => &[types::terrain::NAME, types::terrain::PINNED],
         types::PAD => &[types::pad::NAME, types::pad::PINNED],

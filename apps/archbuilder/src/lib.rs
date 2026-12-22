@@ -793,6 +793,15 @@ pub fn product(clock: Arc<dyn Clock>, owner: LockOwner) -> Result<Product> {
         }),
     })?;
     builder.extractor(Extractor {
+        id: "archbuilder.mass".into(),
+        types: vec![archbuilder_model::types::MASS.to_owned()],
+        factory: Arc::new(|| -> extract::Extractor {
+            shell::extractor(|snapshot, object, cancel| {
+                extract_spaces::extract_mass(snapshot, object, cancel)
+            })
+        }),
+    })?;
+    builder.extractor(Extractor {
         id: "archbuilder.terrain".into(),
         types: vec![archbuilder_model::types::TERRAIN.to_owned()],
         factory: Arc::new(|| -> extract::Extractor {

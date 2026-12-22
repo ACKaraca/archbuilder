@@ -133,6 +133,11 @@ impl Rig {
             &[],
         );
         self.run(
+            "archbuilder.mass.create",
+            json!({"points": [[-20.0, -9.0], [-16.0, -9.0], [-16.0, -5.0]]}),
+            &[],
+        );
+        self.run(
             "archbuilder.stair.create",
             json!({"start": [1.0, 1.0], "to": [4.0, 1.0]}),
             &[],
