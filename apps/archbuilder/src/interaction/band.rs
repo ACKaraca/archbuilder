@@ -195,7 +195,7 @@ impl WallInteraction {
     }
 }
 
-fn select(ids: &[ObjectId], mode: &str, gesture: &str) -> Intent {
+pub(super) fn select(ids: &[ObjectId], mode: &str, gesture: &str) -> Intent {
     Intent::new(OBJECT_SELECT)
         .with(
             "objects",

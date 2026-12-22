@@ -18,3 +18,4 @@ Vector icons for the command tabs, outliner and panels of the ArchBuilder applic
 - Revision icons (`revision-*`): drawn for this project from scratch in the same style.
 - Reveal icon (`reveal-hidden`): drawn for this project from scratch in the same style.
 - Legend icon (`legend`): drawn for this project from scratch in the same style.
+- Spot elevation icon (`spot-elevation`): drawn for this project from scratch in the same style.

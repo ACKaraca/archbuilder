@@ -463,6 +463,32 @@ fn a_plan_labels_each_room_of_its_storey_at_its_point_with_the_annotation_text_h
     assert!(archbuilder_model::room_labels::labels(&snapshot, labels[0].room).is_empty());
 }
 
+/// A narrow room has its number below its name; the number alone stands for a very small one.
+#[test]
+fn a_label_fits_into_its_room() {
+    let env = Env::new();
+    env.house();
+    env.wall([1.6, 0.0], [1.6, 6.0]);
+    env.wall([8.5, 0.0], [8.5, 6.0]);
+    env.wall([8.5, 2.0], [10.0, 2.0]);
+    for (x, y, name) in [(0.8, 3.0, "Laundry"), (9.2, 1.0, "WC"), (5.0, 3.0, "Hall")] {
+        let params = json!({"points": [[x, y]], "name": name});
+        env.run("archbuilder.room.place", params).unwrap();
+    }
+    let snapshot = env.document.snapshot();
+    let view = spatial::objects(&snapshot, archbuilder_model::types::PLAN_VIEW)[0].id;
+    let unit = spatial::unit_settings(&snapshot);
+    let mut texts: Vec<_> = archbuilder_model::room_labels::labels(&snapshot, view)
+        .iter()
+        .map(|l| (l.at[0], l.text(&unit, '.', &|_| String::new())))
+        .collect();
+    texts.sort_by(|a, b| a.0.total_cmp(&b.0));
+    let lines: Vec<Vec<&str>> = texts.iter().map(|t| t.1.lines().collect()).collect();
+    assert_eq!(lines[0][..2], ["Laundry", "101"]);
+    assert_eq!(lines[1][0], "Hall  103");
+    assert_eq!(lines[2], ["102"]);
+}
+
 #[test]
 fn a_room_label_moves_off_a_dimension_chain_and_stays_in_its_room() {
     let env = Env::new();

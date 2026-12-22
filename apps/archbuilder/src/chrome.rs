@@ -33,6 +33,14 @@ struct Message {
     message_id: &'static str,
 }
 
+/// The id of the spot elevation tool's prompt, here so the catalog check sees it is used.
+pub(crate) fn spot_prompt() -> &'static str {
+    Message {
+        message_id: "ab-prompt-annotation-spot",
+    }
+    .message_id
+}
+
 /// The words of the command line that the buttons of the application start besides registered
 /// commands (see `habits::typed_word`).
 pub const TYPED_WORDS: &[&str] = &[
@@ -1370,6 +1378,17 @@ pub fn command_tabs() -> Vec<CommandTab> {
                         ),
                         icon_button(
                             Message {
+                                message_id: "ab-tool-color-rooms",
+                            },
+                            Some(Message {
+                                message_id: "ab-tool-color-rooms-hint",
+                            }),
+                            archbuilder_commands::color_scheme::VIEW_COLOR_ROOMS,
+                            "color-rooms",
+                            ButtonSize::Small,
+                        ),
+                        icon_button(
+                            Message {
                                 message_id: "ab-tool-graphics",
                             },
                             Some(Message {
@@ -1761,6 +1780,17 @@ pub fn command_tabs() -> Vec<CommandTab> {
                             }),
                             archbuilder_commands::annotation::TAG_ALL,
                             "tag-all",
+                            ButtonSize::Small,
+                        ),
+                        icon_button(
+                            Message {
+                                message_id: "ab-tool-spot-elevation",
+                            },
+                            Some(Message {
+                                message_id: "ab-tool-spot-elevation-hint",
+                            }),
+                            archbuilder_commands::annotation::SPOT,
+                            "spot-elevation",
                             ButtonSize::Small,
                         ),
                     ],
@@ -2689,6 +2719,7 @@ pub fn icons() -> Vec<(String, String)> {
         "text-note",
         "tag",
         "tag-all",
+        "spot-elevation",
         "edit-family",
         "new",
         "open",
@@ -2726,6 +2757,7 @@ pub fn icons() -> Vec<(String, String)> {
         "mass",
         "mass-build",
         "shadows",
+        "color-rooms",
         "area",
         "area-plan",
         "set",

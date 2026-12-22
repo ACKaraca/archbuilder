@@ -6,6 +6,7 @@ mod common;
 
 use arc_base::ObjectId;
 use arc_command::{Invocation, Invoker};
+use archbuilder_model::analytical;
 use archbuilder_model::rebar;
 use archbuilder_model::structural::{self, Beam, Column};
 use archbuilder_model::types::{self, BEAM, COLUMN, CONNECTION, LEVEL, REBAR, SECTION_TYPE};
@@ -679,4 +680,94 @@ fn structure_survives_rotate_mirror_array_storey_delete_and_undo() {
         assert!(env.document.undo().wait().unwrap().value);
     }
     assert_eq!(env.dump(), dump);
+}
+
+#[test]
+fn structure_is_grouped_placed_captured_and_separated() {
+    let env = Env::new();
+    let column = json!({"at": [2.0, 1.0], "section": "HEB200"});
+    let column = id(&run(&env, "archbuilder.column.create", column)["member"]);
+    let hosts = json!({"hosts": [column.to_string()]});
+    run(&env, "archbuilder.connection.base_plate", hosts.clone());
+    let concrete = json!({"at": [8.0, 1.0]});
+    let concrete = id(&run(&env, "archbuilder.column.create", concrete)["member"]);
+    let hosts = json!({"hosts": [concrete.to_string()]});
+    run(&env, "archbuilder.rebar.cage", hosts);
+    let footing = run(&env, "archbuilder.footing.under_columns", json!({}));
+    let footing = id(&footing["members"][0]);
+    let truss = json!({"start": [0.0, 8.0], "end": [12.0, 8.0]});
+    let truss = id(&run(&env, "archbuilder.truss.create", truss)["member"]);
+    let count = |env: &Env| {
+        structural::KINDS
+            .map(|key| spatial::objects(&env.snapshot(), key).len())
+            .to_vec()
+    };
+    let before = count(&env);
+    // A column brings its plate or bars, a footing its column.
+    let ids = json!({"ids": [footing.to_string(), column.to_string(), concrete.to_string(),
+        truss.to_string()]});
+    let group = run(&env, "archbuilder.group.create", ids);
+    assert_eq!(group["members"], 7);
+    assert_eq!(count(&env), before);
+    let grouped = env.dump();
+    let storey = spatial::lowest_storey(&env.snapshot()).unwrap().id;
+    let place = json!({"group": group["group"], "storey": storey.to_string(),
+        "origin": [20.0, 0.0], "rotation": 1.570796, "mirror": true});
+    run(&env, "archbuilder.group.place", place);
+    let after = count(&env);
+    // The footing left unchosen is not repeated.
+    assert_eq!(
+        after.iter().sum::<usize>(),
+        before.iter().sum::<usize>() + 7,
+        "{after:?}"
+    );
+    let s = env.snapshot();
+    for key in structural::KINDS {
+        for object in spatial::objects(&s, key) {
+            assert!(structural::body(&s, &object).is_some(), "{key}");
+        }
+    }
+    assert!(env.document.undo().wait().unwrap().value);
+    assert_eq!(env.dump(), grouped);
+
+    // An instance is edited, captured into the definition and separated.
+    let place = json!({"group": group["group"], "storey": storey.to_string(),
+        "origin": [20.0, 0.0]});
+    let placed = run(&env, "archbuilder.group.place", place);
+    let instance = placed["instance"].clone();
+    let copy = spatial::objects(&env.snapshot(), COLUMN)
+        .into_iter()
+        .find(|c| c.id != column && body(&env, c.id).section.name == "HEB200")
+        .unwrap()
+        .id;
+    let moved = json!({"objects": [copy.to_string()], "displacement": [0.0, 1.0]});
+    run(&env, "archbuilder.modify.move", moved);
+    run(
+        &env,
+        "archbuilder.group.edit",
+        json!({"instance": instance}),
+    );
+    run(
+        &env,
+        "archbuilder.group.separate",
+        json!({"instance": instance}),
+    );
+    let s = env.snapshot();
+    for key in structural::KINDS {
+        for object in spatial::objects(&s, key) {
+            assert!(structural::body(&s, &object).is_some(), "{key}");
+        }
+    }
+    assert_eq!(
+        count(&env).iter().sum::<usize>(),
+        before.iter().sum::<usize>() + 7
+    );
+
+    // A demolished member leaves the analytical model.
+    let members = |env: &Env| analytical::model(&env.snapshot()).members.len();
+    let standing = members(&env);
+    run(&env, "archbuilder.phase.create", json!({}));
+    let demolish = json!({"elements": [column.to_string()]});
+    run(&env, "archbuilder.element.demolish", demolish);
+    assert!(members(&env) < standing, "{standing}");
 }

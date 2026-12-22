@@ -19,6 +19,7 @@ use arc_command::prompt::{Accept, PointDims, PromptSequence, PromptStep};
 use arc_command::{CommandSpec, Context, IdParam, QuantityParam, Registry};
 use arc_doc::{FieldPath, Snapshot, Value};
 use archbuilder_model::foundation;
+use archbuilder_model::foundation::Foundation;
 use archbuilder_model::profile::{Material, Section, Shape, designation};
 use archbuilder_model::structural::{
     self, Beam, BeamUsage, Column, ColumnUsage, DEFAULT_HEIGHT, Justification,
@@ -835,7 +836,24 @@ pub(crate) fn move_elements(
     for id in ids {
         let object = spatial::get(snapshot, *id).ok_or_else(invalid)?;
         let key = spatial::type_of(snapshot, *id).ok_or_else(invalid)?;
-        let moved = structural::moved_values(&key, &object.values, xf).ok_or_else(invalid)?;
+        let mut moved = structural::moved_values(&key, &object.values, xf).ok_or_else(invalid)?;
+        if key == FOUNDATION
+            && let Some(was) = Foundation::from_values(&object.values)
+            && was.column.is_some_and(|c| ids.contains(&c))
+            && let Some(mut now) = Foundation::from_values(&moved)
+        {
+            let [o, x, y] = [[0.0, 0.0], [1.0, 0.0], [0.0, 1.0]].map(|p| xf.point(p));
+            let mirrored = (x[0] - o[0]) * (y[1] - o[1]) < (x[1] - o[1]) * (y[0] - o[0]);
+            now.rotation = if mirrored {
+                -was.rotation
+            } else {
+                was.rotation
+            };
+            let name = types::text(&object.values, 0).unwrap_or_default();
+            for (slot, value) in moved.iter_mut().zip(now.values(name)) {
+                *slot = value;
+            }
+        }
         write_changes(ctx, &key, &object, moved)?;
     }
     Ok(())

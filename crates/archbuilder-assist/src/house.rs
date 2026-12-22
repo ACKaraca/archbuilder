@@ -166,6 +166,7 @@ fn two_wings(brief: &FullBrief, rules: &Rules, rng: &mut Rng) -> Result<Building
         elevators: Vec::new(),
         shafts: Vec::new(),
         roof: brief.roof,
+        blind: Vec::new(),
         grid_x,
         grid_y: vec![GRID, frame.stair_edge(), frame.depth - GRID],
     })
@@ -521,6 +522,7 @@ fn bungalow(brief: &FullBrief, rng: &mut Rng) -> Result<BuildingPlan> {
         elevators: Vec::new(),
         shafts: Vec::new(),
         roof: brief.roof,
+        blind: Vec::new(),
         grid_x: vec![GRID, living, length - GRID],
         grid_y: vec![GRID, ya, yb, depth - GRID],
     };
