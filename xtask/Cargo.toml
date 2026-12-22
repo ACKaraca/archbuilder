@@ -9,8 +9,6 @@ repository.workspace = true
 publish.workspace = true
 
 [dependencies]
-# Reads the compressed page content of a published PDF; already in the tree of the application.
-miniz_oxide = "0.8"
 serde = { workspace = true }
 serde_json = { workspace = true }
 toml = { workspace = true }

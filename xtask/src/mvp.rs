@@ -12,6 +12,7 @@ use std::path::{Path, PathBuf};
 use serde_json::{Value, json};
 
 use crate::fixture::{self, Cli, id};
+use crate::pdf_text::text_of;
 use crate::workspace::Failure;
 
 /// The name of the scenario's document and of its directory under `fixtures/`.
@@ -369,23 +370,6 @@ pub fn pages(pdf: &[u8]) -> usize {
     text.matches("/Type /Page").count() - text.matches("/Type /Pages").count()
 }
 
-/// The compressed streams of a PDF as text, one after the other; a stream that is not deflated is
-/// left out.
-#[must_use]
-pub fn content(pdf: &[u8]) -> String {
-    const START: &[u8] = b"\nstream\n";
-    let mut text = String::new();
-    let mut rest = pdf;
-    while let Some(at) = rest.windows(START.len()).position(|w| w == START) {
-        rest = &rest[at + START.len()..];
-        if let Ok(data) = miniz_oxide::inflate::decompress_to_vec_zlib(rest) {
-            text.push_str(&String::from_utf8_lossy(&data));
-            text.push('\n');
-        }
-    }
-    text
-}
-
 /// The lengths in millimeters of the horizontal runs of the page content that lies in the middle
 /// of the sheet (the drawing; the border and the title block lie outside it): straight segments
 /// on one line that touch end to end make one run, so a dimension chain is measured whole.
@@ -483,7 +467,7 @@ pub fn check(cli: &Cli, built: &Built, notes: &mut Vec<String>) -> Result<Vec<St
         }
     }
     let pdf = fs::read(&built.pdf).map_err(|e| format!("{}: {e}", built.pdf.display()))?;
-    let (pages, runs) = (pages(&pdf), horizontal_runs(&content(&pdf)));
+    let (pages, runs) = (pages(&pdf), horizontal_runs(&text_of(&pdf)));
     if let Some(want) = expected.pointer("/pdf/pages").and_then(Value::as_u64)
         && pages as u64 != want
     {
