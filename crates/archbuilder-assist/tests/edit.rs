@@ -4,6 +4,7 @@
 
 #![allow(clippy::unwrap_used, clippy::panic, reason = "test code")]
 
+use std::collections::BTreeMap;
 use std::sync::{Arc, OnceLock};
 
 use arc_base::{Cancel, ObjectId};
@@ -728,6 +729,37 @@ fn openings_change_where_they_fit() {
         let said = m.refused("edit_openings", input.clone());
         assert!(said.contains(reason), "{input}: {said}");
     }
+}
+
+#[test]
+fn a_sill_stays_as_asked_when_the_type_changes_with_it() {
+    let m = Model::house();
+    let sills = |m: &Model| -> BTreeMap<ObjectId, (f64, f64)> {
+        let snapshot = m.document.snapshot();
+        spatial::objects(&snapshot, types::WINDOW)
+            .iter()
+            .map(|o| (o.id, Insert::of(&snapshot, o).unwrap()))
+            .map(|(id, i)| (id, (i.sill, i.height)))
+            .collect()
+    };
+    let answer = m.edit(
+        "edit_openings",
+        json!({ "action": "change", "side": "south", "sill": 0.3, "height": 2.1 }),
+    );
+    let now = sills(&m);
+    let listed = answer["openings"].as_array().unwrap();
+    assert!(!listed.is_empty());
+    for one in listed {
+        let id: ObjectId = one["id"].as_str().unwrap().parse().unwrap();
+        assert_eq!(now[&id], (0.3, 2.1), "{one}");
+        near(one["sill"].as_f64().unwrap(), 0.3);
+    }
+    // Another width alone leaves every sill where it is.
+    m.edit(
+        "edit_openings",
+        json!({ "action": "change", "side": "south", "width": 0.8 }),
+    );
+    assert_eq!(sills(&m), now);
 }
 
 #[test]
