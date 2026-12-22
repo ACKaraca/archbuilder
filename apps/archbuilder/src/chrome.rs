@@ -196,7 +196,34 @@ fn services_tab() -> CommandTab {
                         "system",
                         ButtonSize::Small,
                     ),
+                    icon_button(
+                        Message {
+                            message_id: "ab-tool-system-check",
+                        },
+                        Some(Message {
+                            message_id: "ab-tool-system-check-hint",
+                        }),
+                        archbuilder_commands::run::SYSTEM_CHECK,
+                        "system",
+                        ButtonSize::Small,
+                    ),
                 ],
+            ),
+            group(
+                Message {
+                    message_id: "ab-group-equipment",
+                },
+                vec![icon_button(
+                    Message {
+                        message_id: "ab-tool-services-families",
+                    },
+                    Some(Message {
+                        message_id: "ab-tool-services-families-hint",
+                    }),
+                    archbuilder_commands::family_project::FAMILY_LOAD_SERVICES,
+                    "component",
+                    ButtonSize::Large,
+                )],
             ),
         ],
         context: None,
@@ -587,6 +614,46 @@ pub fn command_tabs() -> Vec<CommandTab> {
                             }),
                             archbuilder_commands::spaces::VIEW_CREATE_AREA_PLAN,
                             "area-plan",
+                            ButtonSize::Small,
+                        ),
+                    ],
+                ),
+                group(
+                    Message {
+                        message_id: "ab-group-site",
+                    },
+                    vec![
+                        icon_button(
+                            Message {
+                                message_id: "ab-tool-terrain",
+                            },
+                            Some(Message {
+                                message_id: "ab-tool-terrain-hint",
+                            }),
+                            archbuilder_commands::site::TERRAIN_CREATE,
+                            "terrain",
+                            ButtonSize::Large,
+                        ),
+                        icon_button(
+                            Message {
+                                message_id: "ab-tool-pad",
+                            },
+                            Some(Message {
+                                message_id: "ab-tool-pad-hint",
+                            }),
+                            archbuilder_commands::site::PAD_CREATE,
+                            "pad",
+                            ButtonSize::Small,
+                        ),
+                        icon_button(
+                            Message {
+                                message_id: "ab-tool-property-line",
+                            },
+                            Some(Message {
+                                message_id: "ab-tool-property-line-hint",
+                            }),
+                            archbuilder_commands::site::PROPERTY_LINE_CREATE,
+                            "property-line",
                             ButtonSize::Small,
                         ),
                     ],
@@ -2060,6 +2127,9 @@ pub fn icons() -> Vec<(String, String)> {
         "beam-grid",
         "brace",
         "dimension",
+        "terrain",
+        "pad",
+        "property-line",
         "wall-dimension",
         "text-note",
         "tag",

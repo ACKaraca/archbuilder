@@ -447,12 +447,20 @@ fn load_preview(ctx: &mut Context<'_>, p: LoadFamilies) -> Result<LoadReport> {
 /// The identifier of the command that loads families of the starter library.
 pub const FAMILY_LOAD_LIBRARY: &str = "archbuilder.family.load_library";
 
+/// The identifier of the command that loads the building services families.
+pub const FAMILY_LOAD_SERVICES: &str = "archbuilder.family.load_services";
+
+/// Parameters of `archbuilder.family.load_services`.
+#[derive(Debug, Default, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct LoadServices {}
+
 /// Parameters of `archbuilder.family.load_library`.
 #[derive(Debug, Default, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct LoadLibrary {
     /// Only one category: `furniture`, `sanitary`, `kitchen`, `door`, `window`, `planting`,
-    /// `parking` or `vehicle`; the whole library when absent.
+    /// `parking`, `vehicle` or `services`; the whole library when absent.
     #[serde(default)]
     #[schemars(length(min = 1, max = 32))]
     pub category: Option<String>,
@@ -1646,6 +1654,24 @@ pub fn register(registry: &mut Registry) -> Result<()> {
         }
         .message_id,
         load_library,
+    ))?;
+    registry.register(CommandSpec::new(
+        FAMILY_LOAD_SERVICES,
+        MessageId {
+            message_id: "ab-cmd-family-services-label",
+        }
+        .message_id,
+        MessageId {
+            message_id: "ab-cmd-family-services-description",
+        }
+        .message_id,
+        |ctx: &mut Context<'_>, _: LoadServices| {
+            let services = LoadLibrary {
+                category: Some("services".to_owned()),
+                families: Vec::new(),
+            };
+            load_library(ctx, services)
+        },
     ))?;
     registry.register(
         CommandSpec::new(

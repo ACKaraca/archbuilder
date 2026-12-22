@@ -148,3 +148,5 @@ ab-model-schedule-too-large = Çizelgede bir çizelgenin taşıyabileceğinden �
 ab-model-structure-invalid = "{ $name }" öğesinin bir ölçüsü aralık dışında, kesiti yok ya da üstü tabanından yüksek değil.
 ab-model-run-invalid = Hat geçerli değil: en az iki ayrı nokta, sınırlar içinde ölçüler ve hattın taşıdığını taşıyan bir sistem gerekir.
 ab-model-separation-short = Oda ayırıcı çizgi en az 5 cm uzunluğunda olmalıdır.
+ab-model-terrain-invalid = Arazi noktaları bir yüzey oluşturmuyor: bir doğru üzerinde olmayan en az üç nokta gerekir.
+ab-model-boundary-invalid = Sınır kendisiyle kesişiyor veya bir alan kapatmıyor.

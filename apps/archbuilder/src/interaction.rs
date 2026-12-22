@@ -14,6 +14,7 @@
 //! language.
 
 mod attach;
+mod band;
 mod habits;
 mod sketch;
 mod types;
@@ -37,8 +38,8 @@ use arc_command::prompt::Accept;
 use arc_command::{Invocation, Invoker, Registry, Roots, Session};
 use arc_ui::egui::PointerButton;
 use arc_ui::{
-    DynamicEvent, Intent, LineAction, LineStatus, OptionControl, PointerEvent, PointerKind,
-    ProductOverlay, PromptControls, WorkPlane,
+    DynamicEvent, Intent, LineAction, LineStatus, Localize, OptionControl, PointerEvent,
+    PointerKind, ProductOverlay, PromptControls, WorkPlane,
 };
 use archbuilder_commands::floor::{FLOOR_ADD_HOLE, FLOOR_CREATE};
 use archbuilder_commands::floor_slope::FLOOR_SET_SLOPE;
@@ -93,7 +94,7 @@ const PROMPTED: [&str; 14] = [
 ];
 
 /// The commands whose button starts a tool that asks again after each element it made.
-const REPEATED: [&str; 9] = [
+const REPEATED: [&str; 12] = [
     archbuilder_commands::structural::COLUMN_CREATE,
     archbuilder_commands::structural::BEAM_CREATE,
     archbuilder_commands::structural::BRACE_CREATE,
@@ -103,6 +104,9 @@ const REPEATED: [&str; 9] = [
     archbuilder_commands::elevator::ELEVATOR_CREATE,
     archbuilder_commands::spaces::SEPARATION_CREATE,
     archbuilder_commands::spaces::AREA_CREATE,
+    archbuilder_commands::site::TERRAIN_CREATE,
+    archbuilder_commands::site::PAD_CREATE,
+    archbuilder_commands::site::PROPERTY_LINE_CREATE,
 ];
 
 /// The commands whose button starts the datum tool: its points are clicked in the plan.
@@ -111,6 +115,10 @@ const DATUM_COMMANDS: [&str; 3] = [
     archbuilder_commands::datum::REFERENCE_PLANE_CREATE,
     archbuilder_commands::model_view::VIEW_CREATE_SECTION,
 ];
+
+const SYSTEMS_CHECKED: Message = Message {
+    message_id: "ab-systems-checked",
+};
 
 /// The report of `archbuilder.model.statistics` as one line: the elements by kind, then the
 /// types, views and selection sets.
@@ -418,9 +426,26 @@ pub fn work_plane(app: &Application, tab: TabId, selection: &[ObjectId]) -> Opti
             normal: Vector3::new(p.normal[0], p.normal[1], p.normal[2]),
         });
     }
+    // Seen from the side the level is a line: points land on the plane of the view.
+    if let Some(plane) = side_plane(tab, &snapshot) {
+        return Some(plane);
+    }
     Some(WorkPlane {
         origin: Point3::new(0.0, 0.0, elevation),
         normal: Vector3::z(),
+    })
+}
+
+/// The upright plane through the line of the section or elevation shown in `tab`.
+fn side_plane(tab: TabId, snapshot: &arc_doc::Snapshot) -> Option<WorkPlane> {
+    let view = crate::plan_state::model_in(tab, snapshot)?;
+    let object = spatial::get(snapshot, view)?;
+    let settings = archbuilder_model::model_view::ModelView::from_values(&object.values)
+        .filter(archbuilder_model::model_view::ModelView::is_drawing)?;
+    let ((a, b), width) = (settings.line?, settings.width());
+    (width > 0.0).then(|| WorkPlane {
+        origin: Point3::new(a[0], a[1], 0.0),
+        normal: Vector3::new((b[1] - a[1]) / width, (a[0] - b[0]) / width, 0.0),
     })
 }
 
@@ -611,6 +636,10 @@ pub struct WallInteraction {
     annotate: crate::annotation_tool::AnnotationTool,
     /// What the annotation tool would take at the pointer, and its rubber band.
     annotate_hover: Vec<ProductOverlay>,
+    /// The press in a drawing that may become a rubber band.
+    band: Option<band::Drag>,
+    /// The point under the pointer in a section or elevation, on the plane of its line.
+    side_point: Option<Point3>,
     /// An annotation being dragged: it, where the drag started and where the pointer is.
     annotate_drag: Option<(ObjectId, [f64; 2], [f64; 2])>,
     /// The stair tool: stairs from a start and a direction.
@@ -726,6 +755,8 @@ impl WallInteraction {
             rooms: RoomTool::new(),
             annotate: crate::annotation_tool::AnnotationTool::new(),
             annotate_hover: Vec::new(),
+            band: None,
+            side_point: None,
             annotate_drag: None,
             stairs: StairTool::new(),
             datums: crate::datum_tool::DatumTool::new(),
@@ -1551,6 +1582,7 @@ impl Interaction for WallInteraction {
         if matches!(action, LineAction::Cancel | LineAction::ClearInput) {
             self.picker.reset();
             self.direct.cancel();
+            self.band = None;
             self.refresh_direct(cx);
         }
         // A line that is exactly a shortcut starts its command, as Enter on it does.
@@ -1665,7 +1697,10 @@ impl Interaction for WallInteraction {
                 if PROMPTED.contains(&text.trim())
                     || REPEATED.contains(&text.trim())
                     || text.trim() == archbuilder_commands::curtain::CURTAIN_WALL
-                    || text.trim() == STATISTICS =>
+                    || text.trim() == STATISTICS
+                    || text.trim() == archbuilder_commands::run::SYSTEM_CHECK
+                    || text.trim()
+                        == archbuilder_commands::family_project::FAMILY_LOAD_SERVICES =>
             {
                 self.stop_all();
                 self.intent(cx, &Intent::new(text.trim()))
@@ -1917,6 +1952,7 @@ impl Interaction for WallInteraction {
                 .chain(self.stair_ghost.iter().cloned())
                 .chain(self.datum_ghost.iter().cloned())
                 .chain(self.annotate_hover.iter().cloned())
+                .chain(self.band_overlay())
                 .chain(self.pick_hover.iter().cloned())
                 .chain(self.ghost.iter().cloned())
                 .chain(self.direct_overlays.iter().cloned())
@@ -1980,6 +2016,20 @@ impl Interaction for WallInteraction {
 
 impl WallInteraction {
     fn pointer_inner(&mut self, cx: &InteractionContext<'_>, event: &PointerEvent) -> bool {
+        // The tools place on levels: a point on the plane of a section or elevation is for the
+        // selection only (a point on an active work plane stays theirs).
+        let side = cx
+            .document()
+            .ok()
+            .and_then(|d| side_plane(cx.tab(), &d.snapshot()));
+        self.side_point = event
+            .model
+            .filter(|m| side.is_some_and(|p| (m - p.origin).dot(&p.normal).abs() < 1.0e-6));
+        let level_event = PointerEvent {
+            model: event.model.filter(|_| self.side_point.is_none()),
+            ..*event
+        };
+        let event = &level_event;
         if let Some(ppu) = event.pixels_per_unit.filter(|p| *p > 0.0) {
             self.ppu = ppu;
         }
@@ -2030,6 +2080,11 @@ impl WallInteraction {
             {
                 return taken;
             }
+            if !self.tool.active()
+                && let Some(taken) = self.band_pointer(cx, event)
+            {
+                return taken;
+            }
             return self.pick_idle(cx, event);
         };
         let walls = baselines(cx, chain.storey);
@@ -2069,8 +2124,11 @@ impl WallInteraction {
             PointerKind::Click if event.button == Some(PointerButton::Primary) => {
                 if let Some(at) = at {
                     self.cursor = Some(at);
-                    // A click that the command refuses is kept for the next line action.
-                    let _ = self.with_tool(cx, |tool, env, run| tool.click(env, run, at));
+                    let ran = self.with_tool(cx, |tool, env, run| tool.click(env, run, at));
+                    if let Some(error) = ran.err().or_else(|| self.tool.take_error()) {
+                        self.notice_error(cx, &error);
+                        self.wake = WAKE_FRAMES;
+                    }
                 }
                 true
             }
@@ -2853,6 +2911,25 @@ impl WallInteraction {
         {
             self.push_notice(text);
         }
+        if command == archbuilder_commands::run::SYSTEM_CHECK
+            && let Some(l) = self.localizer(cx.language())
+        {
+            let number = |key: &str| {
+                let n = value.get(key).and_then(serde_json::Value::as_i64);
+                arc_base::error::Value::Int(n.unwrap_or(0))
+            };
+            let arguments = [
+                ("open", number("open_ends")),
+                ("unassigned", number("unassigned")),
+                ("conflicts", number("class_conflicts")),
+                ("elbows", number("elbows")),
+                ("tees", number("tees")),
+                ("transitions", number("transitions")),
+            ];
+            if let Some(text) = l.message(SYSTEMS_CHECKED.message_id, &arguments) {
+                self.push_notice(text);
+            }
+        }
         self.say_project_outcome(cx, command, value);
         if command == STATISTICS
             && let Some(localizer) = self.localizer(cx.language())
@@ -3329,10 +3406,10 @@ impl WallInteraction {
             PointerKind::Click if event.button == Some(PointerButton::Primary) => {
                 self.hover = found.clone();
                 if let Some(h) = found {
-                    let _ = self.with_inserts(cx, |tool, env, run| {
+                    let ran = self.with_inserts(cx, |tool, env, run| {
                         tool.click(env, run, h.wall, h.distance, h.interior)
                     });
-                    if let Some(error) = self.inserts.take_error() {
+                    if let Some(error) = ran.err().or_else(|| self.inserts.take_error()) {
                         self.notice_error(cx, &error);
                     }
                 }
@@ -3922,8 +3999,8 @@ impl WallInteraction {
             }
             PointerKind::Click if event.button == Some(PointerButton::Primary) => {
                 if let Some(at) = at {
-                    let _ = self.with_rooms(cx, |tool, env, run| tool.click(env, run, at));
-                    if let Some(error) = self.rooms.take_error() {
+                    let ran = self.with_rooms(cx, |tool, env, run| tool.click(env, run, at));
+                    if let Some(error) = ran.err().or_else(|| self.rooms.take_error()) {
                         self.notice_error(cx, &error);
                     }
                 }
@@ -3995,8 +4072,8 @@ impl WallInteraction {
             }
             PointerKind::Click if event.button == Some(PointerButton::Primary) => {
                 if let Some(at) = at {
-                    let _ = self.with_stairs(cx, |tool, env, run| tool.click(env, run, at));
-                    if let Some(error) = self.stairs.take_error() {
+                    let ran = self.with_stairs(cx, |tool, env, run| tool.click(env, run, at));
+                    if let Some(error) = ran.err().or_else(|| self.stairs.take_error()) {
                         self.notice_error(cx, &error);
                     }
                     self.stair_ghost.clear();
@@ -4055,8 +4132,8 @@ impl WallInteraction {
             }
             PointerKind::Click if event.button == Some(PointerButton::Primary) => {
                 if let Some(at) = at {
-                    let _ = self.with_datums(cx, |tool, env, run| tool.click(env, run, at));
-                    if let Some(error) = self.datums.take_error() {
+                    let ran = self.with_datums(cx, |tool, env, run| tool.click(env, run, at));
+                    if let Some(error) = ran.err().or_else(|| self.datums.take_error()) {
                         self.notice_error(cx, &error);
                     }
                     self.datum_ghost.clear();
@@ -4264,8 +4341,8 @@ impl WallInteraction {
             }
             PointerKind::Click if event.button == Some(PointerButton::Primary) => {
                 if let Some(at) = at {
-                    let _ = self.with_floors(cx, |tool, env, run| tool.click(env, run, at));
-                    if let Some(error) = self.floors.take_error() {
+                    let ran = self.with_floors(cx, |tool, env, run| tool.click(env, run, at));
+                    if let Some(error) = ran.err().or_else(|| self.floors.take_error()) {
                         self.notice_error(cx, &error);
                     }
                 }

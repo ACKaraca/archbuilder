@@ -3,9 +3,13 @@
 
 use arc_base::ObjectId;
 use arc_base::id::Identifier;
+use arc_base::math::Point3;
+use arc_doc::Snapshot;
 use arc_io_ifc::write::{
-    Element, ElementKind, Group, GroupKind, Quantity, QuantitySet, QuantityValue, WriteModel,
+    Element, ElementKind, FlowDirection, Group, GroupKind, Port, Quantity, QuantitySet,
+    QuantityValue, WriteModel,
 };
+use archbuilder_model::network::{self, FittingKind, Network};
 use archbuilder_model::run::{self, Class, Domain, Shape};
 use archbuilder_model::{spatial, types};
 
@@ -92,21 +96,75 @@ impl Mapper<'_> {
         }
     }
 
-    /// Each system as an `IfcDistributionSystem` of the parts that are in the file.
+    /// The derived fittings, the ports of what is joined with their connections, and each system
+    /// as an `IfcDistributionSystem` of the parts that are in the file.
     pub(super) fn systems(&mut self, model: &mut WriteModel) {
+        let network = Network::of(self.snapshot);
+        if network.ports.is_empty() {
+            return;
+        }
+        for fitting in &network.fittings {
+            let Some(storey) = network
+                .runs
+                .iter()
+                .find(|d| d.id == fitting.run)
+                .and_then(|d| d.storey)
+            else {
+                continue;
+            };
+            let kind = match fitting.domain {
+                Domain::Duct => ElementKind::DuctFitting,
+                Domain::Pipe => ElementKind::PipeFitting,
+                Domain::Tray | Domain::Conduit => ElementKind::CableCarrierFitting,
+            };
+            let (predefined, name) = match fitting.kind {
+                FittingKind::Elbow => ("BEND", "Elbow"),
+                FittingKind::Tee => ("JUNCTION", "Tee"),
+                FittingKind::Transition => ("TRANSITION", "Transition"),
+            };
+            // The body is part of the mitered sweep of the run.
+            let mut element = Element::new(
+                derived_id(fitting.run.as_u128(), 1000 + fitting.index),
+                kind,
+                &format!("{name} {}", fitting.index + 1),
+                storey.as_u128(),
+            );
+            element.predefined_type = Some(predefined.to_owned());
+            model.elements.push(element);
+            self.exported += 1;
+        }
+        connect(self.snapshot, &network, model);
         let written: std::collections::BTreeSet<u128> =
             model.elements.iter().map(|e| e.id).collect();
+        let connected = network.connected();
         for system in spatial::objects(self.snapshot, types::SYSTEM) {
             let Some(record) = run::System::of(&system) else {
                 continue;
             };
-            let members: Vec<u128> = spatial::objects(self.snapshot, types::RUN)
+            let own: Vec<ObjectId> = network
+                .runs
                 .iter()
-                .filter(|o| {
-                    run::Run::from_values(&o.values).is_some_and(|r| r.system == Some(system.id))
-                })
-                .map(|o| o.id.as_u128())
+                .filter(|d| d.run.system == Some(system.id))
+                .map(|d| d.id)
+                .collect();
+            // The runs of the system, what is joined to them that is not another run, and their
+            // fittings.
+            let members: Vec<u128> = connected
+                .iter()
+                .filter(|set| own.iter().any(|id| set.contains(id)))
+                .flatten()
+                .filter(|id| own.contains(id) || !network.runs.iter().any(|d| d.id == **id))
+                .map(|id| id.as_u128())
+                .chain(
+                    network
+                        .fittings
+                        .iter()
+                        .filter(|f| own.contains(&f.run))
+                        .map(|f| derived_id(f.run.as_u128(), 1000 + f.index)),
+                )
                 .filter(|id| written.contains(id))
+                .collect::<std::collections::BTreeSet<_>>()
+                .into_iter()
                 .collect();
             if members.is_empty() {
                 self.lose(reasons::NOT_EXPORTED, "IFCDISTRIBUTIONSYSTEM", &system);
@@ -117,6 +175,97 @@ impl Mapper<'_> {
                 predefined_type: Some(predefined(record.class).to_owned()),
             };
             model.groups.push(group);
+        }
+    }
+}
+
+/// A stable identifier for the `index`th thing derived from `element`.
+fn derived_id(element: u128, index: usize) -> u128 {
+    element
+        .wrapping_add((index as u128 + 1).wrapping_mul(0x9E37_79B9_7F4A_7C15_F39C_C060_5CED_C835))
+}
+
+/// Gives the written element of `element` a port at `point` (project coordinates).
+fn port(
+    snapshot: &Snapshot,
+    model: &mut WriteModel,
+    (element, index, point): (ObjectId, usize, [f64; 3]),
+    (domain, flow): (&str, FlowDirection),
+) -> Option<u128> {
+    let level = spatial::get(snapshot, element)
+        .and_then(|o| o.header.owner)
+        .and_then(|s| spatial::get(snapshot, s))
+        .map_or(0.0, |s| spatial::storey_elevation(snapshot, &s));
+    let written = model
+        .elements
+        .iter_mut()
+        .find(|e| e.id == element.as_u128())?;
+    let placement = written.placement;
+    let (x, z) = (placement.ref_direction, placement.axis);
+    let y = z.cross(&x);
+    let d = Point3::new(point[0], point[1], point[2] - level) - placement.origin;
+    let local = Point3::new(d.dot(&x), d.dot(&y), d.dot(&z));
+    let id = derived_id(element.as_u128(), index);
+    let mut made = Port::new(id, &format!("Port {}", index + 1), local);
+    made.flow = flow;
+    made.predefined_type = Some(domain.to_uppercase());
+    written.ports.push(made);
+    Some(id)
+}
+
+/// The ports of the ends and connectors of `network`, and the connections between those that
+/// meet; a run that ends on another gives that one a port where they meet.
+fn connect(snapshot: &Snapshot, network: &Network, model: &mut WriteModel) {
+    let flows: std::collections::BTreeMap<(ObjectId, usize), FlowDirection> =
+        network::equipment(snapshot)
+            .into_iter()
+            .flat_map(|(id, connectors, _)| {
+                connectors.into_iter().enumerate().map(move |(i, c)| {
+                    let flow = match c.flow.as_str() {
+                        "in" => FlowDirection::Sink,
+                        "out" => FlowDirection::Source,
+                        _ => FlowDirection::SourceAndSink,
+                    };
+                    ((id, i), flow)
+                })
+            })
+            .collect();
+    let ids: Vec<Option<u128>> = network
+        .ports
+        .iter()
+        .map(|p| {
+            let flow = if p.connector {
+                flows
+                    .get(&(p.element, p.index))
+                    .copied()
+                    .unwrap_or_default()
+            } else {
+                FlowDirection::NotDefined
+            };
+            port(
+                snapshot,
+                model,
+                (p.element, p.index, p.point),
+                (p.domain, flow),
+            )
+        })
+        .collect();
+    let id = |i: usize| ids.get(i).copied().flatten();
+    for (i, j) in &network.links {
+        if let (Some(a), Some(b)) = (id(*i), id(*j)) {
+            model.connections.push((a, b));
+        }
+    }
+    for (k, (i, main)) in network.tees.iter().enumerate() {
+        let Some(p) = network.ports.get(*i) else {
+            continue;
+        };
+        let at = (*main, 2 + k, p.point);
+        if let (Some(a), Some(b)) = (
+            id(*i),
+            port(snapshot, model, at, (p.domain, FlowDirection::NotDefined)),
+        ) {
+            model.connections.push((a, b));
         }
     }
 }

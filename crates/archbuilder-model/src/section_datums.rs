@@ -130,8 +130,9 @@ fn stroke(source: ObjectId, points: &[[f64; 2]], closed: bool) -> Option<Primiti
         source,
         Shape::Stroke { curve, drawn: None },
         0,
-        // Like the primitives of a view's own drawing, a screen color: white prints as black.
-        arc_base::Color::WHITE,
+        // A screen color, whose lightness is turned over on paper: a mid gray, so that a datum
+        // stays behind the lines of the building.
+        arc_base::Color::new(0.55, 0.55, 0.55, 1.0),
         LINEWEIGHT,
     ))
 }
