@@ -364,7 +364,7 @@ const TURKISH: &[(Lex, &str)] = &[
         "bunu|bunun|buna|bunlar|bunları|şunu|onu|onun|ona|onları|o",
     ),
     (L::Between, "arası|arasına|arasında|arasındaki"),
-    (L::Above, "üstüne|üzerine|üstünde|üzerinde"),
+    (L::Above, "üstüne|üzerine|üstünde|üzerinde|üste|en üste"),
     (L::Like, "gibi|aynısı|aynı|benzer|kopya|kopyala"),
     (L::Same, "aynı şeyi|aynı işlemi|aynı değişikliği"),
     (L::More, "daha|biraz daha"),
@@ -425,7 +425,7 @@ const TURKISH: &[(Lex, &str)] = &[
          teşekkür ederim|sağ ol|sağol|müşteri|işveren|bulmuş|bulmuşlar|istiyor|istiyorlar|diyor|\
          dedi|kalmış|kalıyor|geldi|duruyor|görünüyor|bence|sanırım|galiba|sanki|aslında|orada|\
          burada|oraya|buraya|bakar|bakan|bakacak|yaklaşık|civarı|civarında|oldu|oluyor|olmuş|artık|harika|süper|güzel|araçlık|arabalık|\
-         etrafına|etrafındaki|etrafını",
+         etrafına|etrafındaki|etrafını|çevresine|çevresindeki|çevresini",
     ),
 ];
 
@@ -596,7 +596,7 @@ const ENGLISH: &[(Lex, &str)] = &[
     (L::Picked, "selected|selection|this|these"),
     (L::It, "it|them|its|that|those|they|their"),
     (L::Between, "between"),
-    (L::Above, "above|on top of"),
+    (L::Above, "above|on top of|on top"),
     (L::Like, "like|same as|copy of|copy|identical to"),
     (
         L::Same,

@@ -9,6 +9,7 @@ use arc_doc::Snapshot;
 use archbuilder_model::{spatial, types};
 use serde::Serialize;
 
+use super::offline::differences;
 use super::work::{Reach, Workspace, session};
 use super::{Outcome, Trace, findings_of};
 use crate::plan::{Finding, Metrics, Severity};
@@ -153,7 +154,7 @@ pub fn from_brief(
         progress,
     )?;
     Ok(Outcome {
-        answer: String::new(),
+        answer: differences(language == "tr", &design).join("\n"),
         assumptions: Vec::new(),
         citations: Vec::new(),
         proposal: workspace.proposal(language),

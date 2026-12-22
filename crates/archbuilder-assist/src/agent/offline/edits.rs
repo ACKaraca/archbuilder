@@ -406,7 +406,11 @@ impl Work<'_, '_> {
 
     fn openings(&mut self, clause: &Clause, act: Act) -> Step<()> {
         if act == Act::Add || act == Act::Connect {
-            return self.new_opening(clause, opening_kind(clause).unwrap_or("window"));
+            let kind = opening_kind(clause).unwrap_or("window");
+            if kind == "door" && self.to_garage(clause) {
+                return self.garage_door(clause);
+            }
+            return self.new_opening(clause, kind);
         }
         // "delete the sliding door" says which one, "make it sliding" what it becomes.
         let which = clause.leaf.filter(|_| {
