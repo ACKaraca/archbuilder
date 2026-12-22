@@ -1615,3 +1615,6 @@ ab-schedule-col-keynote = Keynote
 ab-schedule-col-description = Description
 ab-tool-shadows = Shadows
 ab-tool-shadows-hint = Shadows of the sun in this plan, on or off
+ab-tool-analytical-solve = Solve frame
+ab-tool-analytical-solve-hint = Solve the frame and list the forces and sag of each element
+ab-frame-solved = Frame solved. Largest displacement { $displacement } mm.

@@ -1694,3 +1694,6 @@ ab-schedule-col-keynote = Açıklama anahtarı
 ab-schedule-col-description = Açıklama
 ab-tool-shadows = Gölgeler
 ab-tool-shadows-hint = Bu plandaki güneş gölgelerini aç veya kapat
+ab-tool-analytical-solve = Çerçeveyi çöz
+ab-tool-analytical-solve-hint = Çerçeveyi çöz, her elemanın kuvvetlerini ve sehimini listele
+ab-frame-solved = Çerçeve çözüldü. En büyük yer değiştirme { $displacement } mm.
