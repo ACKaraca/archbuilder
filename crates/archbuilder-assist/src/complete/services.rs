@@ -434,7 +434,17 @@ impl<'p, 'a> Job<'p, 'a> {
     /// A stack at `at`, or just beside it, that no column of any storey and no other stack is in
     /// the way of.
     fn upright(&mut self, at: P) -> Stack {
-        let free = (0..=12)
+        // Against a wall, or in its shaft, on every storey it may pass.
+        let held = |p: P| {
+            self.block.levels.iter().all(|l| {
+                !l.covers(p)
+                    || l.wall_gap(p) < 0.15
+                    || l.voids
+                        .iter()
+                        .any(|v| v.0 == Use::Services && read::inside(&v.1, p))
+            })
+        };
+        let mut free = (0..=12)
             .flat_map(|n| {
                 let d = f64::from(n) * 0.2;
                 [
@@ -449,14 +459,19 @@ impl<'p, 'a> Job<'p, 'a> {
                 ]
                 .map(|v| [at[0] + v[0], at[1] + v[1]])
             })
-            .find(|p| {
+            .filter(|p| {
                 !self
                     .obstacles
                     .iter()
                     .any(|o| o.hits(*p, 0.1) || o.near_closed(*p, RISER_CLEAR))
                     && !self.stacks.iter().any(|s| dist(*s, *p) < 0.11)
             });
-        let at = free.unwrap_or(at);
+        let first = free.next();
+        let at = first
+            .filter(|p| held(*p))
+            .or_else(|| free.find(|p| held(*p)))
+            .or(first)
+            .unwrap_or(at);
         self.stacks.push(at);
         Stack::new(at)
     }
@@ -471,7 +486,10 @@ impl<'p, 'a> Job<'p, 'a> {
         reach: f64,
         aside: f64,
     ) -> usize {
-        if let Some(i) = stacks.iter().position(|s| dist(s.at, near) <= reach) {
+        if let Some(i) = stacks
+            .iter()
+            .position(|s| dist(s.at, near) <= reach && !self.across_corridor(level, s.at, near))
+        {
             return i;
         }
         let shaft = self
@@ -489,7 +507,7 @@ impl<'p, 'a> Job<'p, 'a> {
                 voids.chain(rooms.map(|r| &r.polygon))
             })
             .map(|p| route::middle(p))
-            .filter(|p| dist(*p, near) <= reach)
+            .filter(|p| dist(*p, near) <= reach && !self.across_corridor(level, *p, near))
             .min_by(|a, b| dist(*a, near).total_cmp(&dist(*b, near)));
         let mut at = shaft.unwrap_or_else(|| {
             self.block
@@ -502,6 +520,19 @@ impl<'p, 'a> Job<'p, 'a> {
         at[0] += aside;
         stacks.push(Stack::new(at));
         stacks.len() - 1
+    }
+
+    /// Whether the straight line between the points crosses a common corridor.
+    fn across_corridor(&self, level: usize, a: P, b: P) -> bool {
+        self.block.levels.get(level).is_some_and(|l| {
+            (1..20).any(|i| {
+                let t = f64::from(i) / 20.0;
+                let p = [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t];
+                l.rooms
+                    .iter()
+                    .any(|r| r.use_ == Use::Corridor && r.contains(p))
+            })
+        })
     }
 
     /// The level path from the end of `lead` to `to` at height `z`, when the lead and it stay
@@ -557,7 +588,10 @@ impl<'p, 'a> Job<'p, 'a> {
                 continue;
             };
             // A stack much farther off would take a run across the whole storey.
-            if i != own && dist(stack.at, [at[0], at[1]]) > 3.0 * WET_REACH {
+            if i != own
+                && (dist(stack.at, [at[0], at[1]]) > 3.0 * WET_REACH
+                    || self.across_corridor(level, stack.at, [at[0], at[1]]))
+            {
                 continue;
             }
             for lead in &leads {
@@ -957,7 +991,23 @@ impl<'p, 'a> Job<'p, 'a> {
                 if room.use_ == Use::Shop {
                     spots = inner_radiators(level, room, o, spots.len());
                 }
-                spots.retain(|s| !o.hits(s.at, 0.62));
+                // Along its window a radiator moves off a column.
+                spots = spots
+                    .into_iter()
+                    .filter_map(|spot| {
+                        let (sin, cos) = spot.turn.sin_cos();
+                        [0.0, 0.3, -0.3, 0.6, -0.6, 0.9, -0.9]
+                            .map(|by| [spot.at[0] + cos * by, spot.at[1] + sin * by])
+                            .into_iter()
+                            .find(|at| {
+                                room.contains(*at)
+                                    && [-0.5, -0.25, 0.0, 0.25, 0.5]
+                                        .iter()
+                                        .all(|t| !o.hits([at[0] + cos * t, at[1] + sin * t], 0.08))
+                            })
+                            .map(|at| Spot { at, ..spot })
+                    })
+                    .collect();
                 if spots.is_empty() {
                     spots.extend(by_facade(level, room, o));
                 }

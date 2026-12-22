@@ -15,6 +15,7 @@ use archbuilder_model::network::{Issue, Network};
 use archbuilder_model::structural::{self, Column};
 use archbuilder_model::types::{COLUMN, COMPONENT, LEVEL, SYSTEM};
 use archbuilder_model::view::{self, Category, PlanView};
+use archbuilder_model::wall::Wall;
 use archbuilder_model::{circuit, room, run, spatial};
 use common::*;
 use std::collections::{BTreeMap, BTreeSet};
@@ -221,7 +222,25 @@ fn sound(env: &Env) {
             }
         }
     }
+    // The outer faces of the walls bound the building; no run lies in the outer half of one.
+    let corners: Vec<[f64; 2]> = rooms
+        .iter()
+        .map(|r| r.0)
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .flat_map(|storey| spatial::walls(&s, storey))
+        .filter_map(|o| Wall::of(&s, &o))
+        .flat_map(|w| w.facets()[0].plain_footprint())
+        .collect();
+    let [low, high] = [f64::min, f64::max]
+        .map(|pick| [0, 1].map(|a| corners.iter().map(|c| c[a]).reduce(pick).unwrap()));
     for d in run::all(&s) {
+        for p in d.world_path() {
+            assert!(
+                (0..2).all(|a| p[a] > low[a] + 0.15 && p[a] < high[a] - 0.15),
+                "a run outside the building: {p:?} of {low:?} {high:?}"
+            );
+        }
         let storey = spatial::get(&s, d.id).unwrap().header.owner.unwrap();
         let heating = d
             .system
@@ -243,6 +262,16 @@ fn sound(env: &Env) {
             }
         }
         assert!(!heating || units.len() <= 1, "heating through {units:?}");
+        let soil = d.system.as_ref().is_some_and(|y| y.class.name() == "soil");
+        let crossed = d.world_path().windows(2).any(|w| {
+            let middle = [0, 1].map(|a| f64::midpoint(w[0][a], w[1][a]));
+            at(storey, middle).is_some_and(|r| named(&r.name, &["corridor"]))
+        });
+        assert!(
+            !(soil && crossed),
+            "a drain crosses the corridor: {:?}",
+            d.world_path()
+        );
     }
     let centers = |key: &str| -> Vec<(&str, Option<&str>)> {
         placed
