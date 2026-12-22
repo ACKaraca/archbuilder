@@ -42,6 +42,8 @@ pub(super) struct Memory {
     last: Option<Clause>,
     /// The rooms it was about.
     rooms: Vec<ObjectId>,
+    /// The doors and windows it made or changed.
+    openings: Vec<ObjectId>,
     /// The room it made.
     made: Option<ObjectId>,
     /// The commands of the open proposal before and after each sentence.
@@ -361,7 +363,9 @@ fn answer(open: &mut Open, text: &str, names: &Names) -> Reply {
         };
         return Reply::Dropped(say(open.turkish, &dropped, &[]));
     }
-    if whole.act().is_some() && whole.has_target() || whole.asks() {
+    // "make it wider" is about the request before, not about the question.
+    let on = whole.has_target() || whole.has(Lex::It) || whole.repeats();
+    if whole.act().is_some() && on || whole.asks() {
         return Reply::Another;
     }
     if let (true, [one]) = (whole.has(Lex::Yes), open.choices.as_slice()) {
@@ -765,37 +769,7 @@ impl Work<'_, '_> {
             self.without.clone_from(&clause.without);
             return self.question(&clause);
         }
-        if !clause.has_target() {
-            // "one meter more", "make it wider": the last request again.
-            let more = clause.has(Lex::More) || clause.has(Lex::It) || goes_on;
-            let says = clause
-                .act()
-                .is_some_and(|a| a != Act::Make || !clause.measures.is_empty())
-                || clause.has(Lex::More);
-            match self.memory.last.clone() {
-                Some(last) if more && says => clause = clause.over(&last, &self.memory.rooms),
-                // "delete", "50 cm north": what is selected.
-                _ if says && !self.selection().is_empty() => clause.pick(),
-                Some(last) if says && !clause.measures.is_empty() => {
-                    clause = clause.over(&last, &self.memory.rooms);
-                }
-                _ if says && clause.has(Lex::It) => {
-                    return self.ask(
-                        &Message {
-                            message_id: "ab-assist-ask-what",
-                        },
-                        &[],
-                    );
-                }
-                _ => return Err(Stop::Unread),
-            }
-        } else if clause.rooms.is_empty()
-            && (goes_on || clause.has(Lex::It))
-            && !clause.all()
-            && !clause.moves_facade()
-        {
-            clause.lean(&self.memory.rooms);
-        }
+        clause = self.meant(clause, goes_on)?;
         if clause.act().is_none() {
             return Err(Stop::Unread);
         }
@@ -811,9 +785,69 @@ impl Work<'_, '_> {
         }
         self.without.clone_from(&clause.without);
         let before = std::mem::take(&mut self.memory.rooms);
-        self.edit(&clause, &before)?;
+        if let Err(stop) = self.edit(&clause, &before) {
+            if self.memory.rooms.is_empty() {
+                self.memory.rooms = before;
+            }
+            return Err(stop);
+        }
         self.memory.last = Some(clause);
         Ok(())
+    }
+
+    /// The request with what it leaves to the one before: "one meter more", "do the same".
+    fn meant(&self, mut clause: Clause, goes_on: bool) -> Step<Clause> {
+        if clause.repeats() {
+            let last = self.memory.last.as_ref();
+            let Some(again) = last.and_then(|last| clause.again(last)) else {
+                return self.ask(
+                    &Message {
+                        message_id: "ab-assist-ask-what",
+                    },
+                    &[],
+                );
+            };
+            clause = again;
+        } else if !clause.has_target() {
+            // "one meter more", "make it wider": the last request again.
+            let more = clause.has(Lex::More) || clause.has(Lex::It) || goes_on;
+            let says = clause
+                .act()
+                .is_some_and(|a| a != Act::Make || !clause.measures.is_empty())
+                || clause.has(Lex::More);
+            match self.memory.last.clone() {
+                Some(last) if more && says => {
+                    clause = clause.over(&last, &self.memory.rooms);
+                    clause.same_opening();
+                }
+                // "delete", "50 cm north": what is selected.
+                _ if says && !self.selection().is_empty() => clause.pick(),
+                Some(last)
+                    if says
+                        && (!clause.measures.is_empty()
+                            || clause.act().is_some_and(|a| a.sign().is_some())) =>
+                {
+                    clause = clause.over(&last, &self.memory.rooms);
+                    clause.same_opening();
+                }
+                _ if says && clause.has(Lex::It) => {
+                    return self.ask(
+                        &Message {
+                            message_id: "ab-assist-ask-what",
+                        },
+                        &[],
+                    );
+                }
+                _ => return Err(Stop::Unread),
+            }
+        } else if clause.rooms.is_empty()
+            && (goes_on || clause.has(Lex::It) || clause.one_more())
+            && !clause.all()
+            && !clause.moves_facade()
+        {
+            clause.lean(&self.memory.rooms);
+        }
+        Ok(clause)
     }
 
     /// Takes the last sentence of the open proposal back, or all of it.
@@ -844,6 +878,7 @@ impl Work<'_, '_> {
         self.run.toolbox.back_to(to).map_err(Stop::Refuse)?;
         self.memory.last = None;
         self.memory.rooms.clear();
+        self.memory.openings.clear();
         let message = if to > initial {
             Message {
                 message_id: "ab-assist-say-taken-back-last",
@@ -1166,6 +1201,17 @@ impl Work<'_, '_> {
     /// Runs a tool and adds what it did, or why it did not, to the answer.
     fn call(&mut self, tool: &str, input: Value) -> Step<Option<Value>> {
         let answer = self.run_tool(tool, &input)?;
+        if let Ok(value) = &answer {
+            let several = value["openings"].as_array().into_iter().flatten();
+            let ids: Vec<ObjectId> = several
+                .map(|o| &o["id"])
+                .chain([&value["opening"]])
+                .filter_map(|id| id.as_str()?.parse().ok())
+                .collect();
+            if !ids.is_empty() {
+                self.memory.openings = ids;
+            }
+        }
         Ok(self.tell(tool, &input, answer))
     }
 
