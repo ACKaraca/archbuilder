@@ -549,6 +549,18 @@ pub mod codes {
         category: Category::InvalidInput,
         message_id: "ab-model-opening-footprint",
     };
+    /// The shafts and openings of a roof could not be cut out of it (a warning).
+    pub const OPENING_ROOF_UNCUT: ErrorCode = ErrorCode {
+        code: "ab.model.opening_roof_uncut",
+        category: Category::Conflict,
+        message_id: "ab-model-opening-roof-uncut",
+    };
+    /// The drawing of a viewport reaches over the frame of its sheet (a warning).
+    pub const SHEET_VIEWPORT_OUTSIDE: ErrorCode = ErrorCode {
+        code: "ab.model.sheet_viewport_outside",
+        category: Category::Conflict,
+        message_id: "ab-model-sheet-viewport-outside",
+    };
     /// A vertical opening lies outside the element that hosts it (a warning).
     pub const OPENING_ABOVE_HOST: ErrorCode = ErrorCode {
         code: "ab.model.opening_above_host",

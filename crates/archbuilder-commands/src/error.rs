@@ -127,6 +127,12 @@ pub mod codes {
         category: Category::Conflict,
         message_id: "ab-cmd-last-storey",
     };
+    /// A floor or ceiling is made where the same one already is.
+    pub const ELEMENT_IDENTICAL: ErrorCode = ErrorCode {
+        code: "ab.cmd.element_identical",
+        category: Category::Conflict,
+        message_id: "ab-cmd-element-identical",
+    };
     /// A storey is given the elevation of another storey of its building.
     pub const STOREY_ELEVATION_TAKEN: ErrorCode = ErrorCode {
         code: "ab.cmd.storey_elevation_taken",
