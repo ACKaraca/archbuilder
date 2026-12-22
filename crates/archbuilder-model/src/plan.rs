@@ -1374,6 +1374,7 @@ fn deps(snapshot: &Snapshot, view: &Arc<Object>, pass: Pass) -> Deps {
             crate::types::FOUNDATION,
             crate::types::BEAM_SYSTEM,
             crate::types::TRUSS,
+            crate::types::REBAR,
             crate::types::SECTION_TYPE,
             SHAFT,
             ELEVATOR,

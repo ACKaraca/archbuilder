@@ -241,17 +241,8 @@ impl BeamSystem {
         for k in 0..n {
             #[allow(clippy::cast_precision_loss, reason = "at most five hundred members")]
             let v = lo + (width - (n - 1) as f64 * step) / 2.0 + k as f64 * step;
-            let mut cuts: Vec<f64> = local
-                .iter()
-                .zip(local.iter().cycle().skip(1))
-                .filter(|(p, q)| (p[1] > v) != (q[1] > v))
-                .map(|(p, q)| p[0] + (q[0] - p[0]) * (v - p[1]) / (q[1] - p[1]))
-                .collect();
-            cuts.sort_by(f64::total_cmp);
-            for pair in cuts.chunks_exact(2) {
-                if let [a, z] = *pair
-                    && z - a >= LENGTH_RANGE.0
-                {
+            for [a, z] in scan(std::slice::from_ref(&local), v) {
+                if z - a >= LENGTH_RANGE.0 {
                     let back = |u: f64| [u * c - v * s, u * s + v * c];
                     out.push([back(a), back(z)]);
                 }
@@ -400,6 +391,23 @@ impl Truss {
             ..self.clone()
         }
     }
+}
+
+/// The stretches of the line `y = v` inside `loops`, even-odd, as pairs of `x`.
+pub(crate) fn scan(loops: &[Vec<[f64; 2]>], v: f64) -> Vec<[f64; 2]> {
+    let mut cuts: Vec<f64> = loops
+        .iter()
+        .flat_map(|l| l.iter().zip(l.iter().cycle().skip(1)))
+        .filter(|(p, q)| (p[1] > v) != (q[1] > v))
+        .map(|(p, q)| p[0] + (q[0] - p[0]) * (v - p[1]) / (q[1] - p[1]))
+        .collect();
+    cuts.sort_by(f64::total_cmp);
+    cuts.chunks_exact(2)
+        .filter_map(|c| match c {
+            [a, z] => Some([*a, *z]),
+            _ => None,
+        })
+        .collect()
 }
 
 /// The derived members of the beam system or truss `object`.

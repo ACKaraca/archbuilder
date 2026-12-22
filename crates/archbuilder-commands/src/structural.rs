@@ -20,13 +20,14 @@ use arc_command::{CommandSpec, Context, IdParam, QuantityParam, Registry};
 use arc_doc::{FieldPath, Snapshot, Value};
 use archbuilder_model::foundation;
 use archbuilder_model::profile::{Material, Section, Shape, designation};
+use archbuilder_model::rebar::Rebar;
 use archbuilder_model::structural::{
     self, Beam, BeamUsage, Column, ColumnUsage, DEFAULT_HEIGHT, Justification,
     LateralJustification, VerticalJustification,
 };
 use archbuilder_model::transform::Xform;
 use archbuilder_model::types::{
-    BEAM, BEAM_SYSTEM, COLUMN, FLOOR, FOUNDATION, GRID, LEVEL, SECTION_TYPE, TRUSS,
+    BEAM, BEAM_SYSTEM, COLUMN, FLOOR, FOUNDATION, GRID, LEVEL, REBAR, SECTION_TYPE, TRUSS,
 };
 use archbuilder_model::{defaults, names, spatial, types};
 use schemars::JsonSchema;
@@ -281,6 +282,7 @@ pub(crate) fn next_name(snapshot: &Snapshot, key: &str, storey: ObjectId, tongue
         BEAM => defaults::beam(tongue, n),
         BEAM_SYSTEM => defaults::beam_system(tongue, n),
         TRUSS => defaults::truss(tongue, n),
+        REBAR => defaults::rebar(tongue, n),
         _ => defaults::foundation(tongue, n),
     };
     (used.len() + 1..)
@@ -853,6 +855,9 @@ pub(crate) fn copy_elements(
     for id in ids {
         let object = spatial::get(snapshot, *id).ok_or_else(invalid)?;
         let key = spatial::type_of(snapshot, *id).ok_or_else(invalid)?;
+        if key == REBAR {
+            continue;
+        }
         let storey = target.or(object.header.owner).ok_or_else(invalid)?;
         let own = if key == FOUNDATION {
             foundation::detached(snapshot, &object).ok_or_else(invalid)?
@@ -880,7 +885,17 @@ pub(crate) fn copy_elements(
         if let Some(slot) = values.first_mut() {
             *slot = Some(Value::String(name));
         }
-        out.push(create(ctx, &key, Some(storey), values)?);
+        let new = create(ctx, &key, Some(storey), values)?;
+        out.push(new);
+        // The reinforcement goes along with its column or beam.
+        for set in spatial::objects(snapshot, REBAR) {
+            let Some(mut bars) = Rebar::from_values(&set.values).filter(|r| r.host == *id) else {
+                continue;
+            };
+            bars.host = new;
+            let name = next_name(ctx.txn()?.snapshot(), REBAR, storey, &tongue);
+            create(ctx, REBAR, Some(storey), bars.values(&name))?;
+        }
     }
     Ok(out)
 }

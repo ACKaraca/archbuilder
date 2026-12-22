@@ -48,6 +48,9 @@ pub const BEAM_SYSTEM: &str = "archbuilder.beam_system";
 /// A truss between two points.
 pub const TRUSS: &str = "archbuilder.truss";
 
+/// A set of reinforcing bars in a host.
+pub const REBAR: &str = "archbuilder.rebar";
+
 /// The type key of the plan view of a storey.
 pub const PLAN_VIEW: &str = "archbuilder.plan_view";
 
@@ -281,7 +284,8 @@ pub const TYPE_KEYS: [&str; 6] = [
 
 /// The building elements: what is selected, copied, hidden, moved and deleted as an object of a
 /// storey (doors and windows through their wall). One list, so a new kind is added once.
-pub const ELEMENTS: [&str; 36] = [
+pub const ELEMENTS: [&str; 37] = [
+    REBAR,
     BEAM_SYSTEM,
     TRUSS,
     LINK,
@@ -322,7 +326,8 @@ pub const ELEMENTS: [&str; 36] = [
 
 /// The physical elements: the elements that carry project parameter values in their
 /// `parameters` field (every element but grids and reference planes).
-pub const PARAMETER_HOSTS: [&str; 30] = [
+pub const PARAMETER_HOSTS: [&str; 31] = [
+    REBAR,
     BEAM_SYSTEM,
     TRUSS,
     LINK,
@@ -365,7 +370,8 @@ pub fn is_datum(key: &str) -> bool {
 }
 
 /// The elements a storey owns directly.
-pub const STOREY_ELEMENTS: [&str; 21] = [
+pub const STOREY_ELEMENTS: [&str; 22] = [
+    REBAR,
     BEAM_SYSTEM,
     TRUSS,
     FOUNDATION,
@@ -405,7 +411,8 @@ pub fn is_storey_element(key: &str) -> bool {
 }
 
 /// Every type key of the model, from the root down.
-pub const KEYS: [&str; 77] = [
+pub const KEYS: [&str; 78] = [
+    REBAR,
     ISSUE,
     SPACE,
     BEAM_SYSTEM,
@@ -1364,6 +1371,36 @@ pub mod truss {
     pub const WEB_SECTION: usize = 10;
     /// The field `pinned`.
     pub const PINNED: usize = 11;
+}
+
+/// Field positions of `archbuilder.rebar`.
+pub mod rebar {
+    /// The field `name`.
+    pub const NAME: usize = 0;
+    /// The field `host`.
+    pub const HOST: usize = 1;
+    /// The field `layout`.
+    pub const LAYOUT: usize = 2;
+    /// The field `diameter`.
+    pub const DIAMETER: usize = 3;
+    /// The field `cover`.
+    pub const COVER: usize = 4;
+    /// The field `spacing`.
+    pub const SPACING: usize = 5;
+    /// The field `end_spacing`.
+    pub const END_SPACING: usize = 6;
+    /// The field `end_length`.
+    pub const END_LENGTH: usize = 7;
+    /// The field `count_x`.
+    pub const COUNT_X: usize = 8;
+    /// The field `count_y`.
+    pub const COUNT_Y: usize = 9;
+    /// The field `grade`.
+    pub const GRADE: usize = 10;
+    /// The field `face`.
+    pub const FACE: usize = 11;
+    /// The field `pinned`.
+    pub const PINNED: usize = 12;
 }
 
 /// Field positions of `archbuilder.sheet`.
@@ -2426,6 +2463,7 @@ pub fn register(registry: &mut TypeRegistry) -> Result<()> {
         (FOUNDATION, crate::foundation::fields()),
         (BEAM_SYSTEM, crate::framing::beam_system_fields()),
         (TRUSS, crate::framing::truss_fields()),
+        (REBAR, crate::rebar::fields()),
         (FOREIGN_ELEMENT, foreign_element_fields()),
         (PLAN_VIEW, plan_view_fields()),
         (VIEW_FILTER, view_filter_fields()),
@@ -4573,6 +4611,7 @@ pub fn pinned_slot(key: &str) -> Option<usize> {
         FOUNDATION => foundation::PINNED,
         BEAM_SYSTEM => beam_system::PINNED,
         TRUSS => truss::PINNED,
+        REBAR => rebar::PINNED,
         SEPARATION => separation::PINNED,
         TERRAIN => terrain::PINNED,
         PAD => pad::PINNED,

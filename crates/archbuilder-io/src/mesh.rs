@@ -30,7 +30,7 @@ use archbuilder_model::insert::{self, Insert, Role};
 use archbuilder_model::material::Library;
 use archbuilder_model::types::{
     BEAM, BEAM_SYSTEM, CEILING, COLUMN, COMPONENT, DOOR, DORMER, ELEVATOR, FLOOR, FLOOR_EDGE,
-    FOUNDATION, RAILING, RAMP, REFERENCE_PLANE, ROOF, ROOF_EDGE, ROOF_EXTRUSION, ROOM,
+    FOUNDATION, RAILING, RAMP, REBAR, REFERENCE_PLANE, ROOF, ROOF_EDGE, ROOF_EXTRUSION, ROOM,
     SELECTION_SET, STAIR, TRUSS, WALL, WINDOW, WORK_PLANE,
 };
 use archbuilder_model::wall::Wall;
@@ -216,7 +216,8 @@ const MATERIALS: [(&str, [f32; 3], f32); 33] = [
 type Bodies = Vec<(Cow<'static, str>, Polyhedron)>;
 
 /// The kinds that have a body, in the order they are written.
-const BODY_KINDS: [&str; 22] = [
+const BODY_KINDS: [&str; 23] = [
+    REBAR,
     BEAM_SYSTEM,
     TRUSS,
     FOUNDATION,
@@ -509,7 +510,7 @@ fn bodies(snapshot: &Snapshot, key: &str, object: &Object) -> Result<Option<Bodi
                     .map(|s| ("family.component".into(), s.solid)),
             );
         }
-        COLUMN | BEAM | FOUNDATION | BEAM_SYSTEM | TRUSS => {
+        COLUMN | BEAM | FOUNDATION | BEAM_SYSTEM | TRUSS | REBAR => {
             use archbuilder_model::profile::Material;
             let Some(body) = archbuilder_model::structural::body(snapshot, object) else {
                 return Ok(None);

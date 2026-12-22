@@ -1393,6 +1393,7 @@ fn pin_free(key: &str) -> &'static [usize] {
         types::FOUNDATION => &[types::foundation::NAME, types::foundation::PINNED],
         types::BEAM_SYSTEM => &[types::beam_system::NAME, types::beam_system::PINNED],
         types::TRUSS => &[types::truss::NAME, types::truss::PINNED],
+        types::REBAR => &[types::rebar::NAME, types::rebar::PINNED],
         types::RUN => &[types::run::NAME, types::run::PINNED],
         types::SEPARATION => &[types::separation::NAME, types::separation::PINNED],
         types::TERRAIN => &[types::terrain::NAME, types::terrain::PINNED],

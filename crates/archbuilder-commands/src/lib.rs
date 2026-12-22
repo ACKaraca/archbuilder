@@ -67,6 +67,7 @@ pub mod phase;
 pub mod points;
 pub mod project;
 pub mod project_parameter;
+pub mod rebar;
 pub mod revision;
 pub mod roof;
 pub mod roof_extrusion;
@@ -190,6 +191,7 @@ pub fn registry() -> Result<Registry> {
     structural::register(&mut registry)?;
     foundation::register(&mut registry)?;
     framing::register(&mut registry)?;
+    rebar::register(&mut registry)?;
     wall::register(&mut registry)?;
     group::register(&mut registry)?;
     wall_shape::register(&mut registry)?;

@@ -1898,6 +1898,12 @@ const KINDS: &[(&str, Message)] = &[
         },
     ),
     (
+        types::REBAR,
+        Message {
+            message_id: "ab-kind-rebar",
+        },
+    ),
+    (
         types::SEPARATION,
         Message {
             message_id: "ab-kind-separation",
@@ -2536,6 +2542,90 @@ const CIRC_LABELS: [(&str, Message); 26] = [
 
 /// The names of the fields and choices of structural elements.
 const STRUCTURE_LABELS: &[(&str, Message)] = &[
+    (
+        "b420c",
+        Message {
+            message_id: "ab-prop-struct-b420c",
+        },
+    ),
+    (
+        "b500b",
+        Message {
+            message_id: "ab-prop-struct-b500b",
+        },
+    ),
+    (
+        "b500c",
+        Message {
+            message_id: "ab-prop-struct-b500c",
+        },
+    ),
+    (
+        "layout",
+        Message {
+            message_id: "ab-prop-struct-layout",
+        },
+    ),
+    (
+        "cover",
+        Message {
+            message_id: "ab-prop-struct-cover",
+        },
+    ),
+    (
+        "end_spacing",
+        Message {
+            message_id: "ab-prop-struct-end-spacing",
+        },
+    ),
+    (
+        "end_length",
+        Message {
+            message_id: "ab-prop-struct-end-length",
+        },
+    ),
+    (
+        "count_x",
+        Message {
+            message_id: "ab-prop-struct-count-x",
+        },
+    ),
+    (
+        "count_y",
+        Message {
+            message_id: "ab-prop-struct-count-y",
+        },
+    ),
+    (
+        "longitudinal",
+        Message {
+            message_id: "ab-prop-struct-longitudinal",
+        },
+    ),
+    (
+        "ties",
+        Message {
+            message_id: "ab-prop-struct-ties",
+        },
+    ),
+    (
+        "mesh",
+        Message {
+            message_id: "ab-prop-struct-mesh",
+        },
+    ),
+    (
+        "first_face",
+        Message {
+            message_id: "ab-prop-struct-first-face",
+        },
+    ),
+    (
+        "second_face",
+        Message {
+            message_id: "ab-prop-struct-second-face",
+        },
+    ),
     (
         "web_section",
         Message {
@@ -4064,7 +4154,12 @@ fn shown(
             }
         }
         // A column or beam names its section and levels, and shows its derived measures.
-        types::COLUMN | types::BEAM | types::FOUNDATION | types::BEAM_SYSTEM | types::TRUSS => {
+        types::COLUMN
+        | types::BEAM
+        | types::FOUNDATION
+        | types::BEAM_SYSTEM
+        | types::TRUSS
+        | types::REBAR => {
             structure_rows(snapshot, object, &mut fields, &mut values, &mut read_only)
         }
         // An area shows the size and the perimeter its boundary gives.
@@ -4577,6 +4672,7 @@ fn structure_rows(
         if matches!(
             field.name.as_str(),
             "section"
+                | "host"
                 | "web_section"
                 | "top_level"
                 | "top_host"
@@ -4587,7 +4683,7 @@ fn structure_rows(
         ) {
             if matches!(
                 field.name.as_str(),
-                "top_host" | "under_column" | "under_wall" | "path" | "boundary"
+                "top_host" | "under_column" | "under_wall" | "path" | "boundary" | "host"
             ) {
                 read_only.push(field.name.clone());
             }
