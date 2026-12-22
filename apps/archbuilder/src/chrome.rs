@@ -198,6 +198,17 @@ fn services_tab() -> CommandTab {
                     ),
                     icon_button(
                         Message {
+                            message_id: "ab-tool-system-size",
+                        },
+                        Some(Message {
+                            message_id: "ab-tool-system-size-hint",
+                        }),
+                        archbuilder_commands::sizing::SYSTEM_SIZE,
+                        "system",
+                        ButtonSize::Large,
+                    ),
+                    icon_button(
+                        Message {
                             message_id: "ab-tool-system-check",
                         },
                         Some(Message {

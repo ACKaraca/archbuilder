@@ -1345,3 +1345,6 @@ ab-schedules-new-circuits = Circuit Schedule
 ab-group-circuits = Circuits
 ab-tool-circuit = New circuit
 ab-tool-circuit-hint = Select a panel and devices, then make their circuit.
+ab-tool-system-size = Size
+ab-tool-system-size-hint = Size ducts and pipes from the flows of their terminals.
+ab-systems-sized = Runs sized: {$runs}, changed: {$changed}.

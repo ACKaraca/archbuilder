@@ -1320,3 +1320,6 @@ ab-schedules-new-circuits = Devre Listesi
 ab-group-circuits = Devreler
 ab-tool-circuit = Yeni devre
 ab-tool-circuit-hint = Bir pano ve cihazlar seçip devrelerini oluşturun.
+ab-tool-system-size = Boyutlandır
+ab-tool-system-size-hint = Kanal ve boruları uç elemanların debilerine göre boyutlandırır.
+ab-systems-sized = Boyutlandırılan hat: {$runs}, değişen: {$changed}.

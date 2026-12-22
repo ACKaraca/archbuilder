@@ -107,6 +107,7 @@ pub mod selection;
 pub mod separation;
 pub mod sheet;
 pub mod sheet_layout;
+pub mod sizing;
 pub mod sketch;
 pub mod spatial;
 pub mod stair;
