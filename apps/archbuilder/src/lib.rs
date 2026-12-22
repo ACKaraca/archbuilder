@@ -198,6 +198,22 @@ fn import_ifc_dialog() -> PathDialog {
     }
 }
 
+/// The open dialog of the requirements check.
+fn ids_dialog() -> PathDialog {
+    let title = Message {
+        message_id: "ab-ids-open-title",
+    };
+    PathDialog {
+        mode: PathMode::Open,
+        title: title.message_id.into(),
+        filters: vec![PathFilter {
+            message_id: "ab-ids-filter".into(),
+            extensions: vec!["ids".into()],
+        }],
+        default_name: None,
+    }
+}
+
 /// The dialogs of the BCF buttons.
 fn bcf_dialog(mode: PathMode) -> PathDialog {
     let title = if mode == PathMode::Save {
@@ -464,6 +480,7 @@ pub fn product(clock: Arc<dyn Clock>, owner: LockOwner) -> Result<Product> {
     builder.path_dialog(archbuilder_io::command::EXPORT_IFC, export_ifc_dialog());
     builder.path_dialog(archbuilder_io::import::IMPORT_IFC, import_ifc_dialog());
     builder.path_dialog(archbuilder_io::link::LINK_ADD, link_dialog());
+    builder.path_dialog(archbuilder_io::issue::ISSUE_FROM_IDS, ids_dialog());
     builder.path_dialog(
         archbuilder_io::issue::EXPORT_BCF,
         bcf_dialog(PathMode::Save),

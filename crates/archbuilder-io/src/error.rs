@@ -52,6 +52,12 @@ pub mod codes {
         category: Category::InvalidInput,
         message_id: "ab-io-bcf-unreadable",
     };
+    /// The requirements file, or the IFC file to check, cannot be read.
+    pub const IDS_UNREADABLE: ErrorCode = ErrorCode {
+        code: "ab.io.ids_unreadable",
+        category: Category::InvalidInput,
+        message_id: "ab-io-ids-unreadable",
+    };
     /// A linked file cannot be read as a project or IFC file.
     pub const LINK_UNREADABLE: ErrorCode = ErrorCode {
         code: "ab.io.link_unreadable",
