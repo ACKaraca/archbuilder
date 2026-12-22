@@ -112,7 +112,8 @@ fn placed(
     snapshot: &Snapshot,
     id: ObjectId,
 ) -> Option<([f64; 3], std::collections::BTreeMap<String, f64>)> {
-    let object = spatial::get(snapshot, id)?;
+    let object =
+        spatial::get(snapshot, id).filter(|_| !crate::phase::is_demolished(snapshot, id))?;
     let component = Component::of(&object)?;
     let (connectors, numbers) = loaded::connectors(snapshot, &component);
     let level = component

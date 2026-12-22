@@ -502,6 +502,31 @@ pub fn controls(snapshot: &Snapshot, view: &Object, field: &str) -> bool {
     }
 }
 
+/// The graphics a plan view gives single elements.
+#[must_use]
+pub fn read_elements(values: &[Option<Value>]) -> Vec<(ObjectId, Override)> {
+    entries(values, types::plan_view::ELEMENT_OVERRIDES)
+        .filter_map(|record| match record.first() {
+            Some(Some(Value::Reference(id))) => Some((*id, Override::read(record.get(1..)?))),
+            _ => None,
+        })
+        .collect()
+}
+
+/// The stored value of [`read_elements`].
+#[must_use]
+pub fn elements_value(list: &[(ObjectId, Override)]) -> Value {
+    Value::List(
+        list.iter()
+            .map(|(id, o)| {
+                let mut record = vec![Some(Value::Reference(*id))];
+                record.extend(o.values());
+                Value::Record(record)
+            })
+            .collect(),
+    )
+}
+
 /// Lays the graphics of the view record `view` over `overrides`, which already holds what the
 /// view hides; without a view, the object styles alone. `ids` lists the elements drawn; it is
 /// asked only when the view has filters.
@@ -533,6 +558,15 @@ pub fn apply(
             .entry(category.key().to_owned())
             .or_default();
         *entry = entry.or(&both);
+    }
+    // A single element's graphics come before those of its category and filters.
+    let single = view
+        .filter(|v| spatial::type_of(snapshot, v.id).as_deref() == Some(types::PLAN_VIEW))
+        .map(|v| read_elements(&v.values))
+        .unwrap_or_default();
+    for (id, o) in &single {
+        let entry = overrides.by_object.entry(*id).or_default();
+        *entry = entry.or(&o.graphic());
     }
     let rules = rules(snapshot, &graphics);
     if rules.is_empty() {

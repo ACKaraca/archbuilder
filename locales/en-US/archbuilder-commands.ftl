@@ -10,6 +10,7 @@ ab-cmd-field-unknown = The field "{ $field }" cannot be edited.
 ab-cmd-value-invalid = The value does not fit the field.
 ab-cmd-last-storey = The last storey of a building cannot be deleted. A building keeps at least one storey.
 ab-cmd-storey-elevation-taken = The storey "{ $name }" is already at this elevation. Give this storey another elevation.
+ab-cmd-element-identical = "{ $name }" is already there with the same outline, type and height. Nothing was added.
 
 ab-cmd-project-new-label = New Project
 ab-cmd-project-new-description = Creates a project with a site, a building and three storeys with their levels.
@@ -994,3 +995,6 @@ ab-cmd-sheet-set-save-label = Save sheet set
 ab-cmd-sheet-set-save-description = Saves a named list of sheets to publish together
 ab-cmd-sheet-set-delete-label = Delete sheet set
 ab-cmd-sheet-set-delete-description = Deletes a saved sheet set
+ab-cmd-view-override-elements-label = Element graphics in view
+ab-cmd-view-override-elements-description = Changes the color, line weight or halftone of single elements in one view
+ab-cmd-family-type-unknown = No family type is named { $name }. Pick one from the Components list.

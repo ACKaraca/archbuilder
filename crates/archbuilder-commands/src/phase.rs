@@ -216,6 +216,8 @@ fn physical(ctx: &Context<'_>) -> Vec<ObjectId> {
     ELEMENTS
         .iter()
         .flat_map(|key| spatial::objects_raw(ctx.snapshot(), key))
+        // What a model group generates or defines is only changed through the group.
+        .filter(|o| archbuilder_model::group::owner_definition(ctx.snapshot(), o.id).is_none())
         .map(|o| o.id)
         .collect()
 }

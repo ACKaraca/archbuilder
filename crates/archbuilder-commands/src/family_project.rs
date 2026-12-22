@@ -1218,7 +1218,7 @@ fn resolve_type(snapshot: &Snapshot, text: &str) -> Result<FamilyType> {
     }
     match found.as_slice() {
         [one] => Ok((*one).clone()),
-        [] => Err(Error::new(codes::KIND_MISMATCH).with_arg("expected", FAMILY_TYPE)),
+        [] => Err(Error::new(codes::FAMILY_TYPE_UNKNOWN).with_arg("name", text)),
         _ => Err(Error::new(model_codes::NAME_TAKEN).with_arg("name", text)),
     }
 }
@@ -1790,14 +1790,21 @@ pub fn register(registry: &mut Registry) -> Result<()> {
         )
         .with_prompts(
             PromptSequence::new()
-                .step(PromptStep::new(
-                    "type",
-                    MessageId {
-                        message_id: "ab-prompt-component-type",
-                    }
-                    .message_id,
-                    text(600),
-                ))
+                .step(
+                    PromptStep::new(
+                        "type",
+                        MessageId {
+                            message_id: "ab-prompt-component-type",
+                        }
+                        .message_id,
+                        text(600),
+                    )
+                    // An unknown name is refused here, not after the point is picked.
+                    .with_check(|snapshot, input| match input {
+                        PromptInput::Text(name) => resolve_type(snapshot, name).map(|_| ()),
+                        _ => Ok(()),
+                    }),
+                )
                 .step(PromptStep::new(
                     "point",
                     MessageId {

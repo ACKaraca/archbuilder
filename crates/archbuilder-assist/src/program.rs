@@ -626,7 +626,7 @@ fn share_out(brief: &FullBrief, frame: &Frame, storeys: usize) -> Vec<Vec<Bay>> 
     let mut loose: Vec<(Bay, bool)> = Vec::new();
     let wishes = brief.rooms.iter().map(|wish| {
         let name = wish.name.clone();
-        let name = name.unwrap_or_else(|| brief.text("Room", "Oda").to_owned());
+        let name = name.unwrap_or_else(|| brief.text("Room", "Mahal").to_owned());
         let count = usize::try_from(wish.count.unwrap_or(1)).unwrap_or(1);
         (
             wish.use_,

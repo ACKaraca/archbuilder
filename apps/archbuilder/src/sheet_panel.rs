@@ -31,6 +31,9 @@ const SHEET_NEW: Message = Message {
 const SHEET_SHOW: Message = Message {
     message_id: "ab-sheet-show",
 };
+const SHEET_SVG: Message = Message {
+    message_id: "ab-sheet-export-svg",
+};
 const SHEET_PUBLISH: Message = Message {
     message_id: "ab-sheet-publish",
 };
@@ -217,6 +220,13 @@ impl SheetsBranch {
                             cx.actions.push(Action::Intent(
                                 Intent::new(archbuilder_io::publish::PUBLISH_PDF)
                                     .with("sheets", arc_ui::object_list(&[object.id])),
+                            ));
+                            ui.close();
+                        }
+                        if ui.button(say(cx.localize, &SHEET_SVG)).clicked() {
+                            cx.actions.push(Action::Intent(
+                                Intent::new(archbuilder_io::publish::EXPORT_SVG)
+                                    .with("sheet", object.id.to_string()),
                             ));
                             ui.close();
                         }

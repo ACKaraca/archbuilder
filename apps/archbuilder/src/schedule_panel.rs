@@ -24,7 +24,73 @@ struct Message {
 const NONE: Message = Message {
     message_id: "ab-schedules-none",
 };
-const NEW: [(Category, Message); 9] = [
+const SAVE_XLSX: Message = Message {
+    message_id: "ab-schedules-save-xlsx",
+};
+const ADD: Message = Message {
+    message_id: "ab-schedules-add",
+};
+const NEW: [(Category, Message); 19] = [
+    (
+        Category::Materials,
+        Message {
+            message_id: "ab-schedules-new-materials",
+        },
+    ),
+    (
+        Category::Floors,
+        Message {
+            message_id: "ab-schedules-new-floors",
+        },
+    ),
+    (
+        Category::Roofs,
+        Message {
+            message_id: "ab-schedules-new-roofs",
+        },
+    ),
+    (
+        Category::Ceilings,
+        Message {
+            message_id: "ab-schedules-new-ceilings",
+        },
+    ),
+    (
+        Category::Stairs,
+        Message {
+            message_id: "ab-schedules-new-stairs",
+        },
+    ),
+    (
+        Category::Ramps,
+        Message {
+            message_id: "ab-schedules-new-ramps",
+        },
+    ),
+    (
+        Category::Railings,
+        Message {
+            message_id: "ab-schedules-new-railings",
+        },
+    ),
+    (
+        Category::Components,
+        Message {
+            message_id: "ab-schedules-new-components",
+        },
+    ),
+    (
+        Category::Foundations,
+        Message {
+            message_id: "ab-schedules-new-foundations",
+        },
+    ),
+    (
+        Category::Runs,
+        Message {
+            message_id: "ab-schedules-new-runs",
+        },
+    ),
     (
         Category::StructuralColumns,
         Message {
@@ -90,7 +156,31 @@ const LEFT_COLUMN: f32 = 330.0;
 const TOTAL: Message = Message {
     message_id: "ab-schedules-total",
 };
-const COLUMNS: [(&str, Message); 40] = [
+const COLUMNS: [(&str, Message); 44] = [
+    (
+        "material",
+        Message {
+            message_id: "ab-schedule-col-material",
+        },
+    ),
+    (
+        "class",
+        Message {
+            message_id: "ab-schedule-col-class",
+        },
+    ),
+    (
+        "cost",
+        Message {
+            message_id: "ab-schedule-col-cost",
+        },
+    ),
+    (
+        "carbon",
+        Message {
+            message_id: "ab-schedule-col-carbon",
+        },
+    ),
     (
         "panel",
         Message {
@@ -503,16 +593,21 @@ impl SchedulePanel {
                 .into_iter()
                 .find(|s| s.id == id)
                 .and_then(|s| sched::table(snapshot, &s).ok())
-                .map(|table| Shown {
-                    units: archbuilder_model::spatial::unit_settings(snapshot),
+                .map(|table| (archbuilder_model::spatial::unit_settings(snapshot), table))
+                .map(|(units, table)| Shown {
+                    units,
                     headers: table
                         .columns
                         .iter()
                         .map(|c| {
-                            COLUMNS
-                                .iter()
-                                .find(|(k, _)| *k == c.key)
-                                .map_or_else(|| c.key.clone(), |(_, m)| say(localize, m.message_id))
+                            let name = COLUMNS.iter().find(|(k, _)| *k == c.key).map_or_else(
+                                || c.key.clone(),
+                                |(_, m)| say(localize, m.message_id),
+                            );
+                            match sched::unit_of(&units, c.measure) {
+                                Some(u) => format!("{name} ({})", u.symbol),
+                                None => name,
+                            }
                         })
                         .collect(),
                     table,
@@ -570,17 +665,21 @@ impl Panel for SchedulePanel {
                         ui.selectable_value(&mut self.chosen, Some(s.id), &s.name);
                     }
                 });
-            for (category, message) in &NEW {
-                if ui.button(say(cx.localize, message.message_id)).clicked() {
-                    let name = free_name(&all, &say(cx.localize, message.message_id));
-                    self.created = Some(name.clone());
-                    cx.actions.push(Action::Intent(
-                        Intent::new(SCHEDULE_CREATE)
-                            .with("name", name)
-                            .with("category", category.name()),
-                    ));
+            // A menu: a button per category would run out of the strip.
+            ui.menu_button(say(cx.localize, ADD.message_id), |ui| {
+                for (category, message) in &NEW {
+                    if ui.button(say(cx.localize, message.message_id)).clicked() {
+                        let name = free_name(&all, &say(cx.localize, message.message_id));
+                        self.created = Some(name.clone());
+                        cx.actions.push(Action::Intent(
+                            Intent::new(SCHEDULE_CREATE)
+                                .with("name", name)
+                                .with("category", category.name()),
+                        ));
+                        ui.close();
+                    }
                 }
-            }
+            });
         });
         let Some(id) = self.chosen else {
             return;
@@ -620,7 +719,15 @@ impl SchedulePanel {
         let totals = shown.table.total.count;
         let units = shown.units;
         let table = shown.table.clone();
-        ui.label(format!("{}: {totals}", say(localize, TOTAL.message_id)));
+        ui.horizontal(|ui| {
+            ui.label(format!("{}: {totals}", say(localize, TOTAL.message_id)));
+            if ui.button(say(localize, SAVE_XLSX.message_id)).clicked() {
+                cx.actions.push(Action::Intent(
+                    Intent::new(archbuilder_io::xlsx::SCHEDULE_EXPORT_XLSX)
+                        .with("schedule", id.to_string()),
+                ));
+            }
+        });
         let separator = archbuilder_model::units::decimal_separator(&language);
         self.view.language = language;
         self.view.edit = Some("archbuilder.schedule.edit".to_owned());

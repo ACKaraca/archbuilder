@@ -31,7 +31,7 @@ use arc_draft::text_layout::{
     Columns, HAlign, LayoutOptions, RunKind, TextInput, TextStyle, VAlign, layout,
 };
 use arc_geom::{Curve2, Polyline2, PolylineVertex};
-use arc_io_pdf::{OutlineEntry, WriteOptions, write_pdf};
+use arc_io_pdf::{OutlineEntry, WriteOptions, write_pdf, write_svg};
 use archbuilder_model::annotation;
 use archbuilder_model::drawing::{ViewDrawing, view_drawing};
 use archbuilder_model::room::State;
@@ -1201,6 +1201,84 @@ pub fn publish_pdf(snapshot: &Snapshot, options: &PublishOptions) -> Result<Publ
     })
 }
 
+/// One sheet of `snapshot` as an SVG drawing of its paper size.
+///
+/// # Errors
+/// `ab.io.publish_sheet_unknown` for an identifier that is not a sheet, `ab.io.publish_failed`
+/// when it cannot be drawn, and the limit errors of `arc-io-pdf`.
+pub fn publish_svg(
+    snapshot: &Snapshot,
+    sheet: ObjectId,
+    language: &str,
+    limits: Limits,
+) -> Result<Vec<u8>> {
+    let object = spatial::get(snapshot, sheet)
+        .filter(|o| spatial::type_of(snapshot, o.id).as_deref() == Some(types::SHEET))
+        .ok_or_else(|| Error::new(codes::PUBLISH_SHEET_UNKNOWN))?;
+    let paper =
+        Sheet::from_values(&object.values).ok_or_else(|| Error::new(codes::PUBLISH_FAILED))?;
+    let stream = sheet_stream(
+        snapshot,
+        &Fonts::default(),
+        object.id,
+        &paper,
+        &labels(language),
+        &Cancel::new(),
+        &mut 0,
+    )?
+    .stream;
+    let mut write = WriteOptions {
+        limits,
+        title: Some(paper.number).filter(|n| !n.chars().any(char::is_control)),
+        ..WriteOptions::default()
+    };
+    Ok(write_svg(&stream, &mut write)?.bytes)
+}
+
+/// The identifier of the SVG export.
+pub const EXPORT_SVG: &str = "archbuilder.file.export_svg";
+
+/// Parameters of `archbuilder.file.export_svg`.
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct SvgParams {
+    /// The file to write, inside the session's write roots.
+    #[schemars(length(min = 1, max = 4095))]
+    pub path: String,
+    /// The sheet, by number, name or identifier; the first in number order by default.
+    #[serde(default)]
+    #[schemars(length(max = 256))]
+    pub sheet: Option<String>,
+    /// The language of the title block labels; the interface language by default.
+    #[serde(default)]
+    #[schemars(length(max = 16))]
+    pub language: Option<String>,
+}
+
+/// What `archbuilder.file.export_svg` returns.
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct ExportedSvg {
+    /// The bytes written.
+    pub bytes: usize,
+}
+
+fn svg_command(ctx: &mut Context<'_>, p: SvgParams) -> Result<ExportedSvg> {
+    ctx.checkpoint()?;
+    let id = match &p.sheet {
+        Some(name) => sheet::find(ctx.snapshot(), name),
+        None => sheet::sheets(ctx.snapshot()).first().map(|s| s.id),
+    }
+    .ok_or_else(|| Error::new(codes::PUBLISH_SHEET_UNKNOWN))?;
+    let language = p.language.unwrap_or_else(|| {
+        ctx.setting("app.language")
+            .and_then(|v| v.as_str().map(str::to_owned))
+            .unwrap_or_default()
+    });
+    let bytes = publish_svg(ctx.snapshot(), id, &language, *ctx.limits())?;
+    archbuilder_commands::export_file::write(ctx, Path::new(&p.path), &bytes)?;
+    Ok(ExportedSvg { bytes: bytes.len() })
+}
+
 /// The identifier of the publish command.
 pub const PUBLISH_PDF: &str = "archbuilder.file.publish_pdf";
 
@@ -1387,5 +1465,21 @@ pub fn register(registry: &mut Registry) -> Result<()> {
             publish_command,
         )
         .with_permissions([Permission::Read, Permission::Edit, Permission::FileWrite]),
+    )?;
+    registry.register(
+        CommandSpec::new(
+            EXPORT_SVG,
+            Message {
+                message_id: "ab-io-command-export-svg-label",
+            }
+            .message_id,
+            Message {
+                message_id: "ab-io-command-export-svg-description",
+            }
+            .message_id,
+            svg_command,
+        )
+        .with_undo(arc_command::UndoBehavior::NotUndoable)
+        .with_permissions([Permission::Read, Permission::FileWrite]),
     )
 }

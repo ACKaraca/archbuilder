@@ -31,6 +31,7 @@ use crate::curtain::child_id;
 use crate::error::codes;
 use crate::family::loaded::Component;
 use crate::insert::Hand;
+use crate::run::Run;
 use crate::spatial;
 use crate::transform::Xform;
 use crate::types::{self, GROUP, GROUP_INSTANCE, STOREY, group, group_instance};
@@ -44,13 +45,14 @@ pub const MAX_LEVELS: usize = 16;
 pub const MEMBER_ROLE: u32 = 0x4752_5550;
 /// The element kinds a definition may hold. Hosted kinds (doors, windows and wall openings) are
 /// members with their wall as owner.
-pub const MEMBER_KINDS: [&str; 6] = [
+pub const MEMBER_KINDS: [&str; 7] = [
     types::WALL,
     types::DOOR,
     types::WINDOW,
     types::WALL_OPENING,
     types::COMPONENT,
     types::ROOM,
+    types::RUN,
 ];
 /// The text exception kinds: the name of an element, and the number of a room.
 pub const TEXT_KINDS: [&str; 2] = ["name", "number"];
@@ -425,6 +427,16 @@ pub fn through(chain: &[Xform], p: [f64; 2]) -> [f64; 2] {
     chain.iter().fold(p, |q, xf| xf.point(q))
 }
 
+/// The path of a run member under `chain`; heights stay.
+fn placed_path(values: &[Option<Value>], chain: &[Xform]) -> Option<Value> {
+    let mut run = Run::from_values(values)?;
+    for point in &mut run.path {
+        let at = through(chain, [point[0], point[1]]);
+        (point[0], point[1]) = (at[0], at[1]);
+    }
+    Some(Run::path_value(&run.path))
+}
+
 /// The values of a member under `chain`, which maps definition-local coordinates to the plan.
 /// `wall_length` is the length of the member's host wall, for a hosted member; `mirrored` says
 /// whether the chain reflects. `None` when the values do not hold a member of `kind`.
@@ -526,6 +538,7 @@ pub fn placed_values(
             put(types::room::X, types::length(p[0]));
             put(types::room::Y, types::length(p[1]));
         }
+        types::RUN => put(types::run::PATH, placed_path(values, chain)?),
         _ => return None,
     }
     Some(out)
