@@ -58,7 +58,7 @@ crate; PDF and IFC export are commands of the registry that the host passes in.
 | `attached` | Houses of an estate: detached, twin or in rows; one building: free, or built up to one or both side borders of its plot |
 | `protected_stairs` | Fire doors and lobbies also where the height does not ask for them |
 | `balconies`, `furnished` | Whether balconies and furniture are made |
-| `occupants` | Pupils or staff, where the program depends on them |
+| `occupants` | Pupils or staff, where the program depends on them; an office gets a desk for each, counted in the result (`desks`), and meeting rooms in proportion |
 | `buildings`, `site` | Number of buildings and the plot, which is a limit for the building |
 | `rooms` | Rooms of one house or of a building with a room list; one with the name or the kind of a usual room takes its place. In a house also the bedroom a bathroom or dressing room belongs to (`of`) and the side of the site a room looks to (`side`) |
 | `street` | The side of the plot the street is at; south when left out |

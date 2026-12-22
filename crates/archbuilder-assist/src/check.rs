@@ -67,6 +67,12 @@ pub fn check(plan: &Plan, rules: &Rules) -> Vec<Finding> {
         0 => plan.metrics.shops.min(least),
         _ => plan.metrics.shops / plan.brief.buildings.max(1),
     };
+    // One for everybody who works there.
+    let staff = match plan.brief.building_type {
+        BuildingType::Office => plan.brief.occupants,
+        _ => 0,
+    };
+    let desks = plan.metrics.desks.min(staff);
     let units = if plan.brief.units_asked {
         units
     } else {
@@ -75,6 +81,7 @@ pub fn check(plan: &Plan, rules: &Rules) -> Vec<Finding> {
     for (rule, value, limit) in [
         ("brief.shops", shops, plan.brief.shop_count.max(least)),
         ("brief.main_rooms", main_rooms, plan.brief.main_rooms),
+        ("brief.desks", desks, staff),
         ("brief.storeys", storeys, plan.brief.storeys),
         ("brief.units", units, plan.brief.units),
     ] {
@@ -958,6 +965,9 @@ pub fn metrics(plan: &Plan, rules: &Rules) -> Metrics {
         m.net_area / rules.num(load_rule(plan.brief.building_type)).max(1.0)
     };
     m.occupants = whole(people);
+    if plan.brief.building_type == BuildingType::Office {
+        m.desks = program::desks(plan);
+    }
     m.parking_needed = whole(if plan.brief.building_type.residential() {
         f64::from(m.units) * rules.num("parking.residential.per_unit")
             + trade / rules.num("parking.office.per_area").max(1.0)

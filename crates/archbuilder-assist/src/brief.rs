@@ -564,7 +564,7 @@ pub fn complete(brief: &Brief, rules: &Rules) -> Result<FullBrief> {
     if only {
         main_rooms = 0;
     } else if main_rooms == 0 {
-        main_rooms = occupants.div_ceil(program::people_in_a_room(kind).unwrap_or(u32::MAX));
+        main_rooms = program::people_in_a_room(kind).map_or(0, |n| occupants.div_ceil(n));
     }
     let area = match (brief.gross_area, kind) {
         _ if only && !kind.residential() => program::area_of(kind, &brief.rooms, storeys),
