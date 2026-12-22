@@ -196,6 +196,13 @@ fn without_a_provider_common_requests_are_read_by_rules() {
     let answer = report["outcome"]["answer"].as_str().unwrap();
     assert!(answer.contains("düz"), "{answer}");
 
+    // No second building beside the one that is to be changed.
+    let (exit, report) = ask("Bu evi iki daireye çevir", &["--apply"]);
+    assert_eq!(exit, Exit::Success, "{report}");
+    assert!(report["applied"].is_null(), "{report}");
+    let answer = report["outcome"]["answer"].as_str().unwrap();
+    assert!(answer.contains("iki daireli bir ev tasarla"), "{answer}");
+
     // Nothing to do with the project: a kind answer, not an error.
     let (exit, report) = ask("bana bir şiir yaz", &["--apply"]);
     assert_eq!(exit, Exit::Success, "{report}");

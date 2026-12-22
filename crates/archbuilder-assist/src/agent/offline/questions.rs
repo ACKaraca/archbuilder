@@ -3,6 +3,7 @@
 use arc_base::ObjectId;
 use archbuilder_model::{spatial, types};
 
+use super::climbs::about_climbs;
 use super::parse::{Clause, Measure, RoomRef};
 use super::say::{Message, told};
 use super::words::{Act, Ask, Dim, Lex, Thing, Unit, plain};
@@ -13,12 +14,13 @@ use crate::agent::tools::problems;
 use crate::rules::Rules;
 
 /// The things a person counts, with the types that are it.
-const COUNTED: [(Thing, &str); 7] = [
+const COUNTED: [(Thing, &str); 8] = [
     (Thing::Door, types::DOOR),
     (Thing::Window, types::WINDOW),
     (Thing::Opening, types::WALL_OPENING),
     (Thing::Wall, types::WALL),
     (Thing::Stair, types::STAIR),
+    (Thing::Elevator, types::ELEVATOR),
     (Thing::Column, types::COLUMN),
     (Thing::Furniture, types::COMPONENT),
 ];
@@ -38,6 +40,9 @@ impl Work<'_, '_> {
             return Ok(());
         }
         let many = clause.ask == Some(Ask::HowMany);
+        if about_climbs(clause) {
+            return self.about_climbs(clause);
+        }
         if clause.has(Lex::Picked) && clause.things.is_empty() && clause.storeys.is_empty() {
             return self.describe();
         }
@@ -440,7 +445,7 @@ impl Work<'_, '_> {
         };
         let side = clause.sides.first().copied();
         let inside = matches!(thing, Thing::Door | Thing::Window | Thing::Opening);
-        if !inside && (!rooms.is_empty() || side.is_some()) {
+        if !inside && (!rooms.is_empty() || side.is_some() || !self.without.is_empty()) {
             return Err(Stop::Unread);
         }
         let mut ids: Vec<ObjectId> = Vec::new();
@@ -452,6 +457,7 @@ impl Work<'_, '_> {
                     .filter(|o| key.ends_with(o.kind))
                     .filter(|o| rooms.is_empty() || o.rooms.iter().any(|r| rooms.contains(r)))
                     .filter(|o| side.is_none() || o.facade == side)
+                    .filter(|o| !o.rooms.iter().any(|r| self.without.contains(r)))
                     .map(|o| o.id)
                     .collect()
             } else {
@@ -481,6 +487,9 @@ impl Work<'_, '_> {
             },
             Thing::Stair => Message {
                 message_id: "ab-assist-say-count-stairs",
+            },
+            Thing::Elevator => Message {
+                message_id: "ab-assist-say-count-elevators",
             },
             Thing::Column => Message {
                 message_id: "ab-assist-say-count-columns",

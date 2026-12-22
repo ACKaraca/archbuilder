@@ -16,6 +16,8 @@ pub(super) enum Named {
     Wall,
     Opening,
     Building,
+    /// A stair or an elevator, by the number in its name.
+    Climb,
 }
 
 /// The names of the document, for one language.
@@ -131,6 +133,8 @@ pub(super) struct Clause {
     pub(super) foreign: bool,
     pub(super) items: Vec<Item>,
     pub(super) turkish: bool,
+    /// The rooms and storeys that are left as they are.
+    pub(super) without: Vec<ObjectId>,
 }
 
 impl Clause {
@@ -202,7 +206,8 @@ impl Clause {
         };
         if let Some(act) = named {
             // "20 metrekareye çıkar" sets a size.
-            if *act == Act::Delete && self.turkish && !self.measures.is_empty() {
+            let sized = self.measures.iter().any(|m| m.unit.is_some() || m.to);
+            if *act == Act::Delete && self.turkish && sized {
                 return Some(Act::Make);
             }
             // "adını Ofis koy" gives a name.
@@ -288,6 +293,70 @@ impl Clause {
             || !self.dwellings.is_empty()
             || self.shape.is_some()
             || self.has(Lex::Picked)
+    }
+
+    /// The request without its exception, and the rooms or storeys that are the exception:
+    /// "mutfak hariç bütün kapılar", "all doors except the kitchen".
+    pub(super) fn exception(&self, names: &Names) -> Option<(Self, Self)> {
+        let at = self.items.iter().position(|i| i.is(Lex::Without))?;
+        let place = |k: usize| match self.items[k].mean {
+            Mean::Name(n) => names.list.get(n).is_some_and(|(kind, _)| {
+                matches!(kind, Named::Room | Named::RoomNumber | Named::Storey)
+            }),
+            Mean::Number(_) => {
+                let next = self.items.get(k + 1).map(|i| i.mean.clone());
+                !matches!(next, Some(Mean::Lex(Lex::Unit(_))))
+            }
+            Mean::Lex(lex) => matches!(
+                lex,
+                Lex::Use(_)
+                    | Lex::Which(_)
+                    | Lex::Nth(_)
+                    | Lex::Numbered
+                    | Lex::Floor(_)
+                    | Lex::Thing(Thing::Room | Thing::Storey | Thing::Dwelling)
+                    | Lex::And
+                    | Lex::Filler
+            ),
+            _ => false,
+        };
+        let (from, to) = if self.turkish {
+            let mut from = at;
+            // "zemin katta mutfak hariç": the storey is where the request is about.
+            let apart = |k: usize| {
+                let case = self.items[k].case;
+                k + 1 != at && (case.at || case.to || case.from || case.object)
+            };
+            while from > 0 && place(from - 1) && !apart(from - 1) {
+                from -= 1;
+            }
+            (from, at)
+        } else {
+            let mut to = at + 1;
+            while to < self.items.len() && place(to) {
+                to += 1;
+            }
+            (at + 1, to)
+        };
+        let out = clause(&self.items[from..to], self.turkish, names);
+        let named = !out.rooms.is_empty() || !out.storeys.is_empty() || !out.dwellings.is_empty();
+        let mut items = self.items.clone();
+        items.drain(from.min(at)..to.max(at + 1));
+        named.then(|| (clause(&items, self.turkish, names), out))
+    }
+
+    /// Whether it says "complete the project:" and `next` what of it.
+    pub(super) fn only_opens(&self, next: &Self) -> bool {
+        self.act() == Some(Act::Complete)
+            && self.parts.is_empty()
+            && !next.parts.is_empty()
+            && matches!(next.act(), Some(Act::Add | Act::Complete))
+            && next.items.iter().any(|i| i.text == ":")
+    }
+
+    /// Where in the sentence a thing stands.
+    pub(super) fn place_of(&self, thing: Thing) -> Option<usize> {
+        self.items.iter().position(|i| i.is(Lex::Thing(thing)))
     }
 
     pub(super) fn nth(&self) -> Option<u32> {
@@ -488,7 +557,7 @@ fn split(items: &[Item], turkish: bool, names: &Names) -> Vec<Vec<Item>> {
         // unless a word that was not understood may be its own.
         let strange = |part: &[Item]| {
             let part = clause(part, turkish, names);
-            turkish && !part.unknown.is_empty() && !part.has(Lex::Except)
+            turkish && !part.unknown.is_empty() && !part.has(Lex::Except) && !part.has(Lex::Without)
         };
         if let [.., (_, true), (rest, false)] = joined.as_slice()
             && !strange(rest)
@@ -742,6 +811,17 @@ impl Scan<'_> {
                 if let Some((number, _)) = self.number(at + 1) {
                     let name = format!("{} {number}", self.items[at].text);
                     self.out.named.push((Named::Wall, name));
+                    return 2;
+                }
+            }
+            // "merdivene pencere ekle": the room of the stair.
+            Thing::Stair if case.to => {
+                return self.numbered(at, 1, |r| r.use_ = Some(Use::Stair));
+            }
+            Thing::Stair | Thing::Elevator => {
+                if let Some((number, _)) = self.number(at + 1) {
+                    self.out.named.push((Named::Climb, number.to_string()));
+                    self.out.things.push((thing, case));
                     return 2;
                 }
             }
