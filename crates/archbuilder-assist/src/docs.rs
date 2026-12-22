@@ -590,6 +590,11 @@ fn roof_plan(out: &mut Vec<Step>, plan: &Plan, b: usize, building: &BuildingPlan
                     "Roof slope 25°, gables at the ends",
                     "Çatı eğimi 25°, uçlarda kalkan duvar",
                 )
+            } else if plan.brief.borders() > 0 {
+                t(
+                    "Roof slope 25°, gable walls at the neighbors",
+                    "Çatı eğimi 25°, komşu sınırında kalkan duvar",
+                )
             } else {
                 t("Roof slope 25° on all sides", "Çatı eğimi dört yönde 25°")
             },

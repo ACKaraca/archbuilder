@@ -55,11 +55,11 @@ crate; PDF and IFC export are commands of the registry that the host passes in.
 | `units`, `unit_mix`, `bedrooms` | Dwellings and their sizes |
 | `shops`, `shop_count` | Shops on the ground storey of a block, in the place of the dwellings toward the street |
 | `main_rooms` | How many of the rooms the building is for: classrooms, guest rooms, offices, examination rooms |
-| `attached` | Houses of an estate: detached, twin or in rows |
+| `attached` | Houses of an estate: detached, twin or in rows; one building: free, or built up to one or both side borders of its plot |
 | `protected_stairs` | Fire doors and lobbies also where the height does not ask for them |
 | `balconies`, `furnished` | Whether balconies and furniture are made |
 | `occupants` | Pupils or staff, where the program depends on them |
-| `buildings`, `site` | Number of buildings and the plot |
+| `buildings`, `site` | Number of buildings and the plot, which is a limit for the building |
 | `rooms` | Rooms of a building with a room list; one with the name or the kind of a usual room takes its place |
 | `only_these_rooms` | `rooms` is the whole list: only an entrance hall, corridors, stairs and toilets are added, and the size follows from the rooms |
 | `rules`, `language`, `seed` | Rule set, language of names, repeatability |
@@ -128,6 +128,13 @@ Shops take the place of the dwellings toward the street, the side of the ground 
 dwellings look. The walls inside such a dwelling go, one wet room stays as the toilet, the door to
 the corridor is left out, and the shop gets its entrance and wide windows on the street. When more
 are asked for, a wide dwelling makes two or more.
+
+When the usual plans do not fit the plot, compact ones are tried: point blocks with one or two
+dwellings on a floor, narrow houses with the stair in the middle, and small office blocks with a
+stair at an end or at both (`plot`, `point`, `terrace`). What the brief leaves open is chosen so that
+the building fits. A side at a border has no distance, no opening and no eaves. The assistant's
+`design_building` refuses what cannot fit and gives the ground that is left and up to three changes
+to the brief, each of them tried.
 
 A dwelling is three strips behind the corridor: wet rooms and entry, a hall, and the rooms at the
 facade. Neighboring dwellings are mirrored so that wet rooms meet.
@@ -222,6 +229,8 @@ explicit confirmation applies it.
 Edits of a standing building have tools of their own (`agent/edit`): they read a storey as rooms,
 walls, openings and neighbors (`storey_plan`), compute the new geometry and run ordinary commands on
 the private copy. An edit that fails half way or adds an error to the document check is taken back.
+A garage, terrace or pool is ordinary elements held together by a selection set named "Outbuilding: …"
+(`outside`); edits of the building, its roof and its storeys leave those elements out.
 Tags and dimensions that lost what they show through a change of the run go with it. A proposal that is
 still open can be given to the next request: its commands run again first, with the same new
 identifiers, so the next proposal holds both and stays one undo step.

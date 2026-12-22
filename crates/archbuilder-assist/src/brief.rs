@@ -180,16 +180,18 @@ pub struct UnitShare {
     pub share: f64,
 }
 
-/// How the houses of a site stand beside each other.
+/// How the houses of a site stand beside each other, or how one building stands on its plot.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum Attached {
     /// Free on all sides.
     #[default]
     Detached,
-    /// In pairs with a wall in common.
+    /// In pairs with a wall in common; one building: built up to one side border of its plot
+    /// (Turkish: ikiz nizam).
     Twin,
-    /// In rows.
+    /// In rows; one building: between two neighbors, built up to both side borders of its plot
+    /// (Turkish: bitişik nizam).
     Row,
 }
 
@@ -247,7 +249,7 @@ pub struct Brief {
     pub unit_mix: Vec<UnitShare>,
     /// Buildings of an estate, or houses on a site, 1 to 40.
     pub buildings: Option<u32>,
-    /// How several houses stand beside each other.
+    /// How several houses stand beside each other, or how one building stands on its plot.
     pub attached: Option<Attached>,
     /// How many of the rooms the building is for, 1 to 400: classrooms of a school, guest rooms
     /// of a hotel or a student residence, consulting rooms of a clinic, single offices of an
@@ -274,8 +276,8 @@ pub struct Brief {
     /// The parts added to the bare building: site, structure, services and drawings. All of them
     /// when it is left out; an empty list for none.
     pub parts: Option<Vec<crate::complete::Part>>,
-    /// Rooms of an office, school, clinic, public building, hotel or student residence. One with
-    /// the name or the use of a usual room takes its place; others are added.
+    /// Rooms of an office, school, clinic, public building, hotel or student residence. One
+    /// with the name or the use of a usual room takes its place; others are added.
     pub rooms: Vec<RoomWish>,
     /// Whether `rooms` is the whole room list. Only an entrance hall, corridors, stairs and
     /// toilets are added then, and the size of the building follows from the rooms.
@@ -314,7 +316,7 @@ pub struct FullBrief {
     pub unit_mix: Vec<UnitShare>,
     /// The number of buildings.
     pub buildings: u32,
-    /// How several houses stand beside each other.
+    /// How several houses stand beside each other, or how one building stands on its plot.
     pub attached: Attached,
     /// How many of the main rooms the building has; 0 when it follows from the area.
     pub main_rooms: u32,
@@ -360,6 +362,18 @@ impl FullBrief {
             turkish: self.turkish,
             site: self.site.map(|s| [s.width, s.depth]),
             buildings: None,
+        }
+    }
+
+    /// At how many sides one building is built up to the border of its plot. For several houses
+    /// the brief says how they stand beside each other.
+    #[must_use]
+    pub fn borders(&self) -> usize {
+        match self.attached {
+            _ if self.buildings > 1 => 0,
+            Attached::Detached => 0,
+            Attached::Twin => 1,
+            Attached::Row => 2,
         }
     }
 

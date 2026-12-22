@@ -165,10 +165,12 @@ impl Toolbox<'_> {
         let step = [n[0] * by, n[1] * by];
         let start = self.workspace.snapshot();
 
+        let [beside, mut along] = self.carried(building, (side, cut, by))?;
         // What stands wholly beyond the inner face of the facade goes along.
         let shapes: BTreeMap<ObjectId, Shape> = storeys
             .iter()
             .flat_map(|s| self.elements(*s, |_| true))
+            .filter(|id| !beside.contains(id))
             .filter_map(|id| Some((id, shape(&start, id)?)))
             .collect();
         let near = |p: P| dot(p, n) > cut - BESIDE;
@@ -208,7 +210,10 @@ impl Toolbox<'_> {
                     }
                 }
             }
-            self.shift(&front.walls, step)?;
+            // What is built onto the facade moves in one step with it, for their walls are joined.
+            let mut moving = front.walls.clone();
+            moving.append(&mut along);
+            self.shift(&moving, step)?;
             for (at, run) in &front.sides {
                 self.seat_rooms(&front.layout, *at, run, by)?;
             }
@@ -539,7 +544,7 @@ impl Toolbox<'_> {
 
     /// Grids, section lines and elevation marks: the ends that are at the facade or beyond it move
     /// with it, and views across the building see as far as before.
-    fn move_lines(
+    pub(super) fn move_lines(
         &mut self,
         building: ObjectId,
         (n, cut): (P, f64),

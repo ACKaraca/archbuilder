@@ -52,6 +52,41 @@ use Message as M;
 
 /// The texts of the tools, more special ones first.
 const SAID: &[Said] = said! {
+    // What stands beside the building.
+    "{} of {} was behind it and is gone" => M { message_id: "ab-assist-also-behind-outbuilding" },
+    "the wall around the plot is open where the driveway crosses it" => M { message_id: "ab-assist-also-boundary-open" },
+    "{} would leave the plot; make it smaller, put it elsewhere or remove it first with `change_outbuilding`" => M { message_id: "ab-assist-why-outbuilding-leaves-plot" },
+    "it does not fit there; in the way is {}. What fits: {}" => M { message_id: "ab-assist-why-outbuilding-what-fits" },
+    "there is no space for it on the plot; in the way is {}. Give a smaller width and length, or take another kind" => M { message_id: "ab-assist-why-outbuilding-no-space" },
+    "side {}, width {}, length {}; {}" => M { message_id: "ab-assist-word-places" },
+    "side {}, width {}, length {}" => M { message_id: "ab-assist-word-place" },
+    "{}, distance {}" => M { message_id: "ab-assist-word-apart" },
+    "there is no outbuilding {}; there are: {}" => M { message_id: "ab-assist-why-no-such-outbuilding" },
+    "there is no outbuilding; `add_outbuilding` makes one" => M { message_id: "ab-assist-why-no-outbuilding" },
+    "nothing is left of the outbuilding; add a new one" => M { message_id: "ab-assist-why-outbuilding-empty" },
+    "the outbuilding is no longer as it was made; remove it and add a new one" => M { message_id: "ab-assist-why-outbuilding-changed" },
+    "the outer walls of the house are not closed" => M { message_id: "ab-assist-why-house-open" },
+    "{} has no outer wall there; leave `side` out to take the wall it has" => M { message_id: "ab-assist-why-terrace-side" },
+    "no room has an outer wall on that side; take another side" => M { message_id: "ab-assist-why-terrace-no-room" },
+    "the height is at most {} m, that of the storey beside it" => M { message_id: "ab-assist-why-outbuilding-height" },
+    "its {} is between {} and {} m" => M { message_id: "ab-assist-why-outbuilding-limits" },
+    "the garage has no side to the street" => M { message_id: "ab-assist-why-garage-street" },
+    "the model has no plot; `complete_project` with `site` makes one, or take a garden_wall" => M { message_id: "ab-assist-why-no-plot" },
+    "the plot has no outline" => M { message_id: "ab-assist-why-plot-open" },
+    "the plot is not a rectangle; take a garden_wall on each side" => M { message_id: "ab-assist-why-plot-shape" },
+    "the house, which is in the way to the street" => M { message_id: "ab-assist-word-house-before-street" },
+    "{}, which is in the way to the street" => M { message_id: "ab-assist-word-before-street" },
+    "the only window of {}" => M { message_id: "ab-assist-word-only-window" },
+    "the edge of the plot" => M { message_id: "ab-assist-word-plot-edge" },
+    "the wall around the plot" => M { message_id: "ab-assist-word-plot-wall" },
+    "the way to the street" => M { message_id: "ab-assist-word-way-to-street" },
+    "the paving {}" => M { message_id: "ab-assist-word-paving" },
+    "a parking space" => M { message_id: "ab-assist-word-parking" },
+    "the house" => M { message_id: "ab-assist-word-house" },
+    "width" => M { message_id: "ab-assist-word-width" },
+    "length" => M { message_id: "ab-assist-word-length" },
+    "height" => M { message_id: "ab-assist-word-height" },
+    "distance" => M { message_id: "ab-assist-word-distance" },
     // What was done.
     "{} m of the {} wall of {} moved {} m {}" => M { message_id: "ab-assist-did-wall-part" },
     "the {} wall of {} moved {} m {}" => M { message_id: "ab-assist-did-wall-of-room" },
@@ -282,6 +317,8 @@ const SAID: &[Said] = said! {
     "gable" => M { message_id: "ab-assist-word-gable" },
     "hip" => M { message_id: "ab-assist-word-hip" },
     "shed" => M { message_id: "ab-assist-word-shed" },
+    "{} changed" => M { message_id: "ab-assist-did-outbuilding-changed" },
+    "{} removed" => M { message_id: "ab-assist-did-outbuilding-removed" },
 };
 
 /// The parts of `text` where `pattern` has `{}`.
@@ -445,6 +482,15 @@ mod tests {
                 "no wall can move that far. west: Hol 101 is only 1.9 m deep there, so its wall \
                  cannot move 2.5 m into it. Moving the east wall by 0.5 m would work, which is 1.95 m².",
                 ["batı: Hol 101", "0,5 m", "1,95 m²"],
+            ),
+            (
+                "it does not fit there; in the way is the paving Döşeme 3. What fits: side east, \
+                 width 3, length 5.5; side south, width 3.5, length 6, distance 1",
+                [
+                    "kaplama Döşeme 3",
+                    "doğu 3 × 5,5; ",
+                    "güney 3,5 × 6, evden 1 uzakta",
+                ],
             ),
             (
                 "The object is not the kind of object this command works on. [ab.cmd.kind_mismatch] object=a",

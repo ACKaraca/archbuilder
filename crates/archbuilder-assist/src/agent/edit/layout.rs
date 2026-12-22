@@ -1,6 +1,6 @@
 //! The rooms of a storey with what is on each of their sides, read from the walls.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use arc_base::ObjectId;
 use arc_doc::Snapshot;
@@ -12,6 +12,7 @@ use schemars::JsonSchema;
 use serde::Deserialize;
 
 use super::uses;
+use crate::outside;
 use crate::plan::Use;
 
 /// A point or a vector in meters.
@@ -286,11 +287,57 @@ pub(super) struct Layout {
     pub(super) hosted: Vec<Hosted>,
 }
 
+/// A closed space, before its room is known.
+fn closed(r: &floor::WallRegion, by_id: &BTreeMap<ObjectId, Wall>) -> Region {
+    let chain: Vec<(ObjectId, Wall)> = r
+        .walls
+        .iter()
+        .flatten()
+        .filter_map(|id| by_id.get(id).map(|w| (*id, *w)))
+        .collect();
+    let corners = floor::vertices_of_walls(&chain, Face::Interior, 0.0).unwrap_or_default();
+    let n = corners.len();
+    let edges = (0..n)
+        .filter_map(|k| {
+            Some(Edge {
+                wall: corners[k].edge?.wall,
+                a: corners[k].point,
+                b: corners[(k + 1) % n].point,
+            })
+        })
+        .filter(|e| e.length() > 1e-6)
+        .collect();
+    let polygon: Vec<P> = if n == 0 {
+        r.polygon.clone()
+    } else {
+        corners.iter().map(|v| v.point).collect()
+    };
+    Region {
+        room: None,
+        area: floor::signed_area(&polygon),
+        polygon,
+        edges,
+    }
+}
+
 impl Layout {
     pub(super) fn read(snapshot: &Snapshot, storey: ObjectId) -> Self {
+        // A garage or a garden wall is not of the house: to its rooms it is outside.
+        Self::without(snapshot, storey, &outside::parts(snapshot))
+    }
+
+    /// The storey as if the walls and rooms in `beside` were not there.
+    pub(super) fn without(
+        snapshot: &Snapshot,
+        storey: ObjectId,
+        beside: &BTreeSet<ObjectId>,
+    ) -> Self {
         let mut walls = BTreeMap::new();
         let mut hosted = Vec::new();
         for object in spatial::walls(snapshot, storey) {
+            if beside.contains(&object.id) {
+                continue;
+            }
             let Some(wall) = Wall::of(snapshot, &object) else {
                 continue;
             };
@@ -312,45 +359,15 @@ impl Layout {
             let name = types::text(&object.values, 0).unwrap_or_default();
             walls.insert(object.id, (name.to_owned(), wall));
         }
-        let bounds = separation::room_bounds(snapshot, storey);
+        let mut bounds = separation::room_bounds(snapshot, storey);
+        bounds.retain(|(id, _)| !beside.contains(id));
         let found = floor::regions(&bounds).unwrap_or_default();
         let by_id: BTreeMap<ObjectId, Wall> = bounds.iter().copied().collect();
-        let mut regions: Vec<Region> = found
-            .iter()
-            .map(|r| {
-                let chain: Vec<(ObjectId, Wall)> = r
-                    .walls
-                    .iter()
-                    .flatten()
-                    .filter_map(|id| by_id.get(id).map(|w| (*id, *w)))
-                    .collect();
-                let corners =
-                    floor::vertices_of_walls(&chain, Face::Interior, 0.0).unwrap_or_default();
-                let n = corners.len();
-                let edges = (0..n)
-                    .filter_map(|k| {
-                        Some(Edge {
-                            wall: corners[k].edge?.wall,
-                            a: corners[k].point,
-                            b: corners[(k + 1) % n].point,
-                        })
-                    })
-                    .filter(|e| e.length() > 1e-6)
-                    .collect();
-                let polygon: Vec<P> = if n == 0 {
-                    r.polygon.clone()
-                } else {
-                    corners.iter().map(|v| v.point).collect()
-                };
-                Region {
-                    room: None,
-                    area: floor::signed_area(&polygon),
-                    polygon,
-                    edges,
-                }
-            })
-            .collect();
+        let mut regions: Vec<Region> = found.iter().map(|r| closed(r, &by_id)).collect();
         for entry in room::of_storey(snapshot, storey) {
+            if beside.contains(&entry.id) {
+                continue;
+            }
             let Some(at) = floor::smallest_around(&found, entry.room.point) else {
                 continue;
             };
