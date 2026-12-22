@@ -1379,6 +1379,7 @@ ab-assist-remark-units = Bir binada { $limit } değil { $value } konut var: katl
 ab-assist-remark-main-rooms = Ana mahal sayısı { $limit } değil { $value }.
 ab-assist-remark-gross-area = Alan { $limit } m² değil { $value } m².
 ab-assist-remark-proportion = { $room } dar: uzunluğu genişliğinin { $value } katı.
+ab-assist-remark-fire-lobby = Merdivenin önündeki yangın güvenlik holü { $limit } m² değil { $value } m²: daha fazlasına yer yok.
 ab-assist-remark-shape = Plan istenen biçimde değil: odalar o biçime sığmadı.
 ab-assist-remark-site-width = Bina { $value } m genişliğinde bir arsa ister; arsa { $limit } m genişliğinde.
 ab-assist-remark-site-depth = Bina { $value } m derinliğinde bir arsa ister; arsa { $limit } m derinliğinde.

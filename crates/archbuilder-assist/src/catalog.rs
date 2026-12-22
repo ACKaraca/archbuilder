@@ -5,7 +5,8 @@ use std::collections::BTreeMap;
 
 use arc_base::ObjectId;
 use arc_doc::Snapshot;
-use archbuilder_model::element_type::{self, Exposure, Layers, TypeKind, WallType};
+use archbuilder_model::element_type::{self, Exposure, InsertType, Layers, TypeKind, WallType};
+use archbuilder_model::insert::Operation;
 
 /// The types of a document by role.
 #[derive(Debug, Clone, Default)]
@@ -75,6 +76,15 @@ impl Catalog {
         put("floor.plain", floors.iter().min_by_key(|e| e.1));
         put("roof.pitched", roofs.iter().max_by_key(|e| e.1));
         put("roof.flat", roofs.iter().min_by_key(|e| e.1));
+        let door = element_type::of_kind(snapshot, TypeKind::Door)
+            .into_iter()
+            .find(|o| {
+                InsertType::from_values(&o.values)
+                    .is_some_and(|t| t.operation == Operation::SingleSwing)
+            });
+        if let Some(door) = door {
+            ids.insert("door.single", door.id);
+        }
         Self { ids }
     }
 

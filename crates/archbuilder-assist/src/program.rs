@@ -811,7 +811,9 @@ fn arrange(
     ) + i64::from(count >= 6.0 && brief.gross_area > 5000.0);
     let stair = program.stair.max(rules.mm("stair.min_width.public"));
     let core = (storeys > 1).then(|| Core::new(brief, rules, stair, 900, elevators));
-    let band = core.map_or(0, |c| c.stair.cell_depth).max(program.band);
+    let deep = |c: &Core| (c.lobby + c.stair.cell_depth).max(program.band);
+    let core = core.map(|c| c.guarded(brief, rules, storeys, (deep(&c), true)));
+    let band = core.as_ref().map_or(program.band, deep);
     let width = program
         .corridor
         .max(rules.mm(corridor_rule(brief.building_type)));
@@ -1169,6 +1171,8 @@ fn assemble(brief: &FullBrief, f: &Frame, g: &Layout, rows: &[Rows]) -> Building
             .chain(&g.stairs)
             .flat_map(|axes| core.stairs(count, axes, f.band))
     });
+    let riser = f.core.and_then(|c| c.riser(&g.core)).into_iter();
+    let shafts = riser.chain(crate::core::air(&storeys)).collect();
     BuildingPlan {
         name: brief.name.clone(),
         origin: [0, 0],
@@ -1176,7 +1180,7 @@ fn assemble(brief: &FullBrief, f: &Frame, g: &Layout, rows: &[Rows]) -> Building
         stairs: stairs.collect(),
         storeys,
         elevators: f.core.map_or_else(Vec::new, |c| c.elevators(&g.core)),
-        shafts: f.core.and_then(|c| c.riser(&g.core)).into_iter().collect(),
+        shafts,
         roof: brief.roof,
         shape: g.shape,
         court: g.court,
@@ -1199,7 +1203,9 @@ fn storey(brief: &FullBrief, f: &Frame, g: &Layout, rows: &Rows, k: usize, s: &m
         if hotel && bay.use_ == Use::GuestRoom {
             guest_room(brief, s, bay, (axes, width, f.band), from);
         } else {
-            room(s, bay, (axes, width, f.band), from, g.shape != Shape::Bar);
+            // Without wings the exits are nearer, and only the longest halls need it.
+            let two = g.shape != Shape::Bar || width >= 2 * LONG_HALL;
+            room(s, bay, (axes, width, f.band), from, two);
         }
         axes.moved(width)
     };

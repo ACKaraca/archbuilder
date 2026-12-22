@@ -55,6 +55,7 @@ crate; PDF and IFC export are commands of the registry that the host passes in.
 | `units`, `unit_mix`, `bedrooms` | Dwellings and their sizes |
 | `main_rooms` | How many of the rooms the building is for: classrooms, guest rooms, offices, examination rooms |
 | `attached` | Houses of an estate: detached, twin or in rows |
+| `protected_stairs` | Fire doors and lobbies also where the height does not ask for them |
 | `balconies`, `furnished` | Whether balconies and furniture are made |
 | `occupants` | Pupils or staff, where the program depends on them |
 | `buildings`, `site` | Number of buildings and the plot |
@@ -127,6 +128,13 @@ facade. Neighboring dwellings are mirrored so that wet rooms meet.
 Cores hold the stair, elevators and a service room with a riser shaft. The number of stairs follows
 the building height, the occupants and the travel distance. The two flights of a stair have equal
 length, and the tread grows when risers are low so that the stride stays comfortable.
+
+The height of the building (storeys times storey height) decides how the stairs are protected, by the
+`fire.*` rule values: from the first limit the stair doors are of a type that withstands fire, from
+the second there is a lobby with a pressurization shaft between the corridor and each stair, and from
+the third the first elevator opens to that lobby for the fire service. Doors open the way people
+leave, and the services are reached from the corridor only. `protected_stairs` asks for the first two
+in a lower building.
 
 ### From cells to walls
 
@@ -237,8 +245,9 @@ is sent.
   toward both sides of a court cannot be computed.
 - Kitchens inside apartments have no window; this is reported.
 - Flat roofs have the smallest slope the roof command accepts.
-- Protected stairs, lobbies and stretcher-size elevators of tall buildings are not planned; a finding
-  names them.
+- A block of two dwellings on each floor has no room for a fire lobby: asked for, it gets a protected
+  stair only, and a finding says so. The fire rating of a door is in the name of its type; walls carry
+  no rating. Stretcher-size elevators are not planned.
 - The structure is a preliminary scheme read from the walls (grid lines at sensible spans, columns out
   of openings, sizes by rule of thumb, `structure.*` rule values); it is not calculated. Services are not
   planned. There is no site plan sheet, and terrain and parking spaces are

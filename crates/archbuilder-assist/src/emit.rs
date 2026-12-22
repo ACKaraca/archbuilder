@@ -15,6 +15,8 @@ use crate::walls::{self, At, WallClass, WallRun};
 
 /// The height of doors.
 const DOOR_HEIGHT: Mm = 2100;
+/// The type of the doors that withstand fire.
+const FIRE_DOOR: &str = "door.fire";
 /// The floor above and the lintel over a window.
 const LINTEL: Mm = 300;
 /// The height of the walls around a flat roof, from its underside.
@@ -211,6 +213,14 @@ fn all(plan: &Plan, target: &Target) -> Vec<Step> {
     if plan.brief.furnished {
         out.push(families());
     }
+    let mut doors = plan
+        .buildings
+        .iter()
+        .flat_map(|b| &b.storeys)
+        .flat_map(|s| &s.doors);
+    if doors.any(|d| d.kind == DoorKind::Fire) {
+        out.extend(fire_door(plan));
+    }
     for (b, building) in plan.buildings.iter().enumerate() {
         let existing = if b == 0 { existing } else { 0 };
         let taken = match target {
@@ -250,6 +260,31 @@ fn families() -> Step {
         .fold(load, |step, (i, family)| {
             step.bind(family_name(family.0), &format!("families/{i}/types/0/id"))
         })
+}
+
+/// The type of the doors of protected stairs. Its frame is wider than that of the other types, so
+/// no other door of its size gets it.
+fn fire_door(plan: &Plan) -> [Step; 2] {
+    let minutes = plan.fire_door_minutes;
+    let name = plan.brief.text("Fire door", "Yangın kapısı");
+    let unit = plan.brief.text("min", "dk");
+    [
+        Step::new(
+            "archbuilder.type.duplicate",
+            json!({"type": type_of("door.single"), "name": format!("{name} {minutes:.0} {unit}")}),
+        )
+        .bind(FIRE_DOOR, "type"),
+        Step::new(
+            "archbuilder.type.set",
+            json!({
+                "type": reference(FIRE_DOOR),
+                "width": meters(crate::core::FIRE_DOOR),
+                "height": meters(DOOR_HEIGHT),
+                "frame_width": 0.06,
+                "operation": "single_swing",
+            }),
+        ),
+    ]
 }
 
 fn family_name(key: &str) -> String {
@@ -556,6 +591,11 @@ impl Emitter<'_> {
         });
         if let Some(map) = params.as_object_mut() {
             door_leaf(map, &run, door.kind, inward, at, (lo, hi));
+            if door.kind == DoorKind::Fire {
+                // The type has the size; another size would give another type.
+                map.retain(|key, _| !matches!(key.as_str(), "width" | "height" | "operation"));
+                map.insert("type".into(), reference(FIRE_DOOR));
+            }
         }
         let step = Step::new(command, params);
         if door.kind == DoorKind::Opening {
@@ -671,7 +711,7 @@ impl Emitter<'_> {
 
         let mut out = BTreeMap::new();
         for cell in &storey.cells {
-            if cell.use_ == Use::Elevator || out.contains_key(&cell.room) {
+            if matches!(cell.use_, Use::Elevator | Use::AirShaft) || out.contains_key(&cell.room) {
                 continue;
             }
             let largest = storey
@@ -988,7 +1028,7 @@ impl Emitter<'_> {
         let labels = self.labels(k, storey);
         let mut done: Vec<u32> = Vec::new();
         for cell in &storey.cells {
-            if done.contains(&cell.room) || cell.use_ == Use::Elevator {
+            if done.contains(&cell.room) || matches!(cell.use_, Use::Elevator | Use::AirShaft) {
                 continue;
             }
             done.push(cell.room);
@@ -1084,7 +1124,11 @@ fn label(cell: &Cell, room: &Rect, taken: &[Rect], scale: Mm) -> Rect {
 fn leaves(storey: &StoreyPlan) -> Vec<Rect> {
     let mut out = Vec::new();
     for door in &storey.doors {
-        if door.to.is_none() || !matches!(door.kind, DoorKind::Single | DoorKind::Double) {
+        let swings = matches!(
+            door.kind,
+            DoorKind::Single | DoorKind::Fire | DoorKind::Double
+        );
+        if door.to.is_none() || !swings {
             continue;
         }
         let Some((side, fixed, lo, hi)) = walls::door_edge(storey, door) else {
@@ -1128,7 +1172,7 @@ fn door_leaf(
 ) {
     let operation = match kind {
         DoorKind::Opening => return,
-        DoorKind::Single => "single_swing",
+        DoorKind::Single | DoorKind::Fire => "single_swing",
         DoorKind::Double => "double_swing",
         DoorKind::Sliding => "sliding",
     };
@@ -1177,7 +1221,7 @@ fn window_spec(cell: &Cell, storey: Mm, side: Side, length: Mm) -> Option<Window
             .find(|w| *w <= most && *w + 200 <= length)
     };
     let (every, most, height, sill) = match use_ {
-        Use::Elevator | Use::Services => return None,
+        Use::Elevator | Use::Services | Use::FireLobby | Use::AirShaft => return None,
         Use::Bath | Use::Wc | Use::Storage | Use::Archive | Use::Technical => {
             let height = 600.min(head - 1500);
             return (length >= 800 && height >= 300).then_some(WindowSpec {

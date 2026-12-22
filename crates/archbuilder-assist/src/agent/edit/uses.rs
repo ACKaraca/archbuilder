@@ -114,6 +114,8 @@ pub(super) fn name(use_: Use, turkish: bool) -> &'static str {
         Use::Stair => ("Stair", "Merdiven"),
         Use::Elevator => ("Elevator", "Asansör"),
         Use::Services => ("Services", "Tesisat"),
+        Use::FireLobby => ("Fire lobby", "Yangın güvenlik holü"),
+        Use::AirShaft => ("Pressurization shaft", "Basınçlandırma şaftı"),
         Use::Storage => ("Storage", "Depo"),
         Use::Lobby => ("Entrance hall", "Giriş holü"),
         Use::Office => ("Office", "Ofis"),
