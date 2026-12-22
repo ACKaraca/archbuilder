@@ -21,14 +21,14 @@ use archbuilder_assist::agent::sentence;
 use archbuilder_assist::complete::Part;
 use archbuilder_assist::plan::Severity;
 use archbuilder_assist::run::{RunOptions, run as run_steps};
-use archbuilder_assist::{Brief, BuildingType, Plan, Rules, Target};
+use archbuilder_assist::{Brief, BuildingType, Plan, Rules, Shape, Target};
 use serde_json::{Value, json};
 
 /// The largest brief or rule file that is read.
 const MAX_FILE: u64 = 1 << 20;
 
 /// The help line of the subcommand.
-pub const USAGE: &str = "  generate <file.archb> [--type house|apartment|estate|office|school|clinic|public|hotel|dormitory] [--storeys N] [--area M2] [--units N] [--buildings N] [--bedrooms N] [--rooms N] [--occupants N] [--rules default|tr|<file.toml>] [--brief <file.json>] [--text <sentence>] [--language en|tr] [--seed N] [--options N] [--pdf <out.pdf>] [--ifc <out.ifc>] [--parts site,structure,services,drawings|none] [--dry-run] [--force] [--read-root <dir>]... [--write-root <dir>]...   design a building and write it as a document; every option may be left out";
+pub const USAGE: &str = "  generate <file.archb> [--type house|apartment|estate|office|school|clinic|public|hotel|dormitory] [--shape automatic|bar|l|u|courtyard|t] [--storeys N] [--area M2] [--units N] [--buildings N] [--bedrooms N] [--rooms N] [--occupants N] [--rules default|tr|<file.toml>] [--brief <file.json>] [--text <sentence>] [--language en|tr] [--seed N] [--options N] [--pdf <out.pdf>] [--ifc <out.ifc>] [--parts site,structure,services,drawings|none] [--dry-run] [--force] [--read-root <dir>]... [--write-root <dir>]...   design a building and write it as a document; every option may be left out";
 
 #[derive(Default)]
 struct Args {
@@ -141,6 +141,10 @@ fn option(parsed: &mut Args, name: &str, value: &str) -> Result<()> {
         "--type" => {
             brief.building_type = BuildingType::parse(value)
                 .ok_or_else(|| usage(&format!("unknown_type:{value}")))?;
+        }
+        "--shape" => {
+            brief.shape =
+                Shape::parse(value).ok_or_else(|| usage(&format!("unknown_shape:{value}")))?;
         }
         "--name" => brief.name = Some(value.to_owned()),
         "--storeys" => brief.storeys = Some(number(name, value)?),

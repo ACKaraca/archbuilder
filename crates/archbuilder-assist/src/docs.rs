@@ -2,7 +2,7 @@
 
 use serde_json::{Value, json};
 
-use crate::brief::RoofKind;
+use crate::brief::{RoofKind, Shape};
 use crate::emit::{PARAPET, Target, roof_name, storey_name, wall_name};
 use crate::geom::{Mm, Rect, Side, meters, millimetres};
 use crate::plan::{BuildingPlan, Plan, StoreyPlan};
@@ -136,7 +136,15 @@ pub fn steps(plan: &Plan, built: &[Step], target: &Target) -> Vec<Step> {
     }
     // Schedules that are there list the new buildings too.
     if !scheduled {
-        schedules(&mut out, plan, built);
+        let text = |en, tr| plan.brief.text(en, tr);
+        if set.is_some() {
+            for (b, building) in plan.buildings.iter().enumerate().take(drawn) {
+                let of = Some((before + b + 1, building.name.as_str()));
+                out.push(schedule_step(text, of, |_| true));
+            }
+        } else {
+            out.push(schedule_step(text, None, |_| true));
+        }
     }
     out
 }
@@ -302,15 +310,15 @@ pub fn cuts(building: &BuildingPlan, b: usize, built: &[Step]) -> [Mm; 2] {
         .map_or((f.x0 + f.width() / 2 + 700, 600), |s| {
             (s.start[0], s.width / 2 - 80)
         });
+    // Across the rooms of the wing in the south.
+    let deep = if building.shape == Shape::Bar {
+        f.depth()
+    } else {
+        f.depth().min(15_000)
+    };
     [
         clear_cut(building, b, built, true, (x, reach)),
-        clear_cut(
-            building,
-            b,
-            built,
-            false,
-            (f.y0 + f.depth() / 4, f.depth() / 7),
-        ),
+        clear_cut(building, b, built, false, (f.y0 + deep / 4, deep / 7)),
     ]
 }
 
@@ -380,7 +388,7 @@ fn overhang(building: &BuildingPlan, side: Side, seen: impl Fn(&Rect) -> bool) -
         })
         .max();
     let eave = match building.roof {
-        RoofKind::Pitched => 500,
+        RoofKind::Pitched | RoofKind::Gable => 500,
         RoofKind::Flat => 0,
     };
     deepest.unwrap_or(0).max(eave)
@@ -422,7 +430,7 @@ fn heights(
     };
     // The top of the roof, or of the low wall around a flat one.
     let highest = |x: Mm| match building.roof {
-        RoofKind::Pitched => json!({
+        RoofKind::Pitched | RoofKind::Gable => json!({
             "role": "head",
             "object": reference(roof_name(b)),
             "at": [meters(x), 0.0],
@@ -451,12 +459,12 @@ fn heights(
     }
     let beside = far + after + scale;
     let peak = match building.roof {
-        RoofKind::Pitched => near + length / 2,
+        RoofKind::Pitched | RoofKind::Gable => near + length / 2,
         RoofKind::Flat => beside,
     };
     let ground = json!({"role": "free", "at": [meters(beside), 0.0]});
     let mut points = vec![ground, highest(peak)];
-    if building.roof == RoofKind::Pitched {
+    if building.roof.sloped() {
         points.push(json!({
             "role": "sill",
             "object": reference(roof_name(b)),
@@ -537,9 +545,16 @@ fn roof_plan(out: &mut Vec<Step>, plan: &Plan, b: usize, building: &BuildingPlan
     };
     let roof = height(building);
     let text = match building.roof {
-        RoofKind::Pitched => format!(
+        RoofKind::Pitched | RoofKind::Gable => format!(
             "{}\n{} {}",
-            t("Roof slope 25° on all sides", "Çatı eğimi dört yönde 25°"),
+            if building.roof == RoofKind::Gable {
+                t(
+                    "Roof slope 25°, gables at the ends",
+                    "Çatı eğimi 25°, uçlarda kalkan duvar",
+                )
+            } else {
+                t("Roof slope 25° on all sides", "Çatı eğimi dört yönde 25°")
+            },
             t("Top of slab", "Döşeme üst kotu"),
             metres(roof)
         ),
@@ -686,7 +701,7 @@ fn sheets(
     let f = building.footprint;
     // The roof rises 25 degrees from the longer sides; a flat one ends in a low wall.
     let rise = match building.roof {
-        RoofKind::Pitched => f.width().min(f.depth()) / 4 + 700,
+        RoofKind::Pitched | RoofKind::Gable => f.width().min(f.depth()) / 4 + 700,
         RoofKind::Flat => 1000,
     };
     let tall = height(building) + rise + 500;
@@ -739,7 +754,7 @@ fn sheets(
             name.to_owned()
         }
     };
-    if building.roof == RoofKind::Pitched {
+    if building.roof.sloped() {
         // The roof from above, not cut.
         let view = plan_view(storey_name(b, building.storeys.len()));
         for (field, value) in [("top", 1000.0), ("cut", 100.0)] {
@@ -847,101 +862,36 @@ pub(crate) fn place(
     }
 }
 
-/// The lists of rooms, doors and windows, side by side.
-fn schedules(out: &mut Vec<Step>, plan: &Plan, built: &[Step]) {
-    let t = |en, tr| plan.brief.text(en, tr);
-    let names = plan.buildings.iter().flat_map(|b| &b.storeys);
-    let names = names.flat_map(|s| &s.cells).map(|c| c.name.chars().count());
-    let name = Mm::try_from(names.max().unwrap_or(0)).unwrap_or(0).max(4);
-    let mut lists = Vec::new();
-    for (category, title, command, characters) in [
-        (
-            "rooms",
-            t("Room schedule", "Mahal listesi"),
-            "archbuilder.room.place",
-            name + 30,
-        ),
-        (
-            "doors",
-            t("Door schedule", "Kapı listesi"),
-            "archbuilder.door.place",
-            52,
-        ),
-        (
-            "windows",
-            t("Window schedule", "Pencere listesi"),
-            "archbuilder.window.place",
-            52,
-        ),
-    ] {
-        let rows = built.iter().filter(|s| s.command == command).count();
-        if rows == 0 {
-            continue;
-        }
-        // The total is a row too, and a character is 1.6 mm wide.
-        let rows = Mm::try_from(rows).unwrap_or(0) + 1;
-        lists.push((category, title, rows, characters * 8 / 5 + 12));
-    }
-    schedule_sheets(out, &lists, t("Schedules", "Listeler"), 601);
-}
-
-/// Makes the schedules of `lists` (category, title, rows with the total, width in millimetres) and
-/// puts them side by side on sheets numbered from `first`.
-pub(crate) fn schedule_sheets(
-    out: &mut Vec<Step>,
-    lists: &[(&str, &str, Mm, Mm)],
-    name: &str,
-    first: usize,
-) {
-    let on = |paper: Paper| {
-        let [free, tall] = paper.free();
-        // A row is 5 mm high, and the name and the header of a table take 12.
-        let most = (tall - 12) / 5;
-        let sizes = lists.iter().map(|(_, _, rows, width)| {
-            let columns = (rows + most - 1) / most;
-            [(columns * (width + 6) - 6).min(free), tall]
-        });
-        arrange(&sizes.collect::<Vec<_>>(), paper).unwrap_or_default()
+/// The step that lists rooms, doors and windows on sheets: of `building` alone, or of all.
+pub(crate) fn schedule_step(
+    text: impl Fn(&'static str, &'static str) -> &'static str,
+    building: Option<(usize, &str)>,
+    wanted: impl Fn(&str) -> bool,
+) -> Step {
+    let lists = [
+        ("rooms", text("Room schedule", "Mahal listesi")),
+        ("doors", text("Door schedule", "Kapı listesi")),
+        ("windows", text("Window schedule", "Pencere listesi")),
+    ];
+    let name = text("Schedules", "Listeler");
+    let lists: Vec<_> = lists
+        .iter()
+        .filter(|(category, _)| wanted(category))
+        .map(|(category, title)| match building {
+            Some((_, building)) => json!({
+                "category": category,
+                "name": format!("{title} - {building}"),
+                "building": building,
+            }),
+            None => json!({"category": category, "name": title}),
+        })
+        .collect();
+    let (prefix, sheet_name) = match building {
+        Some((n, building)) => (format!("A{n}-"), format!("{building} - {name}")),
+        None => ("A-".to_owned(), name.to_owned()),
     };
-    // The smallest paper that takes them all on one sheet.
-    let (paper, places) = (0..PAPERS.len())
-        .map(|i| (Paper::of(i), on(Paper::of(i))))
-        .find(|(_, places)| places.last().is_none_or(|(sheet, _)| *sheet == 0))
-        .unwrap_or_else(|| (Paper::of(3), on(Paper::of(3))));
-    let tall = paper.free()[1];
-    let mut made = None;
-    for (&(category, title, ..), (n, [left, top])) in lists.iter().zip(places) {
-        let sheet = format!("A-{}", first + n);
-        if made != Some(n) {
-            made = Some(n);
-            out.push(
-                Step::new(
-                    "archbuilder.sheet.create",
-                    json!({"number": sheet, "name": name, "paper": paper.name}),
-                )
-                .bind(format!("sheet.{sheet}"), "sheet"),
-            );
-        }
-        out.push(
-            Step::new(
-                "archbuilder.schedule.create",
-                json!({"name": title, "category": category}),
-            )
-            .bind(format!("schedule.{category}"), "schedule"),
-        );
-        out.push(
-            Step::new(
-                "archbuilder.sheet.place_item",
-                json!({
-                    "sheet": reference(format!("sheet.{sheet}")),
-                    "kind": "schedule",
-                    "schedule": reference(format!("schedule.{category}")),
-                    "x": left,
-                    "y": top,
-                    "size": tall,
-                }),
-            )
-            .optional(),
-        );
-    }
+    Step::new(
+        "archbuilder.schedule.place_all",
+        json!({"lists": lists, "sheet_name": sheet_name, "prefix": prefix, "first": 601}),
+    )
 }

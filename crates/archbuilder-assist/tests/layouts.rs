@@ -3,9 +3,10 @@
 #![allow(clippy::unwrap_used, clippy::panic, reason = "test code")]
 
 use arc_base::{ObjectId, id::Identifier};
-use archbuilder_assist::plan::Severity;
+use archbuilder_assist::brief::SiteBrief;
+use archbuilder_assist::plan::{Severity, Use};
 use archbuilder_assist::walls::{self, WallClass};
-use archbuilder_assist::{Brief, BuildingType, Plan, Rules, Target, emit, plan_with};
+use archbuilder_assist::{Brief, BuildingType, Plan, Rules, Shape, Target, emit, plan_with};
 use archbuilder_model::room;
 use archbuilder_model::wall::{JoinStyle, LocationLine, Wall};
 
@@ -28,7 +29,14 @@ fn errors(plan: &Plan) -> Vec<String> {
 fn open_rooms(plan: &Plan) -> Vec<String> {
     let line = |p: [i64; 2]| p.map(|v| f64::from(i32::try_from(v).unwrap()) / 1000.0);
     let mut out = Vec::new();
+    let mut before = Vec::new();
     for storey in plan.buildings.iter().flat_map(|b| &b.storeys) {
+        let cells: Vec<_> = storey.cells.iter().map(|c| (c.rect, c.use_)).collect();
+        // A storey like the one below it has the same walls.
+        if cells == before {
+            continue;
+        }
+        before = cells;
         let walls: Vec<(ObjectId, Wall)> = walls::walls(storey)
             .iter()
             .zip(1_u128..)
@@ -67,7 +75,12 @@ fn open_rooms(plan: &Plan) -> Vec<String> {
         for ((_, planned, cell), print) in rooms.values().zip(room::footprints(&walls, &points)) {
             let planned = line([planned / 1000, 0])[0];
             let area = print.boundary().area();
-            if (area - planned).abs() > 0.05 * planned + 0.3 {
+            // The thickest wall counts for a whole side of a cell; along the corridors of wings
+            // that is the outer wall also where another corridor goes on.
+            let parts = storey.cells.iter().filter(|c| c.number == cell.number);
+            let wings = cell.use_ == Use::Corridor && parts.count() > 1;
+            let share = if wings { 0.08 } else { 0.05 };
+            if (area - planned).abs() > share * planned + 0.3 {
                 out.push(format!(
                     "open {} {:?} {area} {planned}",
                     cell.name, cell.rect
@@ -80,19 +93,24 @@ fn open_rooms(plan: &Plan) -> Vec<String> {
 
 /// Plans every brief with both rule sets and three seeds; no plan may break a rule.
 fn all_keep_the_rules(briefs: &[Brief]) {
+    all_with_seeds(briefs, 1..=3);
+}
+
+fn all_with_seeds(briefs: &[Brief], seeds: std::ops::RangeInclusive<u64>) {
     let mut bad = Vec::new();
     let mut kinds = std::collections::BTreeMap::<String, usize>::new();
     for name in Rules::NAMES {
         let rules = Rules::named(name).unwrap();
         for brief in briefs {
-            for seed in 1..=3 {
+            for seed in seeds.clone() {
                 let brief = Brief {
                     seed: Some(seed),
                     ..brief.clone()
                 };
                 let what = format!(
-                    "{:?} {name} seed {seed} storeys {:?} area {:?} units {:?} bedrooms {:?}",
+                    "{:?} {:?} {name} seed {seed} storeys {:?} area {:?} units {:?} bedrooms {:?}",
                     brief.building_type,
+                    brief.shape,
                     brief.storeys,
                     brief.gross_area,
                     brief.units,
@@ -101,6 +119,10 @@ fn all_keep_the_rules(briefs: &[Brief]) {
                 match plan_with(&brief, &rules) {
                     Ok(plan) => {
                         let mut found = errors(&plan);
+                        let shape = plan.buildings[0].shape;
+                        if ![shape, Shape::Automatic, Shape::Bar].contains(&brief.shape) {
+                            found.push(format!("made as {shape:?}"));
+                        }
                         found.extend(open_rooms(&plan));
                         for f in &plan.findings {
                             let cell = f.cell.map(|c| {
@@ -208,6 +230,113 @@ fn buildings_from_a_room_list_keep_the_rules() {
 }
 
 #[test]
+fn buildings_with_wings_keep_the_rules() {
+    let mut briefs = Vec::new();
+    let sizes = |kind| match kind {
+        BuildingType::School => [(1, 1200.0), (2, 3000.0), (3, 6000.0)],
+        BuildingType::Hotel => [(3, 2800.0), (5, 5000.0), (6, 9000.0)],
+        BuildingType::Clinic => [(1, 900.0), (2, 2400.0), (3, 4500.0)],
+        _ => [(2, 1400.0), (4, 4000.0), (6, 9000.0)],
+    };
+    for kind in [
+        BuildingType::Office,
+        BuildingType::School,
+        BuildingType::Clinic,
+        BuildingType::Public,
+        BuildingType::Hotel,
+        BuildingType::Dormitory,
+    ] {
+        for shape in [Shape::L, Shape::U, Shape::Courtyard, Shape::T] {
+            for (storeys, area) in sizes(kind) {
+                briefs.push(Brief {
+                    building_type: kind,
+                    shape,
+                    storeys: Some(storeys),
+                    gross_area: Some(area),
+                    ..Brief::default()
+                });
+            }
+        }
+    }
+    all_with_seeds(&briefs, 4..=4);
+}
+
+#[test]
+fn houses_with_a_wing_keep_the_rules() {
+    let mut briefs = Vec::new();
+    for storeys in 1..=3 {
+        for (area, bedrooms) in [(120.0, 2), (200.0, 4), (320.0, 6)] {
+            briefs.push(Brief {
+                shape: Shape::L,
+                storeys: Some(storeys),
+                gross_area: Some(area),
+                bedrooms: Some(bedrooms),
+                ..Brief::default()
+            });
+        }
+    }
+    all_keep_the_rules(&briefs);
+}
+
+#[test]
+fn a_site_and_a_size_choose_the_form() {
+    let rules = Rules::named("tr").unwrap();
+    let plan = |shape, area, site: Option<(f64, f64)>| {
+        let brief = Brief {
+            building_type: BuildingType::Office,
+            storeys: Some(4),
+            gross_area: Some(area),
+            shape,
+            site: site.map(|(width, depth)| SiteBrief { width, depth }),
+            ..Brief::default()
+        };
+        plan_with(&brief, &rules).unwrap()
+    };
+    let form = |p: &Plan| p.buildings[0].shape;
+    let of_site = |p: &Plan| -> Vec<String> {
+        let rules = p.findings.iter().map(|f| f.rule.clone());
+        rules.filter(|r| r.starts_with("site.")).collect()
+    };
+    assert_eq!(form(&plan(Shape::Automatic, 2400.0, None)), Shape::Bar);
+    // A bar would be 67 m long.
+    let long = plan(Shape::Automatic, 4000.0, None);
+    assert_ne!(form(&long), Shape::Bar);
+    assert!(long.buildings[0].footprint.width() <= 60_000);
+    // Of two sites a bar fits in, one is deep: the bar runs along its depth.
+    let deep = plan(Shape::Automatic, 2400.0, Some((24.0, 60.0)));
+    assert_eq!(form(&deep), Shape::Bar);
+    let f = deep.buildings[0].footprint;
+    assert!(f.depth() > f.width() && of_site(&deep).is_empty());
+    let square = plan(Shape::Automatic, 2400.0, Some((42.0, 42.0)));
+    assert_ne!(form(&square), Shape::Bar);
+    assert!(of_site(&square).is_empty(), "{:?}", square.findings);
+    let small = plan(Shape::Bar, 2400.0, Some((30.0, 30.0)));
+    assert_eq!(of_site(&small), ["site.width"]);
+}
+
+#[test]
+fn blocks_with_wings_keep_the_rules() {
+    let mut briefs = Vec::new();
+    for (shape, per_floor) in [
+        (Shape::L, [4, 6, 9]),
+        (Shape::U, [6, 9, 12]),
+        (Shape::Courtyard, [8, 12, 16]),
+        (Shape::T, [6, 8, 12]),
+    ] {
+        for (n, storeys) in per_floor.into_iter().zip([3, 5, 6]) {
+            briefs.push(Brief {
+                building_type: BuildingType::Apartment,
+                shape,
+                storeys: Some(storeys),
+                units: Some(n * storeys),
+                ..Brief::default()
+            });
+        }
+    }
+    all_with_seeds(&briefs, 4..=4);
+}
+
+#[test]
 fn a_school_has_a_classroom_for_every_thirty_pupils() {
     let brief: Brief =
         serde_json::from_str(r#"{"building_type":"school","occupants":360}"#).unwrap();
@@ -249,4 +378,26 @@ fn the_same_seed_gives_the_same_steps_and_options_differ() {
     assert!(options.len() > 1);
     assert_ne!(options[0].buildings, options[1].buildings);
     assert!(options.iter().all(|p| errors(p).is_empty()));
+
+    // An open form gives options of different forms, and each can be made again from its brief.
+    let brief = Brief {
+        building_type: BuildingType::Office,
+        storeys: Some(3),
+        gross_area: Some(3000.0),
+        ..Brief::default()
+    };
+    let options = archbuilder_assist::options(&brief, &rules, 3).unwrap();
+    let forms: std::collections::BTreeSet<Shape> =
+        options.iter().map(|p| p.buildings[0].shape).collect();
+    assert_eq!(forms.len(), 3);
+    for option in &options {
+        assert!(errors(option).is_empty());
+        let again = Brief {
+            seed: Some(option.seed),
+            shape: option.brief.shape,
+            ..brief.clone()
+        };
+        let again = plan_with(&again, &rules).unwrap();
+        assert_eq!(again.buildings, option.buildings);
+    }
 }

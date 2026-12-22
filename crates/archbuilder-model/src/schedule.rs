@@ -308,12 +308,22 @@ impl Source<'_> {
 
     /// The name of the storey the element stands on.
     fn storey(&self) -> Cell {
+        self.above(STOREY)
+    }
+
+    /// The name of the building the element is in.
+    fn building(&self) -> Cell {
+        self.above(types::BUILDING)
+    }
+
+    /// The name of the nearest owner of the element of the type `kind`.
+    fn above(&self, kind: &str) -> Cell {
         let mut at = self.object.header.owner;
         for _ in 0..4 {
             let Some(object) = at.and_then(|id| spatial::get(self.snapshot, id)) else {
                 break;
             };
-            if spatial::type_of(self.snapshot, object.id).as_deref() == Some(STOREY) {
+            if spatial::type_of(self.snapshot, object.id).as_deref() == Some(kind) {
                 return Cell::Text(
                     types::text(&object.values, 0)
                         .unwrap_or_default()
@@ -398,7 +408,11 @@ const COUNT_COLUMN: Column = col(COUNT, Measure::Count, Edit::Read, true, |_| {
     Cell::Number(1.0)
 });
 
-const INSERT_COLUMNS: [Column; 10] = [
+const BUILDING_COLUMN: Column = col("building", Measure::Text, Edit::Read, false, |s| {
+    s.building()
+});
+
+const INSERT_COLUMNS: [Column; 11] = [
     col("mark", Measure::Text, Edit::Field("name"), false, |s| {
         s.text(0)
     }),
@@ -422,6 +436,7 @@ const INSERT_COLUMNS: [Column; 10] = [
         s.q(|q| q.net_area)
     }),
     col("storey", Measure::Text, Edit::Read, false, |s| s.storey()),
+    BUILDING_COLUMN,
     col("wall", Measure::Text, Edit::Read, false, |s| s.host()),
     COUNT_COLUMN,
     col("operation", Measure::Text, Edit::Read, false, |s| {
@@ -502,7 +517,8 @@ const WALL_COLUMNS: [Column; 10] = [
     COUNT_COLUMN,
 ];
 
-const ROOM_COLUMNS: [Column; 13] = [
+const ROOM_COLUMNS: [Column; 14] = [
+    BUILDING_COLUMN,
     col("number", Measure::Text, Edit::Field("number"), false, |s| {
         s.text(types::room::NUMBER)
     }),

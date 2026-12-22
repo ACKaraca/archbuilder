@@ -86,3 +86,13 @@ too_many_lines = "warn"
 cast_possible_truncation = "warn"
 cast_sign_loss = "warn"
 cast_possible_wrap = "warn"
+
+# Drawing a sheet is mostly hidden-line geometry, many times slower without optimisation.
+[profile.dev.package.arc-view]
+opt-level = 2
+
+[profile.dev.package.arc-geom]
+opt-level = 2
+
+[profile.dev.package.rstar]
+opt-level = 2

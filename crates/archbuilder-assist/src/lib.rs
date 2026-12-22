@@ -37,8 +37,9 @@ pub mod stairs;
 pub mod steps;
 pub mod units;
 pub mod walls;
+pub mod wings;
 
-pub use brief::{Brief, BuildingType, FullBrief};
+pub use brief::{Brief, BuildingType, FullBrief, Shape};
 pub use emit::Target;
 pub use plan::Plan;
 pub use rules::Rules;
@@ -120,8 +121,42 @@ pub fn options(brief: &Brief, rules: &Rules, count: u32) -> Result<Vec<Plan>> {
         return plan_with(brief, rules).map(|p| vec![p]);
     }
     found.sort_by(|a, b| b.0.total_cmp(&a.0));
+    if full.shape == Shape::Automatic && count > 1 {
+        let others = other_forms(&full, rules, found.first().map(|(_, p)| p));
+        found.splice(1..1, others);
+    }
     found.truncate(count);
     Ok(found.into_iter().map(|(_, p)| p).collect())
+}
+
+/// A plan of each form that is not the one of `first`, the best one first; without those that
+/// break a rule, miss the size by a quarter or leave the site when `first` does not.
+fn other_forms(full: &FullBrief, rules: &Rules, first: Option<&Plan>) -> Vec<(f64, Plan)> {
+    let Some(first) = first else {
+        return Vec::new();
+    };
+    let worse = |plan: &Plan| {
+        let new = |rule: &str| !first.findings.iter().any(|f| f.rule == rule);
+        plan.metrics.gross_area > first.metrics.gross_area * 1.25
+            || plan.findings.iter().any(|f| {
+                f.severity == plan::Severity::Error || (f.rule.starts_with("site.") && new(&f.rule))
+            })
+    };
+    let mut out: Vec<(f64, Plan)> = Shape::ALL
+        .into_iter()
+        .filter(|s| ![Shape::Automatic, first.metrics.shape].contains(s))
+        .filter_map(|shape| {
+            let full = FullBrief {
+                shape,
+                ..full.clone()
+            };
+            design(full, rules).ok()
+        })
+        .filter(|p| p.metrics.shape == p.brief.shape && !worse(p))
+        .map(|p| (check::score(&p).total, p))
+        .collect();
+    out.sort_by(|a, b| b.0.total_cmp(&a.0));
+    out
 }
 
 /// The plan of one seed, checked and measured.

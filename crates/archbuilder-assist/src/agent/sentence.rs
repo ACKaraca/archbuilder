@@ -6,7 +6,7 @@
 
 use std::ops::Range;
 
-use crate::brief::{Attached, Brief, BuildingType, RoofKind, SiteBrief, UnitShare};
+use crate::brief::{Attached, Brief, BuildingType, RoofKind, Shape, SiteBrief, UnitShare};
 
 /// A piece of the text.
 #[derive(Debug, Clone, PartialEq)]
@@ -227,6 +227,7 @@ const FILLERS: &[&str] = &[
     "yeni",
     "katta",
     "has",
+    "around",
     "that",
     "is",
     "one",
@@ -392,6 +393,10 @@ const TURKISH: &[&str] = &[
     "çatı",
     "müstakil",
     "projesi",
+    "avlu",
+    "merdiven",
+    "korunumlu",
+    "planlı",
 ];
 
 const NUMBERS: &[(&str, f64)] = &[
@@ -674,6 +679,7 @@ pub fn read(text: &str, language: &str) -> Reading {
         houses(&mut r);
     }
     dwellings(&mut r, named.is_none());
+    shape(&mut r);
     roof_and_balconies(&mut r);
     // A number of something the type is not designed after was not taken in.
     let kind = r.brief.building_type;
@@ -875,15 +881,63 @@ fn dwellings(r: &mut Reader, open: bool) {
     }
 }
 
+/// The words that make a letter the form of a plan.
+const SHAPED: &[&str] = &[
+    "shape", "plan", "form", "şekl", "şekil", "biçim", "tip", "type",
+];
+
+/// The form of the plan, and whether the stairs are protected.
+fn shape(r: &mut Reader) {
+    for at in 0..r.tokens.len() {
+        let Some(Token::Word(letter)) = r.tokens.get(at) else {
+            continue;
+        };
+        let shape = match letter.as_str() {
+            "l" => Shape::L,
+            "u" => Shape::U,
+            "t" => Shape::T,
+            _ => continue,
+        };
+        // "L-shaped", "U planlı".
+        let dash = matches!(r.tokens.get(at + 1), Some(Token::Mark(_)));
+        let next = at + 1 + usize::from(dash);
+        if SHAPED.iter().any(|w| starts(&r.tokens, next, w)) {
+            r.mark(at..next + 1, true);
+            r.brief.shape = shape;
+        }
+    }
+    let court = r.any(&["courtyard", "inner court", "iç avlu", "avlu"]);
+    if court && r.brief.shape == Shape::Automatic {
+        r.brief.shape = Shape::Courtyard;
+    }
+    if r.any(&["linear", "bar shape", "doğrusal", "çubuk"]) && r.brief.shape == Shape::Automatic {
+        r.brief.shape = Shape::Bar;
+    }
+    if r.any(&[
+        "yangın merdiven",
+        "korunumlu",
+        "yangın güvenlik hol",
+        "fire stair",
+        "fire escape",
+        "protected stair",
+        "enclosed stair",
+        "fire lobb",
+    ]) {
+        r.brief.protected_stairs = Some(true);
+    }
+}
+
 fn roof_and_balconies(r: &mut Reader) {
     if r.any(&["düz çatı", "teras çatı", "flat roof"]) {
         r.brief.roof = Some(RoofKind::Flat);
+    } else if r.any(&["beşik", "gable"]) {
+        r.brief.roof = Some(RoofKind::Gable);
     } else if r.any(&[
         "kırma",
         "eğimli çatı",
-        "beşik",
         "pitched",
         "hipped",
+        "hip roof",
         "sloped roof",
     ]) {
         r.brief.roof = Some(RoofKind::Pitched);
@@ -994,6 +1048,50 @@ mod tests {
                 language: Some("tr".to_owned()),
                 ..Brief::default()
             }
+        );
+    }
+
+    #[test]
+    fn forms_and_protected_stairs_are_read() {
+        use BuildingType::{Apartment, Hotel, House, Office, School};
+        for (text, kind, shape, stairs) in [
+            ("L şeklinde apartman", Apartment, Shape::L, None),
+            ("avlulu ofis", Office, Shape::Courtyard, None),
+            ("U planlı 12 derslikli okul", School, Shape::U, None),
+            ("iç avlulu, U biçimli otel", Hotel, Shape::U, None),
+            ("a hotel around a courtyard", Hotel, Shape::Courtyard, None),
+            ("L-shaped house", House, Shape::L, None),
+            ("U-shape school", School, Shape::U, None),
+            ("T tipi ofis", Office, Shape::T, None),
+            (
+                "14 katlı yangın merdivenli apartman",
+                Apartment,
+                Shape::Automatic,
+                Some(true),
+            ),
+            (
+                "office with protected stairs",
+                Office,
+                Shape::Automatic,
+                Some(true),
+            ),
+            ("lise", School, Shape::Automatic, None),
+        ] {
+            let r = read(text, "en");
+            assert_eq!(
+                (
+                    r.brief.building_type,
+                    r.brief.shape,
+                    r.brief.protected_stairs
+                ),
+                (kind, shape, stairs),
+                "{text}"
+            );
+            assert_eq!(r.ignored, Vec::<String>::new(), "{text}");
+        }
+        assert_eq!(
+            read("beşik çatılı ev", "en").brief.roof,
+            Some(RoofKind::Gable)
         );
     }
 

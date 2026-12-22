@@ -1,11 +1,12 @@
 //! Detached houses. With an upper storey the house has a middle block with entrance, hall and
 //! stair, and one or two wings of rooms; every room opens to the hall, and the bathroom is above
-//! the toilet. On one storey the living rooms are at one end and a short hall leads to the
+//! the toilet. A house with the form of an L has one more room south of the west wing on every
+//! storey. On one storey the living rooms are at one end and a short hall leads to the
 //! bedrooms.
 
 use arc_base::{Error, Result};
 
-use crate::brief::FullBrief;
+use crate::brief::{FullBrief, Shape};
 use crate::error::codes;
 use crate::geom::{Mm, Rect, Rng, Side, mm, round_up};
 use crate::names;
@@ -14,6 +15,7 @@ use crate::rules::Rules;
 use crate::spine::{Bay, fill};
 use crate::stairs::{self, StairFit};
 use crate::walls::{At, EXTERIOR, PARTITION};
+use crate::wings;
 
 /// The width of the middle block: entrance and toilet side by side, two flights at the back.
 const MIDDLE: Mm = 2700;
@@ -33,6 +35,10 @@ const WIDE: Mm = 5300;
 const BEDROOM: Mm = 9_300_000;
 /// How much more an outer wall takes from the middle block than a partition.
 const SKEW: Mm = EXTERIOR - PARTITION / 2;
+/// The width of the passage to the south part of an L.
+const PASSAGE: Mm = 1300;
+/// How far that part stands out at least and at most.
+const SOUTH: [Mm; 2] = [3800, 6500];
 /// The least width of a wing.
 const WING: Mm = 3000;
 /// Grid lines run in the inner leaf of the outer walls.
@@ -43,15 +49,25 @@ const GRID: Mm = 250;
 /// # Errors
 /// `ab.assist.no_layout` when the bedrooms do not fit in the storeys.
 pub fn house(brief: &FullBrief, rules: &Rules, rng: &mut Rng) -> Result<BuildingPlan> {
-    let plan = if brief.storeys == 1 {
-        bungalow(brief, rng)?
-    } else {
-        two_wings(brief, rules, rng)?
-    };
-    Ok(if rng.flip() {
-        plan.mirrored(true)
-    } else {
-        plan
+    wings::choose(brief, rules, rng, |shape, limit, rng| {
+        let l = match shape {
+            Shape::Bar => false,
+            Shape::L => true,
+            _ => return Err(no_layout("shape")),
+        };
+        let plan = if brief.storeys == 1 {
+            bungalow(brief, l, rng)?
+        } else {
+            two_wings(brief, rules, l, rng)?
+        };
+        if !wings::fits(&plan, limit) {
+            return Err(no_layout("site"));
+        }
+        Ok(if rng.flip() {
+            plan.mirrored(true)
+        } else {
+            plan
+        })
     })
 }
 
@@ -68,6 +84,8 @@ struct Frame {
     rows: usize,
     /// Edges of the rows of rooms in the wings, from 0 to `depth`.
     y: Vec<Mm>,
+    /// How far the west wing goes on to the south in a house with the form of an L; else 0.
+    south: Mm,
 }
 
 impl Frame {
@@ -111,13 +129,31 @@ impl Frame {
     }
 }
 
-fn two_wings(brief: &FullBrief, rules: &Rules, rng: &mut Rng) -> Result<BuildingPlan> {
+fn two_wings(brief: &FullBrief, rules: &Rules, l: bool, rng: &mut Rng) -> Result<BuildingPlan> {
     let storeys = usize::try_from(brief.storeys).unwrap_or(2).max(2);
     let height = mm(brief.storey_height);
     let bedrooms = usize::try_from(brief.bedrooms).unwrap_or(3);
-    let frame = frame(brief, rules, bedrooms, storeys, height, rng);
+    let frame = if l {
+        // One bedroom of each upper storey is in the south part.
+        let area = brief.gross_area;
+        let rest = FullBrief {
+            gross_area: area * 0.74,
+            ..brief.clone()
+        };
+        let beds = bedrooms.saturating_sub(storeys - 1).max(1);
+        let mut frame = frame(&rest, rules, beds, storeys, height, rng);
+        for x in frame.x.iter_mut().skip(1) {
+            *x += PASSAGE;
+        }
+        let floor = mm(area) * 1000 / Mm::try_from(storeys).unwrap_or(1);
+        let rest = floor - frame.x[3] * frame.depth;
+        frame.south = (rest / frame.x[1] / 100 * 100).clamp(SOUTH[0], SOUTH[1]);
+        frame
+    } else {
+        frame(brief, rules, bedrooms, storeys, height, rng)
+    };
     // Upper storeys first: what does not fit there goes to the ground storey.
-    let capacity = frame.wings() * frame.rows;
+    let capacity = frame.wings() * frame.rows + usize::from(l);
     let mut left = bedrooms;
     let mut per_storey = vec![0];
     for k in 1..storeys {
@@ -166,10 +202,30 @@ fn two_wings(brief: &FullBrief, rules: &Rules, rng: &mut Rng) -> Result<Building
         elevators: Vec::new(),
         shafts: Vec::new(),
         roof: brief.roof,
+        shape: Shape::Bar,
+        court: None,
         blind: Vec::new(),
         grid_x,
         grid_y: vec![GRID, frame.stair_edge(), frame.depth - GRID],
-    })
+    }
+    .with_south(frame.south))
+}
+
+impl BuildingPlan {
+    /// The plan of an L whose south part was laid out below y = 0, moved up to it.
+    fn with_south(self, south: Mm) -> Self {
+        if south == 0 {
+            return self;
+        }
+        let mut plan = self.raised(south);
+        plan.shape = Shape::L;
+        plan.footprint.y0 = 0;
+        plan.grid_y.insert(0, GRID);
+        if let Some(y) = plan.grid_y.get_mut(1) {
+            *y = south;
+        }
+        plan
+    }
 }
 
 fn frame(
@@ -224,6 +280,7 @@ fn frame(
         fit,
         rows,
         y,
+        south: 0,
     }
 }
 
@@ -281,7 +338,15 @@ fn ground(brief: &FullBrief, f: &Frame, bedrooms: usize, s: &mut StoreyPlan) {
     // The west wing: living to the south, dining or kitchen to the north.
     if let (Some(south), Some(north)) = (f.slot(0, 0), f.slot(0, f.rows - 1)) {
         let living = Rect::new(south.x0, 0, south.x1, north.y0);
-        let one = s.add(living, Use::Living, t("Living room", "Salon"), unit, None);
+        let name = if f.south > 0 {
+            t("Sitting room", "Oturma odası")
+        } else {
+            t("Living room", "Salon")
+        };
+        let one = s.add(living, Use::Living, name, unit, None);
+        if f.south > 0 {
+            south_room(brief, s, south.x1, f.south, one);
+        }
         s.door(entrance, one, 900, DoorKind::Single, At::High);
         if f.wings() == 1 {
             let kitchen = s.add(north, Use::Kitchen, t("Kitchen", "Mutfak"), unit, None);
@@ -335,20 +400,49 @@ fn upper(brief: &FullBrief, f: &Frame, bedrooms: usize, first: usize, s: &mut St
         None,
     );
     s.door(hall, bath, 800, DoorKind::Single, At::Middle);
+    // In an L a passage along the hall leads to the main bedroom in the south part.
+    let (mut bedrooms, mut first) = (bedrooms, first);
+    let mut passage = None;
+    if let (true, Some(south)) = (f.south > 0, f.slot(0, 0)) {
+        let rect = Rect::new(a - PASSAGE, 0, a, south.y1);
+        let way = s.add(
+            rect,
+            Use::Hall,
+            t("Hall", "Hol"),
+            unit,
+            Some(s.room_of(hall)),
+        );
+        let rect = Rect::new(0, -f.south, a, 0);
+        let name = main_name(brief, first);
+        if bedrooms == 0 {
+            let name = t("Family room", "Aile odası");
+            let cell = s.add(rect, Use::Living, name, unit, None);
+            s.door(way, cell, 900, DoorKind::Single, At::Middle);
+        } else if a >= WIDE {
+            with_bathroom(brief, f, s, way, (0, f.rows), rect, &name);
+        } else {
+            let cell = s.add(rect, Use::Bedroom, &name, unit, None);
+            s.door(way, cell, 900, DoorKind::Single, At::Middle);
+        }
+        bedrooms = bedrooms.saturating_sub(1);
+        first += 1;
+        passage = Some(way);
+    }
     // Bedrooms take the largest rooms, the main bedroom the largest of them.
     let slots = by_depth(&f.y)
         .into_iter()
         .flat_map(|row| (0..f.wings()).map(move |wing| (wing, row)));
     for (i, (wing, row)) in slots.enumerate() {
-        let Some(rect) = f.slot(wing, row) else {
+        let Some(mut rect) = f.slot(wing, row) else {
             continue;
         };
+        let beside = passage.filter(|_| (wing, row) == (0, 0));
+        let hall = beside.unwrap_or(hall);
+        if beside.is_some() {
+            rect.x1 -= PASSAGE;
+        }
         if i < bedrooms {
-            let name = if first + i == 1 {
-                t("Main bedroom", "Ebeveyn yatak odası").to_owned()
-            } else {
-                names::numbered(t("Bedroom", "Yatak odası"), first + i)
-            };
+            let name = main_name(brief, first + i);
             if rect.width() >= WIDE && (row == 0 || row + 1 == f.rows) {
                 with_bathroom(brief, f, s, hall, (wing, row), rect, &name);
                 continue;
@@ -381,6 +475,25 @@ fn upper(brief: &FullBrief, f: &Frame, bedrooms: usize, first: usize, s: &mut St
             );
         }
     }
+}
+
+/// The name of bedroom `n`; the first one is the main bedroom.
+fn main_name(brief: &FullBrief, n: usize) -> String {
+    let t = |en, tr| brief.text(en, tr);
+    if n == 1 {
+        t("Main bedroom", "Ebeveyn yatak odası").to_owned()
+    } else {
+        names::numbered(t("Bedroom", "Yatak odası"), n)
+    }
+}
+
+/// The living room in the south part of an L, open to the room behind it and to the garden.
+fn south_room(brief: &FullBrief, s: &mut StoreyPlan, width: Mm, south: Mm, behind: usize) {
+    let rect = Rect::new(0, -south, width, 0);
+    let name = brief.text("Living room", "Salon");
+    let room = s.add(rect, Use::Living, name, Some(0), None);
+    s.door(behind, room, 1800, DoorKind::Opening, At::Middle);
+    s.outer_door(room, Side::South, 1800, DoorKind::Sliding, At::Middle);
 }
 
 /// Doors of the south rooms are at the north end of the wall they share with the hall, and the
@@ -421,7 +534,7 @@ fn with_bathroom(
         None,
     );
     // The way in touches the hall between the bathroom of the storey and the stair.
-    let (way, bath) = if row == 0 {
+    let (way, bath) = if row == 0 || row == f.rows {
         let y = rect.y1 - WAY_IN;
         ((y, rect.y1), (rect.y0, y))
     } else {
@@ -453,7 +566,7 @@ fn with_bathroom(
 }
 
 /// A house on one storey.
-fn bungalow(brief: &FullBrief, rng: &mut Rng) -> Result<BuildingPlan> {
+fn bungalow(brief: &FullBrief, l: bool, rng: &mut Rng) -> Result<BuildingPlan> {
     let area = mm(brief.gross_area) * 1000;
     let bedrooms = usize::try_from(brief.bedrooms).unwrap_or(2);
     let (south, corridor, north) = match area / 1_000_000 {
@@ -462,7 +575,8 @@ fn bungalow(brief: &FullBrief, rng: &mut Rng) -> Result<BuildingPlan> {
         _ => (4600, 1400, 4000),
     };
     let depth = south + corridor + north;
-    let want = area / depth / 100 * 100;
+    let main = if l { area * 4 / 5 } else { area };
+    let want = main / depth / 100 * 100;
     // A large house on one storey gets more rooms, not only larger ones.
     let mut extra = 0;
     let (south_row, north_row, living, east) = loop {
@@ -488,7 +602,12 @@ fn bungalow(brief: &FullBrief, rng: &mut Rng) -> Result<BuildingPlan> {
         height: mm(brief.storey_height),
         ..StoreyPlan::default()
     };
-    let (hall, kitchen) = day_rooms(brief, &mut s, [living, length], [ya, yb, depth]);
+    let part = if l {
+        ((area - length * depth) / living / 100 * 100).clamp(SOUTH[0], SOUTH[1])
+    } else {
+        0
+    };
+    let (hall, kitchen) = day_rooms(brief, &mut s, [living, length], [ya, yb, depth], part);
     let room = Some(s.room_of(hall));
     let unit = Some(0);
     let mut x = living;
@@ -522,10 +641,13 @@ fn bungalow(brief: &FullBrief, rng: &mut Rng) -> Result<BuildingPlan> {
         elevators: Vec::new(),
         shafts: Vec::new(),
         roof: brief.roof,
+        shape: Shape::Bar,
+        court: None,
         blind: Vec::new(),
         grid_x: vec![GRID, living, length - GRID],
         grid_y: vec![GRID, ya, yb, depth - GRID],
-    };
+    }
+    .with_south(part);
     // The street is to the north or to the south.
     Ok(if rng.flip() {
         plan.mirrored(false)
@@ -540,6 +662,7 @@ fn day_rooms(
     s: &mut StoreyPlan,
     [living, length]: [Mm; 2],
     [ya, yb, depth]: [Mm; 3],
+    south: Mm,
 ) -> (usize, usize) {
     let unit = Some(0);
     let t = |en, tr| brief.text(en, tr);
@@ -553,7 +676,11 @@ fn day_rooms(
     let salon = s.add(
         Rect::new(0, 0, living, yb),
         Use::Living,
-        t("Living room", "Salon"),
+        if south > 0 {
+            t("Dining room", "Yemek odası")
+        } else {
+            t("Living room", "Salon")
+        },
         unit,
         None,
     );
@@ -566,7 +693,11 @@ fn day_rooms(
     );
     s.door(hall, salon, 900, DoorKind::Single, At::Middle);
     s.door(salon, kitchen, 1500, DoorKind::Opening, At::Middle);
-    s.outer_door(salon, Side::South, 1800, DoorKind::Sliding, At::Middle);
+    if south > 0 {
+        south_room(brief, s, living, south, salon);
+    } else {
+        s.outer_door(salon, Side::South, 1800, DoorKind::Sliding, At::Middle);
+    }
     (hall, kitchen)
 }
 
