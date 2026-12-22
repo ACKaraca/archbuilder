@@ -543,7 +543,9 @@ fn toilets(brief: &FullBrief, compact: bool) -> Vec<Bay> {
             Bay::fixed(Use::Wc, t("Accessible WC", "Engelli WC"), 2000),
         ];
     }
-    let width = if compact { 1800 } else { 2600 };
+    // One cabin and basin each serve up to thirty people on a storey.
+    let few = is_staffed(brief) && brief.occupants <= 30 * brief.storeys.max(1);
+    let width = if compact || few { 1800 } else { 2600 };
     let mut bays = vec![
         Bay::fixed(Use::Wc, t("WC women", "WC kadın"), width),
         Bay::fixed(Use::Wc, t("WC men", "WC erkek"), width),
@@ -673,7 +675,8 @@ impl Frame {
         // Three rooms side by side are the least a small building can do with.
         let narrow = if self.at_end { 75 } else { 90 };
         let min = (want * narrow / 100).max(least);
-        Bay::new(use_, name, want, min, want * 14 / 10)
+        let most = if self.at_end { 12 } else { 14 };
+        Bay::new(use_, name, want, min, want * most / 10)
     }
 
     fn depth(&self) -> Mm {

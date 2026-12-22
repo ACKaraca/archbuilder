@@ -47,10 +47,16 @@ impl Slot {
             })
         };
         let wall = |at: Mm| cells().any(|c| across(&c.rect, vertical).0 == at);
+        // Two walls that meet the core side by side would overlap, and leave no closed room.
+        let clear = |at: Mm| {
+            let core = storey.cells.iter().filter(|c| c.unit.is_none());
+            core.map(|c| across(&c.rect, vertical))
+                .all(|(lo, hi)| [lo, hi].iter().all(|l| !(1..300).contains(&(at - l).abs())))
+        };
         (-20..=20)
             .map(|k| ideal + k * 100)
             .chain(cells().map(|c| across(&c.rect, vertical).0))
-            .filter(|at| free(*at) && (at - ideal).abs() <= 2000)
+            .filter(|at| free(*at) && clear(*at) && (at - ideal).abs() <= 2000)
             .min_by_key(|at| (at - ideal).abs() + if wall(*at) { 0 } else { 1000 })
     }
 }

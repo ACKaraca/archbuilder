@@ -365,7 +365,7 @@ const TURKISH: &[(Lex, &str)] = &[
     ),
     (L::Between, "arası|arasına|arasında|arasındaki"),
     (L::Above, "üstüne|üzerine|üstünde|üzerinde"),
-    (L::Like, "gibi|aynısı|aynı|benzer|kopya"),
+    (L::Like, "gibi|aynısı|aynı|benzer|kopya|kopyala"),
     (L::Same, "aynı şeyi|aynı işlemi|aynı değişikliği"),
     (L::More, "daha|biraz daha"),
     (L::With, "ile"),
@@ -597,7 +597,7 @@ const ENGLISH: &[(Lex, &str)] = &[
     (L::It, "it|them|its|that|those|they|their"),
     (L::Between, "between"),
     (L::Above, "above|on top of"),
-    (L::Like, "like|same as|copy of|identical to"),
+    (L::Like, "like|same as|copy of|copy|identical to"),
     (
         L::Same,
         "do the same|do the same thing|same thing|the same thing",

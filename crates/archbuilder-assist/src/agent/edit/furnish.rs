@@ -13,10 +13,10 @@ use serde::Deserialize;
 use serde_json::{Map, Value, json};
 
 use super::layout::{
-    Edge, Layout, P, Region, Side, axis, bounds, depth, dot, inside, length, local, plus, sub,
-    unit, world,
+    Edge, Hosted, Layout, P, Region, Side, axis, bounds, depth, dot, inside, length, local, plus,
+    sub, unit, world,
 };
-use super::uses;
+use super::{openings, uses};
 use crate::agent::Answer;
 use crate::agent::tools::{Toolbox, read, tool};
 use crate::furniture::{self, DOOR};
@@ -265,6 +265,91 @@ fn counted(names: &[String]) -> String {
         _ => format!("{n} × {name}"),
     };
     counts.into_iter().map(one).collect::<Vec<_>>().join(", ")
+}
+
+/// Whether a shape covers the floor that a door, or an opening, needs.
+fn blocks(layout: &Layout, h: &Hosted, shape: &[P]) -> bool {
+    let (Some(wall), true) = (layout.wall(h.wall), h.kind != "window") else {
+        return false;
+    };
+    let u = wall.tangent_at(h.item.distance);
+    let own = |points: &[P]| bounds(&points.iter().map(|p| local(*p, u)).collect::<Vec<_>>());
+    layout
+        .door_floor(h, geom::meters(DOOR))
+        .is_some_and(|floor| overlap(own(&floor), own(shape), SLACK))
+}
+
+/// Up to two places with the back of a piece at a wall of the region `at`, clear of the doors and
+/// of `others`, the nearest to `wanted` first and those under a window last: its insertion point
+/// and its rotation in degrees.
+fn against_walls(
+    snapshot: &Snapshot,
+    layout: &Layout,
+    at: usize,
+    (piece, wanted): (&Component, P),
+    others: &[Vec<P>],
+) -> Vec<(P, f64)> {
+    let region = &layout.regions[at];
+    let straight = Component {
+        origin: [0.0; 2],
+        rotation: 0.0,
+        ..piece.clone()
+    };
+    let (low, high) = bounds(&footprint(snapshot, &straight));
+    let half = (high[0] - low[0]) / 2.0;
+    let mut found: Vec<(bool, f64, P, f64)> = Vec::new();
+    for edge in &region.edges {
+        let (d, out) = (edge.direction(), edge.outward());
+        // Its left to right along the wall, its back outward.
+        let right = [out[1], -out[0]];
+        let turn = right[1].atan2(right[0]);
+        let mut t = half + SLACK;
+        while t + half + SLACK < edge.length() {
+            let back = plus(edge.a, d, t);
+            let middle = plus(back, out, (low[1] - high[1]) / 2.0);
+            let origin = plus(
+                plus(back, right, -f64::midpoint(low[0], high[0])),
+                out,
+                -high[1] - 0.01,
+            )
+            .map(|v| (v * 1000.0).round() / 1000.0);
+            let shape = footprint(
+                snapshot,
+                &Component {
+                    origin,
+                    rotation: turn,
+                    ..piece.clone()
+                },
+            );
+            let own =
+                |points: &[P]| bounds(&points.iter().map(|p| local(*p, right)).collect::<Vec<_>>());
+            let free = shape
+                .iter()
+                .all(|p| inside(&region.polygon, plus(*p, sub(middle, *p), 0.02)))
+                && !layout.hosted.iter().any(|h| blocks(layout, h, &shape))
+                && !others.iter().any(|o| overlap(own(o), own(&shape), SLACK));
+            if free {
+                let window = layout
+                    .along(edge, (t - half, t + half))
+                    .iter()
+                    .any(|h| h.kind == "window");
+                let turn = turn.to_degrees().round();
+                found.push((window, length(sub(middle, wanted)), origin, turn));
+            }
+            t += 0.1;
+        }
+    }
+    found.sort_by(|a, b| a.0.cmp(&b.0).then(a.1.total_cmp(&b.1)));
+    let mut out: Vec<(P, f64)> = Vec::new();
+    for (_, _, p, turn) in found {
+        if out.iter().all(|(q, _)| length(sub(p, *q)) > 1.0) {
+            out.push((p, turn));
+        }
+        if out.len() == 2 {
+            break;
+        }
+    }
+    out
 }
 
 /// What can happen to a piece, by its place in the lists of [`Toolbox::furnished`].
@@ -738,6 +823,79 @@ impl Toolbox<'_> {
         } else {
             Vec::new()
         })
+    }
+
+    /// Why a piece of furniture among `touched`, new or moved since `before`, cannot stay: it is in
+    /// front of a door. With the insertion points that work instead.
+    pub(in crate::agent) fn in_front_of_a_door(
+        &self,
+        before: &Snapshot,
+        touched: &[ObjectId],
+    ) -> Option<(String, Vec<P>)> {
+        let now = self.workspace.snapshot();
+        let piece_in = |s: &Snapshot, id: ObjectId| {
+            let object = spatial::get(s, id)?;
+            Component::of(&object).filter(|c| is_furniture(s, c))
+        };
+        for &id in touched {
+            let Some(piece) = piece_in(&now, id) else {
+                continue;
+            };
+            let shape = footprint(&now, &piece);
+            if piece_in(before, id).is_some_and(|old| footprint(before, &old) == shape) {
+                continue;
+            }
+            let Some(storey) = spatial::get(&now, id).and_then(|o| o.header.owner) else {
+                continue;
+            };
+            let layout = self.layout(storey);
+            let (low, high) = bounds(&shape);
+            let middle = [
+                f64::midpoint(low[0], high[0]),
+                f64::midpoint(low[1], high[1]),
+            ];
+            let Some(at) = layout
+                .regions
+                .iter()
+                .position(|r| inside(&r.polygon, middle))
+            else {
+                continue;
+            };
+            let door = layout.hosted.iter().find(|h| {
+                openings::site(&layout, h).rooms.contains(&at) && blocks(&layout, h, &shape)
+            });
+            let Some(door) = door else { continue };
+            let names = families(&now, self.turkish());
+            let why = format!(
+                "{} would stand in front of the door {} in {}",
+                names.get(&piece.family_type).cloned().unwrap_or_default(),
+                door.name,
+                layout.regions[at].label()
+            );
+            let others: Vec<Vec<P>> = spatial::children(&now, types::COMPONENT, storey)
+                .iter()
+                .filter(|o| o.id != id)
+                .filter_map(|o| Component::of(o))
+                .filter(|c| is_furniture(&now, c))
+                .map(|c| footprint(&now, &c))
+                .collect();
+            let places = against_walls(&now, &layout, at, (&piece, middle), &others);
+            if places.is_empty() {
+                return Some((
+                    format!("{why}; no wall there has space for it clear of the doors"),
+                    Vec::new(),
+                ));
+            }
+            let list: Vec<String> = places
+                .iter()
+                .map(|(p, turn)| format!("point [{}, {}] with rotation \"{turn} deg\"", p[0], p[1]))
+                .collect();
+            return Some((
+                format!("{why}. What works there: {}", list.join("; ")),
+                places.into_iter().map(|p| p.0).collect(),
+            ));
+        }
+        None
     }
 
     /// Furnishes a room by `use_`, or by its name.

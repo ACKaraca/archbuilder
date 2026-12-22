@@ -10,6 +10,7 @@ use arc_base::{Cancel, ObjectId, Result};
 use arc_command::{Invocation, Invoker, Permission, Registry, Session, Surface};
 use arc_doc::graph::Evaluators;
 use arc_doc::{Document, DocumentConfig, Snapshot, compare};
+use archbuilder_assist::Brief;
 use archbuilder_assist::agent::design::from_brief;
 use archbuilder_assist::agent::log::{Decision, Entry};
 use archbuilder_assist::agent::offline::edit_without_model;
@@ -604,10 +605,16 @@ fn a_run_ends_at_its_budget_and_keeps_what_is_ready() {
         budget(2, 80),
     );
     assert_eq!(outcome.stopped, Some(Stopped::Turns));
+    assert!(outcome.answer.contains("Nothing was changed"));
     let mut replies = annex();
     replies.push(look());
     let (outcome, answers) = house.ask_within(replies, Reach::default(), budget(24, 3));
     assert_eq!(outcome.stopped, Some(Stopped::ToolCalls));
+    assert!(
+        outcome.answer.contains("other steps: 2"),
+        "{}",
+        outcome.answer
+    );
     assert_eq!(outcome.proposal.unwrap().items.len(), 2);
     assert!(
         answers[4]["error"]
@@ -984,4 +991,45 @@ fn an_applied_proposal_is_taken_back_when_nothing_else_was_done() {
     house.document.undo().wait().unwrap();
     talk.say("undo", vec![undo(2), finish("")], || {}).unwrap();
     assert_eq!(content(&house.snapshot()), first);
+}
+
+#[test]
+fn a_design_is_made_again_with_another_number() {
+    let house = House::empty();
+    let mut talk = Talk {
+        house: &house,
+        conversation: Conversation::default(),
+        seed: 0,
+    };
+    let brief: Brief = serde_json::from_value(json!({
+        "building_type": "apartment", "storeys": 3, "units": 4, "shop_count": 1, "parts": [],
+        "furnished": false, "language": "tr",
+    }))
+    .unwrap();
+    let snapshot = house.snapshot();
+    let cancel = Cancel::new();
+    let made = from_brief(&house.registry, &snapshot, &brief, "tr", 9, &cancel, None).unwrap();
+    talk.conversation.designed(&made);
+    let proposal = made.proposal.unwrap();
+    let step = house.apply(&proposal, None).unwrap().undo;
+    talk.conversation
+        .applied(&proposal, step.as_ref(), "applied");
+
+    // The applied one makes room for the new one.
+    let done = talk.say("iki dükkan yapabilir misin?", Vec::new(), || {});
+    let done = done.unwrap();
+    talk.conversation.designed(&done);
+    assert_eq!(done.undone.as_ref().unwrap().steps, 1, "{}", done.answer);
+    let design = done.design.unwrap();
+    assert_eq!((design.brief.shop_count, design.brief.units), (2, 4));
+    assert!(!design.beside);
+
+    // What the person changed since is not lost.
+    house.run("archbuilder.storey.add", json!({ "name": "Mine" }));
+    let mine = content(&house.snapshot());
+    let said = talk
+        .say("4 yerine 6 daire olsun", Vec::new(), || {})
+        .unwrap();
+    assert!(said.answer.contains("Kat ekle"), "{}", said.answer);
+    assert_eq!(content(&house.snapshot()), mine);
 }

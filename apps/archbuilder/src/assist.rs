@@ -753,6 +753,9 @@ impl Talk {
                         }
                         None => {}
                     }
+                    if let Ok(outcome) = &*done {
+                        self.conversation.designed(outcome);
+                    }
                     let steps = std::mem::take(&mut job.steps);
                     self.job = None;
                     let problems = counted(problems.iter().map(|e| error_text(e, localize)));
@@ -1032,7 +1035,8 @@ impl AssistPanel {
         };
         let built = !spatial::objects(&snapshot, types::WALL).is_empty();
         let to = route(&text, cx.language, built, config.is_some());
-        if to == Route::Design {
+        let again = self.talk(tab).conversation.design_again(&text).is_some();
+        if to == Route::Design && !again {
             let reading = read(&text, cx.language);
             let brief = reading.brief.clone();
             self.start_design(tab, cx, text, reading, brief);
@@ -1052,6 +1056,7 @@ impl AssistPanel {
         let log = settings::log(cx.app);
         let language = cx.language.to_owned();
         let talk = self.talk(tab);
+        talk.hidden &= !again;
         talk.push(Line::new(Who::Person, text.clone()));
         talk.conversation.look_at(document);
         talk.job = Some(if let (Route::Model, Some(config)) = (to, config) {

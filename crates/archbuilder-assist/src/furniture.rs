@@ -150,16 +150,16 @@ impl Group {
         }
     }
 
-    /// The desk of a reception with a seat behind it.
-    fn reception() -> Self {
+    /// The desk of a reception with a seat behind it, and `front` before it.
+    fn reception(front: Mm) -> Self {
         Self {
             width: 1800,
-            depth: 1600,
-            front: 900,
+            depth: 1400,
+            front,
             tall: false,
             pieces: vec![
                 ("reception_desk", [0, 0], false),
-                ("office_chair", [600, 900], false),
+                ("office_chair", [600, 800], false),
             ],
         }
     }
@@ -499,13 +499,45 @@ impl Room {
 
     /// A desk for who comes in, and seats to wait on.
     fn reception(&mut self, inner: &[Side]) {
-        self.facing_entrance(&Group::reception(), inner);
+        self.facing_entrance(&Group::reception(1000), inner);
+        if self.pieces.is_empty() {
+            self.facing_entrance(&Group::reception(700), &SIDES);
+        }
         let seats = [
             Group::sofa(),
             Group::row(&["chair", "chair", "chair"], 100, 600),
             Group::row(&["chair", "chair"], 100, 500),
         ];
         self.first(&seats, inner, false);
+    }
+
+    /// Desks that face each other, up to three side by side: as many as the room takes.
+    fn workplaces(&mut self) {
+        let before = self.pieces.len();
+        let mut best = Vec::new();
+        for n in 1..=3 {
+            let pairs = (0..n).flat_map(|i| {
+                let x = 1400 * i;
+                [
+                    ("desk", [x, 500], false),
+                    ("office_chair", [x + 400, 0], true),
+                    ("desk", [x, 1200], true),
+                    ("office_chair", [x + 400, 1800], false),
+                ]
+            });
+            let group = Group {
+                width: 1400 * n,
+                depth: 2400,
+                pieces: pairs.collect(),
+                ..Group::desk()
+            };
+            self.grid(&group, [600, 1000], 24 / n);
+            let placed = self.pieces.split_off(before);
+            if placed.len() > best.len() {
+                best = placed;
+            }
+        }
+        self.pieces.extend(best);
     }
 
     /// Fills the room with rows of a group, with `aisle` between and around them.
@@ -713,6 +745,13 @@ pub fn of_room(rect: Rect, outer: BTreeSet<Side>, free: Vec<Rect>, use_: Use) ->
     room.pieces
 }
 
+/// Whether rooms of a use get furniture at all.
+#[must_use]
+pub fn has_furniture(use_: Use) -> bool {
+    let usual = Rect::new(0, 0, 6500, 5500);
+    !of_room(usual, BTreeSet::new(), Vec::new(), use_).is_empty()
+}
+
 fn room(storey: &StoreyPlan, cell: &Cell, doors: &[Rect]) -> Room {
     let rect = clear_rect(storey, cell);
     let mut outer = BTreeSet::new();
@@ -881,6 +920,10 @@ fn furnish(room: &mut Room, use_: Use, shared: bool) {
                 }
             }
             if area >= 24 {
+                // A way stays free around the chairs at the table.
+                let tables = room.pieces.iter().filter(|p| p.family == "dining_table");
+                let around = tables.filter_map(|p| p.rect.inset(-1000));
+                room.free.extend(around.collect::<Vec<_>>());
                 room.wall(&row(&["armchair"], 0, 300), &all, false);
             }
         }
@@ -934,14 +977,7 @@ fn furnish(room: &mut Room, use_: Use, shared: bool) {
         }
         Use::Office | Use::OpenOffice | Use::Laboratory => {
             room.wall(&shelf, &inner, false);
-            let mut pair = Group::desk();
-            // Two desks face each other.
-            pair.pieces.extend([
-                ("desk", [0, 1200], true),
-                ("office_chair", [400, 1800], false),
-            ]);
-            pair.depth = 2400;
-            room.grid(&pair, [600, 1000], 24);
+            room.workplaces();
         }
         Use::Classroom => {
             let mut bench = Group::desk();
@@ -1141,6 +1177,7 @@ fn desks(room: &mut Room, all: &[Side], inner: &[Side], consulting: bool) {
     if consulting {
         room.wall(&row(&["bed_single"], 0, 500), inner, false);
         room.wall(&row(&["washbasin"], 0, 500), inner, false);
+        room.wall(&row(&["base_cabinet"], 0, 500), inner, false);
     } else {
         room.wall(&row(&["bookshelf", "bookshelf"], 0, 600).tall(), all, false);
     }

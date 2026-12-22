@@ -147,7 +147,8 @@ impl Toolbox<'_> {
             let far = more / run.length();
             let reason = if facade && (0.0..=FAR).contains(&far) {
                 format!(
-                    "{}: a facade; `extend_building` with side {} and distance {} would give it",
+                    "{}: a facade; only if the person wants a larger building, `extend_building` \
+                     with side {} and distance {} would give it",
                     there.name(),
                     there.name(),
                     round(far)
@@ -330,6 +331,7 @@ impl Toolbox<'_> {
             rules: rules.as_ref(),
             obstacles: &obstacles,
             across_dwellings: self.across_dwellings,
+            kept: &self.keep,
         };
         let mut out = Vec::new();
         for run in runs(&layout.regions[at]) {
@@ -496,6 +498,8 @@ struct Field<'a> {
     obstacles: &'a [Obstacle],
     /// Whether the walls between dwellings may move.
     across_dwellings: bool,
+    /// The rooms that give nothing.
+    kept: &'a [ObjectId],
 }
 
 impl Field<'_> {
@@ -620,6 +624,13 @@ impl Field<'_> {
                 };
                 let j = if self.out { next } else { self.at };
                 let region = &layout.regions[j];
+                if region
+                    .room
+                    .as_ref()
+                    .is_some_and(|r| self.kept.contains(&r.id))
+                {
+                    return (0.0, format!("{} keeps its size", region.label()));
+                }
                 let (keep, most) = self.keeps(j);
                 let base = if self.out { wall.thickness } else { 0.0 };
                 let mut t = a.span.0 + 0.02;

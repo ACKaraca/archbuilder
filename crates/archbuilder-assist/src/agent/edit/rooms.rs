@@ -6,6 +6,7 @@ use schemars::JsonSchema;
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
 
+use super::furnish::Contents;
 use super::layout::{Across, Edge, Layout, P, Side, dot, extents, inside, length, plus, sub};
 use super::slide::{Run, runs};
 use super::{id_of, round, uses};
@@ -20,6 +21,10 @@ use crate::provider::Tool;
 const JAMB: f64 = 0.15;
 /// The price of a side that is a facade.
 const FACADE: f64 = 100.0;
+/// The part of its area a room gets when it is to be larger and nobody says how much.
+const LITTLE: f64 = 0.15;
+/// The part of its area no other room gives for that.
+const MUCH: f64 = 0.25;
 /// The width of a door when none is given.
 const DOOR_WIDTH: f64 = 0.9;
 
@@ -53,6 +58,10 @@ struct ResizeRoom {
     /// several dwellings. Only when the person asks for that: the neighbors lose or get the area.
     #[serde(default, rename = "from_neighbor_dwelling")]
     _across: bool,
+    /// Rooms that must keep their size, by number, name or identifier; a name means every room
+    /// of that name on the storey. The space then comes from others.
+    #[serde(default, rename = "keep")]
+    _keep: Vec<String>,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -109,12 +118,15 @@ struct ChangeRoom {
     /// The storey, when the room is not the only one of that name.
     #[serde(default)]
     storey: Option<String>,
-    /// The new use. The room gets its usual name and other furniture.
+    /// The new use. The room gets its usual name, when none is given, and other furniture.
     #[serde(default, rename = "use")]
     use_: Option<Use>,
-    /// The new name.
+    /// The new name. One that tells another use brings the furniture of that use.
     #[serde(default)]
     name: Option<String>,
+    /// Whether the furniture stays as it is. Only when the person asks for that.
+    #[serde(default)]
+    keep_furniture: bool,
     /// The new number; it stays when absent.
     #[serde(default)]
     number: Option<String>,
@@ -159,8 +171,11 @@ pub(super) fn tools() -> Vec<Tool> {
             "resize_room",
             "Makes a room larger or smaller by moving one of its inner walls: to an area, by an \
              area, to a width or a depth, or by a distance on a side. The rooms behind that wall \
-             give or take the space; walls, doors and furniture follow. Give exactly one of area, \
-             add_area, width, depth and distance (with side).",
+             give or take the space; walls, doors and furniture follow, and the answer names the \
+             rooms that gave space first. Rooms the person does not want smaller go in `keep`. \
+             Give at most one of area, add_area, width, depth and distance (with side). When the \
+             person gives no figure (\"a little larger\", \"roomier\") give none: the room gets \
+             about 15 % more, inside the building.",
         ),
         tool::<SplitRoom>(
             "split_room",
@@ -173,7 +188,9 @@ pub(super) fn tools() -> Vec<Tool> {
         ),
         tool::<ChangeRoom>(
             "change_room",
-            "Gives a room another use, name or number. With another use its furniture is replaced.",
+            "Gives a room another use, name or number. With another use, given or told by the new \
+             name, it is furnished again. A room for treatment, dressings or vaccination has the \
+             use `consulting` and its own name.",
         ),
         tool::<ConnectRooms>(
             "connect_rooms",
@@ -209,7 +226,7 @@ impl Toolbox<'_> {
     pub(super) fn resize_room(&mut self, input: &Value) -> Answer {
         let ask: ResizeRoom = read(input)?;
         let given = [ask.area, ask.add_area, ask.width, ask.depth, ask.distance];
-        if given.iter().flatten().count() != 1 {
+        if given.iter().flatten().count() > 1 {
             return Err("give one of area, add_area, width, depth and distance".to_owned());
         }
         if ask.distance.is_some() && ask.side.is_none() {
@@ -222,6 +239,31 @@ impl Toolbox<'_> {
             let at = layout.of_room(id)?;
             let region = &layout.regions[at];
             let size = region.size();
+            // Without a figure a room gets a little more, or what of it fits.
+            if given.iter().all(Option::is_none) {
+                let mut found = Err(String::new());
+                for part in [LITTLE, LITTLE * 0.66, LITTLE * 0.33] {
+                    let more = region.area * part;
+                    found = t.a_little(&layout, id, more, ask.side, &before);
+                    if found.is_ok() {
+                        break;
+                    }
+                }
+                // Then with parts of walls, which give a room with a recess.
+                for part in [LITTLE, LITTLE * 0.33] {
+                    if found.is_ok() {
+                        break;
+                    }
+                    let more = region.area * part;
+                    found = t.attempt(|t| {
+                        let (done, mut notes) = t.give_area(storey, id, more, ask.side)?;
+                        notes.extend(t.refit(storey, &before)?);
+                        t.little_lost(&layout)?;
+                        t.gave(&layout, Some(id), &done.join("; "), notes)
+                    });
+                }
+                return found;
+            }
             if let Some(more) = ask.add_area.or(ask.area.map(|a| a - region.area)) {
                 if region.area + more < 0.5 {
                     return Err("nothing would be left of the room".to_owned());
@@ -231,12 +273,7 @@ impl Toolbox<'_> {
                 }
                 let (done, mut notes) = t.give_area(storey, id, more, ask.side)?;
                 notes.extend(t.refit(storey, &before)?);
-                let mut answer = Map::new();
-                answer.insert("done".into(), json!(done.join("; ")));
-                if !notes.is_empty() {
-                    answer.insert("also".into(), json!(notes));
-                }
-                return Ok(answer);
+                return t.gave(&layout, Some(id), &done.join("; "), notes);
             }
             let by = match (ask.width, ask.depth) {
                 (Some(w), _) => w - size[0],
@@ -281,21 +318,14 @@ impl Toolbox<'_> {
                 match done {
                     Ok(mut notes) => {
                         notes.extend(narrow);
-                        let mut answer = Map::new();
-                        answer.insert(
-                            "done".into(),
-                            json!(format!(
-                                "the {} wall of {} moved {} m {}",
-                                run.side().name(),
-                                region.label(),
-                                round(by.abs()),
-                                if by > 0.0 { "outward" } else { "inward" }
-                            )),
+                        let done = format!(
+                            "the {} wall of {} moved {} m {}",
+                            run.side().name(),
+                            region.label(),
+                            round(by.abs()),
+                            if by > 0.0 { "outward" } else { "inward" }
                         );
-                        if !notes.is_empty() {
-                            answer.insert("also".into(), json!(notes));
-                        }
-                        return Ok(answer);
+                        return t.gave(&layout, Some(id), &done, notes);
                     }
                     Err(reason) => {
                         reasons.push(format!("{}: {reason}", run.side().name()));
@@ -332,6 +362,97 @@ impl Toolbox<'_> {
                 most.unwrap_or_default()
             ))
         })
+    }
+
+    /// Gives a room about `more` square meters with one whole inner wall, so that nothing gets a
+    /// recess and no neighbor loses much.
+    fn a_little(
+        &mut self,
+        layout: &Layout,
+        id: ObjectId,
+        more: f64,
+        side: Option<Side>,
+        before: &Contents,
+    ) -> Result<Map<String, Value>, String> {
+        let at = layout.of_room(id)?;
+        let region = &layout.regions[at];
+        let mut ways: Vec<(f64, f64, Run)> = runs(region)
+            .into_iter()
+            .filter(|r| side.is_none_or(|s| s == r.side()))
+            .map(|r| (more / r.length(), r))
+            .filter(|(by, r)| self.narrow_way(layout, at, r, *by).is_none())
+            .map(|(by, r)| (self.price(layout, at, &r, by), by, r))
+            .filter(|(price, ..)| *price < FACADE)
+            .collect();
+        ways.sort_by(|a, b| a.0.total_cmp(&b.0));
+        let mut found = Err("no wall can move that far".to_owned());
+        for (_, by, run) in &ways {
+            found = self.attempt(|t| {
+                let mut notes = t.slide_side(layout, at, run, *by)?;
+                notes.extend(t.refit(layout.storey, before)?);
+                t.little_lost(layout)?;
+                let done = format!(
+                    "the {} wall of {} moved {} m {}",
+                    run.side().name(),
+                    region.label(),
+                    round(*by),
+                    "outward"
+                );
+                t.gave(layout, Some(id), &done, notes)
+            });
+            if found.is_ok() {
+                break;
+            }
+        }
+        found
+    }
+
+    /// Refuses when a room lost a good part of what it was.
+    fn little_lost(&self, old: &Layout) -> Result<(), String> {
+        let now = self.layout(old.storey);
+        for was in &old.regions {
+            let Some(room) = &was.room else { continue };
+            let left = now.of_room(room.id).map_or(0.0, |k| now.regions[k].area);
+            if left < was.area * (1.0 - MUCH) {
+                return Err(format!("{} would lose too much", was.label()));
+            }
+        }
+        Ok(())
+    }
+
+    /// The answer of a move: the rooms that gave space, without the one it was about, before what
+    /// was `done`.
+    pub(super) fn gave(
+        &self,
+        old: &Layout,
+        about: Option<ObjectId>,
+        done: &str,
+        notes: Vec<String>,
+    ) -> Result<Map<String, Value>, String> {
+        let now = self.layout(old.storey);
+        let mut parts: Vec<String> = Vec::new();
+        for was in &old.regions {
+            let Some(room) = was.room.as_ref().filter(|r| Some(r.id) != about) else {
+                continue;
+            };
+            let left = now.of_room(room.id).map_or(0.0, |at| now.regions[at].area);
+            if was.area - left > 0.05 {
+                if self.keep.contains(&room.id) {
+                    return Err(format!("{} keeps its size", was.label()));
+                }
+                parts.push(format!(
+                    "{} gave {} m²",
+                    was.label(),
+                    round(was.area - left)
+                ));
+            }
+        }
+        parts.push(done.to_owned());
+        let mut answer = Map::from_iter([("done".to_owned(), json!(parts.join("; ")))]);
+        if !notes.is_empty() {
+            answer.insert("also".into(), json!(notes));
+        }
+        Ok(answer)
     }
 
     /// Why a corridor or a hall behind a side would become too narrow when the side moves.
@@ -669,6 +790,7 @@ impl Toolbox<'_> {
         let (id, storey) = self.room(&ask.room, ask.storey.as_deref())?;
         self.edit(|t| {
             let old = t.name_of(id);
+            let was = uses::of_name(&old);
             let name = ask
                 .name
                 .clone()
@@ -686,9 +808,18 @@ impl Toolbox<'_> {
             );
             let furnished =
                 !spatial::children(&t.workspace.snapshot(), types::COMPONENT, storey).is_empty();
-            if ask.use_.is_some()
+            let use_ = ask
+                .use_
+                .or_else(|| ask.name.as_deref().and_then(uses::of_name));
+            let other = ask.use_.is_some() || ask.name.is_some() && use_ != was;
+            let bare = use_.is_some_and(|u| !crate::furniture::has_furniture(u));
+            if other && bare && !ask.keep_furniture {
+                let (layout, before) = (t.layout(storey), t.contents(storey));
+                t.empty(&layout.regions[layout.of_room(id)?], &before)?;
+            } else if other
                 && furnished
-                && let Err(reason) = t.attempt(|t| t.furnish_room(storey, id, ask.use_))
+                && !ask.keep_furniture
+                && let Err(reason) = t.attempt(|t| t.furnish_room(storey, id, use_))
             {
                 let note = format!("the furniture stays: {reason}");
                 answer.insert("also".into(), json!([note]));
