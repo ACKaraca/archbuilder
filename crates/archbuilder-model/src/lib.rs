@@ -129,6 +129,7 @@ pub mod structural;
 pub mod sun;
 pub mod terrain;
 mod tidy;
+pub mod time;
 pub mod topo;
 pub mod transform;
 pub mod types;

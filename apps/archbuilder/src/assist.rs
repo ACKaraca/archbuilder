@@ -24,7 +24,7 @@ use arc_ui::quantity::error_text;
 use archbuilder_assist::Brief;
 use archbuilder_assist::agent::design::from_brief;
 use archbuilder_assist::agent::log::Entry;
-use archbuilder_assist::agent::sentence::brief_from_text;
+use archbuilder_assist::agent::sentence::{Reading, read};
 use archbuilder_assist::agent::{
     Agent, Budget, Conversation, Event, Outcome, Reach, Stopped, Task,
 };
@@ -88,6 +88,9 @@ const ONLY_SELECTION: Message = Message {
 const WORKING: Message = Message {
     message_id: "ab-assist-working",
 };
+const FINISHING: Message = Message {
+    message_id: "ab-assist-finishing",
+};
 const STEPS: Message = Message {
     message_id: "ab-assist-steps",
 };
@@ -114,6 +117,21 @@ const APPLIED: Message = Message {
 };
 const DISCARDED: Message = Message {
     message_id: "ab-assist-discarded",
+};
+const UNDERSTOOD: Message = Message {
+    message_id: "ab-assist-understood",
+};
+const NOT_UNDERSTOOD: Message = Message {
+    message_id: "ab-assist-not-understood",
+};
+const USUAL_HOUSE: Message = Message {
+    message_id: "ab-assist-usual-house",
+};
+const SHOW_DESIGN: Message = Message {
+    message_id: "ab-assist-show-design",
+};
+const DESIGN_WINDOW: Message = Message {
+    message_id: "ab-assist-proposal",
 };
 const LOG_FAILED: Message = Message {
     message_id: "ab-assist-log-failed",
@@ -173,6 +191,38 @@ impl Job {
     }
 }
 
+impl Job {
+    /// What runs, how far it is, and the button that stops it.
+    fn show(&self, ui: &mut Ui, localize: &dyn Localize) {
+        ui.horizontal_wrapped(|ui| {
+            ui.spinner();
+            ui.label(match self.progress {
+                // The changes are made: the document takes them in and the building is checked.
+                Some((done, all)) if done >= all => say(localize, &FINISHING, &[]),
+                Some((done, all)) => say(
+                    localize,
+                    &STEPS,
+                    &[("done", count(done)), ("all", count(all))],
+                ),
+                None => say(localize, &WORKING, &[]),
+            });
+            if self.tokens > 0 {
+                let tokens = i64::try_from(self.tokens).unwrap_or(i64::MAX);
+                ui.weak(say(localize, &TOKENS, &[("count", Value::from(tokens))]));
+            }
+            if let Some(tool) = &self.tool {
+                ui.weak(tool.replace('_', " "));
+            }
+            if ui.button(say(localize, &STOP, &[])).clicked() {
+                self.cancel.cancel();
+            }
+        });
+        // shortcut: draws every frame while a job runs, because the event loop has no timed
+        // repaint; when it gets one, ask for ten frames a second.
+        ui.ctx().request_repaint();
+    }
+}
+
 /// Who said a line of the conversation.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Who {
@@ -191,6 +241,8 @@ struct Talk {
     review: Option<Review>,
     /// The layouts to choose from.
     options: Option<Options>,
+    /// Whether the window of a designed building was closed without a decision.
+    hidden: bool,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -389,6 +441,7 @@ impl Talk {
                     Some(_) => self.lines.push((Who::Note, say(localize, &EARLY, &[]))),
                 }
                 self.review = Review::of(outcome);
+                self.hidden = false;
             }
             Err(error) => {
                 let text = if error.category() == arc_base::Category::Cancelled {
@@ -487,6 +540,8 @@ impl AssistPanel {
                 .desired_rows(3)
                 .desired_width(f32::INFINITY),
         );
+        let reading = read(&self.sentence, cx.language);
+        self.understood(ui, cx, &reading);
         let busy = self.talk(tab).job.is_some();
         let connected = matches!(settings::provider(cx.app), Ok(Some(_)));
         ui.horizontal_wrapped(|ui| {
@@ -494,7 +549,7 @@ impl AssistPanel {
             if ui.add_enabled(!busy, button).clicked()
                 && let Ok(document) = cx.app.tab(tab).map(|t| t.document())
             {
-                let brief = self.form.over(brief_from_text(&self.sentence, cx.language));
+                let brief = self.form.over(reading.brief);
                 let seed = self.seed(cx);
                 let brief = Brief {
                     seed: brief.seed.or(Some(seed % 1_000_000)),
@@ -505,6 +560,7 @@ impl AssistPanel {
                 let found = Options::of(brief);
                 let talk = self.talk(tab);
                 talk.review = None;
+                talk.hidden = false;
                 match found {
                     Ok(options) => {
                         let brief = options.brief();
@@ -535,8 +591,78 @@ impl AssistPanel {
         });
         // Below the buttons: the panel can be low, and one click without input is enough.
         self.form.show(ui, localize);
-        let options = self.talk(tab).options.as_mut();
-        let other = options.and_then(|o| o.show(ui, localize, cx.colors, !busy));
+    }
+
+    /// Which words of the sentence are in the design, and which are not.
+    fn understood(&self, ui: &mut Ui, cx: &PanelContext<'_>, reading: &Reading) {
+        let list = |words: &[String]| [("words", Value::from(words.join(" · ")))];
+        if !reading.understood.is_empty() {
+            let line = say(cx.localize, &UNDERSTOOD, &list(&reading.understood));
+            ui.colored_label(cx.colors.info, line);
+        }
+        if !reading.ignored.is_empty() {
+            let line = say(cx.localize, &NOT_UNDERSTOOD, &list(&reading.ignored));
+            ui.colored_label(cx.colors.warning, line);
+            if reading.understood.is_empty() && self.form.is_open() {
+                ui.colored_label(cx.colors.warning, say(cx.localize, &USUAL_HOUSE, &[]));
+            }
+        }
+    }
+
+    /// A designed building in a window over the drawing: the layouts and the decision at the
+    /// left, a storey of the chosen one as large as there is room for it.
+    fn window(&mut self, ui: &Ui, cx: &mut PanelContext<'_>, tab: TabId) {
+        let localize = cx.localize;
+        let talk = self.talk(tab);
+        let designed = talk.review.as_ref().is_some_and(Review::is_design);
+        if talk.hidden || (!designed && talk.options.is_none()) {
+            return;
+        }
+        let screen = ui.ctx().content_rect();
+        let size = screen.size() * egui::vec2(0.72, 0.72);
+        let mut open = true;
+        let mut verdict = None;
+        let mut other = None;
+        egui::Window::new(say(localize, &DESIGN_WINDOW, &[]))
+            .id(egui::Id::unique("archbuilder-assist-design"))
+            .open(&mut open)
+            .collapsible(false)
+            .default_size(size)
+            .min_size([480.0, 320.0])
+            .default_pos(screen.center() - size / 2.0)
+            .show(ui.ctx(), |ui| {
+                let busy = talk.job.is_some();
+                egui::Panel::left("archbuilder-assist-choices")
+                    .default_size(300.0)
+                    .show(ui, |ui| {
+                        ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
+                            if let Some(job) = &talk.job {
+                                job.show(ui, localize);
+                            }
+                            if let Some(review) = &mut talk.review {
+                                verdict = review.choices(ui, cx, tab);
+                                ui.separator();
+                            }
+                            if let Some(options) = &mut talk.options {
+                                other = options.show(ui, localize, cx.colors, !busy);
+                            }
+                        });
+                    });
+                egui::CentralPanel::default().show(ui, |ui| {
+                    if let Some(review) = &mut talk.review {
+                        review.drawing(ui, cx);
+                    } else if let Some(plan) = talk.options.as_ref().and_then(Options::plan) {
+                        let tall = ui.available_height();
+                        form::sketch(ui, plan, true, cx.colors, tall);
+                    }
+                });
+            });
+        if !open {
+            talk.hidden = true;
+        }
+        if let Some(verdict) = verdict {
+            talk.settle(&verdict, cx);
+        }
         if let Some(brief) = other
             && let Ok(document) = cx.app.tab(tab).map(|t| t.document())
         {
@@ -590,31 +716,15 @@ impl AssistPanel {
     fn progress_and_result(&mut self, ui: &mut Ui, cx: &mut PanelContext<'_>, tab: TabId) {
         let localize = cx.localize;
         let talk = self.talk(tab);
+        let designed = talk.review.as_ref().is_some_and(Review::is_design);
+        if designed || talk.options.is_some() {
+            if talk.hidden && ui.button(say(localize, &SHOW_DESIGN, &[])).clicked() {
+                talk.hidden = false;
+            }
+            return;
+        }
         if let Some(job) = &talk.job {
-            ui.horizontal_wrapped(|ui| {
-                ui.spinner();
-                ui.label(match job.progress {
-                    Some((done, all)) => say(
-                        localize,
-                        &STEPS,
-                        &[("done", count(done)), ("all", count(all))],
-                    ),
-                    None => say(localize, &WORKING, &[]),
-                });
-                if job.tokens > 0 {
-                    let tokens = i64::try_from(job.tokens).unwrap_or(i64::MAX);
-                    ui.weak(say(localize, &TOKENS, &[("count", Value::from(tokens))]));
-                }
-                if let Some(tool) = &job.tool {
-                    ui.weak(tool.replace('_', " "));
-                }
-                if ui.button(say(localize, &STOP, &[])).clicked() {
-                    job.cancel.cancel();
-                }
-            });
-            // shortcut: draws every frame while a job runs, because the event loop has no timed
-            // repaint; when it gets one, ask for ten frames a second.
-            ui.ctx().request_repaint();
+            job.show(ui, localize);
         }
         if let Some(review) = &mut talk.review {
             if let Some(decision) = review.show(ui, cx, tab) {
@@ -657,6 +767,9 @@ impl Panel for AssistPanel {
             if let Some(verdict) = review.and_then(|r| r.advance(ui, cx, *tab)) {
                 talk.settle(&verdict, cx);
             }
+        }
+        if let Some(tab) = cx.tab {
+            self.window(ui, cx, tab);
         }
         ui.horizontal_wrapped(|ui| {
             for (page, name) in [

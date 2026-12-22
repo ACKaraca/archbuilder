@@ -319,14 +319,23 @@ pub(crate) fn marker_items(
     notes: &mut Vec<Note>,
 ) -> Result<Vec<Item>> {
     let mut items = Vec::new();
-    for (source, at, label) in sheet::marker_labels(snapshot, view) {
-        let p = to_sheet.transform_point(&Point2::new(at[0], at[1]));
+    for label in sheet::marker_labels(snapshot, view) {
+        let p = to_sheet.transform_point(&Point2::new(label.at[0], label.at[1]));
+        let [dx, dy] = label.away;
+        let align = if dx > 0.5 {
+            HAlign::Left
+        } else if dx < -0.5 {
+            HAlign::Right
+        } else {
+            HAlign::Center
+        };
         items.extend(text_block(
             fonts,
-            source,
-            &label,
+            label.view,
+            &label.text,
             2.5,
-            (shift(p.x + 2.0, p.y + 2.0), HAlign::Left, VAlign::Baseline),
+            // Clear of the circle or the arrow of the mark.
+            (shift(p.x + 6.0 * dx, p.y + 6.0 * dy), align, VAlign::Middle),
             ink(0.0, 0.1),
             notes,
         )?);

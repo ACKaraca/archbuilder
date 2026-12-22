@@ -23,6 +23,8 @@ use crate::{datum, spatial};
 
 /// How far a level line reaches past the sides of the drawing, in millimeters on paper.
 const OVERHANG: f64 = 6.0;
+/// How far the end of a view line may move the marks of the levels from the drawing.
+const FAR: f64 = 12.0;
 /// The size of the head triangle and the text height, in millimeters on paper.
 const TRIANGLE: f64 = 3.0;
 const TEXT: f64 = 2.5;
@@ -185,7 +187,14 @@ pub fn datums(
         return out;
     }
     let m = settings.scale / 1000.0;
-    let (x0, x1) = drawn.map_or((0.0, width), |(lo, hi)| (lo[0].min(0.0), hi[0].max(width)));
+    let (x0, x1) = drawn.map_or((0.0, width), |(lo, hi)| {
+        // Across the view, and never far from what it shows.
+        let far = FAR * m;
+        (
+            lo[0].min(0.0).max(lo[0] - far),
+            hi[0].max(width).min(hi[0] + far),
+        )
+    });
     let (tri, height) = (TRIANGLE * m, TEXT * m);
     let (start, end) = (x0 - OVERHANG * m, x1 + OVERHANG * m);
     let levels: Vec<_> = building
@@ -194,7 +203,8 @@ pub fn datums(
         .into_iter()
         .take(MAX_DATUMS)
         .collect();
-    let mut top = f64::NEG_INFINITY;
+    // The bubbles stand above the roof.
+    let mut top = drawn.map_or(f64::NEG_INFINITY, |(_, hi)| hi[1]);
     for l in &levels {
         let z = types::meters(&l.values, level::ELEVATION).unwrap_or(0.0);
         top = top.max(z);

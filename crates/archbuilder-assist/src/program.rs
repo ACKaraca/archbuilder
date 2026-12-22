@@ -3,7 +3,7 @@
 //! the stairs, the elevators and the toilets are in the north row at the same place on every
 //! storey, and the entrance hall is in the middle of the south row.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use arc_base::{Error, Result};
 
@@ -13,7 +13,7 @@ use crate::core::Core;
 use crate::error::codes;
 use crate::geom::{Mm, Rect, Rng, Side, mm, round_up, square_meters};
 use crate::names;
-use crate::plan::{BuildingPlan, DoorKind, StoreyPlan, Use};
+use crate::plan::{BuildingPlan, DoorKind, Plan, StoreyPlan, Use};
 use crate::rules::Rules;
 use crate::spine::{Bay, fill};
 use crate::walls::{At, EXTERIOR, PARTY};
@@ -34,8 +34,6 @@ enum Count {
     Fixed(usize),
     /// So many that they take this share of the rooms' area.
     Share(f64),
-    /// One for so many people, and the same as a share when their number is open.
-    People(u32, f64),
 }
 
 /// A line of the room list.
@@ -78,7 +76,7 @@ const fn line(
     }
 }
 
-use Count::{Fixed, People, Share};
+use Count::{Fixed, Share};
 use StoreyWish::{All, Any, Ground, Upper};
 
 const SCHOOL: Program = Program {
@@ -120,7 +118,7 @@ const SCHOOL: Program = Program {
             Use::Classroom,
             ("Classroom", "Derslik"),
             Any,
-            People(30, 0.62),
+            Share(0.62),
             57.0,
         ),
         line(
@@ -334,7 +332,7 @@ const DORMITORY: Program = Program {
             Fixed(1),
             40.0,
         ),
-        line(Use::GuestRoom, ("Room", "Oda"), Any, People(2, 0.62), 23.0),
+        line(Use::GuestRoom, ("Room", "Oda"), Any, Share(0.62), 23.0),
         line(
             Use::Storage,
             ("Laundry", "Çamaşırhane"),
@@ -416,6 +414,93 @@ fn program(kind: BuildingType) -> &'static Program {
     }
 }
 
+/// The room that a building of a type is counted by, in English: the name of its line.
+fn main_room(kind: BuildingType) -> &'static str {
+    match kind {
+        BuildingType::School => "Classroom",
+        BuildingType::Clinic => "Consulting room",
+        BuildingType::Hotel => "Guest room",
+        BuildingType::Dormitory => "Room",
+        _ => "Office",
+    }
+}
+
+/// How many people a main room is for, in the types where their number tells how many there are.
+#[must_use]
+pub fn people_in_a_room(kind: BuildingType) -> Option<u32> {
+    match kind {
+        BuildingType::School => Some(30),
+        BuildingType::Hotel | BuildingType::Dormitory => Some(2),
+        _ => None,
+    }
+}
+
+/// Whether a line of the room list has the main rooms.
+fn is_main(kind: BuildingType, line: &Line) -> bool {
+    line.name.0 == main_room(kind)
+}
+
+/// How many main rooms a plan has.
+#[must_use]
+pub fn main_rooms(plan: &Plan) -> usize {
+    let kind = plan.brief.building_type;
+    let Some(line) = program(kind).lines.iter().find(|l| is_main(kind, l)) else {
+        return 0;
+    };
+    if kind.residential() && kind != BuildingType::Dormitory {
+        return 0;
+    }
+    let name = plan.brief.text(line.name.0, line.name.1);
+    let mut rooms = BTreeSet::new();
+    for (b, building) in plan.buildings.iter().enumerate() {
+        for (k, storey) in building.storeys.iter().enumerate() {
+            for cell in &storey.cells {
+                // Several of them have their number behind the name.
+                let same = cell
+                    .name
+                    .strip_prefix(name)
+                    .is_some_and(|rest| rest.trim().chars().all(|c| c.is_ascii_digit()));
+                if cell.use_ == line.use_ && same {
+                    rooms.insert((b, k, cell.room));
+                }
+            }
+        }
+    }
+    rooms.len()
+}
+
+/// How much smaller or larger than usual the halls are in a building of `rooms` m² of rooms.
+fn hall_size(rooms: f64) -> f64 {
+    (rooms / 1800.0).sqrt().clamp(0.6, 1.2)
+}
+
+/// The gross area, m², that a building with so many main rooms has.
+#[must_use]
+pub fn area_for(kind: BuildingType, main_rooms: u32, storeys: u32) -> f64 {
+    let program = program(kind);
+    let main = |l: &&Line| is_main(kind, l);
+    let main_area =
+        f64::from(main_rooms) * program.lines.iter().find(main).map_or(20.0, |l| l.area);
+    let halls = hall_size(main_area * 1.6);
+    let mut fixed = 0.0;
+    let mut share = 0.0;
+    for line in program.lines.iter().filter(|l| !main(l)) {
+        match line.count {
+            Count::Fixed(n) => {
+                let times = if line.storey == All { storeys } else { 1 };
+                let scale = if line.area > 40.0 { halls } else { 1.0 };
+                fixed += line.area * scale * f64::from(times) * whole_number(n);
+            }
+            Count::Share(s) => share += s,
+        }
+    }
+    (main_area + fixed) / (1.0 - share) / program.efficiency
+}
+
+fn whole_number(n: usize) -> f64 {
+    f64::from(u32::try_from(n).unwrap_or(u32::MAX))
+}
+
 /// The widths of the toilets beside the stair, the same on every storey.
 fn toilets(brief: &FullBrief) -> Vec<Bay> {
     let t = |en, tr| brief.text(en, tr);
@@ -455,6 +540,15 @@ impl Frame {
             Some(core) if self.stairs > 1 => core.stair.cell_width,
             _ => 0,
         }
+    }
+
+    /// A room of about this area in a row.
+    fn bay(&self, use_: Use, name: &str, area: f64) -> Bay {
+        // The clear depth of a row, and the walls beside a room.
+        let clear = self.y[0] - EXTERIOR - PARTY / 2;
+        let least = if use_ == Use::GuestRoom { 3700 } else { 2400 };
+        let want = round_up(mm(area) * 1000 / clear + 150, 100).max(least);
+        Bay::new(use_, name, want, (want * 9 / 10).max(least), want * 14 / 10)
     }
 
     /// Where the stair in the middle of three begins.
@@ -555,11 +649,8 @@ fn arrange(
     let count = f64::from(u32::try_from(storeys).unwrap_or(1));
     let elevators = i64::from(
         count >= rules.num("elevator.min_storeys")
-            || (storeys > 1
-                && matches!(
-                    brief.building_type,
-                    BuildingType::Public | BuildingType::Clinic | BuildingType::Hotel
-                )),
+            // The storeys of a building for the public can be reached without steps.
+            || storeys > 1,
     ) + i64::from(count >= 6.0 && brief.gross_area > 5000.0);
     let stair = program.stair.max(rules.mm("stair.min_width.public"));
     let core = (storeys > 1).then(|| Core::new(brief, rules, stair, 900, elevators));
@@ -599,10 +690,12 @@ fn arrange(
         if frame.length > longest {
             return None;
         }
+        // The special rooms that fill a row are there once.
+        let mut special = BTreeSet::new();
         let rows: Option<Vec<_>> = bays
             .iter()
             .enumerate()
-            .map(|(k, list)| rows(brief, &frame, list, k == 0, turn))
+            .map(|(k, list)| rows(brief, &frame, list, k == 0, turn, &mut special))
             .collect();
         if let Some(mut rows) = rows {
             number(&mut rows);
@@ -616,11 +709,6 @@ fn arrange(
 /// The rooms of every storey, without the toilets.
 fn share_out(brief: &FullBrief, frame: &Frame, storeys: usize) -> Vec<Vec<Bay>> {
     let program = frame.program;
-    let deep = |area: f64| {
-        // The clear depth of a row, and the walls beside a room.
-        let clear = frame.y[0] - EXTERIOR - PARTY / 2;
-        round_up(mm(area) * 1000 / clear + 150, 100)
-    };
     let rooms = brief.gross_area * program.efficiency;
     let mut lists: Vec<Vec<Bay>> = vec![Vec::new(); storeys];
     let mut loose: Vec<(Bay, bool)> = Vec::new();
@@ -639,28 +727,26 @@ fn share_out(brief: &FullBrief, frame: &Frame, storeys: usize) -> Vec<Vec<Bay>> 
     let lines = program.lines.iter().map(|l| {
         let shared = |share: f64| whole(share * rooms / l.area);
         let count = match l.count {
+            _ if brief.main_rooms > 0 && is_main(brief.building_type, l) => {
+                // Above the ground storey of a hotel one stands in the place of the toilets.
+                let beside = match brief.building_type {
+                    BuildingType::Hotel => storeys.saturating_sub(1),
+                    _ => 0,
+                };
+                let all = usize::try_from(brief.main_rooms).unwrap_or(1);
+                all.saturating_sub(beside)
+            }
             Count::Fixed(n) => n,
             Count::Share(share) => shared(share),
-            Count::People(each, _) if brief.occupants > 0 => {
-                usize::try_from(brief.occupants.div_ceil(each)).unwrap_or(1)
-            }
-            Count::People(_, share) => shared(share),
         };
         let name = brief.text(l.name.0, l.name.1).to_owned();
-        (l.use_, name, l.storey, count, l.area)
+        let hall = l.area > 40.0 && matches!(l.count, Count::Fixed(_));
+        let area = l.area * if hall { hall_size(rooms) } else { 1.0 };
+        (l.use_, name, l.storey, count, area)
     });
     for (use_, name, storey, count, area) in lines.chain(wishes) {
-        let want = deep(area);
         for _ in 0..count {
-            let least = if use_ == Use::GuestRoom { 3700 } else { 2400 };
-            let want = want.max(least);
-            let bay = Bay::new(
-                use_,
-                &name,
-                want,
-                (want * 9 / 10).max(least),
-                want * 14 / 10,
-            );
+            let bay = frame.bay(use_, &name, area);
             match storey {
                 StoreyWish::Ground => lists
                     .first_mut()
@@ -695,7 +781,14 @@ type Rows = [Vec<(Bay, Mm)>; 3];
 
 /// Puts the rooms of a storey in its rows and makes them fill the rows; `None` when they do not
 /// fit.
-fn rows(brief: &FullBrief, f: &Frame, list: &[Bay], ground: bool, turn: bool) -> Option<Rows> {
+fn rows(
+    brief: &FullBrief,
+    f: &Frame,
+    list: &[Bay],
+    ground: bool,
+    turn: bool,
+    special: &mut BTreeSet<&'static str>,
+) -> Option<Rows> {
     let parts = f.parts();
     let mut rows: [Vec<Bay>; 3] = Default::default();
     let mut left = parts.map(|(a, b)| b - a);
@@ -713,7 +806,12 @@ fn rows(brief: &FullBrief, f: &Frame, list: &[Bay], ground: bool, turn: bool) ->
         rows.get_mut(pick)?.push(bay.clone());
         *left.get_mut(pick)? -= bay.want;
     }
-    let mut spare = f.program.spare.get(usize::from(!ground))?.iter().cycle();
+    let spare = f.program.spare.get(usize::from(!ground))?;
+    // More of the main rooms, when their number is open.
+    let more = f.program.lines.iter().find(|l| {
+        let there = l.storey != Upper || !ground;
+        brief.main_rooms == 0 && there && is_main(brief.building_type, l)
+    });
     let mut out: Rows = Default::default();
     for ((row, (a, b)), done) in rows.iter_mut().zip(parts).zip(&mut out) {
         let length = b - a;
@@ -726,18 +824,30 @@ fn rows(brief: &FullBrief, f: &Frame, list: &[Bay], ground: bool, turn: bool) ->
             if let Some(widths) = fill(row, length) {
                 break widths;
             }
-            if most(row) >= length || least(row) + 2600 > length {
-                // No room for one more: the rooms take what is left.
+            let open = length - most(row);
+            let next = spare.iter().find(|(_, name, _)| !special.contains(name));
+            let next = next.map(|(use_, en, tr)| {
+                let want = open.clamp(2800, 9000);
+                (*en, Bay::new(*use_, brief.text(en, tr), want, 2600, 9600))
+            });
+            let next = next.or_else(|| {
+                let l = more?;
+                Some((
+                    l.name.0,
+                    f.bay(l.use_, brief.text(l.name.0, l.name.1), l.area),
+                ))
+            });
+            let fits = |b: &Bay| open > 0 && least(row) + b.min <= length;
+            let Some((name, bay)) = next.filter(|(_, b)| fits(b)) else {
+                // No room for one more, or none that is of use: the rooms take what is left.
                 let bays: Vec<Bay> = row
                     .iter()
-                    .map(|b| Bay::new(b.use_, &b.name, b.want, b.min, b.want * 2))
+                    .map(|b| Bay::new(b.use_, &b.name, b.want, b.min, (b.want * 2).max(length)))
                     .collect();
                 break fill(&bays, length)?;
-            }
-            let (use_, en, tr) = spare.next()?;
-            let open = length - most(row);
-            let want = open.clamp(2800, 9000);
-            row.push(Bay::new(*use_, brief.text(en, tr), want, 2600, 9600));
+            };
+            special.insert(name);
+            row.push(bay);
         };
         let mut named: Vec<(Bay, Mm)> = row.iter().cloned().zip(widths).collect();
         // Rooms of a kind side by side.
@@ -826,6 +936,7 @@ fn assemble(brief: &FullBrief, f: &Frame, rows: &[Rows]) -> BuildingPlan {
             .into_iter()
             .collect(),
         roof: brief.roof,
+        blind: Vec::new(),
         grid_x,
         grid_y: vec![GRID, ya, yb, depth - GRID],
     }

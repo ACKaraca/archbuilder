@@ -236,6 +236,8 @@ pub struct BuildingPlan {
     pub shafts: Vec<Rect>,
     /// The form of the roof.
     pub roof: RoofKind,
+    /// The sides against the next house of a row, which have no windows.
+    pub blind: Vec<Side>,
     /// The x coordinates of the grid lines.
     pub grid_x: Vec<Mm>,
     /// The y coordinates of the grid lines.
@@ -271,6 +273,8 @@ pub struct Finding {
     pub storey: usize,
     /// The cell, when the finding is about one.
     pub cell: Option<usize>,
+    /// The name and the number of its room.
+    pub room: Option<String>,
     /// Whether the limit was read in its source.
     pub verified: bool,
 }
@@ -290,6 +294,12 @@ pub struct Metrics {
     pub mix: Vec<UnitShare>,
     /// Rooms.
     pub rooms: u32,
+    /// Storeys of the highest building.
+    pub storeys: u32,
+    /// Buildings.
+    pub buildings: u32,
+    /// The rooms the building is for: classrooms, guest rooms, consulting rooms, offices.
+    pub main_rooms: u32,
     /// Parking spaces the rules ask for.
     pub parking_needed: u32,
     /// People the building is laid out for.
