@@ -3272,6 +3272,10 @@ impl WallInteraction {
     /// A click with no tool running: an insert whose opening the view ray enters first is selected,
     /// in plan (where the wall's top hides it) and in 3D alike, ahead of its own wall.
     fn pick_insert(&mut self, cx: &InteractionContext<'_>, event: &PointerEvent) -> bool {
+        if event.kind == PointerKind::Press && event.button == Some(PointerButton::Secondary) {
+            self.select_for_menu(cx, event);
+            return false;
+        }
         if event.kind != PointerKind::Click || event.button != Some(PointerButton::Primary) {
             return false;
         }
@@ -3303,6 +3307,31 @@ impl WallInteraction {
                 .unwrap_or_default();
         cx.ask(intent);
         true
+    }
+
+    /// A secondary press in a 3D view on an element that is not selected selects it, so the menu
+    /// that opens is the menu of what is under the pointer.
+    fn select_for_menu(&self, cx: &InteractionContext<'_>, event: &PointerEvent) {
+        let (Some(model), Ok(document)) = (event.model, cx.document()) else {
+            return;
+        };
+        let Some((origin, direction)) = view_ray(cx, model) else {
+            return;
+        };
+        let snapshot = document.snapshot();
+        let hidden: std::collections::BTreeSet<ObjectId> =
+            self.habits.lists.hidden.iter().copied().collect();
+        let only = self.habits.lists.isolated.as_ref();
+        let shown: Vec<ObjectId> = crate::visibility::KINDS
+            .into_iter()
+            .flat_map(|key| spatial::objects(&snapshot, key))
+            .map(|o| o.id)
+            .filter(|id| !hidden.contains(id) && only.is_none_or(|l| l.contains(id)))
+            .collect();
+        let hit = archbuilder_io::mesh::first_hit(&snapshot, &shown, origin, direction);
+        if let Some((id, _)) = hit.filter(|(id, _)| !cx.selection().contains(id)) {
+            cx.ask(habits::select_intent(&[id], "replace"));
+        }
     }
 
     /// The outlines that mark the selected doors and windows, which the wall's body hides in plan.
@@ -4300,9 +4329,10 @@ impl WallInteraction {
                 cx.ask(intent);
                 true
             }
-            // A secondary click on an object that is not selected selects it, so the menu that
-            // opens is the menu of what is under the pointer.
-            PointerKind::Click if event.button == Some(PointerButton::Secondary) => {
+            // A secondary press on an object that is not selected selects it, so the menu that
+            // opens is the menu of what is under the pointer (the viewport reports no click of
+            // this button).
+            PointerKind::Press if event.button == Some(PointerButton::Secondary) => {
                 if let Some(t) = target.filter(|t| !cx.selection().contains(&t.id)) {
                     cx.ask(habits::select_intent(&[t.id], "replace"));
                 }

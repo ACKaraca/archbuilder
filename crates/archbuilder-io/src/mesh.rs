@@ -13,7 +13,7 @@
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 
-use arc_base::math::Point3;
+use arc_base::math::{Point3, Vector3};
 use arc_base::{Cancel, Error, Limits, ObjectId, Result, Tolerance};
 use arc_doc::{Object, Snapshot};
 use arc_geom::Polyhedron;
@@ -320,6 +320,84 @@ fn storey_elevation(snapshot: &Snapshot, object: &Object) -> f64 {
         .owner
         .and_then(|id| spatial::get(snapshot, id))
         .map_or(0.0, |s| spatial::storey_elevation(snapshot, &s))
+}
+
+/// Whether the ray meets the box between `lo` and `hi`.
+fn enters(lo: [f64; 3], hi: [f64; 3], origin: [f64; 3], direction: [f64; 3]) -> bool {
+    let (mut near, mut far) = (0.0_f64, f64::INFINITY);
+    for k in 0..3 {
+        if direction[k] == 0.0 {
+            if origin[k] < lo[k] || origin[k] > hi[k] {
+                return false;
+            }
+            continue;
+        }
+        let (a, b) = (
+            (lo[k] - origin[k]) / direction[k],
+            (hi[k] - origin[k]) / direction[k],
+        );
+        near = near.max(a.min(b));
+        far = far.min(a.max(b));
+    }
+    near <= far
+}
+
+/// Where the ray crosses a triangle, as a multiple of `direction`; `None` when it misses it.
+fn crossing([a, b, c]: [Point3; 3], origin: Point3, direction: Vector3) -> Option<f64> {
+    let (u, v) = (b - a, c - a);
+    let p = direction.cross(&v);
+    let det = u.dot(&p);
+    if det == 0.0 {
+        return None;
+    }
+    let s = origin - a;
+    let q = s.cross(&u);
+    let (x, y, t) = (s.dot(&p) / det, direction.dot(&q) / det, v.dot(&q) / det);
+    (x >= 0.0 && y >= 0.0 && x + y <= 1.0 && t >= 0.0).then_some(t)
+}
+
+/// The element of `candidates` whose body the ray from `origin` along `direction` enters first,
+/// with the distance as a multiple of `direction`. A candidate without a body is passed over.
+#[must_use]
+pub fn first_hit(
+    snapshot: &Snapshot,
+    candidates: &[ObjectId],
+    origin: [f64; 3],
+    direction: [f64; 3],
+) -> Option<(ObjectId, f64)> {
+    let mut best: Option<(ObjectId, f64)> = None;
+    for id in candidates {
+        let (Some(object), Some(key)) =
+            (spatial::get(snapshot, *id), spatial::type_of(snapshot, *id))
+        else {
+            continue;
+        };
+        let Ok(Some(found)) = bodies(snapshot, &key, &object) else {
+            continue;
+        };
+        for (_, solid) in &found {
+            let b = solid.bounding_box();
+            let (lo, hi) = (b.min(), b.max());
+            if !enters([lo.x, lo.y, lo.z], [hi.x, hi.y, hi.z], origin, direction) {
+                continue;
+            }
+            let Ok(mesh) = mesh_of(solid, 1.0, &Limits::DEFAULT) else {
+                continue;
+            };
+            let points = mesh.positions();
+            for t in mesh.triangles() {
+                let [Some(a), Some(b), Some(c)] = t.map(|k| points.get(k as usize)) else {
+                    continue;
+                };
+                if let Some(at) = crossing([*a, *b, *c], origin.into(), direction.into())
+                    && best.is_none_or(|(_, d)| at < d)
+                {
+                    best = Some((*id, at));
+                }
+            }
+        }
+    }
+    best
 }
 
 /// The solids of `object`, which is of the kind `key`. `Ok(None)` for a record that is not

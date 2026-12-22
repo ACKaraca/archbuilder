@@ -216,6 +216,9 @@ fn the_file_menu_has_export_ifc_after_save_as() {
                 command: "archbuilder.file.export_mesh".into()
             },
             MenuItem::Command {
+                command: "archbuilder.file.publish_pdf".into()
+            },
+            MenuItem::Command {
                 command: "archbuilder.file.publish_dxf".into()
             },
             MenuItem::Command {
@@ -381,9 +384,73 @@ fn the_selection_tab_shows_only_with_a_selection() {
         let snapshot = app.tab(tab).unwrap().document().snapshot();
         spatial::objects(&snapshot, archbuilder_model::types::STOREY)[0].id
     };
+    // The commands of the tab edit elements: a storey, a view or a sheet does not bring it up.
     let _ = archbuilder::interaction::work_plane(&app, tab, &[storey]);
+    assert!(!shown(&app));
+    let by = arc_command::Session::new(
+        arc_command::Surface::Ui,
+        [arc_command::Permission::Read, arc_command::Permission::Edit],
+    );
+    let wall = arc_command::Invocation::new(
+        "archbuilder.wall.create",
+        serde_json::json!({"start": [0.0, 0.0], "end": [4.0, 0.0]}),
+    );
+    let made = app.invoke(tab, &by, wall).unwrap();
+    let wall: arc_base::ObjectId = made.value["wall"].as_str().unwrap().parse().unwrap();
+    let _ = archbuilder::interaction::work_plane(&app, tab, &[wall]);
+    assert!(shown(&app));
+    // A storey selected along with an element does not hide it.
+    let _ = archbuilder::interaction::work_plane(&app, tab, &[storey, wall]);
     assert!(shown(&app));
     let _ = archbuilder::interaction::work_plane(&app, tab, &[]);
     assert!(!shown(&app));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// A 3D view shows the model alone: grids come back with the box of the Visibility panel, and the
+/// names of the levels are always there.
+#[test]
+fn a_3d_view_leaves_the_grids_out_until_they_are_asked_for() {
+    use archbuilder::plan_state::{Extras, set_extras};
+    let dir = std::env::temp_dir().join(format!("archbuilder-extras-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let mut app = app(&dir, 0);
+    let tab = app.new_document_in("en").unwrap();
+    let by = arc_command::Session::new(
+        arc_command::Surface::Ui,
+        [arc_command::Permission::Read, arc_command::Permission::Edit],
+    );
+    let run = |app: &Application, command: &str, seed: u64| {
+        let line = serde_json::json!({"start": [0.0, 0.0], "end": [4.0, 0.0]});
+        let invocation = arc_command::Invocation {
+            seed,
+            ..arc_command::Invocation::new(command, line)
+        };
+        app.invoke(tab, &by, invocation).unwrap();
+    };
+    let config = archbuilder::config(0).unwrap();
+    let drawn = |app: &Application| {
+        let text = format!(
+            "{:?}",
+            (config.overlays.as_ref().unwrap().0)(app, tab, "en")
+        );
+        (
+            text.contains("text: \"1\"") || text.contains("text: \"A\""),
+            text,
+        )
+    };
+    run(&app, "archbuilder.grid.create", 1);
+    // Nothing is built yet: the grid is all there is to see.
+    assert!(drawn(&app).0, "{}", drawn(&app).1);
+    run(&app, "archbuilder.wall.create", 2);
+    let (grid, text) = drawn(&app);
+    assert!(!grid && text.contains("Ground Floor"), "{text}");
+    let extras = Extras {
+        grids: true,
+        ..Extras::default()
+    };
+    set_extras(tab, extras);
+    assert!(drawn(&app).0);
     let _ = std::fs::remove_dir_all(&dir);
 }

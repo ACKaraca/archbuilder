@@ -167,11 +167,41 @@ fn dashed(p: &Primitive, scale: f64) -> Primitive {
 
 fn collect(into: &mut Vec<Primitive>, result: &ViewResult, scale: f64) {
     for (p, link) in result.list.primitives.iter().zip(&result.links) {
-        into.push(if link.class == VisibilityClass::Overhead {
+        let mut p = if link.class == VisibilityClass::Overhead {
             dashed(p, scale)
         } else {
             p.clone()
-        });
+        };
+        if !matches!(p.shape, Shape::Stroke { .. })
+            && let Some(color) = &mut p.color
+        {
+            color.value.rgba = over_background(color.value.rgba);
+        }
+        into.push(p);
+    }
+}
+
+/// The viewport's background, linear.
+const BACKGROUND: [f32; 3] = [0.023, 0.026, 0.031];
+
+/// A translucent fill as the opaque color it has over the background: the viewport draws faces
+/// opaque and would leave the alpha in the image, which then shows much too light.
+fn over_background(c: arc_base::Color) -> arc_base::Color {
+    let mix = |v: f32, b: f32| v * c.a + b * (1.0 - c.a);
+    let [r, g, b] = BACKGROUND;
+    arc_base::Color::new(mix(c.r, r), mix(c.g, g), mix(c.b, b), 1.0)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_translucent_fill_is_drawn_opaque_and_near_the_background() {
+        let c = over_background(arc_base::Color::new(0.3, 0.3, 0.3, 0.22));
+        assert!((c.a - 1.0).abs() < 1e-6 && c.r > BACKGROUND[0] && c.r < 0.1);
+        let solid = arc_base::Color::new(0.5, 0.4, 0.3, 1.0);
+        assert_eq!(over_background(solid), solid);
     }
 }
 
