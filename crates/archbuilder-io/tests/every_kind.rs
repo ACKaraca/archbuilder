@@ -137,6 +137,18 @@ fn a_document_with_every_element_kind_exports_and_validates() {
         json!({"points": [[120.0, 0.0], [124.0, 0.0]]}),
     );
     r("archbuilder.area.create", json!({"points": [[5.0, 3.0]]}));
+    r(
+        "archbuilder.terrain.create",
+        json!({"points": [[-30.0, -30.0], [30.0, -30.0, 1.0], [30.0, 30.0], [-30.0, 30.0]]}),
+    );
+    r(
+        "archbuilder.pad.create",
+        json!({"points": [[-25.0, -25.0], [-20.0, -25.0], [-20.0, -20.0]], "elevation": 0.5}),
+    );
+    r(
+        "archbuilder.property_line.create",
+        json!({"points": [[-35.0, -35.0], [35.0, -35.0], [35.0, 35.0]]}),
+    );
     let roof = r(
         "archbuilder.roof.create",
         json!({"picks": [[5.0, 3.0]], "slope": 0.5}),
@@ -158,6 +170,7 @@ fn a_document_with_every_element_kind_exports_and_validates() {
         json!({"center": [-8.0, 3.0]}),
     );
     r("archbuilder.column.create", json!({"at": [30.0, 3.0]}));
+    r("archbuilder.pile_cap.create", json!({"at": [36.0, 3.0]}));
     r(
         "archbuilder.beam.create",
         json!({"start": [30.0, 3.0], "end": [34.0, 3.0]}),
@@ -467,6 +480,8 @@ fn a_document_with_every_element_kind_exports_and_validates() {
     assert!(text.contains(".ELEVATOR."));
     assert!(text.contains("IFCCOLUMN(") && text.contains("IFCBEAM("));
     assert!(text.contains("IFCRECTANGLEPROFILEDEF("));
+    assert_eq!(count("IFCFOOTING"), 1);
+    assert_eq!(count("IFCPILE"), 4);
     // The gutter and the pipe run.
     assert_eq!(count("IFCPIPESEGMENT"), 2);
     assert!(text.contains(".GUTTER."));

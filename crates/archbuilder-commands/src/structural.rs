@@ -18,13 +18,14 @@ use arc_base::{Dimension, Error, ObjectId, Result};
 use arc_command::prompt::{Accept, PointDims, PromptSequence, PromptStep};
 use arc_command::{CommandSpec, Context, IdParam, QuantityParam, Registry};
 use arc_doc::{FieldPath, Snapshot, Value};
+use archbuilder_model::foundation;
 use archbuilder_model::profile::{Material, Section, Shape, designation};
 use archbuilder_model::structural::{
     self, Beam, BeamUsage, Column, ColumnUsage, DEFAULT_HEIGHT, Justification,
     LateralJustification, VerticalJustification,
 };
 use archbuilder_model::transform::Xform;
-use archbuilder_model::types::{BEAM, COLUMN, FLOOR, GRID, LEVEL, SECTION_TYPE};
+use archbuilder_model::types::{BEAM, COLUMN, FLOOR, FOUNDATION, GRID, LEVEL, SECTION_TYPE};
 use archbuilder_model::{defaults, names, spatial, types};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -273,12 +274,10 @@ pub(crate) fn next_name(snapshot: &Snapshot, key: &str, storey: ObjectId, tongue
         .iter()
         .filter_map(|f| types::text(&f.values, 0).map(names::fold))
         .collect();
-    let of = |n| {
-        if key == COLUMN {
-            defaults::column(tongue, n)
-        } else {
-            defaults::beam(tongue, n)
-        }
+    let of = |n| match key {
+        COLUMN => defaults::column(tongue, n),
+        BEAM => defaults::beam(tongue, n),
+        _ => defaults::foundation(tongue, n),
     };
     (used.len() + 1..)
         .map(of)
@@ -851,7 +850,12 @@ pub(crate) fn copy_elements(
         let object = spatial::get(snapshot, *id).ok_or_else(invalid)?;
         let key = spatial::type_of(snapshot, *id).ok_or_else(invalid)?;
         let storey = target.or(object.header.owner).ok_or_else(invalid)?;
-        let mut values = structural::moved_values(&key, &object.values, xf).ok_or_else(invalid)?;
+        let own = if key == FOUNDATION {
+            foundation::detached(snapshot, &object).ok_or_else(invalid)?
+        } else {
+            object.values.clone()
+        };
+        let mut values = structural::moved_values(&key, &own, xf).ok_or_else(invalid)?;
         if key == COLUMN && Some(storey) != object.header.owner {
             let mut column = Column::from_values(&values).ok_or_else(invalid)?;
             let height = structural::level_of(snapshot, &object)
@@ -879,10 +883,11 @@ pub(crate) fn copy_elements(
 
 /// The position of the section reference in the record of type `key`.
 pub(crate) fn section_slot(key: &str) -> usize {
-    if key == COLUMN {
-        types::column::SECTION
-    } else {
-        types::beam::SECTION
+    match key {
+        COLUMN => types::column::SECTION,
+        BEAM => types::beam::SECTION,
+        // No section: past the record.
+        _ => usize::MAX,
     }
 }
 
@@ -900,7 +905,7 @@ pub(crate) fn paste(
     let slot = section_slot(key);
     let known = matches!(values.get(slot), Some(Some(Value::Reference(id)))
         if structural::section(ctx.txn()?.snapshot(), *id).is_some());
-    if !known {
+    if !known && key != FOUNDATION {
         let section = Section::from_values(section)
             .filter(Section::sizes_ok)
             .ok_or_else(invalid)?;

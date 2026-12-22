@@ -888,6 +888,21 @@ fn check_roof_elements(
             continue;
         };
         let (ok, code) = match key.as_str() {
+            types::TERRAIN => (
+                crate::topo::Terrain::from_values(&object.values)
+                    .is_some_and(|t| t.surface().is_ok()),
+                codes::TERRAIN_INVALID,
+            ),
+            types::PAD => (
+                crate::topo::Pad::from_values(&object.values)
+                    .is_some_and(|p| p.triangles().is_ok()),
+                codes::BOUNDARY_INVALID,
+            ),
+            types::PROPERTY_LINE => (
+                crate::topo::line_points(&object.values)
+                    .is_some_and(|p| crate::topo::measure(&p).length > crate::topo::CLOSED),
+                codes::BOUNDARY_INVALID,
+            ),
             types::SEPARATION => (
                 crate::separation::Separation::from_values(&object.values)
                     .is_some_and(|l| l.length() >= crate::separation::MIN_LENGTH),
@@ -1370,8 +1385,12 @@ fn pin_free(key: &str) -> &'static [usize] {
         types::ELEVATOR => &[types::elevator::NAME, types::elevator::PINNED],
         types::COLUMN => &[types::column::NAME, types::column::PINNED],
         types::BEAM => &[types::beam::NAME, types::beam::PINNED],
+        types::FOUNDATION => &[types::foundation::NAME, types::foundation::PINNED],
         types::RUN => &[types::run::NAME, types::run::PINNED],
         types::SEPARATION => &[types::separation::NAME, types::separation::PINNED],
+        types::TERRAIN => &[types::terrain::NAME, types::terrain::PINNED],
+        types::PAD => &[types::pad::NAME, types::pad::PINNED],
+        types::PROPERTY_LINE => &[types::property_line::NAME, types::property_line::PINNED],
         types::AREA => &[types::area::NAME, types::area::PINNED],
         types::DORMER => &[types::dormer::NAME, types::dormer::PINNED],
         types::ROOF_EDGE => &[types::roof_edge::NAME, types::roof_edge::PINNED],

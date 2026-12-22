@@ -128,7 +128,7 @@ pub fn stack(
                         [hi[0].max(p[0]), hi[1].max(p[1])],
                     ))
                 })
-                .is_some_and(|(lo, hi)| {
+                .is_none_or(|(lo, hi)| {
                     (0..2).all(|k| at[k] >= lo[k] - 6.0 && at[k] <= hi[k] + 6.0)
                 });
             if !near {
@@ -138,8 +138,9 @@ pub fn stack(
                 b.lines
                     .iter()
                     .any(|l| segment_distance(l[0], l[1], at) <= aperture)
-                    || crate::floor::Boundary::polygons(b.outlines.into_iter().take(1).collect())
-                        .contains(at)
+                    || b.outlines
+                        .into_iter()
+                        .any(|o| crate::floor::Boundary::polygons(vec![o]).contains(at))
             });
             if hit {
                 out.push(object.id);
@@ -424,6 +425,25 @@ pub fn stack(
         }
     }
     out.extend(over.into_iter().map(|(_, id)| id));
+    // The site is picked on its lines, under everything that stands on it.
+    for key in [
+        crate::types::PROPERTY_LINE,
+        crate::types::PAD,
+        crate::types::TERRAIN,
+    ] {
+        for o in spatial::objects(snapshot, key).iter().take(MAX_PER_KIND) {
+            let mut corners = crate::topo::plan_points(key, o);
+            if key != crate::types::PROPERTY_LINE {
+                corners.extend(corners.first().copied());
+            }
+            if corners
+                .windows(2)
+                .any(|w| segment_distance(w[0], w[1], at) <= aperture)
+            {
+                out.push(o.id);
+            }
+        }
+    }
     // A ceiling hangs above the plan's cut: it never comes before what the plan cuts or fills.
     let mut ceilings: Vec<(f64, ObjectId)> = spatial::objects(snapshot, crate::types::CEILING)
         .iter()
@@ -579,6 +599,22 @@ pub fn outline(snapshot: &Snapshot, rooms: &[Entry], id: ObjectId) -> Vec<Vec<[f
         Some(crate::types::SHAFT) => crate::opening::shaft_span(snapshot, &object)
             .map(|s| vec![close(&s.outline, s.z.0), close(&s.outline, s.z.1)])
             .unwrap_or_default(),
+        Some(key @ (crate::types::TERRAIN | crate::types::PAD | crate::types::PROPERTY_LINE)) => {
+            let z = match key {
+                crate::types::TERRAIN => {
+                    crate::topo::Terrain::from_values(&object.values).map_or(0.0, |t| t.heights().1)
+                }
+                crate::types::PAD => {
+                    crate::topo::Pad::from_values(&object.values).map_or(0.0, |p| p.elevation)
+                }
+                _ => 0.0,
+            };
+            let mut corners = crate::topo::plan_points(key, &object);
+            if key != crate::types::PROPERTY_LINE {
+                corners.extend(corners.first().copied());
+            }
+            vec![corners.iter().map(|p| [p[0], p[1], z]).collect()]
+        }
         Some(k) if crate::structural::KINDS.contains(&k) => {
             crate::structural::body(snapshot, &object)
                 .map(|b| {

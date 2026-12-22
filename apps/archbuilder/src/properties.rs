@@ -34,6 +34,42 @@ const PENDING: &str = "…";
 /// The readable name of every field, enum variant and aspect the grid can show.
 const LABELS: &[(&str, Message)] = &[
     (
+        "interval",
+        Message {
+            message_id: "ab-prop-interval",
+        },
+    ),
+    (
+        "material",
+        Message {
+            message_id: "ab-prop-material",
+        },
+    ),
+    (
+        "point_count",
+        Message {
+            message_id: "ab-prop-point-count",
+        },
+    ),
+    (
+        "earth_cut",
+        Message {
+            message_id: "ab-prop-earth-cut",
+        },
+    ),
+    (
+        "earth_fill",
+        Message {
+            message_id: "ab-prop-earth-fill",
+        },
+    ),
+    (
+        "closure",
+        Message {
+            message_id: "ab-prop-closure",
+        },
+    ),
+    (
         "domain",
         Message {
             message_id: "ab-prop-run-domain",
@@ -1826,9 +1862,33 @@ const KINDS: &[(&str, Message)] = &[
         },
     ),
     (
+        types::FOUNDATION,
+        Message {
+            message_id: "ab-kind-foundation",
+        },
+    ),
+    (
         types::SEPARATION,
         Message {
             message_id: "ab-kind-separation",
+        },
+    ),
+    (
+        types::TERRAIN,
+        Message {
+            message_id: "ab-kind-terrain",
+        },
+    ),
+    (
+        types::PAD,
+        Message {
+            message_id: "ab-kind-pad",
+        },
+    ),
+    (
+        types::PROPERTY_LINE,
+        Message {
+            message_id: "ab-kind-property-line",
         },
     ),
     (
@@ -2440,6 +2500,84 @@ const CIRC_LABELS: [(&str, Message); 26] = [
 
 /// The names of the fields and choices of structural elements.
 const STRUCTURE_LABELS: &[(&str, Message)] = &[
+    (
+        "under_column",
+        Message {
+            message_id: "ab-prop-struct-under-column",
+        },
+    ),
+    (
+        "under_wall",
+        Message {
+            message_id: "ab-prop-struct-under-wall",
+        },
+    ),
+    (
+        "path",
+        Message {
+            message_id: "ab-prop-struct-path",
+        },
+    ),
+    (
+        "piles_x",
+        Message {
+            message_id: "ab-prop-struct-piles-x",
+        },
+    ),
+    (
+        "piles_y",
+        Message {
+            message_id: "ab-prop-struct-piles-y",
+        },
+    ),
+    (
+        "pile_spacing",
+        Message {
+            message_id: "ab-prop-struct-pile-spacing",
+        },
+    ),
+    (
+        "pile_diameter",
+        Message {
+            message_id: "ab-prop-struct-pile-diameter",
+        },
+    ),
+    (
+        "pile_length",
+        Message {
+            message_id: "ab-prop-struct-pile-length",
+        },
+    ),
+    (
+        "isolated",
+        Message {
+            message_id: "ab-prop-struct-isolated",
+        },
+    ),
+    (
+        "strip",
+        Message {
+            message_id: "ab-prop-struct-strip",
+        },
+    ),
+    (
+        "raft",
+        Message {
+            message_id: "ab-prop-struct-raft",
+        },
+    ),
+    (
+        "pile_cap",
+        Message {
+            message_id: "ab-prop-struct-pile-cap",
+        },
+    ),
+    (
+        "pile",
+        Message {
+            message_id: "ab-prop-struct-pile",
+        },
+    ),
     (
         "web",
         Message {
@@ -3809,7 +3947,7 @@ fn shown(
             }
         }
         // A column or beam names its section and levels, and shows its derived measures.
-        types::COLUMN | types::BEAM => {
+        types::COLUMN | types::BEAM | types::FOUNDATION => {
             structure_rows(snapshot, object, &mut fields, &mut values, &mut read_only)
         }
         // An area shows the size and the perimeter its boundary gives.
@@ -3833,6 +3971,61 @@ fn shown(
             ] {
                 fields.push(text_field(name));
                 values.push(value.map(Value::String));
+                read_only.push(name.to_owned());
+            }
+        }
+        // The points of a site element are edited by its commands; the grid shows what they give.
+        types::TERRAIN | types::PAD | types::PROPERTY_LINE => {
+            use archbuilder_model::topo;
+            if let Some(at) = fields
+                .iter()
+                .position(|f| f.name == "points" || f.name == "boundary")
+            {
+                fields.remove(at);
+                if at < values.len() {
+                    values.remove(at);
+                }
+            }
+            let mut derived: Vec<(&str, String)> = Vec::new();
+            match key {
+                types::TERRAIN => {
+                    if let Some(t) = topo::Terrain::from_values(&object.values) {
+                        derived.push(("point_count", t.points.len().to_string()));
+                    }
+                }
+                types::PAD => {
+                    if let Some(p) = topo::Pad::from_values(&object.values) {
+                        let size = topo::area(&p.boundary).abs();
+                        derived.push(("area_size", format!("{size:.2} m²")));
+                    }
+                    let (mut cut, mut fill) = (0.0, 0.0);
+                    for terrain in spatial::objects(snapshot, types::TERRAIN) {
+                        if let Ok(graded) = topo::graded(snapshot, &terrain) {
+                            for (_, work) in
+                                graded.earthwork.iter().filter(|(p, _)| *p == object.id)
+                            {
+                                cut += work.cut;
+                                fill += work.fill;
+                            }
+                        }
+                    }
+                    derived.push(("earth_cut", format!("{cut:.2} m³")));
+                    derived.push(("earth_fill", format!("{fill:.2} m³")));
+                }
+                _ => {
+                    if let Some(points) = topo::line_points(&object.values) {
+                        let m = topo::measure(&points);
+                        derived.push(("area_perimeter", format!("{:.2} m", m.length)));
+                        derived.push(("closure", format!("{:.3} m", m.closure)));
+                        if let Some(a) = m.area {
+                            derived.push(("area_size", format!("{a:.2} m²")));
+                        }
+                    }
+                }
+            }
+            for (name, value) in derived {
+                fields.push(text_field(name));
+                values.push(Some(Value::String(value)));
                 read_only.push(name.to_owned());
             }
         }
@@ -4254,8 +4447,14 @@ fn structure_rows(
         _ => None,
     };
     for (field, value) in fields.iter_mut().zip(values.iter_mut()) {
-        if matches!(field.name.as_str(), "section" | "top_level" | "top_host") {
-            if field.name == "top_host" {
+        if matches!(
+            field.name.as_str(),
+            "section" | "top_level" | "top_host" | "under_column" | "under_wall" | "path"
+        ) {
+            if matches!(
+                field.name.as_str(),
+                "top_host" | "under_column" | "under_wall" | "path"
+            ) {
                 read_only.push(field.name.clone());
             }
             let text = Value::String(named(value).unwrap_or_default());

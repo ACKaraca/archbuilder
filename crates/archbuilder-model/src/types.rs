@@ -40,6 +40,9 @@ pub const COLUMN: &str = "archbuilder.column";
 /// A structural beam or brace spanning between two plan points of a storey.
 pub const BEAM: &str = "archbuilder.beam";
 
+/// A foundation: a footing, a strip, a raft, a pile cap or a pile.
+pub const FOUNDATION: &str = "archbuilder.foundation";
+
 /// The type key of the plan view of a storey.
 pub const PLAN_VIEW: &str = "archbuilder.plan_view";
 
@@ -165,6 +168,12 @@ pub const FLOOR_EDGE: &str = "archbuilder.floor_edge";
 pub const ELEVATOR: &str = "archbuilder.elevator";
 /// A room separation line on a storey: it bounds rooms and areas without a body.
 pub const SEPARATION: &str = "archbuilder.separation";
+/// The type key of a terrain, owned by the site.
+pub const TERRAIN: &str = "archbuilder.terrain";
+/// The type key of a building pad, owned by the site.
+pub const PAD: &str = "archbuilder.pad";
+/// The type key of a property line, owned by the site.
+pub const PROPERTY_LINE: &str = "archbuilder.property_line";
 /// An area scheme: the rule that draws area boundaries.
 pub const AREA_SCHEME: &str = "archbuilder.area_scheme";
 /// An area of a scheme on a storey.
@@ -225,7 +234,8 @@ pub const TYPE_KEYS: [&str; 6] = [
 
 /// The building elements: what is selected, copied, hidden, moved and deleted as an object of a
 /// storey (doors and windows through their wall). One list, so a new kind is added once.
-pub const ELEMENTS: [&str; 29] = [
+pub const ELEMENTS: [&str; 33] = [
+    FOUNDATION,
     COLUMN,
     BEAM,
     RUN,
@@ -255,11 +265,15 @@ pub const ELEMENTS: [&str; 29] = [
     FOREIGN_ELEMENT,
     SEPARATION,
     AREA,
+    TERRAIN,
+    PAD,
+    PROPERTY_LINE,
 ];
 
 /// The physical elements: the elements that carry project parameter values in their
 /// `parameters` field (every element but grids and reference planes).
-pub const PARAMETER_HOSTS: [&str; 23] = [
+pub const PARAMETER_HOSTS: [&str; 27] = [
+    FOUNDATION,
     COLUMN,
     BEAM,
     RUN,
@@ -283,6 +297,9 @@ pub const PARAMETER_HOSTS: [&str; 23] = [
     ELEVATOR,
     DORMER,
     ROOF_EDGE,
+    TERRAIN,
+    PAD,
+    PROPERTY_LINE,
 ];
 
 /// The datums a building owns directly: they have no storey and span levels.
@@ -295,7 +312,8 @@ pub fn is_datum(key: &str) -> bool {
 }
 
 /// The elements a storey owns directly.
-pub const STOREY_ELEMENTS: [&str; 18] = [
+pub const STOREY_ELEMENTS: [&str; 19] = [
+    FOUNDATION,
     COLUMN,
     BEAM,
     RUN,
@@ -332,7 +350,11 @@ pub fn is_storey_element(key: &str) -> bool {
 }
 
 /// Every type key of the model, from the root down.
-pub const KEYS: [&str; 66] = [
+pub const KEYS: [&str; 70] = [
+    FOUNDATION,
+    TERRAIN,
+    PAD,
+    PROPERTY_LINE,
     SECTION_TYPE,
     COLUMN,
     BEAM,
@@ -1184,6 +1206,46 @@ pub mod beam {
     pub const PINNED: usize = 15;
 }
 
+/// Field positions of `archbuilder.foundation`.
+pub mod foundation {
+    /// The field `name`.
+    pub const NAME: usize = 0;
+    /// The field `kind`.
+    pub const KIND: usize = 1;
+    /// The field `x`.
+    pub const X: usize = 2;
+    /// The field `y`.
+    pub const Y: usize = 3;
+    /// The field `rotation`.
+    pub const ROTATION: usize = 4;
+    /// The field `width`.
+    pub const WIDTH: usize = 5;
+    /// The field `length`.
+    pub const LENGTH: usize = 6;
+    /// The field `thickness`.
+    pub const THICKNESS: usize = 7;
+    /// The field `top_offset`.
+    pub const TOP_OFFSET: usize = 8;
+    /// The field `path`.
+    pub const PATH: usize = 9;
+    /// The field `column`.
+    pub const COLUMN: usize = 10;
+    /// The field `wall`.
+    pub const WALL: usize = 11;
+    /// The field `piles_x`.
+    pub const PILES_X: usize = 12;
+    /// The field `piles_y`.
+    pub const PILES_Y: usize = 13;
+    /// The field `spacing`.
+    pub const SPACING: usize = 14;
+    /// The field `pile_diameter`.
+    pub const PILE_DIAMETER: usize = 15;
+    /// The field `pile_length`.
+    pub const PILE_LENGTH: usize = 16;
+    /// The field `pinned`.
+    pub const PINNED: usize = 17;
+}
+
 /// Field positions of `archbuilder.sheet`.
 pub mod sheet {
     /// The sheet number, unique in the project (`A-101`).
@@ -1609,6 +1671,44 @@ pub mod elevator {
     pub const STOPS: usize = 11;
     /// Whether the elevator is pinned.
     pub const PINNED: usize = 12;
+}
+
+/// Field positions of a terrain.
+pub mod terrain {
+    /// The name.
+    pub const NAME: usize = 0;
+    /// The surveyed points, records of x, y and z.
+    pub const POINTS: usize = 1;
+    /// The reach below the lowest point.
+    pub const DEPTH: usize = 2;
+    /// The contour interval.
+    pub const INTERVAL: usize = 3;
+    /// The material's name.
+    pub const MATERIAL: usize = 4;
+    /// Whether it is pinned.
+    pub const PINNED: usize = 5;
+}
+
+/// Field positions of a building pad.
+pub mod pad {
+    /// The name.
+    pub const NAME: usize = 0;
+    /// The boundary, records of x and y.
+    pub const BOUNDARY: usize = 1;
+    /// The elevation of the level surface.
+    pub const ELEVATION: usize = 2;
+    /// Whether it is pinned.
+    pub const PINNED: usize = 3;
+}
+
+/// Field positions of a property line.
+pub mod property_line {
+    /// The name.
+    pub const NAME: usize = 0;
+    /// The points, records of x and y.
+    pub const POINTS: usize = 1;
+    /// Whether it is pinned.
+    pub const PINNED: usize = 2;
 }
 
 /// Field positions of `archbuilder.separation`.
@@ -2179,6 +2279,7 @@ pub fn register(registry: &mut TypeRegistry) -> Result<()> {
         (SECTION_TYPE, crate::structural::section_type_fields()),
         (COLUMN, crate::structural::column_fields()),
         (BEAM, crate::structural::beam_fields()),
+        (FOUNDATION, crate::foundation::fields()),
         (FOREIGN_ELEMENT, foreign_element_fields()),
         (PLAN_VIEW, plan_view_fields()),
         (VIEW_FILTER, view_filter_fields()),
@@ -2215,6 +2316,9 @@ pub fn register(registry: &mut TypeRegistry) -> Result<()> {
         (FLOOR_EDGE, floor_edge_fields()),
         (ELEVATOR, elevator_fields()),
         (SEPARATION, separation_fields()),
+        (TERRAIN, terrain_fields()),
+        (PAD, pad_fields()),
+        (PROPERTY_LINE, property_line_fields()),
         (AREA_SCHEME, area_scheme_fields()),
         (AREA, area_fields()),
         (DORMER, dormer_fields()),
@@ -3231,6 +3335,48 @@ fn elevator_fields() -> Vec<FieldDecl> {
     ]
 }
 
+/// A bounded list of records of the lengths `names` within `range`.
+fn point_list(name: &str, names: &[&str], max: usize) -> FieldDecl {
+    let item = ValueType::Record(
+        names
+            .iter()
+            .map(|n| length_field(n, Some(real(COORDINATE_RANGE))))
+            .collect(),
+    );
+    FieldDecl::new(name, ValueType::List(Box::new(item)))
+        .with_bound(Bound::Length { max: max as u64 })
+        .in_aspect("geometry")
+}
+
+fn terrain_fields() -> Vec<FieldDecl> {
+    use crate::topo::{DEFAULT_DEPTH, DEFAULT_INTERVAL, DEPTH_RANGE, INTERVAL_RANGE, MAX_POINTS};
+    vec![
+        name_field("identity"),
+        point_list("points", &["x", "y", "z"], MAX_POINTS),
+        length_field("depth", Some(real(DEPTH_RANGE))).with_default(length(DEFAULT_DEPTH)),
+        length_field("interval", Some(real(INTERVAL_RANGE))).with_default(length(DEFAULT_INTERVAL)),
+        text_field("material", NAME_BYTES),
+        pinned_field(0),
+    ]
+}
+
+fn pad_fields() -> Vec<FieldDecl> {
+    vec![
+        name_field("identity"),
+        point_list("boundary", &["x", "y"], crate::topo::MAX_CORNERS),
+        length_field("elevation", Some(real(ELEVATION_RANGE))),
+        pinned_field(0),
+    ]
+}
+
+fn property_line_fields() -> Vec<FieldDecl> {
+    vec![
+        name_field("identity"),
+        point_list("points", &["x", "y"], crate::topo::MAX_CORNERS + 1),
+        pinned_field(0),
+    ]
+}
+
 fn separation_fields() -> Vec<FieldDecl> {
     let at = |name| length_field(name, Some(real(COORDINATE_RANGE)));
     vec![
@@ -4090,7 +4236,11 @@ pub fn pinned_slot(key: &str) -> Option<usize> {
     Some(match key {
         COLUMN => column::PINNED,
         BEAM => beam::PINNED,
+        FOUNDATION => foundation::PINNED,
         SEPARATION => separation::PINNED,
+        TERRAIN => terrain::PINNED,
+        PAD => pad::PINNED,
+        PROPERTY_LINE => property_line::PINNED,
         AREA => area::PINNED,
         WALL => wall::PINNED,
         DOOR | WINDOW => insert::PINNED,
@@ -4281,7 +4431,7 @@ mod tests {
             ("insert_type", insert::INSERT_TYPE),
             ("pinned", insert::PINNED),
         ];
-        let expect: [(&str, &[(&str, usize)]); 20] = [
+        let expect: [(&str, &[(&str, usize)]); 23] = [
             (
                 ROOF,
                 &[
@@ -4331,6 +4481,34 @@ mod tests {
                     ("top_level", elevator::TOP_LEVEL),
                     ("stops", elevator::STOPS),
                     ("pinned", elevator::PINNED),
+                ],
+            ),
+            (
+                TERRAIN,
+                &[
+                    ("name", terrain::NAME),
+                    ("points", terrain::POINTS),
+                    ("depth", terrain::DEPTH),
+                    ("interval", terrain::INTERVAL),
+                    ("material", terrain::MATERIAL),
+                    ("pinned", terrain::PINNED),
+                ],
+            ),
+            (
+                PAD,
+                &[
+                    ("name", pad::NAME),
+                    ("boundary", pad::BOUNDARY),
+                    ("elevation", pad::ELEVATION),
+                    ("pinned", pad::PINNED),
+                ],
+            ),
+            (
+                PROPERTY_LINE,
+                &[
+                    ("name", property_line::NAME),
+                    ("points", property_line::POINTS),
+                    ("pinned", property_line::PINNED),
                 ],
             ),
             (

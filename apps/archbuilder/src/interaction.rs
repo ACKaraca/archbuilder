@@ -38,8 +38,8 @@ use arc_command::prompt::Accept;
 use arc_command::{Invocation, Invoker, Registry, Roots, Session};
 use arc_ui::egui::PointerButton;
 use arc_ui::{
-    DynamicEvent, Intent, LineAction, LineStatus, OptionControl, PointerEvent, PointerKind,
-    ProductOverlay, PromptControls, WorkPlane,
+    DynamicEvent, Intent, LineAction, LineStatus, Localize, OptionControl, PointerEvent,
+    PointerKind, ProductOverlay, PromptControls, WorkPlane,
 };
 use archbuilder_commands::floor::{FLOOR_ADD_HOLE, FLOOR_CREATE};
 use archbuilder_commands::floor_slope::FLOOR_SET_SLOPE;
@@ -94,7 +94,11 @@ const PROMPTED: [&str; 14] = [
 ];
 
 /// The commands whose button starts a tool that asks again after each element it made.
-const REPEATED: [&str; 9] = [
+const REPEATED: [&str; 16] = [
+    archbuilder_commands::foundation::FOOTING_CREATE,
+    archbuilder_commands::foundation::FOOTING_STRIP,
+    archbuilder_commands::foundation::PILE_CREATE,
+    archbuilder_commands::foundation::PILE_CAP_CREATE,
     archbuilder_commands::structural::COLUMN_CREATE,
     archbuilder_commands::structural::BEAM_CREATE,
     archbuilder_commands::structural::BRACE_CREATE,
@@ -104,6 +108,9 @@ const REPEATED: [&str; 9] = [
     archbuilder_commands::elevator::ELEVATOR_CREATE,
     archbuilder_commands::spaces::SEPARATION_CREATE,
     archbuilder_commands::spaces::AREA_CREATE,
+    archbuilder_commands::site::TERRAIN_CREATE,
+    archbuilder_commands::site::PAD_CREATE,
+    archbuilder_commands::site::PROPERTY_LINE_CREATE,
 ];
 
 /// The commands whose button starts the datum tool: its points are clicked in the plan.
@@ -112,6 +119,10 @@ const DATUM_COMMANDS: [&str; 3] = [
     archbuilder_commands::datum::REFERENCE_PLANE_CREATE,
     archbuilder_commands::model_view::VIEW_CREATE_SECTION,
 ];
+
+const SYSTEMS_CHECKED: Message = Message {
+    message_id: "ab-systems-checked",
+};
 
 /// The report of `archbuilder.model.statistics` as one line: the elements by kind, then the
 /// types, views and selection sets.
@@ -1709,7 +1720,10 @@ impl Interaction for WallInteraction {
                     || text.trim() == archbuilder_commands::structure::STOREY_DELETE
                     || REPEATED.contains(&text.trim())
                     || text.trim() == archbuilder_commands::curtain::CURTAIN_WALL
-                    || text.trim() == STATISTICS =>
+                    || text.trim() == STATISTICS
+                    || text.trim() == archbuilder_commands::run::SYSTEM_CHECK
+                    || text.trim()
+                        == archbuilder_commands::family_project::FAMILY_LOAD_SERVICES =>
             {
                 self.stop_all();
                 self.intent(cx, &Intent::new(text.trim()))
@@ -2920,6 +2934,25 @@ impl WallInteraction {
             && let Some(text) = self.coordinates_text(cx, value)
         {
             self.push_notice(text);
+        }
+        if command == archbuilder_commands::run::SYSTEM_CHECK
+            && let Some(l) = self.localizer(cx.language())
+        {
+            let number = |key: &str| {
+                let n = value.get(key).and_then(serde_json::Value::as_i64);
+                arc_base::error::Value::Int(n.unwrap_or(0))
+            };
+            let arguments = [
+                ("open", number("open_ends")),
+                ("unassigned", number("unassigned")),
+                ("conflicts", number("class_conflicts")),
+                ("elbows", number("elbows")),
+                ("tees", number("tees")),
+                ("transitions", number("transitions")),
+            ];
+            if let Some(text) = l.message(SYSTEMS_CHECKED.message_id, &arguments) {
+                self.push_notice(text);
+            }
         }
         self.say_project_outcome(cx, command, value);
         if command == STATISTICS

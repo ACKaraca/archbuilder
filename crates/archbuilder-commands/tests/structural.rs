@@ -5,6 +5,7 @@
 mod common;
 
 use arc_base::ObjectId;
+use arc_command::{Invocation, Invoker};
 use archbuilder_model::structural::{self, Beam, Column};
 use archbuilder_model::types::{BEAM, COLUMN, SECTION_TYPE};
 use archbuilder_model::{quantity, spatial};
@@ -227,4 +228,68 @@ fn pasted_members_bring_their_section_into_another_document() {
     let pasted = spatial::objects(&s, COLUMN).remove(0);
     close(body(&other, pasted.id).length, 3.0);
     assert_eq!(body(&other, pasted.id).section.name, "IPE200");
+}
+
+#[test]
+fn footings_follow_their_columns_and_walls_and_a_copy_stands_alone() {
+    let env = Env::new();
+    let column = id(&run(&env, "archbuilder.column.create", json!({"at": [2.0, 2.0]}))["member"]);
+    let wall = json!({"start": [0.0, 6.0], "end": [5.0, 6.0]});
+    let wall = id(&run(&env, "archbuilder.wall.create", wall)["wall"]);
+    let footing = id(&run(&env, "archbuilder.footing.under_columns", json!({}))["members"][0]);
+    let strip = id(&run(&env, "archbuilder.footing.under_walls", json!({}))["members"][0]);
+    close(body(&env, footing).volume, 1.5 * 1.5 * 0.5);
+    close(body(&env, footing).z.1, 0.0);
+    close(body(&env, strip).length, 5.0);
+    assert!(
+        env.run("archbuilder.footing.under_columns", json!({}))
+            .is_err()
+    );
+    run(
+        &env,
+        "archbuilder.modify.move",
+        json!({"objects": [column.to_string()], "displacement": [3.0, 0.0]}),
+    );
+    close(body(&env, footing).outlines[0][0][0], 5.0 - 0.75);
+    let copy = run(
+        &env,
+        "archbuilder.modify.copy",
+        json!({"objects": [footing.to_string()], "displacement": [0.0, 10.0]}),
+    );
+    close(
+        body(&env, id(&copy["created"][0])).outlines[0][0][1],
+        12.0 - 0.75,
+    );
+    // Deleting the wall leaves the strip where it was.
+    // Delete acts on the selection.
+    let delete = Invocation {
+        selection: vec![wall],
+        ..Invocation::new("archbuilder.object.delete", json!({}))
+    };
+    Invoker::new(&env.registry)
+        .invoke(&env.document, &env.session, delete)
+        .unwrap();
+    close(body(&env, strip).length, 5.0);
+    let dump = env.dump();
+    let boundary = json!({"points": [[0.0, 0.0], [8.0, 0.0], [8.0, 6.0], [0.0, 6.0]]});
+    let raft = id(&run(&env, "archbuilder.raft.create", boundary)["members"][0]);
+    close(body(&env, raft).volume, 48.0 * 0.4);
+    assert!(env.document.undo().wait().unwrap().value);
+    assert_eq!(env.dump(), dump);
+    let cap = run(
+        &env,
+        "archbuilder.pile_cap.create",
+        json!({"at": [20.0, 0.0]}),
+    );
+    assert_eq!(body(&env, id(&cap["members"][0])).solids.len(), 5);
+    for bad in [
+        json!({"at": [0.0, 0.0], "thickness": 0.0}),
+        json!({"at": [0.0, 0.0], "piles_x": 99}),
+        json!({}),
+    ] {
+        assert!(
+            env.run("archbuilder.pile_cap.create", bad.clone()).is_err(),
+            "{bad}"
+        );
+    }
 }

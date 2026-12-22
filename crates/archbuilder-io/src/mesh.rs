@@ -29,9 +29,9 @@ use archbuilder_model::family::def::{Detail, ViewKind};
 use archbuilder_model::insert::{self, Insert, Role};
 use archbuilder_model::material::Library;
 use archbuilder_model::types::{
-    BEAM, CEILING, COLUMN, COMPONENT, DOOR, DORMER, ELEVATOR, FLOOR, FLOOR_EDGE, RAILING, RAMP,
-    REFERENCE_PLANE, ROOF, ROOF_EDGE, ROOF_EXTRUSION, ROOM, SELECTION_SET, STAIR, WALL, WINDOW,
-    WORK_PLANE,
+    BEAM, CEILING, COLUMN, COMPONENT, DOOR, DORMER, ELEVATOR, FLOOR, FLOOR_EDGE, FOUNDATION,
+    RAILING, RAMP, REFERENCE_PLANE, ROOF, ROOF_EDGE, ROOF_EXTRUSION, ROOM, SELECTION_SET, STAIR,
+    WALL, WINDOW, WORK_PLANE,
 };
 use archbuilder_model::wall::Wall;
 use archbuilder_model::{spatial, types};
@@ -176,7 +176,8 @@ pub struct MeshExport {
 
 /// The materials: a stable name, the color as linear RGB and the opacity. The names are
 /// identifiers, not messages, so a file reads the same in every language.
-const MATERIALS: [(&str, [f32; 3], f32); 32] = [
+const MATERIALS: [(&str, [f32; 3], f32); 33] = [
+    ("terrain", [0.52, 0.45, 0.32], 1.0),
     ("structure.concrete", [0.55, 0.55, 0.53], 1.0),
     ("structure.steel", [0.35, 0.40, 0.48], 1.0),
     ("structure.timber", [0.60, 0.42, 0.22], 1.0),
@@ -215,7 +216,9 @@ const MATERIALS: [(&str, [f32; 3], f32); 32] = [
 type Bodies = Vec<(Cow<'static, str>, Polyhedron)>;
 
 /// The kinds that have a body, in the order they are written.
-const BODY_KINDS: [&str; 18] = [
+const BODY_KINDS: [&str; 20] = [
+    FOUNDATION,
+    types::TERRAIN,
     COLUMN,
     BEAM,
     types::RUN,
@@ -238,7 +241,9 @@ const BODY_KINDS: [&str; 18] = [
 
 /// The kinds that are not geometry, with what the report says of each: rooms are volumes of air,
 /// the others are drawing aids and lists.
-const BODYLESS: [&str; 8] = [
+const BODYLESS: [&str; 10] = [
+    types::PAD,
+    types::PROPERTY_LINE,
     types::SEPARATION,
     types::AREA,
     types::ANNOTATION,
@@ -419,6 +424,12 @@ fn bodies(snapshot: &Snapshot, key: &str, object: &Object) -> Result<Option<Bodi
                 out.push((material.into(), solid));
             }
         }
+        types::TERRAIN => {
+            let Ok(solid) = archbuilder_model::topo::solid(snapshot, object) else {
+                return Ok(None);
+            };
+            out.push(("terrain".into(), solid));
+        }
         DORMER => {
             let Ok(derived) = archbuilder_model::dormer::Derived::of(snapshot, object) else {
                 return Ok(None);
@@ -495,7 +506,7 @@ fn bodies(snapshot: &Snapshot, key: &str, object: &Object) -> Result<Option<Bodi
                     .map(|s| ("family.component".into(), s.solid)),
             );
         }
-        COLUMN | BEAM => {
+        COLUMN | BEAM | FOUNDATION => {
             use archbuilder_model::profile::Material;
             let Some(body) = archbuilder_model::structural::body(snapshot, object) else {
                 return Ok(None);

@@ -222,6 +222,9 @@ pub fn capture(snapshot: &Snapshot, selected: &[ObjectId]) -> Result<Json> {
             | types::ELEVATOR
             | types::SEPARATION
             | types::AREA
+            | types::TERRAIN
+            | types::PAD
+            | types::PROPERTY_LINE
             | types::COMPONENT
             | types::GROUP_INSTANCE
             | types::ROOF_EXTRUSION
@@ -233,8 +236,13 @@ pub fn capture(snapshot: &Snapshot, selected: &[ObjectId]) -> Result<Json> {
                 Json::Array(object.values.iter().map(encode).collect()),
                 &key,
             ),
-            types::COLUMN | types::BEAM => {
-                let mut values = object.values.clone();
+            types::COLUMN | types::BEAM | types::FOUNDATION => {
+                let mut values = if key == types::FOUNDATION {
+                    archbuilder_model::foundation::detached(snapshot, &object)
+                        .unwrap_or_else(|| object.values.clone())
+                } else {
+                    object.values.clone()
+                };
                 // Like a wall: the height is kept, the levels and floor above stay behind.
                 if key == types::COLUMN
                     && let Some(height) =
@@ -639,7 +647,7 @@ pub(crate) fn paste_content(
         .take(MAX_ITEMS)
     {
         let key = item.get("key").and_then(Json::as_str).unwrap_or_default();
-        if key != types::COLUMN && key != types::BEAM {
+        if !archbuilder_model::structural::KINDS.contains(&key) {
             continue;
         }
         let decode_all = |name: &str| -> Vec<Option<Value>> {
@@ -677,6 +685,11 @@ pub(crate) fn paste_content(
         let name = crate::spaces::next_name(ctx, &key, storey)?;
         let moved = crate::spaces::moved_values(&key, &values, &name, &xf)?;
         created.push(create(ctx, &key, Some(storey), moved)?);
+    }
+    for (key, _, _, values) in decoded.iter().cloned() {
+        if archbuilder_model::topo::is_site_key(&key) {
+            created.push(crate::site::paste(ctx, &key, &values, &xf)?);
+        }
     }
     // A component moves with the paste; its family type stays (the type must exist here).
     for (key, _, _, values) in decoded.iter().cloned() {
@@ -937,6 +950,14 @@ pub fn outlines(content: &Json) -> Vec<Vec<[f64; 2]>> {
                     at(-0.15, 0.15),
                     at(-0.15, -0.15),
                 ]);
+            }
+        } else if key == types::FOUNDATION {
+            if let Some(f) = archbuilder_model::foundation::Foundation::from_values(&values) {
+                out.push(if f.path.is_empty() {
+                    vec![f.at, [f.at[0] + 0.3, f.at[1]]]
+                } else {
+                    f.path
+                });
             }
         } else if key == types::BEAM {
             if let Some(b) = archbuilder_model::structural::Beam::from_values(&values) {

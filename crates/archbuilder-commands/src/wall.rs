@@ -346,6 +346,7 @@ fn delete_set(
         } else if !kind.as_deref().is_some_and(|k| {
             archbuilder_model::types::is_storey_element(k)
                 || k == archbuilder_model::types::FOREIGN_ELEMENT
+                || archbuilder_model::topo::is_site_key(k)
                 || archbuilder_model::types::is_datum(k)
                 || is_hosted_cut(k)
         }) {
@@ -657,6 +658,7 @@ fn delete_selection(ctx: &mut Context<'_>, _: DeleteSelection) -> Result<Deleted
             spatial::type_of(ctx.snapshot(), *id).is_some_and(|k| {
                 (k != WALL && archbuilder_model::types::is_storey_element(&k))
                     || k == archbuilder_model::types::FOREIGN_ELEMENT
+                    || archbuilder_model::topo::is_site_key(&k)
                     || archbuilder_model::types::is_datum(&k)
                     || is_hosted_cut(&k)
             })
