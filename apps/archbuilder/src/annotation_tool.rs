@@ -618,7 +618,12 @@ pub fn dragged(
             };
             a.offset += -u[1] * delta[0] + u[0] * delta[1];
         }
-        Kind::Line | Kind::Region | Kind::Mask | Kind::Insulation | Kind::BreakLine => {
+        Kind::Line
+        | Kind::Region
+        | Kind::Mask
+        | Kind::Insulation
+        | Kind::BreakLine
+        | Kind::RevisionCloud => {
             for anchor in &mut a.anchors {
                 anchor.at = [anchor.at[0] + delta[0], anchor.at[1] + delta[1]];
             }
@@ -645,7 +650,12 @@ pub fn drag_params(
         Kind::Dimension => json!({"annotation": id.to_string(), "offset": a.offset}),
         Kind::Text | Kind::Tag => json!({"annotation": id.to_string(), "position": a.position}),
         // A detail item moves as a whole.
-        Kind::Line | Kind::Region | Kind::Mask | Kind::Insulation | Kind::BreakLine => {
+        Kind::Line
+        | Kind::Region
+        | Kind::Mask
+        | Kind::Insulation
+        | Kind::BreakLine
+        | Kind::RevisionCloud => {
             json!({"annotation": id.to_string(), "shift": [to[0] - from[0], to[1] - from[1]]})
         }
     })

@@ -670,6 +670,12 @@ fn set(ctx: &mut Context<'_>, p: SetAnnotation) -> Result<()> {
         }
         a.wrap = Some(wrap);
     }
+    if a.kind == Kind::RevisionCloud
+        && archbuilder_model::revision::of_cloud(ctx.snapshot(), a.text.as_deref())
+            .is_some_and(|r| r.issued)
+    {
+        return Err(Error::new(codes::REVISION_ISSUED));
+    }
     if let Some([dx, dy]) = p.shift {
         if matches!(a.kind, Kind::Dimension | Kind::Text | Kind::Tag) {
             return Err(Error::new(codes::KIND_MISMATCH));

@@ -132,9 +132,9 @@ const DONE: Msg = Msg {
 
 /// Points until `most`, or until Done after at least `least`.
 #[derive(Debug)]
-struct PathPrompt {
-    least: usize,
-    most: usize,
+pub(crate) struct PathPrompt {
+    pub(crate) least: usize,
+    pub(crate) most: usize,
 }
 
 impl PromptMachine for PathPrompt {
@@ -151,7 +151,7 @@ impl PromptMachine for PathPrompt {
         if (done && points.len() >= self.least) || points.len() >= self.most {
             let mut params = Map::new();
             params.insert("points".into(), Json::Array(points));
-            for key in ["view", "pattern", "width"] {
+            for key in ["view", "pattern", "width", "revision"] {
                 if let Some(v) = state.preset.get(key) {
                     params.insert(key.into(), v.clone());
                 }

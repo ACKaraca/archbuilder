@@ -60,6 +60,20 @@ pub const VIEW_FILTER: &str = "archbuilder.view_filter";
 pub const VIEW_TEMPLATE: &str = "archbuilder.view_template";
 /// The colors and line weight of a category in every view (see [`crate::graphics`]).
 pub const OBJECT_STYLE: &str = "archbuilder.object_style";
+/// A revision of the drawing set.
+pub const REVISION: &str = "archbuilder.revision";
+
+/// Field positions of `archbuilder.revision`.
+pub mod revision {
+    /// The number or letter.
+    pub const NUMBER: usize = 0;
+    /// The date.
+    pub const DATE: usize = 1;
+    /// What changed.
+    pub const DESCRIPTION: usize = 2;
+    /// Whether it has been issued.
+    pub const ISSUED: usize = 3;
+}
 
 /// The type key of an annotation of a plan view's detail layer: a dimension, a text note or a tag,
 /// owned by the plan view (see [`crate::annotation`]).
@@ -391,7 +405,7 @@ pub fn is_storey_element(key: &str) -> bool {
 }
 
 /// Every type key of the model, from the root down.
-pub const KEYS: [&str; 76] = [
+pub const KEYS: [&str; 77] = [
     ISSUE,
     SPACE,
     BEAM_SYSTEM,
@@ -449,6 +463,7 @@ pub const KEYS: [&str; 76] = [
     VIEW_FILTER,
     VIEW_TEMPLATE,
     OBJECT_STYLE,
+    REVISION,
     ANNOTATION,
     SELECTION_SET,
     FLOOR_EDGE,
@@ -2416,6 +2431,7 @@ pub fn register(registry: &mut TypeRegistry) -> Result<()> {
         (VIEW_FILTER, view_filter_fields()),
         (VIEW_TEMPLATE, view_template_fields()),
         (OBJECT_STYLE, object_style_fields()),
+        (REVISION, revision_fields()),
         (ANNOTATION, crate::annotation::fields()),
         (SHEET, sheet_fields()),
         (SHEET_VIEWPORT, sheet_viewport_fields()),
@@ -3092,6 +3108,15 @@ fn view_template_fields() -> Vec<FieldDecl> {
         text_field("hidden_categories", 512),
         category_overrides_field(),
         filter_overrides_field(),
+    ]
+}
+
+fn revision_fields() -> Vec<FieldDecl> {
+    vec![
+        text_field("number", 16),
+        text_field("date", 10),
+        text_field("description", 256),
+        FieldDecl::new("issued", ValueType::Bool).optional(),
     ]
 }
 

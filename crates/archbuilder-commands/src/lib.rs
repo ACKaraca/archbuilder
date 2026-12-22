@@ -67,6 +67,7 @@ pub mod phase;
 pub mod points;
 pub mod project;
 pub mod project_parameter;
+pub mod revision;
 pub mod roof;
 pub mod roof_extrusion;
 pub mod roof_parts;
@@ -220,6 +221,7 @@ pub fn registry() -> Result<Registry> {
     graphics::register(&mut registry)?;
     crop::register(&mut registry)?;
     detail::register(&mut registry)?;
+    revision::register(&mut registry)?;
     phase::register(&mut registry)?;
     site::register(&mut registry)?;
     annotation::register(&mut registry)?;
