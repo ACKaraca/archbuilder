@@ -20,7 +20,7 @@ pub mod tools;
 mod walk;
 pub mod work;
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use arc_base::{Cancel, ObjectId, Result};
 use arc_command::Registry;
@@ -121,6 +121,8 @@ pub struct Conversation {
     offline: offline::Memory,
     /// Its applied proposals.
     history: History,
+    /// The brief of the last design and its walls.
+    designed: Option<(crate::Brief, BTreeSet<ObjectId>)>,
     /// What the last run used and sent, also when it failed.
     pub last: Trace,
 }

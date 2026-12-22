@@ -37,7 +37,8 @@ furnished for it, and no piece stands in front of a door. A request that ends at
 with what was changed and what is open. A message written
 while a proposal is open goes on from it: the next proposal holds both. "Undo it, it was better
 before" takes back what the assistant applied last, or the last few, unless the person changed the
-model since; then the answer names what would be lost.
+model since; then the answer names what would be lost. "Can you make it three shops?" after a design designs the same building again
+with that number, in place of the one before.
 
 ## Domain objects
 

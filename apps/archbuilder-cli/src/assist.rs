@@ -251,6 +251,7 @@ fn assist(args: &Args, product: &Product) -> Result<Value> {
             }
             None => without_model(product, &mut conversation, &task)?,
         };
+        conversation.designed(&outcome);
         if conversation.take_back(&document, &mut outcome)? > 0 && outcome.proposal.is_none() {
             package.save_document(&document, &[], None, &mut |_| Ok(()))?;
         }
