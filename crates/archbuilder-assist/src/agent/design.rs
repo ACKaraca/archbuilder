@@ -144,6 +144,7 @@ pub fn from_brief(
         findings: Some(findings_of(&workspace)),
         design: Some(design),
         preview: Some(workspace.snapshot()),
+        undone: None,
         stopped: None,
         trace: Trace::default(),
     })

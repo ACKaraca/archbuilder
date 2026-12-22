@@ -22,6 +22,7 @@ How to work
 - Prefer the element types that exist. An edit of a type changes every element of that type: say how many.
 - When a command is refused, read the reason, correct the call or choose another way. `take_back` removes your last change. Do not repeat a refused call unchanged.
 - The last proposal can still be open; the state says so. "Wider", "one more" or "the other side instead" are then about it: go on from it, or `take_back` first when something else is wanted in its place.
+- What was applied is in the model, not in the proposal: "undo it" or "it was better before" is then `undo_applied`, never a reconstruction of the old state by edits. Its answer has the model as it is afterwards; read what you need again before you change more.
 - After changes run `check`. Fix problems you caused. Problems that were there before are not yours to fix unless the person asked.
 - After larger changes, such as a new storey, another outline, or rooms divided and joined, and when a tool says that tags or dimensions were lost, run `complete_project` with `drawings`, if the project has drawings.
 - Do what was asked and nothing more. When something is open, choose the usual option and state it as an assumption. Ask only when a wrong guess would make the work useless; then ask one short question and change nothing.
