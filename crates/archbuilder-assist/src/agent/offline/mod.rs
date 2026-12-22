@@ -22,7 +22,7 @@ use serde_json::{Value, json};
 
 use super::policy::Known;
 use super::tools::Citation;
-use super::{Budget, Conversation, Event, Outcome, Run, Task, toolbox};
+use super::{Budget, Conversation, Event, Outcome, Run, Task, texts, toolbox};
 use crate::complete::Part;
 use crate::plan::Use;
 use parse::{Clause, Named, Names, RoomRef, StoreyRef, sentence};
@@ -164,6 +164,10 @@ pub fn edit_without_model(
         return Ok(None);
     }
     let memory = conversation.offline.clone();
+    let closed = Memory {
+        open: None,
+        ..memory.clone()
+    };
     let mut earlier = task.earlier;
     let tools = |earlier| {
         let mut known = Known::default();
@@ -177,7 +181,7 @@ pub fn edit_without_model(
             cancel,
         )
     };
-    let first = match tools(earlier) {
+    let mut first = match tools(earlier) {
         // The document changed since the proposal was made: the work starts without it.
         Err(_) if earlier.is_some() && !cancel.is_cancelled() => {
             earlier = None;
@@ -185,6 +189,7 @@ pub fn edit_without_model(
         }
         made => made?,
     };
+    first.applied = conversation.history.clone();
     let kept = first.workspace.calls.len();
     let names = names(&first.workspace.snapshot());
     let mut open = memory.open.clone();
@@ -197,10 +202,7 @@ pub fn edit_without_model(
                 return Ok(Some(finish(first, question, on)));
             }
             Reply::Dropped(line) => {
-                conversation.offline = Memory {
-                    open: None,
-                    ..memory
-                };
+                conversation.offline = closed;
                 return Ok(Some(finish(first, line, on)));
             }
             Reply::Another => open = None,
@@ -223,10 +225,7 @@ pub fn edit_without_model(
             on,
         },
         turkish,
-        memory: Memory {
-            open: None,
-            ..memory.clone()
-        },
+        memory: closed,
         answers: answers.clone(),
         used: 0,
         lines: Vec::new(),
@@ -850,7 +849,8 @@ impl Work<'_, '_> {
         Ok(clause)
     }
 
-    /// Takes the last sentence of the open proposal back, or all of it.
+    /// Takes the last sentence of the open proposal back, or all of it; without one the last
+    /// proposal that was applied.
     fn undo(&mut self) -> Step<()> {
         let now = self.run.toolbox.workspace.calls.len();
         let initial = self
@@ -862,12 +862,7 @@ impl Work<'_, '_> {
             .take_while(|c| c.initial)
             .count();
         if now <= initial {
-            return self.refuse(
-                &Message {
-                    message_id: "ab-assist-say-nothing-open",
-                },
-                &[],
-            );
+            return self.undo_applied();
         }
         let to = self
             .memory
@@ -889,6 +884,44 @@ impl Work<'_, '_> {
             }
         };
         self.lines.push(self.say(&message, &[]));
+        Ok(())
+    }
+
+    fn undo_applied(&mut self) -> Step<()> {
+        let applied = &self.run.toolbox.applied;
+        if applied.len() == 0 {
+            return self.refuse(
+                &Message {
+                    message_id: "ab-assist-say-nothing-open",
+                },
+                &[],
+            );
+        }
+        let labels = texts::messages(self.turkish);
+        let own = applied.own(1);
+        let list: Vec<&str> = own
+            .iter()
+            .map(|id| labels.get(id).map_or(*id, String::as_str))
+            .collect();
+        if !own.is_empty() {
+            let (count, list) = (own.len().to_string(), list.join(", "));
+            return self.refuse(
+                &Message {
+                    message_id: "ab-assist-say-own-changes",
+                },
+                &[("count", &count), ("list", &list)],
+            );
+        }
+        if let Err(reason) = self.run_tool("undo_applied", &json!({}))? {
+            return Err(Stop::Refuse(self.told_refused(&reason)));
+        }
+        self.memory = Memory::default();
+        self.lines.push(self.say(
+            &Message {
+                message_id: "ab-assist-say-applied-taken-back",
+            },
+            &[],
+        ));
         Ok(())
     }
 

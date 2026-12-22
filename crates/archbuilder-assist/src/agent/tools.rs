@@ -16,6 +16,7 @@ use serde_json::{Map, Value, json};
 
 use super::design::{self, Design};
 use super::edit;
+use super::history::History;
 use super::policy::{Known, allowed, invented};
 use super::query::{self, Find};
 use super::texts;
@@ -32,6 +33,13 @@ const SELECTION: &str = "selection";
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 struct Nothing {}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct UndoApplied {
+    /// How many applied proposals, counted from the last one; 1 when left out.
+    steps: Option<usize>,
+}
 
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
@@ -259,6 +267,15 @@ pub fn all() -> Vec<Tool> {
             "take_back",
             "Undoes what the last tool changed in the working copy and removes it from the proposal.",
         ),
+        tool::<UndoApplied>(
+            "undo_applied",
+            "Takes back the last proposal of this conversation that the person already applied, as \
+             the Undo of the application does. For \"undo it, it was better before\" about a \
+             change that is in the model; `steps` takes back several. The changes of an open \
+             proposal are dropped as well: when only those should go, use `take_back`. Refused \
+             when the person changed the model since, with what would be lost. The answer has the \
+             model as it is then: go on from that, not from what earlier answers said.",
+        ),
         tool::<Nothing>(
             "check",
             "The problems of the model as it is with your changes, grouped by cause: walls, rooms, \
@@ -304,6 +321,10 @@ pub struct Toolbox<'a> {
     pub finished: Option<Finished>,
     /// Whether the running tool may move the walls between dwellings.
     pub(super) across_dwellings: bool,
+    /// The applied proposals of the conversation.
+    pub(super) applied: History,
+    /// How many of them this run took back.
+    pub(super) undone: usize,
 }
 
 use super::Answer;
@@ -356,6 +377,7 @@ impl Toolbox<'_> {
                 read::<Nothing>(input)?;
                 self.take_back()?
             }
+            "undo_applied" => self.undo_applied(read::<UndoApplied>(input)?.steps.unwrap_or(1))?,
             "check" => {
                 read::<Nothing>(input)?;
                 problems(self.workspace.base(), &self.workspace.snapshot())
@@ -365,6 +387,25 @@ impl Toolbox<'_> {
                 .edit_tool(other, input)
                 .ok_or_else(|| format!("there is no tool {other}"))??,
         })
+    }
+
+    fn undo_applied(&mut self, steps: usize) -> Answer {
+        let mut left = self.applied.clone();
+        let (gone, before) = left.back(steps)?;
+        self.workspace
+            .go_to(&before)
+            .map_err(|e| texts::explain(&e))?;
+        self.applied = left;
+        self.undone += steps;
+        // They name objects that may not be there any more.
+        self.found.clear();
+        self.steps.clear();
+        self.design = None;
+        Ok(json!({
+            "taken_back": gone,
+            "applied_proposals_left": self.applied.len(),
+            "model_now": query::overview(&before),
+        }))
     }
 
     fn take_back(&mut self) -> Answer {

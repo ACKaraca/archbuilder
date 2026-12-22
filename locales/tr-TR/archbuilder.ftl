@@ -1376,6 +1376,7 @@ ab-assist-stopped-refused = Model isteği reddetti.
 ab-assist-stopped-by-you = Durduruldu. Hiçbir şey değiştirilmedi.
 ab-assist-applied = { $count } değişiklik tek adım olarak uygulandı. Geri al hepsini geri alır.
 ab-assist-discarded = Öneriden vazgeçildi.
+ab-assist-undone = Uygulanan { $count } değişiklik geri alındı. Yinele onları geri getirir.
 ab-assist-log-failed = Yardım günlüğü yazılamadı.
 ab-assist-proposal = Öneri
 ab-assist-understood = Anlaşılan: { $words }
