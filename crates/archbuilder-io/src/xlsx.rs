@@ -50,63 +50,81 @@ const RELATIONS: &str = "http://schemas.openxmlformats.org/officeDocument/2006/r
 const PACKAGE: &str = "http://schemas.openxmlformats.org/package/2006";
 const TYPE: &str = "application/vnd.openxmlformats-officedocument.spreadsheetml";
 
-/// The workbook holding `lines` of (text, is a number).
-fn workbook(lines: &[Vec<(String, bool)>]) -> Result<Vec<u8>> {
-    let mut rows = String::new();
-    for line in lines {
-        rows.push_str("<row>");
-        for (text, number) in line {
-            if *number && text.parse::<f64>().is_ok_and(f64::is_finite) {
-                rows.push_str(&format!("<c><v>{text}</v></c>"));
-            } else {
-                rows.push_str(&format!(
-                    "<c t=\"inlineStr\"><is><t xml:space=\"preserve\">{}</t></is></c>",
-                    crate::issue::escape(text)
-                ));
+/// Lines of (text, is a number): one sheet.
+pub(crate) type Lines = Vec<Vec<(String, bool)>>;
+
+/// The workbook holding the named sheets, in order.
+pub(crate) fn workbook(sheets: &[(&str, &Lines)]) -> Result<Vec<u8>> {
+    let relation = |id: usize, kind: &str, target: &str| {
+        format!("<Relationship Id=\"rId{id}\" Type=\"{RELATIONS}/{kind}\" Target=\"{target}\"/>")
+    };
+    let relations = |inner: &str| {
+        format!("{HEAD}<Relationships xmlns=\"{PACKAGE}/relationships\">{inner}</Relationships>")
+    };
+    let (mut overrides, mut names, mut inner) = (String::new(), String::new(), String::new());
+    let mut parts: Vec<(String, String)> = Vec::new();
+    for (i, (name, lines)) in sheets.iter().enumerate() {
+        let n = i + 1;
+        let mut rows = String::new();
+        for line in *lines {
+            rows.push_str("<row>");
+            for (text, number) in line {
+                if *number && text.parse::<f64>().is_ok_and(f64::is_finite) {
+                    rows.push_str(&format!("<c><v>{text}</v></c>"));
+                } else {
+                    rows.push_str(&format!(
+                        "<c t=\"inlineStr\"><is><t xml:space=\"preserve\">{}</t></is></c>",
+                        crate::issue::escape(text)
+                    ));
+                }
             }
+            rows.push_str("</row>");
         }
-        rows.push_str("</row>");
+        overrides.push_str(&format!(
+            "<Override PartName=\"/xl/worksheets/sheet{n}.xml\" ContentType=\"{TYPE}.worksheet+xml\"/>"
+        ));
+        names.push_str(&format!(
+            "<sheet name=\"{}\" sheetId=\"{n}\" r:id=\"rId{n}\"/>",
+            crate::issue::escape(name)
+        ));
+        inner.push_str(&relation(
+            n,
+            "worksheet",
+            &format!("worksheets/sheet{n}.xml"),
+        ));
+        parts.push((
+            format!("xl/worksheets/sheet{n}.xml"),
+            format!("{HEAD}<worksheet xmlns=\"{MAIN}\"><sheetData>{rows}</sheetData></worksheet>"),
+        ));
     }
     let types = format!(
         "{HEAD}<Types xmlns=\"{PACKAGE}/content-types\">\
          <Default Extension=\"rels\" ContentType=\"application/vnd.openxmlformats-package.relationships+xml\"/>\
          <Default Extension=\"xml\" ContentType=\"application/xml\"/>\
          <Override PartName=\"/xl/workbook.xml\" ContentType=\"{TYPE}.sheet.main+xml\"/>\
-         <Override PartName=\"/xl/worksheets/sheet1.xml\" ContentType=\"{TYPE}.worksheet+xml\"/>\
-         </Types>"
+         {overrides}</Types>"
     );
-    let relation = |kind: &str, target: &str| {
-        format!(
-            "{HEAD}<Relationships xmlns=\"{PACKAGE}/relationships\">\
-             <Relationship Id=\"rId1\" Type=\"{RELATIONS}/{kind}\" Target=\"{target}\"/>\
-             </Relationships>"
-        )
-    };
     let book = format!(
-        "{HEAD}<workbook xmlns=\"{MAIN}\" xmlns:r=\"{RELATIONS}\">\
-         <sheets><sheet name=\"Schedule\" sheetId=\"1\" r:id=\"rId1\"/></sheets></workbook>"
+        "{HEAD}<workbook xmlns=\"{MAIN}\" xmlns:r=\"{RELATIONS}\"><sheets>{names}</sheets></workbook>"
     );
-    let sheet =
-        format!("{HEAD}<worksheet xmlns=\"{MAIN}\"><sheetData>{rows}</sheetData></worksheet>");
-    let root = relation("officeDocument", "xl/workbook.xml");
-    let inner = relation("worksheet", "worksheets/sheet1.xml");
-    write_archive(
-        &[
-            ("[Content_Types].xml", types.as_bytes()),
-            ("_rels/.rels", root.as_bytes()),
-            ("xl/workbook.xml", book.as_bytes()),
-            ("xl/_rels/workbook.xml.rels", inner.as_bytes()),
-            ("xl/worksheets/sheet1.xml", sheet.as_bytes()),
-        ],
-        Method::Deflate,
-    )
+    let root = relations(&relation(1, "officeDocument", "xl/workbook.xml"));
+    let inner = relations(&inner);
+    let mut entries = vec![
+        ("[Content_Types].xml", types.as_bytes()),
+        ("_rels/.rels", root.as_bytes()),
+        ("xl/workbook.xml", book.as_bytes()),
+        ("xl/_rels/workbook.xml.rels", inner.as_bytes()),
+    ];
+    entries.extend(parts.iter().map(|(n, t)| (n.as_str(), t.as_bytes())));
+    write_archive(&entries, Method::Deflate)
 }
 
 fn export(ctx: &mut Context<'_>, p: ExportXlsx) -> Result<XlsxExported> {
     ctx.checkpoint()?;
     let table = schedules::table_of(ctx, &p.schedule)?;
     let units = archbuilder_model::spatial::unit_settings(ctx.snapshot());
-    let bytes = workbook(&archbuilder_model::schedule::export_lines(&table, &units))?;
+    let lines = archbuilder_model::schedule::export_lines(&table, &units);
+    let bytes = workbook(&[("Schedule", &lines)])?;
     export_file::write(ctx, Path::new(&p.path), &bytes)?;
     Ok(XlsxExported {
         rows: table.rows.len(),

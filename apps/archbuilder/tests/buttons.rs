@@ -252,3 +252,19 @@ fn in_a_section_the_spot_elevation_button_takes_a_click_on_the_drawing() {
         ui.labels()
     );
 }
+
+/// A file named on the command line that could not be opened is said in the window, not only on
+/// standard error.
+#[test]
+fn a_file_that_could_not_be_opened_at_the_start_is_said_in_the_history() {
+    let localizer = archbuilder::localizer(&["en-US".to_owned()]).unwrap();
+    let error = arc_base::Error::new(arc_command::error::codes::PATH_IO);
+    let line =
+        archbuilder::not_opened(std::path::Path::new("/new/house.archb"), &error, &localizer);
+    let mut ui = Ui::with_notices("not-opened", vec![line]);
+    let labels = ui.labels();
+    assert!(
+        labels.contains("\"/new/house.archb\" does not exist"),
+        "{labels}"
+    );
+}

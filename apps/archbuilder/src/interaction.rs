@@ -94,7 +94,7 @@ const PROMPTED: [&str; 14] = [
 ];
 
 /// The commands whose button starts a tool that asks again after each element it made.
-const REPEATED: [&str; 17] = [
+const REPEATED: [&str; 18] = [
     archbuilder_commands::framing::TRUSS_CREATE,
     archbuilder_commands::foundation::FOOTING_CREATE,
     archbuilder_commands::foundation::FOOTING_STRIP,
@@ -108,6 +108,7 @@ const REPEATED: [&str; 17] = [
     archbuilder_commands::circulation::RAMP_CREATE,
     archbuilder_commands::elevator::ELEVATOR_CREATE,
     archbuilder_commands::spaces::SEPARATION_CREATE,
+    archbuilder_commands::mass::MASS_CREATE,
     archbuilder_commands::spaces::AREA_CREATE,
     archbuilder_commands::site::TERRAIN_CREATE,
     archbuilder_commands::site::PAD_CREATE,
@@ -1405,8 +1406,29 @@ impl WallInteraction {
         self.push_notice(text);
     }
 
+    /// How a click or a band changes the selection: Shift adds, Ctrl toggles, else it replaces.
+    /// While a command gathers its objects each pick adds, as its prompt says.
+    fn pick_mode(&self, event: &PointerEvent) -> &'static str {
+        if event.modifiers.command || event.modifiers.ctrl {
+            "toggle"
+        } else if event.modifiers.shift || self.modify.gathering() {
+            "add"
+        } else {
+            "replace"
+        }
+    }
+
     fn push_notice(&mut self, text: String) {
         push_bounded(&mut self.notices, &mut self.notices_first, text);
+    }
+
+    /// The interaction with `lines` first in its history.
+    #[must_use]
+    pub fn with_notices(mut self, lines: Vec<String>) -> Self {
+        for line in lines {
+            self.push_notice(line);
+        }
+        self
     }
 
     /// The next invocation's seed.
@@ -1530,6 +1552,61 @@ fn comma_entry(text: &str) -> String {
         words.join(",")
     } else {
         marked
+    }
+}
+
+#[cfg(test)]
+mod pick_tests {
+    use super::*;
+    use arc_ui::egui;
+
+    fn click(modifiers: egui::Modifiers) -> PointerEvent {
+        PointerEvent {
+            kind: PointerKind::Click,
+            button: Some(PointerButton::Primary),
+            modifiers,
+            pixel: [0.0, 0.0],
+            model: None,
+            pixels_per_unit: None,
+        }
+    }
+
+    /// While a command gathers its objects each pick adds; else a plain click replaces.
+    #[test]
+    fn the_picks_of_a_select_step_add_up() {
+        let document = arc_doc::Document::open(
+            arc_doc::Snapshot::empty(std::sync::Arc::new(archbuilder_commands::types().unwrap())),
+            std::sync::Arc::new(arc_doc::graph::Evaluators::new()),
+            arc_doc::DocumentConfig::default(),
+        )
+        .unwrap();
+        let registry = archbuilder_commands::registry().unwrap();
+        let session = Session::new(arc_command::Surface::Ui, [arc_command::Permission::Edit]);
+        let mut interaction = WallInteraction::new(&AtomicU64::new(1));
+        let none = egui::Modifiers::NONE;
+        assert_eq!(interaction.pick_mode(&click(none)), "replace");
+        assert_eq!(interaction.pick_mode(&click(egui::Modifiers::SHIFT)), "add");
+        let env = Env {
+            registry: &registry,
+            document: &document,
+            session: &session,
+            selection: &[],
+            seed: 1,
+        };
+        interaction
+            .modify
+            .begin(
+                &env,
+                &mut |_| Err(Error::new(arc_command::error::codes::PATH_IO)),
+                archbuilder_commands::modify::MODIFY_MOVE,
+            )
+            .unwrap();
+        assert!(interaction.modify.gathering());
+        assert_eq!(interaction.pick_mode(&click(none)), "add");
+        assert_eq!(
+            interaction.pick_mode(&click(egui::Modifiers::COMMAND)),
+            "toggle"
+        );
     }
 }
 
@@ -2679,11 +2756,7 @@ impl WallInteraction {
                     && let Some(id) = crate::direct::body_at(&input)
                 {
                     // The press was the engine's, so the viewport did not see it: select here.
-                    let mode = if event.modifiers.command {
-                        "toggle"
-                    } else {
-                        "replace"
-                    };
+                    let mode = self.pick_mode(event);
                     let mut intent = Intent::new(archbuilder_commands::structure::OBJECT_SELECT);
                     intent.params = serde_json::json!({
                         "objects": [id.to_string()], "mode": mode, "gesture": "click"
@@ -3574,11 +3647,7 @@ impl WallInteraction {
         else {
             return false;
         };
-        let mode = if event.modifiers.ctrl {
-            "toggle"
-        } else {
-            "replace"
-        };
+        let mode = self.pick_mode(event);
         // The shell owns the selection: it carries out the command and shows the result.
         let mut intent = Intent::new(archbuilder_commands::structure::OBJECT_SELECT);
         intent.params =
@@ -4138,10 +4207,7 @@ impl WallInteraction {
             ),
             Mode::Tag => pick(
                 "ab-prompt-annotation-tag",
-                &[
-                    archbuilder_model::types::DOOR,
-                    archbuilder_model::types::WINDOW,
-                ],
+                archbuilder_model::annotation::TAGGABLE,
             ),
             Mode::Text if self.annotate.awaiting_text() => Prompt::new(
                 "text-1",
@@ -4642,13 +4708,7 @@ impl WallInteraction {
                     .commit(&snapshot, event.pixel, &target, std::time::Instant::now());
                 // The outline shows what a click would pick; after one it waits for the next move.
                 self.pick_hover.clear();
-                let mode = if event.modifiers.shift {
-                    "add"
-                } else if event.modifiers.command {
-                    "toggle"
-                } else {
-                    "replace"
-                };
+                let mode = self.pick_mode(event);
                 let mut intent = Intent::new(archbuilder_commands::structure::OBJECT_SELECT);
                 intent.params = serde_json::json!({
                     "objects": [target.id.to_string()], "mode": mode, "gesture": "click"

@@ -57,13 +57,7 @@ impl WallInteraction {
                     pixel: event.pixel,
                     to: None,
                     kind: BandKind::Window,
-                    mode: if event.modifiers.shift {
-                        "add"
-                    } else if event.modifiers.command {
-                        "toggle"
-                    } else {
-                        "replace"
-                    },
+                    mode: self.pick_mode(event),
                 });
                 Some(true)
             }
@@ -111,13 +105,7 @@ impl WallInteraction {
                 let camera = cx.camera();
                 let off = (camera.right() + camera.up()) * reach;
                 let found = self.in_drawing(cx, view, [at - off, at + off], BandKind::Crossing)?;
-                let mode = if event.modifiers.shift {
-                    "add"
-                } else if event.modifiers.command {
-                    "toggle"
-                } else {
-                    "replace"
-                };
+                let mode = self.pick_mode(event);
                 // A door or window comes before the wall whose edge it shares.
                 let snapshot = cx.document().ok()?.snapshot();
                 let hosted = |id: &&ObjectId| {
@@ -140,8 +128,7 @@ impl WallInteraction {
             }
             PointerKind::Click if primary => {
                 // The press was not the viewport's, so a click beside everything clears here.
-                if !self.pick_idle(cx, event) && !(event.modifiers.shift || event.modifiers.command)
-                {
+                if !self.pick_idle(cx, event) && self.pick_mode(event) == "replace" {
                     cx.ask(select(&[], "replace", "click"));
                 }
                 Some(true)

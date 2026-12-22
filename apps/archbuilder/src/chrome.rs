@@ -567,6 +567,28 @@ pub fn command_tabs() -> Vec<CommandTab> {
                         ),
                         icon_button(
                             Message {
+                                message_id: "ab-tool-mass",
+                            },
+                            Some(Message {
+                                message_id: "ab-tool-mass-hint",
+                            }),
+                            archbuilder_commands::mass::MASS_CREATE,
+                            "mass",
+                            ButtonSize::Small,
+                        ),
+                        icon_button(
+                            Message {
+                                message_id: "ab-tool-mass-build",
+                            },
+                            Some(Message {
+                                message_id: "ab-tool-mass-build-hint",
+                            }),
+                            archbuilder_commands::mass::MASS_BUILD,
+                            "mass-build",
+                            ButtonSize::Small,
+                        ),
+                        icon_button(
+                            Message {
                                 message_id: "ab-tool-separation",
                             },
                             Some(Message {
@@ -2207,6 +2229,24 @@ pub fn command_tabs() -> Vec<CommandTab> {
                         ),
                         icon_button(
                             Message {
+                                message_id: "ab-tool-compare",
+                            },
+                            None,
+                            archbuilder_io::issue::ISSUE_FROM_COMPARE,
+                            "clash",
+                            ButtonSize::Large,
+                        ),
+                        icon_button(
+                            Message {
+                                message_id: "ab-tool-export-cobie",
+                            },
+                            None,
+                            archbuilder_io::cobie::EXPORT_COBIE,
+                            "clash",
+                            ButtonSize::Large,
+                        ),
+                        icon_button(
+                            Message {
                                 message_id: "ab-tool-export-bcf",
                             },
                             None,
@@ -2673,6 +2713,8 @@ pub fn icons() -> Vec<(String, String)> {
         "roof-edge",
         "stair-sketch",
         "separation",
+        "mass",
+        "mass-build",
         "area",
         "area-plan",
         "set",

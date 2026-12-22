@@ -313,6 +313,10 @@ fn beam_systems_and_trusses_regenerate_their_members() {
     close(body(&env, system).length, 6.0);
     assert!(env.document.undo().wait().unwrap().value);
     assert_eq!(env.dump(), dump);
+    // Too many members or bars to show are refused, not cut off.
+    let huge = json!({"points": [[0.0, 0.0], [99.0, 0.0], [99.0, 99.0], [0.0, 99.0]],
+        "spacing": 0.1});
+    assert!(env.run("archbuilder.beam_system.create", huge).is_err());
     let truss = id(&run(
         &env,
         "archbuilder.truss.create",
@@ -609,6 +613,15 @@ fn steel_connections_follow_their_member_and_are_copied_with_it() {
     }
     let thin = json!({"hosts": [id(&copy["created"][0]).to_string()], "thickness": 0.0});
     assert!(env.run("archbuilder.connection.end_plate", thin).is_err());
+    // A member takes its connections with it.
+    let delete = Invocation {
+        selection: vec![beam],
+        ..Invocation::new("archbuilder.object.delete", json!({}))
+    };
+    Invoker::new(&env.registry)
+        .invoke(&env.document, &env.session, delete)
+        .unwrap();
+    assert_eq!(spatial::objects(&env.snapshot(), CONNECTION).len(), 3);
 }
 
 #[test]

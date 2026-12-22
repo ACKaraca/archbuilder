@@ -100,7 +100,7 @@ fn template(
     p: &FoundationParams,
     kind: FoundationKind,
 ) -> Result<(ObjectId, Foundation)> {
-    let storey = storey_for(ctx, p.storey.clone())?;
+    let storey = storey_for(ctx, p.storey)?;
     let meters = |q: &Option<QuantityParam>, default: f64| -> Result<f64> {
         q.as_ref()
             .map_or(Ok(default), |q| crate::length(ctx, q).map(|q| q.value()))
@@ -384,6 +384,13 @@ pub fn register(registry: &mut Registry) -> Result<()> {
         }),
         |ctx, p| under(ctx, &p, true),
     ))?;
+    register_raft_and_piles(registry)
+}
+
+/// The raft, pile and pile cap commands.
+fn register_raft_and_piles(registry: &mut Registry) -> Result<()> {
+    let text = |m: Msg| m.message_id;
+    let at = |message: &'static str| PromptSequence::new().step(point("at", message));
     registry.register(spec(
         RAFT_CREATE,
         text(Msg {

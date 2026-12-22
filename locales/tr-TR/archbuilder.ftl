@@ -1573,6 +1573,8 @@ cmd-prompt-param =
         [sheet] Paftayı girin.
         [sheets] Paftaları girin.
         [with] Birlikte işlenecek öğeyi girin.
+        [find] Aranacak metni girin.
+        [replace] Yeni metni girin.
         [side] Tarafı girin.
         [slope] Eğimi girin.
         [source] Kaynağı girin.
@@ -1668,6 +1670,22 @@ ab-graphics-element-clear = Öğe grafiklerini temizle
 ab-components-title = Bileşenler
 ab-components-search = Ara
 ab-components-none = Eşleşen yok.
+ab-start-not-opened = "{ $name }" açılamadı: { $reason }
+ab-start-missing = "{ $name }" bulunamadı. Yerine yeni bir belge açıldı: dosyayı oluşturmak için onu bu adla kaydedin.
 ab-svg-title = Paftayı SVG olarak dışa aktar
 ab-svg-filter = SVG çizimi
 ab-sheet-export-svg = SVG olarak yaz
+ab-tool-compare = Karşılaştır
+ab-compare-open-title = Kayıtlı bir modelle karşılaştır
+ab-compare-filter = ArchBuilder projeleri
+ab-tool-export-cobie = COBie
+ab-cobie-save-title = COBie dışa aktar
+ab-cobie-filter = Çalışma kitapları
+ab-tool-mass = Kütle
+ab-tool-mass-hint = Konsept kütle çiz; yüksekliğini Özellikler'den ayarla
+ab-tool-mass-build = Kütleden oluştur
+ab-tool-mass-build-hint = Seçili kütleden duvar, döşeme ve çatı
+ab-kind-mass = Kütle
+ab-prop-mass-floors = Kat sayısı
+ab-prop-mass-area = Brüt kat alanı
+ab-schedules-new-masses = Kütleler
