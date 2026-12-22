@@ -417,7 +417,8 @@ fn inner_dimensions(
             for o in spatial::children(snapshot, key, *id) {
                 if let Some(insert) = archbuilder_model::insert::Insert::of(snapshot, &o) {
                     let at = wall.point_at(insert.distance);
-                    solid.push(text_box("W000", at, height, 0.0, true));
+                    let mark = types::text(&o.values, 0).unwrap_or("W000");
+                    solid.push(text_box(mark, at, height, 0.0, true));
                 }
             }
         }
@@ -566,7 +567,13 @@ fn tags(out: &mut Vec<Step>, snapshot: &Snapshot, storey: ObjectId, view: &Value
         })
     });
     if lacking {
-        out.push(Step::new("archbuilder.annotation.tag_all", json!({"view": view})).optional());
+        out.push(
+            Step::new(
+                "archbuilder.annotation.tag_all",
+                json!({"view": view, "mark_only": true}),
+            )
+            .optional(),
+        );
     }
 }
 
@@ -700,6 +707,14 @@ fn building(
             elevations.push(drawing(reference(key), length));
         }
         out.push(step);
+        let [mark, past] = docs::PAST_DIMENSIONS;
+        docs::close_elevations(
+            out,
+            &std::array::from_fn(|i| reference(format!("drawings.{}.e{i}", house.index))),
+            [mm(p.x0), mm(p.y0), mm(p.x1), mm(p.y1)],
+            [past * 100 + docs::EAVE; 4],
+            mark * scale,
+        );
     }
     for view in there.into_iter().filter(|v| !placed(snapshot, *v)) {
         elevations.push(drawing(json!(view.to_string()), p.width().max(p.depth())));
@@ -995,13 +1010,6 @@ fn discipline_plans(
                 Step::new(
                     "archbuilder.view.set_setting",
                     json!({"view": view, "key": DISCIPLINE_VIEW, "value": discipline}),
-                )
-                .optional(),
-            );
-            out.push(
-                Step::new(
-                    "archbuilder.view.set",
-                    json!({"view": view, "field": "show_rooms", "value": false}),
                 )
                 .optional(),
             );

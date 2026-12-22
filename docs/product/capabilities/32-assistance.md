@@ -9,9 +9,15 @@ panel itself is [AB-AUTO-015](18-automation-and-extensibility.md) and the protoc
 [AB-AUTO-006](18-automation-and-extensibility.md). No capability in this file is required for any
 workflow; each has a manual and scripted path.
 
-In the desktop application one conversation serves designing and editing: without a model it
-designs new buildings, with a model it also answers and proposes changes. Conversations are kept
-per document file in the user data folder, never in the document.
+In the desktop application one conversation serves designing and editing. Without a model it
+designs new buildings, and it carries out the common changes and answers the common questions about
+a standing building from sentences in Turkish and English. A model adds free wording and requests
+with conditions. Conversations are kept per document file in the user data folder, never in the
+document.
+
+Without a model nothing is guessed: a name that fits several rooms is asked with the rooms listed,
+and a number, a storey or "all" is enough as a reply; a missing side or size is asked; words that
+were not understood are named; what was assumed is stated.
 
 A standing building, designed or drawn by hand with straight walls, changes in terms of
 architecture: rooms (size, division, joining, use, doors between them, furniture), walls, windows and

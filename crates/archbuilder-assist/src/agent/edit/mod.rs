@@ -19,6 +19,7 @@ use super::tools::{Toolbox, problems};
 use crate::Rules;
 use crate::provider::Tool;
 
+pub(super) mod ask;
 mod balcony;
 mod furnish;
 mod grow;
@@ -31,7 +32,7 @@ mod roof;
 mod rooms;
 mod slide;
 mod storeys;
-mod uses;
+pub(super) mod uses;
 mod walls;
 
 use layout::{Layout, P};

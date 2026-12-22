@@ -6,7 +6,8 @@
 //! The provider comes from `--provider`, `--url`, `--model` and `--key-env`, or from the variables
 //! `ARCHBUILDER_ASSIST_PROVIDER`, `_URL`, `_MODEL` and `_KEY_ENV`. The key is read from the
 //! variable that `--key-env` names and appears nowhere else. `--show-request` prints what would be
-//! sent and sends nothing.
+//! sent and sends nothing. Without a provider the common edits and questions are read without a
+//! model, and a description of a building is designed.
 
 use std::ffi::OsString;
 use std::io::Write;
@@ -19,7 +20,10 @@ use arc_command::headless::{Exit, Product, report_error};
 use arc_command::{Permission, Session, Surface};
 use arc_doc::package::{Mode, Package};
 use arc_doc::{Document, DocumentConfig, LoadOptions};
+use archbuilder_assist::agent::design::from_brief;
 use archbuilder_assist::agent::log::{Decision, Entry};
+use archbuilder_assist::agent::offline::edit_without_model;
+use archbuilder_assist::agent::sentence::{brief_from_text, names_a_building};
 use archbuilder_assist::agent::{
     Agent, ApplyOptions, Budget, Conversation, Outcome, Reach, Task, apply, run_tools,
 };
@@ -28,7 +32,7 @@ use archbuilder_assist::provider::{Client, Kind, Provider, ProviderConfig};
 use serde_json::{Value, json};
 
 /// The help line of the subcommand.
-pub const USAGE: &str = "  assist <file.archb> (--prompt <text> | --calls <[{\"name\":…,\"input\":{…}}] or @file.json>) [--provider chat|messages] [--url U] [--model M] [--key-env NAME] [--language en|tr] [--seed N] [--log <file.jsonl>] [--apply] [--show-request]   ask the assistant about a document or for changes; prints the answer and the proposal, and applies it only with --apply; --calls runs the tools of the assistant without a model";
+pub const USAGE: &str = "  assist <file.archb> (--prompt <text> | --calls <[{\"name\":…,\"input\":{…}}] or @file.json>) [--provider chat|messages] [--url U] [--model M] [--key-env NAME] [--language en|tr] [--seed N] [--log <file.jsonl>] [--apply] [--show-request]   ask the assistant about a document or for changes; prints the answer and the proposal, and applies it only with --apply; without a provider common edits and questions work as well; --calls runs the tools of the assistant without a model";
 
 #[derive(Default)]
 struct Args {
@@ -190,6 +194,13 @@ fn assist(args: &Args, product: &Product) -> Result<Value> {
         let report = json!({ "answers": answers, "outcome": outcome });
         return settle(args, product, &mut package, &document, &outcome, report);
     }
+    let asks_model =
+        args.provider.is_some() || args.url.is_some() || args.model.is_some() || args.show;
+    if !asks_model && ProviderConfig::from_env()?.is_none() {
+        let outcome = without_model(product, &task)?;
+        let report = json!({ "outcome": outcome });
+        return settle(args, product, &mut package, &document, &outcome, report);
+    }
     let client = Client::new(provider(args)?, Http::new(Timeouts::default()))?;
     let agent = Agent {
         provider: &client,
@@ -211,6 +222,34 @@ fn assist(args: &Args, product: &Product) -> Result<Value> {
     let outcome = done?;
     let report = json!({ "outcome": outcome });
     settle(args, product, &mut package, &document, &outcome, report)
+}
+
+/// The answer to a request nobody but the program itself reads.
+fn without_model(product: &Product, task: &Task<'_>) -> Result<Outcome> {
+    let cancel = Cancel::new();
+    let mut conversation = Conversation::default();
+    let done = edit_without_model(
+        &product.registry,
+        &mut conversation,
+        task,
+        &cancel,
+        &mut |_| {},
+    )?;
+    match done {
+        Some(outcome) => Ok(outcome),
+        None if names_a_building(task.text) => from_brief(
+            &product.registry,
+            task.snapshot,
+            &brief_from_text(task.text, task.language),
+            task.language,
+            task.seed,
+            &cancel,
+            None,
+        ),
+        None => Err(usage(
+            "not_understood:--prompt, connect a model with --provider",
+        )),
+    }
 }
 
 /// Applies the proposal when that was asked for, and gives the report.

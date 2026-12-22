@@ -112,6 +112,8 @@ pub struct Conversation {
     messages: Vec<Message>,
     known: Known,
     notes: Vec<String>,
+    /// What the answers without a model need of the ones before.
+    offline: offline::Memory,
     /// What the last run used and sent, also when it failed.
     pub last: Trace,
 }

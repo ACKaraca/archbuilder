@@ -1,6 +1,7 @@
 //! Who answers a sentence: the connected model, the design of a new building without a model, or
 //! an edit without a model.
 
+use archbuilder_assist::agent::offline::asks_for_an_edit;
 use archbuilder_assist::agent::sentence::{names_a_building, read};
 
 /// Where a sentence goes.
@@ -13,31 +14,6 @@ pub enum Route {
 
 /// Words that ask for a building to be made, in an empty document.
 const DESIGN_WORDS: &[&str] = &["design", "tasarla"];
-/// Words that start a change of what stands, so the sentence is not about a new building.
-const EDIT_WORDS: &[&str] = &[
-    "add",
-    "make",
-    "move",
-    "change",
-    "delete",
-    "remove",
-    "widen",
-    "rename",
-    "replace",
-    "set",
-    "increase",
-    "decrease",
-    "rotate",
-    "ekle",
-    "taşı",
-    "sil",
-    "kaldır",
-    "değiştir",
-    "genişlet",
-    "büyüt",
-    "küçült",
-    "yap",
-];
 
 /// The words of the text in lower case, the Turkish capital İ as i.
 fn words(text: &str) -> Vec<String> {
@@ -66,7 +42,7 @@ fn new_building(text: &str, language: &str) -> bool {
     if any(&words, DESIGN_WORDS) {
         return true;
     }
-    if any(&words, EDIT_WORDS) {
+    if asks_for_an_edit(text) {
         return false;
     }
     let brief = read(text, language).brief;
@@ -107,6 +83,7 @@ mod tests {
             "Apartmana bir kat ekle",
             "Move the door of the house 50 cm",
             "Which rooms are smaller than the rules ask?",
+            "Binayı 5 katlı yap",
         ] {
             assert_eq!(offline(edit, true), Route::Edit, "{edit}");
         }
@@ -114,6 +91,7 @@ mod tests {
             "Design a primary school",
             "Yanına bir okul tasarla",
             "a new house",
+            "5 katlı bir apartman yap",
             "4 storey apartment with 16 flats",
         ] {
             assert_eq!(offline(new, true), Route::Design, "{new}");

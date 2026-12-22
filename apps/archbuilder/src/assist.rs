@@ -725,7 +725,7 @@ impl Talk {
                 Ok(News::Done(done, conversation, problems)) => {
                     match conversation {
                         Some(conversation) => self.conversation = conversation,
-                        // An edit without a model does not go on from the open proposal.
+                        // A new design does not go on from the open proposal.
                         None if done.is_ok() && self.held.is_some() => {
                             self.conversation.note(NOT_APPLIED);
                         }
@@ -1032,13 +1032,28 @@ impl AssistPanel {
             };
             Job::start(move |send, cancel| ask.run(send, cancel))
         } else {
-            talk.hold_proposal();
-            Job::start(move |send, _| {
-                let news = match edit_without_model(&text, &snapshot, &selection, &language) {
-                    Some(outcome) => {
-                        let done = Ok(outcome);
+            let earlier = talk.hold_proposal();
+            let mut conversation = talk.conversation.clone();
+            Job::start(move |send, cancel| {
+                let task = Task {
+                    text: &text,
+                    snapshot: &snapshot,
+                    selection: &selection,
+                    reach,
+                    language: &language,
+                    seed,
+                    earlier: earlier.as_ref(),
+                };
+                let mut on = |event| {
+                    let _ = send.send(News::Event(event));
+                };
+                let done = archbuilder_commands::registry().and_then(|registry| {
+                    edit_without_model(&registry, &mut conversation, &task, cancel, &mut on)
+                });
+                let news = match done.transpose() {
+                    Some(done) => {
                         let problems = new_problems(&snapshot, &done);
-                        News::Done(Box::new(done), None, problems)
+                        News::Done(Box::new(done), Some(conversation), problems)
                     }
                     None => News::NeedsModel,
                 };
@@ -1425,5 +1440,60 @@ impl Panel for AssistPanel {
             .resizable(false)
             .show(ui, |ui| self.input(ui, cx, tab));
         self.conversation(ui, cx, tab);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use archbuilder_assist::agent::design::from_brief;
+    use archbuilder_assist::agent::sentence::brief_from_text;
+
+    use super::*;
+
+    #[test]
+    fn every_example_works_without_a_model() {
+        let registry = archbuilder_commands::registry().unwrap();
+        let empty = Snapshot::empty(Arc::new(archbuilder_commands::types().unwrap()));
+        let brief = brief_from_text("120 m² house", "en");
+        let house = from_brief(&registry, &empty, &brief, "en", 1, &Cancel::new(), None)
+            .unwrap()
+            .preview
+            .unwrap();
+        let window = spatial::objects(&house, types::WINDOW)[0].id;
+        for language in ["en-US", "tr-TR"] {
+            let localizer = crate::localizer(&[language.to_owned()]).unwrap();
+            for message in &EMPTY_EXAMPLES {
+                let text = say(&localizer, message, &[]);
+                assert_eq!(
+                    route(&text, language, false, false),
+                    Route::Design,
+                    "{text}"
+                );
+            }
+            for message in BUILDING_EXAMPLES.iter().chain(&SELECTION_EXAMPLES) {
+                let text = say(&localizer, message, &[]);
+                assert_eq!(route(&text, language, true, false), Route::Edit, "{text}");
+                let task = Task {
+                    text: &text,
+                    snapshot: &house,
+                    selection: &[window],
+                    reach: Reach::default(),
+                    language,
+                    seed: 1,
+                    earlier: None,
+                };
+                let mut conversation = Conversation::default();
+                let done = edit_without_model(
+                    &registry,
+                    &mut conversation,
+                    &task,
+                    &Cancel::new(),
+                    &mut |_| {},
+                )
+                .unwrap()
+                .unwrap_or_else(|| panic!("{text}: not read"));
+                assert!(!done.answer.is_empty(), "{text}");
+            }
+        }
     }
 }
