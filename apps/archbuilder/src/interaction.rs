@@ -121,6 +121,9 @@ const DATUM_COMMANDS: [&str; 3] = [
     archbuilder_commands::model_view::VIEW_CREATE_SECTION,
 ];
 
+const OPENINGS_SAID: Message = Message {
+    message_id: "ab-openings-said",
+};
 const LOADS_SAID: Message = Message {
     message_id: "ab-loads-said",
 };
@@ -1732,6 +1735,7 @@ impl Interaction for WallInteraction {
                     || text.trim() == archbuilder_commands::circuit::CIRCUIT_CREATE
                     || text.trim() == archbuilder_commands::sizing::SYSTEM_SIZE
                     || text.trim() == archbuilder_commands::loads::SPACE_LOADS
+                    || text.trim() == archbuilder_commands::run::RUN_OPENINGS
                     || text.trim()
                         == archbuilder_commands::family_project::FAMILY_LOAD_SERVICES =>
             {
@@ -3002,6 +3006,21 @@ impl WallInteraction {
                 ("cooling", number("cooling")),
             ];
             if let Some(text) = l.message(LOADS_SAID.message_id, &arguments) {
+                self.push_notice(text);
+            }
+        }
+        if command == archbuilder_commands::run::RUN_OPENINGS
+            && let Some(l) = self.localizer(cx.language())
+        {
+            let count = |key: &str| {
+                let n = value.get(key).and_then(serde_json::Value::as_array);
+                arc_base::error::Value::Int(i64::try_from(n.map_or(0, Vec::len)).unwrap_or(0))
+            };
+            let arguments = [
+                ("openings", count("openings")),
+                ("blocked", count("blocked")),
+            ];
+            if let Some(text) = l.message(OPENINGS_SAID.message_id, &arguments) {
                 self.push_notice(text);
             }
         }

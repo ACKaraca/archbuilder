@@ -1356,3 +1356,6 @@ ab-systems-sized = Boyutlandırılan hat: {$runs}, değişen: {$changed}.
 ab-tool-loads = Yükler
 ab-tool-loads-hint = Mahallerin ısıtma ve soğutma yükü.
 ab-loads-said = Mahal: {$rooms}. Isıtma {$heating} W, soğutma {$cooling} W.
+ab-tool-run-openings = Geçiş boşlukları
+ab-tool-run-openings-hint = Hatların geçtiği duvar ve döşemelerde boşluk açar.
+ab-openings-said = Açılan boşluk: {$openings}. Yer bulunamayan hat: {$blocked}.

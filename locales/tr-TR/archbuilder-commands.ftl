@@ -908,3 +908,5 @@ ab-cmd-space-set-label = Mahal kullanımı
 ab-cmd-space-set-description = Mahallerin bölgesini, kişi sayısını, iç kazançlarını ve sıcaklıklarını ayarlar.
 ab-cmd-space-loads-label = Isıtma ve soğutma yükleri
 ab-cmd-space-loads-description = Her mahal ve bölgenin ısıtma ve soğutma yükünü listeler.
+ab-cmd-run-openings-label = Hat geçişleri
+ab-cmd-run-openings-description = Kanal, boru ve tavaların geçtiği duvar ve döşemelerde boşluk açar.

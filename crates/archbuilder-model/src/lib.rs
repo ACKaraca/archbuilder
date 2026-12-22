@@ -91,6 +91,7 @@ pub mod names;
 pub mod network;
 pub mod opening;
 pub mod parameter;
+pub mod penetrations;
 pub mod phase;
 pub mod pick;
 pub mod plan;
@@ -573,6 +574,16 @@ pub mod defaults {
             (D::Conduit, true) => "Kablo borusu",
         };
         format!("{word} {n}")
+    }
+
+    /// The default name of the `n`th opening cut for a run.
+    #[must_use]
+    pub fn sleeve(language: &str, n: usize) -> String {
+        if language.to_ascii_lowercase().starts_with("tr") {
+            format!("Geçiş {n}")
+        } else {
+            format!("Sleeve {n}")
+        }
     }
 
     /// The default name of the `n`th circuit.

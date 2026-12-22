@@ -230,6 +230,17 @@ fn services_tab() -> CommandTab {
                     ),
                     icon_button(
                         Message {
+                            message_id: "ab-tool-run-openings",
+                        },
+                        Some(Message {
+                            message_id: "ab-tool-run-openings-hint",
+                        }),
+                        archbuilder_commands::run::RUN_OPENINGS,
+                        "system",
+                        ButtonSize::Large,
+                    ),
+                    icon_button(
+                        Message {
                             message_id: "ab-tool-system-check",
                         },
                         Some(Message {

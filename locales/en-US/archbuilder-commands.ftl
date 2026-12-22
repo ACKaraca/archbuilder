@@ -909,3 +909,5 @@ ab-cmd-space-set-label = Room use
 ab-cmd-space-set-description = Sets the zone, people, gains and temperatures of rooms.
 ab-cmd-space-loads-label = Heating and cooling loads
 ab-cmd-space-loads-description = Lists the steady heating and cooling load of every room and zone.
+ab-cmd-run-openings-label = Openings for runs
+ab-cmd-run-openings-description = Cuts openings where ducts, pipes and carriers pass walls and floors.
