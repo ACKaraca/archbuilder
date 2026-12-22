@@ -268,8 +268,13 @@ fn a_drawn_two_room_building_gets_a_site_and_drawings_once() {
 }
 
 #[test]
-fn no_inner_figure_of_a_house_or_an_apartment_block_runs_over_anything() {
-    for kind in [BuildingType::House, BuildingType::Apartment] {
+fn no_room_name_or_inner_figure_of_a_plan_runs_over_anything() {
+    for kind in [
+        BuildingType::House,
+        BuildingType::Apartment,
+        BuildingType::Hotel,
+        BuildingType::School,
+    ] {
         let env = Env::generate(kind, |b| b.storeys = Some(3));
         env.finish(None);
         let snapshot = env.document.snapshot();
