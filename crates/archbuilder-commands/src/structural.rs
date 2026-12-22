@@ -338,7 +338,7 @@ pub struct ColumnParams {
 
 /// The storey and the column the settings describe, at `at`.
 fn column_at(ctx: &mut Context<'_>, s: &ColumnParams) -> Result<(ObjectId, Column)> {
-    let storey = storey_for(ctx, s.storey.clone())?;
+    let storey = storey_for(ctx, s.storey)?;
     let top_level = match (&s.top_level, &s.height) {
         (Some(IdParam(id)), _) => Some(expect(ctx.snapshot(), *id, LEVEL)?.id),
         (None, Some(_)) => None,
@@ -673,7 +673,7 @@ pub struct BeamParams {
 
 /// The storey and the beam the settings describe, without its plan points.
 fn beam_of(ctx: &mut Context<'_>, s: &BeamParams, brace: bool) -> Result<(ObjectId, Beam)> {
-    let storey = storey_for(ctx, s.storey.clone())?;
+    let storey = storey_for(ctx, s.storey)?;
     let level = spatial::storey_elevation(ctx.snapshot(), &storey);
     let above = spatial::level_above(ctx.snapshot(), &storey)
         .and_then(|l| types::meters(&l.values, types::level::ELEVATION))

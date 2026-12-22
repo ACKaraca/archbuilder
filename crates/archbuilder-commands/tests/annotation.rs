@@ -786,3 +786,33 @@ fn angle_radius_diameter_and_arc_length_are_measured_from_their_anchors() {
         .is_err()
     );
 }
+
+#[test]
+fn words_are_replaced_in_the_text_notes_in_any_letter_case() {
+    let p = plan();
+    p.env
+        .run(
+            "archbuilder.annotation.text",
+            json!({"view": p.view, "at": [1.0, 3.0], "text": "Verify SILL height, sill on site"}),
+        )
+        .unwrap();
+    let done = p
+        .env
+        .run(
+            "archbuilder.annotation.replace_text",
+            json!({"find": "sill", "replace": "head"}),
+        )
+        .unwrap();
+    assert_eq!(done.value["notes"], 1);
+    assert_eq!(done.value["places"], 2);
+    let drawing = model::drawing(&p.env.snapshot(), p.view, '.');
+    assert!(
+        drawing
+            .texts
+            .iter()
+            .any(|t| t.text.replace('\n', " ") == "Verify head height, head on site")
+    );
+    p.undo();
+    let drawing = model::drawing(&p.env.snapshot(), p.view, '.');
+    assert!(drawing.texts.iter().any(|t| t.text.contains("SILL")));
+}

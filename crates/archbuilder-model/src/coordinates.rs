@@ -214,6 +214,9 @@ pub fn anchors(object: &arc_doc::Object, key: &str) -> Vec<[f64; 2]> {
         types::TERRAIN | types::PAD | types::PROPERTY_LINE | types::LINK => {
             crate::topo::plan_points(key, object)
         }
+        types::MASS => crate::mass::Mass::from_values(v)
+            .map(|m| m.points)
+            .unwrap_or_default(),
         types::SEPARATION => crate::separation::Separation::from_values(v)
             .map(|l| vec![l.start, l.end])
             .unwrap_or_default(),
