@@ -1006,6 +1006,46 @@ pub fn command_tabs() -> Vec<CommandTab> {
                         ButtonSize::Large,
                     )],
                 ),
+                group(
+                    Message {
+                        message_id: "ab-group-connections",
+                    },
+                    vec![
+                        icon_button(
+                            Message {
+                                message_id: "ab-tool-base-plate",
+                            },
+                            Some(Message {
+                                message_id: "ab-tool-base-plate-hint",
+                            }),
+                            archbuilder_commands::connection::BASE_PLATE,
+                            "base-plate",
+                            ButtonSize::Small,
+                        ),
+                        icon_button(
+                            Message {
+                                message_id: "ab-tool-end-plate",
+                            },
+                            Some(Message {
+                                message_id: "ab-tool-end-plate-hint",
+                            }),
+                            archbuilder_commands::connection::END_PLATE,
+                            "end-plate",
+                            ButtonSize::Small,
+                        ),
+                        icon_button(
+                            Message {
+                                message_id: "ab-tool-fin-plate",
+                            },
+                            Some(Message {
+                                message_id: "ab-tool-fin-plate-hint",
+                            }),
+                            archbuilder_commands::connection::FIN_PLATE,
+                            "fin-plate",
+                            ButtonSize::Small,
+                        ),
+                    ],
+                ),
             ],
             context: None,
         },
@@ -2558,6 +2598,9 @@ pub fn icons() -> Vec<(String, String)> {
         };
     }
     icons![
+        "base-plate",
+        "end-plate",
+        "fin-plate",
         "analytical",
         "rebar-cage",
         "rebar-area",
