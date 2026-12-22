@@ -22,6 +22,9 @@ const NARROW: Mm = 4800;
 /// A shop gets an entrance for each such length of its front, so that none is far.
 const PER_ENTRANCE: Mm = 10_000;
 
+/// A shop that goes through a block of more than this depth has a door at the back too.
+const DEEP: Mm = 12_000;
+
 /// A dwelling on the street side: its number and the interval it takes there.
 struct Slot {
     unit: u32,
@@ -78,9 +81,9 @@ fn slots(plan: &BuildingPlan, storey: &StoreyPlan, side: Side) -> Vec<Slot> {
 }
 
 /// Makes the shops of the brief on the ground storey of a block: as many as it asks for, else one
-/// in the place of each dwelling toward the street. A wide dwelling makes two or more. Gives how
-/// many there are.
-pub fn on_the_ground(brief: &FullBrief, plan: &mut BuildingPlan) -> usize {
+/// in the place of each dwelling toward the street. A wide dwelling makes two or more. Without a
+/// side for the street it is where most dwellings look. Gives how many there are.
+pub fn on_the_ground(brief: &FullBrief, plan: &mut BuildingPlan, street: Option<Side>) -> usize {
     let Some(mut storey) = plan.storeys.first().cloned() else {
         return 0;
     };
@@ -90,7 +93,8 @@ pub fn on_the_ground(brief: &FullBrief, plan: &mut BuildingPlan) -> usize {
     };
     // The street is to the south unless hardly anything looks there.
     let sides = [Side::West, Side::East, Side::North, Side::South];
-    let Some(street) = sides.into_iter().max_by_key(|s| front(*s)) else {
+    let most = || sides.into_iter().max_by_key(|s| front(*s));
+    let Some(street) = street.or_else(most) else {
         return 0;
     };
     let slots = slots(plan, &storey, street);
@@ -218,7 +222,10 @@ fn shop(s: &mut StoreyPlan, slot: &Slot, street: Side, n: Mm) -> Option<usize> {
         let mine = |s: &StoreyPlan| -> Vec<usize> {
             let inside = |c: &crate::plan::Cell| {
                 let (lo, hi) = across(&c.rect, vertical);
-                c.unit == Some(slot.unit) && lo >= bay[0] && hi <= bay[1]
+                // The dwelling can be wider behind the stair than toward the street.
+                let from = lo >= bay[0] || bay[0] == slot.lo;
+                let to = hi <= bay[1] || bay[1] == slot.hi;
+                c.unit == Some(slot.unit) && from && to
             };
             (0..s.cells.len())
                 .filter(|i| s.cells.get(*i).is_some_and(inside))
@@ -263,6 +270,7 @@ fn shop(s: &mut StoreyPlan, slot: &Slot, street: Side, n: Mm) -> Option<usize> {
             };
             s.outer_door(*cell, street, ENTRANCE, DoorKind::Double, place);
         }
+        back_door(s, &cells, wet, street, line);
         let rect = s.cells.get(wet)?.rect;
         let beside = |i: &usize| {
             let cell = s.cells.get(*i).filter(|c| c.use_ == Use::Shop)?;
@@ -273,6 +281,23 @@ fn shop(s: &mut StoreyPlan, slot: &Slot, street: Side, n: Mm) -> Option<usize> {
         s.door(back, wet, 800, DoorKind::Single, At::Middle);
     }
     usize::try_from(n).ok()
+}
+
+/// Gives a shop that goes through a deep block a door on the side away from the street.
+fn back_door(s: &mut StoreyPlan, cells: &[usize], wet: usize, street: Side, line: Mm) {
+    let back = street.opposite();
+    let edges = s.cells.iter().map(|c| c.rect.side(back).0);
+    let Some(behind) = edges.max_by_key(|at| (at - line).abs()) else {
+        return;
+    };
+    let wide = |i: &usize| {
+        let edge = s.cells.get(*i).map(|c| c.rect.side(back));
+        edge.is_some_and(|(at, lo, hi)| at == behind && hi - lo >= ENTRANCE)
+    };
+    let cell = cells.iter().copied().find(|i| *i != wet && wide(i));
+    if let Some(cell) = cell.filter(|_| (behind - line).abs() > DEEP) {
+        s.outer_door(cell, back, 1000, DoorKind::Single, At::Middle);
+    }
 }
 
 /// Makes one cell of those of a room that make a rectangle together, first of those side by side

@@ -357,6 +357,62 @@ pub fn free_place(
     best.2
 }
 
+/// Where the top left corner of the legend of the sheet of `viewport` goes: clear of the frame,
+/// the title block, the drawings and the items there, as near beside the top of that drawing as
+/// it can. Where the sheet has no such place, the one that covers the least.
+#[must_use]
+pub fn legend_place(
+    snapshot: &Snapshot,
+    sheet: arc_base::ObjectId,
+    paper: &sheet::Sheet,
+    viewport: arc_base::ObjectId,
+) -> (f64, f64) {
+    let (w, h) = legend_size(snapshot, viewport);
+    let [x0, y0, x1, y1] = frame(paper.width, paper.height);
+    let mut taken = vec![title_area(snapshot, sheet, paper)];
+    let mut beside = (x0, y1);
+    for placed in sheet::viewports(snapshot, sheet) {
+        let v = &placed.viewport;
+        let (a, b) = half_size(snapshot, v.view).unwrap_or((0.0, 0.0));
+        let size = [2.0 * a, 2.0 * b];
+        taken.push(viewport_box(size, [v.x, v.y], title_length(snapshot, v)));
+        if placed.object.id == viewport {
+            beside = (v.x + a + MARGIN, v.y + b);
+        }
+    }
+    let items = sheet::items(snapshot, sheet);
+    taken.extend(items.iter().map(|(_, item)| item_box(snapshot, item)));
+    let steps = |from: f64, to: f64, wanted: f64| {
+        let mut out = vec![wanted.clamp(from, to.max(from)), from, to.max(from)];
+        let mut at = from + STEP;
+        while at < to && out.len() < 1_000 {
+            out.push(at);
+            at += STEP;
+        }
+        out
+    };
+    let columns = steps(x0 + MARGIN, x1 - MARGIN - w, beside.0);
+    let rows = steps(y0 + MARGIN + h, y1 - MARGIN, beside.1);
+    let mut best = (f64::INFINITY, f64::INFINITY, (x0 + MARGIN, y1 - MARGIN));
+    for x in &columns {
+        for y in &rows {
+            let covered: f64 = taken
+                .iter()
+                .map(|b| {
+                    let over_x = ((x + w + MARGIN).min(b[2]) - (x - MARGIN).max(b[0])).max(0.0);
+                    let over_y = ((y + MARGIN).min(b[3]) - (y - h - MARGIN).max(b[1])).max(0.0);
+                    over_x * over_y
+                })
+                .sum();
+            let away = (x - beside.0).hypot(y - beside.1);
+            if covered < best.0 - 1.0e-6 || (covered <= best.0 + 1.0e-6 && away < best.1) {
+                best = (covered, away, (*x, *y));
+            }
+        }
+    }
+    best.2
+}
+
 /// The size of a north arrow's letter above it, of a scale bar's figures above it and of the
 /// parts of a title block row, in millimeters.
 const LETTER: f64 = 6.0;
@@ -534,7 +590,7 @@ pub fn frame(width: f64, height: f64) -> [f64; 4] {
 }
 
 /// The extent of `item` as min x, min y, max x, max y in millimeters, as it is drawn: a schedule
-/// from its left and top over its columns, a north arrow around its center, any other item as the
+/// or a legend from its left and top, a north arrow around its center, any other item as the
 /// point it is anchored at. The widest of the English and Turkish headers is taken, so the answer
 /// does not depend on the language the sheet is published in.
 #[must_use]
@@ -586,5 +642,18 @@ pub fn extent(snapshot: &Snapshot, item: &Item) -> [f64; 4] {
             let d = crate::circuit::diagram(snapshot);
             [item.x, item.y - d.height, item.x + d.width, item.y]
         }
+        ItemKind::Legend => {
+            let (w, h) = item
+                .viewport
+                .map_or((0.0, 0.0), |v| legend_size(snapshot, v));
+            [item.x, item.y - h, item.x + w, item.y]
+        }
     }
+}
+
+/// The width and height of the legend of the sheet of `viewport`, in the wider language.
+fn legend_size(snapshot: &Snapshot, viewport: arc_base::ObjectId) -> (f64, f64) {
+    let keys = crate::plan::legend::keys(snapshot, viewport);
+    let [en, tr] = ["en", "tr"].map(|l| crate::plan::legend::legend(&keys, l));
+    (en.width.max(tr.width), en.height)
 }

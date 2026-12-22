@@ -29,6 +29,8 @@ pub mod names;
 pub mod outside;
 pub mod pair;
 pub mod plan;
+pub mod plot;
+pub mod point;
 pub mod program;
 pub mod provider;
 pub mod rules;
@@ -37,6 +39,7 @@ pub mod shops;
 pub mod spine;
 pub mod stairs;
 pub mod steps;
+pub mod terrace;
 pub mod units;
 pub mod walls;
 pub mod wings;
@@ -58,14 +61,39 @@ pub fn plan(brief: &Brief) -> Result<Plan> {
 /// How many seeds are tried for a plan that keeps every rule.
 const TRIES: u64 = 12;
 
+/// How many of the compact buildings for a small plot the seeds go through.
+const COMPACT: u64 = 3;
+
 /// Designs a building for `brief` with a given rule set. When the plan of the seed breaks a rule,
 /// the next seeds are tried; when none keeps all rules, the plan with the fewest errors is
-/// returned with its findings.
+/// returned with its findings. When the plan is larger than the plot of the brief, a compact
+/// building that fits is taken if there is one.
 ///
 /// # Errors
 /// As [`plan`].
 pub fn plan_with(brief: &Brief, rules: &Rules) -> Result<Plan> {
     let full = brief::complete(brief, rules)?;
+    let nth = usize::try_from(full.seed.saturating_sub(1) % COMPACT).unwrap_or(0);
+    let compact = || {
+        let mut found = plot::fitting(brief, rules, nth + 1);
+        let last = found.len().checked_sub(1)?;
+        Some(found.swap_remove(nth.min(last)))
+    };
+    if !plot::limits(&full) {
+        return usual(full, rules);
+    }
+    if plot::compact_only(&full, rules) {
+        return compact().map_or_else(|| usual(full, rules), Ok);
+    }
+    let plan = usual(full, rules);
+    if plan.as_ref().is_ok_and(|p| plot::suits(brief, p)) {
+        return plan;
+    }
+    compact().map_or(plan, Ok)
+}
+
+/// The first plan of a few seeds that breaks no rule.
+pub(crate) fn usual(full: FullBrief, rules: &Rules) -> Result<Plan> {
     let mut best: Option<(usize, Plan)> = None;
     let mut refused = Error::new(error::codes::NO_LAYOUT);
     for i in 0..TRIES {
@@ -104,6 +132,15 @@ pub fn plan_with(brief: &Brief, rules: &Rules) -> Result<Plan> {
 pub fn options(brief: &Brief, rules: &Rules, count: u32) -> Result<Vec<Plan>> {
     let full = brief::complete(brief, rules)?;
     let count = usize::try_from(count.clamp(1, 20)).unwrap_or(1);
+    if plot::limits(&full)
+        && (plot::compact_only(&full, rules)
+            || !usual(full.clone(), rules).is_ok_and(|p| plot::suits(brief, &p)))
+    {
+        let compact = plot::fitting(brief, rules, count);
+        if !compact.is_empty() {
+            return Ok(compact);
+        }
+    }
     let mut found: Vec<(f64, Plan)> = Vec::new();
     for i in 0..u64::try_from(count).unwrap_or(1) * 4 {
         let mut full = full.clone();
@@ -173,16 +210,22 @@ fn design(full: FullBrief, rules: &Rules) -> Result<Plan> {
     for building in &buildings {
         plan::check_tiling(building)?;
     }
+    Ok(finish(full, rules, buildings))
+}
+
+/// The plan of buildings with its figures and what the checks find.
+pub fn finish(full: FullBrief, rules: &Rules, buildings: Vec<plan::BuildingPlan>) -> Plan {
     let mut plan = Plan {
         seed: full.seed,
         rules: rules.id.clone(),
         brief: full,
         fire_door_minutes: rules.num("fire.door.minutes"),
         buildings,
+        plot: None,
         metrics: plan::Metrics::default(),
         findings: Vec::new(),
     };
     plan.metrics = check::metrics(&plan, rules);
     plan.findings = check::check(&plan, rules);
-    Ok(plan)
+    plan
 }

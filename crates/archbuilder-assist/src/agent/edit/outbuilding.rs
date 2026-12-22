@@ -30,6 +30,7 @@ use crate::geom::meters;
 use crate::outside::{self, Kind, Outbuilding};
 use crate::plan::Use;
 use crate::provider::Tool;
+use crate::rules::Rules;
 
 /// The thickness of a wall in the garden.
 const WALL: f64 = 0.2;
@@ -769,6 +770,8 @@ impl Toolbox<'_> {
                 }
             }
         }
+        let rules = Rules::named(if self.turkish() { "tr" } else { "default" })
+            .map_err(|_| "the plot has no outline")?;
         let mut plants = Vec::new();
         for id in self.elements(storey, |k| k == types::COMPONENT) {
             let Some(piece) = spatial::get(&snapshot, id)
@@ -815,7 +818,7 @@ impl Toolbox<'_> {
             closed,
             fence,
             plants,
-            street: site::toward_street(&snapshot),
+            street: site::toward_street(&snapshot, &rules),
             founded: !self.elements(storey, |k| k == types::FOUNDATION).is_empty(),
         })
     }

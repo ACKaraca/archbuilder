@@ -47,6 +47,18 @@ pub mod codes {
         category: Category::InvalidInput,
         message_id: "ab-assist-plan-refused",
     };
+    /// The building asked for is larger than its plot; the message has briefs that fit.
+    pub const PLOT_EXCEEDED: ErrorCode = ErrorCode {
+        code: "ab.assist.plot_exceeded",
+        category: Category::InvalidInput,
+        message_id: "ab-assist-plot-exceeded",
+    };
+    /// No building of the kind was found for the plot.
+    pub const PLOT_UNFIT: ErrorCode = ErrorCode {
+        code: "ab.assist.plot_unfit",
+        category: Category::InvalidInput,
+        message_id: "ab-assist-plot-unfit",
+    };
     /// No way leads to a room.
     pub const ROOM_NOT_REACHED: ErrorCode = ErrorCode {
         code: "ab.assist.room_not_reached",
@@ -81,6 +93,8 @@ pub mod codes {
         NO_LAYOUT,
         STEP_FAILED,
         PLAN_REFUSED,
+        PLOT_EXCEEDED,
+        PLOT_UNFIT,
         ROOM_NOT_REACHED,
         ROOM_THROUGH_PRIVATE,
         DOOR_AT_STAIR,

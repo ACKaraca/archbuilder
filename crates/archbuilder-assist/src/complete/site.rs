@@ -19,6 +19,7 @@ use serde_json::{Value, json};
 use super::{Completion, Scene, read};
 use crate::outside;
 use crate::plan::{Finding, Severity, Use};
+use crate::rules::Rules;
 use crate::steps::{Step, reference};
 
 /// Bay width, accessible bay width and bay depth, the aisle, and the width of the driveway.
@@ -432,9 +433,24 @@ fn doors_of(snapshot: &Snapshot, buildings: &[ObjectId]) -> Vec<(ObjectId, Entra
 }
 
 /// The direction of the street from the buildings of the document, along an axis.
-pub(crate) fn toward_street(snapshot: &Snapshot) -> [f64; 2] {
+pub(crate) fn toward_street(snapshot: &Snapshot, rules: &Rules) -> [f64; 2] {
     let all: Vec<ObjectId> = spatial::buildings(snapshot).iter().map(|b| b.id).collect();
-    street(&doors_of(snapshot, &all)).world([0.0, -1.0])
+    let built = all.iter().filter_map(|&b| footprint(snapshot, b));
+    let frame = street(&doors_of(snapshot, &all));
+    let frame = match (drawn_plot(snapshot), built.reduce(Rect::union)) {
+        (Some(plot), Some(built)) => away_from_near(plot, built, frame, rules),
+        _ => frame,
+    };
+    frame.world([0.0, -1.0])
+}
+
+/// The plot that is drawn already.
+fn drawn_plot(snapshot: &Snapshot) -> Option<Rect> {
+    spatial::objects(snapshot, types::PROPERTY_LINE)
+        .iter()
+        .filter_map(|o| topo::line_points(&o.values))
+        .filter_map(Rect::of)
+        .reduce(Rect::union)
 }
 
 fn count(n: usize) -> f64 {
@@ -732,6 +748,24 @@ fn front_depth(wanted: usize, width: f64) -> f64 {
     3.0 + full * MODULE + rest
 }
 
+/// The side of the street on a plot that is drawn: where the doors look, unless a building
+/// stands nearer to that border than the street allows and another side has the distance.
+fn away_from_near(plot: Rect, built: Rect, frame: Frame, rules: &Rules) -> Frame {
+    let sides = [
+        ([0.0, -1.0], built.y0 - plot.y0),
+        ([0.0, 1.0], plot.y1 - built.y1),
+        ([-1.0, 0.0], built.x0 - plot.x0),
+        ([1.0, 0.0], plot.x1 - built.x1),
+    ]
+    .map(|(out, yard)| (Frame::facing(out), yard));
+    let front = rules.num("setback.front") - 1e-6;
+    if !sides.iter().any(|(f, yard)| *f == frame && *yard < front) {
+        return frame;
+    }
+    let other = sides.iter().find(|(_, yard)| *yard >= front);
+    other.map_or(frame, |(f, _)| *f)
+}
+
 /// The commands of this part.
 ///
 /// # Errors
@@ -761,7 +795,12 @@ pub fn complete(scene: &Scene<'_>) -> Result<Completion> {
     };
     let level = ground.elevation();
     let doors = doors_of(snapshot, &all);
+    let property = spatial::objects(snapshot, types::PROPERTY_LINE);
+    let drawn = drawn_plot(snapshot);
     let frame = street(&doors);
+    let frame = drawn.map_or(frame, |plot| {
+        away_from_near(plot, union, frame, scene.rules)
+    });
     let needed = parking_needed(scene, &all);
     let local = frame.local_rect(union);
     let houses: Vec<Rect> = prints.iter().map(|p| frame.local_rect(p.1)).collect();
@@ -786,12 +825,6 @@ pub fn complete(scene: &Scene<'_>) -> Result<Completion> {
         })
         .collect();
 
-    let property = spatial::objects(snapshot, types::PROPERTY_LINE);
-    let drawn = property
-        .iter()
-        .filter_map(|o| topo::line_points(&o.values))
-        .filter_map(Rect::of)
-        .reduce(Rect::union);
     let plot = if let Some(plot) = drawn {
         frame.local_rect(plot)
     } else {
@@ -920,6 +953,8 @@ pub fn complete(scene: &Scene<'_>) -> Result<Completion> {
     layout.taken.extend(bays_there.iter().copied());
     layout.taken.extend(paving.iter().copied());
     let mut paths = Vec::new();
+    let mut reached: Vec<ObjectId> = Vec::new();
+    let mut shut = Vec::new();
     for (i, (building, door)) in doors.iter().enumerate() {
         if !scene.buildings.is_empty() && !scene.buildings.contains(building) {
             continue;
@@ -941,8 +976,18 @@ pub fn complete(scene: &Scene<'_>) -> Result<Completion> {
             _ => (at, turned),
         };
         match layout.path(at, turned) {
-            Some(legs) => paths.extend(legs),
-            None => finding("site.entrance_path", count(i), 0.0),
+            Some(legs) => {
+                paths.extend(legs);
+                reached.push(*building);
+            }
+            None => shut.push((i, *building)),
+        }
+    }
+    for (i, building) in shut {
+        // Built up to both borders, the yard behind is reached through the house.
+        let through = local.x0 - plot.x0 < 1.0 && plot.x1 - local.x1 < 1.0;
+        if !(through && reached.contains(&building)) {
+            finding("site.entrance_path", count(i), 0.0);
         }
     }
     layout.taken.extend(paths.iter().copied());
