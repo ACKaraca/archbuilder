@@ -812,10 +812,79 @@ fn a_building_gets_longer_and_shorter_on_a_side() {
         "extend_building",
         json!({ "side": "north", "distance": -2 }),
     );
-    assert!(
-        said.contains("stands where") || said.contains("only"),
-        "{said}"
-    );
+    assert!(said.contains("Stair 1 would be too small for it"), "{said}");
+}
+
+/// How far the runs and the walls of a document reach to a side of the compass.
+fn reach(snapshot: &Snapshot, n: [f64; 2]) -> (f64, f64) {
+    let far = |points: Vec<[f64; 2]>| {
+        points
+            .iter()
+            .map(|p| p[0] * n[0] + p[1] * n[1])
+            .fold(f64::MIN, f64::max)
+    };
+    let runs = spatial::objects(snapshot, types::RUN)
+        .iter()
+        .flat_map(|o| {
+            archbuilder_model::run::Run::from_values(&o.values)
+                .unwrap()
+                .path
+        })
+        .map(|[x, y, _]| [x, y])
+        .collect();
+    let walls = spatial::objects(snapshot, types::WALL)
+        .iter()
+        .flat_map(|o| {
+            let wall = Wall::from_values(&o.values).unwrap();
+            [wall.start, wall.end]
+        })
+        .collect();
+    (far(runs), far(walls))
+}
+
+#[test]
+fn a_facade_goes_in_on_every_side_where_no_stair_is_behind_it() {
+    let sides = [
+        ("north", [0.0, 1.0]),
+        ("south", [0.0, -1.0]),
+        ("east", [1.0, 0.0]),
+        ("west", [-1.0, 0.0]),
+    ];
+    for (text, least) in [
+        ("A two storey house with 3 bedrooms", 9),
+        ("A 2 storey apartment building with 4 units", 3),
+    ] {
+        let m = Model::of(Model::generated(text));
+        let pieces = m.count(types::COMPONENT);
+        let mut done = 0;
+        for (side, n) in sides {
+            let (runs, walls) = reach(&m.document.snapshot(), n);
+            for by in [0.3, 0.5, 1.0] {
+                let input = json!({ "side": side, "distance": -by });
+                let (answers, outcome) = m.ask(&[("extend_building", input)]);
+                match &answers[0] {
+                    Ok(_) => {
+                        done += 1;
+                        assert_eq!(outcome.findings.unwrap()["new_errors"], 0);
+                        let after = outcome.preview.unwrap();
+                        assert!(spatial::objects(&after, types::COMPONENT).len() * 2 > pieces);
+                        let (runs_now, walls_now) = reach(&after, n);
+                        near(walls - walls_now, by);
+                        // No pipe stays outside.
+                        assert!(
+                            runs_now - walls_now < runs - walls + 0.21,
+                            "{text} {side} {by}: {runs_now} {walls_now}"
+                        );
+                    }
+                    Err(why) => assert!(
+                        why.contains("too small for it") || why.contains("m deep there"),
+                        "{side} {by}: {why}"
+                    ),
+                }
+            }
+        }
+        assert!(done >= least, "{text}: {done}");
+    }
 }
 
 /// A building of one room with these corners.

@@ -318,3 +318,5 @@ ab-assist-why-has-no-elevator = binada asansör yok
 ab-assist-why-which-stair = hangi merdiven: { $a }
 ab-assist-why-which-elevator = hangi asansör: { $a }
 ab-assist-why-court = bina ya da avlusu dikdörtgen değil
+ab-assist-also-narrower = { $a } artık yalnızca { $b } m genişliğinde
+ab-assist-why-stairwell = { $a } bulunduğu yere sığmaz; önce başka bir yere taşınması gerekir
