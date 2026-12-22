@@ -59,6 +59,7 @@ pub mod area;
 pub mod ceiling;
 pub mod cleanup;
 pub mod coordinates;
+pub mod crop;
 pub mod curtain;
 pub mod datum;
 pub mod dormer;
@@ -201,6 +202,28 @@ pub mod defaults {
         } else {
             format!("3D View {n}")
         }
+    }
+
+    /// The name of a callout or dependent view of the view `of`, numbered `n`.
+    #[must_use]
+    pub fn part_view(language: &str, of: &str, dependent: bool, n: usize) -> String {
+        match (turkish(language), dependent) {
+            (true, false) => format!("{of} Detayı {n}"),
+            (true, true) => format!("{of} Bağlı {n}"),
+            (false, false) => format!("{of} Callout {n}"),
+            (false, true) => format!("{of} Dependent {n}"),
+        }
+    }
+
+    /// The name of the interior elevation of `room` looking to `side` (0 north, then clockwise).
+    #[must_use]
+    pub fn interior_elevation(language: &str, room: &str, side: usize) -> String {
+        let sides = if turkish(language) {
+            ["Kuzey", "Doğu", "Güney", "Batı"]
+        } else {
+            ["North", "East", "South", "West"]
+        };
+        format!("{room} {}", sides[side % 4])
     }
 
     /// The name of the section numbered `n` in `language`: `Section 2`, `Kesit 2`.

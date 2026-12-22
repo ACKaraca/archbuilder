@@ -920,6 +920,12 @@ pub mod plan_view {
     pub const OVERRIDES: usize = 26;
     /// The filters of the view with their overrides, the strongest first; appended in schema 1.6.
     pub const FILTERS: usize = 27;
+    /// The crop rectangle (see [`crate::crop`]); appended in schema 1.7.
+    pub const CROP: usize = 28;
+    /// The plan view a callout or dependent view was made from; appended in schema 1.7.
+    pub const PARENT: usize = 29;
+    /// Whether the view follows the settings of its parent; appended in schema 1.7.
+    pub const DEPENDENT: usize = 30;
 }
 
 /// Field positions of `archbuilder.annotation` (see [`crate::annotation::Annotation`]); the
@@ -2869,7 +2875,32 @@ fn plan_view_fields() -> Vec<FieldDecl> {
     );
     fields.push(settings_field(5));
     fields.extend(graphics_fields(6));
+    fields.extend(crop_fields(7));
     fields
+}
+
+fn crop_fields(minor: u32) -> Vec<FieldDecl> {
+    let corner = |name: &str| optional_length(name, COORDINATE_RANGE);
+    let mut parent = reference_to(PLAN_VIEW);
+    parent.rule.on_delete = OnDelete::Clear;
+    parent.rule.cardinality = Cardinality::Optional;
+    vec![
+        FieldDecl::new(
+            "crop_box",
+            ValueType::Record(["min_x", "min_y", "max_x", "max_y"].map(corner).to_vec()),
+        )
+        .optional()
+        .in_aspect("range")
+        .since_minor(minor),
+        FieldDecl::new("parent", ValueType::Reference(parent))
+            .optional()
+            .in_aspect("identity")
+            .since_minor(minor),
+        FieldDecl::new("dependent", ValueType::Bool)
+            .optional()
+            .in_aspect("identity")
+            .since_minor(minor),
+    ]
 }
 
 /// The boundary vertices of a floor, ceiling, shaft or vertical opening.

@@ -423,6 +423,18 @@ pub mod codes {
         category: Category::Conflict,
         message_id: "ab-cmd-view-controlled",
     };
+    /// A crop needs two corners or elements drawn in the view.
+    pub const VIEW_CROP: ErrorCode = ErrorCode {
+        code: "ab.cmd.view_crop",
+        category: Category::InvalidInput,
+        message_id: "ab-error-view-crop",
+    };
+    /// Interior elevations need an enclosed room.
+    pub const ROOM_NOT_ENCLOSED: ErrorCode = ErrorCode {
+        code: "ab.cmd.room_not_enclosed",
+        category: Category::InvalidInput,
+        message_id: "ab-error-room-not-enclosed",
+    };
     /// A named view setting is out of bounds.
     pub const VIEW_SETTING: ErrorCode = ErrorCode {
         code: "ab.cmd.view_setting",

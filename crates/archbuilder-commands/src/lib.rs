@@ -36,6 +36,7 @@ pub mod ceiling;
 pub mod circulation;
 pub mod clip;
 pub mod coordinates;
+pub mod crop;
 pub mod curtain;
 pub mod datum;
 pub mod edit;
@@ -199,6 +200,7 @@ pub fn registry() -> Result<Registry> {
     curtain::register(&mut registry)?;
     view::register(&mut registry)?;
     graphics::register(&mut registry)?;
+    crop::register(&mut registry)?;
     phase::register(&mut registry)?;
     annotation::register(&mut registry)?;
     model_view::register(&mut registry)?;
