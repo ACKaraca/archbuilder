@@ -9,6 +9,7 @@ pub mod codes;
 pub mod design;
 mod edit;
 pub mod log;
+pub mod offline;
 pub mod policy;
 pub mod query;
 pub mod sentence;
