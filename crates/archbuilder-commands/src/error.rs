@@ -417,6 +417,12 @@ pub mod codes {
         category: Category::InvalidInput,
         message_id: "ab-cmd-no-host-selected",
     };
+    /// A setting of a view that its template sets.
+    pub const VIEW_CONTROLLED: ErrorCode = ErrorCode {
+        code: "ab.cmd.view_controlled",
+        category: Category::Conflict,
+        message_id: "ab-cmd-view-controlled",
+    };
     /// A named view setting is out of bounds.
     pub const VIEW_SETTING: ErrorCode = ErrorCode {
         code: "ab.cmd.view_setting",
@@ -500,5 +506,23 @@ pub mod codes {
         code: "ab.cmd.schedule_cell_derived",
         category: Category::InvalidInput,
         message_id: "ab-cmd-schedule-cell-derived",
+    };
+    /// A material color is not written `#rrggbb`.
+    pub const MATERIAL_COLOR: ErrorCode = ErrorCode {
+        code: "ab.cmd.material_color",
+        category: Category::InvalidInput,
+        message_id: "ab-cmd-material-color",
+    };
+    /// A value of a material is out of its range or not one of its choices.
+    pub const MATERIAL_VALUE: ErrorCode = ErrorCode {
+        code: "ab.cmd.material_value",
+        category: Category::InvalidInput,
+        message_id: "ab-cmd-material-value",
+    };
+    /// A material that a type uses is deleted.
+    pub const MATERIAL_IN_USE: ErrorCode = ErrorCode {
+        code: "ab.cmd.material_in_use",
+        category: Category::Conflict,
+        message_id: "ab-cmd-material-in-use",
     };
 }

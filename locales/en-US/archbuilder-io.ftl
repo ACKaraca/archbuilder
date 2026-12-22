@@ -97,3 +97,4 @@ ab-io-loss-dxf-text-layout = { $count } texts are written as text entities that 
 ab-io-loss-dxf-viewport-bound = { $count } viewports are bound into the sheet as lines at their scale, not as viewports into a model.
 ab-io-loss-dxf-view-skipped = { $count } viewports are left out because their view draws nothing.
 ab-io-loss-dxf-element-data = The properties, types, parameters and identifiers of { $count } elements are not in the DXF file: it carries their drawn lines only.
+ab-io-loss-material-data-not-written = The color, hatch and physical, carbon and cost values of a material are not written; the layer sets name the material.

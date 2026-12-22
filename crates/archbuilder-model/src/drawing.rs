@@ -146,7 +146,8 @@ pub fn view_drawing(
             })
         }
         Some(MODEL_VIEW) => {
-            let settings = ModelView::from_values(&view.values).filter(ModelView::is_drawing)?;
+            let settings =
+                crate::model_view::effective(snapshot, view).filter(ModelView::is_drawing)?;
             let result = plan::build_vertical(snapshot, view, &filter, cancel)?;
             collect(&mut primitives, &result, settings.scale);
             let mut drawing = ViewDrawing {
@@ -184,7 +185,7 @@ pub fn view_scale(snapshot: &arc_doc::Snapshot, view: ObjectId) -> Option<f64> {
     let scale = match crate::spatial::type_of(snapshot, view).as_deref() {
         Some(PLAN_VIEW) => crate::view::settings_of(snapshot, &object)?.scale,
         Some(MODEL_VIEW) => {
-            ModelView::from_values(&object.values)
+            crate::model_view::effective(snapshot, &object)
                 .filter(ModelView::is_drawing)?
                 .scale
         }

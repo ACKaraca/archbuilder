@@ -846,6 +846,12 @@ pub(crate) fn set_property(ctx: &mut Context<'_>, p: SetProperty) -> Result<()> 
             crate::family_project::set_instance_value(ctx, id, param, &p.value)?;
             continue;
         }
+        if matches!(key.as_str(), types::PLAN_VIEW | types::MODEL_VIEW)
+            && spatial::get(snapshot, id)
+                .is_some_and(|o| archbuilder_model::graphics::controls(snapshot, &o, &p.field))
+        {
+            return Err(Error::new(codes::VIEW_CONTROLLED).with_arg("field", p.field.clone()));
+        }
         match (key.as_str(), p.field.as_str()) {
             (_, "name") => {
                 let name = p
