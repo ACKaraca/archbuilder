@@ -125,6 +125,7 @@ pub mod spatial;
 pub mod stair;
 pub mod structural;
 pub mod terrain;
+mod tidy;
 pub mod topo;
 pub mod transform;
 pub mod types;

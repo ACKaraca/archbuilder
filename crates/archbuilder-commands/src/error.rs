@@ -53,6 +53,12 @@ pub mod codes {
         category: Category::Conflict,
         message_id: "ab-cmd-document-not-empty",
     };
+    /// No loaded family type has the name or identifier given.
+    pub const FAMILY_TYPE_UNKNOWN: ErrorCode = ErrorCode {
+        code: "ab.cmd.family_type_unknown",
+        category: Category::InvalidInput,
+        message_id: "ab-cmd-family-type-unknown",
+    };
     /// The object is not of the kind the command works on.
     pub const KIND_MISMATCH: ErrorCode = ErrorCode {
         code: "ab.cmd.kind_mismatch",

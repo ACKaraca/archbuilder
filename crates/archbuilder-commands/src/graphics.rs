@@ -21,6 +21,8 @@ use crate::structure::{create, ensure_valid, expect};
 
 /// The identifier of the category override command.
 pub const SET_OVERRIDE: &str = "archbuilder.view.set_override";
+/// The identifier of the element override command.
+pub const OVERRIDE_ELEMENTS: &str = "archbuilder.view.override_elements";
 /// The identifier of the view filter command.
 pub const SET_FILTER: &str = "archbuilder.view.set_filter";
 /// The identifier of the create-filter command.
@@ -212,6 +214,64 @@ fn set_override(ctx: &mut Context<'_>, p: SetOverride) -> Result<Written> {
     // A template keeps an empty list: it still sets the overrides of its views, to none.
     let value = (template || !list.is_empty()).then(|| graphics::categories_value(&list));
     write(ctx, id, "overrides", value)?;
+    Ok(Written { view: IdParam(id) })
+}
+
+/// Parameters of `archbuilder.view.override_elements`: the graphics of single elements in one
+/// plan view. With no graphics the elements are shown as their category again.
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct OverrideElements {
+    /// The plan view, or a storey for its default view.
+    pub view: IdParam,
+    /// The elements; none with `clear` removes every element override of the view.
+    #[serde(default)]
+    #[schemars(length(max = 1000))]
+    pub elements: Vec<IdParam>,
+    /// The color, `#rrggbb`.
+    #[serde(default)]
+    #[schemars(length(min = 7, max = 7))]
+    pub color: Option<String>,
+    /// The line weight on the sheet, in millimeters.
+    #[serde(default)]
+    #[schemars(range(min = 0.01, max = 5.0))]
+    pub weight: Option<f64>,
+    /// Whether they are drawn faint.
+    #[serde(default)]
+    pub halftone: Option<bool>,
+    /// Removes the overrides.
+    #[serde(default)]
+    pub clear: bool,
+}
+
+fn override_elements(ctx: &mut Context<'_>, p: OverrideElements) -> Result<Written> {
+    let change = checked(Override {
+        visible: None,
+        color: p.color,
+        weight: p.weight,
+        halftone: p.halftone,
+    })?;
+    if p.clear != change.is_empty() || (!p.clear && p.elements.is_empty()) {
+        return Err(Error::new(codes::VALUE_INVALID));
+    }
+    let (id, template) = target(ctx, p.view.0)?;
+    if template {
+        return Err(Error::new(codes::KIND_MISMATCH));
+    }
+    let (values, _) = list_of(ctx, id, "element_overrides")?;
+    let chosen: Vec<ObjectId> = p.elements.iter().map(|e| e.0).collect();
+    let mut list = graphics::read_elements(&values);
+    list.retain(|(e, _)| !(chosen.contains(e) || (p.clear && chosen.is_empty())));
+    if !p.clear {
+        for element in chosen {
+            if spatial::get(ctx.snapshot(), element).is_none() {
+                return Err(Error::new(codes::VALUE_INVALID));
+            }
+            list.push((element, change.clone()));
+        }
+    }
+    let value = (!list.is_empty()).then(|| graphics::elements_value(&list));
+    write(ctx, id, "element_overrides", value)?;
     Ok(Written { view: IdParam(id) })
 }
 
@@ -719,6 +779,16 @@ pub fn register(registry: &mut Registry) -> Result<()> {
             message_id: "ab-cmd-view-override-description",
         },
         set_override,
+    ))?;
+    registry.register(spec(
+        OVERRIDE_ELEMENTS,
+        Msg {
+            message_id: "ab-cmd-view-override-elements-label",
+        },
+        Msg {
+            message_id: "ab-cmd-view-override-elements-description",
+        },
+        override_elements,
     ))?;
     registry.register(spec(
         SET_FILTER,

@@ -1389,7 +1389,10 @@ ab-tool-export-bcf = BCF yaz
 ab-tool-import-bcf = BCF oku
 ab-tool-system-size = Boyutlandır
 ab-tool-system-size-hint = Kanal ve boruları uç elemanların debilerine göre boyutlandırır.
-ab-systems-sized = Boyutlandırılan hat: {$runs}, değişen: {$changed}.
+ab-systems-sized = { $runs ->
+    [0] Hiçbir hat boyutlandırılmadı: debi taşıyan hat yok. Hat uçlarını menfez veya armatür bağlantılarına çizin, boruları bir sisteme alın (seçip Yeni sistem) ve yeniden boyutlandırın.
+   *[other] Boyutlandırılan hat: {$runs}, değişen: {$changed}.
+}
 ab-kind-rebar = Donatı
 ab-group-reinforcement = Donatı
 ab-prop-struct-layout = Düzen
@@ -1638,3 +1641,9 @@ ab-schedule-col-carbon = Karbon (kg CO2e)
 ab-xlsx-title = Çizelgeyi dışa aktar
 ab-xlsx-filter = Elektronik tablo
 ab-schedules-save-xlsx = XLSX olarak kaydet
+ab-graphics-element-halftone = Seçimi soluk göster
+ab-graphics-element-color = Seçimi kırmızı göster
+ab-graphics-element-clear = Öğe grafiklerini temizle
+ab-components-title = Bileşenler
+ab-components-search = Ara
+ab-components-none = Eşleşen yok.

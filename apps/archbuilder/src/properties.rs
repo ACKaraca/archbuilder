@@ -3135,6 +3135,7 @@ fn view_rows(
         "parent",
         "dependent",
         "drafting",
+        "element_overrides",
     ] {
         if let Some(at) = fields.iter().position(|f| f.name == name) {
             fields.remove(at);
