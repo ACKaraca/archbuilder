@@ -342,3 +342,63 @@ value = 20.0
 unit = "m"
 source = "project default"
 verified = false
+
+[values."structure.floor_load"]
+value = 12.0
+unit = "kN/m2"
+source = "preliminary estimate, to be checked by an engineer"
+verified = false
+
+[values."structure.concrete_stress"]
+value = 10000.0
+unit = "kN/m2"
+source = "preliminary estimate, to be checked by an engineer"
+verified = false
+
+[values."structure.soil_bearing"]
+value = 200.0
+unit = "kN/m2"
+source = "preliminary estimate, to be checked by an engineer"
+verified = false
+
+[values."structure.column_min"]
+value = 0.3
+unit = "m"
+source = "preliminary estimate, to be checked by an engineer"
+verified = false
+
+[values."structure.span_min"]
+value = 3.0
+unit = "m"
+source = "preliminary estimate, to be checked by an engineer"
+verified = false
+
+[values."structure.span_ideal"]
+value = 5.5
+unit = "m"
+source = "preliminary estimate, to be checked by an engineer"
+verified = false
+
+[values."structure.span_max"]
+value = 7.5
+unit = "m"
+source = "preliminary estimate, to be checked by an engineer"
+verified = false
+
+[values."structure.bearing_span"]
+value = 5.5
+unit = "m"
+source = "preliminary estimate, to be checked by an engineer"
+verified = false
+
+[values."structure.bearing_storeys"]
+value = 2.0
+unit = "storeys"
+source = "preliminary estimate, to be checked by an engineer"
+verified = false
+
+[values."structure.raft_storeys"]
+value = 8.0
+unit = "storeys"
+source = "preliminary estimate, to be checked by an engineer"
+verified = false

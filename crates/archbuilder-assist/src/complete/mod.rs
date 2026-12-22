@@ -4,6 +4,11 @@
 //! was just designed and for one that a person drew. It answers with ordinary commands.
 
 pub mod drawings;
+#[allow(
+    dead_code,
+    reason = "the services read more of it than the structure does"
+)]
+mod read;
 pub mod services;
 pub mod site;
 pub mod structure;
