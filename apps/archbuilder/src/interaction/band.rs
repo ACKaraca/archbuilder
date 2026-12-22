@@ -52,7 +52,7 @@ impl WallInteraction {
                     return None;
                 }
                 self.band = Some(Drag {
-                    from: event.model?,
+                    from: self.under(event)?,
                     pixel: event.pixel,
                     to: None,
                     kind: BandKind::Window,
@@ -67,13 +67,15 @@ impl WallInteraction {
                 Some(true)
             }
             PointerKind::Move => {
+                self.band?;
+                let at = self.under(event);
                 let drag = self.band.as_mut()?;
                 let (dx, dy) = (
                     event.pixel[0] - drag.pixel[0],
                     event.pixel[1] - drag.pixel[1],
                 );
                 if drag.to.is_some() || dx.hypot(dy) > DRAG_THRESHOLD {
-                    drag.to = event.model.or(drag.to);
+                    drag.to = at.or(drag.to);
                     drag.kind = if dx < 0.0 {
                         BandKind::Crossing
                     } else {
@@ -99,7 +101,7 @@ impl WallInteraction {
             }
             // A click in a section takes what its drawing has there; a plan has its own picking.
             PointerKind::Click if primary && self.habits.plan.is_none() => {
-                let at = event.model?;
+                let at = self.under(event)?;
                 let reach = super::PICK_PIXELS / self.ppu.max(1.0e-6);
                 let camera = cx.camera();
                 let off = (camera.right() + camera.up()) * reach;
@@ -134,6 +136,12 @@ impl WallInteraction {
             }
             _ => None,
         }
+    }
+
+    /// The point under the pointer: in a view from the side on the plane of its line, which the
+    /// tools never see because they place on levels.
+    fn under(&self, event: &PointerEvent) -> Option<Point3> {
+        event.model.or(self.side_point)
     }
 
     /// The objects between two corners, given in the world, of the drawing of `view`: elements,

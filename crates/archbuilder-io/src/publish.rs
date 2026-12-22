@@ -47,10 +47,7 @@ use crate::error::codes;
 use crate::time::iso8601;
 
 pub use archbuilder_model::sheet_layout::BORDER;
-/// The width of the title block, in millimeters (less on a narrow sheet).
-pub(crate) const BLOCK_WIDTH: f64 = 180.0;
-/// The height of the title block, in millimeters.
-pub(crate) const BLOCK_HEIGHT: f64 = 36.0;
+pub(crate) use archbuilder_model::sheet_layout::{BLOCK_HEIGHT, BLOCK_WIDTH};
 
 /// The options of [`publish_pdf`].
 #[derive(Debug, Clone)]

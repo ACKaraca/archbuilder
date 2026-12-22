@@ -410,9 +410,26 @@ pub fn work_plane(app: &Application, tab: TabId, selection: &[ObjectId]) -> Opti
             normal: Vector3::new(p.normal[0], p.normal[1], p.normal[2]),
         });
     }
+    // Seen from the side the level is a line: points land on the plane of the view.
+    if let Some(plane) = side_plane(tab, &snapshot) {
+        return Some(plane);
+    }
     Some(WorkPlane {
         origin: Point3::new(0.0, 0.0, elevation),
         normal: Vector3::z(),
+    })
+}
+
+/// The upright plane through the line of the section or elevation shown in `tab`.
+fn side_plane(tab: TabId, snapshot: &arc_doc::Snapshot) -> Option<WorkPlane> {
+    let view = crate::plan_state::model_in(tab, snapshot)?;
+    let object = spatial::get(snapshot, view)?;
+    let settings = archbuilder_model::model_view::ModelView::from_values(&object.values)
+        .filter(archbuilder_model::model_view::ModelView::is_drawing)?;
+    let ((a, b), width) = (settings.line?, settings.width());
+    (width > 0.0).then(|| WorkPlane {
+        origin: Point3::new(a[0], a[1], 0.0),
+        normal: Vector3::new((b[1] - a[1]) / width, (a[0] - b[0]) / width, 0.0),
     })
 }
 
@@ -605,6 +622,8 @@ pub struct WallInteraction {
     annotate_hover: Vec<ProductOverlay>,
     /// The press in a drawing that may become a rubber band.
     band: Option<band::Drag>,
+    /// The point under the pointer in a section or elevation, on the plane of its line.
+    side_point: Option<Point3>,
     /// An annotation being dragged: it, where the drag started and where the pointer is.
     annotate_drag: Option<(ObjectId, [f64; 2], [f64; 2])>,
     /// The stair tool: stairs from a start and a direction.
@@ -721,6 +740,7 @@ impl WallInteraction {
             annotate: crate::annotation_tool::AnnotationTool::new(),
             annotate_hover: Vec::new(),
             band: None,
+            side_point: None,
             annotate_drag: None,
             stairs: StairTool::new(),
             datums: crate::datum_tool::DatumTool::new(),
@@ -1977,6 +1997,20 @@ impl Interaction for WallInteraction {
 
 impl WallInteraction {
     fn pointer_inner(&mut self, cx: &InteractionContext<'_>, event: &PointerEvent) -> bool {
+        // The tools place on levels: a point on the plane of a section or elevation is for the
+        // selection only (a point on an active work plane stays theirs).
+        let side = cx
+            .document()
+            .ok()
+            .and_then(|d| side_plane(cx.tab(), &d.snapshot()));
+        self.side_point = event
+            .model
+            .filter(|m| side.is_some_and(|p| (m - p.origin).dot(&p.normal).abs() < 1.0e-6));
+        let level_event = PointerEvent {
+            model: event.model.filter(|_| self.side_point.is_none()),
+            ..*event
+        };
+        let event = &level_event;
         if let Some(ppu) = event.pixels_per_unit.filter(|p| *p > 0.0) {
             self.ppu = ppu;
         }

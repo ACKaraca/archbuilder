@@ -130,8 +130,8 @@ pub struct PlaceView {
     pub sheet: IdParam,
     /// The plan view, section or elevation; it is on no other sheet.
     pub view: IdParam,
-    /// The x of the center of the drawing on the sheet, in millimeters; the center of the sheet by
-    /// default.
+    /// The x of the center of the drawing on the sheet, in millimeters; by default the drawing
+    /// goes to a free place within the frame, near the center of the sheet.
     #[serde(default)]
     pub x: Option<f64>,
     /// The y of the center of the drawing on the sheet, in millimeters.
@@ -342,19 +342,6 @@ fn delete(ctx: &mut Context<'_>, p: DeleteSheet) -> Result<()> {
     ensure_valid(ctx)
 }
 
-/// The center of the drawing placed `n`th on a sheet when none is given: the first at the center of
-/// the sheet, the next ones to its right and left, then in rows above and below, so drawings placed
-/// one after the other do not lie on top of each other. shortcut: a fixed cascade that does not
-/// measure the drawings, replace by a fit to their extents when a sheet layout assistant exists.
-fn default_center(paper: &Sheet, n: usize) -> (f64, f64) {
-    let column = [0.0, 1.0, -1.0][n % 3];
-    let row = [0.0, 1.0, -1.0][(n / 3) % 3];
-    (
-        paper.width / 2.0 + column * paper.width / 3.0,
-        paper.height / 2.0 + row * paper.height / 4.0,
-    )
-}
-
 fn place_view(ctx: &mut Context<'_>, p: PlaceView) -> Result<ViewPlaced> {
     let object = expect(ctx.snapshot(), p.sheet.0, SHEET)?;
     let paper =
@@ -366,8 +353,10 @@ fn place_view(ctx: &mut Context<'_>, p: PlaceView) -> Result<ViewPlaced> {
     if !is_view {
         return Err(Error::new(codes::KIND_MISMATCH));
     }
-    let (default_x, default_y) =
-        default_center(&paper, sheet::viewports(ctx.snapshot(), p.sheet.0).len());
+    let (default_x, default_y) = match (p.x, p.y) {
+        (Some(x), Some(y)) => (x, y),
+        _ => sheet_layout::free_place(ctx.snapshot(), p.sheet.0, &paper, view.id),
+    };
     let viewport = Viewport {
         view: view.id,
         x: p.x.unwrap_or(default_x),
