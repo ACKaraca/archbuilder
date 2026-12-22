@@ -1,0 +1,450 @@
+//! The tools that change a standing building, on a drawn building and on a generated house and
+//! apartment block: what they build, that the model stays valid, that applying is one undo step,
+//! and what they refuse.
+
+#![allow(clippy::unwrap_used, clippy::panic, reason = "test code")]
+
+use std::sync::{Arc, OnceLock};
+
+use arc_base::{Cancel, ObjectId};
+use arc_command::{Invocation, Invoker, Permission, Registry, Session, Surface};
+use arc_doc::graph::Evaluators;
+use arc_doc::{Document, DocumentConfig, Snapshot};
+use archbuilder_assist::agent::design::from_brief;
+use archbuilder_assist::agent::sentence::brief_from_text;
+use archbuilder_assist::agent::{ApplyOptions, Outcome, Reach, Task, apply, run_tools};
+use archbuilder_model::{annotation, room, spatial, types};
+use serde_json::{Value, json};
+
+struct Model {
+    document: Document,
+    session: Session,
+    registry: Registry,
+}
+
+fn content(snapshot: &Snapshot) -> Vec<(ObjectId, String)> {
+    let mut all: Vec<_> = snapshot
+        .iter()
+        .map(|(_, o)| (o.id, format!("{:?} {:?}", o.header.owner, o.values)))
+        .collect();
+    all.sort();
+    all
+}
+
+impl Model {
+    fn of(snapshot: Snapshot) -> Self {
+        let document = Document::open(
+            snapshot,
+            Arc::new(Evaluators::new()),
+            DocumentConfig {
+                workers: 0,
+                ..DocumentConfig::default()
+            },
+        )
+        .unwrap();
+        archbuilder_commands::install(&document);
+        Self {
+            document,
+            session: Session::new(Surface::Ui, [Permission::Read, Permission::Edit]),
+            registry: archbuilder_commands::registry().unwrap(),
+        }
+    }
+
+    fn empty() -> Self {
+        Self::of(Snapshot::empty(Arc::new(
+            archbuilder_commands::types().unwrap(),
+        )))
+    }
+
+    /// An L-shaped house drawn by hand: its inner walls stand on no grid.
+    fn drawn() -> Self {
+        static DRAWN: OnceLock<Snapshot> = OnceLock::new();
+        Self::of(DRAWN.get_or_init(draw).clone())
+    }
+
+    fn generated(text: &str) -> Snapshot {
+        let model = Self::empty();
+        model.run("archbuilder.project.new", json!({}));
+        let made = from_brief(
+            &model.registry,
+            &model.document.snapshot(),
+            &brief_from_text(text, "en"),
+            "en",
+            5,
+            &Cancel::new(),
+            None,
+        )
+        .unwrap();
+        made.preview.unwrap()
+    }
+
+    fn house() -> Self {
+        static HOUSE: OnceLock<Snapshot> = OnceLock::new();
+        Self::of(
+            HOUSE
+                .get_or_init(|| Self::generated("A two storey house with 3 bedrooms"))
+                .clone(),
+        )
+    }
+
+    fn apartments() -> Self {
+        static BLOCK: OnceLock<Snapshot> = OnceLock::new();
+        Self::of(
+            BLOCK
+                .get_or_init(|| Self::generated("A 2 storey apartment building with 4 units"))
+                .clone(),
+        )
+    }
+
+    fn run(&self, command: &str, params: Value) -> Value {
+        let invocation = Invocation {
+            seed: 7,
+            ..Invocation::new(command, params.clone())
+        };
+        match Invoker::new(&self.registry).invoke(&self.document, &self.session, invocation) {
+            Ok(outcome) => outcome.value,
+            Err(error) => panic!("{command} {params}: {error:?}"),
+        }
+    }
+
+    fn ask(&self, calls: &[(&str, Value)]) -> (Vec<Result<Value, String>>, Outcome) {
+        let snapshot = self.document.snapshot();
+        let task = Task {
+            text: "",
+            snapshot: &snapshot,
+            selection: &[],
+            reach: Reach::default(),
+            language: "en",
+            seed: 3,
+        };
+        let calls: Vec<(String, Value)> = calls
+            .iter()
+            .map(|(name, input)| ((*name).to_owned(), input.clone()))
+            .collect();
+        run_tools(&self.registry, &task, &calls, &Cancel::new()).unwrap()
+    }
+
+    /// Runs one tool, applies it, and checks what holds for every edit: no new errors, the
+    /// document is the preview, and one undo step takes it back.
+    fn edit(&self, tool: &str, input: Value) -> Value {
+        let before = content(&self.document.snapshot());
+        let (answers, outcome) = self.ask(&[(tool, input.clone())]);
+        let answer = match &answers[0] {
+            Ok(answer) => answer.clone(),
+            Err(reason) => panic!("{tool} {input}: {reason}"),
+        };
+        assert_eq!(outcome.findings.unwrap()["new_errors"], 0, "{answer:#}");
+        apply(
+            &self.registry,
+            &self.document,
+            &self.session,
+            outcome.proposal.as_ref().unwrap(),
+            &ApplyOptions {
+                group: "assist",
+                only: None,
+                review_set: None,
+                cancel: Cancel::new(),
+            },
+        )
+        .unwrap();
+        let after = content(&self.document.snapshot());
+        assert_eq!(after, content(outcome.preview.as_ref().unwrap()));
+        assert!(self.document.undo().wait().unwrap().value);
+        assert_eq!(content(&self.document.snapshot()), before);
+        assert!(self.document.redo().wait().unwrap().value);
+        assert_eq!(content(&self.document.snapshot()), after);
+        answer
+    }
+
+    fn refused(&self, tool: &str, input: Value) -> String {
+        let (answers, outcome) = self.ask(&[(tool, input)]);
+        assert!(outcome.proposal.is_none(), "a refused edit leaves nothing");
+        answers[0].clone().unwrap_err()
+    }
+
+    /// The area of the first room with that name or number.
+    fn area(&self, wanted: &str) -> f64 {
+        let snapshot = self.document.snapshot();
+        spatial::objects(&snapshot, types::STOREY)
+            .iter()
+            .flat_map(|s| room::of_storey(&snapshot, s.id))
+            .find(|r| r.room.name == wanted || r.room.number.as_deref() == Some(wanted))
+            .unwrap_or_else(|| panic!("no room {wanted}"))
+            .area()
+            .unwrap_or(0.0)
+    }
+
+    fn count(&self, key: &str) -> usize {
+        spatial::objects(&self.document.snapshot(), key).len()
+    }
+}
+
+fn draw() -> Snapshot {
+    let m = Model::empty();
+    m.run("archbuilder.project.new", json!({}));
+    let wall = |start: [f64; 2], end: [f64; 2], thickness: f64| {
+        let params = json!({ "start": start, "end": end, "thickness": thickness, "height": 3.0 });
+        m.run("archbuilder.wall.create", params)["wall"].clone()
+    };
+    let corners = [
+        [0.0, 0.0],
+        [12.0, 0.0],
+        [12.0, 5.0],
+        [7.0, 5.0],
+        [7.0, 9.0],
+        [0.0, 9.0],
+    ];
+    let outer: Vec<Value> = (0..6)
+        .map(|i| wall(corners[i], corners[(i + 1) % 6], 0.3))
+        .collect();
+    let spine = wall([4.3, 0.0], [4.3, 9.0], 0.15);
+    let bath = wall([4.3, 5.0], [7.0, 5.0], 0.15);
+    wall([0.0, 3.6], [4.3, 3.6], 0.15);
+    let bed = wall([8.5, 0.0], [8.5, 5.0], 0.15);
+    for (kind, wall, distance, width) in [
+        ("door", &outer[0], 5.5, 0.9),
+        ("window", &outer[0], 2.0, 1.2),
+        ("window", &outer[1], 2.5, 1.2),
+        ("window", &outer[4], 2.0, 1.2),
+        ("door", &spine, 2.0, 0.9),
+        ("door", &spine, 4.4, 0.8),
+        ("door", &bath, 1.2, 0.8),
+        ("door", &bed, 2.0, 0.9),
+    ] {
+        m.run(
+            &format!("archbuilder.{kind}.place"),
+            json!({ "wall": wall, "distance": distance, "width": width }),
+        );
+    }
+    for (name, point) in [
+        ("Living room", [2.0, 1.5]),
+        ("Kitchen", [2.0, 6.0]),
+        ("Hall", [6.0, 2.0]),
+        ("Bedroom", [10.0, 2.0]),
+        ("Bathroom", [5.5, 7.0]),
+    ] {
+        m.run(
+            "archbuilder.room.place",
+            json!({ "points": [point], "name": name }),
+        );
+    }
+    m.run("archbuilder.floor.create", json!({ "walls": outer }));
+    m.run(
+        "archbuilder.roof.create",
+        json!({ "points": corners, "slope": "30 deg", "overhang": 0.4, "base_offset": 3.0 }),
+    );
+    m.document.snapshot()
+}
+
+fn near(a: f64, b: f64) {
+    assert!((a - b).abs() < 0.05, "{a} is not {b}");
+}
+
+#[test]
+fn a_storey_reads_as_rooms_neighbours_and_sides() {
+    let m = Model::drawn();
+    let (answers, outcome) = m.ask(&[("storey_plan", json!({}))]);
+    assert!(outcome.proposal.is_none());
+    let plan = answers[0].as_ref().unwrap();
+    let hall = plan["rooms"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|r| r["room"] == "Hall 103")
+        .unwrap();
+    assert!(hall["west"].as_str().unwrap().contains("Kitchen"), "{hall}");
+    assert!(hall["east"].as_str().unwrap().contains("Bedroom 104"));
+    assert!(hall["south"].as_str().unwrap().contains("outside"));
+    // An apartment storey says what it left out and stays readable.
+    let block = Model::apartments();
+    let (answers, _) = block.ask(&[("storey_plan", json!({ "storey": "Floor 1" }))]);
+    let plan = answers[0].as_ref().unwrap();
+    assert!(
+        plan.to_string().len() < 16_000,
+        "{}",
+        plan.to_string().len()
+    );
+    assert!(plan["rooms"].as_array().unwrap().len() > 8);
+}
+
+#[test]
+fn a_room_gets_the_asked_size_and_its_neighbours_the_rest() {
+    let m = Model::drawn();
+    let (kitchen, hall) = (m.area("Kitchen"), m.area("Hall"));
+    let answer = m.edit("resize_room", json!({ "room": "Kitchen", "add_area": -3 }));
+    near(m.area("Kitchen"), kitchen - 3.0);
+    assert!(m.area("Hall") >= hall, "{answer:#}");
+    m.edit("resize_room", json!({ "room": "Bathroom", "width": 2.0 }));
+    near(m.area("Bathroom"), 2.0 * 3.775);
+    m.edit(
+        "resize_room",
+        json!({ "room": "Bedroom", "side": "west", "distance": 0.5 }),
+    );
+
+    let m = Model::house();
+    let living = m.area("Living room");
+    m.edit(
+        "resize_room",
+        json!({ "room": "Living room", "add_area": -2 }),
+    );
+    near(m.area("Living room"), living - 2.0);
+}
+
+#[test]
+fn rooms_are_split_merged_changed_and_joined() {
+    let m = Model::drawn();
+    let (hall, doors) = (m.area("Hall"), m.count(types::DOOR));
+    m.edit(
+        "split_room",
+        json!({ "room": "Kitchen", "side": "west", "area": 6, "use": "storage", "name": "Pantry" }),
+    );
+    near(m.area("Pantry"), 6.0);
+    // The new room has no other way in, so it gets a door.
+    assert_eq!(m.count(types::DOOR), doors + 1);
+    let (living, kitchen) = (m.area("Living room"), m.area("Kitchen"));
+    m.edit(
+        "merge_rooms",
+        json!({ "room": "Living room", "with": "Kitchen" }),
+    );
+    assert!(m.area("Living room") > living + kitchen);
+    m.edit("change_room", json!({ "room": "Bedroom", "use": "office" }));
+    near(m.area("Office"), m.area("104"));
+    m.edit(
+        "connect_rooms",
+        json!({ "room": "Office", "with": "outside", "kind": "sliding_door" }),
+    );
+    near(m.area("Hall"), hall);
+}
+
+#[test]
+fn what_cannot_be_done_is_refused_with_the_reason() {
+    let m = Model::drawn();
+    for (tool, input, reason) in [
+        ("resize_room", json!({ "room": "Kitchen" }), "give one of"),
+        (
+            "resize_room",
+            json!({ "room": "Sauna", "area": 3 }),
+            "there is no room Sauna",
+        ),
+        (
+            "resize_room",
+            json!({ "room": "Kitchen", "side": "west", "distance": 1 }),
+            "facade",
+        ),
+        (
+            "resize_room",
+            json!({ "room": "Kitchen", "area": 60 }),
+            "no wall can move",
+        ),
+        (
+            "split_room",
+            json!({ "room": "Bathroom", "size": 3.7, "side": "north" }),
+            "narrower",
+        ),
+        (
+            "merge_rooms",
+            json!({ "room": "Living room", "with": "Bedroom" }),
+            "wall",
+        ),
+        (
+            "connect_rooms",
+            json!({ "room": "Kitchen", "with": "Bedroom" }),
+            "no wall in common",
+        ),
+    ] {
+        let said = m.refused(tool, input.clone());
+        assert!(said.contains(reason), "{tool} {input}: {said}");
+    }
+}
+
+#[test]
+fn rooms_are_furnished_and_cleared() {
+    let m = Model::drawn();
+    m.edit("furnish_rooms", json!({ "rooms": ["Bedroom", "Kitchen"] }));
+    let pieces = m.count(types::COMPONENT);
+    assert!(pieces > 3);
+    m.edit(
+        "furnish_rooms",
+        json!({ "rooms": ["Bedroom"], "clear": true }),
+    );
+    assert!(m.count(types::COMPONENT) < pieces);
+}
+
+#[test]
+fn walls_move_with_what_is_joined_to_them() {
+    let m = Model::drawn();
+    let (hall, bedroom) = (m.area("Hall"), m.area("Bedroom"));
+    m.edit(
+        "move_wall",
+        json!({ "wall": "Wall 10", "distance": 0.5, "toward": "Hall" }),
+    );
+    near(m.area("Hall") + m.area("Bedroom"), hall + bedroom);
+    assert!(m.area("Bedroom") > bedroom + 2.0);
+    let kitchen = m.area("Kitchen");
+    m.edit(
+        "move_wall",
+        json!({ "between": ["Kitchen", "Living room"], "distance": 0.3, "toward": "north" }),
+    );
+    near(m.area("Kitchen"), kitchen - 0.3 * 4.075);
+    m.edit(
+        "change_walls",
+        json!({ "which": "interior", "type": "Generic 300" }),
+    );
+    assert!(m.area("Hall") < hall);
+    let said = m.refused(
+        "change_walls",
+        json!({ "walls": ["Wall 2"], "delete": true }),
+    );
+    assert!(said.contains("Bedroom 104"), "{said}");
+    let said = m.refused(
+        "move_wall",
+        json!({ "wall": "Wall 1", "distance": 1, "toward": "north" }),
+    );
+    assert!(said.contains("extend_building"), "{said}");
+}
+
+#[test]
+fn a_deleted_window_takes_its_tag_and_its_place_in_a_chain_along() {
+    let m = Model::drawn();
+    let find = |key: &str, name: &str| {
+        let snapshot = m.document.snapshot();
+        let object = spatial::objects(&snapshot, key)
+            .into_iter()
+            .find(|o| types::text(&o.values, 0) == Some(name))
+            .unwrap();
+        object.id.to_string()
+    };
+    let (window, door) = (find(types::WINDOW, "Window 1"), find(types::DOOR, "Door 1"));
+    let wall = find(types::WALL, "Wall 1");
+    m.run(
+        "archbuilder.annotation.wall_dimension",
+        json!({ "wall": wall, "walls": false }),
+    );
+    m.run("archbuilder.annotation.tag", json!({ "element": window }));
+    m.run("archbuilder.annotation.tag", json!({ "element": door }));
+    m.edit(
+        "run_command",
+        json!({ "command": "archbuilder.object.delete", "selection": [window] }),
+    );
+    let snapshot = m.document.snapshot();
+    assert!(annotation::orphans(&snapshot).is_empty());
+    let mut anchors: Vec<usize> = spatial::objects(&snapshot, types::ANNOTATION)
+        .iter()
+        .map(|o| {
+            annotation::Annotation::from_values(&o.values)
+                .unwrap()
+                .anchors
+                .len()
+        })
+        .collect();
+    anchors.sort_unstable();
+    // The tag of the door, and the chain from one end over the door to the other.
+    assert_eq!(anchors, [1, 3]);
+    // What one tool did is taken back as one.
+    let delete = json!({ "command": "archbuilder.object.delete", "selection": [door] });
+    let (answers, outcome) = m.ask(&[("run_command", delete), ("take_back", json!({}))]);
+    assert!(
+        answers[1].is_ok() && outcome.proposal.is_none(),
+        "{answers:?}"
+    );
+}

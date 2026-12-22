@@ -1,0 +1,439 @@
+//! Furniture of rooms: set out by use, taken away, and set out again where an edit moved a wall
+//! or a door into it.
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use arc_base::ObjectId;
+use arc_doc::Snapshot;
+use archbuilder_model::family::library;
+use archbuilder_model::family::loaded::{self, Component};
+use archbuilder_model::{spatial, types};
+use schemars::JsonSchema;
+use serde::Deserialize;
+use serde_json::{Map, Value, json};
+
+use super::layout::{Edge, Layout, P, Region, Side, bounds, dot, inside, plus, sub};
+use super::uses;
+use crate::agent::Answer;
+use crate::agent::tools::{Toolbox, read, tool};
+use crate::furniture::{self, DOOR};
+use crate::geom::{self, Mm, Rect, mm};
+use crate::plan::Use;
+use crate::provider::Tool;
+
+/// A piece this near to a wall stands against it.
+const NEAR: f64 = 0.1;
+/// How far a piece may reach over the edge of its room.
+const SLACK: f64 = 0.03;
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct FurnishRooms {
+    /// The rooms, by number, name or identifier; every room of the storey when empty.
+    #[serde(default)]
+    rooms: Vec<String>,
+    /// The storey; every storey when both are left out.
+    #[serde(default)]
+    storey: Option<String>,
+    /// Only takes the furniture away.
+    #[serde(default)]
+    clear: bool,
+}
+
+pub(super) fn tools() -> Vec<Tool> {
+    vec![tool::<FurnishRooms>(
+        "furnish_rooms",
+        "Sets out furniture that fits the use of the rooms, which their names tell, clear of the \
+         doors; what stood there before is replaced. With `clear` it only takes the furniture \
+         away.",
+    )]
+}
+
+/// The pieces of a storey and the room each stands in, before an edit.
+pub(super) struct Contents {
+    pieces: BTreeMap<ObjectId, ObjectId>,
+    doors: BTreeSet<ObjectId>,
+    /// The shape of each room.
+    shapes: BTreeMap<ObjectId, Vec<P>>,
+}
+
+/// Whether each side of a piece stands against the boundary of a room.
+fn against(polygon: &[P], (low, high): (P, P)) -> [bool; 4] {
+    let middle = [(low[0] + high[0]) / 2.0, (low[1] + high[1]) / 2.0];
+    [
+        [low[0] - NEAR, middle[1]],
+        [high[0] + NEAR, middle[1]],
+        [middle[0], low[1] - NEAR],
+        [middle[0], high[1] + NEAR],
+    ]
+    .map(|p| !inside(polygon, p))
+}
+
+fn outline(snapshot: &Snapshot, component: &Component) -> (P, P) {
+    bounds(&loaded::outline(snapshot, component))
+}
+
+/// Whether the component is furniture, sanitary ware or a kitchen unit of the library.
+fn is_furniture(snapshot: &Snapshot, component: &Component) -> bool {
+    let family = loaded::family_types(snapshot)
+        .into_iter()
+        .find(|t| t.id == component.family_type)
+        .and_then(|t| spatial::get(snapshot, t.family))
+        .and_then(|o| loaded::Loaded::of(&o));
+    family.is_some_and(|f| {
+        library::FAMILIES
+            .iter()
+            .filter(|(_, group, ..)| matches!(*group, "furniture" | "sanitary" | "kitchen"))
+            .any(|(key, ..)| library::family_id(key) == f.family)
+    })
+}
+
+fn rect_of((low, high): (P, P)) -> Rect {
+    Rect::new(mm(low[0]), mm(low[1]), mm(high[0]), mm(high[1]))
+}
+
+/// The largest rectangle in a region whose edges run along x and y.
+fn clear_rect(region: &Region) -> Option<(P, P)> {
+    let square = region.edges.iter().all(|e| {
+        let d = e.direction();
+        d[0].abs() < 1e-3 || d[1].abs() < 1e-3
+    });
+    if !square {
+        return None;
+    }
+    let lines = |axis: usize| {
+        let mut out: Vec<f64> = region.polygon.iter().map(|p| p[axis]).collect();
+        out.sort_by(f64::total_cmp);
+        out.dedup_by(|a, b| (*a - *b).abs() < 1e-4);
+        out
+    };
+    let (xs, ys) = (lines(0), lines(1));
+    let free = |i: usize, j: usize| {
+        inside(
+            &region.polygon,
+            [(xs[i] + xs[i + 1]) / 2.0, (ys[j] + ys[j + 1]) / 2.0],
+        )
+    };
+    let mut best: Option<(f64, (P, P))> = None;
+    for i in 0..xs.len() {
+        for k in i + 1..xs.len() {
+            for j in 0..ys.len() {
+                for l in j + 1..ys.len() {
+                    let area = (xs[k] - xs[i]) * (ys[l] - ys[j]);
+                    if best.is_none_or(|(b, _)| area > b + 1e-6)
+                        && (i..k).all(|x| (j..l).all(|y| free(x, y)))
+                    {
+                        best = Some((area, ([xs[i], ys[j]], [xs[k], ys[l]])));
+                    }
+                }
+            }
+        }
+    }
+    best.map(|(_, r)| r)
+}
+
+/// The space on both sides of the doors and openings of a layout.
+fn door_space(layout: &Layout, only: impl Fn(&ObjectId) -> bool) -> Vec<(P, P)> {
+    layout
+        .hosted
+        .iter()
+        .filter(|h| h.kind != "window" && only(&h.id))
+        .filter_map(|h| {
+            let wall = layout.wall(h.wall)?;
+            let u = wall.tangent_at(h.item.distance);
+            let n = [-u[1], u[0]];
+            let half = h.item.width / 2.0 + 0.05;
+            let reach = geom::meters(DOOR);
+            Some(bounds(&[
+                plus(plus(h.at, u, half), n, reach),
+                plus(plus(h.at, u, -half), n, -reach),
+            ]))
+        })
+        .collect()
+}
+
+fn overlap(a: (P, P), b: (P, P), slack: f64) -> bool {
+    (0..2).all(|i| a.0[i] + slack < b.1[i] && b.0[i] + slack < a.1[i])
+}
+
+/// The sides of the clear space with a window or without a wall behind.
+fn outer(layout: &Layout, at: usize, (low, high): (P, P)) -> BTreeSet<geom::Side> {
+    let region = &layout.regions[at];
+    let middle = [(low[0] + high[0]) / 2.0, (low[1] + high[1]) / 2.0];
+    let on = |side: Side, edge: &&Edge| {
+        let face = if side.along_x() {
+            [if side == Side::East { high[0] } else { low[0] }, middle[1]]
+        } else {
+            [
+                middle[0],
+                if side == Side::North { high[1] } else { low[1] },
+            ]
+        };
+        edge.side() == side && dot(sub(edge.a, face), side.direction()).abs() < 1e-3
+    };
+    Side::ALL
+        .into_iter()
+        .filter(|side| {
+            let edges: Vec<&Edge> = region.edges.iter().filter(|e| on(*side, e)).collect();
+            let length: f64 = edges.iter().map(|e| e.length()).sum();
+            let long = if side.along_x() {
+                high[1] - low[1]
+            } else {
+                high[0] - low[0]
+            };
+            length + 0.3 < long
+                || edges.iter().any(|e| {
+                    layout.across(at, e).iter().any(|a| a.region.is_none())
+                        || layout
+                            .along(e, (0.0, e.length()))
+                            .iter()
+                            .any(|h| h.kind == "window")
+                })
+        })
+        .map(|side| match side {
+            Side::North => geom::Side::North,
+            Side::South => geom::Side::South,
+            Side::East => geom::Side::East,
+            Side::West => geom::Side::West,
+        })
+        .collect()
+}
+
+impl Toolbox<'_> {
+    /// The furniture and the doors of a storey as they are.
+    pub(super) fn contents(&self, storey: ObjectId) -> Contents {
+        let snapshot = self.workspace.snapshot();
+        let layout = self.layout(storey);
+        let mut pieces = BTreeMap::new();
+        for object in spatial::children(&snapshot, types::COMPONENT, storey) {
+            let Some(component) = Component::of(&object) else {
+                continue;
+            };
+            let (low, high) = outline(&snapshot, &component);
+            let middle = [(low[0] + high[0]) / 2.0, (low[1] + high[1]) / 2.0];
+            let room = layout
+                .regions
+                .iter()
+                .filter(|r| inside(&r.polygon, middle))
+                .find_map(|r| r.room.as_ref());
+            if let Some(room) = room {
+                pieces.insert(object.id, room.id);
+            }
+        }
+        Contents {
+            pieces,
+            doors: layout.hosted.iter().map(|h| h.id).collect(),
+            shapes: layout
+                .regions
+                .iter()
+                .filter_map(|r| Some((r.room.as_ref()?.id, r.polygon.clone())))
+                .collect(),
+        }
+    }
+
+    /// Sets the furniture of a room out again where a wall or a new door is now in its way, and
+    /// says what was done.
+    pub(super) fn refit(
+        &mut self,
+        storey: ObjectId,
+        before: &Contents,
+    ) -> Result<Vec<String>, String> {
+        let snapshot = self.workspace.snapshot();
+        let layout = self.layout(storey);
+        let doors = door_space(&layout, |id| !before.doors.contains(id));
+        let mut out = Vec::new();
+        for (at, region) in layout.regions.iter().enumerate() {
+            let Some(room) = &region.room else { continue };
+            let shape = before.shapes.get(&room.id);
+            let mut hit = Vec::new();
+            let mut alone = false;
+            for (id, _) in before.pieces.iter().filter(|(_, r)| **r == room.id) {
+                let Some(component) = spatial::get(&snapshot, *id)
+                    .as_deref()
+                    .and_then(Component::of)
+                else {
+                    continue;
+                };
+                let (low, high) = outline(&snapshot, &component);
+                let corners = [
+                    [low[0] + SLACK, low[1] + SLACK],
+                    [high[0] - SLACK, low[1] + SLACK],
+                    [high[0] - SLACK, high[1] - SLACK],
+                    [low[0] + SLACK, high[1] - SLACK],
+                ];
+                if corners.iter().any(|c| !inside(&region.polygon, *c))
+                    || doors.iter().any(|d| overlap(*d, (low, high), SLACK))
+                {
+                    hit.push((*id, is_furniture(&snapshot, &component)));
+                }
+                // A piece that stood against a wall that is gone.
+                alone = alone
+                    || shape.is_some_and(|old| {
+                        let now = against(&region.polygon, (low, high));
+                        let was = against(old, (low, high));
+                        was.iter().zip(now).any(|(was, now)| *was && !now)
+                    }) && is_furniture(&snapshot, &component);
+            }
+            if hit.is_empty() && !alone {
+                continue;
+            }
+            let use_ = uses::of_name(&room.name);
+            let set = match use_ {
+                Some(use_) if alone || hit.iter().any(|(_, f)| *f) => {
+                    self.furnish(&layout, at, use_, before)?
+                }
+                _ => None,
+            };
+            if set.is_some() {
+                out.push(format!("the furniture of {} was set out again", room.label));
+            }
+            let left = hit.iter().filter(|(_, f)| set.is_none() || !f).count();
+            if left > 0 {
+                out.push(format!(
+                    "{left} pieces of {} are now in the way of a wall or a door",
+                    room.label
+                ));
+            }
+        }
+        Ok(out)
+    }
+
+    /// Replaces the furniture of the region `at` by that of a room of the use. None when its
+    /// shape cannot be furnished.
+    fn furnish(
+        &mut self,
+        layout: &Layout,
+        at: usize,
+        use_: Use,
+        before: &Contents,
+    ) -> Result<Option<usize>, String> {
+        let region = &layout.regions[at];
+        let Some(clear) = clear_rect(region) else {
+            return Ok(None);
+        };
+        self.empty(region, before)?;
+        let free: Vec<Rect> = door_space(layout, |_| true)
+            .into_iter()
+            .map(rect_of)
+            .collect();
+        let pieces = furniture::of_room(rect_of(clear), outer(layout, at, clear), free, use_);
+        if pieces.is_empty() {
+            return Ok(Some(0));
+        }
+        let wanted: BTreeSet<&str> = pieces.iter().map(|p| p.family).collect();
+        let loaded = self.act(
+            "archbuilder.family.load_library",
+            json!({ "families": wanted }),
+        )?;
+        let type_of = |key: &str| {
+            loaded["families"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .find(|f| f["key"] == key)
+                .map(|f| f["types"][0]["id"].clone())
+        };
+        let point = |p: [Mm; 2]| p.map(geom::meters);
+        for piece in &pieces {
+            self.act(
+                "archbuilder.component.place",
+                json!({
+                    "storey": layout.storey.to_string(),
+                    "type": type_of(piece.family),
+                    "point": point(piece.at),
+                    "rotation": f64::from(piece.turns) * std::f64::consts::FRAC_PI_2,
+                }),
+            )?;
+        }
+        Ok(Some(pieces.len()))
+    }
+
+    /// Takes the furniture of a region away. Gives the number of pieces.
+    fn empty(&mut self, region: &Region, before: &Contents) -> Result<usize, String> {
+        let snapshot = self.workspace.snapshot();
+        let Some(room) = &region.room else {
+            return Ok(0);
+        };
+        let pieces: Vec<ObjectId> = before
+            .pieces
+            .iter()
+            .filter(|(_, r)| **r == room.id)
+            .map(|(id, _)| *id)
+            .filter(|id| {
+                spatial::get(&snapshot, *id)
+                    .as_deref()
+                    .and_then(Component::of)
+                    .is_some_and(|c| is_furniture(&snapshot, &c))
+            })
+            .collect();
+        let count = pieces.len();
+        self.erase(pieces)?;
+        Ok(count)
+    }
+
+    /// Furnishes a room by `use_`, or by its name.
+    pub(super) fn furnish_room(
+        &mut self,
+        storey: ObjectId,
+        room: ObjectId,
+        use_: Option<Use>,
+    ) -> Result<String, String> {
+        let layout = self.layout(storey);
+        let at = layout.of_room(room)?;
+        let label = layout.regions[at].label();
+        let named = layout.regions[at]
+            .room
+            .as_ref()
+            .and_then(|r| uses::of_name(&r.name));
+        let Some(use_) = use_.or(named) else {
+            return Err(format!(
+                "the name of {label} does not tell its use; give it one with `change_room`"
+            ));
+        };
+        let before = self.contents(storey);
+        match self.furnish(&layout, at, use_, &before)? {
+            Some(count) => Ok(format!("{label}: {count} pieces")),
+            None => Err(format!("{label} has walls that are not at right angles")),
+        }
+    }
+
+    pub(super) fn furnish_rooms(&mut self, input: &Value) -> Answer {
+        let ask: FurnishRooms = read(input)?;
+        let rooms = self.rooms(&ask.rooms, ask.storey.as_deref())?;
+        self.edit(|t| {
+            let (mut done, mut left_out) = (Vec::new(), Vec::new());
+            for (room, storey) in rooms {
+                if ask.clear {
+                    let layout = t.layout(storey);
+                    let before = t.contents(storey);
+                    let at = layout.of_room(room)?;
+                    let count = t.empty(&layout.regions[at], &before)?;
+                    if count > 0 {
+                        done.push(format!(
+                            "{}: {count} pieces removed",
+                            layout.regions[at].label()
+                        ));
+                    }
+                } else {
+                    match t.furnish_room(storey, room, None) {
+                        Ok(text) => done.push(text),
+                        Err(reason) => left_out.push(reason),
+                    }
+                }
+            }
+            if done.is_empty() {
+                return Err(if left_out.is_empty() {
+                    "there is no furniture in these rooms".to_owned()
+                } else {
+                    left_out.join("; ")
+                });
+            }
+            let mut answer = Map::new();
+            answer.insert("furniture".into(), json!(done));
+            if !left_out.is_empty() {
+                answer.insert("left_out".into(), json!(left_out));
+            }
+            Ok(answer)
+        })
+    }
+}
