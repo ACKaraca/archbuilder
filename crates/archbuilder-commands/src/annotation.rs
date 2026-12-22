@@ -35,6 +35,8 @@ pub const WALL_DIMENSION: &str = "archbuilder.annotation.wall_dimension";
 pub const TEXT: &str = "archbuilder.annotation.text";
 /// The identifier of the command that tags a door or window.
 pub const TAG: &str = "archbuilder.annotation.tag";
+/// The id of the command that marks the elevation of a point of a section or elevation.
+pub const SPOT: &str = "archbuilder.annotation.spot_elevation";
 /// The identifier of the command that tags every door and window of a view that has no tag.
 pub const TAG_ALL: &str = "archbuilder.annotation.tag_all";
 /// The identifier of the command that changes an annotation.
@@ -144,6 +146,14 @@ pub enum RoleParam {
     GridStart,
     /// The end of a grid line.
     GridEnd,
+    /// In a section or elevation: a level (`at` gives the position along the view).
+    Level,
+    /// In a section or elevation: the sill of an element.
+    Sill,
+    /// In a section or elevation: the head of an element.
+    Head,
+    /// In a section or elevation: the middle of an element.
+    Center,
 }
 
 impl From<RoleParam> for Role {
@@ -160,6 +170,10 @@ impl From<RoleParam> for Role {
             RoleParam::Crossing => Self::Crossing,
             RoleParam::GridStart => Self::GridStart,
             RoleParam::GridEnd => Self::GridEnd,
+            RoleParam::Level => Self::Level,
+            RoleParam::Sill => Self::Sill,
+            RoleParam::Head => Self::Head,
+            RoleParam::Center => Self::Center,
         }
     }
 }
@@ -206,6 +220,53 @@ pub(crate) fn view_of(ctx: &mut Context<'_>, view: Option<IdParam>) -> Result<Ob
     })
 }
 
+/// The view a dimension, note, tag or spot elevation goes to: a section or elevation named or
+/// shown, else a plan view as [`view_of`].
+fn any_view_of(ctx: &mut Context<'_>, view: Option<IdParam>) -> Result<ObjectId> {
+    let named = view.as_ref().map(|IdParam(id)| *id).or_else(|| {
+        ctx.setting(VIEW_SETTING)
+            .and_then(|v| v.as_str().and_then(|s| s.parse().ok()))
+    });
+    match named.filter(|id| is_side(ctx.snapshot(), *id)) {
+        Some(id) => Ok(id),
+        None => view_of(ctx, view),
+    }
+}
+
+/// Whether `view` is a section or an elevation.
+fn is_side(snapshot: &Snapshot, view: ObjectId) -> bool {
+    archbuilder_model::model_view::settings(snapshot, view).is_some_and(|s| s.is_drawing())
+}
+
+/// An anchor of a section or elevation: a free point, or a level, sill, head or element center of
+/// the view's building.
+fn side_anchor(ctx: &Context<'_>, view: ObjectId, role: Role, p: &AnchorParam) -> Result<Anchor> {
+    let snapshot = ctx.snapshot();
+    let unresolved = || Error::new(codes::ANNOTATION_ANCHOR_UNRESOLVED);
+    let object = p.object.map(|IdParam(id)| id).ok_or_else(unresolved)?;
+    let building = spatial::get(snapshot, view).and_then(|v| v.header.owner);
+    if model::building_of(snapshot, object) != building {
+        return Err(Error::new(codes::ANNOTATION_OTHER_STOREY));
+    }
+    let mut made = Anchor::on(role, object, [0.0, 0.0]);
+    made.other = (role == Role::Center).then_some(view);
+    made.at = match p.at {
+        Some(at)
+            if at
+                .iter()
+                .all(|v| v.is_finite() && v.abs() <= model::COORDINATE_RANGE.1) =>
+        {
+            at
+        }
+        Some(_) => return Err(Error::new(arc_command::error::codes::PARAMS_INVALID)),
+        // Where along the view the point stands when none is given: the middle of the element.
+        None => model::side_extent(snapshot, view, object)
+            .map_or([0.0, 0.0], |(l, h)| [f64::midpoint(l[0], h[0]), 0.0]),
+    };
+    made.at = model::resolve(snapshot, &made).ok_or_else(unresolved)?;
+    Ok(made)
+}
+
 /// The storey an element of a plan is on; a grid has none.
 fn storey_of(snapshot: &Snapshot, id: ObjectId) -> Option<ObjectId> {
     let object = spatial::get(snapshot, id)?;
@@ -222,6 +283,12 @@ fn storey_of(snapshot: &Snapshot, id: ObjectId) -> Option<ObjectId> {
 fn anchor(ctx: &Context<'_>, view: ObjectId, p: &AnchorParam) -> Result<Anchor> {
     let snapshot = ctx.snapshot();
     let role = Role::from(p.role);
+    if role != Role::Free && role.is_side() != is_side(snapshot, view) {
+        return Err(Error::new(codes::ANNOTATION_ANCHOR_UNRESOLVED));
+    }
+    if role.is_side() {
+        return side_anchor(ctx, view, role, p);
+    }
     let found = if role == Role::Free {
         let at =
             p.at.ok_or_else(|| Error::new(codes::ANNOTATION_ANCHOR_UNRESOLVED))?;
@@ -307,8 +374,9 @@ pub struct MakeDimension {
     /// The anchors, two or more: more than two make a chain whose segments continue each other.
     #[schemars(length(min = 2, max = 64))]
     pub anchors: Vec<AnchorParam>,
-    /// Aligned (along the line from the first to the last anchor; the default) or linear (along
-    /// `rotation`).
+    /// Aligned (along the line from the first to the last anchor; the default), linear (along
+    /// `rotation`), angular (vertex and two points), radial or diameter (center and a point) or
+    /// arc length (center, start and end).
     #[serde(default)]
     pub style: Option<StyleParam>,
     /// The direction of a linear dimension, in radians from the x axis.
@@ -331,10 +399,31 @@ pub enum StyleParam {
     Aligned,
     /// Along a given direction.
     Linear,
+    /// The angle at a vertex.
+    Angular,
+    /// A radius.
+    Radial,
+    /// A diameter.
+    Diameter,
+    /// The length of an arc.
+    ArcLength,
+}
+
+impl From<StyleParam> for Style {
+    fn from(s: StyleParam) -> Self {
+        match s {
+            StyleParam::Aligned => Self::Aligned,
+            StyleParam::Linear => Self::Linear,
+            StyleParam::Angular => Self::Angular,
+            StyleParam::Radial => Self::Radial,
+            StyleParam::Diameter => Self::Diameter,
+            StyleParam::ArcLength => Self::ArcLength,
+        }
+    }
 }
 
 fn dimension(ctx: &mut Context<'_>, p: MakeDimension) -> Result<Made> {
-    let view = view_of(ctx, p.view)?;
+    let view = any_view_of(ctx, p.view)?;
     if !(2..=model::MAX_ANCHORS).contains(&p.anchors.len()) {
         return Err(Error::new(codes::ANNOTATION_ANCHORS));
     }
@@ -344,13 +433,13 @@ fn dimension(ctx: &mut Context<'_>, p: MakeDimension) -> Result<Made> {
         .map(|a| anchor(ctx, view, a))
         .collect::<Result<Vec<_>>>()?;
     let text = clean_text(p.text.as_deref());
-    if text.is_some() && anchors.len() != 2 {
+    let style = p.style.map_or(Style::Aligned, Style::from);
+    // Replacement text is for one value: two anchors of a line, or any round dimension.
+    if style.anchors().is_some_and(|n| n != anchors.len())
+        || (text.is_some() && style.anchors().is_none() && anchors.len() != 2)
+    {
         return Err(Error::new(codes::ANNOTATION_ANCHORS));
     }
-    let style = match p.style {
-        Some(StyleParam::Linear) => Style::Linear,
-        _ => Style::Aligned,
-    };
     let mut a = Annotation::dimension(anchors, style, offset_of(p.offset)?);
     a.rotation = p.rotation.filter(|r| r.is_finite()).unwrap_or(0.0);
     a.text = text;
@@ -443,7 +532,7 @@ pub struct MakeText {
 }
 
 fn text(ctx: &mut Context<'_>, p: MakeText) -> Result<Made> {
-    let view = view_of(ctx, p.view)?;
+    let view = any_view_of(ctx, p.view)?;
     let body = clean_text(Some(&p.text)).ok_or_else(|| Error::new(codes::ANNOTATION_TEXT_EMPTY))?;
     if !p
         .at
@@ -506,11 +595,16 @@ fn tag_anchor(ctx: &Context<'_>, view: ObjectId, element: ObjectId) -> Result<An
     if !spatial::type_of(ctx.snapshot(), element).is_some_and(|k| model::taggable(&k)) {
         return Err(Error::new(codes::ANNOTATION_TAG_TARGET));
     }
+    let role = if is_side(ctx.snapshot(), view) {
+        RoleParam::Center
+    } else {
+        RoleParam::Insertion
+    };
     anchor(
         ctx,
         view,
         &AnchorParam {
-            role: RoleParam::Insertion,
+            role,
             object: Some(IdParam(element)),
             other: None,
             at: None,
@@ -533,7 +627,7 @@ fn new_tag(anchor: Anchor, offset: [f64; 2], text: Option<String>) -> Annotation
 }
 
 fn tag(ctx: &mut Context<'_>, p: MakeTag) -> Result<Made> {
-    let view = view_of(ctx, p.view)?;
+    let view = any_view_of(ctx, p.view)?;
     let offset = p.offset.unwrap_or(TAG_OFFSET);
     if !offset
         .iter()
@@ -546,6 +640,40 @@ fn tag(ctx: &mut Context<'_>, p: MakeTag) -> Result<Made> {
         .template
         .or_else(|| p.mark_only.then(|| model::TAG_MARK.to_owned()));
     let id = make(ctx, view, &new_tag(anchor, offset, text))?;
+    Ok(Made {
+        annotation: IdParam(id),
+        view: IdParam(view),
+    })
+}
+
+/// Parameters of `archbuilder.annotation.spot_elevation`.
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct MakeSpot {
+    /// The section or elevation; the one the application shows when absent.
+    #[serde(default)]
+    pub view: Option<IdParam>,
+    /// The point: a free point (along the view and up, in meters), a level, a sill or a head.
+    pub point: AnchorParam,
+}
+
+fn spot(ctx: &mut Context<'_>, p: MakeSpot) -> Result<Made> {
+    let view = any_view_of(ctx, p.view)?;
+    if !is_side(ctx.snapshot(), view) {
+        return Err(Error::new(codes::KIND_MISMATCH));
+    }
+    let a = Annotation {
+        kind: Kind::SpotElevation,
+        anchors: vec![anchor(ctx, view, &p.point)?],
+        style: Style::Aligned,
+        rotation: 0.0,
+        offset: 0.0,
+        text: None,
+        wrap: None,
+        position: None,
+        leader: false,
+    };
+    let id = make(ctx, view, &a)?;
     Ok(Made {
         annotation: IdParam(id),
         view: IdParam(view),
@@ -667,7 +795,11 @@ fn set(ctx: &mut Context<'_>, p: SetAnnotation) -> Result<()> {
     if let Some(text) = &p.text {
         let text = clean_text(Some(text));
         match a.kind {
-            Kind::Dimension if a.anchors.len() == 2 || text.is_none() => a.text = text,
+            Kind::Dimension
+                if a.anchors.len() == 2 || a.style.anchors().is_some() || text.is_none() =>
+            {
+                a.text = text;
+            }
             Kind::Text if text.is_some() => a.text = text,
             Kind::Region if text.as_deref().is_some_and(crate::detail::is_pattern) => a.text = text,
             Kind::Dimension => return Err(Error::new(codes::ANNOTATION_ANCHORS)),
@@ -678,10 +810,10 @@ fn set(ctx: &mut Context<'_>, p: SetAnnotation) -> Result<()> {
         if a.kind != Kind::Dimension {
             return Err(Error::new(codes::KIND_MISMATCH));
         }
-        a.style = match style {
-            StyleParam::Linear => Style::Linear,
-            StyleParam::Aligned => Style::Aligned,
-        };
+        a.style = style.into();
+        if a.style.anchors().is_some_and(|n| n != a.anchors.len()) {
+            return Err(Error::new(codes::ANNOTATION_ANCHORS));
+        }
     }
     if let Some(offset) = p.offset {
         a.offset = offset_of(Some(offset))?;
@@ -702,7 +834,10 @@ fn set(ctx: &mut Context<'_>, p: SetAnnotation) -> Result<()> {
         return Err(Error::new(codes::REVISION_ISSUED));
     }
     if let Some([dx, dy]) = p.shift {
-        if matches!(a.kind, Kind::Dimension | Kind::Text | Kind::Tag) {
+        if matches!(
+            a.kind,
+            Kind::Dimension | Kind::Text | Kind::Tag | Kind::SpotElevation
+        ) {
             return Err(Error::new(codes::KIND_MISMATCH));
         }
         for anchor in &mut a.anchors {
@@ -944,6 +1079,114 @@ const PROMPT_DIMENSION_LINE: Message = Message {
     message_id: "ab-prompt-annotation-dimension-line",
 };
 
+/// The identifier of the command that replaces words in the text notes.
+pub const REPLACE_TEXT: &str = "archbuilder.annotation.replace_text";
+
+/// Parameters of `archbuilder.annotation.replace_text`.
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ReplaceText {
+    /// What to look for, in any letter case.
+    #[schemars(length(min = 1, max = 256))]
+    pub find: String,
+    /// What to write in its place.
+    #[schemars(length(max = 4000))]
+    pub replace: String,
+    /// The plan view; every view when absent.
+    #[serde(default)]
+    pub view: Option<IdParam>,
+}
+
+/// What `archbuilder.annotation.replace_text` returns.
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct Replaced {
+    /// The notes changed.
+    pub notes: usize,
+    /// The places replaced in them.
+    pub places: usize,
+}
+
+/// `text` with every occurrence of `find` replaced, comparing letters without their case (in
+/// Turkish, I is the capital of the dotless i), and how many there were.
+fn replaced(text: &str, find: &str, with: &str, turkish: bool) -> (String, usize) {
+    let fold = |c: char| match c {
+        '\u{130}' => 'i',
+        'I' if turkish => '\u{131}',
+        _ => c.to_lowercase().next().unwrap_or(c),
+    };
+    let chars: Vec<char> = text.chars().collect();
+    let needle: Vec<char> = find.chars().map(fold).collect();
+    let (mut out, mut places, mut i) = (String::new(), 0, 0);
+    while let Some(&c) = chars.get(i) {
+        let found = !needle.is_empty()
+            && chars
+                .get(i..i + needle.len())
+                .is_some_and(|at| at.iter().map(|c| fold(*c)).eq(needle.iter().copied()));
+        if found {
+            out.push_str(with);
+            places += 1;
+            i += needle.len();
+        } else {
+            out.push(c);
+            i += 1;
+        }
+    }
+    (out, places)
+}
+
+fn replace_text(ctx: &mut Context<'_>, p: ReplaceText) -> Result<Replaced> {
+    let turkish = ctx
+        .setting("app.language")
+        .and_then(|v| v.as_str().map(|l| l.starts_with("tr")))
+        .unwrap_or(false);
+    let snapshot = ctx.snapshot().clone();
+    let view = p.view.map(|v| v.0);
+    let name = snapshot
+        .registry()
+        .get(ANNOTATION)
+        .and_then(|d| d.schema.fields.get(types::annotation::TEXT))
+        .map(|f| f.name.clone())
+        .ok_or_else(|| Error::new(codes::FIELD_UNKNOWN))?;
+    let mut done = Replaced {
+        notes: 0,
+        places: 0,
+    };
+    for object in spatial::objects(&snapshot, ANNOTATION) {
+        ctx.checkpoint()?;
+        let Some(a) = Annotation::from_values(&object.values) else {
+            continue;
+        };
+        if a.kind != Kind::Text || view.is_some_and(|v| object.header.owner != Some(v)) {
+            continue;
+        }
+        let Some(text) = &a.text else {
+            continue;
+        };
+        let (new, places) = replaced(text, &p.find, &p.replace, turkish);
+        // A note keeps some words and the length every note has.
+        let Some(new) = clean_text(Some(&new)).filter(|_| places > 0) else {
+            continue;
+        };
+        if new.chars().count() as u64 > model::MAX_TEXT {
+            return Err(Error::new(arc_command::error::codes::PARAMS_INVALID));
+        }
+        let value = Annotation {
+            text: Some(new),
+            ..a
+        }
+        .values()
+        .into_iter()
+        .nth(types::annotation::TEXT)
+        .flatten();
+        ctx.txn()?
+            .modify(object.id, FieldPath::new(name.clone()), value)?;
+        done.notes += 1;
+        done.places += places;
+    }
+    ensure_valid(ctx)?;
+    Ok(done)
+}
+
 fn spec<P, R, F>(id: &str, label: Message, description: Message, run: F) -> CommandSpec
 where
     P: serde::de::DeserializeOwned + JsonSchema,
@@ -958,6 +1201,16 @@ where
 /// # Errors
 /// `cmd.duplicate` when an identifier is already registered.
 pub fn register(registry: &mut Registry) -> Result<()> {
+    registry.register(spec(
+        REPLACE_TEXT,
+        Message {
+            message_id: "ab-cmd-annotation-replace-label",
+        },
+        Message {
+            message_id: "ab-cmd-annotation-replace-description",
+        },
+        replace_text,
+    ))?;
     registry.register(
         spec(
             DIMENSION,
@@ -1018,6 +1271,16 @@ pub fn register(registry: &mut Registry) -> Result<()> {
             types: &[DOOR, WINDOW],
         })),
     )?;
+    registry.register(spec(
+        SPOT,
+        Message {
+            message_id: "ab-cmd-annotation-spot-label",
+        },
+        Message {
+            message_id: "ab-cmd-annotation-spot-description",
+        },
+        spot,
+    ))?;
     registry.register(spec(
         TAG_ALL,
         Message {

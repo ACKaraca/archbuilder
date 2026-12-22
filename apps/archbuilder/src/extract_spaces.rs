@@ -8,9 +8,12 @@ use arc_base::{Cancel, Color, ObjectId, Result};
 use arc_doc::events::Changes;
 use arc_doc::{Object, Snapshot};
 use arc_gpu::{Extraction, LineItem, LinePath, LineStyle, LineWidth, RenderItem};
+use archbuilder_model::mass::{self, Mass};
 use archbuilder_model::separation::Separation;
 use archbuilder_model::spatial;
-use archbuilder_model::types::{AREA, AREA_SCHEME, LEVEL, SEPARATION, STOREY, WALL, WALL_TYPE};
+use archbuilder_model::types::{
+    AREA, AREA_SCHEME, LEVEL, MASS, SEPARATION, STOREY, WALL, WALL_TYPE,
+};
 
 const SEPARATION_COLOR: Color = Color {
     r: 0.2,
@@ -93,6 +96,58 @@ pub fn extract_area(snapshot: &Snapshot, object: &Object, _cancel: &Cancel) -> R
     ))
 }
 
+const MASS_COLOR: Color = Color {
+    r: 0.55,
+    g: 0.4,
+    b: 0.85,
+    a: 1.0,
+};
+
+/// The frame of a mass: its base and top outlines, the upright edges and a ring on every storey
+/// that holds a floor of it.
+///
+/// # Errors
+/// None; the extractor interface returns a result.
+#[expect(clippy::cast_possible_truncation, reason = "display precision")]
+pub fn extract_mass(snapshot: &Snapshot, object: &Object, _cancel: &Cancel) -> Result<Extraction> {
+    let Some(m) = Mass::from_values(&object.values) else {
+        return Ok(Extraction::default());
+    };
+    let base = mass::base(snapshot, object, &m);
+    let ring = |z: f64| LinePath {
+        points: m
+            .points
+            .iter()
+            .map(|p| [p[0] as f32, p[1] as f32, z as f32])
+            .collect(),
+        closed: true,
+    };
+    let mut paths: Vec<LinePath> = mass::floors(snapshot, object)
+        .iter()
+        .map(|f| ring(f.1))
+        .collect();
+    paths.push(ring(base));
+    paths.push(ring(base + m.height));
+    paths.extend(m.points.iter().map(|p| {
+        LinePath {
+            points: [base, base + m.height]
+                .iter()
+                .map(|z| [p[0] as f32, p[1] as f32, *z as f32])
+                .collect(),
+            closed: false,
+        }
+    }));
+    Ok(Extraction {
+        items: vec![RenderItem::Lines(LineItem {
+            origin: Point3::new(0.0, 0.0, 0.0),
+            paths,
+            style: LineStyle::round(LineWidth::Screen(1.5)),
+            color: MASS_COLOR,
+        })],
+        ..Extraction::default()
+    })
+}
+
 /// The lines and areas to extract again after a commit: all of them when a wall, a wall type, a
 /// line, a scheme, a storey or a level changed.
 #[must_use]
@@ -103,7 +158,7 @@ pub fn dependents(snapshot: &Snapshot, changes: &Changes) -> Vec<ObjectId> {
     let any = by_type.iter().any(|(key, group)| {
         matches!(
             key.as_str(),
-            WALL | WALL_TYPE | SEPARATION | AREA | AREA_SCHEME | STOREY | LEVEL
+            WALL | WALL_TYPE | SEPARATION | AREA | AREA_SCHEME | STOREY | LEVEL | MASS
         ) && (!group.created.is_empty()
             || !group.modified.is_empty()
             || !group.recreated.is_empty()
@@ -112,7 +167,7 @@ pub fn dependents(snapshot: &Snapshot, changes: &Changes) -> Vec<ObjectId> {
     if !any {
         return Vec::new();
     }
-    [SEPARATION, AREA]
+    [SEPARATION, AREA, MASS]
         .into_iter()
         .flat_map(|key| spatial::objects(snapshot, key))
         .map(|e| e.id)

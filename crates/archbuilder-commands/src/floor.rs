@@ -388,7 +388,7 @@ pub(crate) fn boundary_vertices(
     Ok(vertices)
 }
 
-fn create_floor(ctx: &mut Context<'_>, p: CreateFloor) -> Result<FloorCreated> {
+pub(crate) fn create_floor(ctx: &mut Context<'_>, p: CreateFloor) -> Result<FloorCreated> {
     let storey = storey_for(ctx, p.storey)?;
     let meters = |ctx: &Context<'_>, param: &Option<QuantityParam>, default: f64| match param {
         Some(param) => crate::length(ctx, param).map(|q| q.value()),

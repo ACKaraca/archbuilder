@@ -235,6 +235,8 @@ fn axes(snapshot: &Snapshot) -> Vec<Axis> {
             }
         }
     }
+    // What a phase demolishes carries nothing.
+    out.retain(|x| !crate::phase::is_demolished(snapshot, x.source));
     out
 }
 
@@ -263,6 +265,38 @@ fn on_wall(walls: &[(ObjectId, crate::wall::Wall, f64)], p: Point3) -> bool {
             && p.z >= base - TOLERANCE
             && p.z <= base + w.height + 0.3
     })
+}
+
+/// The floor and wall panels.
+fn add_panels(
+    snapshot: &Snapshot,
+    walls: Vec<(ObjectId, crate::wall::Wall, f64)>,
+    out: &mut Model,
+) {
+    for object in spatial::objects(snapshot, FLOOR) {
+        if !crate::phase::is_demolished(snapshot, object.id)
+            && let Some(floor) = crate::floor::Derived::of(snapshot, &object)
+            && let Some(outer) = floor.boundary.loops.first()
+        {
+            let corners = outer
+                .iter()
+                .map(|p| Point3::new(p[0], p[1], floor.top))
+                .collect();
+            out.panels.push((object.id, corners));
+        }
+    }
+    for (id, w, base) in walls {
+        let corner = |p: [f64; 2], z| Point3::new(p[0], p[1], z);
+        out.panels.push((
+            id,
+            vec![
+                corner(w.start, base),
+                corner(w.end, base),
+                corner(w.end, base + w.height),
+                corner(w.start, base + w.height),
+            ],
+        ));
+    }
 }
 
 /// The analytical model of `snapshot`, with a node also at each of `at`: a point on an element's
@@ -319,6 +353,7 @@ pub fn model_with(snapshot: &Snapshot, at: &[(ObjectId, f64)]) -> Model {
     }
     let walls: Vec<_> = spatial::objects(snapshot, WALL)
         .iter()
+        .filter(|o| !crate::phase::is_demolished(snapshot, o.id))
         .filter_map(|o| {
             let w = crate::wall::Wall::of(snapshot, o).filter(|w| !w.is_arc())?;
             let base = structural::level_of(snapshot, o)? + w.base_offset;
@@ -359,29 +394,7 @@ pub fn model_with(snapshot: &Snapshot, at: &[(ObjectId, f64)]) -> Model {
             }
         }
     }
-    for object in spatial::objects(snapshot, FLOOR) {
-        if let Some(floor) = crate::floor::Derived::of(snapshot, &object)
-            && let Some(outer) = floor.boundary.loops.first()
-        {
-            let corners = outer
-                .iter()
-                .map(|p| Point3::new(p[0], p[1], floor.top))
-                .collect();
-            out.panels.push((object.id, corners));
-        }
-    }
-    for (id, w, base) in walls {
-        let corner = |p: [f64; 2], z| Point3::new(p[0], p[1], z);
-        out.panels.push((
-            id,
-            vec![
-                corner(w.start, base),
-                corner(w.end, base),
-                corner(w.end, base + w.height),
-                corner(w.start, base + w.height),
-            ],
-        ));
-    }
+    add_panels(snapshot, walls, &mut out);
     out
 }
 

@@ -33,6 +33,14 @@ struct Message {
     message_id: &'static str,
 }
 
+/// The id of the spot elevation tool's prompt, here so the catalog check sees it is used.
+pub(crate) fn spot_prompt() -> &'static str {
+    Message {
+        message_id: "ab-prompt-annotation-spot",
+    }
+    .message_id
+}
+
 /// The words of the command line that the buttons of the application start besides registered
 /// commands (see `habits::typed_word`).
 pub const TYPED_WORDS: &[&str] = &[
@@ -563,6 +571,28 @@ pub fn command_tabs() -> Vec<CommandTab> {
                             }),
                             ROOM_PLACE_ALL,
                             "room-all",
+                            ButtonSize::Small,
+                        ),
+                        icon_button(
+                            Message {
+                                message_id: "ab-tool-mass",
+                            },
+                            Some(Message {
+                                message_id: "ab-tool-mass-hint",
+                            }),
+                            archbuilder_commands::mass::MASS_CREATE,
+                            "mass",
+                            ButtonSize::Small,
+                        ),
+                        icon_button(
+                            Message {
+                                message_id: "ab-tool-mass-build",
+                            },
+                            Some(Message {
+                                message_id: "ab-tool-mass-build-hint",
+                            }),
+                            archbuilder_commands::mass::MASS_BUILD,
+                            "mass-build",
                             ButtonSize::Small,
                         ),
                         icon_button(
@@ -1334,17 +1364,30 @@ pub fn command_tabs() -> Vec<CommandTab> {
                     Message {
                         message_id: "ab-group-graphics",
                     },
-                    vec![icon_button(
-                        Message {
-                            message_id: "ab-tool-graphics",
-                        },
-                        Some(Message {
-                            message_id: "ab-tool-graphics-hint",
-                        }),
-                        "visibility",
-                        "view-graphics",
-                        ButtonSize::Small,
-                    )],
+                    vec![
+                        icon_button(
+                            Message {
+                                message_id: "ab-tool-shadows",
+                            },
+                            Some(Message {
+                                message_id: "ab-tool-shadows-hint",
+                            }),
+                            archbuilder_commands::sun::VIEW_SUN,
+                            "shadows",
+                            ButtonSize::Small,
+                        ),
+                        icon_button(
+                            Message {
+                                message_id: "ab-tool-graphics",
+                            },
+                            Some(Message {
+                                message_id: "ab-tool-graphics-hint",
+                            }),
+                            "visibility",
+                            "view-graphics",
+                            ButtonSize::Small,
+                        ),
+                    ],
                 ),
                 group(
                     Message {
@@ -1726,6 +1769,17 @@ pub fn command_tabs() -> Vec<CommandTab> {
                             }),
                             archbuilder_commands::annotation::TAG_ALL,
                             "tag-all",
+                            ButtonSize::Small,
+                        ),
+                        icon_button(
+                            Message {
+                                message_id: "ab-tool-spot-elevation",
+                            },
+                            Some(Message {
+                                message_id: "ab-tool-spot-elevation-hint",
+                            }),
+                            archbuilder_commands::annotation::SPOT,
+                            "spot-elevation",
                             ButtonSize::Small,
                         ),
                     ],
@@ -2205,6 +2259,24 @@ pub fn command_tabs() -> Vec<CommandTab> {
                         ),
                         icon_button(
                             Message {
+                                message_id: "ab-tool-export-cobie",
+                            },
+                            None,
+                            archbuilder_io::cobie::EXPORT_COBIE,
+                            "clash",
+                            ButtonSize::Large,
+                        ),
+                        icon_button(
+                            Message {
+                                message_id: "ab-tool-export-gbxml",
+                            },
+                            None,
+                            archbuilder_io::gbxml::EXPORT_GBXML,
+                            "clash",
+                            ButtonSize::Large,
+                        ),
+                        icon_button(
+                            Message {
                                 message_id: "ab-tool-export-bcf",
                             },
                             None,
@@ -2636,6 +2708,7 @@ pub fn icons() -> Vec<(String, String)> {
         "text-note",
         "tag",
         "tag-all",
+        "spot-elevation",
         "edit-family",
         "new",
         "open",
@@ -2670,6 +2743,9 @@ pub fn icons() -> Vec<(String, String)> {
         "roof-edge",
         "stair-sketch",
         "separation",
+        "mass",
+        "mass-build",
+        "shadows",
         "area",
         "area-plan",
         "set",

@@ -94,7 +94,7 @@ const PROMPTED: [&str; 14] = [
 ];
 
 /// The commands whose button starts a tool that asks again after each element it made.
-const REPEATED: [&str; 17] = [
+const REPEATED: [&str; 18] = [
     archbuilder_commands::framing::TRUSS_CREATE,
     archbuilder_commands::foundation::FOOTING_CREATE,
     archbuilder_commands::foundation::FOOTING_STRIP,
@@ -108,6 +108,7 @@ const REPEATED: [&str; 17] = [
     archbuilder_commands::circulation::RAMP_CREATE,
     archbuilder_commands::elevator::ELEVATOR_CREATE,
     archbuilder_commands::spaces::SEPARATION_CREATE,
+    archbuilder_commands::mass::MASS_CREATE,
     archbuilder_commands::spaces::AREA_CREATE,
     archbuilder_commands::site::TERRAIN_CREATE,
     archbuilder_commands::site::PAD_CREATE,
@@ -1405,8 +1406,29 @@ impl WallInteraction {
         self.push_notice(text);
     }
 
+    /// How a click or a band changes the selection: Shift adds, Ctrl toggles, else it replaces.
+    /// While a command gathers its objects each pick adds, as its prompt says.
+    fn pick_mode(&self, event: &PointerEvent) -> &'static str {
+        if event.modifiers.command || event.modifiers.ctrl {
+            "toggle"
+        } else if event.modifiers.shift || self.modify.gathering() {
+            "add"
+        } else {
+            "replace"
+        }
+    }
+
     fn push_notice(&mut self, text: String) {
         push_bounded(&mut self.notices, &mut self.notices_first, text);
+    }
+
+    /// The interaction with `lines` first in its history.
+    #[must_use]
+    pub fn with_notices(mut self, lines: Vec<String>) -> Self {
+        for line in lines {
+            self.push_notice(line);
+        }
+        self
     }
 
     /// The next invocation's seed.
@@ -1530,6 +1552,61 @@ fn comma_entry(text: &str) -> String {
         words.join(",")
     } else {
         marked
+    }
+}
+
+#[cfg(test)]
+mod pick_tests {
+    use super::*;
+    use arc_ui::egui;
+
+    fn click(modifiers: egui::Modifiers) -> PointerEvent {
+        PointerEvent {
+            kind: PointerKind::Click,
+            button: Some(PointerButton::Primary),
+            modifiers,
+            pixel: [0.0, 0.0],
+            model: None,
+            pixels_per_unit: None,
+        }
+    }
+
+    /// While a command gathers its objects each pick adds; else a plain click replaces.
+    #[test]
+    fn the_picks_of_a_select_step_add_up() {
+        let document = arc_doc::Document::open(
+            arc_doc::Snapshot::empty(std::sync::Arc::new(archbuilder_commands::types().unwrap())),
+            std::sync::Arc::new(arc_doc::graph::Evaluators::new()),
+            arc_doc::DocumentConfig::default(),
+        )
+        .unwrap();
+        let registry = archbuilder_commands::registry().unwrap();
+        let session = Session::new(arc_command::Surface::Ui, [arc_command::Permission::Edit]);
+        let mut interaction = WallInteraction::new(&AtomicU64::new(1));
+        let none = egui::Modifiers::NONE;
+        assert_eq!(interaction.pick_mode(&click(none)), "replace");
+        assert_eq!(interaction.pick_mode(&click(egui::Modifiers::SHIFT)), "add");
+        let env = Env {
+            registry: &registry,
+            document: &document,
+            session: &session,
+            selection: &[],
+            seed: 1,
+        };
+        interaction
+            .modify
+            .begin(
+                &env,
+                &mut |_| Err(Error::new(arc_command::error::codes::PATH_IO)),
+                archbuilder_commands::modify::MODIFY_MOVE,
+            )
+            .unwrap();
+        assert!(interaction.modify.gathering());
+        assert_eq!(interaction.pick_mode(&click(none)), "add");
+        assert_eq!(
+            interaction.pick_mode(&click(egui::Modifiers::COMMAND)),
+            "toggle"
+        );
     }
 }
 
@@ -2208,6 +2285,9 @@ impl WallInteraction {
         self.side_point = event
             .model
             .filter(|m| side.is_some_and(|p| (m - p.origin).dot(&p.normal).abs() < 1.0e-6));
+        if let Some(taken) = self.side_annotate(cx, event) {
+            return taken;
+        }
         let level_event = PointerEvent {
             model: event.model.filter(|_| self.side_point.is_none()),
             ..*event
@@ -2238,6 +2318,7 @@ impl WallInteraction {
             return self.datum_pointer(cx, event);
         }
         if self.annotate.mode().is_some() {
+            self.annotate.set_view(None);
             return self.annotate_pointer(cx, event);
         }
         if self.floors.running() {
@@ -2254,7 +2335,7 @@ impl WallInteraction {
         }
         let Some(chain) = self.tool.chain().cloned() else {
             if !self.tool.active()
-                && let Some(taken) = self.annotate_drag_pointer(cx, event)
+                && let Some(taken) = self.annotate_drag_pointer(cx, event, self.habits.plan)
             {
                 return taken;
             }
@@ -2675,11 +2756,7 @@ impl WallInteraction {
                     && let Some(id) = crate::direct::body_at(&input)
                 {
                     // The press was the engine's, so the viewport did not see it: select here.
-                    let mode = if event.modifiers.command {
-                        "toggle"
-                    } else {
-                        "replace"
-                    };
+                    let mode = self.pick_mode(event);
                     let mut intent = Intent::new(archbuilder_commands::structure::OBJECT_SELECT);
                     intent.params = serde_json::json!({
                         "objects": [id.to_string()], "mode": mode, "gesture": "click"
@@ -3570,11 +3647,7 @@ impl WallInteraction {
         else {
             return false;
         };
-        let mode = if event.modifiers.ctrl {
-            "toggle"
-        } else {
-            "replace"
-        };
+        let mode = self.pick_mode(event);
         // The shell owns the selection: it carries out the command and shows the result.
         let mut intent = Intent::new(archbuilder_commands::structure::OBJECT_SELECT);
         intent.params =
@@ -4062,6 +4135,7 @@ fn annotation_mode(command: &str) -> Option<crate::annotation_tool::Mode> {
         a::WALL_DIMENSION => Some(Mode::WallDimension),
         a::TEXT => Some(Mode::Text),
         a::TAG => Some(Mode::Tag),
+        a::SPOT => Some(Mode::SpotElevation),
         _ => None,
     }
 }
@@ -4133,10 +4207,7 @@ impl WallInteraction {
             ),
             Mode::Tag => pick(
                 "ab-prompt-annotation-tag",
-                &[
-                    archbuilder_model::types::DOOR,
-                    archbuilder_model::types::WINDOW,
-                ],
+                archbuilder_model::annotation::TAGGABLE,
             ),
             Mode::Text if self.annotate.awaiting_text() => Prompt::new(
                 "text-1",
@@ -4147,6 +4218,7 @@ impl WallInteraction {
                 },
             ),
             Mode::Text => point("point-0", "ab-prompt-annotation-text-point"),
+            Mode::SpotElevation => point("point-0", crate::chrome::spot_prompt()),
         })
     }
 
@@ -4159,6 +4231,37 @@ impl WallInteraction {
             self.notice_error(cx, &error);
         }
         Ok(())
+    }
+
+    /// The pointer on the plane of a section or elevation, for its annotations: the running tool,
+    /// else a drag of one of them (a click selects it). `None` when the event is not for them.
+    fn side_annotate(&mut self, cx: &InteractionContext<'_>, event: &PointerEvent) -> Option<bool> {
+        let at = self.side_point?;
+        let snapshot = cx.document().ok()?.snapshot();
+        let view = crate::plan_state::model_in(cx.tab(), &snapshot)?;
+        let p = crate::annotation_view::Side::of(&snapshot, view)?.drawn(at);
+        // The event with its point in the coordinates of the drawing.
+        let drawn = PointerEvent {
+            model: Some(Point3::new(p[0], p[1], 0.0)),
+            ..*event
+        };
+        if let Some(ppu) = event.pixels_per_unit.filter(|p| *p > 0.0) {
+            self.ppu = ppu;
+        }
+        if self.annotate.mode().is_some() {
+            self.annotate.set_view(Some(view));
+            return Some(self.annotate_pointer(cx, &drawn));
+        }
+        let still = (event.kind == PointerKind::Release)
+            .then_some(self.annotate_drag)
+            .flatten()
+            .filter(|(_, from, _)| *from == p)
+            .map(|(id, ..)| id);
+        let taken = self.annotate_drag_pointer(cx, &drawn, Some(view))?;
+        if let Some(id) = still {
+            cx.ask(band::select(&[id], "replace", "click"));
+        }
+        Some(taken)
     }
 
     /// The pointer while the annotation tool runs: it highlights what a click would take, a click
@@ -4179,7 +4282,12 @@ impl WallInteraction {
                     .plan
                     .and_then(|v| crate::annotation_view::height_of(&snapshot, v))
                     .unwrap_or(0.0);
-                let at3 = |p: [f64; 2]| Point3::new(p[0], p[1], z);
+                let side = self
+                    .annotate
+                    .side_view(&snapshot)
+                    .and_then(|v| crate::annotation_view::Side::of(&snapshot, v));
+                let at3 =
+                    |p: [f64; 2]| side.map_or_else(|| Point3::new(p[0], p[1], z), |s| s.model(p));
                 let mut out = Vec::new();
                 if let Some(hit) = self.annotate.hover(&snapshot, at, aperture, ppu) {
                     if hit.outline.len() >= 2 {
@@ -4203,7 +4311,12 @@ impl WallInteraction {
                         dashed: true,
                     }),
                     [a, b] => {
-                        let r = crate::annotation_tool::rubber(a.at, b.at, at);
+                        let placed = if side.is_some() {
+                            crate::annotation_tool::side_placement(a.at, b.at, at)
+                        } else {
+                            crate::annotation_tool::placement(a.at, b.at, at)
+                        };
+                        let r = crate::annotation_tool::rubber_of(a.at, b.at, placed);
                         for e in r.extensions {
                             out.push(ProductOverlay::Path {
                                 points: e.iter().map(|p| at3(*p)).collect(),
@@ -4244,8 +4357,9 @@ impl WallInteraction {
         &mut self,
         cx: &InteractionContext<'_>,
         event: &PointerEvent,
+        view: Option<ObjectId>,
     ) -> Option<bool> {
-        let (view, model, Ok(document)) = (self.habits.plan?, event.model?, cx.document()) else {
+        let (view, model, Ok(document)) = (view?, event.model?, cx.document()) else {
             return None;
         };
         let at = [model.x, model.y];
@@ -4589,13 +4703,7 @@ impl WallInteraction {
                     .commit(&snapshot, event.pixel, &target, std::time::Instant::now());
                 // The outline shows what a click would pick; after one it waits for the next move.
                 self.pick_hover.clear();
-                let mode = if event.modifiers.shift {
-                    "add"
-                } else if event.modifiers.command {
-                    "toggle"
-                } else {
-                    "replace"
-                };
+                let mode = self.pick_mode(event);
                 let mut intent = Intent::new(archbuilder_commands::structure::OBJECT_SELECT);
                 intent.params = serde_json::json!({
                     "objects": [target.id.to_string()], "mode": mode, "gesture": "click"

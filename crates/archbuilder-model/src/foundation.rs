@@ -409,6 +409,23 @@ pub fn detached(snapshot: &Snapshot, object: &Object) -> Option<Vec<Option<Value
     Some(values)
 }
 
+/// Concrete volume, in cubic metres, from the plan area (the cross section for a strip) and the
+/// length.
+fn volume(d: &Foundation, area: f64, length: f64) -> f64 {
+    match d.kind {
+        FoundationKind::Strip => area * length,
+        FoundationKind::Raft => area * d.thickness,
+        FoundationKind::Pile => area * d.length,
+        FoundationKind::Isolated => area * d.thickness,
+        FoundationKind::PileCap => {
+            let piles = std::f64::consts::PI * d.pile_diameter * d.pile_diameter / 4.0;
+            #[allow(clippy::cast_precision_loss, reason = "at most four hundred piles")]
+            let count = (d.piles_x * d.piles_y) as f64;
+            area * d.thickness + piles * d.pile_length * count
+        }
+    }
+}
+
 /// The body of the foundation `object`. For a pile cap the first solid is the cap and the rest are
 /// its piles.
 pub(crate) fn body(snapshot: &Snapshot, object: &Object) -> Option<Body> {
@@ -486,18 +503,7 @@ pub(crate) fn body(snapshot: &Snapshot, object: &Object) -> Option<Body> {
     if solids.is_empty() {
         return None;
     }
-    let volume = match d.kind {
-        FoundationKind::Strip => area * length,
-        FoundationKind::Raft => area * d.thickness,
-        FoundationKind::Pile => area * d.length,
-        FoundationKind::Isolated => area * d.thickness,
-        FoundationKind::PileCap => {
-            let piles = std::f64::consts::PI * d.pile_diameter * d.pile_diameter / 4.0;
-            #[allow(clippy::cast_precision_loss, reason = "at most four hundred piles")]
-            let count = (d.piles_x * d.piles_y) as f64;
-            area * d.thickness + piles * d.pile_length * count
-        }
-    };
+    let volume = volume(&d, area, length);
     let name = types::text(&object.values, f::NAME).unwrap_or_default();
     let mut section = Section::rectangle(name, d.width, d.thickness);
     section.class = profile::Material::Concrete;

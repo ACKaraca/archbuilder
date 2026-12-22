@@ -45,7 +45,7 @@ fn container_of(key: &str) -> Option<&'static [&'static str]> {
         STOREY | LEVEL => Some(&[BUILDING]),
         k if types::is_datum(k) => Some(&[BUILDING]),
         types::PLAN_VIEW => Some(&[STOREY]),
-        types::ANNOTATION => Some(&[types::PLAN_VIEW]),
+        types::ANNOTATION => Some(&[types::PLAN_VIEW, types::MODEL_VIEW]),
         types::SELECTION_SET
         | types::VIEW_FILTER
         | types::VIEW_TEMPLATE
@@ -915,6 +915,11 @@ fn check_roof_elements(
                     .is_some_and(|p| crate::topo::measure(&p).length > crate::topo::CLOSED),
                 codes::BOUNDARY_INVALID,
             ),
+            types::MASS => (
+                crate::mass::Mass::from_values(&object.values)
+                    .is_some_and(|m| m.solid(0.0).is_ok()),
+                codes::BOUNDARY_INVALID,
+            ),
             types::SEPARATION => (
                 crate::separation::Separation::from_values(&object.values)
                     .is_some_and(|l| l.length() >= crate::separation::MIN_LENGTH),
@@ -1482,6 +1487,7 @@ fn pin_free(key: &str) -> &'static [usize] {
         types::REBAR => &[types::rebar::NAME, types::rebar::PINNED],
         types::CONNECTION => &[types::connection::NAME, types::connection::PINNED],
         types::RUN => &[types::run::NAME, types::run::PINNED],
+        types::MASS => &[types::mass::NAME, types::mass::PINNED],
         types::SEPARATION => &[types::separation::NAME, types::separation::PINNED],
         types::TERRAIN => &[types::terrain::NAME, types::terrain::PINNED],
         types::PAD => &[types::pad::NAME, types::pad::PINNED],

@@ -232,6 +232,38 @@ fn compare_dialog() -> PathDialog {
     }
 }
 
+/// The save dialog of the COBie export.
+fn cobie_dialog() -> PathDialog {
+    let title = Message {
+        message_id: "ab-cobie-save-title",
+    };
+    PathDialog {
+        mode: PathMode::Save,
+        title: title.message_id.into(),
+        filters: vec![PathFilter {
+            message_id: "ab-cobie-filter".into(),
+            extensions: vec!["xlsx".into()],
+        }],
+        default_name: Some("cobie.xlsx".into()),
+    }
+}
+
+/// The save dialog of the gbXML export.
+fn gbxml_dialog() -> PathDialog {
+    let title = Message {
+        message_id: "ab-gbxml-save-title",
+    };
+    PathDialog {
+        mode: PathMode::Save,
+        title: title.message_id.into(),
+        filters: vec![PathFilter {
+            message_id: "ab-gbxml-filter".into(),
+            extensions: vec!["xml".into()],
+        }],
+        default_name: Some("energy.xml".into()),
+    }
+}
+
 /// The dialogs of the BCF buttons.
 fn bcf_dialog(mode: PathMode) -> PathDialog {
     let title = if mode == PathMode::Save {
@@ -472,15 +504,33 @@ pub fn data_dir() -> std::path::PathBuf {
 ///
 /// # Errors
 /// The registries' errors; none occur for this set.
-#[allow(clippy::too_many_lines, reason = "one registration after another")]
 pub fn product(clock: Arc<dyn Clock>, owner: LockOwner) -> Result<Product> {
+    product_with(clock, owner, Notices::default())
+}
+
+/// Lines of the start-up that the first window shows in its history, such as a file named on the
+/// command line that could not be opened. The first document tab takes them.
+pub type Notices = Arc<std::sync::Mutex<Vec<String>>>;
+
+/// [`product`] whose first tab shows `notices`.
+///
+/// # Errors
+/// As [`product`].
+#[allow(clippy::too_many_lines, reason = "one registration after another")]
+pub fn product_with(clock: Arc<dyn Clock>, owner: LockOwner, notices: Notices) -> Result<Product> {
     let mut builder = ProductBuilder::new("archbuilder", env!("CARGO_PKG_VERSION"))
         .with_types(archbuilder_commands::types()?)
         .with_commands(archbuilder_commands::registry()?);
     arc_app::commands::register(builder.commands_mut())?;
     archbuilder_io::register(builder.commands_mut())?;
     let seed = Arc::new(AtomicU64::new(clock.now_unix_millis()));
-    builder.interaction(move || Box::new(interaction::WallInteraction::new(&seed)));
+    builder.interaction(move || {
+        let lines = notices
+            .lock()
+            .map(|mut n| std::mem::take(&mut *n))
+            .unwrap_or_default();
+        Box::new(interaction::WallInteraction::new(&seed).with_notices(lines))
+    });
     // A wall's solid derives from the elevation of its storey's level: a change of the level or
     // the storey extracts the storey's walls again.
     builder.extraction_dependents(|snapshot, changes| {
@@ -514,6 +564,8 @@ pub fn product(clock: Arc<dyn Clock>, owner: LockOwner) -> Result<Product> {
     builder.path_dialog(archbuilder_io::link::LINK_ADD, link_dialog());
     builder.path_dialog(archbuilder_io::issue::ISSUE_FROM_IDS, ids_dialog());
     builder.path_dialog(archbuilder_io::issue::ISSUE_FROM_COMPARE, compare_dialog());
+    builder.path_dialog(archbuilder_io::cobie::EXPORT_COBIE, cobie_dialog());
+    builder.path_dialog(archbuilder_io::gbxml::EXPORT_GBXML, gbxml_dialog());
     builder.path_dialog(
         archbuilder_io::issue::EXPORT_BCF,
         bcf_dialog(PathMode::Save),
@@ -845,6 +897,15 @@ pub fn product(clock: Arc<dyn Clock>, owner: LockOwner) -> Result<Product> {
         factory: Arc::new(|| -> extract::Extractor {
             shell::extractor(|snapshot, object, cancel| {
                 extract_spaces::extract_area(snapshot, object, cancel)
+            })
+        }),
+    })?;
+    builder.extractor(Extractor {
+        id: "archbuilder.mass".into(),
+        types: vec![archbuilder_model::types::MASS.to_owned()],
+        factory: Arc::new(|| -> extract::Extractor {
+            shell::extractor(|snapshot, object, cancel| {
+                extract_spaces::extract_mass(snapshot, object, cancel)
             })
         }),
     })?;
@@ -1260,9 +1321,13 @@ fn section_overlays(
     let id = plan_state::model_in(tab, &snapshot)?;
     let object = archbuilder_model::spatial::get(&snapshot, id)?;
     let settings = archbuilder_model::model_view::settings(&snapshot, id)?;
-    settings
-        .is_drawing()
-        .then(|| section_view::overlays(&snapshot, &object, &settings, language))
+    let side = annotation_view::Side::of(&snapshot, id)?;
+    let mut out = section_view::overlays(&snapshot, &object, &settings, language);
+    let separator = archbuilder_model::units::decimal_separator(language);
+    out.extend(side.overlays(&archbuilder_model::annotation::drawing(
+        &snapshot, id, separator,
+    )));
+    Some(out)
 }
 
 /// A small pin drawn at the middle of every pinned element, so pinned elements stand out in plan:
@@ -1405,6 +1470,32 @@ pub fn startup_language(
 pub fn title(localizer: &arc_app::locale::Localizer) -> String {
     localizer.format(TITLE.message_id, &[]).text
 }
+
+/// The line that says that `file`, named on the command line, could not be opened.
+#[must_use]
+pub fn not_opened(
+    file: &std::path::Path,
+    error: &Error,
+    localizer: &arc_app::locale::Localizer,
+) -> String {
+    let message = if file.exists() { NOT_OPENED } else { MISSING };
+    localizer
+        .format(
+            message.message_id,
+            &[
+                ("name", file.display().to_string().into()),
+                ("reason", localizer.format_error(error).text.into()),
+            ],
+        )
+        .text
+}
+
+const MISSING: Message = Message {
+    message_id: "ab-start-missing",
+};
+const NOT_OPENED: Message = Message {
+    message_id: "ab-start-not-opened",
+};
 
 /// The error of a start-up step, for the report on standard error.
 #[must_use]

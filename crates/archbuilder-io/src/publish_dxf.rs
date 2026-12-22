@@ -856,7 +856,7 @@ pub fn publish_dxf(snapshot: &Snapshot, options: &DxfOptions) -> Result<Publishe
         Target::Plan(id) => {
             let unknown = || Error::new(codes::PUBLISH_VIEW_UNKNOWN);
             let view = spatial::get(snapshot, id)
-                .filter(|o| spatial::type_of(snapshot, o.id).as_deref() == Some(types::PLAN_VIEW))
+                .filter(|o| is_exportable(snapshot, o.id))
                 .ok_or_else(unknown)?;
             let drawn = view_drawing(snapshot, &view, &cancel)
                 .filter(|d| d.bounds().is_some())
@@ -925,7 +925,8 @@ pub struct PublishDxfParams {
     /// this or `view`, or neither for the plan view the application shows.
     #[serde(default)]
     pub sheet: Option<String>,
-    /// The plan view to publish in model space in meters; give this or `sheet`.
+    /// The plan view, section or elevation to publish in model space in meters; give this or
+    /// `sheet`.
     #[serde(default)]
     pub view: Option<IdParam>,
     /// The language of the title block labels (`tr` or `en`); the interface language by default.
@@ -957,6 +958,12 @@ pub struct PublishedDxfResult {
     pub publication: IdParam,
 }
 
+/// Whether the view can be exported on its own: a plan, section or elevation.
+fn is_exportable(snapshot: &Snapshot, id: ObjectId) -> bool {
+    spatial::type_of(snapshot, id).as_deref() == Some(types::PLAN_VIEW)
+        || archbuilder_model::model_view::settings(snapshot, id).is_some_and(|s| s.is_drawing())
+}
+
 fn publish_command(ctx: &mut Context<'_>, p: PublishDxfParams) -> Result<PublishedDxfResult> {
     ctx.checkpoint()?;
     let target = match (p.sheet, p.view) {
@@ -968,7 +975,7 @@ fn publish_command(ctx: &mut Context<'_>, p: PublishDxfParams) -> Result<Publish
         (None, None) => ctx
             .setting(archbuilder_commands::annotation::VIEW_SETTING)
             .and_then(|v| v.as_str().and_then(|s| s.parse().ok()))
-            .filter(|id| spatial::type_of(ctx.snapshot(), *id).as_deref() == Some(types::PLAN_VIEW))
+            .filter(|id| is_exportable(ctx.snapshot(), *id))
             .map(Target::Plan)
             .ok_or_else(|| Error::new(codes::PUBLISH_DXF_TARGET))?,
         (Some(_), Some(_)) => return Err(Error::new(codes::PUBLISH_DXF_TARGET)),

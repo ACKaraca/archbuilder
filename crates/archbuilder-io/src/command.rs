@@ -308,6 +308,8 @@ pub fn register(registry: &mut Registry) -> Result<()> {
     crate::xlsx::register(registry)?;
     crate::ids::register(registry)?;
     crate::compare::register(registry)?;
+    crate::cobie::register(registry)?;
+    crate::gbxml::register(registry)?;
     registry.register(
         CommandSpec::new(EXPORT_IFC, LABEL.message_id, DESCRIPTION.message_id, export)
             .with_undo(UndoBehavior::NotUndoable)
