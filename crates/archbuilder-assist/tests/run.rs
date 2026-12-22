@@ -4,7 +4,7 @@
 
 use std::sync::Arc;
 
-use arc_base::Cancel;
+use arc_base::{Cancel, ObjectId};
 use arc_command::{Permission, Registry, Session, Surface};
 use arc_doc::graph::Evaluators;
 use arc_doc::{Document, DocumentConfig, Snapshot};
@@ -12,6 +12,7 @@ use archbuilder_assist::run::{RunOptions, preview, run};
 use archbuilder_assist::steps::Step;
 use archbuilder_assist::{Brief, Target, emit, plan, walls};
 use archbuilder_model::types::{DOOR, ROOM, STAIR, STOREY, WALL, WINDOW};
+use archbuilder_model::wall::Wall;
 use archbuilder_model::{room, spatial};
 use serde_json::json;
 
@@ -108,6 +109,35 @@ fn a_cancelled_run_leaves_nothing() {
     let steps = house_steps();
     assert!(run(&env.registry, &env.document, &env.session, &steps, &options).is_err());
     assert_eq!(spatial::objects(&env.document.snapshot(), WALL).len(), 0);
+}
+
+/// A second building stands beside the first, with sheets of its own.
+#[test]
+fn a_building_is_added_to_a_project_that_has_one() {
+    let env = env();
+    let options = RunOptions::new(1, "generate");
+    for _ in 0..2 {
+        let plan = plan(&Brief::default()).unwrap();
+        let steps = emit::steps(&plan, &Target::of(&env.document.snapshot()));
+        let report = run(&env.registry, &env.document, &env.session, &steps, &options)
+            .unwrap_or_else(|e| panic!("{:?}", e.details()));
+        assert_eq!(report.skipped, Vec::new());
+    }
+    let snapshot = env.document.snapshot();
+    let buildings = spatial::buildings(&snapshot);
+    assert_eq!(buildings.len(), 2);
+    let ends = |b: ObjectId| {
+        let storeys = spatial::storeys(&snapshot, b);
+        let walls = storeys
+            .iter()
+            .flat_map(|s| spatial::walls(&snapshot, s.storey.id));
+        let ends = walls.flat_map(|w| {
+            let w = Wall::of(&snapshot, &w).unwrap();
+            [w.start[0], w.end[0]]
+        });
+        ends.fold((f64::MAX, f64::MIN), |(lo, hi), x| (lo.min(x), hi.max(x)))
+    };
+    assert!(ends(buildings[1].id).0 - ends(buildings[0].id).1 > 9.0);
 }
 
 /// Builds the plan of a brief without its drawings and checks that the document has every room of
