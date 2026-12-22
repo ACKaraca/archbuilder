@@ -150,7 +150,7 @@ fn gables(shape: Shape, points: &[P], side: Option<Side>) -> Vec<usize> {
     let toward = |side: Side| {
         [ridge, short, [-ridge[0], -ridge[1]], [-short[0], -short[1]]]
             .into_iter()
-            .max_by(|a, b| dot(*a, side.direction()).total_cmp(&dot(*b, side.direction())))
+            .find(|d| Side::of(*d) == side)
             .unwrap_or(ridge)
     };
     // Whether the building turns inward at a corner. A gable cannot end there.

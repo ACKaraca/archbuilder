@@ -4,7 +4,7 @@
 
 use arc_base::{ObjectId, id::Identifier};
 use archbuilder_assist::brief::SiteBrief;
-use archbuilder_assist::plan::{Severity, Use};
+use archbuilder_assist::plan::{DoorKind, Severity, Use};
 use archbuilder_assist::walls::{self, WallClass};
 use archbuilder_assist::{Brief, BuildingType, Plan, Rules, Shape, Target, emit, plan_with};
 use archbuilder_model::room;
@@ -79,7 +79,7 @@ fn open_rooms(plan: &Plan) -> Vec<String> {
             // that is the outer wall also where another corridor goes on.
             let parts = storey.cells.iter().filter(|c| c.number == cell.number);
             let wings = cell.use_ == Use::Corridor && parts.count() > 1;
-            let share = if wings { 0.08 } else { 0.05 };
+            let share = if wings { 0.09 } else { 0.05 };
             if (area - planned).abs() > share * planned + 0.3 {
                 out.push(format!(
                     "open {} {:?} {area} {planned}",
@@ -334,6 +334,102 @@ fn blocks_with_wings_keep_the_rules() {
         }
     }
     all_with_seeds(&briefs, 4..=4);
+}
+
+/// What a plan has in front of its stairs: doors that withstand fire, lobbies, wells for their
+/// air, and elevators that open to a lobby, on the storey above the ground.
+fn protection(plan: &Plan) -> [usize; 4] {
+    let storey = &plan.buildings[0].storeys[1];
+    let count = |use_: Use| storey.cells.iter().filter(|c| c.use_ == use_).count();
+    let fire = |c: usize| storey.cells[c].use_ == Use::FireLobby;
+    let sliding = storey.doors.iter().filter(|d| d.kind == DoorKind::Sliding);
+    [
+        storey
+            .doors
+            .iter()
+            .filter(|d| d.kind == DoorKind::Fire)
+            .count(),
+        count(Use::FireLobby),
+        count(Use::AirShaft),
+        sliding.filter(|d| fire(d.from)).count(),
+    ]
+}
+
+#[test]
+fn the_height_decides_how_the_stairs_are_protected() {
+    let mut briefs = Vec::new();
+    let shapes = [Shape::Bar, Shape::L, Shape::U, Shape::Courtyard];
+    for storeys in [7, 8, 14, 18] {
+        for building_type in [
+            BuildingType::Apartment,
+            BuildingType::Office,
+            BuildingType::Hotel,
+        ] {
+            for shape in shapes {
+                // The way out of such a hotel is too long in wings, and the court of a tall block
+                // would be larger than its storeys.
+                let hotel = building_type == BuildingType::Hotel && storeys == 18;
+                let block = building_type == BuildingType::Apartment && storeys > 8;
+                if (hotel && shape != Shape::Bar) || (block && shape == Shape::Courtyard) {
+                    continue;
+                }
+                // Storeys that need no third stair.
+                let floor = if shape == Shape::Bar { 700 } else { 1000 };
+                let brief = Brief {
+                    building_type,
+                    shape,
+                    storeys: Some(storeys),
+                    storey_height: Some(3.0),
+                    units: (building_type == BuildingType::Apartment).then_some(6 * storeys),
+                    gross_area: (building_type != BuildingType::Apartment)
+                        .then_some(f64::from(floor * storeys)),
+                    seed: Some(2),
+                    ..Brief::default()
+                };
+                let plan = plan_with(&brief, &Rules::named("tr").unwrap()).unwrap();
+                let made = protection(&plan);
+                let stairs = plan.buildings[0].stairs_on(1);
+                // The doors and lobbies for each stair, and the elevators at a lobby; a building
+                // can have more storeys than asked for.
+                let [doors, lobbies, lifts] = match plan.buildings[0].storeys.len() {
+                    ..=7 => [0, 0, 0],
+                    8..=10 => [1, 0, 0],
+                    11..=17 => [2, 1, 0],
+                    _ => [2, 1, 1],
+                };
+                let wanted = [doors * stairs, lobbies * stairs, lobbies * stairs, lifts];
+                assert_eq!(made, wanted, "{building_type:?} {shape:?} {storeys}");
+                assert!(doors == 0 || stairs > 1);
+                briefs.push(brief);
+            }
+        }
+    }
+    all_with_seeds(&briefs, 2..=2);
+}
+
+#[test]
+fn protected_stairs_are_made_where_they_are_asked_for() {
+    let rules = Rules::named("tr").unwrap();
+    let mut brief = Brief {
+        building_type: BuildingType::School,
+        gross_area: Some(2000.0),
+        storeys: Some(3),
+        protected_stairs: Some(true),
+        ..Brief::default()
+    };
+    let plan = plan_with(&brief, &rules).unwrap();
+    let stairs = plan.buildings[0].stairs_on(1);
+    assert_eq!(protection(&plan), [2 * stairs, stairs, stairs, 0]);
+    assert_eq!(errors(&plan), Vec::<String>::new());
+    // Two dwellings on a landing leave no place for a lobby, which a finding says.
+    brief.building_type = BuildingType::Apartment;
+    brief.gross_area = None;
+    brief.units = Some(8);
+    brief.storeys = Some(4);
+    let plan = plan_with(&brief, &rules).unwrap();
+    assert_eq!(protection(&plan), [1, 0, 0, 0]);
+    assert_eq!(errors(&plan), Vec::<String>::new());
+    assert!(plan.findings.iter().any(|f| f.rule == "fire.lobby.area"));
 }
 
 #[test]

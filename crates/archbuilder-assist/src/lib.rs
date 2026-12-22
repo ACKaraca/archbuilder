@@ -175,6 +175,7 @@ fn design(full: FullBrief, rules: &Rules) -> Result<Plan> {
         seed: full.seed,
         rules: rules.id.clone(),
         brief: full,
+        fire_door_minutes: rules.num("fire.door.minutes"),
         buildings,
         metrics: plan::Metrics::default(),
         findings: Vec::new(),

@@ -64,6 +64,10 @@ pub enum Use {
     Archive,
     /// Technical room.
     Technical,
+    /// The lobby in front of a protected stair.
+    FireLobby,
+    /// The well that brings air into a fire lobby.
+    AirShaft,
 }
 
 impl Use {
@@ -83,6 +87,8 @@ impl Use {
                 | Self::Storage
                 | Self::Archive
                 | Self::Technical
+                | Self::FireLobby
+                | Self::AirShaft
         )
     }
 
@@ -91,14 +97,23 @@ impl Use {
     pub fn is_common(self) -> bool {
         matches!(
             self,
-            Self::Corridor | Self::Stair | Self::Elevator | Self::Services | Self::Lobby
+            Self::Corridor
+                | Self::Stair
+                | Self::Elevator
+                | Self::Services
+                | Self::Lobby
+                | Self::FireLobby
+                | Self::AirShaft
         )
     }
 
     /// Whether the room is a well that is closed on every storey.
     #[must_use]
     pub fn is_core(self) -> bool {
-        matches!(self, Self::Stair | Self::Elevator | Self::Services)
+        matches!(
+            self,
+            Self::Stair | Self::Elevator | Self::Services | Self::FireLobby | Self::AirShaft
+        )
     }
 
     /// Whether the room has water.
@@ -132,6 +147,8 @@ pub struct Cell {
 pub enum DoorKind {
     /// One leaf.
     Single,
+    /// One leaf of a type that withstands fire.
+    Fire,
     /// Two leaves.
     Double,
     /// Sliding leaves.
@@ -327,6 +344,8 @@ pub struct Plan {
     pub rules: String,
     /// The seed it was made with.
     pub seed: u64,
+    /// How many minutes the doors of protected stairs withstand fire.
+    pub fire_door_minutes: f64,
     /// The buildings.
     pub buildings: Vec<BuildingPlan>,
     /// The figures.

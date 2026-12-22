@@ -5,7 +5,7 @@ use arc_base::{Error, Result};
 
 use crate::apartment::elevators;
 use crate::brief::{FullBrief, Shape};
-use crate::core::Core;
+use crate::core::{Core, FIRE_DOOR, Protection};
 use crate::error::codes;
 use crate::geom::{Axes, Mm, Rect, Side, mm, round_up};
 use crate::names;
@@ -45,7 +45,13 @@ pub fn pair(brief: &FullBrief, rules: &Rules) -> Result<BuildingPlan> {
     let count = usize::try_from(brief.storeys).unwrap_or(1);
     let height = mm(brief.storey_height);
     let width = rules.mm("stair.min_width.residential").max(1200);
-    let core = Core::new(brief, rules, width, 0, elevators(brief, rules).min(1));
+    // A door that withstands fire needs a landing behind it. There is no place for a lobby here.
+    let protected = Protection::of(brief, rules, count).doors;
+    let landing = if protected { 900 } else { 0 };
+    let core = Core {
+        protected,
+        ..Core::new(brief, rules, width, landing, elevators(brief, rules).min(1))
+    };
     let half_core = core.width() / 2;
     let depth = SOUTH + LANDING + core.stair.cell_depth;
     let sizes: Vec<u32> = apportion(2, &brief.unit_mix)
@@ -150,13 +156,17 @@ fn stair_hall(
     );
     let room = Some(s.room_of(hall));
     let stair_end = x + core.stair.cell_width;
-    s.add(
+    let stair = s.add(
         Rect::new(x, landing, stair_end, depth),
         Use::Stair,
         t("Stair", "Merdiven"),
         None,
-        room,
+        room.filter(|_| !core.protected),
     );
+    if core.protected {
+        let (from, to) = if ground { (stair, hall) } else { (hall, stair) };
+        s.door(from, to, FIRE_DOOR, DoorKind::Fire, At::Middle);
+    }
     if ground {
         let way_in = s.add(
             Rect::new(x - PASSAGE, SOUTH, x, depth),

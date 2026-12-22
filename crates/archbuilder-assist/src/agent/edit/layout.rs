@@ -56,6 +56,51 @@ pub(super) fn bounds(points: &[P]) -> (P, P) {
         })
 }
 
+/// The extents of points along two directions, from `from`.
+pub(super) fn extents(points: &[P], from: P, u: P, n: P) -> [(f64, f64); 2] {
+    [u, n].map(|d| {
+        points
+            .iter()
+            .map(|p| dot(sub(*p, from), d))
+            .fold((f64::MAX, f64::MIN), |(l, h), v| (l.min(v), h.max(v)))
+    })
+}
+
+/// The direction of a shape that is nearest to east: that of most of its sides, which stand at
+/// right angles in a turned building too.
+pub(super) fn axis(polygon: &[P]) -> P {
+    let n = polygon.len();
+    // Four times the angle is the same for all sides at right angles.
+    let sum = (0..n).fold([0.0; 2], |s, k| {
+        let d = sub(polygon[(k + 1) % n], polygon[k]);
+        let angle = 4.0 * d[1].atan2(d[0]);
+        plus(s, [angle.cos(), angle.sin()], length(d))
+    });
+    let angle = sum[1].atan2(sum[0]) / 4.0;
+    if angle.abs() < 1e-6 {
+        [1.0, 0.0]
+    } else {
+        [angle.cos(), angle.sin()]
+    }
+}
+
+/// `p` along the axis `u` and across it.
+pub(super) fn local(p: P, u: P) -> P {
+    [dot(p, u), dot(p, [-u[1], u[0]])]
+}
+
+/// The point that [`local`] gave.
+pub(super) fn world(p: P, u: P) -> P {
+    [p[0] * u[0] - p[1] * u[1], p[0] * u[1] + p[1] * u[0]]
+}
+
+/// The size of a shape along its axis and across it.
+pub(super) fn size(polygon: &[P]) -> P {
+    let u = axis(polygon);
+    let (low, high) = bounds(&polygon.iter().map(|p| local(*p, u)).collect::<Vec<_>>());
+    sub(high, low)
+}
+
 /// Whether `p` is inside the polygon.
 pub(super) fn inside(polygon: &[P], p: P) -> bool {
     floor::Boundary {
@@ -84,6 +129,8 @@ impl Side {
 
     /// The side a direction points to.
     pub(super) fn of(d: P) -> Self {
+        // A building turned by just 45 degrees still has four sides.
+        let d = [d[0] + 1e-3 * d[1], d[1] - 1e-3 * d[0]];
         if d[0].abs() > d[1].abs() {
             if d[0] > 0.0 { Self::East } else { Self::West }
         } else if d[1] > 0.0 {
@@ -175,10 +222,9 @@ impl Region {
         }
     }
 
-    /// The size along x and y of the rectangle around it.
+    /// The size from west to east and from south to north, along its own sides.
     pub(super) fn size(&self) -> P {
-        let (low, high) = bounds(&self.polygon);
-        sub(high, low)
+        size(&self.polygon)
     }
 
     /// The clear distance from `from`, on its boundary, to the boundary across in direction `d`.
@@ -388,6 +434,22 @@ impl Layout {
                 t > span.0 && t < span.1
             })
             .collect()
+    }
+
+    /// The floor that must stay free on both sides of a door, to `reach` from its wall.
+    pub(super) fn door_floor(&self, h: &Hosted, reach: f64) -> Option<[P; 4]> {
+        let u = self.wall(h.wall)?.tangent_at(h.item.distance);
+        let n = [-u[1], u[0]];
+        let half = h.item.width / 2.0 + 0.05;
+        Some(
+            [
+                (half, reach),
+                (half, -reach),
+                (-half, -reach),
+                (-half, reach),
+            ]
+            .map(|(a, b)| plus(plus(h.at, u, a), n, b)),
+        )
     }
 
     /// What is on the two sides of a wall: on the left of its direction, and on the right.

@@ -22,6 +22,7 @@ use crate::provider::Tool;
 pub(super) mod ask;
 mod balcony;
 mod furnish;
+mod grow;
 mod layout;
 mod openings;
 mod orphans;
@@ -102,14 +103,14 @@ fn sizes(snapshot: &Snapshot) -> BTreeMap<ObjectId, Size> {
     let mut out = BTreeMap::new();
     for storey in spatial::objects(snapshot, types::STOREY) {
         for entry in room::of_storey(snapshot, storey.id) {
-            let (low, high) = layout::bounds(&entry.footprint.polygon);
+            let [x, y] = layout::size(&entry.footprint.polygon);
             out.insert(
                 entry.id,
                 Size {
                     label: label(&entry.room),
                     name: entry.room.name.clone(),
                     area: entry.area().unwrap_or(0.0),
-                    width: (high[0] - low[0]).min(high[1] - low[1]).max(0.0),
+                    width: x.min(y),
                     storey: storey.id,
                 },
             );
@@ -223,6 +224,16 @@ impl Toolbox<'_> {
             if found["new_errors"].as_u64().unwrap_or(0) > 0 {
                 let first = new_problems(&found, true);
                 return Err(format!("not done, the model would get new errors: {first}"));
+            }
+            let now = sizes(&t.workspace.snapshot());
+            let open = |(id, was): (&ObjectId, &Size)| {
+                was.area > 0.0 && now.get(id).is_some_and(|n| n.area <= 0.0)
+            };
+            if let Some((_, room)) = old.iter().find(|r| open(*r)) {
+                return Err(format!(
+                    "not done, the walls of {} would no longer close",
+                    room.label
+                ));
             }
             Ok(answer)
         })?;
