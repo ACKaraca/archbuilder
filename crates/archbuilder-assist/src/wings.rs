@@ -363,7 +363,12 @@ fn faults(brief: &FullBrief, rules: &Rules, plan: &BuildingPlan) -> Mm {
         0
     } else {
         let [single, two] = egress_rules(brief.building_type);
-        let limit = if plan.stairs_on(1) > 1 { two } else { single };
+        // A ground storey alone has an exit at both ends of its corridor.
+        let limit = if storeys == 1 || plan.stairs_on(1) > 1 {
+            two
+        } else {
+            single
+        };
         (longest_way(plan) - rules.mm(limit)).max(0)
     };
     10 * (site + late) + 2 * long + more * 8000 + spare * 20
