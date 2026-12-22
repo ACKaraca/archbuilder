@@ -398,6 +398,7 @@ fn a_temporary_filter_hides_and_isolates_through_overrides_and_is_part_of_the_ca
     let hide = plan::Filter {
         hidden: [walls[0]].into(),
         only: None,
+        reveal: None,
     };
     let hidden = env.filtered(ground, &hide);
     assert!(links_of(&hidden, walls[0]).is_empty());
@@ -405,6 +406,7 @@ fn a_temporary_filter_hides_and_isolates_through_overrides_and_is_part_of_the_ca
     let only = plan::Filter {
         hidden: std::collections::BTreeSet::new(),
         only: Some([walls[2]].into()),
+        reveal: None,
     };
     let isolated = env.filtered(ground, &only);
     assert!(!links_of(&isolated, walls[2]).is_empty());

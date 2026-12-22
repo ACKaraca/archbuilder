@@ -313,7 +313,12 @@ impl Mapper<'_> {
             ),
         };
         let Some(body) = structural::body(self.snapshot, object) else {
-            return self.lose(reasons::NOT_EXPORTED, "IFCBEAM", object);
+            let kind = if key == COLUMN {
+                "IFCCOLUMN"
+            } else {
+                "IFCBEAM"
+            };
+            return self.lose(reasons::NOT_EXPORTED, kind, object);
         };
         let section_id = Beam::from_values(&object.values)
             .map(|b| b.section)

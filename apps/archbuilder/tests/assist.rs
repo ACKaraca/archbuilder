@@ -43,6 +43,19 @@ fn click(ui: &mut Ui, text: &str) {
     ui.frame(Vec::new(), Vec::new());
 }
 
+/// Applies the proposal and waits for its end.
+fn apply(ui: &mut Ui) {
+    click(ui, "Apply");
+    let start = Instant::now();
+    let running = |ui: &mut Ui| {
+        let nodes = ui.frame(Vec::new(), Vec::new());
+        nodes.iter().any(|n| n.label() == Some("Discard"))
+    };
+    while running(ui) {
+        assert!(start.elapsed() < Duration::from_secs(60));
+    }
+}
+
 fn undo(ui: &Ui) {
     let tab = ui.app.active().unwrap();
     assert!(ui.app.undo(tab).unwrap());
@@ -55,7 +68,7 @@ fn one_click_without_input_designs_a_building_and_one_undo_removes_it() {
     click(&mut ui, "Design a building");
     wait(&mut ui, "Proposal");
     assert_eq!(ui.walls(), 0);
-    click(&mut ui, "Apply");
+    apply(&mut ui);
     assert!(ui.walls() > 8, "{}", ui.walls());
     assert!(ui.count(types::ROOM) > 4 && ui.count(types::ROOF) > 0);
     undo(&ui);
@@ -64,6 +77,45 @@ fn one_click_without_input_designs_a_building_and_one_undo_removes_it() {
     click(&mut ui, "Design a building");
     click(&mut ui, "Discard");
     assert_eq!(ui.walls(), 0);
+}
+
+#[test]
+fn another_kind_of_building_has_layouts_to_choose_from_and_stop_takes_all_back() {
+    let mut ui = Ui::new("assist-kinds");
+    ui.line("assistant");
+    click(&mut ui, "As described");
+    click(&mut ui, "Health centre");
+    click(&mut ui, "Design a building");
+    wait(&mut ui, "Proposal");
+    let choice = |ui: &mut Ui, number: &str| {
+        let nodes = ui.frame(Vec::new(), Vec::new());
+        nodes
+            .iter()
+            .filter_map(|n| n.label())
+            .find(|l| l.contains(number) && l.ends_with("usable"))
+            .map(str::to_owned)
+    };
+    let second = choice(&mut ui, "\u{2068}2\u{2069}: ").unwrap();
+    assert!(choice(&mut ui, "\u{2068}3\u{2069}: ").is_some());
+    click(&mut ui, &second);
+    wait(&mut ui, "Proposal");
+
+    click(&mut ui, "Apply");
+    // The commands run between the frames.
+    let mut frames = 0;
+    while ui.walls() == 0 {
+        ui.frame(Vec::new(), Vec::new());
+        frames += 1;
+        assert!(frames < 100);
+    }
+    click(&mut ui, "Stop");
+    wait(&mut ui, "Apply");
+    assert_eq!((ui.walls(), ui.count(types::ROOM)), (0, 0));
+
+    apply(&mut ui);
+    assert!(ui.count(types::ROOM) > 20, "{}", ui.count(types::ROOM));
+    undo(&ui);
+    assert_eq!((ui.walls(), ui.count(types::ROOM)), (0, 0));
 }
 
 /// Answers one request with each reply.
@@ -146,7 +198,7 @@ fn a_connected_model_proposes_and_the_person_applies() {
             .collect()
     };
     assert!(heights(&ui).iter().all(|h| *h > 2.8));
-    click(&mut ui, "Apply");
+    apply(&mut ui);
     assert!(heights(&ui).iter().all(|h| (*h - 2.7).abs() < 1e-9));
     assert_eq!(ui.count(types::SELECTION_SET), 1);
     undo(&ui);

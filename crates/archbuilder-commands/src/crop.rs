@@ -35,6 +35,10 @@ pub const VIEW_CREATE_DRAFTING: &str = "archbuilder.view.create_drafting";
 /// The scale of a new drafting view.
 const DRAFTING_SCALE: f64 = 10.0;
 
+/// How far an interior elevation's line stands back from the middle of its room, as a part of
+/// the half width or depth.
+const MARKER_BACK: f64 = 0.6;
+
 /// The most elements a rectangle is taken from.
 const MAX_ELEMENTS: usize = 1_000;
 /// The space around elements a rectangle is taken from, in meters.
@@ -373,23 +377,39 @@ fn create_interior(ctx: &mut Context<'_>, p: CreateInterior) -> Result<InteriorM
     }
     let mid = [(lo[0] + hi[0]) / 2.0, (lo[1] + hi[1]) / 2.0];
     let half = [(hi[0] - lo[0]) / 2.0, (hi[1] - lo[1]) / 2.0];
-    // A view looks to the left of its line: north, east, south, west.
+    // A view looks to the left of its line: north, east, south, west. Each line stands back
+    // from the middle of the room, so the markers leave the room's tag free.
+    let back = [half[0] * MARKER_BACK, half[1] * MARKER_BACK];
+    let (south, west) = (mid[1] - back[1], mid[0] - back[0]);
+    let (north, east) = (mid[1] + back[1], mid[0] + back[0]);
     let lines = [
-        ([lo[0], mid[1]], [hi[0], mid[1]], half[1]),
-        ([mid[0], hi[1]], [mid[0], lo[1]], half[0]),
-        ([hi[0], mid[1]], [lo[0], mid[1]], half[1]),
-        ([mid[0], lo[1]], [mid[0], hi[1]], half[0]),
+        ([lo[0], south], [hi[0], south], half[1] + back[1]),
+        ([west, hi[1]], [west, lo[1]], half[0] + back[0]),
+        ([hi[0], north], [lo[0], north], half[1] + back[1]),
+        ([east, lo[1]], [east, hi[1]], half[0] + back[0]),
     ];
     let tongue = language(ctx);
     let room_name = types::text(&record.values, 0)
         .unwrap_or_default()
         .to_owned();
-    let used: Vec<String> = spatial::children(ctx.snapshot(), MODEL_VIEW, building)
+    let existing = spatial::children(ctx.snapshot(), MODEL_VIEW, building);
+    let used: Vec<String> = existing
         .iter()
         .filter_map(|v| types::text(&v.values, 0).map(str::to_owned))
         .collect();
     let mut views = Vec::new();
     for (side, (start, end, reach)) in lines.into_iter().enumerate() {
+        // Asked again for the same room, the elevation it already has is kept.
+        let same = |a: [f64; 2], b: [f64; 2]| (a[0] - b[0]).hypot(a[1] - b[1]) < 1.0e-6;
+        if let Some(found) = existing.iter().find(|v| {
+            ModelView::from_values(&v.values).is_some_and(|v| {
+                v.line.is_some_and(|(a, b)| same(a, start) && same(b, end))
+                    && v.bottom.is_some_and(|z| (z - entry.base).abs() < 1.0e-6)
+            })
+        }) {
+            views.push(IdParam(found.id));
+            continue;
+        }
         let base = defaults::interior_elevation(&tongue, &room_name, side);
         let name = std::iter::once(base.clone())
             .chain((2..).map(|n| format!("{base} {n}")))

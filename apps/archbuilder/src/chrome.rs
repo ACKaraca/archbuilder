@@ -39,6 +39,7 @@ pub const TYPED_WORDS: &[&str] = &[
     "hide",
     "isolate",
     "unhide",
+    "reveal",
     "createsimilar",
     "matchtype",
     "edittype",
@@ -989,6 +990,22 @@ pub fn command_tabs() -> Vec<CommandTab> {
                         ),
                     ],
                 ),
+                group(
+                    Message {
+                        message_id: "ab-group-analysis",
+                    },
+                    vec![icon_button(
+                        Message {
+                            message_id: "ab-tool-analytical-check",
+                        },
+                        Some(Message {
+                            message_id: "ab-tool-analytical-check-hint",
+                        }),
+                        archbuilder_commands::analytical::ANALYTICAL_CHECK,
+                        "analytical",
+                        ButtonSize::Large,
+                    )],
+                ),
             ],
             context: None,
         },
@@ -1433,6 +1450,17 @@ pub fn command_tabs() -> Vec<CommandTab> {
                             None,
                             "unhide",
                             "reveal",
+                            ButtonSize::Small,
+                        ),
+                        icon_button(
+                            Message {
+                                message_id: "ab-tool-reveal",
+                            },
+                            Some(Message {
+                                message_id: "ab-tool-reveal-hint",
+                            }),
+                            "reveal",
+                            "reveal-hidden",
                             ButtonSize::Small,
                         ),
                     ],
@@ -2497,6 +2525,7 @@ pub fn icons() -> Vec<(String, String)> {
         };
     }
     icons![
+        "analytical",
         "rebar-cage",
         "rebar-area",
         "clash",
@@ -2604,6 +2633,7 @@ pub fn icons() -> Vec<(String, String)> {
         "zoom-extents",
         "view-3d-new",
         "view-graphics",
+        "reveal-hidden",
         "revision-new",
         "revision-cloud",
         "revision-issue",

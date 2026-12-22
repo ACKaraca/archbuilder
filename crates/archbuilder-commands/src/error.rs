@@ -465,6 +465,18 @@ pub mod codes {
         category: Category::Conflict,
         message_id: "ab-cmd-view-controlled",
     };
+    /// Two points of a detail item in a row are the same.
+    pub const DETAIL_POINTS_COINCIDE: ErrorCode = ErrorCode {
+        code: "ab.cmd.detail_points_coincide",
+        category: Category::InvalidInput,
+        message_id: "ab-error-detail-points-coincide",
+    };
+    /// The outline of a region crosses itself.
+    pub const DETAIL_SELF_CROSSING: ErrorCode = ErrorCode {
+        code: "ab.cmd.detail_self_crossing",
+        category: Category::InvalidInput,
+        message_id: "ab-error-detail-self-crossing",
+    };
     /// An issued revision is locked.
     pub const REVISION_ISSUED: ErrorCode = ErrorCode {
         code: "ab.cmd.revision_issued",

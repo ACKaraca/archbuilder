@@ -1030,6 +1030,8 @@ impl Pen<'_> {
         let line_position = first + perp(u) * a.offset;
         let replacement = a.text.as_deref().filter(|_| points.len() == 2);
         let units = spatial::unit_settings(self.snapshot);
+        // How far the last text was raised that did not fit between its lines.
+        let mut raised = 0.0;
         for pair in points.windows(2) {
             let definition = Definition {
                 kind: dimension::Kind::Linear,
@@ -1061,10 +1063,19 @@ impl Pen<'_> {
             if let Some(mut p) = placement {
                 // A text that fits between its lines stays between them, also where the arrows do
                 // not fit beside it: in a chain it would else stand on its neighbour.
-                if width <= measured {
+                // One that does not fit in a chain stands above the others, and the next above it.
+                let fits = width <= measured;
+                if fits || points.len() > 2 {
                     let middle = pair[0] + (pair[1] - pair[0]) * 0.5;
                     p.center = p.center + u * u.dot(&(middle - p.center));
                 }
+                raised = match fits {
+                    false if points.len() > 2 && raised <= self.height * 1.3 => {
+                        raised + self.height * 1.3
+                    }
+                    _ => 0.0,
+                };
+                p.center += perp(direction(p.rotation)) * raised;
                 let overridden = replacement.is_some();
                 if overridden {
                     self.frame(id, p.center, p.rotation, (width, self.height), orphaned);
@@ -1186,7 +1197,10 @@ fn callout_names(snapshot: &Snapshot, view: ObjectId) -> Vec<Text> {
             let crop = crate::crop::of(&v.values)?;
             Some(Text {
                 annotation: v.id,
-                text: crate::types::text(&v.values, crate::types::plan_view::NAME)?.to_owned(),
+                // On a sheet the callout is named by its short `detail/sheet` reference.
+                text: crate::sheet::reference_label(snapshot, v.id).or_else(|| {
+                    crate::types::text(&v.values, crate::types::plan_view::NAME).map(str::to_owned)
+                })?,
                 at: [crop.min[0], crop.max[1] + height * 1.5],
                 align: Align::TopLeft,
                 rotation: 0.0,
