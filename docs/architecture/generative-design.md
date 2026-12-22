@@ -271,6 +271,8 @@ is sent.
 - The site part reads the walls that stand: one street side, parking in straight rows (accessible bays
   as wide as the library's family, 3.6 m), paving as floors; what does not fit is a finding.
 - The drawings part adds what a building lacks, one set per kind of building. Where columns, beams,
-  foundations or runs stand, each arrangement of them gets a plan of its own (S, M and E sheets);
+  foundations or runs stand, each arrangement of them gets a plan of its own (S, M and E sheets, equal storeys
+  drawn once) and circuits a panel schedule. What a plan leaves out follows the view's
+  `discipline` setting by rule, so what is added later is left out or drawn too;
   there is no reflected ceiling plan. Schedules are laid out by `archbuilder.schedule.place_all`,
   on as many sheets as they need.
