@@ -151,6 +151,11 @@ fn bad_input_changes_nothing() {
             "ab.model.terrain_invalid",
         ),
         (
+            "archbuilder.terrain.create",
+            json!({"points": [[0, 0, 0], [4, 0, 0], [0, 4, 0], [4, 0, 1]]}),
+            "ab.site.two_heights",
+        ),
+        (
             "archbuilder.pad.create",
             json!({"points": [[0, 0], [4, 4], [4, 0], [0, 4]]}),
             "ab.model.boundary_invalid",

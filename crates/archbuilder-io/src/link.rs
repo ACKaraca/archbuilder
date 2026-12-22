@@ -146,6 +146,11 @@ fn read(ctx: &Context<'_>, path: &str) -> Result<(&'static str, String, TriMesh)
             .map_err(unreadable)?
             .snapshot
     };
+    // The project record tells a model from another one: a copy carries the same one.
+    let project = |s: &Snapshot| spatial::project(s).map(|p| p.id);
+    if !is_ifc && project(&snapshot) == project(ctx.snapshot()) {
+        return Err(Error::new(codes::LINK_SELF));
+    }
     let mesh = crate::mesh::model_mesh(&snapshot, &limits)?;
     if mesh.triangle_count() == 0 {
         return Err(Error::new(codes::LINK_EMPTY));
@@ -176,12 +181,24 @@ fn add(ctx: &mut Context<'_>, p: AddLink) -> Result<Linked> {
         .name
         .map(|n| n.trim().to_owned())
         .filter(|n| !n.is_empty())
-        .or_else(|| {
-            Path::new(&p.path)
+        .unwrap_or_else(|| {
+            // The file's name, numbered when another link already has it.
+            let stem = Path::new(&p.path)
                 .file_stem()
                 .map(|s| s.to_string_lossy().into_owned())
-        })
-        .unwrap_or_default();
+                .unwrap_or_default();
+            let taken: Vec<String> = spatial::objects(ctx.snapshot(), LINK)
+                .iter()
+                .filter_map(|o| types::text(&o.values, field::NAME).map(str::to_lowercase))
+                .collect();
+            let mut name = stem.clone();
+            let mut n = 2;
+            while taken.contains(&name.to_lowercase()) {
+                name = format!("{stem} {n}");
+                n += 1;
+            }
+            name
+        });
     let mut values = vec![None; field::PINNED + 1];
     values[field::NAME] = Some(Value::String(name));
     values[field::PATH] = Some(Value::String(p.path));

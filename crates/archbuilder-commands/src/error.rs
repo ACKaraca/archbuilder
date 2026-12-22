@@ -242,6 +242,12 @@ pub mod codes {
         category: Category::InvalidInput,
         message_id: "ab-cmd-mirror-axis",
     };
+    /// Two terrain points at one place in plan have different heights.
+    pub const TERRAIN_TWO_HEIGHTS: ErrorCode = ErrorCode {
+        code: "ab.site.two_heights",
+        category: Category::InvalidInput,
+        message_id: "ab-site-two-heights",
+    };
     /// The primary option of a set cannot be deleted.
     pub const OPTION_PRIMARY: ErrorCode = ErrorCode {
         code: "ab.option.primary",

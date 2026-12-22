@@ -57,6 +57,12 @@ pub enum CategoryParam {
     Walls,
     /// Electrical circuits.
     Circuits,
+    /// Structural columns.
+    StructuralColumns,
+    /// Beams and braces.
+    Framing,
+    /// Reinforcement sets.
+    Rebar,
 }
 
 impl From<CategoryParam> for Category {
@@ -67,6 +73,9 @@ impl From<CategoryParam> for Category {
             CategoryParam::Rooms => Self::Rooms,
             CategoryParam::Walls => Self::Walls,
             CategoryParam::Circuits => Self::Circuits,
+            CategoryParam::StructuralColumns => Self::StructuralColumns,
+            CategoryParam::Framing => Self::Framing,
+            CategoryParam::Rebar => Self::Rebar,
         }
     }
 }

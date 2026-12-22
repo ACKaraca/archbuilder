@@ -7,6 +7,7 @@ use arc_base::ObjectId;
 use arc_doc::Snapshot;
 
 use crate::family::loaded::{self, Component, Connector};
+use crate::phase;
 use crate::run::{self, Class, Derived, Domain};
 use crate::spatial;
 use crate::types::COMPONENT;
@@ -132,6 +133,7 @@ pub fn equipment(snapshot: &Snapshot) -> Vec<(ObjectId, Vec<Connector>, BTreeMap
     spatial::objects(snapshot, COMPONENT)
         .iter()
         .filter_map(|o| Component::of(o))
+        .filter(|c| !phase::is_demolished(snapshot, c.id))
         .filter_map(|c| {
             let (found, numbers) = loaded::connectors(snapshot, &c);
             (!found.is_empty()).then_some((c.id, found, numbers))
@@ -144,7 +146,10 @@ impl Network {
     #[must_use]
     pub fn of(snapshot: &Snapshot) -> Self {
         let mut net = Self {
-            runs: run::all(snapshot),
+            runs: run::all(snapshot)
+                .into_iter()
+                .filter(|d| !phase::is_demolished(snapshot, d.id))
+                .collect(),
             ..Self::default()
         };
         for d in &net.runs {

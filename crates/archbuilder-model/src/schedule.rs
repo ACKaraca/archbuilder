@@ -72,6 +72,12 @@ coded! {
         Areas = 4, "areas";
         /// Electrical circuits of the panels.
         Circuits = 5, "circuits";
+        /// Structural columns, the column schedule.
+        StructuralColumns = 6, "structural_columns";
+        /// Beams and braces, the framing schedule.
+        Framing = 7, "framing";
+        /// Reinforcement sets, the bending totals.
+        Rebar = 8, "rebar";
     }
 }
 
@@ -86,6 +92,9 @@ impl Category {
             Self::Walls => WALL,
             Self::Areas => AREA,
             Self::Circuits => CIRCUIT,
+            Self::StructuralColumns => crate::types::COLUMN,
+            Self::Framing => crate::types::BEAM,
+            Self::Rebar => crate::types::REBAR,
         }
     }
 
@@ -104,6 +113,8 @@ impl Category {
             Self::Walls => &WALL_COLUMNS,
             Self::Areas => &AREA_COLUMNS,
             Self::Circuits => &CIRCUIT_COLUMNS,
+            Self::StructuralColumns | Self::Framing => &MEMBER_COLUMNS,
+            Self::Rebar => &REBAR_COLUMNS,
         }
     }
 
@@ -115,6 +126,10 @@ impl Category {
             Self::Rooms => &["number", "name", "area", "perimeter"],
             Self::Walls => &["mark", "type", "length", "height"],
             Self::Areas => &["name", "scheme", "usage", "area"],
+            Self::StructuralColumns | Self::Framing => {
+                &["mark", "section", "storey", "length", "volume", "mass"]
+            }
+            Self::Rebar => &["mark", "host", "diameter", "bars", "length", "mass"],
             Self::Circuits => &[
                 "panel", "slot", "name", "load", "current", "breaker", "wire",
             ],
@@ -174,6 +189,13 @@ impl std::fmt::Debug for Column {
 /// The key of the column that counts the elements of a row.
 pub const COUNT: &str = "count";
 
+/// A cell of a circuit column: from the circuit, its totals and the name of its panel.
+type CircuitCell = fn(
+    &crate::circuit::Circuit,
+    &crate::circuit::Totals,
+    &dyn Fn(&crate::circuit::Circuit) -> String,
+) -> Cell;
+
 /// What a column reads: one element with its quantities.
 pub struct Source<'a> {
     snapshot: &'a Snapshot,
@@ -194,6 +216,38 @@ impl Source<'_> {
             .map(str::trim)
             .filter(|t| !t.is_empty())
             .map_or(Cell::Empty, |t| Cell::Text(t.to_owned()))
+    }
+
+    /// The name of the record the element's section or host field refers to.
+    fn named(&self, field: &str) -> Cell {
+        let at = match field {
+            "host" => types::rebar::HOST,
+            _ if self.is(crate::types::COLUMN) => types::column::SECTION,
+            _ => types::beam::SECTION,
+        };
+        match self.object.values.get(at) {
+            Some(Some(arc_doc::Value::Reference(id))) => crate::spatial::get(self.snapshot, *id)
+                .and_then(|o| types::text(&o.values, 0).map(str::to_owned))
+                .map_or(Cell::Empty, Cell::Text),
+            _ => Cell::Empty,
+        }
+    }
+
+    fn is(&self, key: &str) -> bool {
+        crate::spatial::type_of(self.snapshot, self.object.id).as_deref() == Some(key)
+    }
+
+    /// The mass in kilograms: the net volume at the material's density.
+    fn mass(&self) -> Cell {
+        let density = if self.is(crate::types::REBAR) {
+            Some(crate::rebar::DENSITY)
+        } else {
+            crate::structural::body(self.snapshot, self.object).map(|b| b.section.class.density())
+        };
+        match (density, self.quantities.as_ref().and_then(|q| q.net_volume)) {
+            (Some(d), Some(v)) => Cell::Number((d * v * 10.0).round() / 10.0),
+            _ => Cell::Empty,
+        }
     }
 
     fn type_name(&self) -> Cell {
@@ -238,14 +292,7 @@ impl Source<'_> {
             .map_or(Cell::Empty, Cell::Number)
     }
 
-    fn circuit(
-        &self,
-        pick: fn(
-            &crate::circuit::Circuit,
-            &crate::circuit::Totals,
-            &dyn Fn(&crate::circuit::Circuit) -> String,
-        ) -> Cell,
-    ) -> Cell {
+    fn circuit(&self, pick: CircuitCell) -> Cell {
         let panel = |c: &crate::circuit::Circuit| {
             c.panel
                 .and_then(|p| spatial::get(self.snapshot, p))
@@ -322,6 +369,45 @@ const INSERT_COLUMNS: [Column; 10] = [
         crate::insert::Insert::of(s.snapshot, s.object)
             .map_or(Cell::Empty, |i| Cell::Text(i.operation.name().to_owned()))
     }),
+];
+
+const MEMBER_COLUMNS: [Column; 7] = [
+    col("mark", Measure::Text, Edit::Field("name"), false, |s| {
+        s.text(0)
+    }),
+    col("section", Measure::Text, Edit::Read, false, |s| {
+        s.named("section")
+    }),
+    col("storey", Measure::Text, Edit::Read, false, |s| s.storey()),
+    col("length", Measure::Length, Edit::Read, true, |s| {
+        s.q(|q| q.length)
+    }),
+    col("volume", Measure::Volume, Edit::Read, true, |s| {
+        s.q(|q| q.net_volume)
+    }),
+    col("mass", Measure::Number, Edit::Read, true, |s| s.mass()),
+    COUNT_COLUMN,
+];
+
+const REBAR_COLUMNS: [Column; 7] = [
+    col("mark", Measure::Text, Edit::Field("name"), false, |s| {
+        s.text(0)
+    }),
+    col("host", Measure::Text, Edit::Read, false, |s| {
+        s.named("host")
+    }),
+    col("diameter", Measure::Length, Edit::Read, false, |s| {
+        s.q(|q| q.width)
+    }),
+    col("bars", Measure::Number, Edit::Read, true, |s| {
+        let n = u32::try_from(crate::rebar::bars(s.snapshot, s.object).len());
+        Cell::Number(f64::from(n.unwrap_or(0)))
+    }),
+    col("length", Measure::Length, Edit::Read, true, |s| {
+        s.q(|q| q.length)
+    }),
+    col("mass", Measure::Number, Edit::Read, true, |s| s.mass()),
+    COUNT_COLUMN,
 ];
 
 const WALL_COLUMNS: [Column; 10] = [
@@ -1187,16 +1273,29 @@ pub fn unit_of(units: &UnitSettings, measure: Measure) -> Option<&'static arc_ba
         .and_then(|f| arc_base::Unit::by_name(f.unit.name).ok())
 }
 
-/// `value`, in base units, as a number of the unit of its column.
+/// `value`, in base units, as written in a column of `measure`: in the project's unit with the
+/// decimals and rounding of the plans, without the unit; a plain number for a column without one.
 #[must_use]
-pub fn in_units(units: &UnitSettings, measure: Measure, value: f64) -> f64 {
-    unit_of(units, measure).map_or(value, |u| u.from_si(value))
+pub fn number_text(units: &UnitSettings, measure: Measure, value: f64, separator: char) -> String {
+    let kind = match measure {
+        Measure::Length => Some(UnitKind::Length),
+        Measure::Area => Some(UnitKind::Area),
+        Measure::Volume => Some(UnitKind::Volume),
+        _ => None,
+    };
+    kind.and_then(|k| units.format(k))
+        .and_then(|mut format| {
+            format.show_symbol = false;
+            let quantity = arc_base::Quantity::new(value, format.unit.dimension);
+            format.format(quantity, separator).ok()
+        })
+        .unwrap_or_else(|| plain(value).replace('.', &separator.to_string()))
 }
 
 /// The table as CSV (RFC 4180, `\r\n` line ends) behind a byte order mark: a header of the column
-/// keys with their units, one line per row, and the totals. Numbers are in the project's units
-/// with at most six decimals; a text that a spreadsheet would read as a formula is prefixed with
-/// `'`.
+/// keys with their units, one line per row, and the totals. Numbers are in the project's units,
+/// rounded as on the plans, with a decimal point; a text that a spreadsheet would read as a
+/// formula is prefixed with `'`.
 #[must_use]
 pub fn csv(table: &Table, units: &UnitSettings) -> String {
     fn field(out: &mut String, text: &str) {
@@ -1218,12 +1317,8 @@ pub fn csv(table: &Table, units: &UnitSettings) -> String {
         out.push_str("\r\n");
     }
     let number = |i: usize, v: f64| {
-        plain(
-            table
-                .columns
-                .get(i)
-                .map_or(v, |c| in_units(units, c.measure, v)),
-        )
+        let measure = table.columns.get(i).map_or(Measure::Number, |c| c.measure);
+        number_text(units, measure, v, '.')
     };
     let mut out = String::from('\u{feff}');
     line(

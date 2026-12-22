@@ -20,52 +20,71 @@ struct Message {
     message_id: &'static str,
 }
 
-/// The labels of the categories, in the order of [`Category::ALL`].
-const CATEGORY_LABELS: [Message; 12] = [
-    Message {
-        message_id: "ab-graphics-cat-wall",
-    },
-    Message {
-        message_id: "ab-graphics-cat-floor",
-    },
-    Message {
-        message_id: "ab-graphics-cat-roof",
-    },
-    Message {
-        message_id: "ab-graphics-cat-ceiling",
-    },
-    Message {
-        message_id: "ab-graphics-cat-door",
-    },
-    Message {
-        message_id: "ab-graphics-cat-window",
-    },
-    Message {
-        message_id: "ab-graphics-cat-stair",
-    },
-    Message {
-        message_id: "ab-graphics-cat-room",
-    },
-    Message {
-        message_id: "ab-graphics-cat-opening",
-    },
-    Message {
-        message_id: "ab-graphics-cat-railing",
-    },
-    Message {
-        message_id: "ab-graphics-cat-ramp",
-    },
-    Message {
-        message_id: "ab-graphics-cat-component",
-    },
-];
+/// The label of a category. The match is exhaustive, so a new category cannot go unnamed.
+const fn category_label_of(category: Category) -> Message {
+    match category {
+        Category::Wall => Message {
+            message_id: "ab-graphics-cat-wall",
+        },
+        Category::Floor => Message {
+            message_id: "ab-graphics-cat-floor",
+        },
+        Category::Roof => Message {
+            message_id: "ab-graphics-cat-roof",
+        },
+        Category::Ceiling => Message {
+            message_id: "ab-graphics-cat-ceiling",
+        },
+        Category::Door => Message {
+            message_id: "ab-graphics-cat-door",
+        },
+        Category::Window => Message {
+            message_id: "ab-graphics-cat-window",
+        },
+        Category::Stair => Message {
+            message_id: "ab-graphics-cat-stair",
+        },
+        Category::Room => Message {
+            message_id: "ab-graphics-cat-room",
+        },
+        Category::Opening => Message {
+            message_id: "ab-graphics-cat-opening",
+        },
+        Category::Railing => Message {
+            message_id: "ab-graphics-cat-railing",
+        },
+        Category::Ramp => Message {
+            message_id: "ab-graphics-cat-ramp",
+        },
+        Category::Component => Message {
+            message_id: "ab-graphics-cat-component",
+        },
+        Category::Duct => Message {
+            message_id: "ab-graphics-cat-duct",
+        },
+        Category::Pipe => Message {
+            message_id: "ab-graphics-cat-pipe",
+        },
+        Category::Electrical => Message {
+            message_id: "ab-graphics-cat-electrical",
+        },
+        Category::Column => Message {
+            message_id: "ab-graphics-cat-column",
+        },
+        Category::Framing => Message {
+            message_id: "ab-graphics-cat-framing",
+        },
+        Category::Foundation => Message {
+            message_id: "ab-graphics-cat-foundation",
+        },
+        Category::Rebar => Message {
+            message_id: "ab-graphics-cat-rebar",
+        },
+    }
+}
 
 fn category_label(category: Category) -> &'static str {
-    Category::ALL
-        .iter()
-        .zip(&CATEGORY_LABELS)
-        .find(|(c, _)| **c == category)
-        .map_or("", |(_, m)| m.message_id)
+    category_label_of(category).message_id
 }
 
 const NO_VIEW: Message = Message {
@@ -323,6 +342,7 @@ impl GraphicsPanel {
         snapshot: &Snapshot,
         view: &Object,
         actions: &mut Vec<Intent>,
+        separator: char,
     ) {
         let key = spatial::type_of(snapshot, view.id).unwrap_or_default();
         let shown = |category: Category| -> bool {
@@ -380,7 +400,11 @@ impl GraphicsPanel {
                             egui::DragValue::new(&mut weight)
                                 .range(0.0..=graphics::WEIGHT_RANGE.1)
                                 .speed(0.01)
-                                .update_while_editing(false),
+                                .update_while_editing(false)
+                                .custom_formatter(move |v, _| {
+                                    format!("{v:.2}").replace('.', &separator.to_string())
+                                })
+                                .custom_parser(|t| t.trim().replace(',', ".").parse().ok()),
                         );
                         if response.drag_stopped() || response.lost_focus() {
                             let weight = (weight >= graphics::WEIGHT_RANGE.0).then_some(weight);
@@ -652,10 +676,30 @@ impl Panel for GraphicsPanel {
                 ui.strong(heading);
                 Self::template(ui, localize, &snapshot, &view, &mut actions);
                 parts(ui, localize, &snapshot, &view, &selection, &mut actions);
-                Self::categories(ui, localize, &snapshot, &view, &mut actions);
+                let separator = archbuilder_model::units::decimal_separator(cx.language);
+                Self::categories(ui, localize, &snapshot, &view, &mut actions, separator);
                 ui.separator();
                 self.filters(ui, localize, &snapshot, &view, &mut actions);
             });
         cx.actions.extend(actions.into_iter().map(Action::Intent));
+    }
+}
+
+#[cfg(test)]
+mod category_tests {
+    use arc_ui::Localize;
+
+    use super::*;
+
+    #[test]
+    fn every_category_has_a_name_in_both_languages() {
+        for language in ["en-US", "tr-TR"] {
+            let localizer = crate::localizer(&[language.to_owned()]).ok();
+            for category in Category::ALL {
+                let id = category_label(category);
+                let name = localizer.as_ref().and_then(|l| l.message(id, &[]));
+                assert!(name.is_some_and(|n| !n.is_empty()), "{language} {id}");
+            }
+        }
     }
 }

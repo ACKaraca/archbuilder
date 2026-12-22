@@ -492,7 +492,7 @@ pub mod defaults {
     #[must_use]
     pub fn separation(language: &str, n: usize) -> String {
         if turkish(language) {
-            format!("Oda ayırıcı {n}")
+            format!("Mahal ayırıcı {n}")
         } else {
             format!("Room separator {n}")
         }
@@ -689,7 +689,7 @@ pub mod defaults {
     /// The name of a room in `language`: `Room`, `Oda`. Rooms are told apart by number.
     #[must_use]
     pub fn room(language: &str) -> &'static str {
-        if turkish(language) { "Oda" } else { "Room" }
+        if turkish(language) { "Mahal" } else { "Room" }
     }
 
     /// The name of the storey numbered `n` above the ground floor in `language`: `Floor 3`,

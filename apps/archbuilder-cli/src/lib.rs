@@ -99,7 +99,10 @@ where
     let mut args: Vec<OsString> = args.into_iter().collect();
     // The shared runner takes seed 0 when `--seed` is absent, which gives two new projects the
     // same identifiers; without a seed the CLI draws one from the operating system.
-    if args.first().and_then(|a| a.to_str()) == Some("run")
+    if args
+        .first()
+        .and_then(|a| a.to_str())
+        .is_some_and(|c| matches!(c, "run" | "play" | "batch" | "serve" | "mcp"))
         && !args.iter().any(|a| {
             a.to_str()
                 .is_some_and(|s| s == "--seed" || s.starts_with("--seed="))

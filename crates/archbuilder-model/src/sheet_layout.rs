@@ -161,11 +161,11 @@ pub fn grid(
         })
         .collect();
     let number = |i: usize, v: f64| {
-        let v = table
+        let measure = table
             .columns
             .get(i)
-            .map_or(v, |c| schedule::in_units(units, c.measure, v));
-        cell_text(&Cell::Number(v), separator)
+            .map_or(schedule::Measure::Number, |c| c.measure);
+        schedule::number_text(units, measure, v, separator)
     };
     let mut rows: Vec<Vec<String>> = table
         .rows
@@ -371,5 +371,9 @@ pub fn extent(snapshot: &Snapshot, item: &Item) -> [f64; 4] {
             [item.x, item.y - TITLE - ROW * rows, item.x + w, item.y]
         }
         ItemKind::ScaleBar => point,
+        ItemKind::SingleLine => {
+            let d = crate::circuit::diagram(snapshot);
+            [item.x, item.y - d.height, item.x + d.width, item.y]
+        }
     }
 }

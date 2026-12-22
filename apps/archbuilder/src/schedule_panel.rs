@@ -24,7 +24,25 @@ struct Message {
 const NONE: Message = Message {
     message_id: "ab-schedules-none",
 };
-const NEW: [(Category, Message); 6] = [
+const NEW: [(Category, Message); 9] = [
+    (
+        Category::StructuralColumns,
+        Message {
+            message_id: "ab-schedules-new-structural-columns",
+        },
+    ),
+    (
+        Category::Framing,
+        Message {
+            message_id: "ab-schedules-new-framing",
+        },
+    ),
+    (
+        Category::Rebar,
+        Message {
+            message_id: "ab-schedules-new-rebar",
+        },
+    ),
     (
         Category::Circuits,
         Message {
@@ -72,7 +90,7 @@ const LEFT_COLUMN: f32 = 330.0;
 const TOTAL: Message = Message {
     message_id: "ab-schedules-total",
 };
-const COLUMNS: [(&str, Message); 35] = [
+const COLUMNS: [(&str, Message); 40] = [
     (
         "panel",
         Message {
@@ -173,6 +191,36 @@ const COLUMNS: [(&str, Message); 35] = [
         "area",
         Message {
             message_id: "ab-schedule-col-area",
+        },
+    ),
+    (
+        "section",
+        Message {
+            message_id: "ab-schedule-col-section",
+        },
+    ),
+    (
+        "mass",
+        Message {
+            message_id: "ab-schedule-col-mass",
+        },
+    ),
+    (
+        "host",
+        Message {
+            message_id: "ab-schedule-col-host",
+        },
+    ),
+    (
+        "diameter",
+        Message {
+            message_id: "ab-schedule-col-diameter",
+        },
+    ),
+    (
+        "bars",
+        Message {
+            message_id: "ab-schedule-col-bars",
         },
     ),
     (
@@ -455,16 +503,21 @@ impl SchedulePanel {
                 .into_iter()
                 .find(|s| s.id == id)
                 .and_then(|s| sched::table(snapshot, &s).ok())
-                .map(|table| Shown {
-                    units: archbuilder_model::spatial::unit_settings(snapshot),
+                .map(|table| (archbuilder_model::spatial::unit_settings(snapshot), table))
+                .map(|(units, table)| Shown {
+                    units,
                     headers: table
                         .columns
                         .iter()
                         .map(|c| {
-                            COLUMNS
-                                .iter()
-                                .find(|(k, _)| *k == c.key)
-                                .map_or_else(|| c.key.clone(), |(_, m)| say(localize, m.message_id))
+                            let name = COLUMNS.iter().find(|(k, _)| *k == c.key).map_or_else(
+                                || c.key.clone(),
+                                |(_, m)| say(localize, m.message_id),
+                            );
+                            match sched::unit_of(&units, c.measure) {
+                                Some(u) => format!("{name} ({})", u.symbol),
+                                None => name,
+                            }
                         })
                         .collect(),
                     table,

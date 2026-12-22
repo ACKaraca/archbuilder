@@ -112,7 +112,8 @@ fn placed(
     snapshot: &Snapshot,
     id: ObjectId,
 ) -> Option<([f64; 3], std::collections::BTreeMap<String, f64>)> {
-    let object = spatial::get(snapshot, id)?;
+    let object =
+        spatial::get(snapshot, id).filter(|_| !crate::phase::is_demolished(snapshot, id))?;
     let component = Component::of(&object)?;
     let (connectors, numbers) = loaded::connectors(snapshot, &component);
     let level = component
@@ -203,4 +204,90 @@ pub fn phase(slot: u32, poles: u32) -> &'static str {
         1 => "L2",
         _ => "L3",
     }
+}
+
+/// The width of one circuit and the height of one panel of a single-line diagram, in millimeters.
+const FEEDER: f64 = 30.0;
+const BOARD: f64 = 60.0;
+
+/// The single-line diagram of every panel with circuits, in millimeters from its top left corner
+/// with y up, so everything lies at y 0 or below.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct Diagram {
+    /// Straight lines.
+    pub lines: Vec<[[f64; 2]; 2]>,
+    /// Texts by their left middle point.
+    pub texts: Vec<([f64; 2], String)>,
+    /// The width taken.
+    pub width: f64,
+    /// The height taken.
+    pub height: f64,
+}
+
+/// The diagram: per panel a busbar fed from the left, per circuit in slot order a breaker, the
+/// conductor and its load.
+#[must_use]
+pub fn diagram(snapshot: &Snapshot) -> Diagram {
+    let mut panels: Vec<(ObjectId, Vec<Circuit>)> = Vec::new();
+    for c in all(snapshot) {
+        let Some(panel) = c.panel else {
+            continue;
+        };
+        match panels.last_mut() {
+            Some((id, list)) if *id == panel => list.push(c),
+            _ => panels.push((panel, vec![c])),
+        }
+    }
+    let mut out = Diagram::default();
+    let mut top = 0.0;
+    for (panel, circuits) in panels {
+        let name = spatial::get(snapshot, panel)
+            .and_then(|o| Component::of(&o))
+            .map(|p| p.name)
+            .unwrap_or_default();
+        let totals: Vec<Totals> = circuits.iter().map(|c| totals(snapshot, c)).collect();
+        let sum: f64 = totals.iter().map(|t| t.va).sum();
+        out.texts
+            .push(([0.0, top - 4.0], format!("{name}  {sum:.0} VA")));
+        let bus = top - 12.0;
+        let mut x = 15.0;
+        let end = x + FEEDER
+            * f64::from(u32::try_from(circuits.len().saturating_sub(1)).unwrap_or(u32::MAX));
+        out.lines.push([[0.0, bus], [end + 5.0, bus]]);
+        for (c, t) in circuits.iter().zip(&totals) {
+            // The conductor, broken by the breaker: a gap with a slanted blade.
+            out.lines.push([[x, bus], [x, bus - 6.0]]);
+            out.lines.push([[x - 3.0, bus - 7.0], [x, bus - 12.0]]);
+            out.lines.push([[x, bus - 12.0], [x, bus - 20.0]]);
+            // The load.
+            let corners = [
+                [x - 3.0, bus - 20.0],
+                [x + 3.0, bus - 20.0],
+                [x + 3.0, bus - 26.0],
+                [x - 3.0, bus - 26.0],
+            ];
+            for k in 0..4 {
+                if let (Some(&a), Some(&b)) = (corners.get(k), corners.get((k + 1) % 4)) {
+                    out.lines.push([a, b]);
+                }
+            }
+            for (k, text) in [
+                c.name.clone(),
+                format!("{} A  {}", c.breaker, phase(c.slot, t.poles)),
+                format!("{} mm2", c.wire),
+                format!("{:.0} VA", t.va),
+            ]
+            .into_iter()
+            .enumerate()
+            {
+                let row = f64::from(u32::try_from(k).unwrap_or(0));
+                out.texts.push(([x - 3.0, bus - 30.0 - row * 4.0], text));
+            }
+            x += FEEDER;
+        }
+        out.width = out.width.max(end + FEEDER);
+        top -= BOARD;
+    }
+    out.height = -top;
+    out
 }
