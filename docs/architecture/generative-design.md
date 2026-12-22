@@ -132,7 +132,8 @@ are asked for, a wide dwelling makes two or more.
 
 When the usual plans do not fit the plot, compact ones are tried: point blocks with one or two
 dwellings on a floor, narrow houses with the stair in the middle, and small office blocks with a
-stair at an end or at both (`plot`, `point`, `terrace`). What the brief leaves open is chosen so that
+stair at an end or at both (`plot`, `point`, `terrace`). In a building below 400 m² with
+two storeys the stair is open to the corridor, and a small clinic has its patients wait at the entrance. What the brief leaves open is chosen so that
 the building fits. A side at a border has no distance, no opening and no eaves. The assistant's
 `design_building` refuses what cannot fit and gives the ground that is left, the largest building
 found there and up to three changes to the brief, each of them tried and with the size it gives.

@@ -330,3 +330,28 @@ fn shallow_plots_get_shallow_houses() {
     let plan = plan_with(&asked, &rules).unwrap();
     assert!(plot::suits(&asked, &plan), "{:?}", plan.findings);
 }
+
+#[test]
+fn a_small_clinic_stands_on_a_small_plot() {
+    for rules in ["tr", "default"] {
+        for more in [json!({"gross_area": 250}), json!({}), json!({"storeys": 2})] {
+            let mut value = json!({
+                "building_type": "clinic", "rules": rules, "site": {"width": 18, "depth": 20},
+            });
+            value
+                .as_object_mut()
+                .unwrap()
+                .extend(more.as_object().unwrap().clone());
+            let asked = brief(value.clone());
+            let plan = plan_with(&asked, &Rules::named(rules).unwrap()).unwrap();
+            assert_eq!(faults(&asked, &plan), [""; 0], "{value}");
+            assert_eq!(plan.buildings[0].storeys.len(), 2, "{value}");
+            let of = |use_: Use| {
+                let cells = plan.buildings[0].storeys.iter().flat_map(|s| &s.cells);
+                cells.filter(|c| c.use_ == use_).count()
+            };
+            assert!(of(Use::Consulting) >= 3 && of(Use::Waiting) == 1, "{value}");
+            assert_eq!(of(Use::Elevator), 2, "{value}");
+        }
+    }
+}
