@@ -798,7 +798,7 @@ fn a_storey_is_copied_on_top_raised_and_removed() {
 
 #[test]
 fn columns_have_marks_of_their_storey_that_are_no_sheet_numbers() {
-    let m = Model::of(Model::generated("İki katlı, 4 daireli apartman"));
+    let m = Model::of(Model::generated("İki katlı ofis binası"));
     let find = |kind: &str, field: &str, mark: &str| {
         let search = json!({
             "kind": kind,

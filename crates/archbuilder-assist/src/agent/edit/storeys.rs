@@ -7,7 +7,7 @@ use arc_base::ObjectId;
 use arc_doc::Object;
 use archbuilder_model::elevator::Elevator;
 use archbuilder_model::wall::Wall;
-use archbuilder_model::{railing, room, spatial, stair, types};
+use archbuilder_model::{railing, room, spatial, stair, structural, types};
 use schemars::JsonSchema;
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
@@ -788,20 +788,34 @@ impl Toolbox<'_> {
             }
         }
         for kind in [types::COLUMN, types::BEAM] {
-            let copies: Vec<(ObjectId, String)> = spatial::children(&snapshot, kind, new)
-                .iter()
-                .filter_map(|o| Some((o.id, types::text(&o.values, 0)?.to_owned())))
-                .collect();
+            let named = |storey| -> Vec<(ObjectId, Vec<P>, String)> {
+                let objects = spatial::children(&snapshot, kind, storey);
+                let named = objects.iter().filter_map(|o| {
+                    let name = types::text(&o.values, 0)?.to_owned();
+                    Some((o.id, structural::anchors(kind, &o.values), name))
+                });
+                named.collect()
+            };
+            let marks = named(source);
             // The first of them has the number of the storey; a storey may have more than 99.
-            let Some(old) = copies.iter().filter_map(|(_, n)| hundreds(n)).min() else {
+            let Some(old) = marks.iter().filter_map(|(.., n)| hundreds(n)).min() else {
                 continue;
             };
             let old = old.to_string();
-            for (id, name) in &copies {
-                let digits = name.find(|c: char| c.is_ascii_digit()).unwrap_or(0);
-                let (head, digits) = name.split_at(digits);
-                if let Some(rest) = digits.strip_prefix(&old).filter(|r| r.len() >= 2) {
-                    self.set(&[*id], "name", json!(format!("{head}{start}{rest}")))?;
+            for (id, at, _) in named(new) {
+                let same =
+                    |b: &[P]| at.len() == b.len() && at.iter().zip(b).all(|(a, b)| close(*a, *b));
+                let mark = marks
+                    .iter()
+                    .find(|(_, b, _)| same(b))
+                    .and_then(|(.., name)| {
+                        let (head, digits) =
+                            name.split_at(name.find(|c: char| c.is_ascii_digit())?);
+                        let rest = digits.strip_prefix(&old).filter(|r| r.len() >= 2)?;
+                        Some(format!("{head}{start}{rest}"))
+                    });
+                if let Some(mark) = mark {
+                    self.set(&[id], "name", json!(mark))?;
                 }
             }
         }
