@@ -392,7 +392,7 @@ source = "preliminary estimate, to be checked by an engineer"
 verified = false
 
 [values."structure.span_max"]
-value = 7.5
+value = 8.0
 unit = "m"
 source = "preliminary estimate, to be checked by an engineer"
 verified = false

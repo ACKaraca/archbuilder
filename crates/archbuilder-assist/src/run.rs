@@ -268,6 +268,7 @@ impl<'a> Runner<'a> {
             cancel: self.options.cancel.clone(),
             expected_revision: self.options.expected_revision.filter(|_| index == 0),
             initial: step.initial,
+            selection: step.selection.clone(),
             ..Invocation::new(step.command.clone(), params)
         };
         match (self.invoke)(invocation) {
