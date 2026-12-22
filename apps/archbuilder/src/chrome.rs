@@ -219,6 +219,28 @@ fn services_tab() -> CommandTab {
                     ),
                     icon_button(
                         Message {
+                            message_id: "ab-tool-loads",
+                        },
+                        Some(Message {
+                            message_id: "ab-tool-loads-hint",
+                        }),
+                        archbuilder_commands::loads::SPACE_LOADS,
+                        "system",
+                        ButtonSize::Large,
+                    ),
+                    icon_button(
+                        Message {
+                            message_id: "ab-tool-run-openings",
+                        },
+                        Some(Message {
+                            message_id: "ab-tool-run-openings-hint",
+                        }),
+                        archbuilder_commands::run::RUN_OPENINGS,
+                        "system",
+                        ButtonSize::Large,
+                    ),
+                    icon_button(
+                        Message {
                             message_id: "ab-tool-system-check",
                         },
                         Some(Message {
@@ -828,6 +850,28 @@ pub fn command_tabs() -> Vec<CommandTab> {
                             }),
                             archbuilder_commands::structural::BRACE_CREATE,
                             "brace",
+                            ButtonSize::Small,
+                        ),
+                        icon_button(
+                            Message {
+                                message_id: "ab-tool-beam-system",
+                            },
+                            Some(Message {
+                                message_id: "ab-tool-beam-system-hint",
+                            }),
+                            archbuilder_commands::framing::BEAM_SYSTEM_CREATE,
+                            "beam-system",
+                            ButtonSize::Small,
+                        ),
+                        icon_button(
+                            Message {
+                                message_id: "ab-tool-truss",
+                            },
+                            Some(Message {
+                                message_id: "ab-tool-truss-hint",
+                            }),
+                            archbuilder_commands::framing::TRUSS_CREATE,
+                            "truss",
                             ButtonSize::Small,
                         ),
                     ],
@@ -1959,6 +2003,40 @@ pub fn command_tabs() -> Vec<CommandTab> {
                 ),
                 group(
                     Message {
+                        message_id: "ab-group-coordination",
+                    },
+                    vec![
+                        icon_button(
+                            Message {
+                                message_id: "ab-tool-clash",
+                            },
+                            None,
+                            archbuilder_io::issue::ISSUE_FROM_CLASHES,
+                            "clash",
+                            ButtonSize::Large,
+                        ),
+                        icon_button(
+                            Message {
+                                message_id: "ab-tool-export-bcf",
+                            },
+                            None,
+                            archbuilder_io::issue::EXPORT_BCF,
+                            "export-ifc",
+                            ButtonSize::Large,
+                        ),
+                        icon_button(
+                            Message {
+                                message_id: "ab-tool-import-bcf",
+                            },
+                            None,
+                            archbuilder_io::issue::IMPORT_BCF,
+                            "import-ifc",
+                            ButtonSize::Large,
+                        ),
+                    ],
+                ),
+                group(
+                    Message {
                         message_id: "ab-group-publish",
                     },
                     vec![icon_button(
@@ -2341,6 +2419,9 @@ pub fn icons() -> Vec<(String, String)> {
         };
     }
     icons![
+        "clash",
+        "beam-system",
+        "truss",
         "link",
         "footing",
         "footing-strip",

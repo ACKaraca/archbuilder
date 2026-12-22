@@ -98,3 +98,38 @@ fn a_diffuser_reaches_the_air_handling_unit_through_branch_and_main() {
     assert_eq!(count("IFCDUCTFITTING"), network.fittings.len());
     assert_eq!(count("IFCDISTRIBUTIONSYSTEM"), 1);
 }
+
+#[test]
+fn rooms_of_one_zone_are_an_ifc_zone() {
+    let document = Document::open(
+        Snapshot::empty(Arc::new(archbuilder_commands::types().unwrap())),
+        Arc::new(Evaluators::new()),
+        DocumentConfig {
+            workers: 0,
+            ..DocumentConfig::default()
+        },
+    )
+    .unwrap();
+    archbuilder_commands::install(&document);
+    let registry = archbuilder_commands::registry().unwrap();
+    let r = |c: &str, p: Json| run(&document, &registry, c, p);
+    r("archbuilder.project.new", json!({}));
+    let c = [[0.0, 0.0], [5.0, 0.0], [5.0, 4.0], [0.0, 4.0]];
+    for k in 0..4 {
+        r(
+            "archbuilder.wall.create",
+            json!({"start": c[k], "end": c[(k + 1) % 4]}),
+        );
+    }
+    r("archbuilder.room.place", json!({"points": [[2.5, 2.0]]}));
+    let loads = r("archbuilder.space.loads", json!({}));
+    let room = loads["rooms"][0]["room"].clone();
+    r(
+        "archbuilder.space.set",
+        json!({"rooms": [room], "zone": "North"}),
+    );
+    let out = export_ifc(&document.snapshot(), &ExportOptions::default()).unwrap();
+    assert!(out.valid, "{:#?}", out.report.items);
+    let text = String::from_utf8_lossy(&out.bytes);
+    assert_eq!(text.matches("=IFCZONE(").count(), 1);
+}

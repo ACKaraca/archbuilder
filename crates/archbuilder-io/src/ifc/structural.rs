@@ -10,9 +10,10 @@ use arc_io_ifc::write::{
     QuantitySet, QuantityValue, derived_id, role,
 };
 use archbuilder_model::foundation::{Foundation, FoundationKind};
+use archbuilder_model::framing::{self, Role};
 use archbuilder_model::profile::{Section, Shape};
 use archbuilder_model::structural::{self, Beam, BeamUsage};
-use archbuilder_model::types::{COLUMN, FOUNDATION};
+use archbuilder_model::types::{BEAM_SYSTEM, COLUMN, FOUNDATION, TRUSS};
 
 use super::{Mapper, WORLD, brep, name_of, profile, psets};
 use crate::error::reasons;
@@ -22,6 +23,8 @@ const SECTION_TYPE: u32 = role::CALLER_FIRST + 16;
 
 /// The role of a pile of a cap in [`derived_id`].
 const PILE: u32 = role::CALLER_FIRST + 17;
+/// The role of a member of a beam system or truss in [`derived_id`].
+const PIECE: u32 = role::CALLER_FIRST + 18;
 const FOOTING_SET: &str = "Qto_FootingBaseQuantities";
 
 /// The section as a profile of the exchange format.
@@ -67,7 +70,9 @@ impl Mapper<'_> {
                 if self.cancel.is_cancelled() {
                     return;
                 }
-                if key == FOUNDATION {
+                if key == BEAM_SYSTEM || key == TRUSS {
+                    self.framing(&object, storey, level);
+                } else if key == FOUNDATION {
                     self.footing(&object, storey, level);
                 } else {
                     self.member(key, &object, storey, level);
@@ -134,6 +139,100 @@ impl Mapper<'_> {
         }
     }
 
+    /// The members of a beam system as joists; a truss as an `IfcElementAssembly` of its chords
+    /// and web members.
+    fn framing(&mut self, object: &Object, storey: ObjectId, level: f64) {
+        let pieces = framing::pieces(self.snapshot, object);
+        if pieces.is_empty() {
+            return self.lose(reasons::NOT_EXPORTED, "IFCBEAM", object);
+        }
+        let id = object.id.as_u128();
+        let truss = pieces.iter().any(|p| p.role != Role::Joist);
+        if truss {
+            let mut element = Element::new(
+                id,
+                ElementKind::ElementAssembly,
+                &name_of(object),
+                storey.as_u128(),
+            );
+            element.predefined_type = Some("TRUSS".to_owned());
+            self.elements.push(element);
+        }
+        for (k, piece) in pieces.iter().enumerate() {
+            let Some(body) = framing::piece_body(self.snapshot, piece) else {
+                return self.lose(reasons::BODY_NOT_EXPORTED, "IFCMEMBER", object);
+            };
+            let (kind, predefined, set) = match piece.role {
+                Role::Joist => (ElementKind::Beam, "JOIST", "Qto_BeamBaseQuantities"),
+                Role::Chord => (ElementKind::Member, "CHORD", "Qto_MemberBaseQuantities"),
+                Role::Web => (ElementKind::Member, "MEMBER", "Qto_MemberBaseQuantities"),
+            };
+            let index = u32::try_from(k).unwrap_or(0);
+            let mut element = Element::new(
+                derived_id(id, PIECE, index),
+                kind,
+                &format!("{} {}", name_of(object), k + 1),
+                storey.as_u128(),
+            );
+            element.predefined_type = Some(predefined.to_owned());
+            element.host = truss.then_some(id);
+            self.prismatic(element, piece.section, &body, set, level);
+        }
+    }
+
+    /// Writes a straight member: its section's type, its extrusion and its base quantities.
+    fn prismatic(
+        &mut self,
+        mut element: Element,
+        section_id: ObjectId,
+        body: &structural::Body,
+        quantities: &str,
+        level: f64,
+    ) {
+        let section = &body.section;
+        let material = if section.material.is_empty() {
+            section.class.name()
+        } else {
+            &section.material
+        };
+        let kind = element.kind;
+        let index = match kind {
+            ElementKind::Column => 0,
+            ElementKind::Member => 1,
+            _ => 2,
+        };
+        let type_id = derived_id(section_id.as_u128(), SECTION_TYPE, index);
+        if !self.types.iter().any(|t| t.id == type_id) {
+            let mut element_type = ElementType::new(type_id, kind, &section.name);
+            element_type.predefined_type = element.predefined_type.clone();
+            element_type.profile = Some(Profile::new(&section.name, material, shape(section)));
+            self.types.push(element_type);
+        }
+        element.element_type = Some(type_id);
+        let (from, to, u) = body.frame;
+        let axis = to - from;
+        element.placement = Placement::new(Point3::new(from.x, from.y, from.z - level), axis, u);
+        let mut loops = section.loops().into_iter();
+        let outer = loops.next().unwrap_or_default();
+        element.body = Some(Body::Extrusion {
+            outer: profile(&outer, true),
+            holes: loops.map(|h| profile(&h, false)).collect(),
+            direction: Vector3::z(),
+            depth: axis.norm(),
+        });
+        element.quantity_sets.push(QuantitySet::new(
+            quantities,
+            vec![
+                Quantity::new("Length", QuantityValue::Length(body.length)),
+                Quantity::new("CrossSectionArea", QuantityValue::Area(body.area)),
+                Quantity::new("NetVolume", QuantityValue::Volume(body.volume)),
+                Quantity::new("NetWeight", QuantityValue::Weight(body.mass())),
+            ],
+        ));
+        self.elements.push(element);
+        self.exported += 1;
+    }
+
     fn member(&mut self, key: &str, object: &Object, storey: ObjectId, level: f64) {
         let usage = Beam::from_values(&object.values).map(|b| b.usage);
         let (kind, predefined, set, quantities) = match (key, usage) {
@@ -167,28 +266,10 @@ impl Mapper<'_> {
         let Some(body) = structural::body(self.snapshot, object) else {
             return self.lose(reasons::NOT_EXPORTED, "IFCBEAM", object);
         };
-        let section = &body.section;
-        let material = if section.material.is_empty() {
-            section.class.name()
-        } else {
-            &section.material
-        };
-        let index = match kind {
-            ElementKind::Column => 0,
-            ElementKind::Member => 1,
-            _ => 2,
-        };
         let section_id = Beam::from_values(&object.values)
             .map(|b| b.section)
             .or_else(|| structural::Column::from_values(&object.values).map(|c| c.section))
             .unwrap_or(object.id);
-        let type_id = derived_id(section_id.as_u128(), SECTION_TYPE, index);
-        if !self.types.iter().any(|t| t.id == type_id) {
-            let mut element_type = ElementType::new(type_id, kind, &section.name);
-            element_type.predefined_type = Some(predefined.to_owned());
-            element_type.profile = Some(Profile::new(&section.name, material, shape(section)));
-            self.types.push(element_type);
-        }
         let mut element = Element::new(
             object.id.as_u128(),
             kind,
@@ -196,29 +277,7 @@ impl Mapper<'_> {
             storey.as_u128(),
         );
         element.predefined_type = Some(predefined.to_owned());
-        element.element_type = Some(type_id);
-        let (from, to, u) = body.frame;
-        let axis = to - from;
-        element.placement = Placement::new(Point3::new(from.x, from.y, from.z - level), axis, u);
-        let mut loops = section.loops().into_iter();
-        let outer = loops.next().unwrap_or_default();
-        element.body = Some(Body::Extrusion {
-            outer: profile(&outer, true),
-            holes: loops.map(|h| profile(&h, false)).collect(),
-            direction: Vector3::z(),
-            depth: axis.norm(),
-        });
         psets::attach(&mut element, set, vec![psets::flag("LoadBearing", true)]);
-        element.quantity_sets.push(QuantitySet::new(
-            quantities,
-            vec![
-                Quantity::new("Length", QuantityValue::Length(body.length)),
-                Quantity::new("CrossSectionArea", QuantityValue::Area(body.area)),
-                Quantity::new("NetVolume", QuantityValue::Volume(body.volume)),
-                Quantity::new("NetWeight", QuantityValue::Weight(body.mass())),
-            ],
-        ));
-        self.elements.push(element);
-        self.exported += 1;
+        self.prismatic(element, section_id, &body, quantities, level);
     }
 }

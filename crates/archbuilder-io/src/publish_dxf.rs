@@ -46,7 +46,7 @@ use crate::time::iso8601;
 /// The layer of an element category and its color (an index of the format's color table): the
 /// default layer mapping. A source that is no row of the table is on [`OTHER_LAYER`]; the sheet's
 /// border, title block and viewport titles (the `sheet` and `sheet_viewport` rows) share one layer.
-pub const LAYER_TABLE: [(&str, &str, i16); 14] = [
+pub const LAYER_TABLE: [(&str, &str, i16); 16] = [
     (WALL, "A-WALL", 7),
     (DOOR, "A-DOOR", 3),
     (WINDOW, "A-WINDOW", 4),
@@ -57,6 +57,8 @@ pub const LAYER_TABLE: [(&str, &str, i16); 14] = [
     (types::COLUMN, "S-COLS", 1),
     (types::BEAM, "S-BEAM", 3),
     (types::FOUNDATION, "S-FNDN", 4),
+    (types::BEAM_SYSTEM, "S-BEAM", 3),
+    (types::TRUSS, "S-BEAM", 3),
     (GRID, "A-GRID", 5),
     (types::ANNOTATION, "A-ANNO", 1),
     (types::SHEET, "A-TITLE", 7),

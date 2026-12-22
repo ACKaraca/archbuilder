@@ -43,6 +43,11 @@ pub const BEAM: &str = "archbuilder.beam";
 /// A foundation: a footing, a strip, a raft, a pile cap or a pile.
 pub const FOUNDATION: &str = "archbuilder.foundation";
 
+/// Parallel beams filling a boundary.
+pub const BEAM_SYSTEM: &str = "archbuilder.beam_system";
+/// A truss between two points.
+pub const TRUSS: &str = "archbuilder.truss";
+
 /// The type key of the plan view of a storey.
 pub const PLAN_VIEW: &str = "archbuilder.plan_view";
 
@@ -73,6 +78,28 @@ pub const PUBLICATION: &str = "archbuilder.publication";
 
 /// The type key of a phase of work (see [`crate::phase`]), owned by the project.
 pub const PHASE: &str = "archbuilder.phase";
+/// The type key of a coordination issue, owned by the project.
+pub const ISSUE: &str = "archbuilder.issue";
+
+/// Field positions of [`ISSUE`].
+pub mod issue {
+    /// The title.
+    pub const NAME: usize = 0;
+    /// The note.
+    pub const NOTE: usize = 1;
+    /// `open` or `closed`.
+    pub const STATUS: usize = 2;
+    /// The element ids, separated by spaces.
+    pub const ELEMENTS: usize = 3;
+    /// The place.
+    pub const X: usize = 4;
+    /// The place.
+    pub const Y: usize = 5;
+    /// The place.
+    pub const Z: usize = 6;
+    /// The topic identifier of the BCF file it came from.
+    pub const GUID: usize = 7;
+}
 
 /// Field positions of [`PHASE`].
 pub mod phase {
@@ -221,6 +248,8 @@ pub const FOREIGN_ELEMENT: &str = "archbuilder.foreign_element";
 pub const RUN: &str = "archbuilder.run";
 /// The type key of a run type: the material and roughness of runs; owned by the project.
 pub const RUN_TYPE: &str = "archbuilder.run_type";
+/// The type key of the use data of a room; owned by the project.
+pub const SPACE: &str = "archbuilder.space";
 /// The type key of an electrical circuit; owned by the project.
 pub const CIRCUIT: &str = "archbuilder.circuit";
 /// The type key of a building services system; owned by the project.
@@ -238,7 +267,9 @@ pub const TYPE_KEYS: [&str; 6] = [
 
 /// The building elements: what is selected, copied, hidden, moved and deleted as an object of a
 /// storey (doors and windows through their wall). One list, so a new kind is added once.
-pub const ELEMENTS: [&str; 34] = [
+pub const ELEMENTS: [&str; 36] = [
+    BEAM_SYSTEM,
+    TRUSS,
     LINK,
     FOUNDATION,
     COLUMN,
@@ -277,7 +308,9 @@ pub const ELEMENTS: [&str; 34] = [
 
 /// The physical elements: the elements that carry project parameter values in their
 /// `parameters` field (every element but grids and reference planes).
-pub const PARAMETER_HOSTS: [&str; 28] = [
+pub const PARAMETER_HOSTS: [&str; 30] = [
+    BEAM_SYSTEM,
+    TRUSS,
     LINK,
     FOUNDATION,
     COLUMN,
@@ -318,7 +351,9 @@ pub fn is_datum(key: &str) -> bool {
 }
 
 /// The elements a storey owns directly.
-pub const STOREY_ELEMENTS: [&str; 19] = [
+pub const STOREY_ELEMENTS: [&str; 21] = [
+    BEAM_SYSTEM,
+    TRUSS,
     FOUNDATION,
     COLUMN,
     BEAM,
@@ -356,7 +391,11 @@ pub fn is_storey_element(key: &str) -> bool {
 }
 
 /// Every type key of the model, from the root down.
-pub const KEYS: [&str; 72] = [
+pub const KEYS: [&str; 76] = [
+    ISSUE,
+    SPACE,
+    BEAM_SYSTEM,
+    TRUSS,
     LINK,
     CIRCUIT,
     FOUNDATION,
@@ -1260,6 +1299,56 @@ pub mod foundation {
     pub const PILE_LENGTH: usize = 16;
     /// The field `pinned`.
     pub const PINNED: usize = 17;
+}
+
+/// Field positions of `archbuilder.beam_system`.
+pub mod beam_system {
+    /// The field `name`.
+    pub const NAME: usize = 0;
+    /// The field `boundary`.
+    pub const BOUNDARY: usize = 1;
+    /// The field `direction`.
+    pub const DIRECTION: usize = 2;
+    /// The field `rule`.
+    pub const RULE: usize = 3;
+    /// The field `spacing`.
+    pub const SPACING: usize = 4;
+    /// The field `count`.
+    pub const COUNT: usize = 5;
+    /// The field `z`.
+    pub const Z: usize = 6;
+    /// The field `section`.
+    pub const SECTION: usize = 7;
+    /// The field `pinned`.
+    pub const PINNED: usize = 8;
+}
+
+/// Field positions of `archbuilder.truss`.
+pub mod truss {
+    /// The field `name`.
+    pub const NAME: usize = 0;
+    /// The field `start_x`.
+    pub const START_X: usize = 1;
+    /// The field `start_y`.
+    pub const START_Y: usize = 2;
+    /// The field `end_x`.
+    pub const END_X: usize = 3;
+    /// The field `end_y`.
+    pub const END_Y: usize = 4;
+    /// The field `z`.
+    pub const Z: usize = 5;
+    /// The field `height`.
+    pub const HEIGHT: usize = 6;
+    /// The field `panels`.
+    pub const PANELS: usize = 7;
+    /// The field `kind`.
+    pub const KIND: usize = 8;
+    /// The field `section`.
+    pub const SECTION: usize = 9;
+    /// The field `web_section`.
+    pub const WEB_SECTION: usize = 10;
+    /// The field `pinned`.
+    pub const PINNED: usize = 11;
 }
 
 /// Field positions of `archbuilder.sheet`.
@@ -2320,6 +2409,8 @@ pub fn register(registry: &mut TypeRegistry) -> Result<()> {
         (COLUMN, crate::structural::column_fields()),
         (BEAM, crate::structural::beam_fields()),
         (FOUNDATION, crate::foundation::fields()),
+        (BEAM_SYSTEM, crate::framing::beam_system_fields()),
+        (TRUSS, crate::framing::truss_fields()),
         (FOREIGN_ELEMENT, foreign_element_fields()),
         (PLAN_VIEW, plan_view_fields()),
         (VIEW_FILTER, view_filter_fields()),
@@ -2334,8 +2425,10 @@ pub fn register(registry: &mut TypeRegistry) -> Result<()> {
         (RUN_TYPE, run_type_fields()),
         (SYSTEM, system_fields()),
         (CIRCUIT, circuit_fields()),
+        (SPACE, space_fields()),
         (SELECTION_SET, selection_set_fields()),
         (PHASE, phase_fields()),
+        (ISSUE, issue_fields()),
         (SCHEDULE, crate::schedule::fields()),
         (VARIABLE, crate::variable::fields()),
         (MATERIAL, crate::material::fields()),
@@ -3768,6 +3861,20 @@ fn phase_ref(name: &str, fields: &[FieldDecl]) -> FieldDecl {
         .since_minor(minor)
 }
 
+fn issue_fields() -> Vec<FieldDecl> {
+    let at = |name| length_field(name, Some(real(COORDINATE_RANGE))).optional();
+    vec![
+        name_field("identity"),
+        text_field("note", 16_384),
+        text_field("status", 8),
+        text_field("elements", 4096),
+        at("x"),
+        at("y"),
+        at("z"),
+        text_field("guid", 64),
+    ]
+}
+
 fn phase_fields() -> Vec<FieldDecl> {
     vec![
         name_field("identity"),
@@ -4307,6 +4414,62 @@ fn run_type_fields() -> Vec<FieldDecl> {
     ]
 }
 
+fn space_fields() -> Vec<FieldDecl> {
+    let mut room = reference_to(ROOM);
+    room.rule.on_delete = OnDelete::Clear;
+    room.rule.cardinality = Cardinality::Optional;
+    let number = |name: &str, range: (f64, f64), default: f64| {
+        FieldDecl::new(name, ValueType::F64)
+            .with_default(Value::F64(default))
+            .with_bound(real(range))
+            .in_aspect("data")
+    };
+    vec![
+        FieldDecl::new("room", ValueType::Reference(room))
+            .optional()
+            .in_aspect("identity"),
+        FieldDecl::new("zone", ValueType::String)
+            .optional()
+            .in_aspect("data"),
+        FieldDecl::new("people", ValueType::I64)
+            .optional()
+            .in_aspect("data"),
+        number("lighting", space::GAIN_RANGE, 8.0),
+        number("equipment", space::GAIN_RANGE, 10.0),
+        number("heating", space::TEMPERATURE_RANGE, 20.0),
+        number("cooling", space::TEMPERATURE_RANGE, 26.0),
+        number("air_changes", space::AIR_CHANGE_RANGE, 0.5),
+    ]
+}
+
+/// The field positions and ranges of a space record.
+pub mod space {
+    /// The room.
+    pub const ROOM: usize = 0;
+    /// The zone.
+    pub const ZONE: usize = 1;
+    /// The people.
+    pub const PEOPLE: usize = 2;
+    /// Lighting.
+    pub const LIGHTING: usize = 3;
+    /// Equipment.
+    pub const EQUIPMENT: usize = 4;
+    /// Winter temperature.
+    pub const HEATING: usize = 5;
+    /// Summer temperature.
+    pub const COOLING: usize = 6;
+    /// Air changes.
+    pub const AIR_CHANGES: usize = 7;
+    /// Lighting and equipment in watts per square meter.
+    pub const GAIN_RANGE: (f64, f64) = (0.0, 2000.0);
+    /// Temperatures inside.
+    pub const TEMPERATURE_RANGE: (f64, f64) = (-30.0, 60.0);
+    /// Air changes per hour.
+    pub const AIR_CHANGE_RANGE: (f64, f64) = (0.0, 100.0);
+    /// People in one room.
+    pub const PEOPLE_RANGE: (i64, i64) = (0, 100_000);
+}
+
 fn circuit_fields() -> Vec<FieldDecl> {
     let mut panel = reference_to(COMPONENT);
     panel.rule.on_delete = OnDelete::Clear;
@@ -4383,6 +4546,8 @@ pub fn pinned_slot(key: &str) -> Option<usize> {
         COLUMN => column::PINNED,
         BEAM => beam::PINNED,
         FOUNDATION => foundation::PINNED,
+        BEAM_SYSTEM => beam_system::PINNED,
+        TRUSS => truss::PINNED,
         SEPARATION => separation::PINNED,
         TERRAIN => terrain::PINNED,
         PAD => pad::PINNED,

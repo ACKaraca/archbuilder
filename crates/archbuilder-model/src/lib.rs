@@ -74,6 +74,7 @@ pub mod floor;
 pub mod floor_edge;
 pub mod foreign;
 pub mod foundation;
+pub mod framing;
 pub mod graphics;
 pub mod group;
 pub mod headroom;
@@ -82,6 +83,7 @@ pub mod insert;
 pub mod join;
 pub mod layered;
 pub mod link;
+pub mod loads;
 pub mod material;
 pub mod mep_calc;
 pub mod model_view;
@@ -89,6 +91,7 @@ pub mod names;
 pub mod network;
 pub mod opening;
 pub mod parameter;
+pub mod penetrations;
 pub mod phase;
 pub mod pick;
 pub mod plan;
@@ -536,6 +539,26 @@ pub mod defaults {
         }
     }
 
+    /// The name of the beam system numbered `n` in `language`.
+    #[must_use]
+    pub fn beam_system(language: &str, n: usize) -> String {
+        if turkish(language) {
+            format!("Kiriş sistemi {n}")
+        } else {
+            format!("Beam system {n}")
+        }
+    }
+
+    /// The name of the truss numbered `n` in `language`.
+    #[must_use]
+    pub fn truss(language: &str, n: usize) -> String {
+        if turkish(language) {
+            format!("Makas {n}")
+        } else {
+            format!("Truss {n}")
+        }
+    }
+
     /// The name of the beam numbered `n` in `language`: `Beam 2`, `Kiriş 2`.
     #[must_use]
     pub fn beam(language: &str, n: usize) -> String {
@@ -561,6 +584,16 @@ pub mod defaults {
             (D::Conduit, true) => "Kablo borusu",
         };
         format!("{word} {n}")
+    }
+
+    /// The default name of the `n`th opening cut for a run.
+    #[must_use]
+    pub fn sleeve(language: &str, n: usize) -> String {
+        if language.to_ascii_lowercase().starts_with("tr") {
+            format!("Geçiş {n}")
+        } else {
+            format!("Sleeve {n}")
+        }
     }
 
     /// The default name of the `n`th circuit.

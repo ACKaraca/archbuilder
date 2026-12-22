@@ -9,6 +9,7 @@ use arc_io_ifc::write::{
     Element, ElementKind, FlowDirection, Group, GroupKind, Port, Quantity, QuantitySet,
     QuantityValue, WriteModel,
 };
+use archbuilder_model::loads;
 use archbuilder_model::network::{self, FittingKind, Network};
 use archbuilder_model::run::{self, Class, Domain, Shape};
 use archbuilder_model::{spatial, types};
@@ -96,9 +97,31 @@ impl Mapper<'_> {
         }
     }
 
+    /// The thermal zones as `IfcZone` groups of their rooms' spaces.
+    fn zones(&mut self, model: &mut WriteModel) {
+        let written: std::collections::BTreeSet<u128> =
+            model.elements.iter().map(|e| e.id).collect();
+        let mut zones: Vec<(String, u128, Vec<u128>)> = Vec::new();
+        for (room, (record, space)) in loads::spaces(self.snapshot) {
+            let Some(name) = space.zone.filter(|_| written.contains(&room.as_u128())) else {
+                continue;
+            };
+            match zones.iter_mut().find(|z| loads::same_zone(&z.0, &name)) {
+                Some(zone) => zone.2.push(room.as_u128()),
+                None => zones.push((name, derived_id(record.as_u128(), 1), vec![room.as_u128()])),
+            }
+        }
+        for (name, id, members) in zones {
+            let mut group = Group::new(id, &name, members);
+            group.kind = GroupKind::Zone;
+            model.groups.push(group);
+        }
+    }
+
     /// The derived fittings, the ports of what is joined with their connections, and each system
     /// as an `IfcDistributionSystem` of the parts that are in the file.
     pub(super) fn systems(&mut self, model: &mut WriteModel) {
+        self.zones(model);
         let network = Network::of(self.snapshot);
         if network.ports.is_empty() {
             return;

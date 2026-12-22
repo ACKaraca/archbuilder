@@ -74,6 +74,7 @@ pub mod floor_tool;
 pub mod graphics_panel;
 pub mod insert_tool;
 pub mod interaction;
+pub mod issue_panel;
 pub mod labels;
 pub mod material_panel;
 pub mod menu;
@@ -125,6 +126,8 @@ pub const WARNINGS: &str = "archbuilder.warnings";
 pub const SCHEDULES: &str = "archbuilder.schedules";
 /// The materials panel.
 pub const MATERIALS: &str = "archbuilder.materials";
+/// The identifier of the coordination issues panel.
+pub const ISSUES: &str = "archbuilder.issues";
 /// The identifier of the phases panel.
 pub const PHASES: &str = "archbuilder.phases";
 /// The assistance panel.
@@ -192,6 +195,28 @@ fn import_ifc_dialog() -> PathDialog {
             extensions: vec!["ifc".into(), "ifczip".into()],
         }],
         default_name: None,
+    }
+}
+
+/// The dialogs of the BCF buttons.
+fn bcf_dialog(mode: PathMode) -> PathDialog {
+    let title = if mode == PathMode::Save {
+        Message {
+            message_id: "ab-bcf-save-title",
+        }
+    } else {
+        Message {
+            message_id: "ab-bcf-open-title",
+        }
+    };
+    PathDialog {
+        default_name: (mode == PathMode::Save).then(|| "{document}.bcf".into()),
+        mode,
+        title: title.message_id.into(),
+        filters: vec![PathFilter {
+            message_id: "ab-bcf-filter".into(),
+            extensions: vec!["bcf".into(), "bcfzip".into()],
+        }],
     }
 }
 
@@ -439,6 +464,14 @@ pub fn product(clock: Arc<dyn Clock>, owner: LockOwner) -> Result<Product> {
     builder.path_dialog(archbuilder_io::command::EXPORT_IFC, export_ifc_dialog());
     builder.path_dialog(archbuilder_io::import::IMPORT_IFC, import_ifc_dialog());
     builder.path_dialog(archbuilder_io::link::LINK_ADD, link_dialog());
+    builder.path_dialog(
+        archbuilder_io::issue::EXPORT_BCF,
+        bcf_dialog(PathMode::Save),
+    );
+    builder.path_dialog(
+        archbuilder_io::issue::IMPORT_BCF,
+        bcf_dialog(PathMode::Open),
+    );
     builder.path_dialog(archbuilder_io::command::EXPORT_MESH, export_mesh_dialog());
     builder.path_dialog(archbuilder_io::publish::PUBLISH_PDF, publish_pdf_dialog());
     builder.path_dialog(
@@ -559,6 +592,13 @@ pub fn product(clock: Arc<dyn Clock>, owner: LockOwner) -> Result<Product> {
                 message_id: "ab-panel-schedules",
             },
             || shell::panel(schedule_panel::SchedulePanel::default()),
+        ),
+        entry(
+            ISSUES,
+            Message {
+                message_id: "ab-panel-issues",
+            },
+            || shell::panel(issue_panel::IssuePanel::default()),
         ),
         entry(
             PHASES,
@@ -996,7 +1036,14 @@ pub fn config(seed: u64) -> Result<ShellConfig> {
         axis: Axis::Vertical,
         fraction: 0.76,
         first: Box::new(top),
-        second: Box::new(tabs(&[COMMAND_LINE, WARNINGS, SCHEDULES, PHASES, GRAPHICS])),
+        second: Box::new(tabs(&[
+            COMMAND_LINE,
+            WARNINGS,
+            SCHEDULES,
+            PHASES,
+            ISSUES,
+            GRAPHICS,
+        ])),
     };
     let binding = |keys: &str, command: &str| Binding {
         keys: keys.into(),

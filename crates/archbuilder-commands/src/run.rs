@@ -20,7 +20,9 @@ use arc_command::{
 };
 use arc_doc::{FieldPath, Snapshot, Value};
 use archbuilder_model::family::loaded;
+use archbuilder_model::floor::{Floor, Vertex};
 use archbuilder_model::network::{self, FittingKind, Issue, Network};
+use archbuilder_model::penetrations::{self, Penetration};
 use archbuilder_model::run::{self, Class, Domain, Run, RunType, Shape};
 use archbuilder_model::transform::Xform;
 use archbuilder_model::types::{self, PROJECT, RUN, RUN_TYPE, SYSTEM};
@@ -921,6 +923,110 @@ fn snap_ends(
     out
 }
 
+/// The identifier of the command that cuts openings for runs.
+pub const RUN_OPENINGS: &str = "archbuilder.run.openings";
+/// The clearances allowed around a run in an opening.
+const CLEARANCE_RANGE: (f64, f64) = (0.0, 0.5);
+
+/// Parameters of `archbuilder.run.openings`.
+#[derive(Debug, Default, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct RunOpenings {
+    /// The runs; else the selected runs, else every run.
+    #[serde(default)]
+    pub runs: Option<Vec<IdParam>>,
+    /// The gap around a run in meters, 0.05 without it.
+    #[serde(default)]
+    pub clearance: Option<f64>,
+}
+
+/// What `archbuilder.run.openings` returns.
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct RunOpeningsResult {
+    /// The openings made.
+    pub openings: Vec<IdParam>,
+    /// The runs that found no room for their opening in a wall.
+    pub blocked: Vec<IdParam>,
+}
+
+fn run_openings(ctx: &mut Context<'_>, p: RunOpenings) -> Result<RunOpeningsResult> {
+    let snapshot = ctx.snapshot();
+    let clearance = p.clearance.unwrap_or(0.05);
+    if !(CLEARANCE_RANGE.0..=CLEARANCE_RANGE.1).contains(&clearance) {
+        return Err(Error::new(arc_command::error::codes::PARAMS_INVALID));
+    }
+    let only: Vec<ObjectId> = match p.runs {
+        Some(runs) => runs.into_iter().map(|r| r.0).collect(),
+        None => ctx
+            .selection()
+            .iter()
+            .copied()
+            .filter(|id| spatial::type_of(snapshot, *id).as_deref() == Some(types::RUN))
+            .collect(),
+    };
+    let plan = penetrations::needed(snapshot, &only, clearance);
+    let lang = language(ctx);
+    let mut openings = Vec::new();
+    for (k, penetration) in plan.openings.into_iter().enumerate() {
+        let id = match penetration {
+            Penetration::Wall {
+                wall,
+                distance,
+                width,
+                height,
+                sill,
+                ..
+            } => {
+                let name = defaults::sleeve(&lang, k + 1);
+                create(
+                    ctx,
+                    types::WALL_OPENING,
+                    Some(wall),
+                    vec![
+                        Some(Value::String(name)),
+                        Some(types::length(distance)),
+                        Some(types::length(width)),
+                        Some(types::length(height)),
+                        Some(types::length(sill)),
+                        Some(types::length(0.0)),
+                        None,
+                        None,
+                    ],
+                )?
+            }
+            Penetration::Floor { floor, points, .. } => {
+                let vertices: Vec<Vertex> = points
+                    .iter()
+                    .map(|p| Vertex {
+                        loop_index: 0,
+                        point: *p,
+                        edge: None,
+                        bulge: 0.0,
+                    })
+                    .collect();
+                create(
+                    ctx,
+                    types::VERTICAL_OPENING,
+                    Some(floor),
+                    vec![
+                        Some(Value::String(defaults::sleeve(&lang, k + 1))),
+                        Some(Floor::vertex_values(&vertices)),
+                    ],
+                )?
+            }
+        };
+        openings.push(IdParam(id));
+    }
+    ensure_valid(ctx)?;
+    let mut blocked: Vec<ObjectId> = plan.blocked.into_iter().map(|(run, _)| run).collect();
+    blocked.sort_unstable();
+    blocked.dedup();
+    Ok(RunOpeningsResult {
+        openings,
+        blocked: blocked.into_iter().map(IdParam).collect(),
+    })
+}
+
 /// Registers the commands of this module.
 ///
 /// # Errors
@@ -1050,6 +1156,18 @@ fn register_edits(registry: &mut Registry) -> Result<()> {
         }
         .message_id,
         |ctx: &mut Context<'_>, p: DeleteSystem| delete_system(ctx, p),
+    ))?;
+    registry.register(CommandSpec::new(
+        RUN_OPENINGS,
+        Msg {
+            message_id: "ab-cmd-run-openings-label",
+        }
+        .message_id,
+        Msg {
+            message_id: "ab-cmd-run-openings-description",
+        }
+        .message_id,
+        |ctx: &mut Context<'_>, p: RunOpenings| run_openings(ctx, p),
     ))?;
     registry.register(CommandSpec::new(
         RUN_TYPE_DEFINE,
