@@ -630,12 +630,20 @@ fn a_balcony_comes_with_a_railing_and_a_door() {
     assert!(said.contains("no outer wall"), "{said}");
 }
 
+fn paved(snapshot: &Snapshot, floor: &arc_doc::Object) -> bool {
+    use archbuilder_model::element_type::{self, TypeKind};
+    element_type::type_of(snapshot, TypeKind::Floor, &floor.values)
+        .is_some_and(|t| element_type::name(&t) == "Paving")
+}
+
 #[test]
 fn a_building_gets_longer_and_shorter_on_a_side() {
     let floors = |m: &Model| -> Vec<f64> {
         let snapshot = m.document.snapshot();
         spatial::objects(&snapshot, types::FLOOR)
             .iter()
+            // The paving of the site is not a slab of the building.
+            .filter(|f| !paved(&snapshot, f))
             .map(|f| {
                 archbuilder_model::floor::Derived::of(&snapshot, f)
                     .unwrap()

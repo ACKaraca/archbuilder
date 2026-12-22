@@ -14,9 +14,9 @@ use archbuilder_assist::run::{RunOptions, run};
 use archbuilder_assist::{Brief, BuildingType, Rules, Target, emit, plan};
 use archbuilder_model::annotation::{self, Kind};
 use archbuilder_model::family::loaded::Component;
-use archbuilder_model::sheet::{self, Viewport};
+use archbuilder_model::sheet::{self, ItemKind, Viewport};
 use archbuilder_model::wall::Wall;
-use archbuilder_model::{drawing, spatial, topo, types, view};
+use archbuilder_model::{drawing, sheet_layout, spatial, topo, types, view};
 use serde_json::{Value, json};
 
 const PARTS: [Part; 2] = [Part::Site, Part::Drawings];
@@ -162,6 +162,23 @@ impl Env {
                 "an empty sheet"
             );
         }
+        // Lists stand beside each other, inside the frame.
+        for s in sheet::sheets(&snapshot) {
+            let paper = sheet::Sheet::from_values(&s.values).unwrap();
+            let frame = sheet_layout::frame(paper.width, paper.height);
+            let lists: Vec<[f64; 4]> = sheet::items(&snapshot, s.id)
+                .iter()
+                .filter(|(_, i)| i.kind == ItemKind::Schedule)
+                .map(|(_, i)| sheet_layout::extent(&snapshot, i))
+                .collect();
+            for (i, a) in lists.iter().enumerate() {
+                assert!(a[0] >= frame[0] && a[1] >= frame[1], "{a:?} {frame:?}");
+                assert!(a[2] <= frame[2] && a[3] <= frame[3], "{a:?} {frame:?}");
+                for b in &lists[..i] {
+                    assert!(a[0] >= b[2] || b[0] >= a[2], "{a:?} over {b:?}");
+                }
+            }
+        }
         let mut names = BTreeSet::new();
         for v in view::all(&snapshot) {
             let name = types::text(&v.values, 0).unwrap().to_owned();
@@ -276,6 +293,10 @@ fn every_kind_of_an_estate_is_drawn_and_a_plan_shows_its_own_block() {
     });
     env.finish(None);
     env.check();
+    assert!(
+        env.count(types::SCHEDULE) >= 6,
+        "a list of each kind of block"
+    );
     let site = env.view_named("Site plan");
     let ground = env.view_named("Ground floor");
     // The site plan is not marked on the plan it was made from.

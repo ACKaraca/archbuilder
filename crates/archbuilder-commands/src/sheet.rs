@@ -449,7 +449,7 @@ fn size_of(
     }
 }
 
-fn make(ctx: &mut Context<'_>, p: CreateSheet) -> Result<SheetMade> {
+pub(crate) fn make(ctx: &mut Context<'_>, p: CreateSheet) -> Result<SheetMade> {
     let project =
         spatial::project(ctx.snapshot()).ok_or_else(|| Error::new(codes::KIND_MISMATCH))?;
     let paper = p.paper.as_deref().or(Some("A1"));

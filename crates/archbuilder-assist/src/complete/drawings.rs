@@ -538,37 +538,35 @@ fn building(
     }
 }
 
-/// The lists that the document lacks.
-fn schedules(out: &mut Vec<Step>, scene: &Scene<'_>, taken: &BTreeSet<String>) {
+/// The lists that the document lacks: of each kind of building when there are several.
+fn schedules(out: &mut Vec<Step>, scene: &Scene<'_>, completed: &[&House], many: bool) {
     let snapshot = scene.snapshot;
-    let there: Vec<schedule::Category> =
-        schedule::all(snapshot).iter().map(|s| s.category).collect();
+    let there = schedule::all(snapshot);
     let t = |en: &'static str, tr: &'static str| if scene.turkish { tr } else { en };
-    let mut lists = Vec::new();
-    for (category, title, key, width) in [
-        (
-            "rooms",
-            t("Room schedule", "Mahal listesi"),
-            types::ROOM,
-            80,
-        ),
-        ("doors", t("Door schedule", "Kapı listesi"), types::DOOR, 95),
-        (
-            "windows",
-            t("Window schedule", "Pencere listesi"),
-            types::WINDOW,
-            95,
-        ),
-    ] {
-        let rows = spatial::objects(snapshot, key).len();
-        if rows == 0 || schedule::Category::of_name(category).is_some_and(|c| there.contains(&c)) {
-            continue;
+    let of: Vec<Option<(usize, &str)>> = if many {
+        completed
+            .iter()
+            .map(|h| Some((h.index + 1, h.name.as_str())))
+            .collect()
+    } else {
+        vec![None]
+    };
+    for building in of {
+        let filter = building.map(|(_, name)| format!("building == \"{name}\""));
+        let lacks = |name: &str| {
+            let Some(category) = schedule::Category::of_name(name) else {
+                return false;
+            };
+            let listed = there
+                .iter()
+                .any(|s| s.category == category && (s.filter.is_none() || s.filter == filter));
+            let mut all = schedule::Schedule::new(name, category);
+            all.filter.clone_from(&filter);
+            !listed && schedule::table(snapshot, &all).is_ok_and(|t| !t.rows.is_empty())
+        };
+        if ["rooms", "doors", "windows"].iter().any(|c| lacks(c)) {
+            out.push(docs::schedule_step(t, building, lacks));
         }
-        lists.push((category, title, Mm::try_from(rows).unwrap_or(0) + 1, width));
-    }
-    if !lists.is_empty() {
-        let first = free_number(taken, "A-", 601, 1);
-        docs::schedule_sheets(out, &lists, t("Schedules", "Listeler"), first);
     }
 }
 
@@ -839,7 +837,7 @@ pub fn complete(scene: &Scene<'_>) -> Result<Completion> {
     for h in &completed {
         building(&mut out, scene, h, (many, &mut taken));
     }
-    schedules(&mut out, scene, &taken);
+    schedules(&mut out, scene, &completed, many);
     site_plan(&mut out, scene, &houses, &mut taken);
     let made: Vec<Value> = out
         .iter()

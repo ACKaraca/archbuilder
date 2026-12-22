@@ -136,7 +136,15 @@ pub fn steps(plan: &Plan, built: &[Step], target: &Target) -> Vec<Step> {
     }
     // Schedules that are there list the new buildings too.
     if !scheduled {
-        schedules(&mut out, plan, built);
+        let text = |en, tr| plan.brief.text(en, tr);
+        if set.is_some() {
+            for (b, building) in plan.buildings.iter().enumerate().take(drawn) {
+                let of = Some((before + b + 1, building.name.as_str()));
+                out.push(schedule_step(text, of, |_| true));
+            }
+        } else {
+            out.push(schedule_step(text, None, |_| true));
+        }
     }
     out
 }
@@ -847,101 +855,36 @@ pub(crate) fn place(
     }
 }
 
-/// The lists of rooms, doors and windows, side by side.
-fn schedules(out: &mut Vec<Step>, plan: &Plan, built: &[Step]) {
-    let t = |en, tr| plan.brief.text(en, tr);
-    let names = plan.buildings.iter().flat_map(|b| &b.storeys);
-    let names = names.flat_map(|s| &s.cells).map(|c| c.name.chars().count());
-    let name = Mm::try_from(names.max().unwrap_or(0)).unwrap_or(0).max(4);
-    let mut lists = Vec::new();
-    for (category, title, command, characters) in [
-        (
-            "rooms",
-            t("Room schedule", "Mahal listesi"),
-            "archbuilder.room.place",
-            name + 30,
-        ),
-        (
-            "doors",
-            t("Door schedule", "Kapı listesi"),
-            "archbuilder.door.place",
-            52,
-        ),
-        (
-            "windows",
-            t("Window schedule", "Pencere listesi"),
-            "archbuilder.window.place",
-            52,
-        ),
-    ] {
-        let rows = built.iter().filter(|s| s.command == command).count();
-        if rows == 0 {
-            continue;
-        }
-        // The total is a row too, and a character is 1.6 mm wide.
-        let rows = Mm::try_from(rows).unwrap_or(0) + 1;
-        lists.push((category, title, rows, characters * 8 / 5 + 12));
-    }
-    schedule_sheets(out, &lists, t("Schedules", "Listeler"), 601);
-}
-
-/// Makes the schedules of `lists` (category, title, rows with the total, width in millimetres) and
-/// puts them side by side on sheets numbered from `first`.
-pub(crate) fn schedule_sheets(
-    out: &mut Vec<Step>,
-    lists: &[(&str, &str, Mm, Mm)],
-    name: &str,
-    first: usize,
-) {
-    let on = |paper: Paper| {
-        let [free, tall] = paper.free();
-        // A row is 5 mm high, and the name and the header of a table take 12.
-        let most = (tall - 12) / 5;
-        let sizes = lists.iter().map(|(_, _, rows, width)| {
-            let columns = (rows + most - 1) / most;
-            [(columns * (width + 6) - 6).min(free), tall]
-        });
-        arrange(&sizes.collect::<Vec<_>>(), paper).unwrap_or_default()
+/// The step that lists rooms, doors and windows on sheets: of `building` alone, or of all.
+pub(crate) fn schedule_step(
+    text: impl Fn(&'static str, &'static str) -> &'static str,
+    building: Option<(usize, &str)>,
+    wanted: impl Fn(&str) -> bool,
+) -> Step {
+    let lists = [
+        ("rooms", text("Room schedule", "Mahal listesi")),
+        ("doors", text("Door schedule", "Kapı listesi")),
+        ("windows", text("Window schedule", "Pencere listesi")),
+    ];
+    let name = text("Schedules", "Listeler");
+    let lists: Vec<_> = lists
+        .iter()
+        .filter(|(category, _)| wanted(category))
+        .map(|(category, title)| match building {
+            Some((_, building)) => json!({
+                "category": category,
+                "name": format!("{title} - {building}"),
+                "building": building,
+            }),
+            None => json!({"category": category, "name": title}),
+        })
+        .collect();
+    let (prefix, sheet_name) = match building {
+        Some((n, building)) => (format!("A{n}-"), format!("{building} - {name}")),
+        None => ("A-".to_owned(), name.to_owned()),
     };
-    // The smallest paper that takes them all on one sheet.
-    let (paper, places) = (0..PAPERS.len())
-        .map(|i| (Paper::of(i), on(Paper::of(i))))
-        .find(|(_, places)| places.last().is_none_or(|(sheet, _)| *sheet == 0))
-        .unwrap_or_else(|| (Paper::of(3), on(Paper::of(3))));
-    let tall = paper.free()[1];
-    let mut made = None;
-    for (&(category, title, ..), (n, [left, top])) in lists.iter().zip(places) {
-        let sheet = format!("A-{}", first + n);
-        if made != Some(n) {
-            made = Some(n);
-            out.push(
-                Step::new(
-                    "archbuilder.sheet.create",
-                    json!({"number": sheet, "name": name, "paper": paper.name}),
-                )
-                .bind(format!("sheet.{sheet}"), "sheet"),
-            );
-        }
-        out.push(
-            Step::new(
-                "archbuilder.schedule.create",
-                json!({"name": title, "category": category}),
-            )
-            .bind(format!("schedule.{category}"), "schedule"),
-        );
-        out.push(
-            Step::new(
-                "archbuilder.sheet.place_item",
-                json!({
-                    "sheet": reference(format!("sheet.{sheet}")),
-                    "kind": "schedule",
-                    "schedule": reference(format!("schedule.{category}")),
-                    "x": left,
-                    "y": top,
-                    "size": tall,
-                }),
-            )
-            .optional(),
-        );
-    }
+    Step::new(
+        "archbuilder.schedule.place_all",
+        json!({"lists": lists, "sheet_name": sheet_name, "prefix": prefix, "first": 601}),
+    )
 }
