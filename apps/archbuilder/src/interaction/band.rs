@@ -43,6 +43,7 @@ impl WallInteraction {
     ) -> Option<bool> {
         let view = self.habits.plan.or(self.habits.model)?;
         let primary = event.button == Some(PointerButton::Primary);
+        let secondary = event.button == Some(PointerButton::Secondary);
         match event.kind {
             PointerKind::Press if primary => {
                 let document = cx.document().ok()?;
@@ -100,7 +101,11 @@ impl WallInteraction {
                 Some(true)
             }
             // A click in a section takes what its drawing has there; a plan has its own picking.
-            PointerKind::Click if primary && self.habits.plan.is_none() => {
+            // The viewport reports a secondary button by its press alone.
+            PointerKind::Click | PointerKind::Press
+                if (secondary || primary && event.kind == PointerKind::Click)
+                    && self.habits.plan.is_none() =>
+            {
                 let at = self.under(event)?;
                 let reach = super::PICK_PIXELS / self.ppu.max(1.0e-6);
                 let camera = cx.camera();
@@ -120,6 +125,13 @@ impl WallInteraction {
                     matches!(kind.as_deref(), Some(types::DOOR | types::WINDOW))
                 };
                 let id = found.iter().find(hosted).or(found.first());
+                if secondary {
+                    // The menu that opens is the menu of what is under the pointer.
+                    if let Some(id) = id.filter(|id| !cx.selection().contains(id)) {
+                        cx.ask(select(&[*id], "replace", "click"));
+                    }
+                    return Some(false);
+                }
                 if id.is_some() || mode == "replace" {
                     let ids: Vec<ObjectId> = id.into_iter().copied().collect();
                     cx.ask(select(&ids, mode, "click"));

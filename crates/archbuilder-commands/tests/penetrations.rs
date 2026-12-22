@@ -50,3 +50,24 @@ fn runs_get_openings_in_walls_and_floors_once() {
     env.document.undo().wait().unwrap();
     assert_eq!(env.dump(), before);
 }
+
+#[test]
+fn a_hung_pipe_lists_its_hangers_and_spools() {
+    let env = Env::new();
+    env.run(
+        "archbuilder.pipe.create",
+        json!({"points": [[0.0, 0.0], [10.0, 0.0]], "elevation": 2.5, "hanger_spacing": 2.0}),
+    )
+    .unwrap();
+    assert!(
+        env.run("archbuilder.run.fabrication", json!({"stock": 0.0}))
+            .is_err()
+    );
+    let made = env
+        .run("archbuilder.run.fabrication", json!({}))
+        .unwrap()
+        .value;
+    assert_eq!(made["runs"][0]["hangers"], 5, "{made}");
+    assert_eq!(made["runs"][0]["spools"], json!([6.0, 4.0]));
+    assert_eq!(made["csv"].as_str().unwrap().lines().count(), 8);
+}

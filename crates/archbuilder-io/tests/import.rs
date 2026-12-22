@@ -990,10 +990,14 @@ fn walls_cut_by_the_floors_they_carry_come_back_as_walls() {
         let env = Env::new(&dir);
         let run = |c: &str, p: Json| env.run(c, p).unwrap_or_else(|e| panic!("{c}: {e:?}")).value;
         run("archbuilder.project.new", json!({}));
-        let upper = run(
-            "archbuilder.storey.add",
-            json!({"name": "Upper", "elevation": 3.0}),
-        );
+        let snapshot = env.document.snapshot();
+        let upper =
+            archbuilder_model::spatial::objects(&snapshot, archbuilder_model::types::STOREY)
+                .into_iter()
+                .find(|s| archbuilder_model::spatial::storey_elevation(&snapshot, s) == 3.0)
+                .unwrap()
+                .id
+                .to_string();
         for (start, end) in lines {
             let mut p = json!({"start": start, "end": end, "height": 3.0});
             if let Some(t) = ty {
@@ -1004,7 +1008,7 @@ fn walls_cut_by_the_floors_they_carry_come_back_as_walls() {
         run("archbuilder.floor.create", json!({"points": square}));
         run(
             "archbuilder.floor.create",
-            json!({"points": square, "storey": upper["storey"]}),
+            json!({"points": square, "storey": upper}),
         );
         run("archbuilder.room.place", json!({"points": [[1.5, 2.0]]}));
         let target = dir.join("notched.ifc");
@@ -1054,4 +1058,56 @@ fn walls_cut_by_the_floors_they_carry_come_back_as_walls() {
             "{name} {ty:?}"
         );
     }
+}
+
+/// What the export writes of the project information comes back with it, but for the issue date.
+#[test]
+fn the_project_information_of_an_export_comes_back() {
+    let dir = scratch("info");
+    let env = Env::new(&dir);
+    env.run("archbuilder.project.new", json!({})).unwrap();
+    env.run(
+        "archbuilder.project.set_info",
+        json!({
+            "number": "P-14", "client": "City Council", "address": "12 Shore Road\nAnkara",
+            "status": "Permit", "author": "Ayşe Yılmaz", "organization": "Arc Studio",
+            "description": "A public library.", "long_name": "Lakeside Public Library",
+            "occupancy_type": "Library", "year_of_construction": "2028",
+            "construction_method": "Reinforced concrete"
+        }),
+    )
+    .unwrap();
+    let path = dir.join("info.ifc");
+    let exported = archbuilder_io::export_ifc(
+        &env.document.snapshot(),
+        &archbuilder_io::ExportOptions::default(),
+    )
+    .unwrap();
+    std::fs::write(&path, exported.bytes).unwrap();
+    let fresh = Env::new(&dir);
+    fresh
+        .run(
+            "archbuilder.file.import_ifc",
+            json!({"path": path.to_str().unwrap()}),
+        )
+        .unwrap();
+    let info = |env: &Env| {
+        use archbuilder_model::types::{self, project as f};
+        let project = archbuilder_model::spatial::project(&env.document.snapshot()).unwrap();
+        [
+            f::NUMBER,
+            f::CLIENT,
+            f::ADDRESS,
+            f::STATUS,
+            f::AUTHOR,
+            f::ORGANIZATION,
+            f::DESCRIPTION,
+            f::LONG_NAME,
+            f::OCCUPANCY_TYPE,
+            f::YEAR_OF_CONSTRUCTION,
+            f::CONSTRUCTION_METHOD,
+        ]
+        .map(|at| types::text(&project.values, at).map(str::to_owned))
+    };
+    assert_eq!(info(&fresh), info(&env));
 }
