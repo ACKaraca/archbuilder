@@ -10,6 +10,7 @@ ab-cmd-field-unknown = The field "{ $field }" cannot be edited.
 ab-cmd-value-invalid = The value does not fit the field.
 ab-cmd-last-storey = The last storey of a building cannot be deleted. A building keeps at least one storey.
 ab-cmd-storey-elevation-taken = The storey "{ $name }" is already at this elevation. Give this storey another elevation.
+ab-cmd-element-identical = "{ $name }" is already there with the same outline, type and height. Nothing was added.
 
 ab-cmd-project-new-label = New Project
 ab-cmd-project-new-description = Creates a project with a site, a building and three storeys with their levels.
@@ -1000,3 +1001,6 @@ ab-cmd-end-plate-label = End Plate
 ab-cmd-end-plate-description = Puts bolted end plates on the selected steel beams.
 ab-cmd-fin-plate-label = Fin Plate
 ab-cmd-fin-plate-description = Puts bolted fin plates beside the web of the selected steel beams.
+ab-cmd-view-override-elements-label = Element graphics in view
+ab-cmd-view-override-elements-description = Changes the color, line weight or halftone of single elements in one view
+ab-cmd-family-type-unknown = No family type is named { $name }. Pick one from the Components list.

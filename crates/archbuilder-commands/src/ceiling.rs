@@ -25,7 +25,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::error::codes;
 use crate::floor::{CreateFloor, FaceParam, FloorPrompts, Subject};
-use crate::structure::{create, ensure_valid, expect, language, named};
+use crate::structure::{create, ensure_valid, expect, language, named, refuse_identical};
 
 /// The identifier of the create-ceiling command.
 pub const CEILING_CREATE: &str = "archbuilder.ceiling.create";
@@ -295,6 +295,7 @@ fn create_ceiling(ctx: &mut Context<'_>, p: CreateCeiling) -> Result<CeilingCrea
         return Err(Error::new(arc_command::error::codes::PARAMS_INVALID));
     }
     crate::datum::store_work_plane(ctx, id, p.work_plane)?;
+    refuse_identical(ctx, id)?;
     ensure_valid(ctx)?;
     let txn = ctx.txn()?;
     let found = spatial::get(txn.snapshot(), id);

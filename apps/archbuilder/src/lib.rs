@@ -45,6 +45,7 @@ pub mod ceiling_view;
 pub mod chrome;
 pub mod circ_types;
 pub mod clipboard;
+pub mod component_picker;
 pub mod datum_tool;
 pub mod datum_view;
 pub mod direct;

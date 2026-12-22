@@ -243,6 +243,37 @@ fn half_size(snapshot: &Snapshot, view: arc_base::ObjectId) -> Option<(f64, f64)
     Some(((hi[0] - lo[0]) * mm, (hi[1] - lo[1]) * mm))
 }
 
+/// The viewports whose drawing reaches over the frame of their sheet: the sheet's number, the
+/// viewport and the name of its view.
+#[must_use]
+pub fn outside_frame(snapshot: &Snapshot) -> Vec<(String, arc_base::ObjectId, String)> {
+    let mut out = Vec::new();
+    for object in spatial::objects(snapshot, crate::types::SHEET) {
+        let Some(paper) = sheet::Sheet::from_values(&object.values) else {
+            continue;
+        };
+        let [x0, y0, x1, y1] = frame(paper.width, paper.height);
+        for placed in sheet::viewports(snapshot, object.id) {
+            let v = &placed.viewport;
+            let Some((w, h)) = half_size(snapshot, v.view) else {
+                continue;
+            };
+            // Less than a printed line's width over the frame is not seen.
+            let over = (x0 - (v.x - w))
+                .max(v.x + w - x1)
+                .max(y0 - (v.y - h))
+                .max(v.y + h - y1);
+            if over > 0.5 {
+                let name = spatial::get(snapshot, v.view)
+                    .and_then(|o| crate::types::text(&o.values, 0).map(str::to_owned))
+                    .unwrap_or_default();
+                out.push((paper.number.clone(), placed.object.id, name));
+            }
+        }
+    }
+    out
+}
+
 /// Where the center of the drawing of `view` goes on `sheet` when no place is given: within the
 /// frame and clear of the title block, the drawings and the items already there, as near the
 /// center of the paper as it can. Where the sheet has no such place, the one that covers the

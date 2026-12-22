@@ -357,3 +357,60 @@ fn a_dormer_opening_follows_its_walls_and_the_roof_loses_the_cut() {
     assert_eq!(spatial::objects(&env.snapshot(), ROOF).len(), 1);
     assert_eq!(spatial::objects(&env.snapshot(), DOOR).len(), 0);
 }
+
+/// A shaft across a hip, a ridge or the whole crossing of them cuts the roof like one within a
+/// slope does.
+#[test]
+fn a_shaft_across_a_hip_or_a_ridge_cuts_the_roof() {
+    for (shaft, what) in [
+        ([[1.0, 1.0], [2.0, 1.0], [2.0, 2.0], [1.0, 2.0]], "hip"),
+        (
+            [[6.0, 4.0], [7.0, 4.0], [7.0, 5.0], [6.0, 5.0]],
+            "hip, off its line",
+        ),
+        ([[3.5, 2.6], [4.5, 2.6], [4.5, 3.6], [3.5, 3.6]], "ridge"),
+        (
+            [[4.5, 2.5], [5.5, 2.5], [5.5, 3.5], [4.5, 3.5]],
+            "end of the ridge",
+        ),
+        (
+            [[3.0, 0.5], [4.0, 0.5], [4.0, 1.5], [3.0, 1.5]],
+            "one slope",
+        ),
+    ] {
+        let env = Env::new();
+        let made = env
+            .run(
+                "archbuilder.roof.create",
+                json!({"points": [[0.0, 0.0], [8.0, 0.0], [8.0, 6.0], [0.0, 6.0]]}),
+            )
+            .unwrap();
+        let roof = env.id(&made, "roof");
+        let volume = |env: &Env| {
+            let s = env.snapshot();
+            let object = spatial::get(&s, roof).unwrap();
+            let derived = archbuilder_model::roof::Derived::of(&s, &object).unwrap();
+            let (solid, cut) = derived.solid_cut().unwrap();
+            (
+                solid.volume(),
+                cut,
+                derived.surface.thickness,
+                derived.cuts.len(),
+            )
+        };
+        let (whole, _, thickness, _) = volume(&env);
+        env.run(
+            "archbuilder.shaft.create",
+            json!({"points": shaft, "top_offset": 9.0}),
+        )
+        .unwrap();
+        let (left, cut, _, n) = volume(&env);
+        assert_eq!((n, cut), (1, true), "{what}");
+        // One square meter in plan of a slab at least its thickness deep, measured plumb.
+        let gone = whole - left;
+        assert!(
+            gone > thickness * 0.99 && gone < thickness * 1.6,
+            "{what}: {gone} of {thickness}"
+        );
+    }
+}

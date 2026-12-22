@@ -334,6 +334,7 @@ pub(crate) fn ensure_valid(ctx: &mut Context<'_>) -> Result<()> {
     if let Some(error) = validate::pin_refusal(txn.base(), txn.snapshot(), txn.touched()) {
         return Err(error);
     }
+    crate::element_type::refuse_thin_walls(txn)?;
     // A warning refuses only when this command placed the door or drew the wall.
     if let Some(error) = validate::check(txn.snapshot(), txn.touched())
         .into_iter()
@@ -342,6 +343,34 @@ pub(crate) fn ensure_valid(ctx: &mut Context<'_>) -> Result<()> {
         return Err(error);
     }
     Ok(())
+}
+
+/// Refuses the new element `id` when its owner already has one of the same kind with the same
+/// values but the name: a second one in the same place only doubles quantities.
+pub(crate) fn refuse_identical(ctx: &mut Context<'_>, id: ObjectId) -> Result<()> {
+    let txn = ctx.txn()?;
+    let snapshot = txn.snapshot();
+    let (Some(object), Some(key)) = (spatial::get(snapshot, id), spatial::type_of(snapshot, id))
+    else {
+        return Ok(());
+    };
+    let Some(owner) = object.header.owner else {
+        return Ok(());
+    };
+    // The name is the first field of every element.
+    let same = |other: &arc_doc::Object| {
+        other.id != id && other.values.iter().skip(1).eq(object.values.iter().skip(1))
+    };
+    match spatial::children(snapshot, &key, owner)
+        .into_iter()
+        .find(|o| same(o))
+    {
+        Some(other) => Err(Error::new(crate::error::codes::ELEMENT_IDENTICAL).with_arg(
+            "name",
+            types::text(&other.values, 0).unwrap_or_default().to_owned(),
+        )),
+        None => Ok(()),
+    }
 }
 
 /// Creates a record of `key` under `owner` and checks the model, for the commands of other

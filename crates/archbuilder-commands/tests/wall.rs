@@ -594,3 +594,53 @@ fn the_cached_footprints_of_a_storey_equal_the_uncached_ones() {
     assert_eq!(plain, shared);
     let _ = (uncached, cached);
 }
+
+/// No command makes a wall thinner than a wall can be: not by its thickness, its type's layers
+/// or its properties.
+#[test]
+fn no_path_makes_a_wall_of_one_millimeter() {
+    let env = Env::new();
+    let wall = env
+        .run(
+            "archbuilder.wall.create",
+            json!({"start": [0.0, 0.0], "end": [5.0, 0.0]}),
+        )
+        .unwrap()
+        .value["wall"]
+        .clone();
+    let s = env.document.snapshot();
+    let object = spatial::get(&s, wall.as_str().unwrap().parse().unwrap()).unwrap();
+    let wall_type = archbuilder_model::element_type::type_of(
+        &s,
+        archbuilder_model::element_type::TypeKind::Wall,
+        &object.values,
+    )
+    .unwrap()
+    .id;
+    let before = env.dump();
+    let layers = json!([{"material": "Foil", "thickness": 0.001, "function": "structure"}]);
+    for (command, params) in [
+        (
+            "archbuilder.wall.create",
+            json!({"start": [0.0, 1.0], "end": [5.0, 1.0], "thickness": 0.001}),
+        ),
+        (
+            "archbuilder.type.set",
+            json!({"type": wall_type.to_string(), "layers": layers, "core": [0, 1]}),
+        ),
+        (
+            "archbuilder.property.set",
+            json!({"objects": [wall], "field": "thickness", "value": 0.001}),
+        ),
+    ] {
+        let error = env.run(command, params).unwrap_err();
+        // The thickness of a wall is its type's, so the property itself is refused before.
+        let expected = if command == "archbuilder.property.set" {
+            "ab.cmd.field_from_type"
+        } else {
+            "ab.model.type_total"
+        };
+        assert_eq!(error.code(), expected, "{command}");
+        assert_eq!(env.dump(), before, "{command}");
+    }
+}
