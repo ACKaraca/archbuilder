@@ -792,10 +792,26 @@ pub(crate) fn layered_for(
         types::length(thickness),
     )];
     if kind == TypeKind::Wall {
+        wall_thickness(thickness)?;
         wanted.push((types::wall::CORE_EXTERIOR, types::length(0.0)));
         wanted.push((types::wall::CORE_INTERIOR, types::length(0.0)));
     }
     ensure(ctx, kind, &wanted)
+}
+
+/// Refuses a wall thinner than [`types::MIN_WALL_THICKNESS`]. What the field itself does not take
+/// ([`types::THICKNESS_RANGE`]) is left to the model's own check.
+fn wall_thickness(total: f64) -> Result<()> {
+    if !(types::THICKNESS_RANGE.0..types::MIN_WALL_THICKNESS - SAME).contains(&total) {
+        return Ok(());
+    }
+    Err(Error::new(archbuilder_model::error::codes::TYPE_TOTAL)
+        .with_arg("total", format!("{:.0}", total * 1000.0))
+        .with_arg(
+            "least",
+            format!("{:.0}", types::MIN_WALL_THICKNESS * 1000.0),
+        )
+        .with_arg("most", format!("{:.0}", types::THICKNESS_RANGE.1 * 1000.0)))
 }
 
 /// The type of `kind` that `text` names: its identifier or its name.
@@ -1327,6 +1343,9 @@ pub(crate) fn set_type(ctx: &mut Context<'_>, p: SetType) -> Result<TypeChanged>
         }
         if let Some(problem) = layers.problems().into_iter().next() {
             return Err(problem);
+        }
+        if kind == TypeKind::Wall && p.layers.is_some() {
+            wall_thickness(layers.total())?;
         }
         let [start, end] = layers.core_values();
         fields.extend([

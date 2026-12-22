@@ -15,3 +15,4 @@ Vector icons for the command tabs, outliner and panels of the ArchBuilder applic
 - View graphics icon (`view-graphics`): drawn for this project from scratch in the same style.
 - Assistance icon (`assist`): drawn for this project from scratch in the same style.
 - Detail icons (`detail-*`, `view-drafting`): drawn for this project from scratch in the same style.
+- Revision icons (`revision-*`): drawn for this project from scratch in the same style.

@@ -70,6 +70,20 @@ pub const VIEW_FILTER: &str = "archbuilder.view_filter";
 pub const VIEW_TEMPLATE: &str = "archbuilder.view_template";
 /// The colors and line weight of a category in every view (see [`crate::graphics`]).
 pub const OBJECT_STYLE: &str = "archbuilder.object_style";
+/// A revision of the drawing set.
+pub const REVISION: &str = "archbuilder.revision";
+
+/// Field positions of `archbuilder.revision`.
+pub mod revision {
+    /// The number or letter.
+    pub const NUMBER: usize = 0;
+    /// The date.
+    pub const DATE: usize = 1;
+    /// What changed.
+    pub const DESCRIPTION: usize = 2;
+    /// Whether it has been issued.
+    pub const ISSUED: usize = 3;
+}
 
 /// The type key of an annotation of a plan view's detail layer: a dimension, a text note or a tag,
 /// owned by the plan view (see [`crate::annotation`]).
@@ -88,6 +102,30 @@ pub const PUBLICATION: &str = "archbuilder.publication";
 
 /// The type key of a phase of work (see [`crate::phase`]), owned by the project.
 pub const PHASE: &str = "archbuilder.phase";
+/// The type key of a set of design alternatives, owned by the project.
+pub const OPTION_SET: &str = "archbuilder.option_set";
+/// The type key of one design alternative of a set.
+pub const OPTION: &str = "archbuilder.design_option";
+
+/// Field positions of [`OPTION_SET`].
+pub mod option_set {
+    /// The name.
+    pub const NAME: usize = 0;
+    /// The option the model shows; the primary one when absent.
+    pub const SHOWN: usize = 1;
+}
+
+/// Field positions of [`OPTION`].
+pub mod design_option {
+    /// The name.
+    pub const NAME: usize = 0;
+    /// The set.
+    pub const SET: usize = 1;
+    /// Whether it is the primary option of its set.
+    pub const PRIMARY: usize = 2;
+    /// Whether new elements go into it.
+    pub const EDITING: usize = 3;
+}
 /// The type key of a coordination issue, owned by the project.
 pub const ISSUE: &str = "archbuilder.issue";
 
@@ -404,10 +442,12 @@ pub fn is_storey_element(key: &str) -> bool {
 }
 
 /// Every type key of the model, from the root down.
-pub const KEYS: [&str; 80] = [
+pub const KEYS: [&str; 83] = [
     LOAD_CASE,
     LOAD_COMBINATION,
     LOAD,
+    OPTION_SET,
+    OPTION,
     REBAR,
     ISSUE,
     SPACE,
@@ -466,6 +506,7 @@ pub const KEYS: [&str; 80] = [
     VIEW_FILTER,
     VIEW_TEMPLATE,
     OBJECT_STYLE,
+    REVISION,
     ANNOTATION,
     SELECTION_SET,
     FLOOR_EDGE,
@@ -504,6 +545,9 @@ pub const FRAME_DEPTH_RANGE: (f64, f64) = (0.01, 2.0);
 pub const COORDINATE_RANGE: (f64, f64) = (-100_000.0, 100_000.0);
 /// The range of a wall's thickness, in meters.
 pub const THICKNESS_RANGE: (f64, f64) = (0.001, 5.0);
+/// The least total thickness, in meters, a command gives a wall type. A file or an import may hold
+/// a thinner wall, down to [`THICKNESS_RANGE`].
+pub const MIN_WALL_THICKNESS: f64 = 0.01;
 /// The range of a wall's height above its base, in meters.
 pub const HEIGHT_RANGE: (f64, f64) = (0.01, 1000.0);
 /// The range of a wall's base offset from its storey's level, in meters.
@@ -2497,6 +2541,7 @@ pub fn register(registry: &mut TypeRegistry) -> Result<()> {
         (VIEW_FILTER, view_filter_fields()),
         (VIEW_TEMPLATE, view_template_fields()),
         (OBJECT_STYLE, object_style_fields()),
+        (REVISION, revision_fields()),
         (ANNOTATION, crate::annotation::fields()),
         (SHEET, sheet_fields()),
         (SHEET_VIEWPORT, sheet_viewport_fields()),
@@ -2509,6 +2554,8 @@ pub fn register(registry: &mut TypeRegistry) -> Result<()> {
         (SPACE, space_fields()),
         (SELECTION_SET, selection_set_fields()),
         (PHASE, phase_fields()),
+        (OPTION_SET, option_set_fields()),
+        (OPTION, option_fields()),
         (ISSUE, issue_fields()),
         (SCHEDULE, crate::schedule::fields()),
         (VARIABLE, crate::variable::fields()),
@@ -2577,6 +2624,9 @@ pub fn register(registry: &mut TypeRegistry) -> Result<()> {
                 let field = phase_ref(name, &fields);
                 fields.push(field);
             }
+            let minor = fields.iter().map(|f| f.since_minor).max().unwrap_or(0) + 1;
+            let field = option_ref(crate::design_option::FIELD, OPTION).since_minor(minor);
+            fields.push(field);
         }
         let mut decl = declaration(key, fields)?;
         match key {
@@ -3173,6 +3223,15 @@ fn view_template_fields() -> Vec<FieldDecl> {
         text_field("hidden_categories", 512),
         category_overrides_field(),
         filter_overrides_field(),
+    ]
+}
+
+fn revision_fields() -> Vec<FieldDecl> {
+    vec![
+        text_field("number", 16),
+        text_field("date", 10),
+        text_field("description", 256),
+        FieldDecl::new("issued", ValueType::Bool).optional(),
     ]
 }
 
@@ -3953,6 +4012,34 @@ fn issue_fields() -> Vec<FieldDecl> {
         at("y"),
         at("z"),
         text_field("guid", 64),
+    ]
+}
+
+/// An optional reference field named `name` to a `target` record, cleared when it is deleted.
+fn option_ref(name: &str, target: &str) -> FieldDecl {
+    let mut reference = reference_to(target);
+    reference.rule.on_delete = OnDelete::Clear;
+    reference.rule.cardinality = Cardinality::Optional;
+    FieldDecl::new(name, ValueType::Reference(reference))
+        .optional()
+        .in_aspect("data")
+}
+
+fn option_set_fields() -> Vec<FieldDecl> {
+    vec![name_field("identity"), option_ref("shown", OPTION)]
+}
+
+fn option_fields() -> Vec<FieldDecl> {
+    let flag = |name| {
+        FieldDecl::new(name, ValueType::Bool)
+            .with_default(Value::Bool(false))
+            .in_aspect("identity")
+    };
+    vec![
+        name_field("identity"),
+        option_ref("set", OPTION_SET),
+        flag("primary"),
+        flag("editing"),
     ]
 }
 
@@ -5168,8 +5255,8 @@ mod tests {
             // physical element or element type with its parameter values.
             let stored = usize::from(ON_WORK_PLANE.contains(&key));
             let values = usize::from(PARAMETER_HOSTS.contains(&key) || TYPE_KEYS.contains(&key));
-            // A physical element then names the phases it is created and demolished in.
-            let phases = 2 * usize::from(PARAMETER_HOSTS.contains(&key));
+            // A physical element then names its two phases and its design option.
+            let phases = 3 * usize::from(PARAMETER_HOSTS.contains(&key));
             assert_eq!(
                 decl.schema.fields.len(),
                 fields.len() + stored + values + phases,

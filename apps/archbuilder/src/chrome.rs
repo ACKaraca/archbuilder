@@ -1567,6 +1567,46 @@ pub fn command_tabs() -> Vec<CommandTab> {
                 ),
                 group(
                     Message {
+                        message_id: "ab-group-revision",
+                    },
+                    vec![
+                        icon_button(
+                            Message {
+                                message_id: "ab-tool-revision-new",
+                            },
+                            Some(Message {
+                                message_id: "ab-tool-revision-new-hint",
+                            }),
+                            archbuilder_commands::revision::REVISION_CREATE,
+                            "revision-new",
+                            ButtonSize::Small,
+                        ),
+                        icon_button(
+                            Message {
+                                message_id: "ab-tool-revision-cloud",
+                            },
+                            Some(Message {
+                                message_id: "ab-tool-revision-cloud-hint",
+                            }),
+                            archbuilder_commands::revision::REVISION_CLOUD,
+                            "revision-cloud",
+                            ButtonSize::Small,
+                        ),
+                        icon_button(
+                            Message {
+                                message_id: "ab-tool-revision-issue",
+                            },
+                            Some(Message {
+                                message_id: "ab-tool-revision-issue-hint",
+                            }),
+                            archbuilder_commands::revision::REVISION_ISSUE,
+                            "revision-issue",
+                            ButtonSize::Small,
+                        ),
+                    ],
+                ),
+                group(
+                    Message {
                         message_id: "ab-group-text",
                     },
                     vec![
@@ -2572,6 +2612,9 @@ pub fn icons() -> Vec<(String, String)> {
         "zoom-extents",
         "view-3d-new",
         "view-graphics",
+        "revision-new",
+        "revision-cloud",
+        "revision-issue",
         "detail-line",
         "detail-region",
         "detail-mask",

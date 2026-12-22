@@ -91,6 +91,8 @@ coded! {
         Insulation = 6, "insulation";
         /// A break line from the first point to the second.
         BreakLine = 7, "break_line";
+        /// A cloud around what a revision changed (its text names the revision).
+        RevisionCloud = 8, "revision_cloud";
     }
 }
 
@@ -928,6 +930,59 @@ impl Pen<'_> {
         self.add(id, drawn, false);
     }
 
+    /// The scalloped outline of a revision cloud, with the revision's number at its first
+    /// point.
+    fn cloud(&mut self, id: ObjectId, a: &Annotation) {
+        let points: Vec<Point2> = a.anchors.iter().map(|n| point(n.at)).collect();
+        let Some(&first) = points.first() else {
+            return;
+        };
+        // Twice the area, positive for a loop run counterclockwise: bumps bulge outward.
+        let area: f64 = points
+            .iter()
+            .zip(points.iter().cycle().skip(1))
+            .map(|(p, q)| p.x * q.y - q.x * p.y)
+            .sum();
+        let outward = if area >= 0.0 { -1.0 } else { 1.0 };
+        let chord = self.height * 2.4;
+        let mut line = vec![first];
+        for (p, q) in points.iter().zip(points.iter().cycle().skip(1)) {
+            let length = (q - p).norm();
+            if length <= 0.0 || chord <= 0.0 {
+                continue;
+            }
+            let mut bumps = 1_u32;
+            while f64::from(bumps) * chord < length && bumps < 200 {
+                bumps += 1;
+            }
+            let u = (q - p) / length;
+            let n = perp(u) * outward;
+            let radius = length / f64::from(bumps) / 2.0;
+            for k in 0..bumps {
+                let centre = p + u * (radius * f64::from(2 * k + 1));
+                for step in 1..=8_u32 {
+                    let t = std::f64::consts::PI * f64::from(step) / 8.0;
+                    line.push(centre - u * (radius * t.cos()) + n * (radius * 0.7 * t.sin()));
+                }
+            }
+        }
+        let mut drawn = Drawn::default();
+        let _ = drawn.polyline(Part::Frame, &line);
+        self.add(id, drawn, false);
+        if let Some(revision) = crate::revision::of_cloud(self.snapshot, a.text.as_deref()) {
+            self.out.texts.push(Text {
+                annotation: id,
+                text: revision.number,
+                at: [first.x, first.y],
+                align: Align::Center,
+                rotation: 0.0,
+                height: self.height,
+                overridden: false,
+                orphaned: false,
+            });
+        }
+    }
+
     /// A rectangle of `width` by `height` about `center`, turned by `rotation`.
     fn frame(
         &mut self,
@@ -1200,6 +1255,7 @@ fn draw(snapshot: &Snapshot, view: ObjectId, separator: char, entries: &[Entry])
         match a.kind {
             Kind::Dimension => pen.dimension(entry.id, a, orphaned),
             Kind::Text => pen.note(entry.id, a, orphaned),
+            Kind::RevisionCloud => pen.cloud(entry.id, a),
             Kind::Line | Kind::Region | Kind::Mask | Kind::Insulation | Kind::BreakLine => {
                 pen.detail(entry.id, a);
             }
