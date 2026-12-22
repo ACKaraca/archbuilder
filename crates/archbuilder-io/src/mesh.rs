@@ -29,8 +29,9 @@ use archbuilder_model::family::def::{Detail, ViewKind};
 use archbuilder_model::insert::{self, Insert, Role};
 use archbuilder_model::material::Library;
 use archbuilder_model::types::{
-    CEILING, COMPONENT, DOOR, DORMER, ELEVATOR, FLOOR, FLOOR_EDGE, RAILING, RAMP, REFERENCE_PLANE,
-    ROOF, ROOF_EDGE, ROOF_EXTRUSION, ROOM, SELECTION_SET, STAIR, WALL, WINDOW, WORK_PLANE,
+    BEAM, CEILING, COLUMN, COMPONENT, DOOR, DORMER, ELEVATOR, FLOOR, FLOOR_EDGE, RAILING, RAMP,
+    REFERENCE_PLANE, ROOF, ROOF_EDGE, ROOF_EXTRUSION, ROOM, SELECTION_SET, STAIR, WALL, WINDOW,
+    WORK_PLANE,
 };
 use archbuilder_model::wall::Wall;
 use archbuilder_model::{spatial, types};
@@ -175,8 +176,11 @@ pub struct MeshExport {
 
 /// The materials: a stable name, the color as linear RGB and the opacity. The names are
 /// identifiers, not messages, so a file reads the same in every language.
-const MATERIALS: [(&str, [f32; 3], f32); 26] = [
+const MATERIALS: [(&str, [f32; 3], f32); 33] = [
     ("terrain", [0.52, 0.45, 0.32], 1.0),
+    ("structure.concrete", [0.55, 0.55, 0.53], 1.0),
+    ("structure.steel", [0.35, 0.40, 0.48], 1.0),
+    ("structure.timber", [0.60, 0.42, 0.22], 1.0),
     ("wall.core", [0.62, 0.58, 0.50], 1.0),
     ("wall.finish", [0.80, 0.77, 0.70], 1.0),
     ("wall.layer", [0.72, 0.66, 0.46], 1.0),
@@ -201,6 +205,10 @@ const MATERIALS: [(&str, [f32; 3], f32); 26] = [
     ("ramp", [0.72, 0.70, 0.66], 1.0),
     ("elevator.car", [0.55, 0.58, 0.62], 1.0),
     ("family.component", [0.7, 0.68, 0.62], 1.0),
+    ("service.duct", [0.45, 0.55, 0.65], 1.0),
+    ("service.pipe", [0.40, 0.45, 0.50], 1.0),
+    ("service.tray", [0.55, 0.50, 0.40], 1.0),
+    ("service.conduit", [0.50, 0.50, 0.55], 1.0),
     ("generic", [0.70, 0.70, 0.70], 1.0),
 ];
 
@@ -208,8 +216,11 @@ const MATERIALS: [(&str, [f32; 3], f32); 26] = [
 type Bodies = Vec<(Cow<'static, str>, Polyhedron)>;
 
 /// The kinds that have a body, in the order they are written.
-const BODY_KINDS: [&str; 16] = [
+const BODY_KINDS: [&str; 19] = [
     types::TERRAIN,
+    COLUMN,
+    BEAM,
+    types::RUN,
     WALL,
     DOOR,
     WINDOW,
@@ -492,6 +503,35 @@ fn bodies(snapshot: &Snapshot, key: &str, object: &Object) -> Result<Option<Bodi
                     .chain(shared)
                     .filter(|s| s.shown.at(Detail::High, ViewKind::ThreeD))
                     .map(|s| ("family.component".into(), s.solid)),
+            );
+        }
+        COLUMN | BEAM => {
+            use archbuilder_model::profile::Material;
+            let Some(body) = archbuilder_model::structural::body(snapshot, object) else {
+                return Ok(None);
+            };
+            let material = match body.section.class {
+                Material::Concrete => "structure.concrete",
+                Material::Steel | Material::Aluminium => "structure.steel",
+                Material::Timber => "structure.timber",
+            };
+            out.extend(body.solids.into_iter().map(|s| (material.into(), s)));
+        }
+        types::RUN => {
+            let Some(d) = archbuilder_model::run::derived(snapshot, object) else {
+                return Ok(None);
+            };
+            let material = match d.run.domain {
+                archbuilder_model::run::Domain::Duct => "service.duct",
+                archbuilder_model::run::Domain::Pipe => "service.pipe",
+                archbuilder_model::run::Domain::Tray => "service.tray",
+                archbuilder_model::run::Domain::Conduit => "service.conduit",
+            };
+            out.extend(
+                d.run
+                    .solids(d.base)?
+                    .into_iter()
+                    .map(|s| (material.into(), s)),
             );
         }
         ELEVATOR => {

@@ -42,6 +42,31 @@ pub fn check(plan: &Plan, rules: &Rules) -> Vec<Finding> {
         };
         at.building(plan, building);
     }
+    // Every storey has as many dwellings as the others, and a long room list takes more storeys.
+    let storeys = plan.buildings.first().map_or(0, |b| b.storeys.len());
+    let storeys = u32::try_from(storeys).unwrap_or(u32::MAX);
+    let units = match plan.brief.building_type {
+        BuildingType::Apartment => plan.metrics.units,
+        BuildingType::Estate => plan.metrics.units / plan.brief.buildings.max(1),
+        _ => plan.brief.units,
+    };
+    for (rule, value, limit) in [
+        ("brief.storeys", storeys, plan.brief.storeys),
+        ("brief.units", units, plan.brief.units),
+    ] {
+        if value != limit {
+            out.push(Finding {
+                rule: rule.to_owned(),
+                severity: Severity::Warning,
+                value: f64::from(value),
+                limit: f64::from(limit),
+                building: 0,
+                storey: 0,
+                cell: None,
+                verified: true,
+            });
+        }
+    }
     let wish = plan.brief.gross_area * f64::from(plan.brief.buildings);
     let off = (plan.metrics.gross_area - wish).abs();
     if wish > 0.0 && off > 0.2 * wish {
@@ -101,13 +126,14 @@ impl Checker<'_> {
         for (i, cell) in storey.cells.iter().enumerate() {
             let clear = clear_rect(storey, cell);
             let narrow = meters(clear.width().min(clear.depth()));
-            if cell.use_ == Use::Corridor {
-                self.least(corridor_rule(plan), narrow, Some(i));
+            // Not the bay in front of a stair, which is as deep as the row leaves it.
+            if cell.use_ == Use::Corridor && done.insert(cell.room) {
+                self.least(corridor_rule(plan.brief.building_type), narrow, Some(i));
             }
             if cell.use_ == Use::Hall {
                 self.least("hall.min_width", narrow, Some(i));
             }
-            if !done.insert(cell.room) {
+            if cell.use_ == Use::Corridor || !done.insert(cell.room) {
                 continue;
             }
             let cells = storey.room_cells(cell.room);
@@ -249,11 +275,9 @@ impl Checker<'_> {
             return;
         }
         let [single, two] = egress_rules(plan.brief.building_type);
-        let limit = if building.stairs_on(k) > 1 {
-            two
-        } else {
-            single
-        };
+        let doors = storey.doors.iter().filter(|d| d.to.is_none()).count();
+        let ways_out = if k == 0 { doors } else { building.stairs_on(k) };
+        let limit = if ways_out > 1 { two } else { single };
         for (i, way) in ways(storey, k == 0) {
             if let Some(inside) = way.inside {
                 self.most("egress.residential.in_dwelling", meters(inside), Some(i));
@@ -313,15 +337,16 @@ impl BuildingPlan {
     }
 }
 
-fn corridor_rule(plan: &Plan) -> &'static str {
-    if plan.brief.building_type.residential() || plan.brief.building_type == BuildingType::Hotel {
+/// The rule for the width of corridors: buildings people sleep in, or others.
+pub(crate) fn corridor_rule(kind: BuildingType) -> &'static str {
+    if kind.residential() || matches!(kind, BuildingType::Hotel | BuildingType::Dormitory) {
         "corridor.min_width.residential"
     } else {
         "corridor.min_width.public"
     }
 }
 
-fn load_rule(kind: BuildingType) -> &'static str {
+pub(crate) fn load_rule(kind: BuildingType) -> &'static str {
     match kind {
         BuildingType::Office => "load.office",
         BuildingType::School => "load.school",
@@ -332,7 +357,7 @@ fn load_rule(kind: BuildingType) -> &'static str {
     }
 }
 
-fn egress_rules(kind: BuildingType) -> [&'static str; 2] {
+pub(crate) fn egress_rules(kind: BuildingType) -> [&'static str; 2] {
     match kind {
         BuildingType::Office => ["egress.office.single", "egress.office.two_way"],
         BuildingType::School => ["egress.school.single", "egress.school.two_way"],
@@ -475,6 +500,17 @@ fn ways(storey: &StoreyPlan, ground: bool) -> Vec<(usize, Way)> {
         out.push((i, way));
     }
     out
+}
+
+/// The longest way from a dwelling's door, or from a common room, to a stair or an exit.
+#[must_use]
+pub fn longest_way(building: &BuildingPlan) -> Mm {
+    let storeys = building.storeys.iter().enumerate();
+    storeys
+        .flat_map(|(k, s)| ways(s, k == 0))
+        .map(|(_, w)| w.outside)
+        .max()
+        .unwrap_or(0)
 }
 
 /// The figures of a plan.

@@ -267,6 +267,7 @@ fn failed(index: usize, step: &Step, reason: &str) -> Error {
         .with_detail("step", i64::try_from(index).unwrap_or(i64::MAX))
         .with_detail("command", step.command.clone())
         .with_detail("reason", reason.to_owned())
+        .with_detail("params", step.params.to_string())
 }
 
 /// A seed of its own for each step.

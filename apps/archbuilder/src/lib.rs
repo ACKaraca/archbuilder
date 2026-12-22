@@ -60,9 +60,11 @@ pub mod extract_model_view;
 pub mod extract_roof;
 pub mod extract_roof_extrusion;
 pub mod extract_roof_parts;
+pub mod extract_run;
 pub mod extract_spaces;
 pub mod extract_stair;
 pub mod extract_topo;
+pub mod extract_structure;
 pub mod extract_view;
 pub mod extract_wall;
 pub mod family_editor;
@@ -362,6 +364,7 @@ pub fn product(clock: Arc<dyn Clock>, owner: LockOwner) -> Result<Product> {
         out.extend(extract_ceiling::dependents(snapshot, changes));
         out.extend(extract_floor_edge::dependents(snapshot, changes));
         out.extend(extract_roof_parts::dependents(snapshot, changes));
+        out.extend(extract_run::dependents(snapshot, changes));
         out.extend(extract_roof_extrusion::dependents(snapshot, changes));
         out.extend(extract_datum::dependents(snapshot, changes));
         out.extend(extract_level::dependents(snapshot, changes));
@@ -369,6 +372,7 @@ pub fn product(clock: Arc<dyn Clock>, owner: LockOwner) -> Result<Product> {
         out.extend(extract_spaces::dependents(snapshot, changes));
         out.extend(extract_topo::dependents(snapshot, changes));
         out.extend(extract_component::dependents(snapshot, changes));
+        out.extend(extract_structure::dependents(snapshot, changes));
         out.extend(material_panel::dependents(snapshot, changes));
         out.sort_unstable();
         out.dedup();
@@ -620,11 +624,31 @@ pub fn product(clock: Arc<dyn Clock>, owner: LockOwner) -> Result<Product> {
         }),
     })?;
     builder.extractor(Extractor {
+        id: "archbuilder.run".into(),
+        types: vec![archbuilder_model::types::RUN.to_owned()],
+        factory: Arc::new(|| -> extract::Extractor {
+            shell::extractor(|snapshot, object, cancel| {
+                extract_run::extract_run(snapshot, object, cancel)
+            })
+        }),
+    })?;
+    builder.extractor(Extractor {
         id: "archbuilder.elevator".into(),
         types: vec![archbuilder_model::types::ELEVATOR.to_owned()],
         factory: Arc::new(|| -> extract::Extractor {
             view_tint::extractor(|snapshot, object, cancel| {
                 extract_roof_parts::extract_elevator(snapshot, object, cancel)
+            })
+        }),
+    })?;
+    builder.extractor(Extractor {
+        id: "archbuilder.structure".into(),
+        types: archbuilder_model::structural::KINDS
+            .map(str::to_owned)
+            .to_vec(),
+        factory: Arc::new(|| -> extract::Extractor {
+            shell::extractor(|snapshot, object, cancel| {
+                extract_structure::extract_structure(snapshot, object, cancel)
             })
         }),
     })?;

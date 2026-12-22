@@ -169,6 +169,27 @@ fn a_document_with_every_element_kind_exports_and_validates() {
         "archbuilder.elevator.create",
         json!({"center": [-8.0, 3.0]}),
     );
+    r("archbuilder.column.create", json!({"at": [30.0, 3.0]}));
+    r(
+        "archbuilder.beam.create",
+        json!({"start": [30.0, 3.0], "end": [34.0, 3.0]}),
+    );
+    r(
+        "archbuilder.system.create",
+        json!({"class": "cold_water", "name": "CW 1"}),
+    );
+    for (command, y) in [
+        ("archbuilder.duct.create", 12.0),
+        ("archbuilder.pipe.create", 13.0),
+        ("archbuilder.tray.create", 14.0),
+        ("archbuilder.conduit.create", 15.0),
+    ] {
+        let system = (command == "archbuilder.pipe.create").then_some("CW 1");
+        r(
+            command,
+            json!({"points": [[0.0, y], [4.0, y], [4.0, y + 0.5]], "system": system}),
+        );
+    }
     r(
         "archbuilder.roof_extrusion.create",
         json!({"plane": [[40.0, 0.0], [41.0, 0.0]], "profile": [[0.0, 2.5], [6.0, 3.5]],
@@ -456,10 +477,18 @@ fn a_document_with_every_element_kind_exports_and_validates() {
     assert_eq!(count("IFCTRANSPORTELEMENT"), 1);
     assert_eq!(count("IFCTRANSPORTELEMENTTYPE"), 1);
     assert!(text.contains(".ELEVATOR."));
-    assert_eq!(count("IFCPIPESEGMENT"), 1);
+    assert!(text.contains("IFCCOLUMN(") && text.contains("IFCBEAM("));
+    assert!(text.contains("IFCRECTANGLEPROFILEDEF("));
+    // The gutter and the pipe run.
+    assert_eq!(count("IFCPIPESEGMENT"), 2);
     assert!(text.contains(".GUTTER."));
+    assert_eq!(count("IFCDUCTSEGMENT"), 1);
+    assert_eq!(count("IFCCABLECARRIERSEGMENT"), 2);
+    assert!(text.contains(".CONDUITSEGMENT."));
+    assert_eq!(count("IFCDISTRIBUTIONSYSTEM"), 1);
+    assert!(text.contains(".DOMESTICCOLDWATER."));
     assert_eq!(count("IFCGROUP"), 2);
-    assert_eq!(count("IFCRELASSIGNSTOGROUP"), 2);
+    assert_eq!(count("IFCRELASSIGNSTOGROUP"), 3);
     assert!(text.contains("'Group instance'"));
     // A dormer is written as the opening in its roof, walls and a roof; a fascia as a molding.
     for written in [

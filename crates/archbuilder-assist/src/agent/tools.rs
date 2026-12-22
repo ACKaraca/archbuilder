@@ -1,0 +1,664 @@
+//! The tools of the model. They answer with JSON, or with a sentence that says what was wrong.
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use arc_base::{Cancel, ObjectId};
+use arc_command::{Invocation, Registry, Session};
+use arc_doc::{Severity, Snapshot};
+use archbuilder_model::insert::Insert;
+use archbuilder_model::room::Room;
+use archbuilder_model::wall::Wall;
+use archbuilder_model::{health, spatial, types, validate};
+use schemars::{JsonSchema, Schema, schema_for};
+use serde::Deserialize;
+use serde::de::DeserializeOwned;
+use serde_json::{Value, json};
+
+use super::policy::{Known, allowed, invented};
+use super::query::{self, Find};
+use super::texts;
+use super::work::{Reach, Workspace};
+use crate::provider::Tool;
+
+/// The most a tool answers, in bytes.
+pub const MAX_ANSWER: usize = 20_000;
+/// The name the selection of the application has in `$found`.
+const SELECTION: &str = "selection";
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct Nothing {}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct Details {
+    /// The identifier of the object.
+    object: String,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct ListCommands {
+    /// Words that the identifier or the description contains, for example `door` or `sheet`. All
+    /// commands when absent.
+    #[serde(default)]
+    search: Option<String>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct DescribeCommand {
+    /// The identifier of the command.
+    command: String,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct RunCommand {
+    /// The identifier of the command.
+    command: String,
+    /// Its parameters. `{"$found": "f1"}` stands for the list of identifiers of an earlier answer.
+    #[serde(default)]
+    params: serde_json::Map<String, Value>,
+    /// The objects for a command that works on the selection, such as
+    /// `archbuilder.object.delete`: a list of identifiers or `{"$found": "f1"}`. The selection of
+    /// the application when absent.
+    #[serde(default)]
+    selection: Option<Value>,
+}
+
+/// A place on an object.
+#[derive(Debug, Clone, Copy, Default, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+enum Place {
+    /// The start of a wall.
+    Start,
+    /// The middle of a wall, a door, a window, a room or a component.
+    #[default]
+    Middle,
+    /// The end of a wall.
+    End,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct Locate {
+    /// The object to start from.
+    #[serde(default)]
+    object: Option<String>,
+    /// Where on the object.
+    #[serde(default)]
+    at: Place,
+    /// A known point `[x, y]` in meters to start from instead of an object; `[0, 0]` always is one.
+    #[serde(default)]
+    point: Option<[f64; 2]>,
+    /// Meters to go in the direction of the wall, from its start to its end; east from a point.
+    #[serde(default)]
+    along: f64,
+    /// Meters to go to the left of that direction, which is the exterior side of a wall; north from
+    /// a point.
+    #[serde(default)]
+    left: f64,
+    /// Meters to go east (+x) after that.
+    #[serde(default)]
+    east: f64,
+    /// Meters to go north (+y) after that.
+    #[serde(default)]
+    north: f64,
+    /// The size to the east of a rectangle whose south-west corner is the point.
+    #[serde(default)]
+    width: Option<f64>,
+    /// The size to the north of that rectangle.
+    #[serde(default)]
+    depth: Option<f64>,
+}
+
+/// Objects an answer is about.
+#[derive(Debug, Clone, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct Cited {
+    /// What they are, in a few words.
+    label: String,
+    /// The name of an earlier answer, for example `f1`.
+    #[serde(default)]
+    found: Option<String>,
+    /// Identifiers of single objects.
+    #[serde(default)]
+    objects: Vec<String>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct Finish {
+    /// The answer to the person: what was found or what the proposal changes.
+    summary: String,
+    /// What was assumed because the request left it open.
+    #[serde(default)]
+    assumptions: Vec<String>,
+    /// The objects the answer is about; the person can select them.
+    #[serde(default)]
+    citations: Vec<Cited>,
+}
+
+/// Objects the answer is about.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+pub struct Citation {
+    /// What they are.
+    pub label: String,
+    /// The objects.
+    pub objects: Vec<ObjectId>,
+}
+
+/// The end of a run as the model declared it.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Finished {
+    /// The answer.
+    pub summary: String,
+    /// The assumptions.
+    pub assumptions: Vec<String>,
+    /// The objects it is about.
+    pub citations: Vec<Citation>,
+}
+
+fn tool<T: JsonSchema>(name: &str, description: &str) -> Tool {
+    let schema: Schema = schema_for!(T);
+    let mut schema = schema.to_value();
+    if let Some(map) = schema.as_object_mut() {
+        map.remove("$schema");
+        map.remove("title");
+        map.entry("properties").or_insert_with(|| json!({}));
+    }
+    Tool {
+        name: name.to_owned(),
+        description: description.to_owned(),
+        schema,
+    }
+}
+
+/// The tools, always the same and in the same order.
+#[must_use]
+pub fn all() -> Vec<Tool> {
+    vec![
+        tool::<Nothing>(
+            "model_overview",
+            "The project at a glance: buildings and storeys with their levels, element counts by \
+             kind and storey, views, sheets, schedules, selection sets and project parameters.",
+        ),
+        tool::<Find>(
+            "find_objects",
+            "Finds objects by kind, storey and conditions. Answers with the count and the sums of \
+             lengths, areas and volumes over all matches, optionally for each value of a field, and \
+             lists the objects. `found` names the matches for later calls. Lengths are in meters, \
+             areas in square meters, volumes in cubic meters.",
+        ),
+        tool::<Details>(
+            "object_details",
+            "Everything stored about one object: its fields, quantities and parameters, its type, \
+             what it stands in and what it holds, and the rooms of a door or window.",
+        ),
+        tool::<Locate>(
+            "locate",
+            "Gives a point on or beside an object or a known point, and the four corners of a \
+             rectangle there when width and depth are given.",
+        ),
+        tool::<ListCommands>(
+            "list_commands",
+            "Lists the commands that change or read the model.",
+        ),
+        tool::<DescribeCommand>(
+            "describe_command",
+            "What a command does and the JSON schema of its parameters.",
+        ),
+        tool::<RunCommand>(
+            "run_command",
+            "Runs a command on the working copy. A command that changes something becomes an item \
+             of the proposal. Answers with the result and the objects created, changed and deleted.",
+        ),
+        tool::<Nothing>(
+            "take_back",
+            "Undoes the last command that changed the working copy and removes it from the proposal.",
+        ),
+        tool::<Nothing>(
+            "check",
+            "The problems of the model as it is with your changes, grouped by cause: walls, rooms, \
+             floors, stairs, openings, types, annotations and broken references. Tells which ones \
+             are new since your changes and which ones they solved.",
+        ),
+        tool::<Finish>("finish", "Ends the work with the answer to the person."),
+    ]
+}
+
+/// The tools with what they work on.
+pub struct Toolbox<'a> {
+    /// The commands.
+    pub registry: &'a Registry,
+    /// The session of the assistant: it can only read and edit.
+    pub session: Session,
+    /// The copy.
+    pub workspace: Workspace,
+    /// What may be changed.
+    pub reach: Reach,
+    /// The selection of the application.
+    pub selection: Vec<ObjectId>,
+    /// Stops a command.
+    pub cancel: Cancel,
+    /// The coordinates the model may use.
+    pub known: Known,
+    /// The matches of earlier answers.
+    pub found: BTreeMap<String, Vec<ObjectId>>,
+    /// Set by `finish`.
+    pub finished: Option<Finished>,
+}
+
+type Answer = Result<Value, String>;
+
+fn read<T: DeserializeOwned>(input: &Value) -> Result<T, String> {
+    serde_json::from_value(input.clone()).map_err(|e| format!("the input does not fit: {e}"))
+}
+
+fn object_id(text: &str) -> Result<ObjectId, String> {
+    text.trim()
+        .parse()
+        .map_err(|_| format!("{text} is not an identifier"))
+}
+
+impl Toolbox<'_> {
+    /// Runs a tool.
+    ///
+    /// # Errors
+    /// A sentence for the model.
+    pub fn call(&mut self, name: &str, input: &Value) -> Answer {
+        let answer = match name {
+            "model_overview" => {
+                read::<Nothing>(input)?;
+                query::overview(&self.workspace.snapshot())
+            }
+            "find_objects" => self.find(&read(input)?)?,
+            "object_details" => {
+                let id = object_id(&read::<Details>(input)?.object)?;
+                query::details(&self.workspace.snapshot(), id)
+                    .ok_or_else(|| "there is no such object".to_owned())?
+            }
+            "locate" => self.locate(&read(input)?)?,
+            "list_commands" => self.list(read::<ListCommands>(input)?.search.as_deref()),
+            "describe_command" => self.describe(&read::<DescribeCommand>(input)?.command)?,
+            "run_command" => self.run(read(input)?)?,
+            "take_back" => {
+                read::<Nothing>(input)?;
+                match self.workspace.take_back() {
+                    Ok(Some(call)) => json!({ "taken_back": call.command }),
+                    Ok(None) => return Err("there is no change to take back".to_owned()),
+                    Err(error) => return Err(texts::explain(&error)),
+                }
+            }
+            "check" => {
+                read::<Nothing>(input)?;
+                problems(self.workspace.base(), &self.workspace.snapshot())
+            }
+            "finish" => self.finish(read(input)?)?,
+            other => return Err(format!("there is no tool {other}")),
+        };
+        self.known.learn(&answer);
+        Ok(answer)
+    }
+
+    fn matches(&self, name: &str) -> Result<Vec<ObjectId>, String> {
+        if name == SELECTION {
+            return Ok(self.selection.clone());
+        }
+        self.found.get(name).cloned().ok_or_else(|| {
+            format!(
+                "there is no earlier answer {name}; there are {}",
+                self.found
+                    .keys()
+                    .map(String::as_str)
+                    .chain([SELECTION])
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            )
+        })
+    }
+
+    fn find(&mut self, search: &Find) -> Answer {
+        let within = search
+            .within
+            .as_deref()
+            .map(|name| self.matches(name))
+            .transpose()?;
+        let (mut answer, ids) = query::find(&self.workspace.snapshot(), search, within.as_deref())?;
+        let name = format!("f{}", self.found.len() + 1);
+        answer["found"] = json!(name);
+        self.found.insert(name, ids);
+        Ok(answer)
+    }
+
+    fn list(&self, search: Option<&str>) -> Value {
+        let words: Vec<String> = search
+            .unwrap_or_default()
+            .split_whitespace()
+            .map(str::to_lowercase)
+            .collect();
+        let commands: Vec<Value> = self
+            .registry
+            .iter()
+            .filter(|spec| allowed(spec))
+            .filter_map(|spec| {
+                let description = texts::text(spec.description());
+                let hay = format!("{} {}", spec.id(), description).to_lowercase();
+                let hit = words.iter().all(|w| hay.contains(w));
+                // Without a search the short label keeps the whole list in one answer.
+                hit.then(|| {
+                    let text = if words.is_empty() {
+                        texts::text(spec.label())
+                    } else {
+                        description
+                    };
+                    json!([spec.id(), text])
+                })
+            })
+            .collect();
+        json!({ "commands": commands })
+    }
+
+    fn spec(&self, id: &str) -> Result<&arc_command::CommandSpec, String> {
+        self.registry
+            .get(id)
+            .map(AsRef::as_ref)
+            .filter(|spec| allowed(spec))
+            .ok_or_else(|| format!("the command {id} is not available"))
+    }
+
+    fn describe(&self, id: &str) -> Answer {
+        let spec = self.spec(id)?;
+        Ok(json!({
+            "command": spec.id(),
+            "description": texts::text(spec.description()),
+            "changes_the_model": spec.permissions().contains(&arc_command::Permission::Edit),
+            "params": spec.params_schema(),
+            "examples": spec.examples(),
+        }))
+    }
+
+    /// The parameters with `$found` replaced by the identifiers it stands for.
+    fn expand(&self, value: Value) -> Result<Value, String> {
+        Ok(match value {
+            Value::Object(map) => {
+                if let (1, Some(Value::String(name))) = (map.len(), map.get("$found")) {
+                    let ids = self.matches(name)?;
+                    return Ok(ids.iter().map(ToString::to_string).collect());
+                }
+                Value::Object(
+                    map.into_iter()
+                        .map(|(k, v)| Ok((k, self.expand(v)?)))
+                        .collect::<Result<_, String>>()?,
+                )
+            }
+            Value::Array(list) => Value::Array(
+                list.into_iter()
+                    .map(|v| self.expand(v))
+                    .collect::<Result<_, String>>()?,
+            ),
+            other => other,
+        })
+    }
+
+    fn run(&mut self, call: RunCommand) -> Answer {
+        let params = self.expand(Value::Object(call.params))?;
+        let spec = self.spec(&call.command)?;
+        if let Some(coordinate) = invented(spec, &params, &self.known) {
+            return Err(format!(
+                "the coordinate {coordinate} comes neither from a tool nor from the request; use \
+                 `locate` to get a point"
+            ));
+        }
+        let selection = match call.selection {
+            Some(objects) => serde_json::from_value(self.expand(objects)?)
+                .map_err(|e| format!("the selection is not a list of identifiers: {e}"))?,
+            None => self.selection.clone(),
+        };
+        let snapshot = self.workspace.snapshot();
+        let invocation = Invocation {
+            selection,
+            cancel: self.cancel.clone(),
+            initial: snapshot.revision() == 0 && snapshot.is_empty(),
+            ..Invocation::new(spec.id(), params)
+        };
+        let (value, diagnostics, call) = self
+            .workspace
+            .run(self.registry, &self.session, &self.reach, invocation)
+            .map_err(|e| texts::explain(&e))?;
+        let mut answer = json!({ "result": value });
+        if let Some(call) = call {
+            let brief = |list: &[super::work::Touched]| {
+                json!({
+                    "count": list.len(),
+                    "objects": list.iter().take(40).collect::<Vec<_>>(),
+                })
+            };
+            for (key, list) in [
+                ("created", &call.created),
+                ("changed", &call.changed),
+                ("deleted", &call.deleted),
+            ] {
+                if !list.is_empty() {
+                    answer[key] = brief(list);
+                }
+            }
+        }
+        if !diagnostics.is_empty() {
+            answer["warnings"] = diagnostics
+                .iter()
+                .take(20)
+                .map(|d| texts::explain(&d.error))
+                .collect();
+        }
+        Ok(answer)
+    }
+
+    fn locate(&self, ask: &Locate) -> Answer {
+        let snapshot = self.workspace.snapshot();
+        let (base, direction) = match (&ask.object, ask.point) {
+            (Some(id), None) => place(&snapshot, object_id(id)?, ask.at)?,
+            (None, Some(point)) => {
+                if let Some(value) = point.iter().find(|v| !self.known.has(**v)) {
+                    return Err(format!(
+                        "the coordinate {value} comes neither from a tool nor from the request"
+                    ));
+                }
+                (point, [1.0, 0.0])
+            }
+            _ => return Err("give either an object or a point".to_owned()),
+        };
+        let point = [
+            base[0] + direction[0] * ask.along - direction[1] * ask.left + ask.east,
+            base[1] + direction[1] * ask.along + direction[0] * ask.left + ask.north,
+        ]
+        .map(tidy);
+        let mut answer = json!({ "point": point });
+        if let (Some(width), Some(depth)) = (ask.width, ask.depth) {
+            if width.min(depth) <= 0.0 {
+                return Err("width and depth must be above 0".to_owned());
+            }
+            let ([x, y], far) = (point, [tidy(point[0] + width), tidy(point[1] + depth)]);
+            answer["rectangle"] = json!([[x, y], [far[0], y], far, [x, far[1]]]);
+        }
+        Ok(answer)
+    }
+
+    fn finish(&mut self, end: Finish) -> Answer {
+        let snapshot = self.workspace.snapshot();
+        let mut citations = Vec::new();
+        for cited in end.citations {
+            let mut objects = match &cited.found {
+                Some(name) => self.matches(name)?,
+                None => Vec::new(),
+            };
+            for id in &cited.objects {
+                objects.push(object_id(id)?);
+            }
+            if let Some(id) = objects
+                .iter()
+                .find(|id| spatial::get(&snapshot, **id).is_none())
+            {
+                return Err(format!("the cited object {id} does not exist"));
+            }
+            citations.push(Citation {
+                label: cited.label,
+                objects,
+            });
+        }
+        self.finished = Some(Finished {
+            summary: end.summary,
+            assumptions: end.assumptions,
+            citations,
+        });
+        Ok(json!({ "ok": true }))
+    }
+}
+
+/// Rounded to a hundredth of a millimetre.
+fn tidy(value: f64) -> f64 {
+    (value * 1e5).round() / 1e5
+}
+
+/// A point on an object and the direction of its wall.
+fn place(snapshot: &Snapshot, id: ObjectId, at: Place) -> Result<([f64; 2], [f64; 2]), String> {
+    let object = spatial::get(snapshot, id).ok_or("there is no such object")?;
+    let on = |wall: &Wall, distance: f64| {
+        let d = [wall.end[0] - wall.start[0], wall.end[1] - wall.start[1]];
+        let length = d[0].hypot(d[1]).max(f64::MIN_POSITIVE);
+        let unit = [d[0] / length, d[1] / length];
+        (
+            [
+                wall.start[0] + unit[0] * distance,
+                wall.start[1] + unit[1] * distance,
+            ],
+            unit,
+        )
+    };
+    if let Some(wall) = Wall::of(snapshot, &object) {
+        let length = (wall.end[0] - wall.start[0]).hypot(wall.end[1] - wall.start[1]);
+        return Ok(on(
+            &wall,
+            match at {
+                Place::Start => 0.0,
+                Place::Middle => length / 2.0,
+                Place::End => length,
+            },
+        ));
+    }
+    if let Some(item) = Insert::of(snapshot, &object) {
+        let wall = object
+            .header
+            .owner
+            .and_then(|host| spatial::get(snapshot, host))
+            .and_then(|host| Wall::of(snapshot, &host))
+            .ok_or("its wall cannot be read")?;
+        return Ok(on(&wall, item.distance));
+    }
+    if spatial::type_of(snapshot, id).as_deref() == Some(types::ROOM)
+        && let Some(room) = Room::from_values(&object.values)
+    {
+        return Ok((room.point, [1.0, 0.0]));
+    }
+    let fields = query::stored_fields(snapshot, &object);
+    let number = |key: &str| fields.get(key).and_then(Value::as_f64);
+    if let (Some(x), Some(y)) = (number("x"), number("y")) {
+        return Ok(([x, y], [1.0, 0.0]));
+    }
+    fields
+        .values()
+        .find_map(|v| match v.as_array().map(Vec::as_slice) {
+            Some([x, y, ..]) => Some(([x.as_f64()?, y.as_f64()?], [1.0, 0.0])),
+            _ => None,
+        })
+        .ok_or_else(|| "this kind of object has no point".to_owned())
+}
+
+struct Problem {
+    severity: &'static str,
+    text: String,
+    objects: BTreeSet<ObjectId>,
+    count: usize,
+    new: usize,
+}
+
+/// Every problem of a snapshot: its key, what it is and the objects.
+fn list_problems(snapshot: &Snapshot) -> Vec<(String, &'static str, String, Vec<ObjectId>)> {
+    let severity = |s: Severity| match s {
+        Severity::Error => "error",
+        Severity::Warning => "warning",
+    };
+    let warnings = validate::register(snapshot)
+        .into_iter()
+        .map(|w| (w.severity, w.error, w.objects));
+    let audit = health::audit(snapshot)
+        .findings
+        .into_iter()
+        .map(|f| (f.severity, f.error, f.objects));
+    warnings
+        .chain(audit)
+        .map(|(s, error, objects)| {
+            (
+                error.code().to_owned(),
+                severity(s),
+                texts::explain(&error),
+                objects,
+            )
+        })
+        .collect()
+}
+
+fn identity(code: &str, objects: &[ObjectId]) -> String {
+    let mut ids: Vec<String> = objects.iter().map(ToString::to_string).collect();
+    ids.sort();
+    format!("{code} {}", ids.join(" "))
+}
+
+/// The problems of `after` grouped by cause, compared with those of `base`.
+#[must_use]
+pub fn problems(base: &Snapshot, after: &Snapshot) -> Value {
+    let before: BTreeSet<String> = list_problems(base)
+        .iter()
+        .map(|(code, _, _, objects)| identity(code, objects))
+        .collect();
+    let mut still = BTreeSet::new();
+    let mut groups: BTreeMap<String, Problem> = BTreeMap::new();
+    for (code, severity, text, objects) in list_problems(after) {
+        let key = identity(&code, &objects);
+        let group = groups.entry(code).or_insert_with(|| Problem {
+            severity,
+            text,
+            objects: BTreeSet::new(),
+            count: 0,
+            new: 0,
+        });
+        group.count += 1;
+        group.new += usize::from(!before.contains(&key));
+        group.objects.extend(objects);
+        still.insert(key);
+    }
+    let list: Vec<Value> = groups
+        .iter()
+        .map(|(code, p)| {
+            json!({
+                "code": code,
+                "severity": p.severity,
+                "first": p.text,
+                "count": p.count,
+                "new": p.new,
+                "objects": p.objects.iter().take(40).map(ToString::to_string).collect::<Vec<_>>(),
+            })
+        })
+        .collect();
+    json!({
+        "problems": list,
+        "new": groups.values().map(|p| p.new).sum::<usize>(),
+        "new_errors": groups
+            .values()
+            .filter(|p| p.severity == "error")
+            .map(|p| p.new)
+            .sum::<usize>(),
+        "solved": before.difference(&still).count(),
+    })
+}

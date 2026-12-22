@@ -57,6 +57,7 @@ ab-io-command-import-ifc-description = Bir IFC dosyasını tek geri alma adımı
 ab-io-import-unreadable = Dosya bu sürümün okuyabildiği bir IFC dosyası değil ya da içe aktarma sınırlarını aşıyor.
 ab-io-loss-import-preserved = Yerel karşılığı olmayan bir ürün sınıfı, verisi ve şekliyle yabancı öğe olarak saklandı.
 ab-io-loss-import-no-geometry = Bir yabancı öğenin şekli yok: dosya şekil vermedi ya da şekil değerlendirilemedi.
+ab-io-loss-import-notch-regenerated = Döşemelerin girdiği yerlerde çentikli bir duvar bütün duvar olarak alındı; modelin döşemeleri onu yeniden keser.
 ab-io-loss-import-shape-not-recognized = Gövdesi yerel türünün şekli olmayan bir ürün (duvar için dikdörtgen ekstrüzyon, döşeme ya da tavan için düz plak) yabancı öğe olarak saklandı.
 ab-io-loss-import-roof-as-floor = Düz bir çatı plağı döşeme oldu: modeldeki çatının eğimli kenarları vardır.
 ab-io-loss-import-layers-mismatch = Bir öğenin katmanları gövdesiyle uyuşmuyor, bu yüzden türü gövde kalınlığında tek katmanlı.

@@ -298,6 +298,7 @@ fn movable(snapshot: &Snapshot) -> Vec<IdParam> {
         ROOF_EXTRUSION,
         GRID,
         REFERENCE_PLANE,
+        types::RUN,
         ELEVATOR,
         DORMER,
         COMPONENT,

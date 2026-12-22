@@ -57,6 +57,7 @@ ab-io-command-import-ifc-description = Reads an IFC file into the document in on
 ab-io-import-unreadable = The file is not an IFC file this version can read, or it exceeds the import limits.
 ab-io-loss-import-preserved = A product without a native counterpart is kept as a foreign element with its class, its data and its shape.
 ab-io-loss-import-no-geometry = A foreign element has no shape: the file gave none or it could not be evaluated.
+ab-io-loss-import-notch-regenerated = A wall with notches where slabs meet it is imported as the whole wall; the slabs of the model cut it again.
 ab-io-loss-import-shape-not-recognized = A product whose body is not the shape its native kind has (an extruded rectangle for a wall, a flat slab for a floor or ceiling) is kept as a foreign element.
 ab-io-loss-import-roof-as-floor = A flat roof slab became a floor: a roof of the model has sloped edges.
 ab-io-loss-import-layers-mismatch = The layers of an element do not add up to its body, so its type has one layer of the body's thickness.

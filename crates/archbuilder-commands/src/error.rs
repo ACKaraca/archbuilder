@@ -41,6 +41,12 @@ pub mod codes {
         category: Category::InvalidInput,
         message_id: "ab-cmd-annotation-tag-target",
     };
+    /// An export names a project file as its target.
+    pub const EXPORT_OVER_PROJECT: ErrorCode = ErrorCode {
+        code: "ab.cmd.export_over_project",
+        category: Category::Conflict,
+        message_id: "ab-cmd-export-over-project",
+    };
     /// A new project is made in a document that already has one.
     pub const NOT_EMPTY: ErrorCode = ErrorCode {
         code: "ab.cmd.document_not_empty",
@@ -64,6 +70,18 @@ pub mod codes {
         code: "ab.cmd.nothing_selected",
         category: Category::InvalidInput,
         message_id: "ab-cmd-nothing-selected",
+    };
+    /// No section of the project has the name, and it is not a designation.
+    pub const SECTION_UNKNOWN: ErrorCode = ErrorCode {
+        code: "ab.cmd.section_unknown",
+        category: Category::InvalidInput,
+        message_id: "ab-cmd-section-unknown",
+    };
+    /// No crossing of grid lines, or no free span, to place a member at.
+    pub const NO_GRID_CROSSING: ErrorCode = ErrorCode {
+        code: "ab.cmd.no_grid_crossing",
+        category: Category::InvalidInput,
+        message_id: "ab-cmd-no-grid-crossing",
     };
     /// A selection holds an element a group cannot take in (only walls with their openings,
     /// components and rooms are taken).

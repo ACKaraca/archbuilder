@@ -369,6 +369,14 @@ pub mod reasons {
         message_id: "ab-io-loss-import-no-geometry",
     };
 
+    /// A wall cut by the slabs that meet it is imported whole; the model cuts it again.
+    pub const IMPORT_NOTCH_REGENERATED: Reason = Reason {
+        code: "ab.io.ifc.import_notch_regenerated",
+        outcome: Outcome::Approximated,
+        severity: Severity::Info,
+        message_id: "ab-io-loss-import-notch-regenerated",
+    };
+
     /// A product whose body is not the shape its native kind has, kept as a foreign element.
     pub const IMPORT_SHAPE_NOT_RECOGNIZED: Reason = Reason {
         code: "ab.io.ifc.import_shape_not_recognized",
