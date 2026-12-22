@@ -4,6 +4,7 @@ use arc_base::ObjectId;
 use archbuilder_model::{spatial, types};
 
 use super::climbs::about_climbs;
+use super::outside::beside_the_house;
 use super::parse::{Clause, Measure, RoomRef};
 use super::say::{Message, told};
 use super::words::{Act, Ask, Dim, Lex, Thing, Unit, plain};
@@ -45,6 +46,9 @@ impl Work<'_, '_> {
         }
         if clause.has(Lex::Picked) && clause.things.is_empty() && clause.storeys.is_empty() {
             return self.describe();
+        }
+        if let Some(kind) = beside_the_house(clause, Act::List) {
+            return self.about_outside(kind);
         }
         if let Some((thing, key)) = COUNTED
             .into_iter()

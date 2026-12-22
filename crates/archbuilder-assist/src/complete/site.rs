@@ -17,7 +17,9 @@ use archbuilder_model::{floor::Floor, room, spatial, topo, types};
 use serde_json::{Value, json};
 
 use super::{Completion, Scene, read};
+use crate::outside;
 use crate::plan::{Finding, Severity, Use};
+use crate::rules::Rules;
 use crate::steps::{Step, reference};
 
 /// Bay width, accessible bay width and bay depth, the aisle, and the width of the driveway.
@@ -42,7 +44,7 @@ const MAX_PLANTS: usize = 200;
 
 /// A rectangle in plan, in meters.
 #[derive(Debug, Clone, Copy, PartialEq)]
-pub(super) struct Rect {
+pub(crate) struct Rect {
     pub x0: f64,
     pub y0: f64,
     pub x1: f64,
@@ -50,7 +52,7 @@ pub(super) struct Rect {
 }
 
 impl Rect {
-    pub(super) fn of(points: impl IntoIterator<Item = [f64; 2]>) -> Option<Self> {
+    pub(crate) fn of(points: impl IntoIterator<Item = [f64; 2]>) -> Option<Self> {
         points.into_iter().fold(None, |r, [x, y]| {
             let p = Self {
                 x0: x,
@@ -62,7 +64,7 @@ impl Rect {
         })
     }
 
-    pub(super) fn union(self, o: Self) -> Self {
+    pub(crate) fn union(self, o: Self) -> Self {
         Self {
             x0: self.x0.min(o.x0),
             y0: self.y0.min(o.y0),
@@ -71,7 +73,7 @@ impl Rect {
         }
     }
 
-    pub(super) fn grown(self, by: f64) -> Self {
+    pub(crate) fn grown(self, by: f64) -> Self {
         Self {
             x0: self.x0 - by,
             y0: self.y0 - by,
@@ -80,40 +82,40 @@ impl Rect {
         }
     }
 
-    pub(super) fn overlaps(self, o: Self) -> bool {
+    pub(crate) fn overlaps(self, o: Self) -> bool {
         self.x0 < o.x1 - 1e-6
             && o.x0 < self.x1 - 1e-6
             && self.y0 < o.y1 - 1e-6
             && o.y0 < self.y1 - 1e-6
     }
 
-    fn holds(self, o: Self) -> bool {
+    pub(crate) fn holds(self, o: Self) -> bool {
         self.x0 <= o.x0 + 1e-6
             && self.y0 <= o.y0 + 1e-6
             && self.x1 >= o.x1 - 1e-6
             && self.y1 >= o.y1 - 1e-6
     }
 
-    pub(super) fn contains(self, p: [f64; 2]) -> bool {
+    pub(crate) fn contains(self, p: [f64; 2]) -> bool {
         p[0] >= self.x0 && p[0] <= self.x1 && p[1] >= self.y0 && p[1] <= self.y1
     }
 
-    pub(super) fn middle(self) -> [f64; 2] {
+    pub(crate) fn middle(self) -> [f64; 2] {
         [
             f64::midpoint(self.x0, self.x1),
             f64::midpoint(self.y0, self.y1),
         ]
     }
 
-    pub(super) fn width(self) -> f64 {
+    pub(crate) fn width(self) -> f64 {
         self.x1 - self.x0
     }
 
-    pub(super) fn depth(self) -> f64 {
+    pub(crate) fn depth(self) -> f64 {
         self.y1 - self.y0
     }
 
-    pub(super) fn corners(self) -> [[f64; 2]; 4] {
+    pub(crate) fn corners(self) -> [[f64; 2]; 4] {
         [
             [self.x0, self.y0],
             [self.x1, self.y0],
@@ -296,16 +298,18 @@ impl Frame {
     }
 }
 
-/// The walls of a storey.
-pub(super) fn walls_of(snapshot: &Snapshot, storey: ObjectId) -> Vec<(ObjectId, Wall)> {
+/// The walls of the buildings on a storey, without garages and garden walls beside them.
+pub(crate) fn walls_of(snapshot: &Snapshot, storey: ObjectId) -> Vec<(ObjectId, Wall)> {
+    let beside = outside::parts(snapshot);
     spatial::walls(snapshot, storey)
         .iter()
+        .filter(|o| !beside.contains(&o.id))
         .filter_map(|o| Some((o.id, Wall::of(snapshot, o)?)))
         .collect()
 }
 
 /// The box around walls.
-pub(super) fn around(walls: &[(ObjectId, Wall)]) -> Option<Rect> {
+pub(crate) fn around(walls: &[(ObjectId, Wall)]) -> Option<Rect> {
     walls
         .iter()
         .filter_map(|(_, w)| Rect::of(w.plain_footprint()))
@@ -313,7 +317,7 @@ pub(super) fn around(walls: &[(ObjectId, Wall)]) -> Option<Rect> {
 }
 
 /// The box around the walls of a building.
-pub(super) fn footprint(snapshot: &Snapshot, building: ObjectId) -> Option<Rect> {
+pub(crate) fn footprint(snapshot: &Snapshot, building: ObjectId) -> Option<Rect> {
     spatial::storeys(snapshot, building)
         .iter()
         .filter_map(|s| around(&walls_of(snapshot, s.storey.id)))
@@ -322,7 +326,7 @@ pub(super) fn footprint(snapshot: &Snapshot, building: ObjectId) -> Option<Rect>
 
 /// The direction away from the building when `wall` is an outer wall of the storey: a ray from
 /// its middle to that side meets no other wall.
-pub(super) fn outward(walls: &[(ObjectId, Wall)], id: ObjectId, wall: &Wall) -> Option<[f64; 2]> {
+pub(crate) fn outward(walls: &[(ObjectId, Wall)], id: ObjectId, wall: &Wall) -> Option<[f64; 2]> {
     let d = [wall.end[0] - wall.start[0], wall.end[1] - wall.start[1]];
     let length = d[0].hypot(d[1]);
     if length < 1e-6 {
@@ -420,6 +424,35 @@ pub(super) fn entrances(snapshot: &Snapshot, building: ObjectId) -> Vec<Entrance
         .collect()
 }
 
+/// The entrances of the buildings.
+fn doors_of(snapshot: &Snapshot, buildings: &[ObjectId]) -> Vec<(ObjectId, Entrance)> {
+    buildings
+        .iter()
+        .flat_map(|&b| entrances(snapshot, b).into_iter().map(move |e| (b, e)))
+        .collect()
+}
+
+/// The direction of the street from the buildings of the document, along an axis.
+pub(crate) fn toward_street(snapshot: &Snapshot, rules: &Rules) -> [f64; 2] {
+    let all: Vec<ObjectId> = spatial::buildings(snapshot).iter().map(|b| b.id).collect();
+    let built = all.iter().filter_map(|&b| footprint(snapshot, b));
+    let frame = street(&doors_of(snapshot, &all));
+    let frame = match (drawn_plot(snapshot), built.reduce(Rect::union)) {
+        (Some(plot), Some(built)) => away_from_near(plot, built, frame, rules),
+        _ => frame,
+    };
+    frame.world([0.0, -1.0])
+}
+
+/// The plot that is drawn already.
+fn drawn_plot(snapshot: &Snapshot) -> Option<Rect> {
+    spatial::objects(snapshot, types::PROPERTY_LINE)
+        .iter()
+        .filter_map(|o| topo::line_points(&o.values))
+        .filter_map(Rect::of)
+        .reduce(Rect::union)
+}
+
 fn count(n: usize) -> f64 {
     f64::from(u32::try_from(n).unwrap_or(u32::MAX))
 }
@@ -486,7 +519,7 @@ pub(super) fn street(doors: &[(ObjectId, Entrance)]) -> Frame {
 }
 
 /// The family key of a component of the starter library.
-pub(super) fn family_key(snapshot: &Snapshot, component: &Component) -> Option<&'static str> {
+pub(crate) fn family_key(snapshot: &Snapshot, component: &Component) -> Option<&'static str> {
     let family = loaded::family_types(snapshot)
         .into_iter()
         .find(|t| t.id == component.family_type)?
@@ -502,12 +535,12 @@ pub(super) fn family_key(snapshot: &Snapshot, component: &Component) -> Option<&
 }
 
 /// The name of the paving's floor type.
-fn paving_name(turkish: bool) -> &'static str {
+pub(crate) fn paving_name(turkish: bool) -> &'static str {
     if turkish { "Kaplama" } else { "Paving" }
 }
 
 /// Whether `floor` is of a paving type.
-pub(super) fn is_paving(snapshot: &Snapshot, floor: &arc_doc::Object) -> bool {
+pub(crate) fn is_paving(snapshot: &Snapshot, floor: &arc_doc::Object) -> bool {
     let kind = match floor.values.get(types::floor::FLOOR_TYPE) {
         Some(Some(arc_doc::Value::Reference(id))) => spatial::get(snapshot, *id),
         _ => None,
@@ -715,6 +748,24 @@ fn front_depth(wanted: usize, width: f64) -> f64 {
     3.0 + full * MODULE + rest
 }
 
+/// The side of the street on a plot that is drawn: where the doors look, unless a building
+/// stands nearer to that border than the street allows and another side has the distance.
+fn away_from_near(plot: Rect, built: Rect, frame: Frame, rules: &Rules) -> Frame {
+    let sides = [
+        ([0.0, -1.0], built.y0 - plot.y0),
+        ([0.0, 1.0], plot.y1 - built.y1),
+        ([-1.0, 0.0], built.x0 - plot.x0),
+        ([1.0, 0.0], plot.x1 - built.x1),
+    ]
+    .map(|(out, yard)| (Frame::facing(out), yard));
+    let front = rules.num("setback.front") - 1e-6;
+    if !sides.iter().any(|(f, yard)| *f == frame && *yard < front) {
+        return frame;
+    }
+    let other = sides.iter().find(|(_, yard)| *yard >= front);
+    other.map_or(frame, |(f, _)| *f)
+}
+
 /// The commands of this part.
 ///
 /// # Errors
@@ -743,11 +794,13 @@ pub fn complete(scene: &Scene<'_>) -> Result<Completion> {
         return Ok(Completion::default());
     };
     let level = ground.elevation();
-    let doors: Vec<(ObjectId, Entrance)> = all
-        .iter()
-        .flat_map(|&b| entrances(snapshot, b).into_iter().map(move |e| (b, e)))
-        .collect();
+    let doors = doors_of(snapshot, &all);
+    let property = spatial::objects(snapshot, types::PROPERTY_LINE);
+    let drawn = drawn_plot(snapshot);
     let frame = street(&doors);
+    let frame = drawn.map_or(frame, |plot| {
+        away_from_near(plot, union, frame, scene.rules)
+    });
     let needed = parking_needed(scene, &all);
     let local = frame.local_rect(union);
     let houses: Vec<Rect> = prints.iter().map(|p| frame.local_rect(p.1)).collect();
@@ -772,12 +825,6 @@ pub fn complete(scene: &Scene<'_>) -> Result<Completion> {
         })
         .collect();
 
-    let property = spatial::objects(snapshot, types::PROPERTY_LINE);
-    let drawn = property
-        .iter()
-        .filter_map(|o| topo::line_points(&o.values))
-        .filter_map(Rect::of)
-        .reduce(Rect::union);
     let plot = if let Some(plot) = drawn {
         frame.local_rect(plot)
     } else {
@@ -906,6 +953,8 @@ pub fn complete(scene: &Scene<'_>) -> Result<Completion> {
     layout.taken.extend(bays_there.iter().copied());
     layout.taken.extend(paving.iter().copied());
     let mut paths = Vec::new();
+    let mut reached: Vec<ObjectId> = Vec::new();
+    let mut shut = Vec::new();
     for (i, (building, door)) in doors.iter().enumerate() {
         if !scene.buildings.is_empty() && !scene.buildings.contains(building) {
             continue;
@@ -927,8 +976,18 @@ pub fn complete(scene: &Scene<'_>) -> Result<Completion> {
             _ => (at, turned),
         };
         match layout.path(at, turned) {
-            Some(legs) => paths.extend(legs),
-            None => finding("site.entrance_path", count(i), 0.0),
+            Some(legs) => {
+                paths.extend(legs);
+                reached.push(*building);
+            }
+            None => shut.push((i, *building)),
+        }
+    }
+    for (i, building) in shut {
+        // Built up to both borders, the yard behind is reached through the house.
+        let through = local.x0 - plot.x0 < 1.0 && plot.x1 - local.x1 < 1.0;
+        if !(through && reached.contains(&building)) {
+            finding("site.entrance_path", count(i), 0.0);
         }
     }
     layout.taken.extend(paths.iter().copied());

@@ -18,6 +18,7 @@ use super::{id_of, ids, round};
 use crate::agent::Answer;
 use crate::agent::query::stored_fields;
 use crate::agent::tools::{Toolbox, read, tool};
+use crate::outside;
 use crate::provider::Tool;
 
 /// Heights this close are the same.
@@ -462,11 +463,14 @@ impl Toolbox<'_> {
             );
             answer.insert("new".into(), json!(list));
             answer.insert("storeys".into(), t.levels(building));
-            notes.insert(
-                "the new plans have no dimensions, tags or sheets yet: `complete_project` with \
-                 `drawings` makes them"
-                    .to_owned(),
-            );
+            let snapshot = t.workspace.snapshot();
+            if spatial::objects(&snapshot, types::SHEET_VIEWPORT).is_empty() {
+                notes.insert(
+                    "the new plans have no dimensions, tags or sheets yet: `complete_project` \
+                     with `drawings` makes them"
+                        .to_owned(),
+                );
+            }
             answer.insert("notes".into(), json!(notes));
             Ok(answer)
         })
@@ -601,20 +605,26 @@ impl Toolbox<'_> {
         new: ObjectId,
         (ground, notes): (bool, &mut BTreeSet<String>),
     ) -> Result<(), String> {
-        let all = self.elements(source, |k| !NOT_COPIED.contains(&k));
+        let beside = outside::parts(&self.workspace.snapshot());
+        let of_house = |t: &Self, keep: &dyn Fn(&str) -> bool| {
+            let mut found = t.elements(source, keep);
+            found.retain(|id| !beside.contains(id));
+            found
+        };
+        let all = of_house(self, &|k| !NOT_COPIED.contains(&k));
         if all.is_empty() {
             return Err("there is nothing on that storey to copy".to_owned());
         }
         if self.attempt(|t| t.paste(&all, new)).is_err() {
             // Something cannot be copied: the building itself first, then kind by kind.
             let core = [types::WALL, types::FLOOR, types::ROOM, types::SEPARATION];
-            let main = self.elements(source, |k| core.contains(&k));
+            let main = of_house(self, &|k| core.contains(&k));
             self.paste(&main, new)?;
             for kind in types::STOREY_ELEMENTS {
                 if core.contains(&kind) || NOT_COPIED.contains(&kind) {
                     continue;
                 }
-                let some = self.elements(source, |k| k == kind);
+                let some = of_house(self, &|k| k == kind);
                 if self.attempt(|t| t.paste(&some, new)).is_err() {
                     let kind = kind.trim_start_matches("archbuilder.").replace('_', " ");
                     notes.insert(format!("{} of kind {kind} could not be copied", some.len()));

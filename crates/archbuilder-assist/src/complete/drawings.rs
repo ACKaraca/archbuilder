@@ -7,7 +7,9 @@ use std::collections::BTreeSet;
 
 use arc_base::{ObjectId, Result};
 use arc_doc::Snapshot;
+use arc_geom::Curve2;
 use archbuilder_model::annotation::{self, Align, Kind, Role};
+use archbuilder_model::datum::Grid;
 use archbuilder_model::family::loaded;
 use archbuilder_model::family::loaded::Component;
 use archbuilder_model::floor::Floor;
@@ -26,7 +28,9 @@ use serde_json::{Value, json};
 use super::site::{self, Rect, outward, walls_of};
 use super::{Completion, Scene};
 use crate::docs::{self, Drawing};
+use crate::emit::PARAPET;
 use crate::geom::{Mm, meters, millimetres};
+use crate::outside;
 use crate::steps::{Step, reference};
 
 /// A building with what its drawings need.
@@ -96,6 +100,40 @@ fn house(snapshot: &Snapshot, index: usize, object: &arc_doc::Object) -> Option<
         storeys,
         kind,
     })
+}
+
+/// What decides how large the drawings are and what the schedules list: of each building the box
+/// of its walls, its storeys with their heights, its roofs, rooms, doors and windows.
+pub(crate) fn shape(snapshot: &Snapshot) -> Vec<String> {
+    let mut out = Vec::new();
+    for building in spatial::buildings(snapshot) {
+        let print = site::footprint(snapshot, building.id);
+        out.push(print.map_or_else(String::new, |p| {
+            format!("{:.2} {:.2} {:.2} {:.2}", p.x0, p.y0, p.x1, p.y1)
+        }));
+        for level in spatial::storeys(snapshot, building.id) {
+            let id = level.storey.id;
+            let roofs: Vec<_> = spatial::children(snapshot, types::ROOF, id)
+                .iter()
+                .map(|o| format!("{:?}", o.values))
+                .collect();
+            let walls = walls_of(snapshot, id);
+            let openings: usize = walls
+                .iter()
+                .flat_map(|(wall, _)| {
+                    [types::DOOR, types::WINDOW]
+                        .map(|k| spatial::children(snapshot, k, *wall).len())
+                })
+                .sum();
+            let height = walls.iter().map(|w| w.1.height).fold(0.0, f64::max);
+            out.push(format!(
+                "{:.2} {height:.2} {} {openings} {roofs:?}",
+                level.elevation(),
+                spatial::children(snapshot, types::ROOM, id).len(),
+            ));
+        }
+    }
+    out
 }
 
 /// The plan view of a storey that is neither a part of another view nor a site plan.
@@ -265,6 +303,265 @@ fn text_box(text: &str, at: [f64; 2], height: f64, rotation: f64, centred: bool)
     }
 }
 
+/// From the farthest chain to the end of a grid line, and on to an elevation's mark, so that the
+/// heads and marks stand clear; meters on paper.
+const HEAD_CLEAR: f64 = 0.003;
+const MARK_CLEAR: f64 = 0.015;
+
+/// Moves out what ends inside a side's chains: the grid lines and sections that run out through it
+/// end at `edge` past the wall, the elevation that looks at it stands past their heads.
+fn lines_past(
+    out: &mut Vec<Step>,
+    snapshot: &Snapshot,
+    building: ObjectId,
+    (at, away): ([f64; 2], [f64; 2]),
+    (edge, scale): (f64, f64),
+) {
+    let grids = spatial::children(snapshot, types::GRID, building);
+    let grids = grids.iter().filter_map(|o| {
+        let grid = Grid::from_values(&o.values).filter(|g| g.bulge == 0.0)?;
+        Some((o.id, [grid.start, grid.end], None))
+    });
+    let views = spatial::children(snapshot, types::MODEL_VIEW, building);
+    let views = views.iter().filter_map(|o| {
+        let view = ModelView::from_values(&o.values)?;
+        let (a, b) = view.line?;
+        Some((o.id, [a, b], Some(view.kind)))
+    });
+    for (id, [start, end], kind) in grids.chain(views) {
+        let d = [end[0] - start[0], end[1] - start[1]];
+        // An elevation runs along the side it looks at; the others run out through it.
+        let (skew, edge) = if kind == Some(ViewKind::Elevation) {
+            (d[0] * away[0] + d[1] * away[1], edge + MARK_CLEAR * scale)
+        } else {
+            (d[0] * away[1] - d[1] * away[0], edge)
+        };
+        if skew.abs() > 1e-6 {
+            continue;
+        }
+        for (name, p) in [("start", start), ("end", end)] {
+            let past = (p[0] - at[0]) * away[0] + (p[1] - at[1]) * away[1];
+            if past <= 0.0 || past >= edge - 1e-3 {
+                continue;
+            }
+            for (axis, k) in [("x", 0), ("y", 1)] {
+                if away[k].abs() < 1e-6 {
+                    continue;
+                }
+                let field = format!("{name}_{axis}");
+                let value = p[k] + away[k] * (edge - past);
+                let id = id.to_string();
+                out.push(if kind.is_none() {
+                    Step::new(
+                        "archbuilder.property.set",
+                        json!({"objects": [id], "field": field, "value": value}),
+                    )
+                } else {
+                    Step::new(
+                        "archbuilder.view.set",
+                        json!({"view": id, "field": field, "value": value}),
+                    )
+                });
+            }
+        }
+    }
+}
+
+/// Moves the outer chains of a side past what is built beside the house on that side, and the
+/// grid heads and marks past the chains; the chains come back when it has gone.
+fn chains_clear(out: &mut Vec<Step>, snapshot: &Snapshot, house: &House) {
+    let beside = outside::parts(snapshot);
+    for &(storey, _) in &house.storeys {
+        let Some(view) = plan_of(snapshot, storey) else {
+            continue;
+        };
+        let Some(scale) = spatial::get(snapshot, view)
+            .and_then(|v| PlanView::from_values(&v.values))
+            .map(|v| v.scale)
+        else {
+            continue;
+        };
+        // `walls_of` leaves out what stands beside; this is that.
+        let others: Vec<Wall> = spatial::walls(snapshot, storey)
+            .iter()
+            .filter(|o| beside.contains(&o.id))
+            .filter_map(|o| Wall::of(snapshot, o))
+            .collect();
+        let entries = annotation::of_view(snapshot, view);
+        for (id, wall) in &walls_of(snapshot, storey) {
+            let mut farthest = 0.0_f64;
+            let mut chains: Vec<_> = entries
+                .iter()
+                .filter(|e| e.annotation.kind == Kind::Dimension && !inside(&e.annotation))
+                .filter(|e| {
+                    e.annotation
+                        .anchors
+                        .first()
+                        .is_some_and(|a| a.object == Some(*id) && a.role == Role::Start)
+                })
+                .collect();
+            chains.sort_by(|a, b| {
+                a.annotation
+                    .offset
+                    .abs()
+                    .total_cmp(&b.annotation.offset.abs())
+            });
+            let d = [wall.end[0] - wall.start[0], wall.end[1] - wall.start[1]];
+            let length = d[0].hypot(d[1]).max(f64::MIN_POSITIVE);
+            let along = [d[0] / length, d[1] / length];
+            for (rank, chain) in (0..).zip(chains) {
+                let side = chain.annotation.offset.signum();
+                let away = [-along[1] * side, along[0] * side];
+                // How far out what stands beside this wall reaches.
+                let reach = others
+                    .iter()
+                    .filter_map(|other| {
+                        let points = other.plain_footprint();
+                        let measure = |p: &[f64; 2], u: [f64; 2]| {
+                            (p[0] - wall.start[0]) * u[0] + (p[1] - wall.start[1]) * u[1]
+                        };
+                        let lo = points.iter().map(|p| measure(p, along)).reduce(f64::min)?;
+                        let hi = points.iter().map(|p| measure(p, along)).reduce(f64::max)?;
+                        (lo < length - 0.05 && hi > 0.05)
+                            .then(|| points.iter().map(|p| measure(p, away)).reduce(f64::max))?
+                    })
+                    .filter(|r| *r > wall.thickness)
+                    .fold(0.0, f64::max);
+                let [near, far] = docs::CHAINS.map(|c| meters(c) * scale);
+                let step = f64::from(rank) * (far - near);
+                // Past the chain of what stands beside, which is where a first chain would be.
+                let wanted = step + if reach > 0.0 { reach + far } else { near };
+                let now = chain.annotation.offset.abs();
+                if reach > 0.0 {
+                    let edge = now.max(wanted) + HEAD_CLEAR * scale;
+                    if edge > farthest {
+                        farthest = edge;
+                        lines_past(out, snapshot, house.id, (wall.start, away), (edge, scale));
+                    }
+                }
+                // shortcut: a chain far out with nothing under it is taken to be left over; one a
+                // person put more than 1.5 m out comes back too.
+                if (reach > 0.0 && now < wanted - 1e-3) || now > wanted + 1.5 {
+                    out.push(Step::new(
+                        "archbuilder.annotation.set",
+                        json!({"annotation": chain.id.to_string(), "offset": side * wanted}),
+                    ));
+                }
+            }
+        }
+    }
+}
+
+/// Moves each tag of a plan that prints over a dimension, a name, another tag or a wall to the
+/// nearest free place beside its element; one that finds none stays.
+pub(crate) fn clear_tags(snapshot: &Snapshot) -> Vec<Step> {
+    let mut out = Vec::new();
+    for view in spatial::objects(snapshot, types::PLAN_VIEW) {
+        let Some(storey) = view.header.owner else {
+            continue;
+        };
+        let tags: Vec<_> = annotation::of_view(snapshot, view.id)
+            .into_iter()
+            .filter(|e| e.annotation.kind == Kind::Tag)
+            .collect();
+        if tags.is_empty() || sheet::viewport_of_view(snapshot, view.id).is_none() {
+            continue;
+        }
+        let drawn = annotation::drawing(snapshot, view.id, '.');
+        let mut fixed = names(snapshot, view.id);
+        fixed.extend(dimension_lines(snapshot, view.id));
+        let mut written = texts(snapshot, view.id);
+        let walls = walls_of(snapshot, storey);
+        let mut soft = solids(snapshot, storey);
+        soft.extend(
+            walls
+                .iter()
+                .filter_map(|(_, w)| Rect::of(w.plain_footprint()))
+                .map(|r| [r.x0, r.y0, r.x1, r.y1]),
+        );
+        for tag in &tags {
+            let Some(i) = written.iter().position(|(id, _)| *id == tag.id) else {
+                continue;
+            };
+            let [x0, y0, x1, y1] = written[i].1;
+            let now = tag.annotation.position.unwrap_or_default();
+            let base = [
+                f64::midpoint(x0, x1) - now[0],
+                f64::midpoint(y0, y1) - now[1],
+            ];
+            let height = drawn
+                .texts
+                .iter()
+                .find(|t| t.annotation == tag.id)
+                .map_or(0.0, |t| t.height);
+            // The box of the tag's frame at an offset from its element.
+            let at = |off: [f64; 2]| {
+                let (w, h) = ((x1 - x0) / 2.0 + 0.3 * height, (y1 - y0) / 2.0);
+                let [x, y] = [base[0] + off[0], base[1] + off[1]];
+                [x - w, y - h, x + w, y + h]
+            };
+            let clear = |area: &Area| {
+                !fixed.iter().any(|a| meets(a, area))
+                    && !written
+                        .iter()
+                        .any(|(id, a)| *id != tag.id && meets(a, area))
+            };
+            let open = |area: &Area| !soft.iter().any(|a| meets(a, area));
+            if clear(&at(now)) && open(&at(now)) {
+                continue;
+            }
+            let near = || {
+                [2.5, 3.5, 4.5, 6.0, 7.5].into_iter().flat_map(|k| {
+                    let d = k * height;
+                    [
+                        [0.0, d],
+                        [0.0, -d],
+                        [d, 0.0],
+                        [-d, 0.0],
+                        [d, d],
+                        [-d, d],
+                        [d, -d],
+                        [-d, -d],
+                    ]
+                })
+            };
+            let found = near().find(|&o| clear(&at(o)) && open(&at(o))).or_else(|| {
+                (!clear(&at(now)))
+                    .then(|| near().find(|&o| clear(&at(o))))
+                    .flatten()
+            });
+            if let Some(off) = found {
+                written[i].1 = at(off);
+                out.push(Step::new(
+                    "archbuilder.annotation.set",
+                    json!({"annotation": tag.id.to_string(), "position": off}),
+                ));
+            }
+        }
+    }
+    out
+}
+
+/// The boxes of the dimension lines and extension lines a plan view draws.
+fn dimension_lines(snapshot: &Snapshot, view: ObjectId) -> Vec<Area> {
+    let dimensions: BTreeSet<ObjectId> = annotation::of_view(snapshot, view)
+        .iter()
+        .filter(|e| e.annotation.kind == Kind::Dimension)
+        .map(|e| e.id)
+        .collect();
+    annotation::drawing(snapshot, view, '.')
+        .strokes
+        .iter()
+        .filter_map(|s| match &s.curve {
+            Curve2::Segment(g) if dimensions.contains(&s.annotation) => {
+                let (a, b) = (g.start(), g.end());
+                Some([a.x.min(b.x), a.y.min(b.y), a.x.max(b.x), a.y.max(b.y)])
+            }
+            _ => None,
+        })
+        .collect()
+}
+
 /// The plan boxes of the furniture and the stairs of a storey.
 fn solids(snapshot: &Snapshot, storey: ObjectId) -> Vec<Area> {
     let components = spatial::children(snapshot, types::COMPONENT, storey)
@@ -315,8 +612,8 @@ fn inside(a: &annotation::Annotation) -> bool {
             .all(|p| format!("{:?}", p.role).starts_with("Face"))
 }
 
-/// The inner dimension figures of the plan view `view` that run over a room name, a tag,
-/// another figure, furniture or a stair.
+/// What prints over something in the plan view `view`: an inner dimension figure over a room
+/// name, a text, furniture or a stair, and a tag over a text, a room name or a dimension line.
 #[must_use]
 pub fn clashes(snapshot: &Snapshot, view: ObjectId) -> Vec<String> {
     let Some(storey) = spatial::get(snapshot, view).and_then(|v| v.header.owner) else {
@@ -331,6 +628,24 @@ pub fn clashes(snapshot: &Snapshot, view: ObjectId) -> Vec<String> {
     let names = names(snapshot, view);
     let solids = solids(snapshot, storey);
     let mut out = Vec::new();
+    let lines = dimension_lines(snapshot, view);
+    let tags: BTreeSet<ObjectId> = annotation::of_view(snapshot, view)
+        .iter()
+        .filter(|e| e.annotation.kind == Kind::Tag)
+        .map(|e| e.id)
+        .collect();
+    for (id, area) in written.iter().filter(|(id, _)| tags.contains(id)) {
+        let other = written.iter().any(|(o, b)| o != id && meets(area, b));
+        for (hit, what) in [
+            (other, "a text"),
+            (names.iter().any(|b| meets(area, b)), "a room name"),
+            (lines.iter().any(|b| meets(area, b)), "a dimension line"),
+        ] {
+            if hit {
+                out.push(format!("tag {area:?} over {what}"));
+            }
+        }
+    }
     for (i, (id, area)) in written.iter().enumerate() {
         if !figures.contains(id) {
             continue;
@@ -406,7 +721,9 @@ fn inner_dimensions(
             0.0
         };
         let [x0, y0, x1, y1] = text_box("00.000 m", middle, height, turned, true);
-        [x0 - 0.001, y0 - 0.001, x1 + 0.001, y1 + 0.001]
+        // The figure is drawn a little off where it was planned.
+        let slack = 0.25 * height;
+        [x0 - slack, y0 - slack, x1 + slack, y1 + slack]
     }));
     // Room names and tags are kept clear where the rooms and the doors are, whatever has been
     // written since: what is in the way of a figure in one run is in its way in the next.
@@ -493,7 +810,14 @@ fn inner_dimensions(
         // Room by room, so that the cost grows with the rooms and not with their cube.
         for room in &rooms {
             let size = high(room, v) - low(room, v);
-            let clear = |solid: &[Area], figure: &Area| !solid.iter().any(|a| meets(a, figure));
+            // A figure stays between the walls of its room.
+            let clear = |solid: &[Area], figure: &Area, r: &Rect| {
+                figure[0] >= r.x0
+                    && figure[1] >= r.y0
+                    && figure[2] <= r.x1
+                    && figure[3] <= r.y1
+                    && !solid.iter().any(|a| meets(a, figure))
+            };
             // A corridor around a corner has more than one pair of walls; one is enough.
             let measured = (1..20).any(|k| {
                 let found = at(low(room, v) + f64::from(k) * size / 20.0, &BTreeSet::new());
@@ -506,19 +830,25 @@ fn inner_dimensions(
             }
             // Of the lines that measure this room with a clear figure, the one that measures
             // the most rooms so.
-            let mut best: Option<(usize, f64)> = None;
+            let mut best: Option<((usize, f64), f64)> = None;
             for k in 1..20 {
                 let c = low(room, v) + f64::from(k) * size / 20.0;
                 let found = at(c, &done);
                 if !found
                     .iter()
-                    .any(|f| std::ptr::eq(f.4, room) && clear(&solid, &f.3))
+                    .any(|f| std::ptr::eq(f.4, room) && clear(&solid, &f.3, f.4))
                 {
                     continue;
                 }
-                let count = found.iter().filter(|f| clear(&solid, &f.3)).count();
-                if best.is_none_or(|(n, _)| count > n) {
-                    best = Some((count, c));
+                let count = found.iter().filter(|f| clear(&solid, &f.3, f.4)).count();
+                // Among equal lines the one that stands furthest from the walls, as far as it
+                // matters.
+                let away = (c - low(room, v)).min(high(room, v) - c).min(5.0 * height);
+                let score = (count, away);
+                if best
+                    .is_none_or(|(s, _)| score.0 > s.0 || (score.0 == s.0 && score.1 > s.1 + 1e-9))
+                {
+                    best = Some((score, c));
                 }
             }
             // shortcut: a room with no clear place for its figure is left without it; move the
@@ -527,8 +857,8 @@ fn inner_dimensions(
                 continue;
             };
             let found = at(c, &done);
-            for (pair, a, b, figure, _) in found {
-                if !clear(&solid, &figure) {
+            for (pair, a, b, figure, r) in found {
+                if !clear(&solid, &figure, r) {
                     continue;
                 }
                 done.insert(pair);
@@ -596,21 +926,40 @@ fn free_number(taken: &BTreeSet<String>, prefix: &str, from: usize, count: usize
         .unwrap_or(from)
 }
 
-/// Puts `drawings` on new sheets numbered from the first free number at or after `from`.
+/// Puts `drawings` on new sheets numbered from the first free number at or after `from`, and
+/// returns those numbers.
 fn new_sheets(
     out: &mut Vec<Step>,
     taken: &mut BTreeSet<String>,
     (prefix, from, scale, paper): (&str, usize, Mm, docs::Paper),
     name: &str,
     drawings: &[Drawing],
-) {
-    let sizes: Vec<_> = drawings.iter().map(|d| d.on_paper(scale)).collect();
-    let Some(last) = docs::arrange(&sizes, paper).and_then(|p| p.last().map(|p| p.0)) else {
-        return;
+) -> Vec<String> {
+    // A drawing larger than the paper takes larger paper, up to A0, then a smaller scale.
+    let pages = |scale, paper| {
+        let sizes: Vec<_> = drawings
+            .iter()
+            .map(|d: &Drawing| d.on_paper(scale))
+            .collect();
+        docs::arrange(&sizes, paper).and_then(|p| p.last().map(|p| p.0))
+    };
+    let larger = (0..4)
+        .map(docs::Paper::of)
+        .filter(|p| p.width >= paper.width);
+    let Some((scale, paper, last)) = [scale, scale * 2, scale * 4, scale * 10]
+        .into_iter()
+        .flat_map(|s| larger.clone().map(move |p| (s, p)))
+        .find_map(|(s, p)| Some((s, p, pages(s, p)?)))
+    else {
+        return Vec::new();
     };
     let first = free_number(taken, prefix, from, last + 1);
-    taken.extend((first..=first + last).map(|n| format!("{prefix}{n}")));
+    let numbers: Vec<_> = (first..=first + last)
+        .map(|n| format!("{prefix}{n}"))
+        .collect();
+    taken.extend(numbers.iter().cloned());
     docs::place(out, prefix, (first, scale, paper), name, drawings);
+    numbers
 }
 
 /// Plans, sections and elevations of a building: the views it lacks and sheets for those that are
@@ -625,7 +974,20 @@ fn building(
     let snapshot = scene.snapshot;
     let turkish = scene.turkish;
     let t = |en: &'static str, tr: &'static str| if turkish { tr } else { en };
-    let (scale, paper) = plan_sheet(house);
+    let (scale, mut paper) = plan_sheet(house);
+    // A new plan goes on the paper the plans of the building are on.
+    let used = house
+        .storeys
+        .iter()
+        .filter_map(|s| plan_of(snapshot, s.0))
+        .find_map(|v| {
+            let viewport = sheet::viewport_of_view(snapshot, v)?;
+            let sheet = spatial::get(snapshot, viewport.header.owner?)?;
+            let sheet = Sheet::from_values(&sheet.values)?;
+            let name = sheet::paper_name(sheet.width, sheet.height);
+            (0..4).map(docs::Paper::of).find(|p| p.name == name)
+        });
+    paper = used.unwrap_or(paper);
     let id = house.id.to_string();
     let prefix = if many {
         format!("A{}-", house.index + 1)
@@ -1018,16 +1380,7 @@ fn site_names(out: &mut Vec<Step>, scene: &Scene<'_>, houses: &[House], (plot, s
         }
     }
     for house in houses {
-        let storeys = match (scene.turkish, used(snapshot, house.id)) {
-            (true, n) => format!("{n} kat"),
-            (false, 1) => "1 storey".to_owned(),
-            (false, n) => format!("{n} storeys"),
-        };
-        note(
-            &format!("{}\n{storeys}", house.name),
-            house.print.middle(),
-            true,
-        );
+        note(&roof_name(scene, house), house.print.middle(), true);
     }
     note(
         &site_figures(snapshot, plot, scene.turkish),
@@ -1036,15 +1389,38 @@ fn site_names(out: &mut Vec<Step>, scene: &Scene<'_>, houses: &[House], (plot, s
     );
 }
 
+/// What stands on the roof of a building in the site plan: its name and its storeys.
+fn roof_name(scene: &Scene<'_>, house: &House) -> String {
+    let storeys = match (scene.turkish, used(scene.snapshot, house.id)) {
+        (true, n) => format!("{n} kat"),
+        (false, 1) => "1 storey".to_owned(),
+        (false, n) => format!("{n} storeys"),
+    };
+    format!("{}\n{storeys}", house.name)
+}
+
 /// Brings the figures of a site plan that stands up to date.
-fn refresh_site(out: &mut Vec<Step>, scene: &Scene<'_>, view: ObjectId, plot: Rect) {
-    let now = site_figures(scene.snapshot, plot, scene.turkish);
-    let start = now.split(':').next().unwrap_or_default();
+fn refresh_site(
+    out: &mut Vec<Step>,
+    scene: &Scene<'_>,
+    houses: &[House],
+    (view, plot): (ObjectId, Rect),
+) {
+    let figures = site_figures(scene.snapshot, plot, scene.turkish);
+    let mut wanted: Vec<(String, String)> = houses
+        .iter()
+        .map(|h| (format!("{}\n", h.name), roof_name(scene, h)))
+        .collect();
+    wanted.push((
+        figures.split(':').next().unwrap_or_default().to_owned(),
+        figures,
+    ));
     for entry in annotation::of_view(scene.snapshot, view) {
         let Some(old) = entry.annotation.text else {
             continue;
         };
-        if old.starts_with(start) && old != now {
+        let now = wanted.iter().find(|(start, _)| old.starts_with(start));
+        if let Some((_, now)) = now.filter(|(_, now)| *now != old) {
             out.push(
                 Step::new(
                     "archbuilder.annotation.replace_text",
@@ -1107,7 +1483,7 @@ fn site_plan(
         .into_iter()
         .find(|v| view_settings::of_view(snapshot, v.id, SITE_VIEW).is_some());
     if let Some(view) = there {
-        refresh_site(out, scene, view.id, plot);
+        refresh_site(out, scene, houses, (view.id, plot));
         return;
     }
     let name = if scene.turkish {
@@ -1251,15 +1627,8 @@ fn discipline_plans(
             t("Electrical plan", "Elektrik tesisat planı"),
         ),
     ] {
-        let drawn = |storey: ObjectId| {
-            views.iter().any(|v| {
-                v.header.owner == Some(storey)
-                    && view_settings::of_view(snapshot, v.id, DISCIPLINE_VIEW).as_deref()
-                        == Some(discipline)
-            })
-        };
         // What stands alike on several storeys is drawn once, and named after all of them.
-        let mut groups: Vec<(Vec<String>, ObjectId, bool, Vec<String>)> = Vec::new();
+        let mut groups: Vec<Alike> = Vec::new();
         for &(storey, _) in &house.storeys {
             let (arrangement, footed) = arrangement(snapshot, storey, discipline);
             if arrangement.is_empty() {
@@ -1269,15 +1638,15 @@ fn discipline_plans(
                 .and_then(|o| types::text(&o.values, 0).map(str::to_owned))
                 .unwrap_or_default();
             match groups.iter_mut().find(|g| g.0 == arrangement) {
-                Some(group) => group.3.push(level),
-                None => groups.push((arrangement, storey, footed, vec![level])),
+                Some(group) => {
+                    group.3.push(level);
+                    group.4.push(storey);
+                }
+                None => groups.push((arrangement, storey, footed, vec![level], vec![storey])),
             }
         }
         let mut drawings = Vec::new();
-        for (n, (_, storey, footed, levels)) in groups.into_iter().enumerate() {
-            if drawn(storey) {
-                continue;
-            }
+        for (n, (_, storey, footed, levels, stored)) in groups.into_iter().enumerate() {
             let level = span(&levels);
             let title = if footed {
                 t("Foundation plan", "Temel planı")
@@ -1289,6 +1658,32 @@ fn discipline_plans(
             } else {
                 format!("{title} - {level}")
             };
+            let there: Vec<_> = stored
+                .iter()
+                .flat_map(|s| {
+                    views.iter().filter(|v| {
+                        v.header.owner == Some(*s)
+                            && view_settings::of_view(snapshot, v.id, DISCIPLINE_VIEW).as_deref()
+                                == Some(discipline)
+                    })
+                })
+                .collect();
+            if let Some((first, rest)) = there.split_first() {
+                follow(out, first, (shown, &name, title));
+                // Storeys that have become alike are drawn once.
+                for other in rest {
+                    if types::text(&other.values, 0).is_some_and(|n| n.contains(title)) {
+                        out.push(
+                            Step::new(
+                                "archbuilder.view.delete",
+                                json!({"view": other.id.to_string()}),
+                            )
+                            .optional(),
+                        );
+                    }
+                }
+                continue;
+            }
             let bound = format!("drawings.{discipline}.{}.{n}", house.id);
             let view = reference(&bound);
             let parent = plan_of(snapshot, storey).unwrap_or(storey).to_string();
@@ -1354,12 +1749,19 @@ fn discipline_plans(
                     );
                 }
             }
+            // The bubbles of the grids stand outside the crop.
+            let width = mm(shown.width()) + 3000;
+            // Room for the legend beside a services plan, where the paper has it.
+            let legend = if discipline == "structure" {
+                0
+            } else {
+                (paper.width - 40 - width / scale).clamp(0, 90)
+            };
             drawings.push(Drawing {
                 view,
-                // The bubbles of the grids stand outside the crop.
-                width: mm(shown.width()) + 3000,
+                width,
                 height: mm(shown.depth()) + 3000,
-                around: [0, 0],
+                around: [legend, 0],
             });
         }
         if !drawings.is_empty() {
@@ -1373,8 +1775,67 @@ fn discipline_plans(
             } else {
                 title.to_owned()
             };
-            new_sheets(out, taken, (&prefix, 101, scale, paper), &name, &drawings);
+            let numbers = new_sheets(out, taken, (&prefix, 101, scale, paper), &name, &drawings);
+            // The structural plan has its marks in the schedules; services plans are read with a
+            // legend beside them.
+            if discipline != "structure" {
+                for number in numbers {
+                    out.push(
+                        Step::new(
+                            "archbuilder.sheet.place_item",
+                            json!({
+                                "sheet": reference(format!("sheet.{number}")),
+                                "kind": "legend",
+                                "viewport": reference(format!("viewport.{number}")),
+                            }),
+                        )
+                        .optional(),
+                    );
+                }
+            }
         }
+    }
+}
+
+/// Storeys that are drawn once: what they have, the first of them, whether it stands on
+/// foundations, and the names and identifiers of all.
+type Alike = (Vec<String>, ObjectId, bool, Vec<String>, Vec<ObjectId>);
+
+/// Keeps the plan of a discipline around the building and named after the storeys it shows.
+fn follow(out: &mut Vec<Step>, view: &arc_doc::Object, (shown, name, title): (Rect, &str, &str)) {
+    let now = types::text(&view.values, 0).unwrap_or_default();
+    // A name a person gave stays.
+    if now != name && now.contains(title) {
+        out.push(
+            Step::new(
+                "archbuilder.view.rename",
+                json!({"view": view.id.to_string(), "name": name}),
+            )
+            .optional(),
+        );
+    }
+    let covers = archbuilder_model::crop::of(&view.values).is_some_and(|c| {
+        [
+            c.min[0] - shown.x0,
+            c.min[1] - shown.y0,
+            c.max[0] - shown.x1,
+            c.max[1] - shown.y1,
+        ]
+        .iter()
+        .all(|d| d.abs() < 0.05)
+    });
+    if !covers {
+        out.push(
+            Step::new(
+                "archbuilder.view.set_crop",
+                json!({
+                    "view": view.id.to_string(),
+                    "from": [shown.x0, shown.y0],
+                    "to": [shown.x1, shown.y1],
+                }),
+            )
+            .optional(),
+        );
     }
 }
 
@@ -1489,6 +1950,171 @@ fn hide_site(out: &mut Vec<Step>, snapshot: &Snapshot, houses: &[House], made: &
     }
 }
 
+/// The chains of storey heights on sections and elevations that pass a storey by are made again
+/// over all of them.
+fn storey_chains(out: &mut Vec<Step>, snapshot: &Snapshot, house: &House) {
+    let levels: Vec<(ObjectId, f64)> = spatial::storeys(snapshot, house.id)
+        .iter()
+        .filter_map(|s| Some((s.level.as_ref()?.id, s.elevation())))
+        .collect();
+    let views = [ViewKind::Section, ViewKind::Elevation]
+        .into_iter()
+        .flat_map(|k| model_views(snapshot, house.id, k));
+    for view in views {
+        for entry in annotation::of_view(snapshot, view) {
+            let a = &entry.annotation;
+            let measured: Option<Vec<ObjectId>> = a
+                .anchors
+                .iter()
+                .map(|p| p.object.filter(|_| p.role == Role::Level))
+                .collect();
+            let Some(measured) = measured.filter(|m| a.kind == Kind::Dimension && m.len() > 1)
+            else {
+                continue;
+            };
+            let heights: Vec<f64> = levels
+                .iter()
+                .filter(|l| measured.contains(&l.0))
+                .map(|l| l.1)
+                .collect();
+            let (Some(low), Some(high)) = (
+                heights.iter().copied().reduce(f64::min),
+                heights.iter().copied().reduce(f64::max),
+            ) else {
+                continue;
+            };
+            let between: Vec<ObjectId> = levels
+                .iter()
+                .filter(|l| l.1 >= low && l.1 <= high)
+                .map(|l| l.0)
+                .collect();
+            let Some(at) = a.anchors.first().map(|p| p.at) else {
+                continue;
+            };
+            if between.len() == measured.len() {
+                continue;
+            }
+            let anchors: Vec<Value> = between
+                .iter()
+                .map(|id| json!({"role": "level", "object": id.to_string(), "at": at}))
+                .collect();
+            out.push(
+                Step::new(
+                    "archbuilder.annotation.dimension",
+                    json!({
+                        "view": view.to_string(),
+                        "style": "linear",
+                        "rotation": std::f64::consts::FRAC_PI_2,
+                        "anchors": anchors,
+                        "offset": a.offset,
+                    }),
+                )
+                .optional(),
+            );
+            out.push(
+                Step::new(
+                    "archbuilder.annotation.delete",
+                    json!({"annotations": [entry.id.to_string()]}),
+                )
+                .optional(),
+            );
+        }
+    }
+}
+
+/// The levels written on a roof plan and its overall dimensions, after the roof has moved.
+fn roof_follows(out: &mut Vec<Step>, snapshot: &Snapshot, house: &House) {
+    let Some(&(storey, false)) = house.storeys.last() else {
+        return;
+    };
+    let (Some(view), Some(object)) = (plan_of(snapshot, storey), spatial::get(snapshot, storey))
+    else {
+        return;
+    };
+    let level = spatial::storey_elevation(snapshot, &object);
+    let parapet = f64::from(i32::try_from(PARAPET).unwrap_or(0)) / 1000.0;
+    let labels = [
+        ("Top of slab ", '.', 0.0),
+        ("Döşeme üst kotu ", ',', 0.0),
+        ("Roof level ", '.', 0.0),
+        ("Çatı kotu ", ',', 0.0),
+        ("Top of parapet ", '.', parapet),
+        ("Parapet üst kotu ", ',', parapet),
+    ];
+    let print = house.print;
+    for entry in annotation::of_view(snapshot, view) {
+        let a = &entry.annotation;
+        if let Some(text) = a.text.as_ref().filter(|_| a.kind == Kind::Text) {
+            let now: Vec<String> = text
+                .lines()
+                .map(|line| {
+                    labels.iter().find(|l| line.starts_with(l.0)).map_or_else(
+                        || line.to_owned(),
+                        |(label, mark, above)| {
+                            let value = format!("{:+.3}", level + above);
+                            format!("{label}{}", value.replace('.', &mark.to_string()))
+                        },
+                    )
+                })
+                .collect();
+            let now = now.join("\n");
+            if &now != text {
+                out.push(
+                    Step::new(
+                        "archbuilder.annotation.set",
+                        json!({"annotation": entry.id.to_string(), "text": now}),
+                    )
+                    .optional(),
+                );
+            }
+        }
+        // An overall dimension with one end left behind by a facade that moved.
+        let [from, to] = a.anchors.as_slice() else {
+            continue;
+        };
+        if a.kind != Kind::Dimension || [from, to].iter().any(|p| p.role != Role::Free) {
+            continue;
+        }
+        let near = |v: f64, w: f64| (v - w).abs() < 0.01;
+        for u in 0..2 {
+            let across = [[print.y0, print.y1], [print.x0, print.x1]][u];
+            let along = [[print.x0, print.x1], [print.y0, print.y1]][u];
+            if !near(from.at[1 - u], to.at[1 - u])
+                || !across.iter().any(|c| near(*c, from.at[1 - u]))
+            {
+                continue;
+            }
+            let ends = [from.at[u], to.at[u]];
+            let kept = ends.map(|e| along.iter().any(|c| near(*c, e)));
+            if kept[0] == kept[1] {
+                continue;
+            }
+            let mut moved = [from.at, to.at];
+            for (i, p) in moved.iter_mut().enumerate() {
+                p[u] = along[i];
+            }
+            out.push(
+                Step::new(
+                    "archbuilder.annotation.dimension",
+                    json!({
+                        "view": view.to_string(),
+                        "anchors": moved.map(|p| json!({"role": "free", "at": p})),
+                        "offset": a.offset,
+                    }),
+                )
+                .optional(),
+            );
+            out.push(
+                Step::new(
+                    "archbuilder.annotation.delete",
+                    json!({"annotations": [entry.id.to_string()]}),
+                )
+                .optional(),
+            );
+        }
+    }
+}
+
 /// The commands of this part.
 ///
 /// # Errors
@@ -1547,6 +2173,9 @@ pub fn complete(scene: &Scene<'_>) -> Result<Completion> {
     for h in &completed {
         building(&mut out, scene, h, (many, &mut taken));
         discipline_plans(&mut out, scene, h, (many, &mut taken));
+        storey_chains(&mut out, snapshot, h);
+        roof_follows(&mut out, snapshot, h);
+        chains_clear(&mut out, snapshot, h);
     }
     schedules(&mut out, scene, &completed, many);
     site_plan(&mut out, scene, &houses, &mut taken);
@@ -1559,6 +2188,7 @@ pub fn complete(scene: &Scene<'_>) -> Result<Completion> {
         .flat_map(|s| s.bind.iter().map(|b| reference(b.0.clone())))
         .collect();
     hide_site(&mut out, snapshot, &houses, &made);
+    docs::plain_dimensions(&mut out);
     let sheets = out
         .iter()
         .filter(|s| s.command == "archbuilder.sheet.create")

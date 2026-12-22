@@ -2,7 +2,7 @@
 //! floors with two have them left and right of a stair hall, each with a facade to both sides. A
 //! block with wings has the shared rooms and the elevators where two wings meet.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 
 use arc_base::{Error, Result};
 
@@ -52,10 +52,18 @@ pub fn block(brief: &FullBrief, rules: &Rules, rng: &mut Rng) -> Result<Building
     if !brief.shops {
         return dwellings(brief, rules, rng);
     }
-    let least = brief.units.div_ceil(brief.storeys).max(2);
+    let above = brief.storeys.saturating_sub(1).max(1);
+    let (least, most) = if brief.units_asked {
+        // The number that is just too small, or the next one.
+        let least = (brief.units / above).max(2);
+        (least, least + 1)
+    } else {
+        let least = brief.units.div_ceil(brief.storeys).max(2);
+        (least, least + MORE_ON_A_FLOOR)
+    };
     let mut refused = too_large(brief);
-    let mut first = None;
-    for on_floor in least..=least + MORE_ON_A_FLOOR {
+    let mut best: Option<((bool, u32, bool, u32), BuildingPlan)> = None;
+    for on_floor in least..=most {
         let more = FullBrief {
             units: on_floor * brief.storeys,
             ..brief.clone()
@@ -67,24 +75,43 @@ pub fn block(brief: &FullBrief, rules: &Rules, rng: &mut Rng) -> Result<Building
                 break;
             }
         };
-        shops::on_the_ground(brief, &mut plan);
-        let units = plan.storeys.iter().flat_map(|s| &s.cells);
-        let units = units.filter_map(|c| c.unit).max().map_or(0, |n| n + 1);
-        let shops: BTreeSet<u32> = plan.storeys.iter().flat_map(StoreyPlan::shops).collect();
-        let shops = u32::try_from(shops.len()).unwrap_or(0);
-        let enough = if brief.units_asked {
-            units - shops >= brief.units
+        let shops = shops::on_the_ground(brief, &mut plan, None);
+        let (upper, ground) = shops::dwellings(&plan);
+        let keep = if brief.units_asked {
+            brief.units.saturating_sub(upper).min(ground)
+        } else if brief.shop_count == 0 {
+            0
         } else {
-            shops >= brief.shop_count
+            ground
         };
-        if enough {
-            return Ok(plan);
+        shops::store(brief, &mut plan, keep);
+        let made = upper + keep;
+        let key = if brief.units_asked {
+            let off = made.abs_diff(brief.units);
+            (
+                made > brief.units + 1,
+                off,
+                made < brief.units,
+                ground - keep,
+            )
+        } else {
+            let shops = u32::try_from(shops).unwrap_or(0);
+            (
+                false,
+                brief.shop_count.saturating_sub(shops),
+                false,
+                on_floor,
+            )
+        };
+        let done = key.1 == 0 && !key.0;
+        if best.as_ref().is_none_or(|(k, _)| key < *k) {
+            best = Some((key, plan));
         }
-        if !brief.units_asked {
-            first.get_or_insert(plan);
+        if done {
+            break;
         }
     }
-    first.ok_or(refused)
+    best.map(|(_, plan)| plan).ok_or(refused)
 }
 
 /// Lays out a block of dwellings only.
@@ -135,9 +162,23 @@ fn fitted(brief: &FullBrief, rules: &Rules, reverse: bool) -> Option<BuildingPla
         let one = if per_floor == 2 {
             crate::pair::pair(brief, rules).ok()
         } else {
-            corridor(brief, rules, per_floor, reverse, false)
-                .ok()
-                .filter(|p| longest_way(p) <= rules.mm("egress.residential.single"))
+            let single = |brief: &FullBrief| {
+                corridor(brief, rules, per_floor, reverse, false)
+                    .ok()
+                    .filter(|p| longest_way(p) <= rules.mm("egress.residential.single"))
+            };
+            // Two stairs want four dwellings on a floor: fewer keep their number, not their mix.
+            let mut alike = brief.unit_mix.clone();
+            alike.sort_by(|a, b| b.share.total_cmp(&a.share));
+            alike.retain(|_| per_floor < 4);
+            single(brief).or_else(|| {
+                alike.into_iter().find_map(|share| {
+                    single(&FullBrief {
+                        unit_mix: vec![share],
+                        ..brief.clone()
+                    })
+                })
+            })
         };
         if one.is_some() {
             return one;

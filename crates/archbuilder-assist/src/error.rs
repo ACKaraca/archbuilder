@@ -47,6 +47,18 @@ pub mod codes {
         category: Category::InvalidInput,
         message_id: "ab-assist-plan-refused",
     };
+    /// The building asked for is larger than its plot; the message has briefs that fit.
+    pub const PLOT_EXCEEDED: ErrorCode = ErrorCode {
+        code: "ab.assist.plot_exceeded",
+        category: Category::InvalidInput,
+        message_id: "ab-assist-plot-exceeded",
+    };
+    /// No building of the kind was found for the plot.
+    pub const PLOT_UNFIT: ErrorCode = ErrorCode {
+        code: "ab.assist.plot_unfit",
+        category: Category::InvalidInput,
+        message_id: "ab-assist-plot-unfit",
+    };
     /// No way leads to a room.
     pub const ROOM_NOT_REACHED: ErrorCode = ErrorCode {
         code: "ab.assist.room_not_reached",
@@ -65,6 +77,12 @@ pub mod codes {
         category: Category::Conflict,
         message_id: "ab-assist-door-at-stair",
     };
+    /// Furniture is in front of a door.
+    pub const DOOR_BEHIND_FURNITURE: ErrorCode = ErrorCode {
+        code: "ab.assist.door_behind_furniture",
+        category: Category::Conflict,
+        message_id: "ab-assist-door-behind-furniture",
+    };
     /// An elevator stands in a room of another use.
     pub const ELEVATOR_IN_ROOM: ErrorCode = ErrorCode {
         code: "ab.assist.elevator_in_room",
@@ -81,9 +99,12 @@ pub mod codes {
         NO_LAYOUT,
         STEP_FAILED,
         PLAN_REFUSED,
+        PLOT_EXCEEDED,
+        PLOT_UNFIT,
         ROOM_NOT_REACHED,
         ROOM_THROUGH_PRIVATE,
         DOOR_AT_STAIR,
+        DOOR_BEHIND_FURNITURE,
         ELEVATOR_IN_ROOM,
     ];
 }

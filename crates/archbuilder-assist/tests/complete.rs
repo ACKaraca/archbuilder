@@ -268,7 +268,7 @@ fn a_drawn_two_room_building_gets_a_site_and_drawings_once() {
 }
 
 #[test]
-fn no_inner_figure_of_a_house_or_an_apartment_block_runs_over_anything() {
+fn no_inner_figure_or_tag_of_a_house_or_an_apartment_block_runs_over_anything() {
     for kind in [BuildingType::House, BuildingType::Apartment] {
         let env = Env::generate(kind, |b| b.storeys = Some(3));
         env.finish(None);
@@ -384,8 +384,17 @@ fn a_block_with_shops_gets_everything() {
         "archbuilder.annotation.replace_text",
         json!({"find": "Storeys: 3", "replace": "Storeys: 2"}),
     );
+    env.command(
+        "archbuilder.annotation.replace_text",
+        json!({"find": "3 storeys", "replace": "2 storeys"}),
+    );
     env.finish(None);
-    assert!(figures(&texts(&env)).contains("Storeys: 3"));
+    let written = texts(&env);
+    assert!(figures(&written).contains("Storeys: 3"));
+    assert!(
+        written.iter().any(|t| t.ends_with("\n3 storeys")),
+        "{written:?}"
+    );
 }
 
 #[test]

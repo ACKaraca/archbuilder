@@ -237,6 +237,25 @@ fn all(plan: &Plan, target: &Target) -> Vec<Step> {
         }
         .building(existing);
     }
+    if let (Some(plot), Some(building), false) = (
+        plan.plot,
+        plan.buildings.first(),
+        matches!(target, Target::Existing { .. }),
+    ) {
+        let [x, y] = building.origin;
+        let corner = |cx: Mm, cy: Mm| [meters(cx + x), meters(cy + y)];
+        let points = [
+            corner(plot.x0, plot.y0),
+            corner(plot.x1, plot.y0),
+            corner(plot.x1, plot.y1),
+            corner(plot.x0, plot.y1),
+        ];
+        let line = Step::new(
+            "archbuilder.property_line.create",
+            json!({"points": points}),
+        );
+        out.push(line.optional());
+    }
     out.extend(tags);
     let drawings = crate::docs::steps(plan, &out, target);
     out.extend(drawings);
@@ -540,12 +559,13 @@ impl Emitter<'_> {
     }
 
     fn openings(&mut self, k: usize, storey: &StoreyPlan, mut f: Facades) {
-        for door in &storey.doors {
-            self.door(k, storey, &mut f, door);
+        let out = furniture::outward(storey);
+        for (i, door) in storey.doors.iter().enumerate() {
+            self.door(k, storey, &mut f, (door, out.contains(&i)));
         }
         for balcony in &storey.balconies {
             let door = walls::balcony_door(balcony);
-            self.door(k, storey, &mut f, &door);
+            self.door(k, storey, &mut f, (&door, false));
         }
         for cell in &storey.cells {
             for side in Side::ALL {
@@ -559,14 +579,14 @@ impl Emitter<'_> {
         }
     }
 
-    fn door(&mut self, k: usize, storey: &StoreyPlan, f: &mut Facades, door: &Door) {
+    fn door(&mut self, k: usize, storey: &StoreyPlan, f: &mut Facades, (door, out): (&Door, bool)) {
         let Some((side, fixed, lo, hi)) = walls::door_edge(storey, door) else {
             return;
         };
-        // Into the room; from outside, into the building, but a wide exit opens the way people
-        // leave. The side on the left of the wall's
-        // direction is its exterior.
-        let inward = if door.to.is_some() || door.kind == DoorKind::Double {
+        // Into the room, unless it has no place for the leaf; from outside, into the building, but a
+        // wide exit opens the way people leave. The side on the left of the wall's direction is its
+        // exterior.
+        let inward = if (door.to.is_some() || door.kind == DoorKind::Double) && !out {
             side
         } else {
             side.opposite()
@@ -937,13 +957,18 @@ impl Emitter<'_> {
             .iter()
             .enumerate()
             {
-                let ends = if self.building.roof == RoofKind::Gable && seams.is_empty() {
+                // Nothing reaches over the border: the wall there goes up to the roof.
+                let borders = self.borders(points);
+                let ends = if !borders.is_empty() {
+                    borders.clone()
+                } else if self.building.roof == RoofKind::Gable && seams.is_empty() {
                     wing_ends(points)
                 } else {
                     Vec::new()
                 };
                 let gables: Vec<usize> = seams.iter().chain(&ends).copied().collect();
-                self.roof_over(k, i, points, (&gables, seams), RoofKind::Pitched);
+                let flush: Vec<usize> = seams.iter().chain(&borders).copied().collect();
+                self.roof_over(k, i, points, (&gables, &flush), RoofKind::Pitched);
                 for end in ends {
                     self.gable(k, i, points, end);
                 }
@@ -973,6 +998,25 @@ impl Emitter<'_> {
         for (i, (points, gables)) in falls(&top.outlines(), walls::EXTERIOR).iter().enumerate() {
             self.roof_over(k, i, points, (gables, &[]), RoofKind::Flat);
         }
+    }
+
+    /// The edges of an outline at the sides where a neighbour's building stands.
+    fn borders(&self, points: &[[Mm; 2]]) -> Vec<usize> {
+        let f = self.building.footprint;
+        let at = |p: [Mm; 2]| {
+            self.building.blind.iter().any(|side| match side {
+                Side::West => p[0] == f.x0,
+                Side::East => p[0] == f.x1,
+                Side::South => p[1] == f.y0,
+                Side::North => p[1] == f.y1,
+            })
+        };
+        let next = points.iter().cycle().skip(1);
+        let edges = points.iter().zip(next).enumerate();
+        edges
+            .filter(|(_, (a, b))| at(**a) && at(**b) && a[0] == b[0])
+            .map(|(i, _)| i)
+            .collect()
     }
 
     /// Takes the wall of the top storey at the end of a wing up to the roof.
@@ -1157,7 +1201,8 @@ fn label(cell: &Cell, room: &Rect, taken: &[Rect], scale: Mm) -> Rect {
 /// The rectangles the leaves of the inner doors move in.
 fn leaves(storey: &StoreyPlan) -> Vec<Rect> {
     let mut out = Vec::new();
-    for door in &storey.doors {
+    let outward = furniture::outward(storey);
+    for (i, door) in storey.doors.iter().enumerate() {
         let swings = matches!(
             door.kind,
             DoorKind::Single | DoorKind::Fire | DoorKind::Double
@@ -1184,7 +1229,12 @@ fn leaves(storey: &StoreyPlan) -> Vec<Rect> {
         } else {
             [width, leaf]
         };
-        let toward = match side {
+        let into = if outward.contains(&i) {
+            side.opposite()
+        } else {
+            side
+        };
+        let toward = match into {
             Side::West => [-leaf / 2, 0],
             Side::East => [leaf / 2, 0],
             Side::South => [0, -leaf / 2],
@@ -1242,15 +1292,11 @@ struct WindowSpec {
 /// The widths of shop windows.
 const SHOP_WINDOWS: [Mm; 7] = [3000, 2700, 2400, 2100, 1800, 1500, 1200];
 
-/// The windows of a shop toward the street, from a low sill to under the ceiling: on both sides
-/// of a `door`, else as wide as can be.
+/// The windows of a shop toward the street, from a low sill to under the ceiling: between the
+/// doors where there is a `door`, else as wide as can be.
 fn shop_window(storey: Mm, length: Mm, door: bool) -> Option<WindowSpec> {
     let sill = 300;
-    let count = if door {
-        2
-    } else {
-        1.max((length + 1600) / 3300)
-    };
+    let count = ((length + 1600) / 3300).max(1 + Mm::from(door));
     let most = if door {
         length - 2200
     } else {

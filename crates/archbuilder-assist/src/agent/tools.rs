@@ -12,10 +12,11 @@ use archbuilder_model::{health, spatial, types, validate};
 use schemars::{JsonSchema, Schema, schema_for};
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
-use serde_json::{Value, json};
+use serde_json::{Map, Value, json};
 
 use super::design::{self, Design};
 use super::edit;
+use super::history::History;
 use super::policy::{Known, allowed, invented};
 use super::query::{self, Find};
 use super::texts;
@@ -32,6 +33,13 @@ const SELECTION: &str = "selection";
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 struct Nothing {}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct UndoApplied {
+    /// How many applied proposals, counted from the last one; 1 when left out.
+    steps: Option<usize>,
+}
 
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
@@ -242,7 +250,9 @@ pub fn all() -> Vec<Tool> {
              nothing else. Another `seed` gives another plan. A second call replaces everything \
              done in this run before. When the request names the rooms of an office, school, \
              clinic, public building, hotel or student residence, list them in `rooms`; when it \
-             gives the whole list, set `only_these_rooms`. Answers with the completed brief, the \
+             gives the whole list, set `only_these_rooms`. The plot in `site` is a limit: what is \
+             left open is chosen so that it fits, and what cannot fit is refused with changes to \
+             the brief that do fit; call again with one of them and tell the user. Answers with the completed brief, the \
              figures, the rooms with their areas and the findings of the rule set.",
         ),
         tool::<CompleteProject>(
@@ -256,6 +266,15 @@ pub fn all() -> Vec<Tool> {
         tool::<Nothing>(
             "take_back",
             "Undoes what the last tool changed in the working copy and removes it from the proposal.",
+        ),
+        tool::<UndoApplied>(
+            "undo_applied",
+            "Takes back the last proposal of this conversation that the person already applied, as \
+             the Undo of the application does. For \"undo it, it was better before\" about a \
+             change that is in the model; `steps` takes back several. The changes of an open \
+             proposal are dropped as well: when only those should go, use `take_back`. Refused \
+             when the person changed the model since, with what would be lost. The answer has the \
+             model as it is then: go on from that, not from what earlier answers said.",
         ),
         tool::<Nothing>(
             "check",
@@ -302,6 +321,10 @@ pub struct Toolbox<'a> {
     pub finished: Option<Finished>,
     /// Whether the running tool may move the walls between dwellings.
     pub(super) across_dwellings: bool,
+    /// The applied proposals of the conversation.
+    pub(super) applied: History,
+    /// How many of them this run took back.
+    pub(super) undone: usize,
 }
 
 use super::Answer;
@@ -354,6 +377,7 @@ impl Toolbox<'_> {
                 read::<Nothing>(input)?;
                 self.take_back()?
             }
+            "undo_applied" => self.undo_applied(read::<UndoApplied>(input)?.steps.unwrap_or(1))?,
             "check" => {
                 read::<Nothing>(input)?;
                 problems(self.workspace.base(), &self.workspace.snapshot())
@@ -363,6 +387,25 @@ impl Toolbox<'_> {
                 .edit_tool(other, input)
                 .ok_or_else(|| format!("there is no tool {other}"))??,
         })
+    }
+
+    fn undo_applied(&mut self, steps: usize) -> Answer {
+        let mut left = self.applied.clone();
+        let (gone, before) = left.back(steps)?;
+        self.workspace
+            .go_to(&before)
+            .map_err(|e| texts::explain(&e))?;
+        self.applied = left;
+        self.undone += steps;
+        // They name objects that may not be there any more.
+        self.found.clear();
+        self.steps.clear();
+        self.design = None;
+        Ok(json!({
+            "taken_back": gone,
+            "applied_proposals_left": self.applied.len(),
+            "model_now": query::overview(&before),
+        }))
     }
 
     fn take_back(&mut self) -> Answer {
@@ -570,6 +613,7 @@ impl Toolbox<'_> {
             self.registry,
             &self.session,
             &brief,
+            true,
             &self.cancel,
             None,
         );
@@ -631,6 +675,31 @@ impl Toolbox<'_> {
                 Err(explain(error))
             }
         }
+    }
+
+    /// Brings a drawing set up to date after an edit that changed what it shows: how large the
+    /// building is, its storeys, or what the schedules list.
+    pub(super) fn redraw(&mut self, base: &Snapshot, answer: &mut Map<String, Value>) {
+        let drawn = !spatial::objects(base, types::SHEET_VIEWPORT).is_empty();
+        if !drawn
+            || complete::drawings::shape(base)
+                == complete::drawings::shape(&self.workspace.snapshot())
+        {
+            return;
+        }
+        let ask = CompleteProject {
+            building: None,
+            parts: vec![Part::Drawings],
+            rules: None,
+            site: None,
+        };
+        let said = match self.complete(&ask) {
+            Ok(_) => "brought up to date: plans, sheets, numbering and schedules".to_owned(),
+            Err(error) => {
+                format!("not brought up to date ({error}); try `complete_project` with `drawings`")
+            }
+        };
+        answer.insert("drawings".into(), json!(said));
     }
 
     fn locate(&self, ask: &Locate) -> Answer {

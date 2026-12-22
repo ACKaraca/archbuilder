@@ -14,7 +14,7 @@ use crate::agent::edit::ask;
 use crate::agent::query::storey_of;
 
 /// By how much a balcony changes when no size is given, in meters.
-const STEP: f64 = 0.5;
+pub(super) const STEP: f64 = 0.5;
 
 /// A stair or an elevator in a sentence.
 #[derive(Debug, Clone, Copy)]
@@ -150,7 +150,7 @@ impl Work<'_, '_> {
         Ok(())
     }
 
-    fn not_yet(&self) -> Step<()> {
+    pub(super) fn not_yet(&self) -> Step<()> {
         self.refuse(
             &Message {
                 message_id: "ab-assist-say-not-yet",
@@ -260,7 +260,7 @@ impl Work<'_, '_> {
         let input = Value::Object(input.clone());
         let answer = self.run_tool("edit_stairs", &input)?;
         // "say which stair: Stair 1 (id), Stair 2 (id)"
-        let list: Vec<(String, String)> = answer
+        let mut list: Vec<(String, String)> = answer
             .as_ref()
             .err()
             .and_then(|r| r.strip_prefix("say which ")?.split_once(": "))
@@ -277,6 +277,8 @@ impl Work<'_, '_> {
             self.tell("edit_stairs", &input, answer);
             return Ok(Vec::new());
         }
+        // "the second" counts the names, not the order in the document.
+        list.sort_by_key(|(name, _)| (name.len(), name.clone()));
         let nth = clause
             .nth()
             .and_then(|n| usize::try_from(n).ok()?.checked_sub(1));

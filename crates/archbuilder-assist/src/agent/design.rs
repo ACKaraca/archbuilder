@@ -31,17 +31,23 @@ pub struct Design {
     pub skipped: Vec<Skipped>,
 }
 
-/// Designs a building in `workspace`. On an error the workspace may hold a part of it.
+/// Designs a building in `workspace`. On an error the workspace may hold a part of it. With
+/// `strict` a building that does not fit its plot is refused.
 pub(super) fn design(
     workspace: &mut Workspace,
     registry: &Registry,
     session: &Session,
     brief: &Brief,
+    strict: bool,
     cancel: &Cancel,
     progress: Option<&dyn Fn(usize, usize)>,
 ) -> Result<Design> {
     let rules = Rules::named(brief.rules.as_deref().unwrap_or("default"))?;
-    let plan = crate::plan_with(brief, &rules)?;
+    let plan = if strict {
+        crate::plot::within(brief, &rules)?
+    } else {
+        crate::plan_with(brief, &rules)?
+    };
     if let Some(broken) = plan.findings.iter().find(|f| f.severity == Severity::Error) {
         return Err(Error::new(crate::error::codes::PLAN_REFUSED)
             .with_detail("rule", broken.rule.clone())
@@ -121,7 +127,15 @@ pub fn from_brief(
     let language = brief.language.as_deref().unwrap_or(language);
     let mut workspace = Workspace::new(snapshot, seed)?;
     let session = session(language)?;
-    let design = design(&mut workspace, registry, &session, &brief, cancel, progress)?;
+    let design = design(
+        &mut workspace,
+        registry,
+        &session,
+        &brief,
+        false,
+        cancel,
+        progress,
+    )?;
     Ok(Outcome {
         answer: String::new(),
         assumptions: Vec::new(),
@@ -130,6 +144,7 @@ pub fn from_brief(
         findings: Some(findings_of(&workspace)),
         design: Some(design),
         preview: Some(workspace.snapshot()),
+        undone: None,
         stopped: None,
         trace: Trace::default(),
     })

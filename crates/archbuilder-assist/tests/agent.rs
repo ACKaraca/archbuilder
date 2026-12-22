@@ -12,6 +12,7 @@ use arc_doc::graph::Evaluators;
 use arc_doc::{Document, DocumentConfig, Snapshot, compare};
 use archbuilder_assist::agent::design::from_brief;
 use archbuilder_assist::agent::log::{Decision, Entry};
+use archbuilder_assist::agent::offline::edit_without_model;
 use archbuilder_assist::agent::sentence::brief_from_text;
 use archbuilder_assist::agent::{
     Agent, Applied, ApplyOptions, Budget, Conversation, Event, Outcome, Proposal, Reach, Stopped,
@@ -256,6 +257,48 @@ fn a_plan_nobody_can_walk_through_is_a_problem() {
     );
     assert_eq!(ways(&house), ["room_through_private"]);
     house.delete(house.ids(types::DOOR)[1]);
+    assert_eq!(ways(&house), ["room_not_reached"]);
+}
+
+#[test]
+fn a_wardrobe_before_a_door_and_a_living_room_only_from_the_garden_are_problems() {
+    let house = House::new();
+    let loaded = house.run(
+        "archbuilder.family.load_library",
+        json!({ "families": ["wardrobe"] }),
+    );
+    let made = house.run(
+        "archbuilder.component.place",
+        json!({ "type": loaded["families"][0]["types"][0]["id"], "point": [5.5, 3.0] }),
+    );
+    let now = house.snapshot();
+    let found = archbuilder_assist::agent::tools::problems(&now, &now);
+    let said = found.to_string();
+    assert!(
+        said.contains("Wardrobe stands in front of the door"),
+        "{said}"
+    );
+    house.delete(made["component"].as_str().unwrap().parse().unwrap());
+    assert_eq!(ways(&house), Vec::<String>::new());
+
+    let named = |key: &str, name: &str| {
+        let snapshot = house.snapshot();
+        let mut all = spatial::objects(&snapshot, key).into_iter();
+        all.find(|o| types::text(&o.values, 0) == Some(name))
+            .unwrap()
+            .id
+    };
+    house.run(
+        "archbuilder.door.place",
+        json!({ "wall": named(types::WALL, "Wall 2").to_string(), "distance": 3.0 }),
+    );
+    for (old, new) in [("Living room", "Hall"), ("Bedroom", "Living room")] {
+        let room = named(types::ROOM, old).to_string();
+        let params = json!({ "objects": [room], "field": "name", "value": new });
+        house.run("archbuilder.property.set", params);
+    }
+    assert_eq!(ways(&house), Vec::<String>::new());
+    house.delete(named(types::DOOR, "Door 2"));
     assert_eq!(ways(&house), ["room_not_reached"]);
 }
 
@@ -833,4 +876,112 @@ fn an_apartment_block_is_one_undo_step() {
     );
     assert!(house.document.undo().wait().unwrap().value);
     assert!(house.ids(types::WALL).is_empty());
+}
+
+/// A conversation as an application keeps it: every proposal is applied at once.
+struct Talk<'a> {
+    house: &'a House,
+    conversation: Conversation,
+    seed: u64,
+}
+
+impl Talk<'_> {
+    /// Runs replies, or a sentence without a model, and does what came of it in the document.
+    fn say(&mut self, text: &str, replies: Vec<Reply>, meanwhile: impl Fn()) -> Result<Outcome> {
+        let house = self.house;
+        self.seed += 1;
+        self.conversation.look_at(&house.document);
+        let snapshot = house.snapshot();
+        let task = Task {
+            text,
+            snapshot: &snapshot,
+            selection: &[],
+            reach: Reach::default(),
+            language: "tr",
+            seed: self.seed,
+            earlier: None,
+        };
+        let (cancel, talk) = (Cancel::new(), &mut self.conversation);
+        let mut done = if replies.is_empty() {
+            edit_without_model(&house.registry, talk, &task, &cancel, &mut |_| {})?.unwrap()
+        } else {
+            let provider = Replay::new(replies);
+            let agent = Agent {
+                provider: &provider,
+                registry: &house.registry,
+                budget: Budget::default(),
+            };
+            agent.run(talk, &task, &cancel, &mut |_| {})?
+        };
+        meanwhile();
+        self.conversation.take_back(&house.document, &mut done)?;
+        if let Some(proposal) = &done.proposal {
+            let step = house.apply(proposal, None)?.undo;
+            self.conversation
+                .applied(proposal, step.as_ref(), "applied");
+        }
+        Ok(done)
+    }
+
+    fn storey(&mut self, name: &str) {
+        let params = json!({ "name": name });
+        let call = Reply::call(&[command("archbuilder.storey.add", params)]);
+        self.say(name, vec![call, finish("")], || {}).unwrap();
+    }
+}
+
+#[test]
+fn an_applied_proposal_is_taken_back_when_nothing_else_was_done() {
+    let house = House::new();
+    let own = |name: &str| {
+        house.run("archbuilder.storey.add", json!({ "name": name }));
+    };
+    let mut talk = Talk {
+        house: &house,
+        conversation: Conversation::default(),
+        seed: 0,
+    };
+    let undo = |steps: usize| Reply::call(&[("undo_applied", json!({ "steps": steps }))]);
+    // Nothing of this conversation: the person's own steps stay.
+    let first = content(&house.snapshot());
+    talk.say("undo", vec![undo(1), finish("")], || {}).unwrap();
+    let said = talk.say("geri al", Vec::new(), || {}).unwrap();
+    assert!(said.answer.contains("Ctrl+Z"), "{}", said.answer);
+    assert_eq!(content(&house.snapshot()), first);
+
+    // The run goes on from the state before, and its new change is applied to that.
+    talk.storey("One");
+    let one = content(&house.snapshot());
+    talk.storey("Two");
+    let other = json!({ "name": "Three" });
+    let other = Reply::call(&[command("archbuilder.storey.add", other)]);
+    let done = talk.say("another", vec![undo(1), other, finish("")], || {});
+    let done = done.unwrap();
+    assert_eq!(done.undone.unwrap().steps, 1);
+    assert!(done.proposal.is_some());
+    let now = content(&house.snapshot()).into_iter().collect::<String>();
+    assert!(now.contains("One") && now.contains("Three") && !now.contains("Two"));
+
+    // Without a model, one after the other.
+    let done = talk.say("geri al, eskisi daha iyiydi", Vec::new(), || {});
+    let done = done.unwrap();
+    assert_eq!(content(&house.snapshot()), one, "{}", done.answer);
+    assert!(done.answer.contains("geri alındı"), "{}", done.answer);
+
+    // What the person did after it is named, not lost.
+    own("Mine");
+    let mine = content(&house.snapshot());
+    let said = talk.say("geri al", Vec::new(), || {}).unwrap();
+    assert!(said.answer.contains("Kat ekle"), "{}", said.answer);
+    talk.say("undo", vec![undo(1), finish("")], || {}).unwrap();
+    assert_eq!(content(&house.snapshot()), mine);
+    house.document.undo().wait().unwrap();
+
+    // Several at once; nothing is done when the document changed during the run.
+    talk.storey("Two");
+    let done = talk.say("undo", vec![undo(2), finish("")], || own("Mine"));
+    assert!(done.is_err());
+    house.document.undo().wait().unwrap();
+    talk.say("undo", vec![undo(2), finish("")], || {}).unwrap();
+    assert_eq!(content(&house.snapshot()), first);
 }

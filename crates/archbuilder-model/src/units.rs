@@ -368,6 +368,26 @@ impl UnitSettings {
         self.text(UnitKind::Length, meters, separator)
     }
 
+    /// A length in meters as a drawing writes a dimension: to the centimeter (a millimeter or
+    /// foot project keeps its own decimals), zeros kept, the unit left to the title block.
+    #[must_use]
+    pub fn dimension_text(&self, meters: f64, separator: char) -> String {
+        let Some(mut format) = self.format(UnitKind::Length) else {
+            return String::new();
+        };
+        format.precision = match self.length {
+            LengthUnit::Meter => format.precision.min(2),
+            LengthUnit::Centimeter => 0,
+            _ => format.precision,
+        };
+        format.trailing_zeros = true;
+        format.show_symbol = false;
+        let dimension = arc_base::Dimension::LENGTH;
+        format
+            .format(arc_base::Quantity::new(meters, dimension), separator)
+            .unwrap_or_default()
+    }
+
     /// An area in square meters.
     #[must_use]
     pub fn area_text(&self, square_meters: f64, separator: char) -> String {

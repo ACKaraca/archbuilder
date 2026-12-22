@@ -17,6 +17,7 @@ use super::Answer;
 use super::texts;
 use super::tools::{Toolbox, problems};
 use crate::Rules;
+use crate::plan::Use;
 use crate::provider::Tool;
 
 pub(super) mod ask;
@@ -26,10 +27,12 @@ mod grow;
 mod layout;
 mod openings;
 mod orphans;
+pub(super) mod outbuilding;
 mod outline;
 mod plan;
 mod roof;
 mod rooms;
+mod shops;
 mod slide;
 mod stairs;
 mod storeys;
@@ -37,6 +40,7 @@ mod swap;
 pub(super) mod uses;
 mod walls;
 
+pub(super) use furnish::standing;
 use layout::{Layout, P};
 
 /// The rooms whose change an answer lists.
@@ -47,11 +51,13 @@ pub(super) fn tools() -> Vec<Tool> {
     [
         plan::tools(),
         rooms::tools(),
+        shops::tools(),
         walls::tools(),
         openings::tools(),
         storeys::tools(),
         roof::tools(),
         balcony::tools(),
+        outbuilding::tools(),
         stairs::tools(),
         outline::tools(),
         furnish::tools(),
@@ -114,12 +120,26 @@ fn shut(snapshot: &Snapshot, storeys: &BTreeSet<ObjectId>) -> BTreeMap<ObjectId,
             if let Some(room) = &region.room
                 && layout.regions.len() > 1
                 && !layout.joined(at)
+                && !entrance(&layout, at, &room.name)
             {
                 out.insert(room.id, room.label.clone());
             }
         }
     }
     out
+}
+
+/// Whether a room is one people enter from outside, and has a door for it.
+fn entrance(layout: &Layout, at: usize, name: &str) -> bool {
+    let way_in = matches!(
+        uses::of_name(name),
+        Some(Use::Stair | Use::Hall | Use::Corridor | Use::Lobby | Use::Shop)
+    );
+    way_in
+        && layout.hosted.iter().any(|h| {
+            let site = openings::site(layout, h);
+            h.kind == "door" && site.facade.is_some() && site.rooms.contains(&at)
+        })
 }
 
 /// The enclosed rooms of the document by identifier.
@@ -159,6 +179,7 @@ impl Toolbox<'_> {
             "split_room" => self.split_room(input),
             "merge_rooms" => self.merge_rooms(input),
             "change_room" => self.change_room(input),
+            "convert_to_shops" => self.convert_to_shops(input),
             "connect_rooms" => self.connect_rooms(input),
             "move_wall" => self.move_wall(input),
             "change_walls" => self.change_walls(input),
@@ -169,6 +190,8 @@ impl Toolbox<'_> {
             "replace_roof" => self.replace_roof(input),
             "add_balcony" => self.add_balcony(input),
             "change_balcony" => self.change_balcony(input),
+            "add_outbuilding" => self.add_outbuilding(input),
+            "change_outbuilding" => self.change_outbuilding(input),
             "edit_stairs" => self.edit_stairs(input),
             "extend_building" => self.extend_building(input),
             "furnish_rooms" => self.furnish_rooms(input),
@@ -314,6 +337,7 @@ impl Toolbox<'_> {
         if found["new"].as_u64().unwrap_or(0) > 0 {
             answer.insert("new_warnings".into(), new_problems(&found, false));
         }
+        self.redraw(&base, &mut answer);
         answer.insert(
             "commands".into(),
             json!(self.workspace.calls.len().saturating_sub(calls)),

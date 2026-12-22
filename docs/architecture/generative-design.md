@@ -55,11 +55,11 @@ crate; PDF and IFC export are commands of the registry that the host passes in.
 | `units`, `unit_mix`, `bedrooms` | Dwellings and their sizes |
 | `shops`, `shop_count` | Shops on the ground storey of a block, in the place of the dwellings toward the street |
 | `main_rooms` | How many of the rooms the building is for: classrooms, guest rooms, offices, examination rooms |
-| `attached` | Houses of an estate: detached, twin or in rows |
+| `attached` | Houses of an estate: detached, twin or in rows; one building: free, or built up to one or both side borders of its plot |
 | `protected_stairs` | Fire doors and lobbies also where the height does not ask for them |
 | `balconies`, `furnished` | Whether balconies and furniture are made |
 | `occupants` | Pupils or staff, where the program depends on them |
-| `buildings`, `site` | Number of buildings and the plot |
+| `buildings`, `site` | Number of buildings and the plot, which is a limit for the building |
 | `rooms` | Rooms of a building with a room list; one with the name or the kind of a usual room takes its place |
 | `only_these_rooms` | `rooms` is the whole list: only an entrance hall, corridors, stairs and toilets are added, and the size follows from the rooms |
 | `rules`, `language`, `seed` | Rule set, language of names, repeatability |
@@ -129,6 +129,13 @@ dwellings look. The walls inside such a dwelling go, one wet room stays as the t
 the corridor is left out, and the shop gets its entrance and wide windows on the street. When more
 are asked for, a wide dwelling makes two or more.
 
+When the usual plans do not fit the plot, compact ones are tried: point blocks with one or two
+dwellings on a floor, narrow houses with the stair in the middle, and small office blocks with a
+stair at an end or at both (`plot`, `point`, `terrace`). What the brief leaves open is chosen so that
+the building fits. A side at a border has no distance, no opening and no eaves. The assistant's
+`design_building` refuses what cannot fit and gives the ground that is left and up to three changes
+to the brief, each of them tried.
+
 A dwelling is three strips behind the corridor: wet rooms and entry, a hall, and the rooms at the
 facade. Neighboring dwellings are mirrored so that wet rooms meet.
 
@@ -149,8 +156,9 @@ in a lower building.
 
 The assistant's `check`, and the answer to every edit, walk through the building as it stands in the
 document, whoever drew it. Reported are a room that no way leads to, because it has no door or a stair
-cuts the way; a main room that is reached only through a bedroom, a bathroom or a store; a door with a
-stair in front of it; and an elevator inside a room of another use. The walk begins at the doors to the
+cuts the way; a main room that is reached only through a bedroom, a bathroom, a sauna or a
+store, or, in a dwelling entered by its hall, only from outside; a door with a stair or furniture in
+front of it; and an elevator inside a room of another use. The walk begins at the doors to the
 outside on the lowest storey and at the stairs on the others. Under a flight one can walk where it is
 2 m high or more.
 
@@ -222,9 +230,16 @@ explicit confirmation applies it.
 Edits of a standing building have tools of their own (`agent/edit`): they read a storey as rooms,
 walls, openings and neighbors (`storey_plan`), compute the new geometry and run ordinary commands on
 the private copy. An edit that fails half way or adds an error to the document check is taken back.
+A garage, terrace or pool is ordinary elements held together by a selection set named "Outbuilding: …"
+(`outside`); edits of the building, its roof and its storeys leave those elements out.
 Tags and dimensions that lost what they show through a change of the run go with it. A proposal that is
 still open can be given to the next request: its commands run again first, with the same new
 identifiers, so the next proposal holds both and stays one undo step.
+
+What was applied is taken back with the tool `undo_applied` (`agent/history`). The run puts its
+working copy to the state before and goes on from there; the document follows with its ordinary undo
+when the run ends, and only when the undo stack has nothing else on top. Changes a person made since
+are named instead.
 
 Without a model a deterministic reader takes the place of the loop (`agent/offline`). A word table for
 each language gives every word its meaning, a small grammar cuts the sentence into requests with an
@@ -300,5 +315,10 @@ is sent.
   drawn once) and circuits a panel schedule. What a plan leaves out follows the view's
   `discipline` setting by rule, so what is added later is left out or drawn too;
   there is no reflected ceiling plan. How services look (symbols, wiring, system lines, sizes) is
-  drawn by the model's plan view, so hand-drawn projects get the same. Schedules are laid out by `archbuilder.schedule.place_all`,
+  drawn by the model's plan view, so hand-drawn projects get the same. Services sheets get a legend item beside the plan, and dimensions are written without units, which the title block names. Schedules are laid out by `archbuilder.schedule.place_all`,
   on as many sheets as they need.
+- The set follows the building. After an edit through the tools that changes footprints, storeys,
+  openings or the roof, the drawings part runs again. It then lays out only the sheets that no longer
+  fit (positions, scale, paper, a further sheet; schedules over columns and sheets), removes empty
+  ones, numbers the plans by storey and moves tags off dimensions. A sheet with no free place for a
+  drawing on any paper is left as it is.

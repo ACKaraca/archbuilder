@@ -1591,14 +1591,10 @@ fn a_balcony_is_resized_and_removed() {
 #[test]
 fn whole_flats_and_storeys_keep_their_use_and_the_answer_says_what_can_be_done() {
     for (text, said) in [
-        (
-            "Zemin kattaki daireleri dükkan yap",
-            "Bir dairenin ya da katın",
-        ),
         ("zemin katı ofise çevir", "Bir dairenin ya da katın"),
         ("daire 1'i ofis yap", "Bir dairenin ya da katın"),
         (
-            "turn the flats on the ground floor into shops",
+            "turn the flats on the ground floor into offices",
             "Whole flats or storeys",
         ),
     ] {
@@ -1612,6 +1608,60 @@ fn whole_flats_and_storeys_keep_their_use_and_the_answer_says_what_can_be_done()
     let mut talk = Talk::new(block());
     talk.say("daire 1'in mutfağını ofis yap").unwrap();
     assert!(talk.calls.starts_with("change_room"), "{}", talk.calls);
+}
+
+#[test]
+fn flats_on_the_ground_storey_become_shops_by_a_sentence() {
+    for (text, call, said) in [
+        (
+            "Zemin kattaki daireleri dükkan yap",
+            "storey: Ground floor",
+            "Shop 2 114",
+        ),
+        (
+            "zemin katı dükkana çevir",
+            "storey: Ground floor",
+            "Shop 2 114",
+        ),
+        ("daire 1'i dükkan yap", "dwellings: [1]", "Shop 1 106"),
+        (
+            "1 numaralı daireyi mağaza yap",
+            "dwellings: [1]",
+            "Shop 1 106",
+        ),
+        (
+            "daireleri dükkana dönüştür",
+            "storey: Ground floor",
+            "Yalnız zemin kattaki",
+        ),
+        (
+            "turn the flats on the ground floor into shops",
+            "storey: Ground floor",
+            "2 is now",
+        ),
+        ("turn flat 1 into a shop", "dwellings: [1]", "is now"),
+    ] {
+        let mut talk = Talk::new(block());
+        let done = talk.say(text).unwrap_or_else(|| panic!("{text}: not read"));
+        assert!(
+            talk.calls.starts_with("convert_to_shops"),
+            "{text}: {}",
+            talk.calls
+        );
+        assert!(talk.calls.contains(call), "{text}: {}", talk.calls);
+        let all = format!("{} {}", done.answer, done.assumptions.join(" "));
+        assert!(all.contains(said), "{text}: {all}");
+        assert!(done.proposal.is_some(), "{text}: {}", done.answer);
+    }
+    let done = Talk::new(block())
+        .say("birinci kattaki daireleri dükkan yap")
+        .unwrap();
+    assert!(
+        done.answer.contains("yalnız zemin kattaki"),
+        "{}",
+        done.answer
+    );
+    assert!(done.proposal.is_none());
 }
 
 #[test]
@@ -1637,4 +1687,206 @@ fn each_storey_answers_for_itself_and_what_was_done_comes_first() {
         "{}",
         done.answer
     );
+}
+
+#[test]
+fn a_request_goes_on_from_the_one_before() {
+    // The calls of a conversation, each sentence on what the one before left.
+    let talks: &[&[(&str, &str)]] = &[
+        &[
+            ("Mutfağı 1 metrekare büyüt", "resize_room"),
+            (
+                "Biraz daha büyüt",
+                "resize_room {add_area: 3.0, room: Mutfak 102}",
+            ),
+            (
+                "Bir pencere daha ekle",
+                "edit_openings {action: add, kind: window, rooms: [Mutfak 102]}",
+            ),
+            ("biraz küçült", "edit_openings {action: change"),
+            ("onu sil", "edit_openings {action: remove, kind: window"),
+        ],
+        &[
+            ("Mutfağa bir pencere ekle", "edit_openings {action: add"),
+            (
+                "aynısını salona da yap",
+                "edit_openings {action: add, kind: window, rooms: [Salon 101]}",
+            ),
+            // The new window, not the others of the room.
+            (
+                "onu 20 cm daralt",
+                "edit_openings {action: change, kind: window",
+            ),
+        ],
+        &[
+            ("Mutfağa bir pencere ekle", "edit_openings {action: add"),
+            ("onu 10 cm daralt", "edit_openings {action: change"),
+            // The size of the request before does not make a change of it.
+            ("onu sil", "edit_openings {action: remove, kind: window"),
+        ],
+        &[
+            ("make the kitchen 1 m² bigger", "resize_room"),
+            (
+                "a bit bigger still",
+                "resize_room {add_area: 1.0, room: Mutfak 102}",
+            ),
+            (
+                "add another window",
+                "edit_openings {action: add, kind: window, rooms: [Mutfak 102]}",
+            ),
+            (
+                "do the same for the living room",
+                "edit_openings {action: add, kind: window, rooms: [Salon 101]}",
+            ),
+        ],
+    ];
+    for sentences in talks {
+        let mut talk = Talk::new(plain_house());
+        for (text, call) in *sentences {
+            let done = talk.say(text).unwrap_or_else(|| panic!("{text}: not read"));
+            assert!(
+                talk.calls.starts_with(call),
+                "{text}: {}\n{}",
+                talk.calls,
+                done.answer
+            );
+        }
+    }
+    // Nothing before: what is meant is asked, and no room gets another name.
+    for text in ["aynısını salona da yap", "do the same"] {
+        let mut talk = Talk::new(plain_house());
+        let done = talk.say(text).unwrap();
+        assert!(done.proposal.is_none(), "{text}: {}", done.answer);
+        assert_eq!(talk.calls, "", "{text}");
+    }
+}
+
+#[test]
+fn what_stands_beside_the_house_is_read() {
+    // Every sentence on the generated house with what the ones before it built.
+    let talks: &[(&str, &[(&str, &str)])] = &[
+        (
+            "tr",
+            &[
+                (
+                    "Evin doğusuna bir garaj ekle",
+                    "add_outbuilding {kind: garage, side: east}",
+                ),
+                (
+                    "Salonun önüne 3 metre derinliğinde teras yap",
+                    "add_outbuilding {kind: terrace, length: 3.0, room: ",
+                ),
+                (
+                    "terası 1 metre genişlet",
+                    "change_outbuilding {outbuilding: Teras, width: ",
+                ),
+                (
+                    "garajı batıya taşı",
+                    "change_outbuilding {outbuilding: Garaj, side: west}",
+                ),
+                (
+                    "arsanın etrafına 1,5 metre yüksekliğinde duvar ör",
+                    "add_outbuilding {height: 1.5, kind: boundary_wall}",
+                ),
+                (
+                    "sınır duvarını sil",
+                    "change_outbuilding {outbuilding: Sınır duvarı, remove: true}",
+                ),
+            ],
+        ),
+        (
+            "en",
+            &[
+                (
+                    "add a pool 3 m away from the house",
+                    "add_outbuilding {distance: 3.0, kind: pool}",
+                ),
+                (
+                    "remove the pool",
+                    "change_outbuilding {outbuilding: Pool, remove: true}",
+                ),
+                (
+                    "build a 5 x 2.5 m veranda in front of the living room",
+                    "add_outbuilding {kind: veranda, length: 2.5, room: ",
+                ),
+            ],
+        ),
+    ];
+    for (language, sentences) in talks {
+        let text = if *language == "tr" {
+            "iki katlı 3 yatak odalı ev"
+        } else {
+            "A two storey house with 3 bedrooms"
+        };
+        let house = Box::leak(Box::new(generated(text, language)));
+        let mut talk = Talk::new(house);
+        for (text, call) in *sentences {
+            let done = talk.say(text).unwrap_or_else(|| panic!("{text}: not read"));
+            assert!(
+                talk.calls.starts_with(call),
+                "{text}: {}\n{}",
+                talk.calls,
+                done.answer
+            );
+        }
+        // The street side is before the house, the garden across from it.
+        let side = |talk: &mut Talk, text: &str| {
+            talk.say(text).unwrap();
+            let (_, side) = talk.calls.split_once("side: ").expect(text);
+            side.split(['}', ',']).next().unwrap_or_default().to_owned()
+        };
+        let (front, back) = if *language == "tr" {
+            (
+                "ön bahçeye 8x4 metre havuz ekle",
+                "arka bahçeye 8x4 metre havuz ekle",
+            )
+        } else {
+            (
+                "add an 8 x 4 m pool to the front garden",
+                "add an 8 x 4 m pool behind the house",
+            )
+        };
+        let (front, back) = (side(&mut talk, front), side(&mut talk, back));
+        assert!(talk.calls.contains("length: 8.0") && talk.calls.contains("width: 4.0"));
+        let across = [
+            ("north", "south"),
+            ("south", "north"),
+            ("east", "west"),
+            ("west", "east"),
+        ];
+        assert!(
+            across.contains(&(front.as_str(), back.as_str())),
+            "{front} {back}"
+        );
+    }
+}
+
+#[test]
+fn a_size_nobody_gave_harms_no_other_room() {
+    let house = Box::leak(Box::new(generated("iki katlı 3 yatak odalı ev", "tr")));
+    let mut talk = Talk::new(house);
+    for text in ["mutfağı büyüt", "biraz daha büyüt", "biraz daha büyüt"] {
+        let done = talk.say(text).unwrap();
+        if talk.calls.is_empty() {
+            assert!(done.answer.contains("zarar verir"), "{}", done.answer);
+            assert!(done.answer.contains("Öyle yap"), "{}", done.answer);
+            return;
+        }
+        assert!(!done.answer.contains("en az"), "{text}: {}", done.answer);
+    }
+    panic!("the kitchen grew without an end");
+}
+
+#[test]
+fn small_talk_is_no_part_that_was_not_understood() {
+    let mut talk = Talk::new(plain_house());
+    for text in [
+        "Peki mutfak şimdi kaç metrekare oldu?",
+        "tamam teşekkürler, artık kaç metrekare",
+    ] {
+        let done = talk.say(text).unwrap_or_else(|| panic!("{text}: not read"));
+        assert!(done.answer.contains("m²"), "{text}: {}", done.answer);
+        assert!(!done.answer.contains("Anlaşılmayan"), "{}", done.answer);
+        assert!(done.assumptions.is_empty(), "{:?}", done.assumptions);
+    }
 }

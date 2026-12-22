@@ -28,7 +28,7 @@ const SLIM: f64 = 0.25;
 /// How far from its crossing a column may move along a grid line.
 const MOVE: f64 = 3.5;
 /// Interior walls at least this thick carry floors in a wall-bearing house.
-const BEARING: f64 = 0.15;
+pub(crate) const BEARING: f64 = 0.15;
 
 /// The commands of this part.
 ///
@@ -1035,7 +1035,9 @@ impl Job<'_> {
                     Some(p) => p.top = p.top.max(k),
                     None => posts.push(Post {
                         at: *at,
-                        line: [0, 1].map(|a| lines[a].iter().position(|v| (v - at[a]).abs() < 0.3)),
+                        // As near as a new one: a column beside a line is not on it in either run.
+                        line: [0, 1]
+                            .map(|a| lines[a].iter().position(|v| (v - at[a]).abs() < 0.01)),
                         top: k,
                         refs: json!(id.to_string()),
                         area: 25.0,
