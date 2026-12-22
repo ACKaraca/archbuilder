@@ -292,6 +292,7 @@ impl Toolbox<'_> {
         if found["new"].as_u64().unwrap_or(0) > 0 {
             answer.insert("new_warnings".into(), new_problems(&found, false));
         }
+        self.redraw(&base, &mut answer);
         answer.insert(
             "commands".into(),
             json!(self.workspace.calls.len().saturating_sub(calls)),

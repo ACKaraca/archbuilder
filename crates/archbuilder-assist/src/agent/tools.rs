@@ -12,7 +12,7 @@ use archbuilder_model::{health, spatial, types, validate};
 use schemars::{JsonSchema, Schema, schema_for};
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
-use serde_json::{Value, json};
+use serde_json::{Map, Value, json};
 
 use super::design::{self, Design};
 use super::edit;
@@ -620,6 +620,31 @@ impl Toolbox<'_> {
                 Err(explain(error))
             }
         }
+    }
+
+    /// Brings a drawing set up to date after an edit that changed what it shows: how large the
+    /// building is, its storeys, or what the schedules list.
+    pub(super) fn redraw(&mut self, base: &Snapshot, answer: &mut Map<String, Value>) {
+        let drawn = !spatial::objects(base, types::SHEET_VIEWPORT).is_empty();
+        if !drawn
+            || complete::drawings::shape(base)
+                == complete::drawings::shape(&self.workspace.snapshot())
+        {
+            return;
+        }
+        let ask = CompleteProject {
+            building: None,
+            parts: vec![Part::Drawings],
+            rules: None,
+            site: None,
+        };
+        let said = match self.complete(&ask) {
+            Ok(_) => "brought up to date: plans, sheets, numbering and schedules".to_owned(),
+            Err(error) => {
+                format!("not brought up to date ({error}); try `complete_project` with `drawings`")
+            }
+        };
+        answer.insert("drawings".into(), json!(said));
     }
 
     fn locate(&self, ask: &Locate) -> Answer {

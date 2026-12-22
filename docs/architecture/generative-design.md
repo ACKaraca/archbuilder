@@ -278,3 +278,8 @@ is sent.
   `discipline` setting by rule, so what is added later is left out or drawn too;
   there is no reflected ceiling plan. Schedules are laid out by `archbuilder.schedule.place_all`,
   on as many sheets as they need.
+- The set follows the building. After an edit through the tools that changes footprints, storeys,
+  openings or the roof, the drawings part runs again. It then lays out only the sheets that no longer
+  fit (positions, scale, paper, a further sheet; schedules over columns and sheets), removes empty
+  ones, numbers the plans by storey and moves tags off dimensions. A sheet with no free place for a
+  drawing on any paper is left as it is.
