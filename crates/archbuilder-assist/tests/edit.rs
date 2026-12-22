@@ -1353,9 +1353,18 @@ fn sizes_of(m: &Model, storey: &str, names: &[&str]) -> (usize, Vec<String>) {
             let (answers, outcome) = m.ask(&[("resize_room", input)]);
             let what = format!("{} {:?} {by:+}", entry.room.name, entry.room.number);
             match &answers[0] {
-                Ok(_) => {
+                Ok(answer) => {
                     let after = outcome.preview.unwrap();
                     assert_eq!(outcome.findings.unwrap()["new_errors"], 0);
+                    // What moved in several steps is told once.
+                    let moved: Vec<&str> = answer["also"]
+                        .as_array()
+                        .into_iter()
+                        .flatten()
+                        .filter_map(|n| Some(n.as_str()?.split_once(" moved ")?.0))
+                        .collect();
+                    let once: std::collections::BTreeSet<&&str> = moved.iter().collect();
+                    assert_eq!(once.len(), moved.len(), "{what}: {moved:?}");
                     let now = room::of_storey(&after, storey_id)
                         .into_iter()
                         .find(|r| r.id == entry.id)

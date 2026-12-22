@@ -1656,6 +1656,12 @@ fn flats_on_the_ground_storey_become_shops_by_a_sentence() {
         assert!(all.contains(said), "{text}: {all}");
         assert!(done.proposal.is_some(), "{text}: {}", done.answer);
     }
+    // A shop is not counted as a dwelling.
+    let mut talk = Talk::new(block());
+    talk.say("daire 1'i dükkan yap").unwrap();
+    let said = talk.say("kaç daire var").unwrap().answer;
+    assert!(said.contains("Daire sayısı: 3."), "{said}");
+    assert!(said.contains("Dükkan sayısı: 1."), "{said}");
     let done = Talk::new(block())
         .say("birinci kattaki daireleri dükkan yap")
         .unwrap();
