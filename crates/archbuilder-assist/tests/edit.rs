@@ -1676,6 +1676,22 @@ fn what_stands_beside_a_house_is_added_drawn_changed_and_taken_away() {
     assert!(archbuilder_assist::outside::all(&m.document.snapshot()).is_empty());
 }
 
+#[test]
+fn the_site_plan_shows_the_garage_of_every_house() {
+    let m = Model::of(Model::generated("Two detached houses with 2 bedrooms"));
+    let second = spatial::buildings(&m.document.snapshot())[1].id;
+    let garage = json!({ "kind": "garage", "building": second.to_string() });
+    m.edit("add_outbuilding", garage);
+    let wall = beside(&m, "Garage", types::WALL)[0];
+    let now = m.document.snapshot();
+    let site = spatial::objects(&now, types::PLAN_VIEW)
+        .into_iter()
+        .find(|v| types::text(&v.values, 0) == Some("Site plan"))
+        .and_then(|v| archbuilder_model::view::PlanView::from_values(&v.values))
+        .unwrap();
+    assert!(!site.hidden.contains(&wall));
+}
+
 /// The parts of an outbuilding of a type.
 fn beside(m: &Model, name: &str, key: &str) -> Vec<ObjectId> {
     let now = m.document.snapshot();
@@ -1691,7 +1707,18 @@ fn beside(m: &Model, name: &str, key: &str) -> Vec<ObjectId> {
 fn a_garage_has_a_way_into_the_house_and_the_wall_around_the_plot_has_gates() {
     let m = Model::house();
     let doors = m.count(types::DOOR);
+    // The chains of the floor plan stay at the house.
+    let farthest = || {
+        let now = m.document.snapshot();
+        spatial::objects(&now, types::PLAN_VIEW)
+            .iter()
+            .flat_map(|v| archbuilder_model::annotation::of_view(&now, v.id))
+            .map(|e| e.annotation.offset.abs())
+            .fold(0.0, f64::max)
+    };
+    let far = farthest();
     let answer = m.edit("add_outbuilding", json!({ "kind": "boundary_wall" }));
+    assert!((farthest() - far).abs() < 1e-6, "{}", farthest());
     let gates = answer["gates"].as_array().map_or(0, Vec::len);
     // The drive is wider behind the street than at it; the path to the entrance is beside it.
     assert_eq!(gates, 2, "{answer:#}");
@@ -1701,6 +1728,22 @@ fn a_garage_has_a_way_into_the_house_and_the_wall_around_the_plot_has_gates() {
     let kind = spatial::objects(&m.document.snapshot(), types::DOOR_TYPE)[0].id;
     let fire = json!({ "type": kind.to_string(), "name": "Fire door 30 min" });
     let fire = m.run("archbuilder.type.duplicate", fire)["type"].clone();
+    m.run(
+        "archbuilder.type.set",
+        json!({ "type": fire, "width": 1.0, "height": 2.1, "operation": "single_swing" }),
+    );
+    let yards = || {
+        let now = m.document.snapshot();
+        let view = spatial::objects(&now, types::PLAN_VIEW)
+            .into_iter()
+            .find(|v| types::text(&v.values, 0) == Some("Site plan"))
+            .unwrap();
+        archbuilder_model::annotation::of_view(&now, view.id)
+            .into_iter()
+            .filter(|e| e.annotation.kind == archbuilder_model::annotation::Kind::Dimension)
+            .count()
+    };
+    let full = yards();
     let answer = m.edit("add_outbuilding", json!({ "kind": "garage" }));
     let told = answer["also"].to_string();
     assert!(told.contains(" into the garage"), "{told}");
@@ -1721,6 +1764,9 @@ fn a_garage_has_a_way_into_the_house_and_the_wall_around_the_plot_has_gates() {
     assert_eq!(json!(kind.map(|k| k.to_string())), fire);
     assert_eq!(m.count(types::DOOR), doors + gates + 2);
 
+    // The garage ends at the plot line: the site plan has no distance to it there any more.
+    assert_eq!(yards(), full - 1);
+
     // The kitchen keeps its furniture when the garage gets another size, and when it goes.
     assert!(beside(&m, "Garage", types::COMPONENT).is_empty());
     let pieces = m.count(types::COMPONENT);
@@ -1731,6 +1777,7 @@ fn a_garage_has_a_way_into_the_house_and_the_wall_around_the_plot_has_gates() {
         let gone = json!({ "outbuilding": name, "remove": true });
         m.edit("change_outbuilding", gone);
     }
+    assert_eq!(yards(), full);
     assert_eq!(m.count(types::COMPONENT), pieces);
     assert_eq!(m.count(types::DOOR), doors);
 }

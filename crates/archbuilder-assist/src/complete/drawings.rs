@@ -372,7 +372,7 @@ fn lines_past(
 /// Moves the outer chains of a side past what is built beside the house on that side, and the
 /// grid heads and marks past the chains; the chains come back when it has gone.
 fn chains_clear(out: &mut Vec<Step>, snapshot: &Snapshot, house: &House) {
-    let beside = outside::parts(snapshot);
+    let beside = garages(snapshot);
     for &(storey, _) in &house.storeys {
         let Some(view) = plan_of(snapshot, storey) else {
             continue;
@@ -1449,6 +1449,29 @@ fn roof_name(scene: &Scene<'_>, house: &House) -> String {
     format!("{}\n{storeys}", house.name)
 }
 
+/// The parts of the garages: of all that stands beside a house, they alone have walls that are on
+/// its floor plan and count for the distance to the plot line.
+fn garages(snapshot: &Snapshot) -> BTreeSet<ObjectId> {
+    outside::all(snapshot)
+        .into_iter()
+        .filter(|o| o.kind == outside::Kind::Garage)
+        .flat_map(|o| o.parts)
+        .collect()
+}
+
+/// The box of the walls of the houses with the garages beside them.
+fn built(snapshot: &Snapshot, houses: &[House]) -> Option<Rect> {
+    let garages = garages(snapshot)
+        .into_iter()
+        .filter_map(|p| Wall::of(snapshot, &*spatial::get(snapshot, p)?))
+        .filter_map(|w| Rect::of(w.plain_footprint()));
+    houses
+        .iter()
+        .map(|h| h.print)
+        .chain(garages)
+        .reduce(Rect::union)
+}
+
 /// The lines that measure from the buildings to the plot line on the four sides, and their turn.
 /// They stand above and right of the plot, on its edge: the bays and paths inside it stay clear.
 fn yards(plot: Rect, union: Rect) -> Vec<([[f64; 2]; 2], f64)> {
@@ -1486,7 +1509,7 @@ fn yards_follow(
     houses: &[House],
     (view, plot): (ObjectId, Rect),
 ) {
-    let Some(union) = houses.iter().map(|h| h.print).reduce(Rect::union) else {
+    let Some(union) = built(snapshot, houses) else {
         return;
     };
     let near = |p: [f64; 2], q: [f64; 2]| (p[0] - q[0]).hypot(p[1] - q[1]) < 0.005;
@@ -1524,7 +1547,7 @@ fn yards_follow(
         }
     }
     // A plan whose distances someone took away stays without them.
-    let Some(chain) = offset.filter(|_| !old.is_empty()) else {
+    let Some(chain) = offset else {
         return;
     };
     for (ends, rotation) in wanted {
@@ -1536,13 +1559,15 @@ fn yards_follow(
             offset,
         ));
     }
-    out.push(
-        Step::new(
-            "archbuilder.annotation.delete",
-            json!({ "annotations": old }),
-        )
-        .optional(),
-    );
+    if !old.is_empty() {
+        out.push(
+            Step::new(
+                "archbuilder.annotation.delete",
+                json!({ "annotations": old }),
+            )
+            .optional(),
+        );
+    }
 }
 
 /// Brings the figures of a site plan that stands up to date.
@@ -1698,7 +1723,7 @@ fn site_plan(
     }
     let chain = f64::from(u32::try_from(scale).unwrap_or(100)) * 0.008;
     let up = std::f64::consts::FRAC_PI_2;
-    for (ends, rotation) in yards(plot, union) {
+    for (ends, rotation) in yards(plot, built(snapshot, houses).unwrap_or(union)) {
         // A positive offset is up, or left of a turned chain.
         let offset = if rotation > 0.0 { -chain } else { chain };
         out.push(free_dimension(&site, ends, rotation, offset));
@@ -2037,7 +2062,7 @@ fn arrangement(snapshot: &Snapshot, storey: ObjectId, discipline: &str) -> (Vec<
 const SERVICE_PLANS: [&str; 3] = ["structure", "mechanical", "electrical"];
 
 /// What is built beside a house is on the plan of the storey it stands on: the storeys above and
-/// the plans of the services leave it out.
+/// the plans of the services leave it out. The site plan shows that of every house.
 // shortcut: a lamp or socket out there is left off the services plans too; draw outbuildings
 // whole on them when they get services of their own.
 fn hide_beside(out: &mut Vec<Step>, snapshot: &Snapshot, houses: &[House]) {
@@ -2056,7 +2081,8 @@ fn hide_beside(out: &mut Vec<Step>, snapshot: &Snapshot, houses: &[House]) {
     let mut views: Vec<(Value, Vec<ObjectId>)> = view::all(snapshot)
         .iter()
         .filter(|v| {
-            v.header.owner.is_some_and(|s| {
+            let site = view_settings::of_view(snapshot, v.id, SITE_VIEW).is_some();
+            v.header.owner.filter(|_| !site).is_some_and(|s| {
                 storeys.contains(&s)
                     && (!stands.contains(&s)
                         || view_settings::of_view(snapshot, v.id, DISCIPLINE_VIEW)
@@ -2073,7 +2099,7 @@ fn hide_beside(out: &mut Vec<Step>, snapshot: &Snapshot, houses: &[House]) {
         out.iter()
             .filter(|s| s.command == "archbuilder.view.create_callout")
             .flat_map(|s| s.bind.iter())
-            .filter(|b| b.0.starts_with("drawings."))
+            .filter(|b| b.0.starts_with("drawings.") && b.0 != "drawings.site")
             .map(|b| (reference(b.0.clone()), Vec::new())),
     );
     for (view, hidden) in views {
