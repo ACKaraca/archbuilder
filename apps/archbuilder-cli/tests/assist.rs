@@ -158,3 +158,44 @@ fn the_file_changes_only_when_the_proposal_is_applied() {
     assert_eq!(exit, Exit::Usage);
     std::fs::remove_dir_all(&dir).unwrap();
 }
+
+#[test]
+fn without_a_provider_common_requests_are_read_by_rules() {
+    let dir = std::env::temp_dir().join(format!("archbuilder-cli-rules-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let file = dir.join("house.archb").to_str().unwrap().to_owned();
+    let ask = |text: &str, more: &[&str]| {
+        let mut args = vec!["assist", &file, "--language", "tr", "--prompt", text];
+        args.extend(more);
+        cli(&args)
+    };
+    let (exit, _) = cli(&[
+        "run",
+        &file,
+        "--create",
+        "--save",
+        "--allow-edit",
+        "--write-root",
+        dir.to_str().unwrap(),
+        "--command",
+        "archbuilder.project.new",
+    ]);
+    assert_eq!(exit, Exit::Success);
+
+    let (exit, report) = ask("120 m2 iki katlı ev tasarla", &["--apply"]);
+    assert_eq!(exit, Exit::Success, "{report}");
+    let before = std::fs::read(&file).unwrap();
+    let (exit, report) = ask("çatıyı düz yap", &[]);
+    assert_eq!(exit, Exit::Success, "{report}");
+    assert!(report["outcome"]["proposal"].is_object(), "{report}");
+    assert_eq!(std::fs::read(&file).unwrap(), before);
+    let (exit, report) = ask("çatıyı düz yap", &["--apply"]);
+    assert_eq!(exit, Exit::Success, "{report}");
+    let (_, report) = ask("çatının eğimi kaç derece", &[]);
+    let answer = report["outcome"]["answer"].as_str().unwrap();
+    assert!(answer.contains("düz"), "{answer}");
+
+    assert_eq!(ask("hayatın anlamı ne", &[]).0, Exit::Usage);
+    std::fs::remove_dir_all(&dir).unwrap();
+}
