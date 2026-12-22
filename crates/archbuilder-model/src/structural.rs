@@ -770,9 +770,18 @@ pub fn valid(snapshot: &Snapshot, key: &str, object: &Object) -> bool {
                 && section(snapshot, c.section).is_some()
                 && level_of(snapshot, object).is_some_and(|l| c.span(snapshot, l).is_some())
         }),
-        FOUNDATION | BEAM_SYSTEM | TRUSS => body(snapshot, object).is_some(),
+        // A beam system at its cap would be missing members.
+        BEAM_SYSTEM => {
+            body(snapshot, object).is_some()
+                && crate::framing::pieces(snapshot, object).len()
+                    < usize::try_from(crate::framing::MAX_MEMBERS).unwrap_or(usize::MAX)
+        }
+        FOUNDATION | TRUSS => body(snapshot, object).is_some(),
         // A set whose host no longer takes bars stays, to be edited or deleted.
-        REBAR => crate::rebar::Rebar::from_values(&object.values).is_some(),
+        REBAR => {
+            crate::rebar::Rebar::from_values(&object.values).is_some()
+                && crate::rebar::bars(snapshot, object).len() < crate::rebar::MAX_BARS
+        }
         CONNECTION => {
             crate::connection::Connection::from_values(&object.values).is_some_and(|c| c.sizes_ok())
         }

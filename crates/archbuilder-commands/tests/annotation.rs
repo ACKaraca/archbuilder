@@ -739,3 +739,50 @@ fn a_duplicated_plan_view_has_its_own_copies_of_the_annotations() {
     p.undo();
     assert!(spatial::get(&p.env.snapshot(), copy).is_none());
 }
+
+#[test]
+fn angle_radius_diameter_and_arc_length_are_measured_from_their_anchors() {
+    let env = Env::new();
+    env.run(
+        "archbuilder.wall.create",
+        json!({"start": [0.0, 0.0], "end": [6.0, 0.0]}),
+    )
+    .unwrap();
+    let view = spatial::objects(&env.snapshot(), PLAN_VIEW)[0].id;
+    let at = |p: [f64; 2]| json!({"role": "free", "at": p});
+    let (o, x, y) = (at([0.0, 0.0]), at([2.0, 0.0]), at([0.0, 2.0]));
+    for (style, anchors, expected) in [
+        ("angular", vec![&o, &x, &y], std::f64::consts::FRAC_PI_2),
+        ("radial", vec![&o, &x], 2.0),
+        ("diameter", vec![&o, &x], 4.0),
+        ("arc_length", vec![&o, &x, &y], std::f64::consts::PI),
+    ] {
+        let made = env
+            .run(
+                "archbuilder.annotation.dimension",
+                json!({"view": view.to_string(), "anchors": anchors, "style": style}),
+            )
+            .unwrap();
+        let dimension = id(&made.value, "annotation");
+        let snapshot = env.snapshot();
+        let entry = model::of_view(&snapshot, view)
+            .into_iter()
+            .find(|e| e.id == dimension)
+            .unwrap();
+        let values = model::measured(&snapshot, &entry.annotation);
+        assert!((values[0] - expected).abs() < 1.0e-9, "{style}: {values:?}");
+        let drawing = model::drawing(&snapshot, view, ',');
+        assert!(
+            drawing.texts.iter().any(|t| t.annotation == dimension),
+            "{style}"
+        );
+    }
+    // A radius takes exactly a center and a point.
+    assert!(
+        env.run(
+            "archbuilder.annotation.dimension",
+            json!({"view": view.to_string(), "anchors": [o, x, y], "style": "radial"}),
+        )
+        .is_err()
+    );
+}
