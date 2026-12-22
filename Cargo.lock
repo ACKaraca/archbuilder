@@ -407,7 +407,6 @@ dependencies = [
  "archbuilder-commands",
  "archbuilder-model",
  "blake3",
- "miniz_oxide 0.9.1",
  "schemars",
  "serde",
  "serde_json",
