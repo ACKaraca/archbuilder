@@ -162,7 +162,7 @@ const LEFT_COLUMN: f32 = 330.0;
 const TOTAL: Message = Message {
     message_id: "ab-schedules-total",
 };
-const COLUMNS: [(&str, Message); 44] = [
+const COLUMNS: [(&str, Message); 46] = [
     (
         "material",
         Message {
@@ -293,6 +293,18 @@ const COLUMNS: [(&str, Message); 44] = [
         "section",
         Message {
             message_id: "ab-schedule-col-section",
+        },
+    ),
+    (
+        "keynote",
+        Message {
+            message_id: "ab-schedule-col-keynote",
+        },
+    ),
+    (
+        "description",
+        Message {
+            message_id: "ab-schedule-col-description",
         },
     ),
     (

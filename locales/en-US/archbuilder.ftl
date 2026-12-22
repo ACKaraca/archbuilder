@@ -1611,3 +1611,5 @@ ab-schedules-new-masses = Masses
 ab-tool-export-gbxml = gbXML
 ab-gbxml-save-title = Export gbXML
 ab-gbxml-filter = Energy models
+ab-schedule-col-keynote = Keynote
+ab-schedule-col-description = Description

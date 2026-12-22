@@ -1690,3 +1690,5 @@ ab-schedules-new-masses = Kütleler
 ab-tool-export-gbxml = gbXML
 ab-gbxml-save-title = gbXML dışa aktar
 ab-gbxml-filter = Enerji modelleri
+ab-schedule-col-keynote = Açıklama anahtarı
+ab-schedule-col-description = Açıklama
