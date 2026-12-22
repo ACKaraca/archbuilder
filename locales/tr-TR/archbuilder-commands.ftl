@@ -1,5 +1,6 @@
 # archbuilder-commands iletileri: hata kodları ve komut etiketleri. Tanımlayıcılar locales/en-US/archbuilder-commands.ftl ile aynıdır.
 
+ab-cmd-export-over-project = “{ $file }” bir ArchBuilder projesi. Dışa aktarma bir projenin üzerine yazmaz; başka bir dosya adı seçin.
 ab-cmd-document-not-empty = Zaten projesi olan bir belgede yeni proje oluşturulamaz.
 ab-cmd-kind-mismatch = Bu komut, bu türdeki bir nesne üzerinde çalışmaz.
 ab-cmd-no-building = Belgede kat eklenecek bir bina yok.
@@ -736,6 +737,19 @@ ab-cmd-schedule-unknown = "{ $name }" kimlikli veya adlı bir çizelge yok.
 ab-cmd-schedule-row-unknown = Çizelgede { $row } numaralı satır yok.
 ab-cmd-schedule-cell-computed = "{ $column }" sütunu başka sütunlardan hesaplanır ve düzenlenemez. Bunun yerine formülünü değiştirin.
 ab-cmd-schedule-cell-derived = "{ $column }" sütunu modelden ölçülür ve çizelgede düzenlenemez. Bunun yerine öğeleri veya türlerini düzenleyin.
+ab-cmd-material-create-label = Yeni Malzeme
+ab-cmd-material-create-description = Bir malzeme ekler: adını taşıyan katmanların aldığı renk, kesit deseni ve fiziksel, karbon ve maliyet değerleri.
+ab-cmd-material-set-label = Malzemeyi Düzenle
+ab-cmd-material-set-description = Bir malzemeyi değiştirir; yeni ad, onu kullanan her tipe yazılır.
+ab-cmd-material-delete-label = Malzemeyi Sil
+ab-cmd-material-delete-description = Hiçbir tipin kullanmadığı bir malzemeyi siler.
+ab-cmd-material-create-missing-label = Tiplerden Malzemeler
+ab-cmd-material-create-missing-description = Malzemesi olmayan her katman malzemesi için, grafikleri adından belirlenen bir malzeme oluşturur.
+ab-cmd-material-list-label = Malzemeleri Listele
+ab-cmd-material-list-description = Malzemeleri grafikleri ve değerleriyle listeler.
+ab-cmd-material-color = { $color }, #rrggbb biçiminde yazılmış bir renk değil.
+ab-cmd-material-value = { $field } değeri aralık dışında veya seçeneklerden biri değil.
+ab-cmd-material-in-use = { $name } malzemesi bir tip tarafından kullanılıyor, silinemez.
 ab-cmd-phase-create-label = Yeni faz
 ab-cmd-phase-create-description = Diğerlerinin ardına bir çalışma fazı ekler ve yeni elemanların oluşturulacağı faz yapar. Fazı olmayan projede çizilmiş olanlar mevcut yapı sayılır ve yeni yapım için bir faz eklenir.
 ab-cmd-phase-set-label = Fazı değiştir
@@ -772,3 +786,5 @@ ab-prompt-area-first = Alanın içinde bir nokta
 ab-prompt-area-next = Sonraki alan (şu ana kadar { $count })
 ab-cmd-area-plan-label = Alan planı
 ab-cmd-area-plan-description = Odalar yerine bir şemanın alanlarını gösteren bir plan görünümü oluşturur.
+ab-cmd-family-library-label = Başlangıç kitaplığını yükle
+ab-cmd-family-library-description = Yerleşik aileleri yükler: mobilya, sağlık gereçleri, mutfak, kapı, pencere, bitki, otopark ve araçlar.

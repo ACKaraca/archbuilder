@@ -13,6 +13,7 @@ use arc_command::error::codes;
 use arc_command::headless::{Exit, Product, report_error};
 use arc_doc::package::{Mode, Package};
 use arc_doc::{DocumentConfig, LoadOptions};
+use archbuilder_commands::export_file;
 use archbuilder_io::mesh::{MeshFormat, MeshOptions, Unit, export_mesh};
 use archbuilder_io::publish::{PublishOptions, publish_pdf};
 use archbuilder_io::time::iso8601;
@@ -88,8 +89,7 @@ fn export(args: &Args<'_>, product: &Product) -> Result<serde_json::Value> {
         ..ExportOptions::default()
     };
     let export = export_ifc(&document.snapshot(), &options)?;
-    std::fs::write(args.out, &export.bytes)
-        .map_err(|e| Error::new(codes::PATH_IO).with_source(e))?;
+    export_file::write_path(args.out, &export.bytes)?;
     Ok(json!({
         "file": args.out.display().to_string(),
         "bytes": export.bytes.len(),
@@ -208,10 +208,9 @@ fn export_mesh_file(args: MeshArgs<'_>, product: &Product) -> Result<serde_json:
     options.application = format!("{} {}", product.name, product.version);
     options.limits = limits;
     let export = export_mesh(&document.snapshot(), &options)?;
-    let io = |e| Error::new(codes::PATH_IO).with_source(e);
-    std::fs::write(args.out, &export.bytes).map_err(io)?;
+    export_file::write_path(args.out, &export.bytes)?;
     if let Some(mtl) = &export.mtl {
-        std::fs::write(&mtl_out, mtl).map_err(io)?;
+        export_file::write_path(&mtl_out, mtl)?;
     }
     Ok(json!({
         "file": args.out.display().to_string(),
@@ -325,8 +324,7 @@ fn publish_file(args: &PublishArgs<'_>, product: &Product) -> Result<serde_json:
             limits,
         },
     )?;
-    std::fs::write(args.out, &published.bytes)
-        .map_err(|e| Error::new(codes::PATH_IO).with_source(e))?;
+    export_file::write_path(args.out, &published.bytes)?;
     Ok(json!({
         "file": args.out.display().to_string(),
         "bytes": published.bytes.len(),
@@ -395,8 +393,7 @@ fn publish_dxf_file(args: &PublishArgs<'_>, product: &Product) -> Result<serde_j
             language: args.language.to_owned(),
         },
     )?;
-    std::fs::write(args.out, &published.bytes)
-        .map_err(|e| Error::new(codes::PATH_IO).with_source(e))?;
+    export_file::write_path(args.out, &published.bytes)?;
     Ok(json!({
         "file": args.out.display().to_string(),
         "bytes": published.bytes.len(),

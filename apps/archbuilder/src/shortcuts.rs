@@ -94,6 +94,8 @@ pub mod ui {
     pub const EDIT_FAMILY: &str = "archbuilder.view.family_editor";
     /// Brings the warnings panel to the front.
     pub const WARNINGS: &str = "archbuilder.view.warnings";
+    /// Brings the materials panel to the front.
+    pub const MATERIALS: &str = "archbuilder.view.materials";
     /// Brings the visibility and graphics panel of the open view to the front.
     pub const GRAPHICS: &str = "archbuilder.view.graphics";
     /// Selects the objects of the `objects` parameter and frames them in the view.

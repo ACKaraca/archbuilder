@@ -41,6 +41,12 @@ pub mod codes {
         category: Category::InvalidInput,
         message_id: "ab-cmd-annotation-tag-target",
     };
+    /// An export names a project file as its target.
+    pub const EXPORT_OVER_PROJECT: ErrorCode = ErrorCode {
+        code: "ab.cmd.export_over_project",
+        category: Category::Conflict,
+        message_id: "ab-cmd-export-over-project",
+    };
     /// A new project is made in a document that already has one.
     pub const NOT_EMPTY: ErrorCode = ErrorCode {
         code: "ab.cmd.document_not_empty",
@@ -500,5 +506,23 @@ pub mod codes {
         code: "ab.cmd.schedule_cell_derived",
         category: Category::InvalidInput,
         message_id: "ab-cmd-schedule-cell-derived",
+    };
+    /// A material color is not written `#rrggbb`.
+    pub const MATERIAL_COLOR: ErrorCode = ErrorCode {
+        code: "ab.cmd.material_color",
+        category: Category::InvalidInput,
+        message_id: "ab-cmd-material-color",
+    };
+    /// A value of a material is out of its range or not one of its choices.
+    pub const MATERIAL_VALUE: ErrorCode = ErrorCode {
+        code: "ab.cmd.material_value",
+        category: Category::InvalidInput,
+        message_id: "ab-cmd-material-value",
+    };
+    /// A material that a type uses is deleted.
+    pub const MATERIAL_IN_USE: ErrorCode = ErrorCode {
+        code: "ab.cmd.material_in_use",
+        category: Category::Conflict,
+        message_id: "ab-cmd-material-in-use",
     };
 }

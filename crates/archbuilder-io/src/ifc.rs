@@ -1763,6 +1763,25 @@ pub fn export_ifc(snapshot: &Snapshot, options: &ExportOptions) -> Result<Export
     if info.issue_date.is_some() {
         mapper.lose(reasons::ISSUE_DATE_NOT_WRITTEN, "IFCPROJECT", &project);
     }
+    // The layer sets name the materials; values given to a material beyond what its name gives
+    // are not written.
+    let library = archbuilder_model::material::Library::of(snapshot);
+    for name in archbuilder_model::material::used_names(snapshot) {
+        let edited = library
+            .get(&name)
+            .is_some_and(|m| *m != archbuilder_model::material::Material::guess(&m.name));
+        if let Some(object) = library
+            .id(&name)
+            .filter(|_| edited)
+            .and_then(|id| spatial::get(snapshot, id))
+        {
+            mapper.lose(
+                reasons::MATERIAL_DATA_NOT_WRITTEN,
+                "IFCMATERIALPROPERTIES",
+                &object,
+            );
+        }
+    }
     let mut report = written.report;
     report.header.file_name = Some(options.file_name.clone());
     report.header.application = Some(options.application.clone());

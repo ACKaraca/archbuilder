@@ -12,6 +12,7 @@ use arc_command::error::codes;
 use arc_command::headless::{Exit, Product, report_error};
 use arc_doc::package::{Mode, Package};
 use arc_doc::{DocumentConfig, LoadOptions};
+use archbuilder_commands::export_file;
 use archbuilder_model::names;
 use archbuilder_model::schedule::{self, Schedule};
 use serde_json::json;
@@ -87,9 +88,9 @@ pub fn run<W: Write, E: Write>(
     mut stderr: E,
 ) -> Exit {
     match produce(args, product) {
-        Ok((text, Some(out))) => match std::fs::write(out, text) {
+        Ok((text, Some(out))) => match export_file::write_path(out, text.as_bytes()) {
             Ok(()) => Exit::Success,
-            Err(e) => report_error(Error::new(codes::PATH_IO).with_source(e), &mut stderr),
+            Err(error) => report_error(error, &mut stderr),
         },
         Ok((text, None)) => {
             let _ = stdout.write_all(text.as_bytes());
