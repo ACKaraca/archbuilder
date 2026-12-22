@@ -590,7 +590,7 @@ impl Toolbox<'_> {
     }
 
     /// A run laid again without the points that fall together; nothing where only one is left.
-    fn lay_run(&mut self, id: ObjectId, to: &[[f64; 3]]) -> Result<(), String> {
+    pub(super) fn lay_run(&mut self, id: ObjectId, to: &[[f64; 3]]) -> Result<(), String> {
         let snapshot = self.workspace.snapshot();
         let object = spatial::get(&snapshot, id).ok_or("the wall is gone")?;
         let old = run::Run::from_values(&object.values).ok_or("the wall is gone")?;

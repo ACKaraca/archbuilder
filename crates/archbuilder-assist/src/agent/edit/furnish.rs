@@ -12,12 +12,14 @@ use schemars::JsonSchema;
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
 
+use super::devices::follows;
 use super::layout::{
     Edge, Hosted, Layout, P, Region, Side, axis, bounds, depth, dot, inside, length, local, plus,
-    sub, unit, world,
+    sub, world,
 };
 use super::stairs::use_of;
-use super::{openings, uses};
+use super::ways::{WAY, narrowest, too_narrow};
+use super::{openings, round, uses};
 use crate::agent::Answer;
 use crate::agent::tools::{Toolbox, read, tool};
 use crate::furniture::{self, DOOR};
@@ -29,8 +31,6 @@ use crate::provider::Tool;
 const NEAR: f64 = 0.1;
 /// How far a piece may reach over the edge of its room.
 const SLACK: f64 = 0.03;
-/// A device with its middle this near to a wall hangs on it.
-const ON_WALL: f64 = 0.3;
 
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
@@ -58,9 +58,40 @@ pub(super) fn tools() -> Vec<Tool> {
 /// The pieces of a storey and the room each stands in, before an edit.
 pub(super) struct Contents {
     pub(super) pieces: BTreeMap<ObjectId, ObjectId>,
-    doors: BTreeSet<ObjectId>,
+    /// The doors, openings and windows, and where they are.
+    pub(super) doors: BTreeMap<ObjectId, P>,
     /// The shape of each room.
-    shapes: BTreeMap<ObjectId, Vec<P>>,
+    pub(super) shapes: BTreeMap<ObjectId, Vec<P>>,
+}
+
+impl Contents {
+    pub(super) fn read(snapshot: &Snapshot, layout: &Layout) -> Self {
+        let mut pieces = BTreeMap::new();
+        for object in spatial::children(snapshot, types::COMPONENT, layout.storey) {
+            let Some(component) = Component::of(&object) else {
+                continue;
+            };
+            let (low, high) = outline(snapshot, &component, [1.0, 0.0]);
+            let middle = [(low[0] + high[0]) / 2.0, (low[1] + high[1]) / 2.0];
+            let room = layout
+                .regions
+                .iter()
+                .filter(|r| inside(&r.polygon, middle))
+                .find_map(|r| r.room.as_ref());
+            if let Some(room) = room {
+                pieces.insert(object.id, room.id);
+            }
+        }
+        Self {
+            pieces,
+            doors: layout.hosted.iter().map(|h| (h.id, h.at)).collect(),
+            shapes: layout
+                .regions
+                .iter()
+                .filter_map(|r| Some((r.room.as_ref()?.id, r.polygon.clone())))
+                .collect(),
+        }
+    }
 }
 
 /// Whether each side of a piece stands against the boundary of a room.
@@ -96,7 +127,7 @@ fn outline(snapshot: &Snapshot, component: &Component, u: P) -> (P, P) {
 }
 
 /// Whether the component is furniture, sanitary ware or a kitchen unit of the library.
-fn is_furniture(snapshot: &Snapshot, component: &Component) -> bool {
+pub(super) fn is_furniture(snapshot: &Snapshot, component: &Component) -> bool {
     let family = loaded::family_types(snapshot)
         .into_iter()
         .find(|t| t.id == component.family_type)
@@ -281,7 +312,7 @@ fn blocks(layout: &Layout, h: &Hosted, shape: &[P]) -> bool {
 }
 
 /// Up to two places with the back of a piece at a wall of the region `at`, clear of the doors and
-/// of `others`, the nearest to `wanted` first and those under a window last: its insertion point
+/// of `others`, where it `keeps` the ways of the room, the nearest to `wanted` first and those under a window last: its insertion point
 /// and its rotation in degrees.
 fn against_walls(
     snapshot: &Snapshot,
@@ -289,6 +320,7 @@ fn against_walls(
     at: usize,
     (piece, wanted): (&Component, P),
     others: &[Vec<P>],
+    keeps: impl Fn(&[P]) -> bool,
 ) -> Vec<(P, f64)> {
     let region = &layout.regions[at];
     let straight = Component {
@@ -298,7 +330,7 @@ fn against_walls(
     };
     let (low, high) = bounds(&footprint(snapshot, &straight));
     let half = (high[0] - low[0]) / 2.0;
-    let mut found: Vec<(bool, f64, P, f64)> = Vec::new();
+    let mut found: Vec<(bool, f64, P, f64, Vec<P>)> = Vec::new();
     for edge in &region.edges {
         let (d, out) = (edge.direction(), edge.outward());
         // Its left to right along the wall, its back outward.
@@ -335,15 +367,15 @@ fn against_walls(
                     .iter()
                     .any(|h| h.kind == "window");
                 let turn = turn.to_degrees().round();
-                found.push((window, length(sub(middle, wanted)), origin, turn));
+                found.push((window, length(sub(middle, wanted)), origin, turn, shape));
             }
             t += 0.1;
         }
     }
     found.sort_by(|a, b| a.0.cmp(&b.0).then(a.1.total_cmp(&b.1)));
     let mut out: Vec<(P, f64)> = Vec::new();
-    for (_, _, p, turn) in found {
-        if out.iter().all(|(q, _)| length(sub(p, *q)) > 1.0) {
+    for (_, _, p, turn, shape) in found {
+        if out.iter().all(|(q, _)| length(sub(p, *q)) > 1.0) && keeps(&shape) {
             out.push((p, turn));
         }
         if out.len() == 2 {
@@ -503,33 +535,7 @@ impl Toolbox<'_> {
 
     /// The furniture and the doors of a storey as they are.
     pub(super) fn contents(&self, storey: ObjectId) -> Contents {
-        let snapshot = self.workspace.snapshot();
-        let layout = self.layout(storey);
-        let mut pieces = BTreeMap::new();
-        for object in spatial::children(&snapshot, types::COMPONENT, storey) {
-            let Some(component) = Component::of(&object) else {
-                continue;
-            };
-            let (low, high) = outline(&snapshot, &component, [1.0, 0.0]);
-            let middle = [(low[0] + high[0]) / 2.0, (low[1] + high[1]) / 2.0];
-            let room = layout
-                .regions
-                .iter()
-                .filter(|r| inside(&r.polygon, middle))
-                .find_map(|r| r.room.as_ref());
-            if let Some(room) = room {
-                pieces.insert(object.id, room.id);
-            }
-        }
-        Contents {
-            pieces,
-            doors: layout.hosted.iter().map(|h| h.id).collect(),
-            shapes: layout
-                .regions
-                .iter()
-                .filter_map(|r| Some((r.room.as_ref()?.id, r.polygon.clone())))
-                .collect(),
-        }
+        Contents::read(&self.workspace.snapshot(), &self.layout(storey))
     }
 
     /// Sets the furniture of a room out again where a wall or a new door is now in its way, and
@@ -547,7 +553,7 @@ impl Toolbox<'_> {
             let u = axis(&region.polygon);
             let own = |p: &[P]| -> Vec<P> { p.iter().map(|p| local(*p, u)).collect() };
             let polygon = own(&region.polygon);
-            let doors = door_space(&layout, u, |id| !before.doors.contains(id));
+            let doors = door_space(&layout, u, |id| !before.doors.contains_key(id));
             let shape = before.shapes.get(&room.id).map(|s| own(s));
             let mut hit = Vec::new();
             // What stands against a wall that moved, or in its way, and what does not.
@@ -581,7 +587,10 @@ impl Toolbox<'_> {
                 let furniture = is_furniture(&snapshot, &component);
                 let in_way = outside(&polygon) > shape.as_deref().map_or(0, outside)
                     || doors.iter().any(|d| overlap(*d, (low, high), SLACK));
-                if in_way {
+                // Devices follow their walls by themselves.
+                let old = before.shapes.get(&room.id).filter(|_| !furniture);
+                let device = old.is_some_and(|s| follows(&snapshot, *id, s));
+                if in_way && !device {
                     hit.push((*id, furniture));
                 }
                 // A piece that stood against a wall that is gone.
@@ -737,105 +746,8 @@ impl Toolbox<'_> {
             .collect()
     }
 
-    /// Hangs the sockets, switches and boards whose wall is gone, or has a new door there, on
-    /// the nearest free wall of `room`. They keep their circuits.
-    pub(super) fn rehang_devices(
-        &mut self,
-        storey: ObjectId,
-        room: ObjectId,
-        before: &Contents,
-    ) -> Result<Vec<String>, String> {
-        let snapshot = self.workspace.snapshot();
-        let layout = self.layout(storey);
-        let region = &layout.regions[layout.of_room(room)?];
-        let mut taken: Vec<P> = Vec::new();
-        let mut moved = 0;
-        for (id, old) in &before.pieces {
-            if *old != room && spatial::get(&snapshot, *old).is_some() {
-                continue;
-            }
-            let device = spatial::get(&snapshot, *id)
-                .and_then(|o| Component::of(&o))
-                .filter(|c| !is_furniture(&snapshot, c));
-            let (Some(device), Some(shape)) = (device, before.shapes.get(old)) else {
-                continue;
-            };
-            let (low, high) = bounds(&footprint(&snapshot, &device));
-            let middle = [(low[0] + high[0]) / 2.0, (low[1] + high[1]) / 2.0];
-            let half = (high[0] - low[0]).max(high[1] - low[1]) / 2.0;
-            // The nearest place on a side from `a` to `b`, its distance and the way outward.
-            let nearest = |a: P, b: P, margin: f64| -> Option<(f64, P, P)> {
-                let (d, long) = (unit(sub(b, a))?, length(sub(b, a)));
-                (long >= 2.0 * margin).then(|| {
-                    let t = dot(sub(middle, a), d).clamp(margin, long - margin);
-                    let p = plus(a, d, t);
-                    (length(sub(middle, p)), p, [d[1], -d[0]])
-                })
-            };
-            let by_distance = |x: &(f64, P, P), y: &(f64, P, P)| x.0.total_cmp(&y.0);
-            let side = |shape: &[P]| {
-                let ends = shape.iter().zip(shape.iter().cycle().skip(1));
-                ends.filter_map(|(a, b)| nearest(*a, *b, 0.0))
-                    .min_by(by_distance)
-            };
-            let (Some(was), Some(is)) = (side(shape), side(&region.polygon)) else {
-                continue;
-            };
-            // What hangs on no wall is a light.
-            if was.0 > half.max(ON_WALL) {
-                continue;
-            }
-            let hidden = layout.hosted.iter().any(|h| {
-                !before.doors.contains(&h.id)
-                    && h.kind == "door"
-                    && length(sub(h.at, middle)) < h.item.width / 2.0 + half
-            });
-            if is.0 < was.0 + 0.05 && !hidden {
-                continue;
-            }
-            let margin = half + 0.1;
-            let mut free: Vec<(f64, P, P)> = Vec::new();
-            for edge in &region.edges {
-                let d = edge.direction();
-                let mut spans: Vec<(f64, f64)> = vec![(0.0, edge.length())];
-                for h in layout.hosted.iter().filter(|h| h.wall == edge.wall) {
-                    let at = dot(sub(h.at, edge.a), d);
-                    let cut = (at - h.item.width / 2.0, at + h.item.width / 2.0);
-                    spans = spans
-                        .into_iter()
-                        .flat_map(|(a, b)| [(a, b.min(cut.0)), (a.max(cut.1), b)])
-                        .filter(|(a, b)| b > a)
-                        .collect();
-                }
-                free.extend(spans.iter().filter_map(|(a, b)| {
-                    nearest(plus(edge.a, d, *a), plus(edge.a, d, *b), margin)
-                }));
-            }
-            let to = free
-                .into_iter()
-                .filter(|(_, p, _)| taken.iter().all(|t| length(sub(*t, *p)) > margin))
-                .min_by(by_distance);
-            let Some((_, at, out)) = to else { continue };
-            taken.push(at);
-            let turn = out[1].atan2(out[0]) - was.2[1].atan2(was.2[0]);
-            if turn.abs() > 1e-6 {
-                self.act(
-                    "archbuilder.modify.rotate",
-                    json!({ "objects": [id.to_string()], "base": middle, "angle": turn }),
-                )?;
-            }
-            self.shift(&[*id], sub(plus(at, out, -was.0), middle))?;
-            moved += 1;
-        }
-        Ok(if moved > 0 {
-            vec![format!("{moved} devices hang on another wall now")]
-        } else {
-            Vec::new()
-        })
-    }
-
     /// Why a piece of furniture among `touched`, new or moved since `before`, cannot stay: it is in
-    /// front of a door. With the insertion points that work instead.
+    /// front of a door, or closes a way through the room. With the insertion points that work instead.
     pub(in crate::agent) fn in_front_of_a_door(
         &self,
         before: &Snapshot,
@@ -873,14 +785,6 @@ impl Toolbox<'_> {
             let door = layout.hosted.iter().find(|h| {
                 openings::site(&layout, h).rooms.contains(&at) && blocks(&layout, h, &shape)
             });
-            let Some(door) = door else { continue };
-            let names = families(&now, self.turkish());
-            let why = format!(
-                "{} would stand in front of the door {} in {}",
-                names.get(&piece.family_type).cloned().unwrap_or_default(),
-                door.name,
-                layout.regions[at].label()
-            );
             let others: Vec<Vec<P>> = spatial::children(&now, types::COMPONENT, storey)
                 .iter()
                 .filter(|o| o.id != id)
@@ -888,10 +792,42 @@ impl Toolbox<'_> {
                 .filter(|c| is_furniture(&now, c))
                 .map(|c| footprint(&now, &c))
                 .collect();
-            let places = against_walls(&now, &layout, at, (&piece, middle), &others);
+            let obstacles = self.obstacles(storey);
+            let way = |with: &[P]| {
+                let all: Vec<Vec<P>> = others.iter().cloned().chain([with.to_vec()]).collect();
+                narrowest(&layout, at, &obstacles, &all)
+            };
+            let open = narrowest(&layout, at, &obstacles, &others);
+            let closed = too_narrow(open, way(&shape));
+            let names = families(&now, self.turkish());
+            let name = names.get(&piece.family_type).cloned().unwrap_or_default();
+            let room = layout.regions[at].label();
+            let why = match (door, closed) {
+                (Some(door), _) => format!(
+                    "{name} would stand in front of the door {} in {room}",
+                    door.name
+                ),
+                (None, Some(left)) => format!(
+                    "{name} would leave only {} m to pass in {room}; {WAY} m are needed",
+                    round(left)
+                ),
+                (None, None) => continue,
+            };
+            // Nothing stands on a stair.
+            let taken: Vec<Vec<P>> = obstacles
+                .iter()
+                .filter(|o| o.solid)
+                .map(|o| o.points.clone())
+                .chain(others.iter().cloned())
+                .collect();
+            let places = against_walls(&now, &layout, at, (&piece, middle), &taken, |shape| {
+                too_narrow(open, way(shape)).is_none()
+            });
             if places.is_empty() {
                 return Some((
-                    format!("{why}; no wall there has space for it clear of the doors"),
+                    format!(
+                        "{why}; no wall there has space for it clear of the doors and the ways"
+                    ),
                     Vec::new(),
                 ));
             }

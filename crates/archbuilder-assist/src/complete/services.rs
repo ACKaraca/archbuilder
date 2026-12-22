@@ -174,6 +174,21 @@ pub(crate) fn circuits_like(snapshot: &Snapshot, source: ObjectId, new: ObjectId
     steps
 }
 
+/// Where the lights of a room hang, in a frame along its walls.
+pub(crate) fn ceiling(polygon: Vec<P>) -> Vec<P> {
+    let room = Area {
+        use_: Use::Storage,
+        unit: None,
+        polygon,
+        holes: Vec::new(),
+    };
+    let nothing = Obstacles {
+        columns: Vec::new(),
+        closed: Vec::new(),
+    };
+    route::ceiling_spots(&room, &nothing)
+}
+
 /// Wires, pipes and ducts are not drawn on the architectural plans of the storeys.
 fn hide_in_plans(plan: &mut Plan<'_>, blocks: &[Block]) {
     for level in blocks.iter().flat_map(|b| &b.levels) {

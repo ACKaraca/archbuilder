@@ -477,6 +477,7 @@ impl Toolbox<'_> {
         }
         self.seat_rooms(layout, at, run, by)?;
         notes.extend(self.rehang(storey, homeless)?);
+        self.ways_kept(layout)?;
         Ok(notes)
     }
 

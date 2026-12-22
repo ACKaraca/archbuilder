@@ -418,6 +418,12 @@ fn what_edits_make_is_in_the_floor_plan_and_furniture_not_in_the_structural_plan
         }
         None
     };
+    let services: Vec<ObjectId> = ["Ground floor", "Floor 1"]
+        .iter()
+        .flat_map(|s| devices(&m, s))
+        .map(|d| d.0)
+        .collect();
+    let device = |id: ObjectId| services.contains(&id);
     let whole = |v: &&Arc<arc_doc::Object>| {
         of(v, "architecture") && archbuilder_model::crop::parent(&now, v).is_none()
     };
@@ -441,6 +447,8 @@ fn what_edits_make_is_in_the_floor_plan_and_furniture_not_in_the_structural_plan
                 .filter(|o| storey_of(o) == view.header.owner)
                 .filter(|o| key == types::STAIR || spatial::get(&old, o.id).is_none())
                 .collect();
+            // Sockets, switches and lights are on the plans of the services.
+            let made: Vec<_> = made.into_iter().filter(|o| !device(o.id)).collect();
             let ground = types::text(&view.values, 0) == Some("Ground floor");
             assert!(!ground || !made.is_empty(), "{key}");
             for new in made {
@@ -717,12 +725,12 @@ fn openings_change_where_they_fit() {
     let before = widths(&m);
     let answer = m.edit(
         "edit_openings",
-        json!({ "action": "change", "side": "south", "width": 1.8 }),
+        json!({ "action": "change", "side": "south", "width": 2.8 }),
     );
     let changed = answer["openings"].as_array().unwrap().len();
-    let wide = |list: &[f64]| list.iter().filter(|w| (**w - 1.8).abs() < 1e-6).count();
+    let wide = |list: &[f64]| list.iter().filter(|w| (**w - 2.8).abs() < 1e-6).count();
     assert_eq!(wide(&widths(&m)), wide(&before) + changed);
-    // The window of the small WC cannot be that wide, and the answer says so.
+    // The window of the small bathroom cannot be that wide, and the answer says so.
     assert!(
         answer["left_out"][0].as_str().unwrap().contains("room for"),
         "{answer:#}"
@@ -2295,4 +2303,172 @@ fn a_wardrobe_in_front_of_a_door_is_refused_with_places_that_work() {
     let (answers, outcome) = m.ask_about("at 3.9, 2.0", &calls);
     assert!(answers[1].is_ok(), "{answers:#?}");
     assert_eq!(outcome.proposal.unwrap().items.len(), 1);
+}
+
+/// The devices of a storey by the English name of their family: where their middles are, and how
+/// far that is from the nearest side of a room.
+fn devices(m: &Model, storey: &str) -> Vec<(ObjectId, String, [f64; 2], f64)> {
+    use archbuilder_model::family::library;
+    use archbuilder_model::family::loaded::{self, Component};
+    let s = m.document.snapshot();
+    let storey = spatial::objects(&s, types::STOREY)
+        .into_iter()
+        .find(|o| types::text(&o.values, types::storey::NAME) == Some(storey))
+        .unwrap()
+        .id;
+    let rooms = room::of_storey(&s, storey);
+    let mut out = Vec::new();
+    for c in spatial::children(&s, types::COMPONENT, storey) {
+        let c = Component::of(&c).unwrap();
+        let kind = loaded::family_types(&s)
+            .into_iter()
+            .find(|t| t.id == c.family_type)
+            .unwrap();
+        let family = loaded::Loaded::of(&spatial::get(&s, kind.family).unwrap()).unwrap();
+        let Some((key, ..)) = library::FAMILIES
+            .iter()
+            .find(|f| f.1 == "services" && library::family_id(f.0) == family.family)
+        else {
+            continue;
+        };
+        let shape = loaded::outline(&s, &c);
+        let middle = [0, 1].map(|i| {
+            let all = shape.iter().map(|p| p[i]);
+            (all.clone().fold(f64::MAX, f64::min) + all.fold(f64::MIN, f64::max)) / 2.0
+        });
+        let far = rooms
+            .iter()
+            .flat_map(|r| {
+                let p = &r.footprint.polygon;
+                p.iter().zip(p.iter().cycle().skip(1))
+            })
+            .map(|(a, b)| {
+                let d = [b[0] - a[0], b[1] - a[1]];
+                let t = ((middle[0] - a[0]) * d[0] + (middle[1] - a[1]) * d[1])
+                    / (d[0] * d[0] + d[1] * d[1]);
+                let t = t.clamp(0.0, 1.0);
+                (middle[0] - a[0] - d[0] * t).hypot(middle[1] - a[1] - d[1] * t)
+            })
+            .fold(f64::MAX, f64::min);
+        out.push((c.id, (*key).to_owned(), middle, far));
+    }
+    out
+}
+
+/// Asserts that everything that hangs on walls does, that nothing electrical is off its circuit,
+/// and that no more pipes end in the air than `open`.
+fn all_hang(m: &Model, storey: &str, open: usize) {
+    let s = m.document.snapshot();
+    let fed: Vec<ObjectId> = archbuilder_model::circuit::all(&s)
+        .into_iter()
+        .flat_map(|c| c.loads)
+        .collect();
+    for (id, key, at, far) in devices(m, storey) {
+        let most = match key.as_str() {
+            "socket" | "light_switch" | "panel_board" => 0.1,
+            "radiator" | "boiler" => 0.3,
+            _ => f64::MAX,
+        };
+        assert!(far < most, "{key} at {at:?} is {far} m from a wall");
+        if matches!(key.as_str(), "socket" | "light_switch" | "luminaire") {
+            assert!(fed.contains(&id), "{key} at {at:?} is on no circuit");
+        }
+    }
+    assert!(
+        open_ends(m) <= open,
+        "{} pipes end in the air",
+        open_ends(m)
+    );
+}
+
+fn open_ends(m: &Model) -> usize {
+    use archbuilder_model::network::{Issue, Network};
+    let found = Network::of(&m.document.snapshot()).check();
+    found.iter().filter(|f| f.0 == Issue::OpenEnd).count()
+}
+
+#[test]
+fn devices_follow_the_walls_that_go() {
+    let m = Model::house();
+    let open = open_ends(&m);
+    all_hang(&m, "Ground floor", open);
+    let answer = m.edit("merge_rooms", json!({ "room": "104", "with": "105" }));
+    assert!(
+        answer["also"].to_string().contains("hang on another wall"),
+        "{answer:#}"
+    );
+    all_hang(&m, "Ground floor", open);
+    // The boiler goes along with its pipes.
+    let m = Model::apartments();
+    let open = open_ends(&m);
+    all_hang(&m, "Floor 1", open);
+    for (room, more) in [("214", 4), ("215", 5)] {
+        let m = Model::apartments();
+        m.edit("resize_room", json!({ "room": room, "add_area": more }));
+        all_hang(&m, "Floor 1", open);
+    }
+}
+
+#[test]
+fn a_new_room_gets_a_light_with_a_switch() {
+    let m = Model::house();
+    let lights = |m: &Model, key: &str| {
+        devices(m, "Ground floor")
+            .iter()
+            .filter(|d| d.1 == key)
+            .count()
+    };
+    let (lamps, switches) = (lights(&m, "luminaire"), lights(&m, "light_switch"));
+    m.edit("split_room", json!({ "room": "105" }));
+    assert_eq!(lights(&m, "luminaire"), lamps + 1);
+    assert_eq!(lights(&m, "light_switch"), switches + 1);
+    all_hang(&m, "Ground floor", usize::MAX);
+}
+
+#[test]
+fn a_hall_keeps_a_way_and_a_narrower_one_is_told() {
+    let m = Model::house();
+    let answer = m.edit("resize_room", json!({ "room": "203", "add_area": 1.5 }));
+    assert!(
+        answer["also"].to_string().contains("Hall 201 is only"),
+        "{answer:#}"
+    );
+    // Here the only place left for a door would be beside the steps of the stair.
+    let m = Model::of(Model::generated("A bungalow with 3 bedrooms, 120 m2"));
+    let why = m.refused("resize_room", json!({ "room": "206", "add_area": 4 }));
+    assert!(why.contains("no way through"), "{why}");
+}
+
+#[test]
+fn a_wardrobe_that_closes_a_hall_is_refused() {
+    let m = Model::house();
+    let s = m.document.snapshot();
+    let storey = spatial::objects(&s, types::STOREY)[0].id;
+    let loaded = m.run(
+        "archbuilder.family.load_library",
+        json!({ "families": ["wardrobe"] }),
+    );
+    let place = |point: Value, rotation: Value| {
+        json!({ "command": "archbuilder.component.place", "params": {
+            "storey": storey.to_string(), "type": loaded["families"][0]["types"][0]["id"],
+            "point": point, "rotation": rotation,
+        } })
+    };
+    // Between the wall of the toilet and the foot of the stair.
+    let closing = place(json!([4.2, 2.4]), json!("0 deg"));
+    let (answers, _) = m.ask_about("at 4.2, 2.4", &[("run_command", closing.clone())]);
+    let said = answers[0].as_ref().unwrap_err();
+    assert!(
+        said.contains("m to pass in Hall 101; 0.9 m are needed"),
+        "{said}"
+    );
+    let works = said.split("What works there: point ").nth(1).unwrap();
+    let (point, turn) = works.split_once(" with rotation \"").unwrap();
+    let there = place(
+        serde_json::from_str(point).unwrap(),
+        json!(turn.split('"').next().unwrap()),
+    );
+    let calls = [("run_command", closing), ("run_command", there)];
+    let (answers, _) = m.ask_about("at 4.2, 2.4", &calls);
+    assert!(answers[1].is_ok(), "{answers:#?}");
 }

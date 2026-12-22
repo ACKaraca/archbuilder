@@ -201,7 +201,7 @@ ab-assist-also-way-up = Merdiven { $a } katına devam ediyor: { $b } katında { 
 ab-assist-also-near-boundary = { $a } cephesi artık arsa sınırına { $b } m uzaklıkta; orada en az { $c } m bırakmak olağandır.
 ab-assist-also-stands-near-boundary = { $a } arsa sınırına { $b } m uzaklıkta (yön: { $c }); orada en az { $d } m bırakmak olağandır.
 ab-assist-why-leaves-plot = { $a } cephesi arsanın dışına çıkardı. Orada sınıra kadar { $b } m, olağan { $d } m çekme mesafesi bırakılırsa { $c } m yer var.
-ab-assist-why-no-wall-clear = { $a }; orada kapıları boş bırakan uygun bir duvar yok.
+ab-assist-why-no-wall-clear = { $a }; orada kapıları ve geçişleri boş bırakan uygun bir duvar yok.
 ab-assist-why-front-of-door = { $a }, { $c } içindeki { $b } kapısının önünde dururdu.
 ab-assist-also-not-copied = { $b } türünden { $a } öğe kopyalanamadı
 
@@ -382,6 +382,8 @@ ab-assist-word-side-of-building = binanın { $a } tarafında
 ab-assist-word-middle-of-building = binanın ortasında
 ab-assist-did-shop = { $a } artık { $b }: giriş { $c } cephesinde, vitrin: { $d }, bir de WC
 ab-assist-also-not-at-street = { $a } yol cephesinde değil ({ $b })
+ab-assist-why-closes-way = { $a } konursa { $c } içinde geçmek için yalnızca { $b } m kalır; { $d } m gerekir
+ab-assist-why-way-narrow = { $a } insanların geçtiği yerde yalnızca { $b } m genişlikte kalırdı; { $c } m gerekir
 ab-assist-also-devices = başka duvara taşınan priz, anahtar ve pano: { $a }
 ab-assist-why-which-dwellings = hangi daireler ya da hangi kat olduğu belli değil
 ab-assist-why-no-dwelling = orada { $a } numaralı daire yok

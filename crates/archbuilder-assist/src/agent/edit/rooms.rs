@@ -19,6 +19,8 @@ use crate::provider::Tool;
 
 /// The space beside a door to the next wall.
 const JAMB: f64 = 0.15;
+/// The free floor on both sides of a new door.
+const FRONT: f64 = 0.7;
 /// The price of a side that is a facade.
 const FACADE: f64 = 100.0;
 /// The part of its area a room gets when it is to be larger and nobody says how much.
@@ -918,7 +920,8 @@ impl Toolbox<'_> {
             Joint::DoubleDoor | Joint::SlidingDoor => 1.6,
             Joint::Opening => 1.2,
         });
-        // The places between the doors and windows of the wall between the two.
+        // The places between the doors and windows of the wall between the two, and not at a stair.
+        let obstacles = self.obstacles(layout.storey);
         let mut best: Option<(f64, &Edge, f64)> = None;
         let mut widest = 0.0_f64;
         for edge in &region.edges {
@@ -937,6 +940,12 @@ impl Toolbox<'_> {
                         (t - h.item.width / 2.0, t + h.item.width / 2.0)
                     })
                     .collect();
+                for o in obstacles.iter().filter(|o| o.solid) {
+                    let [(l, r), (near, far)] = extents(&o.points, edge.a, d, edge.outward());
+                    if near < FRONT + wall.thickness && far > -FRONT {
+                        taken.push((l, r));
+                    }
+                }
                 taken.push((span.1, span.1));
                 taken.sort_by(|x, y| x.0.total_cmp(&y.0));
                 let mut from = span.0;

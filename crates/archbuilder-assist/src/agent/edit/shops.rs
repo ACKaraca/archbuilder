@@ -267,7 +267,7 @@ impl Toolbox<'_> {
             }
             let _ = self.attempt(|t| t.furnish_room(storey, main, Some(Use::Shop)));
         }
-        let mut notes = self.rehang_devices(storey, main, &before)?;
+        let mut notes = Vec::new();
         if street.is_some_and(|s| s != side.name()) {
             notes.push(format!(
                 "{} is not on the street side, {}",

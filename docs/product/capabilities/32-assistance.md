@@ -37,8 +37,11 @@ keeps one kitchen and one living room; the roof of a garage or a porch stays whe
 hall, utility room or kitchen behind it, of the fire door type where the project has one; the wall
 around the plot has gates at the drive and the path. Areas, counts, window sides
 and the entrance are quoted from one list of figures read from the model. A room with a new use is
-furnished for it, and no piece stands in front of a door. A request that ends at its limits closes
-with what was changed and what is open. A message written
+furnished for it, and no piece stands in front of a door or leaves less than 0.9 m to pass. No wall
+moves so far into a hall that less than 0.9 m is left, and a hall that gets narrower is told. Sockets,
+switches, boards, radiators and boilers whose wall goes hang on the nearest wall of their room, or are
+taken away and told, and a new room gets a light with a switch where the others have them. A
+request that ends at its limits closes with what was changed and what is open. A message written
 while a proposal is open goes on from it: the next proposal holds both. "Undo it, it was better
 before" takes back what the assistant applied last, or the last few, unless the person changed the
 model since; then the answer names what would be lost. "Can you make it three shops?" after a design designs the same building again

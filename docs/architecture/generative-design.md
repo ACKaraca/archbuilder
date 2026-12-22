@@ -170,6 +170,11 @@ front of it; and an elevator inside a room of another use. The walk begins at th
 outside on the lowest storey and at the stairs on the others. Under a flight one can walk where it is
 2 m high or more.
 
+An edit that moves walls, and a piece of furniture that is placed or moved, is measured
+(`agent/edit/ways`): the clear width of the narrowest place one has to pass between the doors,
+openings and stairs of each room that changed. Where it falls below 0.9 m and was wider before, the
+edit tries another variant or refuses, and a piece gets places that work instead.
+
 ### From cells to walls
 
 1. Every cell edge is a segment. Along each line, a stretch covered by one cell is an exterior wall,
@@ -244,6 +249,9 @@ A garage, terrace or pool is ordinary elements held together by a selection set 
 roof that covers nothing of the house, such as that of a porch.
 Height marks and dimensions of sections and elevations that stand on free points move with the level
 below them, and the note on the plan of the roof is written again with a new roof.
+Devices follow at the end of every edit (`agent/edit/devices`): one whose wall is gone or got a door
+goes to the nearest free wall of its room with its circuit, and its pipes get a way there along the
+walls; a room that is new or lost its light gets one with a switch, on the circuit beside.
 Paving with sides along the axes is read as rectangles (`complete/site`): where something is built its
 place, its drive and the parking spaces it takes are cut out and the rest is laid again as one outline.
 Dimensions of a slab beside the house stand on free points, and follow the corners of that slab.

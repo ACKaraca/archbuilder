@@ -22,6 +22,7 @@ use crate::provider::Tool;
 
 pub(super) mod ask;
 mod balcony;
+mod devices;
 mod facts;
 mod furnish;
 mod grow;
@@ -41,6 +42,7 @@ mod storeys;
 mod swap;
 pub(super) mod uses;
 mod walls;
+mod ways;
 
 pub(super) use furnish::standing;
 use layout::{Layout, P};
@@ -297,6 +299,14 @@ impl Toolbox<'_> {
         let mut old = sizes(&base);
         let mut answer = self.attempt(|t| {
             let mut answer = work(t)?;
+            let mut notes = t.devices_follow(&base)?;
+            notes.extend(t.all_ways_kept(&base)?);
+            if !notes.is_empty() {
+                match answer.get_mut("also").and_then(Value::as_array_mut) {
+                    Some(also) => also.extend(notes.into_iter().map(Value::from)),
+                    None => _ = answer.insert("also".into(), json!(notes)),
+                }
+            }
             t.tag_new(&base)?;
             t.loose_dimensions(&base)?;
             let dropped = t.drop_orphans(&base);

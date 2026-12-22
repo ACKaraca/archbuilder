@@ -201,7 +201,7 @@ ab-assist-also-way-up = The stair goes on up to { $a }: it starts on { $b } in {
 ab-assist-also-near-boundary = The { $a } side is now { $b } m from the boundary of the plot; { $c } m are usual there at least.
 ab-assist-also-stands-near-boundary = { $a } is { $b } m from the boundary of the plot on the { $c } side; { $d } m are usual there at least.
 ab-assist-why-leaves-plot = the { $a } side would leave the plot. Up to its boundary { $b } m are free there, and { $c } m with the usual distance of { $d } m from it.
-ab-assist-why-no-wall-clear = { $a }; no wall there has space for it clear of the doors.
+ab-assist-why-no-wall-clear = { $a }; no wall there has space for it clear of the doors and the ways through the room.
 ab-assist-why-front-of-door = { $a } would stand in front of the door { $b } in { $c }.
 ab-assist-also-not-copied = { $a } of kind { $b } could not be copied
 
@@ -382,6 +382,8 @@ ab-assist-word-side-of-building = on the { $a } side of the building
 ab-assist-word-middle-of-building = in the middle of the building
 ab-assist-did-shop = { $a } is now { $b }: an entrance on the { $c } side, shop windows: { $d }, and a toilet
 ab-assist-also-not-at-street = { $a } is not on the street side ({ $b })
+ab-assist-why-closes-way = { $a } would leave only { $b } m to pass in { $c }; { $d } m are needed
+ab-assist-why-way-narrow = { $a } would be only { $b } m wide where people pass; { $c } m are needed
 ab-assist-also-devices = sockets, switches and boards that hang on another wall now: { $a }
 ab-assist-why-which-dwellings = say which dwellings or which storey
 ab-assist-why-no-dwelling = there is no dwelling { $a } there
