@@ -34,6 +34,24 @@ const PENDING: &str = "…";
 /// The readable name of every field, enum variant and aspect the grid can show.
 const LABELS: &[(&str, Message)] = &[
     (
+        "path",
+        Message {
+            message_id: "ab-prop-link-path",
+        },
+    ),
+    (
+        "hash",
+        Message {
+            message_id: "ab-prop-link-hash",
+        },
+    ),
+    (
+        "z",
+        Message {
+            message_id: "ab-prop-point-z",
+        },
+    ),
+    (
         "interval",
         Message {
             message_id: "ab-prop-interval",
@@ -1883,6 +1901,12 @@ const KINDS: &[(&str, Message)] = &[
         types::PAD,
         Message {
             message_id: "ab-kind-pad",
+        },
+    ),
+    (
+        types::LINK,
+        Message {
+            message_id: "ab-kind-link",
         },
     ),
     (
@@ -3987,6 +4011,16 @@ fn shown(
                 values.push(value.map(Value::String));
                 read_only.push(name.to_owned());
             }
+        }
+        // A link's file and geometry change by the reload command, its place here.
+        types::LINK => {
+            if let Some(at) = fields.iter().position(|f| f.name == "mesh") {
+                fields.remove(at);
+                if at < values.len() {
+                    values.remove(at);
+                }
+            }
+            read_only.extend(["path", "kind", "hash"].map(str::to_owned));
         }
         // The points of a site element are edited by its commands; the grid shows what they give.
         types::TERRAIN | types::PAD | types::PROPERTY_LINE => {

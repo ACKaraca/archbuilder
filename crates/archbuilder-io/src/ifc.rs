@@ -1027,6 +1027,9 @@ impl Mapper<'_> {
             model.site.body = brep(&solids, &frame, 0.0);
             self.exported += solids.len();
         }
+        for link in spatial::objects(self.snapshot, archbuilder_model::types::LINK) {
+            self.lose(reasons::NOT_EXPORTED, "IFCBUILDINGELEMENTPROXY", &link);
+        }
         for line in spatial::objects(self.snapshot, archbuilder_model::types::PROPERTY_LINE) {
             self.lose(reasons::NOT_EXPORTED, "IFCANNOTATION", &line);
         }

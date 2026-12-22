@@ -18,8 +18,10 @@
 //!   the face of the other, which runs through to the far face of this one.
 //! - [`JoinStyle::Disallowed`] takes the end out of every join.
 //! - A corner that would reach more than [`MITER_LIMIT`] thicknesses past the end, or past the
-//!   middle of the wall, is refused: every end of that node stays square. This covers angles
-//!   close to 0 and to 180 degrees whose faces do not line up.
+//!   middle of the wall (past the whole of a wall whose other end is free), is refused: that end
+//!   stays square and the other ends of the node join without it; of two walls both stay square.
+//!   This covers angles close to 0 and to 180 degrees whose faces do not line up, and a wall so
+//!   short that it lies within the others.
 //!
 //! The result of a node depends only on the walls that meet there, so a wall's footprint is the
 //! same whichever wall's extraction computes it. Known limits: a wall that crosses another
@@ -40,6 +42,8 @@ pub const OPEN_CORNER: f64 = 0.5;
 const MAX_COMPARED: usize = 2000;
 /// A corner must stay this share of the wall's length from the other end.
 const MAX_REACH: f64 = 0.45;
+/// That share for a wall whose other end is free: no corner comes from there to meet it.
+const FREE_REACH: f64 = 0.95;
 /// Two unit directions whose cross product is smaller are parallel.
 pub(crate) const PARALLEL: f64 = 1e-9;
 /// The edge of a cell of the grid that finds the baselines an end lies on, in meters.
@@ -103,6 +107,9 @@ pub(crate) struct Ray {
     pub(crate) length: f64,
     pub(crate) thickness: f64,
     pub(crate) style: JoinStyle,
+    /// The share of the length a corner may take: [`MAX_REACH`], or [`FREE_REACH`] when nothing
+    /// is joined at the other end.
+    pub(crate) reach: f64,
 }
 
 /// The two corners of a ray's end: the left one (on the face at `hi`) and the right one.
@@ -131,6 +138,7 @@ impl Ray {
                 length,
                 thickness: w.thickness,
                 style: w.end_join,
+                reach: MAX_REACH,
             }
         } else {
             Self {
@@ -143,6 +151,7 @@ impl Ray {
                 length,
                 thickness: w.thickness,
                 style: w.start_join,
+                reach: MAX_REACH,
             }
         })
     }
@@ -185,7 +194,7 @@ impl Ray {
             let t = dot(sub(*c, self.point), self.dir);
             c[0].is_finite()
                 && c[1].is_finite()
-                && t <= MAX_REACH * self.length
+                && t <= self.reach * self.length
                 && t >= -MITER_LIMIT * reference
         })
     }
@@ -219,7 +228,27 @@ fn resolve_node(rays: &[Ray]) -> Option<Vec<Corners>> {
             return Some(done);
         }
     }
-    star(rays)
+    let corners = star(rays)?;
+    let reference = |r: &Ray| rays.iter().map(|r| r.thickness).fold(r.thickness, f64::max);
+    let refused = rays
+        .iter()
+        .zip(&corners)
+        .enumerate()
+        .filter(|(_, (r, c))| !r.fits(**c, reference(r)))
+        .min_by(|(_, (a, _)), (_, (b, _))| a.length.total_cmp(&b.length).then(b.wall.cmp(&a.wall)))
+        .map(|(k, _)| k);
+    let Some(k) = refused else {
+        return Some(corners);
+    };
+    if rays.len() < 3 {
+        return None;
+    }
+    // The shortest wall that does not fit stays square; the others close without it.
+    let mut rest = rays.to_vec();
+    let out = rest.remove(k);
+    let mut corners = resolve_node(&rest)?;
+    corners.insert(k, out.square());
+    Some(corners)
 }
 
 /// A corner of two walls where exactly one end is butt or square: that one stops at the face of
@@ -246,7 +275,8 @@ fn butt(a: &Ray, b: &Ray) -> Option<Vec<Corners>> {
     (a.fits(ca, reference) && b.fits(cb, reference)).then(|| vec![ca, cb])
 }
 
-/// The closed star of two or more ends, taken in order of direction; see the module notes.
+/// The closed star of two or more ends, taken in order of direction; see the module notes. Whether
+/// each end allows its corners is for the caller to ask.
 fn star(rays: &[Ray]) -> Option<Vec<Corners>> {
     let mut order: Vec<usize> = (0..rays.len()).collect();
     order.sort_by(|&i, &j| {
@@ -276,15 +306,6 @@ fn star(rays: &[Ray]) -> Option<Vec<Corners>> {
         };
         out[i][0] = ca;
         out[j][1] = cb;
-    }
-    for (ray, corners) in rays.iter().zip(&out) {
-        let reference = rays
-            .iter()
-            .map(|r| r.thickness)
-            .fold(ray.thickness, f64::max);
-        if !ray.fits(*corners, reference) {
-            return None;
-        }
     }
     Some(out)
 }
@@ -499,6 +520,36 @@ pub(crate) fn nodes(rays: &[Ray]) -> Vec<Vec<usize>> {
     groups
 }
 
+/// The ends of `walls` that take part in joins (a disallowed end takes part in none), and the nodes
+/// they form.
+pub(crate) fn joined_rays(walls: &[Wall], index: &Index) -> (Vec<Ray>, Vec<Vec<usize>>) {
+    let mut rays: Vec<Ray> = (0..walls.len())
+        .flat_map(|i| [(i, false), (i, true)])
+        .filter_map(|(i, at_end)| Ray::new(walls, i, at_end))
+        .filter(|r| r.style != JoinStyle::Disallowed)
+        .collect();
+    let groups = nodes(&rays);
+    let mut joined = vec![[false; 2]; walls.len()];
+    for group in &groups {
+        let owners: Vec<usize> = group.iter().map(|&k| rays[k].wall).collect();
+        if group.len() >= 2
+            || index
+                .through(walls, rays[group[0]].point, &owners)
+                .is_some()
+        {
+            for &k in group {
+                joined[rays[k].wall][usize::from(rays[k].at_end)] = true;
+            }
+        }
+    }
+    for r in &mut rays {
+        if !joined[r.wall][usize::from(!r.at_end)] {
+            r.reach = FREE_REACH;
+        }
+    }
+    (rays, groups)
+}
+
 /// The footprints of `walls`, which are the walls of one storey: for each wall the four corners
 /// in the order of [`Wall::plain_footprint`], with its joined ends. A wall without a length, and
 /// every end that is not joined, keeps the square footprint.
@@ -509,14 +560,9 @@ pub fn footprints(walls: &[Wall]) -> Vec<[P; 4]> {
         .iter()
         .map(|w| w.length() >= MIN_WALL_LENGTH && w.length().is_finite())
         .collect();
-    // The ends that take part in joins; a disallowed end takes part in none.
-    let rays: Vec<Ray> = (0..walls.len())
-        .flat_map(|i| [(i, false), (i, true)])
-        .filter_map(|(i, at_end)| Ray::new(walls, i, at_end))
-        .filter(|r| r.style != JoinStyle::Disallowed)
-        .collect();
     let index = Index::new(walls, &valid);
-    for group in nodes(&rays) {
+    let (rays, groups) = joined_rays(walls, &index);
+    for group in groups {
         let members: Vec<Ray> = group.iter().map(|&k| rays[k]).collect();
         let owners: Vec<usize> = members.iter().map(|r| r.wall).collect();
         let point = members[0].point;

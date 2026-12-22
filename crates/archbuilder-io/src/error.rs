@@ -34,6 +34,18 @@ pub mod codes {
         category: Category::InvalidInput,
         message_id: "ab-io-mesh-format-unknown",
     };
+    /// A linked file cannot be read as a project or IFC file.
+    pub const LINK_UNREADABLE: ErrorCode = ErrorCode {
+        code: "ab.io.link_unreadable",
+        category: Category::InvalidInput,
+        message_id: "ab-io-link-unreadable",
+    };
+    /// A linked file holds nothing that has a shape.
+    pub const LINK_EMPTY: ErrorCode = ErrorCode {
+        code: "ab.io.link_empty",
+        category: Category::InvalidInput,
+        message_id: "ab-io-link-empty",
+    };
     /// The file given to the import is not an IFC file the reader can read.
     pub const IMPORT_UNREADABLE: ErrorCode = ErrorCode {
         code: "ab.io.import_unreadable",
