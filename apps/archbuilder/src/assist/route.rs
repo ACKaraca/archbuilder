@@ -86,6 +86,7 @@ mod tests {
             "Binayı 5 katlı yap",
             "Zemin kattaki daireleri dükkan yap",
             "turn the flats on the ground floor into shops",
+            "Daire 2",
         ] {
             assert_eq!(offline(edit, true), Route::Edit, "{edit}");
         }
