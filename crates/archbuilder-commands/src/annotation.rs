@@ -484,7 +484,8 @@ pub struct MakeTag {
     /// else the first view of the lowest storey.
     #[serde(default)]
     pub view: Option<IdParam>,
-    /// The door or window.
+    /// The element: a door, window, opening, wall, floor, roof, ceiling, stair, ramp,
+    /// railing, component, structural member or run.
     pub element: IdParam,
     /// Where the tag stands relative to the insertion point, `[x, y]` in meters; 0.8 m along y
     /// when absent.
@@ -494,13 +495,15 @@ pub struct MakeTag {
     /// absent.
     #[serde(default)]
     pub mark_only: bool,
+    /// What the tag says, with `{mark}`, `{type}`, `{width}`, `{height}`, `{material}` and
+    /// `{keynote}` filled from the element; `\\n` starts a line.
+    #[serde(default)]
+    #[schemars(length(min = 1, max = 256))]
+    pub template: Option<String>,
 }
 
 fn tag_anchor(ctx: &Context<'_>, view: ObjectId, element: ObjectId) -> Result<Anchor> {
-    if !matches!(
-        spatial::type_of(ctx.snapshot(), element).as_deref(),
-        Some(DOOR | WINDOW)
-    ) {
+    if !spatial::type_of(ctx.snapshot(), element).is_some_and(|k| model::taggable(&k)) {
         return Err(Error::new(codes::ANNOTATION_TAG_TARGET));
     }
     anchor(
@@ -515,14 +518,14 @@ fn tag_anchor(ctx: &Context<'_>, view: ObjectId, element: ObjectId) -> Result<An
     )
 }
 
-fn new_tag(anchor: Anchor, offset: [f64; 2], mark_only: bool) -> Annotation {
+fn new_tag(anchor: Anchor, offset: [f64; 2], text: Option<String>) -> Annotation {
     Annotation {
         kind: Kind::Tag,
         anchors: vec![anchor],
         style: Style::Aligned,
         rotation: 0.0,
         offset: 0.0,
-        text: mark_only.then(|| model::TAG_MARK.to_owned()),
+        text,
         wrap: None,
         position: Some(offset),
         leader: false,
@@ -539,7 +542,10 @@ fn tag(ctx: &mut Context<'_>, p: MakeTag) -> Result<Made> {
         return Err(Error::new(arc_command::error::codes::PARAMS_INVALID));
     }
     let anchor = tag_anchor(ctx, view, p.element.0)?;
-    let id = make(ctx, view, &new_tag(anchor, offset, p.mark_only))?;
+    let text = p
+        .template
+        .or_else(|| p.mark_only.then(|| model::TAG_MARK.to_owned()));
+    let id = make(ctx, view, &new_tag(anchor, offset, text))?;
     Ok(Made {
         annotation: IdParam(id),
         view: IdParam(view),
@@ -557,6 +563,11 @@ pub struct TagAll {
     /// Whether the tags show only the marks, without the types; false when absent.
     #[serde(default)]
     pub mark_only: bool,
+    /// The elements to tag, as a schedule category (`walls`, `floors`, `stairs`, ...); doors
+    /// and windows when absent.
+    #[serde(default)]
+    #[schemars(length(max = 64))]
+    pub category: Option<String>,
 }
 
 /// What `archbuilder.annotation.tag_all` returns.
@@ -577,7 +588,16 @@ fn tag_all(ctx: &mut Context<'_>, p: TagAll) -> Result<Tagged> {
         .filter(|e| e.annotation.kind == Kind::Tag)
         .filter_map(|e| e.annotation.anchors.first().and_then(|a| a.object))
         .collect();
-    let mut elements: Vec<ObjectId> = [DOOR, WINDOW]
+    let keys = match p.category.as_deref() {
+        None => vec![DOOR, WINDOW],
+        Some(name) => vec![
+            archbuilder_model::schedule::Category::of_name(name)
+                .map(|c| c.element_key())
+                .filter(|k| model::taggable(k))
+                .ok_or_else(|| Error::new(codes::ANNOTATION_TAG_TARGET))?,
+        ],
+    };
+    let mut elements: Vec<ObjectId> = keys
         .iter()
         .flat_map(|key| spatial::objects(&snapshot, key))
         .map(|o| o.id)
@@ -592,7 +612,12 @@ fn tag_all(ctx: &mut Context<'_>, p: TagAll) -> Result<Tagged> {
             ctx,
             ANNOTATION,
             Some(view),
-            new_tag(a, TAG_OFFSET, p.mark_only).values(),
+            new_tag(
+                a,
+                TAG_OFFSET,
+                p.mark_only.then(|| model::TAG_MARK.to_owned()),
+            )
+            .values(),
         )?);
     }
     ensure_valid(ctx)?;

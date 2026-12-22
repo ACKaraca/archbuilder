@@ -1452,8 +1452,12 @@ pub struct RadialArray {
 
 /// The copies of `set` under each of `steps`, all in one transaction, the copies selected after.
 fn array_copies(ctx: &mut Context<'_>, set: &Set, steps: &[Xform]) -> Result<Edited> {
-    let per =
-        set.walls.len() + set.floors.len() + set.rooms.len() + set.stairs.len() + set.inserts.len();
+    let per = set.walls.len()
+        + set.floors.len()
+        + set.rooms.len()
+        + set.stairs.len()
+        + set.inserts.len()
+        + set.structural.len();
     if per.saturating_mul(steps.len()) > MAX_OBJECTS {
         return Err(invalid());
     }

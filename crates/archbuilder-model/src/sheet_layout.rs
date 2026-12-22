@@ -394,8 +394,9 @@ pub fn extent(snapshot: &Snapshot, item: &Item) -> [f64; 4] {
             };
             let units = spatial::unit_settings(snapshot);
             let (en, tr) = (
-                grid(&table, height, '.', "en", "", &units),
-                grid(&table, height, ',', "tr", "", &units),
+                // With the labels of the total row, which can be the widest cell of its column.
+                grid(&table, height, '.', "en", "Total", &units),
+                grid(&table, height, ',', "tr", "Toplam", &units),
             );
             let width = |g: &Grid| g.widths.iter().sum::<f64>();
             let g = if width(&tr) > width(&en) { tr } else { en };
