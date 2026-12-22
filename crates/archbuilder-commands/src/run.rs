@@ -1144,6 +1144,7 @@ fn run_fabrication(ctx: &Context<'_>, p: &RunFabrication) -> Result<Fabrication>
 ///
 /// # Errors
 /// `cmd.duplicate` when an identifier is already registered.
+#[allow(clippy::too_many_lines, reason = "one registration after another")]
 pub fn register(registry: &mut Registry) -> Result<()> {
     register_create(
         registry,
@@ -1193,6 +1194,7 @@ pub fn register(registry: &mut Registry) -> Result<()> {
 }
 
 /// The commands that change runs, systems and run types.
+#[allow(clippy::too_many_lines, reason = "one registration after another")]
 fn register_edits(registry: &mut Registry) -> Result<()> {
     registry.register(
         CommandSpec::new(

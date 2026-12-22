@@ -371,5 +371,9 @@ pub fn extent(snapshot: &Snapshot, item: &Item) -> [f64; 4] {
             [item.x, item.y - TITLE - ROW * rows, item.x + w, item.y]
         }
         ItemKind::ScaleBar => point,
+        ItemKind::SingleLine => {
+            let d = crate::circuit::diagram(snapshot);
+            [item.x, item.y - d.height, item.x + d.width, item.y]
+        }
     }
 }

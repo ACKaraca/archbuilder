@@ -1474,6 +1474,7 @@ ab-tool-revision-issue = Issue
 ab-tool-revision-new-hint = Adds a revision to the drawing set
 ab-tool-revision-cloud-hint = Draws a cloud around what the latest open revision changed
 ab-tool-revision-issue-hint = Issues a revision, which locks it and its clouds
+ab-sheet-add-single-line = Single-line diagram
 ab-prompt-point-format = (a point as 3,5;4,2 — a distance as 3,5)
 ab-settings-language = Language
 ab-settings-theme = Theme
