@@ -454,7 +454,7 @@ pub fn resolve(snapshot: &Snapshot, anchor: &Anchor) -> Option<[f64; 2]> {
                 key.as_str(),
                 DOOR | WINDOW | types::WALL_OPENING | types::FAMILY_INSERT
             ) {
-                return None;
+                return taggable(&key).then(|| middle_of(snapshot, id)).flatten();
             }
             let object = spatial::get(snapshot, id)?;
             let (_, wall) = wall_of(snapshot, object.header.owner?)?;
@@ -774,24 +774,101 @@ pub fn wrap(text: &str, width: Option<f64>, height: f64) -> Vec<String> {
 /// The text of a tag that shows only the mark of its door or window, without the type.
 pub const TAG_MARK: &str = "{mark}";
 
-/// The text a tag shows: the mark of the door or window (its name) and the name of its type.
+/// The middle of the plan extent of the element `id`, where its tag stands.
+fn middle_of(snapshot: &Snapshot, id: ObjectId) -> Option<[f64; 2]> {
+    let points: Vec<[f64; 3]> = crate::pick::outline(snapshot, &[], id).concat();
+    let first = points.first()?;
+    let (low, high) = points.iter().fold((*first, *first), |(l, h), p| {
+        (
+            [l[0].min(p[0]), l[1].min(p[1]), l[2]],
+            [h[0].max(p[0]), h[1].max(p[1]), h[2]],
+        )
+    });
+    Some([
+        f64::midpoint(low[0], high[0]),
+        f64::midpoint(low[1], high[1]),
+    ])
+}
+
+/// Whether a tag can name an element of the type `key`. Rooms carry their own labels.
 #[must_use]
-pub fn tag_text(snapshot: &Snapshot, element: ObjectId) -> Option<String> {
+pub fn taggable(key: &str) -> bool {
+    use crate::types as t;
+    [
+        DOOR,
+        WINDOW,
+        t::WALL_OPENING,
+        t::FAMILY_INSERT,
+        t::WALL,
+        t::FLOOR,
+        t::ROOF,
+        t::ROOF_EXTRUSION,
+        t::CEILING,
+        t::STAIR,
+        t::RAMP,
+        t::RAILING,
+        t::COMPONENT,
+        t::COLUMN,
+        t::BEAM,
+        t::FOUNDATION,
+        t::RUN,
+    ]
+    .contains(&key)
+}
+
+/// The text a tag shows. Without a `template`: the mark of the element (its name) and the name
+/// of its type. A template is that text with `{mark}`, `{type}`, `{width}`, `{height}`,
+/// `{material}` and `{keynote}` (of the outer layer's material) filled in.
+#[must_use]
+pub fn tag_text(
+    snapshot: &Snapshot,
+    element: ObjectId,
+    template: Option<&str>,
+    separator: char,
+) -> Option<String> {
     let object = spatial::get(snapshot, element)?;
-    if !matches!(
-        spatial::type_of(snapshot, element).as_deref(),
-        Some(DOOR | WINDOW)
-    ) {
+    if !spatial::type_of(snapshot, element).is_some_and(|k| taggable(&k)) {
         return None;
     }
-    let mark = types::text(&object.values, 0)?.to_owned();
-    Some(
-        match crate::element_type::type_of_object(snapshot, &object)
-            .and_then(|(_, t)| types::text(&t.values, 0).map(str::to_owned))
-        {
+    let mark = types::text(&object.values, 0)
+        .unwrap_or_default()
+        .to_owned();
+    let element_type = crate::element_type::type_of_object(snapshot, &object).map(|(_, t)| t);
+    let kind = element_type
+        .as_ref()
+        .and_then(|t| types::text(&t.values, 0).map(str::to_owned));
+    let Some(template) = template else {
+        return Some(match kind {
             Some(kind) => format!("{mark}\n{kind}"),
             None => mark,
-        },
+        });
+    };
+    let q = crate::quantity::of(snapshot, &object);
+    let units = spatial::unit_settings(snapshot);
+    let length = |v: Option<f64>| {
+        v.map(|v| {
+            crate::schedule::number_text(&units, crate::schedule::Measure::Length, v, separator)
+        })
+        .unwrap_or_default()
+    };
+    let material = element_type
+        .and_then(|t| crate::element_type::Layers::from_values(&t.values))
+        .and_then(|l| l.layers.into_iter().find(|l| l.thickness > 1.0e-9))
+        .map(|l| l.material)
+        .unwrap_or_default();
+    let keynote = crate::material::Library::of(snapshot)
+        .get(&material)
+        .map(|m| m.keynote.clone())
+        .unwrap_or_default();
+    Some(
+        template
+            .replace("{mark}", &mark)
+            .replace("{type}", kind.as_deref().unwrap_or_default())
+            .replace("{width}", &length(q.as_ref().and_then(|q| q.width)))
+            .replace("{height}", &length(q.as_ref().and_then(|q| q.height)))
+            .replace("{material}", &material)
+            .replace("{keynote}", &keynote)
+            .replace("\\n", "\n"),
     )
 }
 
@@ -1224,12 +1301,9 @@ impl Pen<'_> {
         let at = [base[0] + off[0], base[1] + off[1]];
         let text = match anchor.object.filter(|_| !orphaned) {
             Some(element) => {
-                let text = tag_text(self.snapshot, element).unwrap_or_default();
-                if a.text.as_deref() == Some(TAG_MARK) {
-                    text.lines().next().unwrap_or_default().to_owned()
-                } else {
-                    text
-                }
+                // The mark-only template is the first line of the plain text.
+                tag_text(self.snapshot, element, a.text.as_deref(), self.separator)
+                    .unwrap_or_default()
             }
             None => UNAVAILABLE.to_owned(),
         };
