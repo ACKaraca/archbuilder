@@ -2093,15 +2093,53 @@ fn on(polygon: &[P], p: P) -> bool {
         .any(|d| inside(polygon, plus(p, *d, 1.0)))
 }
 
-/// Refuses sizes nobody can use.
-fn usable(kind: Kind, [width, length, height, distance]: [Option<f64>; 4]) -> Result<(), String> {
-    let least = match kind {
+/// The least width and length of a kind.
+fn least(kind: Kind) -> (f64, f64) {
+    match kind {
         Kind::Garage => (2.6, 4.5),
         Kind::Carport => (2.4, 4.0),
         Kind::Terrace | Kind::Veranda => (1.5, 1.2),
         Kind::Pool => (1.5, 2.0),
         Kind::GardenWall | Kind::BoundaryWall => (0.1, 0.5),
+    }
+}
+
+/// The sizes up to the one that is wanted, the largest first and no slit before a square one.
+fn smaller(wish: &Wish) -> Vec<(f64, f64)> {
+    if wish.car() {
+        let open = Wish {
+            width: None,
+            length: None,
+            ..wish.clone()
+        };
+        return open.sizes(f64::MAX);
+    }
+    let least = least(wish.kind);
+    let usual = wish.sizes(f64::MAX).first().copied().unwrap_or(least);
+    let down = |from: f64, to: f64| -> Vec<f64> {
+        let step = ((from - to) / 5.0).ceil().max(1.0) / 2.0;
+        let steps = std::iter::successors(Some(from), |v| Some(v - step));
+        let mut all: Vec<f64> = steps.take_while(|v| *v > to + 1e-6).collect();
+        all.push(to);
+        all
     };
+    let widths = if wish.kind == Kind::GardenWall {
+        vec![WALL]
+    } else {
+        down(usual.0, least.0)
+    };
+    let mut out: Vec<(f64, f64)> = Vec::new();
+    for width in widths {
+        out.extend(down(usual.1, least.1).into_iter().map(|l| (width, l)));
+    }
+    let worth = |(w, l): &(f64, f64)| w * l * w.min(*l);
+    out.sort_by(|a, b| worth(b).total_cmp(&worth(a)));
+    out
+}
+
+/// Refuses sizes nobody can use.
+fn usable(kind: Kind, [width, length, height, distance]: [Option<f64>; 4]) -> Result<(), String> {
+    let least = least(kind);
     for (what, value, (low, high)) in [
         ("width", width, (least.0, 30.0)),
         ("length", length, (least.1, 100.0)),
@@ -2201,44 +2239,57 @@ fn outlines(snapshot: &Snapshot, but: Option<&Outbuilding>) -> Vec<(Kind, String
 /// A refusal that says what works instead.
 fn next_places(ground: &Ground, wish: &Wish, rooms: &[(Side, (f64, f64))], why: &str) -> String {
     let mut found: Vec<String> = Vec::new();
+    let tell = |spot: &Spot, side: Side, distance: Option<f64>| {
+        let distance = match distance {
+            Some(d) if d > 0.0 => format!(", distance {d}"),
+            _ => String::new(),
+        };
+        format!(
+            "side {}, width {}, length {}{distance}",
+            side.name(),
+            round(spot.size.0),
+            round(spot.size.1)
+        )
+    };
+    // The largest one on the side that is wanted, then on the others.
+    let mut sides = Side::ALL.to_vec();
+    sides.sort_by_key(|s| wish.side != Some(*s));
+    let sizes = smaller(wish);
+    for side in sides {
+        let mut spots = sizes.iter().map(|s| ground.place(wish, side, *s, rooms));
+        found.extend(
+            spots
+                .find_map(Result::ok)
+                .map(|s| tell(&s, side, wish.distance)),
+        );
+    }
+    found.truncate(NEXT);
+    // Apart from the house.
+    let apart = Wish {
+        side: None,
+        distance: None,
+        width: None,
+        length: None,
+        near: None,
+        ..wish.clone()
+    };
     let tries = [
-        // The same place, another size.
+        apart.clone(),
         Wish {
-            width: None,
-            length: None,
-            ..wish.clone()
-        },
-        Wish {
-            side: None,
-            ..wish.clone()
-        },
-        Wish {
-            side: None,
-            width: None,
-            length: None,
-            ..wish.clone()
-        },
-        // Apart from the house.
-        Wish {
-            side: None,
-            distance: None,
-            width: None,
-            length: None,
-            near: None,
-            ..wish.clone()
-        },
-        Wish {
-            side: None,
             distance: Some(1.0),
-            width: None,
-            length: None,
-            near: None,
-            ..wish.clone()
+            ..apart
         },
     ];
-    for other in tries.into_iter().take(if wish.attached() { 5 } else { 4 }) {
+    let tries = tries
+        .into_iter()
+        .take(match (wish.attached(), found.is_empty()) {
+            (true, _) => 2,
+            (false, true) => 1,
+            (false, false) => 0,
+        });
+    for other in tries {
         for side in Side::ALL {
-            if found.len() == NEXT || other.side.is_some_and(|s| s != side) {
+            if found.len() == NEXT {
                 continue;
             }
             let one = Wish {
@@ -2248,25 +2299,17 @@ fn next_places(ground: &Ground, wish: &Wish, rooms: &[(Side, (f64, f64))], why: 
             let Ok(spot) = ground.find(&one, rooms) else {
                 continue;
             };
-            let distance = match one.distance {
-                Some(d) if d > 0.0 => format!(", distance {d}"),
-                _ => String::new(),
-            };
-            let text = format!(
-                "side {}, width {}, length {}{distance}",
-                side.name(),
-                round(spot.size.0),
-                round(spot.size.1)
-            );
+            let text = tell(&spot, side, one.distance);
             if !found.contains(&text) {
                 found.push(text);
             }
         }
     }
     if found.is_empty() {
+        let (w, l) = least(wish.kind);
         format!(
-            "there is no space for it on the plot; in the way is {why}. Give a smaller width and \
-             length, or take another kind"
+            "there is no space for it on the plot, not even for {w} x {l} m; in the way is {why}. \
+             Make the plot larger or take another kind"
         )
     } else {
         format!(

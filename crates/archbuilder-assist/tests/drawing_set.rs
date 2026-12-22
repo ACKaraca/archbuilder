@@ -6,10 +6,10 @@
 
 use std::sync::Arc;
 
-use arc_base::Cancel;
+use arc_base::{Cancel, ObjectId};
 use arc_command::{Invocation, Invoker, Permission, Registry, Session, Surface};
 use arc_doc::graph::Evaluators;
-use arc_doc::{Document, DocumentConfig, Snapshot};
+use arc_doc::{Document, DocumentConfig, Object, Snapshot};
 use archbuilder_assist::Rules;
 use archbuilder_assist::agent::design::from_brief;
 use archbuilder_assist::agent::sentence::brief_from_text;
@@ -17,6 +17,7 @@ use archbuilder_assist::agent::{Reach, Task, run_tools};
 use archbuilder_assist::complete::{Part, Scene, complete, tidy};
 use archbuilder_model::annotation::{self, Role};
 use archbuilder_model::family::loaded::Component;
+use archbuilder_model::insert;
 use archbuilder_model::model_view::ModelView;
 use archbuilder_model::view::PlanView;
 use archbuilder_model::view_settings;
@@ -112,6 +113,7 @@ fn in_order(snapshot: &Snapshot, when: &str) {
             rules: &rules,
             turkish: true,
             site: None,
+            street: None,
         },
     )
     .unwrap();
@@ -217,6 +219,32 @@ fn the_drawings_of_an_apartment_block_stay_in_order_through_edits() {
     stays_in_order("2 katlı 4 daireli apartman");
 }
 
+/// The plans of the services leave the garage and its door out; the ground floor plan shows them.
+fn garage_on_its_own_plan(now: &Snapshot, storey: ObjectId, views: &[Arc<Object>]) {
+    let mut garage: Vec<_> = spatial::walls(now, storey)
+        .iter()
+        .filter(|o| Wall::of(now, o).is_some_and(|w| w.thickness < 0.3 && w.start[0] > 9.0))
+        .map(|o| o.id)
+        .collect();
+    let doors: Vec<_> = garage
+        .iter()
+        .flat_map(|id| insert::hosted(now, *id))
+        .map(|(o, _)| o.id)
+        .collect();
+    assert!(!doors.is_empty());
+    garage.extend(doors);
+    for v in views {
+        let hidden = PlanView::from_values(&v.values).unwrap().hidden;
+        let services = view_settings::of_view(now, v.id, plan::DISCIPLINE_VIEW)
+            .is_some_and(|d| ["structure", "mechanical", "electrical"].contains(&d.as_str()));
+        assert!(
+            garage.iter().all(|w| hidden.contains(w) == services),
+            "{:?}",
+            types::text(&v.values, 0)
+        );
+    }
+}
+
 #[test]
 fn no_outer_chain_or_mark_lies_over_a_garage_beside_the_house() {
     let registry = archbuilder_commands::registry().unwrap();
@@ -283,23 +311,7 @@ fn no_outer_chain_or_mark_lies_over_a_garage_beside_the_house() {
         }
     }
     assert!(chains >= 8 && farthest > east, "{chains} {farthest} {east}");
-    // The plans of the services leave the garage out; the ground floor plan shows it.
-    let garage: Vec<_> = spatial::walls(&now, storey)
-        .iter()
-        .filter(|o| Wall::of(&now, o).is_some_and(|w| w.thickness < 0.3 && w.start[0] > 9.0))
-        .map(|o| o.id)
-        .collect();
-    assert!(!garage.is_empty());
-    for v in &views {
-        let hidden = PlanView::from_values(&v.values).unwrap().hidden;
-        let services = view_settings::of_view(&now, v.id, plan::DISCIPLINE_VIEW)
-            .is_some_and(|d| ["structure", "mechanical", "electrical"].contains(&d.as_str()));
-        assert!(
-            garage.iter().all(|w| hidden.contains(w) == services),
-            "{:?}",
-            types::text(&v.values, 0)
-        );
-    }
+    garage_on_its_own_plan(&now, storey, &views);
     // The grid heads, section ends and the elevation's mark on that side stand past the chains.
     let datums = [types::GRID, types::MODEL_VIEW]
         .iter()

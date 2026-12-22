@@ -352,6 +352,8 @@ pub struct FullBrief {
     pub site: Option<SiteBrief>,
     /// The side where the street is.
     pub street: Side,
+    /// Whether the brief gives it.
+    pub street_asked: bool,
     /// The parts added to the bare building.
     pub parts: Vec<crate::complete::Part>,
     /// Extra rooms.
@@ -375,6 +377,7 @@ impl FullBrief {
             rules,
             turkish: self.turkish,
             site: self.site.map(|s| [s.width, s.depth]),
+            street: self.street_asked.then_some(self.street),
             buildings: None,
         }
     }
@@ -632,6 +635,7 @@ pub fn complete(brief: &Brief, rules: &Rules) -> Result<FullBrief> {
         furnished: brief.furnished.unwrap_or(true),
         site: brief.site,
         street,
+        street_asked: brief.street.is_some(),
         parts: crate::complete::Part::ALL
             .into_iter()
             .filter(|p| brief.parts.as_ref().is_none_or(|parts| parts.contains(p)))

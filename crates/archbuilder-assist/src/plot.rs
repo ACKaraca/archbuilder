@@ -99,7 +99,9 @@ pub fn exceeds(plan: &Plan) -> bool {
 #[must_use]
 pub fn suits(asked: &Brief, plan: &Plan) -> bool {
     let broken = |f: &plan::Finding| {
-        f.severity == Severity::Error || f.rule == "brief.storeys" && asked.storeys.is_some()
+        f.severity == Severity::Error
+            || f.rule == "brief.storeys" && asked.storeys.is_some()
+            || f.rule.starts_with("brief.shops")
     };
     !exceeds(plan) && !plan.findings.iter().any(broken)
 }

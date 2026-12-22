@@ -54,6 +54,7 @@ crate; PDF and IFC export are commands of the registry that the host passes in.
 | `shape` | Form of the plan: `automatic`, `bar`, `l`, `u`, `courtyard`, `t`; a house is a bar or an L |
 | `units`, `unit_mix`, `bedrooms` | Dwellings and their sizes |
 | `shops`, `shop_count` | Shops on the ground storey of a block, in the place of the dwellings toward the street |
+| `street` | The side of the site where the street is, the south when left out: the entrance and the shops look there. A shop that has no room there is on another side, and a remark names it |
 | `main_rooms` | How many of the rooms the building is for: classrooms, guest rooms, offices, examination rooms |
 | `attached` | Houses of an estate: detached, twin or in rows; one building: free, or built up to one or both side borders of its plot |
 | `protected_stairs` | Fire doors and lobbies also where the height does not ask for them |
@@ -61,7 +62,6 @@ crate; PDF and IFC export are commands of the registry that the host passes in.
 | `occupants` | Pupils or staff, where the program depends on them; an office gets a desk for each, counted in the result (`desks`), and meeting rooms in proportion |
 | `buildings`, `site` | Number of buildings and the plot, which is a limit for the building |
 | `rooms` | Rooms of one house or of a building with a room list; one with the name or the kind of a usual room takes its place. In a house also the bedroom a bathroom or dressing room belongs to (`of`) and the side of the site a room looks to (`side`) |
-| `street` | The side of the plot the street is at; south when left out |
 | `only_these_rooms` | `rooms` is the whole list: only an entrance hall, corridors, stairs and toilets are added, and the size follows from the rooms |
 | `rules`, `language`, `seed` | Rule set, language of names, repeatability |
 

@@ -82,7 +82,8 @@ fn slots(plan: &BuildingPlan, storey: &StoreyPlan, side: Side) -> Vec<Slot> {
 
 /// Makes the shops of the brief on the ground storey of a block: as many as it asks for, else one
 /// in the place of each dwelling toward the street. A wide dwelling makes two or more. Without a
-/// side for the street it is where most dwellings look. Gives how many there are.
+/// side for the street it is where most dwellings look; with one, the shops that find no place
+/// there take dwellings of the other sides. Gives how many there are.
 pub fn on_the_ground(brief: &FullBrief, plan: &mut BuildingPlan, street: Option<Side>) -> usize {
     let Some(mut storey) = plan.storeys.first().cloned() else {
         return 0;
@@ -94,6 +95,7 @@ pub fn on_the_ground(brief: &FullBrief, plan: &mut BuildingPlan, street: Option<
     // The street is to the south unless hardly anything looks there.
     let sides = [Side::West, Side::East, Side::North, Side::South];
     let most = || sides.into_iter().max_by_key(|s| front(*s));
+    let given = street.is_some();
     let Some(street) = street.or_else(most) else {
         return 0;
     };
@@ -123,6 +125,16 @@ pub fn on_the_ground(brief: &FullBrief, plan: &mut BuildingPlan, street: Option<
                 storey = now;
                 shops += more;
                 break;
+            }
+        }
+    }
+    for side in sides.into_iter().filter(|s| given && *s != street) {
+        for slot in self::slots(plan, &storey, side) {
+            let mut now = storey.clone();
+            let free = shops < wanted && !storey.shops().any(|s| s == slot.unit);
+            if free && let Some(more) = shop(&mut now, &slot, side, 1) {
+                storey = now;
+                shops += more;
             }
         }
     }
@@ -455,6 +467,22 @@ impl StoreyPlan {
         let units = self.cells.iter().filter_map(|c| c.unit);
         let units: std::collections::BTreeSet<u32> = units.filter(|u| !shops.contains(u)).collect();
         units.into_iter().collect()
+    }
+
+    /// The shops without an entrance on the side of the street, each by one of its cells.
+    pub(crate) fn shops_off(&self, street: Side) -> Vec<usize> {
+        let mut out: Vec<usize> = Vec::new();
+        for (i, cell) in self.cells.iter().enumerate() {
+            let entrance = |d: &crate::plan::Door| {
+                d.side == Some(street) && d.to.is_none() && self.room_of(d.from) == cell.room
+            };
+            let known = |k: &usize| self.cells.get(*k).is_some_and(|c| c.unit == cell.unit);
+            if cell.use_ == Use::Shop && !self.doors.iter().any(entrance) && !out.iter().any(known)
+            {
+                out.push(i);
+            }
+        }
+        out
     }
 
     /// Whether the side `side` of a cell looks to the street of its shop: where its entrance is.

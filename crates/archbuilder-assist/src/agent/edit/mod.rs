@@ -114,14 +114,20 @@ fn label(room: &room::Room) -> String {
 }
 
 /// The rooms no door leads to from inside the building, on storeys with more than one room.
-fn shut(snapshot: &Snapshot, storeys: &BTreeSet<ObjectId>) -> BTreeMap<ObjectId, String> {
+/// With `shops`, the shops that have no door to the outside.
+fn shut(
+    snapshot: &Snapshot,
+    storeys: &BTreeSet<ObjectId>,
+    shops: bool,
+) -> BTreeMap<ObjectId, String> {
     let mut out = BTreeMap::new();
     for storey in storeys {
         let layout = Layout::read(snapshot, *storey);
         for (at, region) in layout.regions.iter().enumerate() {
             if let Some(room) = &region.room
                 && layout.regions.len() > 1
-                && !layout.joined(at)
+                && (uses::of_name(&room.name) == Some(Use::Shop)) == shops
+                && (shops || !layout.joined(at))
                 && !entrance(&layout, at, &room.name)
             {
                 out.insert(room.id, room.label.clone());
@@ -340,14 +346,19 @@ impl Toolbox<'_> {
             answer.insert("below_the_usual_minimum".into(), json!(small));
         }
         let storeys: BTreeSet<ObjectId> = old.values().map(|s| s.storey).collect();
-        let before = shut(&base, &storeys);
-        let closed: Vec<String> = shut(&after, &storeys)
-            .into_iter()
-            .filter(|(id, _)| !before.contains_key(id))
-            .map(|(_, label)| label)
-            .collect();
-        if !closed.is_empty() {
-            answer.insert("rooms_without_a_door_now".into(), json!(closed));
+        for (key, shops) in [
+            ("rooms_without_a_door_now", false),
+            ("shops_without_an_entrance_from_outside_now", true),
+        ] {
+            let before = shut(&base, &storeys, shops);
+            let closed: Vec<String> = shut(&after, &storeys, shops)
+                .into_iter()
+                .filter(|(id, _)| !before.contains_key(id))
+                .map(|(_, label)| label)
+                .collect();
+            if !closed.is_empty() {
+                answer.insert(key.into(), json!(closed));
+            }
         }
         let found = problems(&base, &after);
         if found["new"].as_u64().unwrap_or(0) > 0 {

@@ -99,6 +99,7 @@ pub fn check(plan: &Plan, rules: &Rules) -> Vec<Finding> {
             });
         }
     }
+    out.extend(shops_elsewhere(plan));
     let wish = plan.brief.gross_area * f64::from(plan.brief.buildings);
     let off = (plan.metrics.gross_area - wish).abs();
     if plan.brief.area_asked && off > 0.2 * wish {
@@ -122,6 +123,29 @@ pub fn check(plan: &Plan, rules: &Rules) -> Vec<Finding> {
         let cell = storey.zip(finding.cell).and_then(|(s, c)| s.cells.get(c));
         let named = cell.map(|c| format!("{} {}", c.name, c.number).trim().to_owned());
         finding.room = named.or(finding.room.take());
+    }
+    out
+}
+
+/// The shops that are not on the side of the street, where the brief gives it.
+fn shops_elsewhere(plan: &Plan) -> Vec<Finding> {
+    let mut out = Vec::new();
+    let known = plan.brief.street_asked;
+    for (building, b) in plan.buildings.iter().enumerate().filter(|_| known) {
+        let off = |s: &StoreyPlan| Some(s.shops_off(plan.brief.street));
+        for cell in b.storeys.first().and_then(off).unwrap_or_default() {
+            out.push(Finding {
+                rule: "brief.shops_street".to_owned(),
+                severity: Severity::Warning,
+                value: 0.0,
+                limit: 1.0,
+                building,
+                storey: 0,
+                cell: Some(cell),
+                room: None,
+                verified: true,
+            });
+        }
     }
     out
 }

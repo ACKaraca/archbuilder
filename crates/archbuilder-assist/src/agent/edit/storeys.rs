@@ -7,7 +7,7 @@ use arc_base::ObjectId;
 use arc_doc::Object;
 use archbuilder_model::elevator::Elevator;
 use archbuilder_model::wall::Wall;
-use archbuilder_model::{railing, spatial, stair, types};
+use archbuilder_model::{railing, room, spatial, stair, types};
 use schemars::JsonSchema;
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
@@ -740,8 +740,48 @@ impl Toolbox<'_> {
         Ok(closed)
     }
 
+    /// The dwellings and shops of a copied storey count on from those of the building.
+    fn count_homes(&mut self, new: ObjectId) -> Result<(), String> {
+        let snapshot = self.workspace.snapshot();
+        let stack = self.stack(self.building_of(new)?);
+        let homes = |storey: ObjectId| {
+            let rooms = room::of_storey(&snapshot, storey).into_iter();
+            rooms.filter_map(|e| Some((e.id, e.room.name, e.room.department?)))
+        };
+        let split = |home: &str| -> Option<(String, usize)> {
+            let word = home.trim_end_matches(|c: char| c.is_ascii_digit());
+            Some((word.to_owned(), home[word.len()..].parse().ok()?))
+        };
+        let mut last: BTreeMap<String, usize> = BTreeMap::new();
+        for floor in stack.iter().filter(|f| f.id != new) {
+            for (word, number) in homes(floor.id).filter_map(|(.., home)| split(&home)) {
+                let last = last.entry(word).or_default();
+                *last = number.max(*last);
+            }
+        }
+        let mut old: Vec<(String, usize)> = homes(new).filter_map(|h| split(&h.2)).collect();
+        old.sort();
+        old.dedup();
+        for (word, number) in old {
+            let Some(last) = last.get_mut(&word) else {
+                continue;
+            };
+            *last += 1;
+            let (was, now) = (format!("{word}{number}"), format!("{word}{last}"));
+            for (id, name, _) in homes(new).filter(|(.., home)| *home == was) {
+                self.set(&[id], "department", json!(now))?;
+                // A shop is named like its place.
+                if name == was {
+                    self.set(&[id], "name", json!(now))?;
+                }
+            }
+        }
+        Ok(())
+    }
+
     /// Numbers of rooms, doors and windows that start with the storey get the next free start.
     fn number_like(&mut self, source: ObjectId, new: ObjectId) -> Result<(), String> {
+        self.count_homes(new)?;
         let snapshot = self.workspace.snapshot();
         let start = spatial::objects(&snapshot, types::ROOM)
             .iter()
