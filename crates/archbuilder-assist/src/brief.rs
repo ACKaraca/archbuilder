@@ -5,6 +5,7 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 use crate::error::codes;
+use crate::program;
 use crate::rules::Rules;
 
 /// What kind of building to design.
@@ -115,6 +116,19 @@ pub struct UnitShare {
     pub share: f64,
 }
 
+/// How the houses of a site stand beside each other.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum Attached {
+    /// Free on all sides.
+    #[default]
+    Detached,
+    /// In pairs with a wall in common.
+    Twin,
+    /// In rows.
+    Row,
+}
+
 /// The size of the site.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
@@ -162,11 +176,17 @@ pub struct Brief {
     pub units: Option<u32>,
     /// The mix of dwelling sizes.
     pub unit_mix: Vec<UnitShare>,
-    /// Buildings of an estate, 1 to 40.
+    /// Buildings of an estate, or houses on a site, 1 to 40.
     pub buildings: Option<u32>,
+    /// How several houses stand beside each other.
+    pub attached: Option<Attached>,
+    /// How many of the rooms the building is for, 1 to 400: classrooms of a school, guest rooms
+    /// of a hotel or a student residence, consulting rooms of a clinic, single offices of an
+    /// office or public building.
+    pub main_rooms: Option<u32>,
     /// Bedrooms of a house, 1 to 8.
     pub bedrooms: Option<u32>,
-    /// Pupils of a school, staff of an office, beds of a dormitory.
+    /// Pupils of a school, staff of an office, beds of a hotel or a dormitory.
     pub occupants: Option<u32>,
     /// Floor to floor height in meters, 2.6 to 6.
     pub storey_height: Option<f64>,
@@ -174,6 +194,8 @@ pub struct Brief {
     pub roof: Option<RoofKind>,
     /// Whether dwellings get balconies.
     pub balconies: Option<bool>,
+    /// Whether the rooms get furniture; they do when it is left open.
+    pub furnished: Option<bool>,
     /// The size of the site.
     pub site: Option<SiteBrief>,
     /// Extra rooms for buildings designed from a room list.
@@ -198,12 +220,18 @@ pub struct FullBrief {
     /// The gross area of one building in square meters; for dwellings 0, their size follows from
     /// the number of units.
     pub gross_area: f64,
+    /// Whether the brief asks for this area, or it follows from the rest.
+    pub area_asked: bool,
     /// Dwellings in one building.
     pub units: u32,
     /// The mix of dwelling sizes, with a sum of 1.
     pub unit_mix: Vec<UnitShare>,
     /// The number of buildings.
     pub buildings: u32,
+    /// How several houses stand beside each other.
+    pub attached: Attached,
+    /// How many of the main rooms the building has; 0 when it follows from the area.
+    pub main_rooms: u32,
     /// Bedrooms of a house.
     pub bedrooms: u32,
     /// Pupils, staff or beds; 0 when it follows from the area.
@@ -214,6 +242,8 @@ pub struct FullBrief {
     pub roof: RoofKind,
     /// Whether dwellings get balconies.
     pub balconies: bool,
+    /// Whether the rooms get furniture.
+    pub furnished: bool,
     /// The size of the site, when the brief gives one.
     pub site: Option<SiteBrief>,
     /// Extra rooms.
@@ -331,15 +361,26 @@ pub fn complete(brief: &Brief, rules: &Rules) -> Result<FullBrief> {
     ranged("buildings", f64::from(buildings), 1.0, 40.0)?;
     let occupants = brief.occupants.unwrap_or(0);
     ranged("occupants", f64::from(occupants), 0.0, 5000.0)?;
+    let mut main_rooms = brief.main_rooms.unwrap_or(0);
+    ranged("main_rooms", f64::from(main_rooms), 0.0, 400.0)?;
+    if main_rooms == 0 {
+        main_rooms = occupants.div_ceil(program::people_in_a_room(kind).unwrap_or(u32::MAX));
+    }
     let area = match (brief.gross_area, kind) {
         (Some(a), _) => a,
         (None, BuildingType::House) => 60.0 + 30.0 * f64::from(bedrooms),
-        (None, BuildingType::School) if occupants > 0 => 10.0 * f64::from(occupants),
+        (None, BuildingType::Apartment | BuildingType::Estate) => d.area,
         (None, BuildingType::Office) if occupants > 0 => 16.0 * f64::from(occupants),
-        (None, BuildingType::Dormitory) if occupants > 0 => 24.0 * f64::from(occupants),
-        (None, _) => d.area,
+        (None, _) if main_rooms > 0 => program::area_for(kind, main_rooms, storeys),
+        // As much on a storey as the usual building has.
+        (None, _) => d.area / f64::from(d.storeys) * f64::from(storeys),
     };
     ranged("gross_area", area, 0.0, 60_000.0)?;
+    let names = if kind == BuildingType::House && buildings > 1 {
+        ("Houses", "Konutlar")
+    } else {
+        d.name
+    };
     if brief.gross_area.is_some() {
         ranged("gross_area", area, 40.0, 60_000.0)?;
     }
@@ -375,12 +416,15 @@ pub fn complete(brief: &Brief, rules: &Rules) -> Result<FullBrief> {
             .name
             .clone()
             .filter(|n| !n.trim().is_empty())
-            .unwrap_or_else(|| (if turkish { d.name.1 } else { d.name.0 }).to_owned()),
+            .unwrap_or_else(|| (if turkish { names.1 } else { names.0 }).to_owned()),
         storeys,
         gross_area: area,
+        area_asked: brief.gross_area.is_some(),
         units: units.max(u32::from(kind.residential())),
         unit_mix: mix(&brief.unit_mix)?,
         buildings,
+        attached: brief.attached.unwrap_or_default(),
+        main_rooms,
         bedrooms,
         occupants,
         storey_height: height,
@@ -389,6 +433,7 @@ pub fn complete(brief: &Brief, rules: &Rules) -> Result<FullBrief> {
             kind,
             BuildingType::Apartment | BuildingType::Estate
         )),
+        furnished: brief.furnished.unwrap_or(true),
         site: brief.site,
         rooms: brief.rooms.clone(),
         rules: rules.id.clone(),

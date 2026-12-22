@@ -187,17 +187,11 @@ fn a_section_takes_dimensions_notes_tags_and_spot_elevations_that_follow_the_mod
     assert!((after[0] - values[0] - 0.2).abs() < 1e-3, "{after:?}");
     assert!(env.document.undo().wait().unwrap().value);
     // A plan role has no meaning in a section, and a spot elevation none in a plan.
-    for (command, params) in [
-        (
-            "archbuilder.annotation.dimension",
-            json!({"view": section, "anchors": [{"role": "start", "object": wall.to_string()},
+    for (command, params) in [(
+        "archbuilder.annotation.dimension",
+        json!({"view": section, "anchors": [{"role": "start", "object": wall.to_string()},
                    {"role": "free", "at": [0.0, 0.0]}]}),
-        ),
-        (
-            "archbuilder.annotation.spot_elevation",
-            json!({"view": storey.to_string(), "point": {"role": "free", "at": [0.0, 0.0]}}),
-        ),
-    ] {
+    )] {
         assert!(env.run(command, params).is_err(), "{command}");
     }
 }

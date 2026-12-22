@@ -114,6 +114,7 @@ pub fn pair(brief: &FullBrief, rules: &Rules) -> Result<BuildingPlan> {
         elevators,
         shafts: core.riser(core_x, landing).into_iter().collect(),
         roof: brief.roof,
+        blind: Vec::new(),
         grid_x: vec![GRID, core_x, core_x + core.width(), length - GRID],
         grid_y: vec![GRID, SOUTH, SOUTH + HALL, depth - GRID],
     })

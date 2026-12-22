@@ -360,7 +360,7 @@ fn a_marker_shows_detail_and_sheet_of_its_view_and_follows_the_viewport() {
     let labels = |env: &Env| -> Vec<String> {
         sheet::marker_labels(&env.snapshot(), plan)
             .into_iter()
-            .map(|(_, _, l)| l)
+            .map(|l| l.text)
             .collect()
     };
     assert!(labels(&env).is_empty(), "unplaced: no reference");
