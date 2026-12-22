@@ -170,6 +170,28 @@ pub(super) fn turned_plan(a: [f64; 2], b: [f64; 2], z: f64, turn: f64) -> ViewRe
     }
 }
 
+/// The plan filter of the temporary hide state; while revealing, nothing is left out.
+pub(super) fn filter(
+    temporary: &crate::visibility::Lists,
+    reveal: bool,
+) -> archbuilder_model::plan::Filter {
+    let hidden = temporary.hidden.iter().copied().collect();
+    if reveal {
+        return archbuilder_model::plan::Filter {
+            reveal: Some(hidden),
+            ..Default::default()
+        };
+    }
+    archbuilder_model::plan::Filter {
+        hidden,
+        only: temporary
+            .isolated
+            .as_ref()
+            .map(|l| l.iter().copied().collect()),
+        reveal: None,
+    }
+}
+
 impl WallInteraction {
     /// The frame of a model view: a section or elevation shows only its drawing (filtered by the
     /// temporary display state); a 3D view shows the model without the view drawings, the
@@ -189,13 +211,7 @@ impl WallInteraction {
         };
         if settings.is_drawing() {
             let temporary = &self.habits.temporary;
-            let filter = archbuilder_model::plan::Filter {
-                hidden: temporary.hidden.iter().copied().collect(),
-                only: temporary
-                    .isolated
-                    .as_ref()
-                    .map(|l| l.iter().copied().collect()),
-            };
+            let filter = filter(temporary, self.habits.reveal);
             if crate::plan_state::set_filter(view, filter) {
                 cx.ask_extraction(&[view]);
             }

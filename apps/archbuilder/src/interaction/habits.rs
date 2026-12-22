@@ -46,6 +46,9 @@ const BANNER_HIDDEN: Message = Message {
 const BANNER_ISOLATED: Message = Message {
     message_id: "ab-banner-isolated",
 };
+const BANNER_REVEAL: Message = Message {
+    message_id: "ab-banner-reveal",
+};
 const BANNER_RESET: Message = Message {
     message_id: "ab-banner-reset",
 };
@@ -116,6 +119,8 @@ pub(super) struct Habits {
     /// The temporary lists alone (without what a plan view or a top view adds): the banner counts
     /// them.
     pub(super) temporary: Lists,
+    /// Whether hidden elements are shown (reveal hidden).
+    pub(super) reveal: bool,
     /// Whether snapping to points is on.
     pub(super) snap_on: bool,
     /// The fine grid step, in meters.
@@ -158,6 +163,7 @@ impl Default for Habits {
             shading: None,
             section: None,
             temporary: Lists::default(),
+            reveal: false,
             snap_on: true,
             grid: GRID,
             swallow_enter: None,
@@ -225,6 +231,7 @@ pub(super) fn typed_word(text: &str) -> Option<Intent> {
         "plan" if rest.is_empty() => Intent::new(ui::OPEN_VIEW).with("view", "plan"),
         "3d" | "3b" if rest.is_empty() => Intent::new(ui::OPEN_VIEW).with("view", "3d"),
         "unhide" if rest.is_empty() => Intent::new(ui::RESET_VISIBILITY),
+        "reveal" | "goster" if rest.is_empty() => Intent::new(ui::REVEAL),
         "assistant" | "asistan" if rest.is_empty() => Intent::new(ui::ASSIST),
         "warnings" | "uyarilar" if rest.is_empty() => Intent::new(ui::WARNINGS),
         "materials" | "malzemeler" if rest.is_empty() => Intent::new(ui::MATERIALS),
@@ -424,7 +431,12 @@ impl WallInteraction {
         };
         let snapshot = document.snapshot();
         self.habits.temporary = self.habits.vis.lists(&snapshot).clone();
-        self.habits.lists = self.habits.temporary.clone();
+        self.habits.lists = if self.habits.reveal {
+            // shortcut: the 3D view shows hidden elements in their own colors, not tinted.
+            Lists::default()
+        } else {
+            self.habits.temporary.clone()
+        };
         // In a view from above the roofs of the storey are drawn as their plan symbol, so the
         // walls the plan cuts stay in view.
         let rooms = crate::room_view::shared();
@@ -467,13 +479,7 @@ impl WallInteraction {
             Some(view) => {
                 self.habits.shown_plan = Some(view);
                 let temporary = &self.habits.temporary;
-                let filter = archbuilder_model::plan::Filter {
-                    hidden: temporary.hidden.iter().copied().collect(),
-                    only: temporary
-                        .isolated
-                        .as_ref()
-                        .map(|l| l.iter().copied().collect()),
-                };
+                let filter = super::views::filter(temporary, self.habits.reveal);
                 if crate::plan_state::set_filter(view, filter) {
                     cx.ask_extraction(&[view]);
                 }
@@ -510,6 +516,10 @@ impl WallInteraction {
 
     /// The text of the banner while something is hidden or isolated.
     fn banner(&mut self, cx: &InteractionContext<'_>) -> Option<String> {
+        if self.habits.reveal {
+            let localizer = self.localizer(cx.language())?;
+            return Some(localizer.format(BANNER_REVEAL.message_id, &[]).text);
+        }
         if !self.habits.vis.active() {
             return None;
         }
@@ -1196,6 +1206,10 @@ impl WallInteraction {
                     .vis
                     .isolate_kinds(&visibility::kinds_of(&snapshot, &ids));
             }),
+            ui::REVEAL => {
+                self.habits.reveal = !self.habits.reveal;
+                Ok(())
+            }
             ui::RESET_VISIBILITY => {
                 self.habits.vis.reset();
                 Ok(())

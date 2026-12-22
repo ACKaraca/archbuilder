@@ -1440,3 +1440,6 @@ ab-tool-revision-issue = Issue
 ab-tool-revision-new-hint = Adds a revision to the drawing set
 ab-tool-revision-cloud-hint = Draws a cloud around what the latest open revision changed
 ab-tool-revision-issue-hint = Issues a revision, which locks it and its clouds
+ab-banner-reveal = Showing hidden elements (magenta). Type "reveal" to return.
+ab-tool-reveal = Reveal hidden
+ab-tool-reveal-hint = Shows the hidden elements of the view in magenta
