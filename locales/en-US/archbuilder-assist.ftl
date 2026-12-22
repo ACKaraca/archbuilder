@@ -7,7 +7,10 @@ ab-assist-program-too-large = The rooms do not fit. Allow more storeys or ask fo
 ab-assist-no-layout = No layout fits these values. Change the area, the storeys or the rooms.
 ab-assist-step-failed = The building was not made: { $command } was refused ({ $reason }). Nothing was changed.
 ab-assist-plan-refused = The plan breaks a rule that must hold, so it was not built.
-ab-assist-plot-exceeded = The plot of { $plot } m leaves { $room } m to build on with { $storeys } storeys: { $front } m are kept free toward the street, { $rear } m behind and { $sides } m at the sides. What was asked for does not fit there. The same brief fits with one of these changes: { $briefs }
+ab-assist-plot-exceeded = The plot of { $plot } m leaves { $room } m to build on with { $storeys } storeys: { $front } m are kept free toward the street, { $rear } m behind and { $sides } m at the sides. What was asked for does not fit there. { $largest ->
+        [none] No building of this kind fits between these distances.
+       *[other] The largest building found between these distances: { $largest }.
+    } With `attached` twin or row there is no distance at one side or at both. The same brief fits with one of these changes, each with the size of its building: { $briefs }
 ab-assist-plot-unfit = The plot of { $plot } m leaves { $room } m to build on with { $storeys } storeys: { $front } m are kept free toward the street, { $rear } m behind and { $sides } m at the sides. No building of this kind was found that fits there.
 
 # Messages owned by archbuilder-assist: the model providers and the assistant

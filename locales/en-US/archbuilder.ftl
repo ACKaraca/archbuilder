@@ -1457,6 +1457,7 @@ ab-assist-remark-shops = { $value ->
 }
 ab-assist-remark-shops-street = { $room } is not on the street: there is no more room for it on that side.
 ab-assist-remark-main-rooms = There are { $value } of the main rooms, not { $limit }.
+ab-assist-remark-rooms = There is no place for this room of the list: { $room }.
 ab-assist-remark-gross-area = The area is { $value } m², not { $limit } m².
 ab-assist-remark-proportion = { $room } is narrow: { $value } times as long as it is wide.
 ab-assist-remark-fire-lobby = The fire lobby in front of the stair has { $value } m², not { $limit } m²: there is no more room for it.

@@ -269,18 +269,18 @@ pub fn corridor_at(corridors: &[Rect], axes: &Axes) -> usize {
     corridors.iter().position(there).unwrap_or(0)
 }
 
-/// How large a building may be on its site; `None` when the brief has none.
+/// How large a building may be on its site, along the street and away from it; `None` when the brief has none.
 #[must_use]
 pub fn room_on_site(brief: &FullBrief, rules: &Rules, storeys: usize) -> Option<[Mm; 2]> {
-    let site = brief.site?;
+    let [width, depth] = brief.plot()?;
     let above = Mm::try_from(storeys).unwrap_or(0).saturating_sub(4).max(0);
     let more = above * rules.mm("setback.per_storey_above_4");
     let wall = |rule: &str| rules.mm(rule) + more;
     let sides = Mm::try_from(2 - brief.borders()).unwrap_or(2);
     Some([
         // Nothing is left free at a side that is built up to the border.
-        mm(site.width) - sides * wall("setback.side"),
-        mm(site.depth) - rules.mm("setback.front") - wall("setback.rear"),
+        mm(width) - sides * wall("setback.side"),
+        mm(depth) - rules.mm("setback.front") - wall("setback.rear"),
     ])
 }
 

@@ -744,7 +744,7 @@ fn shops_look_to_the_street_wherever_it_is() {
             let site = plan.brief.site.unwrap();
             assert_eq!(
                 (site.width, site.depth, plan.brief.street),
-                (24.0, 30.0, Some(street))
+                (24.0, 30.0, street)
             );
         }
     }

@@ -75,6 +75,8 @@ pub struct Core {
     /// The width of the way to the building services beside the elevators, where they are not
     /// reached from the stair or its hall.
     pub passage: Mm,
+    /// Whether the stair stands in the corridor without a wall or a door between them.
+    pub open: bool,
 }
 
 impl Core {
@@ -112,6 +114,7 @@ impl Core {
             lobby: 0,
             fire_elevator: false,
             passage: 0,
+            open: false,
         }
     }
 
@@ -240,7 +243,7 @@ impl Core {
             Use::Stair,
             t("Stair", "Merdiven"),
             None,
-            None,
+            self.open.then(|| s.room_of(corridor)),
         );
         if self.protected {
             // The leaves open the way people leave: into the stair, and out of it on the ground.
@@ -253,7 +256,7 @@ impl Core {
                 };
                 s.door(from, to, FIRE_DOOR, DoorKind::Fire, At::Middle);
             }
-        } else {
+        } else if !self.open {
             s.door(front, stair, 1000, DoorKind::Single, At::Middle);
         }
         for i in 0..self.elevators {

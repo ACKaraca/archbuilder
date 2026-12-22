@@ -135,6 +135,17 @@ impl Side {
         matches!(self, Self::West | Self::East)
     }
 
+    /// The side it becomes when x and y change places.
+    #[must_use]
+    pub fn turned(self) -> Self {
+        match self {
+            Self::West => Self::South,
+            Self::South => Self::West,
+            Self::East => Self::North,
+            Self::North => Self::East,
+        }
+    }
+
     /// A step of one toward the side.
     #[must_use]
     pub fn unit(self) -> [Mm; 2] {

@@ -54,14 +54,14 @@ crate; PDF and IFC export are commands of the registry that the host passes in.
 | `shape` | Form of the plan: `automatic`, `bar`, `l`, `u`, `courtyard`, `t`; a house is a bar or an L |
 | `units`, `unit_mix`, `bedrooms` | Dwellings and their sizes |
 | `shops`, `shop_count` | Shops on the ground storey of a block, in the place of the dwellings toward the street |
-| `street` | The side of the site where the street is: the entrance and the shops look there. A shop that has no room there is on another side, and a remark names it |
+| `street` | The side of the site where the street is, the south when left out: the entrance and the shops look there. A shop that has no room there is on another side, and a remark names it |
 | `main_rooms` | How many of the rooms the building is for: classrooms, guest rooms, offices, examination rooms |
 | `attached` | Houses of an estate: detached, twin or in rows; one building: free, or built up to one or both side borders of its plot |
 | `protected_stairs` | Fire doors and lobbies also where the height does not ask for them |
 | `balconies`, `furnished` | Whether balconies and furniture are made |
 | `occupants` | Pupils or staff, where the program depends on them |
 | `buildings`, `site` | Number of buildings and the plot, which is a limit for the building |
-| `rooms` | Rooms of a building with a room list; one with the name or the kind of a usual room takes its place |
+| `rooms` | Rooms of one house or of a building with a room list; one with the name or the kind of a usual room takes its place. In a house also the bedroom a bathroom or dressing room belongs to (`of`) and the side of the site a room looks to (`side`) |
 | `only_these_rooms` | `rooms` is the whole list: only an entrance hall, corridors, stairs and toilets are added, and the size follows from the rooms |
 | `rules`, `language`, `seed` | Rule set, language of names, repeatability |
 
@@ -132,10 +132,17 @@ are asked for, a wide dwelling makes two or more.
 
 When the usual plans do not fit the plot, compact ones are tried: point blocks with one or two
 dwellings on a floor, narrow houses with the stair in the middle, and small office blocks with a
-stair at an end or at both (`plot`, `point`, `terrace`). What the brief leaves open is chosen so that
+stair at an end or at both (`plot`, `point`, `terrace`). In a building below 400 m² with
+two storeys the stair is open to the corridor, and a small clinic has its patients wait at the entrance. What the brief leaves open is chosen so that
 the building fits. A side at a border has no distance, no opening and no eaves. The assistant's
-`design_building` refuses what cannot fit and gives the ground that is left and up to three changes
-to the brief, each of them tried.
+`design_building` refuses what cannot fit and gives the ground that is left, the largest building
+found there and up to three changes to the brief, each of them tried and with the size it gives.
+
+A house with a room list, a narrow bungalow and a house on a shallow plot (`villa`) have a hall with
+rows of rooms at both sides or at one, along the street or away from it. The stair is at one end, the
+main room can take the whole other end. The rows are chosen by trying every way of sharing the rooms
+out, by widths, wished sides and the way to the kitchen. A room of the list without a place is a
+finding (`brief.rooms`), never left out in silence.
 
 A dwelling is three strips behind the corridor: wet rooms and entry, a hall, and the rooms at the
 facade. Neighboring dwellings are mirrored so that wet rooms meet.
@@ -297,7 +304,8 @@ is sent.
   no rating. Stretcher-size elevators are not planned.
 - The structure is a preliminary scheme read from the walls (grid lines at sensible spans, columns out
   of openings, sizes by rule of thumb, `structure.*` rule values); it is not calculated. A span stays within 7.5 m where people live and 9 m elsewhere by columns
-  added along the grid lines (some free in a room or behind glazing), and above 10 storeys the inner
+  added along the grid lines (each wing of a building has its own lines; outer columns stand in the
+  facade, or just behind a mostly glazed one, and some are free in a room where no wall can take them), and above 10 storeys the inner
   walls around stairs and elevators become concrete shear walls.
 - Services are a preliminary layout read from the rooms and sanitary objects (risers, radiators or
   supply and exhaust air, devices, panels, circuits); nothing is sized, waste has no fall, what cannot be

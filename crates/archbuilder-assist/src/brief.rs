@@ -206,16 +206,6 @@ pub struct SiteBrief {
     pub depth: f64,
 }
 
-impl SiteBrief {
-    /// The site with its sizes in each other's place.
-    pub(crate) fn turned(self) -> Self {
-        Self {
-            width: self.depth,
-            depth: self.width,
-        }
-    }
-}
-
 /// A room wished for in a building that is designed from a room list.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
@@ -235,6 +225,13 @@ pub struct RoomWish {
     /// Which storeys may take it.
     #[serde(default)]
     pub storey: StoreyWish,
+    /// In a house, for a bathroom or a dressing room (`storage`): the name of the bedroom it
+    /// belongs to and is entered from.
+    #[serde(default)]
+    pub of: Option<String>,
+    /// In a house: the side the room should look to; north is up on the plan.
+    #[serde(default)]
+    pub side: Option<Side>,
 }
 
 /// What to design. Every field is optional; an empty brief is a two storey family house.
@@ -284,14 +281,15 @@ pub struct Brief {
     pub furnished: Option<bool>,
     /// The size of the site.
     pub site: Option<SiteBrief>,
-    /// The side of the site where the street is: `south`, `north`, `east` or `west`. The entrance
-    /// and the shops look there, and the site is laid out from there.
+    /// The side of one building where the street and the entrance are; the south when it is left
+    /// out. North is up on the plan, and the plot keeps its width along x.
     pub street: Option<Side>,
     /// The parts added to the bare building: site, structure, services and drawings. All of them
     /// when it is left out; an empty list for none.
     pub parts: Option<Vec<crate::complete::Part>>,
-    /// Rooms of an office, school, clinic, public building, hotel or student residence. One
-    /// with the name or the use of a usual room takes its place; others are added.
+    /// Rooms of a house, office, school, clinic, public building, hotel or student residence. One
+    /// with the name or the use of a usual room takes its place; others are added. A house has a
+    /// living room, a kitchen, `bedrooms`, a bathroom and a toilet without being asked.
     pub rooms: Vec<RoomWish>,
     /// Whether `rooms` is the whole room list. Only an entrance hall, corridors, stairs and
     /// toilets are added then, and the size of the building follows from the rooms.
@@ -302,23 +300,6 @@ pub struct Brief {
     pub language: Option<String>,
     /// The seed of the variations.
     pub seed: Option<u64>,
-}
-
-impl Brief {
-    /// The brief as seen from its street, with that to the south, and the side where it is; `None`
-    /// when it is there already or open. Every plan is drawn with the street to the south.
-    pub(crate) fn seen_from_street(&self) -> Option<(Self, Side)> {
-        let side = self.street.filter(|s| *s != Side::South)?;
-        let site = self
-            .site
-            .map(|s| if side.vertical() { s.turned() } else { s });
-        let seen = Self {
-            site,
-            street: Some(Side::South),
-            ..self.clone()
-        };
-        Some((seen, side))
-    }
 }
 
 /// A brief without open fields.
@@ -369,8 +350,10 @@ pub struct FullBrief {
     pub furnished: bool,
     /// The size of the site, when the brief gives one.
     pub site: Option<SiteBrief>,
-    /// The side of the street, when the brief gives it.
-    pub street: Option<Side>,
+    /// The side where the street is.
+    pub street: Side,
+    /// Whether the brief gives it.
+    pub street_asked: bool,
     /// The parts added to the bare building.
     pub parts: Vec<crate::complete::Part>,
     /// Extra rooms.
@@ -394,7 +377,7 @@ impl FullBrief {
             rules,
             turkish: self.turkish,
             site: self.site.map(|s| [s.width, s.depth]),
-            street: self.street,
+            street: self.street_asked.then_some(self.street),
             buildings: None,
         }
     }
@@ -409,6 +392,30 @@ impl FullBrief {
             Attached::Twin => 1,
             Attached::Row => 2,
         }
+    }
+
+    /// A side of the site as it is in a plan that is drawn with its street to the south.
+    #[must_use]
+    pub fn toward_street(&self, side: Side) -> Side {
+        match self.street {
+            Side::South => side,
+            Side::North if side.vertical() => side,
+            Side::North => side.opposite(),
+            Side::West => side.turned(),
+            Side::East if side.vertical() => side.opposite().turned(),
+            Side::East => side.turned(),
+        }
+    }
+
+    /// The width of the site along its street, and its depth.
+    #[must_use]
+    pub fn plot(&self) -> Option<[f64; 2]> {
+        let SiteBrief { width, depth } = self.site?;
+        Some(if self.street.vertical() {
+            [depth, width]
+        } else {
+            [width, depth]
+        })
     }
 
     /// The text of the brief's language.
@@ -544,6 +551,14 @@ pub fn complete(brief: &Brief, rules: &Rules) -> Result<FullBrief> {
         .buildings
         .unwrap_or(if kind == BuildingType::Estate { 4 } else { 1 });
     ranged("buildings", f64::from(buildings), 1.0, 40.0)?;
+    let street = brief.street.unwrap_or(Side::South);
+    if street != Side::South && (buildings > 1 || kind == BuildingType::Estate) {
+        // Several buildings are laid out along a street in the south.
+        return Err(Error::new(codes::BRIEF_INVALID)
+            .with_arg("field", "street")
+            .with_arg("low", "south")
+            .with_arg("high", "south"));
+    }
     let occupants = brief.occupants.unwrap_or(0);
     ranged("occupants", f64::from(occupants), 0.0, 5000.0)?;
     let only = brief.only_these_rooms.unwrap_or(false) && !brief.rooms.is_empty();
@@ -619,7 +634,8 @@ pub fn complete(brief: &Brief, rules: &Rules) -> Result<FullBrief> {
         )),
         furnished: brief.furnished.unwrap_or(true),
         site: brief.site,
-        street: brief.street,
+        street,
+        street_asked: brief.street.is_some(),
         parts: crate::complete::Part::ALL
             .into_iter()
             .filter(|p| brief.parts.as_ref().is_none_or(|parts| parts.contains(p)))

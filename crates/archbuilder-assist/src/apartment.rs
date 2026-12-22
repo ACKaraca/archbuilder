@@ -75,7 +75,11 @@ pub fn block(brief: &FullBrief, rules: &Rules, rng: &mut Rng) -> Result<Building
                 break;
             }
         };
-        let shops = shops::on_the_ground(brief, &mut plan, brief.street);
+        let shops = {
+            // A plan is drawn with its street to the south.
+            let street = brief.street_asked.then_some(Side::South);
+            shops::on_the_ground(brief, &mut plan, street)
+        };
         let (upper, ground) = shops::dwellings(&plan);
         let keep = if brief.units_asked {
             brief.units.saturating_sub(upper).min(ground)

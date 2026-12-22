@@ -41,6 +41,7 @@ pub mod stairs;
 pub mod steps;
 pub mod terrace;
 pub mod units;
+pub mod villa;
 pub mod walls;
 pub mod wings;
 
@@ -72,9 +73,6 @@ const COMPACT: u64 = 3;
 /// # Errors
 /// As [`plan`].
 pub fn plan_with(brief: &Brief, rules: &Rules) -> Result<Plan> {
-    if let Some((seen, side)) = brief.seen_from_street() {
-        return plan_with(&seen, rules).map(|p| p.facing(side));
-    }
     let full = brief::complete(brief, rules)?;
     let nth = usize::try_from(full.seed.saturating_sub(1) % COMPACT).unwrap_or(0);
     let compact = || {
@@ -133,10 +131,6 @@ pub(crate) fn usual(full: FullBrief, rules: &Rules) -> Result<Plan> {
 /// # Errors
 /// As [`plan`], when no seed gives a plan.
 pub fn options(brief: &Brief, rules: &Rules, count: u32) -> Result<Vec<Plan>> {
-    if let Some((seen, side)) = brief.seen_from_street() {
-        let plans = options(&seen, rules, count)?;
-        return Ok(plans.into_iter().map(|p| p.facing(side)).collect());
-    }
     let full = brief::complete(brief, rules)?;
     let count = usize::try_from(count.clamp(1, 20)).unwrap_or(1);
     if plot::limits(&full)
@@ -208,17 +202,26 @@ fn other_forms(full: &FullBrief, rules: &Rules, first: Option<&Plan>) -> Vec<(f6
 /// The plan of one seed, checked and measured.
 fn design(full: FullBrief, rules: &Rules) -> Result<Plan> {
     let mut rng = geom::Rng::new(full.seed);
-    let buildings = match full.building_type {
+    let mut buildings = match full.building_type {
         BuildingType::House => estate::houses(&full, rules, &mut rng)?,
         BuildingType::Apartment => vec![apartment::block(&full, rules, &mut rng)?],
         BuildingType::Estate => estate::estate(&full, rules, &mut rng)?,
         _ => vec![program::building(&full, rules, &mut rng)?],
     };
-    let buildings = match <[_; 1]>::try_from(buildings) {
-        Ok([one]) if full.street.is_some() && one.back_to_front() => vec![one.mirrored(false)],
-        Ok(one) => one.into(),
-        Err(several) => several,
-    };
+    if let ([building], true) = (buildings.as_mut_slice(), full.street_asked) {
+        let doors = |side| {
+            let ground = building.storeys.first().into_iter().flat_map(|s| &s.doors);
+            let ways = [plan::DoorKind::Single, plan::DoorKind::Double];
+            let mut ways = ground.filter(move |d| d.to.is_none() && ways.contains(&d.kind));
+            ways.any(|d| d.side == Some(side))
+        };
+        let plan = if doors(geom::Side::North) && !doors(geom::Side::South) {
+            building.clone().mirrored(false)
+        } else {
+            building.clone()
+        };
+        *building = plan.facing(full.street);
+    }
     for building in &buildings {
         plan::check_tiling(building)?;
     }

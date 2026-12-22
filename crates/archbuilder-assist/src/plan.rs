@@ -461,21 +461,6 @@ impl StoreyPlan {
 }
 
 impl BuildingPlan {
-    /// Whether the way in is on the north side and no shop looks south.
-    pub(crate) fn back_to_front(&self) -> bool {
-        let Some(ground) = self.storeys.first() else {
-            return false;
-        };
-        let use_of = |i: usize| ground.cells.get(i).map(|c| c.use_);
-        let ways = [Use::Lobby, Use::Hall, Use::Corridor, Use::Stair];
-        let main = ground
-            .doors
-            .iter()
-            .filter(|d| d.to.is_none() && use_of(d.from).is_some_and(|u| ways.contains(&u)))
-            .max_by_key(|d| d.width);
-        ground.shops().next().is_none() && main.is_some_and(|d| d.side == Some(Side::North))
-    }
-
     /// The plan moved up by `by`, away from the x axis.
     #[must_use]
     pub fn raised(mut self, by: Mm) -> Self {
@@ -538,6 +523,17 @@ impl BuildingPlan {
         self.shafts = self.shafts.into_iter().map(rect).collect();
         std::mem::swap(&mut self.grid_x, &mut self.grid_y);
         self
+    }
+
+    /// A plan that has its street to the south, turned so that it is on another side.
+    #[must_use]
+    pub fn facing(self, street: Side) -> Self {
+        match street {
+            Side::South => self,
+            Side::North => self.mirrored(false),
+            Side::West => self.turned(),
+            Side::East => self.turned().mirrored(true),
+        }
     }
 
     /// The plan mirrored in x (`across_x`) or in y about the middle of the footprint.
@@ -617,85 +613,6 @@ impl BuildingPlan {
             *line = sum - *line;
         }
         grid.sort_unstable();
-        self
-    }
-}
-
-impl Plan {
-    /// A plan drawn with the street to the south, turned so that the street is at `side`.
-    #[must_use]
-    pub(crate) fn facing(mut self, side: Side) -> Self {
-        let turn = side.vertical();
-        let flip = side.upward();
-        // Where a building or its plot is after the turn, still without the mirror.
-        let turned = |r: Rect| {
-            if turn {
-                Rect::new(r.y0, r.x0, r.y1, r.x1)
-            } else {
-                r
-            }
-        };
-        let axis = usize::from(!turn);
-        self.buildings = std::mem::take(&mut self.buildings)
-            .into_iter()
-            .map(|b| {
-                let mut b = b;
-                if turn {
-                    let blind = std::mem::take(&mut b.blind);
-                    b = b.turned();
-                    b.origin.reverse();
-                    // Only the sides of a neighbor, which are west and east of the street.
-                    b.blind = blind
-                        .into_iter()
-                        .map(|s| if s.upward() { Side::North } else { Side::South })
-                        .collect();
-                }
-                if flip {
-                    let f = b.footprint;
-                    let ends = [f.x0 + f.x1, f.y0 + f.y1];
-                    if let (Some(at), Some(sum)) = (b.origin.get_mut(axis), ends.get(axis)) {
-                        *at = -*at - sum;
-                    }
-                    b = b.mirrored(turn);
-                }
-                b
-            })
-            .collect();
-        // The first corner of the buildings stays where it was.
-        for axis in 0..2 {
-            let low = |b: &BuildingPlan| {
-                let first = [b.footprint.x0, b.footprint.y0];
-                Some(b.origin.get(axis)? + first.get(axis)?)
-            };
-            let least = self.buildings.iter().filter_map(low).min().unwrap_or(0);
-            for at in self
-                .buildings
-                .iter_mut()
-                .filter_map(|b| b.origin.get_mut(axis))
-            {
-                *at -= least;
-            }
-        }
-        if let (Some(plot), Some(first)) = (self.plot, self.buildings.first()) {
-            let (r, f) = (turned(plot), first.footprint);
-            self.plot = Some(match (flip, turn) {
-                (false, _) => r,
-                (true, true) => Rect::new(f.x0 + f.x1 - r.x1, r.y0, f.x0 + f.x1 - r.x0, r.y1),
-                (true, false) => Rect::new(r.x0, f.y0 + f.y1 - r.y1, r.x1, f.y0 + f.y1 - r.y0),
-            });
-        }
-        if turn {
-            self.brief.site = self.brief.site.map(crate::brief::SiteBrief::turned);
-            for finding in &mut self.findings {
-                let other = match finding.rule.as_str() {
-                    "site.width" => "site.depth",
-                    "site.depth" => "site.width",
-                    _ => continue,
-                };
-                other.clone_into(&mut finding.rule);
-            }
-        }
-        self.brief.street = Some(side);
         self
     }
 }

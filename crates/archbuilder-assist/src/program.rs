@@ -31,6 +31,10 @@ const LARGE: f64 = 60.0;
 
 /// The least depth of a row of rooms in a small building.
 const ROW: Mm = 4500;
+/// The gross area, m², below which a building is small.
+const SMALL: f64 = 400.0;
+/// The least width of a room.
+const LEAST: Mm = 2400;
 /// The length from which a hall gets a second door in a building with wings.
 const LONG_HALL: Mm = 12_000;
 
@@ -607,6 +611,7 @@ impl Compact {
             let mut rng = Rng::new(brief.seed);
             let rooms = FullBrief {
                 gross_area: brief.gross_area * f64::from(share) / 20.0,
+                area_asked: brief.area_asked || brief.gross_area < SMALL,
                 ..brief.clone()
             };
             arrange(&rooms, rules, storeys, stairs, form, Some(self), &mut rng)
@@ -629,6 +634,8 @@ struct Frame {
     corridor: Mm,
     /// The size, when it is given.
     compact: Option<Compact>,
+    /// Whether the only stair is at the end of the building.
+    at_end: bool,
 }
 
 /// Where everything stands on a storey: the parts of the rows that are free for rooms, and the
@@ -657,13 +664,35 @@ impl Frame {
     fn bay(&self, use_: Use, name: &str, area: f64) -> Bay {
         // The clear depth of a row, and the walls beside a room.
         let clear = self.band - EXTERIOR - PARTY / 2;
-        let least = if use_ == Use::GuestRoom { 3700 } else { 2400 };
+        let least = if use_ == Use::GuestRoom { 3700 } else { LEAST };
         let want = round_up(mm(area) * 1000 / clear + 150, 100).max(least);
-        Bay::new(use_, name, want, (want * 9 / 10).max(least), want * 14 / 10)
+        // Three rooms side by side are the least a small building can do with.
+        let narrow = if self.at_end { 75 } else { 90 };
+        let min = (want * narrow / 100).max(least);
+        Bay::new(use_, name, want, min, want * 14 / 10)
     }
 
     fn depth(&self) -> Mm {
         self.front + self.corridor + self.band
+    }
+
+    /// Beside the stair and the toilets of a small building there is no place for a room at both
+    /// sides: they go to an end, and what is left there is a store.
+    fn put_at_end(&mut self, brief: &FullBrief, length: Mm) {
+        let rest = length - self.fixed(1) - 450;
+        let Some(core) = &mut self.core else { return };
+        if !(0..2 * LEAST).contains(&rest) || !is_small(brief) {
+            return;
+        }
+        // The outer wall is thicker.
+        core.stair.cell_width += 450;
+        self.at_end = true;
+        if let (0..1400, Some(last)) = (rest, self.toilets.last_mut()) {
+            *last = Bay::fixed(last.use_, &last.name, last.want + rest);
+        } else if rest < LEAST {
+            let name = brief.text("Cleaning room", "Temizlik odası");
+            self.toilets.push(Bay::fixed(Use::Storage, name, rest));
+        }
     }
 
     /// The core, the toilets and the other stairs in a row.
@@ -685,7 +714,7 @@ impl Frame {
             facade: if north { Side::North } else { Side::South },
         };
         let stair = self.core.map_or(0, |c| c.stair.cell_width);
-        let core = if stairs == 1 {
+        let core = if stairs == 1 && !self.at_end {
             (length - self.fixed(1)) / 2 / 300 * 300
         } else {
             0
@@ -900,6 +929,35 @@ fn one_stair_will_do(brief: &FullBrief, rules: &Rules, plan: &BuildingPlan) -> b
     people <= rules.num("exit.persons_one") && longest_way(plan) <= rules.mm(single)
 }
 
+/// The stair and the elevators of a building with so many storeys and stairs.
+fn core_of(
+    brief: &FullBrief,
+    rules: &Rules,
+    program: &Program,
+    (storeys, stairs): (usize, usize),
+    compact: bool,
+) -> Option<Core> {
+    let count = f64::from(u32::try_from(storeys).unwrap_or(1));
+    let elevators = i64::from(
+        count >= rules.num("elevator.min_storeys")
+            // The storeys of a building for the public can be reached without steps.
+            || storeys > 1,
+    ) + i64::from(count >= 6.0 && brief.gross_area > 5000.0);
+    let stair = program.stair.max(rules.mm("stair.min_width.public"));
+    // Between the two storeys of a small building the corridor is the landing of the stair.
+    let open = compact && storeys == 2 && is_small(brief) && !brief.protected_stairs;
+    let landing = if open { 0 } else { stair };
+    let mut core = (storeys > 1).then(|| Core {
+        open,
+        ..Core::new(brief, rules, stair, landing, elevators)
+    });
+    if let (Some(core), true, 2..) = (&mut core, compact, stairs) {
+        // The stairs at the ends stand clear of the outer walls, which are thicker.
+        core.stair.cell_width += 450;
+    }
+    core
+}
+
 fn arrange(
     brief: &FullBrief,
     rules: &Rules,
@@ -910,18 +968,13 @@ fn arrange(
     rng: &mut Rng,
 ) -> Option<BuildingPlan> {
     let program = program(brief.building_type);
-    let count = f64::from(u32::try_from(storeys).unwrap_or(1));
-    let elevators = i64::from(
-        count >= rules.num("elevator.min_storeys")
-            // The storeys of a building for the public can be reached without steps.
-            || storeys > 1,
-    ) + i64::from(count >= 6.0 && brief.gross_area > 5000.0);
-    let stair = program.stair.max(rules.mm("stair.min_width.public"));
-    let mut core = (storeys > 1).then(|| Core::new(brief, rules, stair, stair, elevators));
-    if let (Some(core), Some(_), [_, _, ..]) = (&mut core, compact, places) {
-        // The stairs at the ends stand clear of the outer walls, which are thicker.
-        core.stair.cell_width += 450;
-    }
+    let core = core_of(
+        brief,
+        rules,
+        program,
+        (storeys, places.len()),
+        compact.is_some(),
+    );
     let shallow = shallow(brief, program, storeys);
     let deep = |c: &Core| (c.lobby + c.stair.cell_depth).max(shallow);
     let core = core.map(|c| c.guarded(brief, rules, storeys, (deep(&c), true)));
@@ -939,9 +992,10 @@ fn arrange(
     } else {
         [4600, 2600]
     };
-    let frame = Frame {
+    let mut frame = Frame {
         front,
         compact,
+        at_end: false,
         toilets: toilets(brief, compact.is_some()),
         instead: [
             Bay::fixed(Use::GuestRoom, brief.text("Guest room", "Oda"), instead[0]),
@@ -956,6 +1010,9 @@ fn arrange(
         band,
         corridor: width + PARTY,
     };
+    if let (Some(compact), [_]) = (compact, places) {
+        frame.put_at_end(brief, compact.length);
+    }
     let bays = share_out(brief, &frame, storeys);
     // The length the area asks for, and no less than the fullest storey needs.
     let floor = mm(brief.gross_area) * 1000 / Mm::try_from(storeys).unwrap_or(1);
@@ -979,7 +1036,7 @@ fn arrange(
     };
     if let Some(compact) = compact {
         let one = Mm::try_from(places.len()).unwrap_or(0);
-        return (compact.length > frame.fixed(one))
+        return (compact.length >= frame.fixed(one))
             .then(|| filled(frame.bar(compact.length, one)))
             .flatten();
     }
@@ -1165,6 +1222,16 @@ fn room_list(brief: &FullBrief, rooms: f64, most: f64, storeys: usize) -> Vec<En
         if wishes.iter().any(taken) || (brief.only_these_rooms && l.use_ != Use::Lobby) {
             continue;
         }
+        // A small practice has its patients wait at the entrance, and sends out its samples.
+        let practice = small && most < f64::MAX && kind == BuildingType::Clinic;
+        if practice && l.use_ == Use::Laboratory && matches!(l.count, Count::Fixed(_)) {
+            continue;
+        }
+        let storey = if practice && l.use_ == Use::Waiting {
+            Ground
+        } else {
+            l.storey
+        };
         let main = is_main(kind, l);
         let count = match l.count {
             _ if brief.main_rooms > 0 && main => {
@@ -1191,7 +1258,7 @@ fn room_list(brief: &FullBrief, rooms: f64, most: f64, storeys: usize) -> Vec<En
         list.push(Entry {
             use_: l.use_,
             name: brief.text(l.name.0, l.name.1).to_owned(),
-            storey: l.storey,
+            storey,
             count,
             area,
         });
@@ -1215,7 +1282,7 @@ fn shallow(brief: &FullBrief, program: &Program, storeys: usize) -> Mm {
 
 /// Whether the usual special rooms would take most of the area that was asked for.
 fn is_small(brief: &FullBrief) -> bool {
-    brief.only_these_rooms || (brief.area_asked && brief.gross_area < 400.0)
+    brief.only_these_rooms || (brief.area_asked && brief.gross_area < SMALL)
 }
 
 /// The gross area, m², of a building with these rooms alone.
@@ -1307,7 +1374,7 @@ fn rows(
                 .max_by_key(|i| left.get(*i))?
         };
         rows.get_mut(pick)?.push(bay.clone());
-        *left.get_mut(pick)? -= bay.want;
+        *left.get_mut(pick)? -= if f.at_end { bay.min } else { bay.want };
     }
     let spare = if is_small(brief) {
         &[]

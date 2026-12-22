@@ -1401,6 +1401,7 @@ ab-assist-remark-shops = { $value ->
 }
 ab-assist-remark-shops-street = { $room } yol cephesinde değil: o cephede ona yer kalmadı.
 ab-assist-remark-main-rooms = Ana mahal sayısı { $limit } değil { $value }.
+ab-assist-remark-rooms = Listedeki şu mahal yerleştirilemedi: { $room }.
 ab-assist-remark-gross-area = Alan { $limit } m² değil { $value } m².
 ab-assist-remark-proportion = { $room } dar: uzunluğu genişliğinin { $value } katı.
 ab-assist-remark-fire-lobby = Merdivenin önündeki yangın güvenlik holü { $limit } m² değil { $value } m²: daha fazlasına yer yok.
