@@ -54,6 +54,7 @@ macro_rules! coded {
     (@count $head:ident $($tail:ident)*) => { 1 + coded!(@count $($tail)*) };
 }
 
+pub mod analytical;
 pub mod annotation;
 pub mod area;
 pub mod ceiling;
@@ -70,11 +71,13 @@ pub mod element_type;
 pub mod elevator;
 pub mod error;
 pub mod expr;
+pub mod fabrication;
 pub mod family;
 pub mod floor;
 pub mod floor_edge;
 pub mod foreign;
 pub mod foundation;
+pub mod frame;
 pub mod framing;
 pub mod graphics;
 pub mod group;
@@ -85,11 +88,13 @@ pub mod join;
 pub mod layered;
 pub mod link;
 pub mod loads;
+mod made;
 pub mod material;
 pub mod mep_calc;
 pub mod model_view;
 pub mod names;
 pub mod network;
+mod occluded;
 pub mod opening;
 pub mod parameter;
 pub mod penetrations;

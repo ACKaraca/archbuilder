@@ -160,6 +160,12 @@ fn interior_elevations_stand_inside_an_enclosed_room() {
         json!({ "room": room.to_string() }),
     )
     .unwrap();
+    // Asked again, the same four elevations are kept.
+    env.run(
+        commands::VIEW_CREATE_INTERIOR,
+        json!({ "room": room.to_string() }),
+    )
+    .unwrap();
     let snapshot = env.document.snapshot();
     let made: Vec<ModelView> = spatial::objects(&snapshot, MODEL_VIEW)
         .iter()
@@ -274,4 +280,65 @@ fn a_drafting_view_holds_detail_items_and_a_mask_prints_as_paper() {
     ] {
         assert!(env.run("archbuilder.detail.region", bad).is_err());
     }
+}
+
+#[test]
+fn reveal_draws_what_the_view_hides() {
+    let env = Env::new();
+    let w = wall(&env, [0.0, 0.0], [4.0, 0.0]);
+    let snapshot = env.snapshot();
+    let view = spatial::objects(&snapshot, PLAN_VIEW)[0].id;
+    env.run(
+        archbuilder_commands::view::VIEW_HIDE,
+        json!({"view": view.to_string(), "objects": [w.to_string()]}),
+    )
+    .unwrap();
+    let snapshot = env.snapshot();
+    let object = spatial::get(&snapshot, view).unwrap();
+    let count = |filter: &plan::Filter| {
+        let built = plan::build(&snapshot, &object, filter, &arc_base::Cancel::new()).unwrap();
+        built.primitives_of(w).len()
+    };
+    let hidden = count(&plan::Filter::default());
+    let revealed = count(&plan::Filter {
+        reveal: Some(std::collections::BTreeSet::new()),
+        ..plan::Filter::default()
+    });
+    assert!(revealed > hidden, "{revealed} {hidden}");
+}
+
+#[test]
+fn degenerate_details_are_refused_and_a_closing_click_is_not_a_corner() {
+    let env = Env::new();
+    let line = json!({"points": [[0.0, 0.0], [0.0, 0.0]]});
+    let refused = env.run("archbuilder.detail.line", line).unwrap_err();
+    assert_eq!(refused.code(), "ab.cmd.detail_points_coincide");
+    let bowtie = json!({"points": [[0.0, 0.0], [1.0, 1.0], [1.0, 0.0], [0.0, 1.0]]});
+    let refused = env.run("archbuilder.detail.region", bowtie).unwrap_err();
+    assert_eq!(refused.code(), "ab.cmd.detail_self_crossing");
+    let closed = json!({"points": [[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 0.0]]});
+    env.run("archbuilder.detail.region", closed).unwrap();
+}
+
+#[test]
+fn a_wall_legend_names_the_types_in_use() {
+    let env = Env::new();
+    wall(&env, [0.0, 0.0], [4.0, 0.0]);
+    let view = spatial::objects(&env.snapshot(), PLAN_VIEW)[0].id;
+    let made = env
+        .run(
+            "archbuilder.detail.wall_legend",
+            json!({"view": view.to_string(), "points": [[0.0, -2.0]]}),
+        )
+        .unwrap();
+    let legend = id_of(&made.value, "annotation");
+    let drawn = annotation::drawing(&env.snapshot(), view, '.');
+    let rows: Vec<_> = drawn
+        .texts
+        .iter()
+        .filter(|t| t.annotation == legend)
+        .collect();
+    assert_eq!(rows.len(), 1, "one type is used");
+    assert!(rows[0].text.ends_with(" mm)"), "{}", rows[0].text);
+    assert!(drawn.strokes.iter().any(|s| s.annotation == legend));
 }

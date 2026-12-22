@@ -39,6 +39,7 @@ pub const TYPED_WORDS: &[&str] = &[
     "hide",
     "isolate",
     "unhide",
+    "reveal",
     "createsimilar",
     "matchtype",
     "edittype",
@@ -989,6 +990,22 @@ pub fn command_tabs() -> Vec<CommandTab> {
                         ),
                     ],
                 ),
+                group(
+                    Message {
+                        message_id: "ab-group-analysis",
+                    },
+                    vec![icon_button(
+                        Message {
+                            message_id: "ab-tool-analytical-check",
+                        },
+                        Some(Message {
+                            message_id: "ab-tool-analytical-check-hint",
+                        }),
+                        archbuilder_commands::analytical::ANALYTICAL_CHECK,
+                        "analytical",
+                        ButtonSize::Large,
+                    )],
+                ),
             ],
             context: None,
         },
@@ -1435,6 +1452,17 @@ pub fn command_tabs() -> Vec<CommandTab> {
                             "reveal",
                             ButtonSize::Small,
                         ),
+                        icon_button(
+                            Message {
+                                message_id: "ab-tool-reveal",
+                            },
+                            Some(Message {
+                                message_id: "ab-tool-reveal-hint",
+                            }),
+                            "reveal",
+                            "reveal-hidden",
+                            ButtonSize::Small,
+                        ),
                     ],
                 ),
             ],
@@ -1545,6 +1573,39 @@ pub fn command_tabs() -> Vec<CommandTab> {
                             }),
                             archbuilder_commands::crop::VIEW_CREATE_DRAFTING,
                             "view-drafting",
+                            ButtonSize::Small,
+                        ),
+                        icon_button(
+                            Message {
+                                message_id: "ab-tool-wall-legend",
+                            },
+                            Some(Message {
+                                message_id: "ab-tool-wall-legend-hint",
+                            }),
+                            archbuilder_commands::detail::LEGENDS[0].0,
+                            "legend",
+                            ButtonSize::Small,
+                        ),
+                        icon_button(
+                            Message {
+                                message_id: "ab-tool-door-legend",
+                            },
+                            Some(Message {
+                                message_id: "ab-tool-door-legend-hint",
+                            }),
+                            archbuilder_commands::detail::LEGENDS[1].0,
+                            "legend",
+                            ButtonSize::Small,
+                        ),
+                        icon_button(
+                            Message {
+                                message_id: "ab-tool-window-legend",
+                            },
+                            Some(Message {
+                                message_id: "ab-tool-window-legend-hint",
+                            }),
+                            archbuilder_commands::detail::LEGENDS[2].0,
+                            "legend",
                             ButtonSize::Small,
                         ),
                     ],
@@ -2488,6 +2549,7 @@ pub fn icons() -> Vec<(String, String)> {
         };
     }
     icons![
+        "analytical",
         "rebar-cage",
         "rebar-area",
         "clash",
@@ -2595,6 +2657,8 @@ pub fn icons() -> Vec<(String, String)> {
         "zoom-extents",
         "view-3d-new",
         "view-graphics",
+        "legend",
+        "reveal-hidden",
         "revision-new",
         "revision-cloud",
         "revision-issue",

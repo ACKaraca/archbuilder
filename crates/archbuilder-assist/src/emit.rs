@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 use serde_json::{Map, Value, json};
 
 use crate::brief::RoofKind;
-use crate::geom::{Mm, Rect, Side, meters, square_meters};
+use crate::geom::{Mm, Rect, Side, meters, mm, square_meters};
 use crate::names;
 use crate::plan::{Balcony, BuildingPlan, Cell, Door, DoorKind, Plan, StoreyPlan, Use};
 use crate::steps::{Step, level_of, plan_view, reference, type_of};
@@ -31,7 +31,14 @@ pub enum Target {
         storeys: Vec<String>,
     },
     /// A project with content: buildings are added.
-    Existing,
+    Existing {
+        /// How many buildings it has.
+        buildings: usize,
+        /// Where the first new building stands, beside what is there.
+        origin: [Mm; 2],
+        /// Whether it has schedules.
+        schedules: bool,
+    },
 }
 
 impl Target {
@@ -60,7 +67,11 @@ impl Target {
                     .map(|s| s.storey.id.to_string())
                     .collect(),
             },
-            _ => Self::Existing,
+            _ => Self::Existing {
+                buildings: buildings.len(),
+                origin: beside(snapshot),
+                schedules: !archbuilder_model::schedule::all(snapshot).is_empty(),
+            },
         }
     }
 
@@ -75,6 +86,23 @@ impl Target {
             }
         }
         bound
+    }
+}
+
+/// A point ten metres east of all walls, in line with the southernmost.
+fn beside(snapshot: &arc_doc::Snapshot) -> [Mm; 2] {
+    use archbuilder_model::{spatial, types, wall::Wall};
+    let (mut east, mut south) = (f64::NEG_INFINITY, f64::INFINITY);
+    let walls = spatial::objects(snapshot, types::WALL);
+    for wall in walls.iter().filter_map(|w| Wall::of(snapshot, w)) {
+        for corner in wall.plain_footprint() {
+            (east, south) = (east.max(corner[0]), south.min(corner[1]));
+        }
+    }
+    if east.is_finite() && south.is_finite() {
+        [mm(east) + 10_000, mm(south)]
+    } else {
+        [0, 0]
     }
 }
 
@@ -93,6 +121,44 @@ pub fn wall_name(b: usize, k: usize, w: usize) -> String {
 /// All steps that make `plan`, its drawings included.
 #[must_use]
 pub fn steps(plan: &Plan, target: &Target) -> Vec<Step> {
+    let mut plan = plan.clone();
+    let mut before = 0;
+    if let Target::Existing {
+        buildings, origin, ..
+    } = target
+    {
+        before = *buildings;
+        for (b, building) in plan.buildings.iter_mut().enumerate() {
+            building.name = names::numbered(&building.name, before + b + 1);
+            building.origin = [
+                building.origin[0] + origin[0],
+                building.origin[1] + origin[1],
+            ];
+        }
+    }
+    // Room 101 of one building is not room 101 of another.
+    if before + plan.buildings.len() > 1 {
+        for (b, building) in plan.buildings.iter_mut().enumerate() {
+            let letter = letter(before + b);
+            let cells = building.storeys.iter_mut().flat_map(|s| &mut s.cells);
+            for cell in cells.filter(|c| !c.number.is_empty()) {
+                cell.number.insert_str(0, &letter);
+            }
+        }
+    }
+    all(&plan, target)
+}
+
+/// The letter of building `index`: A to Z, then A1- to Z1- and so on.
+fn letter(index: usize) -> String {
+    let letter = char::from(b'A' + u8::try_from(index % 26).unwrap_or(0));
+    match index / 26 {
+        0 => letter.to_string(),
+        round => format!("{letter}{round}-"),
+    }
+}
+
+fn all(plan: &Plan, target: &Target) -> Vec<Step> {
     let mut out = Vec::new();
     let mut tags = Vec::new();
     let existing = match target {
@@ -107,9 +173,9 @@ pub fn steps(plan: &Plan, target: &Target) -> Vec<Step> {
             3
         }
         Target::Untouched { storeys, .. } => storeys.len(),
-        Target::Existing => 0,
+        Target::Existing { .. } => 0,
     };
-    if *target != Target::Existing {
+    if !matches!(target, Target::Existing { .. }) {
         out.push(
             Step::new(
                 "archbuilder.project.set_info",
@@ -130,7 +196,7 @@ pub fn steps(plan: &Plan, target: &Target) -> Vec<Step> {
         .building(existing);
     }
     out.extend(tags);
-    let drawings = crate::docs::steps(plan, &out);
+    let drawings = crate::docs::steps(plan, &out, target);
     out.extend(drawings);
     out
 }
@@ -347,7 +413,7 @@ impl Emitter<'_> {
             taken,
             doors: 0,
             windows: 0,
-            labels: self.room_labels(storey),
+            labels: self.obstacles(storey),
         }
     }
 
@@ -372,9 +438,10 @@ impl Emitter<'_> {
         let Some((side, fixed, lo, hi)) = walls::door_edge(storey, door) else {
             return;
         };
-        // Into the room; from outside, into the building. The side on the left of the wall's
+        // Into the room; from outside, into the building, but a wide exit opens the way people
+        // leave. The side on the left of the wall's
         // direction is its exterior.
-        let inward = if door.to.is_some() {
+        let inward = if door.to.is_some() || door.kind == DoorKind::Double {
             side
         } else {
             side.opposite()
@@ -407,7 +474,9 @@ impl Emitter<'_> {
             f.doors += 1;
             let letter = self.plan.brief.text("D", "K");
             let mark = format!("{letter}{}{:02}", k + 1, f.doors);
-            let place = (on(side, fixed, at), inward.opposite(), door.to.is_none());
+            let outer = door.to.is_none();
+            let beside = if outer { side } else { side.opposite() };
+            let place = (on(side, fixed, at), beside, outer);
             self.marked(k, &mut f.labels, step, &mark, place);
         }
         if let Some(t) = f.taken.get_mut(wall) {
@@ -437,6 +506,7 @@ impl Emitter<'_> {
         if !outer {
             places.insert(0, (away, 0));
             places.extend([(away + 5, along), (away + 5, -along), (away + 10, 0)]);
+            places.extend([(away, 2 * along), (away, -2 * along), (away + 10, along)]);
         }
         let offset = |(away, along): (Mm, Mm)| match beside {
             Side::West => [-away * scale, along * scale],
@@ -462,6 +532,58 @@ impl Emitter<'_> {
             )
             .optional(),
         );
+    }
+
+    /// What a mark on the plan keeps clear of: the labels of the rooms, the inner walls and the
+    /// leaves of the doors.
+    fn obstacles(&self, storey: &StoreyPlan) -> Vec<Rect> {
+        let mut out = self.room_labels(storey);
+        for run in walls::walls(storey) {
+            let half = match run.class {
+                WallClass::Exterior => continue,
+                WallClass::Party => walls::PARTY / 2,
+                WallClass::Partition => walls::PARTITION / 2,
+            };
+            let [a, b] = [run.start, run.end];
+            out.push(Rect::new(
+                a[0].min(b[0]) - half,
+                a[1].min(b[1]) - half,
+                a[0].max(b[0]) + half,
+                a[1].max(b[1]) + half,
+            ));
+        }
+        for door in &storey.doors {
+            if door.to.is_none() || !matches!(door.kind, DoorKind::Single | DoorKind::Double) {
+                continue;
+            }
+            let Some((side, fixed, lo, hi)) = walls::door_edge(storey, door) else {
+                continue;
+            };
+            let Some((_, at, width)) =
+                walls::seat(&walls::walls(storey), &[], (side, fixed, lo, hi), door)
+            else {
+                continue;
+            };
+            let leaf = if door.kind == DoorKind::Double {
+                width / 2
+            } else {
+                width
+            };
+            let middle = on(side, fixed, at);
+            let size = if side.vertical() {
+                [leaf, width]
+            } else {
+                [width, leaf]
+            };
+            let toward = match side {
+                Side::West => [-leaf / 2, 0],
+                Side::East => [leaf / 2, 0],
+                Side::South => [0, -leaf / 2],
+                Side::North => [0, leaf / 2],
+            };
+            out.push(around([middle[0] + toward[0], middle[1] + toward[1]], size));
+        }
+        out
     }
 
     /// The space the labels of the rooms take on the plan.

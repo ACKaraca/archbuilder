@@ -139,13 +139,16 @@ fn create_circuit(ctx: &mut Context<'_>, p: CreateCircuit) -> Result<CircuitResu
         .panel
         .map(|id| id.0)
         .or_else(|| selected.iter().copied().find(|id| is_panel(id)))
-        .ok_or_else(invalid)?;
+        .ok_or_else(|| Error::new(crate::error::codes::NO_CIRCUIT_SELECTED))?;
     let loads: Vec<ObjectId> = p
         .objects
         .map_or(selected, |v| v.into_iter().map(|i| i.0).collect())
         .into_iter()
-        .filter(|id| *id != panel)
+        .filter(|id| *id != panel && component(snapshot, *id).is_ok())
         .collect();
+    if loads.is_empty() {
+        return Err(Error::new(crate::error::codes::NO_CIRCUIT_SELECTED));
+    }
     let used: Vec<u32> = circuit::all(snapshot)
         .iter()
         .filter(|o| o.panel == Some(panel))

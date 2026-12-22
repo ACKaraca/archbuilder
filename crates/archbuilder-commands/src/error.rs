@@ -441,6 +441,12 @@ pub mod codes {
         category: Category::InvalidInput,
         message_id: "ab-cmd-no-line",
     };
+    /// No panel and devices are named or selected to make a circuit of.
+    pub const NO_CIRCUIT_SELECTED: ErrorCode = ErrorCode {
+        code: "ab.cmd.no_circuit_selected",
+        category: Category::InvalidInput,
+        message_id: "ab-cmd-no-circuit-selected",
+    };
     /// No floor, roof or ceiling is named or selected to host a vertical opening.
     pub const NO_HOST_SELECTED: ErrorCode = ErrorCode {
         code: "ab.cmd.no_host_selected",
@@ -452,6 +458,18 @@ pub mod codes {
         code: "ab.cmd.view_controlled",
         category: Category::Conflict,
         message_id: "ab-cmd-view-controlled",
+    };
+    /// Two points of a detail item in a row are the same.
+    pub const DETAIL_POINTS_COINCIDE: ErrorCode = ErrorCode {
+        code: "ab.cmd.detail_points_coincide",
+        category: Category::InvalidInput,
+        message_id: "ab-error-detail-points-coincide",
+    };
+    /// The outline of a region crosses itself.
+    pub const DETAIL_SELF_CROSSING: ErrorCode = ErrorCode {
+        code: "ab.cmd.detail_self_crossing",
+        category: Category::InvalidInput,
+        message_id: "ab-error-detail-self-crossing",
     };
     /// An issued revision is locked.
     pub const REVISION_ISSUED: ErrorCode = ErrorCode {

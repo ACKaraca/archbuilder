@@ -31,12 +31,27 @@ use arc_draft::dimension::{self, Definition, Sizes, ToleranceText};
 use arc_draft::leader::leader_geometry;
 use arc_geom::{Curve2, Polyline2, PolylineVertex};
 
+use crate::element_type::{self, TypeKind};
 use crate::insert::Insert;
 use crate::types::{
     self, ANNOTATION, DOOR, ELEMENTS, GRID, PLAN_VIEW, WALL, WINDOW, annotation as f,
 };
 use crate::wall::Wall;
 use crate::{datum, spatial};
+
+/// The most rows of one legend.
+const MAX_LEGEND_ROWS: usize = 200;
+
+/// The element types a legend's category name stands for.
+#[must_use]
+pub fn legend_category(name: &str) -> Option<TypeKind> {
+    Some(match name {
+        "walls" => TypeKind::Wall,
+        "doors" => TypeKind::Door,
+        "windows" => TypeKind::Window,
+        _ => return None,
+    })
+}
 
 /// The most anchors of one annotation (the points of a dimension chain).
 pub const MAX_ANCHORS: usize = 64;
@@ -93,6 +108,8 @@ coded! {
         BreakLine = 7, "break_line";
         /// A cloud around what a revision changed (its text names the revision).
         RevisionCloud = 8, "revision_cloud";
+        /// A table of the types of a category in use (its text): a sample and the name of each.
+        Legend = 9, "legend";
     }
 }
 
@@ -983,6 +1000,88 @@ impl Pen<'_> {
         }
     }
 
+    /// A row for each type of the category that the model uses, below and right of the anchor:
+    /// a swatch with the layers of the type, its name and its thickness.
+    fn legend(&mut self, id: ObjectId, a: &Annotation) {
+        let Some(kind) = a.text.as_deref().and_then(legend_category) else {
+            return;
+        };
+        let Some(at) = a.anchors.first().map(|n| point(n.at)) else {
+            return;
+        };
+        let used: std::collections::BTreeMap<ObjectId, _> =
+            spatial::objects(self.snapshot, kind.instance_key())
+                .iter()
+                .filter_map(|o| element_type::type_of(self.snapshot, kind, &o.values))
+                .map(|t| (t.id, t))
+                .collect();
+        let mut rows: Vec<(String, _)> = used
+            .into_values()
+            .map(|t| {
+                let name = crate::types::text(&t.values, 0).unwrap_or_default();
+                (name.to_owned(), t)
+            })
+            .collect();
+        rows.sort_by(|a, b| a.0.cmp(&b.0));
+        rows.truncate(MAX_LEGEND_ROWS);
+        let h = self.height;
+        let (row, swatch) = (h * 3.0, h * 6.0);
+        let mut drawn = Drawn::default();
+        let mut line = |points: &[[f64; 2]]| {
+            let points: Vec<Point2> = points.iter().map(|p| point(*p)).collect();
+            let _ = drawn.polyline(Part::Frame, &points);
+        };
+        let mut widest = 0_usize;
+        for (k, (name, t)) in (0_u32..).zip(&rows) {
+            let top = at.y - row * f64::from(k);
+            let (low, high) = (top - row * 0.8, top - row * 0.2);
+            let (left, right) = (at.x, at.x + swatch);
+            line(&[
+                [left, low],
+                [right, low],
+                [right, high],
+                [left, high],
+                [left, low],
+            ]);
+            let mut label = name.clone();
+            if let Some(layers) = element_type::Layers::from_values(&t.values)
+                && layers.total() > 0.0
+            {
+                let mut depth = 0.0;
+                for layer in layers.layers.iter().take(layers.layers.len() - 1) {
+                    depth += layer.thickness;
+                    let y = high - (high - low) * depth / layers.total();
+                    line(&[[left, y], [right, y]]);
+                }
+                label = format!("{name}  ({:.0} mm)", layers.total() * 1000.0);
+            }
+            widest = widest.max(label.chars().count());
+            self.out.texts.push(Text {
+                annotation: id,
+                text: label,
+                at: [right + h, (low + high) / 2.0 + h / 2.0],
+                align: Align::TopLeft,
+                rotation: 0.0,
+                height: h,
+                overridden: false,
+                orphaned: false,
+            });
+        }
+        // The frame also gives a sheet the extent of the texts.
+        #[allow(clippy::cast_precision_loss, reason = "a short name's length")]
+        let width = swatch + h * 2.0 + h * 0.6 * widest as f64;
+        let height = row * f64::from(u32::try_from(rows.len().max(1)).unwrap_or(1));
+        let (left, right) = (at.x - h, at.x + width);
+        line(&[
+            [left, at.y],
+            [right, at.y],
+            [right, at.y - height],
+            [left, at.y - height],
+            [left, at.y],
+        ]);
+        self.add(id, drawn, false);
+    }
+
     /// A rectangle of `width` by `height` about `center`, turned by `rotation`.
     fn frame(
         &mut self,
@@ -1030,6 +1129,8 @@ impl Pen<'_> {
         let line_position = first + perp(u) * a.offset;
         let replacement = a.text.as_deref().filter(|_| points.len() == 2);
         let units = spatial::unit_settings(self.snapshot);
+        // How far the last text was raised that did not fit between its lines.
+        let mut raised = 0.0;
         for pair in points.windows(2) {
             let definition = Definition {
                 kind: dimension::Kind::Linear,
@@ -1061,10 +1162,19 @@ impl Pen<'_> {
             if let Some(mut p) = placement {
                 // A text that fits between its lines stays between them, also where the arrows do
                 // not fit beside it: in a chain it would else stand on its neighbour.
-                if width <= measured {
+                // One that does not fit in a chain stands above the others, and the next above it.
+                let fits = width <= measured;
+                if fits || points.len() > 2 {
                     let middle = pair[0] + (pair[1] - pair[0]) * 0.5;
                     p.center = p.center + u * u.dot(&(middle - p.center));
                 }
+                raised = match fits {
+                    false if points.len() > 2 && raised <= self.height * 1.3 => {
+                        raised + self.height * 1.3
+                    }
+                    _ => 0.0,
+                };
+                p.center += perp(direction(p.rotation)) * raised;
                 let overridden = replacement.is_some();
                 if overridden {
                     self.frame(id, p.center, p.rotation, (width, self.height), orphaned);
@@ -1186,7 +1296,10 @@ fn callout_names(snapshot: &Snapshot, view: ObjectId) -> Vec<Text> {
             let crop = crate::crop::of(&v.values)?;
             Some(Text {
                 annotation: v.id,
-                text: crate::types::text(&v.values, crate::types::plan_view::NAME)?.to_owned(),
+                // On a sheet the callout is named by its short `detail/sheet` reference.
+                text: crate::sheet::reference_label(snapshot, v.id).or_else(|| {
+                    crate::types::text(&v.values, crate::types::plan_view::NAME).map(str::to_owned)
+                })?,
                 at: [crop.min[0], crop.max[1] + height * 1.5],
                 align: Align::TopLeft,
                 rotation: 0.0,
@@ -1256,6 +1369,7 @@ fn draw(snapshot: &Snapshot, view: ObjectId, separator: char, entries: &[Entry])
             Kind::Dimension => pen.dimension(entry.id, a, orphaned),
             Kind::Text => pen.note(entry.id, a, orphaned),
             Kind::RevisionCloud => pen.cloud(entry.id, a),
+            Kind::Legend => pen.legend(entry.id, a),
             Kind::Line | Kind::Region | Kind::Mask | Kind::Insulation | Kind::BreakLine => {
                 pen.detail(entry.id, a);
             }

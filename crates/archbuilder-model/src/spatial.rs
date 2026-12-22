@@ -2,12 +2,14 @@
 //! the storeys of a building with their levels.
 
 use std::cmp::Ordering;
+use std::collections::HashMap;
 use std::sync::Arc;
 
 use arc_base::ObjectId;
 use arc_doc::{Object, Snapshot, Value};
 
-use crate::types::{self, BUILDING, GROUP, LEVEL, PROJECT, SITE, STOREY, WALL};
+use crate::made::{Listed, Made, once};
+use crate::types::{self, BUILDING, GROUP, LEVEL, OPTION, PROJECT, SITE, STOREY, WALL};
 use crate::units::LengthUnit;
 
 /// A storey with its level, when the reference resolves.
@@ -48,20 +50,58 @@ pub fn get(snapshot: &Snapshot, id: ObjectId) -> Option<Arc<Object>> {
 /// excepted: those are read with [`objects_raw`] by the group code only.
 #[must_use]
 pub fn objects(snapshot: &Snapshot, key: &str) -> Vec<Arc<Object>> {
-    let mut found = objects_raw(snapshot, key);
-    if !objects_raw(snapshot, GROUP).is_empty() {
-        found.retain(|o| !in_definition(snapshot, o));
+    let listed = listed(snapshot, key);
+    let shown = listed.shown.get_or_init(|| {
+        any(snapshot, OPTION).then(|| {
+            let visible = crate::design_option::visible(snapshot);
+            let mut shown = outside(snapshot, &listed).to_vec();
+            shown.retain(|o| !crate::design_option::hidden(snapshot, o, &visible));
+            shown
+        })
+    });
+    match shown {
+        Some(shown) => shown.clone(),
+        None => outside(snapshot, &listed).to_vec(),
     }
-    if !objects_raw(snapshot, crate::types::OPTION).is_empty() {
-        let visible = crate::design_option::visible(snapshot);
-        found.retain(|o| !crate::design_option::hidden(snapshot, o, &visible));
-    }
-    found
+}
+
+/// The objects of type `key`, listed once for a snapshot: the checks of one commit ask for the
+/// same types many times.
+fn listed(snapshot: &Snapshot, key: &str) -> Arc<Listed> {
+    let made = Made::of(snapshot);
+    once(&made.lists, key.to_owned(), || {
+        Arc::new(Listed {
+            all: collect(snapshot, key),
+            ..Listed::default()
+        })
+    })
+}
+
+fn any(snapshot: &Snapshot, key: &str) -> bool {
+    snapshot
+        .iter_type(key)
+        .is_ok_and(|mut found| found.next().is_some())
+}
+
+/// Those of `listed` that are not members of a group definition.
+fn outside<'a>(snapshot: &Snapshot, listed: &'a Listed) -> &'a [Arc<Object>] {
+    let outside = listed.outside.get_or_init(|| {
+        any(snapshot, GROUP).then(|| {
+            let mut outside = listed.all.clone();
+            outside.retain(|o| !in_definition(snapshot, o));
+            outside
+        })
+    });
+    outside.as_ref().unwrap_or(&listed.all)
 }
 
 /// The objects of type `key` in identifier order, including the members of group definitions.
 #[must_use]
 pub fn objects_raw(snapshot: &Snapshot, key: &str) -> Vec<Arc<Object>> {
+    listed(snapshot, key).all.clone()
+}
+
+fn collect(snapshot: &Snapshot, key: &str) -> Vec<Arc<Object>> {
     let mut found: Vec<Arc<Object>> = snapshot
         .iter_type(key)
         .map(|it| it.map(|(_, o)| Arc::clone(o)).collect())
@@ -89,14 +129,21 @@ fn in_definition(snapshot: &Snapshot, object: &Object) -> bool {
 /// The objects of type `key` contained in `owner`, in identifier order.
 #[must_use]
 pub fn children(snapshot: &Snapshot, key: &str, owner: ObjectId) -> Vec<Arc<Object>> {
-    // The owner decides first: the group test walks owners and costs far more than the compare,
-    // so a document with many walls would pay it for every wall of every storey.
-    let mut found = objects_raw(snapshot, key);
-    found.retain(|o| o.header.owner == Some(owner));
-    if !objects_raw(snapshot, GROUP).is_empty() {
-        found.retain(|o| !in_definition(snapshot, o));
-    }
-    found
+    let listed = listed(snapshot, key);
+    let outside = outside(snapshot, &listed);
+    let owned = listed.owned.get_or_init(|| {
+        let mut owned: HashMap<ObjectId, Vec<usize>> = HashMap::new();
+        for (at, object) in outside.iter().enumerate() {
+            if let Some(owner) = object.header.owner {
+                owned.entry(owner).or_default().push(at);
+            }
+        }
+        owned
+    });
+    let places = owned.get(&owner).into_iter().flatten();
+    places
+        .filter_map(|at| outside.get(*at).map(Arc::clone))
+        .collect()
 }
 
 /// The project: the first by identifier when a damaged document holds several.

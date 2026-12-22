@@ -5,6 +5,7 @@
 //! proposal that a person reviews ([`review::Review`]); only Apply changes the document, as one
 //! undo step.
 
+mod form;
 mod review;
 mod settings;
 
@@ -30,7 +31,8 @@ use archbuilder_assist::agent::{
 use archbuilder_assist::provider::http::{Http, Timeouts};
 use archbuilder_assist::provider::{Client, Provider, ProviderConfig};
 
-use review::Review;
+use form::{Form, Options};
+use review::{Review, Verdict};
 pub use settings::register;
 
 /// A message of the application.
@@ -187,6 +189,8 @@ struct Talk {
     lines: Vec<(Who, String)>,
     job: Option<Job>,
     review: Option<Review>,
+    /// The layouts to choose from.
+    options: Option<Options>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -201,6 +205,7 @@ pub struct AssistPanel {
     page: Page,
     /// What to design; empty for the usual house.
     sentence: String,
+    form: Form,
     /// The request being written.
     question: String,
     only_selection: bool,
@@ -215,6 +220,7 @@ impl Default for AssistPanel {
         Self {
             page: Page::Design,
             sentence: String::new(),
+            form: Form::default(),
             question: String::new(),
             only_selection: false,
             talks: Vec::new(),
@@ -344,6 +350,27 @@ impl Talk {
         }
     }
 
+    /// Notes what became of the proposal.
+    fn settle(&mut self, verdict: &Verdict, cx: &PanelContext<'_>) {
+        let Some(review) = &self.review else { return };
+        let (line, note, entry) = verdict.tell(review, cx, cx.localize);
+        self.lines.push((Who::Note, line));
+        if let Some(note) = note {
+            self.conversation.note(note);
+        }
+        if let (Some(entry), Some((path, _)), false) =
+            (&entry, settings::log(cx.app), self.conversation.is_empty())
+            && entry.append(&path).is_err()
+        {
+            self.lines
+                .push((Who::Note, say(cx.localize, &LOG_FAILED, &[])));
+        }
+        if entry.is_some() {
+            self.review = None;
+            self.options = None;
+        }
+    }
+
     fn done(&mut self, done: Result<Outcome>, localize: &dyn Localize) {
         match done {
             Ok(outcome) => {
@@ -467,16 +494,28 @@ impl AssistPanel {
             if ui.add_enabled(!busy, button).clicked()
                 && let Ok(document) = cx.app.tab(tab).map(|t| t.document())
             {
-                let brief = brief_from_text(&self.sentence, cx.language);
+                let brief = self.form.over(brief_from_text(&self.sentence, cx.language));
                 let seed = self.seed(cx);
                 let brief = Brief {
                     seed: brief.seed.or(Some(seed % 1_000_000)),
+                    language: brief.language.clone().or(Some(cx.language.to_owned())),
                     ..brief
                 };
-                let job = design(document.snapshot(), brief, cx.language.to_owned(), seed);
+                let snapshot = document.snapshot();
+                let found = Options::of(brief);
                 let talk = self.talk(tab);
                 talk.review = None;
-                talk.job = Some(job);
+                match found {
+                    Ok(options) => {
+                        let brief = options.brief();
+                        talk.options = Some(options);
+                        talk.job = Some(design(snapshot, brief, cx.language.to_owned(), seed));
+                    }
+                    Err(error) => {
+                        talk.options = None;
+                        talk.lines.push((Who::Note, error_line(&error, localize)));
+                    }
+                }
             }
             if connected
                 && ui
@@ -494,6 +533,19 @@ impl AssistPanel {
                 self.ask(tab, cx, text);
             }
         });
+        // Below the buttons: the panel can be low, and one click without input is enough.
+        self.form.show(ui, localize);
+        let options = self.talk(tab).options.as_mut();
+        let other = options.and_then(|o| o.show(ui, localize, cx.colors, !busy));
+        if let Some(brief) = other
+            && let Ok(document) = cx.app.tab(tab).map(|t| t.document())
+        {
+            let seed = self.seed(cx);
+            let talk = self.talk(tab);
+            talk.review = None;
+            let language = cx.language.to_owned();
+            talk.job = Some(design(document.snapshot(), brief, language, seed));
+        }
     }
 
     fn chat_page(&mut self, ui: &mut Ui, cx: &mut PanelContext<'_>, tab: TabId) {
@@ -537,7 +589,6 @@ impl AssistPanel {
     /// What runs and the proposal.
     fn progress_and_result(&mut self, ui: &mut Ui, cx: &mut PanelContext<'_>, tab: TabId) {
         let localize = cx.localize;
-        let texts_kept = settings::log(cx.app);
         let talk = self.talk(tab);
         if let Some(job) = &talk.job {
             ui.horizontal_wrapped(|ui| {
@@ -567,21 +618,7 @@ impl AssistPanel {
         }
         if let Some(review) = &mut talk.review {
             if let Some(decision) = review.show(ui, cx, tab) {
-                let (line, note, entry) = decision.tell(review, cx, localize);
-                talk.lines.push((Who::Note, line));
-                if let Some(note) = note {
-                    talk.conversation.note(note);
-                }
-                if let (Some(entry), Some((path, _)), false) =
-                    (&entry, &texts_kept, talk.conversation.is_empty())
-                    && entry.append(path).is_err()
-                {
-                    talk.lines
-                        .push((Who::Note, say(localize, &LOG_FAILED, &[])));
-                }
-                if entry.is_some() {
-                    talk.review = None;
-                }
+                talk.settle(&decision, cx);
             }
             ui.separator();
         }
@@ -614,8 +651,12 @@ impl Panel for AssistPanel {
     fn show(&mut self, ui: &mut Ui, cx: &mut PanelContext<'_>) {
         let localize = cx.localize;
         self.talks.retain(|(tab, _)| cx.app.tab(*tab).is_ok());
-        for (_, talk) in &mut self.talks {
+        for (tab, talk) in &mut self.talks {
             talk.listen(localize);
+            let review = talk.review.as_mut();
+            if let Some(verdict) = review.and_then(|r| r.advance(ui, cx, *tab)) {
+                talk.settle(&verdict, cx);
+            }
         }
         ui.horizontal_wrapped(|ui| {
             for (page, name) in [

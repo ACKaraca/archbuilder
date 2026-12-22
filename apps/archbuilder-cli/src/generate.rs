@@ -3,10 +3,13 @@
 //! commands, in one undo step. The result is one JSON line: the completed brief, the figures, the
 //! findings, the steps and the files written.
 
+use std::cell::RefCell;
+use std::collections::BTreeMap;
 use std::ffi::OsString;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::time::Instant;
 
 use arc_base::{Error, Limits, Result};
 use arc_command::error::codes;
@@ -149,7 +152,22 @@ fn generate(args: &Args, product: &Product) -> Result<Value> {
         Some(path) => Rules::parse(&read(path)?)?,
         None => Rules::named(args.brief.rules.as_deref().unwrap_or("default"))?,
     };
-    let plan = archbuilder_assist::plan_with(&args.brief, &rules)?;
+    // The best of the options that were asked for.
+    let clock = Instant::now();
+    let mut options = if args.options > 1 {
+        archbuilder_assist::options(&args.brief, &rules, args.options)?
+    } else {
+        vec![archbuilder_assist::plan_with(&args.brief, &rules)?]
+    };
+    let figures: Vec<Value> = options
+        .iter()
+        .map(|p| {
+            let score = archbuilder_assist::check::score(p).total;
+            json!({ "seed": p.seed, "score": score, "metrics": p.metrics })
+        })
+        .collect();
+    let plan = options.swap_remove(0);
+    let planned = clock.elapsed().as_secs_f64();
     let mut report = json!({
         "brief": plan.brief,
         "rules": plan.rules,
@@ -157,6 +175,7 @@ fn generate(args: &Args, product: &Product) -> Result<Value> {
         "metrics": plan.metrics,
         "findings": plan.findings,
         "unverified_rules": rules.unverified(),
+        "options": figures,
     });
     if args.dry_run {
         if let Some(map) = report.as_object_mut() {
@@ -170,29 +189,43 @@ fn generate(args: &Args, product: &Product) -> Result<Value> {
     let built = build(args, product, &plan)?;
     if let (Some(report), Value::Object(built)) = (report.as_object_mut(), built) {
         report.extend(built);
+        if let Some(Value::Object(seconds)) = report.get_mut("seconds") {
+            seconds.insert("plan".into(), json!(planned));
+        }
     }
     Ok(report)
 }
 
 /// Builds the plan in the file, and the exports that were asked for.
 fn build(args: &Args, product: &Product, plan: &Plan) -> Result<Value> {
-    let created = !args.file.exists();
-    if !created && !args.force {
+    if args.file.exists() && !args.force {
         return Err(Error::new(codes::PATH_IO).with_detail("reason", "exists"));
     }
-    if created {
-        write_empty(&args.file, product)?;
-    }
-    let result = build_in(args, product, plan);
-    if created && result.is_err() {
-        let _ = std::fs::remove_file(&args.file);
-    }
+    let io = |e: std::io::Error| Error::new(codes::PATH_IO).with_source(e);
+    // The document is made beside its place and moved there when it is whole, so an older file
+    // stays as it is until then.
+    let folder = work_folder(&args.file)?;
+    let file = folder.join(args.file.file_name().ok_or_else(|| usage("path"))?);
+    let result = write_empty(&file, product)
+        .and_then(|()| build_in(args, &file, product, plan))
+        .and_then(|built| {
+            std::fs::rename(&file, &args.file).map_err(io)?;
+            Ok(built)
+        });
+    let _ = std::fs::remove_dir_all(&folder);
     result
 }
 
-fn build_in(args: &Args, product: &Product, plan: &Plan) -> Result<Value> {
+/// A new folder of this run beside `file`.
+fn work_folder(file: &Path) -> Result<PathBuf> {
+    let path = folder(file)?.join(format!(".generate-{}", std::process::id()));
+    std::fs::create_dir(&path).map_err(|e| Error::new(codes::PATH_IO).with_source(e))?;
+    Ok(path)
+}
+
+fn build_in(args: &Args, file: &Path, product: &Product, plan: &Plan) -> Result<Value> {
     let limits = Limits::DEFAULT;
-    let mut package = Package::open(&args.file, Mode::Edit(&product.owner), &limits)?;
+    let mut package = Package::open(file, Mode::Edit(&product.owner), &limits)?;
     let document = package.open_document(
         Arc::clone(&product.types),
         Arc::clone(&product.evaluators),
@@ -210,20 +243,42 @@ fn build_in(args: &Args, product: &Product, plan: &Plan) -> Result<Value> {
         bound: target.bound(),
         ..RunOptions::new(plan.seed, "generate")
     };
+    // The time each command takes in all, for the report.
+    let clock = Instant::now();
+    let spent = RefCell::new((clock, BTreeMap::<&str, f64>::new()));
+    let watch = |done: usize, _: usize| {
+        let (last, spent) = &mut *spent.borrow_mut();
+        let command = steps.get(done.saturating_sub(1)).map_or("", |s| &s.command);
+        *spent.entry(command).or_default() += last.elapsed().as_secs_f64();
+        *last = Instant::now();
+    };
+    let options = RunOptions {
+        progress: Some(&watch),
+        ..options
+    };
     let done = run_steps(&product.registry, &document, &session, &steps, &options)?;
+    let mut seconds = json!({
+        "build": clock.elapsed().as_secs_f64(),
+        "commands": spent.borrow().1,
+    });
     let mut files = json!({ "file": args.file.display().to_string() });
     for (key, path, command) in [
         ("pdf", &args.pdf, "archbuilder.file.publish_pdf"),
         ("ifc", &args.ifc, "archbuilder.file.export_ifc"),
     ] {
         let Some(path) = path else { continue };
+        let clock = Instant::now();
         let result = export(product, &document, &session, command, path)?;
         if let Some(map) = files.as_object_mut() {
             map.insert(key.to_owned(), result);
         }
+        if let Some(map) = seconds.as_object_mut() {
+            map.insert(key.to_owned(), json!(clock.elapsed().as_secs_f64()));
+        }
     }
     package.save_document(&document, &[], None, &mut |_| Ok(()))?;
     if let Some(map) = files.as_object_mut() {
+        map.insert("seconds".into(), seconds);
         map.insert("steps".into(), json!(done.steps));
         map.insert("skipped".into(), json!(done.skipped));
     }
