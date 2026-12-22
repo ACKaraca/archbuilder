@@ -37,6 +37,7 @@ pub mod ceiling;
 pub mod circuit;
 pub mod circulation;
 pub mod clip;
+pub mod color_scheme;
 pub mod connection;
 pub mod coordinates;
 pub mod crop;
@@ -214,6 +215,7 @@ pub fn registry() -> Result<Registry> {
     mass::register(&mut registry)?;
     spaces::register(&mut registry)?;
     sun::register(&mut registry)?;
+    color_scheme::register(&mut registry)?;
     stair::register(&mut registry)?;
     run::register(&mut registry)?;
     circuit::register(&mut registry)?;

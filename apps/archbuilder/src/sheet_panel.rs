@@ -67,6 +67,30 @@ const SHEET_REMOVE_ITEM: Message = Message {
 const SHEET_EMPTY: Message = Message {
     message_id: "ab-sheet-empty",
 };
+const SHEET_NEW_MANY: Message = Message {
+    message_id: "ab-sheet-new-many",
+};
+const SHEET_SETS: Message = Message {
+    message_id: "ab-sheet-sets",
+};
+const SHEET_SET_NEW: Message = Message {
+    message_id: "ab-sheet-set-new",
+};
+const SHEET_SET_NAME: Message = Message {
+    message_id: "ab-sheet-set-name",
+};
+const SHEET_SET_PUBLISH: Message = Message {
+    message_id: "ab-sheet-set-publish",
+};
+const SHEET_SET_DELETE: Message = Message {
+    message_id: "ab-sheet-set-delete",
+};
+const SHEET_ALIGN: Message = Message {
+    message_id: "ab-sheet-align",
+};
+const SHEET_ALIGN_NONE: Message = Message {
+    message_id: "ab-sheet-align-none",
+};
 
 fn say(localize: &dyn Localize, message: &Message) -> String {
     localize
@@ -133,9 +157,8 @@ pub struct SheetsBranch {
     drag: Option<Drag>,
 }
 
-/// The number the next new sheet takes: `A-101`, `A-102`, the first not in use.
-#[must_use]
-pub fn next_number(snapshot: &Snapshot) -> String {
+/// The numbers the next `count` new sheets take: `A-101`, `A-102`, those not in use.
+fn next_numbers(snapshot: &Snapshot, count: usize) -> Vec<String> {
     let taken = |n: &str| {
         sheet::sheets(snapshot).iter().any(|s| {
             archbuilder_model::names::same(
@@ -146,8 +169,97 @@ pub fn next_number(snapshot: &Snapshot) -> String {
     };
     (101..)
         .map(|n| format!("A-{n}"))
-        .find(|n| !taken(n))
-        .unwrap_or_default()
+        .filter(|n| !taken(n))
+        .take(count)
+        .collect()
+}
+
+/// The number the next new sheet takes.
+#[must_use]
+pub fn next_number(snapshot: &Snapshot) -> String {
+    next_numbers(snapshot, 1).pop().unwrap_or_default()
+}
+
+/// The command that makes `count` sheets with the next free numbers.
+#[must_use]
+pub fn new_sheets(snapshot: &Snapshot, count: usize) -> Intent {
+    let rows: Vec<serde_json::Value> = next_numbers(snapshot, count)
+        .into_iter()
+        .map(|number| serde_json::json!({ "number": number }))
+        .collect();
+    Intent::new(commands::SHEET_CREATE_MANY).with("sheets", rows)
+}
+
+/// The names of the sheet sets of the project, in name order.
+#[must_use]
+pub fn set_names(snapshot: &Snapshot) -> Vec<String> {
+    let mut names: Vec<String> =
+        archbuilder_model::spatial::objects(snapshot, archbuilder_model::types::SHEET_SET)
+            .iter()
+            .filter_map(|o| archbuilder_model::types::text(&o.values, 0).map(str::to_owned))
+            .collect();
+    names.sort();
+    names
+}
+
+/// The command that puts `sheet` into the set `name` (made when there is none), or takes it out
+/// when it is in it; a set that would be left empty is deleted.
+#[must_use]
+pub fn toggle_in_set(snapshot: &Snapshot, name: &str, sheet: ObjectId) -> Intent {
+    let mut members = sheet::set_of(snapshot, name).map_or_else(Vec::new, |(_, m)| m);
+    if members.contains(&sheet) {
+        members.retain(|m| *m != sheet);
+    } else {
+        members.push(sheet);
+    }
+    if members.is_empty() {
+        return Intent::new(commands::SHEET_SET_DELETE).with("name", name);
+    }
+    Intent::new(commands::SHEET_SET_SAVE)
+        .with("name", name)
+        .with(
+            "sheets",
+            members.iter().map(ToString::to_string).collect::<Vec<_>>(),
+        )
+}
+
+/// The other plan viewports on any sheet that `viewport` can be aligned with (those of its scale),
+/// each with its sheet number, detail number and title; none when it shows no plan view.
+#[must_use]
+pub fn aligns_with(snapshot: &Snapshot, viewport: ObjectId) -> Vec<(ObjectId, String)> {
+    let scale = |view: ObjectId| {
+        let object = archbuilder_model::spatial::get(snapshot, view)?;
+        (archbuilder_model::spatial::type_of(snapshot, view).as_deref()
+            == Some(archbuilder_model::types::PLAN_VIEW))
+        .then(|| archbuilder_model::view::settings_of(snapshot, &object).map(|s| s.scale))
+        .flatten()
+    };
+    let all: Vec<(String, sheet::Placed)> = sheet::sheets(snapshot)
+        .iter()
+        .flat_map(|s| {
+            let number = archbuilder_model::types::text(&s.values, 0)
+                .unwrap_or_default()
+                .to_owned();
+            sheet::viewports(snapshot, s.id)
+                .into_iter()
+                .map(move |p| (number.clone(), p))
+        })
+        .collect();
+    let Some(own) = all
+        .iter()
+        .find(|(_, p)| p.object.id == viewport)
+        .and_then(|(_, p)| scale(p.viewport.view))
+    else {
+        return Vec::new();
+    };
+    all.iter()
+        .filter(|(_, p)| p.object.id != viewport)
+        .filter(|(_, p)| scale(p.viewport.view).is_some_and(|s| (s - own).abs() < 1.0e-9))
+        .map(|(number, p)| {
+            let title = viewport_title(snapshot, p);
+            (p.object.id, format!("{number} / {}  {title}", p.detail))
+        })
+        .collect()
 }
 
 /// The title of a viewport row: its own title, else the name of its view.
@@ -197,6 +309,14 @@ impl SheetsBranch {
                         Intent::new(commands::SHEET_CREATE).with("number", next_number(snapshot)),
                     ));
                 }
+                ui.menu_button(say(cx.localize, &SHEET_NEW_MANY), |ui| {
+                    for count in [2, 5, 10] {
+                        if ui.button(count.to_string()).clicked() {
+                            cx.actions.push(Action::Intent(new_sheets(snapshot, count)));
+                            ui.close();
+                        }
+                    }
+                });
                 if sheets.is_empty() {
                     ui.weak(say(cx.localize, &SHEET_EMPTY));
                 }
@@ -294,6 +414,30 @@ impl SheetsBranch {
                             ));
                             ui.close();
                         }
+                        ui.menu_button(say(cx.localize, &SHEET_SETS), |ui| {
+                            let names = set_names(snapshot);
+                            for name in &names {
+                                let inside = sheet::set_of(snapshot, name)
+                                    .is_some_and(|(_, m)| m.contains(&object.id));
+                                if ui.selectable_label(inside, name).clicked() {
+                                    cx.actions.push(Action::Intent(toggle_in_set(
+                                        snapshot, name, object.id,
+                                    )));
+                                    ui.close();
+                                }
+                            }
+                            if ui.button(say(cx.localize, &SHEET_SET_NEW)).clicked() {
+                                let word = say(cx.localize, &SHEET_SET_NAME);
+                                let name = (1..)
+                                    .map(|n| format!("{word} {n}"))
+                                    .find(|n| sheet::set_of(snapshot, n).is_none())
+                                    .unwrap_or_default();
+                                cx.actions.push(Action::Intent(toggle_in_set(
+                                    snapshot, &name, object.id,
+                                )));
+                                ui.close();
+                            }
+                        });
                         if ui.button(say(cx.localize, &SHEET_DELETE)).clicked() {
                             cx.actions.push(Action::Intent(
                                 Intent::new(commands::SHEET_DELETE)
@@ -306,6 +450,22 @@ impl SheetsBranch {
                         let title = viewport_title(snapshot, &placed);
                         let row = ui.label(format!("    {}  {title}", placed.detail));
                         row.context_menu(|ui| {
+                            ui.menu_button(say(cx.localize, &SHEET_ALIGN), |ui| {
+                                let others = aligns_with(snapshot, placed.object.id);
+                                if others.is_empty() {
+                                    ui.weak(say(cx.localize, &SHEET_ALIGN_NONE));
+                                }
+                                for (with, label) in others {
+                                    if ui.button(label).clicked() {
+                                        cx.actions.push(Action::Intent(
+                                            Intent::new(commands::SHEET_ALIGN_VIEW)
+                                                .with("viewport", placed.object.id.to_string())
+                                                .with("with", with.to_string()),
+                                        ));
+                                        ui.close();
+                                    }
+                                }
+                            });
                             if ui.button(say(cx.localize, &SHEET_REMOVE_VIEW)).clicked() {
                                 cx.actions.push(Action::Intent(
                                     Intent::new(commands::SHEET_REMOVE_VIEW)
@@ -339,6 +499,28 @@ impl SheetsBranch {
                             }
                         });
                     }
+                }
+                for name in set_names(snapshot) {
+                    let count = sheet::set_of(snapshot, &name).map_or(0, |(_, m)| m.len());
+                    let row = ui.label(format!(
+                        "{}: {name} ({count})",
+                        say(cx.localize, &SHEET_SETS)
+                    ));
+                    row.context_menu(|ui| {
+                        if ui.button(say(cx.localize, &SHEET_SET_PUBLISH)).clicked() {
+                            cx.actions.push(Action::Intent(
+                                Intent::new(archbuilder_io::publish::PUBLISH_PDF)
+                                    .with("set", name.clone()),
+                            ));
+                            ui.close();
+                        }
+                        if ui.button(say(cx.localize, &SHEET_SET_DELETE)).clicked() {
+                            cx.actions.push(Action::Intent(
+                                Intent::new(commands::SHEET_SET_DELETE).with("name", name.clone()),
+                            ));
+                            ui.close();
+                        }
+                    });
                 }
             });
         self.window(ui, snapshot, cx);
