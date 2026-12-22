@@ -73,6 +73,50 @@ struct Shown {
     sheet: ObjectId,
     revision: u64,
     data: Option<archbuilder_io::publish::Preview>,
+    zoom: Zoom,
+}
+
+impl Shown {
+    fn new(sheet: ObjectId) -> Self {
+        Self {
+            sheet,
+            revision: 0,
+            data: None,
+            zoom: Zoom::default(),
+        }
+    }
+}
+
+/// The most the sheet window magnifies the fitted page.
+const MAX_ZOOM: f32 = 20.0;
+
+/// How the page stands in the sheet window: magnified `factor` times from the fitted size and
+/// moved by `pan` from the upper left corner.
+#[derive(Debug, Clone, Copy)]
+struct Zoom {
+    factor: f32,
+    pan: Vec2,
+}
+
+impl Default for Zoom {
+    fn default() -> Self {
+        Self {
+            factor: 1.0,
+            pan: Vec2::ZERO,
+        }
+    }
+}
+
+impl Zoom {
+    /// Magnifies by `by`, keeping what lies at `at` (from the window's upper left corner) there.
+    fn by(&mut self, by: f32, at: Vec2) {
+        let factor = (self.factor * by).clamp(1.0, MAX_ZOOM);
+        self.pan = at - (at - self.pan) * (factor / self.factor);
+        self.factor = factor;
+        if factor <= 1.0 {
+            self.pan = Vec2::ZERO;
+        }
+    }
 }
 
 /// The state of the branch: the sheet whose window is open.
@@ -159,19 +203,11 @@ impl SheetsBranch {
                         paper.label(),
                     );
                     if r.double_clicked() {
-                        self.shown = Some(Shown {
-                            sheet: object.id,
-                            revision: 0,
-                            data: None,
-                        });
+                        self.shown = Some(Shown::new(object.id));
                     }
                     r.context_menu(|ui| {
                         if ui.button(say(cx.localize, &SHEET_SHOW)).clicked() {
-                            self.shown = Some(Shown {
-                                sheet: object.id,
-                                revision: 0,
-                                data: None,
-                            });
+                            self.shown = Some(Shown::new(object.id));
                             ui.close();
                         }
                         if ui.button(say(cx.localize, &SHEET_PUBLISH)).clicked() {
@@ -316,8 +352,9 @@ impl SheetsBranch {
             .map(|v| v.selection().to_vec())
             .unwrap_or_default();
         let mut open = true;
-        // The page is drawn as large as the window leaves room for, whole, so dragging a corner
-        // zooms it.
+        // The page opens as large as the window leaves room for, whole; the wheel magnifies it,
+        // a drag beside the viewports and items moves it and a double click fits it again.
+        let zoom = &mut open_sheet.zoom;
         #[expect(clippy::cast_possible_truncation, reason = "paper millimeters")]
         let page = Vec2::new(data.width.max(1.0) as f32, data.height.max(1.0) as f32);
         egui::Window::new(title)
@@ -333,23 +370,31 @@ impl SheetsBranch {
             .default_pos(ui.max_rect().right_top() + Vec2::splat(12.0))
             .show(ui.ctx(), |ui| {
                 let room = ui.available_size();
-                let k = f64::from((room.x / page.x).min(room.y / page.y).max(0.01));
-                #[expect(clippy::cast_possible_truncation, reason = "screen points")]
-                let size = Vec2::new((data.width * k) as f32, (data.height * k) as f32);
-                let (rect, response) = ui.allocate_exact_size(size, Sense::click_and_drag());
+                let fit = (room.x / page.x).min(room.y / page.y).max(0.01);
+                let (rect, response) = ui.allocate_exact_size(room, Sense::click_and_drag());
+                if let Some(at) = response.hover_pos() {
+                    let by = ui.input(|i| (i.smooth_scroll_delta.y * 0.004).exp() * i.zoom_delta());
+                    zoom.by(by, at - rect.min);
+                }
+                if response.double_clicked() {
+                    *zoom = Zoom::default();
+                }
+                let k = f64::from(fit * zoom.factor);
+                let sheet =
+                    egui::Rect::from_min_size(rect.min + zoom.pan, page * fit * zoom.factor);
                 let painter = ui.painter_at(rect);
-                painter.rect_filled(rect, 0.0, Color32::WHITE);
+                painter.rect_filled(sheet, 0.0, Color32::WHITE);
                 #[expect(clippy::cast_possible_truncation, reason = "screen points")]
                 let point = |p: &[f64; 2]| {
                     Pos2::new(
-                        rect.left() + (p[0] * k) as f32,
-                        rect.bottom() - (p[1] * k) as f32,
+                        sheet.left() + (p[0] * k) as f32,
+                        sheet.bottom() - (p[1] * k) as f32,
                     )
                 };
                 let millimeters = |p: Pos2| {
                     [
-                        f64::from(p.x - rect.left()) / k,
-                        f64::from(rect.bottom() - p.y) / k,
+                        f64::from(p.x - sheet.left()) / k,
+                        f64::from(sheet.bottom() - p.y) / k,
                     ]
                 };
                 for (loops, gray) in &data.fills {
@@ -374,9 +419,10 @@ impl SheetsBranch {
                 for t in &data.texts {
                     #[expect(clippy::cast_possible_truncation, reason = "screen points")]
                     let em = (t.height_mm * k) as f32;
-                    // Text under about 3 px cannot be read; the file has it.
-                    if em >= 3.0 {
-                        text(&painter, t, point(&t.at), em);
+                    // Text under about 2 px is a smear; zooming in shows it.
+                    if em >= 2.0 {
+                        // Half point steps, so zooming does not fill the glyph atlas.
+                        text(&painter, t, point(&t.at), (em * 2.0).round() / 2.0);
                     }
                 }
                 let outline = |r: [f64; 4], color: Color32, width: f32| {
@@ -404,6 +450,10 @@ impl SheetsBranch {
                     *drag = grab
                         .and_then(|g| hit(&data.handles, g, tolerance).map(|i| (i, g)))
                         .and_then(|(i, g)| data.handles.get(i).map(|h| Drag::begin(h, g, page)));
+                }
+                // A drag that took no viewport or item moves the page.
+                if response.dragged() && drag.is_none() && zoom.factor > 1.0 {
+                    zoom.pan += response.drag_delta();
                 }
                 if let Some((d, at)) = drag.as_ref().zip(pointer) {
                     outline(d.outline(at), blue, 2.0);
@@ -549,7 +599,22 @@ fn text(painter: &egui::Painter, t: &archbuilder_io::publish::PreviewText, at: P
 
 #[cfg(test)]
 mod tests {
-    use super::ear_clip;
+    use arc_ui::egui::Vec2;
+
+    use super::{MAX_ZOOM, Zoom, ear_clip};
+
+    #[test]
+    fn zooming_keeps_the_point_under_the_pointer_and_stays_in_range() {
+        let mut zoom = Zoom::default();
+        let at = Vec2::new(200.0, 100.0);
+        zoom.by(4.0, at);
+        // The page point under the pointer is the same before and after.
+        assert!(((at - zoom.pan) / zoom.factor - at).length() < 1e-3);
+        zoom.by(1e6, at);
+        assert!((zoom.factor - MAX_ZOOM).abs() < 1e-3);
+        zoom.by(1e-6, at);
+        assert_eq!((zoom.factor, zoom.pan), (1.0, Vec2::ZERO));
+    }
 
     fn area(p: &[[f64; 2]], t: [usize; 3]) -> f64 {
         let (a, b, c) = (p[t[0]], p[t[1]], p[t[2]]);
