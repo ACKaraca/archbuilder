@@ -379,7 +379,34 @@ fn csv_export_returns_text_and_writes_a_file() {
         .unwrap();
     assert_eq!(
         out.value["csv"],
-        json!("mark,count\r\nDoor 1,1\r\nDoor 2,1\r\nDoor 3,1\r\ntotal,3\r\n")
+        json!("\u{feff}mark,count\r\nDoor 1,1\r\nDoor 2,1\r\nDoor 3,1\r\ntotal,3\r\n")
     );
     assert_eq!(out.value["rows"], json!(3));
+}
+
+#[test]
+fn csv_follows_the_project_units() {
+    let env = Env::new();
+    env.house();
+    env.run(
+        "archbuilder.project.set_units",
+        json!({"length_unit": "millimeter"}),
+    )
+    .unwrap();
+    env.run(
+        "archbuilder.schedule.create",
+        json!({"name": "Doors", "category": "doors", "fields": ["mark", "width"]}),
+    )
+    .unwrap();
+    let out = env
+        .run(
+            "archbuilder.schedule.export_csv",
+            json!({"schedule": "Doors"}),
+        )
+        .unwrap();
+    let csv = out.value["csv"].as_str().unwrap();
+    assert!(
+        csv.starts_with("\u{feff}mark,width (mm)\r\nDoor 1,900\r\n"),
+        "{csv:?}"
+    );
 }

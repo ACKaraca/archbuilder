@@ -319,3 +319,26 @@ fn degenerate_details_are_refused_and_a_closing_click_is_not_a_corner() {
     let closed = json!({"points": [[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 0.0]]});
     env.run("archbuilder.detail.region", closed).unwrap();
 }
+
+#[test]
+fn a_wall_legend_names_the_types_in_use() {
+    let env = Env::new();
+    wall(&env, [0.0, 0.0], [4.0, 0.0]);
+    let view = spatial::objects(&env.snapshot(), PLAN_VIEW)[0].id;
+    let made = env
+        .run(
+            "archbuilder.detail.wall_legend",
+            json!({"view": view.to_string(), "points": [[0.0, -2.0]]}),
+        )
+        .unwrap();
+    let legend = id_of(&made.value, "annotation");
+    let drawn = annotation::drawing(&env.snapshot(), view, '.');
+    let rows: Vec<_> = drawn
+        .texts
+        .iter()
+        .filter(|t| t.annotation == legend)
+        .collect();
+    assert_eq!(rows.len(), 1, "one type is used");
+    assert!(rows[0].text.ends_with(" mm)"), "{}", rows[0].text);
+    assert!(drawn.strokes.iter().any(|s| s.annotation == legend));
+}

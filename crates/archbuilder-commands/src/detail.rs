@@ -28,6 +28,13 @@ pub const DETAIL_INSULATION: &str = "archbuilder.detail.insulation";
 /// The identifier of the break-line command.
 pub const DETAIL_BREAK: &str = "archbuilder.detail.break_line";
 
+/// The identifiers of the legend commands, with the category each lists.
+pub const LEGENDS: [(&str, &str); 3] = [
+    ("archbuilder.detail.wall_legend", "walls"),
+    ("archbuilder.detail.door_legend", "doors"),
+    ("archbuilder.detail.window_legend", "windows"),
+];
+
 /// The fill patterns of a region.
 pub const PATTERNS: [&str; 4] = ["solid", "diagonal", "cross", "none"];
 /// The width of insulation when none is given, in meters.
@@ -129,6 +136,47 @@ fn detail(ctx: &mut Context<'_>, kind: Kind, mut p: MakeDetail) -> Result<Detail
     })
 }
 
+/// Parameters of the legend commands.
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct MakeLegend {
+    /// The view; else the open one.
+    #[serde(default)]
+    pub view: Option<IdParam>,
+    /// The upper left corner of the legend: one point.
+    #[schemars(length(min = 1, max = 1))]
+    pub points: Vec<[f64; 2]>,
+}
+
+fn legend(ctx: &mut Context<'_>, category: &str, p: MakeLegend) -> Result<DetailMade> {
+    let at = p
+        .points
+        .first()
+        .copied()
+        .filter(|at| {
+            p.points.len() == 1
+                && at
+                    .iter()
+                    .all(|v| v.is_finite() && v.abs() <= model::COORDINATE_RANGE.1)
+        })
+        .ok_or_else(|| Error::new(arc_command::error::codes::PARAMS_INVALID))?;
+    let view = view_of(ctx, p.view)?;
+    let a = Annotation {
+        kind: Kind::Legend,
+        anchors: vec![Anchor::free(at)],
+        style: Style::Aligned,
+        rotation: 0.0,
+        offset: 0.0,
+        text: Some(category.to_owned()),
+        wrap: None,
+        position: None,
+        leader: false,
+    };
+    Ok(DetailMade {
+        annotation: IdParam(make(ctx, view, &a)?),
+    })
+}
+
 struct Msg {
     message_id: &'static str,
 }
@@ -197,6 +245,52 @@ impl PromptMachine for PathPrompt {
 /// # Errors
 /// `cmd.duplicate` when an identifier is already registered.
 pub fn register(registry: &mut Registry) -> Result<()> {
+    let legends = [
+        (
+            LEGENDS[0],
+            (
+                Msg {
+                    message_id: "ab-cmd-detail-wall-legend-label",
+                },
+                Msg {
+                    message_id: "ab-cmd-detail-wall-legend-description",
+                },
+            ),
+        ),
+        (
+            LEGENDS[1],
+            (
+                Msg {
+                    message_id: "ab-cmd-detail-door-legend-label",
+                },
+                Msg {
+                    message_id: "ab-cmd-detail-door-legend-description",
+                },
+            ),
+        ),
+        (
+            LEGENDS[2],
+            (
+                Msg {
+                    message_id: "ab-cmd-detail-window-legend-label",
+                },
+                Msg {
+                    message_id: "ab-cmd-detail-window-legend-description",
+                },
+            ),
+        ),
+    ];
+    for ((id, category), (label, description)) in legends {
+        registry.register(
+            CommandSpec::new(
+                id,
+                label.message_id,
+                description.message_id,
+                move |ctx: &mut Context<'_>, p: MakeLegend| legend(ctx, category, p),
+            )
+            .with_prompt(Arc::new(PathPrompt { least: 1, most: 1 })),
+        )?;
+    }
     let commands = [
         (
             DETAIL_LINE,

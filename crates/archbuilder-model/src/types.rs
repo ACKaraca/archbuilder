@@ -72,6 +72,8 @@ pub const VIEW_TEMPLATE: &str = "archbuilder.view_template";
 pub const OBJECT_STYLE: &str = "archbuilder.object_style";
 /// A revision of the drawing set.
 pub const REVISION: &str = "archbuilder.revision";
+/// A named list of sheets published together: its name and members.
+pub const SHEET_SET: &str = "archbuilder.sheet_set";
 
 /// Field positions of `archbuilder.revision`.
 pub mod revision {
@@ -442,7 +444,7 @@ pub fn is_storey_element(key: &str) -> bool {
 }
 
 /// Every type key of the model, from the root down.
-pub const KEYS: [&str; 83] = [
+pub const KEYS: [&str; 84] = [
     LOAD_CASE,
     LOAD_COMBINATION,
     LOAD,
@@ -507,6 +509,7 @@ pub const KEYS: [&str; 83] = [
     VIEW_TEMPLATE,
     OBJECT_STYLE,
     REVISION,
+    SHEET_SET,
     ANNOTATION,
     SELECTION_SET,
     FLOOR_EDGE,
@@ -2542,6 +2545,7 @@ pub fn register(registry: &mut TypeRegistry) -> Result<()> {
         (VIEW_TEMPLATE, view_template_fields()),
         (OBJECT_STYLE, object_style_fields()),
         (REVISION, revision_fields()),
+        (SHEET_SET, sheet_set_fields()),
         (ANNOTATION, crate::annotation::fields()),
         (SHEET, sheet_fields()),
         (SHEET_VIEWPORT, sheet_viewport_fields()),
@@ -3223,6 +3227,22 @@ fn view_template_fields() -> Vec<FieldDecl> {
         text_field("hidden_categories", 512),
         category_overrides_field(),
         filter_overrides_field(),
+    ]
+}
+
+fn sheet_set_fields() -> Vec<FieldDecl> {
+    let mut member = reference_to(SHEET);
+    member.rule.on_delete = OnDelete::Clear;
+    member.rule.cardinality = Cardinality::Optional;
+    vec![
+        name_field("identity"),
+        FieldDecl::new(
+            "members",
+            ValueType::List(Box::new(ValueType::Record(vec![
+                FieldDecl::new("sheet", ValueType::Reference(member)).optional(),
+            ]))),
+        )
+        .optional(),
     ]
 }
 

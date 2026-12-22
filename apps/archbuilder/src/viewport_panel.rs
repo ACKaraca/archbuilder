@@ -18,6 +18,26 @@ const HEADER_MODEL: Message = Message {
 const HEADER_PLAN: Message = Message {
     message_id: "ab-viewport-plan",
 };
+const DETAILS: [(&str, Message); 3] = [
+    (
+        "coarse",
+        Message {
+            message_id: "ab-detail-level-coarse",
+        },
+    ),
+    (
+        "medium",
+        Message {
+            message_id: "ab-detail-level-medium",
+        },
+    ),
+    (
+        "fine",
+        Message {
+            message_id: "ab-detail-level-fine",
+        },
+    ),
+];
 const HEADER_UPDATING: Message = Message {
     message_id: "ab-viewport-updating",
 };
@@ -54,7 +74,13 @@ impl Panel for HeaderViewport {
                 ),
                 (
                     "detail",
-                    arc_base::error::Value::Text(settings.detail.name().to_owned()),
+                    arc_base::error::Value::Text(
+                        DETAILS
+                            .iter()
+                            .find(|(name, _)| *name == settings.detail.name())
+                            .and_then(|(_, m)| cx.localize.message(m.message_id, &[]))
+                            .unwrap_or_else(|| settings.detail.name().to_owned()),
+                    ),
                 ),
             ];
             let title = cx.localize.message(HEADER_PLAN.message_id, &args)?;

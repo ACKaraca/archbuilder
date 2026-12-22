@@ -53,7 +53,8 @@ pub(crate) fn schedule_items(
     } else {
         sheet::DEFAULT_COLUMN_HEIGHT
     };
-    let g = grid(&table, height, separator, language, total_label);
+    let units = archbuilder_model::spatial::unit_settings(snapshot);
+    let g = grid(&table, height, separator, language, total_label, &units);
     let mut items = text_items(
         fonts,
         source,
