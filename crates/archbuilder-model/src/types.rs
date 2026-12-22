@@ -33,6 +33,13 @@ pub const STOREY: &str = "archbuilder.storey";
 /// The type key of the level.
 pub const LEVEL: &str = "archbuilder.level";
 
+/// A structural cross section, shared by columns, beams and the members built from them.
+pub const SECTION_TYPE: &str = "archbuilder.section_type";
+/// A structural column standing on a storey.
+pub const COLUMN: &str = "archbuilder.column";
+/// A structural beam or brace spanning between two plan points of a storey.
+pub const BEAM: &str = "archbuilder.beam";
+
 /// The type key of the plan view of a storey.
 pub const PLAN_VIEW: &str = "archbuilder.plan_view";
 
@@ -198,6 +205,14 @@ pub const WORK_PLANE: &str = "archbuilder.work_plane";
 /// reference element, AB-IO-018).
 pub const FOREIGN_ELEMENT: &str = "archbuilder.foreign_element";
 
+/// The type key of a service run: a duct, pipe, cable tray or conduit on a storey
+/// (see [`crate::run`]).
+pub const RUN: &str = "archbuilder.run";
+/// The type key of a run type: the material and roughness of runs; owned by the project.
+pub const RUN_TYPE: &str = "archbuilder.run_type";
+/// The type key of a building services system; owned by the project.
+pub const SYSTEM: &str = "archbuilder.system";
+
 /// The element types, in the order of [`crate::element_type::TypeKind::ALL`].
 pub const TYPE_KEYS: [&str; 6] = [
     WALL_TYPE,
@@ -210,7 +225,10 @@ pub const TYPE_KEYS: [&str; 6] = [
 
 /// The building elements: what is selected, copied, hidden, moved and deleted as an object of a
 /// storey (doors and windows through their wall). One list, so a new kind is added once.
-pub const ELEMENTS: [&str; 26] = [
+pub const ELEMENTS: [&str; 29] = [
+    COLUMN,
+    BEAM,
+    RUN,
     COMPONENT,
     FAMILY_INSERT,
     WALL,
@@ -241,7 +259,10 @@ pub const ELEMENTS: [&str; 26] = [
 
 /// The physical elements: the elements that carry project parameter values in their
 /// `parameters` field (every element but grids and reference planes).
-pub const PARAMETER_HOSTS: [&str; 20] = [
+pub const PARAMETER_HOSTS: [&str; 23] = [
+    COLUMN,
+    BEAM,
+    RUN,
     COMPONENT,
     FAMILY_INSERT,
     WALL,
@@ -274,7 +295,10 @@ pub fn is_datum(key: &str) -> bool {
 }
 
 /// The elements a storey owns directly.
-pub const STOREY_ELEMENTS: [&str; 15] = [
+pub const STOREY_ELEMENTS: [&str; 18] = [
+    COLUMN,
+    BEAM,
+    RUN,
     COMPONENT,
     WALL,
     FLOOR,
@@ -308,7 +332,13 @@ pub fn is_storey_element(key: &str) -> bool {
 }
 
 /// Every type key of the model, from the root down.
-pub const KEYS: [&str; 60] = [
+pub const KEYS: [&str; 66] = [
+    SECTION_TYPE,
+    COLUMN,
+    BEAM,
+    RUN,
+    RUN_TYPE,
+    SYSTEM,
     MATERIAL,
     PHASE,
     SEPARATION,
@@ -923,6 +953,12 @@ pub mod plan_view {
     pub const OVERRIDES: usize = 26;
     /// The filters of the view with their overrides, the strongest first; appended in schema 1.6.
     pub const FILTERS: usize = 27;
+    /// Whether ducts are drawn; appended in schema 1.7.
+    pub const SHOW_DUCTS: usize = 28;
+    /// Whether pipes are drawn; appended in schema 1.7.
+    pub const SHOW_PIPES: usize = 29;
+    /// Whether trays, conduits and circuits are drawn; appended in schema 1.7.
+    pub const SHOW_ELECTRICAL: usize = 30;
 }
 
 /// Field positions of `archbuilder.annotation` (see [`crate::annotation::Annotation`]); the
@@ -1052,6 +1088,100 @@ pub mod model_view {
     pub const OVERRIDES: usize = 43;
     /// The filters of the view with their overrides, the strongest first; appended in schema 1.3.
     pub const FILTERS: usize = 44;
+    /// Whether ducts are drawn; appended in schema 1.4.
+    pub const SHOW_DUCTS: usize = 45;
+    /// Whether pipes are drawn; appended in schema 1.4.
+    pub const SHOW_PIPES: usize = 46;
+    /// Whether trays, conduits and circuits are drawn; appended in schema 1.4.
+    pub const SHOW_ELECTRICAL: usize = 47;
+}
+
+/// Field positions of `archbuilder.section_type`.
+pub mod section_type {
+    /// The name.
+    pub const NAME: usize = 0;
+    /// The shape ([`crate::profile::Shape`] code).
+    pub const SHAPE: usize = 1;
+    /// The overall depth.
+    pub const DEPTH: usize = 2;
+    /// The overall width.
+    pub const WIDTH: usize = 3;
+    /// The web, wall or leg thickness.
+    pub const WEB: usize = 4;
+    /// The flange thickness.
+    pub const FLANGE: usize = 5;
+    /// The root radius.
+    pub const RADIUS: usize = 6;
+    /// The material's name.
+    pub const MATERIAL: usize = 7;
+    /// The material class ([`crate::profile::Material`] code).
+    pub const CLASS: usize = 8;
+}
+
+/// Field positions of `archbuilder.column`.
+pub mod column {
+    /// The name (a mark).
+    pub const NAME: usize = 0;
+    /// The x of the insertion point.
+    pub const X: usize = 1;
+    /// The y of the insertion point.
+    pub const Y: usize = 2;
+    /// The rotation of the section.
+    pub const ROTATION: usize = 3;
+    /// The base above the storey's level.
+    pub const BASE_OFFSET: usize = 4;
+    /// The level the column goes up to.
+    pub const TOP_LEVEL: usize = 5;
+    /// The top above that level.
+    pub const TOP_OFFSET: usize = 6;
+    /// The height without a top level or floor.
+    pub const HEIGHT: usize = 7;
+    /// The section type.
+    pub const SECTION: usize = 8;
+    /// The justification.
+    pub const JUSTIFICATION: usize = 9;
+    /// The usage.
+    pub const USAGE: usize = 10;
+    /// The floor whose underside the column reaches.
+    pub const TOP_HOST: usize = 11;
+    /// Whether the column is pinned.
+    pub const PINNED: usize = 12;
+}
+
+/// Field positions of `archbuilder.beam`.
+pub mod beam {
+    /// The name (a mark).
+    pub const NAME: usize = 0;
+    /// The x of the start.
+    pub const START_X: usize = 1;
+    /// The y of the start.
+    pub const START_Y: usize = 2;
+    /// The x of the end.
+    pub const END_X: usize = 3;
+    /// The y of the end.
+    pub const END_Y: usize = 4;
+    /// The height of the start above the storey's level.
+    pub const START_Z: usize = 5;
+    /// The height of the end above the storey's level.
+    pub const END_Z: usize = 6;
+    /// The roll of the section.
+    pub const ROTATION: usize = 7;
+    /// The vertical justification.
+    pub const JUSTIFY_Z: usize = 8;
+    /// The lateral justification.
+    pub const JUSTIFY_Y: usize = 9;
+    /// The extension of the start.
+    pub const START_EXTENSION: usize = 10;
+    /// The extension of the end.
+    pub const END_EXTENSION: usize = 11;
+    /// The usage.
+    pub const USAGE: usize = 12;
+    /// The section type.
+    pub const SECTION: usize = 13;
+    /// Whether ends on columns are cut back.
+    pub const CUT_BACK: usize = 14;
+    /// Whether the beam is pinned.
+    pub const PINNED: usize = 15;
 }
 
 /// Field positions of `archbuilder.sheet`.
@@ -1724,7 +1854,7 @@ pub(crate) fn real((min, max): (f64, f64)) -> Bound {
 }
 
 /// An optional reference to a level that is dropped when the level is deleted.
-fn optional_level() -> ReferenceSpec {
+pub(crate) fn optional_level() -> ReferenceSpec {
     let mut spec = reference_to(LEVEL);
     spec.rule.on_delete = OnDelete::Clear;
     spec.rule.cardinality = Cardinality::Optional;
@@ -2046,6 +2176,9 @@ pub fn register(registry: &mut TypeRegistry) -> Result<()> {
         optional_length("end_height", BASE_OFFSET_RANGE).since_minor(4),
     ];
     for (key, fields) in [
+        (SECTION_TYPE, crate::structural::section_type_fields()),
+        (COLUMN, crate::structural::column_fields()),
+        (BEAM, crate::structural::beam_fields()),
         (FOREIGN_ELEMENT, foreign_element_fields()),
         (PLAN_VIEW, plan_view_fields()),
         (VIEW_FILTER, view_filter_fields()),
@@ -2056,6 +2189,9 @@ pub fn register(registry: &mut TypeRegistry) -> Result<()> {
         (SHEET_VIEWPORT, sheet_viewport_fields()),
         (SHEET_ITEM, sheet_item_fields()),
         (PUBLICATION, publication_fields()),
+        (RUN, run_fields()),
+        (RUN_TYPE, run_type_fields()),
+        (SYSTEM, system_fields()),
         (SELECTION_SET, selection_set_fields()),
         (PHASE, phase_fields()),
         (SCHEDULE, crate::schedule::fields()),
@@ -2583,7 +2719,7 @@ fn model_view_fields() -> Vec<FieldDecl> {
     fields.extend(
         crate::view::Category::ALL
             .iter()
-            .filter(|c| **c != crate::view::Category::Component)
+            .filter(|c| **c < crate::view::Category::Component)
             .map(|c| flag(c.field(), true, "graphics")),
     );
     fields.push(
@@ -2627,6 +2763,12 @@ fn model_view_fields() -> Vec<FieldDecl> {
     fields.push(flag(crate::view::Category::Component.field(), true, "graphics").since_minor(1));
     fields.push(settings_field(2));
     fields.extend(graphics_fields(3));
+    fields.extend(
+        crate::view::Category::ALL
+            .iter()
+            .filter(|c| **c > crate::view::Category::Component)
+            .map(|c| flag(c.field(), true, "graphics").since_minor(4)),
+    );
     fields
 }
 
@@ -2861,6 +3003,7 @@ fn plan_view_fields() -> Vec<FieldDecl> {
         crate::view::Category::ALL
             .iter()
             .skip(plan_view::CATEGORY_COUNT)
+            .filter(|c| **c <= crate::view::Category::Component)
             .map(|c| {
                 // Components came in schema 1.4, after railings and ramps in 1.3.
                 let minor = if *c == crate::view::Category::Component {
@@ -2873,6 +3016,13 @@ fn plan_view_fields() -> Vec<FieldDecl> {
     );
     fields.push(settings_field(5));
     fields.extend(graphics_fields(6));
+    // The services categories came in schema 1.7, after the named settings.
+    fields.extend(
+        crate::view::Category::ALL
+            .iter()
+            .filter(|c| **c > crate::view::Category::Component)
+            .map(|c| flag(c.field(), c.shown_by_default()).since_minor(7)),
+    );
     fields
 }
 
@@ -2920,7 +3070,7 @@ fn lean_field(name: &str) -> FieldDecl {
         .since_minor(6)
 }
 
-fn angle_field(name: &str) -> FieldDecl {
+pub(crate) fn angle_field(name: &str) -> FieldDecl {
     FieldDecl::new(name, ValueType::Quantity(Dimension::ANGLE))
         .with_default(Value::Quantity(Quantity::new(0.0, Dimension::ANGLE)))
         .with_bound(real((-1000.0, 1000.0)))
@@ -3462,7 +3612,7 @@ fn stair_fields() -> Vec<FieldDecl> {
     ]
 }
 
-fn coded_field<const N: usize>(
+pub(crate) fn coded_field<const N: usize>(
     name: &str,
     variants: [(&'static str, u32); N],
     default: u32,
@@ -3787,9 +3937,146 @@ fn room_fields() -> Vec<FieldDecl> {
     ]
 }
 
+/// The field positions of a run record.
+pub mod run {
+    /// The name.
+    pub const NAME: usize = 0;
+    /// What it carries ([`crate::run::Domain`] code).
+    pub const DOMAIN: usize = 1;
+    /// The cross section ([`crate::run::Shape`] code).
+    pub const SHAPE: usize = 2;
+    /// The points of the path, each with x, y and the height above the level.
+    pub const PATH: usize = 3;
+    /// The width.
+    pub const WIDTH: usize = 4;
+    /// The height.
+    pub const HEIGHT: usize = 5;
+    /// The diameter of a round section.
+    pub const DIAMETER: usize = 6;
+    /// The insulation thickness.
+    pub const INSULATION: usize = 7;
+    /// The lining thickness.
+    pub const LINING: usize = 8;
+    /// The system.
+    pub const SYSTEM: usize = 9;
+    /// The run type.
+    pub const RUN_TYPE: usize = 10;
+    /// The spacing of hangers.
+    pub const HANGER_SPACING: usize = 11;
+    /// Whether it is pinned.
+    pub const PINNED: usize = 12;
+}
+
+/// The field positions of a run type record.
+pub mod run_type {
+    /// The name.
+    pub const NAME: usize = 0;
+    /// What it is for ([`crate::run::Domain`] code).
+    pub const DOMAIN: usize = 1;
+    /// The material.
+    pub const MATERIAL: usize = 2;
+    /// The roughness of the inside.
+    pub const ROUGHNESS: usize = 3;
+    /// The bend radius as a multiple of the size.
+    pub const ELBOW_FACTOR: usize = 4;
+}
+
+/// The field positions of a system record.
+pub mod system {
+    /// The name.
+    pub const NAME: usize = 0;
+    /// The class ([`crate::run::Class`] code).
+    pub const CLASS: usize = 1;
+}
+
+fn run_variants<T: Copy>(all: &[T], name: fn(T) -> &'static str, code: fn(T) -> u32) -> ValueType {
+    ValueType::Enum(
+        all.iter()
+            .map(|v| EnumVariant::new(name(*v), code(*v)))
+            .collect(),
+    )
+}
+
+fn run_fields() -> Vec<FieldDecl> {
+    use crate::run::{COATING_RANGE, Domain, HANGER_RANGE, MAX_POINTS, SIZE_RANGE, Shape, Z_RANGE};
+    let size = |name: &str, default: f64| {
+        length_field(name, Some(real(SIZE_RANGE))).with_default(length(default))
+    };
+    let link = |name: &str, target: &str| {
+        let mut spec = reference_to(target);
+        spec.rule.on_delete = OnDelete::Clear;
+        spec.rule.cardinality = Cardinality::Optional;
+        FieldDecl::new(name, ValueType::Reference(spec))
+            .optional()
+            .in_aspect("data")
+    };
+    vec![
+        name_field("identity"),
+        FieldDecl::new(
+            "domain",
+            run_variants(&Domain::ALL, Domain::name, Domain::code),
+        )
+        .with_default(Value::Enum(Domain::Duct.code()))
+        .in_aspect("identity"),
+        FieldDecl::new("shape", run_variants(&Shape::ALL, Shape::name, Shape::code))
+            .with_default(Value::Enum(Shape::Rect.code()))
+            .in_aspect("geometry"),
+        FieldDecl::new(
+            "path",
+            ValueType::List(Box::new(ValueType::Record(vec![
+                length_field("x", Some(real(COORDINATE_RANGE))),
+                length_field("y", Some(real(COORDINATE_RANGE))),
+                length_field("z", Some(real(Z_RANGE))),
+            ]))),
+        )
+        .with_bound(Bound::Length {
+            max: MAX_POINTS as u64,
+        })
+        .in_aspect("geometry"),
+        size("width", 0.4),
+        size("height", 0.25),
+        size("diameter", 0.25),
+        length_field("insulation", Some(real(COATING_RANGE))),
+        length_field("lining", Some(real(COATING_RANGE))),
+        link("system", SYSTEM),
+        link("run_type", RUN_TYPE),
+        length_field("hanger_spacing", Some(real(HANGER_RANGE))),
+        pinned_field(0),
+    ]
+}
+
+fn run_type_fields() -> Vec<FieldDecl> {
+    use crate::run::{Domain, ROUGHNESS_RANGE};
+    vec![
+        name_field("identity"),
+        FieldDecl::new(
+            "domain",
+            run_variants(&Domain::ALL, Domain::name, Domain::code),
+        )
+        .with_default(Value::Enum(Domain::Duct.code()))
+        .in_aspect("identity"),
+        text_field("material", NAME_BYTES),
+        length_field("roughness", Some(real(ROUGHNESS_RANGE))).with_default(length(0.000_15)),
+        FieldDecl::new("elbow_factor", ValueType::F64)
+            .with_default(Value::F64(1.0))
+            .with_bound(real((0.5, 10.0)))
+            .in_aspect("geometry"),
+    ]
+}
+
+fn system_fields() -> Vec<FieldDecl> {
+    use crate::run::Class;
+    vec![
+        name_field("identity"),
+        FieldDecl::new("class", run_variants(&Class::ALL, Class::name, Class::code))
+            .with_default(Value::Enum(Class::Supply.code()))
+            .in_aspect("identity"),
+    ]
+}
+
 /// The pinned flag of an element, appended in schema 1.`minor`: optional, so older files load
 /// with every element unpinned.
-fn pinned_field(minor: u32) -> FieldDecl {
+pub(crate) fn pinned_field(minor: u32) -> FieldDecl {
     FieldDecl::new("pinned", ValueType::Bool)
         .optional()
         .in_aspect("identity")
@@ -3801,6 +4088,8 @@ fn pinned_field(minor: u32) -> FieldDecl {
 #[must_use]
 pub fn pinned_slot(key: &str) -> Option<usize> {
     Some(match key {
+        COLUMN => column::PINNED,
+        BEAM => beam::PINNED,
         SEPARATION => separation::PINNED,
         AREA => area::PINNED,
         WALL => wall::PINNED,
@@ -3820,6 +4109,7 @@ pub fn pinned_slot(key: &str) -> Option<usize> {
         DORMER => dormer::PINNED,
         ROOF_EDGE => roof_edge::PINNED,
         ROOF_EXTRUSION => roof_extrusion::PINNED,
+        RUN => run::PINNED,
         GRID => grid::PINNED,
         REFERENCE_PLANE => reference_plane::PINNED,
         _ => return None,

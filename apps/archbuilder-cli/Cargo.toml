@@ -12,7 +12,7 @@ publish.workspace = true
 arc-base = { workspace = true }
 arc-command = { workspace = true, features = ["headless"] }
 arc-doc = { workspace = true, features = ["package"] }
-archbuilder-assist = { path = "../../crates/archbuilder-assist" }
+archbuilder-assist = { path = "../../crates/archbuilder-assist", features = ["http"] }
 archbuilder-commands = { path = "../../crates/archbuilder-commands" }
 archbuilder-io = { path = "../../crates/archbuilder-io" }
 archbuilder-model = { path = "../../crates/archbuilder-model" }

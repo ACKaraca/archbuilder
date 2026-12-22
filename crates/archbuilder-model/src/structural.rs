@@ -1,0 +1,936 @@
+//! Structural elements: columns and beams, and the one derived form every structural kind gives
+//! the views, the picking, the exports and the quantities ([`body`]).
+//!
+//! A column stands on its storey's level at a plan point, up to a named level, to the underside of
+//! a floor, or to a height. A beam runs between two plan points at heights above its storey's
+//! level. Both take their cross section from an `archbuilder.section_type`
+//! ([`crate::profile`]). Nothing derived is stored: the body, the cut of a beam end against the
+//! column it lands on, lengths, volumes and masses follow from the records each time.
+
+use arc_base::ObjectId;
+use arc_base::math::{Point3, Vector3};
+use arc_doc::{Bound, Cardinality, FieldDecl, Object, OnDelete, Snapshot, Value, ValueType};
+use arc_geom::Polyhedron;
+
+use crate::profile::{self, Section, Shape};
+use crate::spatial;
+use crate::transform::{Xform, sin_cos};
+use crate::types::{
+    self, BEAM, COLUMN, FLOOR, SECTION_TYPE, angle_field, beam, coded_field, column, length_field,
+    name_field, optional_level, pinned_field, real, reference_to,
+};
+
+/// The structural element kinds: what [`body`] reads.
+pub const KINDS: [&str; 2] = [COLUMN, BEAM];
+
+/// The range of a column's height and of a beam's length, in meters.
+pub const LENGTH_RANGE: (f64, f64) = (0.01, 1000.0);
+/// The range of the offsets of bases, tops and beam ends from a level, in meters.
+pub const OFFSET_RANGE: (f64, f64) = (-1000.0, 1000.0);
+/// The range of an end extension of a beam, in meters.
+pub const EXTENSION_RANGE: (f64, f64) = (-10.0, 10.0);
+/// The height of a column without a level above and without a height, in meters.
+pub const DEFAULT_HEIGHT: f64 = 3.0;
+/// The most columns a beam end is checked against.
+const MAX_SUPPORTS: usize = 20_000;
+
+coded! {
+    /// What a column carries.
+    ColumnUsage {
+        /// Gravity loads only.
+        #[default]
+        Gravity = 0, "gravity";
+        /// Part of the lateral system.
+        Lateral = 1, "lateral";
+    }
+}
+
+coded! {
+    /// Which point of the section's bounding box stands on the insertion point of a column.
+    Justification {
+        /// The middle.
+        #[default]
+        Center = 0, "center";
+        /// The middle of the left face.
+        Left = 1, "left";
+        /// The middle of the right face.
+        Right = 2, "right";
+        /// The middle of the front face.
+        Front = 3, "front";
+        /// The middle of the back face.
+        Back = 4, "back";
+        /// The front left corner.
+        FrontLeft = 5, "front_left";
+        /// The front right corner.
+        FrontRight = 6, "front_right";
+        /// The back left corner.
+        BackLeft = 7, "back_left";
+        /// The back right corner.
+        BackRight = 8, "back_right";
+    }
+}
+
+impl Justification {
+    /// The named point as a fraction of the half width and half depth.
+    const fn sides(self) -> (f64, f64) {
+        match self {
+            Self::Center => (0.0, 0.0),
+            Self::Left => (-1.0, 0.0),
+            Self::Right => (1.0, 0.0),
+            Self::Front => (0.0, -1.0),
+            Self::Back => (0.0, 1.0),
+            Self::FrontLeft => (-1.0, -1.0),
+            Self::FrontRight => (1.0, -1.0),
+            Self::BackLeft => (-1.0, 1.0),
+            Self::BackRight => (1.0, 1.0),
+        }
+    }
+}
+
+coded! {
+    /// What a beam does.
+    BeamUsage {
+        /// A main beam on columns or walls.
+        #[default]
+        Girder = 0, "girder";
+        /// A secondary beam.
+        Joist = 1, "joist";
+        /// A roof member carrying the covering.
+        Purlin = 2, "purlin";
+        /// A tie.
+        Tie = 3, "tie";
+        /// A beam at foundation level that ties footings.
+        Grade = 4, "grade";
+        /// A diagonal member that braces the frame.
+        Brace = 5, "brace";
+    }
+}
+
+coded! {
+    /// Which height of the section a beam's end heights name.
+    VerticalJustification {
+        /// The top of the section.
+        #[default]
+        Top = 0, "top";
+        /// The middle of the section.
+        Center = 1, "center";
+        /// The bottom of the section.
+        Bottom = 2, "bottom";
+    }
+}
+
+coded! {
+    /// Which side of the section a beam's plan line runs along, looking from start to end.
+    LateralJustification {
+        /// The middle.
+        #[default]
+        Center = 0, "center";
+        /// The left face.
+        Left = 1, "left";
+        /// The right face.
+        Right = 2, "right";
+    }
+}
+
+/// The authored data of a column, lengths in meters.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Column {
+    /// The insertion point.
+    pub at: [f64; 2],
+    /// The rotation of the section, in radians from the x axis.
+    pub rotation: f64,
+    /// The base above the storey's level.
+    pub base_offset: f64,
+    /// The level the column goes up to.
+    pub top_level: Option<ObjectId>,
+    /// The top above that level.
+    pub top_offset: f64,
+    /// The height when there is no top level and no floor above.
+    pub height: f64,
+    /// The section type.
+    pub section: ObjectId,
+    /// Which point of the section stands on `at`.
+    pub justification: Justification,
+    /// The usage.
+    pub usage: ColumnUsage,
+    /// The floor whose underside the column reaches.
+    pub top_host: Option<ObjectId>,
+}
+
+fn reference(values: &[Option<Value>], at: usize) -> Option<ObjectId> {
+    match values.get(at) {
+        Some(Some(Value::Reference(id))) => Some(*id),
+        _ => None,
+    }
+}
+
+fn radians(values: &[Option<Value>], at: usize) -> f64 {
+    match values.get(at) {
+        Some(Some(Value::Quantity(q))) => q.value(),
+        _ => 0.0,
+    }
+}
+
+fn within(v: f64, (lo, hi): (f64, f64)) -> bool {
+    v.is_finite() && v >= lo && v <= hi
+}
+
+impl Column {
+    /// The column of a record's field values.
+    #[must_use]
+    pub fn from_values(values: &[Option<Value>]) -> Option<Self> {
+        let m = |at| types::meters(values, at);
+        Some(Self {
+            at: [m(column::X)?, m(column::Y)?],
+            rotation: radians(values, column::ROTATION),
+            base_offset: m(column::BASE_OFFSET).unwrap_or(0.0),
+            top_level: reference(values, column::TOP_LEVEL),
+            top_offset: m(column::TOP_OFFSET).unwrap_or(0.0),
+            height: m(column::HEIGHT).unwrap_or(DEFAULT_HEIGHT),
+            section: reference(values, column::SECTION)?,
+            justification: Justification::of_field(values, column::JUSTIFICATION),
+            usage: ColumnUsage::of_field(values, column::USAGE),
+            top_host: reference(values, column::TOP_HOST),
+        })
+    }
+
+    /// The field values of a record of this column named `name`.
+    #[must_use]
+    pub fn values(&self, name: &str) -> Vec<Option<Value>> {
+        let l = |v| Some(types::length(v));
+        vec![
+            Some(Value::String(name.to_owned())),
+            l(self.at[0]),
+            l(self.at[1]),
+            Some(types::angle(self.rotation)),
+            l(self.base_offset),
+            self.top_level.map(Value::Reference),
+            l(self.top_offset),
+            l(self.height),
+            Some(Value::Reference(self.section)),
+            Some(Value::Enum(self.justification.code())),
+            Some(Value::Enum(self.usage.code())),
+            self.top_host.map(Value::Reference),
+        ]
+    }
+
+    /// Whether every size is finite and in its range.
+    #[must_use]
+    pub fn sizes_ok(&self) -> bool {
+        self.at.iter().all(|v| within(*v, types::COORDINATE_RANGE))
+            && self.rotation.is_finite()
+            && within(self.base_offset, OFFSET_RANGE)
+            && within(self.top_offset, OFFSET_RANGE)
+            && within(self.height, LENGTH_RANGE)
+    }
+
+    /// The column under the plane motion `xf`.
+    #[must_use]
+    pub fn moved(&self, xf: &Xform) -> Self {
+        let (s, c) = sin_cos(self.rotation);
+        let at = xf.point(self.at);
+        let ahead = xf.point([self.at[0] + c, self.at[1] + s]);
+        let justification = if xf.reflects() {
+            use Justification as J;
+            match self.justification {
+                J::Left => J::Right,
+                J::Right => J::Left,
+                J::FrontLeft => J::FrontRight,
+                J::FrontRight => J::FrontLeft,
+                J::BackLeft => J::BackRight,
+                J::BackRight => J::BackLeft,
+                other => other,
+            }
+        } else {
+            self.justification
+        };
+        // A reflection turns the section's width axis the other way: keep the depth axis.
+        let turned = (ahead[1] - at[1]).atan2(ahead[0] - at[0]);
+        let rotation = if xf.reflects() {
+            turned + std::f64::consts::PI
+        } else {
+            turned
+        };
+        Self {
+            at,
+            rotation: rotation.sin().atan2(rotation.cos()),
+            justification,
+            ..self.clone()
+        }
+    }
+
+    /// The axes of the section in plan: across its width and along its depth.
+    fn axes(&self) -> ([f64; 2], [f64; 2]) {
+        let (s, c) = sin_cos(self.rotation);
+        ([c, s], [-s, c])
+    }
+
+    /// The middle of the section in plan.
+    #[must_use]
+    pub fn center(&self, section: &Section) -> [f64; 2] {
+        let (u, v) = self.axes();
+        let (jx, jy) = self.justification.sides();
+        let (a, b) = (jx * section.width / 2.0, jy * section.depth / 2.0);
+        [
+            self.at[0] - u[0] * a - v[0] * b,
+            self.at[1] - u[1] * a - v[1] * b,
+        ]
+    }
+
+    /// The plan outline of the section's loops.
+    fn plan_loops(&self, section: &Section) -> Vec<Vec<[f64; 2]>> {
+        let (u, v) = self.axes();
+        let c = self.center(section);
+        section
+            .loops()
+            .into_iter()
+            .map(|ring| {
+                ring.into_iter()
+                    .map(|p| {
+                        [
+                            c[0] + u[0] * p[0] + v[0] * p[1],
+                            c[1] + u[1] * p[0] + v[1] * p[1],
+                        ]
+                    })
+                    .collect()
+            })
+            .collect()
+    }
+
+    /// The base and top elevations of the column standing on the storey at `level`; `None` when
+    /// the top is not above the base.
+    #[must_use]
+    pub fn span(&self, snapshot: &Snapshot, level: f64) -> Option<(f64, f64)> {
+        let base = level + self.base_offset;
+        let floor = self
+            .top_host
+            .and_then(|id| spatial::get(snapshot, id))
+            .filter(|o| spatial::type_of(snapshot, o.id).as_deref() == Some(FLOOR))
+            .and_then(|o| crate::floor::Derived::of(snapshot, &o))
+            .map(|f| f.z_range().0);
+        let named = self
+            .top_level
+            .and_then(|id| spatial::get(snapshot, id))
+            .and_then(|o| types::meters(&o.values, types::level::ELEVATION))
+            .map(|e| e + self.top_offset);
+        let top = floor.or(named).unwrap_or(base + self.height);
+        (top >= base + LENGTH_RANGE.0).then_some((base, top))
+    }
+}
+
+/// The authored data of a beam, lengths in meters.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Beam {
+    /// The start of the plan line.
+    pub start: [f64; 2],
+    /// The end of the plan line.
+    pub end: [f64; 2],
+    /// The height of the start above the storey's level.
+    pub start_z: f64,
+    /// The height of the end above the storey's level.
+    pub end_z: f64,
+    /// The roll of the section about the axis, in radians.
+    pub rotation: f64,
+    /// Which height of the section the end heights name.
+    pub justify_z: VerticalJustification,
+    /// Which side of the section runs on the plan line.
+    pub justify_y: LateralJustification,
+    /// How far the start reaches past its point (negative: stops short).
+    pub start_extension: f64,
+    /// How far the end reaches past its point.
+    pub end_extension: f64,
+    /// The usage.
+    pub usage: BeamUsage,
+    /// The section type.
+    pub section: ObjectId,
+    /// Whether an end that lands on a column is cut back to the column's face.
+    pub cut_back: bool,
+}
+
+impl Beam {
+    /// The beam of a record's field values.
+    #[must_use]
+    pub fn from_values(values: &[Option<Value>]) -> Option<Self> {
+        let m = |at| types::meters(values, at);
+        Some(Self {
+            start: [m(beam::START_X)?, m(beam::START_Y)?],
+            end: [m(beam::END_X)?, m(beam::END_Y)?],
+            start_z: m(beam::START_Z).unwrap_or(0.0),
+            end_z: m(beam::END_Z).unwrap_or(0.0),
+            rotation: radians(values, beam::ROTATION),
+            justify_z: VerticalJustification::of_field(values, beam::JUSTIFY_Z),
+            justify_y: LateralJustification::of_field(values, beam::JUSTIFY_Y),
+            start_extension: m(beam::START_EXTENSION).unwrap_or(0.0),
+            end_extension: m(beam::END_EXTENSION).unwrap_or(0.0),
+            usage: BeamUsage::of_field(values, beam::USAGE),
+            section: reference(values, beam::SECTION)?,
+            cut_back: !matches!(values.get(beam::CUT_BACK), Some(Some(Value::Bool(false)))),
+        })
+    }
+
+    /// The field values of a record of this beam named `name`.
+    #[must_use]
+    pub fn values(&self, name: &str) -> Vec<Option<Value>> {
+        let l = |v| Some(types::length(v));
+        vec![
+            Some(Value::String(name.to_owned())),
+            l(self.start[0]),
+            l(self.start[1]),
+            l(self.end[0]),
+            l(self.end[1]),
+            l(self.start_z),
+            l(self.end_z),
+            Some(types::angle(self.rotation)),
+            Some(Value::Enum(self.justify_z.code())),
+            Some(Value::Enum(self.justify_y.code())),
+            l(self.start_extension),
+            l(self.end_extension),
+            Some(Value::Enum(self.usage.code())),
+            Some(Value::Reference(self.section)),
+            Some(Value::Bool(self.cut_back)),
+        ]
+    }
+
+    /// The length of the axis from point to point, before cuts and extensions.
+    #[must_use]
+    pub fn axis_length(&self) -> f64 {
+        (self.end[0] - self.start[0])
+            .hypot(self.end[1] - self.start[1])
+            .hypot(self.end_z - self.start_z)
+    }
+
+    /// Whether every size is finite and in its range.
+    #[must_use]
+    pub fn sizes_ok(&self) -> bool {
+        self.start
+            .iter()
+            .chain(&self.end)
+            .all(|v| within(*v, types::COORDINATE_RANGE))
+            && within(self.start_z, OFFSET_RANGE)
+            && within(self.end_z, OFFSET_RANGE)
+            && self.rotation.is_finite()
+            && within(self.start_extension, EXTENSION_RANGE)
+            && within(self.end_extension, EXTENSION_RANGE)
+            && within(self.axis_length(), LENGTH_RANGE)
+    }
+
+    /// The beam under the plane motion `xf`.
+    #[must_use]
+    pub fn moved(&self, xf: &Xform) -> Self {
+        let (rotation, justify_y) = if xf.reflects() {
+            use LateralJustification as J;
+            let other = match self.justify_y {
+                J::Left => J::Right,
+                J::Right => J::Left,
+                J::Center => J::Center,
+            };
+            (-self.rotation, other)
+        } else {
+            (self.rotation, self.justify_y)
+        };
+        Self {
+            start: xf.point(self.start),
+            end: xf.point(self.end),
+            rotation,
+            justify_y,
+            ..self.clone()
+        }
+    }
+}
+
+/// What a structural element is in space, derived each time.
+#[derive(Debug, Clone)]
+pub struct Body {
+    /// The solids.
+    pub solids: Vec<Polyhedron>,
+    /// The closed plan outlines, by which the element is picked.
+    pub outlines: Vec<Vec<[f64; 2]>>,
+    /// The axis lines drawn in plan.
+    pub lines: Vec<[[f64; 2]; 2]>,
+    /// The lowest and highest elevation.
+    pub z: (f64, f64),
+    /// The length along the axis, in meters.
+    pub length: f64,
+    /// The area of the cross section, in square meters.
+    pub area: f64,
+    /// The volume of material, in cubic meters.
+    pub volume: f64,
+    /// The section.
+    pub section: Section,
+    /// The ends of the axis the section is swept along, and the direction of its width.
+    pub frame: (Point3, Point3, Vector3),
+}
+
+impl Body {
+    /// The mass, in kilograms.
+    #[must_use]
+    pub fn mass(&self) -> f64 {
+        self.volume * self.section.class.density()
+    }
+}
+
+/// The section of the section type `id`.
+#[must_use]
+pub fn section(snapshot: &Snapshot, id: ObjectId) -> Option<Section> {
+    if spatial::type_of(snapshot, id).as_deref() != Some(SECTION_TYPE) {
+        return None;
+    }
+    let object = spatial::get(snapshot, id)?;
+    Section::from_values(&object.values).filter(Section::sizes_ok)
+}
+
+/// The elevation of the level of the storey that owns `object`.
+#[must_use]
+pub fn level_of(snapshot: &Snapshot, object: &Object) -> Option<f64> {
+    let storey = object
+        .header
+        .owner
+        .and_then(|s| spatial::get(snapshot, s))?;
+    Some(spatial::storey_elevation(snapshot, &storey))
+}
+
+fn convex_hull(mut points: Vec<[f64; 2]>) -> Vec<[f64; 2]> {
+    points.sort_by(|a, b| a[0].total_cmp(&b[0]).then(a[1].total_cmp(&b[1])));
+    points.dedup();
+    if points.len() < 3 {
+        return points;
+    }
+    let cross = |o: [f64; 2], a: [f64; 2], b: [f64; 2]| {
+        (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0])
+    };
+    let half = |it: &mut dyn Iterator<Item = [f64; 2]>| {
+        let mut out: Vec<[f64; 2]> = Vec::new();
+        for p in it {
+            while let [.., a, b] = out.as_slice()
+                && cross(*a, *b, p) <= 1.0e-12
+            {
+                out.pop();
+            }
+            out.push(p);
+        }
+        out.pop();
+        out
+    };
+    let mut hull = half(&mut points.iter().copied());
+    hull.extend(half(&mut points.iter().rev().copied()));
+    hull
+}
+
+/// How far the ray from `from` along the unit `dir` runs until it leaves the convex polygon
+/// `ring` that holds `from`; `None` when `from` is outside it.
+fn exit_distance(ring: &[[f64; 2]], from: [f64; 2], dir: [f64; 2]) -> Option<f64> {
+    let mut far = f64::INFINITY;
+    for (a, b) in ring.iter().zip(ring.iter().cycle().skip(1)) {
+        let edge = [b[0] - a[0], b[1] - a[1]];
+        let len = edge[0].hypot(edge[1]);
+        if len < 1.0e-9 {
+            continue;
+        }
+        // The outward normal of a counterclockwise ring.
+        let n = [edge[1] / len, -edge[0] / len];
+        let inside = n[0] * (a[0] - from[0]) + n[1] * (a[1] - from[1]);
+        if inside < -0.01 {
+            return None;
+        }
+        let toward = n[0] * dir[0] + n[1] * dir[1];
+        if toward > 1.0e-9 {
+            far = far.min(inside.max(0.0) / toward);
+        }
+    }
+    far.is_finite().then_some(far)
+}
+
+/// How far a beam end at `at`, at elevation `z`, running toward `dir`, lies inside a column.
+fn support_depth(snapshot: &Snapshot, at: [f64; 2], z: f64, dir: [f64; 2]) -> f64 {
+    let mut depth = 0.0_f64;
+    for object in spatial::objects(snapshot, COLUMN).iter().take(MAX_SUPPORTS) {
+        let Some(c) = Column::from_values(&object.values) else {
+            continue;
+        };
+        // Cheap rejection before the section is read.
+        if (c.at[0] - at[0]).hypot(c.at[1] - at[1]) > 2.0 * profile::SIZE_RANGE.1 {
+            continue;
+        }
+        let (Some(s), Some(level)) = (section(snapshot, c.section), level_of(snapshot, object))
+        else {
+            continue;
+        };
+        let Some((base, top)) = c.span(snapshot, level) else {
+            continue;
+        };
+        if z < base - 0.01 || z > top + 0.01 {
+            continue;
+        }
+        let outer = c.plan_loops(&s).into_iter().next().unwrap_or_default();
+        if let Some(d) = exit_distance(&convex_hull(outer), at, dir) {
+            depth = depth.max(d);
+        }
+    }
+    depth
+}
+
+fn column_body(snapshot: &Snapshot, object: &Object) -> Option<Body> {
+    let c = Column::from_values(&object.values)?;
+    let s = section(snapshot, c.section)?;
+    let (base, top) = c.span(snapshot, level_of(snapshot, object)?)?;
+    let center = c.center(&s);
+    let (u, v) = c.axes();
+    let from = Point3::new(center[0], center[1], base);
+    let to = Point3::new(center[0], center[1], top);
+    let across = Vector3::new(u[0], u[1], 0.0);
+    let solid = profile::sweep(&s.loops(), from, to, across, Vector3::new(v[0], v[1], 0.0)).ok()?;
+    let area = s.properties().area;
+    Some(Body {
+        solids: vec![solid],
+        outlines: c.plan_loops(&s),
+        lines: Vec::new(),
+        z: (base, top),
+        length: top - base,
+        area,
+        volume: area * (top - base),
+        section: s,
+        frame: (from, to, across),
+    })
+}
+
+/// A straight member from `p0` to `p1` with the section `s` rolled by `roll`, `p0`-`p1` naming
+/// the height and side of the section its justifications say.
+#[must_use]
+pub fn member(
+    s: &Section,
+    p0: Point3,
+    p1: Point3,
+    roll: f64,
+    justify: (VerticalJustification, LateralJustification),
+) -> Option<Body> {
+    let axis = p1 - p0;
+    let length = axis.norm();
+    if !(length >= LENGTH_RANGE.0 && length.is_finite()) {
+        return None;
+    }
+    let w = axis / length;
+    let up = if w.z.abs() > 0.999 {
+        Vector3::y()
+    } else {
+        Vector3::z()
+    };
+    let v0 = (up - w * w.dot(&up)).normalize();
+    let u0 = v0.cross(&w);
+    let (sn, cs) = sin_cos(roll);
+    let (u, v) = (u0 * cs + v0 * sn, v0 * cs - u0 * sn);
+    let dz = match justify.0 {
+        VerticalJustification::Top => -s.depth / 2.0,
+        VerticalJustification::Center => 0.0,
+        VerticalJustification::Bottom => s.depth / 2.0,
+    };
+    // Looking from start to end, `u` points to the right.
+    let dy = match justify.1 {
+        LateralJustification::Center => 0.0,
+        LateralJustification::Left => s.width / 2.0,
+        LateralJustification::Right => -s.width / 2.0,
+    };
+    let shift = v0 * dz + u0 * dy;
+    let (a, b) = (p0 + shift, p1 + shift);
+    let solid = profile::sweep(&s.loops(), a, b, u, v).ok()?;
+    let half = u0 * (s.width / 2.0);
+    let plan = |p: Point3| [p.x, p.y];
+    let bounds = solid.bounding_box();
+    let outline = if w.z.abs() > 0.999 {
+        convex_hull(solid.vertices().iter().map(|p| [p.x, p.y]).collect())
+    } else {
+        vec![
+            plan(a + half),
+            plan(b + half),
+            plan(b - half),
+            plan(a - half),
+        ]
+    };
+    let area = s.properties().area;
+    Some(Body {
+        z: (bounds.min().z, bounds.max().z),
+        solids: vec![solid],
+        outlines: vec![outline],
+        lines: vec![[plan(a), plan(b)]],
+        length,
+        area,
+        volume: area * length,
+        section: s.clone(),
+        frame: (a, b, u),
+    })
+}
+
+/// The ends of a beam after the cuts against columns and the extensions, in model coordinates, on
+/// the storey at `level`.
+#[must_use]
+pub fn beam_ends(snapshot: &Snapshot, b: &Beam, level: f64) -> Option<(Point3, Point3)> {
+    let p0 = Point3::new(b.start[0], b.start[1], level + b.start_z);
+    let p1 = Point3::new(b.end[0], b.end[1], level + b.end_z);
+    let axis = p1 - p0;
+    let length = axis.norm();
+    if length < LENGTH_RANGE.0 {
+        return None;
+    }
+    let w = axis / length;
+    let plan = axis.x.hypot(axis.y);
+    let (mut c0, mut c1) = (0.0, 0.0);
+    if b.cut_back && plan > 1.0e-6 {
+        let dir = [axis.x / plan, axis.y / plan];
+        let slope = length / plan;
+        c0 = support_depth(snapshot, b.start, p0.z, dir) * slope;
+        c1 = support_depth(snapshot, b.end, p1.z, [-dir[0], -dir[1]]) * slope;
+    }
+    let (t0, t1) = (c0 - b.start_extension, length - c1 + b.end_extension);
+    (t1 - t0 >= LENGTH_RANGE.0).then(|| (p0 + w * t0, p0 + w * t1))
+}
+
+fn beam_body(snapshot: &Snapshot, object: &Object) -> Option<Body> {
+    let b = Beam::from_values(&object.values)?;
+    let s = section(snapshot, b.section)?;
+    let (p0, p1) = beam_ends(snapshot, &b, level_of(snapshot, object)?)?;
+    member(&s, p0, p1, b.rotation, (b.justify_z, b.justify_y))
+}
+
+/// The body of the structural element `object`; `None` for another kind or a record that cannot
+/// be read.
+#[must_use]
+pub fn body(snapshot: &Snapshot, object: &Object) -> Option<Body> {
+    match spatial::type_of(snapshot, object.id)?.as_str() {
+        COLUMN => column_body(snapshot, object),
+        BEAM => beam_body(snapshot, object),
+        _ => None,
+    }
+}
+
+/// The authored plan points of a structural record of type `key`.
+#[must_use]
+pub fn anchors(key: &str, values: &[Option<Value>]) -> Vec<[f64; 2]> {
+    match key {
+        COLUMN => Column::from_values(values).map(|c| vec![c.at]),
+        BEAM => Beam::from_values(values).map(|b| vec![b.start, b.end]),
+        _ => None,
+    }
+    .unwrap_or_default()
+}
+
+/// The values of a record of type `key` after the plane motion `xf`, with the name and every
+/// field the motion does not touch kept.
+#[must_use]
+pub fn moved_values(key: &str, values: &[Option<Value>], xf: &Xform) -> Option<Vec<Option<Value>>> {
+    let name = types::text(values, 0)?;
+    let mut out = match key {
+        COLUMN => Column::from_values(values)?.moved(xf).values(name),
+        BEAM => Beam::from_values(values)?.moved(xf).values(name),
+        _ => return None,
+    };
+    // The pinned flag, the parameters and what comes after them.
+    out.extend(values.iter().skip(out.len()).cloned());
+    Some(out)
+}
+
+/// Whether the record `object` of type `key` holds readable values in range and its section
+/// resolves.
+#[must_use]
+pub fn valid(snapshot: &Snapshot, key: &str, object: &Object) -> bool {
+    match key {
+        SECTION_TYPE => Section::from_values(&object.values).is_some_and(|s| s.sizes_ok()),
+        COLUMN => Column::from_values(&object.values).is_some_and(|c| {
+            c.sizes_ok()
+                && section(snapshot, c.section).is_some()
+                && level_of(snapshot, object).is_some_and(|l| c.span(snapshot, l).is_some())
+        }),
+        BEAM => Beam::from_values(&object.values)
+            .is_some_and(|b| b.sizes_ok() && section(snapshot, b.section).is_some()),
+        _ => true,
+    }
+}
+
+// ----- declarations ----------------------------------------------------------------------------
+
+fn optional_reference(name: &str, target: &str) -> FieldDecl {
+    let mut spec = reference_to(target);
+    spec.rule.on_delete = OnDelete::Clear;
+    spec.rule.cardinality = Cardinality::Optional;
+    FieldDecl::new(name, ValueType::Reference(spec))
+        .optional()
+        .in_aspect("geometry")
+}
+
+/// A required reference to a section type.
+pub(crate) fn section_field(name: &str) -> FieldDecl {
+    FieldDecl::new(name, ValueType::Reference(reference_to(SECTION_TYPE))).in_aspect("identity")
+}
+
+fn options<const N: usize>(name: &str, variants: [(&'static str, u32); N]) -> FieldDecl {
+    let default = variants.first().map_or(0, |v| v.1);
+    coded_field(name, variants, default)
+}
+
+fn size(name: &str, range: (f64, f64), default: f64) -> FieldDecl {
+    length_field(name, Some(real(range))).with_default(types::length(default))
+}
+
+/// The fields of `archbuilder.section_type`, in the order of [`types::section_type`].
+pub(crate) fn section_type_fields() -> Vec<FieldDecl> {
+    let plate = |name: &str| length_field(name, Some(real((0.0, profile::PLATE_RANGE.1))));
+    vec![
+        name_field("identity"),
+        options("shape", Shape::ALL.map(|s| (s.name(), s.code()))),
+        size("depth", profile::SIZE_RANGE, 0.3),
+        size("width", profile::SIZE_RANGE, 0.3),
+        plate("web"),
+        plate("flange"),
+        length_field("radius", Some(real(profile::RADIUS_RANGE))),
+        FieldDecl::new("material", ValueType::String)
+            .with_default(Value::String(String::new()))
+            .with_bound(Bound::Length {
+                max: profile::MAX_MATERIAL as u64,
+            })
+            .in_aspect("identity"),
+        options(
+            "class",
+            profile::Material::ALL.map(|m| (m.name(), m.code())),
+        ),
+    ]
+}
+
+/// The fields of `archbuilder.column`, in the order of [`types::column`].
+pub(crate) fn column_fields() -> Vec<FieldDecl> {
+    vec![
+        name_field("identity"),
+        length_field("x", Some(real(types::COORDINATE_RANGE))),
+        length_field("y", Some(real(types::COORDINATE_RANGE))),
+        angle_field("rotation"),
+        length_field("base_offset", Some(real(OFFSET_RANGE))),
+        FieldDecl::new("top_level", ValueType::Reference(optional_level()))
+            .optional()
+            .in_aspect("geometry"),
+        length_field("top_offset", Some(real(OFFSET_RANGE))),
+        size("height", LENGTH_RANGE, DEFAULT_HEIGHT),
+        section_field("section"),
+        options(
+            "justification",
+            Justification::ALL.map(|j| (j.name(), j.code())),
+        ),
+        options("usage", ColumnUsage::ALL.map(|u| (u.name(), u.code()))),
+        optional_reference("top_host", FLOOR),
+        pinned_field(0),
+    ]
+}
+
+/// The fields of `archbuilder.beam`, in the order of [`types::beam`].
+pub(crate) fn beam_fields() -> Vec<FieldDecl> {
+    let coordinate = |name: &str| length_field(name, Some(real(types::COORDINATE_RANGE)));
+    vec![
+        name_field("identity"),
+        coordinate("start_x"),
+        coordinate("start_y"),
+        coordinate("end_x"),
+        coordinate("end_y"),
+        length_field("start_z", Some(real(OFFSET_RANGE))),
+        length_field("end_z", Some(real(OFFSET_RANGE))),
+        angle_field("rotation"),
+        options(
+            "justify_z",
+            VerticalJustification::ALL.map(|j| (j.name(), j.code())),
+        ),
+        options(
+            "justify_y",
+            LateralJustification::ALL.map(|j| (j.name(), j.code())),
+        ),
+        length_field("start_extension", Some(real(EXTENSION_RANGE))),
+        length_field("end_extension", Some(real(EXTENSION_RANGE))),
+        options("usage", BeamUsage::ALL.map(|u| (u.name(), u.code()))),
+        section_field("section"),
+        FieldDecl::new("cut_back", ValueType::Bool)
+            .with_default(Value::Bool(true))
+            .in_aspect("geometry"),
+        pinned_field(0),
+    ]
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_field_positions_match_the_declarations() {
+        let check = |fields: Vec<FieldDecl>, expect: &[usize]| {
+            assert_eq!(fields.len(), expect.len());
+            for (k, at) in expect.iter().enumerate() {
+                assert_eq!(k, *at);
+            }
+        };
+        use crate::types::section_type as s;
+        check(
+            section_type_fields(),
+            &[
+                s::NAME,
+                s::SHAPE,
+                s::DEPTH,
+                s::WIDTH,
+                s::WEB,
+                s::FLANGE,
+                s::RADIUS,
+                s::MATERIAL,
+                s::CLASS,
+            ],
+        );
+        use column as c;
+        check(
+            column_fields(),
+            &[
+                c::NAME,
+                c::X,
+                c::Y,
+                c::ROTATION,
+                c::BASE_OFFSET,
+                c::TOP_LEVEL,
+                c::TOP_OFFSET,
+                c::HEIGHT,
+                c::SECTION,
+                c::JUSTIFICATION,
+                c::USAGE,
+                c::TOP_HOST,
+                c::PINNED,
+            ],
+        );
+        use beam as b;
+        check(
+            beam_fields(),
+            &[
+                b::NAME,
+                b::START_X,
+                b::START_Y,
+                b::END_X,
+                b::END_Y,
+                b::START_Z,
+                b::END_Z,
+                b::ROTATION,
+                b::JUSTIFY_Z,
+                b::JUSTIFY_Y,
+                b::START_EXTENSION,
+                b::END_EXTENSION,
+                b::USAGE,
+                b::SECTION,
+                b::CUT_BACK,
+                b::PINNED,
+            ],
+        );
+    }
+
+    #[test]
+    fn a_beam_end_inside_a_column_is_cut_at_its_face() {
+        let ring = [[-0.2, -0.15], [0.2, -0.15], [0.2, 0.15], [-0.2, 0.15]];
+        let d = exit_distance(&ring, [0.0, 0.0], [1.0, 0.0]);
+        assert!(d.is_some_and(|d| (d - 0.2).abs() < 1e-12));
+        assert!(exit_distance(&ring, [1.0, 0.0], [1.0, 0.0]).is_none());
+        let hull = convex_hull(vec![
+            [0.0, 0.0],
+            [1.0, 0.0],
+            [0.5, 0.2],
+            [1.0, 1.0],
+            [0.0, 1.0],
+        ]);
+        assert_eq!(hull.len(), 4);
+    }
+}
