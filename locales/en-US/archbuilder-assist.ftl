@@ -90,6 +90,7 @@ ab-assist-say-count-dwellings = Dwellings: { $count }.
 ab-assist-say-count-furniture = Furniture and fixtures: { $count }.
 ab-assist-say-count-openings = Openings: { $count }.
 ab-assist-say-count-rooms = Rooms: { $count }.
+ab-assist-say-count-shops = Shops: { $count }.
 ab-assist-say-count-stairs = Stairs: { $count }.
 ab-assist-say-count-elevators = Elevators: { $count }.
 ab-assist-say-count-storeys = Storeys: { $count }.

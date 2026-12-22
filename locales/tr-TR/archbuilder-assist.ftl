@@ -90,6 +90,7 @@ ab-assist-say-count-dwellings = Daire sayısı: { $count }.
 ab-assist-say-count-furniture = Mobilya ve donatı sayısı: { $count }.
 ab-assist-say-count-openings = Açıklık sayısı: { $count }.
 ab-assist-say-count-rooms = Mahal sayısı: { $count }.
+ab-assist-say-count-shops = Dükkan sayısı: { $count }.
 ab-assist-say-count-stairs = Merdiven sayısı: { $count }.
 ab-assist-say-count-elevators = Asansör sayısı: { $count }.
 ab-assist-say-count-storeys = Kat sayısı: { $count }.
