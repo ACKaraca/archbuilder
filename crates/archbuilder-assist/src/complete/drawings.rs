@@ -27,7 +27,7 @@ use archbuilder_model::{
 use serde_json::{Value, json};
 
 use super::site::{self, Rect, outward, walls_of};
-use super::{Completion, Scene};
+use super::{Completion, Scene, read};
 use crate::docs::{self, Drawing};
 use crate::emit::PARAPET;
 use crate::geom::{Mm, meters, millimetres};
@@ -460,11 +460,13 @@ fn chains_clear(out: &mut Vec<Step>, snapshot: &Snapshot, house: &House) {
 /// nearest free place beside its element; one that finds none stays.
 pub(crate) fn clear_tags(snapshot: &Snapshot) -> Vec<Step> {
     let mut out = Vec::new();
-    for view in spatial::objects(snapshot, types::PLAN_VIEW) {
+    let mut views = spatial::objects(snapshot, types::PLAN_VIEW).to_vec();
+    views.sort_by_key(|v| types::text(&v.values, types::plan_view::NAME).map(str::to_owned));
+    for view in views {
         let Some(storey) = view.header.owner else {
             continue;
         };
-        let tags: Vec<_> = annotation::of_view(snapshot, view.id)
+        let mut tags: Vec<_> = annotation::of_view(snapshot, view.id)
             .into_iter()
             .filter(|e| e.annotation.kind == Kind::Tag)
             .collect();
@@ -472,6 +474,13 @@ pub(crate) fn clear_tags(snapshot: &Snapshot) -> Vec<Step> {
             continue;
         }
         let drawn = annotation::drawing(snapshot, view.id, '.');
+        // A column and its footing have their tags at one place: then by the text.
+        let text = |tag: &annotation::Entry| {
+            let mut texts = drawn.texts.iter();
+            texts.find(|t| t.annotation == tag.id)
+        };
+        tags.sort_by_key(|tag| text(tag).map(|t| t.text.clone()));
+        read::by_place(&mut tags, |tag| text(tag).map_or([0.0; 2], |t| t.at));
         let mut fixed = names(snapshot, view.id);
         fixed.extend(dimension_lines(snapshot, view.id));
         let mut written = texts(snapshot, view.id);
@@ -707,11 +716,12 @@ fn inner_dimensions(
         .collect();
     let entries = room::of_storey(snapshot, storey);
     // A room with a stair in it is measured by the walls around it.
-    let rooms: Vec<Rect> = entries
+    let mut rooms: Vec<Rect> = entries
         .iter()
         .filter_map(|r| Rect::of(r.footprint.polygon.iter().copied()))
         .filter(|r| !stairs.iter().any(|s| r.contains(*s)))
         .collect();
+    read::by_place(&mut rooms, |r| [r.x0, r.y0, r.x1, r.y1]);
     let existing = plan_of(snapshot, storey);
     let mut written = existing.map(|v| texts(snapshot, v)).unwrap_or_default();
     // Tags move off the dimensions afterwards, and their places at the doors are kept clear below:
@@ -1330,7 +1340,7 @@ fn used(snapshot: &Snapshot, building: ObjectId) -> usize {
 /// The parking bays outdoors: the middle of the aisle in front of each, and whether it is an
 /// accessible one.
 fn bays(snapshot: &Snapshot) -> Vec<([f64; 2], bool)> {
-    spatial::objects(snapshot, types::COMPONENT)
+    let mut bays: Vec<_> = spatial::objects(snapshot, types::COMPONENT)
         .iter()
         .filter_map(|o| {
             let c = Component::of(o)?;
@@ -1349,7 +1359,9 @@ fn bays(snapshot: &Snapshot) -> Vec<([f64; 2], bool)> {
                 accessible,
             ))
         })
-        .collect()
+        .collect();
+    read::by_place(&mut bays, |b: &([f64; 2], bool)| b.0);
+    bays
 }
 
 /// What is written on the parking of the site plan, in English and in Turkish.
@@ -2501,9 +2513,7 @@ fn roof_follows(out: &mut Vec<Step>, snapshot: &Snapshot, house: &House) {
 #[allow(clippy::unnecessary_wraps, reason = "every part has the same form")]
 pub fn complete(scene: &Scene<'_>) -> Result<Completion> {
     let snapshot = scene.snapshot;
-    let mut buildings = spatial::buildings(snapshot);
-    // By name, as the sheets of a new design are numbered: A1 and E1 are one building.
-    buildings.sort_by_key(|b| types::text(&b.values, 0).map(str::to_owned));
+    let buildings = read::buildings(snapshot);
     let houses: Vec<House> = buildings
         .iter()
         .enumerate()
