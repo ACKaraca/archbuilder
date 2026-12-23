@@ -2005,12 +2005,7 @@ impl Direct {
                 }
                 let objects = movers(i.snapshot, i.selection);
                 if objects.is_empty() {
-                    What::Label(self.view.and_then(|view| {
-                        archbuilder_model::room_labels::labels(i.snapshot, view)
-                            .into_iter()
-                            .find(|l| l.room == body)
-                            .map(|l| (l.room, l.at, l.name))
-                    }))
+                    What::Label(self.label_of(i.snapshot, body))
                 } else {
                     What::Move { objects }
                 }
@@ -2046,6 +2041,14 @@ impl Direct {
             out: Out::default(),
         });
         true
+    }
+
+    /// The label of `room` in the plan view shown: the room, the place it is drawn at, its name.
+    fn label_of(&self, snapshot: &Snapshot, room: ObjectId) -> Option<(ObjectId, V2, String)> {
+        archbuilder_model::room_labels::labels(snapshot, self.view?)
+            .into_iter()
+            .find(|l| l.room == room)
+            .map(|l| (l.room, l.at, l.name))
     }
 
     /// A move of the pointer. Whether the engine takes it.
