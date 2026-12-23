@@ -1152,3 +1152,363 @@ fn a_change_of_the_document_is_seen_by_a_resting_drag() {
         "the door would be cut"
     );
 }
+
+// -- Temporary dimensions (5.1 and 5.2), through the window with a drawn plan -------------------
+
+fn click(ui: &mut Ui, at: egui::Pos2) {
+    ui.point(at);
+    ui.button(at, PointerButton::Primary, true);
+    ui.button(at, PointerButton::Primary, false);
+    ui.frame(Vec::new(), Vec::new());
+}
+
+/// Where the canvas is in the window.
+#[allow(clippy::cast_possible_truncation, reason = "window coordinates")]
+fn canvas_rect(ui: &mut Ui) -> egui::Rect {
+    let nodes = ui.frame(Vec::new(), Vec::new());
+    let bounds = nodes
+        .iter()
+        .find(|n| n.role() == egui::accesskit::Role::Canvas)
+        .and_then(egui::accesskit::Node::bounds)
+        .unwrap();
+    egui::Rect::from_min_max(
+        egui::pos2(bounds.x0 as f32, bounds.y0 as f32),
+        egui::pos2(bounds.x1 as f32, bounds.y1 as f32),
+    )
+}
+
+/// The texts on the canvas, with where each is drawn. The pointer rests in a corner of it first,
+/// as after any click.
+fn drawn_texts(ui: &mut Ui) -> Vec<(String, egui::Rect)> {
+    let canvas = canvas_rect(ui);
+    ui.point(canvas.right_bottom() - egui::vec2(5.0, 5.0));
+    ui.frame(Vec::new(), Vec::new());
+    ui.placed
+        .iter()
+        .filter(|(_, rect)| canvas.contains(rect.center()))
+        .cloned()
+        .collect()
+}
+
+/// Where the values reading `text` are drawn on the canvas.
+fn values_at(ui: &mut Ui, text: &str) -> Vec<egui::Rect> {
+    drawn_texts(ui)
+        .into_iter()
+        .filter(|(t, _)| t == text)
+        .map(|(_, rect)| rect)
+        .collect()
+}
+
+/// Clicks the middle of the one value reading `text`, types `typed` over it and enters it.
+fn type_over(ui: &mut Ui, text: &str, typed: &str) {
+    let at = values_at(ui, text);
+    assert_eq!(at.len(), 1, "one {text:?} of {:?}", ui.painted);
+    click(ui, at[0].center());
+    let all = egui::Event::Key {
+        key: egui::Key::A,
+        physical_key: None,
+        pressed: true,
+        repeat: false,
+        modifiers: egui::Modifiers::COMMAND,
+    };
+    ui.frame(vec![all, egui::Event::Text(typed.into())], Vec::new());
+    ui.frame(Vec::new(), Vec::new());
+    ui.key(egui::Key::Enter);
+    ui.frame(Vec::new(), Vec::new());
+}
+
+/// The keep mark stands this far after a value's plate.
+fn click_keep(ui: &mut Ui, text: &str) {
+    let at = values_at(ui, text)[0];
+    let anchor = egui::pos2(at.left() - 8.0, at.bottom() + 8.0);
+    #[allow(clippy::cast_precision_loss, reason = "a few characters")]
+    let plate = 14.0 + 7.0 * text.chars().count() as f32;
+    click(ui, anchor + egui::vec2(plate + 10.0, -15.0));
+}
+
+fn wall_of(ui: &Ui, id: ObjectId) -> archbuilder_model::wall::Wall {
+    let snapshot = ui.snapshot();
+    let object = spatial::get(&snapshot, id).unwrap();
+    archbuilder_model::wall::Wall::from_values(&object.values).unwrap()
+}
+
+fn close(a: f64, b: f64) -> bool {
+    (a - b).abs() < 1.0e-6
+}
+
+fn permanent(ui: &Ui) -> Vec<archbuilder_model::annotation::Annotation> {
+    let snapshot = ui.snapshot();
+    spatial::objects(&snapshot, archbuilder_model::types::ANNOTATION)
+        .iter()
+        .filter_map(|o| archbuilder_model::annotation::Annotation::from_values(&o.values))
+        .collect()
+}
+
+fn anchors_at(ui: &Ui, a: &archbuilder_model::annotation::Annotation) -> Vec<[f64; 2]> {
+    let snapshot = ui.snapshot();
+    a.anchors
+        .iter()
+        .map(|a| archbuilder_model::annotation::resolve(&snapshot, a).unwrap())
+        .collect()
+}
+
+/// A curved wall from (0, 0) to (4, 0) with `bulge`: 1 is a half circle of radius 2.
+fn curved(ui: &mut Ui, bulge: f64) -> ObjectId {
+    let id = wall(ui, [0.0, 0.0], [4.0, 0.0]);
+    ui.run(
+        "archbuilder.wall.set_arc",
+        json!({"walls": [id.to_string()], "bulge": bulge}),
+    );
+    id
+}
+
+/// The short wall of the room's left half, the left wall selected and its dot on the short wall
+/// dragged to the inner face of the right wall.
+fn left_wall_measured_to_the_right(ui: &mut Ui) -> [ObjectId; 4] {
+    let walls = room(ui);
+    wall(ui, [2.0, 1.0], [2.0, 1.6]);
+    plan(ui);
+    ui.select(&walls[3..4]);
+    assert_eq!(values_at(ui, "1.8 m").len(), 1, "{:?}", ui.painted);
+    drag(ui, [1.9, 1.3, 0.0], [5.9, 1.3, 0.0]);
+    assert_eq!(values_at(ui, "5.8 m").len(), 1, "{:?}", ui.painted);
+    walls
+}
+
+#[test]
+fn a11_a_choice_on_one_distance_never_becomes_the_value_of_another() {
+    let mut ui = Ui::new("dim-slot");
+    let walls = left_wall_measured_to_the_right(&mut ui);
+    type_over(&mut ui, "5.8 m", "3");
+    assert!(close(wall_of(&ui, walls[3]).start[0], 2.8));
+    // The length stays the length.
+    assert_eq!(values_at(&mut ui, "4 m").len(), 1, "{:?}", ui.painted);
+    assert!(values_at(&mut ui, "2 m").is_empty());
+}
+
+#[test]
+fn a11_an_end_dragged_to_a_face_follows_it() {
+    let mut ui = Ui::new("dim-follow");
+    let walls = left_wall_measured_to_the_right(&mut ui);
+    ui.run(
+        "archbuilder.modify.move",
+        json!({"objects": [walls[1].to_string()], "displacement": [1.0, 0.0]}),
+    );
+    ui.select(&walls[3..4]);
+    assert_eq!(values_at(&mut ui, "6.8 m").len(), 1, "{:?}", ui.painted);
+}
+
+#[test]
+fn a27_every_value_of_a_curved_wall_and_of_a_column_far_out_takes_its_click() {
+    let mut ui = Ui::new("dim-arc-click");
+    let id = curved(&mut ui, 1.0);
+    plan(&mut ui);
+    zoom(&mut ui, [2.0, -1.0], 48.0);
+    ui.select(&[id]);
+    type_over(&mut ui, "180°", "90");
+    assert!(close(
+        wall_of(&ui, id).bulge,
+        (std::f64::consts::PI / 8.0).tan()
+    ));
+    ui.menu(arc_app::commands::EDIT_UNDO);
+    ui.select(&[id]);
+    type_over(&mut ui, "6.283 m", "3");
+    assert!(close(wall_of(&ui, id).length(), 3.0));
+
+    let mut ui = Ui::new("dim-column-click");
+    room(&mut ui);
+    ui.run("archbuilder.column.create", json!({"at": [3.0, 2.0]}));
+    plan(&mut ui);
+    zoom(&mut ui, [3.0, 2.0], 8.0);
+    let column = only(&ui, "archbuilder.column");
+    ui.select(&[column]);
+    let mut found = drawn_texts(&mut ui);
+    found.retain(|(t, _)| t.ends_with(" m"));
+    assert_eq!(found.len(), 4, "{:?}", ui.painted);
+    for (i, (_, a)) in found.iter().enumerate() {
+        assert!(
+            found[i + 1..].iter().all(|(_, b)| !a.intersects(*b)),
+            "{found:?}"
+        );
+    }
+    for (text, at) in found {
+        ui.select(&[]);
+        ui.select(&[column]);
+        click(&mut ui, at.center());
+        let nodes = ui.frame(Vec::new(), Vec::new());
+        // The box holds the number; its unit stands beside it.
+        let number = text.trim_end_matches(" m");
+        assert!(
+            nodes.iter().any(|n| n.value() == Some(number)),
+            "no value box for {text:?}"
+        );
+        ui.key(egui::Key::Escape);
+    }
+}
+
+#[test]
+fn a11_a_door_on_a_curved_wall_reads_and_moves_along_the_wall() {
+    let mut ui = Ui::new("dim-arc-door");
+    let host = curved(&mut ui, 1.0);
+    ui.run(
+        "archbuilder.door.place",
+        json!({"wall": host.to_string(), "distance": 2.0, "width": 0.9}),
+    );
+    plan(&mut ui);
+    let door = only(&ui, DOOR);
+    ui.select(&[door]);
+    assert_eq!(values_at(&mut ui, "0.9 m").len(), 1, "{:?}", ui.painted);
+    let before = values_at(&mut ui, "1.55 m");
+    assert_eq!(before.len(), 1, "{:?}", ui.painted);
+    type_over(&mut ui, "1.55 m", "1");
+    let snapshot = ui.snapshot();
+    let object = spatial::get(&snapshot, door).unwrap();
+    let item = archbuilder_model::insert::Insert::of(&snapshot, &object).unwrap();
+    assert!(close(item.distance, 1.45), "{}", item.distance);
+}
+
+#[test]
+fn a11_a_kept_distance_stands_where_it_was_and_follows_its_column() {
+    let mut ui = Ui::new("dim-keep");
+    let walls = room(&mut ui);
+    plan(&mut ui);
+    ui.select(&walls[0..1]);
+    click_keep(&mut ui, "3.8 m");
+    let kept = permanent(&ui);
+    assert_eq!(kept.len(), 1, "{:?}", ui.painted);
+    // The dimension line runs where the temporary one did: between the walls, at x = 3.
+    let at = anchors_at(&ui, &kept[0]);
+    let side = [-kept[0].rotation.sin(), kept[0].rotation.cos()];
+    let line = at[0][0] + side[0] * kept[0].offset;
+    assert!(close(line, 3.0), "{line} {at:?}");
+
+    ui.run("archbuilder.column.create", json!({"at": [4.0, 2.0]}));
+    let column = only(&ui, "archbuilder.column");
+    ui.select(&[column]);
+    // The near face has nothing a permanent dimension can follow: no keep mark, so none is made.
+    let mut near: Vec<String> = drawn_texts(&mut ui).into_iter().map(|(t, _)| t).collect();
+    // The column's own values, not the permanent dimension or the status line.
+    near.retain(|t| t.ends_with(" m") && !t.contains(':') && t != "3.8 m");
+    assert!(!near.is_empty());
+    click_keep(&mut ui, &near[0]);
+    assert_eq!(permanent(&ui).len(), 1, "{near:?}");
+    // A click on the dot steps from the near face to the middle, which can be followed.
+    let outline = archbuilder_model::pick::outline(&ui.snapshot(), &[], column);
+    let west = outline
+        .iter()
+        .flatten()
+        .map(|p| p[0])
+        .fold(f64::MAX, f64::min);
+    ui.select(&[column]);
+    let dot = ui.screen([west, 2.0, 0.0]);
+    click(&mut ui, dot);
+    click_keep(&mut ui, "3.9 m");
+    let kept = permanent(&ui);
+    assert_eq!(kept.len(), 2, "{:?}", ui.painted);
+    ui.run(
+        "archbuilder.modify.move",
+        json!({"objects": [column.to_string()], "displacement": [1.0, 0.0]}),
+    );
+    let column_one = kept
+        .iter()
+        .find(|a| a.anchors.iter().any(|a| a.object == Some(column)))
+        .unwrap();
+    let at = anchors_at(&ui, column_one);
+    assert!(close((at[1][0] - at[0][0]).abs(), 4.9), "{at:?}");
+}
+
+#[test]
+fn a16_a_kept_arc_length_of_a_clockwise_wall_reads_the_wall() {
+    let mut ui = Ui::new("dim-keep-arc");
+    let id = curved(&mut ui, -0.6);
+    plan(&mut ui);
+    ui.select(&[id]);
+    let length = wall_of(&ui, id).length();
+    let text = format!("{length:.3}");
+    let text = format!("{} m", text.trim_end_matches('0'));
+    click_keep(&mut ui, &text);
+    let kept = permanent(&ui);
+    assert_eq!(kept.len(), 1, "{text} {:?}", ui.painted);
+    let at = anchors_at(&ui, &kept[0]);
+    let angle = |p: [f64; 2]| (p[1] - at[0][1]).atan2(p[0] - at[0][0]);
+    let sweep = (angle(at[2]) - angle(at[1])).rem_euclid(std::f64::consts::TAU);
+    let radius = (at[1][0] - at[0][0]).hypot(at[1][1] - at[0][1]);
+    assert!(close(radius * sweep, length), "{} {length}", radius * sweep);
+}
+
+#[test]
+fn a11_a_hidden_wall_is_not_measured_and_the_nearest_face_wins() {
+    let mut ui = Ui::new("dim-hidden");
+    let walls = room(&mut ui);
+    plan(&mut ui);
+    ui.select(&walls[2..3]);
+    ui.invoke(ui::HIDE, json!({}));
+    settle(&mut ui);
+    ui.select(&walls[0..1]);
+    assert!(values_at(&mut ui, "3.8 m").is_empty(), "{:?}", ui.painted);
+
+    // A thick wall with the farther center has the nearer face; one that touches hides nothing.
+    let mut ui = Ui::new("dim-faces");
+    let a = wall(&mut ui, [0.0, 0.0], [6.0, 0.0]);
+    ui.run(
+        "archbuilder.wall.create",
+        json!({"start": [0.0, 3.0], "end": [2.0, 3.0], "height": 3.0, "thickness": 0.6}),
+    );
+    ui.run(
+        "archbuilder.wall.create",
+        json!({"start": [3.0, 2.9], "end": [6.0, 2.9], "height": 3.0, "thickness": 0.1}),
+    );
+    ui.run(
+        "archbuilder.wall.create",
+        json!({"start": [0.0, 0.2], "end": [6.0, 0.2], "height": 3.0}),
+    );
+    plan(&mut ui);
+    ui.select(&[a]);
+    assert_eq!(values_at(&mut ui, "2.6 m").len(), 1, "{:?}", ui.painted);
+
+    // A column measures to the face in front of part of its side, not to what lies behind it.
+    let mut ui = Ui::new("dim-corner");
+    room(&mut ui);
+    ui.run("archbuilder.column.create", json!({"at": [3.0, 2.0]}));
+    wall(&mut ui, [1.2, 2.1], [1.2, 3.0]);
+    plan(&mut ui);
+    let column = only(&ui, "archbuilder.column");
+    ui.select(&[column]);
+    let outline = archbuilder_model::pick::outline(&ui.snapshot(), &[], column);
+    let west = outline
+        .iter()
+        .flatten()
+        .map(|p| p[0])
+        .fold(f64::MAX, f64::min);
+    let text = format!("{:.3}", west - 1.3);
+    let text = format!("{} m", text.trim_end_matches('0'));
+    assert_eq!(
+        values_at(&mut ui, &text).len(),
+        1,
+        "{text} {:?}",
+        ui.painted
+    );
+}
+
+#[test]
+fn a10_the_arrow_of_a_curved_wall_swaps_the_end_that_stays_for_a_typed_angle() {
+    let mut ui = Ui::new("dim-arc-pin");
+    let id = curved(&mut ui, 1.0);
+    plan(&mut ui);
+    ui.select(&[id]);
+    let start = wall_of(&ui, id);
+    type_over(&mut ui, "180°", "90");
+    let first = wall_of(&ui, id);
+    assert!(close(first.start[0], start.start[0]) && close(first.start[1], start.start[1]));
+    ui.menu(arc_app::commands::EDIT_UNDO);
+    ui.select(&[id]);
+    // The arrow stands beside the end that moves, 28 points out from the outer face.
+    let arrow = ui.screen([4.1, 0.0, 0.0]) + egui::vec2(28.0, 0.0);
+    click(&mut ui, arrow);
+    type_over(&mut ui, "180°", "90");
+    let second = wall_of(&ui, id);
+    assert!(
+        close(second.end[0], 4.0) && close(second.end[1], 0.0),
+        "{second:?}"
+    );
+}
