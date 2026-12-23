@@ -360,12 +360,14 @@ impl<'p, 'a> Job<'p, 'a> {
             .collect();
         let mut found = Vec::new();
         for (k, level) in self.block.levels.iter().enumerate() {
-            for o in spatial::children(snapshot, types::COMPONENT, level.id) {
-                if let Some(c) = Component::of(&o)
-                    && !phase::is_demolished(snapshot, o.id)
+            let there = spatial::children(snapshot, types::COMPONENT, level.id);
+            let mut there: Vec<Component> = there.iter().filter_map(|o| Component::of(o)).collect();
+            read::by_place(&mut there, |c| [c.origin[0], c.origin[1], c.offset]);
+            for c in there {
+                if !phase::is_demolished(snapshot, c.id)
                     && let Some(key) = types.get(&c.family_type)
                 {
-                    found.push((k, o.id, (*key).to_owned()));
+                    found.push((k, c.id, (*key).to_owned()));
                 }
             }
         }
@@ -1451,7 +1453,7 @@ impl<'p, 'a> Job<'p, 'a> {
 
     /// The letter of the building in the marks of its panels, when there are several.
     fn letter(&self) -> String {
-        let all = spatial::buildings(self.plan.scene.snapshot);
+        let all = read::buildings(self.plan.scene.snapshot);
         let found = all.iter().position(|b| b.id == self.block.id);
         match found.and_then(|i| u8::try_from(i % 26).ok()) {
             Some(i) if all.len() > 1 => char::from(b'A' + i).to_string(),

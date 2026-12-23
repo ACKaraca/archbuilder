@@ -501,6 +501,10 @@ const EDITS: &[(&str, &str)] = &[
         "edit_furniture {action: add, piece: wardrobe, room: Salon 101}",
     ),
     (
+        "salona iki sandalye ekle",
+        "edit_furniture {action: add, piece: chair, room: Salon 101}; edit_furniture {action: add, piece: chair, room: Salon 101}",
+    ),
+    (
         "salonun batı duvarına kitaplık koy",
         "edit_furniture {action: add, piece: bookshelf, room: Salon 101, side: west}",
     ),
@@ -1218,7 +1222,7 @@ fn what_is_missing_is_asked() {
         ),
         (
             "çalışma odasını sil",
-            "hangi mahalle birleşsin",
+            "hangi mahal ile birleşsin",
             "hol",
             "merge_rooms {room: Hol 103, with: Çalışma odası 104}",
         ),

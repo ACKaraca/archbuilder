@@ -329,11 +329,13 @@ impl Frame {
 /// The walls of the buildings on a storey, without garages and garden walls beside them.
 pub(crate) fn walls_of(snapshot: &Snapshot, storey: ObjectId) -> Vec<(ObjectId, Wall)> {
     let beside = outside::parts(snapshot);
-    spatial::walls(snapshot, storey)
+    let mut walls: Vec<_> = spatial::walls(snapshot, storey)
         .iter()
         .filter(|o| !beside.contains(&o.id))
         .filter_map(|o| Some((o.id, Wall::of(snapshot, o)?)))
-        .collect()
+        .collect();
+    read::by_place(&mut walls, |(_, w)| read::ends(w));
+    walls
 }
 
 /// The box around walls.
@@ -444,6 +446,7 @@ pub(crate) fn entrances(snapshot: &Snapshot, building: ObjectId) -> Vec<Entrance
             ));
         }
     }
+    read::by_place(&mut all, |e| e.1.at);
     // Balcony and garden doors are not entrances when the building has a hall door.
     let lobby = all.iter().any(|e| e.0);
     all.into_iter()
@@ -867,7 +870,7 @@ pub fn plot_line(scene: &Scene<'_>) -> Result<Vec<Step>> {
 pub fn complete(scene: &Scene<'_>) -> Result<Completion> {
     let snapshot = scene.snapshot;
     // Every building is in the way, not only those that are completed.
-    let all: Vec<ObjectId> = spatial::buildings(snapshot).iter().map(|b| b.id).collect();
+    let all: Vec<ObjectId> = read::buildings(snapshot).iter().map(|b| b.id).collect();
     let prints: Vec<(ObjectId, Rect)> = all
         .iter()
         .filter_map(|&b| Some((b, footprint(snapshot, b)?)))

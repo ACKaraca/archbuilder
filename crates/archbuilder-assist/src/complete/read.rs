@@ -2,7 +2,10 @@
 //! openings, rooms with their use and the stairs, lifts and shafts, all turned so that most walls
 //! run along x or y.
 
+use std::sync::Arc;
+
 use arc_base::ObjectId;
+use arc_doc::{Object, Snapshot};
 use archbuilder_model::wall::Wall;
 use archbuilder_model::{elevator, insert, network, opening, phase, room, spatial, stair, types};
 
@@ -351,6 +354,36 @@ pub(super) fn blocks(scene: &Scene<'_>) -> Vec<Block> {
         .collect()
 }
 
+/// Sorts by place, in millimeters. The document lists its objects by identifier, which differs from
+/// run to run; what is made must not.
+pub(super) fn by_place<T, const N: usize>(list: &mut [T], place: impl Fn(&T) -> [f64; N]) {
+    #[allow(clippy::cast_possible_truncation, reason = "millimeters of a building")]
+    list.sort_by_key(|item| place(item).map(|v| (v * 1000.0).round() as i64));
+}
+
+/// The buildings by name, as the sheets of a new design are numbered: A1 and E1 are one building.
+pub(super) fn buildings(snapshot: &Snapshot) -> Vec<Arc<Object>> {
+    let mut all = spatial::buildings(snapshot);
+    all.sort_by_key(|b| types::text(&b.values, types::building::NAME).map(str::to_owned));
+    all
+}
+
+/// An outline from its lowest corner on: a room's begins at one wall or another.
+fn from_lowest(mut outline: Vec<P>) -> Vec<P> {
+    let mut corners: Vec<(usize, P)> = outline.iter().copied().enumerate().collect();
+    by_place(&mut corners, |c| c.1);
+    if let Some((first, _)) = corners.first() {
+        outline.rotate_left(*first);
+    }
+    outline
+}
+
+/// The ends of a wall, for its place.
+pub(super) fn ends(wall: &Wall) -> [f64; 4] {
+    let (a, b) = (wall.start, wall.end);
+    [a[0], a[1], b[0], b[1]]
+}
+
 fn block(scene: &Scene<'_>, id: ObjectId) -> Option<Block> {
     let s = scene.snapshot;
     let storeys = spatial::storeys(s, id);
@@ -359,12 +392,14 @@ fn block(scene: &Scene<'_>, id: ObjectId) -> Option<Block> {
     let walls: Vec<Vec<(ObjectId, Wall)>> = storeys
         .iter()
         .map(|storey| {
-            spatial::walls(s, storey.storey.id)
+            let mut walls: Vec<_> = spatial::walls(s, storey.storey.id)
                 .iter()
                 .filter(|o| standing(o.id))
                 .filter_map(|o| Some((o.id, Wall::of(s, o)?)))
                 .filter(|(_, w)| w.height >= PARAPET)
-                .collect()
+                .collect();
+            by_place(&mut walls, |(_, w)| ends(w));
+            walls
         })
         .collect();
     let all: Vec<Wall> = walls.iter().flatten().map(|(_, w)| *w).collect();
@@ -392,18 +427,19 @@ fn block(scene: &Scene<'_>, id: ObjectId) -> Option<Block> {
             .filter(|h| *h > 1.0)
             .unwrap_or_else(|| spatial::default_wall_height(s, &storey.storey));
         let segs = segments(scene, list, frame);
-        let rooms = room::of_storey(s, storey.storey.id)
+        let mut rooms: Vec<Area> = room::of_storey(s, storey.storey.id)
             .into_iter()
             .filter(|e| e.footprint.polygon.len() > 2 && standing(e.id))
             .map(|e| Area {
                 use_: use_of(&e.room.name),
                 unit: e.room.department.clone(),
-                polygon: e
-                    .footprint
-                    .polygon
-                    .iter()
-                    .map(|p| frame.local(*p))
-                    .collect(),
+                polygon: from_lowest(
+                    e.footprint
+                        .polygon
+                        .iter()
+                        .map(|p| frame.local(*p))
+                        .collect(),
+                ),
                 holes: e
                     .footprint
                     .holes
@@ -412,7 +448,10 @@ fn block(scene: &Scene<'_>, id: ObjectId) -> Option<Block> {
                     .collect(),
             })
             .collect();
-        let fixtures = pipes
+        by_place(&mut rooms, |r| {
+            r.polygon.first().copied().unwrap_or_default()
+        });
+        let mut fixtures: Vec<P> = pipes
             .iter()
             .filter(|(o, _)| {
                 spatial::get(s, *o).is_some_and(|o| o.header.owner == Some(storey.storey.id))
@@ -420,6 +459,7 @@ fn block(scene: &Scene<'_>, id: ObjectId) -> Option<Block> {
             })
             .map(|(_, p)| frame.local([p[0], p[1]]))
             .collect();
+        by_place(&mut fixtures, |p| *p);
         let mut level = Level {
             id: storey.storey.id,
             elevation,
