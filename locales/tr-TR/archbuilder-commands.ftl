@@ -711,6 +711,7 @@ ab-cmd-group-delete-description = Örneği olmayan bir grup tanımını siler.
 ab-cmd-group-kind-unsupported = Bir grup { $kind } içeremez. Açıklıkları olan duvarlar, aile bileşenleri ve mahaller gruplanabilir.
 ab-cmd-group-in-use = Grubun örnekleri var. Önce onları ayırın ya da silin.
 ab-cmd-group-edited = "{ $name }" grup örneğinin ürettiği bir öğe doğrudan değiştirildi. Grubu düzenleyin, öğeyi örnekten çıkarın ya da örneği ayırın.
+ab-cmd-group-piece = "{ $name }" grubunun bir duvarı bölündü ve "{ $wall }" parçası grubun öğesi değil: bu düzenleme alınırsa diğer bütün örneklerde yalnızca kısa duvar kalır. Parçaları yeniden birleştirin ya da örneği ayırın.
 ab-cmd-group-level-mapped = Bir grup örneği bu katı eşliyor. Katı kaldırmadan önce örneği ayırın.
 ab-prompt-group = Grup adı ya da kimliği
 ab-prompt-group-origin = Grubun başvuru noktasını seçin
