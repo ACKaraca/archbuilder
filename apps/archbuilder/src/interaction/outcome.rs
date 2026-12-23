@@ -1,6 +1,6 @@
 //! What a command did (editing behavior 9.9): the changed elements flash once, the notice says
 //! what was done, taken back or done again, and an arrow at the edge of the view points to changes
-//! outside it.
+//! outside it. A body put into another one is offered a join (section 7, item 3).
 
 use std::collections::VecDeque;
 use std::time::{Duration, Instant};
@@ -9,8 +9,9 @@ use arc_app::application::TabId;
 use arc_app::shell::ViewRequest;
 use arc_base::{ObjectId, TransactionId};
 use arc_doc::{Document, Snapshot, StepSummary};
-use arc_ui::{OverlayColor, ProductOverlay};
-use archbuilder_model::pick;
+use arc_ui::{HAlign, LabelSize, OverlayColor, ProductOverlay, VAlign};
+use archbuilder_commands::bodies::{BODY_JOIN_COMMAND, BODY_LEAVE};
+use archbuilder_model::{bodies, pick};
 
 use crate::direct::Frame;
 
@@ -24,6 +25,11 @@ const MAX_NOTES: usize = 32;
 /// How far inside the edge the arrow stands, and how near a press takes it, in logical pixels.
 const INSET: f64 = 28.0;
 const REACH: f64 = 16.0;
+/// The two buttons of the join offer, from the spot: right of it and below it, and half a button's
+/// width and height, all in logical pixels.
+const BUTTONS: [f64; 2] = [-38.0, 38.0];
+const BELOW: f64 = 34.0;
+const HALF: [f64; 2] = [34.0, 11.0];
 
 /// The outline rings of one element.
 type Rings = Vec<Vec<[f64; 3]>>;
@@ -35,6 +41,18 @@ struct Seen {
     redo: Option<TransactionId>,
 }
 
+/// Two bodies that were just put into each other, and where.
+struct Offer {
+    pair: [ObjectId; 2],
+    at: [f64; 3],
+}
+
+/// What a press on something drawn here asks for.
+pub(super) enum Taken {
+    View(ViewRequest),
+    Command(&'static str, serde_json::Value),
+}
+
 /// The last step of the document shown, and what the canvas said of its own steps.
 #[derive(Default)]
 pub(super) struct Outcomes {
@@ -44,6 +62,9 @@ pub(super) struct Outcomes {
     since: Option<Instant>,
     /// The arrow as last drawn, in logical pixels right of and above the middle of the view.
     arrow: Option<[f64; 2]>,
+    offer: Option<Offer>,
+    /// The offer's spot as last drawn, as the arrow is.
+    spot: Option<[f64; 2]>,
 }
 
 /// Where the arrow stands for elements whose middles are `offsets` (logical pixels right of and
@@ -96,6 +117,14 @@ fn offset(frame: &Frame, target: [f64; 3], p: [f64; 3]) -> [f64; 2] {
     [dot(v, frame.right) * scale, dot(v, frame.up) * scale]
 }
 
+/// The model point drawn at `at` logical pixels right of and above the middle of a view that
+/// looks at `target`.
+fn point(frame: &Frame, target: [f64; 3], at: [f64; 2]) -> arc_base::math::Point3 {
+    let [x, y] = at.map(|v| v / frame.ppu.max(1.0e-9));
+    let p = [0, 1, 2].map(|k| target[k] + frame.right[k] * x + frame.up[k] * y);
+    arc_base::math::Point3::new(p[0], p[1], p[2])
+}
+
 impl Outcomes {
     /// Keeps what the canvas said of the step that ends with `txn`.
     pub(super) fn note(&mut self, txn: TransactionId, text: String) {
@@ -135,8 +164,10 @@ impl Outcomes {
                     now
                 }
             };
-            let changed: Vec<Rings> = arc_doc::undo::differences(&before.snapshot, &snapshot)
-                .into_iter()
+            let ids = arc_doc::undo::differences(&before.snapshot, &snapshot);
+            let changed: Vec<Rings> = ids
+                .iter()
+                .copied()
                 .map(shape)
                 .filter(|rings| !rings.is_empty())
                 .take(MAX_SHOWN)
@@ -152,9 +183,24 @@ impl Outcomes {
             } else {
                 None
             };
+            // What undo or redo brings back was asked about when it was put there.
+            self.offer = None;
+            if step.is_none() && ids.iter().any(|id| bodies::is_body(&snapshot, *id)) {
+                // shortcut: one pair at a time; the others wait for their next move.
+                self.offer = bodies::overlaps(&snapshot)
+                    .into_iter()
+                    .find(|o| ids.contains(&o.first) || ids.contains(&o.second))
+                    .and_then(|o| {
+                        Some(Offer {
+                            pair: [o.first, o.second],
+                            at: middle(&shape(o.first))?,
+                        })
+                    });
+            }
         } else {
             self.changed.clear();
             self.since = None;
+            self.offer = None;
         }
         self.seen = Some(Seen {
             tab,
@@ -165,15 +211,50 @@ impl Outcomes {
         step
     }
 
-    /// The flash and the arrow of this frame, and how soon they change.
+    /// The flash, the arrow and the offer of this frame, and how soon they change. `words` are
+    /// the offer's two buttons.
     pub(super) fn overlays(
         &mut self,
         frame: &Frame,
         target: [f64; 3],
         size: [f64; 2],
+        words: [String; 2],
     ) -> (Vec<ProductOverlay>, Option<Duration>) {
         self.arrow = None;
+        self.spot = None;
         let mut out = Vec::new();
+        if let Some(offer) = &self.offer {
+            let spot = offset(frame, target, offer.at);
+            self.spot = Some(spot);
+            for (x, text) in BUTTONS.into_iter().zip(words) {
+                let at = [spot[0] + x, spot[1] - BELOW];
+                let corner = |a: f64, b: f64| {
+                    point(frame, target, [at[0] + a * HALF[0], at[1] + b * HALF[1]])
+                };
+                let frame_of_button = ProductOverlay::Path {
+                    points: [
+                        (-1.0, -1.0),
+                        (1.0, -1.0),
+                        (1.0, 1.0),
+                        (-1.0, 1.0),
+                        (-1.0, -1.0),
+                    ]
+                    .map(|(a, b)| corner(a, b))
+                    .to_vec(),
+                    dashed: false,
+                };
+                out.push(frame_of_button.colored(OverlayColor::Accent));
+                out.push(ProductOverlay::AnchoredLabel {
+                    at: point(frame, target, at),
+                    text,
+                    horizontal: HAlign::Center,
+                    vertical: VAlign::Middle,
+                    rotation: 0.0,
+                    size: LabelSize::Points(13.0),
+                    plate: true,
+                });
+            }
+        }
         let Some(age) = self.since.map(|t| t.elapsed()).filter(|a| *a < ARROW) else {
             self.changed.clear();
             return (out, None);
@@ -205,32 +286,45 @@ impl Outcomes {
         if let Some(at) = self.arrow {
             let n = at[0].hypot(at[1]).max(1.0e-9);
             let d = [at[0] / n, at[1] / n];
-            let ppu = frame.ppu.max(1.0e-9);
-            let point = |along: f64, across: f64| {
-                let x = (at[0] + d[0] * along - d[1] * across) / ppu;
-                let y = (at[1] + d[1] * along + d[0] * across) / ppu;
-                let p = [0, 1, 2].map(|k| target[k] + frame.right[k] * x + frame.up[k] * y);
-                arc_base::math::Point3::new(p[0], p[1], p[2])
+            let from = |along: f64, across: f64| {
+                let x = at[0] + d[0] * along - d[1] * across;
+                let y = at[1] + d[1] * along + d[0] * across;
+                point(frame, target, [x, y])
             };
             let head = ProductOverlay::Path {
                 points: [(10.0, 0.0), (-6.0, 8.0), (-6.0, -8.0), (10.0, 0.0)]
-                    .map(|(a, b)| point(a, b))
+                    .map(|(a, b)| from(a, b))
                     .to_vec(),
                 dashed: false,
             };
             out.push(head.colored(OverlayColor::Accent));
             out.push(ProductOverlay::Label {
-                at: point(-22.0, 0.0),
+                at: from(-22.0, 0.0),
                 text: self.changed.len().to_string(),
             });
         }
         (out, Some(next))
     }
 
-    /// A press at `pixel` of a view of `size`: on the arrow, the rectangle around the changes.
-    pub(super) fn take(&mut self, pixel: [f64; 2], size: [f64; 2]) -> Option<ViewRequest> {
-        let at = self.arrow?;
+    /// A press at `pixel` of a view of `size`: on a button of the offer, its command; on the
+    /// arrow, the rectangle around the changes. A press anywhere else ends the offer.
+    pub(super) fn take(&mut self, pixel: [f64; 2], size: [f64; 2]) -> Option<Taken> {
         let press = [pixel[0] - size[0] / 2.0, size[1] / 2.0 - pixel[1]];
+        if let Some((offer, spot)) = self.offer.as_ref().zip(self.spot) {
+            let commands = [BODY_JOIN_COMMAND, BODY_LEAVE];
+            let hit = BUTTONS.into_iter().zip(commands).find(|(x, _)| {
+                (press[0] - spot[0] - x).abs() <= HALF[0]
+                    && (press[1] - spot[1] + BELOW).abs() <= HALF[1]
+            });
+            if let Some((_, name)) = hit {
+                let [first, second] = offer.pair.map(|id| id.to_string());
+                let params = serde_json::json!({"first": first, "second": second});
+                self.offer = None;
+                return Some(Taken::Command(name, params));
+            }
+        }
+        self.offer = None;
+        let at = self.arrow?;
         if (press[0] - at[0]).hypot(press[1] - at[1]) > REACH {
             return None;
         }
@@ -243,10 +337,10 @@ impl Outcomes {
         }
         self.since = None;
         self.arrow = None;
-        Some(ViewRequest::Window {
+        Some(Taken::View(ViewRequest::Window {
             a: [a[0] - 1.0, a[1] - 1.0],
             b: [b[0] + 1.0, b[1] + 1.0],
-        })
+        }))
     }
 }
 

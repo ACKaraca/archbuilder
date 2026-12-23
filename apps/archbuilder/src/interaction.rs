@@ -281,6 +281,12 @@ const UNDONE: Message = Message {
 const REDONE: Message = Message {
     message_id: "ab-notice-redone",
 };
+const OFFER_JOIN: Message = Message {
+    message_id: "ab-offer-join",
+};
+const OFFER_LEAVE: Message = Message {
+    message_id: "ab-offer-leave",
+};
 const CHIP: Message = Message {
     message_id: "ab-gesture-chip",
 };
@@ -2054,13 +2060,22 @@ impl Interaction for WallInteraction {
             self.no_menu = false;
             self.arrow_pressed = false;
             if event.button == Some(arc_ui::egui::PointerButton::Primary)
-                && let Some(view) = self.outcomes.take(event.pixel, WINDOW.get().2)
+                && let Some(taken) = self.outcomes.take(event.pixel, WINDOW.get().2)
             {
-                self.habits.view = Some(view);
+                match taken {
+                    outcome::Taken::View(view) => self.habits.view = Some(view),
+                    outcome::Taken::Command(name, params) => {
+                        let mut invocation = Invocation::new(name, params);
+                        invocation.seed = self.next_seed();
+                        if let Err(error) = cx.invoke(invocation) {
+                            self.notice_error(cx, &error);
+                        }
+                    }
+                }
                 self.arrow_pressed = true;
             }
         }
-        // The press on the arrow selects nothing.
+        // The press on the arrow or on a button of the offer selects nothing.
         if self.arrow_pressed {
             self.arrow_pressed = event.kind != PointerKind::Release;
             return true;
@@ -3197,10 +3212,16 @@ impl WallInteraction {
             }
         }
         let target = cx.camera().target();
+        let frame = Self::direct_frame(cx, self.ppu);
+        let Some(l) = self.localizer(cx.language()) else {
+            return;
+        };
+        let words = [OFFER_JOIN, OFFER_LEAVE].map(|m| l.format(m.message_id, &[]).text);
         let (overlays, next) = self.outcomes.overlays(
-            &Self::direct_frame(cx, self.ppu),
+            &frame,
             [target.x, target.y, target.z],
             WINDOW.get().2,
+            words,
         );
         self.outcome_overlays = overlays;
         NEXT_OUTCOME.set(next);

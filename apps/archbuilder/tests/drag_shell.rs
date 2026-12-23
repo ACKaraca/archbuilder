@@ -796,3 +796,52 @@ fn a33_undo_of_a_move_out_of_view_is_named_and_the_arrow_frames_it() {
     assert!(shown(&mut ui).iter().all(|(seen, _)| *seen));
     assert_eq!(ui.selection(), selected);
 }
+
+/// A wall with a column standing in it, and where the offer's buttons are then drawn.
+fn column_in_a_wall(ui: &mut Ui) -> (egui::Pos2, egui::Pos2) {
+    wall(ui, [0.0, 0.0], [5.0, 0.0]);
+    plan(ui);
+    ui.run(
+        "archbuilder.column.create",
+        json!({"at": [2.5, 0.0], "section": "40x40"}),
+    );
+    settle(ui);
+    let spot = ui.screen([2.5, 0.0, 0.0]);
+    (
+        spot + egui::vec2(-38.0, 34.0),
+        spot + egui::vec2(38.0, 34.0),
+    )
+}
+
+fn press(ui: &mut Ui, at: egui::Pos2) {
+    ui.point(at);
+    ui.button(at, PointerButton::Primary, true);
+    ui.drop_at(at);
+}
+
+#[test]
+fn a_column_dropped_into_a_wall_is_offered_a_join() {
+    use archbuilder_model::bodies::{State, joins, overlaps};
+    for (name, leave) in [("offer-join", false), ("offer-leave", true)] {
+        let mut ui = Ui::new(name);
+        let (join_button, leave_button) = column_in_a_wall(&mut ui);
+        assert_eq!(overlaps(&ui.snapshot()).len(), 1);
+        press(&mut ui, if leave { leave_button } else { join_button });
+        let snapshot = ui.snapshot();
+        let states: Vec<State> = joins(&snapshot).iter().map(|j| j.state).collect();
+        let wanted = if leave { State::Leave } else { State::Joined };
+        assert_eq!(states, [wanted], "{name}");
+        assert!(overlaps(&snapshot).is_empty(), "{name}");
+    }
+}
+
+#[test]
+fn a_press_elsewhere_ends_the_join_offer() {
+    let mut ui = Ui::new("offer-away");
+    let (join_button, _) = column_in_a_wall(&mut ui);
+    let elsewhere = ui.screen([1.0, -0.6, 0.0]);
+    assert!(canvas(&mut ui).contains(elsewhere));
+    press(&mut ui, elsewhere);
+    press(&mut ui, join_button);
+    assert!(archbuilder_model::bodies::joins(&ui.snapshot()).is_empty());
+}

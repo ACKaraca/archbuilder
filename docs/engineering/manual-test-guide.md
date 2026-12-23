@@ -454,6 +454,9 @@ move and how many walls followed. Pan until the room is out of view and press `C
 the line reads `Undone:` with the same words and an arrow at the edge of the view shows the number of
 changed elements; a click on it frames them.
 
+Place a column inside a wall. **Expect:** **Join** and **Leave** beside it. **Join** joins the two;
+**Leave** keeps them apart and the offer does not come back for this pair.
+
 ### 5.16 Element types and the type editor
 
 Manage > Types (and Modify > Types): **Edit Type** opens the Types panel on the selected element's

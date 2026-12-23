@@ -1910,3 +1910,5 @@ ab-notice-follow = { $count ->
 }
 ab-notice-undone = Geri alındı: { $what }
 ab-notice-redone = Yinelendi: { $what }
+ab-offer-join = Birleştir
+ab-offer-leave = Ayrı bırak
