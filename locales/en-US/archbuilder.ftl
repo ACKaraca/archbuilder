@@ -1859,3 +1859,15 @@ ab-tool-color-rooms-hint = Colour the rooms by name, then department, then off
 ab-prompt-annotation-angle-first = Angle: click the first wall.
 ab-prompt-annotation-angle-second = Angle: click the second wall.
 ab-prompt-annotation-arc-wall = Click a curved wall.
+ab-notice-moved = Moved { $name } by { $distance }
+ab-notice-end-moved = Moved the end of { $name }
+ab-notice-elements = { $count ->
+    [one] 1 element
+   *[other] { $count } elements
+}
+ab-notice-follow = { $count ->
+    [one] 1 wall follows
+   *[other] { $count } walls follow
+}
+ab-notice-undone = Undone: { $what }
+ab-notice-redone = Redone: { $what }

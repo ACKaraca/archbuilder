@@ -1898,3 +1898,15 @@ ab-tool-color-rooms-hint = Odaları önce ada, sonra bölüme göre renklendir, 
 ab-prompt-annotation-angle-first = Açı: birinci duvara tıklayın.
 ab-prompt-annotation-angle-second = Açı: ikinci duvara tıklayın.
 ab-prompt-annotation-arc-wall = Eğri bir duvara tıklayın.
+ab-notice-moved = { $name } { $distance } taşındı
+ab-notice-end-moved = { $name } ucu taşındı
+ab-notice-elements = { $count ->
+    [one] 1 öğe
+   *[other] { $count } öğe
+}
+ab-notice-follow = { $count ->
+    [one] 1 duvar izledi
+   *[other] { $count } duvar izledi
+}
+ab-notice-undone = Geri alındı: { $what }
+ab-notice-redone = Yinelendi: { $what }

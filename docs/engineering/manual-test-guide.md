@@ -449,6 +449,11 @@ corner along`; `Space` shows the neighbors following and the chip changes. Drag 
 it moves across only, the neighbors follow, and `Space` leaves them. On a curved wall drag the
 middle and the center handle. **Expect:** radius, angle and length are read out.
 
+Move a wall of a room by dragging it. **Expect:** the changed walls flash once and a line names the
+move and how many walls followed. Pan until the room is out of view and press `Ctrl+Z`. **Expect:**
+the line reads `Undone:` with the same words and an arrow at the edge of the view shows the number of
+changed elements; a click on it frames them.
+
 ### 5.16 Element types and the type editor
 
 Manage > Types (and Modify > Types): **Edit Type** opens the Types panel on the selected element's

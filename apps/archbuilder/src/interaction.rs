@@ -16,6 +16,7 @@
 mod attach;
 mod band;
 mod habits;
+mod outcome;
 mod sketch;
 mod types;
 mod views;
@@ -262,6 +263,24 @@ const STATISTICS_REPORT: Message = Message {
 struct Message {
     message_id: &'static str,
 }
+const MOVED: Message = Message {
+    message_id: "ab-notice-moved",
+};
+const END_MOVED: Message = Message {
+    message_id: "ab-notice-end-moved",
+};
+const ELEMENTS: Message = Message {
+    message_id: "ab-notice-elements",
+};
+const FOLLOW: Message = Message {
+    message_id: "ab-notice-follow",
+};
+const UNDONE: Message = Message {
+    message_id: "ab-notice-undone",
+};
+const REDONE: Message = Message {
+    message_id: "ab-notice-redone",
+};
 const CHIP: Message = Message {
     message_id: "ab-gesture-chip",
 };
@@ -930,6 +949,11 @@ pub struct WallInteraction {
     no_menu: bool,
     /// The handles, dimensions and drag preview of the selection, refreshed each frame.
     direct_overlays: Vec<ProductOverlay>,
+    /// What the last command changed, its flash and arrow, and whether the press on the arrow
+    /// still owes its release.
+    outcomes: outcome::Outcomes,
+    outcome_overlays: Vec<ProductOverlay>,
+    arrow_pressed: bool,
     /// The mouse pointer direct manipulation asks for.
     direct_icon: Option<arc_ui::egui::CursorIcon>,
     /// Whether the pointer is over the view cube's corner of the viewport.
@@ -1023,6 +1047,9 @@ impl WallInteraction {
             nudged: None,
             no_menu: false,
             direct_overlays: Vec::new(),
+            outcomes: outcome::Outcomes::default(),
+            outcome_overlays: Vec::new(),
+            arrow_pressed: false,
             direct_icon: None,
             ppu: 0.0,
             image_height: 0.0,
@@ -1974,10 +2001,17 @@ pub(crate) fn nudgeable() -> bool {
     NUDGEABLE.get()
 }
 
+thread_local! {
+    /// How soon the flash or the arrow of the last command changes.
+    static NEXT_OUTCOME: std::cell::Cell<Option<std::time::Duration>> =
+        const { std::cell::Cell::new(None) };
+}
+
 /// How soon the window should draw again for a drag that has not been judged, if at all: nothing
 /// else would draw once the pointer rests.
 pub(crate) fn repaint_after() -> Option<std::time::Duration> {
-    UNJUDGED.get().then_some(JUDGE_REST)
+    let judged = { UNJUDGED.get().then_some(JUDGE_REST) };
+    judged.into_iter().chain(NEXT_OUTCOME.get()).min()
 }
 
 /// Notes the display scale, the modifier keys, the size of the view and the focus of the window's
@@ -2018,6 +2052,18 @@ impl Interaction for WallInteraction {
         let event = &logical(event, WINDOW.get().0);
         if event.kind == PointerKind::Press {
             self.no_menu = false;
+            self.arrow_pressed = false;
+            if event.button == Some(arc_ui::egui::PointerButton::Primary)
+                && let Some(view) = self.outcomes.take(event.pixel, WINDOW.get().2)
+            {
+                self.habits.view = Some(view);
+                self.arrow_pressed = true;
+            }
+        }
+        // The press on the arrow selects nothing.
+        if self.arrow_pressed {
+            self.arrow_pressed = event.kind != PointerKind::Release;
+            return true;
         }
         self.just_reported = false;
         if event.kind != PointerKind::Move {
@@ -2107,6 +2153,7 @@ impl Interaction for WallInteraction {
                 && self.band.is_none(),
         );
         self.refresh_direct(cx);
+        self.show_outcome(cx);
     }
 
     fn dynamic(&mut self, cx: &InteractionContext<'_>, event: &DynamicEvent) {
@@ -2567,6 +2614,7 @@ impl Interaction for WallInteraction {
                 .into_iter()
                 .chain(self.marker())
                 .chain(self.snap_label())
+                .chain(self.outcome_overlays.iter().cloned())
                 .chain(self.tracking())
                 .chain(self.angle_label())
                 .chain(self.insert_overlays())
@@ -3126,13 +3174,136 @@ impl WallInteraction {
         self.direct.judge(reason);
     }
 
+    /// Follows the document for undo and redo and draws what the last step changed.
+    fn show_outcome(&mut self, cx: &InteractionContext<'_>) {
+        let Ok(document) = cx.document() else {
+            return;
+        };
+        if let Some((redone, step)) = self.outcomes.follow(cx.tab(), document) {
+            // What the canvas said of the step, else the command's name.
+            let mut what = self.outcomes.words(step.last).map(str::to_owned);
+            let Some(l) = self.localizer(cx.language()) else {
+                return;
+            };
+            if what.is_none() {
+                what = serde_json::from_str::<serde_json::Value>(&step.label)
+                    .ok()
+                    .and_then(|v| Some(l.format(v.get("message_id")?.as_str()?, &[]).text));
+            }
+            if let Some(what) = what {
+                let message = if redone { &REDONE } else { &UNDONE };
+                let text = l.format(message.message_id, &[("what", what.into())]).text;
+                self.push_notice(text);
+            }
+        }
+        let target = cx.camera().target();
+        let (overlays, next) = self.outcomes.overlays(
+            &Self::direct_frame(cx, self.ppu),
+            [target.x, target.y, target.z],
+            WINDOW.get().2,
+        );
+        self.outcome_overlays = overlays;
+        NEXT_OUTCOME.set(next);
+    }
+
+    /// Says what a gesture on the canvas did, with what followed, and keeps it for undo and redo.
+    fn say_gesture(
+        &mut self,
+        cx: &InteractionContext<'_>,
+        command: &str,
+        params: &serde_json::Value,
+        before: &arc_doc::Snapshot,
+        txn: Option<arc_base::TransactionId>,
+    ) {
+        let (Some(txn), Ok(document)) = (txn, cx.document()) else {
+            return;
+        };
+        let after = document.snapshot();
+        let id = |v: &serde_json::Value| v.as_str()?.parse::<ObjectId>().ok();
+        let ids = |v: &serde_json::Value| {
+            v.as_array()
+                .map_or_else(Vec::new, |a| a.iter().filter_map(id).collect::<Vec<_>>())
+        };
+        let held = match command {
+            MODIFY_MOVE => ids(&params["objects"]),
+            archbuilder_commands::wall::WALL_MOVE_END => id(&params["wall"])
+                .into_iter()
+                .chain(ids(&params["with"]))
+                .collect(),
+            _ => return,
+        };
+        let wall = |snapshot: &arc_doc::Snapshot, id: ObjectId| {
+            let object = spatial::get(snapshot, id)?;
+            Some((
+                archbuilder_model::wall::Wall::from_values(&object.values)?,
+                object,
+            ))
+        };
+        let followers = arc_doc::undo::differences(before, &after)
+            .into_iter()
+            .filter(|id| !held.contains(id) && wall(&after, *id).is_some())
+            .count();
+        let one = held.first().copied().filter(|_| held.len() == 1);
+        let name = one.and_then(|id| {
+            let (_, object) = wall(&after, id)?;
+            archbuilder_model::types::text(&object.values, archbuilder_model::types::wall::NAME)
+                .map(str::to_owned)
+        });
+        let unit = archbuilder_model::spatial::unit_settings(&after);
+        let separator = cx.decimal_separator();
+        let Some(l) = self.localizer(cx.language()) else {
+            return;
+        };
+        let count = |n: usize| i64::try_from(n).unwrap_or(i64::MAX);
+        let name = name.unwrap_or_else(|| {
+            l.format(ELEMENTS.message_id, &[("count", count(held.len()).into())])
+                .text
+        });
+        let mut text = if command == MODIFY_MOVE {
+            let by = |k: usize| params["displacement"][k].as_f64().unwrap_or(0.0);
+            let mut distance = by(0).hypot(by(1));
+            // A wall held to its neighbors moves along its normal only.
+            if followers > 0
+                && let Some(id) = one
+                && let (Some((a, _)), Some((b, _))) = (wall(before, id), wall(&after, id))
+            {
+                let along = [a.end[0] - a.start[0], a.end[1] - a.start[1]];
+                let moved = [b.start[0] - a.start[0], b.start[1] - a.start[1]];
+                let length = along[0].hypot(along[1]).max(1.0e-9);
+                distance = (along[0] * moved[1] - along[1] * moved[0]).abs() / length;
+            }
+            let distance = archbuilder_model::units::length_text(distance, unit, separator);
+            l.format(
+                MOVED.message_id,
+                &[("name", name.into()), ("distance", distance.into())],
+            )
+            .text
+        } else {
+            l.format(END_MOVED.message_id, &[("name", name.into())])
+                .text
+        };
+        if followers > 0 {
+            let follow = l.format(FOLLOW.message_id, &[("count", count(followers).into())]);
+            text = format!("{text} · {}", follow.text);
+        }
+        self.outcomes.note(txn, text.clone());
+        self.push_notice(text);
+    }
+
     /// Runs the commands of a finished gesture, each one undo step, and says what they report.
     fn run_direct(&mut self, cx: &InteractionContext<'_>, done: crate::direct::Done) {
         for command in done.commands {
-            let mut invocation = Invocation::new(command.name, command.params);
+            let before = cx.document().ok().map(arc_doc::Document::snapshot);
+            let mut invocation = Invocation::new(command.name, command.params.clone());
             invocation.seed = self.next_seed();
             match cx.invoke(invocation) {
-                Ok(outcome) => self.after_modify(cx, command.name, &outcome.value),
+                Ok(outcome) => {
+                    if let Some(before) = &before {
+                        let (name, params) = (command.name, &command.params);
+                        self.say_gesture(cx, name, params, before, outcome.txn_id);
+                    }
+                    self.after_modify(cx, command.name, &outcome.value);
+                }
                 Err(error) => self.notice_error(cx, &error),
             }
         }
@@ -3277,10 +3448,12 @@ impl WallInteraction {
         }
         let ids: Vec<String> = movers.iter().map(ToString::to_string).collect();
         let params = serde_json::json!({"displacement": delta, "objects": ids});
-        let mut invocation = Invocation::new(MODIFY_MOVE, params);
+        let unmoved = document.snapshot();
+        let mut invocation = Invocation::new(MODIFY_MOVE, params.clone());
         invocation.seed = self.next_seed();
         match cx.invoke(invocation) {
             Ok(outcome) => {
+                self.say_gesture(cx, MODIFY_MOVE, &params, &unmoved, outcome.txn_id);
                 self.nudged = outcome.txn_id.map(|txn| Nudged {
                     txn,
                     selection,

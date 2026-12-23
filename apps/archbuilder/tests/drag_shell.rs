@@ -733,3 +733,66 @@ fn a_joined_wall_dragged_along_itself_is_not_a_step() {
     drag(&mut ui, [3.0, 0.0, 0.0], [4.0, 0.0, 0.0]);
     assert_eq!(ui.snapshot().revision(), before);
 }
+
+/// The drawing's rectangle in the window.
+fn canvas(ui: &mut Ui) -> egui::Rect {
+    let nodes = ui.frame(Vec::new(), Vec::new());
+    let b = nodes
+        .iter()
+        .find(|n| n.role() == egui::accesskit::Role::Canvas)
+        .and_then(egui::accesskit::Node::bounds)
+        .unwrap();
+    #[allow(clippy::cast_possible_truncation, reason = "window pixels")]
+    let p = |x: f64, y: f64| egui::pos2(x as f32, y as f32);
+    egui::Rect::from_min_max(p(b.x0, b.y0), p(b.x1, b.y1))
+}
+
+#[test]
+fn a33_undo_of_a_move_out_of_view_is_named_and_the_arrow_frames_it() {
+    let mut ui = Ui::new("a33");
+    let walls = room(&mut ui);
+    plan(&mut ui);
+    ui.select(&walls[0..1]);
+    drag(&mut ui, [3.0, 0.0, 0.0], [3.0, -0.5, 0.0]);
+    let text = steady(&mut ui).replace(['\u{2068}', '\u{2069}'], "");
+    let words = "Moved Wall 1 by 0.5 m · 2 walls follow";
+    assert!(text.contains(words), "{text}");
+    ui.key(egui::Key::Escape);
+    // Pan the room out of the view to the left.
+    let view = canvas(&mut ui);
+    let from = view.center();
+    let to = from - egui::vec2(view.width() * 1.2, 0.0);
+    ui.point(from);
+    ui.button(from, PointerButton::Middle, true);
+    ui.point(from.lerp(to, 0.5));
+    ui.point(to);
+    ui.button(to, PointerButton::Middle, false);
+    let changed = [walls[0], walls[1], walls[3]];
+    let shown = |ui: &mut Ui| {
+        let view = canvas(ui);
+        changed.map(|w| {
+            let at = ui.screen(middle(ui, w));
+            (view.contains(at), at - view.center())
+        })
+    };
+    assert!(shown(&mut ui).iter().all(|(seen, _)| !seen));
+    ui.menu(arc_app::commands::EDIT_UNDO);
+    ui.frame(Vec::new(), Vec::new());
+    let text = steady(&mut ui).replace(['\u{2068}', '\u{2069}'], "");
+    assert!(text.contains(&format!("Undone: {words}")), "{text}");
+    // The arrow stands on the edge towards the changes; a click on it brings them back.
+    let view = canvas(&mut ui);
+    let sum = shown(&mut ui)
+        .iter()
+        .fold(egui::Vec2::ZERO, |sum, (_, v)| sum + *v);
+    let half = view.size() / 2.0 - egui::vec2(28.0, 28.0);
+    let t = (half.x / sum.x.abs()).min(half.y / sum.y.abs());
+    let arrow = view.center() + sum * t;
+    let selected = ui.selection();
+    ui.point(arrow);
+    ui.button(arrow, PointerButton::Primary, true);
+    ui.drop_at(arrow);
+    ui.frame(Vec::new(), Vec::new());
+    assert!(shown(&mut ui).iter().all(|(seen, _)| *seen));
+    assert_eq!(ui.selection(), selected);
+}
