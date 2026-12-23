@@ -65,6 +65,12 @@ pub mod codes {
         category: Category::Conflict,
         message_id: "ab-cmd-would-overlap",
     };
+    /// Two held curved walls cannot keep the corner they share: their ends stay on two circles.
+    pub const CORNER_APART: ErrorCode = ErrorCode {
+        code: "ab.cmd.corner_apart",
+        category: Category::Conflict,
+        message_id: "ab-cmd-corner-apart",
+    };
     /// A change of a wall would cut one of its doors, windows or openings.
     pub const WOULD_CUT: ErrorCode = ErrorCode {
         code: "ab.cmd.would_cut",
