@@ -1814,7 +1814,9 @@ Derived, never stored:
   one lies on a face of the other within 1 mm), the body that runs through has a body to take
   space with and the other can give way. Apart, it sleeps: no effect, no message, listed as
   inactive, and active again when they touch. A join whose wall was made to lean or given a
-  profile since sleeps too, and the overlap of the pair is listed again.
+  profile since sleeps too, and the overlap of the pair is listed again. So does a join or a cut
+  whose bodies do not stand in the model together: one is in a design option that is not
+  shown, or there is no phase in which both stand (one is demolished before the other is built).
 - **Who runs through.** Per layer, the function of the layer decides first (structure before
   insulation before finish; a column, a beam, a floor and a roof are structure, and a wall takes
   part layer by layer). Between equal functions the pair decides: the
@@ -1856,7 +1858,10 @@ would take space from a body that cannot give any is refused with the reason
 (`ab.cmd.body_fixed`). The records follow their bodies: copying or pasting both bodies of a
 record copies it (the clipboard content names them under `bonds`), a wall that is split gives its
 records to both pieces, two walls that are merged keep the records of both, and an instance of a
-group has the joins and cuts of the group's members.
+group has the joins and cuts of the group's members: an edit of the group takes the records
+between the elements of the edited instance for the definition and every instance (those an
+instance had are replaced), and an instance that is separated leaves them between its
+elements.
 
 Limits: bodies are vertical prisms over regions of plan, so a sloped floor and a beam that is not
 rectangular take the prism around them. Of the kinds only columns and upright walls without a
