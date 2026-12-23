@@ -107,9 +107,11 @@ pub fn wall(snapshot: &Snapshot, object: &Object) -> Option<Quantities> {
     let height = clipped.as_ref().map_or(wall.height, |solid| {
         solid.bounding_box().max().z - (level + wall.base_offset)
     });
+    // A wall that joins and cuts leave nothing of has no pieces and counts nothing.
+    let consumed = || !crate::bodies::takers(snapshot, object.id).is_empty();
     let whole = cleanup::wall_pieces_whole(snapshot, object)
         .and_then(Result::ok)
-        .filter(|pieces| !pieces.is_empty());
+        .filter(|pieces| !pieces.is_empty() || consumed());
     let (gross_volume, net_volume) = if let Some(pieces) = &whole {
         let sum = |p: &[cleanup::Piece]| p.iter().map(|x| x.solid.volume()).sum::<f64>();
         (

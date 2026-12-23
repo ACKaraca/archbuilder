@@ -1768,7 +1768,8 @@ Two records relate the bodies of walls, columns, beams, floors and roofs
 (`archbuilder_model::bodies`; [editing behavior](../product/editing-behavior.md), section 7).
 Nothing is joined unless a command made a record; wall corners are no joins.
 
-`archbuilder.body_join`, owned by no element:
+`archbuilder.body_join`, owned by no element (a group definition owns the records between its
+members, which are no part of the building, and each instance generates its own from them):
 
 | Field | Meaning | Rules |
 |---|---|---|
@@ -1784,31 +1785,50 @@ Nothing is joined unless a command made a record; wall corners are no joins.
 | `cutter` | The body whose space is removed from the target | As above; without the cutter the record goes and the target is whole |
 
 Both types are new in the format: a document written before them has no such records and opens
-unchanged (`a_document_from_before_joins_and_cuts_opens_unchanged_and_takes_them`).
+unchanged (`a_document_from_before_joins_and_cuts_opens_unchanged_and_takes_them`). An earlier
+version of the program that opens a document with these records keeps them as they are and
+refuses to delete an element that one of them names.
+
+One relation counts for a pair of bodies. A record that names one element twice counts for
+nothing; of several joins of a pair, and of several cuts of a pair in either direction, the first
+in the order of the records counts; a cut of a pair replaces its join. The commands keep it so: a
+cut removes the join and the opposite cut of its pair, and a join removes the cuts.
 
 Derived, never stored:
 
 - **Active or sleeping.** A join has an effect while its bodies touch (share space, or a face of
-  one lies on a face of the other within 1 mm). Apart, it sleeps: no effect, no message, listed
-  as inactive, and active again when they touch.
+  one lies on a face of the other within 1 mm), the body that runs through has a body to take
+  space with and the other can give way. Apart, it sleeps: no effect, no message, listed as
+  inactive, and active again when they touch. A join whose wall was made to lean or given a
+  profile since sleeps too, and the overlap of the pair is listed again.
 - **Who runs through.** Per layer, the function of the layer decides first (structure before
-  insulation before finish; a column, a beam, a floor and a roof are structure, and of a wall
-  only the core takes space from another body). Between equal functions the pair decides: the
+  insulation before finish; a column, a beam, a floor and a roof are structure, and a wall takes
+  part layer by layer). Between equal functions the pair decides: the
   record's `through`, else the table (a column through a wall and a beam, a beam through a wall, a
   floor through a wall, beam or column, a roof through a wall, a column or beam through a roof,
   the deeper of two beams, the thicker of two walls), else the body the record names first (the
   age of an element is not stored).
-- **Resolved bodies.** `bodies::takers` lists the space other bodies take from an element. The
+- **Resolved bodies.** `bodies::takers` lists the space other bodies take from an element, by
+  their exact bodies before joins and cuts (`bodies::spaces`): a wall by its layers in bands of
+  heights as its corners, its openings and the slabs leave them, a column and a beam by their
+  outline, a floor by its boundary with its holes. Of two layers that share space exactly one
+  gives way, so the bodies of a join count the volume of their union whichever is named first;
+  where the corners of a storey already divide two walls, their join changes nothing. A door is
+  no part of its wall and a hole no part of its slab. The
   layers of a wall (`cleanup::wall_pieces`) and the body of a column (`structural::body`) are made
-  without it. The plan, the sections, the 3D view, the quantities (`quantity::of`), the mesh
+  without that space; under a roof a wall attached to it gives way from the base of its top band
+  up to the top of the taker. A wall of which nothing is left has no pieces and counts nothing. The plan, the sections, the 3D view, the quantities (`quantity::of`), the mesh
   export and the IFC bodies read these two functions, so shared volume is counted once
   everywhere. In a plan the cut region of a joined column unites with regions of the same
   material, and it draws no outline of its own over the cut.
 - **Order of derivation** of an element: parameters, profile, openings, corners, joins, cuts,
   face regions.
 - **Overlaps.** `bodies::overlaps` lists pairs of a column or beam with another body that share
-  more than 1 mm of height and 0.0001 m3 and have no record for the pair. Their quantities are
-  not reduced.
+  more than 1 mm of height and 0.0001 m3 and have no record with an effect for the pair; the
+  volume is that of the exact bodies. Their quantities are not reduced.
+- **Rings.** Bodies that take space from each other in a ring (a cutter from its target, the
+  body of a join that runs through from the other) would each lose the space all share; the
+  commands refuse to close one (`ab.cmd.body_ring`).
 - **Exchange.** The IFC file holds the resolved bodies; the relation is named in the loss report
   (`ab.io.ifc.body_relation_not_written`), because the writer has no relation between two
   elements yet. Wall corners are written as before.
@@ -1817,14 +1837,19 @@ Commands, each one undo step, on two named bodies or the two selected elements:
 `archbuilder.body.join` (refused when the bodies do not touch), `archbuilder.body.separate` and
 `archbuilder.body.leave` (the pair is remembered as left), `archbuilder.body.swap_priority`,
 `archbuilder.body.cut`, `archbuilder.body.remove_cut`, and the read-only `archbuilder.body.list`
-(joins with their state, cuts, overlaps with their shared volume). Copying both bodies of a
-record copies the record.
+(joins with their state, cuts, overlaps with their shared volume). A join, a swap or a cut that
+would take space from a body that cannot give any is refused with the reason
+(`ab.cmd.body_fixed`). The records follow their bodies: copying or pasting both bodies of a
+record copies it (the clipboard content names them under `bonds`), a wall that is split gives its
+records to both pieces, two walls that are merged keep the records of both, and an instance of a
+group has the joins and cuts of the group's members.
 
-Limits: bodies are read as vertical prisms (a wall by the footprints of its facets, a column and
-a beam by their plan outline over their heights, a floor by its outline over its thickness), so a
-sloped floor, a leaning or profiled wall and a beam that is not rectangular take or lose the
-prism around them. Of the kinds only walls and columns give way; a beam, a floor and a roof take
-space but keep their own body, and a roof takes none.
+Limits: bodies are vertical prisms over regions of plan, so a sloped floor and a beam that is not
+rectangular take the prism around them. Of the kinds only columns and upright walls without a
+profile give way; a beam, a floor, a leaning wall and a wall with a profile take space but keep
+their own body, and a roof takes none. Under a roof, the part of a wall above the top of a taker
+is left out where the roof comes down to that top. Whether a join touches is found with the
+prisms around the bodies (a wall by the footprints of its facets).
 
 ## Regeneration and dependency rules
 

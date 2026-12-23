@@ -51,6 +51,12 @@ pub(crate) struct Made {
     /// What bounds the rooms of a storey above a base (by its bits), with ceilings or without.
     pub surfaces: Memo<(ObjectId, u64, bool), Arc<Surfaces>>,
     pub shapes: Memo<ObjectId, Option<Arc<room::Shape>>>,
+    /// The layers of a wall in bands, before joins and cuts, with its openings cut or not.
+    pub parts: Memo<(ObjectId, bool), Option<Arc<Vec<crate::cleanup::Part>>>>,
+    /// The join and cut records that count (see [`crate::bodies`]).
+    pub relations: OnceLock<(Vec<crate::bodies::Join>, Vec<crate::bodies::Cut>)>,
+    /// Whether a join has an effect, by its record.
+    pub active: Memo<ObjectId, bool>,
 }
 
 impl Made {
@@ -66,6 +72,9 @@ impl Made {
                 pieces: Mutex::default(),
                 surfaces: Mutex::default(),
                 shapes: Mutex::default(),
+                parts: Mutex::default(),
+                relations: OnceLock::new(),
+                active: Mutex::default(),
             })
         };
         let Ok(mut all) = MADE.lock() else {

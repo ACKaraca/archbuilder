@@ -399,7 +399,35 @@ pub fn capture(snapshot: &Snapshot, selected: &[ObjectId]) -> Result<Json> {
     if items.is_empty() {
         return Err(Error::new(codes::NOTHING_SELECTED));
     }
-    Ok(json!({ "format": "archbuilder-clip", "version": 1, "items": items }))
+    // The joins and cuts whose two bodies are both in the content go with them.
+    let has = |id: ObjectId| {
+        let text = id.to_string();
+        items
+            .iter()
+            .any(|i| i.get("id").and_then(Json::as_str) == Some(text.as_str()))
+    };
+    let mut bonds: Vec<Json> = Vec::new();
+    for join in archbuilder_model::bodies::joins(snapshot) {
+        if has(join.first) && has(join.second) {
+            bonds.push(json!({
+                "key": "join", "first": join.first.to_string(), "second": join.second.to_string(),
+                "state": join.state.code(), "through": join.through.code()
+            }));
+        }
+    }
+    for cut in archbuilder_model::bodies::cuts(snapshot) {
+        if has(cut.target) && has(cut.cutter) {
+            bonds.push(json!({
+                "key": "cut", "first": cut.target.to_string(), "second": cut.cutter.to_string()
+            }));
+        }
+    }
+    let mut content = json!({ "format": "archbuilder-clip", "version": 1, "items": items });
+    if let (false, Some(map)) = (bonds.is_empty(), content.as_object_mut()) {
+        bonds.truncate(MAX_ITEMS);
+        map.insert("bonds".into(), Json::Array(bonds));
+    }
+    Ok(content)
 }
 
 fn invalid() -> Error {
@@ -931,6 +959,57 @@ pub(crate) fn paste_content(
     )?);
     if created.is_empty() {
         return Err(Error::new(codes::CLIPBOARD_EMPTY));
+    }
+    // The joins and cuts between pasted bodies, by the identifiers they were copied from.
+    let pasted = |old: &str| -> Option<ObjectId> {
+        let id: ObjectId = old.parse().ok()?;
+        map.get(&id)
+            .or_else(|| hosts.get(&id))
+            .or_else(|| members.get(old))
+            .copied()
+    };
+    for bond in content
+        .get("bonds")
+        .and_then(Json::as_array)
+        .into_iter()
+        .flatten()
+        .take(MAX_ITEMS)
+    {
+        use archbuilder_model::bodies::{Cut, Join, State, Through};
+        let text = |name: &str| bond.get(name).and_then(Json::as_str);
+        let code = |name: &str| {
+            bond.get(name)
+                .and_then(Json::as_u64)
+                .and_then(|c| u32::try_from(c).ok())
+                .unwrap_or(0)
+        };
+        let (Some(a), Some(b)) = (
+            text("first").and_then(pasted),
+            text("second").and_then(pasted),
+        ) else {
+            continue;
+        };
+        if a == b {
+            continue;
+        }
+        match text("key") {
+            Some("join") => {
+                let (state, through) = (
+                    State::from_code(code("state")),
+                    Through::from_code(code("through")),
+                );
+                create(
+                    ctx,
+                    types::BODY_JOIN,
+                    None,
+                    Join::values(a, b, state, through),
+                )?;
+            }
+            Some("cut") => {
+                create(ctx, types::BODY_CUT, None, Cut::values(a, b))?;
+            }
+            _ => {}
+        }
     }
     let meets = ensure_valid_lenient(ctx)?;
     ctx.set_selection_after(created.clone());

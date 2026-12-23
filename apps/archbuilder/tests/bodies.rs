@@ -1,0 +1,162 @@
+//! What is extracted again when a join or a cut is made, and when a partner changes
+//! (`archbuilder_model::bodies`): a body that gives way to another is derived from it.
+
+#![allow(clippy::unwrap_used, clippy::panic, reason = "test code")]
+
+use std::sync::Arc;
+
+use arc_base::ObjectId;
+use arc_command::{Invocation, Invoker, Permission, Session, Surface};
+use arc_doc::events::{ChangeGroups, Changes};
+use arc_doc::graph::Evaluators;
+use arc_doc::schema::TypeKey;
+use arc_doc::{Document, DocumentConfig, Snapshot};
+use archbuilder::{extract_structure, extract_wall};
+use archbuilder_model::types::{BEAM, BODY_CUT, BODY_JOIN, COLUMN};
+use serde_json::{Value as Json, json};
+
+struct Rig {
+    document: Document,
+    registry: arc_command::Registry,
+    session: Session,
+}
+
+impl Rig {
+    fn new() -> Self {
+        let document = Document::open(
+            Snapshot::empty(Arc::new(archbuilder_commands::types().unwrap())),
+            Arc::new(Evaluators::new()),
+            DocumentConfig {
+                workers: 0,
+                ..DocumentConfig::default()
+            },
+        )
+        .unwrap();
+        archbuilder_commands::install(&document);
+        let rig = Self {
+            document,
+            registry: archbuilder_commands::registry().unwrap(),
+            session: Session::new(Surface::CommandLine, [Permission::Read, Permission::Edit]),
+        };
+        rig.run("archbuilder.project.new", json!({}));
+        rig
+    }
+
+    fn run(&self, command: &str, params: Json) -> Json {
+        Invoker::new(&self.registry)
+            .invoke(
+                &self.document,
+                &self.session,
+                Invocation {
+                    seed: 99,
+                    ..Invocation::new(command, params)
+                },
+            )
+            .unwrap()
+            .value
+    }
+
+    fn made(&self, command: &str, params: Json, field: &str) -> ObjectId {
+        self.run(command, params)[field]
+            .as_str()
+            .unwrap()
+            .parse()
+            .unwrap()
+    }
+}
+
+fn changed(key: &str, group: ChangeGroups) -> Changes {
+    Changes::Listed([(TypeKey::new(key).unwrap(), group)].into())
+}
+
+fn created(key: &str, id: ObjectId) -> Changes {
+    changed(
+        key,
+        ChangeGroups {
+            created: [id].into(),
+            ..ChangeGroups::default()
+        },
+    )
+}
+
+fn modified(key: &str, id: ObjectId) -> Changes {
+    changed(
+        key,
+        ChangeGroups {
+            modified: [id].into(),
+            ..ChangeGroups::default()
+        },
+    )
+}
+
+fn deleted(key: &str, id: ObjectId) -> Changes {
+    changed(
+        key,
+        ChangeGroups {
+            deleted: [id].into(),
+            ..ChangeGroups::default()
+        },
+    )
+}
+
+#[test]
+fn a_join_a_cut_and_a_changed_partner_extract_the_bodies_that_give_way_again() {
+    let rig = Rig::new();
+    let wall = rig.made(
+        "archbuilder.wall.create",
+        json!({"start": [0.0, 0.0], "end": [5.0, 0.0], "thickness": 0.2, "height": 3.0}),
+        "wall",
+    );
+    let column = rig.made(
+        "archbuilder.column.create",
+        json!({"at": [2.5, 0.0], "section": "40x40", "height": 3.0}),
+        "member",
+    );
+    let other = rig.made(
+        "archbuilder.column.create",
+        json!({"at": [4.0, 0.0], "section": "40x40", "height": 3.0}),
+        "member",
+    );
+    let beam = rig.made(
+        "archbuilder.beam.create",
+        json!({"start": [4.0, -2.0], "end": [4.0, 2.0], "section": "30x50"}),
+        "member",
+    );
+    let pair = |a: ObjectId, b: ObjectId| json!({"first": a, "second": b});
+    rig.run("archbuilder.body.join", pair(wall, column));
+    rig.run("archbuilder.body.cut", pair(other, beam));
+    let s = rig.document.snapshot();
+    let record = |key: &str| archbuilder_model::spatial::objects(&s, key)[0].id;
+    // A record made, changed (a swap) or deleted: no wall changed, and the wall and the columns
+    // are extracted again.
+    for change in [
+        created(BODY_JOIN, record(BODY_JOIN)),
+        modified(BODY_JOIN, record(BODY_JOIN)),
+        deleted(BODY_JOIN, record(BODY_JOIN)),
+        created(BODY_CUT, record(BODY_CUT)),
+        deleted(BODY_CUT, record(BODY_CUT)),
+    ] {
+        assert!(
+            extract_wall::dependents(&s, &change).contains(&wall),
+            "{change:?}"
+        );
+        let members = extract_structure::dependents(&s, &change);
+        assert!(
+            members.contains(&column) && members.contains(&other),
+            "{change:?}"
+        );
+    }
+    // A partner moved: the wall follows its column, the column its beam.
+    assert!(extract_wall::dependents(&s, &modified(COLUMN, column)).contains(&wall));
+    assert!(extract_structure::dependents(&s, &modified(BEAM, beam)).contains(&other));
+    // A column that no wall gives way to extracts no wall.
+    rig.run("archbuilder.body.separate", pair(wall, column));
+    rig.run("archbuilder.body.remove_cut", pair(other, beam));
+    let s = rig.document.snapshot();
+    let left: Vec<ObjectId> = archbuilder_model::bodies::joins(&s)
+        .iter()
+        .filter(|j| archbuilder_model::bodies::is_active(&s, j))
+        .map(|j| j.id)
+        .collect();
+    assert!(left.is_empty());
+}

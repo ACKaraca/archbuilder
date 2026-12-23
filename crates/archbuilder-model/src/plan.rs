@@ -1576,6 +1576,8 @@ impl PlanSource<'_> {
         let same = |a: &str, b: &str| a.trim().eq_ignore_ascii_case(b.trim());
         let partners: Vec<ObjectId> = crate::bodies::joins(self.snapshot)
             .iter()
+            // The joins of this element first: whether one has an effect is the dear question.
+            .filter(|j| j.partner(object.id).is_some())
             .filter(|j| crate::bodies::is_active(self.snapshot, j))
             .filter_map(|j| j.partner(object.id))
             .collect();
