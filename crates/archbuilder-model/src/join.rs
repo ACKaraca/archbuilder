@@ -828,9 +828,9 @@ pub fn footprints_in(
             [hi[0].max(p[0]), hi[1].max(p[1])],
         )
     });
-    // A footprint lies between the faces of its wall and at most MITER_LIMIT thicknesses of the
-    // walls it meets past an end.
-    let past = MITER_LIMIT * read.thickest + JOIN_TOLERANCE;
+    // A footprint lies between the faces of its wall and at most MITER_LIMIT times a reference
+    // past an end; the largest reference is that of a T, the thicknesses of both walls.
+    let past = MITER_LIMIT * 2.0 * read.thickest + JOIN_TOLERANCE;
     (0..read.walls.len())
         .filter(|&i| {
             let wall = &read.walls[i];
@@ -962,32 +962,65 @@ pub fn open_corners(walls: &[Wall]) -> Vec<(usize, usize)> {
     let n = walls.len().min(MAX_COMPARED);
     for i in 0..n {
         for j in i + 1..n {
-            let (a, b) = (&walls[i], &walls[j]);
-            let (da, db) = (sub(a.end, a.start), sub(b.end, b.start));
-            let (la, lb) = (da[0].hypot(da[1]), db[0].hypot(db[1]));
-            if la <= 0.0 || lb <= 0.0 || (cross(da, db) / (la * lb)).abs() < 1e-3 {
-                continue;
-            }
-            let open = [a.start, a.end].iter().any(|&pa| {
-                [b.start, b.end].iter().any(|&pb| {
-                    let d = (pa[0] - pb[0]).hypot(pa[1] - pb[1]);
-                    d > JOIN_TOLERANCE
-                        && d <= OPEN_CORNER
-                        && segment_distance(pa, b.start, b.end) > JOIN_TOLERANCE
-                        && segment_distance(pb, a.start, a.end) > JOIN_TOLERANCE
-                        && !walls[..n].iter().any(|c| {
-                            [pa, pb]
-                                .iter()
-                                .all(|p| segment_distance(*p, c.start, c.end) <= JOIN_TOLERANCE)
-                        })
-                })
-            });
-            if open {
+            if open_corner(&walls[..n], i, j) {
                 out.push((i, j));
             }
         }
     }
     out
+}
+
+/// The pairs of [`open_corners`] that hold one of the walls `of` (by index), in the same order:
+/// what a change of those walls can have opened, at the cost of those walls and not of every
+/// pair of the storey.
+#[must_use]
+pub fn open_corners_with(walls: &[Wall], of: &[usize]) -> Vec<(usize, usize)> {
+    let n = walls.len().min(MAX_COMPARED);
+    let mut out: Vec<(usize, usize)> = of
+        .iter()
+        .filter(|&&i| i < n)
+        .flat_map(|&i| {
+            (0..n)
+                .filter(move |&j| j != i)
+                .map(move |j| (i.min(j), i.max(j)))
+        })
+        .filter(|&(i, j)| open_corner(&walls[..n], i, j))
+        .collect();
+    out.sort_unstable();
+    out.dedup();
+    out
+}
+
+/// Whether the walls `i` and `j` of `walls` have an open corner; see [`open_corners`].
+fn open_corner(walls: &[Wall], i: usize, j: usize) -> bool {
+    let (a, b) = (&walls[i], &walls[j]);
+    let (da, db) = (sub(a.end, a.start), sub(b.end, b.start));
+    // Walls whose boxes are farther apart than an open corner is wide have none.
+    let apart = |k: usize| {
+        a.start[k].min(a.end[k]) - OPEN_CORNER > b.start[k].max(b.end[k])
+            || b.start[k].min(b.end[k]) - OPEN_CORNER > a.start[k].max(a.end[k])
+    };
+    if apart(0) || apart(1) {
+        return false;
+    }
+    let (la, lb) = (da[0].hypot(da[1]), db[0].hypot(db[1]));
+    if la <= 0.0 || lb <= 0.0 || (cross(da, db) / (la * lb)).abs() < 1e-3 {
+        return false;
+    }
+    [a.start, a.end].iter().any(|&pa| {
+        [b.start, b.end].iter().any(|&pb| {
+            let d = (pa[0] - pb[0]).hypot(pa[1] - pb[1]);
+            d > JOIN_TOLERANCE
+                && d <= OPEN_CORNER
+                && segment_distance(pa, b.start, b.end) > JOIN_TOLERANCE
+                && segment_distance(pb, a.start, a.end) > JOIN_TOLERANCE
+                && !walls.iter().any(|c| {
+                    [pa, pb]
+                        .iter()
+                        .all(|p| segment_distance(*p, c.start, c.end) <= JOIN_TOLERANCE)
+                })
+        })
+    })
 }
 
 /// Where the line of a straight `wall` (its baseline run on without end) meets the infinite line

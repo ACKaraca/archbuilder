@@ -336,7 +336,7 @@ pub(crate) fn ensure_valid(ctx: &mut Context<'_>) -> Result<()> {
     }
     crate::element_type::refuse_thin_walls(txn)?;
     // A warning refuses only when this command placed the door or drew the wall.
-    if let Some(error) = validate::check(txn.snapshot(), txn.touched())
+    if let Some(error) = validate::check_from(Some(txn.base()), txn.snapshot(), txn.touched())
         .into_iter()
         .find(|e| !validate::is_warning(e) || refuses(txn, e))
     {

@@ -208,6 +208,24 @@ fn area(region: &Area) -> f64 {
     region.measure(&Tolerance::DEFAULT).map_or(0.0, |m| m.area)
 }
 
+/// The parts of `outline` between the distances `from` and `to` along the face, as outlines:
+/// none when it lies outside, several when the stretch cuts it apart.
+#[must_use]
+pub fn within(outline: &[P], (from, to): (f64, f64)) -> Vec<Vec<P>> {
+    let low = outline.iter().map(|p| p[1]).fold(f64::MAX, f64::min) - 1.0;
+    let high = outline.iter().map(|p| p[1]).fold(f64::MIN, f64::max) + 1.0;
+    bodies::region(outline)
+        .zip(rectangle((from, to), (low, high)))
+        .and_then(|(shape, stretch)| combine(&shape, &stretch, BooleanOp::Intersection))
+        .map_or_else(Vec::new, |kept| {
+            crate::cleanup::flatten_parts(&kept)
+                .into_iter()
+                .map(|(outer, _)| outer)
+                .filter(|o| o.len() >= 3 && o.len() <= MAX_POINTS)
+                .collect()
+        })
+}
+
 /// The priority of the function of the outermost layer of a wall on the side `face`: 0 for a
 /// wall without layers and for a core layer.
 fn outer_rank(snapshot: &Snapshot, object: &Object, face: Face) -> u8 {

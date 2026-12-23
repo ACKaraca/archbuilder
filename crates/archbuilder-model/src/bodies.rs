@@ -638,9 +638,11 @@ pub fn runs_through(snapshot: &Snapshot, join: &Join) -> ObjectId {
     }
 }
 
-/// Whether `join` has an effect: its bodies are joined and touch, the one that runs through has
-/// a body and the other can give way. A join of bodies apart sleeps, and so does one whose wall
-/// was made to lean or given a profile since.
+/// Whether `join` has an effect: its bodies are joined, stand in the model together and touch,
+/// the one that runs through has a body and the other can give way. A join of bodies apart
+/// sleeps, and so does one whose wall was made to lean or given a profile since, and one whose
+/// partner is in a design option that is not shown or does not stand in any phase the other
+/// stands in.
 #[must_use]
 pub fn is_active(snapshot: &Snapshot, join: &Join) -> bool {
     if join.state != State::Joined {
@@ -665,6 +667,7 @@ fn touches(snapshot: &Snapshot, join: &Join) -> bool {
     };
     takes_space(snapshot, winner)
         && gives_way(snapshot, loser)
+        && together(snapshot, &first, &second)
         && prisms(snapshot, &first)
             .zip(prisms(snapshot, &second))
             .is_some_and(|(a, b)| touch(&a, &b))
@@ -673,8 +676,46 @@ fn touches(snapshot: &Snapshot, join: &Join) -> bool {
 /// Whether `cut` has an effect: the cutter has a body and the target can give way.
 #[must_use]
 pub fn cut_applies(snapshot: &Snapshot, cut: &Cut) -> bool {
-    spatial::get(snapshot, cut.cutter).is_some_and(|o| takes_space(snapshot, &o))
-        && spatial::get(snapshot, cut.target).is_some_and(|o| gives_way(snapshot, &o))
+    spatial::get(snapshot, cut.cutter)
+        .zip(spatial::get(snapshot, cut.target))
+        .is_some_and(|(cutter, target)| {
+            takes_space(snapshot, &cutter)
+                && gives_way(snapshot, &target)
+                && together(snapshot, &cutter, &target)
+        })
+}
+
+/// Whether two bodies stand in the model together: neither is in a design option that the model
+/// does not show, and there is a phase in which both stand (one that is demolished before the
+/// other is built never meets it). A record of bodies that are not together has no effect, as
+/// one of bodies apart has none; it is kept and works again when they are.
+#[must_use]
+pub fn together(snapshot: &Snapshot, a: &Object, b: &Object) -> bool {
+    use crate::{design_option, phase};
+    if !spatial::objects_raw(snapshot, types::OPTION).is_empty() {
+        let visible = design_option::visible(snapshot);
+        if design_option::hidden(snapshot, a, &visible)
+            || design_option::hidden(snapshot, b, &visible)
+        {
+            return false;
+        }
+    }
+    let phases = phase::all(snapshot);
+    if phases.is_empty() {
+        return true;
+    }
+    // The phases an element stands in: from the one it is built in to the one before it is
+    // demolished.
+    let stands = |object: &Object| {
+        let at = |id: Option<ObjectId>| id.and_then(|id| phases.iter().position(|p| p.id == id));
+        let (created, demolished) = phase::own(snapshot, object);
+        (
+            at(created).unwrap_or(0),
+            at(demolished).unwrap_or(usize::MAX),
+        )
+    };
+    let ((a0, a1), (b0, b1)) = (stands(a), stands(b));
+    a0 < b1 && b0 < a1
 }
 
 /// A ring of bodies in which each takes space from the next: a cutter from its target, the body
