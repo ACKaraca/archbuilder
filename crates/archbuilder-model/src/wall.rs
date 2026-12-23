@@ -1684,7 +1684,7 @@ mod tests {
         assert!((from.start[0] - 2.0).abs() < 1e-9 && (from.start[1] + 2.0).abs() < 1e-9);
         assert!(from.end == w.end && (from.sweep().to_degrees() - 90.0).abs() < 1e-9);
         // Past the limits the sweep takes the nearer one: 1 degree, or the largest a wall stores.
-        let most = w.end_slid(1, [2.0 - 2.0, 0.3]).unwrap();
+        let most = w.end_slid(1, [2.0 - 2.0, 0.5]).unwrap();
         assert!((most.sweep() - SWEEP_RANGE.1).abs() < 1e-9);
         assert!(most.bulge <= crate::floor::MAX_BULGE && most.bulge > 9.999);
         let least = w.end_slid(1, [2.0 - 2.0, 0.01]).unwrap();
