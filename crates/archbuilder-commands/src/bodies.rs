@@ -235,14 +235,80 @@ fn touching(snapshot: &Snapshot, a: ObjectId, b: ObjectId) -> bool {
         .is_some_and(|(x, y)| bodies::touch(&x, &y))
 }
 
+/// The body of the pair that gives way when `first` and `second` are joined now: the one the
+/// join of the pair names, else the one the table names; the second where neither decides.
+#[must_use]
+pub fn gives_way_in_join(snapshot: &Snapshot, first: ObjectId, second: ObjectId) -> ObjectId {
+    let join = bodies::join_of(snapshot, first, second).unwrap_or(Join {
+        id: first,
+        first,
+        second,
+        state: State::Joined,
+        through: Through::Auto,
+    });
+    let through = bodies::runs_through(snapshot, &join);
+    join.partner(through).unwrap_or(second)
+}
+
+/// What `command` (one of join, swap priority, cut and remove cut) would refuse for the pair,
+/// as far as the document says it before anything is written: the commands ask this first, and
+/// a tool asks it for its preview, so a pair that is shown as possible is not refused for one of
+/// these reasons. A ring of bodies that take from each other is found by the command alone.
+#[must_use]
+pub fn refusal(
+    snapshot: &Snapshot,
+    command: &str,
+    first: ObjectId,
+    second: ObjectId,
+) -> Option<Error> {
+    if first == second || !bodies::is_body(snapshot, first) || !bodies::is_body(snapshot, second) {
+        return Some(Error::new(codes::BODY_PAIR));
+    }
+    let named = |code, loser: ObjectId, winner: ObjectId| {
+        Error::new(code)
+            .with_arg("name", bodies::name_of(snapshot, loser))
+            .with_arg("other", bodies::name_of(snapshot, winner))
+    };
+    // The body that loses space must be able to give it, and the other must have a body to take
+    // it with.
+    let fixed = |loser: ObjectId, winner: ObjectId| {
+        let gives = spatial::get(snapshot, loser).is_some_and(|o| bodies::gives_way(snapshot, &o));
+        let takes =
+            spatial::get(snapshot, winner).is_some_and(|o| bodies::takes_space(snapshot, &o));
+        (!gives || !takes).then(|| named(codes::BODY_FIXED, loser, winner))
+    };
+    let apart =
+        || (!touching(snapshot, first, second)).then(|| named(codes::BODIES_APART, first, second));
+    let other = |id: ObjectId| if id == first { second } else { first };
+    match command {
+        BODY_JOIN_COMMAND => apart().or_else(|| {
+            let loser = gives_way_in_join(snapshot, first, second);
+            fixed(loser, other(loser))
+        }),
+        BODY_SWAP_PRIORITY => {
+            let Some(joined) =
+                bodies::join_of(snapshot, first, second).filter(|j| j.state == State::Joined)
+            else {
+                return Some(Error::new(codes::NOT_JOINED));
+            };
+            // After the swap the body that runs through now gives way.
+            let loser = bodies::runs_through(snapshot, &joined);
+            fixed(loser, other(loser))
+        }
+        BODY_CUT_COMMAND => apart().or_else(|| fixed(first, second)),
+        BODY_REMOVE_CUT => cut_of(snapshot, first, second)
+            .is_none()
+            .then(|| Error::new(codes::NOT_JOINED)),
+        _ => None,
+    }
+}
+
 /// Joins two bodies that touch: they read and count as one, and the one with priority runs
 /// through. Bodies that do not touch are refused; a join made once sleeps while they are apart.
 fn join(ctx: &mut Context<'_>, p: Pair) -> Result<Bonded> {
     let (a, b) = pair_of(ctx, &p)?;
-    if !touching(ctx.snapshot(), a, b) {
-        return Err(Error::new(codes::BODIES_APART)
-            .with_arg("name", bodies::name_of(ctx.snapshot(), a))
-            .with_arg("other", bodies::name_of(ctx.snapshot(), b)));
+    if let Some(refused) = refusal(ctx.snapshot(), BODY_JOIN_COMMAND, a, b) {
+        return Err(refused);
     }
     // One relation for a pair: a join replaces its cuts.
     for cut in records(ctx.snapshot(), a, b).1 {
@@ -269,6 +335,9 @@ fn swap_priority(ctx: &mut Context<'_>, p: Pair) -> Result<Bonded> {
     let join = bodies::join_of(ctx.snapshot(), a, b)
         .filter(|j| j.state == State::Joined)
         .ok_or_else(|| Error::new(codes::NOT_JOINED))?;
+    if let Some(refused) = refusal(ctx.snapshot(), BODY_SWAP_PRIORITY, a, b) {
+        return Err(refused);
+    }
     let through = if bodies::first_runs_through(ctx.snapshot(), &join) {
         Through::Second
     } else {
@@ -299,6 +368,10 @@ fn cut_of(snapshot: &Snapshot, target: ObjectId, cutter: ObjectId) -> Option<Cut
 fn cut(ctx: &mut Context<'_>, p: Pair) -> Result<Bonded> {
     let (target, cutter) = pair_of(ctx, &p)?;
     if cut_of(ctx.snapshot(), target, cutter).is_none() {
+        // A cut of bodies that do not touch would be stored and do nothing.
+        if let Some(refused) = refusal(ctx.snapshot(), BODY_CUT_COMMAND, target, cutter) {
+            return Err(refused);
+        }
         // One relation for a pair: a cut replaces its join and the cut the other way.
         let (joins, cuts) = records(ctx.snapshot(), target, cutter);
         for record in joins.into_iter().chain(cuts) {

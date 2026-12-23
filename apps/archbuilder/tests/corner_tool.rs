@@ -89,10 +89,10 @@ fn a22_the_tool_ghosts_the_present_arrangement_and_steps_round_the_list() {
     let snapshot = rig.document.snapshot();
     let mut tool = CornerTool::new();
     // A click away from any corner picks nothing.
-    assert!(!tool.pick(&snapshot, storey, [2.5, 1.0], 0.3));
+    assert!(!tool.pick(&snapshot, storey, [2.5, 1.0], 0.3, &|_| true));
     assert!(!tool.running());
     // A click on the node: the arrangement the corner has is ghosted first.
-    assert!(tool.pick(&snapshot, storey, [0.1, 0.0], 0.3));
+    assert!(tool.pick(&snapshot, storey, [0.1, 0.0], 0.3, &|_| true));
     assert_eq!(tool.at(), Some([0.0, 0.0]));
     let first = tool.shown().unwrap();
     assert!(first.present && first.index == 0 && first.kind == Kind::Joined);
@@ -118,7 +118,7 @@ fn a22_the_tool_ghosts_the_present_arrangement_and_steps_round_the_list() {
     assert!(tool.apply().is_none());
     assert!(!tool.running());
     // Cancelling a pick changes nothing either.
-    assert!(tool.pick(&snapshot, storey, [0.0, 0.0], 0.3));
+    assert!(tool.pick(&snapshot, storey, [0.0, 0.0], 0.3, &|_| true));
     tool.next();
     tool.cancel();
     assert!(!tool.running() && tool.ghost().is_none());
@@ -135,7 +135,7 @@ fn a22_applying_leaves_the_walls_as_the_ghost_showed_them_for_this_node_only() {
     let before: Vec<[[f64; 2]; 4]> = walls.iter().map(|w| rig.footprint(*w)).collect();
     let far: Vec<Wall> = walls.iter().map(|w| read(&snapshot, *w)).collect();
     let mut tool = CornerTool::new();
-    assert!(tool.pick(&snapshot, storey, [0.0, 0.0], 0.3));
+    assert!(tool.pick(&snapshot, storey, [0.0, 0.0], 0.3, &|_| true));
     tool.next();
     let ghost: Vec<[[f64; 2]; 4]> = tool.ghost().unwrap().1.iter().map(|f| f[0]).collect();
     assert_ne!(ghost, before);
@@ -155,6 +155,6 @@ fn a22_applying_leaves_the_walls_as_the_ghost_showed_them_for_this_node_only() {
     assert!(rig.document.undo().wait().unwrap().value);
     let restored: Vec<[[f64; 2]; 4]> = walls.iter().map(|w| rig.footprint(*w)).collect();
     assert_eq!(restored, before);
-    assert!(tool.pick(&rig.document.snapshot(), storey, [0.0, 0.0], 0.3));
+    assert!(tool.pick(&rig.document.snapshot(), storey, [0.0, 0.0], 0.3, &|_| true));
     assert!(tool.shown().unwrap().present);
 }

@@ -8,7 +8,7 @@ use arc_ui::egui::PointerButton;
 use arc_ui::{PointerEvent, PointerKind};
 
 use super::{PICK_PIXELS, WallInteraction};
-use crate::geometry_tools::{Reply, command_of};
+use crate::geometry_tools::{Reply, Scene, command_of};
 
 impl WallInteraction {
     /// Starts the tool of `command` when it is one of joins, cuts, corners or face regions.
@@ -29,7 +29,8 @@ impl WallInteraction {
         self.geometry.prompt()
     }
 
-    /// The pointer while a tool runs: a move shows what a click would take, a click takes it.
+    /// The pointer while a tool runs: a move shows what a click would take, a click takes it, a
+    /// right click steps back once and opens no menu.
     pub(super) fn geometry_pointer(
         &mut self,
         cx: &InteractionContext<'_>,
@@ -37,6 +38,9 @@ impl WallInteraction {
     ) -> Option<bool> {
         if !self.geometry.running() {
             return None;
+        }
+        if event.kind == PointerKind::Press && event.button == Some(PointerButton::Secondary) {
+            return Some(self.geometry.right_click());
         }
         let (Some(model), Ok(document)) = (event.model, cx.document()) else {
             return Some(false);
@@ -46,13 +50,38 @@ impl WallInteraction {
             .pixels_per_unit
             .filter(|p| *p > 0.0)
             .map_or(0.05, |p| PICK_PIXELS / p);
+        let at = [model.x, model.y];
+        // Only what the open view shows: in a plan view what its drawing has under the pointer.
+        let plan = self.habits.plan;
+        let under = plan.map(|view| super::plan_candidates(&snapshot, view, at, aperture));
+        let vis = &self.habits.vis;
+        let shown = |id| vis.shows(&snapshot, id);
+        let scene = Scene {
+            view: plan,
+            storey: plan
+                .and_then(|view| crate::plan_state::storey_of(&snapshot, view))
+                .map(|(storey, _)| storey),
+            under: under.as_deref(),
+            shown: &shown,
+        };
         match event.kind {
             PointerKind::Move => {
-                self.geometry.hover(&snapshot, [model.x, model.y], aperture);
+                self.geometry.hover(&snapshot, at, aperture, &scene);
+                // The reason of a refusal is written at the pointer, in one line.
+                if self.geometry.refused().is_some() {
+                    let _loaded = self.localizer(cx.language()).is_some();
+                }
+                let messages = self.messages.as_ref().map(|(_, l)| l);
+                let reason = self.geometry.refused().map(|(error, _)| {
+                    messages.map_or_else(|| error.code().to_owned(), |l| l.format_error(error).text)
+                });
+                if let Some(text) = reason {
+                    self.geometry.say_at(at, text);
+                }
                 Some(false)
             }
             PointerKind::Click if event.button == Some(PointerButton::Primary) => {
-                let reply = self.geometry.click(&snapshot, [model.x, model.y], aperture);
+                let reply = self.geometry.click(&snapshot, at, aperture, &scene);
                 self.geometry_reply(cx, reply);
                 Some(true)
             }
@@ -63,7 +92,17 @@ impl WallInteraction {
     /// A typed line or a chosen option while a tool runs; an empty line is Enter.
     pub(super) fn geometry_text(&mut self, cx: &InteractionContext<'_>, text: &str) {
         if let Ok(document) = cx.document() {
-            let reply = self.geometry.text(&document.snapshot(), text);
+            let snapshot = document.snapshot();
+            let plan = self.habits.plan;
+            let vis = &self.habits.vis;
+            let shown = |id| vis.shows(&snapshot, id);
+            let scene = Scene {
+                view: plan,
+                storey: None,
+                under: None,
+                shown: &shown,
+            };
+            let reply = self.geometry.text(&snapshot, text, &scene);
             self.geometry_reply(cx, reply);
         }
     }
@@ -71,6 +110,9 @@ impl WallInteraction {
     fn geometry_reply(&mut self, cx: &InteractionContext<'_>, reply: Reply) {
         if let Some(notice) = reply.notice {
             self.say(cx, notice, &[]);
+        }
+        if let Some(error) = reply.refused {
+            self.notice_error(cx, &error);
         }
         if let Some(mut invocation) = reply.run {
             invocation.seed = self.next_seed();

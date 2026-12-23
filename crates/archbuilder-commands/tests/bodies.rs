@@ -1002,3 +1002,55 @@ fn an_instance_whose_wall_was_split_is_not_taken_for_the_group() {
     assert_eq!(refused.unwrap_err().code(), "ab.cmd.group_piece");
     assert_eq!(env.dump(), before);
 }
+
+#[test]
+fn what_a_command_would_refuse_is_known_before_it_runs() {
+    use archbuilder_commands::bodies::refusal;
+    let env = Env::new();
+    let (wall, column) = wall_and_column(&env, 3.0, 3.0);
+    let far = id(&run(
+        &env,
+        "archbuilder.column.create",
+        json!({"at": [2.5, 5.0], "section": "40x40", "height": 3.0}),
+    )["member"]);
+    let beam = id(&run(
+        &env,
+        "archbuilder.beam.create",
+        json!({"start": [2.5, -2.0], "end": [2.5, 2.0], "section": "30x50"}),
+    )["member"]);
+    // Each pair with each command: what the preview of a tool asks is what the command says,
+    // and a pair that is said to be possible runs.
+    let pairs = [
+        (wall, column),
+        (column, wall),
+        (wall, far),
+        (wall, beam),
+        (beam, wall),
+    ];
+    for command in [
+        "archbuilder.body.join",
+        "archbuilder.body.swap_priority",
+        "archbuilder.body.cut",
+        "archbuilder.body.remove_cut",
+    ] {
+        for (first, second) in pairs {
+            let said = refusal(&env.snapshot(), command, first, second);
+            let before = env.dump();
+            let done = env.run(command, pair(first, second));
+            assert_eq!(
+                said.as_ref().map(arc_base::Error::code),
+                done.as_ref().err().map(arc_base::Error::code),
+                "{command} {first} {second}"
+            );
+            // A refused command changes nothing; one that ran is taken back for the next pair.
+            if done.is_ok() {
+                env.document.undo().wait().unwrap();
+            }
+            assert_eq!(env.dump(), before, "{command}");
+        }
+    }
+    // A cut of bodies that do not touch is refused and not stored.
+    let apart = env.run("archbuilder.body.cut", pair(wall, far));
+    assert_eq!(apart.unwrap_err().code(), "ab.cmd.bodies_apart");
+    assert!(bodies::cuts(&env.snapshot()).is_empty());
+}
