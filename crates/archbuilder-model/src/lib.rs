@@ -76,6 +76,7 @@ pub mod elevator;
 pub mod error;
 pub mod expr;
 pub mod fabrication;
+pub mod face_region;
 pub mod family;
 pub mod floor;
 pub mod floor_edge;

@@ -1670,6 +1670,7 @@ occurrence's); a window type is `SINGLE_PANEL` or `DOUBLE_PANEL_VERTICAL`.
 | `OptionSet`, `DesignOption` | Primary flag | Elements |
 | `GroupDefinition`, `GroupInstance` | Members, frame, level mapping, exceptions, identity map | Members are ordinary records flagged with `group_member_of` |
 | `BodyJoin`, `BodyCut` | Two bodies; for a join its state and which body runs through; for a cut the body that loses space and its cutter (`archbuilder.body_join`, `archbuilder.body_cut`, see [Bodies that meet](#bodies-that-meet)) | Walls, columns, beams, floors, roofs; deleted with either body |
+| `FaceRegion` | Host, face, outline in the coordinates of the face, material, order (`archbuilder.face_region`, see [Face regions](#face-regions)) | A wall or floor; deleted with it |
 | `Assembly`, `Part` | Members, source layer, divisions | Derived from elements |
 | `Link`, `LinkInstance`, `MonitoredElement`, `CoordinationItem` | Source, hash, position, state | External references through `arc-doc` |
 | `Issue` | BCF topic, viewpoints, references | Hub synchronized |
@@ -1819,6 +1820,51 @@ a beam by their plan outline over their heights, a floor by its outline over its
 sloped floor, a leaning or profiled wall and a beam that is not rectangular take or lose the
 prism around them. Of the kinds only walls and columns give way; a beam, a floor and a roof take
 space but keep their own body, and a roof takes none.
+
+## Face regions
+
+A region gives part of a face of an element a material of its own without changing the element
+or its type (`archbuilder_model::face_region`; [editing behavior](../product/editing-behavior.md),
+section 7.2; capability AB-VIEW-023).
+
+`archbuilder.face_region`, owned by no element:
+
+| Field | Meaning | Rules |
+|---|---|---|
+| `host` | The element the face belongs to | A wall or a floor. The record is deleted with it |
+| `face` | `exterior`, `interior`, `top`, `start` or `end` | `exterior` when absent |
+| `outline` | The closed outline as points `u`, `v` in the coordinates of the face: on a side of a wall the distance along the baseline from its start and the height above its base | At most 256 points, at least three, no crossing. Absent: the whole face |
+| `material` | The material by name | Absent: the region divides the face and paints nothing |
+| `order` | The place in the order the regions of the element were made | Where two overlap, the higher number wins |
+
+The type is new in the format: a document written before it has no such records and opens
+unchanged.
+
+Derived, never stored: what is visible of a region is its outline clipped to the face, less the
+openings of doors and windows, less the regions made after it. Clipping never deletes: a region
+the face no longer reaches is listed as hidden and comes back when the wall grows again
+(`face_region::painted`). The net face is the face with its openings out
+(`face_region::net_face`); the painted areas and what remains of the finish add up to it. The
+material takeoff (`schedule::takeoff`) takes the painted area from the finish of that side of a
+wall (its outermost layer) and gives it to the material of the region.
+
+The regions follow the element: their coordinates are those of the face, so a move changes
+nothing; when the start of a wall moves along its line the outlines shift so that they keep their
+place, as doors and windows do; a split wall has the regions on both pieces, each in its own
+coordinates; a change of type keeps them.
+
+Commands, each one undo step: `archbuilder.face.region` (an outline or the whole face, with or
+without a material), `archbuilder.face.split` (two regions divided at a `height` over the full
+width, or at a `distance` over the full height; the bands reach past the face, so they follow a
+wall that grows), `archbuilder.face.paint` (a region, or a whole face), `archbuilder.face.clear`,
+`archbuilder.face.set_outline`, `archbuilder.face.remove`, and the read-only
+`archbuilder.face.takeoff` (per face: net area, each region with its area and whether it is
+hidden, painted area, remaining finish).
+
+Limits: areas are derived for the two side faces of a wall, as length by height less openings;
+the cut of a corner, of a joined body or of a profile is not taken out. A region on another face
+or on a floor is stored and listed without an area. The regions are not drawn in 3D or in
+elevations yet and are not written to IFC.
 
 ## Regeneration and dependency rules
 

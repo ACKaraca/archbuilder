@@ -71,6 +71,12 @@ pub mod codes {
         category: Category::Conflict,
         message_id: "ab-cmd-would-cut",
     };
+    /// The outline of a face region is no closed polygon of three points or more.
+    pub const FACE_OUTLINE: ErrorCode = ErrorCode {
+        code: "ab.cmd.face_outline",
+        category: Category::InvalidInput,
+        message_id: "ab-cmd-face-outline",
+    };
     /// No two wall ends meet at the point a corner command names.
     pub const NO_CORNER_AT: ErrorCode = ErrorCode {
         code: "ab.cmd.no_corner_at",

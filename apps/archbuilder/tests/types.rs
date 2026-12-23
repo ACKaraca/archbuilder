@@ -310,6 +310,7 @@ fn a_document_from_before_joins_and_cuts_opens_unchanged_and_takes_them() {
     assert_eq!(walls.len(), 4);
     assert!(spatial::objects(&snapshot, BODY_JOIN).is_empty());
     assert!(spatial::objects(&snapshot, BODY_CUT).is_empty());
+    assert!(spatial::objects(&snapshot, archbuilder_model::types::FACE_REGION).is_empty());
     let whole: Vec<f64> = walls
         .iter()
         .map(|w| archbuilder_model::cleanup::wall_net_volume(&snapshot, w).unwrap())

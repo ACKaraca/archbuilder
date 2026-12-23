@@ -51,6 +51,7 @@ pub mod element_type;
 pub mod elevator;
 pub mod error;
 pub mod export_file;
+pub mod face;
 pub mod family;
 pub mod family_project;
 pub mod floor;
@@ -200,6 +201,7 @@ pub fn registry() -> Result<Registry> {
     structural::register(&mut registry)?;
     bodies::register(&mut registry)?;
     corner::register(&mut registry)?;
+    face::register(&mut registry)?;
     foundation::register(&mut registry)?;
     framing::register(&mut registry)?;
     rebar::register(&mut registry)?;

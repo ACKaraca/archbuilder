@@ -1052,6 +1052,8 @@ fn split(ctx: &mut Context<'_>, p: Split) -> Result<Edited> {
         }
     }
     reshape(ctx, id, &first)?;
+    // The regions of the faces divide with the wall: each piece has them in its coordinates.
+    crate::face::divide(ctx, &snapshot, id, second, cut_high)?;
     // A curtain wall's grid edits and panel overrides go to the piece they belong to.
     let mut unkept = Vec::new();
     if let Some(([one, two], lost)) = crate::curtain::split_carry(&snapshot, id, cut_low, cut_high)

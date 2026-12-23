@@ -253,6 +253,9 @@ pub const SEPARATION: &str = "archbuilder.separation";
 pub const BODY_JOIN: &str = "archbuilder.body_join";
 /// The type key of a cut: one body removes its space from another (see [`crate::bodies`]).
 pub const BODY_CUT: &str = "archbuilder.body_cut";
+/// The type key of a region of a face of an element with a material of its own (see
+/// [`crate::face_region`]).
+pub const FACE_REGION: &str = "archbuilder.face_region";
 /// The type key of a linked file, owned by the site.
 pub const LINK: &str = "archbuilder.link";
 /// The type key of a terrain, owned by the site.
@@ -460,7 +463,7 @@ pub fn is_storey_element(key: &str) -> bool {
 }
 
 /// Every type key of the model, from the root down.
-pub const KEYS: [&str; 88] = [
+pub const KEYS: [&str; 89] = [
     MASS,
     CONNECTION,
     LOAD_CASE,
@@ -549,6 +552,7 @@ pub const KEYS: [&str; 88] = [
     GROUP_INSTANCE,
     BODY_JOIN,
     BODY_CUT,
+    FACE_REGION,
 ];
 
 /// The range of an insert's distance along its wall, in meters.
@@ -2046,6 +2050,21 @@ pub mod body_cut {
     pub const CUTTER: usize = 1;
 }
 
+/// Field positions of `archbuilder.face_region`.
+pub mod face_region {
+    /// The element the face belongs to.
+    pub const HOST: usize = 0;
+    /// The face.
+    pub const FACE: usize = 1;
+    /// The closed outline in the coordinates of the face; absent for the whole face.
+    pub const OUTLINE: usize = 2;
+    /// The material; absent for a region that only divides the face.
+    pub const MATERIAL: usize = 3;
+    /// The place in the order the regions of the element were made: where two overlap, the one
+    /// with the higher number wins.
+    pub const ORDER: usize = 4;
+}
+
 /// Field positions of `archbuilder.separation`.
 pub mod separation {
     /// The name.
@@ -2668,6 +2687,7 @@ pub fn register(registry: &mut TypeRegistry) -> Result<()> {
         (SEPARATION, separation_fields()),
         (BODY_JOIN, body_join_fields()),
         (BODY_CUT, body_cut_fields()),
+        (FACE_REGION, face_region_fields()),
         (TERRAIN, terrain_fields()),
         (PAD, pad_fields()),
         (LINK, link_fields()),
@@ -3850,6 +3870,28 @@ fn body_join_fields() -> Vec<FieldDecl> {
         body_ref("second"),
         coded_field("state", [("joined", 0), ("leave", 1)], 0),
         coded_field("through", [("auto", 0), ("first", 1), ("second", 2)], 0),
+    ]
+}
+
+fn face_region_fields() -> Vec<FieldDecl> {
+    use crate::face_region::{Face, MAX_POINTS};
+    // The region goes with its element.
+    let mut host = reference_to(WALL);
+    host.targets = [WALL, FLOOR]
+        .iter()
+        .filter_map(|k| TypeKey::new(*k).ok())
+        .collect();
+    host.rule.on_delete = OnDelete::Cascade;
+    vec![
+        FieldDecl::new("host", ValueType::Reference(host)),
+        coded_field(
+            "face",
+            Face::ALL.map(|f| (f.name(), f.code())),
+            Face::Exterior.code(),
+        ),
+        point_list("outline", &["u", "v"], MAX_POINTS).optional(),
+        text_field("material", NAME_BYTES),
+        FieldDecl::new("order", ValueType::I64).with_default(Value::I64(0)),
     ]
 }
 
@@ -5064,7 +5106,7 @@ mod tests {
             ("insert_type", insert::INSERT_TYPE),
             ("pinned", insert::PINNED),
         ];
-        let expect: [(&str, &[(&str, usize)]); 27] = [
+        let expect: [(&str, &[(&str, usize)]); 28] = [
             (
                 MASS,
                 &[
@@ -5181,6 +5223,16 @@ mod tests {
             (
                 BODY_CUT,
                 &[("target", body_cut::TARGET), ("cutter", body_cut::CUTTER)],
+            ),
+            (
+                FACE_REGION,
+                &[
+                    ("host", face_region::HOST),
+                    ("face", face_region::FACE),
+                    ("outline", face_region::OUTLINE),
+                    ("material", face_region::MATERIAL),
+                    ("order", face_region::ORDER),
+                ],
             ),
             (
                 SEPARATION,

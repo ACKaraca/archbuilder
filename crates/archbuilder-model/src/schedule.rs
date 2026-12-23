@@ -755,6 +755,58 @@ pub struct Takeoff {
     pub volume: f64,
 }
 
+/// The row of `material` in a takeoff, made at its first use.
+fn row_of<'a>(
+    out: &'a mut BTreeMap<String, Takeoff>,
+    library: &Library,
+    material: &str,
+) -> &'a mut Takeoff {
+    out.entry(crate::names::fold(material))
+        .or_insert_with(|| Takeoff {
+            record: library
+                .get(material)
+                .cloned()
+                .unwrap_or_else(|| Material::guess(material)),
+            material: material.to_owned(),
+            elements: Vec::new(),
+            area: 0.0,
+            volume: 0.0,
+        })
+}
+
+/// The regions of the sides of the wall `object` that have a material of their own: their area
+/// goes from the finish of that side (its outermost layer) to that material, so the painted
+/// areas and what remains add up to the net face.
+fn paint(
+    snapshot: &Snapshot,
+    object: &Object,
+    layers: &[(String, f64)],
+    library: &Library,
+    out: &mut BTreeMap<String, Takeoff>,
+) {
+    use crate::face_region::{Face, by_material};
+    let solid = |l: &&(String, f64)| l.1 > 1.0e-9;
+    let exterior = layers.iter().find(solid).map(|l| l.0.as_str());
+    let interior = layers.iter().rev().find(solid).map(|l| l.0.as_str());
+    for (side, finish) in [(Face::Exterior, exterior), (Face::Interior, interior)] {
+        let finish = match finish {
+            Some("") => "Generic",
+            Some(name) => name,
+            None => continue,
+        };
+        for (material, area) in by_material(snapshot, object, side) {
+            if let Some(row) = out.get_mut(&crate::names::fold(finish)) {
+                row.area -= area;
+            }
+            let row = row_of(out, library, &material);
+            if row.elements.last() != Some(&object.id) {
+                row.elements.push(object.id);
+            }
+            row.area += area;
+        }
+    }
+}
+
 /// The material takeoff of the walls, floors, ceilings and roofs, by material name. The volume
 /// of an element is shared among its layers by their thickness, so the shares add up to it.
 #[must_use]
@@ -796,32 +848,20 @@ pub fn takeoff(snapshot: &Snapshot) -> Vec<Takeoff> {
             } else {
                 area.unwrap_or(volume / total)
             };
-            for (name, thickness) in layers {
-                if thickness <= 1.0e-9 {
+            for (name, thickness) in &layers {
+                if *thickness <= 1.0e-9 {
                     continue;
                 }
-                let name = if name.is_empty() {
-                    "Generic".to_owned()
-                } else {
-                    name
-                };
-                let row = out
-                    .entry(crate::names::fold(&name))
-                    .or_insert_with(|| Takeoff {
-                        record: library
-                            .get(&name)
-                            .cloned()
-                            .unwrap_or_else(|| Material::guess(&name)),
-                        material: name,
-                        elements: Vec::new(),
-                        area: 0.0,
-                        volume: 0.0,
-                    });
+                let name = if name.is_empty() { "Generic" } else { name };
+                let row = row_of(&mut out, &library, name);
                 if row.elements.last() != Some(&object.id) {
                     row.elements.push(object.id);
                     row.area += face;
                 }
                 row.volume += volume * thickness / total;
+            }
+            if key == WALL {
+                paint(snapshot, &object, &layers, &library, &mut out);
             }
         }
     }

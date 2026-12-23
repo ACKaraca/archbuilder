@@ -985,6 +985,10 @@ pub fn write(txn: &mut Txn, changes: &[Change]) -> arc_base::Result<()> {
                 )?;
             }
         }
+        // The regions of the faces keep their place when the start moves along the wall.
+        if !old.is_arc() && !new.is_arc() {
+            crate::face::keep_place(txn, change.wall, start_shift(old, new))?;
+        }
         for hosted in &change.hosted {
             txn.modify(
                 hosted.insert,
