@@ -400,9 +400,49 @@ fn regenerate(
     Ok(created.len())
 }
 
-/// The joins and cuts between members hold between the elements they generate: each record of
-/// the definition `def` generates one for `instance`, under an identifier of its own, between
-/// the elements of `children` that were `created`.
+/// A record an instance generates: its type, its identifier and its values.
+type Generated = (&'static str, ObjectId, Vec<Option<Value>>);
+
+/// The joins and cuts the definition `def` gives `instance`: each record between two members
+/// whose elements `exists` says are there generates one between those elements, under an
+/// identifier of its own.
+fn records_of(
+    snap: &Snapshot,
+    instance: ObjectId,
+    def: ObjectId,
+    children: &BTreeMap<ObjectId, ObjectId>,
+    exists: &dyn Fn(ObjectId) -> bool,
+) -> Vec<Generated> {
+    use archbuilder_model::bodies::{Cut, Join};
+    let child = |id: ObjectId| children.get(&id).copied().filter(|c| exists(*c));
+    let owned = |key: &str| {
+        spatial::objects_raw(snap, key)
+            .into_iter()
+            .filter(|o| o.header.owner == Some(def))
+    };
+    let mut records: Vec<Generated> = Vec::new();
+    for join in owned(types::BODY_JOIN).filter_map(|o| Join::of(&o)) {
+        if let (Some(a), Some(b)) = (child(join.first), child(join.second)) {
+            let values = Join::values(a, b, join.state, join.through);
+            records.push((
+                types::BODY_JOIN,
+                group::member_id(instance, join.id),
+                values,
+            ));
+        }
+    }
+    for cut in owned(types::BODY_CUT).filter_map(|o| Cut::of(&o)) {
+        if let (Some(a), Some(b)) = (child(cut.target), child(cut.cutter)) {
+            let id = group::member_id(instance, cut.id);
+            records.push((types::BODY_CUT, id, Cut::values(a, b)));
+        }
+    }
+    records
+}
+
+/// The joins and cuts between members hold between the elements they generate: the records
+/// between the elements of `instance` are those of the definition `def`, no more and no other.
+/// What was there (of the generation before) goes first.
 fn generate_bonds(
     ctx: &mut Context<'_>,
     snap: &Snapshot,
@@ -411,38 +451,41 @@ fn generate_bonds(
     children: &BTreeMap<ObjectId, ObjectId>,
     created: &BTreeSet<ObjectId>,
 ) -> Result<()> {
-    use archbuilder_model::bodies::{Cut, Join};
-    let child = |id: ObjectId| children.get(&id).copied().filter(|c| created.contains(c));
-    let owned = |key: &str| {
-        spatial::objects_raw(snap, key)
-            .into_iter()
-            .filter(|o| o.header.owner == Some(def))
-    };
-    let mut records = Vec::new();
-    for join in owned(types::BODY_JOIN).filter_map(|o| Join::of(&o)) {
-        if let (Some(a), Some(b)) = (child(join.first), child(join.second)) {
-            let values = Join::values(a, b, join.state, join.through);
-            records.push((types::BODY_JOIN, join.id, values));
-        }
-    }
-    for cut in owned(types::BODY_CUT).filter_map(|o| Cut::of(&o)) {
-        if let (Some(a), Some(b)) = (child(cut.target), child(cut.cutter)) {
-            records.push((types::BODY_CUT, cut.id, Cut::values(a, b)));
-        }
-    }
-    // The records between the elements of the instance are those of the definition, no more
-    // and no other: what was there (of the generation before, or made between the elements by
-    // hand) goes first.
+    let records = records_of(snap, instance, def, children, &|id| created.contains(&id));
     let now = ctx.txn()?.snapshot().clone();
     let own: BTreeSet<ObjectId> = children.values().copied().collect();
     for old in between(&now, &own) {
         ctx.txn()?.delete(old)?;
     }
-    for (key, record, values) in records {
-        let id = group::member_id(instance, record);
+    for (key, id, values) in records {
         ctx.txn()?.create(key, id, Header::default(), values)?;
     }
     Ok(())
+}
+
+/// Refuses to regenerate `instance` when a join or a cut between its elements is not what its
+/// definition gave it: one made, changed or removed by hand would vanish without a word, as a
+/// changed value of an element would. The instance it was made in is edited instead, which
+/// takes it for the group.
+fn refuse_other_bonds(snap: &Snapshot, instance: ObjectId) -> Result<()> {
+    let (inst, def) = load(snap, instance)?;
+    let children: BTreeMap<ObjectId, ObjectId> = group::members(snap, def.id)
+        .iter()
+        .map(|m| (m.id, group::member_id(instance, m.id)))
+        .collect();
+    let exists = |id: ObjectId| spatial::get(snap, id).is_some();
+    let given = records_of(snap, instance, def.id, &children, &exists);
+    let own: BTreeSet<ObjectId> = children.values().copied().collect();
+    let there = between(snap, &own);
+    let same = there.len() == given.len()
+        && given.iter().all(|(_, id, values)| {
+            there.contains(id) && spatial::get(snap, *id).is_some_and(|o| &o.values == values)
+        });
+    if same {
+        Ok(())
+    } else {
+        Err(Error::new(codes::GROUP_EDITED).with_arg("name", inst.name))
+    }
 }
 
 /// The join and cut records of `snapshot` whose bodies are both among `elements`, whoever owns
@@ -603,7 +646,8 @@ fn capture(ctx: &mut Context<'_>, instance: ObjectId) -> Result<BTreeSet<ObjectI
         let mut source = object.values.clone();
         let mut wall_length = 0.0;
         if group::is_insert_kind(m.kind) {
-            let host_child = object.header.owner.map(|h| group::member_id(instance, h));
+            // The owner of a generated door is the generated wall already.
+            let host_child = object.header.owner;
             if let Some(host) = host_child.and_then(|h| spatial::get(&snap, h))
                 && let Some(w) = Wall::from_values(&host.values)
             {
@@ -651,18 +695,38 @@ fn capture(ctx: &mut Context<'_>, instance: ObjectId) -> Result<BTreeSet<ObjectI
             Some(Value::Map(levels)),
         )?;
     }
-    // The joins and cuts of the definition are those between the elements of this instance
-    // now: the ones the definition had go, and each one between two elements is taken for
-    // their members.
-    for key in [types::BODY_JOIN, types::BODY_CUT] {
-        for old in spatial::objects_raw(&snap, key) {
-            if old.header.owner == Some(def.id) {
-                ctx.txn()?.delete(old.id)?;
-            }
+    take_bonds(ctx, &snap, def.id, &out, &originals)?;
+    Ok(accepted)
+}
+
+/// Makes the joins and cuts of the definition `def` those between the elements of the edited
+/// instance: the ones the definition had go, and each one between two elements is taken for
+/// their members (`originals` gives the member of each element). A record that names a member
+/// the instance leaves out (`out`) is kept: the instance has no element of it and so nothing
+/// to say about it.
+fn take_bonds(
+    ctx: &mut Context<'_>,
+    snap: &Snapshot,
+    def: ObjectId,
+    out: &BTreeSet<ObjectId>,
+    originals: &BTreeMap<ObjectId, ObjectId>,
+) -> Result<()> {
+    let left_out = |id: ObjectId| out.contains(&id);
+    for old in spatial::objects_raw(snap, types::BODY_JOIN) {
+        let kept = archbuilder_model::bodies::Join::of(&old)
+            .is_some_and(|j| left_out(j.first) || left_out(j.second));
+        if old.header.owner == Some(def) && !kept {
+            ctx.txn()?.delete(old.id)?;
         }
     }
-    copy_bonds(ctx, &snap, &originals, Some(def.id))?;
-    Ok(accepted)
+    for old in spatial::objects_raw(snap, types::BODY_CUT) {
+        let kept = archbuilder_model::bodies::Cut::of(&old)
+            .is_some_and(|c| left_out(c.target) || left_out(c.cutter));
+        if old.header.owner == Some(def) && !kept {
+            ctx.txn()?.delete(old.id)?;
+        }
+    }
+    copy_bonds(ctx, snap, originals, Some(def))
 }
 
 fn set_opt(values: &mut [Option<Value>], at: usize, value: Option<Value>) {
@@ -1148,10 +1212,92 @@ fn place_group(ctx: &mut Context<'_>, p: PlaceGroup) -> Result<GroupPlaced> {
     })
 }
 
+/// Refuses the edit of an instance one of whose walls was split: the piece that was split off
+/// is an ordinary wall and no element of the instance, so the group would take the shorter wall
+/// alone and every other instance would lose the rest of it. Elements made in an instance are
+/// not taken into its group.
+// shortcut: found by its shape (a wall of the storey that continues a shorter generated wall by
+// what that wall lost); upgrade when an edit can add members to a group.
+fn refuse_split_off(snap: &Snapshot, instance: ObjectId) -> Result<()> {
+    let (inst, def) = load(snap, instance)?;
+    let members = group::members(snap, def.id);
+    let generated: BTreeSet<ObjectId> = members
+        .iter()
+        .map(|m| group::member_id(instance, m.id))
+        .collect();
+    for m in members.iter().filter(|m| m.kind == types::WALL) {
+        let child = group::member_id(instance, m.id);
+        let (Some(object), Some(was)) = (
+            spatial::get(snap, child),
+            Wall::from_values(&m.object.values),
+        ) else {
+            continue;
+        };
+        let (Some(now), Some(storey)) = (Wall::from_values(&object.values), object.header.owner)
+        else {
+            continue;
+        };
+        let lost = was.length() - now.length();
+        if lost <= 1.0e-6 {
+            continue;
+        }
+        let near = |a: [f64; 2], b: [f64; 2]| (a[0] - b[0]).hypot(a[1] - b[1]) <= 1.0e-4;
+        let piece = spatial::walls(snap, storey).into_iter().find(|other| {
+            !generated.contains(&other.id)
+                && Wall::from_values(&other.values).is_some_and(|w| {
+                    (w.length() - lost).abs() <= 1.0e-3
+                        && [w.start, w.end]
+                            .iter()
+                            .any(|p| near(*p, now.start) || near(*p, now.end))
+                        && archbuilder_model::join::baseline_distance(
+                            &was_line(&now, &was),
+                            w.start,
+                        ) <= 1.0e-4
+                })
+        });
+        if let Some(piece) = piece {
+            return Err(Error::new(codes::GROUP_PIECE)
+                .with_arg("name", inst.name)
+                .with_arg(
+                    "wall",
+                    types::text(&piece.values, 0).unwrap_or_default().to_owned(),
+                ));
+        }
+    }
+    Ok(())
+}
+
+/// The wall `now` run on along its own line to the length `was` had, from the end it kept: the
+/// line a piece split off it lies on.
+fn was_line(now: &Wall, was: &Wall) -> Wall {
+    let length = now.length().max(1.0e-9);
+    let reach = was.length() / length;
+    let on = |from: [f64; 2], to: [f64; 2]| {
+        [
+            from[0] + (to[0] - from[0]) * reach,
+            from[1] + (to[1] - from[1]) * reach,
+        ]
+    };
+    // Either end may be the one that moved: the line through both, as long as the wall was, each
+    // way.
+    Wall {
+        start: on(now.end, now.start),
+        end: on(now.start, now.end),
+        ..*now
+    }
+}
+
 fn edit_group(ctx: &mut Context<'_>, p: InstanceParam) -> Result<()> {
     let instance = instance_in(ctx, p.instance)?;
     let snap = ctx.snapshot().clone();
     let (inst, _) = load(&snap, instance)?;
+    refuse_split_off(&snap, instance)?;
+    // A join or a cut made by hand in another instance is not thrown away with it.
+    for other in instances_of(&snap, inst.definition) {
+        if other != instance {
+            refuse_other_bonds(&snap, other)?;
+        }
+    }
     let accepted = capture(ctx, instance)?;
     for other in instances_of(ctx.txn()?.snapshot(), inst.definition) {
         let accept = if other == instance {
