@@ -1052,11 +1052,20 @@ ab-keyword-wall-sides = Kenar sayısı
 ab-prompt-wall-offset = Çizilen şekilden öteleme
 ab-prompt-wall-radius = Köşe yarıçapı
 ab-prompt-wall-sides = Kenar sayısı
-ab-prompt-draw-corner = { $storey } üzerinde duvarlar: bir köşe belirtin
-ab-prompt-draw-opposite = { $storey } üzerinde duvarlar: karşı köşeyi belirtin ya da genişlik ve derinlik yazın
-ab-prompt-draw-center = { $storey } üzerinde duvarlar: merkezi belirtin
-ab-prompt-draw-vertex = { $storey } üzerinde duvarlar: bir köşe belirtin ya da yarıçapı yazın
-ab-prompt-draw-side = { $storey } üzerinde duvarlar: bir kenarın ortasını belirtin ya da yarıçapı yazın
-ab-prompt-draw-rim = { $storey } üzerinde duvarlar: daire üzerinde bir nokta belirtin ya da yarıçapı yazın
-ab-prompt-draw-arc-start = { $storey } üzerinde duvarlar: yayın başlangıcını belirtin
-ab-prompt-draw-arc-end = { $storey } üzerinde duvarlar: bitişin yönünü belirtin
+ab-prompt-draw = { $storey } üzerinde duvarlar: { $step ->
+        [corner] bir köşe belirtin
+        [opposite] karşı köşeyi belirtin ya da genişlik ve derinlik yazın
+        [center] merkezi belirtin
+        [vertex] bir köşe belirtin ya da yarıçapı yazın
+        [side] bir kenarın ortasını belirtin ya da yarıçapı yazın
+        [rim] daire üzerinde bir nokta belirtin ya da yarıçapı yazın
+        [arc_start] yayın başlangıcını belirtin
+       *[arc_end] bitişin yönünü belirtin
+    } (kalınlık { $thickness }, yükseklik { $height }, öteleme { $offset }, çizgi { $location ->
+        [exterior] dış yüz
+        [interior] iç yüz
+        [core_center] çekirdek ekseni
+        [core_exterior] çekirdek dış yüzü
+        [core_interior] çekirdek iç yüzü
+       *[other] eksen
+    })

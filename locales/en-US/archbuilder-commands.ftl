@@ -1053,11 +1053,20 @@ ab-keyword-wall-sides = Sides
 ab-prompt-wall-offset = Offset from the drawn shape
 ab-prompt-wall-radius = Corner radius
 ab-prompt-wall-sides = Number of sides
-ab-prompt-draw-corner = Walls on { $storey }: specify a corner
-ab-prompt-draw-opposite = Walls on { $storey }: specify the opposite corner, or type width and depth
-ab-prompt-draw-center = Walls on { $storey }: specify the center
-ab-prompt-draw-vertex = Walls on { $storey }: specify a corner, or type the radius
-ab-prompt-draw-side = Walls on { $storey }: specify the middle of a side, or type the radius
-ab-prompt-draw-rim = Walls on { $storey }: specify a point on the circle, or type the radius
-ab-prompt-draw-arc-start = Walls on { $storey }: specify the start of the arc
-ab-prompt-draw-arc-end = Walls on { $storey }: specify the direction of the end
+ab-prompt-draw = Walls on { $storey }: { $step ->
+        [corner] specify a corner
+        [opposite] specify the opposite corner, or type width and depth
+        [center] specify the center
+        [vertex] specify a corner, or type the radius
+        [side] specify the middle of a side, or type the radius
+        [rim] specify a point on the circle, or type the radius
+        [arc_start] specify the start of the arc
+       *[arc_end] specify the direction of the end
+    } (thickness { $thickness }, height { $height }, offset { $offset }, line { $location ->
+        [exterior] exterior face
+        [interior] interior face
+        [core_center] core center
+        [core_exterior] core exterior face
+        [core_interior] core interior face
+       *[other] center
+    })

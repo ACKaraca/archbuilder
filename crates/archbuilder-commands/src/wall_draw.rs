@@ -10,14 +10,15 @@ use arc_command::prompt::{
 use arc_command::{CommandSpec, Context, IdParam, QuantityParam, Registry};
 use arc_doc::{FieldPath, Value};
 use archbuilder_model::shape::{self, MAX_SIDES, MIN_SIDES, Segment, Shape};
-use archbuilder_model::types;
+use archbuilder_model::units::{decimal_separator, length_text};
 use archbuilder_model::wall::JoinStyle;
+use archbuilder_model::{spatial, types};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value as Json};
 
 use crate::error::codes;
-use crate::structure::ensure_valid;
+use crate::structure::{LANGUAGE_SETTING, ensure_valid};
 use crate::wall::{self, CreateWall, LocationLineParam, Msg, Shown, WallCreated};
 
 /// The identifier of the command that draws walls in a shape.
@@ -190,6 +191,14 @@ pub struct WallsDrawn {
     pub flip: bool,
     /// The location line.
     pub location_line: LocationLineParam,
+    /// The sides of a polygon.
+    pub sides: u32,
+    /// The offset in meters.
+    pub offset: f64,
+    /// The corner radius in meters.
+    pub radius: f64,
+    /// Whether the walls join at their ends.
+    pub join: bool,
 }
 
 fn draw(ctx: &mut Context<'_>, p: DrawWalls) -> Result<WallsDrawn> {
@@ -250,6 +259,10 @@ fn draw(ctx: &mut Context<'_>, p: DrawWalls) -> Result<WallsDrawn> {
         top_level: last.top_level,
         flip: last.flip,
         location_line: last.location_line,
+        sides: p.sides.unwrap_or(DEFAULT_SIDES),
+        offset: p.offset.unwrap_or(0.0),
+        radius: p.radius.unwrap_or(0.0),
+        join: p.join.unwrap_or(true),
     })
 }
 
@@ -275,17 +288,21 @@ const PROMPT_SIDES: Msg = Msg {
     message_id: "ab-prompt-wall-sides",
 };
 
-/// The message that asks for point `at` of `shape`.
-fn point_message(shape: DrawShape, at: usize) -> &'static str {
+const PROMPT_POINT: Msg = Msg {
+    message_id: "ab-prompt-draw",
+};
+
+/// Which point the prompt asks for: the selector of its message.
+fn step_name(shape: DrawShape, at: usize) -> &'static str {
     match (shape, at) {
-        (DrawShape::Rectangle, 0) => "ab-prompt-draw-corner",
-        (DrawShape::Rectangle, _) => "ab-prompt-draw-opposite",
-        (_, 0) => "ab-prompt-draw-center",
-        (DrawShape::Polygon, _) => "ab-prompt-draw-vertex",
-        (DrawShape::PolygonOutside, _) => "ab-prompt-draw-side",
-        (DrawShape::Circle, _) => "ab-prompt-draw-rim",
-        (DrawShape::ArcCenter, 1) => "ab-prompt-draw-arc-start",
-        (DrawShape::ArcCenter, _) => "ab-prompt-draw-arc-end",
+        (DrawShape::Rectangle, 0) => "corner",
+        (DrawShape::Rectangle, _) => "opposite",
+        (_, 0) => "center",
+        (DrawShape::Polygon, _) => "vertex",
+        (DrawShape::PolygonOutside, _) => "side",
+        (DrawShape::Circle, _) => "rim",
+        (DrawShape::ArcCenter, 1) => "arc_start",
+        (DrawShape::ArcCenter, _) => "arc_end",
     }
 }
 
@@ -405,6 +422,14 @@ impl DrawPrompts {
                 .and_then(Json::as_f64)
                 .unwrap_or(or)
         };
+        let unit = spatial::unit_settings(state.snapshot);
+        let separator = decimal_separator(
+            state
+                .setting(LANGUAGE_SETTING)
+                .and_then(|v| v.as_str().map(str::to_owned))
+                .as_deref()
+                .unwrap_or_default(),
+        );
         let mut at = 0;
         while points.len() < shape.points() {
             let shown = Shown::of(state, &over);
@@ -420,6 +445,8 @@ impl DrawPrompts {
             let args = |prompt: Prompt| {
                 shown
                     .arg(prompt)
+                    .with_arg("offset", length_text(offset, unit, separator))
+                    .with_arg("radius", length_text(radius, unit, separator))
                     .with_arg("shape", shape.name())
                     .with_arg("offset_m", offset.to_string())
                     .with_arg("radius_m", radius.to_string())
@@ -429,12 +456,13 @@ impl DrawPrompts {
             let Some(answer) = state.answers.get(at) else {
                 let prompt = Prompt::new(
                     format!("point-{at}"),
-                    point_message(shape, points.len()),
+                    PROMPT_POINT.message_id,
                     Accept::Point {
                         dims: PointDims::Two,
                     },
                 )
-                .or(Accept::keywords(keywords(shape, shown.turkish)));
+                .or(Accept::keywords(keywords(shape, shown.turkish)))
+                .with_arg("step", step_name(shape, points.len()));
                 return Ok((shape, points, Step::Ask(args(prompt))));
             };
             at += 1;

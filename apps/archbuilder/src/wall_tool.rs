@@ -20,10 +20,16 @@ use arc_command::{
 };
 use arc_doc::{Document, Snapshot};
 use archbuilder_commands::wall::WALL_CREATE;
+use archbuilder_commands::wall_draw::WALL_DRAW;
 use archbuilder_model::element_type::TypeKind;
 use archbuilder_model::spatial;
 use archbuilder_model::types::{DEFAULT_THICKNESS, DOOR, MIN_WALL_LENGTH, STOREY, WINDOW};
 use serde_json::{Map, Value};
+
+mod shapes;
+
+pub use shapes::VALUE_PROMPT;
+use shapes::{ShapeOptions, Typed};
 
 /// What the tool reads from the outside: the commands, the document, the session (with the
 /// context units for typed lengths), the selection and the seed of the next invocation.
@@ -77,8 +83,11 @@ pub struct Chain {
     pub flip: bool,
     /// Whether the walls are arcs: the prompts ask for a point on each.
     pub arc: bool,
-    /// The start of each wall placed, in order: where the chain goes back to on undo.
+    /// The start of each wall placed, in order: where the chain goes back to on undo. A shape
+    /// drawn counts as one wall here and leaves no start.
     pub trail: Vec<[f64; 2]>,
+    /// The shape being drawn and its options; lines in a chain without one.
+    pub shape: ShapeOptions,
 }
 
 /// The state of the wall tool of one tab.
@@ -89,6 +98,10 @@ pub struct Tool {
     error: Option<Error>,
     /// The last placed wall was taken back and the host must undo its transaction.
     undo_wanted: bool,
+    /// The pointer on the plane of the chain, where typed values grow toward.
+    pointer: Option<[f64; 2]>,
+    /// The value box while it is open.
+    typed: Option<Typed>,
 }
 
 pub(crate) fn target<'a>(env: &'a Env<'_>, localized: &'a BTreeMap<String, String>) -> Target<'a> {
@@ -258,12 +271,14 @@ impl Tool {
             flip: false,
             arc,
             trail: Vec::new(),
+            shape: ShapeOptions::default(),
         });
         self.next(env, run)
     }
 
     /// Starts the prompts of the next wall with the options the chain carries.
     fn next(&mut self, env: &Env<'_>, run: Runner<'_>) -> Result<()> {
+        self.typed = None;
         let snapshot = env.document.snapshot();
         let Some(chain) = &mut self.chain else {
             return Ok(());
@@ -311,11 +326,9 @@ impl Tool {
         if let (Some(start), true) = (chain.start, chain.walls >= 2) {
             preset.insert("close_to".into(), Value::from(start.to_vec()));
         }
+        let command = chain.shape.preset(&mut preset);
         let localized = BTreeMap::new();
-        let step = LineStep::Start {
-            command: WALL_CREATE,
-            preset,
-        };
+        let step = LineStep::Start { command, preset };
         let result = self.line.drive(&target(env, &localized), step, run);
         if let Err(error) = result {
             // A start that fails ends the chain.
@@ -344,6 +357,10 @@ impl Tool {
                 self.placed(&outcome.value);
                 self.next(env, run)
             }
+            Ok(Submitted::Ran(outcome)) if outcome.command == WALL_DRAW => {
+                self.drawn(&outcome.value);
+                self.next(env, run)
+            }
             Ok(Submitted::Cancelled | Submitted::Idle) => {
                 self.chain = None;
                 Ok(())
@@ -352,17 +369,8 @@ impl Tool {
         }
     }
 
-    /// A wall was placed: the chain carries its options and ends when it closed.
-    fn placed(&mut self, wall: &Value) {
-        let Some(chain) = &mut self.chain else {
-            return;
-        };
-        let start = wall.get("start").and_then(point_of);
-        let end = wall.get("end").and_then(point_of);
-        chain.start = chain.start.or(start);
-        chain.end = end;
-        chain.walls += 1;
-        chain.trail.extend(start);
+    /// The type and height options a placed wall leaves for the next one.
+    fn carry(chain: &mut Chain, wall: &Value) {
         chain.thickness = wall
             .get("thickness")
             .and_then(Value::as_f64)
@@ -377,12 +385,26 @@ impl Tool {
             .and_then(Value::as_f64)
             .filter(|_| chain.top_level.is_none());
         chain.flip = wall.get("flip").and_then(Value::as_bool).unwrap_or(false);
-        // The chain goes on with arcs when the last wall was one (the keyword turns it off).
-        chain.arc = wall.get("arc").and_then(Value::as_bool).unwrap_or(false);
         chain.location = wall
             .get("location_line")
             .and_then(Value::as_str)
             .map(str::to_owned);
+    }
+
+    /// A wall was placed: the chain carries its options and ends when it closed.
+    fn placed(&mut self, wall: &Value) {
+        let Some(chain) = &mut self.chain else {
+            return;
+        };
+        let start = wall.get("start").and_then(point_of);
+        let end = wall.get("end").and_then(point_of);
+        chain.start = chain.start.or(start);
+        chain.end = end;
+        chain.walls += 1;
+        chain.trail.extend(start);
+        Self::carry(chain, wall);
+        // The chain goes on with arcs when the last wall was one (the keyword turns it off).
+        chain.arc = wall.get("arc").and_then(Value::as_bool).unwrap_or(false);
         if let (Some(first), Some(end), true) = (chain.start, end, chain.walls >= 2)
             && near(first, end)
         {
@@ -395,6 +417,7 @@ impl Tool {
     /// # Errors
     /// The errors of the command line.
     pub fn click(&mut self, env: &Env<'_>, run: Runner<'_>, at: [f64; 2]) -> Result<()> {
+        self.typed = None;
         let Some(prompt) = self.line.active().and_then(|s| s.prompt()) else {
             return Ok(());
         };
@@ -426,6 +449,9 @@ impl Tool {
     pub fn text(&mut self, env: &Env<'_>, run: Runner<'_>, text: &str) -> Result<()> {
         let text = text.trim();
         if self.active() {
+            if let Some(shape) = shapes::shape_named(text) {
+                return self.choose(env, run, shape);
+            }
             if text.is_empty() {
                 // Enter at a value prompt keeps the value in effect; at a point prompt it ends
                 // the chain.
@@ -509,6 +535,7 @@ impl Tool {
     /// Points the direct distance of a typed length along the line from the segment's start to
     /// `cursor`.
     pub fn aim(&mut self, cursor: [f64; 2]) {
+        self.pointer = Some(cursor);
         let direction = self.line.base_point().and_then(|from| {
             let (dx, dy) = (cursor[0] - from.x, cursor[1] - from.y);
             (dx.hypot(dy) > MIN_WALL_LENGTH).then_some([dx, dy])
@@ -555,6 +582,7 @@ impl Tool {
     /// Enter or Escape: drops the segment in progress and ends the chain. The walls already
     /// placed stay.
     pub fn stop(&mut self) {
+        self.typed = None;
         self.line.cancel();
         self.chain = None;
     }

@@ -82,9 +82,8 @@ impl Env {
 
     /// The area of the room placed at `at`, when it is enclosed.
     fn room_at(&self, at: [f64; 2]) -> f64 {
-        if let Err(e) = self.run("archbuilder.room.place", json!({"points": [at]})) {
-            panic!("{e:?} {:#?}", self.walls());
-        }
+        self.run("archbuilder.room.place", json!({"points": [at]}))
+            .unwrap();
         let snapshot = self.document.snapshot();
         let storey = spatial::lowest_storey(&snapshot).unwrap();
         let rooms = room::of_storey(&snapshot, storey.id);
@@ -131,9 +130,11 @@ fn a_shape_is_the_walls_drawn_one_by_one_and_one_undo_step() {
 #[test]
 fn the_other_shapes_offset_radius_and_joining() {
     let env = Env::new();
-    env.draw(json!({"shape": "circle", "points": [[0.0, 0.0], [3.0, 0.0]],
-                    "location_line": "interior"}))
-        .unwrap();
+    env.draw(
+        json!({"shape": "circle", "points": [[0.0, 0.0], [3.0, 0.0]],
+                    "location_line": "interior"}),
+    )
+    .unwrap();
     assert_eq!(env.walls().len(), 2);
     let area = env.room_at([0.0, 0.0]);
     assert!((area - std::f64::consts::PI * 9.0).abs() < 0.05, "{area}");
@@ -144,9 +145,11 @@ fn the_other_shapes_offset_radius_and_joining() {
     assert_eq!(env.walls().len(), 8);
 
     let env = Env::new();
-    env.draw(json!({"shape": "rectangle", "points": [[0.0, 0.0], [4.0, 3.0]],
-                    "offset": 0.5, "radius": 1.0, "location_line": "interior"}))
-        .unwrap();
+    env.draw(
+        json!({"shape": "rectangle", "points": [[0.0, 0.0], [4.0, 3.0]],
+                    "offset": 0.5, "radius": 1.0, "location_line": "interior"}),
+    )
+    .unwrap();
     assert_eq!(env.walls().len(), 8);
     let area = env.room_at([2.0, 1.5]);
     let rounded = 5.0 * 4.0 - (4.0 - std::f64::consts::PI);
@@ -164,8 +167,14 @@ fn the_other_shapes_offset_radius_and_joining() {
     let storey = spatial::lowest_storey(&snapshot).unwrap();
     for wall in spatial::walls(&snapshot, storey.id) {
         let made = archbuilder_model::wall::Wall::of(&snapshot, &wall).unwrap();
-        assert_eq!(made.start_join, archbuilder_model::wall::JoinStyle::Disallowed);
-        assert_eq!(made.end_join, archbuilder_model::wall::JoinStyle::Disallowed);
+        assert_eq!(
+            made.start_join,
+            archbuilder_model::wall::JoinStyle::Disallowed
+        );
+        assert_eq!(
+            made.end_join,
+            archbuilder_model::wall::JoinStyle::Disallowed
+        );
     }
 
     let env = Env::new();

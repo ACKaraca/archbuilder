@@ -251,10 +251,18 @@ Exterior, Interior, Both). **Expect:** wrapped finish layers turn around the end
 are cleaned at the join by function. Set one end join to Butt, Square, Not joined; **Expect:** the
 corner changes. **Check:** moving an end by its handle keeps the join (T-5.15).
 
-**T-5.5.4 Curved wall.** Architecture > Build > **Curved wall**: start point, end point, a point on
-the arc (`Pick a point on the arc`). **Expect:** an arc wall; Properties show Bulge (arc). Also
+**T-5.5.4 Curved wall.** Start the wall tool, choose **Arc** in the options strip (or type
+`archbuilder.wall.create_arc`): start point, end point, a point on the arc
+(`Pick a point on the arc`). **Expect:** an arc wall; Properties show Bulge (arc). Also
 set Exterior/Interior face lean, Profile and Bands on a straight wall (Properties) to see
 slanted, profiled and banded walls.
+
+**T-5.5.4a Wall shapes.** In the wall tool choose **Rectangle**, **Polygon**, **Outer polygon**,
+**Circle** or **Center arc** in the options strip. Draw each by clicking; for a rectangle, polygon
+or circle also type the size after the first point (`Tab` moves between width and depth, `Enter`
+places). Set **Offset**, **Corner radius**, **Sides**, **Join corners** and the location line.
+**Expect:** the dashed preview matches the walls placed; each shape is one Undo; a rectangle on
+the interior face has the typed clear size.
 
 **T-5.5.5 Split and merge.** Modify > Edit > **Split**: pick the point, or type a distance; type
 `G` or choose Gap for a gap. **Expect:** two walls. **Merge**: pick the wall that stays, then the

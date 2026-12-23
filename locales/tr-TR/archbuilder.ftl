@@ -753,8 +753,6 @@ ab-source-grid = Aks
 ab-source-reference-plane = Referans düzlemi
 ab-tool-curtain-wall = Perde duvar
 ab-tool-curtain-wall-hint = Seçili katta, ilk perde duvar tipiyle camlı panel ve doğramalardan oluşan ızgaralı perde duvar çiz
-ab-tool-wall-arc = Yay duvar
-ab-tool-wall-arc-hint = Duvarları yay olarak çiz: başlangıç noktası, bitiş noktası ve yay üzerinde bir nokta
 ab-prop-curtain-panels = Paneller (adet / alan)
 ab-prop-curtain-mullions = Doğramalar (adet / uzunluk)
 ab-tool-floor-slope = Döşeme eğimi
@@ -1753,6 +1751,7 @@ cmd-prompt-param =
         [schedule] Metraj tablosunu girin.
         [segments] Parçaları girin.
         [set] Kümeyi girin.
+        [shape] Şekli girin.
         [sheet] Paftayı girin.
         [sheets] Paftaları girin.
         [with] Birlikte işlenecek öğeyi girin.
@@ -1898,3 +1897,19 @@ ab-tool-color-rooms-hint = Odaları önce ada, sonra bölüme göre renklendir, 
 ab-prompt-annotation-angle-first = Açı: birinci duvara tıklayın.
 ab-prompt-annotation-angle-second = Açı: ikinci duvara tıklayın.
 ab-prompt-annotation-arc-wall = Eğri bir duvara tıklayın.
+ab-wall-shape-line = Çizgi
+ab-wall-shape-rectangle = Dikdörtgen
+ab-wall-shape-polygon = Çokgen
+ab-wall-shape-polygon-outside = Dış çokgen
+ab-wall-shape-circle = Daire
+ab-wall-shape-arc-center = Merkezli yay
+ab-wall-shape-line-now = Çizim: Çizgi
+ab-wall-shape-rectangle-now = Çizim: Dikdörtgen
+ab-wall-shape-polygon-now = Çizim: Çokgen
+ab-wall-shape-polygon-outside-now = Çizim: Dış çokgen
+ab-wall-shape-circle-now = Çizim: Daire
+ab-wall-shape-arc-center-now = Çizim: Merkezli yay
+ab-wall-value-prompt = Şeklin ölçüsü
+ab-wall-value-width = Genişlik
+ab-wall-value-depth = Derinlik
+ab-wall-value-radius = Yarıçap

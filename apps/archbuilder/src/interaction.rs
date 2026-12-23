@@ -2061,6 +2061,10 @@ impl Interaction for WallInteraction {
 
     fn key(&mut self, cx: &InteractionContext<'_>, input: &KeyInput) -> KeyReply {
         self.habits.swallow_enter = None;
+        let (units, separator) = self.label_units;
+        if self.tool.type_value(input, units, separator) {
+            return KeyReply::Consumed;
+        }
         self.habit_key(cx, input)
     }
 
@@ -2113,6 +2117,11 @@ impl Interaction for WallInteraction {
         self.habits.swallow_enter = None;
         if self.rename_event(cx, event) {
             return;
+        }
+        if self.tool.value_event(event)
+            && let Err(error) = self.with_tool(cx, |tool, env, run| tool.place_value(env, run))
+        {
+            self.notice_error(cx, &error);
         }
         if let Some(done) = self.direct.edited(event) {
             self.run_direct(cx, done);
@@ -2537,19 +2546,21 @@ impl Interaction for WallInteraction {
             .or_else(|| self.attach_prompt())
             .or_else(|| self.sketch_prompt())
             .map(|p| self.with_point_format(p));
-        let options = prompt
-            .as_ref()
-            .map_or_else(PromptControls::default, |p| PromptControls {
-                options: p
-                    .keyword_options()
-                    .map(|o| OptionControl {
-                        id: o.id.clone(),
-                        label: o.label.clone(),
-                        shortcut: o.shortcut,
-                    })
-                    .collect(),
-                parameters: Vec::new(),
-            });
+        let mut options =
+            prompt
+                .as_ref()
+                .map_or_else(PromptControls::default, |p| PromptControls {
+                    options: p
+                        .keyword_options()
+                        .map(|o| OptionControl {
+                            id: o.id.clone(),
+                            label: o.label.clone(),
+                            shortcut: o.shortcut,
+                        })
+                        .collect(),
+                    parameters: Vec::new(),
+                });
+        self.tool.controls(&mut options);
         // The selection is the tab's: the shell fills `has_selection` and the highlight from it.
         InteractionOutput {
             status: LineStatus {
@@ -2615,6 +2626,14 @@ impl Interaction for WallInteraction {
                         .map(|field| arc_app::shell::DynamicOutput {
                             prompt: habits::rename_label().to_owned(),
                             fields: vec![field],
+                        })
+                })
+                .or_else(|| {
+                    self.tool
+                        .value_box()
+                        .map(|fields| arc_app::shell::DynamicOutput {
+                            prompt: crate::wall_tool::VALUE_PROMPT.to_owned(),
+                            fields,
                         })
                 }),
             pointer_icon: self.direct_icon,
@@ -4825,6 +4844,9 @@ impl WallInteraction {
     /// The rubber band: the baseline from the last point to the cursor, and the outline of the
     /// wall's footprint with the thickness and location line in effect.
     fn preview(&self) -> Vec<ProductOverlay> {
+        if let Some(shape) = self.tool.shape_preview(self.cursor) {
+            return shape;
+        }
         let (Some(chain), Some(to)) = (self.tool.chain(), self.cursor) else {
             return Vec::new();
         };
