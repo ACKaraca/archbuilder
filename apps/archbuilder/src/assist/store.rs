@@ -125,7 +125,7 @@ pub fn save(data: &Path, document: &Path, lines: &[Line]) -> std::io::Result<()>
         std::fs::create_dir_all(folder)?;
     }
     let part = path.with_extension("part");
-    std::fs::write(&part, json)?;
+    archbuilder_commands::export_file::write_path(&part, &json).map_err(std::io::Error::other)?;
     std::fs::rename(part, path)
 }
 

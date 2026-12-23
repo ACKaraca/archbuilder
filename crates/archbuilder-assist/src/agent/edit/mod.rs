@@ -22,6 +22,8 @@ use crate::provider::Tool;
 
 pub(super) mod ask;
 mod balcony;
+mod devices;
+mod facts;
 mod furnish;
 mod grow;
 mod layout;
@@ -30,6 +32,7 @@ mod orphans;
 pub(super) mod outbuilding;
 mod outline;
 mod plan;
+pub(super) mod plot;
 mod roof;
 mod rooms;
 mod shops;
@@ -39,6 +42,7 @@ mod storeys;
 mod swap;
 pub(super) mod uses;
 mod walls;
+mod ways;
 
 pub(super) use furnish::standing;
 use layout::{Layout, P};
@@ -112,14 +116,20 @@ fn label(room: &room::Room) -> String {
 }
 
 /// The rooms no door leads to from inside the building, on storeys with more than one room.
-fn shut(snapshot: &Snapshot, storeys: &BTreeSet<ObjectId>) -> BTreeMap<ObjectId, String> {
+/// With `shops`, the shops that have no door to the outside.
+fn shut(
+    snapshot: &Snapshot,
+    storeys: &BTreeSet<ObjectId>,
+    shops: bool,
+) -> BTreeMap<ObjectId, String> {
     let mut out = BTreeMap::new();
     for storey in storeys {
         let layout = Layout::read(snapshot, *storey);
         for (at, region) in layout.regions.iter().enumerate() {
             if let Some(room) = &region.room
                 && layout.regions.len() > 1
-                && !layout.joined(at)
+                && (uses::of_name(&room.name) == Some(Use::Shop)) == shops
+                && (shops || !layout.joined(at))
                 && !entrance(&layout, at, &room.name)
             {
                 out.insert(room.id, room.label.clone());
@@ -153,7 +163,7 @@ fn sizes(snapshot: &Snapshot) -> BTreeMap<ObjectId, Size> {
                 Size {
                     label: label(&entry.room),
                     name: entry.room.name.clone(),
-                    area: entry.area().unwrap_or(0.0),
+                    area: room::net_area(snapshot, &entry).unwrap_or(0.0),
                     width: x.min(y),
                     storey: storey.id,
                     home: entry.room.department.clone(),
@@ -173,6 +183,10 @@ impl Toolbox<'_> {
         };
         let input = &input;
         self.across_dwellings = input["from_neighbor_dwelling"] == json!(true);
+        self.keep = match self.kept(input) {
+            Ok(kept) => kept,
+            Err(reason) => return Some(Err(reason)),
+        };
         Some(match name {
             "storey_plan" => self.storey_plan(input),
             "resize_room" => self.resize_room(input),
@@ -184,8 +198,14 @@ impl Toolbox<'_> {
             "move_wall" => self.move_wall(input),
             "change_walls" => self.change_walls(input),
             "edit_openings" => self.edit_openings(input),
-            "add_storey" => self.add_storey(input),
-            "remove_storey" => self.remove_storey(input),
+            "add_storey" => {
+                let answer = self.add_storey(input);
+                self.with_facts(answer)
+            }
+            "remove_storey" => {
+                let answer = self.remove_storey(input);
+                self.with_facts(answer)
+            }
             "set_storey_height" => self.set_storey_height(input),
             "replace_roof" => self.replace_roof(input),
             "add_balcony" => self.add_balcony(input),
@@ -193,7 +213,10 @@ impl Toolbox<'_> {
             "add_outbuilding" => self.add_outbuilding(input),
             "change_outbuilding" => self.change_outbuilding(input),
             "edit_stairs" => self.edit_stairs(input),
-            "extend_building" => self.extend_building(input),
+            "extend_building" => {
+                let answer = self.extend_building(input);
+                self.with_facts(answer)
+            }
             "furnish_rooms" => self.furnish_rooms(input),
             _ => return None,
         })
@@ -276,7 +299,17 @@ impl Toolbox<'_> {
         let mut old = sizes(&base);
         let mut answer = self.attempt(|t| {
             let mut answer = work(t)?;
+            let mut notes = t.devices_follow(&base)?;
+            notes.extend(t.all_ways_kept(&base)?);
+            if !notes.is_empty() {
+                match answer.get_mut("also").and_then(Value::as_array_mut) {
+                    Some(also) => also.extend(notes.into_iter().map(Value::from)),
+                    None => _ = answer.insert("also".into(), json!(notes)),
+                }
+            }
             t.tag_new(&base)?;
+            t.loose_dimensions(&base)?;
+            t.whole_chains(&base)?;
             let dropped = t.drop_orphans(&base);
             if dropped > 0 {
                 answer.insert(
@@ -324,14 +357,19 @@ impl Toolbox<'_> {
             answer.insert("below_the_usual_minimum".into(), json!(small));
         }
         let storeys: BTreeSet<ObjectId> = old.values().map(|s| s.storey).collect();
-        let before = shut(&base, &storeys);
-        let closed: Vec<String> = shut(&after, &storeys)
-            .into_iter()
-            .filter(|(id, _)| !before.contains_key(id))
-            .map(|(_, label)| label)
-            .collect();
-        if !closed.is_empty() {
-            answer.insert("rooms_without_a_door_now".into(), json!(closed));
+        for (key, shops) in [
+            ("rooms_without_a_door_now", false),
+            ("shops_without_an_entrance_from_outside_now", true),
+        ] {
+            let before = shut(&base, &storeys, shops);
+            let closed: Vec<String> = shut(&after, &storeys, shops)
+                .into_iter()
+                .filter(|(id, _)| !before.contains_key(id))
+                .map(|(_, label)| label)
+                .collect();
+            if !closed.is_empty() {
+                answer.insert(key.into(), json!(closed));
+            }
         }
         let found = problems(&base, &after);
         if found["new"].as_u64().unwrap_or(0) > 0 {
@@ -503,6 +541,16 @@ impl Toolbox<'_> {
             ));
         }
         Ok(found)
+    }
+
+    /// The rooms of `keep`: every room of a name.
+    fn kept(&self, input: &Value) -> Result<Vec<ObjectId>, String> {
+        let names: Vec<String> = serde_json::from_value(input["keep"].clone()).unwrap_or_default();
+        if names.is_empty() {
+            return Ok(Vec::new());
+        }
+        let rooms = self.rooms(&names, input["storey"].as_str())?;
+        Ok(rooms.into_iter().map(|(id, _)| id).collect())
     }
 
     /// The one object `wanted` names.

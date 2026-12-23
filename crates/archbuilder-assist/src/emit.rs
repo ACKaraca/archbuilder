@@ -19,6 +19,10 @@ const DOOR_HEIGHT: Mm = 2100;
 const FIRE_DOOR: &str = "door.fire";
 /// The floor above and the lintel over a window.
 const LINTEL: Mm = 300;
+/// The width of the pier of a shop front under a wall of the storey above.
+const PIER: Mm = 800;
+/// The most between two lines of piers.
+const PIERS: Mm = 7500;
 /// The height of the walls around a flat roof, from its underside.
 pub const PARAPET: Mm = 700;
 
@@ -234,6 +238,7 @@ fn all(plan: &Plan, target: &Target) -> Vec<Step> {
             building,
             b,
             out: &mut out,
+            solid: Solid::default(),
         }
         .building(existing);
     }
@@ -261,6 +266,9 @@ fn all(plan: &Plan, target: &Target) -> Vec<Step> {
     out.extend(drawings);
     out
 }
+
+/// Stretches along a wall.
+type Spans = Vec<(Mm, Mm)>;
 
 /// The name of the day of the run, which the runner knows.
 pub const TODAY: &str = "today";
@@ -319,6 +327,20 @@ struct Emitter<'a> {
     building: &'a BuildingPlan,
     b: usize,
     out: &'a mut Vec<Step>,
+    solid: Solid,
+}
+
+/// Where the facades of the usual storey are closed, so that the openings of the other storeys
+/// line up with it and the columns find a pier on all of them: whether the facade runs along y,
+/// where it is, and the interval along it.
+#[derive(Default)]
+struct Solid {
+    /// The storey itself.
+    storey: usize,
+    /// Everything between its openings.
+    all: Vec<(bool, Mm, (Mm, Mm))>,
+    /// The piers at its cross walls.
+    piers: Vec<(bool, Mm, (Mm, Mm))>,
 }
 
 /// The walls of a storey and what is already taken on each of them.
@@ -354,6 +376,7 @@ impl Emitter<'_> {
     fn building(&mut self, existing: usize) {
         self.levels(existing);
         self.grids();
+        self.settle();
         let storeys: Vec<Facades> = self
             .building
             .storeys
@@ -558,7 +581,7 @@ impl Emitter<'_> {
         }
     }
 
-    fn openings(&mut self, k: usize, storey: &StoreyPlan, mut f: Facades) {
+    fn openings(&mut self, k: usize, storey: &StoreyPlan, mut f: Facades) -> Facades {
         let out = furniture::outward(storey);
         for (i, door) in storey.doors.iter().enumerate() {
             self.door(k, storey, &mut f, (door, out.contains(&i)));
@@ -577,6 +600,7 @@ impl Emitter<'_> {
                 }
             }
         }
+        f
     }
 
     fn door(&mut self, k: usize, storey: &StoreyPlan, f: &mut Facades, (door, out): (&Door, bool)) {
@@ -597,7 +621,7 @@ impl Emitter<'_> {
             "archbuilder.door.place"
         };
         let edge = (side, fixed, lo, hi);
-        let Some((wall, at, width)) = walls::seat(&f.runs, &f.taken, edge, door) else {
+        let Some((wall, at, width)) = self.seat(k, (&f.runs, &f.taken), edge, door) else {
             return;
         };
         let Some(run) = f.runs.get(wall).copied() else {
@@ -632,6 +656,109 @@ impl Emitter<'_> {
         if let Some(t) = f.taken.get_mut(wall) {
             t.push((at - width / 2, at + width / 2));
         }
+    }
+
+    /// Settles where the facades are closed, from the storey in the middle, which is like most
+    /// others.
+    fn settle(&mut self) {
+        let k = self.building.storeys.len() / 2;
+        self.solid.storey = k;
+        let Some(storey) = self.building.storeys.get(k).filter(|_| k > 0) else {
+            return;
+        };
+        // Drawn twice for its openings only: as it likes, and with the piers for the columns.
+        let (out, tags) = (self.out.len(), self.tags.len());
+        let first = self.drawn(k, storey, (out, tags));
+        self.solid.piers = piers(&first);
+        let facades = self.drawn(k, storey, (out, tags));
+        for (run, taken) in facades.runs.iter().zip(&facades.taken) {
+            let (fixed, lo, hi) = run.span();
+            let mut taken = taken.clone();
+            taken.sort_unstable();
+            self.solid.all.extend(
+                walls::subtract((lo, hi), &taken)
+                    .into_iter()
+                    .filter(|(a, b)| b - a > 2 * walls::BETWEEN)
+                    // What is placed beside keeps this much more.
+                    .map(|(a, b)| (a + walls::BETWEEN, b - walls::BETWEEN))
+                    .map(|part| (run.vertical(), fixed, part)),
+            );
+        }
+    }
+
+    /// The walls and openings of a storey, without their steps.
+    fn drawn(&mut self, k: usize, storey: &StoreyPlan, (out, tags): (usize, usize)) -> Facades {
+        let facades = self.walls(k, storey);
+        let facades = self.openings(k, storey, facades);
+        self.out.truncate(out);
+        self.tags.truncate(tags);
+        facades
+    }
+
+    /// What an opening on a facade line of storey `k` keeps clear of, the best choice first; the
+    /// last one leaves room for the narrow side of a column only.
+    fn closed(&self, k: usize, side: Side, fixed: Mm) -> [Vec<(Mm, Mm)>; 3] {
+        let here = |list: &[(bool, Mm, (Mm, Mm))]| -> Vec<(Mm, Mm)> {
+            list.iter()
+                .filter(|p| p.0 == side.vertical() && p.1 == fixed)
+                .map(|p| p.2)
+                .collect()
+        };
+        let piers = here(&self.solid.piers);
+        let narrow = piers.iter().map(|(a, b)| (a + PIER / 4, b - PIER / 4));
+        let narrow = narrow.collect();
+        let all = if k == self.solid.storey {
+            piers.clone()
+        } else {
+            here(&self.solid.all)
+        };
+        [all, piers, narrow]
+    }
+
+    /// The wall, the middle and the width of a door, clear of what stands in the facade.
+    fn seat(
+        &self,
+        k: usize,
+        (runs, taken): (&[WallRun], &[Spans]),
+        edge: (Side, Mm, Mm, Mm),
+        door: &Door,
+    ) -> Option<(usize, Mm, Mm)> {
+        let closed = if door.to.is_none() {
+            self.closed(k, edge.0, edge.1)
+        } else {
+            Default::default()
+        };
+        // A narrower door that lines up is worse than one of the size that is wanted.
+        let seat = |least: Mm| {
+            let closed = [&closed[0][..], &closed[1], &closed[2], &[]];
+            closed.into_iter().find_map(|closed| {
+                let taken: Vec<_> = taken.iter().map(|t| [&t[..], closed].concat()).collect();
+                walls::seat(runs, &taken, edge, door).filter(|s| s.2 >= least)
+            })
+        };
+        seat(door.width).or_else(|| seat(0))
+    }
+
+    /// The furniture of a storey, clear of the outer doors where the structure leaves them.
+    fn pieces(&self, k: usize, storey: &StoreyPlan) -> Vec<furniture::Piece> {
+        let runs = walls::walls(storey);
+        let mut taken = vec![Vec::new(); runs.len()];
+        let mut gates = Vec::new();
+        let balconies: Vec<_> = storey.balconies.iter().map(walls::balcony_door).collect();
+        let doors = storey.doors.iter().chain(&balconies);
+        for door in doors.filter(|d| d.to.is_none()) {
+            let Some(edge) = walls::door_edge(storey, door) else {
+                continue;
+            };
+            let Some((wall, at, width)) = self.seat(k, (&runs, &taken), edge, door) else {
+                continue;
+            };
+            if let Some(t) = taken.get_mut(wall) {
+                t.push((at - width / 2, at + width / 2));
+            }
+            gates.push(furniture::gate(edge.0, edge.1, (at, width)));
+        }
+        furniture::pieces_clear(storey, &gates)
     }
 
     /// Adds a door or window at `point` with a mark, and the tag that shows it on the side
@@ -712,7 +839,7 @@ impl Emitter<'_> {
         let scale = crate::docs::plan_scale(self.building);
         let mut taken = leaves(storey);
         if self.plan.brief.furnished {
-            taken.extend(furniture::pieces(storey).iter().map(|p| p.rect));
+            taken.extend(self.pieces(k, storey).iter().map(|p| p.rect));
         }
         for stair in self.building.stairs.iter().filter(|s| s.storey == k) {
             let long = (stair.risers / 2) * stair.tread;
@@ -775,26 +902,61 @@ impl Emitter<'_> {
             return;
         };
         let (height, sill) = (spec.height, spec.sill);
-        // Beside the entrance a shop window is as wide as there is room for.
-        let widths: Vec<Mm> = SHOP_WINDOWS
-            .into_iter()
-            .filter(|w| front && *w < spec.width)
-            .collect();
-        for i in 0..spec.count {
+        let natural: Vec<(Mm, Mm)> = (0..spec.count)
             // Beside a shop door: in the widest part that is left.
-            let (part, parts) = if door { (0, 1) } else { (i, spec.count) };
-            let from = lo + (hi - lo) * part / parts;
-            let to = lo + (hi - lo) * (part + 1) / parts;
-            for wall in walls::on_line(&f.runs, side.vertical(), fixed, from, to) {
-                let taken = f.taken.get(wall).map_or(&[][..], Vec::as_slice);
-                let at = if door {
-                    At::Middle
-                } else {
-                    At::Near((from + to) / 2)
-                };
-                let place = |w: Mm| walls::place(&f.runs, wall, (from, to), w, at, taken);
-                let seat = std::iter::once(spec.width).chain(widths.iter().copied());
-                let Some((width, at)) = seat.into_iter().find_map(|w| Some((w, place(w)?))) else {
+            .map(|i| if door { (0, 1) } else { (i, spec.count) })
+            .map(|(i, n)| (lo + (hi - lo) * i / n, lo + (hi - lo) * (i + 1) / n))
+            .collect();
+        let at = |(from, to): (Mm, Mm)| {
+            if door {
+                At::Middle
+            } else {
+                At::Near((from + to) / 2)
+            }
+        };
+        let place = |f: &Facades, wall: usize, part: (Mm, Mm), width: Mm, closed: &[(Mm, Mm)]| {
+            let taken = f.taken.get(wall).map_or(&[][..], Vec::as_slice);
+            walls::place(
+                &f.runs,
+                wall,
+                part,
+                width,
+                at(part),
+                &[taken, closed].concat(),
+            )
+        };
+        let on_line = |f: &Facades, (a, b)| walls::on_line(&f.runs, side.vertical(), fixed, a, b);
+        // In line with the windows of the usual storey, or else between its piers, and there a
+        // little narrower if need be. Beside its entrance a shop window is as wide as there is room.
+        let [all, piers, narrow] = self.closed(k, side, fixed);
+        let lined = !front
+            && natural.iter().all(|p| {
+                let mut walls = on_line(f, *p).into_iter();
+                walls.any(|w| place(f, w, *p, spec.width, &all).is_some())
+            });
+        let (parts, closed) = if lined {
+            (natural, all)
+        } else if front {
+            (natural, piers)
+        } else {
+            (between((lo, hi), &piers, spec.count, spec.width), piers)
+        };
+        let widths: Vec<Mm> = if front {
+            let less = SHOP_WINDOWS.into_iter().filter(|w| *w <= spec.width);
+            less.chain([900]).collect()
+        } else {
+            [6, 5, 4].map(|n| spec.width * n / 600 * 100).to_vec()
+        };
+        for part in parts {
+            for wall in on_line(f, part) {
+                // The glass of a shop door is light enough without a window before a column.
+                let choices = [&closed[..], &narrow, &[]];
+                let mut choices = choices.into_iter().take(if door { 2 } else { 3 });
+                let seat = choices.find_map(|closed| {
+                    let mut widths = widths.iter();
+                    widths.find_map(|w| Some((*w, place(f, wall, part, *w, closed)?)))
+                });
+                let Some((width, at)) = seat else {
                     continue;
                 };
                 let Some(run) = f.runs.get(wall).copied() else {
@@ -1085,7 +1247,7 @@ impl Emitter<'_> {
     }
 
     fn furniture(&mut self, k: usize, storey: &StoreyPlan) {
-        for piece in furniture::pieces(storey) {
+        for piece in self.pieces(k, storey) {
             let quarter = std::f64::consts::FRAC_PI_2;
             self.push(
                 "archbuilder.component.place",
@@ -1152,7 +1314,7 @@ fn around(center: [Mm; 2], size: [Mm; 2]) -> Rect {
     )
 }
 
-/// The size of a room on paper in square millimetres below which its number stands for it, like
+/// The size of a room on paper in square millimetres below which its area is left out, like
 /// [`archbuilder_model::room_labels::SMALL`].
 const SMALL: Mm = 500;
 
@@ -1163,7 +1325,9 @@ fn label(cell: &Cell, room: &Rect, taken: &[Rect], scale: Mm) -> Rect {
     let (name, number) = (cell.name.chars().count(), cell.number.chars().count());
     let mut size = [wide((name + number + 2).max(8)), 8 * scale];
     if room.area() / (scale * scale) < SMALL {
-        size = [wide(number + 1), 5 * scale];
+        let word = cell.name.split_whitespace().map(|w| w.chars().count());
+        let longest = word.max().unwrap_or(0).max(number + 1);
+        size = [wide(longest).min(room.width()), 8 * scale];
     } else if size[0] > room.width() {
         // The number is on a line of its own, and in a very narrow room it is alone.
         let longest = name.max(number).max(8);
@@ -1309,6 +1473,113 @@ fn shop_window(storey: Mm, length: Mm, door: bool) -> Option<WindowSpec> {
         sill,
         operation: "fixed",
     })
+}
+
+/// The piers of the facades: at their cross walls, and on lines for columns through the whole
+/// building, which run where most facades have a cross wall anyway and no inner door is.
+fn piers(f: &Facades) -> Vec<(bool, Mm, (Mm, Mm))> {
+    let around = |v: Mm| (v - PIER / 2, v + PIER / 2);
+    let mut out = Vec::new();
+    for vertical in [false, true] {
+        let mut facades: Vec<((Mm, Mm, Mm), Vec<Mm>)> = Vec::new();
+        let mut doors: Vec<(Mm, Mm)> = Vec::new();
+        for (i, run) in f.runs.iter().enumerate() {
+            if run.vertical() != vertical {
+                continue;
+            }
+            if run.class != WallClass::Exterior {
+                doors.extend(f.taken.get(i).into_iter().flatten());
+                continue;
+            }
+            let (fixed, lo, hi) = run.span();
+            let walls = walls::subtract((lo, hi), &walls::free_intervals(&f.runs, i));
+            let walls = walls.iter().map(|(a, b)| Mm::midpoint(*a, *b)).collect();
+            facades.push(((fixed, lo, hi), walls));
+        }
+        let from = facades.iter().map(|f| f.0.1).min().unwrap_or(0);
+        let to = facades.iter().map(|f| f.0.2).max().unwrap_or(0);
+        // The rows of columns of a wing that runs the other way end here.
+        let long: Vec<Mm> = f
+            .runs
+            .iter()
+            .filter(|r| r.vertical() != vertical && r.span().2 - r.span().1 >= 5000)
+            .map(|r| r.span().0)
+            .collect();
+        let mut at: Vec<Mm> = facades.iter().flat_map(|f| f.1.iter().copied()).collect();
+        at.extend(&long);
+        at.extend((from..to).step_by(300));
+        at.retain(|v| *v > from + 1000 && *v < to - 1000);
+        at.extend([from, to]);
+        at.sort_unstable();
+        at.dedup();
+        // In squares of a tenth of a meter: how far the bays are from the best one, and what a
+        // pier costs that has no wall behind it, most where it leaves little beside it.
+        let cost = |v: Mm| -> Mm {
+            let beside = facades.iter().filter(|f| f.0.1 < v && v < f.0.2);
+            let facade = beside.map(|f| {
+                let apart = f.1.iter().map(|w| (w - v).abs()).min().unwrap_or(Mm::MAX);
+                match apart {
+                    0..=100 => 0,
+                    101..=1700 => 800,
+                    _ => 300,
+                }
+            });
+            let near = |d: &&(Mm, Mm)| d.0 - 350 < v && d.1 + 350 > v;
+            let doors: Mm = doors.iter().filter(near).map(|_| 300).sum();
+            let row = if long.contains(&v) { 400 } else { 0 };
+            facade.sum::<Mm>() + doors + 200 - row
+        };
+        let mut ways: Vec<(Mm, usize)> = vec![(0, 0)];
+        for &v in at.iter().skip(1) {
+            let step = |(k, way): (usize, &(Mm, usize))| {
+                let bay = (v - at[k]) / 100;
+                let over = if bay > PIERS / 100 { 100_000 } else { 0 };
+                (way.0 + (bay - 55).pow(2) + over + cost(v), k)
+            };
+            ways.extend(ways.iter().enumerate().map(step).min());
+        }
+        let mut lines = vec![from, to];
+        let mut k = at.len() - 1;
+        while k > 0 {
+            k = ways[k].1;
+            lines.push(at[k]);
+        }
+        for ((fixed, lo, hi), walls) in facades {
+            let lines = lines.iter().filter(|v| **v >= lo && **v <= hi);
+            out.extend(
+                walls
+                    .iter()
+                    .chain([&lo, &hi])
+                    .chain(lines)
+                    .map(|v| (vertical, fixed, around(*v))),
+            );
+        }
+    }
+    out
+}
+
+/// The parts of a facade between `piers` for `count` windows of `width`, as even as may be.
+fn between((lo, hi): (Mm, Mm), piers: &[(Mm, Mm)], count: Mm, width: Mm) -> Vec<(Mm, Mm)> {
+    let mut piers = piers.to_vec();
+    piers.sort_unstable();
+    let free = walls::subtract((lo, hi), &piers);
+    let mut counts = vec![0; free.len()];
+    for _ in 0..count {
+        // Even a room between two piers gets one, though narrower.
+        let best = (0..free.len())
+            .map(|i| ((free[i].1 - free[i].0) / (counts[i] + 1), i))
+            .filter(|(each, i)| *each >= width + 200 || counts[*i] == 0 && *each >= 800)
+            .max();
+        if let Some((_, i)) = best {
+            counts[i] += 1;
+        }
+    }
+    free.iter()
+        .zip(counts)
+        .flat_map(|((a, b), n)| {
+            (0..n).map(move |i| (a + (b - a) * i / n, a + (b - a) * (i + 1) / n))
+        })
+        .collect()
 }
 
 /// Windows by the use of the room and the clear length of the facade; `None` for a room or a

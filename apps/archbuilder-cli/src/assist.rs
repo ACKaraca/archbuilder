@@ -251,7 +251,10 @@ fn assist(args: &Args, product: &Product) -> Result<Value> {
             }
             None => without_model(product, &mut conversation, &task)?,
         };
-        if conversation.take_back(&document, &mut outcome)? > 0 && outcome.proposal.is_none() {
+        let undone = conversation.take_back(&document, &mut outcome)?;
+        conversation.designed(&outcome);
+        // A new building that could not be designed leaves the old one.
+        if undone > 0 && outcome.proposal.is_none() && conversation.give_back(&document)? == 0 {
             package.save_document(&document, &[], None, &mut |_| Ok(()))?;
         }
         let report = json!({ "outcome": outcome });
@@ -278,7 +281,15 @@ fn without_model(
     task: &Task<'_>,
 ) -> Result<Outcome> {
     let cancel = Cancel::new();
-    let done = edit_without_model(&product.registry, conversation, task, &cancel, &mut |_| {})?;
+    // As in the application: without a building there is nothing to change.
+    let first = names_a_building(task.text)
+        && spatial::objects(task.snapshot, types::WALL).is_empty()
+        && conversation.design_again(task.text).is_none();
+    let done = if first {
+        None
+    } else {
+        edit_without_model(&product.registry, conversation, task, &cancel, &mut |_| {})?
+    };
     // "make two flats of this house" is no design of another building.
     let changes =
         asks_for_an_edit(task.text) && !spatial::objects(task.snapshot, types::ROOM).is_empty();

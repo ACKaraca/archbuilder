@@ -6,7 +6,8 @@ use std::collections::BTreeSet;
 
 use arc_base::ObjectId;
 use arc_doc::Snapshot;
-use archbuilder_model::{selection, types};
+use archbuilder_model::floor::Floor;
+use archbuilder_model::{selection, spatial, types};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
@@ -79,6 +80,20 @@ pub fn set_name(name: &str, turkish: bool) -> String {
     format!("{}{name}", MARK[usize::from(turkish)])
 }
 
+/// Whether `name` is one that an outbuilding gets, with or without a number.
+pub(crate) fn is_name(name: &str) -> bool {
+    kind_of(name).is_some()
+}
+
+fn kind_of(name: &str) -> Option<Kind> {
+    let bare = name
+        .trim_end_matches(|c: char| c.is_ascii_digit())
+        .trim_end();
+    Kind::ALL
+        .into_iter()
+        .find(|k| [false, true].iter().any(|t| k.name(*t) == bare))
+}
+
 /// The outbuildings of the document, by name.
 #[must_use]
 pub fn all(snapshot: &Snapshot) -> Vec<Outbuilding> {
@@ -87,19 +102,47 @@ pub fn all(snapshot: &Snapshot) -> Vec<Outbuilding> {
         .filter_map(|set| {
             let name = types::text(&set.values, types::selection_set::NAME)?;
             let name = MARK.iter().find_map(|m| name.strip_prefix(m))?;
-            let bare = name
-                .trim_end_matches(|c: char| c.is_ascii_digit())
-                .trim_end();
             Some(Outbuilding {
                 id: set.id,
                 name: name.to_owned(),
-                kind: Kind::ALL
-                    .into_iter()
-                    .find(|k| [false, true].iter().any(|t| k.name(*t) == bare))?,
+                kind: kind_of(name)?,
                 parts: selection::members(&set.values),
             })
         })
         .collect()
+}
+
+/// The outline of a floor.
+pub(crate) fn floor_outline(snapshot: &Snapshot, id: ObjectId) -> Option<Vec<[f64; 2]>> {
+    let object = spatial::get(snapshot, id)?;
+    let floor = Floor::from_values(&object.values)?;
+    floor.boundary_in(snapshot)?.loops.into_iter().next()
+}
+
+/// How many cars the garages and carports have space for.
+pub(crate) fn car_places(snapshot: &Snapshot) -> usize {
+    /// The floor a car takes with the way around it.
+    const CAR: f64 = 14.0;
+    let named = |id: &ObjectId, name: &str| {
+        spatial::get(snapshot, *id).is_some_and(|o| types::text(&o.values, 0) == Some(name))
+    };
+    all(snapshot)
+        .iter()
+        .filter(|o| matches!(o.kind, Kind::Garage | Kind::Carport))
+        .filter_map(|o| {
+            let slab = o.parts.iter().filter(|p| named(p, &o.name));
+            let area = slab
+                .filter_map(|p| floor_outline(snapshot, *p))
+                .map(|l| archbuilder_model::floor::signed_area(&l).abs())
+                .next()?;
+            Some(
+                (1..9)
+                    .take_while(|k| area >= f64::from(*k) * CAR)
+                    .count()
+                    .max(1),
+            )
+        })
+        .sum()
 }
 
 /// The parts of all outbuildings.

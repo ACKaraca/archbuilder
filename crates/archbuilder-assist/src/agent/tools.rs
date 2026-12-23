@@ -17,6 +17,7 @@ use serde_json::{Map, Value, json};
 use super::design::{self, Design};
 use super::edit;
 use super::history::History;
+use super::offline::differences;
 use super::policy::{Known, allowed, invented};
 use super::query::{self, Find};
 use super::texts;
@@ -249,11 +250,13 @@ pub fn all() -> Vec<Tool> {
              sheets and schedules. Every field may be left out; fill in what the request says, \
              nothing else. Another `seed` gives another plan. A second call replaces everything \
              done in this run before. When the request names the rooms of an office, school, \
-             clinic, public building, hotel or student residence, list them in `rooms`; when it \
-             gives the whole list, set `only_these_rooms`. The plot in `site` is a limit: what is \
+             clinic, public building, hotel, student residence or of one house, list them in \
+             `rooms`; when it gives the whole list, set `only_these_rooms`. In a house a bathroom \
+             or dressing room beside a bedroom has the name of that bedroom in `of`, and `side` is \
+             the side of the site a room looks to; `street` is the side the street is at. The plot in `site` is a limit: what is \
              left open is chosen so that it fits, and what cannot fit is refused with changes to \
-             the brief that do fit; call again with one of them and tell the user. Answers with the completed brief, the \
-             figures, the rooms with their areas and the findings of the rule set.",
+             the brief that do fit; call again with one of them and tell the user. Answers with \
+             the completed brief, the figures, the rooms with their areas and the findings of the rule set.",
         ),
         tool::<CompleteProject>(
             "complete_project",
@@ -311,16 +314,18 @@ pub struct Toolbox<'a> {
     pub known: Known,
     /// The matches of earlier answers.
     pub found: BTreeMap<String, Vec<ObjectId>>,
-    /// The interface language, in which a designed building is named.
+    /// The language in which new objects are named.
     pub language: &'a str,
     /// The building of `design_building`.
     pub design: Option<Design>,
-    /// The calls there were before each tool that changed something, and its name.
-    pub(super) steps: Vec<(usize, String)>,
+    /// Each tool that changed something.
+    pub(super) steps: Vec<Step>,
     /// Set by `finish`.
     pub finished: Option<Finished>,
     /// Whether the running tool may move the walls between dwellings.
     pub(super) across_dwellings: bool,
+    /// The rooms the running tool may not make smaller.
+    pub(super) keep: Vec<ObjectId>,
     /// The applied proposals of the conversation.
     pub(super) applied: History,
     /// How many of them this run took back.
@@ -328,6 +333,20 @@ pub struct Toolbox<'a> {
 }
 
 use super::Answer;
+
+/// A tool that changed something.
+pub(super) struct Step {
+    /// The calls there were before it.
+    pub(super) before: usize,
+    pub(super) tool: String,
+    /// What it said it did.
+    pub(super) done: Vec<String>,
+}
+
+/// Whether a tool changes the model when it is not refused.
+pub(super) fn edits(name: &str) -> bool {
+    super::edit::tools().iter().any(|t| t.name == name) && name != "storey_plan"
+}
 
 pub(super) fn read<T: DeserializeOwned>(input: &Value) -> Result<T, String> {
     serde_json::from_value(input.clone()).map_err(|e| format!("the input does not fit: {e}"))
@@ -349,7 +368,15 @@ impl Toolbox<'_> {
         let answer = self.answer(name, input)?;
         // What one tool did is taken back as one.
         if name != "take_back" && name != "design_building" && self.workspace.calls.len() > before {
-            self.steps.push((before, name.to_owned()));
+            let said = &answer["done"];
+            let one = said.as_str().map(str::to_owned);
+            let many = said.as_array().into_iter().flatten();
+            let many = many.filter_map(|t| Some(t.as_str()?.to_owned()));
+            self.steps.push(Step {
+                before,
+                tool: name.to_owned(),
+                done: one.into_iter().chain(many).collect(),
+            });
         }
         self.known.learn(&answer);
         Ok(answer)
@@ -359,7 +386,9 @@ impl Toolbox<'_> {
         Ok(match name {
             "model_overview" => {
                 read::<Nothing>(input)?;
-                query::overview(&self.workspace.snapshot())
+                let mut overview = query::overview(&self.workspace.snapshot());
+                overview["facts"] = self.facts();
+                overview
             }
             "find_objects" => self.find(&read(input)?)?,
             "object_details" => {
@@ -404,12 +433,18 @@ impl Toolbox<'_> {
         Ok(json!({
             "taken_back": gone,
             "applied_proposals_left": self.applied.len(),
+            "facts": self.facts(),
             "model_now": query::overview(&before),
         }))
     }
 
     fn take_back(&mut self) -> Answer {
-        let Some((count, tool)) = self.steps.pop() else {
+        let Some(Step {
+            before: count,
+            tool,
+            ..
+        }) = self.steps.pop()
+        else {
             if self.design.take().is_none() {
                 return Err("there is no change to take back".to_owned());
             }
@@ -556,6 +591,11 @@ impl Toolbox<'_> {
             .map_err(|e| texts::explain(&e))?;
         let mut answer = json!({ "result": value });
         let deletes = call.is_some_and(|c| !c.deleted.is_empty());
+        let touched: Vec<ObjectId> = call
+            .into_iter()
+            .flat_map(|c| c.created.iter().chain(&c.changed))
+            .map(|t| t.id)
+            .collect();
         if let Some(call) = call {
             let brief = |list: &[super::work::Touched]| {
                 json!({
@@ -572,6 +612,11 @@ impl Toolbox<'_> {
                     answer[key] = brief(list);
                 }
             }
+        }
+        if let Some((why, points)) = self.in_front_of_a_door(&snapshot, &touched) {
+            self.workspace.take_back().map_err(|e| texts::explain(&e))?;
+            self.known.learn(&json!(points));
+            return Err(why);
         }
         if !diagnostics.is_empty() {
             answer["warnings"] = diagnostics
@@ -593,11 +638,13 @@ impl Toolbox<'_> {
         if self.reach.scope.is_some() {
             return Err("the request is limited to a part of the model".to_owned());
         }
-        if brief.building_type.residential() && !brief.rooms.is_empty() {
+        let one =
+            brief.building_type == crate::BuildingType::House && brief.buildings.unwrap_or(1) == 1;
+        if brief.building_type.residential() && !one && !brief.rooms.is_empty() {
             return Err(
-                "`rooms` is for buildings with a room list, not for dwellings: give `bedrooms` or \
-                 `unit_mix`, design, and then change rooms with `split_room`, `resize_room` or \
-                 `change_room`"
+                "`rooms` is for one house and for buildings with a room list, not for several \
+                 dwellings: give `bedrooms` or `unit_mix`, design, and then change rooms with \
+                 `split_room`, `resize_room` or `change_room`"
                     .to_owned(),
             );
         }
@@ -606,6 +653,12 @@ impl Toolbox<'_> {
             ..brief
         };
         self.workspace.restart().map_err(|e| texts::explain(&e))?;
+        // The commands name what the brief does not, in its language.
+        self.language = match brief.language.as_deref() {
+            Some(l) if l.starts_with("tr") => "tr",
+            _ => "en",
+        };
+        self.session = super::work::session(self.language).map_err(|e| texts::explain(&e))?;
         self.design = None;
         self.steps.clear();
         let done = design::design(
@@ -620,9 +673,11 @@ impl Toolbox<'_> {
         match done {
             Ok(design) => {
                 let answer = json!({
+                    "facts": self.facts(),
                     "brief": design.brief,
                     "metrics": design.metrics,
                     "rooms": design.rooms,
+                    "not_as_asked": differences(design.brief.turkish, &design),
                     "findings": design.findings,
                     "parts": design.parts,
                     "skipped": design.skipped.len(),
@@ -651,6 +706,7 @@ impl Toolbox<'_> {
             rules: &rules,
             turkish: self.language.starts_with("tr"),
             site: ask.site,
+            street: None,
             buildings: Some(&buildings),
         };
         let before = self.workspace.calls.len();
@@ -845,6 +901,7 @@ fn list_problems(snapshot: &Snapshot) -> Vec<(String, &'static str, String, Vec<
         .map(|f| (f.severity, f.error, f.objects));
     let ways = super::walk::problems(snapshot)
         .into_iter()
+        .chain(edit::plot::problems(snapshot))
         .map(|(error, objects)| (Severity::Warning, error, objects));
     warnings
         .chain(audit)

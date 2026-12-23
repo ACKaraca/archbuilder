@@ -6,20 +6,23 @@ use arc_base::ObjectId;
 use arc_doc::Snapshot;
 use archbuilder_model::element_type::{self, TypeKind};
 use archbuilder_model::family::loaded::Component;
-use archbuilder_model::floor::Floor;
+use archbuilder_model::floor::{self, Floor};
+use archbuilder_model::insert;
+use archbuilder_model::names::fold;
 use archbuilder_model::plan::SITE_VIEW;
 use archbuilder_model::roof::Roof;
 use archbuilder_model::view::{self, PlanView};
 use archbuilder_model::wall::Wall;
-use archbuilder_model::{annotation, crop, spatial, topo, types, view_settings};
+use archbuilder_model::{annotation, crop, spatial, types, view_settings};
 use schemars::JsonSchema;
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
 
+use super::furnish::Contents;
 use super::furnish::footprint;
 use super::layout::{Edge, Layout, P, Side, bounds, dot, inside, plus};
 use super::roof::{footprints, strip};
-use super::{id_of, ids, openings, round, uses};
+use super::{id_of, ids, openings, plot, round, uses};
 use crate::agent::Answer;
 use crate::agent::query::stored_fields;
 use crate::agent::tools::{Toolbox, read, tool};
@@ -27,7 +30,7 @@ use crate::catalog::Catalog;
 use crate::complete::site::{self, Rect};
 use crate::docs::CHAINS;
 use crate::geom::meters;
-use crate::outside::{self, Kind, Outbuilding};
+use crate::outside::{self, Kind, Outbuilding, floor_outline};
 use crate::plan::Use;
 use crate::provider::Tool;
 use crate::rules::Rules;
@@ -45,6 +48,13 @@ const DRIVE: f64 = 5.5;
 const TRACK: f64 = 1.9;
 /// The gate left where nothing leads through a wall around the plot.
 const GATE: f64 = 3.0;
+/// The widest gate, the narrowest one a car drives through, and the widest with one leaf.
+const GATES: [f64; 3] = [6.0, 2.2, 1.3];
+/// The gate of a forecourt that is wider than any gate.
+const WIDE_GATE: f64 = 5.0;
+/// The frame of a gate: its posts, and what is above it.
+const POST: f64 = 0.06;
+const RAIL: f64 = 0.02;
 /// The greatest distance between two posts.
 const POSTS: f64 = 4.0;
 /// The places a refusal names.
@@ -236,17 +246,33 @@ struct Ground {
     /// What keeps its place, with its name.
     taken: Vec<(String, Vec<P>)>,
     paving: Vec<Vec<P>>,
+    /// The paving of the garden, which makes room for what is built: rectangles that cover it.
+    laid: Vec<(ObjectId, Vec<Rect>)>,
+    bays: Vec<Bay>,
+    /// Where the paths to the entrances start.
+    doors: Vec<P>,
     /// The garages, and the walls around the plot.
     closed: Vec<Vec<P>>,
     fence: Vec<Vec<P>>,
     plants: Vec<(ObjectId, Vec<P>)>,
     street: P,
+    /// The usual distance from the boundary on each side of [`Side::ALL`].
+    yards: [f64; 4],
     founded: bool,
+}
+
+/// A place for a car in the garden, or a car.
+struct Bay {
+    id: ObjectId,
+    rect: Rect,
+    /// Where a car stands before it drives in.
+    front: P,
 }
 
 /// A place that works.
 #[derive(Debug, Clone)]
 struct Spot {
+    kind: Kind,
     rect: Rect,
     side: Side,
     facade: Option<Facade>,
@@ -254,6 +280,9 @@ struct Spot {
     /// The windows it hides, by index.
     hidden: Vec<usize>,
     plants: Vec<ObjectId>,
+    /// The parking spaces it takes away, by index, and where the paving goes.
+    bays: Vec<usize>,
+    cut: Vec<Rect>,
     size: (f64, f64),
     price: f64,
 }
@@ -287,6 +316,14 @@ fn reach(r: Rect, n: P) -> ((f64, f64), (f64, f64)) {
     (range(&|p| dot(p, n)), range(&|p| tangent(n, p)))
 }
 
+/// Whether a wall stands on the edge of the plot in direction `n`.
+fn fences(wall: &[P], plot: Rect, n: P) -> bool {
+    Rect::of(wall.iter().copied()).is_some_and(|r| {
+        let ((low, high), _) = reach(r, n);
+        high - low < 2.0 * WALL && reach(plot, n).0.1 - high < WALL
+    })
+}
+
 /// Steps from `a` to `b`, both ends included.
 fn steps(a: f64, b: f64, every: f64) -> impl Iterator<Item = f64> {
     let first = std::iter::successors(Some(a), move |v| Some(v + every));
@@ -311,12 +348,6 @@ fn hits(r: Rect, polygon: &[P]) -> bool {
 
 /// The side of a rectangle's edge that starts at the corner `k`.
 const EDGES: [Side; 4] = [Side::South, Side::East, Side::North, Side::West];
-
-fn floor_outline(snapshot: &Snapshot, id: ObjectId) -> Option<Vec<P>> {
-    let object = spatial::get(snapshot, id)?;
-    let floor = Floor::from_values(&object.values)?;
-    floor.boundary_in(snapshot)?.loops.into_iter().next()
-}
 
 impl Ground {
     /// Whether a body may stand at `body`, built onto `facade` or free, and at what price.
@@ -366,6 +397,7 @@ impl Ground {
         } else {
             None
         };
+        let (bays, cut) = self.clear(wish, body, drive)?;
         let plants: Vec<ObjectId> = self
             .plants
             .iter()
@@ -373,17 +405,118 @@ impl Ground {
             .map(|(id, _)| *id)
             .collect();
         #[allow(clippy::cast_precision_loss, reason = "a few windows and plants")]
-        let price = hidden.len() as f64 * 10.0 + plants.len() as f64;
+        let mut price = (hidden.len() * 10 + plants.len() + bays.len() * 3) as f64;
+        price += self.paved(body) * 2.0;
+        // What stands already keeps its place.
+        if wish.near.is_none() {
+            price += self
+                .short_yards(wish.kind, body)
+                .iter()
+                .map(|(_, free, usual)| usual - free)
+                .sum::<f64>();
+        }
         Ok(Spot {
+            kind: wish.kind,
             rect: body,
             side,
             facade,
             drive,
             hidden,
             plants,
+            bays,
+            cut,
             size,
             price,
         })
+    }
+
+    /// How much of the paving outside the parking spaces a body takes, in square meters.
+    fn paved(&self, body: Rect) -> f64 {
+        let over = |r: &Rect| {
+            let width = r.x1.min(body.x1) - r.x0.max(body.x0);
+            let depth = r.y1.min(body.y1) - r.y0.max(body.y0);
+            width.max(0.0) * depth.max(0.0)
+        };
+        let all: f64 = self.laid.iter().flat_map(|l| &l.1).map(over).sum();
+        all - self.bays.iter().map(|b| over(&b.rect)).sum::<f64>()
+    }
+
+    /// What makes room for a body: the parking spaces under it, under its drive and those no car
+    /// reaches any more, by index, and the rectangles where the paving goes. Paving and cars are
+    /// no reason against it, but the entrances keep their path.
+    fn clear(
+        &self,
+        wish: &Wish,
+        body: Rect,
+        drive: Option<Rect>,
+    ) -> Result<(Vec<usize>, Vec<Rect>), String> {
+        let ground = body.grown(-0.02);
+        let under = |r: Rect| r.overlaps(ground) || drive.is_some_and(|d| d.overlaps(r));
+        let over = self.paved(ground) > 0.01;
+        if wish.kind == Kind::GardenWall {
+            return if over {
+                Err("the paving".to_owned())
+            } else if self.bays.iter().any(|b| under(b.rect)) {
+                Err("a parking space".to_owned())
+            } else {
+                Ok((Vec::new(), Vec::new()))
+            };
+        }
+        // Over a terrace one walks on.
+        let blocks = |p: &P| self.reaches(*p, None) && !self.reaches(*p, Some(body.grown(0.6)));
+        if over && !wish.sitting() && self.doors.iter().any(blocks) {
+            return Err("the path to the entrance".to_owned());
+        }
+        let bays: Vec<usize> = (0..self.bays.len())
+            .filter(|&k| {
+                let b = &self.bays[k];
+                let cut = Some(body.grown(TRACK));
+                under(b.rect) || over && self.reaches(b.front, None) && !self.reaches(b.front, cut)
+            })
+            .collect();
+        let gone = bays.iter().map(|k| self.bays[*k].rect);
+        Ok((bays.clone(), gone.chain([body]).chain(drive).collect()))
+    }
+
+    /// Whether paving leads from a place to the street, without what is `cut` out.
+    fn reaches(&self, from: P, cut: Option<Rect>) -> bool {
+        let mut open: Vec<Rect> = self.laid.iter().flat_map(|l| l.1.clone()).collect();
+        let far = |r: Rect| reach(r, self.street).0.1;
+        let street = open.iter().copied().map(far).fold(f64::MIN, f64::max);
+        if let Some(cut) = cut {
+            open = open.into_iter().flat_map(|r| r.without(cut)).collect();
+        }
+        let (mut there, mut rest): (Vec<_>, Vec<_>) =
+            open.into_iter().partition(|r| r.grown(0.05).contains(from));
+        while let Some(r) = there.pop() {
+            if far(r) > street - 0.05 {
+                return true;
+            }
+            // Side by side, not only corner to corner.
+            let beside = |o: &Rect| {
+                let width = r.x1.min(o.x1) - r.x0.max(o.x0);
+                let depth = r.y1.min(o.y1) - r.y0.max(o.y0);
+                width.min(depth) > -1e-3 && width.max(depth) > 0.05
+            };
+            let (next, others) = rest.into_iter().partition(beside);
+            there.extend::<Vec<Rect>>(next);
+            rest = others;
+        }
+        false
+    }
+
+    /// The sides on which something with a roof is nearer to the boundary than usual: the distance
+    /// there, and the usual one.
+    fn short_yards(&self, kind: Kind, body: Rect) -> Vec<(Side, f64, f64)> {
+        let roofed = matches!(kind, Kind::Garage | Kind::Carport | Kind::Veranda);
+        let Some(plot) = self.plot.as_ref().filter(|_| roofed) else {
+            return Vec::new();
+        };
+        let sides = Side::ALL.into_iter().zip(self.yards);
+        sides
+            .map(|(s, usual)| (s, plot::free(plot, &body.corners(), s.direction()), usual))
+            .filter(|(_, free, usual)| free + 0.005 < *usual)
+            .collect()
     }
 
     /// What opens the wall around the plot on the side `n`: garages that stand there, and the ways
@@ -393,7 +526,18 @@ impl Ground {
         self.closed
             .iter()
             .chain(ways)
-            .filter_map(|p| Rect::of(p.iter().copied()))
+            .flat_map(|p| {
+                let far = p.iter().map(|p| dot(*p, n)).fold(f64::MIN, f64::max);
+                let near = p.iter().map(|p| dot(*p, n)).fold(f64::MAX, f64::min);
+                // One outline can meet the line in several places: a drive and a path.
+                let edges = p.iter().zip(p.iter().cycle().skip(1));
+                edges
+                    .filter(move |(a, b)| dot(**a, n).min(dot(**b, n)) > far - 0.01)
+                    .filter_map(move |(a, b)| {
+                        let (a, b) = (tangent(n, *a), tangent(n, *b));
+                        rect(n, (near, far), (a.min(b), a.max(b)))
+                    })
+            })
             .collect()
     }
 
@@ -415,7 +559,11 @@ impl Ground {
                 [l.corners().to_vec(), vec![l.middle()]]
                     .concat()
                     .iter()
-                    .all(|p| self.paving.iter().any(|q| inside(q, *p)))
+                    .all(|p| {
+                        // The garage takes the place of a parking space on the way to it.
+                        !self.bays.iter().any(|b| b.rect.contains(*p))
+                            && self.paving.iter().any(|q| inside(q, *p))
+                    })
             });
             if paved {
                 to = o;
@@ -581,10 +729,18 @@ impl Ground {
             5.0
         };
         let mut why = String::new();
-        for size in wish.sizes(long) {
+        // A smaller one of the usual sizes first where a larger one takes paving away, or parking
+        // for anything but a car.
+        let sizes = wish.sizes(long);
+        let tries = [false, true].map(|cut| sizes.iter().map(move |s| (cut, *s)));
+        for (cut, size) in tries.into_iter().flatten() {
             let mut best: Option<Spot> = None;
             for (side, price) in self.sides(wish) {
                 match self.place(wish, side, size, rooms) {
+                    Ok(spot)
+                        if !cut
+                            && (!wish.car() && !spot.bays.is_empty()
+                                || self.paved(spot.rect) > 0.05) => {}
                     Ok(mut spot) => {
                         spot.price += price;
                         if best.as_ref().is_none_or(|b| spot.price < b.price) {
@@ -600,6 +756,19 @@ impl Ground {
         }
         Err(why)
     }
+}
+
+/// The rectangles of a paving with straight sides along the axes.
+pub(super) fn plain_paving(snapshot: &Snapshot, id: ObjectId) -> Option<Vec<Rect>> {
+    let object = spatial::get(snapshot, id).filter(|f| site::is_paving(snapshot, f))?;
+    let loops = Floor::from_values(&object.values)?
+        .boundary_in(snapshot)?
+        .loops;
+    let along = |l: &Vec<P>| {
+        let mut edges = l.iter().zip(l.iter().cycle().skip(1));
+        edges.all(|(a, b)| (a[0] - b[0]).abs() < 1e-4 || (a[1] - b[1]).abs() < 1e-4)
+    };
+    loops.iter().all(along).then(|| site::pieces(&loops))
 }
 
 /// The size of an outbuilding in words.
@@ -791,7 +960,8 @@ impl Toolbox<'_> {
             .ok_or("the outer walls of the house are not closed")?;
         let gone: BTreeSet<ObjectId> = but.iter().flat_map(|o| o.parts.clone()).collect();
         let mut taken: Vec<(String, Vec<P>)> = Vec::new();
-        let mut paving = Vec::new();
+        let (mut paving, mut laid) = (Vec::new(), Vec::new());
+        let beside = outside::parts(&snapshot);
         for floor in self.elements(storey, |k| k == types::FLOOR) {
             let Some(points) = floor_outline(&snapshot, floor).filter(|_| !gone.contains(&floor))
             else {
@@ -805,6 +975,12 @@ impl Toolbox<'_> {
             }
             if paved {
                 paving.push(points.clone());
+                if let Some(rects) =
+                    plain_paving(&snapshot, floor).filter(|_| !beside.contains(&floor))
+                {
+                    laid.push((floor, rects));
+                    continue;
+                }
             }
             let name = self.name_of(floor);
             let name = if paved {
@@ -827,23 +1003,7 @@ impl Toolbox<'_> {
         }
         let rules = Rules::named(if self.turkish() { "tr" } else { "default" })
             .map_err(|_| "the plot has no outline")?;
-        let mut plants = Vec::new();
-        for id in self.elements(storey, |k| k == types::COMPONENT) {
-            let Some(piece) = spatial::get(&snapshot, id)
-                .as_deref()
-                .and_then(Component::of)
-            else {
-                continue;
-            };
-            let points = footprint(&snapshot, &piece);
-            match site::family_key(&snapshot, &piece) {
-                Some("tree_broadleaf" | "tree_conifer" | "shrub") => plants.push((id, points)),
-                Some("parking_bay" | "parking_bay_accessible") => {
-                    taken.push(("a parking space".to_owned(), points));
-                }
-                _ => {}
-            }
-        }
+        let (plants, bays) = self.planted(storey);
         let (mut closed, mut fence) = (Vec::new(), Vec::new());
         for (kind, name, points) in outlines(&snapshot, but) {
             if kind == Kind::BoundaryWall {
@@ -855,10 +1015,9 @@ impl Toolbox<'_> {
             }
             taken.push((name, points));
         }
-        let plot = spatial::objects(&snapshot, types::PROPERTY_LINE)
-            .iter()
-            .filter_map(|o| topo::line_points(&o.values))
-            .find(|p: &Vec<P>| inside(p, around.middle()));
+        let plot = plot::around(&snapshot, around.middle());
+        let street = site::toward_street(&snapshot, &rules);
+        let above = stack.iter().filter(|f| f.rooms && f.elevation > -1.0);
         Ok(Ground {
             storey,
             level: stack[at].elevation,
@@ -870,12 +1029,46 @@ impl Toolbox<'_> {
             around,
             taken,
             paving,
+            laid,
+            bays,
+            doors: site::entrances(&snapshot, building)
+                .iter()
+                .map(|e| plus(e.at, e.out, 0.5))
+                .collect(),
             closed,
             fence,
             plants,
-            street: site::toward_street(&snapshot, &rules),
+            street,
+            yards: plot::yards(&rules, street, above.count()),
             founded: !self.elements(storey, |k| k == types::FOUNDATION).is_empty(),
         })
+    }
+
+    /// The plants on a storey, and the places for cars.
+    fn planted(&self, storey: ObjectId) -> (Vec<(ObjectId, Vec<P>)>, Vec<Bay>) {
+        let snapshot = self.workspace.snapshot();
+        let (mut plants, mut bays) = (Vec::new(), Vec::new());
+        for id in self.elements(storey, |k| k == types::COMPONENT) {
+            let Some(piece) = spatial::get(&snapshot, id)
+                .as_deref()
+                .and_then(Component::of)
+            else {
+                continue;
+            };
+            let points = footprint(&snapshot, &piece);
+            match site::family_key(&snapshot, &piece) {
+                Some("tree_broadleaf" | "tree_conifer" | "shrub") => plants.push((id, points)),
+                Some(key @ ("parking_bay" | "parking_bay_accessible" | "car")) => {
+                    let x = site::bay_width(key == "parking_bay_accessible") / 2.0;
+                    let y = -site::AISLE / 2.0;
+                    let (sin, cos) = piece.rotation.sin_cos();
+                    let front = plus(piece.origin, [x * cos - y * sin, x * sin + y * cos], 1.0);
+                    bays.extend(Rect::of(points).map(|rect| Bay { id, rect, front }));
+                }
+                _ => {}
+            }
+        }
+        (plants, bays)
     }
 
     fn openings_of(&self, layout: &Layout) -> Vec<Opening> {
@@ -1001,9 +1194,10 @@ impl Toolbox<'_> {
                 round(ground.height)
             ));
         }
-        let before: BTreeSet<ObjectId> = self.things(ground.storey);
+        let mut before: BTreeSet<ObjectId> = self.things(ground.storey);
         let mut answer = Map::new();
         let mut also: Vec<String> = Vec::new();
+        let mut way: Option<(Spot, Contents)> = None;
         if wish.kind == Kind::BoundaryWall {
             answer = self.boundary(&ground, wish)?;
         } else {
@@ -1015,12 +1209,24 @@ impl Toolbox<'_> {
                     o.name, o.room
                 ));
             }
+            let contents = self.contents(ground.storey);
             let gone = spot.hidden.iter().map(|k| ground.openings[*k].id);
-            self.erase(gone.chain(spot.plants.iter().copied()).collect())?;
+            self.erase(gone.collect())?;
+            also.extend(self.clear_garden(&ground, wish, &spot)?);
+            before = self.things(ground.storey);
             self.put_up(&ground, wish, &spot, &mut answer)?;
             if wish.sitting() && spot.facade.is_some() {
                 let door = self.terrace_door(&ground, &spot, &rooms)?;
                 answer.insert("door".into(), json!(door));
+            }
+            for (side, free, usual) in ground.short_yards(wish.kind, spot.rect) {
+                also.push(format!(
+                    "{} is {} m from the boundary of the plot on the {} side; {usual} m are \
+                     usual there at least",
+                    wish.name,
+                    round(free),
+                    side.name()
+                ));
             }
             answer.insert("side".into(), json!(spot.side.name()));
             answer.insert("size".into(), json!(told(wish.kind, spot.size)));
@@ -1038,12 +1244,18 @@ impl Toolbox<'_> {
                 let ((a, b), _) = reach(d, ground.street);
                 answer.insert("driveway_m".into(), json!(round(b - a)));
             }
+            way = (wish.kind == Kind::Garage && spot.facade.is_some()).then_some((spot, contents));
         }
-        let parts: Vec<ObjectId> = self
-            .things(ground.storey)
-            .difference(&before)
-            .copied()
-            .collect();
+        let now = self.things(ground.storey);
+        let mut parts: Vec<ObjectId> = now.difference(&before).copied().collect();
+        // The door in the wall of the house goes with the garage, the furniture set out again
+        // for it does not.
+        if let Some((spot, contents)) = way
+            && let Some((door, notes)) = self.garage_way(&ground, &spot, &contents)
+        {
+            parts.push(door);
+            also.splice(0..0, notes);
+        }
         let made = self.act(
             "archbuilder.set.create",
             json!({
@@ -1060,12 +1272,95 @@ impl Toolbox<'_> {
         answer.insert("id".into(), made["set"].clone());
         answer.insert("done".into(), json!(format!("{} {word}", wish.name)));
         if wish.kind != Kind::BoundaryWall && self.open_boundaries(building)? {
-            also.push("the wall around the plot is open where the driveway crosses it".to_owned());
+            also.push("the wall around the plot opens where the driveway crosses it".to_owned());
         }
         if !also.is_empty() {
             answer.insert("also".into(), json!(also));
         }
         Ok(answer)
+    }
+
+    /// Takes away the plants, the parking spaces and the paving where an outbuilding comes. Plants
+    /// and parking spaces are told with the furniture.
+    fn clear_garden(
+        &mut self,
+        ground: &Ground,
+        wish: &Wish,
+        spot: &Spot,
+    ) -> Result<Vec<String>, String> {
+        let bays = spot.bays.iter().map(|k| ground.bays[*k].id);
+        self.erase(bays.chain(spot.plants.iter().copied()).collect())?;
+        let mut told = Vec::new();
+        if wish.car() && !spot.bays.is_empty() {
+            told.push(format!(
+                "{} stands at the place of the parking space, and the car goes into it",
+                wish.name
+            ));
+        }
+        let laid = ground.laid.iter();
+        let mut cut = false;
+        for (id, rects) in laid.filter(|_| !matches!(wish.kind, Kind::GardenWall)) {
+            cut |= self.cut_paving(ground.storey, *id, rects, &spot.cut)?;
+        }
+        if cut {
+            told.push(format!("the paving is cut where {} stands", wish.name));
+        }
+        Ok(told)
+    }
+
+    /// Leaves the places `cut` out of a paving. Says whether anything was there.
+    pub(super) fn cut_paving(
+        &mut self,
+        storey: ObjectId,
+        id: ObjectId,
+        rects: &[Rect],
+        cut: &[Rect],
+    ) -> Result<bool, String> {
+        if !rects.iter().any(|r| cut.iter().any(|c| c.overlaps(*r))) {
+            return Ok(false);
+        }
+        let rest: Vec<Rect> = cut.iter().fold(rects.to_vec(), |rest, c| {
+            rest.into_iter().flat_map(|r| r.without(*c)).collect()
+        });
+        self.lay_paving(storey, id, &rest).map(|()| true)
+    }
+
+    /// Gives a paving the shape of `rects`; a part that hangs on nothing is one of its own.
+    pub(super) fn lay_paving(
+        &mut self,
+        storey: ObjectId,
+        id: ObjectId,
+        rects: &[Rect],
+    ) -> Result<(), String> {
+        // A strip that is left over is no paving to stand on.
+        let mut parts = site::united(rects);
+        parts.retain(|(outline, _)| floor::signed_area(outline).abs() > 1.0);
+        let mut parts = parts.into_iter();
+        let Some((outline, holes)) = parts.next() else {
+            return self.erase(vec![id]);
+        };
+        let vertices: Vec<Value> = std::iter::once(&outline)
+            .chain(&holes)
+            .enumerate()
+            .flat_map(|(k, l)| {
+                l.iter()
+                    .map(move |p| json!({ "loop_index": k, "point": p, "bulge": 0.0 }))
+            })
+            .collect();
+        self.act(
+            "archbuilder.floor.edit_boundary",
+            json!({ "floor": id.to_string(), "vertices": vertices }),
+        )?;
+        for (points, holes) in parts {
+            let paving = self.paving()?;
+            let mut params = json!({
+                "storey": storey.to_string(), "points": points, "holes": holes, "type": paving,
+                "offset": -GROUND,
+            });
+            strip(&mut params);
+            self.act("archbuilder.floor.create", params)?;
+        }
+        Ok(())
     }
 
     /// The floor plans of the house would no longer fit their sheets with the whole garden on them.
@@ -1078,6 +1373,10 @@ impl Toolbox<'_> {
             .iter()
             .copied()
             .filter(|p| spatial::type_of(&snapshot, *p).as_deref() != Some(types::PAD))
+            .flat_map(|p| {
+                let gates = insert::hosted(&snapshot, p).into_iter().map(|(d, _)| d.id);
+                gates.chain([p]).collect::<Vec<_>>()
+            })
             .collect();
         for plan in plans.iter().filter(|_| !site.is_empty()) {
             self.act(
@@ -1114,13 +1413,8 @@ impl Toolbox<'_> {
         };
         let blocked = Side::ALL.iter().any(|s| {
             let n = s.direction();
-            there.fence.iter().any(|w| {
-                let on = Rect::of(w.iter().copied()).is_some_and(|r| {
-                    let ((low, high), _) = reach(r, n);
-                    high - low < 2.0 * WALL && reach(field, n).0.1 - high < WALL
-                });
-                on && there.crossings(n).iter().any(|r| hits(*r, w))
-            })
+            let mut walls = there.fence.iter().filter(|w| fences(w, field, n));
+            walls.any(|w| there.crossings(n).iter().any(|r| hits(*r, w)))
         });
         if !blocked {
             return Ok(false);
@@ -1240,8 +1534,12 @@ impl Toolbox<'_> {
                     self.posts(ground, spot, height)?;
                     self.flat_roof(ground, spot, height)?;
                 }
+                self.measure(ground, spot, &[])?;
             }
-            Kind::Pool => self.pool(ground, body, wish, plain)?,
+            Kind::Pool => {
+                self.pool(ground, body, wish, plain)?;
+                self.measure(ground, spot, &[])?;
+            }
             Kind::GardenWall | Kind::BoundaryWall => {
                 let n = spot.side.direction();
                 let (out, along) = reach(body, n);
@@ -1253,7 +1551,7 @@ impl Toolbox<'_> {
                     .filter_map(|(_, t)| Rect::of(t.iter().copied()))
                     .collect();
                 for part in Self::open_parts(&crossing, n, line, along) {
-                    walls.push(self.garden_wall(ground, n, line, part, height)?);
+                    walls.push(self.garden_wall(ground, n, line, (part, WALL), height)?);
                 }
                 self.found(ground, "under_walls", &walls, 0.4)?;
             }
@@ -1386,13 +1684,90 @@ impl Toolbox<'_> {
         id_of(&door, "insert")
     }
 
-    /// Dimensions beside a garage in the plan of the house, when that has some: its length, and its
-    /// width where no driveway is.
+    /// A door from the hall, a utility room or the kitchen into the garage built onto it; one that
+    /// withstands fire when the document has such a type. Gives what followed as well.
+    fn garage_way(
+        &mut self,
+        ground: &Ground,
+        spot: &Spot,
+        before: &Contents,
+    ) -> Option<(ObjectId, Vec<String>)> {
+        let layout = self.layout(ground.storey);
+        let middle = spot.rect.middle();
+        let garage = (layout.regions.iter()).position(|r| inside(&r.polygon, middle))?;
+        let rank = |at: usize| {
+            let name = &layout.regions[at].room.as_ref()?.name;
+            Some(match uses::of_name(name)? {
+                Use::Hall | Use::Lobby => 0,
+                Use::Technical => 1,
+                Use::Kitchen => 2,
+                _ => return None,
+            })
+        };
+        let mut rooms: Vec<(u8, usize)> = (0..layout.regions.len())
+            .filter(|at| *at != garage)
+            .filter_map(|at| Some((rank(at)?, at)))
+            .collect();
+        rooms.sort_unstable();
+        let fire = spatial::objects(&self.workspace.snapshot(), types::DOOR_TYPE)
+            .iter()
+            .find_map(|t| {
+                let name = fold(types::text(&t.values, 0)?);
+                let is = ["Fire door", "Yangın kapısı"].map(|n| name.starts_with(&fold(n)));
+                Some((
+                    t.id,
+                    is.contains(&true)
+                        .then(|| types::meters(&t.values, types::insert_type::WIDTH))??,
+                ))
+            });
+        let blocked = self.obstacles(ground.storey);
+        rooms.into_iter().find_map(|(_, at)| {
+            self.attempt(|t| {
+                let width = fire.map_or(0.9, |f| f.1);
+                let door = t.hang(&layout, at, Some(garage), false, width)?;
+                if let Some((kind, _)) = fire {
+                    t.act(
+                        "archbuilder.type.assign",
+                        json!({ "type": kind.to_string(), "objects": [door.to_string()] }),
+                    )?;
+                }
+                let now = t.layout(ground.storey);
+                let made = now.hosted.iter().find(|h| h.id == door);
+                let floor = made.and_then(|h| Rect::of(now.door_floor(h, 0.9)?));
+                if floor.is_none_or(|f| blocked.iter().any(|o| hits(f, &o.points))) {
+                    // Never told: the next room is tried.
+                    return Err(String::new());
+                }
+                let mut notes = vec![format!(
+                    "{} leads from {} into the garage",
+                    t.name_of(door),
+                    layout.regions[at].label()
+                )];
+                notes.extend(t.refit(ground.storey, before)?);
+                Ok((door, notes))
+            })
+            .ok()
+        })
+    }
+
+    /// Dimensions beside what is built, in the plan that shows it when that has some: its length,
+    /// and its width where no driveway is. Those of a pool
+    /// or a terrace are in the site plan: the plan of the house does not draw them.
     fn measure(&mut self, ground: &Ground, spot: &Spot, walls: &[ObjectId]) -> Result<(), String> {
         let snapshot = self.workspace.snapshot();
-        let Some((view, scale)) = view::of_storey(&snapshot, ground.storey)
+        let views = view::of_storey(&snapshot, ground.storey);
+        let site = |v: ObjectId| view_settings::of_view(&snapshot, v, SITE_VIEW).is_some();
+        let flat = matches!(spot.kind, Kind::Pool | Kind::Terrace);
+        let flat = flat && views.iter().any(|v| site(v.id));
+        let Some((view, scale)) = views
             .iter()
-            .filter(|v| crop::parent(&snapshot, v).is_none())
+            .filter(|v| {
+                if flat {
+                    site(v.id)
+                } else {
+                    crop::parent(&snapshot, v).is_none()
+                }
+            })
             .filter(|v| {
                 annotation::of_view(&snapshot, v.id)
                     .iter()
@@ -1403,14 +1778,25 @@ impl Toolbox<'_> {
             return Ok(());
         };
         let [chain, _] = CHAINS.map(|c| meters(c) * scale);
-        let corners = spot.rect.corners();
+        let chain = if flat { 0.004 * scale } else { chain };
+        // Of a pool the water counts, beyond its paved edge.
+        let (chain, body) = if spot.kind == Kind::Pool {
+            (COPING + chain, spot.rect.grown(-COPING))
+        } else {
+            (chain, spot.rect)
+        };
+        let car = matches!(spot.kind, Kind::Garage | Kind::Carport);
+        let corners = body.corners();
         let onto = spot.facade.map(|f| f.side.direction());
         for (k, side) in EDGES.into_iter().enumerate() {
             let n = side.direction();
             let house = onto.is_some_and(|o| dot(o, n) < -0.5);
+            let drive = |n: P| car && dot(n, ground.street) > 0.5;
             // One of two sides that are across from each other.
-            let twin = onto.is_none_or(|o| dot(o, n).abs() < 0.5) && side == Side::East;
-            if house || twin || dot(n, ground.street) > 0.5 {
+            let twin = onto.is_none_or(|o| dot(o, n).abs() < 0.5)
+                && matches!(side, Side::East | Side::South)
+                && !drive([-n[0], -n[1]]);
+            if house || twin || drive(n) {
                 continue;
             }
             let on = |p: P| {
@@ -1584,18 +1970,46 @@ impl Toolbox<'_> {
         ground: &Ground,
         n: P,
         line: f64,
-        (a, b): (f64, f64),
+        ((a, b), thickness): ((f64, f64), f64),
         height: f64,
     ) -> Result<ObjectId, String> {
         let point = |t: f64| rect(n, (line, line), (t, t)).map(Rect::middle);
         let made = self.act(
             "archbuilder.wall.create",
             json!({
-                "start": point(a), "end": point(b), "thickness": WALL, "height": height,
+                "start": point(a), "end": point(b), "thickness": thickness, "height": height,
                 "storey": ground.storey.to_string(),
             }),
         )?;
         id_of(&made, "wall")
+    }
+
+    /// A gate in the opening `cut` of the wall around the plot: a door between two thin posts.
+    fn gate(
+        &mut self,
+        ground: &Ground,
+        n: P,
+        line: f64,
+        cut: (f64, f64),
+        height: f64,
+    ) -> Result<(), String> {
+        let frame = self.garden_wall(ground, n, line, (cut, POST), height)?;
+        let wide = cut.1 - cut.0;
+        self.act(
+            "archbuilder.door.place",
+            json!({
+                "wall": frame.to_string(), "distance": wide / 2.0, "width": wide - 2.0 * POST,
+                "height": height - RAIL,
+                "operation": if wide > GATES[1] {
+                    "sliding"
+                } else if wide > GATES[2] {
+                    "double_swing"
+                } else {
+                    "single_swing"
+                },
+            }),
+        )
+        .map(|_| ())
     }
 
     /// The walls on the plot line.
@@ -1614,11 +2028,14 @@ impl Toolbox<'_> {
         }
         let height = wish.height.unwrap_or(1.8);
         let mut walls = Vec::new();
-        let mut openings = Vec::new();
-        for side in Side::ALL {
-            if wish.side.is_some_and(|s| s != side) {
-                continue;
-            }
+        let mut gates = Vec::new();
+        let stands = |s: &Side| ground.fence.iter().any(|w| fences(w, area, s.direction()));
+        let mut sides = Side::ALL.to_vec();
+        sides.retain(|s| wish.side.is_none_or(|w| w == *s) && !stands(s));
+        if sides.is_empty() {
+            return Err("the wall around the plot stands already".to_owned());
+        }
+        for side in sides {
             let n = side.direction();
             let (out, along) = reach(area, n);
             let line = out.1 - WALL / 2.0;
@@ -1633,19 +2050,39 @@ impl Toolbox<'_> {
                 let m = f64::midpoint(along.0, along.1);
                 parts = vec![(along.0, m - GATE / 2.0), (m + GATE / 2.0, along.1)];
             }
-            for pair in parts.windows(2) {
-                let wide = round(pair[1].0 - pair[0].1);
-                openings.push(json!({ "side": side.name(), "width": wide }));
+            for k in 1..parts.len() {
+                let (mut from, mut to) = (parts[k - 1].1, parts[k].0);
+                // What stands on the plot line itself, such as a garage, closes the wall.
+                let garages = ground.closed.iter();
+                let built = garages
+                    .filter_map(|g| Rect::of(g.iter().copied()))
+                    .any(|g| {
+                        let (out, along) = reach(g, n);
+                        out.1 > line - WALL && along.0 < to - 0.01 && along.1 > from + 0.01
+                    });
+                if built {
+                    continue;
+                }
+                // A paved forecourt is closed up to its gate.
+                if to - from > GATES[0] {
+                    let m = f64::midpoint(from, to);
+                    (from, to) = (m - WIDE_GATE / 2.0, m + WIDE_GATE / 2.0);
+                    (parts[k - 1].1, parts[k].0) = (from, to);
+                }
+                self.gate(ground, n, line, (from, to), height)?;
+                gates.push(json!({ "side": side.name(), "width": round(to - from) }));
             }
             for part in parts {
-                walls.push(self.garden_wall(ground, n, line, part, height)?);
+                walls.push(self.garden_wall(ground, n, line, (part, WALL), height)?);
             }
         }
         self.found(ground, "under_walls", &walls, 0.4)?;
         let mut answer = Map::new();
         answer.insert("height".into(), json!(round(height)));
         answer.insert("walls".into(), json!(walls.len()));
-        answer.insert("openings_without_a_gate".into(), json!(openings));
+        if !gates.is_empty() {
+            answer.insert("gates".into(), json!(gates));
+        }
         Ok(answer)
     }
 
@@ -1820,29 +2257,41 @@ impl Toolbox<'_> {
     }
 
     /// The parts of all outbuildings, and those of them that stand at or before the facade whose
-    /// inner face is at `cut` and go along with it.
+    /// inner face is at `cut` and go along with it. The ways from those to the street, last, only
+    /// get longer or shorter.
     pub(super) fn carried(
         &self,
         building: ObjectId,
         (side, cut, by): (Side, f64, f64),
-    ) -> Result<[Vec<ObjectId>; 2], String> {
+    ) -> Result<[Vec<ObjectId>; 3], String> {
         let all = outside::all(&self.workspace.snapshot());
         if all.is_empty() {
-            return Ok([Vec::new(), Vec::new()]);
+            return Ok([Vec::new(), Vec::new(), Vec::new()]);
         }
         let n = side.direction();
         let ground = self.ground(building, None)?;
         let last = ground.plot.iter().flatten().map(|p| dot(*p, n));
         let last = last.fold(f64::MIN, f64::max);
-        let mut out = [Vec::new(), Vec::new()];
+        let mut out = [Vec::new(), Vec::new(), Vec::new()];
+        let face = reach(ground.around, n).0.1;
         for old in all {
             out[0].extend(old.parts.iter().copied());
             let Some(body) = self.body(&old).filter(|_| old.kind != Kind::BoundaryWall) else {
                 continue;
             };
             let (deep, _) = reach(body, n);
-            let onto = deep.0 < reach(ground.around, n).0.1 + 0.05;
-            if deep.0 < cut || (by < 0.0 && !onto) {
+            if deep.0 < cut {
+                continue;
+            }
+            if deep.0 > face + 0.05 {
+                let gap = deep.0 - face;
+                if by > gap - 0.05 {
+                    return Err(format!(
+                        "{} is in the way: {} m are free up to it",
+                        old.name,
+                        round(gap)
+                    ));
+                }
                 continue;
             }
             if ground.plot.is_some() && deep.1 + by > last + 0.01 {
@@ -1852,7 +2301,18 @@ impl Toolbox<'_> {
                     old.name
                 ));
             }
-            out[1].extend(old.parts);
+            let snapshot = self.workspace.snapshot();
+            // A door goes along with its wall.
+            let parts = old.parts.into_iter();
+            let parts =
+                parts.filter(|p| spatial::type_of(&snapshot, *p).as_deref() != Some(types::DOOR));
+            let (ways, rest): (Vec<_>, Vec<_>) = parts.partition(|p| {
+                dot(n, ground.street) > 0.5
+                    && spatial::type_of(&snapshot, *p).as_deref() == Some(types::FLOOR)
+                    && spatial::get(&snapshot, *p).is_some_and(|f| site::is_paving(&snapshot, &f))
+            });
+            out[1].extend(rest);
+            out[2].extend(ways);
         }
         Ok(out)
     }
@@ -1869,15 +2329,53 @@ fn on(polygon: &[P], p: P) -> bool {
         .any(|d| inside(polygon, plus(p, *d, 1.0)))
 }
 
-/// Refuses sizes nobody can use.
-fn usable(kind: Kind, [width, length, height, distance]: [Option<f64>; 4]) -> Result<(), String> {
-    let least = match kind {
+/// The least width and length of a kind.
+fn least(kind: Kind) -> (f64, f64) {
+    match kind {
         Kind::Garage => (2.6, 4.5),
         Kind::Carport => (2.4, 4.0),
         Kind::Terrace | Kind::Veranda => (1.5, 1.2),
         Kind::Pool => (1.5, 2.0),
         Kind::GardenWall | Kind::BoundaryWall => (0.1, 0.5),
+    }
+}
+
+/// The sizes up to the one that is wanted, the largest first and no slit before a square one.
+fn smaller(wish: &Wish) -> Vec<(f64, f64)> {
+    if wish.car() {
+        let open = Wish {
+            width: None,
+            length: None,
+            ..wish.clone()
+        };
+        return open.sizes(f64::MAX);
+    }
+    let least = least(wish.kind);
+    let usual = wish.sizes(f64::MAX).first().copied().unwrap_or(least);
+    let down = |from: f64, to: f64| -> Vec<f64> {
+        let step = ((from - to) / 5.0).ceil().max(1.0) / 2.0;
+        let steps = std::iter::successors(Some(from), |v| Some(v - step));
+        let mut all: Vec<f64> = steps.take_while(|v| *v > to + 1e-6).collect();
+        all.push(to);
+        all
     };
+    let widths = if wish.kind == Kind::GardenWall {
+        vec![WALL]
+    } else {
+        down(usual.0, least.0)
+    };
+    let mut out: Vec<(f64, f64)> = Vec::new();
+    for width in widths {
+        out.extend(down(usual.1, least.1).into_iter().map(|l| (width, l)));
+    }
+    let worth = |(w, l): &(f64, f64)| w * l * w.min(*l);
+    out.sort_by(|a, b| worth(b).total_cmp(&worth(a)));
+    out
+}
+
+/// Refuses sizes nobody can use.
+fn usable(kind: Kind, [width, length, height, distance]: [Option<f64>; 4]) -> Result<(), String> {
+    let least = least(kind);
     for (what, value, (low, high)) in [
         ("width", width, (least.0, 30.0)),
         ("length", length, (least.1, 100.0)),
@@ -1951,12 +2449,13 @@ fn facades(layout: &Layout) -> Vec<Facade> {
     out
 }
 
-/// A refusal that says what works instead.
-/// The walls and roofs of the outbuildings but one, from above.
+/// The walls and roofs of the outbuildings but one, from above; a wall around the plot is open at
+/// its gates.
 fn outlines(snapshot: &Snapshot, but: Option<&Outbuilding>) -> Vec<(Kind, String, Vec<P>)> {
-    let outline = |part: ObjectId| {
+    let outline = |part: ObjectId, open: bool| {
         let object = spatial::get(snapshot, part)?;
         match spatial::type_of(snapshot, part)?.as_str() {
+            types::WALL if open && !insert::hosted(snapshot, part).is_empty() => None,
             types::WALL => Some(Wall::of(snapshot, &object)?.plain_footprint().to_vec()),
             types::ROOF => Roof::from_values(&object.values)?.footprint_in(snapshot),
             _ => None,
@@ -1965,53 +2464,68 @@ fn outlines(snapshot: &Snapshot, but: Option<&Outbuilding>) -> Vec<(Kind, String
     let mut out = Vec::new();
     for other in outside::all(snapshot) {
         if but.is_none_or(|b| b.id != other.id) {
-            let points = other.parts.iter().filter_map(|p| outline(*p));
+            let open = other.kind == Kind::BoundaryWall;
+            let points = other.parts.iter().filter_map(|p| outline(*p, open));
             out.extend(points.map(|p| (other.kind, other.name.clone(), p)));
         }
     }
     out
 }
 
+/// A refusal that says what works instead.
 fn next_places(ground: &Ground, wish: &Wish, rooms: &[(Side, (f64, f64))], why: &str) -> String {
     let mut found: Vec<String> = Vec::new();
+    let tell = |spot: &Spot, side: Side, distance: Option<f64>| {
+        let distance = match distance {
+            Some(d) if d > 0.0 => format!(", distance {d}"),
+            _ => String::new(),
+        };
+        format!(
+            "side {}, width {}, length {}{distance}",
+            side.name(),
+            round(spot.size.0),
+            round(spot.size.1)
+        )
+    };
+    // The largest one on the side that is wanted, then on the others.
+    let mut sides = Side::ALL.to_vec();
+    sides.sort_by_key(|s| wish.side != Some(*s));
+    let sizes = smaller(wish);
+    for side in sides {
+        let mut spots = sizes.iter().map(|s| ground.place(wish, side, *s, rooms));
+        found.extend(
+            spots
+                .find_map(Result::ok)
+                .map(|s| tell(&s, side, wish.distance)),
+        );
+    }
+    found.truncate(NEXT);
+    // Apart from the house.
+    let apart = Wish {
+        side: None,
+        distance: None,
+        width: None,
+        length: None,
+        near: None,
+        ..wish.clone()
+    };
     let tries = [
-        // The same place, another size.
+        apart.clone(),
         Wish {
-            width: None,
-            length: None,
-            ..wish.clone()
-        },
-        Wish {
-            side: None,
-            ..wish.clone()
-        },
-        Wish {
-            side: None,
-            width: None,
-            length: None,
-            ..wish.clone()
-        },
-        // Apart from the house.
-        Wish {
-            side: None,
-            distance: None,
-            width: None,
-            length: None,
-            near: None,
-            ..wish.clone()
-        },
-        Wish {
-            side: None,
             distance: Some(1.0),
-            width: None,
-            length: None,
-            near: None,
-            ..wish.clone()
+            ..apart
         },
     ];
-    for other in tries.into_iter().take(if wish.attached() { 5 } else { 4 }) {
+    let tries = tries
+        .into_iter()
+        .take(match (wish.attached(), found.is_empty()) {
+            (true, _) => 2,
+            (false, true) => 1,
+            (false, false) => 0,
+        });
+    for other in tries {
         for side in Side::ALL {
-            if found.len() == NEXT || other.side.is_some_and(|s| s != side) {
+            if found.len() == NEXT {
                 continue;
             }
             let one = Wish {
@@ -2021,25 +2535,17 @@ fn next_places(ground: &Ground, wish: &Wish, rooms: &[(Side, (f64, f64))], why: 
             let Ok(spot) = ground.find(&one, rooms) else {
                 continue;
             };
-            let distance = match one.distance {
-                Some(d) if d > 0.0 => format!(", distance {d}"),
-                _ => String::new(),
-            };
-            let text = format!(
-                "side {}, width {}, length {}{distance}",
-                side.name(),
-                round(spot.size.0),
-                round(spot.size.1)
-            );
+            let text = tell(&spot, side, one.distance);
             if !found.contains(&text) {
                 found.push(text);
             }
         }
     }
     if found.is_empty() {
+        let (w, l) = least(wish.kind);
         format!(
-            "there is no space for it on the plot; in the way is {why}. Give a smaller width and \
-             length, or take another kind"
+            "there is no space for it on the plot, not even for {w} x {l} m; in the way is {why}. \
+             Make the plot larger or take another kind"
         )
     } else {
         format!(

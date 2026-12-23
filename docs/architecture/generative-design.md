@@ -54,13 +54,14 @@ crate; PDF and IFC export are commands of the registry that the host passes in.
 | `shape` | Form of the plan: `automatic`, `bar`, `l`, `u`, `courtyard`, `t`; a house is a bar or an L |
 | `units`, `unit_mix`, `bedrooms` | Dwellings and their sizes |
 | `shops`, `shop_count` | Shops on the ground storey of a block, in the place of the dwellings toward the street |
+| `street` | The side of the site where the street is, the south when left out: the entrance and the shops look there, also when a building stands along a narrow plot. An entrance or a shop that has no room there is on another side, and a remark names it |
 | `main_rooms` | How many of the rooms the building is for: classrooms, guest rooms, offices, examination rooms |
-| `attached` | Houses of an estate: detached, twin or in rows; one building: free, or built up to one or both side borders of its plot |
+| `attached` | Houses of an estate: detached, twin or in rows; one building: free, or built up to one or both side borders of its plot, which then has a border line also when `site` is left out |
 | `protected_stairs` | Fire doors and lobbies also where the height does not ask for them |
 | `balconies`, `furnished` | Whether balconies and furniture are made |
-| `occupants` | Pupils or staff, where the program depends on them |
+| `occupants` | Pupils or staff, where the program depends on them; an office gets a desk for each, counted in the result (`desks`; the answer says when they are fewer), and meeting rooms in proportion. Open offices of the list without an area are sized for them |
 | `buildings`, `site` | Number of buildings and the plot, which is a limit for the building |
-| `rooms` | Rooms of a building with a room list; one with the name or the kind of a usual room takes its place |
+| `rooms` | Rooms of one house or of a building with a room list; one with the name or the kind of a usual room takes its place. In a house also the bedroom a bathroom or dressing room belongs to (a dressing room without one belongs to the main bedroom) (`of`) and the side of the site a room looks to (`side`) |
 | `only_these_rooms` | `rooms` is the whole list: only an entrance hall, corridors, stairs and toilets are added, and the size follows from the rooms |
 | `rules`, `language`, `seed` | Rule set, language of names, repeatability |
 
@@ -131,10 +132,17 @@ are asked for, a wide dwelling makes two or more.
 
 When the usual plans do not fit the plot, compact ones are tried: point blocks with one or two
 dwellings on a floor, narrow houses with the stair in the middle, and small office blocks with a
-stair at an end or at both (`plot`, `point`, `terrace`). What the brief leaves open is chosen so that
+stair at an end or at both (`plot`, `point`, `terrace`). In a building below 400 m² with
+two storeys the stair is open to the corridor, and a small clinic has its patients wait at the entrance. What the brief leaves open is chosen so that
 the building fits. A side at a border has no distance, no opening and no eaves. The assistant's
-`design_building` refuses what cannot fit and gives the ground that is left and up to three changes
-to the brief, each of them tried.
+`design_building` refuses what cannot fit and gives the ground that is left, the largest building
+found there and up to three changes to the brief, each of them tried and with the size it gives.
+
+A house with a room list, a narrow bungalow and a house on a shallow plot (`villa`) have a hall with
+rows of rooms at both sides or at one, along the street or away from it. The stair is at one end, the
+main room can take the whole other end. The rows are chosen by trying every way of sharing the rooms
+out, by widths, wished sides and the way to the kitchen. A room of the list without a place is a
+finding (`brief.rooms`), never left out in silence.
 
 A dwelling is three strips behind the corridor: wet rooms and entry, a hall, and the rooms at the
 facade. Neighboring dwellings are mirrored so that wet rooms meet.
@@ -161,6 +169,11 @@ store, or, in a dwelling entered by its hall, only from outside; a door with a s
 front of it; and an elevator inside a room of another use. The walk begins at the doors to the
 outside on the lowest storey and at the stairs on the others. Under a flight one can walk where it is
 2 m high or more.
+
+An edit that moves walls, and a piece of furniture that is placed or moved, is measured
+(`agent/edit/ways`): the clear width of the narrowest place one has to pass between the doors,
+openings and stairs of each room that changed. Where it falls below 0.9 m and was wider before, the
+edit tries another variant or refuses, and a piece gets places that work instead.
 
 ### From cells to walls
 
@@ -194,7 +207,8 @@ position of the core.
 The emitter turns a plan into steps in this order: project data, storeys, grids, walls, openings,
 floors, stairs, elevators, shafts, roof, rooms, railings, then dimensions, tags, sections, elevations,
 a 3D view, schedules and sheets. Furniture and sanitary objects from the family library stand clear
-of doors and openings. Of more than two buildings the first two, one of each variant, are drawn. A step names the result of an earlier one by a reference, which the
+of doors and openings. A room whose name says more than its use (reception, breakfast, staff,
+server, treatment or x-ray room, sauna, home cinema) is furnished by its name. Of more than two buildings the first two, one of each variant, are drawn. A step names the result of an earlier one by a reference, which the
 runner replaces before the call. Element types are found by their properties, not by name, because
 names are localized.
 
@@ -231,7 +245,20 @@ Edits of a standing building have tools of their own (`agent/edit`): they read a
 walls, openings and neighbors (`storey_plan`), compute the new geometry and run ordinary commands on
 the private copy. An edit that fails half way or adds an error to the document check is taken back.
 A garage, terrace or pool is ordinary elements held together by a selection set named "Outbuilding: …"
-(`outside`); edits of the building, its roof and its storeys leave those elements out.
+(`outside`); edits of the building, its roof and its storeys leave those elements out, and so does a
+roof that covers nothing of the house, such as that of a porch.
+Height marks and dimensions of sections and elevations that stand on free points move with the level
+below them, and the note on the plan of the roof is written again with a new roof.
+Devices follow at the end of every edit (`agent/edit/devices`): one whose wall is gone or got a door
+goes to the nearest free wall of its room with its circuit, and its pipes get a way there along the
+walls; a room that is new or lost its light gets one with a switch, on the circuit beside.
+Paving with sides along the axes is read as rectangles (`complete/site`): where something is built its
+place, its drive and the parking spaces it takes are cut out and the rest is laid again as one outline.
+Dimensions of a slab beside the house stand on free points, and follow the corners of that slab.
+Edits that change the outline or the storeys, the design of a building and the overview carry a block
+`facts` with sizes, areas, counts, rooms and window sides read from the working copy; the instructions
+allow no other source for such figures. A run that ends at its budget gets its answer from the steps
+it took, without another call to the model (`agent/closing`).
 Tags and dimensions that lost what they show through a change of the run go with it. A proposal that is
 still open can be given to the next request: its commands run again first, with the same new
 identifiers, so the next proposal holds both and stays one undo step.
@@ -294,11 +321,19 @@ is sent.
 - A block of two dwellings on each floor has no room for a fire lobby: asked for, it gets a protected
   stair only, and a finding says so. The fire rating of a door is in the name of its type; walls carry
   no rating. Stretcher-size elevators are not planned.
-- The structure is a preliminary scheme read from the walls (grid lines at sensible spans, columns out
-  of openings, sizes by rule of thumb, `structure.*` rule values); it is not calculated. A span stays within 7.5 m where people live and 9 m elsewhere by columns
-  added along the grid lines (each wing of a building has its own lines; outer columns stand in the
-  facade, or just behind a mostly glazed one, and some are free in a room where no wall can take them), and above 10 storeys the inner
-  walls around stairs and elevators become concrete shear walls.
+- The structure is a preliminary scheme read from the walls, sized by rule of thumb (`structure.*`
+  rule values); it is not calculated. Rows of columns run along each wing on its facades and corridor
+  walls, lines cross it 4 to 9 m apart where most rows have a cross wall or a pier between two windows
+  to hide a column in. The rows and lines are the axes of the building: numbers across, letters along,
+  every column on two of them. They replace the axes the building was drawn with as long as no column
+  stands. A column stands in its row's wall on every storey it goes through, never before a door or
+  window or in a shaft or stair; shops, lobbies and halls of the ground storey may show columns.
+  Marks count per storey: C101 and B101, in Turkish S101 and KR101.
+- Bays stay within 8 m where people live and 9 m elsewhere; the last bay of an axis, at an end or a
+  corner, may reach 10 m with a beam of a twelfth of its span. A span that stays longer is a finding.
+  So that columns find a pier on all storeys, the openings of the facades line up with those of the
+  usual storey. Above 10 storeys the inner walls around stairs and elevators become concrete shear
+  walls.
 - Services are a preliminary layout read from the rooms and sanitary objects (risers, radiators or
   supply and exhaust air, devices, panels, circuits); nothing is sized, waste has no fall, what cannot be
   reached is a finding. Runs stay inside the outline of their storey and out of lift shafts and
@@ -320,5 +355,8 @@ is sent.
 - The set follows the building. After an edit through the tools that changes footprints, storeys,
   openings or the roof, the drawings part runs again. It then lays out only the sheets that no longer
   fit (positions, scale, paper, a further sheet; schedules over columns and sheets), removes empty
-  ones, numbers the plans by storey and moves tags off dimensions. A sheet with no free place for a
+  ones, numbers the plans by storey and moves tags off dimensions. Storeys share a services plan only
+  when their walls, openings and rooms are alike. A copied storey gets circuits for its devices. What is
+  built beside a house is on the plan of its own storey, and the outer dimension chains, grid heads and
+  marks of that side stand past it. A sheet with no free place for a
   drawing on any paper is left as it is.

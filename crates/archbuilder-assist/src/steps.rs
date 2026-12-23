@@ -1,5 +1,6 @@
 //! The command list a plan becomes, and the references between its commands.
 
+use arc_base::ObjectId;
 use serde::Serialize;
 use serde_json::{Value, json};
 
@@ -16,6 +17,9 @@ pub struct Step {
     pub bind: Vec<(String, String)>,
     /// A missing command or a refusal is recorded and skipped.
     pub optional: bool,
+    /// The objects the command works on, where it takes them from the selection.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub selection: Vec<ObjectId>,
     /// The command makes the starting content of an empty document and is no undo step.
     pub initial: bool,
 }
@@ -29,6 +33,7 @@ impl Step {
             params,
             bind: Vec::new(),
             optional: false,
+            selection: Vec::new(),
             initial: false,
         }
     }
@@ -37,6 +42,13 @@ impl Step {
     #[must_use]
     pub fn bind(mut self, name: impl Into<String>, field: &str) -> Self {
         self.bind.push((name.into(), format!("/{field}")));
+        self
+    }
+
+    /// The same step on selected objects.
+    #[must_use]
+    pub fn on(mut self, selection: Vec<ObjectId>) -> Self {
+        self.selection = selection;
         self
     }
 

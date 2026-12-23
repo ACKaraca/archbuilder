@@ -62,7 +62,7 @@ pub fn block(brief: &FullBrief, rules: &Rules, rng: &mut Rng) -> Result<Building
         (least, least + MORE_ON_A_FLOOR)
     };
     let mut refused = too_large(brief);
-    let mut best: Option<((bool, u32, bool, u32), BuildingPlan)> = None;
+    let mut best: Option<((bool, bool, u32, u32), BuildingPlan)> = None;
     for on_floor in least..=most {
         let more = FullBrief {
             units: on_floor * brief.storeys,
@@ -75,7 +75,11 @@ pub fn block(brief: &FullBrief, rules: &Rules, rng: &mut Rng) -> Result<Building
                 break;
             }
         };
-        let shops = shops::on_the_ground(brief, &mut plan, None);
+        let shops = {
+            // A plan is drawn with its street to the south.
+            let street = brief.street_asked.then_some(Side::South);
+            shops::on_the_ground(brief, &mut plan, street)
+        };
         let (upper, ground) = shops::dwellings(&plan);
         let keep = if brief.units_asked {
             brief.units.saturating_sub(upper).min(ground)
@@ -87,23 +91,25 @@ pub fn block(brief: &FullBrief, rules: &Rules, rng: &mut Rng) -> Result<Building
         shops::store(brief, &mut plan, keep);
         let made = upper + keep;
         let key = if brief.units_asked {
-            let off = made.abs_diff(brief.units);
+            // Rather more dwellings than fewer, where the plot has the room.
+            let room = wings::room_on_site(brief, rules, plan.storeys.len());
+            let fits = wings::fits(&plan, room);
             (
-                made > brief.units + 1,
-                off,
-                made < brief.units,
+                !fits,
+                fits && made < brief.units,
+                made.abs_diff(brief.units),
                 ground - keep,
             )
         } else {
             let shops = u32::try_from(shops).unwrap_or(0);
             (
                 false,
-                brief.shop_count.saturating_sub(shops),
                 false,
+                brief.shop_count.saturating_sub(shops),
                 on_floor,
             )
         };
-        let done = key.1 == 0 && !key.0;
+        let done = key.2 == 0 && !key.0;
         if best.as_ref().is_none_or(|(k, _)| key < *k) {
             best = Some((key, plan));
         }
@@ -116,7 +122,7 @@ pub fn block(brief: &FullBrief, rules: &Rules, rng: &mut Rng) -> Result<Building
 
 /// Lays out a block of dwellings only.
 fn dwellings(brief: &FullBrief, rules: &Rules, rng: &mut Rng) -> Result<BuildingPlan> {
-    wings::choose(brief, rules, rng, |shape, limit, rng| {
+    wings::choose(brief, rules, rng, |shape, limit, _, rng| {
         formed(brief, rules, shape, limit, rng)
     })
 }

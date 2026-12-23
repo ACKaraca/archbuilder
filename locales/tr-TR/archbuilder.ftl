@@ -1420,6 +1420,8 @@ ab-assist-stopped-by-you = Durduruldu. Hiçbir şey değiştirilmedi.
 ab-assist-applied = { $count } değişiklik tek adım olarak uygulandı. Geri al hepsini geri alır.
 ab-assist-discarded = Öneriden vazgeçildi.
 ab-assist-undone = Uygulanan { $count } değişiklik geri alındı. Yinele onları geri getirir.
+ab-assist-given-back = O öneri için geri alınan { $count } uygulanmış değişiklik yeniden modelde.
+ab-assist-not-given-back = Model bu arada değiştirildi; bu yüzden o öneri için geri alınanlar geri getirilmedi.
 ab-assist-log-failed = Yardım günlüğü yazılamadı.
 ab-assist-proposal = Öneri
 ab-assist-understood = Anlaşılan: { $words }
@@ -1435,6 +1437,7 @@ ab-assist-count-rooms = toplam { $count } mahal
 ab-assist-count-classrooms = { $count } derslik
 ab-assist-count-guest-rooms = { $count } yatak odası
 ab-assist-count-consulting-rooms = { $count } muayene odası
+ab-assist-count-desks = { $count } çalışma masası
 ab-assist-count-offices = { $count } ofis
 ab-assist-remark-storeys = Bina { $limit } değil { $value } katlı: odalar sığmadı.
 ab-assist-remark-units = Bir binada { $limit } değil { $value } konut var: katlardaki konut sayısı eşittir ve her konut merdivene yeterince yakındır.
@@ -1442,7 +1445,11 @@ ab-assist-remark-shops = { $value ->
     [0] Binada dükkan yok: dükkanlar yalnızca apartmanların zemin katında, sokak tarafında yapılır.
    *[other] Binada { $limit } değil { $value } dükkan var: sokak tarafında daha fazlasına yer yok.
 }
+ab-assist-remark-shops-street = { $room } yol cephesinde değil: o cephede ona yer kalmadı.
+ab-assist-remark-entrance-street = Ana giriş ({ $room }) sokağa bakmıyor: bu plan biçiminde başka bir cephede.
 ab-assist-remark-main-rooms = Ana mahal sayısı { $limit } değil { $value }.
+ab-assist-remark-desks = { $limit } kişi için { $value } çalışma masası var.
+ab-assist-remark-rooms = Listedeki şu mahal yerleştirilemedi: { $room }.
 ab-assist-remark-gross-area = Alan { $limit } m² değil { $value } m².
 ab-assist-remark-proportion = { $room } dar: uzunluğu genişliğinin { $value } katı.
 ab-assist-remark-fire-lobby = Merdivenin önündeki yangın güvenlik holü { $limit } m² değil { $value } m²: daha fazlasına yer yok.

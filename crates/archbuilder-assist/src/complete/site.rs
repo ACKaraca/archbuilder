@@ -17,6 +17,7 @@ use archbuilder_model::{floor::Floor, room, spatial, topo, types};
 use serde_json::{Value, json};
 
 use super::{Completion, Scene, read};
+use crate::geom::meters;
 use crate::outside;
 use crate::plan::{Finding, Severity, Use};
 use crate::rules::Rules;
@@ -26,7 +27,7 @@ use crate::steps::{Step, reference};
 const BAY: f64 = 2.5;
 const BAY_ACCESSIBLE: f64 = 3.6;
 pub(super) const BAY_DEPTH: f64 = 5.0;
-pub(super) const AISLE: f64 = 6.0;
+pub(crate) const AISLE: f64 = 6.0;
 const DRIVE: f64 = 5.5;
 /// Two rows of bays and the aisle between them.
 const MODULE: f64 = 2.0 * BAY_DEPTH + AISLE;
@@ -115,6 +116,33 @@ impl Rect {
         self.y1 - self.y0
     }
 
+    /// What is left of it without `cut`.
+    pub(crate) fn without(self, cut: Self) -> Vec<Self> {
+        if !self.overlaps(cut) {
+            return vec![self];
+        }
+        let (y0, y1) = (self.y0.max(cut.y0), self.y1.min(cut.y1));
+        [
+            Self { y1: y0, ..self },
+            Self { y0: y1, ..self },
+            Self {
+                y0,
+                y1,
+                x1: cut.x0,
+                ..self
+            },
+            Self {
+                y0,
+                y1,
+                x0: cut.x1,
+                ..self
+            },
+        ]
+        .into_iter()
+        .filter(|r| r.width() > 1e-6 && r.depth() > 1e-6)
+        .collect()
+    }
+
     pub(crate) fn corners(self) -> [[f64; 2]; 4] {
         [
             [self.x0, self.y0],
@@ -126,7 +154,7 @@ impl Rect {
 }
 
 /// A closed outline and the holes in it.
-type Outline = (Vec<[f64; 2]>, Vec<Vec<[f64; 2]>>);
+pub(crate) type Outline = (Vec<[f64; 2]>, Vec<Vec<[f64; 2]>>);
 
 /// Coordinates in order, each once.
 fn lines(all: impl Iterator<Item = f64>) -> Vec<f64> {
@@ -137,7 +165,7 @@ fn lines(all: impl Iterator<Item = f64>) -> Vec<f64> {
 }
 
 /// The outlines of what `rects` cover together: one per connected part.
-fn united(rects: &[Rect]) -> Vec<Outline> {
+pub(crate) fn united(rects: &[Rect]) -> Vec<Outline> {
     let xs = lines(rects.iter().flat_map(|r| [r.x0, r.x1]));
     let ys = lines(rects.iter().flat_map(|r| [r.y0, r.y1]));
     let covered = |i: usize, j: usize| {
@@ -216,7 +244,7 @@ fn united(rects: &[Rect]) -> Vec<Outline> {
 }
 
 /// Rectangles that cover what the loops enclose, the holes left out.
-fn pieces(loops: &[Vec<[f64; 2]>]) -> Vec<Rect> {
+pub(crate) fn pieces(loops: &[Vec<[f64; 2]>]) -> Vec<Rect> {
     let xs = lines(loops.iter().flatten().map(|p| p[0]));
     let ys = lines(loops.iter().flatten().map(|p| p[1]));
     let inside = |[x, y]: [f64; 2]| {
@@ -248,7 +276,7 @@ fn pieces(loops: &[Vec<[f64; 2]>]) -> Vec<Rect> {
     out
 }
 
-pub(super) fn bay_width(accessible: bool) -> f64 {
+pub(crate) fn bay_width(accessible: bool) -> f64 {
     if accessible { BAY_ACCESSIBLE } else { BAY }
 }
 
@@ -353,7 +381,7 @@ pub(crate) fn outward(walls: &[(ObjectId, Wall)], id: ObjectId, wall: &Wall) -> 
 }
 
 /// A door in an outer wall of the lowest storey: its middle on the outer face and the way out.
-pub(super) struct Entrance {
+pub(crate) struct Entrance {
     pub at: [f64; 2],
     pub out: [f64; 2],
     /// Whether it leads into a shop, which looks to the street.
@@ -367,7 +395,7 @@ const LOBBIES: [&str; 8] = [
     "hall", "lobby", "entrance", "hol", "giriş", "lobi", "corridor", "koridor",
 ];
 
-pub(super) fn entrances(snapshot: &Snapshot, building: ObjectId) -> Vec<Entrance> {
+pub(crate) fn entrances(snapshot: &Snapshot, building: ObjectId) -> Vec<Entrance> {
     let storeys = spatial::storeys(snapshot, building);
     let Some(ground) = storeys.first() else {
         return Vec::new();
@@ -438,10 +466,40 @@ pub(crate) fn toward_street(snapshot: &Snapshot, rules: &Rules) -> [f64; 2] {
     let built = all.iter().filter_map(|&b| footprint(snapshot, b));
     let frame = street(&doors_of(snapshot, &all));
     let frame = match (drawn_plot(snapshot), built.reduce(Rect::union)) {
-        (Some(plot), Some(built)) => away_from_near(plot, built, frame, rules),
+        (Some(plot), Some(built)) => {
+            paved_to(snapshot, plot).unwrap_or_else(|| away_from_near(plot, built, frame, rules))
+        }
         _ => frame,
     };
     frame.world([0.0, -1.0])
+}
+
+/// The side of the plot that the most paving reaches: its ways lead to the street.
+fn paved_to(snapshot: &Snapshot, plot: Rect) -> Option<Frame> {
+    let mut reach = [0.0; 4];
+    // The drive of a garage at the edge of the plot runs along it.
+    let beside = outside::parts(snapshot);
+    let floors = spatial::objects(snapshot, types::FLOOR);
+    for floor in floors.iter().filter(|f| !beside.contains(&f.id)) {
+        let paving = is_paving(snapshot, floor).then(|| Floor::from_values(&floor.values));
+        let outline = paving.flatten().and_then(|f| f.boundary_in(snapshot));
+        let outline = outline.and_then(|b| b.loops.into_iter().next());
+        let Some(r) = outline.and_then(Rect::of) else {
+            continue;
+        };
+        for (sum, (gap, long)) in reach.iter_mut().zip([
+            (r.y0 - plot.y0, r.width()),
+            (plot.x1 - r.x1, r.depth()),
+            (plot.y1 - r.y1, r.width()),
+            (r.x0 - plot.x0, r.depth()),
+        ]) {
+            if gap < 0.05 {
+                *sum += long;
+            }
+        }
+    }
+    let (at, most) = (0..).zip(reach).max_by(|a, b| a.1.total_cmp(&b.1))?;
+    (most > 0.5).then_some(Frame(at))
 }
 
 /// The plot that is drawn already.
@@ -537,6 +595,26 @@ pub(crate) fn family_key(snapshot: &Snapshot, component: &Component) -> Option<&
 /// The name of the paving's floor type.
 pub(crate) fn paving_name(turkish: bool) -> &'static str {
     if turkish { "Kaplama" } else { "Paving" }
+}
+
+/// What of a ground storey belongs to the site rather than the house: paving, and what stands
+/// outside the walls, such as trees and cars.
+pub(crate) fn yard(snapshot: &Snapshot, storey: ObjectId) -> BTreeSet<ObjectId> {
+    let Some(print) = around(&walls_of(snapshot, storey)) else {
+        return BTreeSet::new();
+    };
+    let paving = spatial::children(snapshot, types::FLOOR, storey)
+        .iter()
+        .filter(|f| is_paving(snapshot, f))
+        .map(|f| f.id)
+        .collect::<Vec<_>>();
+    spatial::children(snapshot, types::COMPONENT, storey)
+        .iter()
+        .filter_map(|o| Component::of(o))
+        .filter(|c| !print.contains(c.origin))
+        .map(|c| c.id)
+        .chain(paving)
+        .collect()
 }
 
 /// Whether `floor` is of a paving type.
@@ -766,6 +844,16 @@ fn away_from_near(plot: Rect, built: Rect, frame: Frame, rules: &Rules) -> Frame
     other.map_or(frame, |(f, _)| *f)
 }
 
+/// The plot alone, when none is drawn, without anything on it.
+///
+/// # Errors
+/// The errors of reading the document.
+pub fn plot_line(scene: &Scene<'_>) -> Result<Vec<Step>> {
+    let mut steps = complete(scene)?.steps;
+    steps.retain(|s| s.command == "archbuilder.property_line.create");
+    Ok(steps)
+}
+
 /// The commands of this part.
 ///
 /// # Errors
@@ -797,10 +885,15 @@ pub fn complete(scene: &Scene<'_>) -> Result<Completion> {
     let doors = doors_of(snapshot, &all);
     let property = spatial::objects(snapshot, types::PROPERTY_LINE);
     let drawn = drawn_plot(snapshot);
-    let frame = street(&doors);
-    let frame = drawn.map_or(frame, |plot| {
-        away_from_near(plot, union, frame, scene.rules)
-    });
+    let frame = if let Some(side) = scene.street {
+        let [x, y] = side.unit();
+        Frame::facing([meters(x * 1000), meters(y * 1000)])
+    } else {
+        let frame = street(&doors);
+        drawn.map_or(frame, |plot| {
+            away_from_near(plot, union, frame, scene.rules)
+        })
+    };
     let needed = parking_needed(scene, &all);
     let local = frame.local_rect(union);
     let houses: Vec<Rect> = prints.iter().map(|p| frame.local_rect(p.1)).collect();
@@ -991,7 +1084,8 @@ pub fn complete(scene: &Scene<'_>) -> Result<Completion> {
         }
     }
     layout.taken.extend(paths.iter().copied());
-    let lacking = needed.saturating_sub(bays_there.len());
+    let there = bays_there.len() + outside::car_places(snapshot);
+    let lacking = needed.saturating_sub(there);
     let accessible = if bays_there.is_empty() && lacking >= 5 {
         1 + (lacking - 1) / 25
     } else {
@@ -1007,7 +1101,7 @@ pub fn complete(scene: &Scene<'_>) -> Result<Completion> {
     if layout.bays.len() < lacking {
         finding(
             "site.parking_spaces",
-            count(bays_there.len() + layout.bays.len()),
+            count(there + layout.bays.len()),
             count(needed),
         );
     }

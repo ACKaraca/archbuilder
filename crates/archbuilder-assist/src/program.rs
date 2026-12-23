@@ -31,6 +31,14 @@ const LARGE: f64 = 60.0;
 
 /// The least depth of a row of rooms in a small building.
 const ROW: Mm = 4500;
+/// The gross area, m², below which a building is small.
+const SMALL: f64 = 400.0;
+/// The area of an open office for one desk, m².
+const DESK: f64 = 5.0;
+/// The area of a room for servers, m².
+const SERVERS: f64 = 11.0;
+/// The least width of a room.
+const LEAST: Mm = 2400;
 /// The length from which a hall gets a second door in a building with wings.
 const LONG_HALL: Mm = 12_000;
 
@@ -409,6 +417,8 @@ const OFFICE: Program = Program {
     ],
 };
 
+const PROGRAMS: [&Program; 6] = [&SCHOOL, &CLINIC, &PUBLIC, &HOTEL, &DORMITORY, &OFFICE];
+
 /// The room list of a building type.
 fn program(kind: BuildingType) -> &'static Program {
     match kind {
@@ -513,11 +523,10 @@ fn toilets(brief: &FullBrief, compact: bool) -> Vec<Bay> {
     let t = |en, tr| brief.text(en, tr);
     if is_small(brief) {
         let asked = wishes(brief).into_iter().filter(|w| w.use_ == Use::Wc);
-        let asked: Vec<Bay> = asked
+        let mut asked: Vec<Bay> = asked
             .flat_map(|w| {
                 // A row is so deep that a toilet is no wider than its door and basin need.
-                let name = w.name.to_lowercase();
-                let wide = ["accessible", "engelli"].iter().any(|a| name.contains(a));
+                let wide = crate::furniture::is_accessible(&w.name);
                 let width = match w.area {
                     a if a > 12.0 => 2600,
                     _ if wide => 2000,
@@ -528,6 +537,10 @@ fn toilets(brief: &FullBrief, compact: bool) -> Vec<Bay> {
             .take(6)
             .collect();
         if !asked.is_empty() {
+            let all = |b: &Bay| crate::furniture::is_accessible(&b.name);
+            if !brief.only_these_rooms && asked.iter().all(all) {
+                asked.push(Bay::fixed(Use::Wc, "WC", 1500));
+            }
             return asked;
         }
         return vec![
@@ -535,7 +548,9 @@ fn toilets(brief: &FullBrief, compact: bool) -> Vec<Bay> {
             Bay::fixed(Use::Wc, t("Accessible WC", "Engelli WC"), 2000),
         ];
     }
-    let width = if compact { 1800 } else { 2600 };
+    // One cabin and basin each serve up to thirty people on a storey.
+    let few = is_staffed(brief) && brief.occupants <= 30 * brief.storeys.max(1);
+    let width = if compact || few { 1800 } else { 2600 };
     let mut bays = vec![
         Bay::fixed(Use::Wc, t("WC women", "WC kadın"), width),
         Bay::fixed(Use::Wc, t("WC men", "WC erkek"), width),
@@ -602,11 +617,12 @@ impl Compact {
         storeys: usize,
         stairs: &[usize],
     ) -> Option<BuildingPlan> {
-        let form = (Shape::Bar, None, false);
+        let form = (Shape::Bar, None, false, self.turned);
         (8..=20).rev().step_by(2).find_map(|share| {
             let mut rng = Rng::new(brief.seed);
             let rooms = FullBrief {
                 gross_area: brief.gross_area * f64::from(share) / 20.0,
+                area_asked: brief.area_asked || brief.gross_area < SMALL,
                 ..brief.clone()
             };
             arrange(&rooms, rules, storeys, stairs, form, Some(self), &mut rng)
@@ -629,6 +645,10 @@ struct Frame {
     corridor: Mm,
     /// The size, when it is given.
     compact: Option<Compact>,
+    /// Whether the corridor runs away from the street, with the entrance hall at its end.
+    turned: bool,
+    /// Whether the only stair is at the end of the building.
+    at_end: bool,
 }
 
 /// Where everything stands on a storey: the parts of the rows that are free for rooms, and the
@@ -657,13 +677,57 @@ impl Frame {
     fn bay(&self, use_: Use, name: &str, area: f64) -> Bay {
         // The clear depth of a row, and the walls beside a room.
         let clear = self.band - EXTERIOR - PARTY / 2;
-        let least = if use_ == Use::GuestRoom { 3700 } else { 2400 };
+        let least = if use_ == Use::GuestRoom { 3700 } else { LEAST };
         let want = round_up(mm(area) * 1000 / clear + 150, 100).max(least);
-        Bay::new(use_, name, want, (want * 9 / 10).max(least), want * 14 / 10)
+        // Three rooms side by side are the least a small building can do with.
+        let narrow = if self.at_end { 75 } else { 90 };
+        let min = (want * narrow / 100).max(least);
+        let most = if self.at_end { 12 } else { 14 };
+        Bay::new(use_, name, want, min, want * most / 10)
     }
 
     fn depth(&self) -> Mm {
         self.front + self.corridor + self.band
+    }
+
+    /// What the row with the stairs of a compact building has left over is of use too.
+    fn settle(&mut self, brief: &FullBrief, stairs: usize) {
+        match (self.compact, stairs) {
+            (Some(compact), 1) => self.put_at_end(brief, compact.length),
+            (Some(compact), 2) => {
+                let rest = compact.length - self.fixed(2);
+                if (1..LEAST).contains(&rest) {
+                    self.fill_rest(brief, rest);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// Beside the stair and the toilets of a small building there is no place for a room at both
+    /// sides: they go to an end, and what is left there is a store.
+    fn put_at_end(&mut self, brief: &FullBrief, length: Mm) {
+        let rest = length - self.fixed(1) - 450;
+        let Some(core) = &mut self.core else { return };
+        if !(0..2 * LEAST).contains(&rest) || !is_small(brief) {
+            return;
+        }
+        // The outer wall is thicker.
+        core.stair.cell_width += 450;
+        self.at_end = true;
+        if rest < LEAST {
+            self.fill_rest(brief, rest);
+        }
+    }
+
+    /// What is too narrow for a room is a store, or makes the last toilet wider.
+    fn fill_rest(&mut self, brief: &FullBrief, rest: Mm) {
+        if let (0..1400, Some(last)) = (rest, self.toilets.last_mut()) {
+            *last = Bay::fixed(last.use_, &last.name, last.want + rest);
+        } else {
+            let name = brief.text("Cleaning room", "Temizlik odası");
+            self.toilets.push(Bay::fixed(Use::Storage, name, rest));
+        }
     }
 
     /// The core, the toilets and the other stairs in a row.
@@ -685,7 +749,7 @@ impl Frame {
             facade: if north { Side::North } else { Side::South },
         };
         let stair = self.core.map_or(0, |c| c.stair.cell_width);
-        let core = if stairs == 1 {
+        let core = if stairs == 1 && !self.at_end {
             (length - self.fixed(1)) / 2 / 300 * 300
         } else {
             0
@@ -713,7 +777,8 @@ impl Frame {
                 .into_iter()
                 .skip(
                     self.compact
-                        .map_or(0, |c| c.borders.max(usize::from(c.turned))),
+                        .map_or(0, |c| c.borders)
+                        .max(usize::from(self.turned)),
                 )
                 .map(|side| (0, side))
                 .collect(),
@@ -841,16 +906,17 @@ fn grid(length: Mm, walls: &[Mm]) -> Vec<Mm> {
 /// `ab.assist.program_too_large` when the rooms do not fit in a building of a size people can
 /// leave in time, also with more storeys.
 pub fn building(brief: &FullBrief, rules: &Rules, rng: &mut Rng) -> Result<BuildingPlan> {
-    wings::choose(brief, rules, rng, |shape, limit, rng| {
-        formed(brief, rules, shape, limit, rng)
+    wings::choose(brief, rules, rng, |shape, limit, turned, rng| {
+        formed(brief, rules, (shape, turned), limit, rng)
     })
 }
 
-/// A building of one form that keeps to a width and depth.
+/// A building of one form that keeps to a width and depth; `turned` when its west side will be the
+/// one at the street.
 fn formed(
     brief: &FullBrief,
     rules: &Rules,
-    shape: Shape,
+    (shape, turned): (Shape, bool),
     limit: Option<[Mm; 2]>,
     rng: &mut Rng,
 ) -> Result<BuildingPlan> {
@@ -871,7 +937,7 @@ fn formed(
         for (places, square) in tries {
             let stairs = places.len();
             let mut order = Rng::new(shuffle);
-            let form = (shape, limit, square);
+            let form = (shape, limit, square, turned);
             let plan = arrange(brief, rules, storeys, &places, form, None, &mut order);
             let Some(plan) = plan.filter(|p| wings::fits(p, limit)) else {
                 continue;
@@ -881,8 +947,10 @@ fn formed(
                 || (longest_way(&plan) <= rules.mm(two_way)
                     && dead_end(&plan) <= rules.mm("egress.dead_end"));
             if near && (stairs != 1 || one_stair_will_do(brief, rules, &plan)) {
+                // An entrance hall at the west end stays there.
+                let at_end = turned && shape == Shape::Bar;
                 return Ok(if rng.flip() {
-                    plan.mirrored(true)
+                    plan.mirrored(!at_end)
                 } else {
                     plan
                 });
@@ -900,16 +968,14 @@ fn one_stair_will_do(brief: &FullBrief, rules: &Rules, plan: &BuildingPlan) -> b
     people <= rules.num("exit.persons_one") && longest_way(plan) <= rules.mm(single)
 }
 
-fn arrange(
+/// The stair and the elevators of a building with so many storeys and stairs.
+fn core_of(
     brief: &FullBrief,
     rules: &Rules,
-    storeys: usize,
-    places: &[usize],
-    (shape, limit, square): (Shape, Option<[Mm; 2]>, bool),
-    compact: Option<Compact>,
-    rng: &mut Rng,
-) -> Option<BuildingPlan> {
-    let program = program(brief.building_type);
+    program: &Program,
+    (storeys, stairs): (usize, usize),
+    compact: bool,
+) -> Option<Core> {
     let count = f64::from(u32::try_from(storeys).unwrap_or(1));
     let elevators = i64::from(
         count >= rules.num("elevator.min_storeys")
@@ -917,11 +983,37 @@ fn arrange(
             || storeys > 1,
     ) + i64::from(count >= 6.0 && brief.gross_area > 5000.0);
     let stair = program.stair.max(rules.mm("stair.min_width.public"));
-    let mut core = (storeys > 1).then(|| Core::new(brief, rules, stair, stair, elevators));
-    if let (Some(core), Some(_), [_, _, ..]) = (&mut core, compact, places) {
+    // Between the two storeys of a small building the corridor is the landing of the stair.
+    let open = compact && storeys == 2 && is_small(brief) && !brief.protected_stairs;
+    let landing = if open { 0 } else { stair };
+    let mut core = (storeys > 1).then(|| Core {
+        open,
+        ..Core::new(brief, rules, stair, landing, elevators)
+    });
+    if let (Some(core), true, 2..) = (&mut core, compact, stairs) {
         // The stairs at the ends stand clear of the outer walls, which are thicker.
         core.stair.cell_width += 450;
     }
+    core
+}
+
+fn arrange(
+    brief: &FullBrief,
+    rules: &Rules,
+    storeys: usize,
+    places: &[usize],
+    (shape, limit, square, turned): (Shape, Option<[Mm; 2]>, bool, bool),
+    compact: Option<Compact>,
+    rng: &mut Rng,
+) -> Option<BuildingPlan> {
+    let program = program(brief.building_type);
+    let core = core_of(
+        brief,
+        rules,
+        program,
+        (storeys, places.len()),
+        compact.is_some(),
+    );
     let shallow = shallow(brief, program, storeys);
     let deep = |c: &Core| (c.lobby + c.stair.cell_depth).max(shallow);
     let core = core.map(|c| c.guarded(brief, rules, storeys, (deep(&c), true)));
@@ -939,9 +1031,11 @@ fn arrange(
     } else {
         [4600, 2600]
     };
-    let frame = Frame {
+    let mut frame = Frame {
         front,
         compact,
+        turned: turned && shape == Shape::Bar,
+        at_end: false,
         toilets: toilets(brief, compact.is_some()),
         instead: [
             Bay::fixed(Use::GuestRoom, brief.text("Guest room", "Oda"), instead[0]),
@@ -956,6 +1050,7 @@ fn arrange(
         band,
         corridor: width + PARTY,
     };
+    frame.settle(brief, places.len());
     let bays = share_out(brief, &frame, storeys);
     // The length the area asks for, and no less than the fullest storey needs.
     let floor = mm(brief.gross_area) * 1000 / Mm::try_from(storeys).unwrap_or(1);
@@ -979,7 +1074,7 @@ fn arrange(
     };
     if let Some(compact) = compact {
         let one = Mm::try_from(places.len()).unwrap_or(0);
-        return (compact.length > frame.fixed(one))
+        return (compact.length >= frame.fixed(one))
             .then(|| filled(frame.bar(compact.length, one)))
             .flatten();
     }
@@ -1108,7 +1203,10 @@ fn wishes(brief: &FullBrief) -> Vec<Entry> {
             None => l.use_ == wish.use_,
         };
         let line = lines.iter().find(same);
-        let usual = line.map_or(brief.text("Room", "Mahal"), |l| {
+        // A room that is usual elsewhere has its name from there.
+        let mut elsewhere = PROGRAMS.iter().flat_map(|p| p.lines);
+        let named = line.or_else(|| elsewhere.find(|l| l.use_ == wish.use_));
+        let usual = named.map_or(brief.text("Room", "Mahal"), |l| {
             brief.text(l.name.0, l.name.1)
         });
         Entry {
@@ -1120,12 +1218,53 @@ fn wishes(brief: &FullBrief) -> Vec<Entry> {
             },
             count: usize::try_from(wish.count.unwrap_or(1)).unwrap_or(1),
             area: wish.area.unwrap_or_else(|| {
+                if wish.name.as_deref().is_some_and(has_servers) {
+                    return SERVERS;
+                }
                 let like = lines.iter().find(|l| l.use_ == wish.use_);
                 line.or(like).map_or(20.0, |l| l.area)
             }),
         }
     };
     brief.rooms.iter().map(entry).collect()
+}
+
+/// The rooms of a brief for `people`: open offices without an area have a desk for everybody who
+/// works there, in as many rooms of the usual size as that takes when no number is given.
+#[must_use]
+pub fn with_desks(kind: BuildingType, rooms: &[RoomWish], people: u32) -> Vec<RoomWish> {
+    let open = |w: &RoomWish| w.use_ == Use::OpenOffice && w.area.is_none();
+    let given = desks_in(rooms.iter().filter(|w| !open(w)));
+    let count = rooms.iter().filter(|w| open(w));
+    let count: u32 = count.map(|w| w.count.unwrap_or(1)).sum();
+    let all = f64::from(people) - given;
+    let mut rooms = rooms.to_vec();
+    if kind != BuildingType::Office || count == 0 || all <= 0.0 {
+        return rooms;
+    }
+    // A little more than they need, as a room of a list has no other to make up for it.
+    let one = all * 1.3 * DESK / f64::from(count);
+    let usual = OFFICE.lines.iter().find(|l| l.use_ == Use::OpenOffice);
+    let usual = usual.map_or(one, |l| l.area);
+    for wish in rooms.iter_mut().filter(|w| open(w)) {
+        let parts = match wish.count {
+            None => whole((one / usual).ceil()),
+            Some(_) => 1,
+        };
+        wish.area = Some((one / whole_number(parts)).clamp(12.0, 600.0));
+        if parts > 1 {
+            wish.count = u32::try_from(parts).ok();
+        }
+    }
+    rooms
+}
+
+/// How many desks the open offices of a list with their areas have.
+fn desks_in<'a>(rooms: impl Iterator<Item = &'a RoomWish>) -> f64 {
+    rooms
+        .filter(|w| w.use_ == Use::OpenOffice)
+        .map(|w| w.area.unwrap_or(0.0) * f64::from(w.count.unwrap_or(1)) / DESK)
+        .sum()
 }
 
 fn is_called(line: &Line, name: &str) -> bool {
@@ -1145,6 +1284,58 @@ fn takes_the_place(wish: &Entry, line: &Line) -> bool {
     is_called(line, &wish.name) || kitchen || (once && wish.use_ == line.use_)
 }
 
+/// Whether the rooms of an office follow from the people who work in it.
+fn is_staffed(brief: &FullBrief) -> bool {
+    let rows = !brief.only_these_rooms && brief.main_rooms == 0;
+    brief.building_type == BuildingType::Office && brief.occupants > 0 && rows
+}
+
+/// How many of a usual room an office for `people` has, and the area of one: the work rooms get
+/// what the others leave, which stay in proportion to the people. `None` is as usual.
+fn staffed(line: &Line, people: f64, most: f64) -> Option<(usize, f64)> {
+    // In a compact building the entrance hall has the reception, and one kitchenette is enough.
+    let compact = most < f64::MAX;
+    match line.name.0 {
+        "Reception" if compact => Some((0, line.area)),
+        "Office" if compact && people < 30.0 => Some((0, line.area)),
+        "Office" => Some((whole(people / 12.0), line.area.min(most))),
+        "Meeting room" => {
+            let all = people.clamp(14.0, 400.0);
+            let one = line.area.min(most * 1.3);
+            let count = whole((all / one).ceil());
+            Some((count, (all / whole_number(count)).max(12.0)))
+        }
+        "Archive" => Some((1, (people * 0.3).clamp(9.0, line.area))),
+        _ => None,
+    }
+}
+
+/// Whether a room is for servers, which need no more than a few racks do.
+fn has_servers(name: &str) -> bool {
+    let name = name.to_lowercase();
+    ["server", "sunucu"].iter().any(|w| name.contains(w))
+}
+
+/// The desks of an office with the furniture it gets.
+#[must_use]
+pub fn desks(plan: &Plan) -> u32 {
+    let storeys = plan.buildings.iter().flat_map(|b| &b.storeys);
+    let count = storeys.map(|s| {
+        let pieces = crate::furniture::pieces(s);
+        let desks = pieces.iter().filter(|p| p.family == "desk");
+        desks
+            .filter(|p| {
+                let work = |c: &&crate::plan::Cell| matches!(c.use_, Use::Office | Use::OpenOffice);
+                s.cells
+                    .iter()
+                    .filter(work)
+                    .any(|c| c.rect.contains(p.rect.center()))
+            })
+            .count()
+    });
+    u32::try_from(count.sum::<usize>()).unwrap_or(u32::MAX)
+}
+
 /// The room list of a building with `rooms` m² of rooms: the usual one with the wishes in the
 /// place of what they name, or the wishes alone. Toilets have their own place. No usual room is
 /// larger than `most` m².
@@ -1158,13 +1349,32 @@ fn room_list(brief: &FullBrief, rooms: f64, most: f64, storeys: usize) -> Vec<En
         hall_size(rooms)
     };
     let mut list = Vec::new();
+    let people = is_staffed(brief).then(|| f64::from(brief.occupants));
+    // Those who have no desk in the open offices that are asked for.
+    let without = people.map(|p| p - desks_in(brief.rooms.iter()));
+    let mut work = None;
     // What a small building does without: the special rooms, once they take too much of it.
     let mut fixed = 0.0;
     for l in program(kind).lines {
         let taken = |w: &Entry| takes_the_place(w, l);
+        if l.use_ == Use::OpenOffice && without.is_some_and(|n| n >= 1.0) {
+            work = Some(l);
+            continue;
+        }
         if wishes.iter().any(taken) || (brief.only_these_rooms && l.use_ != Use::Lobby) {
             continue;
         }
+        // A small practice has its patients wait at the entrance, and sends out its samples.
+        let practice = small && most < f64::MAX && kind == BuildingType::Clinic;
+        if practice && l.use_ == Use::Laboratory && matches!(l.count, Count::Fixed(_)) {
+            continue;
+        }
+        let once = people.is_some() && most < f64::MAX && l.use_ == Use::Kitchen;
+        let storey = if once || practice && l.use_ == Use::Waiting {
+            Ground
+        } else {
+            l.storey
+        };
         let main = is_main(kind, l);
         let count = match l.count {
             _ if brief.main_rooms > 0 && main => {
@@ -1182,6 +1392,9 @@ fn room_list(brief: &FullBrief, rooms: f64, most: f64, storeys: usize) -> Vec<En
         };
         let hall = l.area > 40.0 && matches!(l.count, Count::Fixed(_));
         let area = l.area.min(most) * if hall { halls } else { 1.0 };
+        let (count, area) = people
+            .and_then(|people| staffed(l, people, most))
+            .unwrap_or((count, area));
         if small && !main && matches!(l.count, Count::Fixed(_)) {
             if l.use_ != Use::Lobby && fixed + area > 0.4 * rooms {
                 continue;
@@ -1191,12 +1404,33 @@ fn room_list(brief: &FullBrief, rooms: f64, most: f64, storeys: usize) -> Vec<En
         list.push(Entry {
             use_: l.use_,
             name: brief.text(l.name.0, l.name.1).to_owned(),
-            storey: l.storey,
+            storey,
             count,
             area,
         });
     }
     list.extend(wishes.into_iter().filter(|w| w.use_ != Use::Wc));
+    if let (Some(people), Some(l)) = (without, work) {
+        let some = brief.rooms.iter().any(|w| w.use_ == Use::OpenOffice);
+        let times = |e: &Entry| if e.storey == All { storeys } else { 1 } * e.count;
+        let used: f64 = list.iter().map(|e| e.area * whole_number(times(e))).sum();
+        let least = people * DESK;
+        // Beside open offices that are asked for only what is missing, with a little to spare.
+        let (all, count) = if some {
+            let all = (1.3 * least).max(12.0);
+            (all, whole((all / l.area).ceil()))
+        } else {
+            let all = (rooms - used).max(least);
+            (all, whole(all / l.area).max(storeys))
+        };
+        list.push(Entry {
+            use_: l.use_,
+            name: brief.text(l.name.0, l.name.1).to_owned(),
+            storey: l.storey,
+            count,
+            area: all / whole_number(count),
+        });
+    }
     list
 }
 
@@ -1215,7 +1449,7 @@ fn shallow(brief: &FullBrief, program: &Program, storeys: usize) -> Mm {
 
 /// Whether the usual special rooms would take most of the area that was asked for.
 fn is_small(brief: &FullBrief) -> bool {
-    brief.only_these_rooms || (brief.area_asked && brief.gross_area < 400.0)
+    brief.only_these_rooms || (brief.area_asked && brief.gross_area < SMALL)
 }
 
 /// The gross area, m², of a building with these rooms alone.
@@ -1242,7 +1476,11 @@ fn share_out(brief: &FullBrief, frame: &Frame, storeys: usize) -> Vec<Vec<Bay>> 
     let mut loose: Vec<(Bay, bool)> = Vec::new();
     for entry in room_list(brief, rooms, most, storeys) {
         for _ in 0..entry.count {
-            let bay = frame.bay(entry.use_, &entry.name, entry.area);
+            let mut bay = frame.bay(entry.use_, &entry.name, entry.area);
+            if is_staffed(brief) && bay.use_ == Use::OpenOffice {
+                // The work rooms take what the row has for them.
+                bay.min = bay.min.min(3000);
+            }
             match entry.storey {
                 StoreyWish::Ground => lists
                     .first_mut()
@@ -1281,6 +1519,22 @@ fn whole(value: f64) -> usize {
 /// The rooms of a storey with their widths, by the free part of a row they are in.
 type Rows = Vec<Vec<(Bay, Mm)>>;
 
+/// The rooms of a row that take what is left of its length: the work rooms where there are any,
+/// and never the servers.
+fn stretched(row: &[Bay], staffed: bool, length: Mm) -> Vec<Bay> {
+    let work = staffed && row.iter().any(|b| b.use_ == Use::OpenOffice);
+    let keeps =
+        |b: &Bay| has_servers(&b.name) && row.len() > 1 || work && b.use_ != Use::OpenOffice;
+    let stretch = |b: &Bay| {
+        if keeps(b) {
+            b.clone()
+        } else {
+            Bay::new(b.use_, &b.name, b.want, b.min, (b.want * 2).max(length))
+        }
+    };
+    row.iter().map(stretch).collect()
+}
+
 /// Puts the rooms of a storey in its rows and makes them fill the rows; `None` when they do not
 /// fit.
 fn rows(
@@ -1292,6 +1546,7 @@ fn rows(
     turn: bool,
     special: &mut BTreeSet<&'static str>,
 ) -> Option<Rows> {
+    let staffed = is_staffed(brief);
     let mut left: Vec<Mm> = g.free.iter().map(|(_, length)| *length).collect();
     let mut rows: Vec<Vec<Bay>> = vec![Vec::new(); left.len()];
     let mut order: Vec<&Bay> = list.iter().collect();
@@ -1307,9 +1562,13 @@ fn rows(
                 .max_by_key(|i| left.get(*i))?
         };
         rows.get_mut(pick)?.push(bay.clone());
-        *left.get_mut(pick)? -= bay.want;
+        *left.get_mut(pick)? -= if f.at_end || staffed && bay.use_ == Use::OpenOffice {
+            bay.min
+        } else {
+            bay.want
+        };
     }
-    let spare = if is_small(brief) {
+    let spare = if is_small(brief) || staffed {
         &[]
     } else {
         *f.program.spare.get(usize::from(!ground))?
@@ -1318,7 +1577,12 @@ fn rows(
     let more = f.program.lines.iter().find(|l| {
         let there = l.storey != Upper || !ground || g.shape != Shape::Bar;
         let open = brief.main_rooms == 0 && !brief.only_these_rooms;
-        open && there && is_main(brief.building_type, l)
+        let kind = if staffed {
+            l.use_ == Use::OpenOffice
+        } else {
+            is_main(brief.building_type, l)
+        };
+        open && there && kind
     });
     let mut out: Rows = vec![Vec::new(); rows.len()];
     for ((row, &(_, length)), done) in rows.iter_mut().zip(&g.free).zip(&mut out) {
@@ -1339,10 +1603,16 @@ fn rows(
             });
             let next = next.or_else(|| {
                 let l = more?;
-                Some((
-                    l.name.0,
-                    f.bay(l.use_, brief.text(l.name.0, l.name.1), l.area),
-                ))
+                let name = brief.text(l.name.0, l.name.1);
+                let bay = if staffed && open < 4000 {
+                    let name = brief.text("Office", "Ofis");
+                    Bay::new(Use::Office, name, open.clamp(2600, 4000), 2600, 4800)
+                } else if staffed {
+                    Bay::new(l.use_, name, open.clamp(2800, 9000), 2600, 9600)
+                } else {
+                    f.bay(l.use_, name, l.area)
+                };
+                Some((l.name.0, bay))
             });
             // The many rows of a building with wings take the same rooms again.
             let next = next.or_else(|| {
@@ -1354,11 +1624,7 @@ fn rows(
             let fits = |b: &Bay| open > 0 && least(row) + b.min <= length;
             let Some((name, bay)) = next.filter(|(_, b)| fits(b)) else {
                 // No room for one more, or none that is of use: the rooms take what is left.
-                let bays: Vec<Bay> = row
-                    .iter()
-                    .map(|b| Bay::new(b.use_, &b.name, b.want, b.min, (b.want * 2).max(length)))
-                    .collect();
-                break fill(&bays, length)?;
+                break fill(&stretched(row, staffed, length), length)?;
             };
             special.insert(name);
             row.push(bay);
@@ -1372,8 +1638,7 @@ fn rows(
         if let Some(at) = named.iter().position(|(b, _)| b.use_ == Use::Lobby) {
             let lobby = named.remove(at);
             let mut x = 0;
-            let at_end = f.compact.is_some_and(|c| c.turned);
-            let middle = if at_end { 0 } else { (length - lobby.1) / 2 };
+            let middle = if f.turned { 0 } else { (length - lobby.1) / 2 };
             let at = named.iter().take_while(|(_, w)| {
                 x += w;
                 x - w / 2 < middle
@@ -1504,7 +1769,7 @@ fn storey(brief: &FullBrief, f: &Frame, g: &Layout, rows: &Rows, k: usize, s: &m
     if k == 0 {
         wings::court_door(s, g.court);
     }
-    if f.compact.is_some_and(|c| c.turned) {
+    if f.turned {
         // The entrance hall is at the end of the corridor, toward the street.
         let hall = s.cells.iter().position(|c| c.use_ == Use::Lobby);
         let doors = s.doors.iter_mut();

@@ -13,6 +13,7 @@ use archbuilder_model::datum::Grid;
 use archbuilder_model::family::loaded;
 use archbuilder_model::family::loaded::Component;
 use archbuilder_model::floor::Floor;
+use archbuilder_model::insert;
 use archbuilder_model::model_view::{ModelView, ViewKind};
 use archbuilder_model::plan::{DISCIPLINE_VIEW, SITE_VIEW, outside_discipline};
 use archbuilder_model::run::Run;
@@ -21,7 +22,7 @@ use archbuilder_model::stair::Placed;
 use archbuilder_model::view::PlanView;
 use archbuilder_model::wall::Wall;
 use archbuilder_model::{
-    room, room_labels, schedule, spatial, structural, topo, types, view, view_settings,
+    graphics, room, room_labels, schedule, spatial, structural, topo, types, view, view_settings,
 };
 use serde_json::{Value, json};
 
@@ -103,7 +104,8 @@ fn house(snapshot: &Snapshot, index: usize, object: &arc_doc::Object) -> Option<
 }
 
 /// What decides how large the drawings are and what the schedules list: of each building the box
-/// of its walls, its storeys with their heights, its roofs, rooms, doors and windows.
+/// of its walls, its storeys with their heights, its roofs, rooms, doors and windows; and what the
+/// site plan names beside it.
 pub(crate) fn shape(snapshot: &Snapshot) -> Vec<String> {
     let mut out = Vec::new();
     for building in spatial::buildings(snapshot) {
@@ -133,11 +135,13 @@ pub(crate) fn shape(snapshot: &Snapshot) -> Vec<String> {
             ));
         }
     }
+    let named = beside(snapshot).into_iter();
+    out.extend(named.map(|b| format!("{} {:.2?}", b.name, b.rect.middle())));
     out
 }
 
 /// The plan view of a storey that is neither a part of another view nor a site plan.
-fn plan_of(snapshot: &Snapshot, storey: ObjectId) -> Option<ObjectId> {
+pub(super) fn plan_of(snapshot: &Snapshot, storey: ObjectId) -> Option<ObjectId> {
     view::of_storey(snapshot, storey)
         .iter()
         .find(|v| {
@@ -370,7 +374,7 @@ fn lines_past(
 /// Moves the outer chains of a side past what is built beside the house on that side, and the
 /// grid heads and marks past the chains; the chains come back when it has gone.
 fn chains_clear(out: &mut Vec<Step>, snapshot: &Snapshot, house: &House) {
-    let beside = outside::parts(snapshot);
+    let beside = garages(snapshot);
     for &(storey, _) in &house.storeys {
         let Some(view) = plan_of(snapshot, storey) else {
             continue;
@@ -501,10 +505,14 @@ pub(crate) fn clear_tags(snapshot: &Snapshot) -> Vec<Step> {
                 [x - w, y - h, x + w, y + h]
             };
             let clear = |area: &Area| {
+                // Two marks that only touch read as one.
+                let gap = 0.4 * height;
+                let [x0, y0, x1, y1] = *area;
+                let spaced = [x0 - gap, y0 - gap, x1 + gap, y1 + gap];
                 !fixed.iter().any(|a| meets(a, area))
                     && !written
                         .iter()
-                        .any(|(id, a)| *id != tag.id && meets(a, area))
+                        .any(|(id, a)| *id != tag.id && meets(a, &spaced))
             };
             let open = |area: &Area| !soft.iter().any(|a| meets(a, area));
             if clear(&at(now)) && open(&at(now)) {
@@ -612,8 +620,9 @@ fn inside(a: &annotation::Annotation) -> bool {
             .all(|p| format!("{:?}", p.role).starts_with("Face"))
 }
 
-/// What prints over something in the plan view `view`: an inner dimension figure over a room
-/// name, a text, furniture or a stair, and a tag over a text, a room name or a dimension line.
+/// What prints over something on the plan view `view`: a room name over furniture or a stair, an
+/// inner dimension figure over a room name, a text, furniture or a stair, and a tag over a text, a
+/// room name or a dimension line.
 #[must_use]
 pub fn clashes(snapshot: &Snapshot, view: ObjectId) -> Vec<String> {
     let Some(storey) = spatial::get(snapshot, view).and_then(|v| v.header.owner) else {
@@ -627,7 +636,11 @@ pub fn clashes(snapshot: &Snapshot, view: ObjectId) -> Vec<String> {
     let written = texts(snapshot, view);
     let names = names(snapshot, view);
     let solids = solids(snapshot, storey);
-    let mut out = Vec::new();
+    let mut out: Vec<String> = names
+        .iter()
+        .filter(|n| solids.iter().any(|b| meets(n, b)))
+        .map(|n| format!("{n:?}: a room name over furniture or a stair"))
+        .collect();
     let lines = dimension_lines(snapshot, view);
     let tags: BTreeSet<ObjectId> = annotation::of_view(snapshot, view)
         .iter()
@@ -700,7 +713,17 @@ fn inner_dimensions(
         .filter(|r| !stairs.iter().any(|s| r.contains(*s)))
         .collect();
     let existing = plan_of(snapshot, storey);
-    let written = existing.map(|v| texts(snapshot, v)).unwrap_or_default();
+    let mut written = existing.map(|v| texts(snapshot, v)).unwrap_or_default();
+    // Tags move off the dimensions afterwards, and their places at the doors are kept clear below:
+    // where one has been moved to must not count, or a second run finds a place the first did not.
+    let tags: BTreeSet<ObjectId> = existing
+        .map(|v| annotation::of_view(snapshot, v))
+        .unwrap_or_default()
+        .iter()
+        .filter(|e| e.annotation.kind == Kind::Tag)
+        .map(|e| e.id)
+        .collect();
+    written.retain(|(id, _)| !tags.contains(id));
     // A figure that stands takes the room a new one would, or more: what was in the way of a
     // figure in one run is then in its way in the next.
     let figures: BTreeSet<ObjectId> = existing
@@ -742,6 +765,13 @@ fn inner_dimensions(
             }
         }
     }
+    let columns: Vec<Area> = spatial::children(snapshot, types::COLUMN, storey)
+        .iter()
+        .filter_map(|o| structural::body(snapshot, o))
+        .flat_map(|b| b.outlines)
+        .filter_map(Rect::of)
+        .map(|r| [r.x0, r.y0, r.x1, r.y1])
+        .collect();
     // The pairs of walls a dimension of the view measures already.
     let mut done: BTreeSet<[ObjectId; 2]> = existing
         .map(|v| annotation::of_view(snapshot, v))
@@ -811,7 +841,7 @@ fn inner_dimensions(
         for room in &rooms {
             let size = high(room, v) - low(room, v);
             // A figure stays between the walls of its room.
-            let clear = |solid: &[Area], figure: &Area, r: &Rect| {
+            let inside_room = |solid: &[Area], figure: &Area, r: &Rect| {
                 figure[0] >= r.x0
                     && figure[1] >= r.y0
                     && figure[2] <= r.x1
@@ -829,36 +859,58 @@ fn inner_dimensions(
                 continue;
             }
             // Of the lines that measure this room with a clear figure, the one that measures
-            // the most rooms so.
-            let mut best: Option<((usize, f64), f64)> = None;
-            for k in 1..20 {
-                let c = low(room, v) + f64::from(k) * size / 20.0;
-                let found = at(c, &done);
-                if !found
-                    .iter()
-                    .any(|f| std::ptr::eq(f.4, room) && clear(&solid, &f.3, f.4))
-                {
-                    continue;
-                }
-                let count = found.iter().filter(|f| clear(&solid, &f.3, f.4)).count();
-                // Among equal lines the one that stands furthest from the walls, as far as it
-                // matters.
-                let away = (c - low(room, v)).min(high(room, v) - c).min(5.0 * height);
-                let score = (count, away);
-                if best
-                    .is_none_or(|(s, _)| score.0 > s.0 || (score.0 == s.0 && score.1 > s.1 + 1e-9))
-                {
-                    best = Some((score, c));
-                }
-            }
+            // the most rooms so. A line stands off the walls, where the windows and doors are,
+            // and off the columns; only a room that leaves no such line has one along a wall.
+            let chosen = [(2.0 * height).min(size / 4.0), 0.0]
+                .into_iter()
+                .find_map(|margin| {
+                    let mut best: Option<((usize, f64), f64)> = None;
+                    for k in 1..20 {
+                        let c = low(room, v) + f64::from(k) * size / 20.0;
+                        let clear = |solid: &[Area], figure: &Area, r: &Rect| {
+                            let crosses = |b: &Area| {
+                                c > b[v] - 0.05
+                                    && c < b[v + 2] + 0.05
+                                    && b[u] < high(r, u)
+                                    && b[u + 2] > low(r, u)
+                            };
+                            inside_room(solid, figure, r)
+                                && (margin == 0.0
+                                    || c - low(r, v) >= margin - 1e-9
+                                        && high(r, v) - c >= margin - 1e-9
+                                        && !columns.iter().any(crosses))
+                        };
+                        let found = at(c, &done);
+                        if !found
+                            .iter()
+                            .any(|f| std::ptr::eq(f.4, room) && clear(&solid, &f.3, f.4))
+                        {
+                            continue;
+                        }
+                        let count = found.iter().filter(|f| clear(&solid, &f.3, f.4)).count();
+                        // Among equal lines the one that stands furthest from the walls, as far
+                        // as it matters.
+                        let away = (c - low(room, v)).min(high(room, v) - c).min(5.0 * height);
+                        let score = (count, away);
+                        if best.is_none_or(|(s, _)| {
+                            score.0 > s.0 || (score.0 == s.0 && score.1 > s.1 + 1e-9)
+                        }) {
+                            best = Some((score, c));
+                        }
+                    }
+                    best.map(|b| (b.1, margin))
+                });
             // shortcut: a room with no clear place for its figure is left without it; move the
             // figure along the line when the product can.
-            let Some((_, c)) = best else {
+            let Some((c, margin)) = chosen else {
                 continue;
             };
             let found = at(c, &done);
             for (pair, a, b, figure, r) in found {
-                if !clear(&solid, &figure, r) {
+                // Another room on the same line must take it as well.
+                if !inside_room(&solid, &figure, r)
+                    || margin > 0.0 && (c - low(r, v) < margin || high(r, v) - c < margin)
+                {
                     continue;
                 }
                 done.insert(pair);
@@ -1254,12 +1306,9 @@ fn site_figures(snapshot: &Snapshot, plot: Rect, turkish: bool) -> String {
         format!("{}: {}", t("Floor area ratio", "KAKS"), ratio(gross)),
         format!("{}: {storeys}", t("Storeys", "Kat sayısı")),
     ];
-    if !bays.is_empty() {
-        rows.push(format!(
-            "{}: {}",
-            t("Parking spaces", "Otopark yeri"),
-            bays.len()
-        ));
+    let cars = bays.len() + outside::car_places(snapshot);
+    if cars > 0 {
+        rows.push(format!("{}: {cars}", t("Parking spaces", "Otopark yeri")));
     }
     if accessible > 0 {
         rows.push(format!(
@@ -1303,6 +1352,9 @@ fn bays(snapshot: &Snapshot) -> Vec<([f64; 2], bool)> {
         .collect()
 }
 
+/// What is written on the parking of the site plan, in English and in Turkish.
+const PARKING: [&str; 2] = ["PARKING", "OTOPARK"];
+
 /// Writes the names on the site plan: the street, the entrances, the parking, the buildings and,
 /// beside the plot, its figures.
 fn site_names(out: &mut Vec<Step>, scene: &Scene<'_>, houses: &[House], (plot, scale): (Rect, Mm)) {
@@ -1332,16 +1384,25 @@ fn site_names(out: &mut Vec<Step>, scene: &Scene<'_>, houses: &[House], (plot, s
     let street = site::street(&doors).world([0.0, -1.0]);
     let middle = plot.middle();
     // Below the plot nothing else is written; on the other sides past the dimensions.
-    let away = if street[1] < -0.5 { 5.0 } else { 24.0 } * paper;
+    let below = street[1] < -0.5;
+    let away = if below { 5.0 } else { 24.0 } * paper;
+    // On a narrow plot beside the title, which begins at its left edge.
+    let past = plot.x0 + if below { 40.0 * paper } else { 0.0 };
     note(
         t("STREET", "YOL"),
         [
-            middle[0] + street[0] * (plot.width() / 2.0 + away),
+            middle[0].max(past) + street[0] * (plot.width() / 2.0 + away),
             middle[1] + street[1] * (plot.depth() / 2.0 + away),
         ],
         true,
     );
+    let faces = |d: &site::Entrance| d.out[0] * street[0] + d.out[1] * street[1] > 0.5;
     for (of, door) in &doors {
+        let mut same = doors.iter().filter(|d| d.0 == *of).map(|d| &d.1);
+        // The door to the garden of a house that is entered from the street.
+        if !same.clone().any(|d| d.main) && !faces(door) && same.any(|d| faces(d) && !d.shop) {
+            continue;
+        }
         // On the small scales the shops stand closer than the word is long.
         if door.shop && scale > 200 {
             continue;
@@ -1376,7 +1437,7 @@ fn site_names(out: &mut Vec<Step>, scene: &Scene<'_>, houses: &[House], (plot, s
         };
         let near = bays(snapshot).into_iter().map(|b| b.0);
         if let Some(at) = near.min_by(|a, b| far(a).total_cmp(&far(b))) {
-            note(t("PARKING", "OTOPARK"), at, true);
+            note(PARKING[usize::from(scene.turkish)], at, true);
         }
     }
     for house in houses {
@@ -1389,6 +1450,108 @@ fn site_names(out: &mut Vec<Step>, scene: &Scene<'_>, houses: &[House], (plot, s
     );
 }
 
+/// What the site plan names beside the houses.
+struct Beside {
+    name: String,
+    rect: Rect,
+    /// A floor that must not look like the paving, and its color.
+    colored: Option<(ObjectId, &'static str)>,
+}
+
+fn beside(snapshot: &Snapshot) -> Vec<Beside> {
+    let all = outside::all(snapshot).into_iter();
+    all.filter(|o| {
+        !matches!(
+            o.kind,
+            outside::Kind::GardenWall | outside::Kind::BoundaryWall
+        )
+    })
+    .filter_map(|o| {
+        let floors: Vec<_> = o
+            .parts
+            .iter()
+            .filter_map(|p| spatial::get(snapshot, *p))
+            .filter(|f| Floor::from_values(&f.values).is_some())
+            .collect();
+        let own = |f: &&std::sync::Arc<arc_doc::Object>| {
+            types::text(&f.values, 0) == Some(o.name.as_str())
+        };
+        let body = floors.iter().find(own)?;
+        let colored = match o.kind {
+            outside::Kind::Terrace => Some((body.id, "#ecd9c0")),
+            outside::Kind::Pool => floors
+                .iter()
+                .find(|f| !site::is_paving(snapshot, f))
+                .map(|water| (water.id, "#c3def0")),
+            _ => None,
+        };
+        Some(Beside {
+            rect: Rect::of(outside::floor_outline(snapshot, body.id)?)?,
+            name: o.name,
+            colored,
+        })
+    })
+    .collect()
+}
+
+/// Names what stands beside the houses on the site plan `view`, and gives a terrace and the water
+/// of a pool a color, so that neither reads as paving. The names of what is gone go too.
+fn name_beside(
+    out: &mut Vec<Step>,
+    snapshot: &Snapshot,
+    (view, scale): (&Value, f64),
+    there: Option<ObjectId>,
+) {
+    let height = annotation::paper::TEXT * scale / 1000.0;
+    let entries = there.map_or_else(Vec::new, |v| annotation::of_view(snapshot, v));
+    let object = there.and_then(|v| spatial::get(snapshot, v));
+    let overrides = object.map_or_else(Vec::new, |v| graphics::read_elements(&v.values));
+    let mut old: Vec<(ObjectId, String, [f64; 2])> = entries
+        .iter()
+        .filter(|e| e.annotation.kind == Kind::Text)
+        .filter_map(|e| Some((e.id, e.annotation.text.clone()?, e.annotation.position?)))
+        .filter(|(_, text, _)| outside::is_name(text))
+        .collect();
+    for one in beside(snapshot) {
+        if let Some((floor, color)) = one.colored
+            && !overrides.iter().any(|(e, _)| *e == floor)
+        {
+            out.push(
+                Step::new(
+                    "archbuilder.view.override_elements",
+                    json!({"view": view, "elements": [floor.to_string()], "color": color}),
+                )
+                .optional(),
+            );
+        }
+        let kept = |(_, text, at): &(ObjectId, String, [f64; 2])| {
+            *text == one.name && one.rect.grown(1.0).contains(*at)
+        };
+        if let Some(k) = old.iter().position(kept) {
+            old.remove(k);
+            continue;
+        }
+        let [x0, _, _, y1] = text_box(&one.name, one.rect.middle(), height, 0.0, true);
+        out.push(
+            Step::new(
+                "archbuilder.annotation.text",
+                json!({"view": view, "text": one.name, "at": [x0, y1]}),
+            )
+            .optional(),
+        );
+    }
+    if !old.is_empty() {
+        let gone: Vec<String> = old.iter().map(|o| o.0.to_string()).collect();
+        out.push(
+            Step::new(
+                "archbuilder.annotation.delete",
+                json!({ "annotations": gone }),
+            )
+            .optional(),
+        );
+    }
+}
+
 /// What stands on the roof of a building in the site plan: its name and its storeys.
 fn roof_name(scene: &Scene<'_>, house: &House) -> String {
     let storeys = match (scene.turkish, used(scene.snapshot, house.id)) {
@@ -1399,6 +1562,127 @@ fn roof_name(scene: &Scene<'_>, house: &House) -> String {
     format!("{}\n{storeys}", house.name)
 }
 
+/// The parts of the garages: of all that stands beside a house, they alone have walls that are on
+/// its floor plan and count for the distance to the plot line.
+fn garages(snapshot: &Snapshot) -> BTreeSet<ObjectId> {
+    outside::all(snapshot)
+        .into_iter()
+        .filter(|o| o.kind == outside::Kind::Garage)
+        .flat_map(|o| o.parts)
+        .collect()
+}
+
+/// The box of the walls of the houses with the garages beside them.
+fn built(snapshot: &Snapshot, houses: &[House]) -> Option<Rect> {
+    let garages = garages(snapshot)
+        .into_iter()
+        .filter_map(|p| Wall::of(snapshot, &*spatial::get(snapshot, p)?))
+        .filter_map(|w| Rect::of(w.plain_footprint()));
+    houses
+        .iter()
+        .map(|h| h.print)
+        .chain(garages)
+        .reduce(Rect::union)
+}
+
+/// The lines that measure from the buildings to the plot line on the four sides, and their turn.
+/// They stand above and right of the plot, on its edge: the bays and paths inside it stay clear.
+fn yards(plot: Rect, union: Rect) -> Vec<([[f64; 2]; 2], f64)> {
+    let up = std::f64::consts::FRAC_PI_2;
+    [
+        ([[plot.x1, plot.y0], [plot.x1, union.y0]], up),
+        ([[plot.x1, union.y1], [plot.x1, plot.y1]], up),
+        ([[plot.x0, plot.y1], [union.x0, plot.y1]], 0.0),
+        ([[union.x1, plot.y1], [plot.x1, plot.y1]], 0.0),
+    ]
+    .into_iter()
+    .filter(|([a, b], _)| (a[0] - b[0]).hypot(a[1] - b[1]) > 0.05)
+    .collect()
+}
+
+/// A linear dimension between two points of a view.
+fn free_dimension(view: &Value, [a, b]: [[f64; 2]; 2], rotation: f64, offset: f64) -> Step {
+    Step::new(
+        "archbuilder.annotation.dimension",
+        json!({
+            "view": view,
+            "style": "linear",
+            "rotation": rotation,
+            "anchors": [{"role": "free", "at": a}, {"role": "free", "at": b}],
+            "offset": offset,
+        }),
+    )
+    .optional()
+}
+
+/// The distances to the plot line in a site plan, after a building has another outline.
+fn yards_follow(
+    out: &mut Vec<Step>,
+    snapshot: &Snapshot,
+    houses: &[House],
+    (view, plot): (ObjectId, Rect),
+) {
+    let Some(union) = built(snapshot, houses) else {
+        return;
+    };
+    let near = |p: [f64; 2], q: [f64; 2]| (p[0] - q[0]).hypot(p[1] - q[1]) < 0.005;
+    let mut wanted = yards(plot, union);
+    let on =
+        |axis: usize, at: f64, ends: &[[f64; 2]]| ends.iter().all(|p| (p[axis] - at).abs() < 0.005);
+    let slabs: Vec<Vec<[f64; 2]>> = outside::parts(snapshot)
+        .into_iter()
+        .filter_map(|p| outside::floor_outline(snapshot, p))
+        .collect();
+    let mut offset = None;
+    let mut old = Vec::new();
+    for entry in annotation::of_view(snapshot, view) {
+        let a = &entry.annotation;
+        let free = a.kind == Kind::Dimension && a.anchors.iter().all(|a| a.object.is_none());
+        let ends: Vec<[f64; 2]> = a.anchors.iter().map(|a| a.at).collect();
+        let [p, q] = ends[..] else { continue };
+        let whole = near(p, [plot.x0, plot.y1]) && near(q, [plot.x1, plot.y1]);
+        // The size of a terrace that ends at the plot line.
+        let slab = slabs
+            .iter()
+            .any(|s| ends.iter().all(|e| s.iter().any(|c| near(*c, *e))));
+        if !free || whole || slab || !(on(0, plot.x1, &ends) || on(1, plot.y1, &ends)) {
+            continue;
+        }
+        offset = Some(a.offset.abs());
+        let there = wanted
+            .iter()
+            .position(|([a, b], _)| near(*a, p) && near(*b, q));
+        match there {
+            Some(k) => {
+                wanted.remove(k);
+            }
+            None => old.push(entry.id.to_string()),
+        }
+    }
+    // A plan whose distances someone took away stays without them.
+    let Some(chain) = offset else {
+        return;
+    };
+    for (ends, rotation) in wanted {
+        let offset = if rotation > 0.0 { -chain } else { chain };
+        out.push(free_dimension(
+            &json!(view.to_string()),
+            ends,
+            rotation,
+            offset,
+        ));
+    }
+    if !old.is_empty() {
+        out.push(
+            Step::new(
+                "archbuilder.annotation.delete",
+                json!({ "annotations": old }),
+            )
+            .optional(),
+        );
+    }
+}
+
 /// Brings the figures of a site plan that stands up to date.
 fn refresh_site(
     out: &mut Vec<Step>,
@@ -1406,6 +1690,12 @@ fn refresh_site(
     houses: &[House],
     (view, plot): (ObjectId, Rect),
 ) {
+    yards_follow(out, scene.snapshot, houses, (view, plot));
+    let scale = spatial::get(scene.snapshot, view)
+        .and_then(|v| PlanView::from_values(&v.values))
+        .map_or(200.0, |v| v.scale);
+    let shown = json!(view.to_string());
+    name_beside(out, scene.snapshot, (&shown, scale), Some(view));
     let figures = site_figures(scene.snapshot, plot, scene.turkish);
     let mut wanted: Vec<(String, String)> = houses
         .iter()
@@ -1419,6 +1709,15 @@ fn refresh_site(
         let Some(old) = entry.annotation.text else {
             continue;
         };
+        if PARKING.contains(&old.as_str()) && bays(scene.snapshot).is_empty() {
+            out.push(
+                Step::new(
+                    "archbuilder.annotation.delete",
+                    json!({"annotations": [entry.id.to_string()]}),
+                )
+                .optional(),
+            );
+        }
         let now = wanted.iter().find(|(start, _)| old.starts_with(start));
         if let Some((_, now)) = now.filter(|(_, now)| *now != old) {
             out.push(
@@ -1550,43 +1849,24 @@ fn site_plan(
         );
     }
     let chain = f64::from(u32::try_from(scale).unwrap_or(100)) * 0.008;
-    let free = |a: [f64; 2], b: [f64; 2], rotation: f64, offset: f64| {
-        Step::new(
-            "archbuilder.annotation.dimension",
-            json!({
-                "view": site,
-                "style": "linear",
-                "rotation": rotation,
-                "anchors": [{"role": "free", "at": a}, {"role": "free", "at": b}],
-                "offset": offset,
-            }),
-        )
-        .optional()
-    };
     let up = std::f64::consts::FRAC_PI_2;
-    // From the buildings to the plot line on the four sides. The chains stand above and right of
-    // the plot, anchored on its edge: the bays and paths inside it stay clear.
-    for (a, b, rotation) in [
-        ([plot.x1, plot.y0], [plot.x1, union.y0], up),
-        ([plot.x1, union.y1], [plot.x1, plot.y1], up),
-        ([plot.x0, plot.y1], [union.x0, plot.y1], 0.0),
-        ([union.x1, plot.y1], [plot.x1, plot.y1], 0.0),
-    ] {
-        if (a[0] - b[0]).hypot(a[1] - b[1]) > 0.05 {
-            // A positive offset is up, or left of a turned chain.
-            let offset = if rotation > 0.0 { -chain } else { chain };
-            out.push(free(a, b, rotation, offset));
-        }
+    for (ends, rotation) in yards(plot, built(snapshot, houses).unwrap_or(union)) {
+        // A positive offset is up, or left of a turned chain.
+        let offset = if rotation > 0.0 { -chain } else { chain };
+        out.push(free_dimension(&site, ends, rotation, offset));
     }
     // The size of the plot: the width outside the chain above, the depth on the left.
-    out.push(free(
-        [plot.x0, plot.y1],
-        [plot.x1, plot.y1],
+    out.push(free_dimension(
+        &site,
+        [[plot.x0, plot.y1], [plot.x1, plot.y1]],
         0.0,
         2.0 * chain,
     ));
-    out.push(free([plot.x0, plot.y0], [plot.x0, plot.y1], up, chain));
+    let left = [[plot.x0, plot.y0], [plot.x0, plot.y1]];
+    out.push(free_dimension(&site, left, up, chain));
     site_names(out, scene, houses, (plot, scale));
+    let denominator = f64::from(u32::try_from(scale).unwrap_or(100));
+    name_beside(out, snapshot, (&site, denominator), None);
     let drawing = Drawing {
         view: site,
         width: mm(shown.width()),
@@ -1629,7 +1909,7 @@ fn discipline_plans(
     ] {
         // What stands alike on several storeys is drawn once, and named after all of them.
         let mut groups: Vec<Alike> = Vec::new();
-        for &(storey, _) in &house.storeys {
+        for (at, &(storey, _)) in house.storeys.iter().enumerate() {
             let (arrangement, footed) = arrangement(snapshot, storey, discipline);
             if arrangement.is_empty() {
                 continue;
@@ -1637,6 +1917,7 @@ fn discipline_plans(
             let level = spatial::get(snapshot, storey)
                 .and_then(|o| types::text(&o.values, 0).map(str::to_owned))
                 .unwrap_or_default();
+            let level = (at, level);
             match groups.iter_mut().find(|g| g.0 == arrangement) {
                 Some(group) => {
                     group.3.push(level);
@@ -1798,8 +2079,14 @@ fn discipline_plans(
 }
 
 /// Storeys that are drawn once: what they have, the first of them, whether it stands on
-/// foundations, and the names and identifiers of all.
-type Alike = (Vec<String>, ObjectId, bool, Vec<String>, Vec<ObjectId>);
+/// foundations, and the places, names and identifiers of all.
+type Alike = (
+    Vec<String>,
+    ObjectId,
+    bool,
+    Vec<(usize, String)>,
+    Vec<ObjectId>,
+);
 
 /// Keeps the plan of a discipline around the building and named after the storeys it shows.
 fn follow(out: &mut Vec<Step>, view: &arc_doc::Object, (shown, name, title): (Rect, &str, &str)) {
@@ -1839,18 +2126,23 @@ fn follow(out: &mut Vec<Step>, view: &arc_doc::Object, (shown, name, title): (Re
     }
 }
 
-/// The names of storeys drawn once: "1.–4. kat" for "1. kat" to "4. kat".
-fn span(levels: &[String]) -> String {
-    let (Some(first), Some(last)) = (levels.first(), levels.last()) else {
-        return String::new();
-    };
-    if first == last {
-        return first.clone();
-    }
-    match (first.split_once(' '), last.split_once(' ')) {
-        (Some((a, x)), Some((b, y))) if x == y && a.ends_with('.') => format!("{a}–{b} {x}"),
-        _ => format!("{first} – {last}"),
-    }
+/// The names of storeys drawn once: "1.–4. kat" for "1. kat" to "4. kat", and "2. kat, 4. kat"
+/// when the one between them is drawn on its own.
+fn span(levels: &[(usize, String)]) -> String {
+    let named: Vec<String> = levels
+        .chunk_by(|a, b| a.0 + 1 == b.0)
+        .filter_map(|run| {
+            let (first, last) = (&run.first()?.1, &run.last()?.1);
+            Some(match (first.split_once(' '), last.split_once(' ')) {
+                _ if first == last => first.clone(),
+                (Some((a, x)), Some((b, y))) if x == y && a.ends_with('.') => {
+                    format!("{a}–{b} {x}")
+                }
+                _ => format!("{first} – {last}"),
+            })
+        })
+        .collect();
+    named.join(", ")
 }
 
 /// What a storey has of a discipline, the same on storeys that are alike, and whether it
@@ -1886,8 +2178,94 @@ fn arrangement(snapshot: &Snapshot, storey: ObjectId, discipline: &str) -> (Vec<
             );
         }
     }
+    // The sheet shows the walls and rooms too, so storeys are alike only when these are.
+    if !out.is_empty() {
+        for object in spatial::walls(snapshot, storey) {
+            if let Some(wall) = Wall::of(snapshot, &object) {
+                out.push(format!("wall {:.2?}", wall.plain_footprint()));
+                for (_, door) in insert::hosted(snapshot, object.id) {
+                    let spot = (door.distance, door.width, door.sill);
+                    out.push(format!("opening {:.2?} {spot:.2?}", wall.start));
+                }
+            }
+        }
+        // Where a room is, not the point it was made at, which a drawing does not show.
+        for entry in room::of_storey(snapshot, storey) {
+            let middle = Rect::of(entry.footprint.polygon).map(Rect::middle);
+            out.push(format!("room {} {middle:.1?}", entry.room.name));
+        }
+    }
     out.sort();
     (out, footed)
+}
+
+/// The disciplines that get plans of their own.
+const SERVICE_PLANS: [&str; 3] = ["structure", "mechanical", "electrical"];
+
+/// What is built beside a house is on the plan of the storey it stands on: the storeys above and
+/// the plans of the services leave it out. The site plan shows that of every house.
+// shortcut: a lamp or socket out there is left off the services plans too; draw outbuildings
+// whole on them when they get services of their own.
+fn hide_beside(out: &mut Vec<Step>, snapshot: &Snapshot, houses: &[House]) {
+    let mut parts = outside::parts(snapshot);
+    if parts.is_empty() {
+        return;
+    }
+    let storeys: BTreeSet<ObjectId> = houses
+        .iter()
+        .flat_map(|h| h.storeys.iter().map(|s| s.0))
+        .collect();
+    let stands: BTreeSet<ObjectId> = parts
+        .iter()
+        .filter_map(|id| spatial::get(snapshot, *id)?.header.owner)
+        .collect();
+    // Hiding a wall does not hide the doors and windows in it.
+    let hosted: Vec<ObjectId> = parts
+        .iter()
+        .flat_map(|id| insert::hosted(snapshot, *id))
+        .map(|(o, _)| o.id)
+        .collect();
+    parts.extend(hosted);
+    let mut views: Vec<(Value, Vec<ObjectId>)> = view::all(snapshot)
+        .iter()
+        .filter(|v| {
+            let site = view_settings::of_view(snapshot, v.id, SITE_VIEW).is_some();
+            v.header.owner.filter(|_| !site).is_some_and(|s| {
+                storeys.contains(&s)
+                    && (!stands.contains(&s)
+                        || view_settings::of_view(snapshot, v.id, DISCIPLINE_VIEW)
+                            .is_some_and(|d| SERVICE_PLANS.contains(&d.as_str())))
+            })
+        })
+        .filter_map(|v| {
+            let hidden = PlanView::from_values(&v.values)?.hidden;
+            Some((json!(v.id.to_string()), hidden))
+        })
+        .collect();
+    // The plans of the services this completion makes.
+    views.extend(
+        out.iter()
+            .filter(|s| s.command == "archbuilder.view.create_callout")
+            .flat_map(|s| s.bind.iter())
+            .filter(|b| b.0.starts_with("drawings.") && b.0 != "drawings.site")
+            .map(|b| (reference(b.0.clone()), Vec::new())),
+    );
+    for (view, hidden) in views {
+        let objects: Vec<String> = parts
+            .iter()
+            .filter(|id| !hidden.contains(id))
+            .map(ToString::to_string)
+            .collect();
+        if !objects.is_empty() {
+            out.push(
+                Step::new(
+                    "archbuilder.view.hide_elements",
+                    json!({"view": view, "objects": objects}),
+                )
+                .optional(),
+            );
+        }
+    }
 }
 
 /// Keeps the site out of the floor plans, sections and elevations: the terrain, the pads, the
@@ -1917,9 +2295,10 @@ fn hide_site(out: &mut Vec<Step>, snapshot: &Snapshot, houses: &[House], made: &
     }
     let mut views: Vec<(Value, Vec<ObjectId>)> = Vec::new();
     for h in houses {
-        if let Some(v) = h.storeys.first().and_then(|s| plan_of(snapshot, s.0))
-            && let Some(object) = spatial::get(snapshot, v)
-        {
+        for v in h.storeys.iter().filter_map(|s| plan_of(snapshot, s.0)) {
+            let Some(object) = spatial::get(snapshot, v) else {
+                continue;
+            };
             let hidden = PlanView::from_values(&object.values).map_or_else(Vec::new, |p| p.hidden);
             views.push((json!(v.to_string()), hidden));
         }
@@ -2188,6 +2567,7 @@ pub fn complete(scene: &Scene<'_>) -> Result<Completion> {
         .flat_map(|s| s.bind.iter().map(|b| reference(b.0.clone())))
         .collect();
     hide_site(&mut out, snapshot, &houses, &made);
+    hide_beside(&mut out, snapshot, &houses);
     docs::plain_dimensions(&mut out);
     let sheets = out
         .iter()

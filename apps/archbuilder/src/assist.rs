@@ -31,6 +31,7 @@ use arc_ui::quantity::error_text;
 use arc_ui::theme::tokens;
 use arc_ui::{Intent, Localize};
 use archbuilder_assist::Brief;
+use archbuilder_assist::agent::codes::STALE;
 use archbuilder_assist::agent::design::from_brief;
 use archbuilder_assist::agent::log::Entry;
 use archbuilder_assist::agent::offline::edit_without_model;
@@ -117,6 +118,12 @@ const APPLIED: Message = Message {
 };
 const UNDONE: Message = Message {
     message_id: "ab-assist-undone",
+};
+const GIVEN_BACK: Message = Message {
+    message_id: "ab-assist-given-back",
+};
+const NOT_GIVEN_BACK: Message = Message {
+    message_id: "ab-assist-not-given-back",
 };
 const DISCARDED: Message = Message {
     message_id: "ab-assist-discarded",
@@ -787,13 +794,18 @@ impl Talk {
                     let problems = counted(problems.iter().map(|e| error_text(e, localize)));
                     let mut done = *done;
                     let undone = done.as_mut().map_or(Ok(0), |outcome| {
-                        self.conversation.take_back(document, outcome)
+                        let undone = self.conversation.take_back(document, outcome);
+                        self.conversation.designed(outcome);
+                        undone
                     });
                     self.done(done, floors, steps, problems, localize);
                     match undone {
                         Ok(0) => {}
                         Ok(n) => self.note(say(localize, &UNDONE, &[("count", count(n))])),
                         Err(error) => self.note(error_line(&error, localize)),
+                    }
+                    if self.review.is_none() {
+                        self.give_back(document, localize);
                     }
                     return;
                 }
@@ -810,7 +822,7 @@ impl Talk {
     }
 
     /// Notes what became of the proposal.
-    fn settle(&mut self, verdict: &Verdict, cx: &PanelContext<'_>) {
+    fn settle(&mut self, verdict: &Verdict, cx: &PanelContext<'_>, tab: TabId) {
         let Some(review) = &self.review else { return };
         let (line, note, entry) = verdict.tell(review, cx, cx.localize);
         let applied = review.chosen();
@@ -837,6 +849,21 @@ impl Talk {
         if entry.is_some() {
             self.review = None;
             self.options = None;
+            if let Ok(open) = cx.app.tab(tab) {
+                self.give_back(open.document(), cx.localize);
+            }
+        }
+    }
+
+    /// Without the new proposal, what was taken back for it is in the document again.
+    fn give_back(&mut self, document: &Document, localize: &dyn Localize) {
+        match self.conversation.give_back(document) {
+            Ok(0) => {}
+            Ok(n) => self.note(say(localize, &GIVEN_BACK, &[("count", count(n))])),
+            Err(error) if error.code() == STALE.code => {
+                self.note(say(localize, &NOT_GIVEN_BACK, &[]));
+            }
+            Err(error) => self.note(error_line(&error, localize)),
         }
     }
 
@@ -868,8 +895,12 @@ impl Talk {
                 return;
             }
         };
-        let answer = if outcome.answer.is_empty() && outcome.design.is_some() {
-            say(localize, &DESIGNED, &[])
+        let made = outcome.answer.is_empty() || outcome.trace.turns == 0;
+        let answer = if outcome.design.is_some() && made {
+            let designed = say(localize, &DESIGNED, &[]);
+            format!("{designed}\n\n{}", outcome.answer)
+                .trim_end()
+                .to_owned()
         } else {
             outcome.answer.clone()
         };
@@ -911,11 +942,12 @@ impl Talk {
     }
 
     /// The proposal that is open when something else begins; it is not applied.
-    fn leave_proposal(&mut self) {
+    fn leave_proposal(&mut self, document: &Document, localize: &dyn Localize) {
         if self.review.take().is_some() {
             self.conversation.note(NOT_APPLIED);
         }
         self.options = None;
+        self.give_back(document, localize);
     }
 }
 
@@ -1086,7 +1118,8 @@ impl AssistPanel {
         };
         let built = !spatial::objects(&snapshot, types::WALL).is_empty();
         let to = route(&text, cx.language, built, config.is_some());
-        if to == Route::Design {
+        let again = self.talk(tab).conversation.design_again(&text).is_some();
+        if to == Route::Design && !again {
             let reading = read(&text, cx.language);
             let brief = reading.brief.clone();
             self.start_design(tab, cx, text, reading, brief);
@@ -1106,6 +1139,7 @@ impl AssistPanel {
         let log = settings::log(cx.app);
         let language = cx.language.to_owned();
         let talk = self.talk(tab);
+        talk.hidden &= !again;
         talk.push(Line::new(Who::Person, text.clone()));
         talk.conversation.look_at(document);
         talk.job = Some(if let (Route::Model, Some(config)) = (to, config) {
@@ -1180,10 +1214,10 @@ impl AssistPanel {
             language: brief.language.clone().or(Some(cx.language.to_owned())),
             ..brief
         };
-        let snapshot = document.snapshot();
         let found = Options::of(brief);
         let talk = self.talk(tab);
-        talk.leave_proposal();
+        talk.leave_proposal(document, localize);
+        let snapshot = document.snapshot();
         talk.push(Line::new(Who::Person, text));
         for (_, line) in readings(localize, &reading, true) {
             talk.note(line);
@@ -1331,7 +1365,7 @@ impl AssistPanel {
             talk.hidden = true;
         }
         if let Some(verdict) = verdict {
-            talk.settle(&verdict, cx);
+            talk.settle(&verdict, cx, tab);
         }
         if let Some(brief) = other
             && let Ok(document) = cx.app.tab(tab).map(|t| t.document())
@@ -1438,7 +1472,7 @@ impl AssistPanel {
         } else if let Some(review) = &mut talk.review
             && let Some(verdict) = review.decide(ui, cx, tab)
         {
-            talk.settle(&verdict, cx);
+            talk.settle(&verdict, cx, tab);
         }
         let snapshot = cx.app.tab(tab).ok().map(|t| t.document().snapshot());
         let storey = snapshot.and_then(|s| active_storey(tab, &s));
@@ -1554,7 +1588,7 @@ impl Panel for AssistPanel {
             talk.listen(localize, registry, open.document());
             let review = talk.review.as_mut();
             if let Some(verdict) = review.and_then(|r| r.advance(ui, cx, *tab)) {
-                talk.settle(&verdict, cx);
+                talk.settle(&verdict, cx, *tab);
             }
             talk.keep(&data, open.path(), localize);
         }
@@ -1670,56 +1704,53 @@ mod tests {
         }
     }
 
-    #[test]
-    fn a_sentence_takes_the_applied_change_back_in_the_document() {
+    /// A project with the applied design of `brief`, and the conversation about it.
+    fn designed(brief: &Brief) -> (Registry, Document, Talk) {
         use arc_command::{Permission, Session, Surface};
         use archbuilder_assist::agent::{ApplyOptions, apply};
 
         let registry = archbuilder_commands::registry().unwrap();
-        let document = arc_doc::Document::open(
+        let document = Document::open(
             Snapshot::empty(Arc::new(archbuilder_commands::types().unwrap())),
             Arc::new(arc_doc::graph::Evaluators::new()),
             arc_doc::DocumentConfig::default(),
         )
         .unwrap();
         archbuilder_commands::install(&document);
-        let localizer = crate::localizer(&["tr-TR".to_owned()]).unwrap();
-        let brief = brief_from_text("120 m² house", "en");
-        let made = from_brief(
-            &registry,
-            &document.snapshot(),
-            &brief,
-            "en",
-            1,
-            &Cancel::new(),
-            None,
-        );
-        let proposal = made.unwrap().proposal.unwrap();
+        let (empty, cancel) = (document.snapshot(), Cancel::new());
+        let made = from_brief(&registry, &empty, brief, "tr", 1, &cancel, None).unwrap();
         let session = Session::new(Surface::Ui, [Permission::Read, Permission::Edit]);
         let options = ApplyOptions {
             group: "assist",
             only: None,
             review_set: None,
-            cancel: Cancel::new(),
+            cancel,
         };
-        let applied = apply(&registry, &document, &session, &proposal, &options).unwrap();
         let mut talk = Talk::default();
+        talk.conversation.designed(&made);
+        let proposal = made.proposal.unwrap();
+        let applied = apply(&registry, &document, &session, &proposal, &options).unwrap();
         talk.conversation
             .applied(&proposal, applied.undo.as_ref(), "applied");
-        talk.conversation.look_at(&document);
+        (registry, document, talk)
+    }
 
+    /// Answers `text` as the panel does, without a model.
+    fn ask(talk: &mut Talk, registry: &Registry, document: &Document, text: &'static str) {
+        let localizer = crate::localizer(&["tr-TR".to_owned()]).unwrap();
+        talk.conversation.look_at(document);
         let (snapshot, mut conversation) = (document.snapshot(), talk.conversation.clone());
-        assert!(!spatial::objects(&snapshot, types::WALL).is_empty());
+        let earlier = talk.hold_proposal();
         talk.job = Some(Job::start(move |send, cancel| {
             let registry = archbuilder_commands::registry().unwrap();
             let task = Task {
-                text: "geri al, eskisi daha iyiydi",
+                text,
                 snapshot: &snapshot,
                 selection: &[],
                 reach: Reach::default(),
                 language: "tr",
                 seed: 2,
-                earlier: None,
+                earlier: earlier.as_ref(),
             };
             let done = edit_without_model(&registry, &mut conversation, &task, cancel, &mut |_| {});
             let done = Box::new(done.map(Option::unwrap));
@@ -1731,15 +1762,69 @@ mod tests {
             ));
         }));
         while talk.job.is_some() {
-            talk.listen(&localizer, &registry, &document);
+            talk.listen(&localizer, registry, document);
             std::thread::yield_now();
         }
-        assert!(spatial::objects(&document.snapshot(), types::WALL).is_empty());
+    }
+
+    fn walls(document: &Document) -> usize {
+        spatial::objects(&document.snapshot(), types::WALL).len()
+    }
+
+    #[test]
+    fn a_sentence_takes_the_applied_change_back_in_the_document() {
+        let brief = brief_from_text("120 m² house", "en");
+        let (registry, document, mut talk) = designed(&brief);
+        assert!(walls(&document) > 0);
+        ask(
+            &mut talk,
+            &registry,
+            &document,
+            "geri al, eskisi daha iyiydi",
+        );
+        assert_eq!(walls(&document), 0);
         assert!(talk.review.is_none());
         let said: Vec<&str> = talk.lines.iter().map(|l| l.text.as_str()).collect();
         assert!(
             said.last().is_some_and(|l| l.contains("Yinele")),
             "{said:?}"
         );
+    }
+
+    #[test]
+    fn what_was_taken_back_for_a_discarded_design_comes_back() {
+        let localizer = crate::localizer(&["tr-TR".to_owned()]).unwrap();
+        let brief = Brief {
+            parts: Some(Vec::new()),
+            furnished: Some(false),
+            ..brief_from_text("zeminde bir dükkan, üstünde 2 katta 4 daire", "tr")
+        };
+        let (registry, document, mut talk) = designed(&brief);
+        let there = walls(&document);
+        let last = |talk: &Talk| talk.lines.last().unwrap().text.clone();
+        // Each proposal takes the place of the one before; the building is back without them.
+        for text in ["iki dükkan yapabilir misin?", "4 yerine 6 daire olsun"] {
+            ask(&mut talk, &registry, &document, text);
+            assert!(talk.review.as_ref().is_some_and(Review::is_design));
+            assert_eq!(walls(&document), 0, "{text}");
+        }
+        talk.leave_proposal(&document, &localizer);
+        assert_eq!(walls(&document), there);
+        assert!(last(&talk).contains("yeniden modelde"), "{}", last(&talk));
+
+        // The conversation can take it back again. What the person does then is not lost.
+        ask(
+            &mut talk,
+            &registry,
+            &document,
+            "iki dükkan yapabilir misin?",
+        );
+        assert_eq!(walls(&document), 0);
+        document.redo().wait().unwrap();
+        document.undo().wait().unwrap();
+        let changed = document.snapshot().revision();
+        talk.leave_proposal(&document, &localizer);
+        assert_eq!(document.snapshot().revision(), changed);
+        assert!(last(&talk).contains("getirilmedi"), "{}", last(&talk));
     }
 }

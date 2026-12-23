@@ -16,13 +16,14 @@ use serde::Deserialize;
 use serde_json::{Map, Value, json};
 
 use super::furnish::footprint;
-use super::layout::{Layout, P, Side, dot, plus, sub, unit};
+use super::layout::{Layout, P, Side, bounds, dot, length, local, plus, sub, unit, world};
 use super::roof::footprints;
 use super::slide::{ONE_LINE, Run, column_outline, runs};
-use super::{id_of, orphans, round};
+use super::{id_of, orphans, outbuilding, plot, round};
 use crate::agent::Answer;
 use crate::agent::query::stored_fields;
 use crate::agent::tools::{Toolbox, read, tool};
+use crate::complete::site::{self, Rect};
 use crate::provider::Tool;
 
 /// How far a building may grow or shrink in one step.
@@ -50,7 +51,8 @@ pub(super) fn tools() -> Vec<Tool> {
         "Makes a building longer or shorter on one side: the facade that is farthest out there \
          moves on every storey, and floors, roof, balconies and grids follow. The rooms at that \
          side get larger or smaller; `split_room` or `resize_room` share the space out \
-         afterwards.",
+         afterwards. Only when the person asks for a larger or smaller building, or agrees to it: \
+         a room that is to be larger gets its space inside first, with `resize_room`.",
     )]
 }
 
@@ -86,6 +88,78 @@ fn face_name(face: Face) -> &'static str {
         Face::CoreInterior => "core_interior",
         Face::CoreExterior => "core_exterior",
     }
+}
+
+/// The paving that is left when the facade at `line` moves out by `by`, and what of
+/// it is new: a way along the facade goes along beside it and stays joined to the rest.
+fn pave_around(
+    rects: &[Rect],
+    (n, line, by, [low, high]): (P, f64, f64, P),
+    plot: Option<Rect>,
+) -> (Vec<Rect>, Vec<Rect>) {
+    /// The width of a way, the least one that is worth it, and how far paving may keep off.
+    const WAY: f64 = 1.6;
+    const LEAST: f64 = 0.8;
+    const OFF: f64 = 0.3;
+    let turned = |r: &Rect| Rect::of(r.corners().map(|p| local(p, n)));
+    let back = |r: Rect| Rect::of(r.corners().map(|p| world(p, n)));
+    let there: Vec<Rect> = rects.iter().filter_map(turned).collect();
+    let before = |r: &&Rect| r.x1 > line + 1e-6 && r.y1 > low + 1e-6 && r.y0 < high - 1e-6;
+    let off = there.iter().filter(before).map(|r| r.x0 - line);
+    let off = off.fold(OFF, f64::min).max(0.0);
+    let cut = Rect {
+        x0: line,
+        x1: line + by + off,
+        y0: low,
+        y1: high,
+    };
+    let rest: Vec<Rect> = there.iter().flat_map(|r| r.without(cut)).collect();
+    if rest == there {
+        return (rects.to_vec(), Vec::new());
+    }
+    let plot = plot.as_ref().and_then(turned);
+    let mut new = Vec::new();
+    for r in there.iter().filter(before) {
+        if r.x1 > cut.x1 + LEAST {
+            continue;
+        }
+        let (from, to) = (r.x0.max(line), r.x1 + by);
+        new.push(Rect {
+            x0: from + by,
+            x1: to,
+            y0: r.y0.max(low),
+            y1: r.y1.min(high),
+        });
+        // Round the corner to what lies beside the house.
+        for (end, past, y0, y1) in [
+            (low, low - 0.01, low - WAY, low),
+            (high, high + 0.01, high, high + WAY),
+        ] {
+            let goes_on = there
+                .iter()
+                .any(|q| q.x0 < r.x1 && q.x1 > from && q.y0 < past && q.y1 > past);
+            if goes_on && r.y0 < end + 1e-3 && r.y1 > end - 1e-3 {
+                new.push(Rect {
+                    x0: from,
+                    x1: to,
+                    y0,
+                    y1,
+                });
+            }
+        }
+    }
+    if let Some(plot) = plot {
+        for r in &mut new {
+            r.x1 = r.x1.min(plot.x1);
+            r.y0 = r.y0.max(plot.y0);
+            r.y1 = r.y1.min(plot.y1);
+        }
+    }
+    new.retain(|r| r.width() > LEAST && r.depth() > 0.0);
+    let new: Vec<Rect> = new.into_iter().filter_map(back).collect();
+    let mut all: Vec<Rect> = rest.into_iter().filter_map(back).collect();
+    all.extend(&new);
+    (all, new)
 }
 
 /// The outline of a floor, a ceiling or a shaft as it is now.
@@ -160,17 +234,19 @@ impl Toolbox<'_> {
         let before = area(self);
         let storeys: Vec<ObjectId> = stack.iter().map(|f| f.id).collect();
         let (fronts, n, line, thick) = self.fronts(&storeys, side)?;
+        let near_boundary = self.keep_to_plot(building, side, (n, by))?;
         let cut = line - thick - 0.02;
         let far = |p: P| dot(p, n) > cut;
         let step = [n[0] * by, n[1] * by];
         let start = self.workspace.snapshot();
 
-        let [beside, mut along] = self.carried(building, (side, cut, by))?;
+        let [beside, mut along, ways] = self.carried(building, (side, cut, by))?;
+        let (garden, cleared) = self.garden(&storeys, (n, line, by), &beside, &ways)?;
         // What stands wholly beyond the inner face of the facade goes along.
         let shapes: BTreeMap<ObjectId, Shape> = storeys
             .iter()
             .flat_map(|s| self.elements(*s, |_| true))
-            .filter(|id| !beside.contains(id))
+            .filter(|id| !beside.contains(id) && !garden.contains(id))
             .filter_map(|id| Some((id, shape(&start, id)?)))
             .collect();
         let near = |p: P| dot(p, n) > cut - BESIDE;
@@ -192,7 +268,7 @@ impl Toolbox<'_> {
             self.shift(&whole, step)?;
         }
 
-        let mut notes: Vec<String> = Vec::new();
+        let mut notes: Vec<String> = near_boundary.into_iter().chain(cleared).collect();
         for front in &fronts {
             let storey = front.layout.storey;
             let contents = self.contents(storey);
@@ -242,6 +318,172 @@ impl Toolbox<'_> {
             answer.insert("also".into(), json!(notes));
         }
         Ok(answer)
+    }
+
+    /// What stands on the ground around the house and stays there when a facade moves: paving,
+    /// which starts at the facade again, parking spaces and plants, which are gone where the
+    /// building comes. Says how many.
+    fn garden(
+        &mut self,
+        storeys: &[ObjectId],
+        (n, line, by): (P, f64, f64),
+        beside: &[ObjectId],
+        ways: &[ObjectId],
+    ) -> Result<(BTreeSet<ObjectId>, Option<String>), String> {
+        let snapshot = self.workspace.snapshot();
+        let mut out = BTreeSet::new();
+        if spatial::objects(&snapshot, types::PROPERTY_LINE).is_empty() {
+            return Ok((out, None));
+        }
+        let house: Vec<P> = storeys
+            .iter()
+            .flat_map(|s| footprints(self, *s).concat())
+            .collect();
+        let (low, high) = bounds(&house.iter().map(|p| local(*p, n)).collect::<Vec<_>>());
+        let middle = [0, 1].map(|i| f64::midpoint(low[i], high[i]));
+        let plot = plot::around(&snapshot, world(middle, n)).and_then(Rect::of);
+        // In front of the facade, and how near to it.
+        let gap = |points: &[P]| -> Option<f64> {
+            let (from, to) = bounds(&points.iter().map(|p| local(*p, n)).collect::<Vec<_>>());
+            (from[1] < high[1] && to[1] > low[1] && to[0] > line).then_some(from[0] - line)
+        };
+        let (mut gone, mut bays) = (Vec::new(), Vec::new());
+        let (mut laid, mut plants) = (Vec::new(), Vec::new());
+        let all: Vec<ObjectId> = storeys
+            .iter()
+            .flat_map(|s| self.elements(*s, |k| k == types::FLOOR || k == types::COMPONENT))
+            .collect();
+        for id in all {
+            let Some(object) = spatial::get(&snapshot, id) else {
+                continue;
+            };
+            if let Some(piece) = Component::of(&object) {
+                let there = gap(&footprint(&snapshot, &piece));
+                match site::family_key(&snapshot, &piece) {
+                    Some("tree_broadleaf" | "tree_conifer" | "shrub") => {
+                        out.insert(id);
+                        if there.is_some_and(|g| by > g) {
+                            gone.push(id);
+                        } else {
+                            plants.extend(Rect::of(footprint(&snapshot, &piece)).map(|r| (id, r)));
+                        }
+                    }
+                    Some("parking_bay" | "parking_bay_accessible") => {
+                        out.insert(id);
+                        if there.is_some_and(|g| by > g) {
+                            gone.push(id);
+                            bays.extend(Rect::of(footprint(&snapshot, &piece)));
+                        }
+                    }
+                    _ => {}
+                }
+            } else if site::is_paving(&snapshot, &object)
+                && (!beside.contains(&id) || ways.contains(&id))
+            {
+                out.insert(id);
+                let way = ways.contains(&id);
+                let rects = outbuilding::plain_paving(&snapshot, id);
+                match rects.filter(|_| by > 0.0 && !way && n[0].abs().min(n[1].abs()) < 1e-6) {
+                    Some(rects) => {
+                        let beside = (n, line, by, [low[1], high[1]]);
+                        let (rest, new) = pave_around(&rects, beside, plot);
+                        if rest != rects {
+                            let on = object.header.owner.unwrap_or(storeys[0]);
+                            self.lay_paving(on, id, &rest)?;
+                        }
+                        laid.extend(new);
+                    }
+                    None => self.pave_again(id, (n, line, by), way, gap)?,
+                }
+            }
+        }
+        let on_it = |r: &Rect| laid.iter().any(|l: &Rect| l.overlaps(*r));
+        gone.extend(plants.iter().filter(|(_, r)| on_it(r)).map(|(id, _)| *id));
+        let count = gone.len() - bays.len();
+        out.retain(|id| !gone.contains(id));
+        self.erase(gone)?;
+        let now = self.workspace.snapshot();
+        for id in &out {
+            if let Some(rects) = outbuilding::plain_paving(&now, *id)
+                && let Some(storey) = spatial::get(&now, *id).and_then(|f| f.header.owner)
+            {
+                self.cut_paving(storey, *id, &rects, &bays)?;
+            }
+        }
+        Ok((
+            out,
+            (count > 0).then(|| format!("{count} trees and shrubs were in the way and are gone")),
+        ))
+    }
+
+    /// Paving starts at the facade again after that moved: what was at it, or is under the
+    /// building now, is put before it. A way from an outbuilding starts where that ends.
+    fn pave_again(
+        &mut self,
+        id: ObjectId,
+        (n, line, by): (P, f64, f64),
+        way: bool,
+        gap: impl Fn(&[P]) -> Option<f64>,
+    ) -> Result<(), String> {
+        /// How far from the facade a path to a door may start.
+        const AT: f64 = 1.0;
+        let snapshot = self.workspace.snapshot();
+        let Some((floor, points)) = boundary(&snapshot, id) else {
+            return Ok(());
+        };
+        let start = points.iter().map(|p| dot(*p, n)).fold(f64::MAX, f64::min);
+        let Some(free) = (if way {
+            Some(start - line)
+        } else {
+            gap(&points)
+        }) else {
+            return Ok(());
+        };
+        // Paving beside the house as well as before it keeps its part there.
+        let from = if free < 0.0 { 0.3 } else { free.min(0.3) };
+        let to = if way { start + by } else { line + by + from };
+        let moved = |p: P| {
+            let at = dot(p, n);
+            let first = at < start + 0.01 && (way || (0.0..AT).contains(&free));
+            let under = at > line - 0.05 && at < to;
+            if first || under {
+                plus(p, n, to - at)
+            } else {
+                p
+            }
+        };
+        if points.iter().all(|p| *p == moved(*p)) {
+            return Ok(());
+        }
+        let mut vertices: Vec<(u32, P)> = Vec::new();
+        for (v, p) in floor.vertices.iter().zip(&points) {
+            let p = moved(*p);
+            let same = |q: &(u32, P)| q.0 == v.loop_index && length(sub(q.1, p)) < 1e-3;
+            let first = vertices.iter().find(|q| q.0 == v.loop_index).copied();
+            let last = floor
+                .vertices
+                .iter()
+                .rev()
+                .find(|w| w.loop_index == v.loop_index);
+            let closes =
+                last.is_some_and(|w| std::ptr::eq(w, v)) && first.is_some_and(|q| same(&q));
+            if !vertices.last().is_some_and(same) && !closes {
+                vertices.push((v.loop_index, p));
+            }
+        }
+        let main: Vec<P> = vertices.iter().filter(|v| v.0 == 0).map(|v| v.1).collect();
+        if main.len() < 3 || floor::signed_area(&main).abs() < 0.05 {
+            return self.erase(vec![id]);
+        }
+        let vertices: Vec<Value> = vertices
+            .iter()
+            .map(|(k, p)| json!({ "loop_index": k, "point": p, "bulge": 0.0 }))
+            .collect();
+        self.act(
+            "archbuilder.floor.edit_boundary",
+            json!({ "floor": id.to_string(), "vertices": vertices }),
+        )
+        .map(|_| ())
     }
 
     /// Says what helps when it is a stair or an elevator that is in the way.
@@ -440,7 +682,7 @@ impl Toolbox<'_> {
     }
 
     /// A run laid again without the points that fall together; nothing where only one is left.
-    fn lay_run(&mut self, id: ObjectId, to: &[[f64; 3]]) -> Result<(), String> {
+    pub(super) fn lay_run(&mut self, id: ObjectId, to: &[[f64; 3]]) -> Result<(), String> {
         let snapshot = self.workspace.snapshot();
         let object = spatial::get(&snapshot, id).ok_or("the wall is gone")?;
         let old = run::Run::from_values(&object.values).ok_or("the wall is gone")?;

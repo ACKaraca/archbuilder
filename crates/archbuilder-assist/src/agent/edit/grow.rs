@@ -147,7 +147,8 @@ impl Toolbox<'_> {
             let far = more / run.length();
             let reason = if facade && (0.0..=FAR).contains(&far) {
                 format!(
-                    "{}: a facade; `extend_building` with side {} and distance {} would give it",
+                    "{}: a facade; only if the person wants a larger building, `extend_building` \
+                     with side {} and distance {} would give it",
                     there.name(),
                     there.name(),
                     round(far)
@@ -200,7 +201,9 @@ impl Toolbox<'_> {
         demand: Demand,
         limits: &mut Limits,
     ) -> Result<(Vec<String>, Vec<String>), f64> {
-        let (mut done, mut notes) = (Vec::new(), Vec::new());
+        let start = self.layout(storey);
+        let mut done: Vec<(String, f64)> = Vec::new();
+        let mut notes = Vec::new();
         let mut first = None;
         for _ in 0..MOVES {
             let layout = self.layout(storey);
@@ -209,7 +212,7 @@ impl Toolbox<'_> {
             let from = *first.get_or_insert(area);
             let left = target - area;
             if left.abs() <= EXACT {
-                return Ok((done, notes));
+                return Ok(in_all(&start, &layout, &done, notes));
             }
             let got = (area - from).abs();
             let mut found = self.stretches(&layout, at, side, left, demand, limits);
@@ -228,7 +231,11 @@ impl Toolbox<'_> {
                 let by = left.signum() * (left.abs() / s.gain).min(s.reach) * part;
                 match self.attempt(|t| t.slide_exactly(&layout, at, id, s, by, left * part)) {
                     Ok((by, more)) => {
-                        done.push(told(&layout, at, &s.run, by));
+                        let wall = wall_of(&layout, at, &s.run);
+                        match done.iter_mut().find(|(w, _)| *w == wall) {
+                            Some((_, far)) => *far += by,
+                            None => done.push((wall, by)),
+                        }
                         notes.extend(more);
                         moved = true;
                         break;
@@ -243,7 +250,9 @@ impl Toolbox<'_> {
         let now = self.layout(storey);
         let area = now.of_room(id).map(|at| now.regions[at].area);
         match (area, first) {
-            (Ok(area), _) if (target - area).abs() <= EXACT => Ok((done, notes)),
+            (Ok(area), _) if (target - area).abs() <= EXACT => {
+                Ok(in_all(&start, &now, &done, notes))
+            }
             (Ok(area), Some(from)) => Err((area - from).abs()),
             _ => Err(0.0),
         }
@@ -330,6 +339,7 @@ impl Toolbox<'_> {
             rules: rules.as_ref(),
             obstacles: &obstacles,
             across_dwellings: self.across_dwellings,
+            kept: &self.keep,
         };
         let mut out = Vec::new();
         for run in runs(&layout.regions[at]) {
@@ -469,20 +479,55 @@ fn facade(layout: &Layout, at: usize, run: &Run) -> bool {
         .any(|e| layout.across(at, e).iter().any(|a| a.region.is_none()))
 }
 
-/// What was done with a stretch.
-fn told(layout: &Layout, at: usize, run: &Run, by: f64) -> String {
+/// The words for a stretch of a side.
+fn wall_of(layout: &Layout, at: usize, run: &Run) -> String {
     let part = if run.before.is_none() || run.after.is_none() {
         format!("{} m of ", round(run.length()))
     } else {
         String::new()
     };
-    format!(
-        "{part}the {} wall of {} moved {} m {}",
-        run.side().name(),
-        layout.regions[at].label(),
-        round(by.abs()),
-        if by > 0.0 { "outward" } else { "inward" }
-    )
+    let label = layout.regions[at].label();
+    format!("{part}the {} wall of {label}", run.side().name())
+}
+
+/// What several moves came to: each wall and each opening is told once, with its whole way.
+fn in_all(
+    start: &Layout,
+    now: &Layout,
+    done: &[(String, f64)],
+    notes: Vec<String>,
+) -> (Vec<String>, Vec<String>) {
+    let done = done
+        .iter()
+        .map(|(wall, by)| {
+            let way = if *by > 0.0 { "outward" } else { "inward" };
+            format!("{wall} moved {} m {way}", round(by.abs()))
+        })
+        .collect();
+    let place = |layout: &Layout, name: &str| {
+        let found = layout.hosted.iter().find(|h| h.name == name);
+        found.map(|h| h.at)
+    };
+    // The last note about an opening holds; an earlier one was only on the way there.
+    let mut last: Vec<(String, String)> = Vec::new();
+    for note in notes {
+        let (key, note) = match (note.split_once(" moved "), note.split_once(" is only ")) {
+            (Some((name, _)), _) => match (place(start, name), place(now, name)) {
+                (Some(from), Some(to)) => {
+                    let far = round(length(sub(to, from)));
+                    (format!("{name} moved"), format!("{name} moved {far} m"))
+                }
+                _ => (note.clone(), note),
+            },
+            (_, Some((name, _))) => (format!("{name} is only"), note),
+            _ => (note.clone(), note),
+        };
+        match last.iter_mut().find(|(k, _)| *k == key) {
+            Some((_, old)) => *old = note,
+            None => last.push((key, note)),
+        }
+    }
+    (done, last.into_iter().map(|(_, note)| note).collect())
 }
 
 /// What a side of a region can move into.
@@ -496,6 +541,8 @@ struct Field<'a> {
     obstacles: &'a [Obstacle],
     /// Whether the walls between dwellings may move.
     across_dwellings: bool,
+    /// The rooms that give nothing.
+    kept: &'a [ObjectId],
 }
 
 impl Field<'_> {
@@ -620,6 +667,13 @@ impl Field<'_> {
                 };
                 let j = if self.out { next } else { self.at };
                 let region = &layout.regions[j];
+                if region
+                    .room
+                    .as_ref()
+                    .is_some_and(|r| self.kept.contains(&r.id))
+                {
+                    return (0.0, format!("{} keeps its size", region.label()));
+                }
                 let (keep, most) = self.keeps(j);
                 let base = if self.out { wall.thickness } else { 0.0 };
                 let mut t = a.span.0 + 0.02;

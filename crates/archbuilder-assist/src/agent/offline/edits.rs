@@ -1,6 +1,6 @@
 //! A request as calls of the tools that change a building.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use arc_base::ObjectId;
 use archbuilder_model::{spatial, types};
@@ -205,6 +205,34 @@ impl Work<'_, '_> {
             dwellings = rooms.map(ToString::to_string).collect();
         }
         let mut storeys = self.storeys(clause)?;
+        // "the flat on the ground floor" is one of them.
+        let one = clause.thing(Thing::Dwelling) && !clause.plural(Thing::Dwelling);
+        if one && dwellings.is_empty() && !clause.all() {
+            let there: BTreeSet<String> = self
+                .places()
+                .into_iter()
+                .filter(|p| storeys.is_empty() || storeys.iter().any(|l| l.id == p.storey))
+                .filter(|p| !p.dwelling.is_empty())
+                .filter(|p| uses::of_name(&p.dwelling) != Some(Use::Shop))
+                .map(|p| p.dwelling)
+                .collect();
+            let said = clause
+                .measures
+                .iter()
+                .any(|m| m.value >= there.len() as f64);
+            if there.len() > 1 && !said {
+                let list: Vec<String> = there.iter().cloned().collect();
+                return self.ask(
+                    &Message {
+                        message_id: "ab-assist-ask-which-opening",
+                    },
+                    &[
+                        ("count", &there.len().to_string()),
+                        ("list", &list.join(", ")),
+                    ],
+                );
+            }
+        }
         if dwellings.is_empty() && storeys.is_empty() {
             self.assume(
                 &Message {
@@ -406,7 +434,11 @@ impl Work<'_, '_> {
 
     fn openings(&mut self, clause: &Clause, act: Act) -> Step<()> {
         if act == Act::Add || act == Act::Connect {
-            return self.new_opening(clause, opening_kind(clause).unwrap_or("window"));
+            let kind = opening_kind(clause).unwrap_or("window");
+            if kind == "door" && self.to_garage(clause) {
+                return self.garage_door(clause);
+            }
+            return self.new_opening(clause, kind);
         }
         // "delete the sliding door" says which one, "make it sliding" what it becomes.
         let which = clause.leaf.filter(|_| {

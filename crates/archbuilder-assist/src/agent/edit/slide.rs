@@ -378,6 +378,12 @@ impl Toolbox<'_> {
         Ok(())
     }
 
+    /// Whether the person wants the room of a region as large as it is.
+    pub(super) fn keeps_size(&self, layout: &Layout, at: usize) -> bool {
+        let room = layout.regions[at].room.as_ref();
+        room.is_some_and(|r| self.keep.contains(&r.id))
+    }
+
     /// Refuses a move of a side with the reason: no space, a slanting wall at an end, or something
     /// in the way. A facade moves only with the whole building, which takes `along` what stands
     /// in it.
@@ -394,6 +400,11 @@ impl Toolbox<'_> {
             if let Some(why) = stays.next() {
                 return Err(why);
             }
+        }
+        let gives = run.edges.iter().flat_map(|e| layout.across(at, e));
+        let gives = gives.filter_map(|a| if by > 0.0 { a.region } else { Some(at) });
+        if let Some(kept) = gives.into_iter().find(|j| self.keeps_size(layout, *j)) {
+            return Err(format!("{} keeps its size", layout.regions[kept].label()));
         }
         self.room_to_move(layout, at, run, by, along.is_some())?;
         let u = run.edges.first().map_or([1.0, 0.0], Edge::direction);
@@ -466,6 +477,7 @@ impl Toolbox<'_> {
         }
         self.seat_rooms(layout, at, run, by)?;
         notes.extend(self.rehang(storey, homeless)?);
+        self.ways_kept(layout)?;
         Ok(notes)
     }
 

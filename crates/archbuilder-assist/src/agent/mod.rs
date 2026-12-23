@@ -5,6 +5,7 @@
 //! untouched until a person has [`apply`] run the proposal. What the model may do is decided in
 //! `policy` and in [`Reach`], not in the instructions.
 
+mod closing;
 pub mod codes;
 pub mod design;
 mod edit;
@@ -19,7 +20,7 @@ pub mod tools;
 mod walk;
 pub mod work;
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use arc_base::{Cancel, ObjectId, Result};
 use arc_command::Registry;
@@ -28,11 +29,12 @@ use serde::Serialize;
 use serde_json::Value;
 
 use crate::provider::{Message, Provider, Reply, Request, Stop, ToolResult, Usage};
+use archbuilder_model::spatial;
 use design::Design;
 use history::History;
 pub use history::{UndoStep, Undone};
 use policy::Known;
-use tools::{Citation, MAX_ANSWER, Toolbox, problems};
+use tools::{Citation, MAX_ANSWER, Step, Toolbox, problems};
 use work::Workspace;
 pub use work::{
     Applied, ApplyOptions, Applying, Call, Proposal, Reach, Touched, apply, review_set,
@@ -120,6 +122,10 @@ pub struct Conversation {
     offline: offline::Memory,
     /// Its applied proposals.
     history: History,
+    /// The brief of the last design and its walls.
+    designed: Option<(crate::Brief, BTreeSet<ObjectId>)>,
+    /// What was taken back for the open proposal.
+    taken: Option<history::Taken>,
     /// What the last run used and sent, also when it failed.
     pub last: Trace,
 }
@@ -147,7 +153,8 @@ pub struct Task<'a> {
     pub selection: &'a [ObjectId],
     /// What may be changed; the number of objects comes from the budget.
     pub reach: Reach,
-    /// The interface language (`en`, `tr`), in which new objects are named.
+    /// The interface language (`en`, `tr`), in which new objects are named when the project has
+    /// none yet.
     pub language: &'a str,
     /// The seed of new identifiers.
     pub seed: u64,
@@ -230,6 +237,11 @@ struct Run<'a, 'e> {
     outcome: Outcome,
     calls: u32,
     revisions: u32,
+    request: &'a str,
+    /// Whether the interface is in Turkish.
+    turkish: bool,
+    /// Why the last edit was refused, until one succeeds.
+    refused: Option<String>,
     on: &'e mut dyn FnMut(Event),
 }
 
@@ -299,6 +311,9 @@ impl Agent<'_> {
             },
             calls: 0,
             revisions: 0,
+            request: task.text,
+            turkish: task.language.starts_with("tr"),
+            refused: None,
             on,
         };
         let done = self.turns(&mut run, &mut request, cancel);
@@ -348,7 +363,11 @@ fn toolbox<'a>(
     cancel: &Cancel,
 ) -> Result<Toolbox<'a>> {
     // The commands of the open proposal run again in the language they ran in.
-    let language = earlier.map_or(task.language, |p| &p.language);
+    // Else new objects are named as those of the project are, whoever asks.
+    let language = earlier.map_or_else(
+        || spatial::language(task.snapshot).unwrap_or(task.language),
+        |p| &p.language,
+    );
     let session = work::session(language)?;
     let mut workspace = Workspace::new(task.snapshot, task.seed)?;
     let mut steps = Vec::new();
@@ -356,7 +375,11 @@ fn toolbox<'a>(
         workspace.replay(registry, &session, earlier, cancel)?;
         let initial = workspace.calls.iter().take_while(|c| c.initial).count();
         if initial < workspace.calls.len() {
-            steps.push((initial, "the last proposal".to_owned()));
+            steps.push(Step {
+                before: initial,
+                tool: "the last proposal".to_owned(),
+                done: Vec::new(),
+            });
         }
     }
     Ok(Toolbox {
@@ -376,6 +399,7 @@ fn toolbox<'a>(
         steps,
         finished: None,
         across_dwellings: false,
+        keep: Vec::new(),
         applied: History::default(),
         undone: 0,
     })
@@ -406,6 +430,9 @@ pub fn run_tools(
         outcome: Outcome::empty(),
         calls: 0,
         revisions: 0,
+        request: task.text,
+        turkish: task.language.starts_with("tr"),
+        refused: None,
         on: &mut |_| {},
     };
     let mut answers = Vec::with_capacity(calls.len());
@@ -565,7 +592,13 @@ impl Run<'_, '_> {
             name: name.to_owned(),
             input: input.clone(),
         });
+        let steps = self.toolbox.workspace.calls.len();
         let mut answer = self.toolbox.call(name, input);
+        match &answer {
+            Err(reason) if tools::edits(name) => self.refused = Some(reason.clone()),
+            Ok(_) if self.toolbox.workspace.calls.len() != steps => self.refused = None,
+            _ => {}
+        }
         // A proposal that breaks the model goes back a few times before a person sees it.
         if self.toolbox.finished.is_some()
             && !self.toolbox.workspace.calls.is_empty()
@@ -598,6 +631,19 @@ impl Run<'_, '_> {
             self.outcome.design = self.toolbox.design.take();
             self.outcome.preview = Some(self.toolbox.workspace.snapshot());
             self.outcome.findings = Some(findings_of(&self.toolbox.workspace));
+        }
+        // The last text of a run that was cut is a sentence from the middle of the work.
+        let limit = matches!(
+            self.outcome.stopped,
+            Some(Stopped::Turns | Stopped::ToolCalls | Stopped::Tokens)
+        );
+        if limit && self.toolbox.finished.is_none() {
+            self.outcome.answer = closing::cut_short(
+                &self.toolbox,
+                self.turkish,
+                self.request,
+                self.refused.as_deref(),
+            );
         }
         if let Some(end) = self.toolbox.finished {
             self.outcome.answer = end.summary;

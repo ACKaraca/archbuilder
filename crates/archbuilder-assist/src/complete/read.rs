@@ -220,12 +220,13 @@ fn crosses(a: P, b: P, c: P, d: P) -> bool {
     side(a, b, c) * side(a, b, d) <= 0.0 && side(c, d, a) * side(c, d, b) < 0.0
 }
 
-/// The use of a room by its name, in either language.
+/// The use of a room by its name, in either language. The words are in the letters that
+/// [`fold`](archbuilder_model::names::fold) leaves: `i` for `ı`.
 pub(super) fn use_of(name: &str) -> Use {
     let n = archbuilder_model::names::fold(name);
     let has = |words: &[&str]| words.iter().any(|w| n.contains(w));
     let word = |w: &str| n.split(|c: char| !c.is_alphanumeric()).any(|p| p == w);
-    let table: [(Use, &[&str]); 18] = [
+    let table: [(Use, &[&str]); 20] = [
         (Use::Corridor, &["corridor", "koridor"]),
         (Use::Stair, &["stair", "merdiven"]),
         (Use::Elevator, &["elevator", "asansor", "asansör"]),
@@ -280,11 +281,18 @@ pub(super) fn use_of(name: &str) -> Use {
                 "archive",
                 "arşiv",
                 "laundry",
-                "çamaşır",
+                "çamaşir",
+                "dressing",
+                "giyinme",
             ],
         ),
         (Use::Shop, &["shop", "dükkan", "mağaza"]),
         (Use::Lobby, &["lobby", "lobi"]),
+        (
+            Use::MultiPurpose,
+            &["multi-purpose", "amaçli", "canteen", "kantin"],
+        ),
+        (Use::Waiting, &["waiting", "bekleme"]),
         (Use::Hall, &["hall", "antre", "entrance", "giriş"]),
         (
             Use::Office,
@@ -306,10 +314,15 @@ pub(super) fn use_of(name: &str) -> Use {
     if word("lift") {
         return Use::Elevator;
     }
+    let rest = if word("hol") || word("holü") {
+        Use::Hall
+    } else {
+        Use::Living
+    };
     table
         .iter()
         .find(|(_, words)| has(words))
-        .map_or(Use::Living, |(u, _)| *u)
+        .map_or(rest, |(u, _)| *u)
 }
 
 /// The turn under which most wall length runs along an axis.
@@ -423,7 +436,7 @@ fn block(scene: &Scene<'_>, id: ObjectId) -> Option<Block> {
     Some(Block { id, frame, levels })
 }
 
-/// Marks the walls with nothing on one side and says which side is inside.
+/// Marks the walls with nothing on one side, says which side is inside, and closes their corners.
 fn facades(level: &mut Level) {
     let inward: Vec<Option<P>> = level
         .walls
@@ -452,6 +465,33 @@ fn facades(level: &mut Level) {
         .collect();
     for (wall, inward) in level.walls.iter_mut().zip(inward) {
         wall.inward = inward;
+    }
+    // Around a corner that points inside, the outline leaves the square where two walls meet to
+    // neither of them; the one that ends there takes it.
+    let ends: Vec<P> = level
+        .walls
+        .iter()
+        .map(|w| {
+            let d = w.dir();
+            let more = level
+                .walls
+                .iter()
+                .filter(|o| o.inward.is_some() && o.project(w.b).1 < o.thickness)
+                .filter(|o| (o.dir()[0] * d[0] + o.dir()[1] * d[1]).abs() < 0.1)
+                .filter(|o| dist(o.a, w.b).min(dist(o.b, w.b)) < o.thickness)
+                .map(|o| {
+                    let to = [o.a[0] - w.b[0], o.a[1] - w.b[1]];
+                    to[0] * d[0] + to[1] * d[1] + o.thickness / 2.0
+                })
+                .find(|e| *e > 0.05 && level.covers(w.at(w.length() + e - 0.02)));
+            match (w.inward, more) {
+                (Some(_), Some(e)) => w.at(w.length() + e),
+                _ => w.b,
+            }
+        })
+        .collect();
+    for (wall, end) in level.walls.iter_mut().zip(ends) {
+        wall.b = end;
     }
 }
 

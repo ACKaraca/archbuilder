@@ -11,7 +11,7 @@ use serde::Serialize;
 use serde_json::Value;
 
 use crate::catalog::Catalog;
-use crate::complete::{Done, Finish, Part, Scene, complete, drawings, tidy};
+use crate::complete::{Done, Finish, Part, Scene, complete, drawings, site, tidy};
 use crate::error::codes;
 use crate::steps::Step;
 
@@ -210,14 +210,28 @@ impl<'a> Runner<'a> {
             .collect();
         for part in finish.parts {
             let snapshot = self.document.snapshot();
+            let scene = Scene {
+                snapshot: &snapshot,
+                buildings: finish.buildings.unwrap_or(&made),
+                rules: finish.rules,
+                turkish: finish.turkish,
+                site: finish.site,
+                street: finish.street,
+            };
+            // The drawings of a new building have a site plan, also when nothing is built there.
+            if *part == Part::Drawings
+                && finish.buildings.is_none()
+                && !finish.parts.contains(&Part::Site)
+            {
+                let steps = site::plot_line(&scene)?;
+                index = self.more(index, &steps, group)?;
+            }
+            let snapshot = self.document.snapshot();
             let part_of = complete(
                 *part,
                 &Scene {
                     snapshot: &snapshot,
-                    buildings: finish.buildings.unwrap_or(&made),
-                    rules: finish.rules,
-                    turkish: finish.turkish,
-                    site: finish.site,
+                    ..scene
                 },
             )?;
             self.total += part_of.steps.len();
@@ -229,10 +243,14 @@ impl<'a> Runner<'a> {
                 // Laid out and numbered from what the steps before have drawn.
                 let steps = drawings::clear_tags(&self.document.snapshot());
                 index = self.more(index, &steps, group)?;
-                let (steps, closed) = tidy::lay_out(&self.document.snapshot());
-                index = self.more(index, &steps, group)?;
-                let steps = tidy::number(&self.document.snapshot(), &closed);
-                index = self.more(index, &steps, group)?;
+                // A view laid out at another scale draws its texts and marks a little
+                // differently than foreseen, so the layout is looked at once more.
+                for _ in 0..2 {
+                    let (steps, closed) = tidy::lay_out(&self.document.snapshot());
+                    index = self.more(index, &steps, group)?;
+                    let steps = tidy::number(&self.document.snapshot(), &closed);
+                    index = self.more(index, &steps, group)?;
+                }
             }
             self.report.parts.push(Done {
                 part: *part,
@@ -268,6 +286,7 @@ impl<'a> Runner<'a> {
             cancel: self.options.cancel.clone(),
             expected_revision: self.options.expected_revision.filter(|_| index == 0),
             initial: step.initial,
+            selection: step.selection.clone(),
             ..Invocation::new(step.command.clone(), params)
         };
         match (self.invoke)(invocation) {

@@ -6,19 +6,23 @@ use std::sync::Arc;
 use arc_base::ObjectId;
 use arc_doc::Object;
 use archbuilder_model::elevator::Elevator;
+use archbuilder_model::roof::Roof;
 use archbuilder_model::wall::Wall;
-use archbuilder_model::{railing, spatial, stair, types};
+use archbuilder_model::{annotation, railing, room, spatial, stair, structural, types};
 use schemars::JsonSchema;
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
 
 use super::layout::{P, axis, bounds, inside, local, plus, sub, unit};
+use super::roof::footprints;
 use super::stairs::Kind;
-use super::{id_of, ids, round};
+use super::{id_of, ids, round, uses};
 use crate::agent::Answer;
 use crate::agent::query::stored_fields;
 use crate::agent::tools::{Toolbox, read, tool};
+use crate::complete::{services, site};
 use crate::outside;
+use crate::plan::Use;
 use crate::provider::Tool;
 
 /// Heights this close are the same.
@@ -233,6 +237,85 @@ impl Toolbox<'_> {
             .collect()
     }
 
+    /// The roofs of the house on a storey. That of a garage, a veranda or a porch, which covers
+    /// nothing of the storey `over` with rooms, stays with what it belongs to.
+    pub(super) fn roofs(&self, storey: ObjectId, over: ObjectId) -> Vec<ObjectId> {
+        let snapshot = self.workspace.snapshot();
+        let (beside, house) = (outside::parts(&snapshot), footprints(self, over));
+        let covers = |id: ObjectId| {
+            let outline = spatial::get(&snapshot, id)
+                .and_then(|o| Roof::from_values(&o.values))
+                .and_then(|r| r.footprint_in(&snapshot))
+                .and_then(|l| room::pole_of(&[l]));
+            outline.is_none_or(|p| house.is_empty() || house.iter().any(|h| inside(h, p)))
+        };
+        let mut found = self.elements(storey, |k| k == types::ROOF || k == types::ROOF_EXTRUSION);
+        found.retain(|id| !beside.contains(id) && covers(*id));
+        found
+    }
+
+    /// The levels of a building with their heights, and the top of its highest storey.
+    fn heights(&self, building: ObjectId) -> Vec<(Option<ObjectId>, f64)> {
+        let stack = self.stack(building);
+        let mut out: Vec<_> = spatial::levels(&self.workspace.snapshot(), building)
+            .iter()
+            .filter_map(|l| {
+                let height = types::meters(&l.values, types::level::ELEVATION)?;
+                Some((Some(l.id), height))
+            })
+            .collect();
+        if let Some(last) = stack.last() {
+            out.push((
+                None,
+                last.elevation + self.height_of(&stack, stack.len() - 1),
+            ));
+        }
+        out.sort_by(|a, b| a.1.total_cmp(&b.1));
+        out
+    }
+
+    /// Points of dimensions and height marks in sections and elevations that belong to no element
+    /// move with the level below them, which was where `was` tells.
+    fn marks_follow(
+        &mut self,
+        building: ObjectId,
+        was: &[(Option<ObjectId>, f64)],
+    ) -> Result<(), String> {
+        let is: BTreeMap<_, _> = self.heights(building).into_iter().collect();
+        let snapshot = self.workspace.snapshot();
+        for view in spatial::children(&snapshot, types::MODEL_VIEW, building) {
+            for entry in annotation::of_view(&snapshot, view.id) {
+                let a = &entry.annotation;
+                if !matches!(
+                    a.kind,
+                    annotation::Kind::Dimension | annotation::Kind::SpotElevation
+                ) {
+                    continue;
+                }
+                let free = a.anchors.iter().enumerate();
+                for (index, anchor) in free.filter(|(_, p)| p.role == annotation::Role::Free) {
+                    let [x, z] = anchor.at;
+                    let by = was
+                        .iter()
+                        .rev()
+                        .filter(|(_, old)| *old < z + 0.01)
+                        .find_map(|(level, old)| Some(is.get(level)? - old));
+                    let Some(by) = by.filter(|by| by.abs() > 1e-6) else {
+                        continue;
+                    };
+                    let anchor = json!({ "role": "free", "at": [x, z + by] });
+                    self.act(
+                        "archbuilder.annotation.reattach",
+                        json!({
+                            "annotation": entry.id.to_string(), "index": index, "anchor": anchor,
+                        }),
+                    )?;
+                }
+            }
+        }
+        Ok(())
+    }
+
     /// Elements of `storeys` that end at the level `from` end at `to` from now on.
     fn retarget(
         &mut self,
@@ -334,9 +417,12 @@ impl Toolbox<'_> {
         next: Option<ObjectId>,
     ) -> Result<(), String> {
         let snapshot = self.workspace.snapshot();
+        // A garage keeps its height.
+        let beside = outside::parts(&snapshot);
         let full: Vec<ObjectId> = self
             .elements(storey, |k| k == types::WALL || k == types::COLUMN)
             .into_iter()
+            .filter(|id| !beside.contains(id))
             .filter(|id| {
                 spatial::get(&snapshot, *id).is_some_and(|o| {
                     let fields = stored_fields(&snapshot, &o);
@@ -438,6 +524,7 @@ impl Toolbox<'_> {
             return Err("a name fits one storey only".to_owned());
         }
         self.edit(|t| {
+            let heights = t.heights(building);
             let mut made = Vec::new();
             let mut notes: BTreeSet<String> = BTreeSet::new();
             for _ in 0..count {
@@ -449,6 +536,7 @@ impl Toolbox<'_> {
                 above = new;
                 made.push(new);
             }
+            t.marks_follow(building, &heights)?;
             t.act("archbuilder.view.ensure_defaults", json!({}))?;
             let mut answer = Map::new();
             let from = t.name_of(source);
@@ -471,9 +559,45 @@ impl Toolbox<'_> {
                         .to_owned(),
                 );
             }
+            let ways: Vec<String> = made
+                .iter()
+                .filter_map(|id| t.way_up(building, *id))
+                .collect();
+            answer.insert("also".into(), json!(ways));
             answer.insert("notes".into(), json!(notes));
             Ok(answer)
         })
+    }
+
+    /// How one gets up to `storey` by a stair, in words.
+    fn way_up(&self, building: ObjectId, storey: ObjectId) -> Option<String> {
+        let snapshot = self.workspace.snapshot();
+        let stack = self.stack(building);
+        let at = stack.iter().position(|f| f.id == storey)?;
+        let (below, new) = (stack.get(at.checked_sub(1)?)?, &stack[at]);
+        let room = |storey: ObjectId, p: P| {
+            let layout = self.layout(storey);
+            let region = layout.regions.iter().find(|r| inside(&r.polygon, p))?;
+            Some(region.label())
+        };
+        spatial::children(&snapshot, types::STAIR, below.id)
+            .iter()
+            .find_map(|object| {
+                let placed = stair::Placed::of(&snapshot, object)?;
+                let layout = placed.layout.ok()?;
+                if placed.top_level != Some(new.level) {
+                    return None;
+                }
+                let first = layout.runs.first()?;
+                let (end, way) = layout.arrival();
+                Some(format!(
+                    "the stair goes on up to {}: it starts on {} in {} and ends in {}",
+                    new.name,
+                    below.name,
+                    room(below.id, plus(first.start, first.dir, -0.4))?,
+                    room(new.id, plus(end, way, 0.4))?
+                ))
+            })
     }
 
     /// The storeys with their heights, for an answer.
@@ -549,8 +673,11 @@ impl Toolbox<'_> {
         })?;
         self.fill(source, new, (from == 0, notes))?;
         self.fit_height(new, (height, height), beyond)?;
+        for step in services::circuits_like(&self.workspace.snapshot(), source, new) {
+            self.act(&step.command, step.params)?;
+        }
         if on_top {
-            let roofs = self.elements(above, |k| k == types::ROOF || k == types::ROOF_EXTRUSION);
+            let roofs = self.roofs(above, above);
             self.paste(&roofs, new)?;
             self.erase(roofs)?;
         }
@@ -575,7 +702,22 @@ impl Toolbox<'_> {
             .map(|k| now[k].id)
             .find(|s| has(self, *s));
         let Some(model) = model else {
-            notes.insert("the building has no stair, so none leads to the new storey".to_owned());
+            let building = self.building_of(new)?;
+            match self.attempt(|t| t.first_stair(building, false)) {
+                Ok(made) => {
+                    let also = made.get("also").and_then(Value::as_array);
+                    let told = made
+                        .get("done")
+                        .into_iter()
+                        .chain(also.into_iter().flatten());
+                    notes.extend(told.filter_map(Value::as_str).map(str::to_owned));
+                }
+                Err(_) => {
+                    notes.insert(
+                        "the building has no stair and no good place for one was found, so none leads to the new storey".to_owned(),
+                    );
+                }
+            }
             return Ok(());
         };
         let (stairs, _) = self.stairs_and_guards(model, model);
@@ -605,7 +747,10 @@ impl Toolbox<'_> {
         new: ObjectId,
         (ground, notes): (bool, &mut BTreeSet<String>),
     ) -> Result<(), String> {
-        let beside = outside::parts(&self.workspace.snapshot());
+        let mut beside = outside::parts(&self.workspace.snapshot());
+        if ground {
+            beside.extend(site::yard(&self.workspace.snapshot(), source));
+        }
         let of_house = |t: &Self, keep: &dyn Fn(&str) -> bool| {
             let mut found = t.elements(source, keep);
             found.retain(|id| !beside.contains(id));
@@ -631,6 +776,8 @@ impl Toolbox<'_> {
                 }
             }
         }
+        self.number_like(source, new)?;
+        // The windows get the marks after those of the others.
         if ground && self.close_doors(new, None)? > 0 {
             notes.insert(
                 "outer doors of the copied ground floor became windows, because there is no \
@@ -638,7 +785,58 @@ impl Toolbox<'_> {
                     .to_owned(),
             );
         }
-        self.number_like(source, new)
+        notes.extend(self.one_kitchen(source, new)?);
+        Ok(())
+    }
+
+    /// A house for one family has one kitchen and one living room: those of the copy become a
+    /// study and a family room.
+    fn one_kitchen(&mut self, source: ObjectId, new: ObjectId) -> Result<Option<String>, String> {
+        let snapshot = self.workspace.snapshot();
+        let stack = self.stack(self.building_of(new)?);
+        let rooms = |storey: ObjectId| -> Vec<(ObjectId, Option<Use>)> {
+            let all = room::of_storey(&snapshot, storey).into_iter();
+            all.map(|r| (r.id, uses::of_name(&r.room.name))).collect()
+        };
+        let several = stack.iter().any(|f| {
+            let homes = room::of_storey(&snapshot, f.id);
+            homes.iter().any(|r| r.room.department.is_some())
+                || rooms(f.id).iter().any(|r| r.1 == Some(Use::Corridor))
+                || f.id != source
+                    && f.id != new
+                    && rooms(f.id).iter().any(|r| r.1 == Some(Use::Kitchen))
+        });
+        let copied = rooms(new);
+        let only = |wanted: Use| {
+            let mut found = copied.iter().filter(|r| r.1 == Some(wanted));
+            found.next().filter(|_| found.next().is_none()).map(|r| r.0)
+        };
+        let (Some(kitchen), Some(living)) = (only(Use::Kitchen), only(Use::Living)) else {
+            return Ok(None);
+        };
+        if several {
+            return Ok(None);
+        }
+        let furnished = !spatial::children(&snapshot, types::COMPONENT, new).is_empty();
+        let [study, family] = if self.turkish() {
+            ["Çalışma odası", "Aile odası"]
+        } else {
+            ["Study", "Family room"]
+        };
+        let mut told = Vec::new();
+        for (id, name, use_) in [(kitchen, study, Use::Office), (living, family, Use::Living)] {
+            told.push(self.name_of(id));
+            self.set(&[id], "name", json!(name))?;
+            told.push(self.name_of(id));
+            if furnished {
+                // What stands there stays where nothing of the new use has a place.
+                let _ = self.attempt(|t| t.furnish_room(new, id, Some(use_)));
+            }
+        }
+        Ok(Some(format!(
+            "the house keeps its one kitchen and living room: {} is now {}, and {} is now {}",
+            told[0], told[1], told[2], told[3]
+        )))
     }
 
     /// A window takes the place of each outer door of a storey, or of one room, that leads
@@ -697,8 +895,49 @@ impl Toolbox<'_> {
         Ok(closed)
     }
 
-    /// Numbers of rooms, doors and windows that start with the storey get the next free start.
+    /// The dwellings and shops of a copied storey count on from those of the building.
+    fn count_homes(&mut self, new: ObjectId) -> Result<(), String> {
+        let snapshot = self.workspace.snapshot();
+        let stack = self.stack(self.building_of(new)?);
+        let homes = |storey: ObjectId| {
+            let rooms = room::of_storey(&snapshot, storey).into_iter();
+            rooms.filter_map(|e| Some((e.id, e.room.name, e.room.department?)))
+        };
+        let split = |home: &str| -> Option<(String, usize)> {
+            let word = home.trim_end_matches(|c: char| c.is_ascii_digit());
+            Some((word.to_owned(), home[word.len()..].parse().ok()?))
+        };
+        let mut last: BTreeMap<String, usize> = BTreeMap::new();
+        for floor in stack.iter().filter(|f| f.id != new) {
+            for (word, number) in homes(floor.id).filter_map(|(.., home)| split(&home)) {
+                let last = last.entry(word).or_default();
+                *last = number.max(*last);
+            }
+        }
+        let mut old: Vec<(String, usize)> = homes(new).filter_map(|h| split(&h.2)).collect();
+        old.sort();
+        old.dedup();
+        for (word, number) in old {
+            let Some(last) = last.get_mut(&word) else {
+                continue;
+            };
+            *last += 1;
+            let (was, now) = (format!("{word}{number}"), format!("{word}{last}"));
+            for (id, name, _) in homes(new).filter(|(.., home)| *home == was) {
+                self.set(&[id], "department", json!(now))?;
+                // A shop is named like its place.
+                if name == was {
+                    self.set(&[id], "name", json!(now))?;
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// Numbers of rooms, doors, windows, columns and beams that start with the storey get the
+    /// next free start.
     fn number_like(&mut self, source: ObjectId, new: ObjectId) -> Result<(), String> {
+        self.count_homes(new)?;
         let snapshot = self.workspace.snapshot();
         let start = spatial::objects(&snapshot, types::ROOM)
             .iter()
@@ -737,6 +976,38 @@ impl Toolbox<'_> {
                 .and_then(|h| renumbered(&h.name, start));
             if let Some(name) = name {
                 self.set(&[hosted.id], "name", json!(name))?;
+            }
+        }
+        for kind in [types::COLUMN, types::BEAM] {
+            let named = |storey| -> Vec<(ObjectId, Vec<P>, String)> {
+                let objects = spatial::children(&snapshot, kind, storey);
+                let named = objects.iter().filter_map(|o| {
+                    let name = types::text(&o.values, 0)?.to_owned();
+                    Some((o.id, structural::anchors(kind, &o.values), name))
+                });
+                named.collect()
+            };
+            let marks = named(source);
+            // The first of them has the number of the storey; a storey may have more than 99.
+            let Some(old) = marks.iter().filter_map(|(.., n)| hundreds(n)).min() else {
+                continue;
+            };
+            let old = old.to_string();
+            for (id, at, _) in named(new) {
+                let same =
+                    |b: &[P]| at.len() == b.len() && at.iter().zip(b).all(|(a, b)| close(*a, *b));
+                let mark = marks
+                    .iter()
+                    .find(|(_, b, _)| same(b))
+                    .and_then(|(.., name)| {
+                        let (head, digits) =
+                            name.split_at(name.find(|c: char| c.is_ascii_digit())?);
+                        let rest = digits.strip_prefix(&old).filter(|r| r.len() >= 2)?;
+                        Some(format!("{head}{start}{rest}"))
+                    });
+                if let Some(mark) = mark {
+                    self.set(&[id], "name", json!(mark))?;
+                }
             }
         }
         Ok(())
@@ -801,6 +1072,7 @@ impl Toolbox<'_> {
             );
         }
         self.edit(|t| {
+            let heights = t.heights(building);
             let gone = stack[at].clone();
             let below = stack[at - 1].clone();
             let height = t.height_of(&stack, at);
@@ -832,7 +1104,7 @@ impl Toolbox<'_> {
             t.retarget(&others, gone.level, end, lifts)?;
             let (stairs, _) = t.stairs_and_guards(below.id, below.id);
             if top {
-                let roofs = t.elements(id, |k| k == types::ROOF || k == types::ROOF_EXTRUSION);
+                let roofs = t.roofs(id, id);
                 t.paste(&roofs, below.id)?;
                 // The railing at the end of the stair comes down to the new end.
                 let (_, guards) = t.stairs_and_guards(below.id, id);
@@ -855,6 +1127,7 @@ impl Toolbox<'_> {
             if let Some(next) = &next {
                 t.raise(building, next.elevation, -height)?;
             }
+            t.marks_follow(building, &heights)?;
             let mut answer = Map::new();
             answer.insert(
                 "done".into(),
@@ -876,7 +1149,9 @@ impl Toolbox<'_> {
         let id = self.storey(Some(&ask.storey))?;
         let building = self.building_of(id)?;
         self.edit(|t| {
+            let heights = t.heights(building);
             let old = t.set_height(building, id, ask.height)?;
+            t.marks_follow(building, &heights)?;
             let mut answer = Map::new();
             answer.insert(
                 "done".into(),
@@ -915,6 +1190,7 @@ impl Toolbox<'_> {
         self.fit_height(id, (old, height), next)?;
         // A roof or a ceiling at the top of the storey stays there.
         let snapshot = self.workspace.snapshot();
+        let beside = outside::parts(&snapshot);
         for (kind, field) in [
             (types::ROOF, "base_offset"),
             (types::CEILING, "height_offset"),
@@ -923,7 +1199,7 @@ impl Toolbox<'_> {
             for id in self.elements(id, |k| k == kind) {
                 let now = spatial::get(&snapshot, id)
                     .and_then(|o| stored_fields(&snapshot, &o).get(field)?.as_f64());
-                if let Some(now) = now.filter(|v| *v > old / 2.0) {
+                if let Some(now) = now.filter(|v| *v > old / 2.0 && !beside.contains(&id)) {
                     self.set(&[id], field, json!(now + by))?;
                 }
             }

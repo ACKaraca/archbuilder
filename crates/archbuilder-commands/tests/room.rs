@@ -463,7 +463,8 @@ fn a_plan_labels_each_room_of_its_storey_at_its_point_with_the_annotation_text_h
     assert!(archbuilder_model::room_labels::labels(&snapshot, labels[0].room).is_empty());
 }
 
-/// A narrow room has its number below its name; the number alone stands for a very small one.
+/// A narrow room has its number below its name, a very small one goes without its area, and a name
+/// that does not fit at the room's point goes elsewhere or on several lines.
 #[test]
 fn a_label_fits_into_its_room() {
     let env = Env::new();
@@ -471,7 +472,7 @@ fn a_label_fits_into_its_room() {
     env.wall([1.6, 0.0], [1.6, 6.0]);
     env.wall([8.5, 0.0], [8.5, 6.0]);
     env.wall([8.5, 2.0], [10.0, 2.0]);
-    for (x, y, name) in [(0.8, 3.0, "Laundry"), (9.2, 1.0, "WC"), (5.0, 3.0, "Hall")] {
+    for (x, y, name) in [(0.8, 3.0, "Laundry"), (9.2, 1.0, "WC"), (2.6, 3.0, "Hall")] {
         let params = json!({"points": [[x, y]], "name": name});
         env.run("archbuilder.room.place", params).unwrap();
     }
@@ -486,7 +487,28 @@ fn a_label_fits_into_its_room() {
     let lines: Vec<Vec<&str>> = texts.iter().map(|t| t.1.lines().collect()).collect();
     assert_eq!(lines[0][..2], ["Laundry", "101"]);
     assert_eq!(lines[1][0], "Hall  103");
-    assert_eq!(lines[2], ["102"]);
+    assert_eq!(lines[2], ["WC", "102"]);
+
+    let rooms = spatial::objects(&snapshot, archbuilder_model::types::ROOM);
+    for (number, name) in [
+        ("101", "Laundry and drying room"),
+        ("103", "Multi-purpose hall of the ground floor"),
+    ] {
+        let has = |o: &&Arc<arc_doc::Object>| {
+            archbuilder_model::types::text(&o.values, archbuilder_model::types::room::NUMBER)
+                == Some(number)
+        };
+        let id = rooms.iter().find(has).unwrap().id;
+        let params = json!({"object": id.to_string(), "name": name});
+        env.run("archbuilder.object.rename", params).unwrap();
+    }
+    let labels = archbuilder_model::room_labels::labels(&env.document.snapshot(), view);
+    let of = |number: &str| {
+        let label = labels.iter().find(|l| l.number.as_deref() == Some(number));
+        label.unwrap().name.clone()
+    };
+    assert_eq!(of("101"), "Laundry\nand\ndrying\nroom");
+    assert_eq!(of("103"), "Multi-purpose hall of the ground floor");
 }
 
 #[test]

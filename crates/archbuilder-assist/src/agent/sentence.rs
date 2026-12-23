@@ -7,6 +7,7 @@
 use std::ops::Range;
 
 use crate::brief::{Attached, Brief, BuildingType, RoofKind, Shape, SiteBrief, UnitShare};
+use crate::geom::Side;
 
 /// A piece of the text.
 #[derive(Debug, Clone, PartialEq)]
@@ -712,6 +713,7 @@ pub fn read(text: &str, language: &str) -> Reading {
     if !stands(&mut r) && named.is_none_or(|kind| kind == BuildingType::House) {
         houses(&mut r);
     }
+    street(&mut r);
     shops(&mut r, named.is_none());
     dwellings(&mut r, named.is_none());
     shape(&mut r);
@@ -774,6 +776,47 @@ fn stands(r: &mut Reader) -> bool {
     };
     r.brief.attached = Some(attached);
     true
+}
+
+const STREET: &[&str] = &["yol", "cadde", "sokak", "sokağ", "street", "road"];
+const SIDES: &[(Side, &[&str])] = &[
+    (Side::South, &["güney", "south"]),
+    (Side::North, &["kuzey", "north"]),
+    (Side::East, &["doğu", "east"]),
+    (Side::West, &["batı", "west"]),
+];
+/// Words between a street and its side, or after them.
+const LOOKS: &[&str] = &[
+    "taraf", "cephe", "yön", "bak", "var", "geç", "side", "facing", "faces", "runs", "of", "along",
+];
+
+/// On which side the street is: "yol güneyde", "a street to the north".
+fn street(r: &mut Reader) {
+    let at = |phrases: &[&str], i: usize| phrases.iter().any(|p| starts(&r.tokens, i, p));
+    let level = |i: usize| at(&["level"], i);
+    let same = |a: usize, b: usize| {
+        let between = r.tokens.get(a.min(b)..a.max(b)).unwrap_or_default();
+        let ends = |t: &Token| matches!(t, Token::Mark(',' | ';' | '.') | Token::Number(_));
+        a.abs_diff(b) <= 4 && !between.iter().any(ends)
+    };
+    let count = r.tokens.len();
+    let found = (0..count)
+        .filter(|i| at(STREET, *i) && !level(i + 1))
+        .flat_map(|i| (0..count).map(move |k| (i, k)))
+        .filter(|(i, k)| same(*i, *k))
+        .filter_map(|(i, k)| {
+            let (side, _) = SIDES.iter().find(|(_, words)| at(words, k))?;
+            Some((i.min(k), i.max(k), *side))
+        })
+        .min_by_key(|(from, to, _)| to - from);
+    let Some((from, mut to, side)) = found else {
+        return;
+    };
+    while at(LOOKS, to + 1) {
+        to += 1;
+    }
+    r.brief.street = Some(side);
+    r.mark(from..to + 1, true);
 }
 
 /// How the houses stand, and how many there are at least.
@@ -865,6 +908,166 @@ fn shop_count(r: &mut Reader, at: usize, value: f64) -> bool {
     }
     r.mark(at..shop + 1, six || whole(value).is_some());
     true
+}
+
+/// The words that count the storeys at `at..end` from the ground storey or the shops up: "zeminde
+/// dükkan, üstünde 4 kat", "4 storeys above the ground floor".
+fn above_the_ground(r: &Reader, at: usize, end: usize) -> Option<Range<usize>> {
+    let shops = (0..r.tokens.len()).any(|i| shop_at(&r.tokens, i));
+    if !shops && !r.has(BELOW) {
+        return None;
+    }
+    let is = |i: usize, words: &[&str]| words.iter().any(|w| starts(&r.tokens, i, w));
+    if let Some(before) = at.checked_sub(1)
+        && is(before, &["üstü", "üzeri", "above"])
+        // "arsa üzerinde 4 kat" stands on the plot.
+        && !before.checked_sub(1).is_some_and(|i| is(i, &["arsa", "parsel"]))
+    {
+        return Some(before..at);
+    }
+    if let Some(over) = at.checked_sub(2)
+        && is(over, &["above", "over", "on top"])
+        && is(over + 1, &["it", "them", "this", "that", "these", "of"])
+    {
+        return Some(over..at);
+    }
+    let ground = |i: usize| is(i, &["ground"]) && !is(i, BELOW);
+    let level = ground(end + 1) || is(end + 1, &["the"]) && ground(end + 2);
+    (is(end, &["above"]) && !level).then_some(end..end + 1)
+}
+
+/// The words around another number for a design: "üç dükkan yapabilir misin?".
+const ASKING: &[&str] = &[
+    "yap",
+    "yapabilir",
+    "yapalım",
+    "yapın",
+    "yapar",
+    "mi",
+    "mı",
+    "misin",
+    "mısın",
+    "misiniz",
+    "mısınız",
+    "miyiz",
+    "mıyız",
+    "olsun",
+    "olabilir",
+    "olur",
+    "mu",
+    "lütfen",
+    "istiyorum",
+    "peki",
+    "ama",
+    "de",
+    "da",
+    "yerine",
+    "toplam",
+    "şimdi",
+    "yeniden",
+    "tekrar",
+    "tasarla",
+    "can",
+    "could",
+    "would",
+    "you",
+    "we",
+    "i",
+    "make",
+    "it",
+    "have",
+    "there",
+    "be",
+    "with",
+    "want",
+    "need",
+    "like",
+    "to",
+    "please",
+    "instead",
+    "of",
+    "the",
+    "design",
+    "again",
+    "should",
+    "let",
+    "s",
+    "but",
+    "ok",
+    "and",
+    "ve",
+    "in",
+    "on",
+    "total",
+    "now",
+];
+/// Whole words: "3 dükkanı" and "3 daireye" are about some that stand.
+const DWELLING: &[&str] = &[
+    "daire",
+    "daireli",
+    "konut",
+    "flat",
+    "flats",
+    "apartments",
+    "dwellings",
+    "units",
+];
+const SHOP: &[&str] = &[
+    "dükkan",
+    "dükkanlı",
+    "mağaza",
+    "mağazalı",
+    "shop",
+    "shops",
+    "store",
+    "stores",
+];
+
+/// `brief` with the number of shops or dwellings that `text` wants instead, when that is all it
+/// says: "üç dükkan yapabilir misin?", "8 yerine 10 daire olsun".
+#[must_use]
+pub fn with_other_numbers(text: &str, brief: &Brief) -> Option<Brief> {
+    if !matches!(
+        brief.building_type,
+        BuildingType::Apartment | BuildingType::Estate
+    ) {
+        return None;
+    }
+    // "On" is ten in Turkish.
+    [true, false].into_iter().find_map(|turkish| {
+        let (tokens, texts) = tokens(text, turkish);
+        let word = |i: usize, list: &[&str]| matches!(tokens.get(i), Some(Token::Word(w)) if list.contains(&w.as_str()));
+        let mut out = brief.clone();
+        let mut at = 0;
+        while let Some(token) = tokens.get(at) {
+            let place = BELOW.iter().find(|p| starts(&tokens, at, p));
+            at += match token {
+                Token::Number(value) => {
+                    let unit = at + 1 + usize::from(word(at + 1, &["adet", "tane"]));
+                    let (homes, shops) = (word(unit, DWELLING), word(unit, SHOP));
+                    let end = if homes || shops { unit + 1 } else { at + 1 };
+                    let old = word(end, &["yerine"])
+                        || at >= 2 && word(at - 2, &["instead"]) && word(at - 1, &["of"]);
+                    // "Bir dükkan yap" is one more of them.
+                    let article = texts.get(at).is_some_and(|t| t == "bir");
+                    if !old && (article || !homes && !shops) {
+                        return None;
+                    }
+                    if homes && !old {
+                        out.units = Some(whole(*value)?);
+                    } else if shops && !old {
+                        out.shops = Some(true);
+                        out.shop_count = Some(whole(*value)?);
+                    }
+                    end - at
+                }
+                Token::Mark(',' | '.' | '?' | '!' | '\'' | '’') => 1,
+                Token::Word(_) if word(at, ASKING) => 1,
+                _ => place?.split(' ').count(),
+            };
+        }
+        (out != *brief).then_some(out)
+    })
 }
 
 /// Whether there are shops, which a block of dwellings has on its ground storey. `open` is true
@@ -983,6 +1186,10 @@ fn quantity(r: &mut Reader, at: usize, value: f64) {
             number.is_some()
         }
     };
+    if let (Unit::Storeys, true, Some(words)) = (unit, taken, above_the_ground(r, at, end)) {
+        r.brief.storeys = whole(value + 1.0);
+        r.mark(words, true);
+    }
     r.mark(at..end, taken);
     if taken {
         r.units.push((unit, at..end));
@@ -1291,6 +1498,90 @@ mod tests {
         let none = read("dükkansız 4 katlı apartman", "en").brief;
         assert_eq!(none.shops, Some(false));
         assert_eq!(read("4 storeys", "en").brief.shops, None);
+    }
+
+    #[test]
+    fn storeys_above_the_ground_storey_are_counted_from_there() {
+        for (text, storeys) in [
+            ("Zeminde iki dükkan, üstünde 4 katta 8 daire", 5),
+            ("zemin kat dükkan, üzerinde dört kat 8 daire", 5),
+            (
+                "2 shops on the ground floor, above them 4 storeys with 8 flats",
+                5,
+            ),
+            ("two shops at street level and 4 storeys above, 8 flats", 5),
+            ("4 storeys above the ground floor, 2 shops, 8 flats", 5),
+            ("arsa üzerinde 4 katlı, zeminde iki dükkan, 8 daire", 4),
+            ("4 storeys above ground with 2 shops and 8 flats", 4),
+            ("zeminde iki dükkan olan 4 katlı 8 daireli apartman", 4),
+        ] {
+            let b = read(text, "en").brief;
+            let said = (b.storeys, b.units, b.shop_count.is_some());
+            assert_eq!(
+                said,
+                (Some(storeys), Some(8), !text.contains("zemin kat ")),
+                "{text}"
+            );
+        }
+    }
+
+    #[test]
+    fn another_number_of_shops_or_dwellings_is_read() {
+        let brief = read("zeminde 2 dükkan olan 5 katlı 8 daireli apartman", "tr").brief;
+        let other = |text| {
+            let b = with_other_numbers(text, &brief)?;
+            assert_eq!(b.storeys, Some(5));
+            Some((b.shop_count?, b.units?))
+        };
+        for (text, numbers) in [
+            ("üç dükkan yapabilir misin?", (3, 8)),
+            ("Zeminde 3 dükkan olsun", (3, 8)),
+            ("8 yerine 10 daire olsun", (2, 10)),
+            ("8 daire yerine on daire yap", (2, 10)),
+            ("can you make it three shops?", (3, 8)),
+            ("10 flats instead of 8, please", (2, 10)),
+        ] {
+            assert_eq!(other(text), Some(numbers), "{text}");
+        }
+        for text in [
+            "2 dükkan olsun",
+            "3 dükkanı birleştir",
+            "3 numaralı daireyi dükkan yap",
+            "3. daireyi dükkan yap",
+            "bir dükkan yap",
+            "3 dükkana kapı ekle",
+            "delete 3 shops",
+            "her katta 3 daire olsun",
+        ] {
+            assert_eq!(other(text), None, "{text}");
+        }
+        let house = read("3 yatak odalı ev", "tr").brief;
+        assert_eq!(with_other_numbers("üç dükkan olsun", &house), None);
+    }
+
+    #[test]
+    fn the_side_of_the_street_is_read() {
+        for (text, side) in [
+            (
+                "24 x 30 metre arsa, yol güneyde, zemin katta dükkanlar olan 4 katlı apartman",
+                Side::South,
+            ),
+            ("2 katlı ev, arsanın kuzeyinde yol var", Side::North),
+            ("doğu tarafı caddeye bakan 3 katlı apartman", Side::East),
+            ("a two storey house with the street to the west", Side::West),
+            (
+                "an office building, the road runs along the east side",
+                Side::East,
+            ),
+        ] {
+            let r = read(text, "en");
+            assert_eq!(r.brief.street, Some(side), "{text}");
+        }
+        let none = read(
+            "4 storeys, shops at street level, a garden to the south",
+            "en",
+        );
+        assert_eq!(none.brief.street, None);
     }
 
     #[test]

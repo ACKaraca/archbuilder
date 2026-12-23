@@ -626,8 +626,9 @@ impl SheetsBranch {
         let revision = snapshot.revision();
         if open_sheet.data.is_none() || open_sheet.revision != revision {
             open_sheet.revision = revision;
+            let language = archbuilder_model::spatial::language(snapshot).unwrap_or(cx.language);
             open_sheet.data =
-                archbuilder_io::publish::preview(snapshot, open_sheet.sheet, cx.language).ok();
+                archbuilder_io::publish::preview(snapshot, open_sheet.sheet, language).ok();
         }
         let title = sheet::sheets(snapshot)
             .iter()

@@ -131,15 +131,15 @@ fn plain_house() -> &'static Snapshot {
             ("add_storey", json!({ "copy_of": storey, "name": "1. kat" })),
             (
                 "change_room",
-                json!({ "storey": "1. kat", "room": "Salon", "name": "Ebeveyn yatak odası" }),
+                json!({ "storey": "1. kat", "room": "201", "name": "Ebeveyn yatak odası" }),
             ),
             (
                 "change_room",
-                json!({ "storey": "1. kat", "room": "Mutfak", "name": "Yatak odası 2" }),
+                json!({ "storey": "1. kat", "room": "202", "name": "Yatak odası 2" }),
             ),
             (
                 "change_room",
-                json!({ "storey": "1. kat", "room": "Çalışma odası", "name": "Banyo" }),
+                json!({ "storey": "1. kat", "room": "204", "name": "Banyo" }),
             ),
         ]
         .map(|(name, input)| (name.to_owned(), input));
@@ -271,11 +271,11 @@ const EDITS: &[(&str, &str)] = &[
     ),
     (
         "Mutfak hariç bütün kapıları 90 cm yap",
-        "edit_openings {action: change, kind: door, openings: [Door 1, Door 2, Door 4, Kapı 6, Kapı 7, Kapı 8], width: 0.9}",
+        "edit_openings {action: change, kind: door, openings: [Door 1, Door 2, Door 4, Door 6, Door 7, Door 8], width: 0.9}",
     ),
     (
         "mutfak ve salon hariç bütün kapıları 90 cm yap",
-        "edit_openings {action: change, kind: door, openings: [Door 1, Door 4, Kapı 6, Kapı 7, Kapı 8], width: 0.9}",
+        "edit_openings {action: change, kind: door, openings: [Door 1, Door 4, Door 6, Door 7, Door 8], width: 0.9}",
     ),
     (
         "zemin katta mutfak hariç bütün kapıları 90 cm yap",
@@ -283,19 +283,19 @@ const EDITS: &[(&str, &str)] = &[
     ),
     (
         "Bütün kapıları 90 cm yap ama mutfak hariç",
-        "edit_openings {action: change, kind: door, openings: [Door 1, Door 2, Door 4, Kapı 6, Kapı 7, Kapı 8], width: 0.9}",
+        "edit_openings {action: change, kind: door, openings: [Door 1, Door 2, Door 4, Door 6, Door 7, Door 8], width: 0.9}",
     ),
     (
         "zemin kat hariç bütün pencereleri 1 m yap",
-        "edit_openings {action: change, kind: window, openings: [Pencere 5, Pencere 6, Pencere 9, Pencere 7, Pencere 8], width: 1.0}",
+        "edit_openings {action: change, kind: window, openings: [Window 5, Window 6, Window 9, Window 7, Window 8], width: 1.0}",
     ),
     (
         "make all windows except the living room and the study 1 m wide",
-        "edit_openings {action: change, kind: window, openings: [Window 4, Pencere 5, Pencere 6, Pencere 9, Pencere 7, Pencere 8], width: 1.0}",
+        "edit_openings {action: change, kind: window, openings: [Window 4, Window 5, Window 6, Window 9, Window 7, Window 8], width: 1.0}",
     ),
     (
         "mutfak hariç dış duvarları Generic 200 yap",
-        "change_walls {type: Generic 200, walls: [Wall 1, Duvar 1, Wall 2, Duvar 2, Duvar 4, Duvar 6]}",
+        "change_walls {type: Generic 200, walls: [Wall 1, Wall 1, Wall 2, Wall 2, Wall 4, Wall 6]}",
     ),
     (
         "salon hariç zemin kattaki bütün odaları döşe",
@@ -325,7 +325,7 @@ const EDITS: &[(&str, &str)] = &[
     ),
     (
         "kapıları ve pencereleri 10 cm genişlet",
-        "edit_openings {action: change, kind: door, openings: [Door 3, Door 4, Kapı 6, Kapı 8], width: 0.9}; edit_openings {action: change, kind: door, openings: [Door 2, Kapı 7], width: 1.0}; edit_openings {action: change, kind: door, openings: [Door 1], width: 1.1}; edit_openings {action: change, kind: window, openings: [Pencere 9], width: 1.1}; edit_openings {action: change, kind: window, openings: [Window 1, Window 3, Window 4, Pencere 5, Pencere 7, Pencere 8], width: 1.3}; edit_openings {action: change, kind: window, openings: [Window 2, Pencere 6], width: 1.6}",
+        "edit_openings {action: change, kind: door, openings: [Door 3, Door 4, Door 6, Door 8], width: 0.9}; edit_openings {action: change, kind: door, openings: [Door 2, Door 7], width: 1.0}; edit_openings {action: change, kind: door, openings: [Door 1], width: 1.1}; edit_openings {action: change, kind: window, openings: [Window 9], width: 1.1}; edit_openings {action: change, kind: window, openings: [Window 1, Window 3, Window 4, Window 5, Window 7, Window 8], width: 1.3}; edit_openings {action: change, kind: window, openings: [Window 2, Window 6], width: 1.6}",
     ),
     (
         "salonun ve mutfağın pencerelerini 20 cm genişlet",
@@ -526,27 +526,27 @@ const EDITS: &[(&str, &str)] = &[
     ),
     (
         "remove the windows on the south side",
-        "edit_openings {action: remove, kind: window, openings: [Window 1, Window 2, Pencere 5, Pencere 6, Pencere 9]}",
+        "edit_openings {action: remove, kind: window, openings: [Window 1, Window 2, Window 5, Window 6, Window 9]}",
     ),
     (
         "güney cephedeki pencereleri 1,8 m genişliğinde yap",
-        "edit_openings {action: change, kind: window, openings: [Window 1, Window 2, Pencere 5, Pencere 6, Pencere 9], width: 1.8}",
+        "edit_openings {action: change, kind: window, openings: [Window 1, Window 2, Window 5, Window 6, Window 9], width: 1.8}",
     ),
     (
         "güney pencerelerini genişlet",
-        "edit_openings {action: change, kind: window, openings: [Pencere 9], width: 1.3}; edit_openings {action: change, kind: window, openings: [Window 1, Pencere 5], width: 1.5}; edit_openings {action: change, kind: window, openings: [Window 2, Pencere 6], width: 1.8}",
+        "edit_openings {action: change, kind: window, openings: [Window 9], width: 1.3}; edit_openings {action: change, kind: window, openings: [Window 1, Window 5], width: 1.5}; edit_openings {action: change, kind: window, openings: [Window 2, Window 6], width: 1.8}",
     ),
     (
         "make all windows 1.4 m high",
-        "edit_openings {action: change, height: 1.4, kind: window, openings: [Window 1, Window 2, Window 3, Window 4, Pencere 5, Pencere 6, Pencere 9, Pencere 7, Pencere 8]}",
+        "edit_openings {action: change, height: 1.4, kind: window, openings: [Window 1, Window 2, Window 3, Window 4, Window 5, Window 6, Window 9, Window 7, Window 8]}",
     ),
     (
         "tüm pencereleri 20 cm genişlet",
-        "edit_openings {action: change, kind: window, openings: [Pencere 9], width: 1.2}; edit_openings {action: change, kind: window, openings: [Window 1, Window 3, Window 4, Pencere 5, Pencere 7, Pencere 8], width: 1.4}; edit_openings {action: change, kind: window, openings: [Window 2, Pencere 6], width: 1.7}",
+        "edit_openings {action: change, kind: window, openings: [Window 9], width: 1.2}; edit_openings {action: change, kind: window, openings: [Window 1, Window 3, Window 4, Window 5, Window 7, Window 8], width: 1.4}; edit_openings {action: change, kind: window, openings: [Window 2, Window 6], width: 1.7}",
     ),
     (
         "butun kapilari 90 cm yap",
-        "edit_openings {action: change, kind: door, openings: [Door 1, Door 3, Door 2, Door 4, Kapı 6, Kapı 7, Kapı 8], width: 0.9}",
+        "edit_openings {action: change, kind: door, openings: [Door 1, Door 3, Door 2, Door 4, Door 6, Door 7, Door 8], width: 0.9}",
     ),
     (
         "zemin kattaki kapıları 1 m yap",
@@ -572,6 +572,9 @@ const EDITS: &[(&str, &str)] = &[
         "add a storey like the top one",
         "add_storey {copy_of: 1. kat}",
     ),
+    ("en üst katı kopyala", "add_storey {copy_of: 1. kat}"),
+    ("zemin katı kopyala", "add_storey {copy_of: Ground Floor}"),
+    ("copy the top floor", "add_storey {copy_of: 1. kat}"),
     ("üst katı sil", "remove_storey {storey: 1. kat}"),
     ("delete the top floor", "remove_storey {storey: 1. kat}"),
     (
@@ -748,7 +751,7 @@ const EDITS: &[(&str, &str)] = &[
     ),
     (
         "Tüm iç kapıları 90 cm yapalım lütfen, dış kapı 110 cm olsun",
-        "edit_openings {action: change, kind: door, openings: [Door 3, Door 2, Door 4, Kapı 6, Kapı 7, Kapı 8], width: 0.9}; edit_openings {action: change, kind: door, openings: [Door 1], width: 1.1}",
+        "edit_openings {action: change, kind: door, openings: [Door 3, Door 2, Door 4, Door 6, Door 7, Door 8], width: 0.9}; edit_openings {action: change, kind: door, openings: [Door 1], width: 1.1}",
     ),
     (
         "salona doğudan bi pencere daha acalım, 150 cm genişliğinde",
@@ -772,7 +775,7 @@ const EDITS: &[(&str, &str)] = &[
     ),
     (
         "Please widen all the windows on the south facade by 20 cm, thanks",
-        "edit_openings {action: change, kind: window, openings: [Pencere 9], width: 1.2}; edit_openings {action: change, kind: window, openings: [Window 1, Pencere 5], width: 1.4}; edit_openings {action: change, kind: window, openings: [Window 2, Pencere 6], width: 1.7}",
+        "edit_openings {action: change, kind: window, openings: [Window 9], width: 1.2}; edit_openings {action: change, kind: window, openings: [Window 1, Window 5], width: 1.4}; edit_openings {action: change, kind: window, openings: [Window 2, Window 6], width: 1.7}",
     ),
     (
         "Salonla mutfak arasına sürgülü bir kapı koyalım lütfen",
@@ -1653,6 +1656,12 @@ fn flats_on_the_ground_storey_become_shops_by_a_sentence() {
         assert!(all.contains(said), "{text}: {all}");
         assert!(done.proposal.is_some(), "{text}: {}", done.answer);
     }
+    // A shop is not counted as a dwelling.
+    let mut talk = Talk::new(block());
+    talk.say("daire 1'i dükkan yap").unwrap();
+    let said = talk.say("kaç daire var").unwrap().answer;
+    assert!(said.contains("Daire sayısı: 3."), "{said}");
+    assert!(said.contains("Dükkan sayısı: 1."), "{said}");
     let done = Talk::new(block())
         .say("birinci kattaki daireleri dükkan yap")
         .unwrap();
@@ -1762,6 +1771,7 @@ fn a_request_goes_on_from_the_one_before() {
 }
 
 #[test]
+#[allow(clippy::too_many_lines, reason = "one row per sentence")]
 fn what_stands_beside_the_house_is_read() {
     // Every sentence on the generated house with what the ones before it built.
     let talks: &[(&str, &[(&str, &str)])] = &[
@@ -1791,6 +1801,10 @@ fn what_stands_beside_the_house_is_read() {
                 (
                     "sınır duvarını sil",
                     "change_outbuilding {outbuilding: Sınır duvarı, remove: true}",
+                ),
+                (
+                    "arsanın çevresine bahçe duvarı yap",
+                    "add_outbuilding {kind: boundary_wall}",
                 ),
             ],
         ),
@@ -1829,6 +1843,15 @@ fn what_stands_beside_the_house_is_read() {
                 done.answer
             );
         }
+        // What does not fit is refused with the sizes that do, the largest first.
+        if *language == "tr" {
+            let done = talk.say("arka bahçeye 8x4 metre havuz ekle").unwrap();
+            assert!(
+                done.answer.contains(" × 8;") || done.proposal.is_some(),
+                "{}",
+                done.answer
+            );
+        }
         // The street side is before the house, the garden across from it.
         let side = |talk: &mut Talk, text: &str| {
             talk.say(text).unwrap();
@@ -1862,6 +1885,64 @@ fn what_stands_beside_the_house_is_read() {
 }
 
 #[test]
+fn the_front_garden_is_where_the_street_is() {
+    for (text, side) in [
+        ("iki katlı ev, yol kuzeyde", "north"),
+        ("iki katlı ev, yol doğuda", "east"),
+    ] {
+        let house = Box::leak(Box::new(generated(text, "tr")));
+        let mut talk = Talk::new(house);
+        talk.say("ön bahçeye bahçe duvarı ör").unwrap();
+        let wanted = format!("side: {side}");
+        assert!(talk.calls.contains(&wanted), "{text}: {}", talk.calls);
+    }
+}
+
+#[test]
+fn a_door_leads_from_the_garage_into_the_house() {
+    let house = Box::leak(Box::new(generated("iki katlı 3 yatak odalı ev", "tr")));
+    let way = " ile garaj arasında geçiş sağlıyor";
+    let (mut with, mut without) = (0, 0);
+    for side in ["batısına", "doğusuna"] {
+        let mut talk = Talk::new(house);
+        let built = talk.say(&format!("Evin {side} bir garaj ekle")).unwrap();
+        assert!(built.proposal.is_some(), "{}", built.answer);
+        let asked = talk.say("Garajdan eve kapı aç").unwrap().answer;
+        let Some(line) = built.answer.lines().find(|l| l.contains(way)) else {
+            without += 1;
+            assert!(asked.contains("Bu kapıya yer yok"), "{asked}");
+            continue;
+        };
+        with += 1;
+        assert!(asked.contains("zaten"), "{asked}");
+        let door = line.trim_start_matches("- ").split(',').next().unwrap();
+        talk.say(&format!("{door} kapısını sil")).unwrap();
+        let again = talk.say("add a door from the garage to the house").unwrap();
+        assert!(talk.calls.contains("change_outbuilding"), "{}", talk.calls);
+        assert!(again.answer.contains("into the garage"), "{}", again.answer);
+    }
+    assert_eq!((with, without), (1, 1));
+}
+
+#[test]
+fn a_storey_on_top_leaves_no_word_unread() {
+    for (text, not) in [
+        ("Üste bir kat daha ekle", "Anlaşılmayan"),
+        ("en üste bir kat ekle", "Anlaşılmayan"),
+        ("add another floor on top", "Not understood"),
+    ] {
+        let mut talk = Talk::new(plain_house());
+        let done = talk.say(text).unwrap();
+        assert!(
+            talk.calls.starts_with("add_storey"),
+            "{text}: {}",
+            talk.calls
+        );
+        assert!(!done.answer.contains(not), "{text}: {}", done.answer);
+    }
+}
+
+#[test]
 fn a_size_nobody_gave_harms_no_other_room() {
     let house = Box::leak(Box::new(generated("iki katlı 3 yatak odalı ev", "tr")));
     let mut talk = Talk::new(house);
@@ -1889,4 +1970,50 @@ fn small_talk_is_no_part_that_was_not_understood() {
         assert!(!done.answer.contains("Anlaşılmayan"), "{}", done.answer);
         assert!(done.assumptions.is_empty(), "{:?}", done.assumptions);
     }
+}
+
+#[test]
+fn rooms_of_a_clinic_are_named_as_people_say_them() {
+    let clinic = Box::leak(Box::new(generated("iki katlı sağlık ocağı", "tr")));
+    let done = Talk::new(clinic)
+        .say("Zemin kattaki bekleme salonuna bir pencere daha ekle")
+        .unwrap();
+    assert!(done.proposal.is_some(), "{}", done.answer);
+    // The second part counts on.
+    let done = Talk::new(clinic)
+        .say("Muayene odası 1'i ikiye böl")
+        .unwrap();
+    let new = done.answer.split("yeni mahal ").nth(1).unwrap_or_default();
+    assert!(new.starts_with("Muayene odası "), "{}", done.answer);
+    assert!(!new.starts_with("Muayene odası 1 "), "{}", done.answer);
+    let done = Talk::new(clinic).say("Binayı doğuya 3 metre uzat").unwrap();
+    assert!(!done.answer.contains(" the "), "{}", done.answer);
+}
+
+#[test]
+fn one_flat_of_several_is_asked_and_rooms_without_windows_are_named() {
+    let block = Box::leak(Box::new(generated("3 katlı apartman, 6 daire", "tr")));
+    let mut talk = Talk::new(block);
+    let asked = talk.say("Zemin kattaki daireyi dükkana çevir").unwrap();
+    assert!(
+        asked.proposal.is_none() && asked.answer.contains("Daire 1, Daire 2"),
+        "{}",
+        asked.answer
+    );
+    let done = talk.say("Daire 2").unwrap();
+    assert!(
+        done.proposal.is_some() && !done.answer.contains("Daire 1 artık"),
+        "{}",
+        done.answer
+    );
+
+    let said = Talk::new(block)
+        .say("Hangi odaların penceresi yok?")
+        .unwrap()
+        .answer;
+    assert!(
+        said.contains("Penceresi olmayan mahal") && said.contains("Hol"),
+        "{said}"
+    );
+    assert!(!said.contains("Salon"), "{said}");
 }

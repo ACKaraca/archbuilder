@@ -358,19 +358,19 @@ impl Toolbox<'_> {
         let mut left_out = Vec::new();
         let mut changed = Vec::new();
         let mut moved: Vec<(ObjectId, f64)> = Vec::new();
-        let mut lower: Vec<(ObjectId, f64)> = Vec::new();
-        let mut higher: Vec<(ObjectId, f64)> = Vec::new();
+        let mut sills: Vec<(ObjectId, f64)> = Vec::new();
         let mut holes: Vec<(ObjectId, f64, f64)> = Vec::new();
-        // The objects by the type they have, or are asked to get, and their new size.
+        // The objects by the type they have, or are asked to get, and their new size; with the
+        // highest sill that fits into every wall.
         type Key = (ObjectId, i64, i64, u32);
-        let mut groups: BTreeMap<Key, (InsertType, Vec<ObjectId>)> = BTreeMap::new();
+        let mut groups: BTreeMap<Key, (InsertType, f64, Vec<ObjectId>)> = BTreeMap::new();
         for (l, k) in targets {
             let hosted = layouts[*l].hosted[*k].clone();
             let old = hosted.item;
             let of = wanted_types.get(hosted.kind);
             let width = ask.width.or(of.map(|t| t.1.width)).unwrap_or(old.width);
             let height = ask.height.or(of.map(|t| t.1.height)).unwrap_or(old.height);
-            let sill = ask.sill.unwrap_or(old.sill);
+            let sill = ask.sill.or(of.map(|t| t.1.sill)).unwrap_or(old.sill);
             let mut leave = |why: String| left_out.push(format!("{}: {why}", hosted.name));
             if hosted.kind == "door" && ask.sill.is_some_and(|s| s > 0.0) {
                 leave("a door has no sill".to_owned());
@@ -411,11 +411,7 @@ impl Toolbox<'_> {
             if (distance - old.distance).abs() > 1e-4 {
                 moved.push((hosted.id, distance));
             }
-            if sill < old.sill - 1e-9 {
-                lower.push((hosted.id, sill));
-            } else if sill > old.sill + 1e-9 {
-                higher.push((hosted.id, sill));
-            }
+            sills.push((hosted.id, sill));
             let sized = (width - old.width).abs() > 1e-6 || (height - old.height).abs() > 1e-6;
             let operation = ask
                 .operation
@@ -452,21 +448,17 @@ impl Toolbox<'_> {
                 size.width = width;
                 size.height = height;
                 size.operation = operation;
+                size.sill = sill;
                 #[allow(clippy::cast_possible_truncation, reason = "sizes are below 20 m")]
                 let mm = |v: f64| (v * 1000.0).round() as i64;
-                groups
+                let group = groups
                     .entry((base, mm(width), mm(height), operation.code()))
-                    .or_insert_with(|| (size, Vec::new()))
-                    .1
-                    .push(hosted.id);
+                    .or_insert_with(|| (size, f64::MAX, Vec::new()));
+                group.0.sill = group.0.sill.min(sill);
+                group.1 = group.1.min(wall.height - HEAD - height);
+                group.2.push(hosted.id);
             }
-            let note = json!({
-                "name": hosted.name, "id": hosted.id.to_string(),
-                "size": format!("{} × {} m", round(width), round(height)),
-                "was": format!("{} × {} m", round(old.width), round(old.height)),
-                "sill": round(sill),
-            });
-            changed.push(note);
+            changed.push((*l, hosted));
             // The next opening of the wall finds this one as it will be.
             let now = &mut layouts[*l].hosted[*k];
             now.item.width = width;
@@ -478,19 +470,30 @@ impl Toolbox<'_> {
         for (id, distance) in moved {
             self.set(&[id], "distance", json!(distance))?;
         }
-        self.set_sills(lower)?;
         for (id, width, height) in holes {
             self.set(&[id], "width", json!(width))?;
             self.set(&[id], "height", json!(height))?;
         }
-        for ((base, ..), (size, objects)) in groups {
-            let id = self.sized_type(base, &size)?;
+        for ((base, ..), (size, most, objects)) in groups {
+            let id = self.sized_type(base, &size, most)?;
             self.act(
                 "archbuilder.type.assign",
                 json!({ "type": id.to_string(), "objects": ids(&objects) }),
             )?;
         }
-        self.set_sills(higher)?;
+        // A type brings its own sill, so these come last.
+        self.set_sills(&sills)?;
+        let now: Vec<Layout> = layouts.iter().map(|l| self.layout(l.storey)).collect();
+        let of = |(l, was): &(usize, Hosted)| {
+            let is = now[*l].hosted.iter().find(|h| h.id == was.id)?.item;
+            Some(json!({
+                "name": was.name, "id": was.id.to_string(),
+                "size": format!("{} × {} m", round(is.width), round(is.height)),
+                "was": format!("{} × {} m", round(was.item.width), round(was.item.height)),
+                "sill": round(is.sill),
+            }))
+        };
+        let shown: Vec<Value> = changed.iter().take(LISTED).filter_map(of).collect();
         let mut answer = Map::new();
         answer.insert(
             "done".into(),
@@ -498,22 +501,28 @@ impl Toolbox<'_> {
         );
         if changed.len() > LISTED {
             answer.insert("not_listed".into(), json!(changed.len() - LISTED));
-            changed.truncate(LISTED);
         }
-        answer.insert("openings".into(), json!(changed));
+        answer.insert("openings".into(), json!(shown));
         if !left_out.is_empty() {
             answer.insert("left_out".into(), json!(left_out));
         }
         Ok(answer)
     }
 
-    fn set_sills(&mut self, sills: Vec<(ObjectId, f64)>) -> Result<(), String> {
-        // One request sets one value, so there is one command.
-        let Some((_, sill)) = sills.first().copied() else {
-            return Ok(());
-        };
-        let objects: Vec<ObjectId> = sills.into_iter().map(|(id, _)| id).collect();
-        self.set(&objects, "sill", json!(sill))
+    /// Gives each opening its sill where it has another one.
+    fn set_sills(&mut self, sills: &[(ObjectId, f64)]) -> Result<(), String> {
+        let snapshot = self.workspace.snapshot();
+        let mut groups: BTreeMap<u64, Vec<ObjectId>> = BTreeMap::new();
+        for (id, sill) in sills {
+            let has = sill_of(&snapshot, *id);
+            if has.is_none_or(|has| (has - sill).abs() > 1e-6) {
+                groups.entry(sill.to_bits()).or_default().push(*id);
+            }
+        }
+        for (sill, objects) in groups {
+            self.set(&objects, "sill", json!(f64::from_bits(sill)))?;
+        }
+        Ok(())
     }
 
     /// Makes a door or a window `width` wide, about its middle, with a type of that size.
@@ -526,16 +535,23 @@ impl Toolbox<'_> {
             })
             .ok_or("its type comes from a family; give it another type")?;
         size.width = width;
-        let kind = self.sized_type(base, &size)?;
+        let sill = sill_of(&snapshot, id).unwrap_or(size.sill);
+        let kind = self.sized_type(base, &size, size.sill)?;
         self.act(
             "archbuilder.type.assign",
             json!({ "type": kind.to_string(), "objects": [id.to_string()] }),
-        )
-        .map(|_| ())
+        )?;
+        self.set_sills(&[(id, sill)])
     }
 
-    /// The type like `base` with this size and operation; a new one when the document has none.
-    fn sized_type(&mut self, base: ObjectId, size: &InsertType) -> Result<ObjectId, String> {
+    /// The type like `base` with this size and operation and a sill of at most `most`, which an
+    /// opening gets with its type; a new one when the document has none.
+    fn sized_type(
+        &mut self,
+        base: ObjectId,
+        size: &InsertType,
+        most: f64,
+    ) -> Result<ObjectId, String> {
         let snapshot = self.workspace.snapshot();
         let key = spatial::type_of(&snapshot, base).ok_or("the type is gone")?;
         let same = |t: &InsertType| {
@@ -548,6 +564,7 @@ impl Toolbox<'_> {
             .iter()
             .all(|(a, b)| (a - b).abs() < 1e-6)
                 && t.operation == size.operation
+                && t.sill <= most + 1e-9
         };
         let fits = |id: ObjectId| {
             spatial::get(&snapshot, id)
@@ -586,7 +603,7 @@ impl Toolbox<'_> {
             "archbuilder.type.set",
             json!({
                 "type": id.to_string(), "width": size.width, "height": size.height,
-                "operation": size.operation.name(),
+                "operation": size.operation.name(), "sill": size.sill,
             }),
         )?;
         Ok(id)
@@ -757,6 +774,11 @@ impl Toolbox<'_> {
         }
         Ok(answer)
     }
+}
+
+fn sill_of(snapshot: &arc_doc::Snapshot, id: ObjectId) -> Option<f64> {
+    let object = spatial::get(snapshot, id)?;
+    archbuilder_model::insert::Insert::of(snapshot, &object).map(|i| i.sill)
 }
 
 /// The type of a door or a window.

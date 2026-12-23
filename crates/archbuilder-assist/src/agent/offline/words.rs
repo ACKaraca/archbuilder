@@ -167,6 +167,8 @@ pub(super) enum Lex {
     New,
     Most,
     Rules,
+    /// `which rooms have no window`.
+    None,
     /// Drops an open question.
     Never,
     Yes,
@@ -234,7 +236,7 @@ const TURKISH: &[(Lex, &str)] = &[
     (L::Do(A::Complete), "tamamla|bitir"),
     (
         L::Do(A::Undo),
-        "geri al|vazgeç|eskisi daha iyiydi|eskisi daha iyi|eski hali daha iyiydi|eski haline getir|eski haline döndür",
+        "geri al|yaptığını geri al|yaptığın değişikliği geri al|yaptıklarını geri al|vazgeç|eskisi daha iyiydi|eskisi daha iyi|eski hali daha iyiydi|eski haline getir|eski haline döndür",
     ),
     (L::Do(A::List), "göster|listele|sırala|say|söyle|anlat"),
     (L::As(A::Grow), "büyük|fazla"),
@@ -328,7 +330,16 @@ const TURKISH: &[(Lex, &str)] = &[
     (L::Use(Use::Lobby), "giriş holü|lobi"),
     (L::Use(Use::Office), "çalışma oda|ofis|büro"),
     (L::Use(Use::Shop), "dükkan|mağaza|iş yeri|işyeri"),
-    (L::Use(Use::Meeting), "toplantı oda"),
+    (L::Use(Use::Meeting), "toplantı oda|toplantı salon"),
+    (
+        L::Use(Use::Waiting),
+        "bekleme|bekleme salon|bekleme oda|bekleme alan",
+    ),
+    (L::Use(Use::Consulting), "muayene oda|muayene"),
+    (
+        L::Use(Use::MultiPurpose),
+        "çok amaçlı salon|konferans salon",
+    ),
     (L::Use(Use::Classroom), "derslik|sınıf"),
     (L::Use(Use::Library), "kütüphane"),
     (L::Use(Use::Laboratory), "laboratuvar"),
@@ -364,8 +375,8 @@ const TURKISH: &[(Lex, &str)] = &[
         "bunu|bunun|buna|bunlar|bunları|şunu|onu|onun|ona|onları|o",
     ),
     (L::Between, "arası|arasına|arasında|arasındaki"),
-    (L::Above, "üstüne|üzerine|üstünde|üzerinde"),
-    (L::Like, "gibi|aynısı|aynı|benzer|kopya"),
+    (L::Above, "üstüne|üzerine|üstünde|üzerinde|üste|en üste"),
+    (L::Like, "gibi|aynısı|aynı|benzer|kopya|kopyala"),
     (L::Same, "aynı şeyi|aynı işlemi|aynı değişikliği"),
     (L::More, "daha|biraz daha"),
     (L::With, "ile"),
@@ -394,6 +405,7 @@ const TURKISH: &[(Lex, &str)] = &[
         L::Yes,
         "evet|tamam|olur|peki|öyle yap|öyle yapalım|öyle olsun|böyle yap|bunu yap|onu yap|dediğini yap|uygun|kabul",
     ),
+    (L::None, "yok|olmayan|bulunmayan"),
     (L::Never, "hiçbiri|iptal|boşver|boş ver"),
     (L::Without, "hariç|dışında|haricinde"),
     (
@@ -425,7 +437,7 @@ const TURKISH: &[(Lex, &str)] = &[
          teşekkür ederim|sağ ol|sağol|müşteri|işveren|bulmuş|bulmuşlar|istiyor|istiyorlar|diyor|\
          dedi|kalmış|kalıyor|geldi|duruyor|görünüyor|bence|sanırım|galiba|sanki|aslında|orada|\
          burada|oraya|buraya|bakar|bakan|bakacak|yaklaşık|civarı|civarında|oldu|oluyor|olmuş|artık|harika|süper|güzel|araçlık|arabalık|\
-         etrafına|etrafındaki|etrafını",
+         etrafına|etrafındaki|etrafını|çevresine|çevresindeki|çevresini",
     ),
 ];
 
@@ -567,6 +579,12 @@ const ENGLISH: &[(Lex, &str)] = &[
     (L::Use(Use::Office), "office|study"),
     (L::Use(Use::Shop), "shop"),
     (L::Use(Use::Meeting), "meeting room"),
+    (L::Use(Use::Waiting), "waiting room|waiting area"),
+    (L::Use(Use::Consulting), "consulting room|examination room"),
+    (
+        L::Use(Use::MultiPurpose),
+        "multipurpose room|multipurpose hall",
+    ),
     (L::Use(Use::Classroom), "classroom"),
     (L::Use(Use::Library), "library"),
     (L::Use(Use::Laboratory), "laboratory|lab"),
@@ -596,8 +614,8 @@ const ENGLISH: &[(Lex, &str)] = &[
     (L::Picked, "selected|selection|this|these"),
     (L::It, "it|them|its|that|those|they|their"),
     (L::Between, "between"),
-    (L::Above, "above|on top of"),
-    (L::Like, "like|same as|copy of|identical to"),
+    (L::Above, "above|on top of|on top"),
+    (L::Like, "like|same as|copy of|copy|identical to"),
     (
         L::Same,
         "do the same|do the same thing|same thing|the same thing",
@@ -641,6 +659,7 @@ const ENGLISH: &[(Lex, &str)] = &[
         L::Yes,
         "yes|ok|okay|sure|do that|do it|do so|go ahead|please do|agreed",
     ),
+    (L::None, "no|without any|with no"),
     (L::Never, "none|neither|cancel|never mind|forget it"),
     (
         L::Without,

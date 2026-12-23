@@ -10,7 +10,7 @@ mod edits;
 mod outside;
 mod parse;
 mod questions;
-mod say;
+pub(in crate::agent) mod say;
 mod words;
 
 use std::collections::BTreeMap;
@@ -21,6 +21,8 @@ use arc_doc::Snapshot;
 use archbuilder_model::{room, spatial, types};
 use serde_json::{Value, json};
 
+use super::design::{Design, from_brief};
+use super::history::{History, Undone, any_in};
 use super::policy::Known;
 use super::tools::Citation;
 use super::{Budget, Conversation, Event, Outcome, Run, Task, texts, toolbox};
@@ -161,8 +163,9 @@ pub fn edit_without_model(
     on: &mut dyn FnMut(Event),
 ) -> Result<Option<Outcome>> {
     let text = task.text.trim();
-    if text.is_empty() || text.len() > MAX_TEXT {
-        return Ok(None);
+    let again = design_again(registry, conversation, task, cancel)?;
+    if text.is_empty() || text.len() > MAX_TEXT || again.is_some() {
+        return Ok(again);
     }
     let memory = conversation.offline.clone();
     let closed = Memory {
@@ -173,14 +176,8 @@ pub fn edit_without_model(
     let tools = |earlier| {
         let mut known = Known::default();
         known.learn_text(text);
-        toolbox(
-            registry,
-            task,
-            earlier,
-            Budget::default().objects,
-            known,
-            cancel,
-        )
+        let most = Budget::default().objects;
+        toolbox(registry, task, earlier, most, known, cancel)
     };
     let mut first = match tools(earlier) {
         // The document changed since the proposal was made: the work starts without it.
@@ -223,6 +220,9 @@ pub fn edit_without_model(
             outcome: Outcome::empty(),
             calls: 0,
             revisions: 0,
+            request: task.text,
+            turkish,
+            refused: None,
             on,
         },
         turkish,
@@ -261,6 +261,124 @@ pub fn edit_without_model(
             Ok(Some(finish(tools(earlier)?, question, work.run.on)))
         }
     }
+}
+
+/// Designs the last building again when the text wants another number of shops or dwellings. What
+/// was applied of it is taken back first.
+fn design_again(
+    registry: &Registry,
+    conversation: &mut Conversation,
+    task: &Task<'_>,
+    cancel: &Cancel,
+) -> Result<Option<Outcome>> {
+    let (Some(brief), Some((_, walls))) =
+        (conversation.design_again(task.text), &conversation.designed)
+    else {
+        return Ok(None);
+    };
+    let turkish = brief.language.as_deref().unwrap_or(task.language) == "tr";
+    let mut answer = String::new();
+    let mut undone = None;
+    if any_in(task.snapshot, walls) {
+        let Some(steps) = conversation.history.since(walls) else {
+            return Ok(None);
+        };
+        if let Some(answer) = own_changes(turkish, &conversation.history, steps) {
+            // The open proposal stays open.
+            let (known, most) = (Known::default(), Budget::default().objects);
+            let tools = toolbox(registry, task, task.earlier, most, known, cancel)?;
+            return Ok(Some(finish(tools, answer, &mut |_| {})));
+        }
+        let Ok((_, base)) = conversation.history.clone().back(steps) else {
+            return Ok(None);
+        };
+        let message = Message {
+            message_id: "ab-assist-say-designed-again",
+        };
+        answer = say(turkish, &message, &[("count", &steps.to_string())]);
+        undone = Some(Undone { steps, base });
+    }
+    let base = undone.as_ref().map_or(task.snapshot, |u| &u.base);
+    let made = from_brief(
+        registry,
+        base,
+        &brief,
+        task.language,
+        task.seed,
+        cancel,
+        None,
+    )?;
+    conversation.offline = Memory::default();
+    Ok(Some(Outcome {
+        answer: format!("{answer}\n{}", made.answer).trim().to_owned(),
+        undone,
+        ..made
+    }))
+}
+
+/// What of the numbers in the request the design does not have, one line each: "10 dwellings were
+/// asked for, there are 8".
+pub(super) fn differences(turkish: bool, design: &Design) -> Vec<String> {
+    let asked = &design.asked;
+    let lines = design.findings.iter().filter_map(|f| {
+        let less = f.value < f.limit;
+        let message = match f.rule.as_str() {
+            "brief.units" if less => Message {
+                message_id: "ab-assist-say-fewer-units",
+            },
+            "brief.units" => Message {
+                message_id: "ab-assist-say-more-units",
+            },
+            "brief.shops" if asked.shop_count.is_none() => Message {
+                message_id: "ab-assist-say-no-shops",
+            },
+            "brief.shops" => Message {
+                message_id: "ab-assist-say-other-shops",
+            },
+            "brief.storeys" if asked.storeys.is_some() => Message {
+                message_id: "ab-assist-say-other-storeys",
+            },
+            "brief.entrance_street" => Message {
+                message_id: "ab-assist-say-entrance-elsewhere",
+            },
+            "brief.desks" => Message {
+                message_id: "ab-assist-say-fewer-desks",
+            },
+            "brief.gross_area" => Message {
+                message_id: "ab-assist-say-other-area",
+            },
+            _ => return None,
+        };
+        let shown = |v: f64| match f.rule.as_str() {
+            // Directions in degrees from north.
+            "brief.entrance_street" => {
+                let side = ["north", "east", "south", "west"];
+                let at = side.iter().zip([0.0, 90.0, 180.0, 270.0]);
+                let named = at.min_by(|a, b| (a.1 - v).abs().total_cmp(&(b.1 - v).abs()));
+                told(named.map_or("", |(s, _)| s), turkish)
+            }
+            _ => number(v.round(), turkish),
+        };
+        let (value, limit) = (shown(f.value), shown(f.limit));
+        let args = [("value", value.as_str()), ("limit", limit.as_str())];
+        Some(say(turkish, &message, &args))
+    });
+    lines.collect()
+}
+
+/// What the person changed since the last `steps` applied proposals, as the reason why they stay.
+fn own_changes(turkish: bool, applied: &History, steps: usize) -> Option<String> {
+    let labels = texts::messages(turkish);
+    let own = applied.own(steps);
+    let list: Vec<&str> = own
+        .iter()
+        .map(|id| labels.get(id).map_or(*id, String::as_str))
+        .collect();
+    let message = Message {
+        message_id: "ab-assist-say-own-changes",
+    };
+    let (count, list) = (own.len().to_string(), list.join(", "));
+    (!own.is_empty()).then(|| say(turkish, &message, &[("count", &count), ("list", &list)]))
 }
 
 /// Whether `text` asks to change or to tell something, in words this module knows.
@@ -304,6 +422,9 @@ fn finish(toolbox: super::Toolbox<'_>, answer: String, on: &mut dyn FnMut(Event)
         outcome: Outcome::empty(),
         calls: 0,
         revisions: 0,
+        request: "",
+        turkish: false,
+        refused: None,
         on,
     };
     Outcome {
@@ -569,6 +690,32 @@ fn which_room(turkish: bool, text: &str, choices: &[Place]) -> String {
         + &list.join("\n")
 }
 
+/// What followed from an edit, by the key in its answer, with a heading where one is needed.
+const FOLLOWED: [(&str, Option<Message>); 7] = [
+    ("also", None),
+    ("notes", None),
+    ("furniture", None),
+    ("below_the_usual_minimum", None),
+    (
+        "left_out",
+        Some(Message {
+            message_id: "ab-assist-say-left-out",
+        }),
+    ),
+    (
+        "rooms_without_a_door_now",
+        Some(Message {
+            message_id: "ab-assist-say-no-door-now",
+        }),
+    ),
+    (
+        "shops_without_an_entrance_from_outside_now",
+        Some(Message {
+            message_id: "ab-assist-say-no-entrance-now",
+        }),
+    ),
+];
+
 impl Work<'_, '_> {
     /// Carries out the requests of a sentence one after the other.
     fn sentence(&mut self, clauses: &[Clause], names: &Names) -> Result<End> {
@@ -576,8 +723,11 @@ impl Work<'_, '_> {
         let mut read = false;
         for (k, clause) in clauses.iter().enumerate() {
             self.cancel.check()?;
-            // Said twice is asked once.
-            if clauses[..k].iter().any(|c| c.text() == clause.text())
+            // Said twice is asked once, also in other words: "undo it, it was better before".
+            let undo = |c: &Clause| c.act() == Some(Act::Undo);
+            if clauses[..k]
+                .iter()
+                .any(|c| c.text() == clause.text() || undo(c) && undo(clause))
                 || clauses
                     .get(k + 1)
                     .is_some_and(|next| clause.only_opens(next))
@@ -899,20 +1049,8 @@ impl Work<'_, '_> {
                 &[],
             );
         }
-        let labels = texts::messages(self.turkish);
-        let own = applied.own(1);
-        let list: Vec<&str> = own
-            .iter()
-            .map(|id| labels.get(id).map_or(*id, String::as_str))
-            .collect();
-        if !own.is_empty() {
-            let (count, list) = (own.len().to_string(), list.join(", "));
-            return self.refuse(
-                &Message {
-                    message_id: "ab-assist-say-own-changes",
-                },
-                &[("count", &count), ("list", &list)],
-            );
+        if let Some(reason) = own_changes(self.turkish, applied, 1) {
+            return Err(Stop::Refuse(reason));
         }
         if let Err(reason) = self.run_tool("undo_applied", &json!({}))? {
             return Err(Stop::Refuse(self.told_refused(&reason)));
@@ -1384,8 +1522,8 @@ impl Work<'_, '_> {
             },
             |t| told(t, turkish),
         );
-        // Each wall that moved is a text of its own.
-        if tool == "resize_room"
+        // Each wall that moved, and each room that gave space, is a text of its own.
+        if matches!(tool, "resize_room" | "move_wall")
             && let Some(text) = value["done"].as_str()
         {
             let parts: Vec<String> = text.split("; ").map(|t| told(t, turkish)).collect();
@@ -1441,24 +1579,7 @@ impl Work<'_, '_> {
         if rooms.len() > 8 {
             list.push(format!("… (+{})", rooms.len() - 8));
         }
-        for (key, heading) in [
-            ("also", None),
-            ("notes", None),
-            ("furniture", None),
-            ("below_the_usual_minimum", None),
-            (
-                "left_out",
-                Some(Message {
-                    message_id: "ab-assist-say-left-out",
-                }),
-            ),
-            (
-                "rooms_without_a_door_now",
-                Some(Message {
-                    message_id: "ab-assist-say-no-door-now",
-                }),
-            ),
-        ] {
+        for (key, heading) in FOLLOWED {
             let texts: Vec<String> = match &value[key] {
                 Value::String(text) => vec![told(text, turkish)],
                 Value::Array(all) => all
@@ -1468,11 +1589,11 @@ impl Work<'_, '_> {
                     .collect(),
                 _ => continue,
             };
-            let Some(heading) = heading.filter(|_| !texts.is_empty()) else {
+            let Some(heading) = heading.as_ref().filter(|_| !texts.is_empty()) else {
                 list.extend(texts);
                 continue;
             };
-            list.push(self.say(&heading, &[("list", &texts.join("; "))]));
+            list.push(self.say(heading, &[("list", &texts.join("; "))]));
         }
         if last.is_some() {
             out = list.remove(0);

@@ -1,5 +1,7 @@
 //! Questions about the building, answered from its rooms and elements.
 
+use std::collections::BTreeSet;
+
 use arc_base::ObjectId;
 use archbuilder_model::{spatial, types};
 
@@ -12,6 +14,7 @@ use super::{LISTED, Level, Place, Step, Stop, Work};
 use crate::agent::edit::{ask, uses};
 use crate::agent::query::storey_of;
 use crate::agent::tools::problems;
+use crate::plan::Use;
 use crate::rules::Rules;
 
 /// The things a person counts, with the types that are it.
@@ -55,6 +58,9 @@ impl Work<'_, '_> {
             .find(|(t, _)| clause.thing(*t))
             .filter(|_| many || clause.ask != Some(Ask::HowLarge))
         {
+            if clause.has(Lex::None) && matches!(thing, Thing::Door | Thing::Window) {
+                return self.rooms_without(clause, thing, key);
+            }
             return self.count(clause, thing, key);
         }
         if clause.thing(Thing::Dwelling) && clause.rooms.is_empty() && clause.dwellings.is_empty() {
@@ -391,12 +397,16 @@ impl Work<'_, '_> {
 
     fn dwellings(&mut self, clause: &Clause) -> Step<()> {
         let mut found: Vec<(String, usize, f64)> = Vec::new();
+        let mut shops = BTreeSet::new();
         for place in self
             .asked_rooms(clause)?
             .iter()
             .filter(|p| !p.dwelling.is_empty())
         {
             let area = place.area.unwrap_or(0.0);
+            if uses::of_name(&place.name) == Some(Use::Shop) {
+                shops.insert(place.dwelling.clone());
+            }
             match found.iter_mut().find(|(name, ..)| *name == place.dwelling) {
                 Some((_, rooms, sum)) => {
                     *rooms += 1;
@@ -405,14 +415,20 @@ impl Work<'_, '_> {
                 None => found.push((place.dwelling.clone(), 1, area)),
             }
         }
-        let count = found.len().to_string();
-        let line = self.say(
-            &Message {
-                message_id: "ab-assist-say-count-dwellings",
-            },
-            &[("count", &count)],
-        );
+        found.sort_by_key(|(name, ..)| shops.contains(name));
+        let dwellings = Message {
+            message_id: "ab-assist-say-count-dwellings",
+        };
+        let count = (found.len() - shops.len()).to_string();
+        let line = self.say(&dwellings, &[("count", &count)]);
         self.lines.push(line);
+        if !shops.is_empty() {
+            let message = Message {
+                message_id: "ab-assist-say-count-shops",
+            };
+            let line = self.say(&message, &[("count", &shops.len().to_string())]);
+            self.lines.push(line);
+        }
         let lines: Vec<String> = found
             .iter()
             .take(LISTED)
@@ -429,6 +445,42 @@ impl Work<'_, '_> {
             .collect();
         if !lines.is_empty() {
             self.lines.push(lines.join("\n"));
+        }
+        Ok(())
+    }
+
+    /// Which rooms have no window or no door.
+    fn rooms_without(&mut self, clause: &Clause, thing: Thing, key: &str) -> Step<()> {
+        let mut rooms = self.asked_rooms(clause)?;
+        let named = self.storeys(clause)?;
+        rooms.retain(|p| named.is_empty() || named.iter().any(|l| l.id == p.storey));
+        let snapshot = self.snapshot();
+        let lit: BTreeSet<(ObjectId, bool)> = self
+            .levels()
+            .iter()
+            .flat_map(|l| ask::openings(&snapshot, l.id))
+            .filter(|o| key.ends_with(o.kind) || thing == Thing::Window && o.facade.is_some())
+            .flat_map(|o| o.rooms.into_iter().map(move |r| (r, o.kind == "window")))
+            .collect();
+        // The glazed door to a balcony or a terrace is a window too; the front door is not.
+        let stays = |p: &Place| uses::of_name(&p.name).is_some_and(Use::is_habitable);
+        rooms.retain(|p| {
+            let has = |window| lit.contains(&(p.id, window));
+            !(has(true) || has(false) && (thing == Thing::Door || stays(p)))
+        });
+        let message = if thing == Thing::Window {
+            Message {
+                message_id: "ab-assist-say-rooms-without-window",
+            }
+        } else {
+            Message {
+                message_id: "ab-assist-say-rooms-without-door",
+            }
+        };
+        let line = self.say(&message, &[("count", &rooms.len().to_string())]);
+        self.lines.push(line);
+        if !rooms.is_empty() {
+            self.list_rooms(&rooms, false);
         }
         Ok(())
     }

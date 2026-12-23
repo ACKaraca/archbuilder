@@ -929,7 +929,7 @@ pub struct PublishDxfParams {
     /// `sheet`.
     #[serde(default)]
     pub view: Option<IdParam>,
-    /// The language of the title block labels (`tr` or `en`); the interface language by default.
+    /// The language of the title block labels (`tr` or `en`); that of the project by default.
     #[serde(default)]
     #[schemars(length(max = 16))]
     pub language: Option<String>,
@@ -986,11 +986,7 @@ fn publish_command(ctx: &mut Context<'_>, p: PublishDxfParams) -> Result<Publish
         .and_then(|n| n.to_str())
         .unwrap_or_default()
         .to_owned();
-    let language = p.language.unwrap_or_else(|| {
-        ctx.setting("app.language")
-            .and_then(|v| v.as_str().map(str::to_owned))
-            .unwrap_or_default()
-    });
+    let language = crate::publish::sheet_language(ctx, p.language);
     let mut published = publish_dxf(ctx.snapshot(), &DxfOptions { target, language })?;
     // The command's own snapshot is a candidate one revision above the document it started from;
     // the publication froze the document's revision.

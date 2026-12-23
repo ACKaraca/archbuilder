@@ -202,6 +202,7 @@ fn the_rooms_of_every_kind_of_building_are_closed() {
         r#"{"building_type":"apartment","units":8,"storeys":2,"unit_mix":[{"bedrooms":0,"share":1},{"bedrooms":4,"share":1}]}"#,
         r#"{"building_type":"apartment","units":8,"storeys":4,"shops":true}"#,
         r#"{"building_type":"apartment","storeys":3,"shop_count":4}"#,
+        r#"{"building_type":"apartment","rules":"tr","storeys":5,"shop_count":2,"site":{"width":24,"depth":28}}"#,
         r#"{"building_type":"office","storeys":2,"gross_area":900}"#,
         r#"{"building_type":"hotel","storeys":2,"gross_area":1200}"#,
         r#"{"building_type":"estate","buildings":2,"units":4,"storeys":2}"#,

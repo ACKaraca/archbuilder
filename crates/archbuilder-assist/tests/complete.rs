@@ -69,6 +69,7 @@ impl Env {
             rules: &rules,
             turkish: false,
             site,
+            street: None,
             buildings: Some(&buildings),
         });
         let report = run(&self.registry, &self.document, &self.session, &[], &options).unwrap();
@@ -88,6 +89,7 @@ impl Env {
                     rules: &rules,
                     turkish: false,
                     site: None,
+                    street: None,
                 };
                 complete(*part, &scene).unwrap().steps
             })
@@ -268,8 +270,13 @@ fn a_drawn_two_room_building_gets_a_site_and_drawings_once() {
 }
 
 #[test]
-fn no_inner_figure_or_tag_of_a_house_or_an_apartment_block_runs_over_anything() {
-    for kind in [BuildingType::House, BuildingType::Apartment] {
+fn no_room_name_tag_or_inner_figure_of_a_plan_runs_over_anything() {
+    for kind in [
+        BuildingType::House,
+        BuildingType::Apartment,
+        BuildingType::Hotel,
+        BuildingType::School,
+    ] {
         let env = Env::generate(kind, |b| b.storeys = Some(3));
         env.finish(None);
         let snapshot = env.document.snapshot();
@@ -316,6 +323,27 @@ fn what_stands_of_structure_and_services_gets_its_plans_once() {
         .map(|s| sheet::Sheet::from_values(&s.values).unwrap().number)
         .collect();
     assert!(numbers.contains(&"S-101".to_owned()) && numbers.contains(&"M-101".to_owned()));
+}
+
+#[test]
+fn a_plan_is_named_after_the_storeys_it_shows() {
+    let env = Env::generate(BuildingType::Apartment, |b| {
+        b.storeys = Some(5);
+        b.units = Some(10);
+    });
+    let now = env.document.snapshot();
+    let storeys = spatial::storeys(&now, spatial::buildings(&now)[0].id);
+    for (k, x) in [(1, 1.0), (2, 2.0), (3, 1.0), (4, 1.0)] {
+        env.command(
+            "archbuilder.column.create",
+            json!({"storey": storeys[k].storey.id.to_string(), "at": [x, 1.0]}),
+        );
+    }
+    env.finish(None);
+    for name in ["Floor 1, Floor 3 – Floor 4", "Floor 2"] {
+        let name = format!("Structural plan - {name}");
+        assert!(env.has_view(&name), "{name}");
+    }
 }
 
 #[test]

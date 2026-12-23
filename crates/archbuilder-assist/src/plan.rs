@@ -329,6 +329,8 @@ pub struct Metrics {
     pub parking_needed: u32,
     /// People the building is laid out for.
     pub occupants: u32,
+    /// Desks in the work rooms of an office.
+    pub desks: u32,
     /// The longest way to a stair or an exit, m.
     pub travel_max: f64,
     /// Stairs.
@@ -523,6 +525,17 @@ impl BuildingPlan {
         self.shafts = self.shafts.into_iter().map(rect).collect();
         std::mem::swap(&mut self.grid_x, &mut self.grid_y);
         self
+    }
+
+    /// A plan that has its street to the south, turned so that it is on another side.
+    #[must_use]
+    pub fn facing(self, street: Side) -> Self {
+        match street {
+            Side::South => self,
+            Side::North => self.mirrored(false),
+            Side::West => self.turned(),
+            Side::East => self.turned().mirrored(true),
+        }
     }
 
     /// The plan mirrored in x (`across_x`) or in y about the middle of the footprint.
