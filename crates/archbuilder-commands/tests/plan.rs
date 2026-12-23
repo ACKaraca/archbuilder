@@ -707,3 +707,73 @@ fn a_band_takes_the_elements_of_the_drawing() {
     assert!(take([4.0, -1.0], [5.0, 1.0], false).is_empty());
     assert!(take([4.0, 2.5], [4.5, 3.0], true).is_empty());
 }
+
+#[test]
+fn a20_a_joined_column_reads_as_one_with_a_wall_of_its_material_and_keeps_a_line_otherwise() {
+    let env = Env::new();
+    let ground = env.ground();
+    let wall = Env::id(
+        &env.run(
+            "archbuilder.wall.create",
+            json!({"start": [0.0, 0.0], "end": [5.0, 0.0], "thickness": 0.2, "height": 3.0}),
+        )
+        .unwrap(),
+        "wall",
+    );
+    let column = Env::id(
+        &env.run(
+            "archbuilder.column.create",
+            json!({"at": [2.5, 0.0], "section": "40x40", "height": 3.0}),
+        )
+        .unwrap(),
+        "member",
+    );
+    let joined_fill = |built: &Built| {
+        built.geometry.links.iter().any(|l| {
+            is_fill(l.kind)
+                && [wall, column].contains(&l.source)
+                && l.joined.iter().any(|(id, _)| [wall, column].contains(id))
+        })
+    };
+    // Not joined: two bodies, each with its own cut region, and the column's outline on top.
+    let apart = env.built(ground);
+    assert!(!joined_fill(&apart));
+    let lines_apart = apart.geometry.count(VisibilityClass::Cut);
+    // Joined, of another material than the wall: the wall stops at the column, whose outline
+    // is complete, and one line stands between them. No line of the wall is left inside it.
+    env.run(
+        "archbuilder.body.join",
+        json!({"first": wall, "second": column}),
+    )
+    .unwrap();
+    let other = env.built(ground);
+    assert!(!joined_fill(&other));
+    assert!(classes(&other.geometry, column).contains(&VisibilityClass::Cut));
+    // Of the wall's material: one region, no line between them, at every detail.
+    env.run(
+        "archbuilder.section_type.define",
+        json!({"type": "40x40", "material": "Generic"}),
+    )
+    .unwrap();
+    for detail in ["coarse", "fine"] {
+        env.set(env.view(ground).id, "detail", json!(detail));
+        let same = env.built(ground);
+        assert!(joined_fill(&same), "{detail}");
+    }
+    env.set(env.view(ground).id, "detail", json!("coarse"));
+    // The united region is a cross: twelve edges, none of them inside the material. The wall in
+    // two pieces and the whole column have twelve edges too, two of them between the materials.
+    assert_eq!(env.built(ground).geometry.count(VisibilityClass::Cut), 12);
+    assert_eq!(other.geometry.count(VisibilityClass::Cut), 12);
+    // Separated again, the two regions are apart as before.
+    env.run(
+        "archbuilder.body.separate",
+        json!({"first": wall, "second": column}),
+    )
+    .unwrap();
+    assert!(!joined_fill(&env.built(ground)));
+    assert_eq!(
+        env.built(ground).geometry.count(VisibilityClass::Cut),
+        lines_apart
+    );
+}

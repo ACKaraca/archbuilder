@@ -344,5 +344,47 @@ pub fn dependents(snapshot: &Snapshot, changes: &Changes) -> Vec<ObjectId> {
         })
         .map(|i| i.id)
         .collect();
-    walls.into_iter().chain(inserts).collect()
+    walls
+        .into_iter()
+        .chain(inserts)
+        .chain(bonded(snapshot, changes))
+        .collect()
+}
+
+/// The walls whose layers give way to another body by a join or a cut
+/// (`archbuilder_model::bodies`) that changed: every wall when a record was made, changed or
+/// deleted (a deleted record no longer names its walls), else the walls of the records when a
+/// column, a beam or a section changed.
+fn bonded(snapshot: &Snapshot, changes: &Changes) -> Vec<ObjectId> {
+    use archbuilder_model::types::{BEAM, BODY_CUT, BODY_JOIN, COLUMN, SECTION_TYPE};
+    let Changes::Listed(by_type) = changes else {
+        return Vec::new();
+    };
+    let any = |keys: &[&str]| {
+        by_type.iter().any(|(key, g)| {
+            keys.contains(&key.as_str())
+                && !(g.created.is_empty()
+                    && g.modified.is_empty()
+                    && g.recreated.is_empty()
+                    && g.deleted.is_empty())
+        })
+    };
+    let is_wall = |id: &ObjectId| spatial::type_of(snapshot, *id).as_deref() == Some(WALL);
+    if any(&[BODY_JOIN, BODY_CUT]) {
+        return spatial::objects(snapshot, WALL)
+            .iter()
+            .map(|w| w.id)
+            .collect();
+    }
+    if !any(&[COLUMN, BEAM, SECTION_TYPE]) {
+        return Vec::new();
+    }
+    let joins = archbuilder_model::bodies::joins(snapshot);
+    let cuts = archbuilder_model::bodies::cuts(snapshot);
+    joins
+        .iter()
+        .flat_map(|j| [j.first, j.second])
+        .chain(cuts.iter().map(|c| c.target))
+        .filter(is_wall)
+        .collect()
 }

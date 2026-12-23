@@ -1480,7 +1480,7 @@ impl PlanSource<'_> {
             AREA => self.area_object(id),
             MODEL_VIEW => self.marker_object(&object),
             PLAN_VIEW => self.callout_object(&object),
-            k if crate::structural::KINDS.contains(&k) => self.structural_object(&object),
+            k if crate::structural::KINDS.contains(&k) => self.structural_object(&object, detail),
             _ => None,
         }
     }
@@ -1568,8 +1568,36 @@ impl PlanSource<'_> {
 
     /// A structural element: its solids, cut and projected like any body, its axis, and its
     /// outline so that a click inside picks it.
-    fn structural_object(&self, object: &Object) -> Option<SourceObject> {
+    /// The key that unites the cut region of a joined structural element with regions of the
+    /// same material; `None` for an element without an active join. At coarse detail walls are
+    /// one fill, so the element joins them when a wall it is joined to has a layer of its
+    /// material.
+    fn structural_join(&self, object: &Object, material: &str, detail: Detail) -> Option<u64> {
+        let same = |a: &str, b: &str| a.trim().eq_ignore_ascii_case(b.trim());
+        let partners: Vec<ObjectId> = crate::bodies::joins(self.snapshot)
+            .iter()
+            .filter(|j| crate::bodies::is_active(self.snapshot, j))
+            .filter_map(|j| j.partner(object.id))
+            .collect();
+        if partners.is_empty() {
+            return None;
+        }
+        let in_a_wall = detail == Detail::Coarse
+            && partners.iter().any(|id| {
+                spatial::get(self.snapshot, *id).is_some_and(|wall| {
+                    cleanup::layer_materials_in(self.snapshot, &wall, 0)
+                        .iter()
+                        .any(|m| same(m, material))
+                })
+            });
+        Some(join_key(if in_a_wall { "wall" } else { material }))
+    }
+
+    fn structural_object(&self, object: &Object, detail: Detail) -> Option<SourceObject> {
         let body = crate::structural::body(self.snapshot, object)?;
+        // A joined body reads as one with what it is joined to: no line inside one material,
+        // and no outline of its own over the cut.
+        let join = self.structural_join(object, &body.section.material, detail);
         let category = Category::of_key(&spatial::type_of(self.snapshot, object.id)?)?;
         let tone = match body.section.class {
             crate::profile::Material::Steel | crate::profile::Material::Aluminium => 0.45,
@@ -1580,10 +1608,12 @@ impl PlanSource<'_> {
         for (k, solid) in body.solids.into_iter().enumerate() {
             out = out.with_part(
                 Part::new(u32::try_from(k).unwrap_or(0), Geometry::Solid(solid))
-                    .with_fill(Some(CutFill::solid(gray(tone)))),
+                    .with_fill(Some(CutFill::solid(gray(tone))))
+                    .with_join(join),
             );
         }
-        for (k, outline) in body.outlines.iter().enumerate().take(600) {
+        let outlines = if join.is_some() { 0 } else { 600 };
+        for (k, outline) in body.outlines.iter().enumerate().take(outlines) {
             if let Some(c) = curve(outline, true) {
                 let key = AREA_KEY + u32::try_from(k).unwrap_or(0);
                 out = out.with_symbol(Symbol::new(c, VisibilityClass::Visible, key));
@@ -1770,6 +1800,8 @@ fn deps(snapshot: &Snapshot, view: &Arc<Object>, pass: Pass) -> Deps {
             crate::types::REBAR,
             crate::types::CONNECTION,
             crate::types::SECTION_TYPE,
+            crate::types::BODY_JOIN,
+            crate::types::BODY_CUT,
             SHAFT,
             ELEVATOR,
             SEPARATION,

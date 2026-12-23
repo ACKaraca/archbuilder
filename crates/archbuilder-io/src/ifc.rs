@@ -1890,6 +1890,24 @@ pub fn export_ifc(snapshot: &Snapshot, options: &ExportOptions) -> Result<Export
             mapper.lose(reasons::DATUM_NOT_WRITTEN, "IFCANNOTATION", &object);
         }
     }
+    // Joins and cuts: the bodies above are written as resolved; the relations are not written.
+    let joined = archbuilder_model::bodies::joins(snapshot)
+        .into_iter()
+        .filter(|j| archbuilder_model::bodies::is_active(snapshot, j))
+        .map(|j| j.first);
+    let cut = archbuilder_model::bodies::cuts(snapshot)
+        .into_iter()
+        .map(|c| c.target);
+    for body in joined
+        .chain(cut)
+        .filter_map(|id| spatial::get(snapshot, id))
+    {
+        mapper.lose(
+            reasons::BODY_RELATION_NOT_WRITTEN,
+            "IFCRELCONNECTSELEMENTS",
+            &body,
+        );
+    }
     // The annotations of a plan view are drawn from the model in that view: one item per view.
     for view in spatial::objects(snapshot, archbuilder_model::types::PLAN_VIEW) {
         let count = archbuilder_model::annotation::of_view(snapshot, view.id).len();

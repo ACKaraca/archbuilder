@@ -706,10 +706,73 @@ fn beam_body(snapshot: &Snapshot, object: &Object) -> Option<Body> {
     member(&s, p0, p1, b.rotation, (b.justify_z, b.justify_y))
 }
 
-/// The body of the structural element `object`; `None` for another kind or a record that cannot
-/// be read.
+/// The body of the structural element `object` without the space other bodies take from it by a
+/// join or a cut (see [`crate::bodies`]); `None` for another kind or a record that cannot be read.
+/// The views, the quantities and the exchange files read this one.
 #[must_use]
 pub fn body(snapshot: &Snapshot, object: &Object) -> Option<Body> {
+    let body = plain_body(snapshot, object)?;
+    Some(resolved(snapshot, object, body))
+}
+
+/// `body` without the space its takers take.
+fn resolved(snapshot: &Snapshot, object: &Object, mut body: Body) -> Body {
+    // shortcut: of the structural kinds only a column gives way (a beam is cut back at its
+    // columns already); upgrade when solids get a general difference.
+    if spatial::type_of(snapshot, object.id).as_deref() != Some(COLUMN) {
+        return body;
+    }
+    let takers: Vec<crate::bodies::Taker> = crate::bodies::takers(snapshot, object.id)
+        .into_iter()
+        .filter(|t| t.takes_from(0))
+        .collect();
+    let [outline] = body.outlines.as_slice() else {
+        return body;
+    };
+    let Some(region) = crate::bodies::region(outline).filter(|_| !takers.is_empty()) else {
+        return body;
+    };
+    let whole = body.z.1 - body.z.0;
+    let plan = |r: &arc_geom::Region| {
+        r.measure(&arc_base::Tolerance::DEFAULT)
+            .map_or(0.0, |m| m.area)
+    };
+    let full = plan(&region) * whole;
+    let mut parts = vec![(region, body.z.0, body.z.1)];
+    for taker in &takers {
+        parts = parts
+            .into_iter()
+            .flat_map(|(r, z0, z1)| crate::bodies::without(r, z0, z1, &taker.prism))
+            .collect();
+    }
+    let mut solids = Vec::with_capacity(parts.len());
+    let mut kept = 0.0;
+    for (region, z0, z1) in &parts {
+        let Ok(solid) = arc_geom::prism(
+            region,
+            *z0,
+            z1 - z0,
+            0.01,
+            &arc_base::Tolerance::DEFAULT,
+            &arc_base::Limits::DEFAULT,
+        ) else {
+            return body;
+        };
+        kept += plan(region) * (z1 - z0);
+        solids.push(solid);
+    }
+    if full > 0.0 {
+        // The section may be finer than its plan outline: the volume keeps its share.
+        body.volume *= kept / full;
+    }
+    body.solids = solids;
+    body
+}
+
+/// The body of the structural element `object` as its record alone makes it, before joins and
+/// cuts; `None` for another kind or a record that cannot be read.
+#[must_use]
+pub fn plain_body(snapshot: &Snapshot, object: &Object) -> Option<Body> {
     match spatial::type_of(snapshot, object.id)?.as_str() {
         COLUMN => column_body(snapshot, object),
         BEAM => beam_body(snapshot, object),

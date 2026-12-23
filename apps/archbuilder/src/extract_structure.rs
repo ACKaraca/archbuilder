@@ -61,7 +61,14 @@ pub fn dependents(snapshot: &Snapshot, changes: &Changes) -> Vec<ObjectId> {
     let any = by_type.iter().any(|(key, group)| {
         matches!(
             key.as_str(),
-            SECTION_TYPE | COLUMN | FLOOR | WALL | STOREY | LEVEL
+            SECTION_TYPE
+                | COLUMN
+                | FLOOR
+                | WALL
+                | STOREY
+                | LEVEL
+                | archbuilder_model::types::BODY_JOIN
+                | archbuilder_model::types::BODY_CUT
         ) && (!group.created.is_empty()
             || !group.modified.is_empty()
             || !group.recreated.is_empty()

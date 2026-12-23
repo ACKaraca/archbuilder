@@ -286,3 +286,69 @@ fn a_document_from_before_the_pinned_flag_opens_unpinned_and_can_be_pinned() {
     let wall = spatial::get(&snapshot, walls[0].id).unwrap();
     assert!(archbuilder_model::types::is_pinned(WALL, &wall.values));
 }
+
+#[test]
+fn a_document_from_before_joins_and_cuts_opens_unchanged_and_takes_them() {
+    use archbuilder_model::types::{BODY_CUT, BODY_JOIN};
+    let dir = std::env::temp_dir().join(format!("archbuilder-bodies-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let old = dir.join("pre-types.archb");
+    std::fs::copy(
+        concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/tests/fixtures/pre-types.archb"
+        ),
+        &old,
+    )
+    .unwrap();
+    let mut app = app(&dir);
+    let tab = app.open(&old).unwrap();
+    let snapshot = app.tab(tab).unwrap().document().snapshot();
+    // The file knows no joins and no cuts: it opens with its walls as they were, whole.
+    let walls = spatial::objects(&snapshot, WALL);
+    assert_eq!(walls.len(), 4);
+    assert!(spatial::objects(&snapshot, BODY_JOIN).is_empty());
+    assert!(spatial::objects(&snapshot, BODY_CUT).is_empty());
+    let whole: Vec<f64> = walls
+        .iter()
+        .map(|w| archbuilder_model::cleanup::wall_net_volume(&snapshot, w).unwrap())
+        .collect();
+    // A column in the first wall, joined: the record is saved and read again.
+    let wall = archbuilder_model::wall::Wall::from_values(&walls[0].values).unwrap();
+    let session = Session::new(Surface::Ui, [Permission::Read, Permission::Edit]);
+    let column = app
+        .invoke(
+            tab,
+            &session,
+            Invocation::new(
+                "archbuilder.column.create",
+                json!({"at": wall.middle(), "section": "40x40", "height": wall.height}),
+            ),
+        )
+        .unwrap()
+        .value["member"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    app.invoke(
+        tab,
+        &session,
+        Invocation::new(
+            "archbuilder.body.join",
+            json!({"first": walls[0].id.to_string(), "second": column}),
+        ),
+    )
+    .unwrap();
+    let new = dir.join("with-join.archb");
+    app.save_as(tab, &new).unwrap();
+    drop(app);
+    let mut second = self::app(&dir);
+    let tab = second.open(&new).unwrap();
+    let reopened = second.tab(tab).unwrap().document().snapshot();
+    assert_eq!(spatial::objects(&reopened, BODY_JOIN).len(), 1);
+    let joined = spatial::get(&reopened, walls[0].id).unwrap();
+    let net = archbuilder_model::cleanup::wall_net_volume(&reopened, &joined).unwrap();
+    assert!(net < whole[0] - 0.01, "{net} of {}", whole[0]);
+    let _ = std::fs::remove_dir_all(&dir);
+}

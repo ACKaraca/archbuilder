@@ -947,6 +947,9 @@ fn make_pieces(
         Vec::new()
     };
     let level = base - wall.base_offset;
+    // What joined bodies and cutters take from the wall (see `crate::bodies`).
+    // shortcut: a profiled or leaning wall and the band under a roof keep that space.
+    let takers = crate::bodies::takers(snapshot, object.id);
     // A wall with a profile is its layers extruded from the profile, ends square.
     if let Some(profile) = Profile::of(&object.values)
         && profile.fits(wall.length(), wall.height)
@@ -1062,6 +1065,18 @@ fn make_pieces(
                 parts = parts
                     .into_iter()
                     .flat_map(|(r, z0, z1)| split_by_floor(r, z0, z1, f, own, p.core))
+                    .collect();
+            }
+            // Joins and cuts come after the corners and the slabs: a layer gives way to a taker
+            // of a stronger function, and to one of its own function that runs through.
+            let rank = if p.core { 0 } else { layered::rank(p.function) };
+            for taker in takers
+                .iter()
+                .filter(|t| !wall.leans() && t.takes_from(rank))
+            {
+                parts = parts
+                    .into_iter()
+                    .flat_map(|(r, z0, z1)| crate::bodies::without(r, z0, z1, &taker.prism))
                     .collect();
             }
             for (part_at, (region, z0, z1)) in parts.into_iter().enumerate() {

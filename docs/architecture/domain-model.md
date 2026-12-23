@@ -1655,6 +1655,7 @@ occurrence's); a window type is `SINGLE_PANEL` or `DOUBLE_PANEL_VERTICAL`.
 | `Phase`, `PhaseDisplayRule` | Order, status display | Elements, views |
 | `OptionSet`, `DesignOption` | Primary flag | Elements |
 | `GroupDefinition`, `GroupInstance` | Members, frame, level mapping, exceptions, identity map | Members are ordinary records flagged with `group_member_of` |
+| `BodyJoin`, `BodyCut` | Two bodies; for a join its state and which body runs through; for a cut the body that loses space and its cutter (`archbuilder.body_join`, `archbuilder.body_cut`, see [Bodies that meet](#bodies-that-meet)) | Walls, columns, beams, floors, roofs; deleted with either body |
 | `Assembly`, `Part` | Members, source layer, divisions | Derived from elements |
 | `Link`, `LinkInstance`, `MonitoredElement`, `CoordinationItem` | Source, hash, position, state | External references through `arc-doc` |
 | `Issue` | BCF topic, viewpoints, references | Hub synchronized |
@@ -1742,6 +1743,69 @@ above, uses Unicode case folding in which the four letters i, ı, İ and I form 
 The comparison is independent of the interface language and of the machine's locale, so a document
 behaves the same on every machine.
 
+## Bodies that meet
+
+Two records relate the bodies of walls, columns, beams, floors and roofs
+(`archbuilder_model::bodies`; [editing behavior](../product/editing-behavior.md), section 7).
+Nothing is joined unless a command made a record; wall corners are no joins.
+
+`archbuilder.body_join`, owned by no element:
+
+| Field | Meaning | Rules |
+|---|---|---|
+| `first`, `second` | The two bodies | A wall, column, beam, floor or roof. The record is deleted with either of them |
+| `state` | `joined`: the two read and count as one. `leave`: left apart on purpose, by a separation or by leaving an overlap; the pair is not asked about again | `joined` when absent |
+| `through` | Which body runs through the other: `auto`, `first` or `second` | `auto` when absent |
+
+`archbuilder.body_cut`, owned by no element:
+
+| Field | Meaning | Rules |
+|---|---|---|
+| `target` | The body that loses space | As above |
+| `cutter` | The body whose space is removed from the target | As above; without the cutter the record goes and the target is whole |
+
+Both types are new in the format: a document written before them has no such records and opens
+unchanged (`a_document_from_before_joins_and_cuts_opens_unchanged_and_takes_them`).
+
+Derived, never stored:
+
+- **Active or sleeping.** A join has an effect while its bodies touch (share space, or a face of
+  one lies on a face of the other within 1 mm). Apart, it sleeps: no effect, no message, listed
+  as inactive, and active again when they touch.
+- **Who runs through.** Per layer, the function of the layer decides first (structure before
+  insulation before finish; a column, a beam, a floor and a roof are structure, and of a wall
+  only the core takes space from another body). Between equal functions the pair decides: the
+  record's `through`, else the table (a column through a wall and a beam, a beam through a wall, a
+  floor through a wall, beam or column, a roof through a wall, a column or beam through a roof,
+  the deeper of two beams, the thicker of two walls), else the older element.
+- **Resolved bodies.** `bodies::takers` lists the space other bodies take from an element. The
+  layers of a wall (`cleanup::wall_pieces`) and the body of a column (`structural::body`) are made
+  without it. The plan, the sections, the 3D view, the quantities (`quantity::of`), the mesh
+  export and the IFC bodies read these two functions, so shared volume is counted once
+  everywhere. In a plan the cut region of a joined column unites with regions of the same
+  material, and it draws no outline of its own over the cut.
+- **Order of derivation** of an element: parameters, profile, openings, corners, joins, cuts,
+  face regions.
+- **Overlaps.** `bodies::overlaps` lists pairs of a column or beam with another body that share
+  more than 1 mm of height and 0.0001 m3 and have no record for the pair. Their quantities are
+  not reduced.
+- **Exchange.** The IFC file holds the resolved bodies; the relation is named in the loss report
+  (`ab.io.ifc.body_relation_not_written`), because the writer has no relation between two
+  elements yet. Wall corners are written as before.
+
+Commands, each one undo step, on two named bodies or the two selected elements:
+`archbuilder.body.join` (refused when the bodies do not touch), `archbuilder.body.separate` and
+`archbuilder.body.leave` (the pair is remembered as left), `archbuilder.body.swap_priority`,
+`archbuilder.body.cut`, `archbuilder.body.remove_cut`, and the read-only `archbuilder.body.list`
+(joins with their state, cuts, overlaps with their shared volume). Copying both bodies of a
+record copies the record.
+
+Limits: bodies are read as vertical prisms (a wall by the footprints of its facets, a column and
+a beam by their plan outline over their heights, a floor by its outline over its thickness), so a
+sloped floor, a leaning or profiled wall and a beam that is not rectangular take or lose the
+prism around them. Of the kinds only walls and columns give way; a beam, a floor and a roof take
+space but keep their own body, and a roof takes none.
+
 ## Regeneration and dependency rules
 
 The dependency graph is maintained by `arc-doc`. Nodes are element records and derived products;
@@ -1760,6 +1824,7 @@ inside the transaction, display products recompute on workers after commit.
 | Parameter value | Dependent expressions, document variables, constraints, tags, schedules, filters, color schemes |
 | Room-bounding flag or room separation line | Rooms and areas on the level; volumes; finishes |
 | Phase or option assignment | View visibility, rooms per phase, schedules |
+| Join or cut record; a body named by one | The layers of the walls and the bodies of the columns named by the records; their views, quantities and exchange bodies |
 | Group definition | Every instance's member records (as one transaction) |
 | Link reload | Link display, monitored element coordination items, room boundaries from the link, linked annotations' anchors |
 | Any element visible in a view | That view's drawing (projection, cut regions, hidden lines) on workers |
