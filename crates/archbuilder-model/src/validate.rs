@@ -546,6 +546,18 @@ fn check_storey(candidate: &Snapshot, storey: &Object, out: &mut Vec<Error>) {
 /// The violations of the rules among the touched objects of `candidate`.
 #[must_use]
 pub fn check(candidate: &Snapshot, touched: &BTreeMap<ObjectId, Change>) -> Vec<Error> {
+    check_from(None, candidate, touched)
+}
+
+/// [`check`] for a change from `base`: where a touched wall was before tells which doors and
+/// windows it left behind (a wall that leaves a corner, or is deleted, changes the ends of the
+/// walls it met), so a caller that has the snapshot before the change gives it.
+#[must_use]
+pub fn check_from(
+    base: Option<&Snapshot>,
+    candidate: &Snapshot,
+    touched: &BTreeMap<ObjectId, Change>,
+) -> Vec<Error> {
     let mut out = Vec::new();
     let mut storeys: Vec<Arc<Object>> = Vec::new();
     for (&id, &change) in touched {
@@ -575,7 +587,7 @@ pub fn check(candidate: &Snapshot, touched: &BTreeMap<ObjectId, Change>) -> Vec<
         check_storey(candidate, storey, &mut out);
     }
     check_walls_of_levels(candidate, touched, &mut out);
-    check_inserts_of_walls(candidate, touched, &mut out);
+    check_inserts_of_walls(base, candidate, touched, &mut out);
     check_floors(candidate, touched, &mut out);
     check_ceilings(candidate, touched, &mut out);
     check_openings(candidate, touched, &mut out);
@@ -986,6 +998,7 @@ pub fn refusal_code(refusal: crate::floor::Refusal) -> arc_base::ErrorCode {
 /// the wall and a meter: what a far wall does changes neither its ends nor what its doors open
 /// into. The cost is that of the doors near the change, not of the storey.
 fn check_inserts_of_walls(
+    base: Option<&Snapshot>,
     candidate: &Snapshot,
     touched: &BTreeMap<ObjectId, Change>,
     out: &mut Vec<Error>,
@@ -1016,6 +1029,13 @@ fn check_inserts_of_walls(
     let mut changed: Vec<(ObjectId, PlanBox)> = Vec::new();
     let mut walls: Vec<Arc<Object>> = Vec::new();
     for (id, change) in touched {
+        // Where a wall was before the change: the walls it met there have other ends now.
+        if let Some(before) = base.and_then(|b| get(b, *id))
+            && base.and_then(|b| type_of(b, *id)).as_deref() == Some(WALL)
+            && let (Some(storey), Some(b)) = (before.header.owner, plan_box(&before))
+        {
+            changed.push((storey, b));
+        }
         if *change == Change::Deleted {
             continue;
         }
@@ -1286,17 +1306,19 @@ pub fn warnings(candidate: &Snapshot, touched: &BTreeMap<ObjectId, Change>) -> V
             .filter(|(_, w)| !w.is_arc())
             .collect();
         let plain: Vec<crate::wall::Wall> = data.iter().map(|(_, w)| *w).collect();
-        for (i, j) in crate::join::open_corners(&plain) {
+        // Only the pairs with a touched wall are compared, not every pair of the storey.
+        let of: Vec<usize> = (0..data.len())
+            .filter(|&k| touched.contains_key(&walls[data[k].0].id))
+            .collect();
+        for (i, j) in crate::join::open_corners_with(&plain, &of) {
             let (a, b) = (&walls[data[i].0], &walls[data[j].0]);
-            if touched.contains_key(&a.id) || touched.contains_key(&b.id) {
-                out.push(
-                    Error::new(codes::WALL_CORNER_OPEN)
-                        .with_arg("name", display_name(a))
-                        .with_arg("other", display_name(b))
-                        .with_detail(OBJECT, a.id.to_string())
-                        .with_detail(OTHER, b.id.to_string()),
-                );
-            }
+            out.push(
+                Error::new(codes::WALL_CORNER_OPEN)
+                    .with_arg("name", display_name(a))
+                    .with_arg("other", display_name(b))
+                    .with_detail(OBJECT, a.id.to_string())
+                    .with_detail(OTHER, b.id.to_string()),
+            );
         }
         for floor in crate::spatial::children(candidate, FLOOR, storey) {
             let Some(derived) = crate::floor::Derived::of(candidate, &floor) else {

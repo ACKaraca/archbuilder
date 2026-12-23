@@ -1046,16 +1046,26 @@ pub(crate) fn paste_content(
             .get("outline")
             .and_then(|o| serde_json::from_value(o.clone()).ok())
             .unwrap_or_default();
-        // An outline that is not one is left out, as the command that makes regions refuses it.
-        let fine = outline.is_empty()
+        let material = region.get("material").and_then(Json::as_str).unwrap_or("");
+        // A region that is not one is left out and the rest is pasted: an outline that is none
+        // or lies outside the range of coordinates, a name too long for a material, a host
+        // that has no faces to paint.
+        let (low, high) = types::COORDINATE_RANGE;
+        let outline_fine = outline.is_empty()
             || (outline.len() >= 3
                 && outline.len() <= MAX_POINTS
-                && outline.iter().flatten().all(|v| v.is_finite())
+                && outline
+                    .iter()
+                    .flatten()
+                    .all(|v| v.is_finite() && *v >= low && *v <= high)
                 && archbuilder_model::bodies::region(&outline).is_some());
-        if !fine {
+        let host_fine = matches!(
+            spatial::type_of(ctx.txn()?.snapshot(), host).as_deref(),
+            Some(WALL | FLOOR)
+        );
+        if !outline_fine || !host_fine || material.len() as u64 > types::NAME_BYTES {
             continue;
         }
-        let material = region.get("material").and_then(Json::as_str).unwrap_or("");
         let order = region.get("order").and_then(Json::as_i64).unwrap_or(0);
         let values = Region::values(host, Face::from_code(code), &outline, material, order);
         create(ctx, types::FACE_REGION, None, values)?;

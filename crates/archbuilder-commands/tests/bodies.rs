@@ -710,6 +710,183 @@ fn the_cost_of_the_plan_of_a_storey_with_200_joins() {
     println!("the plan with {} joins: {joined:?}", pairs.len());
 }
 
+// The findings of the second review of joins and cuts follow.
+
+/// The volumes of the walls of the building, in the order of their identifiers.
+fn wall_volumes(env: &Env) -> Vec<f64> {
+    let mut volumes: Vec<f64> = common::walls(env)
+        .iter()
+        .map(|w| common::volume(env, w.id))
+        .collect();
+    volumes.sort_by(f64::total_cmp);
+    volumes
+}
+
+fn listed(env: &Env) -> Json {
+    run(env, "archbuilder.body.list", json!({}))
+}
+
+#[test]
+fn an_instance_that_is_separated_keeps_the_joins_of_its_elements() {
+    let env = Env::new();
+    let (wall, column) = wall_and_column(&env, 3.0, 3.0);
+    run(&env, "archbuilder.body.join", pair(wall, column));
+    let group = run(
+        &env,
+        "archbuilder.group.create",
+        json!({"ids": [wall, column]}),
+    );
+    let storey = common::walls(&env)[0].header.owner;
+    let placed = run(
+        &env,
+        "archbuilder.group.place",
+        json!({"group": group["group"], "storey": storey, "origin": [0.0, 10.0]}),
+    );
+    run(
+        &env,
+        "archbuilder.group.separate",
+        json!({"instance": placed["instance"]}),
+    );
+    // The elements are ordinary now, and the wall still gives way to its column.
+    let volumes = wall_volumes(&env);
+    assert_eq!(volumes.len(), 2);
+    close(volumes[0], 2.76);
+    close(volumes[1], 2.76);
+    let list = listed(&env);
+    assert!(list["overlaps"].as_array().unwrap().is_empty(), "{list}");
+    assert_eq!(list["joins"].as_array().unwrap().len(), 2, "{list}");
+}
+
+#[test]
+fn an_edit_of_a_group_takes_the_joins_of_the_instance_to_every_instance() {
+    let env = Env::new();
+    // The group is made of a wall and a column that are not joined.
+    let (wall, column) = wall_and_column(&env, 3.0, 3.0);
+    let group = run(
+        &env,
+        "archbuilder.group.create",
+        json!({"ids": [wall, column]}),
+    );
+    let storey = common::walls(&env)[0].header.owner;
+    let place = |y: f64, mirror: bool| {
+        id(&run(
+            &env,
+            "archbuilder.group.place",
+            json!({"group": group["group"], "storey": storey, "origin": [0.0, y], "mirror": mirror}),
+        )["instance"])
+    };
+    let (first, second, mirrored) = (place(10.0, false), place(20.0, false), place(30.0, true));
+    // The elements of an instance, found by where they stand.
+    let at = |y: f64| -> (ObjectId, ObjectId) {
+        let s = env.snapshot();
+        let wall = common::walls(&env)
+            .iter()
+            .find(|w| {
+                archbuilder_model::wall::Wall::from_values(&w.values)
+                    .is_some_and(|l| (l.start[1] - y).abs() < 0.5)
+            })
+            .unwrap()
+            .id;
+        let column = spatial::objects(&s, "archbuilder.column")
+            .iter()
+            .find(|c| {
+                structural::plain_body(&s, c).is_some_and(|b| (b.outlines[0][0][1] - y).abs() < 0.5)
+            })
+            .unwrap()
+            .id;
+        (wall, column)
+    };
+    for volume in wall_volumes(&env) {
+        close(volume, 3.0);
+    }
+    // Joined in the first instance and taken over: every instance has the join, the elements
+    // the group was made of keep what they had.
+    let (w, c) = at(10.0);
+    run(&env, "archbuilder.body.join", pair(w, c));
+    run(&env, "archbuilder.group.edit", json!({"instance": first}));
+    let volumes = wall_volumes(&env);
+    close(volumes[0], 2.76);
+    close(volumes[1], 2.76);
+    close(volumes[2], 2.76);
+    close(volumes[3], 3.0);
+    // The wall runs through in the mirrored instance, taken over: it does in every instance.
+    let (w, c) = at(30.0);
+    run(&env, "archbuilder.body.swap_priority", pair(w, c));
+    run(
+        &env,
+        "archbuilder.group.edit",
+        json!({"instance": mirrored}),
+    );
+    for volume in wall_volumes(&env) {
+        close(volume, 3.0);
+    }
+    let (_, c) = at(20.0);
+    close(column_volume(&env, c), 0.24);
+    // Separated in the second instance and taken over: left apart everywhere, listed once each.
+    let (w, c) = at(20.0);
+    run(&env, "archbuilder.body.separate", pair(w, c));
+    run(&env, "archbuilder.group.edit", json!({"instance": second}));
+    let (_, c) = at(10.0);
+    close(column_volume(&env, c), 0.48);
+    let list = listed(&env);
+    let states: Vec<&str> = list["joins"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|j| j["state"].as_str().unwrap())
+        .collect();
+    assert_eq!(states, ["left", "left", "left"], "{list}");
+}
+
+#[test]
+fn a_partner_that_does_not_stand_in_the_model_takes_no_space() {
+    // A column in a design option that is not shown.
+    let env = Env::new();
+    let wall = wall_of(&env, [0.0, 0.0], [5.0, 0.0], 0.2);
+    let set = run(&env, "archbuilder.design_option.create_set", json!({}));
+    let other = run(
+        &env,
+        "archbuilder.design_option.create",
+        json!({"set": set["set"]}),
+    )["option"]
+        .clone();
+    run(
+        &env,
+        "archbuilder.design_option.edit",
+        json!({"option": other}),
+    );
+    let column = column_at(&env, [2.5, 0.0]);
+    run(&env, "archbuilder.body.join", pair(wall, column));
+    close(common::volume(&env, wall), 2.76);
+    run(
+        &env,
+        "archbuilder.design_option.show",
+        json!({"option": set["option"]}),
+    );
+    close(common::volume(&env, wall), 3.0);
+    assert_eq!(listed(&env)["joins"][0]["state"], "inactive");
+    run(
+        &env,
+        "archbuilder.design_option.show",
+        json!({"option": other}),
+    );
+    close(common::volume(&env, wall), 2.76);
+    // A column that is demolished in the phase the wall is built in never stands with it.
+    let env = Env::new();
+    let column = column_at(&env, [2.5, 0.0]);
+    run(&env, "archbuilder.phase.create", json!({}));
+    let wall = wall_of(&env, [0.0, 0.0], [5.0, 0.0], 0.2);
+    run(&env, "archbuilder.body.join", pair(wall, column));
+    close(common::volume(&env, wall), 2.76);
+    run(
+        &env,
+        "archbuilder.element.demolish",
+        json!({"elements": [column]}),
+    );
+    close(common::volume(&env, wall), 3.0);
+    assert_eq!(listed(&env)["joins"][0]["state"], "inactive");
+}
+
 #[test]
 #[ignore = "a measurement"]
 #[allow(clippy::print_stdout, reason = "a measurement")]

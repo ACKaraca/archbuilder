@@ -1480,15 +1480,29 @@ random gestures. The rules per neighbor are the table of section 3.1 of
 - A wall that does not move is not rewritten: a foot that would move less than a nanometer
   stays to the last digit. A pinned door or window whose wall's start moves has its distance
   rewritten and stands where it stood, which the pin allows.
-- A corner counts as opened when an end that met a wall meets none any more, and as closed when
-  an end that met none meets one.
+- A corner counts as opened when an end meets none of the walls it met, and as closed when an
+  end meets a wall and met none of those it meets now; an end that leaves one wall for another
+  opens the one corner and closes the other, and a corner is named once, by its held wall.
+- Both ends of a held wall are settled, and an end on a carrier has slid, before any neighbor
+  follows: a neighbor whose line would meet the held wall only past its end keeps its end, and
+  its corner opens. A wall that follows is tested for being turned end for end only when both
+  its ends have followed; then it stays as it was and its corners open. Where two carriers
+  cross at a held end, the end takes the one it slides least along. None of this depends on the
+  order in which the walls were made (tests plan every order of four walls).
+- With other held walls (`with`), a curved one says where the corner goes: the point of its
+  circle nearest to the pointer; two curved ones cannot share it (`ab.cmd.corner_apart`). Two
+  held walls never come to lie on each other. An end dragged to where it is changes nothing.
+- The rules of the doors and windows also look at where a touched wall was before the change
+  (`validate::check_from`): a wall that leaves a corner, or is deleted, changes the ends of the
+  walls it met. The open corners of a change are searched among the pairs with a touched wall
+  (`join::open_corners_with`), not among every pair of the storey.
 - A plan costs what the walls near the change cost, not what the storey costs. The rules of doors
   and windows look only at those of the changed walls and of the walls whose box in plan comes
   within the widest opening and a meter of one; a wall asked for its joined footprint in a new
   snapshot is joined with the walls at its ends and at their far ends only, which gives the
   footprint of the pass over the storey (a test compares the two for every wall), and after 48
   such walls the storey is joined in one pass. On a storey of 1984 walls and 284 doors a plan
-  takes 3 to 8 ms in a release build (`the_cost_of_a_plan_on_a_storey_of_2000_walls_and_280_doors`).
+  takes 4 to 8 ms and the end drag as a command 10 ms in a release build (`the_cost_of_a_plan_on_a_storey_of_2000_walls_and_280_doors`).
 - `meet::split_plan` tells, before a split is made, the two lengths or that the cut lies in a
   door, window or opening or too close to an end. Doors and windows follow their host wall; one
 that would now open into another wall is allowed with a warning. `inspect --check` and the
@@ -1824,7 +1838,9 @@ Derived, never stored:
   one lies on a face of the other within 1 mm), the body that runs through has a body to take
   space with and the other can give way. Apart, it sleeps: no effect, no message, listed as
   inactive, and active again when they touch. A join whose wall was made to lean or given a
-  profile since sleeps too, and the overlap of the pair is listed again.
+  profile since sleeps too, and the overlap of the pair is listed again. So does a join or a cut
+  whose bodies do not stand in the model together: one is in a design option that is not
+  shown, or there is no phase in which both stand (one is demolished before the other is built).
 - **Who runs through.** Per layer, the function of the layer decides first (structure before
   insulation before finish; a column, a beam, a floor and a roof are structure, and a wall takes
   part layer by layer). Between equal functions the pair decides: the
@@ -1866,7 +1882,10 @@ would take space from a body that cannot give any is refused with the reason
 (`ab.cmd.body_fixed`). The records follow their bodies: copying or pasting both bodies of a
 record copies it (the clipboard content names them under `bonds`), a wall that is split gives its
 records to both pieces, two walls that are merged keep the records of both, and an instance of a
-group has the joins and cuts of the group's members.
+group has the joins and cuts of the group's members: an edit of the group takes the records
+between the elements of the edited instance for the definition and every instance (those an
+instance had are replaced), and an instance that is separated leaves them between its
+elements.
 
 Limits: bodies are vertical prisms over regions of plan, so a sloped floor and a beam that is not
 rectangular take the prism around them. Of the kinds only columns and upright walls without a
@@ -1914,10 +1933,14 @@ of the whole wall changes nothing; when the start of a wall moves along its line
 end drag, a typed length, a trim, a corner) the outlines shift by what the doors and windows
 shift, so that they keep their place; a wall stored end for end (a flip, a reflection) has its
 outlines measured from the new start, on the same sides; a split wall has the regions on both
-pieces, each in its own coordinates; walls that are merged keep the regions of both, a region of
-a whole face becoming the band over the stretch its wall had, and those of a wall drawn the other
-way going to the other side; a copy, a paste (the clipboard content names them under `regions`)
-and an instance of a group have the regions of their walls; a change of type keeps them.
+pieces, each in its own coordinates; walls that are merged keep the regions of both, each limited
+to the stretch its wall had (a region of a whole face becomes the band over it, a band over the
+full width is cut to it), and those of a wall drawn the other way going to the other side; a
+copy, an offset copy, a paste (the clipboard content names them under `regions`; one that is
+none is left out and the rest is pasted) and an instance of a group have the regions of their
+walls; an edit of a group takes the regions of the edited instance for the definition and every
+instance, turned back from a mirrored one, and a separated instance keeps them; a change of type
+keeps them.
 
 Commands, each one undo step: `archbuilder.face.region` (an outline or the whole face, with or
 without a material), `archbuilder.face.split` (two regions divided at a `height` over the full
