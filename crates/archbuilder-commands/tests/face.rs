@@ -240,3 +240,283 @@ fn regions_keep_their_place_when_the_start_moves_and_divide_with_a_split_wall() 
     close(area(second), 0.5);
     assert_eq!(spatial::objects(&s, FACE_REGION).len(), 2);
 }
+
+// The findings of the review of face regions follow: each test fails without its fix.
+
+fn plain_wall(env: &Env, start: [f64; 2], end: [f64; 2]) -> ObjectId {
+    id(&run(
+        env,
+        "archbuilder.wall.create",
+        json!({"start": start, "end": end, "thickness": 0.2, "height": 3.0}),
+    )["wall"])
+}
+
+/// A region 1 m high from `from` to `to` along the face `face` of `wall`, of `material`.
+fn band(env: &Env, wall: ObjectId, face: &str, (from, to): (f64, f64), material: &str) -> ObjectId {
+    id(&run(
+        env,
+        "archbuilder.face.region",
+        json!({"host": wall, "face": face, "material": material,
+               "outline": [[from, 0.0], [to, 0.0], [to, 1.0], [from, 1.0]]}),
+    )["regions"][0])
+}
+
+fn region_of(env: &Env, region: ObjectId) -> face_region::Region {
+    let s = env.snapshot();
+    face_region::Region::of(&spatial::get(&s, region).unwrap()).unwrap()
+}
+
+/// The stretch of the face the outline of `region` covers, and whether it runs counter-clockwise.
+fn stretch(env: &Env, region: ObjectId) -> (f64, f64, bool) {
+    let outline = region_of(env, region).outline;
+    let low = outline.iter().map(|p| p[0]).fold(f64::MAX, f64::min);
+    let high = outline.iter().map(|p| p[0]).fold(f64::MIN, f64::max);
+    let twice: f64 = (0..outline.len())
+        .map(|k| {
+            let (a, b) = (outline[k], outline[(k + 1) % outline.len()]);
+            a[0] * b[1] - b[0] * a[1]
+        })
+        .sum();
+    (low, high, twice > 0.0)
+}
+
+fn spans(env: &Env, region: ObjectId, from: f64, to: f64) {
+    let (low, high, positive) = stretch(env, region);
+    assert!(
+        (low - from).abs() < 1e-9 && (high - to).abs() < 1e-9 && positive,
+        "{low}..{high}, counter-clockwise {positive}, for {from}..{to}"
+    );
+}
+
+/// The painted area of the regions of `wall`.
+fn painted(env: &Env, wall: ObjectId) -> f64 {
+    let s = env.snapshot();
+    face_region::painted(&s, &spatial::get(&s, wall).unwrap())
+        .iter()
+        .filter(|p| !p.material.is_empty())
+        .filter_map(|p| p.area)
+        .sum()
+}
+
+#[test]
+fn a_wall_moved_turned_mirrored_or_flipped_keeps_its_regions_where_they_are_on_it() {
+    let env = Env::new();
+    let wall = plain_wall(&env, [0.0, 0.0], [5.0, 0.0]);
+    let tile = band(&env, wall, "exterior", (1.0, 2.0), "Tile");
+    let objects = json!([wall]);
+    // A move and a rotation take the wall as a whole: the region is where it was on it.
+    run(
+        &env,
+        "archbuilder.modify.move",
+        json!({"objects": objects, "displacement": [10.0, 0.0]}),
+    );
+    spans(&env, tile, 1.0, 2.0);
+    run(
+        &env,
+        "archbuilder.modify.rotate",
+        json!({"objects": objects, "base": [12.5, 0.0], "angle": "180 deg"}),
+    );
+    spans(&env, tile, 1.0, 2.0);
+    close(painted(&env, wall), 1.0);
+    env.document.undo().wait().unwrap();
+    env.document.undo().wait().unwrap();
+    // Mirrored in place about x = 6, the wall is stored end for end from (12, 0) to (7, 0): the
+    // region, 1 to 2 m from the old start, is 3 to 4 m from the new one.
+    run(
+        &env,
+        "archbuilder.modify.mirror",
+        json!({"objects": objects, "axis": [[6.0, 0.0], [6.0, 1.0]], "keep": false}),
+    );
+    spans(&env, tile, 3.0, 4.0);
+    close(painted(&env, wall), 1.0);
+    env.document.undo().wait().unwrap();
+    spans(&env, tile, 1.0, 2.0);
+    // A flip reverses the baseline: the region goes with its side, measured from the new start.
+    run(&env, "archbuilder.wall.flip", json!({"walls": objects}));
+    spans(&env, tile, 3.0, 4.0);
+    assert_eq!(region_of(&env, tile).face, face_region::Face::Exterior);
+    env.document.undo().wait().unwrap();
+    spans(&env, tile, 1.0, 2.0);
+}
+
+#[test]
+fn a_trim_at_the_start_and_the_start_of_an_arc_keep_the_regions_in_place() {
+    let env = Env::new();
+    let wall = plain_wall(&env, [0.0, 0.0], [5.0, 0.0]);
+    plain_wall(&env, [1.0, -2.0], [1.0, 2.0]);
+    let tile = band(&env, wall, "exterior", (3.5, 4.5), "Tile");
+    // Trimmed at x = 1, keeping the long part: the start is 1 m further along.
+    run(
+        &env,
+        "archbuilder.modify.trim_to",
+        json!({"boundary": [1.0, 1.5], "targets": [[3.0, 0.0]]}),
+    );
+    spans(&env, tile, 2.5, 3.5);
+    close(painted(&env, wall), 1.0);
+    // An arc whose start slides a quarter of its half circle along it.
+    let env = Env::new();
+    let arc = common::arc(&env);
+    let length = {
+        let s = env.snapshot();
+        archbuilder_model::wall::Wall::from_values(&spatial::get(&s, arc).unwrap().values)
+            .unwrap()
+            .length()
+    };
+    let tile = band(
+        &env,
+        arc,
+        "exterior",
+        (length / 2.0, length / 2.0 + 1.0),
+        "Tile",
+    );
+    run(
+        &env,
+        "archbuilder.wall.set_length",
+        json!({"wall": arc, "length": length * 0.75, "fixed": "end"}),
+    );
+    spans(&env, tile, length / 4.0, length / 4.0 + 1.0);
+}
+
+#[test]
+fn merged_walls_keep_the_regions_of_both_where_they_were() {
+    for reversed in [false, true] {
+        let env = Env::new();
+        let first = plain_wall(&env, [0.0, 0.0], [2.0, 0.0]);
+        let second = if reversed {
+            plain_wall(&env, [5.0, 0.0], [2.0, 0.0])
+        } else {
+            plain_wall(&env, [2.0, 0.0], [5.0, 0.0])
+        };
+        // Wood on the whole exterior of the first, Tile 1 to 2 m along the second (seen from
+        // the first wall's start: 3 to 4 m, or 4 to 5 m for the wall drawn the other way).
+        let wood = id(&run(
+            &env,
+            "archbuilder.face.paint",
+            json!({"host": first, "face": "exterior", "material": "Wood"}),
+        )["regions"][0]);
+        let tile = band(&env, second, "exterior", (1.0, 2.0), "Tile");
+        run(
+            &env,
+            "archbuilder.wall.merge",
+            json!({"first": [1.0, 0.0], "other": [3.0, 0.0]}),
+        );
+        let s = env.snapshot();
+        assert_eq!(spatial::objects(&s, FACE_REGION).len(), 2);
+        assert_eq!(region_of(&env, wood).host, first);
+        assert_eq!(region_of(&env, tile).host, first);
+        // The Wood covers the 2 m its wall had, and the Tile its square meter, on the side it
+        // was on.
+        let (low, high, _) = stretch(&env, wood);
+        assert!(
+            low.abs() < 1e-9 && (high - 2.0).abs() < 1e-9,
+            "{low}..{high}"
+        );
+        if reversed {
+            spans(&env, tile, 3.0, 4.0);
+            assert_eq!(region_of(&env, tile).face, face_region::Face::Interior);
+        } else {
+            spans(&env, tile, 3.0, 4.0);
+            assert_eq!(region_of(&env, tile).face, face_region::Face::Exterior);
+        }
+        close(painted(&env, first), 2.0 * 3.0 + 1.0);
+    }
+}
+
+#[test]
+fn copies_pastes_and_group_instances_take_the_regions_of_their_walls() {
+    let env = Env::new();
+    let wall = plain_wall(&env, [0.0, 0.0], [5.0, 0.0]);
+    band(&env, wall, "exterior", (1.0, 2.0), "Tile");
+    let walls_painted = |env: &Env| -> Vec<f64> {
+        common::walls(env)
+            .iter()
+            .map(|w| painted(env, w.id))
+            .collect()
+    };
+    run(
+        &env,
+        "archbuilder.modify.copy",
+        json!({"objects": [wall], "displacement": [0.0, 5.0]}),
+    );
+    assert_eq!(walls_painted(&env), [1.0, 1.0]);
+    run(
+        &env,
+        "archbuilder.clipboard.paste",
+        json!({"objects": [wall], "displacement": [0.0, 10.0]}),
+    );
+    assert_eq!(walls_painted(&env), [1.0, 1.0, 1.0]);
+    // A mirrored copy is stored end for end, and its region with it.
+    let mirrored = run(
+        &env,
+        "archbuilder.modify.mirror",
+        json!({"objects": [wall], "axis": [[6.0, 0.0], [6.0, 1.0]], "keep": true}),
+    );
+    let copy = id(&mirrored["created"][0]);
+    let s = env.snapshot();
+    let of_copy = face_region::of_host(&s, copy);
+    assert_eq!(of_copy.len(), 1);
+    spans(&env, of_copy[0].id, 3.0, 4.0);
+    // An instance of a group made of the wall has the region, and it is listed once per wall.
+    let group = run(&env, "archbuilder.group.create", json!({"ids": [wall]}));
+    let storey = common::walls(&env)[0].header.owner;
+    run(
+        &env,
+        "archbuilder.group.place",
+        json!({"group": group["group"], "storey": storey, "origin": [0.0, 20.0]}),
+    );
+    assert_eq!(walls_painted(&env), [1.0, 1.0, 1.0, 1.0, 1.0]);
+}
+
+#[test]
+fn a_wall_of_one_layer_painted_on_both_sides_leaves_nothing_of_its_row_and_never_less() {
+    let env = Env::new();
+    let wall = plain_wall(&env, [0.0, 0.0], [5.0, 0.0]);
+    close(takeoff_area(&env, "Generic"), 15.0);
+    for face in ["exterior", "interior"] {
+        run(
+            &env,
+            "archbuilder.face.paint",
+            json!({"host": wall, "face": face, "material": "Tile"}),
+        );
+    }
+    close(takeoff_area(&env, "Tile"), 30.0);
+    close(takeoff_area(&env, "Generic"), 0.0);
+    // A column joined into the wall takes its width out of both painted sides.
+    let column = id(&run(
+        &env,
+        "archbuilder.column.create",
+        json!({"at": [2.5, 0.0], "section": "40x40", "height": 3.0}),
+    )["member"]);
+    run(
+        &env,
+        "archbuilder.body.join",
+        json!({"first": wall, "second": column}),
+    );
+    close(painted(&env, wall), 2.0 * (15.0 - 0.4 * 3.0));
+    close(takeoff_area(&env, "Tile"), 2.0 * (15.0 - 0.4 * 3.0));
+}
+
+#[test]
+fn a_region_without_a_material_takes_nothing_from_a_painted_one() {
+    let env = Env::new();
+    let wall = plain_wall(&env, [0.0, 0.0], [5.0, 0.0]);
+    let split = run(
+        &env,
+        "archbuilder.face.split",
+        json!({"host": wall, "height": 1.2}),
+    );
+    run(
+        &env,
+        "archbuilder.face.paint",
+        json!({"region": split["regions"][0], "material": "Tile"}),
+    );
+    close(painted(&env, wall), 6.0);
+    // A second split only divides the face: the painted band is as it was.
+    run(
+        &env,
+        "archbuilder.face.split",
+        json!({"host": wall, "height": 2.0}),
+    );
+    close(painted(&env, wall), 6.0);
+    close(takeoff_area(&env, "Tile"), 6.0);
+}

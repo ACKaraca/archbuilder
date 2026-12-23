@@ -1111,6 +1111,8 @@ pub(crate) fn copy_set(
             create(ctx, types::BODY_CUT, None, values)?;
         }
     }
+    // The regions of the faces of a copied element are copied with it.
+    crate::face::copy_regions(ctx, &snapshot, &copy_of, xf.reflects())?;
     let meets = ensure_valid_lenient(ctx)?;
     ctx.set_selection_after(created.clone());
     Ok(Modified {

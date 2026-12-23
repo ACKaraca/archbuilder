@@ -582,6 +582,8 @@ fn flip_walls(ctx: &mut Context<'_>, p: FlipWalls) -> Result<()> {
         // The inserts keep their place and swing: distance from the new start, the other facing.
         let hosted = archbuilder_model::insert::hosted(ctx.snapshot(), id);
         let txn = ctx.txn()?;
+        // The regions of the faces go with their sides, measured from the new start.
+        crate::face::keep_place(txn, id, 0.0, Some(wall.length()))?;
         for (object, item) in hosted {
             txn.modify(
                 object.id,

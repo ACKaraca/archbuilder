@@ -315,6 +315,8 @@ fn reshape(ctx: &mut Context<'_>, id: ObjectId, new: &Wall) -> Result<()> {
     for (item, distance, _) in hosted {
         set_length(ctx, item, "distance", distance)?;
     }
+    // The regions of its faces keep their place too.
+    crate::face::keep_place(ctx.txn()?, id, start_shift(&old, new), None)?;
     Ok(())
 }
 
@@ -1347,6 +1349,13 @@ fn merge(ctx: &mut Context<'_>, p: Merge) -> Result<Edited> {
     crate::bodies::repoint_records(ctx, &snapshot, ib, ia)?;
     // A's own openings keep their place: its start moves only when b comes before it.
     reshape(ctx, ia, &merged)?;
+    // The regions of b's faces go to the merged wall, each wall keeping the stretch it had.
+    let spans = if ea == 1 {
+        [(0.0, la), (la, la + lb)]
+    } else {
+        [(lb, lb + la), (0.0, lb)]
+    };
+    crate::face::merge(ctx, &snapshot, (ia, ib), &place, !same, spans)?;
     // The grid edits and panel overrides of curtain walls go to the merged wall.
     let mut unkept = Vec::new();
     if let Some((carried, lost)) =

@@ -354,35 +354,138 @@ pub(crate) fn divide(
     shift: f64,
 ) -> Result<()> {
     for region in face_region::of_host(snapshot, first) {
-        let outline: Vec<[f64; 2]> = region
-            .outline
-            .iter()
-            .map(|p| [p[0] - shift, p[1]])
-            .collect();
+        let outline = placed(&region.outline, &|u| u - shift, false);
         make(ctx, second, region.face, &outline, &region.material)?;
     }
     Ok(())
 }
 
-/// Moves the outlines of the regions of the wall `host` by `shift` against the baseline, after
-/// its start moved `shift` along it: the regions keep their place, as doors and windows do.
-pub(crate) fn keep_place(txn: &mut arc_doc::Txn, host: ObjectId, shift: f64) -> Result<()> {
-    if shift == 0.0 || spatial::objects(txn.snapshot(), types::FACE_REGION).is_empty() {
+/// `outline` with the distance along the face of every point mapped by `along`; `turned` says
+/// that the map reverses the direction, and the points are then listed the other way round so
+/// that the outline keeps its sense.
+fn placed(outline: &[[f64; 2]], along: &dyn Fn(f64) -> f64, turned: bool) -> Vec<[f64; 2]> {
+    let mut out: Vec<[f64; 2]> = outline.iter().map(|p| [along(p[0]), p[1]]).collect();
+    if turned {
+        out.reverse();
+    }
+    out
+}
+
+/// Moves the outlines of the regions of the wall `host` after its start moved `shift` along its
+/// baseline, and after it was reversed end for end when `reversed` gives its length (a flip, a
+/// reflection): the regions keep their place on the wall, as doors and windows do.
+pub(crate) fn keep_place(
+    txn: &mut arc_doc::Txn,
+    host: ObjectId,
+    shift: f64,
+    reversed: Option<f64>,
+) -> Result<()> {
+    if (shift == 0.0 && reversed.is_none())
+        || spatial::objects(txn.snapshot(), types::FACE_REGION).is_empty()
+    {
         return Ok(());
     }
     for region in face_region::of_host(&txn.snapshot().clone(), host) {
         if region.outline.is_empty() {
             continue;
         }
-        let outline: Vec<[f64; 2]> = region
-            .outline
-            .iter()
-            .map(|p| [p[0] - shift, p[1]])
-            .collect();
+        let along = |u: f64| reversed.map_or(u, |length| length - u) - shift;
+        let outline = placed(&region.outline, &along, reversed.is_some());
         txn.modify(
             region.id,
             FieldPath::new("outline"),
             Some(archbuilder_model::topo::list(&outline)),
+        )?;
+    }
+    Ok(())
+}
+
+/// Gives the wall `to` the regions of the wall `from`, which is merged into it: `along` maps a
+/// distance along `from` to the distance along the merged wall, `turned` says that `from` runs
+/// against it (its sides are then the other sides), and `spans` are the stretches of the merged
+/// wall that were `to` and `from`. A region of a whole face becomes the band over the stretch its
+/// wall had, so each wall keeps what it had and no more.
+pub(crate) fn merge(
+    ctx: &mut Context<'_>,
+    snapshot: &Snapshot,
+    (to, from): (ObjectId, ObjectId),
+    along: &dyn Fn(f64) -> f64,
+    turned: bool,
+    spans: [(f64, f64); 2],
+) -> Result<()> {
+    let band = |(a, b): (f64, f64)| vec![[a, -BEYOND], [b, -BEYOND], [b, BEYOND], [a, BEYOND]];
+    let list = archbuilder_model::topo::list;
+    let kept = face_region::of_host(snapshot, to);
+    for region in kept.iter().filter(|r| r.outline.is_empty()) {
+        ctx.txn()?.modify(
+            region.id,
+            FieldPath::new("outline"),
+            Some(list(&band(spans[0]))),
+        )?;
+    }
+    let after = kept.last().map_or(0, |r| r.order.saturating_add(1));
+    for region in face_region::of_host(snapshot, from) {
+        let outline = if region.outline.is_empty() {
+            band(spans[1])
+        } else {
+            placed(&region.outline, along, turned)
+        };
+        let face = match (turned, region.face) {
+            (true, Face::Exterior) => Face::Interior,
+            (true, Face::Interior) => Face::Exterior,
+            (true, Face::Start) => Face::End,
+            (true, Face::End) => Face::Start,
+            (_, face) => face,
+        };
+        let txn = ctx.txn()?;
+        txn.modify(
+            region.id,
+            FieldPath::new("host"),
+            Some(Value::Reference(to)),
+        )?;
+        txn.modify(
+            region.id,
+            FieldPath::new("face"),
+            Some(Value::Enum(face.code())),
+        )?;
+        txn.modify(region.id, FieldPath::new("outline"), Some(list(&outline)))?;
+        txn.modify(
+            region.id,
+            FieldPath::new("order"),
+            Some(Value::I64(after.saturating_add(region.order.max(0)))),
+        )?;
+    }
+    Ok(())
+}
+
+/// Copies the regions of the elements that `copy_of` knows a copy of to those copies, as
+/// `snapshot` has them; `reversed` says that the copies are reflected, so a wall's copy is
+/// stored end for end.
+pub(crate) fn copy_regions(
+    ctx: &mut Context<'_>,
+    snapshot: &Snapshot,
+    copy_of: &dyn Fn(ObjectId) -> Option<ObjectId>,
+    reversed: bool,
+) -> Result<()> {
+    for object in spatial::objects(snapshot, FACE_REGION) {
+        let Some(region) = Region::of(&object) else {
+            continue;
+        };
+        let Some(copy) = copy_of(region.host) else {
+            continue;
+        };
+        let length = spatial::get(snapshot, region.host)
+            .and_then(|o| archbuilder_model::wall::Wall::from_values(&o.values))
+            .map(|w| w.length());
+        let outline = match length.filter(|_| reversed) {
+            Some(length) => placed(&region.outline, &|u| length - u, true),
+            None => region.outline.clone(),
+        };
+        create(
+            ctx,
+            FACE_REGION,
+            None,
+            Region::values(copy, region.face, &outline, &region.material, region.order),
         )?;
     }
     Ok(())

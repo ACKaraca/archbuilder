@@ -1881,7 +1881,8 @@ A region gives part of a face of an element a material of its own without changi
 or its type (`archbuilder_model::face_region`; [editing behavior](../product/editing-behavior.md),
 section 7.2; capability AB-VIEW-023).
 
-`archbuilder.face_region`, owned by no element:
+`archbuilder.face_region`, owned by no element (a group definition owns the regions of its
+members, and each instance generates its own from them):
 
 | Field | Meaning | Rules |
 |---|---|---|
@@ -1892,20 +1893,31 @@ section 7.2; capability AB-VIEW-023).
 | `order` | The place in the order the regions of the element were made | Where two overlap, the higher number wins |
 
 The type is new in the format: a document written before it has no such records and opens
-unchanged.
+unchanged. An earlier version of the program that opens a document with regions keeps them as
+they are and refuses to delete an element that one of them names.
 
 Derived, never stored: what is visible of a region is its outline clipped to the face, less the
-openings of doors and windows, less the regions made after it. Clipping never deletes: a region
+openings of doors and windows, less what a joined body or a cutter takes of the face of a
+straight wall (where a column runs through the outer layer there is no face), less the regions
+with a material made after it. A region without a material only divides the face: it takes
+nothing from a painted one. Clipping never deletes: a region
 the face no longer reaches is listed as hidden and comes back when the wall grows again
-(`face_region::painted`). The net face is the face with its openings out
-(`face_region::net_face`); the painted areas and what remains of the finish add up to it. The
-material takeoff (`schedule::takeoff`) takes the painted area from the finish of that side of a
-wall (its outermost layer) and gives it to the material of the region.
+(`face_region::painted`). The net face is the face with its openings and what other bodies take
+out (`face_region::net_face`); the painted areas and what remains of the finish add up to it. The
+material takeoff (`schedule::takeoff`) gives the painted area to the material of the region and
+takes it from the finish of that side of a wall (its outermost layer), as far as the wall gave
+that row area: a row has the face of a wall once, so a wall of one layer painted on both sides
+leaves nothing of its row and never less.
 
-The regions follow the element: their coordinates are those of the face, so a move changes
-nothing; when the start of a wall moves along its line the outlines shift so that they keep their
-place, as doors and windows do; a split wall has the regions on both pieces, each in its own
-coordinates; a change of type keeps them.
+The regions follow the element: their coordinates are those of the face, so a move or a rotation
+of the whole wall changes nothing; when the start of a wall moves along its line or its arc (an
+end drag, a typed length, a trim, a corner) the outlines shift by what the doors and windows
+shift, so that they keep their place; a wall stored end for end (a flip, a reflection) has its
+outlines measured from the new start, on the same sides; a split wall has the regions on both
+pieces, each in its own coordinates; walls that are merged keep the regions of both, a region of
+a whole face becoming the band over the stretch its wall had, and those of a wall drawn the other
+way going to the other side; a copy, a paste (the clipboard content names them under `regions`)
+and an instance of a group have the regions of their walls; a change of type keeps them.
 
 Commands, each one undo step: `archbuilder.face.region` (an outline or the whole face, with or
 without a material), `archbuilder.face.split` (two regions divided at a `height` over the full
@@ -1915,10 +1927,11 @@ wall that grows), `archbuilder.face.paint` (a region, or a whole face), `archbui
 `archbuilder.face.takeoff` (per face: net area, each region with its area and whether it is
 hidden, painted area, remaining finish).
 
-Limits: areas are derived for the two side faces of a wall, as length by height less openings;
-the cut of a corner, of a joined body or of a profile is not taken out. A region on another face
-or on a floor is stored and listed without an area. The regions are not drawn in 3D or in
-elevations yet and are not written to IFC.
+Limits: areas are derived for the two side faces of a wall, as length by height less openings
+and less what other bodies take of a straight wall; the cut of a corner or of a profile is not
+taken out. A region on another face or on a floor is stored and listed without an area. The
+regions are not drawn in 3D or in elevations yet and are not written to IFC: the loss report
+names them, one item per element (`ab.io.ifc.face_region_not_written`).
 
 ## Regeneration and dependency rules
 

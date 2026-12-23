@@ -430,6 +430,34 @@ fn generate_bonds(
             records.push((types::BODY_CUT, cut.id, Cut::values(a, b)));
         }
     }
+    // The regions of the faces of the members, on the elements they generate. A mirrored
+    // instance stores its walls end for end, and their regions with them.
+    let mirrored = spatial::get(snap, instance)
+        .and_then(|o| group::Instance::of(&o))
+        .is_some_and(|i| i.mirror);
+    for object in owned(types::FACE_REGION) {
+        use archbuilder_model::face_region::Region;
+        let Some(region) = Region::of(&object) else {
+            continue;
+        };
+        let Some(host) = child(region.host) else {
+            continue;
+        };
+        let length = spatial::get(snap, region.host)
+            .and_then(|o| Wall::from_values(&o.values))
+            .map(|w| w.length());
+        let outline: Vec<[f64; 2]> = match length.filter(|_| mirrored) {
+            Some(length) => region
+                .outline
+                .iter()
+                .rev()
+                .map(|p| [length - p[0], p[1]])
+                .collect(),
+            None => region.outline.clone(),
+        };
+        let values = Region::values(host, region.face, &outline, &region.material, region.order);
+        records.push((types::FACE_REGION, region.id, values));
+    }
     for (key, record, values) in records {
         let id = group::member_id(instance, record);
         // The record of the generation before went with its bodies.
@@ -937,23 +965,48 @@ fn copy_members(
         levels_map.insert(new.as_u128().to_string(), level_value(level_of(storey)));
         count += 1;
     }
-    // The joins and cuts between the elements hold between their members: the definition owns
-    // a record of each, which is no element of the building.
-    {
-        use archbuilder_model::bodies::{self, Cut, Join};
-        for join in bodies::joins(snapshot) {
-            if let (Some(a), Some(b)) = (made.get(&join.first), made.get(&join.second)) {
-                let values = Join::values(*a, *b, join.state, join.through);
-                create(ctx, types::BODY_JOIN, Some(group_id), values)?;
-            }
-        }
-        for cut in bodies::cuts(snapshot) {
-            if let (Some(a), Some(b)) = (made.get(&cut.target), made.get(&cut.cutter)) {
-                create(ctx, types::BODY_CUT, Some(group_id), Cut::values(*a, *b))?;
-            }
+    own_records(ctx, snapshot, group_id, &made)?;
+    Ok((count, levels_map))
+}
+
+/// The joins and cuts between the elements hold between their members, and the regions of
+/// their faces are on their members: the definition `group_id` owns a record of each, which is
+/// no element of the building. `made` gives the member of each element.
+fn own_records(
+    ctx: &mut Context<'_>,
+    snapshot: &Snapshot,
+    group_id: ObjectId,
+    made: &BTreeMap<ObjectId, ObjectId>,
+) -> Result<()> {
+    use archbuilder_model::bodies::{self, Cut, Join};
+    for join in bodies::joins(snapshot) {
+        if let (Some(a), Some(b)) = (made.get(&join.first), made.get(&join.second)) {
+            let values = Join::values(*a, *b, join.state, join.through);
+            create(ctx, types::BODY_JOIN, Some(group_id), values)?;
         }
     }
-    Ok((count, levels_map))
+    for cut in bodies::cuts(snapshot) {
+        if let (Some(a), Some(b)) = (made.get(&cut.target), made.get(&cut.cutter)) {
+            create(ctx, types::BODY_CUT, Some(group_id), Cut::values(*a, *b))?;
+        }
+    }
+    // The regions of the faces of the elements, likewise.
+    for object in spatial::objects(snapshot, types::FACE_REGION) {
+        use archbuilder_model::face_region::Region;
+        if let Some(region) = Region::of(&object)
+            && let Some(member) = made.get(&region.host)
+        {
+            let values = Region::values(
+                *member,
+                region.face,
+                &region.outline,
+                &region.material,
+                region.order,
+            );
+            create(ctx, types::FACE_REGION, Some(group_id), values)?;
+        }
+    }
+    Ok(())
 }
 
 fn create_group(ctx: &mut Context<'_>, p: CreateGroup) -> Result<GroupCreated> {
