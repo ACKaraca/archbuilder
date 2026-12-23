@@ -203,6 +203,9 @@ pub enum Impossible {
         name: String,
         /// The name of its wall.
         wall: String,
+        /// The refusal of the fit rule, which tells the range the opening must lie in; a command
+        /// returns this one.
+        rule: Option<Error>,
     },
     /// The angle of a curved wall would leave the range its end can be slid or typed to
     /// ([`archbuilder_model::wall::SWEEP_RANGE`]).
@@ -227,7 +230,7 @@ impl Impossible {
             } => Error::new(codes::WOULD_OVERLAP)
                 .with_arg("name", name.clone())
                 .with_arg("other", other_name.clone()),
-            Self::Cut { name, wall } => Error::new(codes::WOULD_CUT)
+            Self::Cut { name, wall, .. } => Error::new(codes::WOULD_CUT)
                 .with_arg("name", name.clone())
                 .with_arg("wall", wall.clone()),
             Self::Sweep => Error::new(codes::ARC_SWEEP),
@@ -264,6 +267,7 @@ impl Impossible {
             Self::Cut {
                 name: arg("name"),
                 wall: arg("wall"),
+                rule: Some(error),
             }
         } else {
             Self::Rule(error)
@@ -274,7 +278,10 @@ impl Impossible {
 impl From<Impossible> for Error {
     fn from(reason: Impossible) -> Self {
         match reason {
-            Impossible::Rule(error) => error,
+            Impossible::Rule(error)
+            | Impossible::Cut {
+                rule: Some(error), ..
+            } => error,
             other => other.error(),
         }
     }
@@ -1198,6 +1205,7 @@ pub fn split_plan(
                 .unwrap_or_default()
                 .to_owned(),
             wall: name_of(snapshot, wall),
+            rule: None,
         });
     }
     Ok(SplitPlan {

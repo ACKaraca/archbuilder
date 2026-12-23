@@ -58,7 +58,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value as Json};
 
 use crate::error::codes;
-use crate::meet::{Gesture, Impossible, Plan, Request};
+use crate::meet::{Gesture, Plan, Request};
 use crate::structure::{create, language};
 
 /// The identifier of the move command.
@@ -525,9 +525,8 @@ pub(crate) fn run_gesture(
     };
     let plan = crate::meet::plan_with(&snapshot, &request, false, false)?;
     crate::meet::write(ctx.txn()?, &plan.changes)?;
-    // A door that now opens into the wall is said, not refused, as a trim says it. A refusal
-    // reads as the plan gives it.
-    let meets = ensure_valid_lenient(ctx).map_err(|e| Error::from(Impossible::of(e)))?;
+    // A door that now opens into the wall is said, not refused, as a trim says it.
+    let meets = ensure_valid_lenient(ctx)?;
     Ok(Modified {
         objects: 1 + plan.follows(),
         meets,

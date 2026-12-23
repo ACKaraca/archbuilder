@@ -1011,7 +1011,7 @@ fn split(ctx: &mut Context<'_>, p: Split) -> Result<Edited> {
             Error::new(codes::SPLIT_END).with_arg("name", name)
         }
         // An opening across the cut cannot go to either piece.
-        crate::meet::Impossible::Cut { name, wall } => Error::new(codes::SPLIT_INSERT)
+        crate::meet::Impossible::Cut { name, wall, .. } => Error::new(codes::SPLIT_INSERT)
             .with_arg("name", name)
             .with_arg("wall", wall),
         other => other.into(),

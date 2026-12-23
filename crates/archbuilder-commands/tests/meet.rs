@@ -474,7 +474,7 @@ fn a_door_on_an_arc_keeps_its_place_or_makes_the_result_impossible() {
     ));
     assert_eq!(
         move_end(&env, arc, [5.0, -3.0], false).unwrap_err().code(),
-        "ab.cmd.would_cut"
+        "ab.model.insert_outside"
     );
     // The start slides instead: the door keeps its distance from the end that stays.
     env.run(
@@ -539,9 +539,10 @@ fn a31_a_door_that_would_be_cut_makes_the_ghost_impossible_and_nothing_changes()
     };
     assert!(matches!(reason, Impossible::Cut { .. }));
     assert_eq!(reason.error().code(), "ab.cmd.would_cut");
+    // The command refuses with the fit rule, which tells the range the door needs.
     assert_eq!(
         move_end(&env, id, [4.5, 0.0], false).unwrap_err().code(),
-        "ab.cmd.would_cut"
+        "ab.model.insert_outside"
     );
     assert_eq!(env.dump(), before);
     // No undo step either: undoing takes back the door, the last thing that was done.
