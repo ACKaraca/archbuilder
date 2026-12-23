@@ -349,8 +349,9 @@ enum What {
     Move {
         objects: Vec<ObjectId>,
     },
-    /// A press on a selection of rooms only: claimed, so no box starts, but nothing moves.
-    Label,
+    /// A press on a selection of rooms only: claimed, so no box starts. In a plan view the drag
+    /// moves the pressed room's label, from the place it is drawn at.
+    Label(Option<(ObjectId, V2, String)>),
     /// The end of a temporary dimension being put on another reference.
     DimEnd {
         k: usize,
@@ -1871,7 +1872,7 @@ impl Direct {
                 _ if d.out.refused.is_some() => CursorIcon::NotAllowed,
                 What::Top { .. } => CursorIcon::ResizeVertical,
                 What::Move { .. } if d.out.copy => CursorIcon::Copy,
-                What::Move { .. } => CursorIcon::Grabbing,
+                What::Move { .. } | What::Label(Some(_)) => CursorIcon::Grabbing,
                 _ => CursorIcon::Crosshair,
             });
         }
@@ -1998,13 +1999,18 @@ impl Direct {
             Hit::Dim(k) => What::Click(Hit::Dim(k)),
             Hit::Keep(k) => What::Click(Hit::Keep(k)),
             Hit::Dot(k, end) => self.dot_press(i, k, end),
-            Hit::Body(_) => {
+            Hit::Body(body) => {
                 if movable(i.snapshot, i.selection).is_empty() {
                     return false;
                 }
                 let objects = movers(i.snapshot, i.selection);
                 if objects.is_empty() {
-                    What::Label
+                    What::Label(self.view.and_then(|view| {
+                        archbuilder_model::room_labels::labels(i.snapshot, view)
+                            .into_iter()
+                            .find(|l| l.room == body)
+                            .map(|l| (l.room, l.at, l.name))
+                    }))
                 } else {
                     What::Move { objects }
                 }
@@ -2406,7 +2412,13 @@ impl Direct {
                 out.to = hit.as_ref().map_or(at, |h| h.point);
                 out.snap = hit.as_ref().map(|h| (h.kind, h.point));
             }
-            What::Click(_) | What::Label => {}
+            What::Label(Some((_, from, name))) => {
+                let to = [0, 1].map(|k| from[k] + at[k] - drag.start_at[k]);
+                out.to = to;
+                out.valid = dist2(*from, to) > 1.0e-3;
+                out.label = Some((p3(to, drag.z), name.clone()));
+            }
+            What::Click(_) | What::Label(None) => {}
         }
         drag.out = out;
     }
@@ -2523,7 +2535,7 @@ impl Direct {
                     }
                     None
                 }
-                What::Move { .. } | What::Label => {
+                What::Move { .. } | What::Label(_) => {
                     self.click = dist2(i.pixel, drag.start_px) > VIEWPORT_CLICK_PIXELS;
                     None
                 }
@@ -2652,7 +2664,11 @@ impl Direct {
                 name: archbuilder_commands::roof::ROOF_MOVE_EDGE,
                 params: json!({"roof": roof.to_string(), "edge": edge, "distance": out.height}),
             },
-            What::Click(_) | What::Label | What::DimEnd { .. } => return None,
+            What::Label(Some((room, ..))) => Command {
+                name: archbuilder_commands::room::ROOM_MOVE_LABEL,
+                params: json!({"room": room.to_string(), "to": out.to}),
+            },
+            What::Click(_) | What::Label(None) | What::DimEnd { .. } => return None,
         })
     }
 

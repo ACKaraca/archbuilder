@@ -457,6 +457,9 @@ changed elements; a click on it frames them.
 Place a column inside a wall. **Expect:** **Join** and **Leave** beside it. **Join** joins the two;
 **Leave** keeps them apart and the offer does not come back for this pair.
 
+Select a room in a plan view and drag inside it. **Expect:** only its label moves; released outside
+the room, it stays where it was and a line says why.
+
 ### 5.15a Joins, cuts, corners and face regions
 
 Put a column into a wall. Type `join`: the status line asks for the first body; move over the

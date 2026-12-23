@@ -845,3 +845,34 @@ fn a_press_elsewhere_ends_the_join_offer() {
     press(&mut ui, join_button);
     assert!(archbuilder_model::bodies::joins(&ui.snapshot()).is_empty());
 }
+
+#[test]
+fn a18_a_drag_on_the_selected_room_moves_only_its_label() {
+    let mut ui = Ui::new("a18-label");
+    let walls = room(&mut ui);
+    let made = ui.run("archbuilder.room.place", json!({"points": [[3.0, 2.0]]}));
+    let id: ObjectId = made["rooms"][0].as_str().unwrap().parse().unwrap();
+    plan(&mut ui);
+    let label = |ui: &mut Ui| {
+        let view = archbuilder::plan_state::current(ui.app.active().unwrap()).unwrap();
+        archbuilder_model::room_labels::labels(&ui.snapshot(), view)
+            .into_iter()
+            .find(|l| l.room == id)
+            .unwrap()
+    };
+    ui.select(&[id]);
+    let before = label(&mut ui);
+    let kept = walls.iter().map(|w| values(&ui, *w)).collect::<Vec<_>>();
+    drag(&mut ui, [2.0, 1.0, 0.0], [3.0, 2.0, 0.0]);
+    let after = label(&mut ui);
+    assert!(after.placed);
+    for k in 0..2 {
+        let by = after.at[k] - before.at[k];
+        assert!((by - 1.0).abs() < 0.02, "{by}");
+    }
+    assert_eq!(
+        walls.iter().map(|w| values(&ui, *w)).collect::<Vec<_>>(),
+        kept
+    );
+    assert_eq!(ui.selection(), [id]);
+}
