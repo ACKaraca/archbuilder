@@ -37,6 +37,7 @@ third_party = [
   "arc-view",
   "blake3",
   "fluent-bundle",
+  "rfd",
   "rustls",
   "rustls-native-certs",
   "schemars",
