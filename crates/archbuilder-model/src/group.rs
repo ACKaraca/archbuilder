@@ -499,6 +499,22 @@ fn placed_structure(
     Some(out)
 }
 
+/// The point of a room record, and the place of its label when it was put somewhere, taken
+/// through `chain`: the label goes with its room.
+fn placed_room(values: &[Option<Value>], chain: &[Xform]) -> Vec<(usize, Value)> {
+    use types::room::{LABEL_X, LABEL_Y, X, Y};
+    let p = through(chain, [meters_at(values, X), meters_at(values, Y)]);
+    let mut out = vec![(X, types::length(p[0])), (Y, types::length(p[1]))];
+    if let Some((x, y)) = types::meters(values, LABEL_X).zip(types::meters(values, LABEL_Y)) {
+        let p = through(chain, [x, y]);
+        out.extend([
+            (LABEL_X, types::length(p[0])),
+            (LABEL_Y, types::length(p[1])),
+        ]);
+    }
+    out
+}
+
 /// The values of a member under `chain`, which maps definition-local coordinates to the plan.
 /// `wall_length` is the length of the member's host wall, for a hosted member; `mirrored` says
 /// whether the chain reflects. `None` when the values do not hold a member of `kind`.
@@ -593,15 +609,9 @@ pub fn placed_values(
             put(types::component::MIRROR, Value::Bool(comp.mirror));
         }
         types::ROOM => {
-            let p = through(
-                chain,
-                [
-                    meters_at(values, types::room::X),
-                    meters_at(values, types::room::Y),
-                ],
-            );
-            put(types::room::X, types::length(p[0]));
-            put(types::room::Y, types::length(p[1]));
+            for (at, value) in placed_room(values, chain) {
+                put(at, value);
+            }
         }
         types::RUN => put(types::run::PATH, placed_path(values, chain)?),
         _ => return None,

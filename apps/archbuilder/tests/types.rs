@@ -353,3 +353,53 @@ fn a_document_from_before_joins_and_cuts_opens_unchanged_and_takes_them() {
     assert!(net < whole[0] - 0.01, "{net} of {}", whole[0]);
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn a_document_from_before_the_label_place_opens_with_the_automatic_place_and_keeps_a_new_one() {
+    use archbuilder_model::types::ROOM;
+    let dir = std::env::temp_dir().join(format!("archbuilder-labels-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let old = dir.join("pre-types.archb");
+    std::fs::copy(
+        concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/tests/fixtures/pre-types.archb"
+        ),
+        &old,
+    )
+    .unwrap();
+    let mut first = app(&dir);
+    let tab = first.open(&old).unwrap();
+    let snapshot = first.tab(tab).unwrap().document().snapshot();
+    // The file knows no place of a label: its room opens as it was, the label at its point.
+    let rooms = spatial::objects(&snapshot, ROOM);
+    assert_eq!(rooms.len(), 1);
+    let room = archbuilder_model::room::Room::from_values(&rooms[0].values).unwrap();
+    assert_eq!(room.label, None);
+    // A place inside the room, a little off its point.
+    let to = [room.point[0] + 0.25, room.point[1] - 0.25];
+    let session = Session::new(Surface::Ui, [Permission::Read, Permission::Edit]);
+    first
+        .invoke(
+            tab,
+            &session,
+            Invocation::new(
+                archbuilder_commands::room::ROOM_MOVE_LABEL,
+                json!({"room": rooms[0].id.to_string(), "to": to}),
+            ),
+        )
+        .unwrap();
+    // Saved and opened again, the label is where it was put and the room where it was.
+    let new = dir.join("with-label.archb");
+    first.save_as(tab, &new).unwrap();
+    drop(first);
+    let mut second = app(&dir);
+    let tab = second.open(&new).unwrap();
+    let reopened = second.tab(tab).unwrap().document().snapshot();
+    let again = spatial::objects(&reopened, ROOM);
+    let kept = archbuilder_model::room::Room::from_values(&again[0].values).unwrap();
+    assert_eq!(kept.label, Some(to));
+    assert_eq!(kept.point, room.point);
+    let _ = std::fs::remove_dir_all(&dir);
+}

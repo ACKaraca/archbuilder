@@ -751,6 +751,12 @@ pub(crate) fn transform_in_place(
         let at = xf.point(room.point);
         set_length(ctx, *id, "x", at[0])?;
         set_length(ctx, *id, "y", at[1])?;
+        // A label that was put somewhere goes with its room.
+        if let Some(label) = room.label {
+            let label = xf.point(label);
+            set_length(ctx, *id, "label_x", label[0])?;
+            set_length(ctx, *id, "label_y", label[1])?;
+        }
     }
     move_stairs(ctx, &snapshot, &set.stairs, xf)?;
     crate::run::move_runs(ctx, &snapshot, &set.runs, xf)?;
@@ -1148,11 +1154,15 @@ fn copy_room(
                 .filter_map(|r| types::text(&r.values, types::room::NUMBER)),
         )
     };
+    let label = crate::room::moved_label(&values, xf);
     for (slot, value) in [
         (types::room::NUMBER, Value::String(number)),
         (types::room::X, types::length(at[0])),
         (types::room::Y, types::length(at[1])),
-    ] {
+    ]
+    .into_iter()
+    .chain(label)
+    {
         if let Some(v) = values.get_mut(slot) {
             *v = Some(value);
         }

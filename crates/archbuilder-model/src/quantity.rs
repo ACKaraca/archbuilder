@@ -517,6 +517,7 @@ mod tests {
                 upper_level: None,
                 upper_offset: 0.0,
                 base_offset: 0.0,
+                label: None,
             },
             footprint: Footprint {
                 state: State::Enclosed,

@@ -547,3 +547,182 @@ fn a_room_label_moves_off_a_dimension_chain_and_stays_in_its_room() {
         [5.0, 3.0]
     );
 }
+
+/// The label of the one room of the document in its plan view.
+fn label(env: &Env) -> archbuilder_model::room_labels::RoomLabel {
+    let snapshot = env.document.snapshot();
+    let view = spatial::objects(&snapshot, archbuilder_model::types::PLAN_VIEW)[0].id;
+    let labels = archbuilder_model::room_labels::labels(&snapshot, view);
+    assert_eq!(labels.len(), 1);
+    labels[0].clone()
+}
+
+fn dump(env: &Env) -> String {
+    let snapshot = env.document.snapshot();
+    let mut lines: Vec<String> = snapshot
+        .iter()
+        .map(|(_, o)| format!("{} {:?} {:?}", o.id, o.header.owner, o.values))
+        .collect();
+    lines.sort();
+    lines.join("\n")
+}
+
+#[test]
+fn a_label_is_moved_inside_its_room_and_back_and_the_room_stays_as_it_is() {
+    let env = Env::new();
+    let walls = env.house();
+    env.run("archbuilder.room.place", json!({"points": [[5.0, 3.0]]}))
+        .unwrap();
+    let room = env.rooms()[0].clone();
+    assert_eq!(label(&env).at, [5.0, 3.0]);
+    assert!(!label(&env).placed);
+    let before = dump(&env);
+    // Put at (2, 1.5): the label is there, and the point and the area of the room are the same.
+    let moved = env
+        .run(
+            "archbuilder.room.move_label",
+            json!({"room": room.id, "to": [2.0, 1.5]}),
+        )
+        .unwrap()
+        .value;
+    assert_eq!(moved["at"], json!([2.0, 1.5]));
+    assert_eq!(label(&env).at, [2.0, 1.5]);
+    assert!(label(&env).placed);
+    let after = env.rooms()[0].clone();
+    assert_eq!(after.room.point, room.room.point);
+    assert!(close(after.area().unwrap(), room.area().unwrap()));
+    // A drag gives a displacement: from where the label is.
+    env.run(
+        "archbuilder.room.move_label",
+        json!({"room": room.id, "displacement": [1.0, 1.0]}),
+    )
+    .unwrap();
+    assert_eq!(label(&env).at, [3.0, 2.5]);
+    // Outside the room is refused, and nothing changes.
+    let outside = env
+        .run(
+            "archbuilder.room.move_label",
+            json!({"room": room.id, "to": [12.0, 3.0]}),
+        )
+        .unwrap_err();
+    assert_eq!(outside.code(), "ab.cmd.room_label_outside");
+    assert_eq!(label(&env).at, [3.0, 2.5]);
+    // The wall on the left moves in past the label: it is at the automatic place again, and
+    // back at its own place when the wall moves back.
+    env.run(
+        "archbuilder.modify.move",
+        json!({"objects": [walls[0]], "displacement": [4.0, 0.0]}),
+    )
+    .unwrap();
+    assert!(!label(&env).placed);
+    assert_eq!(label(&env).at, [5.0, 3.0]);
+    env.undo();
+    assert_eq!(label(&env).at, [3.0, 2.5]);
+    // Back to the automatic place in one step; each step undoes to the document before it.
+    let automatic = env
+        .run(
+            "archbuilder.room.move_label",
+            json!({"room": room.id, "automatic": true}),
+        )
+        .unwrap()
+        .value;
+    assert!(automatic.get("at").is_none());
+    assert_eq!(label(&env).at, [5.0, 3.0]);
+    for _ in 0..3 {
+        env.undo();
+    }
+    assert_eq!(dump(&env), before);
+    // A pin holds the room, not where its label stands.
+    env.run("archbuilder.element.pin", json!({"objects": [room.id]}))
+        .unwrap();
+    env.run(
+        "archbuilder.room.move_label",
+        json!({"room": room.id, "to": [8.0, 4.0]}),
+    )
+    .unwrap();
+    assert_eq!(label(&env).at, [8.0, 4.0]);
+    // One of the three ways at a time.
+    let both = env.run(
+        "archbuilder.room.move_label",
+        json!({"room": room.id, "to": [2.0, 2.0], "automatic": true}),
+    );
+    assert_eq!(both.unwrap_err().code(), "cmd.params.invalid");
+}
+
+#[test]
+fn a_label_goes_with_its_room_when_the_room_is_moved_copied_mirrored_or_pasted() {
+    let env = Env::new();
+    let walls = env.house();
+    env.run("archbuilder.room.place", json!({"points": [[5.0, 3.0]]}))
+        .unwrap();
+    let room = env.rooms()[0].id;
+    env.run(
+        "archbuilder.room.move_label",
+        json!({"room": room, "to": [2.0, 1.5]}),
+    )
+    .unwrap();
+    let mut all: Vec<Json> = walls.iter().map(|w| json!(w)).collect();
+    all.push(json!(room));
+    let placed = |env: &Env| -> Vec<[f64; 2]> {
+        let mut out: Vec<[f64; 2]> = env.rooms().iter().filter_map(|e| e.room.label).collect();
+        out.sort_by(|a, b| a[0].total_cmp(&b[0]).then(a[1].total_cmp(&b[1])));
+        out
+    };
+    env.run(
+        "archbuilder.modify.move",
+        json!({"objects": all, "displacement": [20.0, 0.0]}),
+    )
+    .unwrap();
+    assert_eq!(placed(&env), [[22.0, 1.5]]);
+    assert_eq!(label(&env).at, [22.0, 1.5]);
+    env.undo();
+    env.run(
+        "archbuilder.modify.copy",
+        json!({"objects": all, "displacement": [20.0, 0.0]}),
+    )
+    .unwrap();
+    assert_eq!(placed(&env), [[2.0, 1.5], [22.0, 1.5]]);
+    env.undo();
+    env.run(
+        "archbuilder.modify.mirror",
+        json!({"objects": all, "axis": [[15.0, 0.0], [15.0, 1.0]], "keep": false}),
+    )
+    .unwrap();
+    assert_eq!(placed(&env), [[28.0, 1.5]]);
+    assert!(label(&env).placed);
+    env.undo();
+    env.run(
+        "archbuilder.clipboard.paste",
+        json!({"objects": all, "displacement": [0.0, 20.0]}),
+    )
+    .unwrap();
+    assert_eq!(placed(&env), [[2.0, 1.5], [2.0, 21.5]]);
+    env.undo();
+    // Turned a quarter about the origin, the label turns with the room.
+    env.run(
+        "archbuilder.modify.rotate",
+        json!({"objects": all, "base": [0.0, 0.0], "angle": "90 deg"}),
+    )
+    .unwrap();
+    let turned = placed(&env);
+    assert!(
+        close(turned[0][0], -1.5) && close(turned[0][1], 2.0),
+        "{turned:?}"
+    );
+    assert!(label(&env).placed);
+    env.undo();
+    // An instance of a group made of the room and its walls has the label where the room has it.
+    let group = env
+        .run("archbuilder.group.create", json!({"ids": all}))
+        .unwrap()
+        .value;
+    let storey = spatial::lowest_storey(&env.document.snapshot()).unwrap().id;
+    env.run(
+        "archbuilder.group.place",
+        json!({"group": group["group"], "storey": storey, "origin": [0.0, 40.0]}),
+    )
+    .unwrap();
+    let both = placed(&env);
+    assert_eq!(both.len(), 2, "{both:?}");
+    assert!(close(both[1][0] - both[0][0], 0.0), "{both:?}");
+}

@@ -1527,6 +1527,9 @@ fn pin_free(key: &str) -> &'static [usize] {
             room::CEILING_FINISH,
             room::BASE_FINISH,
             room::PINNED,
+            // The pin holds the room, not where its label stands.
+            room::LABEL_X,
+            room::LABEL_Y,
         ],
         ROOF => &[
             types::roof::NAME,

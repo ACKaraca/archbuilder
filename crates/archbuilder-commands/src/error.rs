@@ -597,6 +597,12 @@ pub mod codes {
         category: Category::InvalidInput,
         message_id: "ab-error-view-crop",
     };
+    /// The label of a room is put at a point the room does not hold.
+    pub const ROOM_LABEL_OUTSIDE: ErrorCode = ErrorCode {
+        code: "ab.cmd.room_label_outside",
+        category: Category::InvalidInput,
+        message_id: "ab-cmd-room-label-outside",
+    };
     /// Interior elevations need an enclosed room.
     pub const ROOM_NOT_ENCLOSED: ErrorCode = ErrorCode {
         code: "ab.cmd.room_not_enclosed",

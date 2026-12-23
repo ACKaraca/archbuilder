@@ -647,11 +647,15 @@ pub(crate) fn paste_content(
                 .iter()
                 .filter_map(|r| types::text(&r.values, types::room::NUMBER)),
         );
+        let label = crate::room::moved_label(&values, &xf);
         for (slot, value) in [
             (types::room::NUMBER, Value::String(number)),
             (types::room::X, types::length(at[0])),
             (types::room::Y, types::length(at[1])),
-        ] {
+        ]
+        .into_iter()
+        .chain(label)
+        {
             if let Some(v) = values.get_mut(slot) {
                 *v = Some(value);
             }
