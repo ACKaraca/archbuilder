@@ -59,6 +59,8 @@ All physical elements share: `id`, `category`, `type_id` (where applicable), `st
 | `SteelPart`, `Connection`, `Fastener`, `Weld` | Geometry, profile, grade, parent parts, connection parameters | Steel assemblies; numbering |
 | `AnalyticalMember`, `AnalyticalPanel`, `Load`, `BoundaryCondition` | Analytical geometry, releases, load cases | Associated with physical elements |
 | `ServiceSegment`, `ServiceFitting`, `ServiceEquipment`, `ServiceSystem`, `ServiceSpace` | Size, route, connectors, system classification, flow | Systems connect through `Connector` records of family instances |
+| `Run` (`archbuilder.run`) | Domain (duct, pipe, tray, conduit), cross section, centerline points (z above the storey level), size, insulation, lining, hanger spacing | Owned by a storey; optional `System` and `RunType` of the project; body, plan symbol and length are derived |
+| `System` (`archbuilder.system`), `RunType` (`archbuilder.run_type`) | Name and class; domain, material, roughness, bend loss factor | Owned by the project |
 | `Mass`, `MassFloor`, `DividedSurface` | Forms, levels, UV grids | Faces referenced by face-based walls, roofs and curtain systems |
 
 #### The wall of the first slice
@@ -886,7 +888,7 @@ the storeys, the stairs and the openings are the same objects.
 
 #### The plan view of the first slice
 
-`archbuilder.plan_view` (schema 1.1) is the plan view of a storey, owned by it (deleting the storey
+`archbuilder.plan_view` is the plan view of a storey, owned by it (deleting the storey
 deletes its views). Its record holds authored settings only: the cut height above the storey's level
 (1.2 m by default), an optional top above the level (else the next level, else 3 m), whether the
 overhead range between the cut and the top is drawn, the scale denominator (100), the detail level
@@ -899,6 +901,14 @@ reference each; deleting an element drops its entry), the bottom of the range re
 the level is beyond the cut). Everything below the cut down to the view depth draws beyond the cut.
 Names are unique within a storey; the view depth must not lie above the bottom, the bottom must lie
 below the cut and the cut below the top.
+
+Plan and model views also carry named settings (a list of key and value, `view_settings`, written
+with `archbuilder.view.set_setting`), a view template reference, category overrides and filters with
+their overrides. `archbuilder.view_filter` (name, category keys, rule formula),
+`archbuilder.view_template` (name and, each optional, scale, detail, hidden categories, overrides,
+filters: what is present is set by the template) and `archbuilder.object_style` (category, color,
+line weight) are records of the project. What a view draws is resolved at read time: the view's
+hiding, then its filters in order, then its category overrides, then the object styles.
 
 Every storey has one default view named after it, made with the storey (`archbuilder.project.new`,
 `archbuilder.storey.add`). `archbuilder.view.duplicate` copies a view under a new name,
@@ -1110,6 +1120,28 @@ dialog for `load`. A plan view draws a component's solids as cut parts and the s
 definition shows at the view's detail level; the viewport draws the solids shown in 3D. The
 IFC export writes each family instance with the entity its family declares; a generic model or
 specialty equipment that declares none is listed in the loss report.
+
+## Site
+
+Terrains, pads and property lines (`archbuilder.terrain`, `pad`, `property_line`) are owned by
+the site. A terrain holds surveyed points, the depth of its base, a contour interval and a
+material; its surface is the constrained Delaunay triangulation inside their convex hull. A pad
+holds a boundary and an elevation and is laid into every terrain it covers (where pads overlap the
+earlier one counts); cut and fill are exact integrals over the triangles. A property line holds
+its corners; it bounds an area when its end returns to its start. Plans of the lowest storey draw
+contours, pad outlines and property lines; sections cut the terrain solid; IFC export writes the
+graded terrains as the body of `IfcSite`.
+
+## Phases
+
+A `Phase` record (`archbuilder.phase`, owned by the project) holds a name, its place in the order
+of work and the current flag. Every physical element carries two optional references,
+`phase_created` and `phase_demolished`; an unset creation means the first phase, and an element
+hosted by another never outlives its host. New elements take the current phase. A plan, section or
+elevation view holds its phase (`phase`, default the last) and filter (`phase.filter`: all,
+complete, existing, demolition, new) in its named view settings: existing work is drawn halftone,
+demolished work dashed without fill, and neither merges with new work. Rooms are bounded by the
+walls of the finished work. IFC export writes `Status` (`PEnum_ElementStatus`) for the last phase.
 
 ## Selection and modify commands
 

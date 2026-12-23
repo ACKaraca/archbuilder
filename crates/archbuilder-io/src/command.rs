@@ -3,15 +3,16 @@
 //! `archbuilder.shortcuts.export` (writes the text it is given) and `archbuilder.shortcuts.import`
 //! (returns the text of a file, at most [`MAX_SHORTCUT_BYTES`] bytes).
 //!
-//! The file is reached only through [`Context::create_write`], so the session's write roots and
+//! The file is reached only through [`export_file::write`], so the session's write roots and
 //! permission class decide where it may go. The command changes nothing in the document and is
 //! not undoable.
 
-use std::io::{Read, Write};
+use std::io::Read;
 use std::path::Path;
 
 use arc_base::{Error, Result};
 use arc_command::{CommandSpec, Context, IdParam, Permission, Registry, UndoBehavior};
+use archbuilder_commands::export_file;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
@@ -111,13 +112,7 @@ fn export(ctx: &mut Context<'_>, p: ExportParams) -> Result<Exported> {
     let export = export_ifc(ctx.snapshot(), &options)?;
     let report = serde_json::to_value(&export.report)
         .map_err(|e| Error::new(arc_command::error::codes::PATH_IO).with_source(e))?;
-    // shortcut: writes in place; an interrupted write leaves a partial file, upgrade to a
-    // temporary file and `replace_file` as the application's save does.
-    let mut target = ctx.create_write(path)?;
-    target
-        .write_all(&export.bytes)
-        .and_then(|()| target.flush())
-        .map_err(|e| Error::new(arc_command::error::codes::PATH_IO).with_source(e))?;
+    export_file::write(ctx, path, &export.bytes)?;
     Ok(Exported {
         file,
         bytes: u64::try_from(export.bytes.len()).unwrap_or(u64::MAX),
@@ -279,19 +274,10 @@ fn export_mesh_command(ctx: &mut Context<'_>, p: ExportMeshParams) -> Result<Mes
     let export = export_mesh(ctx.snapshot(), &options)?;
     let report = serde_json::to_value(&export.report)
         .map_err(|e| Error::new(arc_command::error::codes::PATH_IO).with_source(e))?;
-    let io = |e| Error::new(arc_command::error::codes::PATH_IO).with_source(e);
-    let mut target = ctx.create_write(path)?;
-    target
-        .write_all(&export.bytes)
-        .and_then(|()| target.flush())
-        .map_err(io)?;
+    export_file::write(ctx, path, &export.bytes)?;
     let materials_file = match &export.mtl {
         Some(mtl) => {
-            let mut target = ctx.create_write(&mtl_path)?;
-            target
-                .write_all(mtl)
-                .and_then(|()| target.flush())
-                .map_err(io)?;
+            export_file::write(ctx, &mtl_path, mtl)?;
             Some(options.mtl_name.clone())
         }
         None => None,
@@ -316,6 +302,14 @@ fn export_mesh_command(ctx: &mut Context<'_>, p: ExportMeshParams) -> Result<Mes
 /// # Errors
 /// `cmd.duplicate` when the identifier is already registered.
 pub fn register(registry: &mut Registry) -> Result<()> {
+    crate::link::register(registry)?;
+    crate::clash::register(registry)?;
+    crate::issue::register(registry)?;
+    crate::xlsx::register(registry)?;
+    crate::ids::register(registry)?;
+    crate::compare::register(registry)?;
+    crate::cobie::register(registry)?;
+    crate::gbxml::register(registry)?;
     registry.register(
         CommandSpec::new(EXPORT_IFC, LABEL.message_id, DESCRIPTION.message_id, export)
             .with_undo(UndoBehavior::NotUndoable)
@@ -390,11 +384,7 @@ fn export_shortcuts(ctx: &mut Context<'_>, p: ExportShortcuts) -> Result<()> {
     if p.text.len() > MAX_SHORTCUT_BYTES {
         return Err(Error::new(arc_command::error::codes::PARAMS_INVALID));
     }
-    let mut target = ctx.create_write(Path::new(&p.path))?;
-    target
-        .write_all(p.text.as_bytes())
-        .and_then(|()| target.flush())
-        .map_err(|e| Error::new(arc_command::error::codes::PATH_IO).with_source(e))
+    export_file::write(ctx, Path::new(&p.path), p.text.as_bytes())
 }
 
 fn import_shortcuts(ctx: &mut Context<'_>, p: ImportShortcuts) -> Result<ImportedShortcuts> {

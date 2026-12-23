@@ -59,38 +59,6 @@ impl RandomSource for Mix {
     }
 }
 
-/// The first of the environment variables that is set, or `fallback`.
-fn env(names: &[&str], fallback: &str) -> String {
-    names
-        .iter()
-        .find_map(|name| std::env::var(name).ok().filter(|v| !v.is_empty()))
-        .unwrap_or_else(|| fallback.to_owned())
-}
-
-/// The per-user data directory: `ARCHBUILDER_DATA`, else the platform's application data
-/// directory with `archbuilder` appended.
-fn data_dir() -> PathBuf {
-    if let Ok(dir) = std::env::var("ARCHBUILDER_DATA")
-        && !dir.is_empty()
-    {
-        return PathBuf::from(dir);
-    }
-    let base = if cfg!(target_os = "windows") {
-        PathBuf::from(env(&["APPDATA"], "."))
-    } else if cfg!(target_os = "macos") {
-        PathBuf::from(env(&["HOME"], ".")).join("Library/Application Support")
-    } else {
-        std::env::var("XDG_DATA_HOME")
-            .ok()
-            .filter(|v| !v.is_empty())
-            .map_or_else(
-                || PathBuf::from(env(&["HOME"], ".")).join(".local/share"),
-                PathBuf::from,
-            )
-    };
-    base.join("archbuilder")
-}
-
 /// Writes a start-up problem that does not stop the application to standard error, once.
 fn report(error: &Error, localizer: &Localizer) {
     let _ = writeln!(
@@ -105,14 +73,14 @@ fn start() -> Result<(), String> {
     let fail = |e: Error| archbuilder::describe(&e, None);
     let owner = LockOwner {
         user: arc_app::user::system_user_name().unwrap_or_default(),
-        host: env(&["HOSTNAME", "COMPUTERNAME"], "localhost"),
+        host: archbuilder::env(&["HOSTNAME", "COMPUTERNAME"], "localhost"),
         application: format!("archbuilder {}", env!("CARGO_PKG_VERSION")),
         time_unix_ms: now_millis(),
     };
     let os_locales = archbuilder::os_locales();
     let mut localizer = archbuilder::localizer(&os_locales).map_err(fail)?;
     let with = |e: Error| archbuilder::describe(&e, archbuilder::localizer(&[]).ok().as_ref());
-    let dir = data_dir();
+    let dir = archbuilder::data_dir();
     std::fs::create_dir_all(&dir).map_err(|e| {
         with(
             Error::new(arc_app::codes::FILE_WRITE_FAILED)
@@ -120,7 +88,9 @@ fn start() -> Result<(), String> {
                 .with_source(e),
         )
     })?;
-    let product = archbuilder::product(Arc::new(SystemClock), owner).map_err(with)?;
+    let notices = archbuilder::Notices::default();
+    let product =
+        archbuilder::product_with(Arc::new(SystemClock), owner, notices.clone()).map_err(with)?;
     let recent_path = dir.join("recent.toml");
     let (recent, _) =
         RecentFiles::load(&recent_path, RECENT).unwrap_or((RecentFiles::new(RECENT), None));
@@ -158,9 +128,13 @@ fn start() -> Result<(), String> {
         }
     };
     for file in std::env::args_os().skip(1).map(PathBuf::from) {
-        // A file that cannot be opened is reported and the application still starts.
+        // A file that cannot be opened is reported, in the window too, and the application still
+        // starts.
         if let Err(e) = app.open(&file) {
             report(&e, &localizer);
+            if let Ok(mut lines) = notices.lock() {
+                lines.push(archbuilder::not_opened(&file, &e, &localizer));
+            }
         }
     }
     if app.tabs().is_empty() {

@@ -8,13 +8,17 @@
 //! transaction, so one undo step. A view appears in one viewport only; the detail numbers of a
 //! sheet are derived from the order the viewports were placed ([`archbuilder_model::sheet`]).
 
-use arc_base::{Error, ObjectId, Result};
+use std::sync::Arc;
+
+use arc_base::{Cancel, Error, ObjectId, Result};
 use arc_command::{CommandSpec, Context, IdParam, Registry};
 use arc_doc::{FieldPath, Value};
 use archbuilder_model::sheet::{self, Item, ItemKind, Sheet, Viewport};
 use archbuilder_model::sheet_layout;
-use archbuilder_model::spatial;
-use archbuilder_model::types::{PLAN_VIEW, SCHEDULE, SHEET, SHEET_ITEM, SHEET_VIEWPORT};
+use archbuilder_model::types::{
+    PLAN_VIEW, SCHEDULE, SHEET, SHEET_ITEM, SHEET_SET as SHEET_SET_TYPE, SHEET_VIEWPORT,
+};
+use archbuilder_model::{drawing, spatial};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
@@ -38,6 +42,165 @@ pub const SHEET_PLACE_VIEW: &str = "archbuilder.sheet.place_view";
 pub const SHEET_SET_VIEW: &str = "archbuilder.sheet.set_view";
 /// The identifier of the remove-viewport command.
 pub const SHEET_REMOVE_VIEW: &str = "archbuilder.sheet.remove_view";
+
+/// The identifier of the create-many-sheets command.
+pub const SHEET_CREATE_MANY: &str = "archbuilder.sheet.create_many";
+/// The identifier of the align-viewport command.
+pub const SHEET_ALIGN_VIEW: &str = "archbuilder.sheet.align_view";
+/// The identifier of the save-sheet-set command.
+pub const SHEET_SET_SAVE: &str = "archbuilder.sheet_set.save";
+/// The identifier of the delete-sheet-set command.
+pub const SHEET_SET_DELETE: &str = "archbuilder.sheet_set.delete";
+
+/// One row of `archbuilder.sheet.create_many`.
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct SheetRow {
+    /// The sheet number, unique in the project.
+    #[schemars(length(min = 1, max = 64))]
+    pub number: String,
+    /// The sheet name.
+    #[serde(default)]
+    #[schemars(length(max = 256))]
+    pub name: Option<String>,
+}
+
+/// Parameters of `archbuilder.sheet.create_many`.
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct CreateSheets {
+    /// The sheets, one per row.
+    #[schemars(length(min = 1, max = 500))]
+    pub sheets: Vec<SheetRow>,
+    /// An ISO paper, `A0` to `A4` (`A1` by default).
+    #[serde(default)]
+    pub paper: Option<String>,
+}
+
+/// What `archbuilder.sheet.create_many` returns.
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct SheetsMade {
+    /// The new sheets, in the order of the rows.
+    pub sheets: Vec<IdParam>,
+}
+
+fn create_many(ctx: &mut Context<'_>, p: CreateSheets) -> Result<SheetsMade> {
+    if p.sheets.is_empty() || p.sheets.len() > 500 {
+        return Err(Error::new(codes::VALUE_INVALID));
+    }
+    let mut sheets = Vec::new();
+    for row in p.sheets {
+        let one = CreateSheet {
+            number: row.number,
+            name: row.name,
+            paper: p.paper.clone(),
+            width: None,
+            height: None,
+            portrait: false,
+            date: None,
+        };
+        sheets.push(make(ctx, one)?.sheet);
+    }
+    ctx.set_selection_after(sheets.iter().map(|s| s.0).collect());
+    Ok(SheetsMade { sheets })
+}
+
+/// Parameters of `archbuilder.sheet.align_view`.
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct AlignView {
+    /// The viewport to move.
+    pub viewport: IdParam,
+    /// The viewport to align with: the same model point goes to the same place on the paper.
+    pub with: IdParam,
+}
+
+fn align_view(ctx: &mut Context<'_>, p: AlignView) -> Result<()> {
+    // The center of what a plan viewport draws, in view meters, and its scale.
+    let extent = |ctx: &Context<'_>, id: IdParam| -> Result<(Viewport, [f64; 2], f64)> {
+        let object = expect(ctx.snapshot(), id.0, SHEET_VIEWPORT)?;
+        let mismatch = || Error::new(codes::KIND_MISMATCH);
+        let viewport = Viewport::from_values(&object.values).ok_or_else(mismatch)?;
+        let view = expect(ctx.snapshot(), viewport.view, PLAN_VIEW)?;
+        let drawing = drawing::view_drawing(ctx.snapshot(), &Arc::new(view), &Cancel::new());
+        let drawing = drawing.ok_or_else(mismatch)?;
+        let (lo, hi) = drawing.bounds().ok_or_else(mismatch)?;
+        let middle = [(lo[0] + hi[0]) / 2.0, (lo[1] + hi[1]) / 2.0];
+        Ok((viewport, middle, drawing.scale))
+    };
+    let (mut moved, middle, scale) = extent(ctx, p.viewport)?;
+    let (fixed, anchor, fixed_scale) = extent(ctx, p.with)?;
+    if (scale - fixed_scale).abs() > 1.0e-9 || scale <= 0.0 {
+        return Err(Error::new(codes::VALUE_INVALID));
+    }
+    moved.x = fixed.x + (middle[0] - anchor[0]) * 1000.0 / scale;
+    moved.y = fixed.y + (middle[1] - anchor[1]) * 1000.0 / scale;
+    let txn = ctx.txn()?;
+    for (name, v) in ["x", "y"]
+        .into_iter()
+        .zip(moved.values().into_iter().skip(1))
+    {
+        txn.modify(p.viewport.0, FieldPath::new(name), v)?;
+    }
+    ensure_valid(ctx)
+}
+
+/// Parameters of `archbuilder.sheet_set.save`.
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct SaveSet {
+    /// The name; a set of this name is replaced.
+    #[schemars(length(min = 1, max = 256))]
+    pub name: String,
+    /// The sheets, in publishing order, each by number, name or identifier.
+    #[schemars(length(min = 1, max = 10000))]
+    pub sheets: Vec<String>,
+}
+
+/// Parameters of `archbuilder.sheet_set.delete`.
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct DeleteSet {
+    /// The set's name.
+    #[schemars(length(min = 1, max = 256))]
+    pub name: String,
+}
+
+fn save_set(ctx: &mut Context<'_>, p: SaveSet) -> Result<()> {
+    let name = p.name.trim().to_owned();
+    if name.is_empty() || p.sheets.is_empty() {
+        return Err(Error::new(codes::VALUE_INVALID));
+    }
+    let members = p
+        .sheets
+        .iter()
+        .map(|n| {
+            sheet::find(ctx.snapshot(), n)
+                .map(|id| Value::Record(vec![Some(Value::Reference(id))]))
+                .ok_or_else(|| Error::new(codes::VALUE_INVALID))
+        })
+        .collect::<Result<Vec<_>>>()?;
+    match sheet::set_of(ctx.snapshot(), &name) {
+        Some((id, _)) => {
+            ctx.txn()?
+                .modify(id, FieldPath::new("members"), Some(Value::List(members)))?;
+        }
+        None => {
+            let project =
+                spatial::project(ctx.snapshot()).ok_or_else(|| Error::new(codes::KIND_MISMATCH))?;
+            let values = vec![Some(Value::String(name)), Some(Value::List(members))];
+            create(ctx, SHEET_SET_TYPE, Some(project.id), values)?;
+        }
+    }
+    ensure_valid(ctx)
+}
+
+fn delete_set(ctx: &mut Context<'_>, p: DeleteSet) -> Result<()> {
+    let (id, _) =
+        sheet::set_of(ctx.snapshot(), &p.name).ok_or_else(|| Error::new(codes::VALUE_INVALID))?;
+    ctx.txn()?.delete(id)?;
+    ensure_valid(ctx)
+}
 
 /// The identifier of the place-item command.
 pub const SHEET_PLACE_ITEM: &str = "archbuilder.sheet.place_item";
@@ -130,8 +293,8 @@ pub struct PlaceView {
     pub sheet: IdParam,
     /// The plan view, section or elevation; it is on no other sheet.
     pub view: IdParam,
-    /// The x of the center of the drawing on the sheet, in millimeters; the center of the sheet by
-    /// default.
+    /// The x of the center of the drawing on the sheet, in millimeters; by default the drawing
+    /// goes to a free place within the frame, near the center of the sheet.
     #[serde(default)]
     pub x: Option<f64>,
     /// The y of the center of the drawing on the sheet, in millimeters.
@@ -184,12 +347,13 @@ pub struct RemoveView {
 pub struct PlaceItem {
     /// The sheet.
     pub sheet: IdParam,
-    /// `schedule`, `north_arrow` or `scale_bar`.
+    /// `schedule`, `north_arrow`, `scale_bar`, `single_line` or `legend`.
     pub kind: String,
     /// The schedule a `schedule` item shows.
     #[serde(default)]
     pub schedule: Option<IdParam>,
-    /// The viewport, on the same sheet, whose scale a `scale_bar` measures.
+    /// The viewport, on the same sheet, whose scale a `scale_bar` measures; any one of the sheet
+    /// for a `legend`, which finds its own place without `x` and `y`.
     #[serde(default)]
     pub viewport: Option<IdParam>,
     /// The x in millimeters: the left of a schedule, else the center of the symbol (the sheet's
@@ -286,7 +450,7 @@ fn size_of(
     }
 }
 
-fn make(ctx: &mut Context<'_>, p: CreateSheet) -> Result<SheetMade> {
+pub(crate) fn make(ctx: &mut Context<'_>, p: CreateSheet) -> Result<SheetMade> {
     let project =
         spatial::project(ctx.snapshot()).ok_or_else(|| Error::new(codes::KIND_MISMATCH))?;
     let paper = p.paper.as_deref().or(Some("A1"));
@@ -342,19 +506,6 @@ fn delete(ctx: &mut Context<'_>, p: DeleteSheet) -> Result<()> {
     ensure_valid(ctx)
 }
 
-/// The center of the drawing placed `n`th on a sheet when none is given: the first at the center of
-/// the sheet, the next ones to its right and left, then in rows above and below, so drawings placed
-/// one after the other do not lie on top of each other. shortcut: a fixed cascade that does not
-/// measure the drawings, replace by a fit to their extents when a sheet layout assistant exists.
-fn default_center(paper: &Sheet, n: usize) -> (f64, f64) {
-    let column = [0.0, 1.0, -1.0][n % 3];
-    let row = [0.0, 1.0, -1.0][(n / 3) % 3];
-    (
-        paper.width / 2.0 + column * paper.width / 3.0,
-        paper.height / 2.0 + row * paper.height / 4.0,
-    )
-}
-
 fn place_view(ctx: &mut Context<'_>, p: PlaceView) -> Result<ViewPlaced> {
     let object = expect(ctx.snapshot(), p.sheet.0, SHEET)?;
     let paper =
@@ -366,8 +517,10 @@ fn place_view(ctx: &mut Context<'_>, p: PlaceView) -> Result<ViewPlaced> {
     if !is_view {
         return Err(Error::new(codes::KIND_MISMATCH));
     }
-    let (default_x, default_y) =
-        default_center(&paper, sheet::viewports(ctx.snapshot(), p.sheet.0).len());
+    let (default_x, default_y) = match (p.x, p.y) {
+        (Some(x), Some(y)) => (x, y),
+        _ => sheet_layout::free_place(ctx.snapshot(), p.sheet.0, &paper, view.id),
+    };
     let viewport = Viewport {
         view: view.id,
         x: p.x.unwrap_or(default_x),
@@ -429,18 +582,29 @@ fn place_item(ctx: &mut Context<'_>, p: PlaceItem) -> Result<ItemPlaced> {
         _ => None,
     };
     let viewport = match (kind, p.viewport) {
-        (ItemKind::ScaleBar, Some(v)) => Some(expect(ctx.snapshot(), v.0, SHEET_VIEWPORT)?.id),
-        (ItemKind::ScaleBar, None) => return Err(Error::new(codes::VALUE_INVALID)),
+        (ItemKind::ScaleBar | ItemKind::Legend, Some(v)) => {
+            Some(expect(ctx.snapshot(), v.0, SHEET_VIEWPORT)?.id)
+        }
+        (ItemKind::ScaleBar | ItemKind::Legend, None) => {
+            return Err(Error::new(codes::VALUE_INVALID));
+        }
         _ => None,
     };
     let size = p.size.unwrap_or(0.0);
     if !size.is_finite() || size < 0.0 {
         return Err(Error::new(codes::VALUE_INVALID));
     }
+    // A legend finds its own place beside its drawing.
+    let at = match (kind, viewport) {
+        (ItemKind::Legend, Some(v)) if p.x.is_none() || p.y.is_none() => {
+            sheet_layout::legend_place(ctx.snapshot(), p.sheet.0, &paper, v)
+        }
+        _ => (paper.width / 2.0, paper.height / 2.0),
+    };
     let item = Item {
         kind,
-        x: p.x.unwrap_or(paper.width / 2.0),
-        y: p.y.unwrap_or(paper.height / 2.0),
+        x: p.x.unwrap_or(at.0),
+        y: p.y.unwrap_or(at.1),
         schedule,
         viewport,
         size,
@@ -480,8 +644,10 @@ fn keep_inside(snapshot: &arc_doc::Snapshot, paper: &Sheet, item: &mut Item) -> 
     };
     let dx = into(x0, x1, frame[0], frame[2], true);
     let dy = into(y0, y1, frame[1], frame[3], false);
-    item.x += dx;
-    item.y += dy;
+    // To a nanometer on paper, so that a moved item ends on the frame and not a rounding past it.
+    let snap = |v: f64| (v * 1.0e6).round() / 1.0e6;
+    item.x = snap(item.x + dx);
+    item.y = snap(item.y + dy);
     if (x1 - x0) > frame[2] - frame[0] || (y1 - y0) > frame[3] - frame[1] {
         Fit::TooLarge
     } else if dx == 0.0 && dy == 0.0 {
@@ -585,6 +751,54 @@ pub fn register(registry: &mut Registry) -> Result<()> {
         }
         .message_id,
         delete,
+    ))?;
+    registry.register(CommandSpec::new(
+        SHEET_CREATE_MANY,
+        MessageId {
+            message_id: "ab-cmd-sheet-create-many-label",
+        }
+        .message_id,
+        MessageId {
+            message_id: "ab-cmd-sheet-create-many-description",
+        }
+        .message_id,
+        create_many,
+    ))?;
+    registry.register(CommandSpec::new(
+        SHEET_ALIGN_VIEW,
+        MessageId {
+            message_id: "ab-cmd-sheet-align-view-label",
+        }
+        .message_id,
+        MessageId {
+            message_id: "ab-cmd-sheet-align-view-description",
+        }
+        .message_id,
+        align_view,
+    ))?;
+    registry.register(CommandSpec::new(
+        SHEET_SET_SAVE,
+        MessageId {
+            message_id: "ab-cmd-sheet-set-save-label",
+        }
+        .message_id,
+        MessageId {
+            message_id: "ab-cmd-sheet-set-save-description",
+        }
+        .message_id,
+        save_set,
+    ))?;
+    registry.register(CommandSpec::new(
+        SHEET_SET_DELETE,
+        MessageId {
+            message_id: "ab-cmd-sheet-set-delete-label",
+        }
+        .message_id,
+        MessageId {
+            message_id: "ab-cmd-sheet-set-delete-description",
+        }
+        .message_id,
+        delete_set,
     ))?;
     registry.register(CommandSpec::new(
         SHEET_PLACE_VIEW,

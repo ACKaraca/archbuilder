@@ -22,6 +22,7 @@ use arc_doc::{FieldPath, LoadOptions, Snapshot, Value};
 use archbuilder_model::error::codes as model_codes;
 use archbuilder_model::expr::Stored;
 use archbuilder_model::family::def::{Category, Definition, Hosting, Scope, TypeDef, Version};
+use archbuilder_model::family::library;
 use archbuilder_model::family::loaded::{
     self, Component, FamilyType, Loaded, components_of, family_types, values_value,
 };
@@ -274,13 +275,23 @@ fn load_error(p: &FamilyPlan<'_>) -> Error {
 }
 
 /// Applies or reports a load.
+fn run_load(ctx: &mut Context<'_>, p: &LoadFamilies, apply: bool) -> Result<LoadReport> {
+    let sources = read_source(ctx, &p.path)?;
+    load_sources(ctx, &sources, p, apply)
+}
+
+/// Loads the `sources`, or reports what loading them would do.
 #[allow(
     clippy::too_many_lines,
     reason = "one pass over the families of a load"
 )]
-fn run_load(ctx: &mut Context<'_>, p: &LoadFamilies, apply: bool) -> Result<LoadReport> {
-    let sources = read_source(ctx, &p.path)?;
-    let chosen = selected(&sources, &p.families)?;
+fn load_sources(
+    ctx: &mut Context<'_>,
+    sources: &[Published],
+    p: &LoadFamilies,
+    apply: bool,
+) -> Result<LoadReport> {
+    let chosen = selected(sources, &p.families)?;
     if chosen.len() > MAX_FAMILIES {
         return Err(Error::new(model_codes::FAMILY_LIMIT).with_arg("limit", "families"));
     }
@@ -431,6 +442,135 @@ fn load(ctx: &mut Context<'_>, p: LoadFamilies) -> Result<LoadReport> {
 
 fn load_preview(ctx: &mut Context<'_>, p: LoadFamilies) -> Result<LoadReport> {
     run_load(ctx, &p, false)
+}
+
+/// The identifier of the command that loads families of the starter library.
+pub const FAMILY_LOAD_LIBRARY: &str = "archbuilder.family.load_library";
+
+/// The identifier of the command that loads the building services families.
+pub const FAMILY_LOAD_SERVICES: &str = "archbuilder.family.load_services";
+
+/// Parameters of `archbuilder.family.load_services`.
+#[derive(Debug, Default, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct LoadServices {}
+
+/// Parameters of `archbuilder.family.load_library`.
+#[derive(Debug, Default, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct LoadLibrary {
+    /// Only one category: `furniture`, `sanitary`, `kitchen`, `door`, `window`, `planting`,
+    /// `parking`, `vehicle` or `services`; the whole library when absent.
+    #[serde(default)]
+    #[schemars(length(min = 1, max = 32))]
+    pub category: Option<String>,
+    /// Only these families, by library key (`bed_double`, `wc`).
+    #[serde(default)]
+    #[schemars(length(max = 64))]
+    pub families: Vec<String>,
+}
+
+/// A type of a library family in the document.
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct LibraryType {
+    /// The type's name (its sizes in millimeters).
+    #[serde(rename = "type")]
+    pub name: String,
+    /// The family type record.
+    pub id: IdParam,
+}
+
+/// A library family in the document.
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct LibraryFamily {
+    /// The library key.
+    pub key: String,
+    /// The family's name in the document.
+    pub name: String,
+    /// Whether it goes into a wall (`archbuilder.family_insert.place`) rather than on a storey
+    /// (`archbuilder.component.place`).
+    pub hosted: bool,
+    /// Its types.
+    pub types: Vec<LibraryType>,
+}
+
+/// What `archbuilder.family.load_library` returns.
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct LibraryLoaded {
+    /// The asked families, loaded now or before.
+    pub families: Vec<LibraryFamily>,
+}
+
+fn load_library(ctx: &mut Context<'_>, p: LoadLibrary) -> Result<LibraryLoaded> {
+    if p.category
+        .as_deref()
+        .is_some_and(|c| !library::GROUPS.contains(&c))
+        || p.families
+            .iter()
+            .any(|k| !library::FAMILIES.iter().any(|f| f.0 == k))
+    {
+        return Err(invalid());
+    }
+    let asked: Vec<&str> = library::FAMILIES
+        .iter()
+        .filter(|(key, group, ..)| {
+            p.category.as_deref().is_none_or(|c| c == *group)
+                && (p.families.is_empty() || p.families.iter().any(|k| k == key))
+        })
+        .map(|f| f.0)
+        .collect();
+    let turkish = crate::structure::language(ctx)
+        .to_ascii_lowercase()
+        .starts_with("tr");
+    // A family already in the document stays as it is, whatever language it was loaded in.
+    let present = |snapshot: &Snapshot, key: &str| {
+        let id = library::family_id(key);
+        loaded::families(snapshot)
+            .into_iter()
+            .find(|f| f.family == id)
+    };
+    let mut sources = Vec::new();
+    for key in &asked {
+        if present(ctx.snapshot(), key).is_none()
+            && let Some(published) = library::published(key, turkish)?
+        {
+            sources.push(published);
+        }
+    }
+    if !sources.is_empty() {
+        let load = LoadFamilies {
+            path: String::new(),
+            families: Vec::new(),
+            types: Vec::new(),
+            as_new: false,
+            conflict: Conflict::Keep,
+        };
+        load_sources(ctx, &sources, &load, true)?;
+    }
+    let snapshot = ctx.txn()?.snapshot();
+    let types = family_types(snapshot);
+    let families = asked
+        .iter()
+        .filter_map(|key| {
+            let family = present(snapshot, key)?;
+            Some(LibraryFamily {
+                key: (*key).to_owned(),
+                hosted: library::FAMILIES
+                    .iter()
+                    .any(|f| f.0 == *key && matches!(f.1, "door" | "window")),
+                types: types
+                    .iter()
+                    .filter(|t| t.family == family.record)
+                    .map(|t| LibraryType {
+                        name: t.name.clone(),
+                        id: IdParam(t.id),
+                    })
+                    .collect(),
+                name: family.name,
+            })
+        })
+        .collect();
+    Ok(LibraryLoaded { families })
 }
 
 /// Parameters of `archbuilder.family.update` and `update_preview`.
@@ -1078,7 +1218,7 @@ fn resolve_type(snapshot: &Snapshot, text: &str) -> Result<FamilyType> {
     }
     match found.as_slice() {
         [one] => Ok((*one).clone()),
-        [] => Err(Error::new(codes::KIND_MISMATCH).with_arg("expected", FAMILY_TYPE)),
+        [] => Err(Error::new(codes::FAMILY_TYPE_UNKNOWN).with_arg("name", text)),
         _ => Err(Error::new(model_codes::NAME_TAKEN).with_arg("name", text)),
     }
 }
@@ -1503,6 +1643,36 @@ fn text(max: usize) -> Accept {
 /// `cmd.duplicate` when an identifier is already registered.
 #[allow(clippy::too_many_lines, reason = "one registration after another")]
 pub fn register(registry: &mut Registry) -> Result<()> {
+    registry.register(CommandSpec::new(
+        FAMILY_LOAD_LIBRARY,
+        MessageId {
+            message_id: "ab-cmd-family-library-label",
+        }
+        .message_id,
+        MessageId {
+            message_id: "ab-cmd-family-library-description",
+        }
+        .message_id,
+        load_library,
+    ))?;
+    registry.register(CommandSpec::new(
+        FAMILY_LOAD_SERVICES,
+        MessageId {
+            message_id: "ab-cmd-family-services-label",
+        }
+        .message_id,
+        MessageId {
+            message_id: "ab-cmd-family-services-description",
+        }
+        .message_id,
+        |ctx: &mut Context<'_>, _: LoadServices| {
+            let services = LoadLibrary {
+                category: Some("services".to_owned()),
+                families: Vec::new(),
+            };
+            load_library(ctx, services)
+        },
+    ))?;
     registry.register(
         CommandSpec::new(
             FAMILY_LOAD,
@@ -1620,14 +1790,21 @@ pub fn register(registry: &mut Registry) -> Result<()> {
         )
         .with_prompts(
             PromptSequence::new()
-                .step(PromptStep::new(
-                    "type",
-                    MessageId {
-                        message_id: "ab-prompt-component-type",
-                    }
-                    .message_id,
-                    text(600),
-                ))
+                .step(
+                    PromptStep::new(
+                        "type",
+                        MessageId {
+                            message_id: "ab-prompt-component-type",
+                        }
+                        .message_id,
+                        text(600),
+                    )
+                    // An unknown name is refused here, not after the point is picked.
+                    .with_check(|snapshot, input| match input {
+                        PromptInput::Text(name) => resolve_type(snapshot, name).map(|_| ()),
+                        _ => Ok(()),
+                    }),
+                )
                 .step(PromptStep::new(
                     "point",
                     MessageId {

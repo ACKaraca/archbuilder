@@ -54,57 +54,91 @@ macro_rules! coded {
     (@count $head:ident $($tail:ident)*) => { 1 + coded!(@count $($tail)*) };
 }
 
+pub mod analytical;
 pub mod annotation;
+pub mod area;
 pub mod ceiling;
+pub mod circuit;
 pub mod cleanup;
+pub mod color_scheme;
+pub mod connection;
 pub mod coordinates;
+pub mod crop;
 pub mod curtain;
 pub mod datum;
+pub mod design_option;
 pub mod dormer;
 pub mod drawing;
 pub mod element_type;
 pub mod elevator;
 pub mod error;
 pub mod expr;
+pub mod fabrication;
 pub mod family;
 pub mod floor;
 pub mod floor_edge;
 pub mod foreign;
+pub mod foundation;
+pub mod frame;
+pub mod framing;
+pub mod graphics;
 pub mod group;
 pub mod headroom;
 pub mod health;
 pub mod insert;
 pub mod join;
 pub mod layered;
+pub mod link;
+pub mod loads;
+mod made;
+pub mod mass;
+pub mod material;
+pub mod mep_calc;
 pub mod model_view;
 pub mod names;
+pub mod network;
+mod occluded;
 pub mod opening;
 pub mod parameter;
+pub mod penetrations;
+pub mod phase;
 pub mod pick;
 pub mod plan;
+pub mod profile;
 pub mod quantity;
 pub mod railing;
 pub mod ramp;
+pub mod rebar;
+pub mod revision;
 pub mod roof;
 pub mod roof_edge;
 pub mod roof_extrusion;
 pub mod room;
 pub mod room_labels;
+pub mod run;
 pub mod schedule;
 pub mod section_datums;
 pub mod selection;
+pub mod separation;
 pub mod sheet;
 pub mod sheet_layout;
+pub mod sizing;
 pub mod sketch;
 pub mod spatial;
 pub mod stair;
+pub mod structural;
+pub mod sun;
 pub mod terrain;
+mod tidy;
+pub mod time;
+pub mod topo;
 pub mod transform;
 pub mod types;
 pub mod units;
 pub mod validate;
 pub mod variable;
 pub mod view;
+pub mod view_settings;
 pub mod wall;
 pub mod wall_shape;
 
@@ -167,6 +201,43 @@ pub mod defaults {
         if turkish(language) { TURKISH } else { ENGLISH }
     }
 
+    /// The names of the two phases a project starts its phasing with: existing work and new
+    /// construction.
+    #[must_use]
+    pub fn phases(language: &str) -> [&'static str; 2] {
+        if turkish(language) {
+            ["Mevcut", "Yeni Yapım"]
+        } else {
+            ["Existing", "New Construction"]
+        }
+    }
+
+    /// The name of the phase numbered `n` in `language`: `Phase 3`, `Faz 3`.
+    #[must_use]
+    pub fn phase(language: &str, n: usize) -> String {
+        if turkish(language) {
+            format!("Faz {n}")
+        } else {
+            format!("Phase {n}")
+        }
+    }
+
+    /// The name of the site element of type `key` numbered `n` in `language`: `Terrain 1`,
+    /// `Pad 2`, `Parsel Sınırı 1`.
+    #[must_use]
+    pub fn site(language: &str, key: &str, n: usize) -> String {
+        let tr = turkish(language);
+        let word = match key {
+            crate::types::TERRAIN if tr => "Arazi",
+            crate::types::TERRAIN => "Terrain",
+            crate::types::PAD if tr => "Platform",
+            crate::types::PAD => "Pad",
+            _ if tr => "Parsel Sınırı",
+            _ => "Property Line",
+        };
+        format!("{word} {n}")
+    }
+
     /// The name of the 3D view numbered `n` in `language`: `3D View 2`, `3B Görünüm 2`.
     #[must_use]
     pub fn view_3d(language: &str, n: usize) -> String {
@@ -175,6 +246,38 @@ pub mod defaults {
         } else {
             format!("3D View {n}")
         }
+    }
+
+    /// The name of a callout or dependent view of the view `of`, numbered `n`.
+    #[must_use]
+    pub fn part_view(language: &str, of: &str, dependent: bool, n: usize) -> String {
+        match (turkish(language), dependent) {
+            (true, false) => format!("{of} Detayı {n}"),
+            (true, true) => format!("{of} Bağlı {n}"),
+            (false, false) => format!("{of} Callout {n}"),
+            (false, true) => format!("{of} Dependent {n}"),
+        }
+    }
+
+    /// The name of the drafting view numbered `n`.
+    #[must_use]
+    pub fn drafting(language: &str, n: usize) -> String {
+        if turkish(language) {
+            format!("Detay Çizimi {n}")
+        } else {
+            format!("Drafting {n}")
+        }
+    }
+
+    /// The name of the interior elevation of `room` looking to `side` (0 north, then clockwise).
+    #[must_use]
+    pub fn interior_elevation(language: &str, room: &str, side: usize) -> String {
+        let sides = if turkish(language) {
+            ["Kuzey", "Doğu", "Güney", "Batı"]
+        } else {
+            ["North", "East", "South", "West"]
+        };
+        format!("{room} {}", sides[side % 4])
     }
 
     /// The name of the section numbered `n` in `language`: `Section 2`, `Kesit 2`.
@@ -390,6 +493,46 @@ pub mod defaults {
         }
     }
 
+    /// The name of the separation line numbered `n` in `language`.
+    #[must_use]
+    pub fn separation(language: &str, n: usize) -> String {
+        if turkish(language) {
+            format!("Mahal ayırıcı {n}")
+        } else {
+            format!("Room separator {n}")
+        }
+    }
+
+    /// The name of the area scheme made when there is none.
+    #[must_use]
+    pub fn area_scheme(language: &str) -> &'static str {
+        if turkish(language) {
+            "Brüt alan"
+        } else {
+            "Gross area"
+        }
+    }
+
+    /// The name of the mass numbered `n`.
+    #[must_use]
+    pub fn mass(language: &str, n: usize) -> String {
+        if turkish(language) {
+            format!("Kütle {n}")
+        } else {
+            format!("Mass {n}")
+        }
+    }
+
+    /// The name of the area numbered `n` in `language`: `Area 2`, `Alan 2`.
+    #[must_use]
+    pub fn area(language: &str, n: usize) -> String {
+        if turkish(language) {
+            format!("Alan {n}")
+        } else {
+            format!("Area {n}")
+        }
+    }
+
     /// The name of the elevator numbered `n` in `language`: `Elevator 2`, `Asansör 2`.
     #[must_use]
     pub fn elevator(language: &str, n: usize) -> String {
@@ -398,6 +541,148 @@ pub mod defaults {
         } else {
             format!("Elevator {n}")
         }
+    }
+
+    /// The name of the column numbered `n` in `language`: `Column 2`, `Kolon 2`.
+    #[must_use]
+    pub fn column(language: &str, n: usize) -> String {
+        if turkish(language) {
+            format!("Kolon {n}")
+        } else {
+            format!("Column {n}")
+        }
+    }
+
+    /// The name of the foundation numbered `n` in `language`: `Footing 2`, `Temel 2`.
+    #[must_use]
+    pub fn foundation(language: &str, n: usize) -> String {
+        if turkish(language) {
+            format!("Temel {n}")
+        } else {
+            format!("Footing {n}")
+        }
+    }
+
+    /// The name of the beam system numbered `n` in `language`.
+    #[must_use]
+    pub fn beam_system(language: &str, n: usize) -> String {
+        if turkish(language) {
+            format!("Kiriş sistemi {n}")
+        } else {
+            format!("Beam system {n}")
+        }
+    }
+
+    /// The name of the truss numbered `n` in `language`.
+    #[must_use]
+    pub fn truss(language: &str, n: usize) -> String {
+        if turkish(language) {
+            format!("Makas {n}")
+        } else {
+            format!("Truss {n}")
+        }
+    }
+
+    /// The name of the reinforcement set numbered `n` in `language`.
+    #[must_use]
+    pub fn rebar(language: &str, n: usize) -> String {
+        if turkish(language) {
+            format!("Donatı {n}")
+        } else {
+            format!("Rebar {n}")
+        }
+    }
+
+    /// The name of the connection numbered `n` in `language`.
+    #[must_use]
+    pub fn connection(language: &str, n: usize) -> String {
+        if turkish(language) {
+            format!("Birleşim {n}")
+        } else {
+            format!("Connection {n}")
+        }
+    }
+
+    /// The name of the beam numbered `n` in `language`: `Beam 2`, `Kiriş 2`.
+    #[must_use]
+    pub fn beam(language: &str, n: usize) -> String {
+        if turkish(language) {
+            format!("Kiriş {n}")
+        } else {
+            format!("Beam {n}")
+        }
+    }
+
+    /// The name of the run of `domain` numbered `n` in `language`: `Duct 2`, `Boru 2`.
+    #[must_use]
+    pub fn run(language: &str, domain: crate::run::Domain, n: usize) -> String {
+        use crate::run::Domain as D;
+        let word = match (domain, turkish(language)) {
+            (D::Duct, false) => "Duct",
+            (D::Duct, true) => "Hava kanalı",
+            (D::Pipe, false) => "Pipe",
+            (D::Pipe, true) => "Boru",
+            (D::Tray, false) => "Cable tray",
+            (D::Tray, true) => "Kablo tavası",
+            (D::Conduit, false) => "Conduit",
+            (D::Conduit, true) => "Kablo borusu",
+        };
+        format!("{word} {n}")
+    }
+
+    /// The default name of the `n`th opening cut for a run.
+    #[must_use]
+    pub fn sleeve(language: &str, n: usize) -> String {
+        if language.to_ascii_lowercase().starts_with("tr") {
+            format!("Geçiş {n}")
+        } else {
+            format!("Sleeve {n}")
+        }
+    }
+
+    /// The default name of the `n`th circuit.
+    #[must_use]
+    pub fn circuit(language: &str, n: usize) -> String {
+        if language.to_ascii_lowercase().starts_with("tr") {
+            format!("Devre {n}")
+        } else {
+            format!("Circuit {n}")
+        }
+    }
+
+    /// The name of the system of `class` numbered `n` in `language`: `Supply air 1`.
+    #[must_use]
+    pub fn system(language: &str, class: crate::run::Class, n: usize) -> String {
+        format!("{} {n}", system_class(language, class))
+    }
+
+    /// What a system of `class` is called in `language`: `Supply air`.
+    #[must_use]
+    pub fn system_class(language: &str, class: crate::run::Class) -> &'static str {
+        use crate::run::Class as C;
+        let (en, tr) = match class {
+            C::Supply => ("Supply air", "Besleme havası"),
+            C::Return => ("Return air", "Dönüş havası"),
+            C::Exhaust => ("Exhaust air", "Egzoz havası"),
+            C::Outside => ("Outside air", "Taze hava"),
+            C::ColdWater => ("Cold water", "Soğuk su"),
+            C::HotWater => ("Hot water", "Sıcak su"),
+            C::Circulation => ("Circulation", "Sirkülasyon"),
+            C::HeatingSupply => ("Heating flow", "Isıtma gidiş"),
+            C::HeatingReturn => ("Heating return", "Isıtma dönüş"),
+            C::ChilledSupply => ("Chilled flow", "Soğutma gidiş"),
+            C::ChilledReturn => ("Chilled return", "Soğutma dönüş"),
+            C::Soil => ("Soil and waste", "Pis su"),
+            C::Rain => ("Rainwater", "Yağmur suyu"),
+            C::Vent => ("Drain vent", "Havalık"),
+            C::Gas => ("Gas", "Gaz"),
+            C::Fire => ("Fire protection", "Yangın tesisatı"),
+            C::Power => ("Power", "Kuvvet"),
+            C::Lighting => ("Lighting", "Aydınlatma"),
+            C::Data => ("Data", "Veri"),
+            C::FireAlarm => ("Fire alarm", "Yangın algılama"),
+        };
+        if turkish(language) { tr } else { en }
     }
 
     /// The name of the dormer numbered `n` in `language`: `Dormer 2`, `Çatı penceresi 2`.
@@ -435,7 +720,7 @@ pub mod defaults {
     /// The name of a room in `language`: `Room`, `Oda`. Rooms are told apart by number.
     #[must_use]
     pub fn room(language: &str) -> &'static str {
-        if turkish(language) { "Oda" } else { "Room" }
+        if turkish(language) { "Mahal" } else { "Room" }
     }
 
     /// The name of the storey numbered `n` above the ground floor in `language`: `Floor 3`,

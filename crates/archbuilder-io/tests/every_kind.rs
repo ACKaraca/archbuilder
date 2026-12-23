@@ -132,6 +132,27 @@ fn a_document_with_every_element_kind_exports_and_validates() {
     );
     r("archbuilder.room.place", json!({"points": [[5.0, 3.0]]}));
     r("archbuilder.ceiling.create", json!({"picks": [[5.0, 3.0]]}));
+    r(
+        "archbuilder.separation.create",
+        json!({"points": [[120.0, 0.0], [124.0, 0.0]]}),
+    );
+    r("archbuilder.area.create", json!({"points": [[5.0, 3.0]]}));
+    r(
+        "archbuilder.mass.create",
+        json!({"points": [[130.0, 0.0], [134.0, 0.0], [134.0, 4.0]]}),
+    );
+    r(
+        "archbuilder.terrain.create",
+        json!({"points": [[-30.0, -30.0], [30.0, -30.0, 1.0], [30.0, 30.0], [-30.0, 30.0]]}),
+    );
+    r(
+        "archbuilder.pad.create",
+        json!({"points": [[-25.0, -25.0], [-20.0, -25.0], [-20.0, -20.0]], "elevation": 0.5}),
+    );
+    r(
+        "archbuilder.property_line.create",
+        json!({"points": [[-35.0, -35.0], [35.0, -35.0], [35.0, 35.0]]}),
+    );
     let roof = r(
         "archbuilder.roof.create",
         json!({"picks": [[5.0, 3.0]], "slope": 0.5}),
@@ -152,6 +173,46 @@ fn a_document_with_every_element_kind_exports_and_validates() {
         "archbuilder.elevator.create",
         json!({"center": [-8.0, 3.0]}),
     );
+    let column = r("archbuilder.column.create", json!({"at": [30.0, 3.0]}))["member"].clone();
+    r("archbuilder.rebar.cage", json!({"hosts": [column]}));
+    let steel = r(
+        "archbuilder.column.create",
+        json!({"at": [70.0, 3.0], "section": "HEB200"}),
+    )["member"]
+        .clone();
+    r(
+        "archbuilder.connection.base_plate",
+        json!({"hosts": [steel]}),
+    );
+    r("archbuilder.pile_cap.create", json!({"at": [36.0, 3.0]}));
+    r(
+        "archbuilder.truss.create",
+        json!({"start": [40.0, 20.0], "end": [52.0, 20.0]}),
+    );
+    r(
+        "archbuilder.beam_system.create",
+        json!({"points": [[60.0, 20.0], [66.0, 20.0], [66.0, 24.0], [60.0, 24.0]]}),
+    );
+    r(
+        "archbuilder.beam.create",
+        json!({"start": [30.0, 3.0], "end": [34.0, 3.0]}),
+    );
+    r(
+        "archbuilder.system.create",
+        json!({"class": "cold_water", "name": "CW 1"}),
+    );
+    for (command, y) in [
+        ("archbuilder.duct.create", 12.0),
+        ("archbuilder.pipe.create", 13.0),
+        ("archbuilder.tray.create", 14.0),
+        ("archbuilder.conduit.create", 15.0),
+    ] {
+        let system = (command == "archbuilder.pipe.create").then_some("CW 1");
+        r(
+            command,
+            json!({"points": [[0.0, y], [4.0, y], [4.0, y + 0.5]], "system": system}),
+        );
+    }
     r(
         "archbuilder.roof_extrusion.create",
         json!({"plane": [[40.0, 0.0], [41.0, 0.0]], "profile": [[0.0, 2.5], [6.0, 3.5]],
@@ -372,6 +433,33 @@ fn a_document_with_every_element_kind_exports_and_validates() {
         })
         .wait()
         .unwrap();
+    // A link: a record under the site, as `archbuilder.link.add` writes one.
+    let site = spatial::site(&document.snapshot()).unwrap().id;
+    let mut values: Vec<Option<arc_doc::Value>> = vec![None; types::link::PINNED + 5];
+    values[types::link::NAME] = Some(arc_doc::Value::String("Neighbor".to_owned()));
+    values[types::link::PATH] = Some(arc_doc::Value::String("neighbor.ifc".to_owned()));
+    values[types::link::KIND] = Some(arc_doc::Value::String("ifc".to_owned()));
+    values[types::link::HASH] = Some(arc_doc::Value::String("0".to_owned()));
+    for at in [types::link::X, types::link::Y, types::link::Z] {
+        values[at] = Some(types::length(0.0));
+    }
+    values[types::link::ROTATION] = Some(archbuilder_model::link::angle(0.0));
+    values[types::link::MESH] =
+        archbuilder_model::foreign::box_value([40.0, 0.0, 0.0], [41.0, 1.0, 3.0]);
+    document
+        .submit(move |txn| {
+            txn.create(
+                types::LINK,
+                arc_base::ObjectId::from_u128(0xF1),
+                arc_doc::Header {
+                    owner: Some(site),
+                    ..Default::default()
+                },
+                values,
+            )
+        })
+        .wait()
+        .unwrap();
     let s = document.snapshot();
     for key in ELEMENTS
         .iter()
@@ -416,6 +504,21 @@ fn a_document_with_every_element_kind_exports_and_validates() {
     ] {
         assert!(reasons.contains(&reason), "{reason} not reported");
     }
+    // A steel connection loses its bolts, a warning; its plate is in the file.
+    assert!(
+        reasons.contains(&"ab.io.ifc.bolts_not_exported"),
+        "{reasons:?}"
+    );
+    let unread: Vec<_> = out
+        .report
+        .items
+        .iter()
+        .filter(|i| {
+            i.reason == "ab.io.ifc.object_not_exported"
+                && format!("{:?}", i.arguments).contains("Connection ")
+        })
+        .collect();
+    assert!(unread.is_empty(), "{unread:?}");
     // The standard property sets of the kinds the model knows values for.
     for set in [
         "Pset_StairCommon",
@@ -439,10 +542,23 @@ fn a_document_with_every_element_kind_exports_and_validates() {
     assert_eq!(count("IFCTRANSPORTELEMENT"), 1);
     assert_eq!(count("IFCTRANSPORTELEMENTTYPE"), 1);
     assert!(text.contains(".ELEVATOR."));
-    assert_eq!(count("IFCPIPESEGMENT"), 1);
+    assert!(text.contains("IFCCOLUMN(") && text.contains("IFCBEAM("));
+    assert!(text.contains("IFCRECTANGLEPROFILEDEF("));
+    assert_eq!(count("IFCFOOTING"), 1);
+    assert_eq!(count("IFCPILE"), 4);
+    assert_eq!(count("IFCELEMENTASSEMBLY"), 1);
+    assert!(count("IFCPLATE") >= 1);
+    assert!(count("IFCREINFORCINGBAR") > 8);
+    // The gutter and the pipe run.
+    assert_eq!(count("IFCPIPESEGMENT"), 2);
     assert!(text.contains(".GUTTER."));
+    assert_eq!(count("IFCDUCTSEGMENT"), 1);
+    assert_eq!(count("IFCCABLECARRIERSEGMENT"), 2);
+    assert!(text.contains(".CONDUITSEGMENT."));
+    assert_eq!(count("IFCDISTRIBUTIONSYSTEM"), 1);
+    assert!(text.contains(".DOMESTICCOLDWATER."));
     assert_eq!(count("IFCGROUP"), 2);
-    assert_eq!(count("IFCRELASSIGNSTOGROUP"), 2);
+    assert_eq!(count("IFCRELASSIGNSTOGROUP"), 3);
     assert!(text.contains("'Group instance'"));
     // A dormer is written as the opening in its roof, walls and a roof; a fascia as a molding.
     for written in [

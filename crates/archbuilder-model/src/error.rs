@@ -5,6 +5,18 @@
 pub mod codes {
     use arc_base::{Category, ErrorCode};
 
+    /// A terrain's points do not make a surface.
+    pub const TERRAIN_INVALID: ErrorCode = ErrorCode {
+        code: "ab.model.terrain_invalid",
+        category: Category::InvalidInput,
+        message_id: "ab-model-terrain-invalid",
+    };
+    /// A pad or property line boundary crosses itself or encloses nothing.
+    pub const BOUNDARY_INVALID: ErrorCode = ErrorCode {
+        code: "ab.model.boundary_invalid",
+        category: Category::InvalidInput,
+        message_id: "ab-model-boundary-invalid",
+    };
     /// A name is empty or only white space.
     pub const NAME_EMPTY: ErrorCode = ErrorCode {
         code: "ab.model.name_empty",
@@ -101,6 +113,24 @@ pub mod codes {
         code: "ab.model.wall_top_invalid",
         category: Category::InvalidInput,
         message_id: "ab-model-wall-top-invalid",
+    };
+    /// The piles of a cap reach past its edge.
+    pub const PILES_OUTSIDE_CAP: ErrorCode = ErrorCode {
+        code: "ab.model.piles_outside_cap",
+        category: Category::Conflict,
+        message_id: "ab-model-piles-outside-cap",
+    };
+    /// Two structural elements lie on top of each other.
+    pub const ELEMENT_OVERLAP: ErrorCode = ErrorCode {
+        code: "ab.model.element_overlap",
+        category: Category::Conflict,
+        message_id: "ab-model-element-overlap",
+    };
+    /// A column asked for where one already stands.
+    pub const COLUMN_EXISTS: ErrorCode = ErrorCode {
+        code: "ab.model.column_exists",
+        category: Category::Conflict,
+        message_id: "ab-model-column-exists",
     };
     /// A level moved to or below the base of walls whose top follows it.
     pub const LEVEL_BELOW_WALLS: ErrorCode = ErrorCode {
@@ -525,6 +555,18 @@ pub mod codes {
         category: Category::InvalidInput,
         message_id: "ab-model-opening-footprint",
     };
+    /// The shafts and openings of a roof could not be cut out of it (a warning).
+    pub const OPENING_ROOF_UNCUT: ErrorCode = ErrorCode {
+        code: "ab.model.opening_roof_uncut",
+        category: Category::Conflict,
+        message_id: "ab-model-opening-roof-uncut",
+    };
+    /// The drawing of a viewport reaches over the frame of its sheet (a warning).
+    pub const SHEET_VIEWPORT_OUTSIDE: ErrorCode = ErrorCode {
+        code: "ab.model.sheet_viewport_outside",
+        category: Category::Conflict,
+        message_id: "ab-model-sheet-viewport-outside",
+    };
     /// A vertical opening lies outside the element that hosts it (a warning).
     pub const OPENING_ABOVE_HOST: ErrorCode = ErrorCode {
         code: "ab.model.opening_above_host",
@@ -548,6 +590,24 @@ pub mod codes {
         code: "ab.model.elevator_invalid",
         category: Category::InvalidInput,
         message_id: "ab-model-elevator-invalid",
+    };
+    /// A section, column or beam has a size out of range, no section, or no height.
+    pub const STRUCTURE_INVALID: ErrorCode = ErrorCode {
+        code: "ab.model.structure_invalid",
+        category: Category::InvalidInput,
+        message_id: "ab-model-structure-invalid",
+    };
+    /// A run's sizes or path cannot be built, or its system does not carry its domain.
+    pub const RUN_INVALID: ErrorCode = ErrorCode {
+        code: "ab.model.run_invalid",
+        category: Category::InvalidInput,
+        message_id: "ab-model-run-invalid",
+    };
+    /// A room separation line is shorter than the least length.
+    pub const SEPARATION_SHORT: ErrorCode = ErrorCode {
+        code: "ab.model.separation_short",
+        category: Category::InvalidInput,
+        message_id: "ab-model-separation-short",
     };
     /// A dormer's sizes are out of range.
     pub const DORMER_INVALID: ErrorCode = ErrorCode {
@@ -648,6 +708,13 @@ pub mod codes {
         code: "ab.model.view_range",
         category: Category::InvalidInput,
         message_id: "ab-model-view-range",
+    };
+    /// A view filter without a category or a rule that parses, an object style without a
+    /// category, or a color that is not `#rrggbb`.
+    pub const GRAPHICS_INVALID: ErrorCode = ErrorCode {
+        code: "ab.model.graphics_invalid",
+        category: Category::InvalidInput,
+        message_id: "ab-model-graphics-invalid",
     };
     /// A formula identifier is not an ASCII identifier, or is `true`, `false`, a function or a
     /// unit.

@@ -1,0 +1,279 @@
+//! Where runs pass through walls and floors, and the openings they need there.
+
+use std::collections::BTreeMap;
+
+use arc_base::ObjectId;
+use arc_doc::Snapshot;
+
+use crate::floor::{self, FLOOR_SLOTS, Floor, VERTICAL_SLOTS};
+use crate::insert::Insert;
+use crate::run::{self, Derived};
+use crate::types::{self, FLOOR, STOREY};
+use crate::wall::Wall;
+use crate::{spatial, topo};
+
+/// An opening a run needs.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Penetration {
+    /// A rectangle in a wall.
+    Wall {
+        /// The run.
+        run: ObjectId,
+        /// The wall.
+        wall: ObjectId,
+        /// From the wall's start to the middle of the opening.
+        distance: f64,
+        /// Width.
+        width: f64,
+        /// Height.
+        height: f64,
+        /// Above the wall's base.
+        sill: f64,
+    },
+    /// A rectangle in a floor.
+    Floor {
+        /// The run.
+        run: ObjectId,
+        /// The floor.
+        floor: ObjectId,
+        /// The corners.
+        points: [[f64; 2]; 4],
+    },
+}
+
+/// What the runs ask of walls and floors.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct Plan {
+    /// The openings to make.
+    pub openings: Vec<Penetration>,
+    /// Crossings, as run and wall, where no opening fits: too near an end or the top of the wall,
+    /// or across a door, window or another opening.
+    pub blocked: Vec<(ObjectId, ObjectId)>,
+}
+
+/// Where the segments `a` to `b` and `c` to `d` cross: the parts of each.
+fn crossing(a: [f64; 2], b: [f64; 2], c: [f64; 2], d: [f64; 2]) -> Option<(f64, f64)> {
+    let r = [b[0] - a[0], b[1] - a[1]];
+    let s = [d[0] - c[0], d[1] - c[1]];
+    let den = r[0] * s[1] - r[1] * s[0];
+    if den.abs() < 1.0e-9 {
+        return None;
+    }
+    let q = [c[0] - a[0], c[1] - a[1]];
+    let t = (q[0] * s[1] - q[1] * s[0]) / den;
+    let u = (q[0] * r[1] - q[1] * r[0]) / den;
+    ((0.0..=1.0).contains(&t) && (0.0..=1.0).contains(&u)).then_some((t, u))
+}
+
+/// The openings the runs of `only` (all runs when empty) need and do not have yet, `clearance`
+/// meters wider than the run on every side.
+#[must_use]
+pub fn needed(snapshot: &Snapshot, only: &[ObjectId], clearance: f64) -> Plan {
+    let runs: Vec<_> = run::all(snapshot)
+        .into_iter()
+        .filter(|d| only.is_empty() || only.contains(&d.id))
+        .filter(|d| !crate::phase::is_demolished(snapshot, d.id))
+        .collect();
+    let mut out = Plan::default();
+    let shell = Shell {
+        walls: walls(snapshot),
+        holes: holes(snapshot),
+        floors: floors(snapshot),
+    };
+    for d in &runs {
+        for segment in d.world_path().windows(2) {
+            let &[p, q] = segment else {
+                continue;
+            };
+            let flat = (q[0] - p[0]).hypot(q[1] - p[1]);
+            if flat > 1.0e-6 {
+                shell.through_walls(d, [p, q], clearance, &mut out);
+            } else {
+                shell.through_floors(d, [p, q], clearance, &mut out);
+            }
+        }
+    }
+    out
+}
+
+/// A floor with its top, outline and openings.
+type Slab = (ObjectId, f64, Vec<[f64; 2]>, Vec<Vec<[f64; 2]>>);
+
+/// What runs may have to pass.
+struct Shell {
+    /// Walls with their storey's elevation.
+    walls: Vec<(ObjectId, Wall, f64)>,
+    /// Doors, windows and openings with their walls.
+    holes: Vec<(ObjectId, Insert, ObjectId)>,
+    floors: Vec<Slab>,
+}
+
+/// The walls of every storey with their elevation; a run may rise through several.
+fn walls(snapshot: &Snapshot) -> Vec<(ObjectId, Wall, f64)> {
+    let mut walls = Vec::new();
+    for storey in spatial::objects(snapshot, STOREY) {
+        let level = spatial::storey_elevation(snapshot, &storey);
+        let found = floor::storey_walls(snapshot, storey.id);
+        let mut facets: BTreeMap<ObjectId, usize> = BTreeMap::new();
+        for (id, _) in &found {
+            *facets.entry(*id).or_default() += 1;
+        }
+        // shortcut: arc walls get no opening; add it when openings can follow an arc.
+        walls.extend(
+            found
+                .into_iter()
+                .filter(|(id, _)| {
+                    facets.get(id) == Some(&1) && !crate::phase::is_demolished(snapshot, *id)
+                })
+                .map(|(id, w)| (id, w, level)),
+        );
+    }
+    walls
+}
+
+fn holes(snapshot: &Snapshot) -> Vec<(ObjectId, Insert, ObjectId)> {
+    [types::DOOR, types::WINDOW, types::WALL_OPENING]
+        .iter()
+        .flat_map(|key| spatial::objects(snapshot, key))
+        .filter_map(|o| Some((o.header.owner?, Insert::of(snapshot, &o)?, o.id)))
+        .collect()
+}
+
+fn floors(snapshot: &Snapshot) -> Vec<Slab> {
+    spatial::objects(snapshot, FLOOR)
+        .into_iter()
+        .filter_map(|o| {
+            let owner = spatial::get(snapshot, o.header.owner?)?;
+            let floor = Floor::read(&o.values, FLOOR_SLOTS)?;
+            let top = spatial::storey_elevation(snapshot, &owner) + floor.top_offset;
+            let outer = floor.boundary_in(snapshot)?.loops.first()?.clone();
+            let cuts: Vec<Vec<[f64; 2]>> =
+                spatial::children(snapshot, types::VERTICAL_OPENING, o.id)
+                    .iter()
+                    .filter_map(|c| {
+                        Floor::read(&c.values, VERTICAL_SLOTS)?
+                            .boundary_in(snapshot)?
+                            .loops
+                            .first()
+                            .cloned()
+                    })
+                    .collect();
+            Some((o.id, top, outer, cuts))
+        })
+        .collect()
+}
+
+impl Shell {
+    fn through_walls(&self, d: &Derived, [p, q]: [[f64; 3]; 2], clearance: f64, out: &mut Plan) {
+        let (wide, high) = d.run.outer();
+        let flat = (q[0] - p[0]).hypot(q[1] - p[1]);
+        let holes = &self.holes;
+        for (id, w, level) in &self.walls {
+            let Some((t, u)) = crossing([p[0], p[1]], [q[0], q[1]], w.start, w.end) else {
+                continue;
+            };
+            let z = p[2] + t * (q[2] - p[2]);
+            let sill = z - high / 2.0 - clearance - level - w.base_offset;
+            let height = high + 2.0 * clearance;
+            if z < level + w.base_offset || z > level + w.base_offset + w.height {
+                continue;
+            }
+            // A run that meets the wall at an angle cuts a wider slot.
+            let along = [w.end[0] - w.start[0], w.end[1] - w.start[1]];
+            let length = along[0].hypot(along[1]);
+            let sine =
+                ((q[0] - p[0]) * along[1] - (q[1] - p[1]) * along[0]).abs() / (flat * length);
+            let width = wide / sine.max(0.2) + 2.0 * clearance;
+            let distance = u * length;
+            let open = holes.iter().any(|(host, i, _)| {
+                host == id
+                    && (i.distance - distance).abs() <= i.width / 2.0
+                    && i.sill <= z - level - w.base_offset
+                    && i.sill + i.height >= z - level - w.base_offset
+            });
+            if open {
+                continue;
+            }
+            let (left, right) = (distance - width / 2.0, distance + width / 2.0);
+            let across = holes.iter().any(|(host, i, _)| {
+                host == id && (i.distance - distance).abs() < (i.width + width) / 2.0
+            });
+            if across || left < 0.0 || right > length || sill + height > w.height {
+                out.blocked.push((d.id, *id));
+                continue;
+            }
+            add_wall(
+                &mut out.openings,
+                d.id,
+                *id,
+                [left, right],
+                [sill.max(0.0), sill + height],
+            );
+        }
+    }
+
+    fn through_floors(&self, d: &Derived, [p, q]: [[f64; 3]; 2], clearance: f64, out: &mut Plan) {
+        let (wide, high) = d.run.outer();
+        let (low, top) = (p[2].min(q[2]), p[2].max(q[2]));
+        for (id, z, outer, cuts) in &self.floors {
+            let at = [p[0], p[1]];
+            if low < *z - 1.0e-6
+                && top > *z + 1.0e-6
+                && topo::contains(outer, at)
+                && !cuts.iter().any(|c| topo::contains(c, at))
+            {
+                let (x, y) = (wide / 2.0 + clearance, high / 2.0 + clearance);
+                out.openings.push(Penetration::Floor {
+                    run: d.id,
+                    floor: *id,
+                    points: [
+                        [at[0] - x, at[1] - y],
+                        [at[0] + x, at[1] - y],
+                        [at[0] + x, at[1] + y],
+                        [at[0] - x, at[1] + y],
+                    ],
+                });
+            }
+        }
+    }
+}
+
+/// Adds an opening of `across` by `up` to `wall`, or widens one of that wall that it overlaps.
+fn add_wall(
+    out: &mut Vec<Penetration>,
+    run: ObjectId,
+    wall: ObjectId,
+    across: [f64; 2],
+    up: [f64; 2],
+) {
+    for other in out.iter_mut() {
+        if let Penetration::Wall {
+            wall: host,
+            distance,
+            width,
+            height,
+            sill,
+            ..
+        } = other
+            && *host == wall
+            && across[0] < *distance + *width / 2.0
+            && across[1] > *distance - *width / 2.0
+        {
+            let left = across[0].min(*distance - *width / 2.0);
+            let right = across[1].max(*distance + *width / 2.0);
+            let bottom = up[0].min(*sill);
+            let top = up[1].max(*sill + *height);
+            (*distance, *width) = ((left + right) / 2.0, right - left);
+            (*sill, *height) = (bottom, top - bottom);
+            return;
+        }
+    }
+    out.push(Penetration::Wall {
+        run,
+        wall,
+        distance: (across[0] + across[1]) / 2.0,
+        width: across[1] - across[0],
+        height: up[1] - up[0],
+        sill: up[0],
+    });
+}

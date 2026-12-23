@@ -154,6 +154,28 @@ fn a_3d_view_keeps_its_camera_and_section_box_with_undo() {
     assert!(spatial::objects(&env.document.snapshot(), MODEL_VIEW).is_empty());
 }
 
+/// A railing is a line on a plan and shows its bars from the side.
+#[test]
+fn an_elevation_draws_the_bars_of_a_railing() {
+    let env = Env::new();
+    env.room();
+    let railing = env.id(
+        "archbuilder.railing.create",
+        json!({"points": [[1.0, -1.0], [3.0, -1.0]]}),
+        "railing",
+    );
+    let view = env.id(
+        "archbuilder.view.create_section",
+        json!({"start": [0.0, -2.0], "end": [6.0, -2.0], "depth": 10.0}),
+        "view",
+    );
+    let s = env.document.snapshot();
+    let object = spatial::get(&s, view).unwrap();
+    let drawing = archbuilder_model::drawing::view_drawing(&s, &object, &Cancel::new()).unwrap();
+    let bars = drawing.primitives.iter().filter(|p| p.source == railing);
+    assert!(bars.count() > 20);
+}
+
 #[test]
 fn a_section_draws_a_line_and_a_head_per_level_and_a_bubble_per_crossed_grid() {
     use archbuilder_model::drawing::view_drawing;
@@ -360,6 +382,15 @@ fn a_building_gets_four_elevations_that_see_it_from_outside_in_one_step() {
             .all(|l| l.class != VisibilityClass::Cut)
     );
     assert!(drawing.links.iter().any(|l| l.source == walls[0]));
+    // Asked again, the four stay the four.
+    let again = env
+        .run("archbuilder.view.create_elevations", json!({}))
+        .unwrap();
+    assert_eq!(again.value["views"], made.value["views"]);
+    assert_eq!(
+        spatial::objects(&env.document.snapshot(), MODEL_VIEW).len(),
+        4
+    );
     env.undo();
     assert!(spatial::objects(&env.document.snapshot(), MODEL_VIEW).is_empty());
 }
@@ -428,4 +459,43 @@ fn a_stair_behind_the_south_wall_is_not_drawn_in_the_south_elevation() {
         .fold(0.0_f64, f64::max);
     assert!(rise < 1e-3, "{rise}");
     assert!(drawing.links.iter().any(|l| l.source == walls[0]));
+}
+
+/// The head and the sill of a window are drawn along the window only, not across the facade where
+/// the solids of the wall part.
+#[test]
+fn an_opening_draws_no_lines_across_the_facade() {
+    let env = Env::new();
+    let walls = env.room();
+    env.run(
+        "archbuilder.window.place",
+        json!({"wall": walls[0].to_string(), "distance": 2.0, "width": 1.2, "height": 1.0, "sill": 0.9}),
+    )
+    .unwrap();
+    let made = env
+        .run("archbuilder.view.create_elevations", json!({}))
+        .unwrap();
+    let south: ObjectId = made.value["views"][2].as_str().unwrap().parse().unwrap();
+    let s = env.document.snapshot();
+    let view = spatial::get(&s, south).unwrap();
+    let drawing = plan::build_vertical(&s, &view, &Filter::default(), &Cancel::new()).unwrap();
+    let mut at_head = 0;
+    for (p, l) in drawing.list.primitives.iter().zip(&drawing.links) {
+        let arc_draft::display::Shape::Stroke { curve, .. } = &p.shape else {
+            continue;
+        };
+        let points = plan::flatten(curve);
+        let (Some(a), Some(b)) = (points.first(), points.last()) else {
+            continue;
+        };
+        if walls.contains(&l.source)
+            && [0.9, 1.9]
+                .iter()
+                .any(|z| (a[1] - z).abs() < 1e-3 && (b[1] - z).abs() < 1e-3)
+        {
+            at_head += 1;
+            assert!((a[0] - b[0]).abs() < 1.21, "{a:?} {b:?}");
+        }
+    }
+    assert!(at_head >= 2);
 }

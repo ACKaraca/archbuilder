@@ -223,7 +223,7 @@ fn create_stair(ctx: &mut Context<'_>, p: CreateStair) -> Result<StairCreated> {
     }
     let top_level = match p.top_level {
         Some(IdParam(id)) => Some(expect(ctx.snapshot(), id, LEVEL)?.id),
-        None => None,
+        None => level_over(ctx.snapshot(), storey),
     };
     let stair = Stair {
         shape: p.shape.map_or(Shape::Straight, Into::into),
@@ -264,6 +264,13 @@ fn create_stair(ctx: &mut Context<'_>, p: CreateStair) -> Result<StairCreated> {
     })
 }
 
+/// The level above `storey`, which a new stair is tied to: it follows that level when the level
+/// moves, also past others.
+fn level_over(snapshot: &Snapshot, storey: ObjectId) -> Option<ObjectId> {
+    let storey = spatial::get(snapshot, storey)?;
+    spatial::level_above(snapshot, &storey).map(|l| l.id)
+}
+
 fn create_stair_sketch(ctx: &mut Context<'_>, p: CreateStairSketch) -> Result<StairCreated> {
     use archbuilder_model::stair::{MAX_RUN_LINES, RunLine, run_values};
     let storey = crate::wall::storey_for(ctx, p.storey)?.id;
@@ -293,7 +300,7 @@ fn create_stair_sketch(ctx: &mut Context<'_>, p: CreateStairSketch) -> Result<St
     }
     let top_level = match p.top_level {
         Some(IdParam(id)) => Some(expect(ctx.snapshot(), id, LEVEL)?.id),
-        None => None,
+        None => level_over(ctx.snapshot(), storey),
     };
     let stair = Stair {
         shape: Shape::Sketch,
@@ -726,16 +733,80 @@ pub fn register(registry: &mut Registry) -> Result<()> {
         )
         .with_prompt(Arc::new(StairPrompts)),
     )?;
-    registry.register(CommandSpec::new(
-        STAIR_CREATE_SKETCH,
-        Msg {
-            message_id: "ab-cmd-stair-create-sketch-label",
+    registry.register(
+        CommandSpec::new(
+            STAIR_CREATE_SKETCH,
+            Msg {
+                message_id: "ab-cmd-stair-create-sketch-label",
+            }
+            .message_id,
+            Msg {
+                message_id: "ab-cmd-stair-create-sketch-description",
+            }
+            .message_id,
+            |ctx: &mut Context<'_>, p: CreateStairSketch| create_stair_sketch(ctx, p),
+        )
+        .with_prompt(Arc::new(SketchPrompts)),
+    )
+}
+
+/// The prompts of `archbuilder.stair.create_sketch`: the two ends of each run line, until Enter
+/// after the first run.
+#[derive(Debug)]
+pub struct SketchPrompts;
+
+impl PromptMachine for SketchPrompts {
+    fn next(&self, state: &PromptState<'_>) -> Result<Step> {
+        let points: Vec<[f64; 2]> = state
+            .answers
+            .iter()
+            .filter_map(|a| match &a.input {
+                PromptInput::Point(p) => Some([p.x, p.y]),
+                _ => None,
+            })
+            .collect();
+        let done = state
+            .answers
+            .iter()
+            .any(|a| matches!(&a.input, PromptInput::Keyword(k) if k == "done"));
+        if done && points.len() >= 2 {
+            let mut params = state.preset.clone();
+            let runs: Vec<Json> = points
+                .chunks_exact(2)
+                .map(|run| serde_json::json!([run[0], run[1]]))
+                .collect();
+            params.insert("runs".into(), Json::Array(runs));
+            return Ok(Step::Done(params));
         }
-        .message_id,
-        Msg {
-            message_id: "ab-cmd-stair-create-sketch-description",
+        let message = if points.len().is_multiple_of(2) {
+            Msg {
+                message_id: "ab-prompt-stair-run-start",
+            }
+        } else {
+            Msg {
+                message_id: "ab-prompt-stair-run-end",
+            }
+        };
+        let mut prompt = Prompt::new(
+            format!("point-{}", state.answers.len()),
+            message.message_id,
+            Accept::Point {
+                dims: PointDims::Two,
+            },
+        )
+        .with_arg("run", (points.len() / 2 + 1).to_string());
+        if points.len() >= 2 && points.len().is_multiple_of(2) {
+            prompt = prompt
+                .or(Accept::keywords([KeywordOption::new(
+                    "done",
+                    Msg {
+                        message_id: "ab-keyword-railing-done",
+                    }
+                    .message_id,
+                )
+                .with_shortcut('d')]))
+                .with_default(PromptInput::Keyword("done".to_owned()));
         }
-        .message_id,
-        |ctx: &mut Context<'_>, p: CreateStairSketch| create_stair_sketch(ctx, p),
-    ))
+        Ok(Step::Ask(prompt))
+    }
 }

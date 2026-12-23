@@ -13,13 +13,71 @@ use archbuilder_model::spatial;
 /// How far above the level the annotations are drawn, in meters.
 const RISE: f64 = 3.06;
 const INK: OverlayColor = OverlayColor::Rgba([236, 236, 236, 255]);
+const MUTED: OverlayColor = OverlayColor::Rgba([150, 150, 150, 255]);
 const OVERRIDDEN: OverlayColor = OverlayColor::Rgba([255, 176, 0, 255]);
 const ORPHANED: OverlayColor = OverlayColor::Rgba([240, 80, 80, 255]);
 
 /// The overlays of an annotation drawing at the height `z`.
 #[must_use]
 pub fn of_drawing(drawing: &Drawing, z: f64) -> Vec<ProductOverlay> {
-    let at = |p: [f64; 2]| Point3::new(p[0], p[1], z);
+    placed(drawing, &|p| Point3::new(p[0], p[1], z), None)
+}
+
+/// A section or elevation in the model: the start of its line and the direction along it. A point
+/// of its drawing is `[along the line, up]`.
+#[derive(Clone, Copy, Debug)]
+pub struct Side {
+    start: [f64; 2],
+    along: [f64; 2],
+}
+
+impl Side {
+    /// The frame of the model view `view`; `None` for a plan view or one without a line.
+    #[must_use]
+    pub fn of(snapshot: &Snapshot, view: arc_base::ObjectId) -> Option<Self> {
+        let settings = archbuilder_model::model_view::settings(snapshot, view)?;
+        let (a, b) = settings.line.filter(|_| settings.is_drawing())?;
+        let width = settings.width();
+        (width > 0.0).then(|| Self {
+            start: a,
+            along: [(b[0] - a[0]) / width, (b[1] - a[1]) / width],
+        })
+    }
+
+    /// The model point of a point of the drawing.
+    #[must_use]
+    pub fn model(&self, p: [f64; 2]) -> Point3 {
+        Point3::new(
+            self.start[0] + self.along[0] * p[0],
+            self.start[1] + self.along[1] * p[0],
+            p[1],
+        )
+    }
+
+    /// The point of the drawing at a model point.
+    #[must_use]
+    pub fn drawn(&self, p: Point3) -> [f64; 2] {
+        [
+            (p.x - self.start[0]) * self.along[0] + (p.y - self.start[1]) * self.along[1],
+            p.z,
+        ]
+    }
+
+    /// The overlays of an annotation drawing of the view.
+    #[must_use]
+    pub fn overlays(&self, drawing: &Drawing) -> Vec<ProductOverlay> {
+        let turn = self.along[1].atan2(self.along[0]);
+        placed(drawing, &|p| self.model(p), Some(turn))
+    }
+}
+
+/// The overlays of `drawing` with its points at `at`; `turn` is the direction of a level text in
+/// a section or elevation.
+fn placed(
+    drawing: &Drawing,
+    at: &dyn Fn([f64; 2]) -> Point3,
+    turn: Option<f64>,
+) -> Vec<ProductOverlay> {
     let overridden: std::collections::BTreeSet<_> = drawing
         .texts
         .iter()
@@ -67,13 +125,20 @@ pub fn of_drawing(drawing: &Drawing, z: f64) -> Vec<ProductOverlay> {
             Align::Center => (HAlign::Center, VAlign::Middle),
             Align::TopLeft => (HAlign::Left, VAlign::Top),
         };
+        // shortcut: a window label turns in plan only, so an upright text of a section is drawn
+        // level and ends at its dimension line; sheets, PDF and DXF draw it upright.
+        let (horizontal, rotation) = match turn {
+            Some(_) if text.rotation.sin().abs() > 0.7 => (HAlign::Right, turn.unwrap_or(0.0)),
+            Some(turn) => (horizontal, turn),
+            None => (horizontal, text.rotation),
+        };
         out.push(
             ProductOverlay::AnchoredLabel {
                 at: at(text.at),
                 text: text.text.clone(),
                 horizontal,
                 vertical,
-                rotation: text.rotation,
+                rotation,
                 size: LabelSize::World(text.height),
                 plate: false,
             }
@@ -129,6 +194,30 @@ pub fn room_labels(
         .collect()
 }
 
+/// The circuit numbers and sizes of a mechanical or electrical plan view
+/// ([`plan::service_labels`]), as the published sheet prints them.
+#[must_use]
+pub fn service_labels(snapshot: &Snapshot, view: arc_base::ObjectId) -> Vec<ProductOverlay> {
+    let (Some(object), Some(z)) = (spatial::get(snapshot, view), height_of(snapshot, view)) else {
+        return Vec::new();
+    };
+    plan::service_labels(snapshot, &object)
+        .iter()
+        .map(|t| {
+            ProductOverlay::AnchoredLabel {
+                at: Point3::new(t.at[0], t.at[1], z),
+                text: t.name.clone(),
+                horizontal: HAlign::Center,
+                vertical: VAlign::Middle,
+                rotation: t.rotation,
+                size: LabelSize::World(t.height),
+                plate: false,
+            }
+            .colored(if t.muted { MUTED } else { INK })
+        })
+        .collect()
+}
+
 /// The overlays of the annotations of the plan view `view` of `snapshot`; none for a storey
 /// without a view record or for anything that is not a plan view.
 #[must_use]
@@ -160,16 +249,15 @@ pub fn drag_overlays(
     to: [f64; 2],
     separator: char,
 ) -> Vec<ProductOverlay> {
-    let (Some(moved), Some(z)) = (
-        crate::annotation_tool::dragged(snapshot, id, from, to),
-        height_of(snapshot, view),
-    ) else {
+    let Some(moved) = crate::annotation_tool::dragged(snapshot, id, from, to) else {
         return Vec::new();
     };
-    of_drawing(
-        &annotation::preview(snapshot, view, separator, id, moved),
-        z,
-    )
+    let drawing = annotation::preview(snapshot, view, separator, id, moved);
+    match (Side::of(snapshot, view), height_of(snapshot, view)) {
+        (Some(side), _) => side.overlays(&drawing),
+        (None, Some(z)) => of_drawing(&drawing, z),
+        (None, None) => Vec::new(),
+    }
 }
 
 #[cfg(test)]

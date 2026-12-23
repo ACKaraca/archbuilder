@@ -34,6 +34,54 @@ pub mod codes {
         category: Category::InvalidInput,
         message_id: "ab-io-mesh-format-unknown",
     };
+    /// A tolerance or clearance is out of range, or a kind is unknown.
+    pub const CLASH_PARAMETER: ErrorCode = ErrorCode {
+        code: "ab.io.clash_parameter",
+        category: Category::InvalidInput,
+        message_id: "ab-io-clash-parameter",
+    };
+    /// An issue needs a title, a status of `open` or `closed` and an issue to change.
+    pub const ISSUE_INVALID: ErrorCode = ErrorCode {
+        code: "ab.io.issue_invalid",
+        category: Category::InvalidInput,
+        message_id: "ab-io-issue-invalid",
+    };
+    /// The file is not a BCF file that can be read.
+    pub const BCF_UNREADABLE: ErrorCode = ErrorCode {
+        code: "ab.io.bcf_unreadable",
+        category: Category::InvalidInput,
+        message_id: "ab-io-bcf-unreadable",
+    };
+    /// The requirements file, or the IFC file to check, cannot be read.
+    pub const IDS_UNREADABLE: ErrorCode = ErrorCode {
+        code: "ab.io.ids_unreadable",
+        category: Category::InvalidInput,
+        message_id: "ab-io-ids-unreadable",
+    };
+    /// The file to compare with cannot be read as a project.
+    pub const COMPARE_UNREADABLE: ErrorCode = ErrorCode {
+        code: "ab.io.compare_unreadable",
+        category: Category::InvalidInput,
+        message_id: "ab-io-compare-unreadable",
+    };
+    /// A linked file cannot be read as a project or IFC file.
+    pub const LINK_UNREADABLE: ErrorCode = ErrorCode {
+        code: "ab.io.link_unreadable",
+        category: Category::InvalidInput,
+        message_id: "ab-io-link-unreadable",
+    };
+    /// The file to link is the model that is open, or a copy of it.
+    pub const LINK_SELF: ErrorCode = ErrorCode {
+        code: "ab.io.link_self",
+        category: Category::InvalidInput,
+        message_id: "ab-io-link-self",
+    };
+    /// A linked file holds nothing that has a shape.
+    pub const LINK_EMPTY: ErrorCode = ErrorCode {
+        code: "ab.io.link_empty",
+        category: Category::InvalidInput,
+        message_id: "ab-io-link-empty",
+    };
     /// The file given to the import is not an IFC file the reader can read.
     pub const IMPORT_UNREADABLE: ErrorCode = ErrorCode {
         code: "ab.io.import_unreadable",
@@ -96,12 +144,26 @@ pub mod reasons {
         severity: Severity::Error,
         message_id: "ab-io-loss-object-not-exported",
     };
+    /// A kind of object the IFC export does not carry (linked files, property lines).
+    pub const NOT_SUPPORTED: Reason = Reason {
+        code: "ab.io.ifc.object_not_supported",
+        outcome: Outcome::Dropped,
+        severity: Severity::Warning,
+        message_id: "ab-io-loss-object-not-supported",
+    };
     /// An element written without its body.
     pub const BODY_NOT_EXPORTED: Reason = Reason {
         code: "ab.io.ifc.body_not_exported",
         outcome: Outcome::Dropped,
         severity: Severity::Error,
         message_id: "ab-io-loss-body-not-exported",
+    };
+    /// The bolts of a steel connection, whose plates are written.
+    pub const BOLTS_NOT_EXPORTED: Reason = Reason {
+        code: "ab.io.ifc.bolts_not_exported",
+        outcome: Outcome::Dropped,
+        severity: Severity::Warning,
+        message_id: "ab-io-loss-bolts-not-exported",
     };
     /// A quantity left out of a quantity set.
     pub const QUANTITY_NOT_EXPORTED: Reason = Reason {
@@ -200,6 +262,14 @@ pub mod reasons {
         outcome: Outcome::Dropped,
         severity: Severity::Info,
         message_id: "ab-io-loss-issue-date-not-written",
+    };
+    /// The color, hatch and physical, carbon and cost values given to a material: the file names
+    /// the material in its layer sets and holds nothing else of it.
+    pub const MATERIAL_DATA_NOT_WRITTEN: Reason = Reason {
+        code: "ab.io.ifc.material_data_not_written",
+        outcome: Outcome::Dropped,
+        severity: Severity::Info,
+        message_id: "ab-io-loss-material-data-not-written",
     };
     /// A reference plane or work plane: a drawing aid with no IFC building element, left out.
     pub const DATUM_NOT_WRITTEN: Reason = Reason {
@@ -361,6 +431,14 @@ pub mod reasons {
         message_id: "ab-io-loss-import-no-geometry",
     };
 
+    /// A wall cut by the slabs that meet it is imported whole; the model cuts it again.
+    pub const IMPORT_NOTCH_REGENERATED: Reason = Reason {
+        code: "ab.io.ifc.import_notch_regenerated",
+        outcome: Outcome::Approximated,
+        severity: Severity::Info,
+        message_id: "ab-io-loss-import-notch-regenerated",
+    };
+
     /// A product whose body is not the shape its native kind has, kept as a foreign element.
     pub const IMPORT_SHAPE_NOT_RECOGNIZED: Reason = Reason {
         code: "ab.io.ifc.import_shape_not_recognized",
@@ -456,13 +534,6 @@ pub mod reasons {
         outcome: Outcome::Approximated,
         severity: Severity::Info,
         message_id: "ab-io-loss-import-storey-assumed",
-    };
-    /// A building beyond the first of the file, merged into the document's building.
-    pub const IMPORT_BUILDING_MERGED: Reason = Reason {
-        code: "ab.io.ifc.import_building_merged",
-        outcome: Outcome::Approximated,
-        severity: Severity::Warning,
-        message_id: "ab-io-loss-import-building-merged",
     };
     /// The body of a door or window is the model's own frame and leaf, not the source's.
     pub const IMPORT_INSERT_REGENERATED: Reason = Reason {

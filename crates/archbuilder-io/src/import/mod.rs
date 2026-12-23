@@ -23,6 +23,7 @@ pub mod data;
 pub(crate) mod export;
 mod geom;
 mod map;
+pub(crate) mod own;
 mod plan;
 mod read;
 
@@ -121,6 +122,7 @@ pub struct Imported {
 ///
 /// # Errors
 /// `ab.io.import_unreadable` for a file the reader refuses, and the errors of the transaction.
+#[allow(clippy::too_many_lines, reason = "one import from open to result")]
 pub fn import_bytes(
     ctx: &mut Context<'_>,
     bytes: &[u8],
@@ -164,6 +166,29 @@ pub fn import_bytes(
         log.add(reasons::IMPORT_SCHEMA_FALLBACK, "IFC", None, 1);
         let header = report.header.clone();
         read::merge(&mut report, log.finish(header));
+    }
+    if let Some(made) = own::restore(ctx, bytes)? {
+        let count = |n: usize| u64::try_from(n).unwrap_or(u64::MAX);
+        report
+            .items
+            .retain(|i| i.reason == reasons::IMPORT_SCHEMA_FALLBACK.code);
+        report.summary = arc_io_common::loss::LossSummary::default();
+        report.summary.mapped = made.elements;
+        return Ok(Imported {
+            file: file.to_owned(),
+            schema: plan.schema.clone(),
+            products: made.elements,
+            native: made.elements.saturating_sub(made.foreign),
+            foreign: made.foreign,
+            lost: 0,
+            matched: made.reused,
+            buildings: count(made.buildings),
+            storeys: count(made.storeys),
+            types: count(made.types),
+            classes: Vec::new(),
+            report: serde_json::to_value(&report)
+                .map_err(|e| Error::new(arc_command::error::codes::PATH_IO).with_source(e))?,
+        });
     }
     let original = (keep_source && bytes.len() <= MAX_KEPT_SOURCE).then_some(bytes);
     let applied = apply::apply(ctx, &plan, file, original, &mut report)?;

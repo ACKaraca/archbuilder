@@ -40,10 +40,13 @@ use archbuilder_model::types::{DOOR, FLOOR, LEVEL, ROOF, STAIR, WALL, WINDOW};
 
 pub mod annotation_tool;
 pub mod annotation_view;
+pub mod assist;
 pub mod ceiling_view;
 pub mod chrome;
 pub mod circ_types;
 pub mod clipboard;
+pub mod color_legend;
+pub mod component_picker;
 pub mod datum_tool;
 pub mod datum_view;
 pub mod direct;
@@ -60,19 +63,27 @@ pub mod extract_model_view;
 pub mod extract_roof;
 pub mod extract_roof_extrusion;
 pub mod extract_roof_parts;
+pub mod extract_run;
+pub mod extract_spaces;
 pub mod extract_stair;
+pub mod extract_structure;
+pub mod extract_topo;
 pub mod extract_view;
 pub mod extract_wall;
 pub mod family_editor;
 pub mod floor_sketch;
 pub mod floor_tool;
+pub mod graphics_panel;
 pub mod insert_tool;
 pub mod interaction;
+pub mod issue_panel;
 pub mod labels;
+pub mod material_panel;
 pub mod menu;
 pub mod modify_tool;
 pub mod opening_view;
 pub mod outliner;
+pub mod phase_panel;
 pub mod picker;
 pub mod plan_state;
 pub mod properties;
@@ -83,6 +94,7 @@ pub mod room_view;
 pub mod schedule_panel;
 pub mod section_view;
 pub mod selection;
+pub mod settings_panel;
 pub mod sheet_edit;
 pub mod sheet_panel;
 pub mod shortcuts;
@@ -91,6 +103,7 @@ pub mod stair_tool;
 pub mod stair_view;
 pub mod tool_type;
 pub mod type_panel;
+pub mod view_tint;
 pub mod viewport_panel;
 pub mod visibility;
 pub mod wall_tool;
@@ -108,10 +121,20 @@ pub const COMMAND_LINE: &str = "archbuilder.command_line";
 pub const SETTINGS: &str = "archbuilder.settings";
 /// The type editor.
 pub const TYPES: &str = "archbuilder.types";
+/// The visibility and graphics panel of the open view.
+pub const GRAPHICS: &str = "archbuilder.graphics";
 /// The warnings panel.
 pub const WARNINGS: &str = "archbuilder.warnings";
 /// The schedule panel.
 pub const SCHEDULES: &str = "archbuilder.schedules";
+/// The materials panel.
+pub const MATERIALS: &str = "archbuilder.materials";
+/// The identifier of the coordination issues panel.
+pub const ISSUES: &str = "archbuilder.issues";
+/// The identifier of the phases panel.
+pub const PHASES: &str = "archbuilder.phases";
+/// The assistance panel.
+pub const ASSIST: &str = "archbuilder.assist";
 /// The family editor panel.
 pub const FAMILY_EDITOR: &str = "archbuilder.family_editor";
 
@@ -178,6 +201,109 @@ fn import_ifc_dialog() -> PathDialog {
     }
 }
 
+/// The open dialog of the requirements check.
+fn ids_dialog() -> PathDialog {
+    let title = Message {
+        message_id: "ab-ids-open-title",
+    };
+    PathDialog {
+        mode: PathMode::Open,
+        title: title.message_id.into(),
+        filters: vec![PathFilter {
+            message_id: "ab-ids-filter".into(),
+            extensions: vec!["ids".into()],
+        }],
+        default_name: None,
+    }
+}
+
+/// The open dialog of the model comparison.
+fn compare_dialog() -> PathDialog {
+    let title = Message {
+        message_id: "ab-compare-open-title",
+    };
+    PathDialog {
+        mode: PathMode::Open,
+        title: title.message_id.into(),
+        filters: vec![PathFilter {
+            message_id: "ab-compare-filter".into(),
+            extensions: vec!["archb".into()],
+        }],
+        default_name: None,
+    }
+}
+
+/// The save dialog of the COBie export.
+fn cobie_dialog() -> PathDialog {
+    let title = Message {
+        message_id: "ab-cobie-save-title",
+    };
+    PathDialog {
+        mode: PathMode::Save,
+        title: title.message_id.into(),
+        filters: vec![PathFilter {
+            message_id: "ab-cobie-filter".into(),
+            extensions: vec!["xlsx".into()],
+        }],
+        default_name: Some("cobie.xlsx".into()),
+    }
+}
+
+/// The save dialog of the gbXML export.
+fn gbxml_dialog() -> PathDialog {
+    let title = Message {
+        message_id: "ab-gbxml-save-title",
+    };
+    PathDialog {
+        mode: PathMode::Save,
+        title: title.message_id.into(),
+        filters: vec![PathFilter {
+            message_id: "ab-gbxml-filter".into(),
+            extensions: vec!["xml".into()],
+        }],
+        default_name: Some("energy.xml".into()),
+    }
+}
+
+/// The dialogs of the BCF buttons.
+fn bcf_dialog(mode: PathMode) -> PathDialog {
+    let title = if mode == PathMode::Save {
+        Message {
+            message_id: "ab-bcf-save-title",
+        }
+    } else {
+        Message {
+            message_id: "ab-bcf-open-title",
+        }
+    };
+    PathDialog {
+        default_name: (mode == PathMode::Save).then(|| "{document}.bcf".into()),
+        mode,
+        title: title.message_id.into(),
+        filters: vec![PathFilter {
+            message_id: "ab-bcf-filter".into(),
+            extensions: vec!["bcf".into(), "bcfzip".into()],
+        }],
+    }
+}
+
+/// The open dialog of the link button.
+fn link_dialog() -> PathDialog {
+    PathDialog {
+        mode: PathMode::Open,
+        title: Message {
+            message_id: "ab-link-add-title",
+        }
+        .message_id
+        .into(),
+        filters: vec![PathFilter {
+            message_id: "ab-link-filter".into(),
+            extensions: vec!["archb".into(), "ifc".into()],
+        }],
+        default_name: None,
+    }
+}
+
 /// The save dialog of File > Export > IFC.
 fn export_ifc_dialog() -> PathDialog {
     PathDialog {
@@ -221,6 +347,13 @@ fn family_dialog() -> PathDialog {
         default_name: None,
     }
 }
+
+const SVG_TITLE: Message = Message {
+    message_id: "ab-svg-title",
+};
+const SVG_FILTER: Message = Message {
+    message_id: "ab-svg-filter",
+};
 
 const PUBLISH_PDF_TITLE: Message = Message {
     message_id: "ab-publish-pdf-title",
@@ -287,6 +420,13 @@ fn export_mesh_dialog() -> PathDialog {
     }
 }
 
+const XLSX_TITLE: Message = Message {
+    message_id: "ab-xlsx-title",
+};
+const XLSX_FILTER: Message = Message {
+    message_id: "ab-xlsx-filter",
+};
+
 /// The dialog of the shortcut file commands: a JSON file.
 fn shortcuts_dialog(mode: PathMode, title: &str) -> PathDialog {
     PathDialog {
@@ -322,7 +462,122 @@ fn register_settings(builder: &mut ProductBuilder) -> Result<()> {
         default: SettingValue::Int(10),
         scope: Scope::User,
         message_id: "ab-setting-snap-grid",
-    })
+    })?;
+    assist::register(builder)
+}
+
+/// The commands that take a file, each with the dialog that asks for it. A menu entry, a button or
+/// the bare command name opens the dialog; without one, or when it is cancelled, the history says
+/// how to type the path.
+#[must_use]
+pub fn path_dialogs() -> Vec<(&'static str, PathDialog)> {
+    let mut out = Vec::new();
+    let mut add = |command, dialog| out.push((command, dialog));
+    // File > Export > IFC asks for the file in a save dialog that starts with the document's name.
+    add(archbuilder_io::command::EXPORT_IFC, export_ifc_dialog());
+    add(archbuilder_io::import::IMPORT_IFC, import_ifc_dialog());
+    add(archbuilder_io::link::LINK_ADD, link_dialog());
+    add(archbuilder_io::issue::ISSUE_FROM_IDS, ids_dialog());
+    add(archbuilder_io::issue::ISSUE_FROM_COMPARE, compare_dialog());
+    add(archbuilder_io::cobie::EXPORT_COBIE, cobie_dialog());
+    add(archbuilder_io::gbxml::EXPORT_GBXML, gbxml_dialog());
+    add(
+        archbuilder_io::issue::EXPORT_BCF,
+        bcf_dialog(PathMode::Save),
+    );
+    add(
+        archbuilder_io::issue::IMPORT_BCF,
+        bcf_dialog(PathMode::Open),
+    );
+    add(archbuilder_io::command::EXPORT_MESH, export_mesh_dialog());
+    add(archbuilder_io::publish::PUBLISH_PDF, publish_pdf_dialog());
+    add(
+        archbuilder_io::publish::EXPORT_SVG,
+        PathDialog {
+            mode: PathMode::Save,
+            title: SVG_TITLE.message_id.into(),
+            filters: vec![PathFilter {
+                message_id: SVG_FILTER.message_id.into(),
+                extensions: vec!["svg".into()],
+            }],
+            default_name: Some("{document}.svg".into()),
+        },
+    );
+    add(
+        archbuilder_io::publish_dxf::PUBLISH_DXF,
+        publish_dxf_dialog(),
+    );
+    // The shortcut table goes to and comes from a small JSON file.
+    add(
+        archbuilder_io::command::EXPORT_SHORTCUTS,
+        shortcuts_dialog(PathMode::Save, SHORTCUTS_EXPORT_TITLE.message_id),
+    );
+    add(
+        archbuilder_io::command::IMPORT_SHORTCUTS,
+        shortcuts_dialog(PathMode::Open, SHORTCUTS_IMPORT_TITLE.message_id),
+    );
+    // The workbook of a schedule is saved where the person says.
+    add(
+        archbuilder_io::xlsx::SCHEDULE_EXPORT_XLSX,
+        PathDialog {
+            mode: PathMode::Save,
+            title: XLSX_TITLE.message_id.into(),
+            filters: vec![PathFilter {
+                message_id: XLSX_FILTER.message_id.into(),
+                extensions: vec!["xlsx".into()],
+            }],
+            default_name: Some("schedule.xlsx".into()),
+        },
+    );
+    // A template and the document standards come from are chosen in an open dialog.
+    add(
+        archbuilder_io::standards::NEW_FROM_TEMPLATE,
+        document_dialog(TEMPLATE_TITLE.message_id),
+    );
+    add(
+        archbuilder_io::standards::TRANSFER_STANDARDS,
+        document_dialog(TRANSFER_STANDARDS_TITLE.message_id),
+    );
+    // Architecture > Component and Manage > Load family ask for the file in an open dialog.
+    add(
+        archbuilder_commands::family_project::FAMILY_LOAD,
+        family_dialog(),
+    );
+    out
+}
+
+/// The first of the environment variables that is set, or `fallback`.
+#[must_use]
+pub fn env(names: &[&str], fallback: &str) -> String {
+    names
+        .iter()
+        .find_map(|name| std::env::var(name).ok().filter(|v| !v.is_empty()))
+        .unwrap_or_else(|| fallback.to_owned())
+}
+
+/// The per-user data directory: `ARCHBUILDER_DATA`, else the platform's application data
+/// directory with `archbuilder` appended.
+#[must_use]
+pub fn data_dir() -> std::path::PathBuf {
+    if let Ok(dir) = std::env::var("ARCHBUILDER_DATA")
+        && !dir.is_empty()
+    {
+        return std::path::PathBuf::from(dir);
+    }
+    let base = if cfg!(target_os = "windows") {
+        std::path::PathBuf::from(env(&["APPDATA"], "."))
+    } else if cfg!(target_os = "macos") {
+        std::path::PathBuf::from(env(&["HOME"], ".")).join("Library/Application Support")
+    } else {
+        std::env::var("XDG_DATA_HOME")
+            .ok()
+            .filter(|v| !v.is_empty())
+            .map_or_else(
+                || std::path::PathBuf::from(env(&["HOME"], ".")).join(".local/share"),
+                std::path::PathBuf::from,
+            )
+    };
+    base.join("archbuilder")
 }
 
 /// The product of the application: the type set and commands of `archbuilder-commands`, the shell
@@ -330,15 +585,33 @@ fn register_settings(builder: &mut ProductBuilder) -> Result<()> {
 ///
 /// # Errors
 /// The registries' errors; none occur for this set.
-#[allow(clippy::too_many_lines, reason = "one registration after another")]
 pub fn product(clock: Arc<dyn Clock>, owner: LockOwner) -> Result<Product> {
+    product_with(clock, owner, Notices::default())
+}
+
+/// Lines of the start-up that the first window shows in its history, such as a file named on the
+/// command line that could not be opened. The first document tab takes them.
+pub type Notices = Arc<std::sync::Mutex<Vec<String>>>;
+
+/// [`product`] whose first tab shows `notices`.
+///
+/// # Errors
+/// As [`product`].
+#[allow(clippy::too_many_lines, reason = "one registration after another")]
+pub fn product_with(clock: Arc<dyn Clock>, owner: LockOwner, notices: Notices) -> Result<Product> {
     let mut builder = ProductBuilder::new("archbuilder", env!("CARGO_PKG_VERSION"))
         .with_types(archbuilder_commands::types()?)
         .with_commands(archbuilder_commands::registry()?);
     arc_app::commands::register(builder.commands_mut())?;
     archbuilder_io::register(builder.commands_mut())?;
     let seed = Arc::new(AtomicU64::new(clock.now_unix_millis()));
-    builder.interaction(move || Box::new(interaction::WallInteraction::new(&seed)));
+    builder.interaction(move || {
+        let lines = notices
+            .lock()
+            .map(|mut n| std::mem::take(&mut *n))
+            .unwrap_or_default();
+        Box::new(interaction::WallInteraction::new(&seed).with_notices(lines))
+    });
     // A wall's solid derives from the elevation of its storey's level: a change of the level or
     // the storey extracts the storey's walls again.
     builder.extraction_dependents(|snapshot, changes| {
@@ -350,49 +623,25 @@ pub fn product(clock: Arc<dyn Clock>, owner: LockOwner) -> Result<Product> {
         out.extend(extract_ceiling::dependents(snapshot, changes));
         out.extend(extract_floor_edge::dependents(snapshot, changes));
         out.extend(extract_roof_parts::dependents(snapshot, changes));
+        out.extend(extract_run::dependents(snapshot, changes));
         out.extend(extract_roof_extrusion::dependents(snapshot, changes));
         out.extend(extract_datum::dependents(snapshot, changes));
         out.extend(extract_level::dependents(snapshot, changes));
         out.extend(extract_view::dependents(snapshot, changes));
+        out.extend(extract_spaces::dependents(snapshot, changes));
+        out.extend(extract_topo::dependents(snapshot, changes));
         out.extend(extract_component::dependents(snapshot, changes));
+        out.extend(extract_structure::dependents(snapshot, changes));
+        out.extend(material_panel::dependents(snapshot, changes));
         out.sort_unstable();
         out.dedup();
         out
     });
     shell::prefs::register_settings(&mut builder)?;
     register_settings(&mut builder)?;
-    // File > Export > IFC asks for the file in a save dialog that starts with the document's name.
-    builder.path_dialog(archbuilder_io::command::EXPORT_IFC, export_ifc_dialog());
-    builder.path_dialog(archbuilder_io::import::IMPORT_IFC, import_ifc_dialog());
-    builder.path_dialog(archbuilder_io::command::EXPORT_MESH, export_mesh_dialog());
-    builder.path_dialog(archbuilder_io::publish::PUBLISH_PDF, publish_pdf_dialog());
-    builder.path_dialog(
-        archbuilder_io::publish_dxf::PUBLISH_DXF,
-        publish_dxf_dialog(),
-    );
-    // The shortcut table goes to and comes from a small JSON file.
-    builder.path_dialog(
-        archbuilder_io::command::EXPORT_SHORTCUTS,
-        shortcuts_dialog(PathMode::Save, SHORTCUTS_EXPORT_TITLE.message_id),
-    );
-    builder.path_dialog(
-        archbuilder_io::command::IMPORT_SHORTCUTS,
-        shortcuts_dialog(PathMode::Open, SHORTCUTS_IMPORT_TITLE.message_id),
-    );
-    // A template and the document standards come from are chosen in an open dialog.
-    builder.path_dialog(
-        archbuilder_io::standards::NEW_FROM_TEMPLATE,
-        document_dialog(TEMPLATE_TITLE.message_id),
-    );
-    builder.path_dialog(
-        archbuilder_io::standards::TRANSFER_STANDARDS,
-        document_dialog(TRANSFER_STANDARDS_TITLE.message_id),
-    );
-    // Architecture > Component and Manage > Load family ask for the file in an open dialog.
-    builder.path_dialog(
-        archbuilder_commands::family_project::FAMILY_LOAD,
-        family_dialog(),
-    );
+    for (command, dialog) in path_dialogs() {
+        builder.path_dialog(command, dialog);
+    }
     builder.package_extension("archb");
     // A new document is created with its project in one step: the starting content is no undo
     // step, and the document saves like any other.
@@ -444,11 +693,25 @@ pub fn product(clock: Arc<dyn Clock>, owner: LockOwner) -> Result<Product> {
             || shell::panel(family_editor::FamilyEditorPanel::default()),
         ),
         entry(
+            ASSIST,
+            Message {
+                message_id: "ab-panel-assist",
+            },
+            || shell::panel(assist::AssistPanel::default()),
+        ),
+        entry(
             SETTINGS,
             Message {
                 message_id: "ab-panel-settings",
             },
-            || shell::panel(shell::SettingsPanel::default()),
+            || shell::panel(settings_panel::SettingsPanel::default()),
+        ),
+        entry(
+            GRAPHICS,
+            Message {
+                message_id: "ab-panel-graphics",
+            },
+            || shell::panel(graphics_panel::GraphicsPanel::default()),
         ),
         entry(
             WARNINGS,
@@ -458,11 +721,32 @@ pub fn product(clock: Arc<dyn Clock>, owner: LockOwner) -> Result<Product> {
             || shell::panel(warnings_panel::WarningsPanel::default()),
         ),
         entry(
+            MATERIALS,
+            Message {
+                message_id: "ab-panel-materials",
+            },
+            || shell::panel(material_panel::MaterialPanel::default()),
+        ),
+        entry(
             SCHEDULES,
             Message {
                 message_id: "ab-panel-schedules",
             },
             || shell::panel(schedule_panel::SchedulePanel::default()),
+        ),
+        entry(
+            ISSUES,
+            Message {
+                message_id: "ab-panel-issues",
+            },
+            || shell::panel(issue_panel::IssuePanel::default()),
+        ),
+        entry(
+            PHASES,
+            Message {
+                message_id: "ab-panel-phases",
+            },
+            || shell::panel(phase_panel::PhasePanel::default()),
         ),
         entry(
             COMMAND_LINE,
@@ -479,7 +763,7 @@ pub fn product(clock: Arc<dyn Clock>, owner: LockOwner) -> Result<Product> {
         id: "archbuilder.level".into(),
         types: vec![LEVEL.to_owned()],
         factory: Arc::new(|| -> extract::Extractor {
-            shell::extractor(|snapshot, object, cancel| {
+            view_tint::extractor(|snapshot, object, cancel| {
                 extract_level::extract_level(snapshot, object, cancel)
             })
         }),
@@ -488,7 +772,7 @@ pub fn product(clock: Arc<dyn Clock>, owner: LockOwner) -> Result<Product> {
         id: "archbuilder.wall".into(),
         types: vec![WALL.to_owned()],
         factory: Arc::new(|| -> extract::Extractor {
-            shell::extractor(|snapshot, object, cancel| {
+            view_tint::extractor(|snapshot, object, cancel| {
                 extract_wall::extract_wall(snapshot, object, cancel)
             })
         }),
@@ -497,7 +781,7 @@ pub fn product(clock: Arc<dyn Clock>, owner: LockOwner) -> Result<Product> {
         id: "archbuilder.floor".into(),
         types: vec![FLOOR.to_owned()],
         factory: Arc::new(|| -> extract::Extractor {
-            shell::extractor(|snapshot, object, cancel| {
+            view_tint::extractor(|snapshot, object, cancel| {
                 extract_floor::extract_floor(snapshot, object, cancel)
             })
         }),
@@ -506,7 +790,7 @@ pub fn product(clock: Arc<dyn Clock>, owner: LockOwner) -> Result<Product> {
         id: "archbuilder.stair".into(),
         types: vec![STAIR.to_owned()],
         factory: Arc::new(|| -> extract::Extractor {
-            shell::extractor(|snapshot, object, cancel| {
+            view_tint::extractor(|snapshot, object, cancel| {
                 extract_stair::extract_stair(snapshot, object, cancel)
             })
         }),
@@ -515,7 +799,7 @@ pub fn product(clock: Arc<dyn Clock>, owner: LockOwner) -> Result<Product> {
         id: "archbuilder.ramp".into(),
         types: vec![archbuilder_model::types::RAMP.to_owned()],
         factory: Arc::new(|| -> extract::Extractor {
-            shell::extractor(|snapshot, object, cancel| {
+            view_tint::extractor(|snapshot, object, cancel| {
                 extract_circulation::extract_ramp(snapshot, object, cancel)
             })
         }),
@@ -524,7 +808,7 @@ pub fn product(clock: Arc<dyn Clock>, owner: LockOwner) -> Result<Product> {
         id: "archbuilder.railing".into(),
         types: vec![archbuilder_model::types::RAILING.to_owned()],
         factory: Arc::new(|| -> extract::Extractor {
-            shell::extractor(|snapshot, object, cancel| {
+            view_tint::extractor(|snapshot, object, cancel| {
                 extract_circulation::extract_railing(snapshot, object, cancel)
             })
         }),
@@ -533,7 +817,7 @@ pub fn product(clock: Arc<dyn Clock>, owner: LockOwner) -> Result<Product> {
         id: "archbuilder.roof".into(),
         types: vec![ROOF.to_owned()],
         factory: Arc::new(|| -> extract::Extractor {
-            shell::extractor(|snapshot, object, cancel| {
+            view_tint::extractor(|snapshot, object, cancel| {
                 extract_roof::extract_roof(snapshot, object, cancel)
             })
         }),
@@ -542,7 +826,7 @@ pub fn product(clock: Arc<dyn Clock>, owner: LockOwner) -> Result<Product> {
         id: "archbuilder.ceiling".into(),
         types: vec![archbuilder_model::types::CEILING.to_owned()],
         factory: Arc::new(|| -> extract::Extractor {
-            shell::extractor(|snapshot, object, cancel| {
+            view_tint::extractor(|snapshot, object, cancel| {
                 extract_ceiling::extract_ceiling(snapshot, object, cancel)
             })
         }),
@@ -551,7 +835,7 @@ pub fn product(clock: Arc<dyn Clock>, owner: LockOwner) -> Result<Product> {
         id: "archbuilder.roof_extrusion".into(),
         types: vec![archbuilder_model::types::ROOF_EXTRUSION.to_owned()],
         factory: Arc::new(|| -> extract::Extractor {
-            shell::extractor(|snapshot, object, cancel| {
+            view_tint::extractor(|snapshot, object, cancel| {
                 extract_roof_extrusion::extract_roof_extrusion(snapshot, object, cancel)
             })
         }),
@@ -560,7 +844,7 @@ pub fn product(clock: Arc<dyn Clock>, owner: LockOwner) -> Result<Product> {
         id: "archbuilder.floor_edge".into(),
         types: vec![archbuilder_model::types::FLOOR_EDGE.to_owned()],
         factory: Arc::new(|| -> extract::Extractor {
-            shell::extractor(|snapshot, object, cancel| {
+            view_tint::extractor(|snapshot, object, cancel| {
                 extract_floor_edge::extract_floor_edge(snapshot, object, cancel)
             })
         }),
@@ -569,7 +853,7 @@ pub fn product(clock: Arc<dyn Clock>, owner: LockOwner) -> Result<Product> {
         id: "archbuilder.roof_edge".into(),
         types: vec![archbuilder_model::types::ROOF_EDGE.to_owned()],
         factory: Arc::new(|| -> extract::Extractor {
-            shell::extractor(|snapshot, object, cancel| {
+            view_tint::extractor(|snapshot, object, cancel| {
                 extract_roof_parts::extract_roof_edge(snapshot, object, cancel)
             })
         }),
@@ -578,8 +862,17 @@ pub fn product(clock: Arc<dyn Clock>, owner: LockOwner) -> Result<Product> {
         id: "archbuilder.dormer".into(),
         types: vec![archbuilder_model::types::DORMER.to_owned()],
         factory: Arc::new(|| -> extract::Extractor {
-            shell::extractor(|snapshot, object, cancel| {
+            view_tint::extractor(|snapshot, object, cancel| {
                 extract_roof_parts::extract_dormer(snapshot, object, cancel)
+            })
+        }),
+    })?;
+    builder.extractor(Extractor {
+        id: "archbuilder.run".into(),
+        types: vec![archbuilder_model::types::RUN.to_owned()],
+        factory: Arc::new(|| -> extract::Extractor {
+            shell::extractor(|snapshot, object, cancel| {
+                extract_run::extract_run(snapshot, object, cancel)
             })
         }),
     })?;
@@ -587,8 +880,76 @@ pub fn product(clock: Arc<dyn Clock>, owner: LockOwner) -> Result<Product> {
         id: "archbuilder.elevator".into(),
         types: vec![archbuilder_model::types::ELEVATOR.to_owned()],
         factory: Arc::new(|| -> extract::Extractor {
-            shell::extractor(|snapshot, object, cancel| {
+            view_tint::extractor(|snapshot, object, cancel| {
                 extract_roof_parts::extract_elevator(snapshot, object, cancel)
+            })
+        }),
+    })?;
+    builder.extractor(Extractor {
+        id: "archbuilder.structure".into(),
+        types: archbuilder_model::structural::KINDS
+            .map(str::to_owned)
+            .to_vec(),
+        factory: Arc::new(|| -> extract::Extractor {
+            shell::extractor(|snapshot, object, cancel| {
+                extract_structure::extract_structure(snapshot, object, cancel)
+            })
+        }),
+    })?;
+    builder.extractor(Extractor {
+        id: "archbuilder.separation".into(),
+        types: vec![archbuilder_model::types::SEPARATION.to_owned()],
+        factory: Arc::new(|| -> extract::Extractor {
+            shell::extractor(|snapshot, object, cancel| {
+                extract_spaces::extract_separation(snapshot, object, cancel)
+            })
+        }),
+    })?;
+    builder.extractor(Extractor {
+        id: "archbuilder.area".into(),
+        types: vec![archbuilder_model::types::AREA.to_owned()],
+        factory: Arc::new(|| -> extract::Extractor {
+            shell::extractor(|snapshot, object, cancel| {
+                extract_spaces::extract_area(snapshot, object, cancel)
+            })
+        }),
+    })?;
+    builder.extractor(Extractor {
+        id: "archbuilder.mass".into(),
+        types: vec![archbuilder_model::types::MASS.to_owned()],
+        factory: Arc::new(|| -> extract::Extractor {
+            shell::extractor(|snapshot, object, cancel| {
+                extract_spaces::extract_mass(snapshot, object, cancel)
+            })
+        }),
+    })?;
+    builder.extractor(Extractor {
+        id: "archbuilder.terrain".into(),
+        types: vec![archbuilder_model::types::TERRAIN.to_owned()],
+        factory: Arc::new(|| -> extract::Extractor {
+            shell::extractor(|snapshot, object, cancel| {
+                extract_topo::extract_terrain(snapshot, object, cancel)
+            })
+        }),
+    })?;
+    builder.extractor(Extractor {
+        id: "archbuilder.site_line".into(),
+        types: vec![
+            archbuilder_model::types::PAD.to_owned(),
+            archbuilder_model::types::PROPERTY_LINE.to_owned(),
+        ],
+        factory: Arc::new(|| -> extract::Extractor {
+            shell::extractor(|snapshot, object, cancel| {
+                extract_topo::extract_line(snapshot, object, cancel)
+            })
+        }),
+    })?;
+    builder.extractor(Extractor {
+        id: "archbuilder.link".into(),
+        types: vec![archbuilder_model::types::LINK.to_owned()],
+        factory: Arc::new(|| -> extract::Extractor {
+            shell::extractor(|snapshot, object, cancel| {
+                extract_topo::extract_link(snapshot, object, cancel)
             })
         }),
     })?;
@@ -596,7 +957,7 @@ pub fn product(clock: Arc<dyn Clock>, owner: LockOwner) -> Result<Product> {
         id: "archbuilder.shaft".into(),
         types: vec![archbuilder_model::types::SHAFT.to_owned()],
         factory: Arc::new(|| -> extract::Extractor {
-            shell::extractor(|snapshot, object, cancel| {
+            view_tint::extractor(|snapshot, object, cancel| {
                 extract_ceiling::extract_shaft(snapshot, object, cancel)
             })
         }),
@@ -605,7 +966,7 @@ pub fn product(clock: Arc<dyn Clock>, owner: LockOwner) -> Result<Product> {
         id: "archbuilder.grid".into(),
         types: vec![archbuilder_model::types::GRID.to_owned()],
         factory: Arc::new(|| -> extract::Extractor {
-            shell::extractor(|snapshot, object, cancel| {
+            view_tint::extractor(|snapshot, object, cancel| {
                 extract_datum::extract_grid(snapshot, object, cancel)
             })
         }),
@@ -614,7 +975,7 @@ pub fn product(clock: Arc<dyn Clock>, owner: LockOwner) -> Result<Product> {
         id: "archbuilder.reference_plane".into(),
         types: vec![archbuilder_model::types::REFERENCE_PLANE.to_owned()],
         factory: Arc::new(|| -> extract::Extractor {
-            shell::extractor(|snapshot, object, cancel| {
+            view_tint::extractor(|snapshot, object, cancel| {
                 extract_datum::extract_reference_plane(snapshot, object, cancel)
             })
         }),
@@ -623,7 +984,7 @@ pub fn product(clock: Arc<dyn Clock>, owner: LockOwner) -> Result<Product> {
         id: "archbuilder.work_plane".into(),
         types: vec![archbuilder_model::types::WORK_PLANE.to_owned()],
         factory: Arc::new(|| -> extract::Extractor {
-            shell::extractor(|snapshot, object, cancel| {
+            view_tint::extractor(|snapshot, object, cancel| {
                 extract_datum::extract_work_plane(snapshot, object, cancel)
             })
         }),
@@ -636,7 +997,7 @@ pub fn product(clock: Arc<dyn Clock>, owner: LockOwner) -> Result<Product> {
             archbuilder_model::types::WALL_OPENING.to_owned(),
         ],
         factory: Arc::new(|| -> extract::Extractor {
-            shell::extractor(|snapshot, object, cancel| {
+            view_tint::extractor(|snapshot, object, cancel| {
                 extract_insert::extract_insert(snapshot, object, cancel)
             })
         }),
@@ -645,7 +1006,7 @@ pub fn product(clock: Arc<dyn Clock>, owner: LockOwner) -> Result<Product> {
         id: "archbuilder.foreign_element".into(),
         types: vec![archbuilder_model::types::FOREIGN_ELEMENT.to_owned()],
         factory: Arc::new(|| -> extract::Extractor {
-            shell::extractor(|snapshot, object, cancel| {
+            view_tint::extractor(|snapshot, object, cancel| {
                 extract_foreign::extract_foreign(snapshot, object, cancel)
             })
         }),
@@ -654,7 +1015,7 @@ pub fn product(clock: Arc<dyn Clock>, owner: LockOwner) -> Result<Product> {
         id: "archbuilder.component".into(),
         types: vec![archbuilder_model::types::COMPONENT.to_owned()],
         factory: Arc::new(|| -> extract::Extractor {
-            shell::extractor(|snapshot, object, cancel| {
+            view_tint::extractor(|snapshot, object, cancel| {
                 extract_component::extract_component(snapshot, object, cancel)
             })
         }),
@@ -667,7 +1028,7 @@ pub fn product(clock: Arc<dyn Clock>, owner: LockOwner) -> Result<Product> {
             archbuilder_model::types::STOREY.to_owned(),
         ],
         factory: Arc::new(|| -> extract::Extractor {
-            shell::extractor(|snapshot, object, cancel| {
+            view_tint::extractor(|snapshot, object, cancel| {
                 extract_view::extract_view(snapshot, object, cancel)
             })
         }),
@@ -676,7 +1037,7 @@ pub fn product(clock: Arc<dyn Clock>, owner: LockOwner) -> Result<Product> {
         id: "archbuilder.model_view".into(),
         types: vec![archbuilder_model::types::MODEL_VIEW.to_owned()],
         factory: Arc::new(|| -> extract::Extractor {
-            shell::extractor(|snapshot, object, cancel| {
+            view_tint::extractor(|snapshot, object, cancel| {
                 extract_model_view::extract(snapshot, object, cancel)
             })
         }),
@@ -693,6 +1054,7 @@ fn tabs(panels: &[&str]) -> Dock {
 
 /// The menu bar: the shell's File and Edit menus, with an Export submenu in File, and the Structure
 /// menu with the storey commands.
+#[allow(clippy::too_many_lines, reason = "one entry per menu item")]
 fn menu() -> Result<Menu> {
     let mut items = shell::default_menu()?.items().to_vec();
     // After Save As: File > Export > IFC.
@@ -719,6 +1081,7 @@ fn menu() -> Result<Menu> {
                 items: [
                     archbuilder_io::command::EXPORT_IFC,
                     archbuilder_io::command::EXPORT_MESH,
+                    archbuilder_io::publish::PUBLISH_PDF,
                     archbuilder_io::publish_dxf::PUBLISH_DXF,
                     archbuilder_io::command::EXPORT_SHORTCUTS,
                 ]
@@ -799,8 +1162,9 @@ fn menu() -> Result<Menu> {
 }
 
 /// The shell configuration: the project browser above the property grid on the left, the viewport
-/// in the middle, the command line below; the menu bar and the command tabs; key bindings for the file
-/// commands and Delete for the storey; the level labels and the starting view. `seed` seeds the invocations (see [`ShellConfig::seed`]).
+/// in the middle, the assistant on the right, the command line below; the menu bar and the command
+/// tabs; key bindings for the file commands and Delete for the storey; the level labels and the
+/// starting view. `seed` seeds the invocations (see [`ShellConfig::seed`]).
 ///
 /// # Errors
 /// None for this layout and menu; their validation errors otherwise.
@@ -812,19 +1176,34 @@ pub fn config(seed: u64) -> Result<ShellConfig> {
         axis: Axis::Vertical,
         fraction: 0.64,
         first: Box::new(tabs(&[OUTLINER])),
-        second: Box::new(tabs(&[PROPERTIES, TYPES, SETTINGS])),
+        second: Box::new(tabs(&[PROPERTIES, TYPES, MATERIALS])),
     };
+    // The assistant stands beside the view: a conversation with previews is read, not glanced at.
     let top = Dock::Split {
         axis: Axis::Horizontal,
         fraction: 0.22,
         first: Box::new(left),
-        second: Box::new(tabs(&[VIEWPORT])),
+        second: Box::new(Dock::Split {
+            axis: Axis::Horizontal,
+            fraction: 0.69,
+            first: Box::new(tabs(&[VIEWPORT])),
+            second: Box::new(tabs(&[ASSIST])),
+        }),
     };
     let root = Dock::Split {
         axis: Axis::Vertical,
         fraction: 0.76,
         first: Box::new(top),
-        second: Box::new(tabs(&[COMMAND_LINE, WARNINGS, SCHEDULES])),
+        second: Box::new(tabs(&[
+            COMMAND_LINE,
+            WARNINGS,
+            SCHEDULES,
+            PHASES,
+            ISSUES,
+            GRAPHICS,
+            // Here and not on the left, whose strip is too narrow for a fourth tab.
+            SETTINGS,
+        ])),
     };
     let binding = |keys: &str, command: &str| Binding {
         keys: keys.into(),
@@ -858,6 +1237,19 @@ pub fn config(seed: u64) -> Result<ShellConfig> {
             if let Some(out) = section_overlays(app, tab, language) {
                 return out;
             }
+            // A drafting view shows its own items and nothing of the model.
+            if let Ok(t) = app.tab(tab) {
+                let snapshot = t.document().snapshot();
+                if let Some(view) = plan_state::current_in(tab, &snapshot)
+                    .filter(|v| archbuilder_model::crop::is_drafting(&snapshot, *v))
+                {
+                    return annotation_view::overlays(
+                        &snapshot,
+                        view,
+                        archbuilder_model::units::decimal_separator(language),
+                    );
+                }
+            }
             let planned = app
                 .tab(tab)
                 .is_ok_and(|t| plan_state::current_in(tab, &t.document().snapshot()).is_some());
@@ -868,7 +1260,13 @@ pub fn config(seed: u64) -> Result<ShellConfig> {
             };
             if let Ok(t) = app.tab(tab) {
                 let snapshot = t.document().snapshot();
-                out.extend(room_view::shared().overlays_with(&snapshot, language, !planned));
+                let extras = plan_state::extras_shown(tab, &snapshot);
+                let marks = match (planned, extras.rooms) {
+                    (true, _) => room_view::Marks::Fills,
+                    (false, true) => room_view::Marks::All,
+                    (false, false) => room_view::Marks::Selected,
+                };
+                out.extend(room_view::shared().overlays_with(&snapshot, language, marks));
                 if planned {
                     // The roofs are in the drawing (overhead when above the cut): no tint here.
                     out.extend(stair_view::labels(&snapshot, language));
@@ -881,7 +1279,9 @@ pub fn config(seed: u64) -> Result<ShellConfig> {
                     out.extend(stair_view::overlays(&snapshot, language));
                     out.extend(roof_view::overlays(&snapshot, language));
                     out.extend(ceiling_view::overlays(&snapshot, language));
-                    out.extend(opening_view::overlays(&snapshot));
+                    if room_view::shared().view().is_some() {
+                        out.extend(opening_view::overlays(&snapshot));
+                    }
                 }
                 let level = planned
                     .then(|| room_view::shared().active())
@@ -893,10 +1293,15 @@ pub fn config(seed: u64) -> Result<ShellConfig> {
                     .and_then(|o| archbuilder_model::view::PlanView::from_values(&o.values))
                     .map(|v| v.datum_views)
                     .unwrap_or_default();
-                out.extend(datum_view::overlays(&snapshot, level, &overrides, &|id| {
-                    room_view::shared().is_hidden(id)
-                }));
-                out.extend(pin_marks(&snapshot));
+                if planned || extras.grids {
+                    out.extend(datum_view::overlays(&snapshot, level, &overrides, &|id| {
+                        room_view::shared().is_hidden(id)
+                    }));
+                }
+                // The marks lie flat at the storey: seen from the side they float before the walls.
+                if planned || room_view::shared().view().is_some() {
+                    out.extend(pin_marks(&snapshot));
+                }
                 if planned && let Some(view) = plan_state::current_in(tab, &snapshot) {
                     out.extend(annotation_view::room_labels(
                         &snapshot,
@@ -904,6 +1309,7 @@ pub fn config(seed: u64) -> Result<ShellConfig> {
                         language,
                         &|id| room_view::shared().is_hidden(id),
                     ));
+                    out.extend(annotation_view::service_labels(&snapshot, view));
                     out.extend(annotation_view::overlays(
                         &snapshot,
                         view,
@@ -938,9 +1344,13 @@ fn section_overlays(
     let id = plan_state::model_in(tab, &snapshot)?;
     let object = archbuilder_model::spatial::get(&snapshot, id)?;
     let settings = archbuilder_model::model_view::settings(&snapshot, id)?;
-    settings
-        .is_drawing()
-        .then(|| section_view::overlays(&snapshot, &object, &settings, language))
+    let side = annotation_view::Side::of(&snapshot, id)?;
+    let mut out = section_view::overlays(&snapshot, &object, &settings, language);
+    let separator = archbuilder_model::units::decimal_separator(language);
+    out.extend(side.overlays(&archbuilder_model::annotation::drawing(
+        &snapshot, id, separator,
+    )));
+    Some(out)
 }
 
 /// A small pin drawn at the middle of every pinned element, so pinned elements stand out in plan:
@@ -1017,6 +1427,12 @@ pub fn os_locales() -> Vec<String> {
         .collect()
 }
 
+/// The prompt of a required parameter, which the application's catalogs word per parameter in
+/// place of the shell's "enter the value of" text.
+const PROMPT_PARAM: Message = Message {
+    message_id: "cmd-prompt-param",
+};
+
 /// The message catalogs the application formats with, for the requested languages: the shell's
 /// ([`arc_app::locale::shell_catalogs`]) with the English and Turkish messages of the application
 /// and its crates appended.
@@ -1024,9 +1440,11 @@ pub fn os_locales() -> Vec<String> {
 /// # Errors
 /// `app.locale.catalog_invalid` when a catalog does not parse.
 pub fn localizer(requested: &[String]) -> Result<arc_app::locale::Localizer> {
+    debug_assert!(!PROMPT_PARAM.message_id.is_empty());
     let mut catalogs = arc_app::locale::shell_catalogs()?;
     let english = [
         include_str!("../../../locales/en-US/archbuilder.ftl"),
+        include_str!("../../../locales/en-US/archbuilder-assist.ftl"),
         include_str!("../../../locales/en-US/archbuilder-commands.ftl"),
         include_str!("../../../locales/en-US/archbuilder-io.ftl"),
         include_str!("../../../locales/en-US/archbuilder-model.ftl"),
@@ -1035,6 +1453,7 @@ pub fn localizer(requested: &[String]) -> Result<arc_app::locale::Localizer> {
     catalogs.append("en-US", &english)?;
     let turkish = [
         include_str!("../../../locales/tr-TR/archbuilder.ftl"),
+        include_str!("../../../locales/tr-TR/archbuilder-assist.ftl"),
         include_str!("../../../locales/tr-TR/archbuilder-commands.ftl"),
         include_str!("../../../locales/tr-TR/archbuilder-io.ftl"),
         include_str!("../../../locales/tr-TR/archbuilder-model.ftl"),
@@ -1074,6 +1493,32 @@ pub fn startup_language(
 pub fn title(localizer: &arc_app::locale::Localizer) -> String {
     localizer.format(TITLE.message_id, &[]).text
 }
+
+/// The line that says that `file`, named on the command line, could not be opened.
+#[must_use]
+pub fn not_opened(
+    file: &std::path::Path,
+    error: &Error,
+    localizer: &arc_app::locale::Localizer,
+) -> String {
+    let message = if file.exists() { NOT_OPENED } else { MISSING };
+    localizer
+        .format(
+            message.message_id,
+            &[
+                ("name", file.display().to_string().into()),
+                ("reason", localizer.format_error(error).text.into()),
+            ],
+        )
+        .text
+}
+
+const MISSING: Message = Message {
+    message_id: "ab-start-missing",
+};
+const NOT_OPENED: Message = Message {
+    message_id: "ab-start-not-opened",
+};
 
 /// The error of a start-up step, for the report on standard error.
 #[must_use]

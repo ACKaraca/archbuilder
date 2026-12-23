@@ -437,6 +437,7 @@ fn a_batch_that_mixes_annotations_and_model_elements_is_rejected() {
 }
 
 #[test]
+#[allow(clippy::too_many_lines, reason = "one story from text to tag")]
 fn text_notes_wrap_and_lead_to_an_element_and_tags_read_the_live_mark() {
     let p = plan();
     let note = p
@@ -498,15 +499,41 @@ fn text_notes_wrap_and_lead_to_an_element_and_tags_read_the_live_mark() {
         "{:?}",
         drawing.texts
     );
-    // A wall cannot be tagged.
+    // A tag that shows only the mark.
+    p.env
+        .run(
+            "archbuilder.annotation.tag",
+            json!({"view": p.view, "element": p.door, "mark_only": true}),
+        )
+        .unwrap();
+    let drawing = model::drawing(&p.env.snapshot(), p.view, '.');
+    assert_eq!(drawing.texts.iter().filter(|t| t.text == "D-07").count(), 1);
+    p.undo();
+    // A wall takes a tag too, from a template; a view is not an element.
     assert!(
         p.env
             .run(
                 "archbuilder.annotation.tag",
-                json!({"view": p.view, "element": p.wall})
+                json!({"view": p.view, "element": p.view})
             )
             .is_err()
     );
+    p.env
+        .run(
+            "archbuilder.annotation.tag",
+            json!({"view": p.view, "element": p.wall, "template": "{material} {height}"}),
+        )
+        .unwrap();
+    let drawing = model::drawing(&p.env.snapshot(), p.view, ',');
+    assert!(
+        drawing
+            .texts
+            .iter()
+            .any(|t| t.text == "Generic 3" && !t.orphaned),
+        "{:?}",
+        drawing.texts.iter().map(|t| &t.text).collect::<Vec<_>>()
+    );
+    p.undo();
     let kinds: Vec<Kind> = p.entries().iter().map(|e| e.annotation.kind).collect();
     assert_eq!(kinds.iter().filter(|k| **k == Kind::Tag).count(), 2);
     assert_eq!(kinds.iter().filter(|k| **k == Kind::Text).count(), 1);
@@ -712,4 +739,175 @@ fn a_duplicated_plan_view_has_its_own_copies_of_the_annotations() {
     p.undo();
     p.undo();
     assert!(spatial::get(&p.env.snapshot(), copy).is_none());
+}
+
+#[test]
+fn angle_radius_diameter_and_arc_length_are_measured_from_their_anchors() {
+    let env = Env::new();
+    env.run(
+        "archbuilder.wall.create",
+        json!({"start": [0.0, 0.0], "end": [6.0, 0.0]}),
+    )
+    .unwrap();
+    let view = spatial::objects(&env.snapshot(), PLAN_VIEW)[0].id;
+    let at = |p: [f64; 2]| json!({"role": "free", "at": p});
+    let (o, x, y) = (at([0.0, 0.0]), at([2.0, 0.0]), at([0.0, 2.0]));
+    for (style, anchors, expected) in [
+        ("angular", vec![&o, &x, &y], std::f64::consts::FRAC_PI_2),
+        ("radial", vec![&o, &x], 2.0),
+        ("diameter", vec![&o, &x], 4.0),
+        ("arc_length", vec![&o, &x, &y], std::f64::consts::PI),
+    ] {
+        let made = env
+            .run(
+                "archbuilder.annotation.dimension",
+                json!({"view": view.to_string(), "anchors": anchors, "style": style}),
+            )
+            .unwrap();
+        let dimension = id(&made.value, "annotation");
+        let snapshot = env.snapshot();
+        let entry = model::of_view(&snapshot, view)
+            .into_iter()
+            .find(|e| e.id == dimension)
+            .unwrap();
+        let values = model::measured(&snapshot, &entry.annotation);
+        assert!((values[0] - expected).abs() < 1.0e-9, "{style}: {values:?}");
+        let drawing = model::drawing(&snapshot, view, ',');
+        assert!(
+            drawing.texts.iter().any(|t| t.annotation == dimension),
+            "{style}"
+        );
+    }
+    // A radius takes exactly a center and a point.
+    assert!(
+        env.run(
+            "archbuilder.annotation.dimension",
+            json!({"view": view.to_string(), "anchors": [o, x, y], "style": "radial"}),
+        )
+        .is_err()
+    );
+}
+
+#[test]
+fn words_are_replaced_in_the_text_notes_in_any_letter_case() {
+    let p = plan();
+    p.env
+        .run(
+            "archbuilder.annotation.text",
+            json!({"view": p.view, "at": [1.0, 3.0], "text": "Verify SILL height, sill on site"}),
+        )
+        .unwrap();
+    let done = p
+        .env
+        .run(
+            "archbuilder.annotation.replace_text",
+            json!({"find": "sill", "replace": "head"}),
+        )
+        .unwrap();
+    assert_eq!(done.value["notes"], 1);
+    assert_eq!(done.value["places"], 2);
+    let drawing = model::drawing(&p.env.snapshot(), p.view, '.');
+    assert!(
+        drawing
+            .texts
+            .iter()
+            .any(|t| t.text.replace('\n', " ") == "Verify head height, head on site")
+    );
+    p.undo();
+    let drawing = model::drawing(&p.env.snapshot(), p.view, '.');
+    assert!(drawing.texts.iter().any(|t| t.text.contains("SILL")));
+}
+
+#[test]
+fn a_spot_elevation_in_a_plan_reads_the_floor_under_it_or_else_the_storey() {
+    let env = Env::new();
+    let c = [[0.0, 0.0], [0.0, 4.0], [6.0, 4.0], [6.0, 0.0]];
+    for k in 0..4 {
+        env.run(
+            "archbuilder.wall.create",
+            json!({"start": c[k], "end": c[(k + 1) % 4]}),
+        )
+        .unwrap();
+    }
+    let view = spatial::objects(&env.snapshot(), PLAN_VIEW)[0].id;
+    env.run("archbuilder.floor.create", json!({"picks": [[3.0, 2.0]]}))
+        .unwrap();
+    for at in [[3.0, 2.0], [20.0, 20.0]] {
+        env.run(
+            "archbuilder.annotation.spot_elevation",
+            json!({"view": view.to_string(), "point": {"role": "free", "at": at}}),
+        )
+        .unwrap();
+    }
+    let drawing = model::drawing(&env.snapshot(), view, ',');
+    let texts: Vec<&str> = drawing.texts.iter().map(|t| t.text.as_str()).collect();
+    assert_eq!(texts.len(), 2, "{texts:?}");
+    assert!(texts.iter().all(|t| t.starts_with('\u{b1}')), "{texts:?}");
+}
+
+#[test]
+fn walls_take_angle_radius_diameter_and_arc_length_dimensions() {
+    let env = Env::new();
+    let wall = |params: serde_json::Value, command: &str| {
+        id(&env.run(command, params).unwrap().value, "wall")
+    };
+    let along_x = wall(
+        json!({"start": [0.0, 0.0], "end": [4.0, 0.0]}),
+        "archbuilder.wall.create",
+    );
+    let along_y = wall(
+        json!({"start": [0.0, 0.0], "end": [0.0, 3.0]}),
+        "archbuilder.wall.create",
+    );
+    // Half a circle of radius 2 about (12, 0).
+    let arc = wall(
+        json!({"start": [14.0, 0.0], "end": [10.0, 0.0], "through": [12.0, 2.0]}),
+        "archbuilder.wall.create_arc",
+    );
+    let view = spatial::objects(&env.snapshot(), PLAN_VIEW)[0].id;
+    for (command, params, expected) in [
+        (
+            "angle_dimension",
+            json!({"walls": [along_x.to_string(), along_y.to_string()], "at": [1.0, 1.0]}),
+            std::f64::consts::FRAC_PI_2,
+        ),
+        (
+            "radius_dimension",
+            json!({"wall": arc.to_string(), "at": [12.0, 3.0]}),
+            2.0,
+        ),
+        (
+            "diameter_dimension",
+            json!({"wall": arc.to_string(), "at": [13.0, 2.0]}),
+            4.0,
+        ),
+        (
+            "arc_length_dimension",
+            json!({"wall": arc.to_string(), "at": [12.0, 3.0]}),
+            2.0 * std::f64::consts::PI,
+        ),
+    ] {
+        let made = env
+            .run(&format!("archbuilder.annotation.{command}"), params)
+            .unwrap();
+        let dimension = id(&made.value, "annotation");
+        let snapshot = env.snapshot();
+        let entry = model::of_view(&snapshot, view)
+            .into_iter()
+            .find(|e| e.id == dimension)
+            .unwrap();
+        let values = model::measured(&snapshot, &entry.annotation);
+        assert!(
+            (values[0] - expected).abs() < 1.0e-6,
+            "{command}: {values:?}"
+        );
+    }
+    // A straight wall has no radius.
+    assert!(
+        env.run(
+            "archbuilder.annotation.radius_dimension",
+            json!({"wall": along_x.to_string(), "at": [1.0, 1.0]}),
+        )
+        .is_err()
+    );
 }

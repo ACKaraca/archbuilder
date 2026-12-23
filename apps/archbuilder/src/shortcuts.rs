@@ -66,6 +66,8 @@ pub mod ui {
     pub const SAVE_CAMERA: &str = "archbuilder.view.save_camera";
     /// Switches the section box of the open saved 3D view on or off.
     pub const SECTION_BOX: &str = "archbuilder.view.toggle_section_box";
+    /// Shows the hidden elements of the open view, colored, or hides them again.
+    pub const REVEAL: &str = "archbuilder.view.reveal_hidden";
     /// Hides the selected elements in the plan view that is open: the view's own list, saved and
     /// undone with the document.
     pub const HIDE_IN_VIEW: &str = "archbuilder.view.hide_in_view";
@@ -92,8 +94,14 @@ pub mod ui {
     pub const EDIT_TYPE: &str = "archbuilder.type.edit";
     /// Opens the family editor on the family of the selection.
     pub const EDIT_FAMILY: &str = "archbuilder.view.family_editor";
+    /// Brings the assistance panel to the front.
+    pub const ASSIST: &str = "archbuilder.view.assist";
     /// Brings the warnings panel to the front.
     pub const WARNINGS: &str = "archbuilder.view.warnings";
+    /// Brings the materials panel to the front.
+    pub const MATERIALS: &str = "archbuilder.view.materials";
+    /// Brings the visibility and graphics panel of the open view to the front.
+    pub const GRAPHICS: &str = "archbuilder.view.graphics";
     /// Selects the objects of the `objects` parameter and frames them in the view.
     pub const ZOOM_TO: &str = "archbuilder.view.zoom_to";
 }
@@ -141,6 +149,7 @@ pub fn defaults() -> Vec<(&'static str, &'static str)> {
         ("PN", edit::ELEMENT_PIN),
         ("UP", edit::ELEMENT_UNPIN),
         ("WR", ui::WARNINGS),
+        ("VG", ui::GRAPHICS),
         ("DL", OBJECT_DELETE),
         ("CB", ui::COPY),
         ("CU", ui::CUT),
@@ -296,6 +305,8 @@ pub const ARGUMENT_NAMES: &[&str] = &[
 const TYPED_WORDS: &[&str] = &[
     "selectall",
     "unhide",
+    "reveal",
+    "goster",
     "slab",
     "doseme",
     "döşeme",

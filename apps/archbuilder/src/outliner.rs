@@ -34,6 +34,9 @@ const VIEWS: Message = Message {
 const SCHEDULES: Message = Message {
     message_id: "ab-outliner-schedules",
 };
+const SYSTEMS: Message = Message {
+    message_id: "ab-group-systems",
+};
 const VIEW_3D: Message = Message {
     message_id: "ab-outliner-view-3d",
 };
@@ -130,10 +133,21 @@ impl<'a> Structure<'a> {
             );
             for site in sites {
                 let buildings = spatial::children(snapshot, BUILDING, site.id);
-                children.insert(
-                    Some(site.id),
-                    buildings.iter().map(|b| (b.id, name(b))).collect(),
-                );
+                let mut under: Vec<_> = buildings.iter().map(|b| (b.id, name(b))).collect();
+                for key in [
+                    types::TERRAIN,
+                    types::PAD,
+                    types::PROPERTY_LINE,
+                    types::LINK,
+                ] {
+                    let mut found: Vec<_> = spatial::children(snapshot, key, site.id)
+                        .iter()
+                        .map(|o| (o.id, name(o)))
+                        .collect();
+                    found.sort_by(|a, b| (a.1.len(), &a.1).cmp(&(b.1.len(), &b.1)));
+                    under.extend(found);
+                }
+                children.insert(Some(site.id), under);
                 for building in buildings {
                     // `storeys` lists from the lowest level up; the outliner lists the highest first.
                     let storeys = spatial::storeys(snapshot, building.id);
@@ -194,7 +208,18 @@ impl<'a> Structure<'a> {
                             archbuilder_model::types::CEILING,
                             archbuilder_model::types::SHAFT,
                             archbuilder_model::types::ELEVATOR,
+                            archbuilder_model::types::COLUMN,
+                            archbuilder_model::types::BEAM,
+                            archbuilder_model::types::FOUNDATION,
+                            archbuilder_model::types::BEAM_SYSTEM,
+                            archbuilder_model::types::TRUSS,
+                            archbuilder_model::types::REBAR,
+                            archbuilder_model::types::MASS,
+                            archbuilder_model::types::CONNECTION,
+                            archbuilder_model::types::SEPARATION,
+                            archbuilder_model::types::AREA,
                             archbuilder_model::types::COMPONENT,
+                            archbuilder_model::types::RUN,
                         ] {
                             let mut found: Vec<_> = spatial::children(snapshot, key, s.storey.id)
                                 .iter()
@@ -520,6 +545,35 @@ impl OutlinerPanel {
             });
     }
 
+    /// The Systems branch: a click selects the runs of the system.
+    fn systems(ui: &mut Ui, cx: &mut PanelContext<'_>, snapshot: &Snapshot) {
+        let all: Vec<_> = spatial::objects(snapshot, archbuilder_model::types::SYSTEM)
+            .iter()
+            .filter_map(|o| archbuilder_model::run::System::of(o))
+            .collect();
+        if all.is_empty() {
+            return;
+        }
+        let runs = archbuilder_model::run::all(snapshot);
+        egui::CollapsingHeader::new(say(cx.localize, &SYSTEMS))
+            .default_open(true)
+            .show(ui, |ui| {
+                for system in &all {
+                    let members: Vec<String> = runs
+                        .iter()
+                        .filter(|d| d.run.system == Some(system.id))
+                        .map(|d| d.id.to_string())
+                        .collect();
+                    let label = format!("{} ({})", system.name, members.len());
+                    if ui.selectable_label(false, label).clicked() && !members.is_empty() {
+                        cx.actions.push(Action::Intent(
+                            Intent::new(OBJECT_SELECT).with("objects", members),
+                        ));
+                    }
+                }
+            });
+    }
+
     /// Opens every node that has children the first time it is seen.
     fn open_new(&mut self, source: &Structure<'_>) {
         let mut parents: Vec<Option<ObjectId>> = vec![None];
@@ -573,6 +627,7 @@ impl Panel for OutlinerPanel {
                     self.views(ui, cx, t, &snapshot);
                     self.sheets.show(ui, cx, &snapshot);
                     self.schedules(ui, cx, &snapshot);
+                    Self::systems(ui, cx, &snapshot);
                 }
                 let Some(view) = cx.view.as_deref() else {
                     return;

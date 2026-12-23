@@ -461,3 +461,35 @@ fn overlapping_walls_keep_the_room_and_are_reported_and_slivers_get_no_room() {
         .unwrap_err();
     assert_eq!(error.code(), "ab.cmd.room_only_slivers");
 }
+
+/// The storey a stair rises to stays: without it the stair would run on to the next level.
+#[test]
+fn a_storey_that_a_stair_rises_to_is_not_deleted() {
+    let env = Env::new();
+    let made = env
+        .stair(json!({"start": [1.0, 1.0], "to": [2.0, 1.0]}))
+        .unwrap();
+    let stair = id_of(&made);
+    let floor1 = env.storey("Floor 1").to_string();
+    let refused = env
+        .run("archbuilder.storey.delete", json!({"storey": floor1}))
+        .unwrap_err();
+    assert_eq!(refused.code(), "ab.cmd.storey_has_stair");
+    assert!(format!("{refused:?}").contains("Stair"), "{refused:?}");
+    // The storey past it holds no end of the stair; and once the stair is gone Floor 1 may go.
+    env.run(
+        "archbuilder.storey.delete",
+        json!({"storey": env.storey("Floor 2").to_string()}),
+    )
+    .unwrap();
+    let invocation = Invocation {
+        seed: 7,
+        selection: vec![stair],
+        ..Invocation::new("archbuilder.object.delete", json!({}))
+    };
+    Invoker::new(&env.registry)
+        .invoke(&env.document, &env.session, invocation)
+        .unwrap();
+    env.run("archbuilder.storey.delete", json!({"storey": floor1}))
+        .unwrap();
+}

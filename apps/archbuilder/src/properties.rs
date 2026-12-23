@@ -34,6 +34,198 @@ const PENDING: &str = "…";
 /// The readable name of every field, enum variant and aspect the grid can show.
 const LABELS: &[(&str, Message)] = &[
     (
+        "option",
+        Message {
+            message_id: "ab-prop-design-option",
+        },
+    ),
+    (
+        "path",
+        Message {
+            message_id: "ab-prop-link-path",
+        },
+    ),
+    (
+        "hash",
+        Message {
+            message_id: "ab-prop-link-hash",
+        },
+    ),
+    (
+        "z",
+        Message {
+            message_id: "ab-prop-point-z",
+        },
+    ),
+    (
+        "interval",
+        Message {
+            message_id: "ab-prop-interval",
+        },
+    ),
+    (
+        "material",
+        Message {
+            message_id: "ab-prop-material",
+        },
+    ),
+    (
+        "point_count",
+        Message {
+            message_id: "ab-prop-point-count",
+        },
+    ),
+    (
+        "earth_cut",
+        Message {
+            message_id: "ab-prop-earth-cut",
+        },
+    ),
+    (
+        "earth_fill",
+        Message {
+            message_id: "ab-prop-earth-fill",
+        },
+    ),
+    (
+        "closure",
+        Message {
+            message_id: "ab-prop-closure",
+        },
+    ),
+    (
+        "domain",
+        Message {
+            message_id: "ab-prop-run-domain",
+        },
+    ),
+    (
+        "diameter",
+        Message {
+            message_id: "ab-prop-run-diameter",
+        },
+    ),
+    (
+        "insulation",
+        Message {
+            message_id: "ab-prop-run-insulation",
+        },
+    ),
+    (
+        "lining",
+        Message {
+            message_id: "ab-prop-run-lining",
+        },
+    ),
+    (
+        "run_system",
+        Message {
+            message_id: "ab-prop-run-system",
+        },
+    ),
+    (
+        "run_type",
+        Message {
+            message_id: "ab-prop-run-type",
+        },
+    ),
+    (
+        "hanger_spacing",
+        Message {
+            message_id: "ab-prop-run-hanger-spacing",
+        },
+    ),
+    (
+        "run_size",
+        Message {
+            message_id: "ab-prop-run-size",
+        },
+    ),
+    (
+        "run_length",
+        Message {
+            message_id: "ab-prop-run-length",
+        },
+    ),
+    (
+        "duct",
+        Message {
+            message_id: "ab-variant-run-duct",
+        },
+    ),
+    (
+        "pipe",
+        Message {
+            message_id: "ab-variant-run-pipe",
+        },
+    ),
+    (
+        "tray",
+        Message {
+            message_id: "ab-variant-run-tray",
+        },
+    ),
+    (
+        "conduit",
+        Message {
+            message_id: "ab-variant-run-conduit",
+        },
+    ),
+    (
+        "rect",
+        Message {
+            message_id: "ab-variant-run-rect",
+        },
+    ),
+    (
+        "round",
+        Message {
+            message_id: "ab-variant-run-round",
+        },
+    ),
+    (
+        "oval",
+        Message {
+            message_id: "ab-variant-run-oval",
+        },
+    ),
+    (
+        "ladder",
+        Message {
+            message_id: "ab-variant-run-ladder",
+        },
+    ),
+    (
+        "show_ducts",
+        Message {
+            message_id: "ab-prop-view-show-ducts",
+        },
+    ),
+    (
+        "show_pipes",
+        Message {
+            message_id: "ab-prop-view-show-pipes",
+        },
+    ),
+    (
+        "show_electrical",
+        Message {
+            message_id: "ab-prop-view-show-electrical",
+        },
+    ),
+    (
+        "phase_created",
+        Message {
+            message_id: "ab-prop-phase-created",
+        },
+    ),
+    (
+        "phase_demolished",
+        Message {
+            message_id: "ab-prop-phase-demolished",
+        },
+    ),
+    (
         "ifc_class",
         Message {
             message_id: "ab-prop-ifc-class",
@@ -1670,9 +1862,105 @@ const KINDS: &[(&str, Message)] = &[
         },
     ),
     (
+        types::RUN,
+        Message {
+            message_id: "ab-kind-run",
+        },
+    ),
+    (
         types::ELEVATOR,
         Message {
             message_id: "ab-kind-elevator",
+        },
+    ),
+    (
+        types::COLUMN,
+        Message {
+            message_id: "ab-kind-column",
+        },
+    ),
+    (
+        types::BEAM,
+        Message {
+            message_id: "ab-kind-beam",
+        },
+    ),
+    (
+        types::FOUNDATION,
+        Message {
+            message_id: "ab-kind-foundation",
+        },
+    ),
+    (
+        types::BEAM_SYSTEM,
+        Message {
+            message_id: "ab-kind-beam-system",
+        },
+    ),
+    (
+        types::TRUSS,
+        Message {
+            message_id: "ab-kind-truss",
+        },
+    ),
+    (
+        types::REBAR,
+        Message {
+            message_id: "ab-kind-rebar",
+        },
+    ),
+    (
+        types::MASS,
+        Message {
+            message_id: "ab-kind-mass",
+        },
+    ),
+    (
+        types::CONNECTION,
+        Message {
+            message_id: "ab-kind-connection",
+        },
+    ),
+    (
+        types::SEPARATION,
+        Message {
+            message_id: "ab-kind-separation",
+        },
+    ),
+    (
+        types::TERRAIN,
+        Message {
+            message_id: "ab-kind-terrain",
+        },
+    ),
+    (
+        types::PAD,
+        Message {
+            message_id: "ab-kind-pad",
+        },
+    ),
+    (
+        types::LINK,
+        Message {
+            message_id: "ab-kind-link",
+        },
+    ),
+    (
+        types::PROPERTY_LINE,
+        Message {
+            message_id: "ab-kind-property-line",
+        },
+    ),
+    (
+        types::AREA_SCHEME,
+        Message {
+            message_id: "ab-kind-area-scheme",
+        },
+    ),
+    (
+        types::AREA,
+        Message {
+            message_id: "ab-kind-area",
         },
     ),
     (
@@ -1743,6 +2031,52 @@ const NOT_EDITABLE: Message = Message {
 const DEFAULT_VIEW: Message = Message {
     message_id: "ab-prop-view-default-note",
 };
+
+/// Labels of the fields of separation lines, area schemes and areas.
+const SPACE_LABELS: [(&str, Message); 7] = [
+    (
+        "mass_floors",
+        Message {
+            message_id: "ab-prop-mass-floors",
+        },
+    ),
+    (
+        "gross_floor_area",
+        Message {
+            message_id: "ab-prop-mass-area",
+        },
+    ),
+    (
+        "scheme",
+        Message {
+            message_id: "ab-prop-area-scheme",
+        },
+    ),
+    (
+        "usage",
+        Message {
+            message_id: "ab-prop-area-usage",
+        },
+    ),
+    (
+        "rule",
+        Message {
+            message_id: "ab-prop-area-rule",
+        },
+    ),
+    (
+        "area_size",
+        Message {
+            message_id: "ab-prop-area-size",
+        },
+    ),
+    (
+        "area_perimeter",
+        Message {
+            message_id: "ab-prop-area-perimeter",
+        },
+    ),
+];
 
 /// Labels of the fields of elevators, dormers, roof edge elements and stairs by sketch.
 const ROOF_LABELS: [(&str, Message); 27] = [
@@ -1911,7 +2245,13 @@ const ROOF_LABELS: [(&str, Message); 27] = [
 ];
 
 /// Labels of the fields and choices of model views (3D views, sections, elevations).
-const VIEW_LABELS: [(&str, Message); 26] = [
+const VIEW_LABELS: [(&str, Message); 27] = [
+    (
+        "view_template",
+        Message {
+            message_id: "ab-prop-view-template",
+        },
+    ),
     (
         "kind",
         Message {
@@ -2230,6 +2570,574 @@ const CIRC_LABELS: [(&str, Message); 26] = [
     ),
 ];
 
+/// The names of the fields and choices of structural elements.
+const STRUCTURE_LABELS: &[(&str, Message)] = &[
+    (
+        "at_end",
+        Message {
+            message_id: "ab-prop-struct-at-end",
+        },
+    ),
+    (
+        "bolt_diameter",
+        Message {
+            message_id: "ab-prop-struct-bolt-diameter",
+        },
+    ),
+    (
+        "rows",
+        Message {
+            message_id: "ab-prop-struct-rows",
+        },
+    ),
+    (
+        "columns",
+        Message {
+            message_id: "ab-prop-struct-columns",
+        },
+    ),
+    (
+        "base_plate",
+        Message {
+            message_id: "ab-prop-struct-base-plate",
+        },
+    ),
+    (
+        "end_plate",
+        Message {
+            message_id: "ab-prop-struct-end-plate",
+        },
+    ),
+    (
+        "fin_plate",
+        Message {
+            message_id: "ab-prop-struct-fin-plate",
+        },
+    ),
+    (
+        "start",
+        Message {
+            message_id: "ab-prop-struct-start",
+        },
+    ),
+    (
+        "end",
+        Message {
+            message_id: "ab-prop-struct-end",
+        },
+    ),
+    (
+        "host",
+        Message {
+            message_id: "ab-prop-struct-host",
+        },
+    ),
+    (
+        "b420c",
+        Message {
+            message_id: "ab-prop-struct-b420c",
+        },
+    ),
+    (
+        "b500b",
+        Message {
+            message_id: "ab-prop-struct-b500b",
+        },
+    ),
+    (
+        "b500c",
+        Message {
+            message_id: "ab-prop-struct-b500c",
+        },
+    ),
+    (
+        "layout",
+        Message {
+            message_id: "ab-prop-struct-layout",
+        },
+    ),
+    (
+        "cover",
+        Message {
+            message_id: "ab-prop-struct-cover",
+        },
+    ),
+    (
+        "end_spacing",
+        Message {
+            message_id: "ab-prop-struct-end-spacing",
+        },
+    ),
+    (
+        "end_length",
+        Message {
+            message_id: "ab-prop-struct-end-length",
+        },
+    ),
+    (
+        "count_x",
+        Message {
+            message_id: "ab-prop-struct-count-x",
+        },
+    ),
+    (
+        "count_y",
+        Message {
+            message_id: "ab-prop-struct-count-y",
+        },
+    ),
+    (
+        "longitudinal",
+        Message {
+            message_id: "ab-prop-struct-longitudinal",
+        },
+    ),
+    (
+        "ties",
+        Message {
+            message_id: "ab-prop-struct-ties",
+        },
+    ),
+    (
+        "mesh",
+        Message {
+            message_id: "ab-prop-struct-mesh",
+        },
+    ),
+    (
+        "first_face",
+        Message {
+            message_id: "ab-prop-struct-first-face",
+        },
+    ),
+    (
+        "second_face",
+        Message {
+            message_id: "ab-prop-struct-second-face",
+        },
+    ),
+    (
+        "web_section",
+        Message {
+            message_id: "ab-prop-struct-web-section",
+        },
+    ),
+    (
+        "boundary",
+        Message {
+            message_id: "ab-prop-struct-boundary",
+        },
+    ),
+    (
+        "spacing",
+        Message {
+            message_id: "ab-prop-struct-spacing",
+        },
+    ),
+    (
+        "count",
+        Message {
+            message_id: "ab-prop-struct-count",
+        },
+    ),
+    (
+        "z",
+        Message {
+            message_id: "ab-prop-struct-z",
+        },
+    ),
+    (
+        "panels",
+        Message {
+            message_id: "ab-prop-struct-panels",
+        },
+    ),
+    (
+        "max_spacing",
+        Message {
+            message_id: "ab-prop-struct-max-spacing",
+        },
+    ),
+    (
+        "pratt",
+        Message {
+            message_id: "ab-prop-struct-pratt",
+        },
+    ),
+    (
+        "howe",
+        Message {
+            message_id: "ab-prop-struct-howe",
+        },
+    ),
+    (
+        "warren",
+        Message {
+            message_id: "ab-prop-struct-warren",
+        },
+    ),
+    (
+        "bowstring",
+        Message {
+            message_id: "ab-prop-struct-bowstring",
+        },
+    ),
+    (
+        "under_column",
+        Message {
+            message_id: "ab-prop-struct-under-column",
+        },
+    ),
+    (
+        "under_wall",
+        Message {
+            message_id: "ab-prop-struct-under-wall",
+        },
+    ),
+    (
+        "path",
+        Message {
+            message_id: "ab-prop-struct-path",
+        },
+    ),
+    (
+        "piles_x",
+        Message {
+            message_id: "ab-prop-struct-piles-x",
+        },
+    ),
+    (
+        "piles_y",
+        Message {
+            message_id: "ab-prop-struct-piles-y",
+        },
+    ),
+    (
+        "pile_spacing",
+        Message {
+            message_id: "ab-prop-struct-pile-spacing",
+        },
+    ),
+    (
+        "pile_diameter",
+        Message {
+            message_id: "ab-prop-struct-pile-diameter",
+        },
+    ),
+    (
+        "pile_length",
+        Message {
+            message_id: "ab-prop-struct-pile-length",
+        },
+    ),
+    (
+        "isolated",
+        Message {
+            message_id: "ab-prop-struct-isolated",
+        },
+    ),
+    (
+        "strip",
+        Message {
+            message_id: "ab-prop-struct-strip",
+        },
+    ),
+    (
+        "raft",
+        Message {
+            message_id: "ab-prop-struct-raft",
+        },
+    ),
+    (
+        "pile_cap",
+        Message {
+            message_id: "ab-prop-struct-pile-cap",
+        },
+    ),
+    (
+        "pile",
+        Message {
+            message_id: "ab-prop-struct-pile",
+        },
+    ),
+    (
+        "web",
+        Message {
+            message_id: "ab-prop-struct-web",
+        },
+    ),
+    (
+        "flange",
+        Message {
+            message_id: "ab-prop-struct-flange",
+        },
+    ),
+    (
+        "radius",
+        Message {
+            message_id: "ab-prop-struct-radius",
+        },
+    ),
+    (
+        "material",
+        Message {
+            message_id: "ab-prop-struct-material",
+        },
+    ),
+    (
+        "class",
+        Message {
+            message_id: "ab-prop-struct-class",
+        },
+    ),
+    (
+        "rotation",
+        Message {
+            message_id: "ab-prop-struct-rotation",
+        },
+    ),
+    (
+        "top_level",
+        Message {
+            message_id: "ab-prop-struct-top-level",
+        },
+    ),
+    (
+        "section",
+        Message {
+            message_id: "ab-prop-struct-section",
+        },
+    ),
+    (
+        "justification",
+        Message {
+            message_id: "ab-prop-struct-justification",
+        },
+    ),
+    (
+        "usage",
+        Message {
+            message_id: "ab-prop-struct-usage",
+        },
+    ),
+    (
+        "top_host",
+        Message {
+            message_id: "ab-prop-struct-top-host",
+        },
+    ),
+    (
+        "start_z",
+        Message {
+            message_id: "ab-prop-struct-start-z",
+        },
+    ),
+    (
+        "end_z",
+        Message {
+            message_id: "ab-prop-struct-end-z",
+        },
+    ),
+    (
+        "justify_z",
+        Message {
+            message_id: "ab-prop-struct-justify-z",
+        },
+    ),
+    (
+        "justify_y",
+        Message {
+            message_id: "ab-prop-struct-justify-y",
+        },
+    ),
+    (
+        "cut_back",
+        Message {
+            message_id: "ab-prop-struct-cut-back",
+        },
+    ),
+    (
+        "member_length",
+        Message {
+            message_id: "ab-prop-struct-member-length",
+        },
+    ),
+    (
+        "member_volume",
+        Message {
+            message_id: "ab-prop-struct-member-volume",
+        },
+    ),
+    (
+        "member_mass",
+        Message {
+            message_id: "ab-prop-struct-member-mass",
+        },
+    ),
+    (
+        "section_area",
+        Message {
+            message_id: "ab-prop-struct-section-area",
+        },
+    ),
+    (
+        "rect",
+        Message {
+            message_id: "ab-prop-struct-rect",
+        },
+    ),
+    (
+        "round",
+        Message {
+            message_id: "ab-prop-struct-round",
+        },
+    ),
+    (
+        "i",
+        Message {
+            message_id: "ab-prop-struct-i",
+        },
+    ),
+    (
+        "channel",
+        Message {
+            message_id: "ab-prop-struct-channel",
+        },
+    ),
+    (
+        "angle",
+        Message {
+            message_id: "ab-prop-struct-angle",
+        },
+    ),
+    (
+        "tee",
+        Message {
+            message_id: "ab-prop-struct-tee",
+        },
+    ),
+    (
+        "rhs",
+        Message {
+            message_id: "ab-prop-struct-rhs",
+        },
+    ),
+    (
+        "chs",
+        Message {
+            message_id: "ab-prop-struct-chs",
+        },
+    ),
+    (
+        "concrete",
+        Message {
+            message_id: "ab-prop-struct-concrete",
+        },
+    ),
+    (
+        "steel",
+        Message {
+            message_id: "ab-prop-struct-steel",
+        },
+    ),
+    (
+        "timber",
+        Message {
+            message_id: "ab-prop-struct-timber",
+        },
+    ),
+    (
+        "aluminium",
+        Message {
+            message_id: "ab-prop-struct-aluminium",
+        },
+    ),
+    (
+        "gravity",
+        Message {
+            message_id: "ab-prop-struct-gravity",
+        },
+    ),
+    (
+        "lateral",
+        Message {
+            message_id: "ab-prop-struct-lateral",
+        },
+    ),
+    (
+        "front",
+        Message {
+            message_id: "ab-prop-struct-front",
+        },
+    ),
+    (
+        "back",
+        Message {
+            message_id: "ab-prop-struct-back",
+        },
+    ),
+    (
+        "front_left",
+        Message {
+            message_id: "ab-prop-struct-front-left",
+        },
+    ),
+    (
+        "front_right",
+        Message {
+            message_id: "ab-prop-struct-front-right",
+        },
+    ),
+    (
+        "back_left",
+        Message {
+            message_id: "ab-prop-struct-back-left",
+        },
+    ),
+    (
+        "back_right",
+        Message {
+            message_id: "ab-prop-struct-back-right",
+        },
+    ),
+    (
+        "girder",
+        Message {
+            message_id: "ab-prop-struct-girder",
+        },
+    ),
+    (
+        "joist",
+        Message {
+            message_id: "ab-prop-struct-joist",
+        },
+    ),
+    (
+        "purlin",
+        Message {
+            message_id: "ab-prop-struct-purlin",
+        },
+    ),
+    (
+        "tie",
+        Message {
+            message_id: "ab-prop-struct-tie",
+        },
+    ),
+    (
+        "grade",
+        Message {
+            message_id: "ab-prop-struct-grade",
+        },
+    ),
+    (
+        "brace",
+        Message {
+            message_id: "ab-prop-struct-brace",
+        },
+    ),
+];
+
 /// The readable name of a field or variant; the rows of a roof's edges are numbered from 1.
 fn label_text(localize: &dyn Localize, name: &str) -> String {
     const SLOPED: Message = Message {
@@ -2262,7 +3170,9 @@ fn label_text(localize: &dyn Localize, name: &str) -> String {
         .iter()
         .chain(CIRC_LABELS.iter())
         .chain(ROOF_LABELS.iter())
+        .chain(SPACE_LABELS.iter())
         .chain(VIEW_LABELS.iter())
+        .chain(STRUCTURE_LABELS.iter())
         .find(|(n, _)| *n == name)
         .map_or_else(|| name.to_owned(), |(_, m)| say(localize, m))
 }
@@ -2279,6 +3189,59 @@ struct Shown {
     fields: Vec<FieldDecl>,
     values: Vec<Option<Value>>,
     read_only: Vec<String>,
+}
+
+/// The graphics rows of a view: the settings and lists are edited in the Visibility window and are
+/// not listed, the template is shown by name, and what the template sets is read-only.
+fn view_rows(
+    snapshot: &Snapshot,
+    object: &Object,
+    fields: &mut Vec<FieldDecl>,
+    values: &mut Vec<Option<Value>>,
+    read_only: &mut Vec<String>,
+) {
+    let template = fields
+        .iter()
+        .position(|f| f.name == "template")
+        .and_then(|at| match values.get(at) {
+            Some(Some(Value::Reference(id))) => spatial::get(snapshot, *id),
+            _ => None,
+        })
+        .and_then(|t| types::text(&t.values, 0).map(str::to_owned));
+    let follows = archbuilder_model::crop::parent(snapshot, object).is_some()
+        && archbuilder_model::crop::is_dependent(&object.values);
+    for name in [
+        "settings",
+        "template",
+        "overrides",
+        "filters",
+        "crop_box",
+        "parent",
+        "dependent",
+        "drafting",
+        "element_overrides",
+    ] {
+        if let Some(at) = fields.iter().position(|f| f.name == name) {
+            fields.remove(at);
+            if at < values.len() {
+                values.remove(at);
+            }
+        }
+    }
+    values.resize(fields.len(), None);
+    read_only.extend(
+        fields
+            .iter()
+            .filter(|f| {
+                // A dependent view takes everything but its name from the view it was made from.
+                (follows && f.name != "name")
+                    || archbuilder_model::graphics::controls(snapshot, object, &f.name)
+            })
+            .map(|f| f.name.clone()),
+    );
+    fields.push(text_field("view_template"));
+    values.push(Some(Value::String(template.unwrap_or_default())));
+    read_only.push("view_template".to_owned());
 }
 
 /// The elevation field of a storey, with the range of a level's elevation, so a value outside it is
@@ -3192,6 +4155,63 @@ fn shown(
                 .map(str::to_owned),
             );
         }
+        // A run shows the sizes of its section, its system and type by name, and what it measures.
+        // Its path is edited with its points.
+        types::RUN => {
+            use archbuilder_model::run;
+            let derived = run::derived(snapshot, object);
+            values.resize(fields.len(), None);
+            let round = derived
+                .as_ref()
+                .is_some_and(|d| d.run.shape == run::Shape::Round);
+            let hidden: &[usize] = if round {
+                &[
+                    types::run::RUN_TYPE,
+                    types::run::SYSTEM,
+                    types::run::HEIGHT,
+                    types::run::WIDTH,
+                    types::run::PATH,
+                ]
+            } else {
+                &[
+                    types::run::RUN_TYPE,
+                    types::run::SYSTEM,
+                    types::run::DIAMETER,
+                    types::run::PATH,
+                ]
+            };
+            // Highest position first, so the ones still to go keep theirs.
+            for at in hidden {
+                if *at < fields.len() {
+                    fields.remove(*at);
+                    values.remove(*at);
+                }
+            }
+            read_only.push("domain".to_owned());
+            let run_type = derived
+                .as_ref()
+                .and_then(|d| d.run.run_type)
+                .and_then(|id| spatial::get(snapshot, id))
+                .and_then(|o| types::text(&o.values, 0).map(str::to_owned));
+            for (name, value) in [
+                (
+                    "run_system",
+                    derived
+                        .as_ref()
+                        .and_then(|d| d.system.as_ref().map(|s| s.name.clone())),
+                ),
+                ("run_type", run_type),
+                ("run_size", derived.as_ref().map(|d| d.run.size_text())),
+                (
+                    "run_length",
+                    derived.as_ref().map(|d| format!("{:.2} m", d.run.length())),
+                ),
+            ] {
+                fields.push(text_field(name));
+                values.push(value.map(Value::String));
+                read_only.push(name.to_owned());
+            }
+        }
         // An elevator shows its sizes, the levels it stops at and the span of its shaft.
         types::ELEVATOR => {
             let derived = archbuilder_model::elevator::derived(snapshot, object);
@@ -3221,6 +4241,121 @@ fn shown(
             ] {
                 fields.push(text_field(name));
                 values.push(value.map(Value::String));
+                read_only.push(name.to_owned());
+            }
+        }
+        // A column or beam names its section and levels, and shows its derived measures.
+        types::COLUMN
+        | types::BEAM
+        | types::FOUNDATION
+        | types::BEAM_SYSTEM
+        | types::TRUSS
+        | types::REBAR
+        | types::CONNECTION => {
+            structure_rows(snapshot, object, &mut fields, &mut values, &mut read_only)
+        }
+        // A mass shows the floors inside its height and their area.
+        types::MASS => {
+            if let Some(mass) = archbuilder_model::mass::Mass::from_values(&object.values) {
+                let floors = archbuilder_model::mass::floors(snapshot, object).len();
+                #[allow(clippy::cast_precision_loss, reason = "a count of storeys")]
+                let gross = mass.footprint() * floors as f64;
+                for (name, value) in [
+                    ("mass_floors", floors.to_string()),
+                    ("gross_floor_area", format!("{gross:.2} m²")),
+                ] {
+                    fields.push(text_field(name));
+                    values.push(Some(Value::String(value)));
+                    read_only.push(name.to_owned());
+                }
+            }
+        }
+        // An area shows the size and the perimeter its boundary gives.
+        types::AREA => {
+            let entry = archbuilder_model::area::entry(snapshot, object);
+            for (name, value) in [
+                (
+                    "area_size",
+                    entry
+                        .as_ref()
+                        .and_then(archbuilder_model::area::Entry::square_meters)
+                        .map(|a| format!("{a:.2} m²")),
+                ),
+                (
+                    "area_perimeter",
+                    entry
+                        .as_ref()
+                        .and_then(archbuilder_model::area::Entry::perimeter)
+                        .map(|p| format!("{p:.2} m")),
+                ),
+            ] {
+                fields.push(text_field(name));
+                values.push(value.map(Value::String));
+                read_only.push(name.to_owned());
+            }
+        }
+        // A link's file and geometry change by the reload command, its place here.
+        types::LINK => {
+            if let Some(at) = fields.iter().position(|f| f.name == "mesh") {
+                fields.remove(at);
+                if at < values.len() {
+                    values.remove(at);
+                }
+            }
+            read_only.extend(["path", "kind", "hash"].map(str::to_owned));
+        }
+        // The points of a site element are edited by its commands; the grid shows what they give.
+        types::TERRAIN | types::PAD | types::PROPERTY_LINE => {
+            use archbuilder_model::topo;
+            if let Some(at) = fields
+                .iter()
+                .position(|f| f.name == "points" || f.name == "boundary")
+            {
+                fields.remove(at);
+                if at < values.len() {
+                    values.remove(at);
+                }
+            }
+            let mut derived: Vec<(&str, String)> = Vec::new();
+            match key {
+                types::TERRAIN => {
+                    if let Some(t) = topo::Terrain::from_values(&object.values) {
+                        derived.push(("point_count", t.points.len().to_string()));
+                    }
+                }
+                types::PAD => {
+                    if let Some(p) = topo::Pad::from_values(&object.values) {
+                        let size = topo::area(&p.boundary).abs();
+                        derived.push(("area_size", format!("{size:.2} m²")));
+                    }
+                    let (mut cut, mut fill) = (0.0, 0.0);
+                    for terrain in spatial::objects(snapshot, types::TERRAIN) {
+                        if let Ok(graded) = topo::graded(snapshot, &terrain) {
+                            for (_, work) in
+                                graded.earthwork.iter().filter(|(p, _)| *p == object.id)
+                            {
+                                cut += work.cut;
+                                fill += work.fill;
+                            }
+                        }
+                    }
+                    derived.push(("earth_cut", format!("{cut:.2} m³")));
+                    derived.push(("earth_fill", format!("{fill:.2} m³")));
+                }
+                _ => {
+                    if let Some(points) = topo::line_points(&object.values) {
+                        let m = topo::measure(&points);
+                        derived.push(("area_perimeter", format!("{:.2} m", m.length)));
+                        derived.push(("closure", format!("{:.3} m", m.closure)));
+                        if let Some(a) = m.area {
+                            derived.push(("area_size", format!("{a:.2} m²")));
+                        }
+                    }
+                }
+            }
+            for (name, value) in derived {
+                fields.push(text_field(name));
+                values.push(Some(Value::String(value)));
                 read_only.push(name.to_owned());
             }
         }
@@ -3392,6 +4527,7 @@ fn shown(
         &mut values,
         &mut read_only,
     );
+    phase_rows(snapshot, &mut fields, &mut values, &mut read_only);
     // Every element shows its pinned flag last, whatever the arms above kept of its record.
     if let Some(at) = types::pinned_slot(key)
         && !fields.iter().any(|f| f.name == "pinned")
@@ -3400,12 +4536,59 @@ fn shown(
         fields.push(decl.clone());
         values.push(object.values.get(at).cloned().flatten());
     }
+    if matches!(key, types::PLAN_VIEW | types::MODEL_VIEW) {
+        view_rows(snapshot, object, &mut fields, &mut values, &mut read_only);
+    }
     Some(Shown {
         key: key.to_owned(),
         fields,
         values,
         read_only,
     })
+}
+
+/// The phases of an element as read-only names (the phases panel changes them); nothing in a
+/// document without phases.
+fn phase_rows(
+    snapshot: &Snapshot,
+    fields: &mut Vec<FieldDecl>,
+    values: &mut Vec<Option<Value>>,
+    read_only: &mut Vec<String>,
+) {
+    let phases = archbuilder_model::phase::all(snapshot);
+    // The design option too: the phases panel changes it.
+    if let Some(at) = fields.iter().position(|f| f.name == "option") {
+        fields.remove(at);
+        let value = (at < values.len()).then(|| values.remove(at)).flatten();
+        if let Some(Value::Reference(id)) = value {
+            let name = spatial::get(snapshot, id)
+                .and_then(|o| types::text(&o.values, 0).map(str::to_owned))
+                .unwrap_or_default();
+            fields.push(text_field("option"));
+            values.push(Some(Value::String(name)));
+            read_only.push("option".to_owned());
+        }
+    }
+    for name in ["phase_created", "phase_demolished"] {
+        let Some(at) = fields.iter().position(|f| f.name == name) else {
+            continue;
+        };
+        fields.remove(at);
+        let value = (at < values.len()).then(|| values.remove(at)).flatten();
+        if phases.is_empty() {
+            continue;
+        }
+        let shown = match value {
+            Some(Value::Reference(id)) => phases
+                .iter()
+                .find(|p| p.id == id)
+                .map_or_else(String::new, |p| p.name.clone()),
+            _ => String::new(),
+        };
+        fields.push(text_field(name));
+        values.push(Some(Value::String(shown)));
+        read_only.push(name.to_owned());
+    }
 }
 
 /// The field of a parameter's value shows its formula after `=`; this one shows what it gives.
@@ -3588,6 +4771,62 @@ fn parameter_rows(
             ))));
             read_only.push(result);
         }
+    }
+}
+
+/// The rows of a column or beam: the section and top level by name (both editable), the floor a
+/// column reaches and the derived length, volume, mass and section area.
+fn structure_rows(
+    snapshot: &Snapshot,
+    object: &Object,
+    fields: &mut Vec<FieldDecl>,
+    values: &mut Vec<Option<Value>>,
+    read_only: &mut Vec<String>,
+) {
+    let named = |value: &Option<Value>| match value {
+        Some(Value::Reference(id)) => {
+            spatial::get(snapshot, *id).and_then(|o| types::text(&o.values, 0).map(str::to_owned))
+        }
+        _ => None,
+    };
+    for (field, value) in fields.iter_mut().zip(values.iter_mut()) {
+        if matches!(
+            field.name.as_str(),
+            "section"
+                | "host"
+                | "web_section"
+                | "top_level"
+                | "top_host"
+                | "under_column"
+                | "under_wall"
+                | "path"
+                | "boundary"
+        ) {
+            if matches!(
+                field.name.as_str(),
+                "top_host" | "under_column" | "under_wall" | "path" | "boundary" | "host"
+            ) {
+                read_only.push(field.name.clone());
+            }
+            let text = Value::String(named(value).unwrap_or_default());
+            *field = text_field(&field.name);
+            *value = Some(text);
+        }
+    }
+    let body = archbuilder_model::structural::body(snapshot, object);
+    let b = body.as_ref();
+    for (name, value) in [
+        ("member_length", b.map(|b| format!("{:.3} m", b.length))),
+        (
+            "section_area",
+            b.map(|b| format!("{:.1} cm²", b.area * 1e4)),
+        ),
+        ("member_volume", b.map(|b| format!("{:.4} m³", b.volume))),
+        ("member_mass", b.map(|b| format!("{:.1} kg", b.mass()))),
+    ] {
+        fields.push(text_field(name));
+        values.push(value.map(Value::String));
+        read_only.push(name.to_owned());
     }
 }
 

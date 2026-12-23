@@ -208,8 +208,9 @@ fn tag(
     )
 }
 
-/// The fill of an enclosed room: a muted blue-gray that reads on the dark theme.
-const ENCLOSED_FILL: OverlayColor = OverlayColor::Rgba([150, 165, 185, 105]);
+/// The fill of an enclosed room: a faint blue. It lies over the drawing, so it is dark and thin
+/// enough for the light lines of stairs and doors below it to keep their contrast.
+const ENCLOSED_FILL: OverlayColor = OverlayColor::Rgba([50, 90, 150, 60]);
 /// The fill of a redundant room, whose region another room holds: amber.
 const REDUNDANT_FILL: OverlayColor = OverlayColor::Rgba([230, 165, 55, 105]);
 
@@ -513,17 +514,16 @@ impl RoomView {
     /// The overlays of the rooms of `snapshot`.
     #[must_use]
     pub fn overlays(&self, snapshot: &Snapshot, language: &str) -> Vec<ProductOverlay> {
-        self.overlays_with(snapshot, language, true)
+        self.overlays_with(snapshot, language, Marks::All)
     }
 
-    /// [`Self::overlays`]; `tags` is false in a plan view, which labels its rooms in the drawing
-    /// ([`crate::annotation_view::room_labels`]).
+    /// [`Self::overlays`], of which `marks` says what is drawn.
     #[must_use]
     pub fn overlays_with(
         &self,
         snapshot: &Snapshot,
         language: &str,
-        tags: bool,
+        marks: Marks,
     ) -> Vec<ProductOverlay> {
         let active = self.active.lock().ok().and_then(|a| *a);
         let view = self.view();
@@ -552,8 +552,11 @@ impl RoomView {
         let Some(cache) = guard.as_ref() else {
             return Vec::new();
         };
-        let mut out = cache.drawn.clone();
-        if !tags {
+        let mut out = match marks {
+            Marks::Selected => Vec::new(),
+            Marks::All | Marks::Fills => cache.drawn.clone(),
+        };
+        if marks == Marks::Fills {
             out.retain(|o| !matches!(o, ProductOverlay::Label { .. }));
         }
         let selected = self.selection.lock().map(|s| s.clone()).unwrap_or_default();
@@ -562,6 +565,18 @@ impl RoomView {
         }
         out
     }
+}
+
+/// What is drawn of the rooms.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Marks {
+    /// Fills and tags, and the volume of the selected rooms.
+    All,
+    /// No tags: a plan view labels its rooms in the drawing
+    /// ([`crate::annotation_view::room_labels`]).
+    Fills,
+    /// The volume of the selected rooms alone.
+    Selected,
 }
 
 /// The rooms of a storey with the net area of each.

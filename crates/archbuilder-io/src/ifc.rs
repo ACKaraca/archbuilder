@@ -37,7 +37,9 @@ mod datum;
 mod family;
 mod project;
 mod psets;
+mod services;
 mod stairs;
+mod structural;
 
 /// The role of the type of an elevator in [`derived_id`].
 const ELEVATOR_TYPE: u32 = role::CALLER_FIRST + 7;
@@ -260,9 +262,23 @@ impl Mapper<'_> {
             self.cancel.check()?;
             self.railing(&railing, storey, level);
         }
+        self.structure(storey, level);
+        self.cancel.check()?;
+        self.services(storey, level);
         for lift in spatial::children(self.snapshot, archbuilder_model::types::ELEVATOR, storey) {
             self.cancel.check()?;
             self.elevator(&lift, storey, level);
+        }
+        // Separation lines and areas have no entity in the writer yet: named, never dropped
+        // silently.
+        for (key, entity) in [
+            (archbuilder_model::types::SEPARATION, "IFCVIRTUALELEMENT"),
+            (archbuilder_model::types::AREA, "IFCSPATIALZONE"),
+            (archbuilder_model::types::MASS, "IFCBUILDINGELEMENTPROXY"),
+        ] {
+            for object in spatial::children(self.snapshot, key, storey) {
+                self.lose(reasons::NOT_SUPPORTED, entity, &object);
+            }
         }
         // Family instances: the entity of the category or of the family's own assignment; an
         // entity the writer cannot write is named in the loss report, never a silent proxy.
@@ -993,6 +1009,33 @@ impl Mapper<'_> {
 
     /// A dormer: the opening that voids its roof, a wall for each of its front and cheek walls and
     /// a roof for its own roof (IFC4 has no dormer element).
+    /// The terrains with their pads laid in are the body of the site; a property line has no
+    /// entity the writer makes and is named.
+    fn site(&mut self, model: &mut WriteModel) {
+        let terrains = spatial::objects(self.snapshot, archbuilder_model::types::TERRAIN);
+        let mut solids = Vec::new();
+        for terrain in &terrains {
+            match archbuilder_model::topo::solid(self.snapshot, terrain) {
+                Ok(solid) => solids.push(solid),
+                Err(_) => self.lose(reasons::BODY_NOT_EXPORTED, "IFCSITE", terrain),
+            }
+        }
+        if !solids.is_empty() {
+            let frame = Frame {
+                origin: [0.0, 0.0],
+                u: [1.0, 0.0],
+            };
+            model.site.body = brep(&solids, &frame, 0.0);
+            self.exported += solids.len();
+        }
+        for link in spatial::objects(self.snapshot, archbuilder_model::types::LINK) {
+            self.lose(reasons::NOT_SUPPORTED, "IFCBUILDINGELEMENTPROXY", &link);
+        }
+        for line in spatial::objects(self.snapshot, archbuilder_model::types::PROPERTY_LINE) {
+            self.lose(reasons::NOT_SUPPORTED, "IFCANNOTATION", &line);
+        }
+    }
+
     fn dormer(
         &mut self,
         object: &Object,
@@ -1641,6 +1684,128 @@ fn brep<'a>(
     Some(Body::Brep { vertices, faces })
 }
 
+/// `text` as the content of a STEP string.
+fn step_text(text: &str) -> String {
+    let mut out = String::new();
+    for c in text.chars() {
+        match c {
+            '\'' => out.push_str("''"),
+            '\\' => out.push_str("\\\\"),
+            ' '..='~' => out.push(c),
+            _ => {
+                out.push_str("\\X2\\");
+                for unit in c.encode_utf16(&mut [0; 2]) {
+                    out.push_str(&format!("{unit:04X}"));
+                }
+                out.push_str("\\X0\\");
+            }
+        }
+    }
+    out
+}
+
+/// Gives each building of `others` (identifier, name, storeys) its own `IfcBuilding` under the
+/// site and moves its storeys there from the building the writer made. The file is the writer's
+/// own, one record per line.
+fn split_buildings(bytes: Vec<u8>, others: &[(u128, String, Vec<u128>)]) -> Vec<u8> {
+    if others.is_empty() {
+        return bytes;
+    }
+    let Ok(text) = std::str::from_utf8(&bytes) else {
+        return bytes;
+    };
+    let mut lines: Vec<String> = text.split('\n').map(str::to_owned).collect();
+    let number =
+        |line: &str| -> Option<u64> { line.strip_prefix('#')?.split('=').next()?.parse().ok() };
+    let of_class = |lines: &[String], class: &str| -> Option<(u64, String)> {
+        let marker = format!("={class}(");
+        let line = lines.iter().find(|l| l.contains(&marker))?;
+        Some((number(line)?, line.clone()))
+    };
+    let (Some((first, template)), Some((site, _))) =
+        (of_class(&lines, "IFCBUILDING"), of_class(&lines, "IFCSITE"))
+    else {
+        return bytes;
+    };
+    let storey_numbers: std::collections::BTreeMap<String, u64> = lines
+        .iter()
+        .filter(|l| l.contains("=IFCBUILDINGSTOREY("))
+        .filter_map(|l| Some((l.split('\'').nth(1)?.to_owned(), number(l)?)))
+        .collect();
+    let mut next = lines.iter().filter_map(|l| number(l)).max().unwrap_or(0);
+    let mut added = Vec::new();
+    let mut buildings = Vec::new();
+    let mut moved = std::collections::BTreeSet::new();
+    for (id, name, storeys) in others {
+        next += 1;
+        let building = next;
+        buildings.push(building);
+        // `#n=IFCBUILDING('guid',$,'name',…`: the identifier and the name are replaced.
+        let rest = template
+            .split_once(",$,'")
+            .and_then(|(_, after)| after.split_once("',$,$,#"))
+            .map(|(_, rest)| rest);
+        let Some(rest) = rest else {
+            return bytes;
+        };
+        added.push(format!(
+            "#{building}=IFCBUILDING('{}',$,'{}',$,$,#{rest}",
+            arc_io_ifc::write::global_id(*id),
+            step_text(name)
+        ));
+        let refs: Vec<u64> = storeys
+            .iter()
+            .filter_map(|s| {
+                storey_numbers
+                    .get(&arc_io_ifc::write::global_id(*s))
+                    .copied()
+            })
+            .collect();
+        moved.extend(refs.iter().copied());
+        if !refs.is_empty() {
+            next += 1;
+            let list: Vec<String> = refs.iter().map(|n| format!("#{n}")).collect();
+            added.push(format!(
+                "#{next}=IFCRELAGGREGATES('{}',$,$,$,#{building},({}));",
+                arc_io_ifc::write::global_id(*id ^ 0xB11D_1D6A_66E6),
+                list.join(",")
+            ));
+        }
+    }
+    let of_first = format!(",$,$,$,#{first},(");
+    let of_site = format!(",$,$,$,#{site},(");
+    for line in &mut lines {
+        if !line.contains("=IFCRELAGGREGATES(") {
+            continue;
+        }
+        let Some((head, list)) = line.rsplit_once(",(") else {
+            continue;
+        };
+        let mut refs: Vec<String> = list
+            .trim_end_matches([')', ';', '\r'])
+            .split(',')
+            .map(str::to_owned)
+            .collect();
+        if line.contains(&of_first) {
+            refs.retain(|r| {
+                r.strip_prefix('#')
+                    .and_then(|n| n.parse::<u64>().ok())
+                    .is_none_or(|n| !moved.contains(&n))
+            });
+        } else if line.contains(&of_site) {
+            refs.extend(buildings.iter().map(|n| format!("#{n}")));
+        } else {
+            continue;
+        }
+        *line = format!("{head},({}));", refs.join(","));
+    }
+    let Some(end) = lines.iter().rposition(|l| l.starts_with("ENDSEC;")) else {
+        return bytes;
+    };
+    lines.splice(end..end, added);
+    lines.join("\n").into_bytes()
+}
+
 /// Writes the document of `snapshot` as an IFC4 file.
 ///
 /// The first building of the document is exported. Walls, floors, doors and windows that cannot
@@ -1678,34 +1843,44 @@ pub fn export_ifc(snapshot: &Snapshot, options: &ExportOptions) -> Result<Export
         exported: 0,
         opening_pad: [0.0; 2],
     };
-    for other in spatial::buildings(snapshot).into_iter().skip(1) {
-        mapper.lose(reasons::NOT_EXPORTED, "IFCBUILDING", &other);
-    }
     let mut hooks = crate::import::export::Hooks::of(snapshot);
-    for entry in spatial::storeys(snapshot, building.id) {
-        let elevation = entry.elevation();
-        model.storeys.push(Storey::new(
-            entry.storey.id.as_u128(),
-            &name_of(&entry.storey),
-            elevation,
-        ));
-        mapper.storey(entry.storey.id, elevation)?;
-        // The foreign elements of an import in this storey, and the imported rooms that no wall
-        // encloses (written without a body, so that their identity and data are kept).
-        let present: std::collections::BTreeSet<u128> =
-            mapper.elements.iter().map(|e| e.id).collect();
-        let (foreign, kept_rooms) = hooks.elements(
-            snapshot,
-            entry.storey.id,
-            elevation,
-            &options.limits,
-            &present,
-        );
-        mapper.losses.retain(|l| !kept_rooms.contains(&l.object));
-        mapper.exported += foreign.len();
-        mapper.elements.extend(foreign);
+    // The writer takes one building: every storey is written into the first, and the storeys of
+    // the others are moved under their own building afterwards (`split_buildings`).
+    let mut others = Vec::new();
+    for each in spatial::buildings(snapshot) {
+        let mut storeys = Vec::new();
+        for entry in spatial::storeys(snapshot, each.id) {
+            let elevation = entry.elevation();
+            if each.id != building.id {
+                storeys.push(entry.storey.id.as_u128());
+            }
+            model.storeys.push(Storey::new(
+                entry.storey.id.as_u128(),
+                &name_of(&entry.storey),
+                elevation,
+            ));
+            mapper.storey(entry.storey.id, elevation)?;
+            // The foreign elements of an import in this storey, and the imported rooms that no wall
+            // encloses (written without a body, so that their identity and data are kept).
+            let present: std::collections::BTreeSet<u128> =
+                mapper.elements.iter().map(|e| e.id).collect();
+            let (foreign, kept_rooms) = hooks.elements(
+                snapshot,
+                entry.storey.id,
+                elevation,
+                &options.limits,
+                &present,
+            );
+            mapper.losses.retain(|l| !kept_rooms.contains(&l.object));
+            mapper.exported += foreign.len();
+            mapper.elements.extend(foreign);
+        }
+        if each.id != building.id {
+            others.push((each.id.as_u128(), name_of(&each), storeys));
+        }
     }
     mapper.grids(&mut model, building.id);
+    mapper.site(&mut model);
     // Reference planes and work planes are drawing aids with no IFC entity; each is reported.
     for key in [
         archbuilder_model::types::REFERENCE_PLANE,
@@ -1730,9 +1905,11 @@ pub fn export_ifc(snapshot: &Snapshot, options: &ExportOptions) -> Result<Export
     model.elements = std::mem::take(&mut mapper.elements);
     project::Info::of(&project, &building).apply(&mut model, project.id.as_u128());
     hooks.augment(&mut model);
+    psets::phase_status(snapshot, &mut model.elements);
     model.types = element_types(snapshot);
     model.types.append(&mut mapper.types);
     mapper.groups(&mut model);
+    mapper.systems(&mut model);
     let location = archbuilder_model::coordinates::Coordinates::of(snapshot);
     model.true_north = true_north(&location);
     model.georeference = georeference(&location);
@@ -1752,6 +1929,25 @@ pub fn export_ifc(snapshot: &Snapshot, options: &ExportOptions) -> Result<Export
     if info.issue_date.is_some() {
         mapper.lose(reasons::ISSUE_DATE_NOT_WRITTEN, "IFCPROJECT", &project);
     }
+    // The layer sets name the materials; values given to a material beyond what its name gives
+    // are not written.
+    let library = archbuilder_model::material::Library::of(snapshot);
+    for name in archbuilder_model::material::used_names(snapshot) {
+        let edited = library
+            .get(&name)
+            .is_some_and(|m| *m != archbuilder_model::material::Material::guess(&m.name));
+        if let Some(object) = library
+            .id(&name)
+            .filter(|_| edited)
+            .and_then(|id| spatial::get(snapshot, id))
+        {
+            mapper.lose(
+                reasons::MATERIAL_DATA_NOT_WRITTEN,
+                "IFCMATERIALPROPERTIES",
+                &object,
+            );
+        }
+    }
     let mut report = written.report;
     report.header.file_name = Some(options.file_name.clone());
     report.header.application = Some(options.application.clone());
@@ -1765,8 +1961,11 @@ pub fn export_ifc(snapshot: &Snapshot, options: &ExportOptions) -> Result<Export
         &foreign_ids,
     );
     report.items.extend(hooks.take_losses());
+    let bytes = split_buildings(written.bytes, &others);
+    // The way back of our own files (see `import::own`).
+    let bytes = crate::import::own::append(bytes, snapshot, &options.limits)?;
     Ok(Export {
-        bytes: written.bytes,
+        bytes,
         elements: mapper.exported,
         report,
         valid: checked.valid,

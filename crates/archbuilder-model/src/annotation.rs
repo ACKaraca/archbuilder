@@ -29,15 +29,29 @@ use arc_doc::{
 use arc_draft::annotation::{Arrow, Drawn, Part, angle_of, direction, perp, unit};
 use arc_draft::dimension::{self, Definition, Sizes, ToleranceText};
 use arc_draft::leader::leader_geometry;
-use arc_geom::{Curve2, Polyline2};
+use arc_geom::{Curve2, Polyline2, PolylineVertex};
 
+use crate::element_type::{self, TypeKind};
 use crate::insert::Insert;
 use crate::types::{
     self, ANNOTATION, DOOR, ELEMENTS, GRID, PLAN_VIEW, WALL, WINDOW, annotation as f,
 };
-use crate::view::PlanView;
 use crate::wall::Wall;
 use crate::{datum, spatial};
+
+/// The most rows of one legend.
+const MAX_LEGEND_ROWS: usize = 200;
+
+/// The element types a legend's category name stands for.
+#[must_use]
+pub fn legend_category(name: &str) -> Option<TypeKind> {
+    Some(match name {
+        "walls" => TypeKind::Wall,
+        "doors" => TypeKind::Door,
+        "windows" => TypeKind::Window,
+        _ => return None,
+    })
+}
 
 /// The most anchors of one annotation (the points of a dimension chain).
 pub const MAX_ANCHORS: usize = 64;
@@ -82,6 +96,22 @@ coded! {
         Text = 1, "text";
         /// A tag that reads the mark and type of the door or window it is anchored to.
         Tag = 2, "tag";
+        /// Lines of a detail, through its points.
+        Line = 3, "detail_line";
+        /// A closed region of a detail with a fill pattern (its text).
+        Region = 4, "filled_region";
+        /// A closed region that covers the model behind it.
+        Mask = 5, "masking_region";
+        /// Batt insulation from the first point to the second; its width is the offset.
+        Insulation = 6, "insulation";
+        /// A break line from the first point to the second.
+        BreakLine = 7, "break_line";
+        /// A cloud around what a revision changed (its text names the revision).
+        RevisionCloud = 8, "revision_cloud";
+        /// A table of the types of a category in use (its text): a sample and the name of each.
+        Legend = 9, "legend";
+        /// The elevation of a point of a section or elevation, with its marker.
+        SpotElevation = 10, "spot_elevation";
     }
 }
 
@@ -93,7 +123,72 @@ coded! {
         Aligned = 0, "aligned";
         /// Along a given direction (the rotation).
         Linear = 1, "linear";
+        /// The angle at the first anchor between the second and the third.
+        Angular = 2, "angular";
+        /// The radius from the first anchor (the center) to the second.
+        Radial = 3, "radial";
+        /// The diameter of the circle about the first anchor through the second.
+        Diameter = 4, "diameter";
+        /// The length of the counterclockwise arc about the first anchor from the second anchor
+        /// to the direction of the third.
+        ArcLength = 5, "arc_length";
     }
+}
+
+impl Style {
+    /// The number of anchors a dimension of this style needs; `None` for a chain of any
+    /// number from two up.
+    #[must_use]
+    pub const fn anchors(self) -> Option<usize> {
+        match self {
+            Self::Aligned | Self::Linear => None,
+            Self::Radial | Self::Diameter => Some(2),
+            Self::Angular | Self::ArcLength => Some(3),
+        }
+    }
+
+    const fn round_kind(self) -> Option<dimension::Kind> {
+        match self {
+            Self::Aligned | Self::Linear => None,
+            Self::Angular => Some(dimension::Kind::AngularPoints),
+            Self::Radial => Some(dimension::Kind::Radial),
+            Self::Diameter => Some(dimension::Kind::Diameter),
+            Self::ArcLength => Some(dimension::Kind::ArcLength),
+        }
+    }
+}
+
+/// The definition of an angle, radius, diameter or arc length over `points`, its line or arc
+/// `offset` away: from the vertex for an angle, beyond the curve for the others.
+fn round_definition(
+    kind: dimension::Kind,
+    points: &[Point2],
+    offset: f64,
+    rotation: f64,
+) -> Option<Definition> {
+    let (first, mut second) = (*points.first()?, *points.get(1)?);
+    let mut points = points.to_vec();
+    // A radius or diameter placed by hand points where it was placed, at the same radius.
+    if matches!(kind, dimension::Kind::Radial | dimension::Kind::Diameter) && rotation != 0.0 {
+        second = first + direction(rotation) * (second - first).norm();
+        *points.get_mut(1)? = second;
+    }
+    let toward = match points.get(2) {
+        Some(third) => unit((second - first).normalize() + (third - first).normalize())
+            .or_else(|| unit(second - first).map(perp))?,
+        None => unit(second - first)?,
+    };
+    let reach = match kind {
+        dimension::Kind::AngularPoints => offset.abs(),
+        _ => (second - first).norm() + offset.abs(),
+    };
+    Some(Definition {
+        kind,
+        points,
+        line_position: first + toward * reach,
+        text_position: None,
+        rotation: 0.0,
+    })
 }
 
 coded! {
@@ -122,6 +217,24 @@ coded! {
         GridStart = 9, "grid_start";
         /// The end of a grid line.
         GridEnd = 10, "grid_end";
+        /// In a section or elevation: a level, at the position along the view stored in the anchor.
+        Level = 11, "level";
+        /// In a section or elevation: the underside of an element (the sill of a window).
+        Sill = 12, "sill";
+        /// In a section or elevation: the top of an element (the head of a door or window).
+        Head = 13, "head";
+        /// In a section or elevation: the middle of an element as the view `other` shows it.
+        Center = 14, "center";
+        /// The center of the circle of an arc wall.
+        ArcCenter = 15, "arc_center";
+    }
+}
+
+impl Role {
+    /// Whether the anchor is a point of a section or elevation: along the view and up.
+    #[must_use]
+    pub fn is_side(self) -> bool {
+        matches!(self, Self::Level | Self::Sill | Self::Head | Self::Center)
     }
 }
 
@@ -294,6 +407,7 @@ pub(crate) fn fields() -> Vec<FieldDecl> {
     let mut element = types::reference_to(ELEMENTS[0]);
     element.targets = ELEMENTS
         .iter()
+        .chain([&types::LEVEL])
         .filter_map(|k| TypeKey::new(*k).ok())
         .collect();
     element.rule.on_delete = OnDelete::Clear;
@@ -306,6 +420,13 @@ pub(crate) fn fields() -> Vec<FieldDecl> {
                 .collect(),
         )
     };
+    // The second element of a crossing, or the view of a `center` anchor.
+    let mut other = element.clone();
+    other.targets = ELEMENTS
+        .iter()
+        .chain([&types::MODEL_VIEW])
+        .filter_map(|k| TypeKey::new(*k).ok())
+        .collect();
     let anchor = ValueType::Record(vec![
         FieldDecl::new(
             "role",
@@ -313,7 +434,7 @@ pub(crate) fn fields() -> Vec<FieldDecl> {
         )
         .with_default(Value::Enum(Role::Free.code())),
         FieldDecl::new("object", ValueType::Reference(element.clone())).optional(),
-        FieldDecl::new("other", ValueType::Reference(element)).optional(),
+        FieldDecl::new("other", ValueType::Reference(other)).optional(),
         types::length_field("x", Some(types::real(COORDINATE_RANGE))),
         types::length_field("y", Some(types::real(COORDINATE_RANGE))),
     ]);
@@ -399,6 +520,23 @@ pub fn resolve(snapshot: &Snapshot, anchor: &Anchor) -> Option<[f64; 2]> {
     let key = spatial::type_of(snapshot, id)?;
     match anchor.role {
         Role::Free => Some(anchor.at),
+        Role::Level => (key == types::LEVEL).then(|| {
+            let level = spatial::get(snapshot, id)?;
+            let z = types::meters(&level.values, types::level::ELEVATION)?;
+            Some([anchor.at[0], z])
+        })?,
+        Role::Sill | Role::Head => {
+            let (low, high) = heights(snapshot, id)?;
+            let z = if anchor.role == Role::Sill { low } else { high };
+            Some([anchor.at[0], z])
+        }
+        Role::Center => {
+            let (low, high) = side_extent(snapshot, anchor.other?, id)?;
+            Some([
+                f64::midpoint(low[0], high[0]),
+                f64::midpoint(low[1], high[1]),
+            ])
+        }
         Role::Start
         | Role::End
         | Role::FaceLeftStart
@@ -426,13 +564,14 @@ pub fn resolve(snapshot: &Snapshot, anchor: &Anchor) -> Option<[f64; 2]> {
                 key.as_str(),
                 DOOR | WINDOW | types::WALL_OPENING | types::FAMILY_INSERT
             ) {
-                return None;
+                return taggable(&key).then(|| middle_of(snapshot, id)).flatten();
             }
             let object = spatial::get(snapshot, id)?;
             let (_, wall) = wall_of(snapshot, object.header.owner?)?;
             let item = Insert::of(snapshot, &object)?;
             Some(wall.point_at(item.distance))
         }
+        Role::ArcCenter => Some(wall_of(snapshot, id)?.1.arc()?.center),
         Role::Crossing => {
             let (_, wall) = wall_of(snapshot, id)?;
             let (_, host) = wall_of(snapshot, anchor.other?)?;
@@ -659,6 +798,9 @@ pub struct Stroke {
 /// A filled region of an annotation (a filled arrowhead).
 #[derive(Debug, Clone, PartialEq)]
 pub struct Fill {
+    /// The screen lightness of a region of a detail (1 covers as paper, less prints gray);
+    /// `None` for an arrowhead.
+    pub background: Option<f32>,
     /// The annotation it belongs to.
     pub annotation: ObjectId,
     /// The closed outline.
@@ -740,25 +882,170 @@ pub fn wrap(text: &str, width: Option<f64>, height: f64) -> Vec<String> {
     lines
 }
 
-/// The text a tag shows: the mark of the door or window (its name) and the name of its type.
+/// The text of a tag that shows only the mark of its door or window, without the type.
+pub const TAG_MARK: &str = "{mark}";
+
+/// The middle of the plan extent of the element `id`, where its tag stands.
+fn middle_of(snapshot: &Snapshot, id: ObjectId) -> Option<[f64; 2]> {
+    let points: Vec<[f64; 3]> = crate::pick::outline(snapshot, &[], id).concat();
+    let first = points.first()?;
+    let (low, high) = points.iter().fold((*first, *first), |(l, h), p| {
+        (
+            [l[0].min(p[0]), l[1].min(p[1]), l[2]],
+            [h[0].max(p[0]), h[1].max(p[1]), h[2]],
+        )
+    });
+    Some([
+        f64::midpoint(low[0], high[0]),
+        f64::midpoint(low[1], high[1]),
+    ])
+}
+
+/// The element types a tag can name. Rooms carry their own labels.
+pub const TAGGABLE: &[&str] = &[
+    DOOR,
+    WINDOW,
+    crate::types::WALL_OPENING,
+    crate::types::FAMILY_INSERT,
+    WALL,
+    crate::types::FLOOR,
+    crate::types::ROOF,
+    crate::types::ROOF_EXTRUSION,
+    crate::types::CEILING,
+    crate::types::STAIR,
+    crate::types::RAMP,
+    crate::types::RAILING,
+    crate::types::COMPONENT,
+    crate::types::COLUMN,
+    crate::types::BEAM,
+    crate::types::FOUNDATION,
+    crate::types::RUN,
+];
+
+/// Whether a tag can name an element of the type `key`.
 #[must_use]
-pub fn tag_text(snapshot: &Snapshot, element: ObjectId) -> Option<String> {
+pub fn taggable(key: &str) -> bool {
+    TAGGABLE.contains(&key)
+}
+
+/// The text a tag shows. Without a `template`: the mark of the element (its name) and the name
+/// of its type. A template is that text with `{mark}`, `{type}`, `{width}`, `{height}`,
+/// `{material}` and `{keynote}` (of the outer layer's material) filled in.
+#[must_use]
+pub fn tag_text(
+    snapshot: &Snapshot,
+    element: ObjectId,
+    template: Option<&str>,
+    separator: char,
+) -> Option<String> {
     let object = spatial::get(snapshot, element)?;
-    if !matches!(
-        spatial::type_of(snapshot, element).as_deref(),
-        Some(DOOR | WINDOW)
-    ) {
+    if !spatial::type_of(snapshot, element).is_some_and(|k| taggable(&k)) {
         return None;
     }
-    let mark = types::text(&object.values, 0)?.to_owned();
-    Some(
-        match crate::element_type::type_of_object(snapshot, &object)
-            .and_then(|(_, t)| types::text(&t.values, 0).map(str::to_owned))
-        {
+    let mark = types::text(&object.values, 0)
+        .unwrap_or_default()
+        .to_owned();
+    let element_type = crate::element_type::type_of_object(snapshot, &object).map(|(_, t)| t);
+    let kind = element_type
+        .as_ref()
+        .and_then(|t| types::text(&t.values, 0).map(str::to_owned))
+        .or_else(|| structural_size(snapshot, &object));
+    let Some(template) = template else {
+        return Some(match kind {
             Some(kind) => format!("{mark}\n{kind}"),
             None => mark,
-        },
+        });
+    };
+    let q = crate::quantity::of(snapshot, &object);
+    let units = spatial::unit_settings(snapshot);
+    let length = |v: Option<f64>| {
+        v.map(|v| {
+            crate::schedule::number_text(&units, crate::schedule::Measure::Length, v, separator)
+        })
+        .unwrap_or_default()
+    };
+    let material = element_type
+        .and_then(|t| crate::element_type::Layers::from_values(&t.values))
+        .and_then(|l| l.layers.into_iter().find(|l| l.thickness > 1.0e-9))
+        .map(|l| l.material)
+        .unwrap_or_default();
+    let keynote = crate::material::Library::of(snapshot)
+        .get(&material)
+        .map(|m| m.keynote.clone())
+        .unwrap_or_default();
+    Some(
+        template
+            .replace("{mark}", &mark)
+            .replace("{type}", kind.as_deref().unwrap_or_default())
+            .replace("{width}", &length(q.as_ref().and_then(|q| q.width)))
+            .replace("{height}", &length(q.as_ref().and_then(|q| q.height)))
+            .replace("{material}", &material)
+            .replace("{keynote}", &keynote)
+            .replace("\\n", "\n"),
     )
+}
+
+/// What a tag says of a structural element in place of a type name: the section of a column or
+/// beam, the plan size and thickness of a footing in centimeters.
+fn structural_size(snapshot: &Snapshot, object: &Object) -> Option<String> {
+    if let Some(f) = crate::foundation::Foundation::from_values(&object.values)
+        .filter(|_| spatial::type_of(snapshot, object.id).as_deref() == Some(types::FOUNDATION))
+    {
+        let cm = |v: f64| (v * 100.0).round();
+        let [w, l, t] = [cm(f.width), cm(f.length), cm(f.thickness)];
+        // A strip has the length of what it stands under.
+        return Some(if f.path.is_empty() && f.wall.is_none() {
+            format!("{w}×{l}×{t}")
+        } else {
+            format!("{w}×{t}")
+        });
+    }
+    crate::structural::body(snapshot, object).map(|b| b.section.name)
+}
+
+/// The height of the top of the highest floor of the view's storey under `p`, else the
+/// elevation of the storey; in meters from the project zero.
+#[must_use]
+pub fn elevation_at(snapshot: &Snapshot, view: ObjectId, p: [f64; 2]) -> Option<f64> {
+    let storey = spatial::get(snapshot, view)?.header.owner?;
+    let floors = spatial::objects(snapshot, crate::types::FLOOR)
+        .into_iter()
+        .filter(|f| f.header.owner == Some(storey));
+    let mut top: Option<f64> = None;
+    for floor in floors {
+        let Some(Ok(solid)) = crate::cleanup::floor_solid(snapshot, &floor) else {
+            continue;
+        };
+        for face in 0..solid.faces().len() {
+            if !solid.face_normal(face).is_some_and(|n| n.z > 0.0) {
+                continue;
+            }
+            let Ok(triangles) = solid.triangulate_face(face, &Tolerance::DEFAULT) else {
+                continue;
+            };
+            for [i, j, k] in triangles {
+                let v = |i: u32| solid.vertices().get(i as usize).copied();
+                let (Some(a), Some(b), Some(c)) = (v(i), v(j), v(k)) else {
+                    continue;
+                };
+                // Barycentric coordinates in plan.
+                let d = (b.y - c.y) * (a.x - c.x) + (c.x - b.x) * (a.y - c.y);
+                let s = ((b.y - c.y) * (p[0] - c.x) + (c.x - b.x) * (p[1] - c.y)) / d;
+                let t = ((c.y - a.y) * (p[0] - c.x) + (a.x - c.x) * (p[1] - c.y)) / d;
+                if d != 0.0 && s >= 0.0 && t >= 0.0 && s + t <= 1.0 {
+                    let z = s * a.z + t * b.z + (1.0 - s - t) * c.z;
+                    top = Some(top.map_or(z, |best| best.max(z)));
+                }
+            }
+        }
+    }
+    top.or_else(|| {
+        spatial::buildings(snapshot)
+            .iter()
+            .flat_map(|b| spatial::storeys(snapshot, b.id))
+            .find(|s| s.storey.id == storey)
+            .map(|s| s.elevation())
+    })
 }
 
 struct Pen<'a> {
@@ -768,7 +1055,51 @@ struct Pen<'a> {
     height: f64,
     sizes: Sizes,
     arrow: f64,
+    /// Dimensions without their unit ([`units_hidden`]).
+    plain: bool,
 }
+
+/// The segments of the parallel lines at `angle`, `spacing` apart, inside the loop `points`.
+fn hatch(points: &[Point2], angle: f64, spacing: f64) -> Vec<[Point2; 2]> {
+    let u = direction(angle);
+    let n = perp(u);
+    let across: Vec<f64> = points.iter().map(|p| n.dot(&p.coords)).collect();
+    let low = across.iter().copied().fold(f64::INFINITY, f64::min);
+    let high = across.iter().copied().fold(f64::NEG_INFINITY, f64::max);
+    let mut out = Vec::new();
+    let mut t = low + spacing / 2.0;
+    while spacing > 0.0 && t < high && out.len() < MAX_HATCH_LINES {
+        let mut cuts: Vec<f64> = points
+            .iter()
+            .zip(points.iter().cycle().skip(1))
+            .filter_map(|(a, b)| {
+                let (p, q) = (n.dot(&a.coords) - t, n.dot(&b.coords) - t);
+                ((p < 0.0) != (q < 0.0)).then(|| u.dot(&(a + (b - a) * (p / (p - q))).coords))
+            })
+            .collect();
+        cuts.sort_by(f64::total_cmp);
+        for pair in cuts.chunks_exact(2) {
+            out.push([pair[0], pair[1]].map(|s| Point2::from(u * s + n * t)));
+        }
+        t += spacing;
+    }
+    out
+}
+
+/// The view setting under which dimensions are written without their unit: `hidden`.
+pub const DIMENSION_UNITS: &str = "dimension_units";
+
+/// Whether the dimensions of `view` leave their unit to the title block.
+#[must_use]
+pub fn units_hidden(snapshot: &Snapshot, view: ObjectId) -> bool {
+    crate::view_settings::of_view(snapshot, view, DIMENSION_UNITS).as_deref() == Some("hidden")
+}
+
+/// The most hatch lines of one region and direction.
+const MAX_HATCH_LINES: usize = 2_000;
+
+/// How far from its element a tag stands before a leader ties them, in meters.
+const TAG_LEADER: f64 = 1.2;
 
 fn point(p: [f64; 2]) -> Point2 {
     Point2::new(p[0], p[1])
@@ -786,11 +1117,236 @@ impl Pen<'_> {
         }
         for (_, outline) in drawn.fills {
             self.out.fills.push(Fill {
+                background: None,
                 annotation,
                 outline,
                 orphaned,
             });
         }
+    }
+
+    /// The lines and fill of a detail item through the points of its anchors.
+    fn detail(&mut self, id: ObjectId, a: &Annotation) {
+        let points: Vec<Point2> = a.anchors.iter().map(|n| point(n.at)).collect();
+        let mut drawn = Drawn::default();
+        let mut stroke = |line: &[Point2]| {
+            // A point clicked twice leaves no segment; the rest still draws.
+            let _ = drawn.polyline(Part::Frame, line);
+        };
+        match (a.kind, points.as_slice()) {
+            (Kind::Line, _) => stroke(&points),
+            (Kind::Region | Kind::Mask, [first, .., _]) if points.len() >= 3 => {
+                let mut closed = points.clone();
+                closed.push(*first);
+                stroke(&closed);
+                let pattern = a.text.as_deref().unwrap_or_default();
+                let background = match (a.kind, pattern) {
+                    (Kind::Mask, _) => Some(1.0),
+                    (_, "solid") => Some(0.5),
+                    _ => None,
+                };
+                if let Some(background) = background {
+                    let vertices = points
+                        .iter()
+                        .map(|p| PolylineVertex::new(*p, 0.0))
+                        .collect();
+                    if let Ok(outline) = Polyline2::new(vertices, true) {
+                        self.out.fills.push(Fill {
+                            background: Some(background),
+                            annotation: id,
+                            outline,
+                            orphaned: false,
+                        });
+                    }
+                }
+                // Hatch lines 2 mm apart on paper.
+                let spacing = self.height * 0.8;
+                let angles: &[f64] = match pattern {
+                    "diagonal" => &[std::f64::consts::FRAC_PI_4],
+                    "cross" => &[std::f64::consts::FRAC_PI_4, -std::f64::consts::FRAC_PI_4],
+                    _ => &[],
+                };
+                for angle in angles {
+                    for line in hatch(&points, *angle, spacing) {
+                        stroke(&line);
+                    }
+                }
+            }
+            (Kind::Insulation, [from, to]) => {
+                let (length, width) = ((to - from).norm(), a.offset.abs());
+                if length > 0.0 && width > 0.0 {
+                    let u = (to - from) / length;
+                    let n = perp(u) * (width / 2.0);
+                    let mut steps = 1_u32;
+                    while f64::from(steps) * width / 2.0 < length && steps < 1_000 {
+                        steps += 1;
+                    }
+                    let line: Vec<Point2> = (0..=steps)
+                        .map(|k| {
+                            let at = from + u * (length * f64::from(k) / f64::from(steps));
+                            if k % 2 == 0 { at - n } else { at + n }
+                        })
+                        .collect();
+                    stroke(&line);
+                }
+            }
+            (Kind::BreakLine, [from, to]) => {
+                let length = (to - from).norm();
+                if length > 0.0 {
+                    let u = (to - from) / length;
+                    let (mid, step, side) = (
+                        from + u * (length / 2.0),
+                        u * self.height,
+                        perp(u) * self.height,
+                    );
+                    stroke(&[
+                        *from,
+                        mid - step,
+                        mid - step / 3.0 + side,
+                        mid + step / 3.0 - side,
+                        mid + step,
+                        *to,
+                    ]);
+                }
+            }
+            _ => {}
+        }
+        self.add(id, drawn, false);
+    }
+
+    /// The scalloped outline of a revision cloud, with the revision's number at its first
+    /// point.
+    fn cloud(&mut self, id: ObjectId, a: &Annotation) {
+        let points: Vec<Point2> = a.anchors.iter().map(|n| point(n.at)).collect();
+        let Some(&first) = points.first() else {
+            return;
+        };
+        // Twice the area, positive for a loop run counterclockwise: bumps bulge outward.
+        let area: f64 = points
+            .iter()
+            .zip(points.iter().cycle().skip(1))
+            .map(|(p, q)| p.x * q.y - q.x * p.y)
+            .sum();
+        let outward = if area >= 0.0 { -1.0 } else { 1.0 };
+        let chord = self.height * 2.4;
+        let mut line = vec![first];
+        for (p, q) in points.iter().zip(points.iter().cycle().skip(1)) {
+            let length = (q - p).norm();
+            if length <= 0.0 || chord <= 0.0 {
+                continue;
+            }
+            let mut bumps = 1_u32;
+            while f64::from(bumps) * chord < length && bumps < 200 {
+                bumps += 1;
+            }
+            let u = (q - p) / length;
+            let n = perp(u) * outward;
+            let radius = length / f64::from(bumps) / 2.0;
+            for k in 0..bumps {
+                let centre = p + u * (radius * f64::from(2 * k + 1));
+                for step in 1..=8_u32 {
+                    let t = std::f64::consts::PI * f64::from(step) / 8.0;
+                    line.push(centre - u * (radius * t.cos()) + n * (radius * 0.7 * t.sin()));
+                }
+            }
+        }
+        let mut drawn = Drawn::default();
+        let _ = drawn.polyline(Part::Frame, &line);
+        self.add(id, drawn, false);
+        if let Some(revision) = crate::revision::of_cloud(self.snapshot, a.text.as_deref()) {
+            self.out.texts.push(Text {
+                annotation: id,
+                text: revision.number,
+                at: [first.x, first.y],
+                align: Align::Center,
+                rotation: 0.0,
+                height: self.height,
+                overridden: false,
+                orphaned: false,
+            });
+        }
+    }
+
+    /// A row for each type of the category that the model uses, below and right of the anchor:
+    /// a swatch with the layers of the type, its name and its thickness.
+    fn legend(&mut self, id: ObjectId, a: &Annotation) {
+        let Some(kind) = a.text.as_deref().and_then(legend_category) else {
+            return;
+        };
+        let Some(at) = a.anchors.first().map(|n| point(n.at)) else {
+            return;
+        };
+        let used: std::collections::BTreeMap<ObjectId, _> =
+            spatial::objects(self.snapshot, kind.instance_key())
+                .iter()
+                .filter_map(|o| element_type::type_of(self.snapshot, kind, &o.values))
+                .map(|t| (t.id, t))
+                .collect();
+        let mut rows: Vec<(String, _)> = used
+            .into_values()
+            .map(|t| {
+                let name = crate::types::text(&t.values, 0).unwrap_or_default();
+                (name.to_owned(), t)
+            })
+            .collect();
+        rows.sort_by(|a, b| a.0.cmp(&b.0));
+        rows.truncate(MAX_LEGEND_ROWS);
+        let h = self.height;
+        let (row, swatch) = (h * 3.0, h * 6.0);
+        let mut drawn = Drawn::default();
+        let mut line = |points: &[[f64; 2]]| {
+            let points: Vec<Point2> = points.iter().map(|p| point(*p)).collect();
+            let _ = drawn.polyline(Part::Frame, &points);
+        };
+        let mut widest = 0_usize;
+        for (k, (name, t)) in (0_u32..).zip(&rows) {
+            let top = at.y - row * f64::from(k);
+            let (low, high) = (top - row * 0.8, top - row * 0.2);
+            let (left, right) = (at.x, at.x + swatch);
+            line(&[
+                [left, low],
+                [right, low],
+                [right, high],
+                [left, high],
+                [left, low],
+            ]);
+            let mut label = name.clone();
+            if let Some(layers) = element_type::Layers::from_values(&t.values)
+                && layers.total() > 0.0
+            {
+                let mut depth = 0.0;
+                for layer in layers.layers.iter().take(layers.layers.len() - 1) {
+                    depth += layer.thickness;
+                    let y = high - (high - low) * depth / layers.total();
+                    line(&[[left, y], [right, y]]);
+                }
+                label = format!("{name}  ({:.0} mm)", layers.total() * 1000.0);
+            }
+            widest = widest.max(label.chars().count());
+            self.out.texts.push(Text {
+                annotation: id,
+                text: label,
+                at: [right + h, (low + high) / 2.0 + h / 2.0],
+                align: Align::TopLeft,
+                rotation: 0.0,
+                height: h,
+                overridden: false,
+                orphaned: false,
+            });
+        }
+        // The frame also gives a sheet the extent of the texts.
+        #[allow(clippy::cast_precision_loss, reason = "a short name's length")]
+        let width = swatch + h * 2.0 + h * 0.6 * widest as f64;
+        let height = row * f64::from(u32::try_from(rows.len().max(1)).unwrap_or(1));
+        let (left, right) = (at.x - h, at.x + width);
+        line(&[
+            [left, at.y],
+            [right, at.y],
+            [right, at.y - height],
+            [left, at.y - height],
+            [left, at.y],
+        ]);
+        self.add(id, drawn, false);
     }
 
     /// A rectangle of `width` by `height` about `center`, turned by `rotation`.
@@ -820,6 +1376,15 @@ impl Pen<'_> {
         }
     }
 
+    /// A measured length as this view writes it.
+    fn length(&self, units: crate::units::UnitSettings, meters: f64) -> String {
+        if self.plain {
+            units.dimension_text(meters, self.separator)
+        } else {
+            units.length_text(meters, self.separator)
+        }
+    }
+
     fn dimension(&mut self, id: ObjectId, a: &Annotation, orphaned: bool) {
         let points: Vec<Point2> = a
             .anchors
@@ -829,9 +1394,13 @@ impl Pen<'_> {
         let (Some(first), Some(last)) = (points.first().copied(), points.last().copied()) else {
             return;
         };
+        if let Some(kind) = a.style.round_kind() {
+            self.round_dimension(id, a, kind, &points, orphaned);
+            return;
+        }
         let along = match a.style {
-            Style::Aligned => unit(last - first),
             Style::Linear => Some(direction(a.rotation)),
+            _ => unit(last - first),
         };
         let Some(u) = along else {
             return;
@@ -840,6 +1409,8 @@ impl Pen<'_> {
         let line_position = first + perp(u) * a.offset;
         let replacement = a.text.as_deref().filter(|_| points.len() == 2);
         let units = spatial::unit_settings(self.snapshot);
+        // How far the last text was raised that did not fit between its lines.
+        let mut raised = 0.0;
         for pair in points.windows(2) {
             let definition = Definition {
                 kind: dimension::Kind::Linear,
@@ -854,7 +1425,7 @@ impl Pen<'_> {
             let value = if orphaned {
                 UNAVAILABLE.to_owned()
             } else {
-                units.length_text(measured, self.separator)
+                self.length(units, measured)
             };
             let text: String = dimension::text_runs(&value, replacement, &ToleranceText::None)
                 .iter()
@@ -868,7 +1439,22 @@ impl Pen<'_> {
             };
             let placement = drawn.text;
             self.add(id, drawn, orphaned);
-            if let Some(p) = placement {
+            if let Some(mut p) = placement {
+                // A text that fits between its lines stays between them, also where the arrows do
+                // not fit beside it: in a chain it would else stand on its neighbour.
+                // One that does not fit in a chain stands above the others, and the next above it.
+                let fits = width <= measured;
+                if fits || points.len() > 2 {
+                    let middle = pair[0] + (pair[1] - pair[0]) * 0.5;
+                    p.center = p.center + u * u.dot(&(middle - p.center));
+                }
+                raised = match fits {
+                    false if points.len() > 2 && raised <= self.height * 1.3 => {
+                        raised + self.height * 1.3
+                    }
+                    _ => 0.0,
+                };
+                p.center += perp(direction(p.rotation)) * raised;
                 let overridden = replacement.is_some();
                 if overridden {
                     self.frame(id, p.center, p.rotation, (width, self.height), orphaned);
@@ -884,6 +1470,60 @@ impl Pen<'_> {
                     orphaned,
                 });
             }
+        }
+    }
+
+    fn round_dimension(
+        &mut self,
+        id: ObjectId,
+        a: &Annotation,
+        kind: dimension::Kind,
+        points: &[Point2],
+        orphaned: bool,
+    ) {
+        let Some(definition) = round_definition(kind, points, a.offset, a.rotation) else {
+            return;
+        };
+        let Ok(measured) = dimension::measure(&definition, &Tolerance::DEFAULT) else {
+            return;
+        };
+        let units = spatial::unit_settings(self.snapshot);
+        let value = if orphaned {
+            UNAVAILABLE.to_owned()
+        } else {
+            match kind {
+                dimension::Kind::AngularPoints => units.angle_text(measured, self.separator),
+                dimension::Kind::Radial => {
+                    format!("R {}", self.length(units, measured))
+                }
+                dimension::Kind::Diameter => {
+                    format!("\u{d8} {}", self.length(units, measured))
+                }
+                _ => format!("\u{2312} {}", self.length(units, measured)),
+            }
+        };
+        let text: String = dimension::text_runs(&value, a.text.as_deref(), &ToleranceText::None)
+            .iter()
+            .map(|r| r.text.as_str())
+            .collect();
+        let width = text_width(text.chars().count(), self.height);
+        let Ok(drawn) = dimension::geometry(&definition, &self.sizes, width, &Tolerance::DEFAULT)
+        else {
+            return;
+        };
+        let placement = drawn.text;
+        self.add(id, drawn, orphaned);
+        if let Some(p) = placement {
+            self.out.texts.push(Text {
+                annotation: id,
+                text,
+                at: [p.center.x, p.center.y],
+                align: Align::Center,
+                rotation: p.rotation,
+                height: self.height,
+                overridden: a.text.is_some(),
+                orphaned,
+            });
         }
     }
 
@@ -909,6 +1549,52 @@ impl Pen<'_> {
         });
     }
 
+    /// A marker with its tip on the point, and the elevation above it.
+    fn spot(&mut self, id: ObjectId, a: &Annotation, view: ObjectId, orphaned: bool) {
+        let Some(anchor) = a.anchors.first() else {
+            return;
+        };
+        let p = resolve(self.snapshot, anchor).unwrap_or(anchor.at);
+        let h = self.height;
+        let mut drawn = Drawn::default();
+        let marker = [
+            [p[0], p[1]],
+            [p[0] - h * 0.5, p[1] + h * 0.7],
+            [p[0] + h * 0.5, p[1] + h * 0.7],
+            [p[0], p[1]],
+        ]
+        .map(point);
+        let _ = drawn.polyline(Part::Frame, &marker);
+        let _ = drawn.polyline(Part::Frame, &[point(p), point([p[0] + h * 5.0, p[1]])]);
+        self.add(id, drawn, orphaned);
+        let text = if orphaned {
+            UNAVAILABLE.to_owned()
+        } else {
+            let units = spatial::unit_settings(self.snapshot);
+            // Up is the second coordinate of a section; a plan reads the floor under the point.
+            let side =
+                crate::model_view::settings(self.snapshot, view).is_some_and(|s| s.is_drawing());
+            let z = if side {
+                p[1]
+            } else {
+                elevation_at(self.snapshot, view, p).unwrap_or_default()
+            };
+            crate::section_datums::level_text("", z, units, self.separator)
+                .trim()
+                .to_owned()
+        };
+        self.out.texts.push(Text {
+            annotation: id,
+            text,
+            at: [p[0] + h * 0.8, p[1] + h * 1.9],
+            align: Align::TopLeft,
+            rotation: 0.0,
+            height: h,
+            overridden: false,
+            orphaned,
+        });
+    }
+
     fn tag(&mut self, id: ObjectId, a: &Annotation, orphaned: bool) {
         let Some(anchor) = a.anchors.first() else {
             return;
@@ -917,7 +1603,11 @@ impl Pen<'_> {
         let off = a.position.unwrap_or_default();
         let at = [base[0] + off[0], base[1] + off[1]];
         let text = match anchor.object.filter(|_| !orphaned) {
-            Some(element) => tag_text(self.snapshot, element).unwrap_or_default(),
+            Some(element) => {
+                // The mark-only template is the first line of the plain text.
+                tag_text(self.snapshot, element, a.text.as_deref(), self.separator)
+                    .unwrap_or_default()
+            }
             None => UNAVAILABLE.to_owned(),
         };
         let lines: Vec<&str> = text.lines().collect();
@@ -927,6 +1617,16 @@ impl Pen<'_> {
             self.height * lines.len().max(1) as f64,
         );
         self.frame(id, point(at), 0.0, block, orphaned);
+        // A tag that stands away from its element is tied to it by a line.
+        let far = off[0].hypot(off[1]);
+        if far > TAG_LEADER {
+            let keep = 1.0 - (block.1.max(self.height) / far).min(1.0);
+            let end = point([base[0] + off[0] * keep, base[1] + off[1] * keep]);
+            let mut drawn = Drawn::default();
+            if drawn.polyline(Part::Frame, &[point(base), end]).is_ok() {
+                self.add(id, drawn, orphaned);
+            }
+        }
         self.out.texts.push(Text {
             annotation: id,
             text,
@@ -940,7 +1640,7 @@ impl Pen<'_> {
     }
 }
 
-/// What the annotations of the plan view `view` draw, resolved against `snapshot`: pure, without a
+/// What the annotations of the plan view, section or elevation `view` draw, resolved against `snapshot`: pure, without a
 /// window or a font, in the plan's model coordinates, with sizes taken from the view's scale (a
 /// text of 2.5 mm on paper at the scale denominator). Dimension values are measured from the
 /// resolved anchors and written in the project's length unit with `separator` as the decimal
@@ -949,7 +1649,188 @@ impl Pen<'_> {
 /// not a plan view.
 #[must_use]
 pub fn drawing(snapshot: &Snapshot, view: ObjectId, separator: char) -> Drawing {
-    draw(snapshot, view, separator, &of_view(snapshot, view))
+    let plan = spatial::type_of(snapshot, view).as_deref() == Some(PLAN_VIEW);
+    // The crop field is a field of plan view records only.
+    let crop = spatial::get(snapshot, view)
+        .filter(|_| plan)
+        .and_then(|v| crate::crop::of(&v.values));
+    let mut entries: Vec<Entry> = crate::crop::family(snapshot, view)
+        .into_iter()
+        .flat_map(|v| of_view(snapshot, v))
+        .collect();
+    if let Some(crop) = crop {
+        entries.retain(|e| {
+            let a = &e.annotation;
+            a.anchors.iter().any(|n| crop.contains(n.at))
+                || a.position
+                    .is_some_and(|p| a.kind == Kind::Text && crop.contains(p))
+        });
+    }
+    let mut out = draw(snapshot, view, separator, &entries);
+    out.texts.extend(callout_names(snapshot, view));
+    out
+}
+
+/// The lowest and highest point of the element `id`, in model meters.
+fn heights(snapshot: &Snapshot, id: ObjectId) -> Option<(f64, f64)> {
+    // The outline of a roof is flat; its ridge and its eaves are what is asked for.
+    if spatial::type_of(snapshot, id).as_deref() == Some(types::ROOF) {
+        let object = spatial::get(snapshot, id)?;
+        let surface = crate::roof::Derived::of(snapshot, &object).ok()?.surface;
+        return Some((surface.base - surface.drop, surface.top()));
+    }
+    crate::pick::outline(snapshot, &[], id)
+        .concat()
+        .iter()
+        .fold(None, |found, p| {
+            let (low, high) = found.unwrap_or((p[2], p[2]));
+            Some((low.min(p[2]), high.max(p[2])))
+        })
+}
+
+/// The box of the element `id` in the drawing of the section or elevation `view`: along the view
+/// and up, `(low, high)`.
+#[must_use]
+pub fn side_extent(
+    snapshot: &Snapshot,
+    view: ObjectId,
+    id: ObjectId,
+) -> Option<([f64; 2], [f64; 2])> {
+    let settings = crate::model_view::settings(snapshot, view)?;
+    let (a, b) = settings.line?;
+    let width = settings.width();
+    if width <= 0.0 {
+        return None;
+    }
+    let along = [(b[0] - a[0]) / width, (b[1] - a[1]) / width];
+    crate::pick::outline(snapshot, &[], id)
+        .concat()
+        .iter()
+        .map(|p| [(p[0] - a[0]) * along[0] + (p[1] - a[1]) * along[1], p[2]])
+        .fold(None, |found, p| {
+            let (low, high) = found.unwrap_or((p, p));
+            Some((
+                [low[0].min(p[0]), low[1].min(p[1])],
+                [high[0].max(p[0]), high[1].max(p[1])],
+            ))
+        })
+}
+
+/// The doors, windows and openings of the building of `view`, with their boxes in its drawing.
+fn side_openings(
+    snapshot: &Snapshot,
+    view: ObjectId,
+) -> impl Iterator<Item = (ObjectId, ([f64; 2], [f64; 2]))> + '_ {
+    let building = spatial::get(snapshot, view).and_then(|v| v.header.owner);
+    [DOOR, WINDOW, types::WALL_OPENING]
+        .into_iter()
+        .flat_map(move |key| spatial::objects(snapshot, key))
+        .filter(move |o| building_of(snapshot, o.id) == building)
+        .filter_map(move |o| Some((o.id, side_extent(snapshot, view, o.id)?)))
+}
+
+/// The building the element `id` stands in (a level or grid is owned by it).
+#[must_use]
+pub fn building_of(snapshot: &Snapshot, id: ObjectId) -> Option<ObjectId> {
+    let mut at = spatial::get(snapshot, id)?.header.owner;
+    // Element, host wall, storey, building.
+    for _ in 0..3 {
+        let owner = at?;
+        if spatial::type_of(snapshot, owner).as_deref() == Some(types::BUILDING) {
+            return Some(owner);
+        }
+        at = spatial::get(snapshot, owner)?.header.owner;
+    }
+    None
+}
+
+/// The anchor a point `at` (along the view and up) of the section or elevation `view` takes: a
+/// level, sill or head within `aperture`, else the point itself.
+#[must_use]
+pub fn side_snap(snapshot: &Snapshot, view: ObjectId, at: [f64; 2], aperture: f64) -> Anchor {
+    let building = spatial::get(snapshot, view).and_then(|v| v.header.owner);
+    let levels = building
+        .map(|b| spatial::levels(snapshot, b))
+        .unwrap_or_default()
+        .into_iter()
+        .filter_map(|l| {
+            let z = types::meters(&l.values, types::level::ELEVATION)?;
+            Some((Role::Level, l.id, z))
+        });
+    let openings = side_openings(snapshot, view)
+        .filter(|(_, (low, high))| (low[0] - aperture..=high[0] + aperture).contains(&at[0]))
+        .flat_map(|(id, (low, high))| [(Role::Sill, id, low[1]), (Role::Head, id, high[1])]);
+    // An opening comes before a level at the same height: it is the more specific one.
+    openings
+        .chain(levels)
+        .filter(|(_, _, z)| (z - at[1]).abs() <= aperture)
+        .min_by(|a, b| (a.2 - at[1]).abs().total_cmp(&(b.2 - at[1]).abs()))
+        .map_or_else(
+            || Anchor::free(at),
+            |(role, id, z)| Anchor::on(role, id, [at[0], z]),
+        )
+}
+
+/// The element a tag at `at` of the section or elevation `view` names: the smallest taggable
+/// element whose box holds the point, openings before the rest.
+#[must_use]
+pub fn side_element(snapshot: &Snapshot, view: ObjectId, at: [f64; 2]) -> Option<ObjectId> {
+    let building = spatial::get(snapshot, view).and_then(|v| v.header.owner);
+    let holds = |(low, high): &([f64; 2], [f64; 2])| {
+        (low[0]..=high[0]).contains(&at[0]) && (low[1]..=high[1]).contains(&at[1])
+    };
+    let area = |(low, high): &([f64; 2], [f64; 2])| (high[0] - low[0]) * (high[1] - low[1]);
+    #[allow(clippy::type_complexity, reason = "the shape is used once")]
+    let smallest = |found: Vec<(ObjectId, ([f64; 2], [f64; 2]))>| {
+        found
+            .into_iter()
+            .filter(|(_, b)| holds(b))
+            .min_by(|a, b| area(&a.1).total_cmp(&area(&b.1)))
+            .map(|(id, _)| id)
+    };
+    smallest(side_openings(snapshot, view).collect()).or_else(|| {
+        smallest(
+            ELEMENTS
+                .iter()
+                .filter(|key| taggable(key))
+                .flat_map(|key| spatial::objects(snapshot, key))
+                .filter(|o| building_of(snapshot, o.id) == building)
+                .filter_map(|o| Some((o.id, side_extent(snapshot, view, o.id)?)))
+                .collect(),
+        )
+    })
+}
+
+/// The names of the callouts of the plan view `view`, above the upper left corner of each
+/// rectangle.
+fn callout_names(snapshot: &Snapshot, view: ObjectId) -> Vec<Text> {
+    let Some(scale) = spatial::get(snapshot, view)
+        .and_then(|v| crate::view::settings_of(snapshot, &v))
+        .map(|s| s.scale)
+    else {
+        return Vec::new();
+    };
+    let height = paper::TEXT * scale / 1000.0;
+    crate::crop::children(snapshot, view, false)
+        .iter()
+        .filter(|v| !crate::plan::unmarked(snapshot, v.id))
+        .filter_map(|v| {
+            let crop = crate::crop::of(&v.values)?;
+            Some(Text {
+                annotation: v.id,
+                // On a sheet the callout is named by its short `detail/sheet` reference.
+                text: crate::sheet::reference_label(snapshot, v.id).or_else(|| {
+                    crate::types::text(&v.values, crate::types::plan_view::NAME).map(str::to_owned)
+                })?,
+                at: [crop.min[0], crop.max[1] + height * 1.5],
+                align: Align::TopLeft,
+                rotation: 0.0,
+                height,
+                overridden: false,
+                orphaned: false,
+            })
+        })
+        .collect()
 }
 
 /// The drawing of the single annotation `id` of the plan view `view` as it would be with the
@@ -978,13 +1859,16 @@ fn draw(snapshot: &Snapshot, view: ObjectId, separator: char, entries: &[Entry])
     let Some(object) = spatial::get(snapshot, view) else {
         return out;
     };
-    let Some(settings) = (spatial::type_of(snapshot, view).as_deref() == Some(PLAN_VIEW))
-        .then(|| PlanView::from_values(&object.values))
-        .flatten()
-    else {
+    let Some(scale) = (if spatial::type_of(snapshot, view).as_deref() == Some(PLAN_VIEW) {
+        crate::view::settings_of(snapshot, &object).map(|s| s.scale)
+    } else {
+        crate::model_view::effective(snapshot, &object)
+            .filter(crate::model_view::ModelView::is_drawing)
+            .map(|s| s.scale)
+    }) else {
         return out;
     };
-    let mm = settings.scale / 1000.0;
+    let mm = scale / 1000.0;
     let height = paper::TEXT * mm;
     let sizes = Sizes {
         text_height: height,
@@ -1002,6 +1886,7 @@ fn draw(snapshot: &Snapshot, view: ObjectId, separator: char, entries: &[Entry])
         height,
         sizes,
         arrow: paper::ARROW * mm,
+        plain: units_hidden(snapshot, view),
     };
     for entry in entries {
         let orphaned = entry.state(snapshot) == State::Orphaned;
@@ -1009,7 +1894,13 @@ fn draw(snapshot: &Snapshot, view: ObjectId, separator: char, entries: &[Entry])
         match a.kind {
             Kind::Dimension => pen.dimension(entry.id, a, orphaned),
             Kind::Text => pen.note(entry.id, a, orphaned),
+            Kind::RevisionCloud => pen.cloud(entry.id, a),
+            Kind::Legend => pen.legend(entry.id, a),
+            Kind::Line | Kind::Region | Kind::Mask | Kind::Insulation | Kind::BreakLine => {
+                pen.detail(entry.id, a);
+            }
             Kind::Tag => pen.tag(entry.id, a, orphaned),
+            Kind::SpotElevation => pen.spot(entry.id, a, view, orphaned),
         }
     }
     pen.out
@@ -1061,6 +1952,9 @@ pub(crate) fn primitive(
     }
 }
 
+/// The part of the fill of a masking region; an output without opaque fills leaves it out.
+pub const MASK_PART: u32 = u32::MAX - 1;
+
 /// The strokes and fills of `drawing` as display primitives of `arc-draft`, in the plan's
 /// coordinates, for the extraction of a plan view and for sheets: one primitive per stroke and per
 /// filled arrowhead, sourced at the annotation, with the part of the annotation as `part`.
@@ -1090,15 +1984,29 @@ pub fn primitives(drawing: &Drawing) -> Vec<arc_draft::display::Primitive> {
             s.orphaned,
         )
     });
-    let fills = drawing.fills.iter().map(|f| {
-        make(
-            f.annotation,
-            Shape::Fill(f.outline.clone()),
-            Part::Arrow as u32,
-            f.orphaned,
-        )
-    });
-    strokes.chain(fills).collect()
+    let fill = |f: &Fill| {
+        let shape = Shape::Fill(f.outline.clone());
+        match f.background {
+            Some(light) => {
+                let color = Color::new(light, light, light, 1.0);
+                let part = if light >= 1.0 {
+                    MASK_PART
+                } else {
+                    Part::Frame as u32
+                };
+                primitive(f.annotation, shape, part, color, LINEWEIGHT)
+            }
+            None => make(f.annotation, shape, Part::Arrow as u32, f.orphaned),
+        }
+    };
+    // A region lies under every line, so a mask covers the model and no annotation.
+    let under = drawing.fills.iter().filter(|f| f.background.is_some());
+    let arrows = drawing.fills.iter().filter(|f| f.background.is_none());
+    under
+        .map(fill)
+        .chain(strokes)
+        .chain(arrows.map(fill))
+        .collect()
 }
 
 /// The value a dimension measures now, in meters, for each of its segments; empty while it is
@@ -1116,9 +2024,15 @@ pub fn measured(snapshot: &Snapshot, annotation: &Annotation) -> Vec<f64> {
     let (Some(first), Some(last)) = (points.first().copied(), points.last().copied()) else {
         return Vec::new();
     };
+    if let Some(kind) = annotation.style.round_kind() {
+        return round_definition(kind, &points, annotation.offset, annotation.rotation)
+            .and_then(|d| dimension::measure(&d, &Tolerance::DEFAULT).ok())
+            .into_iter()
+            .collect();
+    }
     let Some(u) = (match annotation.style {
-        Style::Aligned => unit(last - first),
         Style::Linear => Some(direction(annotation.rotation)),
+        _ => unit(last - first),
     }) else {
         return Vec::new();
     };

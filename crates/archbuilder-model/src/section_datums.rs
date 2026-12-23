@@ -14,13 +14,17 @@ use arc_draft::display::{Primitive, Shape};
 use arc_geom::{Curve2, Polyline2, PolylineVertex};
 
 use crate::annotation::primitive;
+use crate::crop::Crop;
 use crate::model_view::ModelView;
 use crate::types::{self, level};
 use crate::units::{UnitKind, UnitSettings};
+use crate::view::PlanView;
 use crate::{datum, spatial};
 
 /// How far a level line reaches past the sides of the drawing, in millimeters on paper.
 const OVERHANG: f64 = 6.0;
+/// How far the end of a view line may move the marks of the levels from the drawing.
+const FAR: f64 = 12.0;
 /// The size of the head triangle and the text height, in millimeters on paper.
 const TRIANGLE: f64 = 3.0;
 const TEXT: f64 = 2.5;
@@ -54,6 +58,10 @@ pub struct DatumText {
     /// Whether the text ends at `at` (the head at the left end of a level line) rather than
     /// starting there.
     pub right: bool,
+    /// The turn of the text about `at`, in radians.
+    pub rotation: f64,
+    /// Whether it steps back: printed and shown gray (a room name on a services plan).
+    pub muted: bool,
 }
 
 impl DatumText {
@@ -130,8 +138,9 @@ fn stroke(source: ObjectId, points: &[[f64; 2]], closed: bool) -> Option<Primiti
         source,
         Shape::Stroke { curve, drawn: None },
         0,
-        // Like the primitives of a view's own drawing, a screen color: white prints as black.
-        arc_base::Color::WHITE,
+        // A screen color, whose lightness is turned over on paper: a mid gray, so that a datum
+        // stays behind the lines of the building.
+        arc_base::Color::new(0.55, 0.55, 0.55, 1.0),
         LINEWEIGHT,
     ))
 }
@@ -182,7 +191,14 @@ pub fn datums(
         return out;
     }
     let m = settings.scale / 1000.0;
-    let (x0, x1) = drawn.map_or((0.0, width), |(lo, hi)| (lo[0].min(0.0), hi[0].max(width)));
+    let (x0, x1) = drawn.map_or((0.0, width), |(lo, hi)| {
+        // Across the view, and never far from what it shows.
+        let far = FAR * m;
+        (
+            lo[0].min(0.0).max(lo[0] - far),
+            hi[0].max(width).min(hi[0] + far),
+        )
+    });
     let (tri, height) = (TRIANGLE * m, TEXT * m);
     let (start, end) = (x0 - OVERHANG * m, x1 + OVERHANG * m);
     let levels: Vec<_> = building
@@ -191,7 +207,8 @@ pub fn datums(
         .into_iter()
         .take(MAX_DATUMS)
         .collect();
-    let mut top = f64::NEG_INFINITY;
+    // The bubbles stand above the roof.
+    let mut top = drawn.map_or(f64::NEG_INFINITY, |(_, hi)| hi[1]);
     for l in &levels {
         let z = types::meters(&l.values, level::ELEVATION).unwrap_or(0.0);
         top = top.max(z);
@@ -224,6 +241,8 @@ pub fn datums(
                 elevation: Some(z),
                 centered: false,
                 right,
+                rotation: 0.0,
+                muted: false,
             });
         }
     }
@@ -262,7 +281,115 @@ pub fn datums(
             elevation: None,
             centered: true,
             right: false,
+            rotation: 0.0,
+            muted: false,
         });
+    }
+    out
+}
+
+/// The part of the segment from `a` to `b` inside `crop`, and whether each end was cut off.
+fn clipped(a: [f64; 2], b: [f64; 2], crop: Crop) -> Option<([f64; 2], [f64; 2], bool, bool)> {
+    let d = [b[0] - a[0], b[1] - a[1]];
+    let (mut t0, mut t1) = (0.0_f64, 1.0_f64);
+    for axis in 0..2 {
+        for (p, q) in [
+            (-d[axis], a[axis] - crop.min[axis]),
+            (d[axis], crop.max[axis] - a[axis]),
+        ] {
+            if p.abs() < 1e-12 {
+                if q < 0.0 {
+                    return None;
+                }
+            } else if p < 0.0 {
+                t0 = t0.max(q / p);
+            } else {
+                t1 = t1.min(q / p);
+            }
+        }
+    }
+    let at = |t: f64| [a[0] + d[0] * t, a[1] + d[1] * t];
+    (t0 < t1).then(|| (at(t0), at(t1), t0 > 0.0, t1 < 1.0))
+}
+
+/// The grids of the plan view record `view` of a storey at `level`: each grid that reaches the
+/// level as a dash-dot line with its bubbles and labels, with the view's own extents and heads,
+/// cut at its crop.
+#[must_use]
+pub fn plan_grids(
+    snapshot: &Snapshot,
+    view: &arc_doc::Object,
+    settings: &PlanView,
+    level: f64,
+) -> Datums {
+    let mut out = Datums::default();
+    let building = view
+        .header
+        .owner
+        .and_then(|s| spatial::get(snapshot, s))
+        .and_then(|s| s.header.owner);
+    let Some(building) = building.filter(|_| !crate::crop::is_drafting(snapshot, view.id)) else {
+        return out;
+    };
+    let crop = crate::crop::of(&view.values);
+    let m = settings.scale / 1000.0;
+    let (radius, height) = (BUBBLE * m, TEXT * m);
+    for object in datum::grids(snapshot, building).iter().take(MAX_DATUMS) {
+        if settings.hidden.contains(&object.id) || !datum::shows_at(snapshot, object, level) {
+            continue;
+        }
+        let Some(grid) = datum::Grid::from_values(&object.values) else {
+            continue;
+        };
+        let over = settings.datum_views.iter().find(|d| d.datum == object.id);
+        let Some(shown) = grid.in_view(over) else {
+            continue;
+        };
+        // The first and last points drawn, each with the direction that leaves the line there.
+        let mut ends: [Option<([f64; 2], [f64; 2])>; 2] = [None, None];
+        for w in shown.line.windows(2) {
+            let (Some(&a), Some(&b)) = (w.first(), w.get(1)) else {
+                continue;
+            };
+            let part = match crop {
+                Some(crop) => clipped(a, b, crop),
+                None => Some((a, b, false, false)),
+            };
+            let Some((p, q, _, _)) = part else {
+                continue;
+            };
+            out.primitives.extend(dash_dot(object.id, p, q, m));
+            let length = (q[0] - p[0]).hypot(q[1] - p[1]);
+            if length > 0.0 {
+                let u = [(q[0] - p[0]) / length, (q[1] - p[1]) / length];
+                ends[0].get_or_insert((p, [-u[0], -u[1]]));
+                ends[1] = Some((q, u));
+            }
+        }
+        for (on, end) in [shown.head_start, shown.head_end].into_iter().zip(ends) {
+            let Some((at, outward)) = end.filter(|_| on) else {
+                continue;
+            };
+            let center = [at[0] + outward[0] * radius, at[1] + outward[1] * radius];
+            let ring: Vec<[f64; 2]> = (0..SEGMENTS)
+                .map(|k| {
+                    let t = std::f64::consts::TAU * k as f64 / SEGMENTS as f64;
+                    [center[0] + radius * t.cos(), center[1] + radius * t.sin()]
+                })
+                .collect();
+            out.primitives.extend(stroke(object.id, &ring, true));
+            out.texts.push(DatumText {
+                source: object.id,
+                at: center,
+                height,
+                name: grid.label.clone(),
+                elevation: None,
+                centered: true,
+                right: false,
+                rotation: 0.0,
+                muted: false,
+            });
+        }
     }
     out
 }
@@ -292,6 +419,8 @@ mod tests {
             elevation: Some(z),
             centered: false,
             right: false,
+            rotation: 0.0,
+            muted: false,
         };
         let unit = crate::units::LengthUnit::default();
         assert_eq!(head(3.0).text(unit, '.'), "Floor 1  +3.000");

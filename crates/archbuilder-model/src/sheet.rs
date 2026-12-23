@@ -207,6 +207,30 @@ pub struct Placed {
     pub detail: usize,
 }
 
+/// The sheet set named `name`, and the sheets it still has, in its order.
+#[must_use]
+pub fn set_of(snapshot: &Snapshot, name: &str) -> Option<(ObjectId, Vec<ObjectId>)> {
+    let set = spatial::objects(snapshot, crate::types::SHEET_SET)
+        .into_iter()
+        .find(|o| {
+            crate::types::text(&o.values, 0).is_some_and(|n| crate::names::same(n, name.trim()))
+        })?;
+    let members = match set.values.get(1) {
+        Some(Some(Value::List(items))) => items
+            .iter()
+            .filter_map(|item| match item {
+                Value::Record(fields) => match fields.first() {
+                    Some(Some(Value::Reference(id))) => Some(*id),
+                    _ => None,
+                },
+                _ => None,
+            })
+            .collect(),
+        _ => Vec::new(),
+    };
+    Some((set.id, members))
+}
+
 /// Every sheet of the document in number order (by the folded number, then by identifier).
 #[must_use]
 pub fn sheets(snapshot: &Snapshot) -> Vec<Arc<Object>> {
@@ -284,6 +308,10 @@ pub enum ItemKind {
     NorthArrow,
     /// A graphic scale that measures true length at the scale of a viewport.
     ScaleBar,
+    /// The single-line diagram of the panels and their circuits.
+    SingleLine,
+    /// The symbols and systems of the service plans on the sheet.
+    Legend,
 }
 
 impl ItemKind {
@@ -294,30 +322,40 @@ impl ItemKind {
             Self::Schedule => "schedule",
             Self::NorthArrow => "north_arrow",
             Self::ScaleBar => "scale_bar",
+            Self::SingleLine => "single_line",
+            Self::Legend => "legend",
         }
     }
 
     /// The kind stored as `name`.
     #[must_use]
     pub fn of_name(name: &str) -> Option<Self> {
-        [Self::Schedule, Self::NorthArrow, Self::ScaleBar]
-            .into_iter()
-            .find(|k| k.name() == name)
+        [
+            Self::Schedule,
+            Self::NorthArrow,
+            Self::ScaleBar,
+            Self::SingleLine,
+            Self::Legend,
+        ]
+        .into_iter()
+        .find(|k| k.name() == name)
     }
 }
 
-/// The authored settings of a sheet item (a schedule, a north arrow or a scale bar).
+/// The authored settings of a sheet item (a schedule, a north arrow, a scale bar or a legend).
 #[derive(Debug, Clone, PartialEq)]
 pub struct Item {
     /// What it is.
     pub kind: ItemKind,
-    /// The x on the sheet, in millimeters: the left of a schedule, else the center of the symbol.
+    /// The x on the sheet, in millimeters: the left of a schedule or legend, else the center of
+    /// the symbol.
     pub x: f64,
-    /// The y on the sheet, in millimeters: the top of a schedule, else the center of the symbol.
+    /// The y on the sheet, in millimeters: the top of a schedule or legend, else the center of
+    /// the symbol.
     pub y: f64,
     /// The schedule shown.
     pub schedule: Option<ObjectId>,
-    /// The viewport whose scale a scale bar measures.
+    /// The viewport whose scale a scale bar measures; for a legend, any viewport of its sheet.
     pub viewport: Option<ObjectId>,
     /// A schedule's tallest column and a north arrow's height in millimeters; a scale bar's
     /// length in meters of the model (0: a round length that fits).
@@ -398,8 +436,8 @@ pub(crate) fn item_problem(snapshot: &Snapshot, object: &Object) -> Option<Error
     let item = Item::from_values(&object.values)?;
     let ok = match item.kind {
         ItemKind::Schedule => item.schedule.is_some(),
-        ItemKind::NorthArrow => true,
-        ItemKind::ScaleBar => item
+        ItemKind::NorthArrow | ItemKind::SingleLine => true,
+        ItemKind::ScaleBar | ItemKind::Legend => item
             .viewport
             .and_then(|v| spatial::get(snapshot, v))
             .is_some_and(|v| v.header.owner == object.header.owner),
@@ -426,10 +464,27 @@ pub fn reference_label(snapshot: &Snapshot, view: ObjectId) -> Option<String> {
     reference_of(snapshot, view).map(|(detail, number)| format!("{detail}/{number}"))
 }
 
-/// The markers of the sections and elevations of the building of the plan view `plan` that are
-/// placed on a sheet: where each is (the middle of its line, in plan meters) and its label.
+/// The label of a section or elevation marker that is placed on a sheet.
+#[derive(Debug, Clone, PartialEq)]
+pub struct MarkerLabel {
+    /// The section or elevation.
+    pub view: ObjectId,
+    /// The end of the section line or the middle of the elevation marker, in plan meters.
+    pub at: [f64; 2],
+    /// The unit direction in which the label stands off `at`, clear of the marker.
+    pub away: [f64; 2],
+    /// `detail/sheet`.
+    pub text: String,
+}
+
+/// The labels of the markers of the sections and elevations of the building of the plan view
+/// `plan` that are placed on a sheet: one past each end of a section line, by its arrows, where
+/// no room name lies, and one behind an elevation marker.
 #[must_use]
-pub fn marker_labels(snapshot: &Snapshot, plan: ObjectId) -> Vec<(ObjectId, [f64; 2], String)> {
+pub fn marker_labels(snapshot: &Snapshot, plan: ObjectId) -> Vec<MarkerLabel> {
+    if crate::plan::unmarked(snapshot, plan) {
+        return Vec::new();
+    }
     let Some(building) = spatial::get(snapshot, plan)
         .and_then(|p| p.header.owner)
         .and_then(|storey| spatial::get(snapshot, storey))
@@ -442,9 +497,24 @@ pub fn marker_labels(snapshot: &Snapshot, plan: ObjectId) -> Vec<(ObjectId, [f64
         .filter_map(|o| {
             let view = crate::model_view::ModelView::from_values(&o.values)?;
             let (a, b) = view.line?;
-            let label = reference_label(snapshot, o.id)?;
-            Some((o.id, [(a[0] + b[0]) / 2.0, (a[1] + b[1]) / 2.0], label))
+            let text = reference_label(snapshot, o.id)?;
+            let label = |at, away| MarkerLabel {
+                view: o.id,
+                at,
+                away,
+                text: text.clone(),
+            };
+            let look = view.looking();
+            Some(if view.kind == crate::model_view::ViewKind::Section {
+                let length = (b[0] - a[0]).hypot(b[1] - a[1]).max(f64::MIN_POSITIVE);
+                let along = [(b[0] - a[0]) / length, (b[1] - a[1]) / length];
+                vec![label(a, [-along[0], -along[1]]), label(b, along)]
+            } else {
+                let middle = [(a[0] + b[0]) / 2.0, (a[1] + b[1]) / 2.0];
+                vec![label(middle, [-look[0], -look[1]])]
+            })
         })
+        .flatten()
         .collect()
 }
 

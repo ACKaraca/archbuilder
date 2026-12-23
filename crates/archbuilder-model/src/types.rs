@@ -33,12 +33,62 @@ pub const STOREY: &str = "archbuilder.storey";
 /// The type key of the level.
 pub const LEVEL: &str = "archbuilder.level";
 
+/// A structural cross section, shared by columns, beams and the members built from them.
+pub const SECTION_TYPE: &str = "archbuilder.section_type";
+/// A structural column standing on a storey.
+pub const COLUMN: &str = "archbuilder.column";
+/// A structural beam or brace spanning between two plan points of a storey.
+pub const BEAM: &str = "archbuilder.beam";
+
+/// A foundation: a footing, a strip, a raft, a pile cap or a pile.
+pub const FOUNDATION: &str = "archbuilder.foundation";
+
+/// Parallel beams filling a boundary.
+pub const BEAM_SYSTEM: &str = "archbuilder.beam_system";
+/// A truss between two points.
+pub const TRUSS: &str = "archbuilder.truss";
+
+/// A set of reinforcing bars in a host.
+pub const REBAR: &str = "archbuilder.rebar";
+
+/// A load case.
+pub const LOAD_CASE: &str = "archbuilder.load_case";
+/// Factors on the load cases.
+pub const LOAD_COMBINATION: &str = "archbuilder.load_combination";
+/// A load on a column, beam or floor.
+pub const LOAD: &str = "archbuilder.load";
+
+/// A bolted steel connection.
+pub const CONNECTION: &str = "archbuilder.connection";
+
 /// The type key of the plan view of a storey.
 pub const PLAN_VIEW: &str = "archbuilder.plan_view";
 
 /// The type key of a model view other than a plan: a saved 3D view, a section or an elevation
 /// (see [`crate::model_view`]).
 pub const MODEL_VIEW: &str = "archbuilder.model_view";
+/// A rule that picks elements for graphic overrides (see [`crate::graphics`]).
+pub const VIEW_FILTER: &str = "archbuilder.view_filter";
+/// Settings that views take from one place (see [`crate::graphics`]).
+pub const VIEW_TEMPLATE: &str = "archbuilder.view_template";
+/// The colors and line weight of a category in every view (see [`crate::graphics`]).
+pub const OBJECT_STYLE: &str = "archbuilder.object_style";
+/// A revision of the drawing set.
+pub const REVISION: &str = "archbuilder.revision";
+/// A named list of sheets published together: its name and members.
+pub const SHEET_SET: &str = "archbuilder.sheet_set";
+
+/// Field positions of `archbuilder.revision`.
+pub mod revision {
+    /// The number or letter.
+    pub const NUMBER: usize = 0;
+    /// The date.
+    pub const DATE: usize = 1;
+    /// What changed.
+    pub const DESCRIPTION: usize = 2;
+    /// Whether it has been issued.
+    pub const ISSUED: usize = 3;
+}
 
 /// The type key of an annotation of a plan view's detail layer: a dimension, a text note or a tag,
 /// owned by the plan view (see [`crate::annotation`]).
@@ -55,6 +105,65 @@ pub const SHEET_ITEM: &str = "archbuilder.sheet_item";
 /// project.
 pub const PUBLICATION: &str = "archbuilder.publication";
 
+/// The type key of a phase of work (see [`crate::phase`]), owned by the project.
+pub const PHASE: &str = "archbuilder.phase";
+/// The type key of a set of design alternatives, owned by the project.
+pub const OPTION_SET: &str = "archbuilder.option_set";
+/// The type key of one design alternative of a set.
+pub const OPTION: &str = "archbuilder.design_option";
+
+/// Field positions of [`OPTION_SET`].
+pub mod option_set {
+    /// The name.
+    pub const NAME: usize = 0;
+    /// The option the model shows; the primary one when absent.
+    pub const SHOWN: usize = 1;
+}
+
+/// Field positions of [`OPTION`].
+pub mod design_option {
+    /// The name.
+    pub const NAME: usize = 0;
+    /// The set.
+    pub const SET: usize = 1;
+    /// Whether it is the primary option of its set.
+    pub const PRIMARY: usize = 2;
+    /// Whether new elements go into it.
+    pub const EDITING: usize = 3;
+}
+/// The type key of a coordination issue, owned by the project.
+pub const ISSUE: &str = "archbuilder.issue";
+
+/// Field positions of [`ISSUE`].
+pub mod issue {
+    /// The title.
+    pub const NAME: usize = 0;
+    /// The note.
+    pub const NOTE: usize = 1;
+    /// `open` or `closed`.
+    pub const STATUS: usize = 2;
+    /// The element ids, separated by spaces.
+    pub const ELEMENTS: usize = 3;
+    /// The place.
+    pub const X: usize = 4;
+    /// The place.
+    pub const Y: usize = 5;
+    /// The place.
+    pub const Z: usize = 6;
+    /// The topic identifier of the BCF file it came from.
+    pub const GUID: usize = 7;
+}
+
+/// Field positions of [`PHASE`].
+pub mod phase {
+    /// The name.
+    pub const NAME: usize = 0;
+    /// The place in the order of work, smaller first.
+    pub const SEQUENCE: usize = 1;
+    /// Whether new elements are created in the phase.
+    pub const CURRENT: usize = 2;
+}
+
 /// The type key of a selection set: a named list of elements, owned by the project.
 pub const SELECTION_SET: &str = "archbuilder.selection_set";
 
@@ -64,6 +173,8 @@ pub const SCHEDULE: &str = "archbuilder.schedule";
 
 /// The type key of a document variable: a named value formulas read, owned by the project.
 pub const VARIABLE: &str = "archbuilder.variable";
+/// Type key of a material.
+pub const MATERIAL: &str = "archbuilder.material";
 
 /// The type key of a project parameter: a definition bound to categories of physical elements,
 /// owned by the project.
@@ -135,6 +246,20 @@ pub const FLOOR_EDGE: &str = "archbuilder.floor_edge";
 /// An elevator on its base storey: a car in a shaft that passes the floors between its base and
 /// its top level and stops at the levels it serves.
 pub const ELEVATOR: &str = "archbuilder.elevator";
+/// A room separation line on a storey: it bounds rooms and areas without a body.
+pub const SEPARATION: &str = "archbuilder.separation";
+/// The type key of a linked file, owned by the site.
+pub const LINK: &str = "archbuilder.link";
+/// The type key of a terrain, owned by the site.
+pub const TERRAIN: &str = "archbuilder.terrain";
+/// The type key of a building pad, owned by the site.
+pub const PAD: &str = "archbuilder.pad";
+/// The type key of a property line, owned by the site.
+pub const PROPERTY_LINE: &str = "archbuilder.property_line";
+/// An area scheme: the rule that draws area boundaries.
+pub const AREA_SCHEME: &str = "archbuilder.area_scheme";
+/// An area of a scheme on a storey.
+pub const AREA: &str = "archbuilder.area";
 /// A dormer: a gable or shed dormer on one roof, which cuts the roof and owns its walls and its
 /// small roof as derived geometry; the roof owns the record.
 pub const DORMER: &str = "archbuilder.dormer";
@@ -171,6 +296,18 @@ pub const WORK_PLANE: &str = "archbuilder.work_plane";
 /// reference element, AB-IO-018).
 pub const FOREIGN_ELEMENT: &str = "archbuilder.foreign_element";
 
+/// The type key of a service run: a duct, pipe, cable tray or conduit on a storey
+/// (see [`crate::run`]).
+pub const RUN: &str = "archbuilder.run";
+/// The type key of a run type: the material and roughness of runs; owned by the project.
+pub const RUN_TYPE: &str = "archbuilder.run_type";
+/// The type key of the use data of a room; owned by the project.
+pub const SPACE: &str = "archbuilder.space";
+/// The type key of an electrical circuit; owned by the project.
+pub const CIRCUIT: &str = "archbuilder.circuit";
+/// The type key of a building services system; owned by the project.
+pub const SYSTEM: &str = "archbuilder.system";
+
 /// The element types, in the order of [`crate::element_type::TypeKind::ALL`].
 pub const TYPE_KEYS: [&str; 6] = [
     WALL_TYPE,
@@ -181,9 +318,22 @@ pub const TYPE_KEYS: [&str; 6] = [
     CEILING_TYPE,
 ];
 
+/// A concept mass: an outline drawn up by a height from a storey.
+pub const MASS: &str = "archbuilder.mass";
+
 /// The building elements: what is selected, copied, hidden, moved and deleted as an object of a
 /// storey (doors and windows through their wall). One list, so a new kind is added once.
-pub const ELEMENTS: [&str; 24] = [
+pub const ELEMENTS: [&str; 39] = [
+    MASS,
+    CONNECTION,
+    REBAR,
+    BEAM_SYSTEM,
+    TRUSS,
+    LINK,
+    FOUNDATION,
+    COLUMN,
+    BEAM,
+    RUN,
     COMPONENT,
     FAMILY_INSERT,
     WALL,
@@ -208,11 +358,25 @@ pub const ELEMENTS: [&str; 24] = [
     ROOF_EDGE,
     GROUP_INSTANCE,
     FOREIGN_ELEMENT,
+    SEPARATION,
+    AREA,
+    TERRAIN,
+    PAD,
+    PROPERTY_LINE,
 ];
 
 /// The physical elements: the elements that carry project parameter values in their
 /// `parameters` field (every element but grids and reference planes).
-pub const PARAMETER_HOSTS: [&str; 20] = [
+pub const PARAMETER_HOSTS: [&str; 32] = [
+    CONNECTION,
+    REBAR,
+    BEAM_SYSTEM,
+    TRUSS,
+    LINK,
+    FOUNDATION,
+    COLUMN,
+    BEAM,
+    RUN,
     COMPONENT,
     FAMILY_INSERT,
     WALL,
@@ -233,6 +397,9 @@ pub const PARAMETER_HOSTS: [&str; 20] = [
     ELEVATOR,
     DORMER,
     ROOF_EDGE,
+    TERRAIN,
+    PAD,
+    PROPERTY_LINE,
 ];
 
 /// The datums a building owns directly: they have no storey and span levels.
@@ -245,7 +412,16 @@ pub fn is_datum(key: &str) -> bool {
 }
 
 /// The elements a storey owns directly.
-pub const STOREY_ELEMENTS: [&str; 13] = [
+pub const STOREY_ELEMENTS: [&str; 24] = [
+    MASS,
+    CONNECTION,
+    REBAR,
+    BEAM_SYSTEM,
+    TRUSS,
+    FOUNDATION,
+    COLUMN,
+    BEAM,
+    RUN,
     COMPONENT,
     WALL,
     FLOOR,
@@ -259,6 +435,8 @@ pub const STOREY_ELEMENTS: [&str; 13] = [
     ROOF_EXTRUSION,
     ELEVATOR,
     GROUP_INSTANCE,
+    SEPARATION,
+    AREA,
 ];
 
 /// The elements that host a vertical opening.
@@ -277,7 +455,36 @@ pub fn is_storey_element(key: &str) -> bool {
 }
 
 /// Every type key of the model, from the root down.
-pub const KEYS: [&str; 52] = [
+pub const KEYS: [&str; 86] = [
+    MASS,
+    CONNECTION,
+    LOAD_CASE,
+    LOAD_COMBINATION,
+    LOAD,
+    OPTION_SET,
+    OPTION,
+    REBAR,
+    ISSUE,
+    SPACE,
+    BEAM_SYSTEM,
+    TRUSS,
+    LINK,
+    CIRCUIT,
+    FOUNDATION,
+    TERRAIN,
+    PAD,
+    PROPERTY_LINE,
+    SECTION_TYPE,
+    COLUMN,
+    BEAM,
+    RUN,
+    RUN_TYPE,
+    SYSTEM,
+    MATERIAL,
+    PHASE,
+    SEPARATION,
+    AREA_SCHEME,
+    AREA,
     SHEET,
     SHEET_VIEWPORT,
     SHEET_ITEM,
@@ -311,6 +518,11 @@ pub const KEYS: [&str; 52] = [
     VERTICAL_OPENING,
     CEILING_TYPE,
     PLAN_VIEW,
+    VIEW_FILTER,
+    VIEW_TEMPLATE,
+    OBJECT_STYLE,
+    REVISION,
+    SHEET_SET,
     ANNOTATION,
     SELECTION_SET,
     FLOOR_EDGE,
@@ -349,6 +561,9 @@ pub const FRAME_DEPTH_RANGE: (f64, f64) = (0.01, 2.0);
 pub const COORDINATE_RANGE: (f64, f64) = (-100_000.0, 100_000.0);
 /// The range of a wall's thickness, in meters.
 pub const THICKNESS_RANGE: (f64, f64) = (0.001, 5.0);
+/// The least total thickness, in meters, a command gives a wall type. A file or an import may hold
+/// a thinner wall, down to [`THICKNESS_RANGE`].
+pub const MIN_WALL_THICKNESS: f64 = 0.01;
 /// The range of a wall's height above its base, in meters.
 pub const HEIGHT_RANGE: (f64, f64) = (0.01, 1000.0);
 /// The range of a wall's base offset from its storey's level, in meters.
@@ -876,6 +1091,30 @@ pub mod plan_view {
     pub const SHOW_RAMPS: usize = 22;
     /// Whether components are drawn; appended in schema 1.4.
     pub const SHOW_COMPONENTS: usize = 23;
+    /// Named settings of the view (see [`crate::view_settings`]); appended in schema 1.5.
+    pub const SETTINGS: usize = 24;
+    /// The view template the view is bound to; appended in schema 1.6.
+    pub const TEMPLATE: usize = 25;
+    /// The category overrides of the view (see [`crate::graphics`]); appended in schema 1.6.
+    pub const OVERRIDES: usize = 26;
+    /// The filters of the view with their overrides, the strongest first; appended in schema 1.6.
+    pub const FILTERS: usize = 27;
+    /// Whether ducts are drawn; appended in schema 1.7.
+    pub const SHOW_DUCTS: usize = 28;
+    /// Whether pipes are drawn; appended in schema 1.7.
+    pub const SHOW_PIPES: usize = 29;
+    /// Whether trays, conduits and circuits are drawn; appended in schema 1.7.
+    pub const SHOW_ELECTRICAL: usize = 30;
+    /// The crop rectangle (see [`crate::crop`]); appended in schema 1.8.
+    pub const CROP: usize = 31;
+    /// The plan view a callout or dependent view was made from; appended in schema 1.8.
+    pub const PARENT: usize = 32;
+    /// Whether the view follows the settings of its parent; appended in schema 1.8.
+    pub const DEPENDENT: usize = 33;
+    /// Whether the view is a drafting view, which draws no model; appended in schema 1.9.
+    pub const DRAFTING: usize = 34;
+    /// The graphics of single elements in this view; appended in schema 1.10.
+    pub const ELEMENT_OVERRIDES: usize = 35;
 }
 
 /// Field positions of `archbuilder.annotation` (see [`crate::annotation::Annotation`]); the
@@ -997,6 +1236,284 @@ pub mod model_view {
     pub const TOP: usize = 39;
     /// Whether components are drawn; appended in schema 1.1 after the other fields.
     pub const SHOW_COMPONENTS: usize = 40;
+    /// Named settings of the view (see [`crate::view_settings`]); appended in schema 1.2.
+    pub const SETTINGS: usize = 41;
+    /// The view template the view is bound to; appended in schema 1.3.
+    pub const TEMPLATE: usize = 42;
+    /// The category overrides of the view (see [`crate::graphics`]); appended in schema 1.3.
+    pub const OVERRIDES: usize = 43;
+    /// The filters of the view with their overrides, the strongest first; appended in schema 1.3.
+    pub const FILTERS: usize = 44;
+    /// Whether ducts are drawn; appended in schema 1.4.
+    pub const SHOW_DUCTS: usize = 45;
+    /// Whether pipes are drawn; appended in schema 1.4.
+    pub const SHOW_PIPES: usize = 46;
+    /// Whether trays, conduits and circuits are drawn; appended in schema 1.4.
+    pub const SHOW_ELECTRICAL: usize = 47;
+}
+
+/// Field positions of `archbuilder.section_type`.
+pub mod section_type {
+    /// The name.
+    pub const NAME: usize = 0;
+    /// The shape ([`crate::profile::Shape`] code).
+    pub const SHAPE: usize = 1;
+    /// The overall depth.
+    pub const DEPTH: usize = 2;
+    /// The overall width.
+    pub const WIDTH: usize = 3;
+    /// The web, wall or leg thickness.
+    pub const WEB: usize = 4;
+    /// The flange thickness.
+    pub const FLANGE: usize = 5;
+    /// The root radius.
+    pub const RADIUS: usize = 6;
+    /// The material's name.
+    pub const MATERIAL: usize = 7;
+    /// The material class ([`crate::profile::Material`] code).
+    pub const CLASS: usize = 8;
+}
+
+/// Field positions of `archbuilder.column`.
+pub mod column {
+    /// The name (a mark).
+    pub const NAME: usize = 0;
+    /// The x of the insertion point.
+    pub const X: usize = 1;
+    /// The y of the insertion point.
+    pub const Y: usize = 2;
+    /// The rotation of the section.
+    pub const ROTATION: usize = 3;
+    /// The base above the storey's level.
+    pub const BASE_OFFSET: usize = 4;
+    /// The level the column goes up to.
+    pub const TOP_LEVEL: usize = 5;
+    /// The top above that level.
+    pub const TOP_OFFSET: usize = 6;
+    /// The height without a top level or floor.
+    pub const HEIGHT: usize = 7;
+    /// The section type.
+    pub const SECTION: usize = 8;
+    /// The justification.
+    pub const JUSTIFICATION: usize = 9;
+    /// The usage.
+    pub const USAGE: usize = 10;
+    /// The floor whose underside the column reaches.
+    pub const TOP_HOST: usize = 11;
+    /// Whether the column is pinned.
+    pub const PINNED: usize = 12;
+}
+
+/// Field positions of `archbuilder.beam`.
+pub mod beam {
+    /// The name (a mark).
+    pub const NAME: usize = 0;
+    /// The x of the start.
+    pub const START_X: usize = 1;
+    /// The y of the start.
+    pub const START_Y: usize = 2;
+    /// The x of the end.
+    pub const END_X: usize = 3;
+    /// The y of the end.
+    pub const END_Y: usize = 4;
+    /// The height of the start above the storey's level.
+    pub const START_Z: usize = 5;
+    /// The height of the end above the storey's level.
+    pub const END_Z: usize = 6;
+    /// The roll of the section.
+    pub const ROTATION: usize = 7;
+    /// The vertical justification.
+    pub const JUSTIFY_Z: usize = 8;
+    /// The lateral justification.
+    pub const JUSTIFY_Y: usize = 9;
+    /// The extension of the start.
+    pub const START_EXTENSION: usize = 10;
+    /// The extension of the end.
+    pub const END_EXTENSION: usize = 11;
+    /// The usage.
+    pub const USAGE: usize = 12;
+    /// The section type.
+    pub const SECTION: usize = 13;
+    /// Whether ends on columns are cut back.
+    pub const CUT_BACK: usize = 14;
+    /// Whether the beam is pinned.
+    pub const PINNED: usize = 15;
+}
+
+/// Field positions of `archbuilder.foundation`.
+pub mod foundation {
+    /// The field `name`.
+    pub const NAME: usize = 0;
+    /// The field `kind`.
+    pub const KIND: usize = 1;
+    /// The field `x`.
+    pub const X: usize = 2;
+    /// The field `y`.
+    pub const Y: usize = 3;
+    /// The field `rotation`.
+    pub const ROTATION: usize = 4;
+    /// The field `width`.
+    pub const WIDTH: usize = 5;
+    /// The field `length`.
+    pub const LENGTH: usize = 6;
+    /// The field `thickness`.
+    pub const THICKNESS: usize = 7;
+    /// The field `top_offset`.
+    pub const TOP_OFFSET: usize = 8;
+    /// The field `path`.
+    pub const PATH: usize = 9;
+    /// The field `column`.
+    pub const COLUMN: usize = 10;
+    /// The field `wall`.
+    pub const WALL: usize = 11;
+    /// The field `piles_x`.
+    pub const PILES_X: usize = 12;
+    /// The field `piles_y`.
+    pub const PILES_Y: usize = 13;
+    /// The field `spacing`.
+    pub const SPACING: usize = 14;
+    /// The field `pile_diameter`.
+    pub const PILE_DIAMETER: usize = 15;
+    /// The field `pile_length`.
+    pub const PILE_LENGTH: usize = 16;
+    /// The field `pinned`.
+    pub const PINNED: usize = 17;
+}
+
+/// Field positions of `archbuilder.beam_system`.
+pub mod beam_system {
+    /// The field `name`.
+    pub const NAME: usize = 0;
+    /// The field `boundary`.
+    pub const BOUNDARY: usize = 1;
+    /// The field `direction`.
+    pub const DIRECTION: usize = 2;
+    /// The field `rule`.
+    pub const RULE: usize = 3;
+    /// The field `spacing`.
+    pub const SPACING: usize = 4;
+    /// The field `count`.
+    pub const COUNT: usize = 5;
+    /// The field `z`.
+    pub const Z: usize = 6;
+    /// The field `section`.
+    pub const SECTION: usize = 7;
+    /// The field `pinned`.
+    pub const PINNED: usize = 8;
+}
+
+/// Field positions of `archbuilder.truss`.
+pub mod truss {
+    /// The field `name`.
+    pub const NAME: usize = 0;
+    /// The field `start_x`.
+    pub const START_X: usize = 1;
+    /// The field `start_y`.
+    pub const START_Y: usize = 2;
+    /// The field `end_x`.
+    pub const END_X: usize = 3;
+    /// The field `end_y`.
+    pub const END_Y: usize = 4;
+    /// The field `z`.
+    pub const Z: usize = 5;
+    /// The field `height`.
+    pub const HEIGHT: usize = 6;
+    /// The field `panels`.
+    pub const PANELS: usize = 7;
+    /// The field `kind`.
+    pub const KIND: usize = 8;
+    /// The field `section`.
+    pub const SECTION: usize = 9;
+    /// The field `web_section`.
+    pub const WEB_SECTION: usize = 10;
+    /// The field `pinned`.
+    pub const PINNED: usize = 11;
+}
+
+/// Field positions of `archbuilder.rebar`.
+pub mod rebar {
+    /// The field `name`.
+    pub const NAME: usize = 0;
+    /// The field `host`.
+    pub const HOST: usize = 1;
+    /// The field `layout`.
+    pub const LAYOUT: usize = 2;
+    /// The field `diameter`.
+    pub const DIAMETER: usize = 3;
+    /// The field `cover`.
+    pub const COVER: usize = 4;
+    /// The field `spacing`.
+    pub const SPACING: usize = 5;
+    /// The field `end_spacing`.
+    pub const END_SPACING: usize = 6;
+    /// The field `end_length`.
+    pub const END_LENGTH: usize = 7;
+    /// The field `count_x`.
+    pub const COUNT_X: usize = 8;
+    /// The field `count_y`.
+    pub const COUNT_Y: usize = 9;
+    /// The field `grade`.
+    pub const GRADE: usize = 10;
+    /// The field `face`.
+    pub const FACE: usize = 11;
+    /// The field `pinned`.
+    pub const PINNED: usize = 12;
+}
+
+/// Field positions of `archbuilder.load_case`.
+pub mod load_case {
+    /// The field `name`.
+    pub const NAME: usize = 0;
+    /// The field `category`.
+    pub const CATEGORY: usize = 1;
+    /// The field `self_weight`.
+    pub const SELF_WEIGHT: usize = 2;
+}
+
+/// Field positions of `archbuilder.load`.
+pub mod load {
+    /// The field `name`.
+    pub const NAME: usize = 0;
+    /// The field `case`.
+    pub const CASE: usize = 1;
+    /// The field `host`.
+    pub const HOST: usize = 2;
+    /// The field `kind`.
+    pub const KIND: usize = 3;
+    /// The field `fx`.
+    pub const FX: usize = 4;
+    /// The field `fy`.
+    pub const FY: usize = 5;
+    /// The field `fz`.
+    pub const FZ: usize = 6;
+    /// The field `position`.
+    pub const POSITION: usize = 7;
+}
+
+/// Field positions of `archbuilder.connection`.
+pub mod connection {
+    /// The field `name`.
+    pub const NAME: usize = 0;
+    /// The field `host`.
+    pub const HOST: usize = 1;
+    /// The field `kind`.
+    pub const KIND: usize = 2;
+    /// The field `end`.
+    pub const END: usize = 3;
+    /// The field `thickness`.
+    pub const THICKNESS: usize = 4;
+    /// The field `width`.
+    pub const WIDTH: usize = 5;
+    /// The field `height`.
+    pub const HEIGHT: usize = 6;
+    /// The field `bolt`.
+    pub const BOLT: usize = 7;
+    /// The field `rows`.
+    pub const ROWS: usize = 8;
+    /// The field `columns`.
+    pub const COLUMNS: usize = 9;
+    /// The field `pinned`.
+    pub const PINNED: usize = 10;
 }
 
 /// Field positions of `archbuilder.sheet`.
@@ -1031,7 +1548,7 @@ pub mod sheet_viewport {
 
 /// Field positions of `archbuilder.sheet_item`.
 pub mod sheet_item {
-    /// What it is: `schedule`, `north_arrow` or `scale_bar`.
+    /// What it is: `schedule`, `north_arrow`, `scale_bar`, `single_line` or `legend`.
     pub const KIND: usize = 0;
     /// The x on the sheet, in millimeters: the left of a schedule, else the center of the symbol.
     pub const X: usize = 1;
@@ -1426,6 +1943,122 @@ pub mod elevator {
     pub const PINNED: usize = 12;
 }
 
+/// Field positions of a terrain.
+pub mod terrain {
+    /// The name.
+    pub const NAME: usize = 0;
+    /// The surveyed points, records of x, y and z.
+    pub const POINTS: usize = 1;
+    /// The reach below the lowest point.
+    pub const DEPTH: usize = 2;
+    /// The contour interval.
+    pub const INTERVAL: usize = 3;
+    /// The material's name.
+    pub const MATERIAL: usize = 4;
+    /// Whether it is pinned.
+    pub const PINNED: usize = 5;
+}
+
+/// Field positions of a link.
+pub mod link {
+    /// The name.
+    pub const NAME: usize = 0;
+    /// The path of the linked file.
+    pub const PATH: usize = 1;
+    /// `archb` or `ifc`.
+    pub const KIND: usize = 2;
+    /// The hash of the geometry read.
+    pub const HASH: usize = 3;
+    /// Where the file's origin is.
+    pub const X: usize = 4;
+    /// Where the file's origin is.
+    pub const Y: usize = 5;
+    /// Where the file's origin is.
+    pub const Z: usize = 6;
+    /// The turn about the vertical.
+    pub const ROTATION: usize = 7;
+    /// The mesh in the file's coordinates.
+    pub const MESH: usize = 8;
+    /// Whether it is pinned.
+    pub const PINNED: usize = 9;
+}
+
+/// Field positions of a building pad.
+pub mod pad {
+    /// The name.
+    pub const NAME: usize = 0;
+    /// The boundary, records of x and y.
+    pub const BOUNDARY: usize = 1;
+    /// The elevation of the level surface.
+    pub const ELEVATION: usize = 2;
+    /// Whether it is pinned.
+    pub const PINNED: usize = 3;
+}
+
+/// Field positions of a property line.
+pub mod property_line {
+    /// The name.
+    pub const NAME: usize = 0;
+    /// The points, records of x and y.
+    pub const POINTS: usize = 1;
+    /// Whether it is pinned.
+    pub const PINNED: usize = 2;
+}
+
+/// Field positions of `archbuilder.mass`.
+pub mod mass {
+    /// The name.
+    pub const NAME: usize = 0;
+    /// The outline, records of x and y.
+    pub const POINTS: usize = 1;
+    /// The height, in meters.
+    pub const HEIGHT: usize = 2;
+    /// The base above the storey's level, in meters.
+    pub const OFFSET: usize = 3;
+    /// Whether it is pinned.
+    pub const PINNED: usize = 4;
+}
+
+/// Field positions of `archbuilder.separation`.
+pub mod separation {
+    /// The name.
+    pub const NAME: usize = 0;
+    /// The x of the start, in meters.
+    pub const START_X: usize = 1;
+    /// The y of the start, in meters.
+    pub const START_Y: usize = 2;
+    /// The x of the end, in meters.
+    pub const END_X: usize = 3;
+    /// The y of the end, in meters.
+    pub const END_Y: usize = 4;
+    /// Whether the line is pinned.
+    pub const PINNED: usize = 5;
+}
+
+/// Field positions of `archbuilder.area_scheme`.
+pub mod area_scheme {
+    /// The name.
+    pub const NAME: usize = 0;
+    /// The boundary rule.
+    pub const RULE: usize = 1;
+}
+
+/// Field positions of `archbuilder.area`.
+pub mod area {
+    /// The name.
+    pub const NAME: usize = 0;
+    /// The area scheme.
+    pub const SCHEME: usize = 1;
+    /// The x of the point of the area, in meters.
+    pub const X: usize = 2;
+    /// The y of the point of the area, in meters.
+    pub const Y: usize = 3;
+    /// What the area is used for.
+    pub const USAGE: usize = 4;
+    /// Whether the area is pinned.
+    pub const PINNED: usize = 5;
+}
+
 /// Field positions of `archbuilder.dormer`.
 pub mod dormer {
     /// The name.
@@ -1629,7 +2262,7 @@ pub(crate) fn real((min, max): (f64, f64)) -> Bound {
 }
 
 /// An optional reference to a level that is dropped when the level is deleted.
-fn optional_level() -> ReferenceSpec {
+pub(crate) fn optional_level() -> ReferenceSpec {
     let mut spec = reference_to(LEVEL);
     spec.rule.on_delete = OnDelete::Clear;
     spec.rule.cardinality = Cardinality::Optional;
@@ -1951,16 +2584,42 @@ pub fn register(registry: &mut TypeRegistry) -> Result<()> {
         optional_length("end_height", BASE_OFFSET_RANGE).since_minor(4),
     ];
     for (key, fields) in [
+        (SECTION_TYPE, crate::structural::section_type_fields()),
+        (COLUMN, crate::structural::column_fields()),
+        (BEAM, crate::structural::beam_fields()),
+        (FOUNDATION, crate::foundation::fields()),
+        (BEAM_SYSTEM, crate::framing::beam_system_fields()),
+        (TRUSS, crate::framing::truss_fields()),
+        (REBAR, crate::rebar::fields()),
+        (CONNECTION, crate::connection::fields()),
+        (LOAD_CASE, crate::analytical::case_fields()),
+        (LOAD_COMBINATION, crate::analytical::combination_fields()),
+        (LOAD, crate::analytical::load_fields()),
         (FOREIGN_ELEMENT, foreign_element_fields()),
         (PLAN_VIEW, plan_view_fields()),
+        (VIEW_FILTER, view_filter_fields()),
+        (VIEW_TEMPLATE, view_template_fields()),
+        (OBJECT_STYLE, object_style_fields()),
+        (REVISION, revision_fields()),
+        (SHEET_SET, sheet_set_fields()),
         (ANNOTATION, crate::annotation::fields()),
         (SHEET, sheet_fields()),
         (SHEET_VIEWPORT, sheet_viewport_fields()),
         (SHEET_ITEM, sheet_item_fields()),
         (PUBLICATION, publication_fields()),
+        (RUN, run_fields()),
+        (RUN_TYPE, run_type_fields()),
+        (SYSTEM, system_fields()),
+        (CIRCUIT, circuit_fields()),
+        (SPACE, space_fields()),
         (SELECTION_SET, selection_set_fields()),
+        (PHASE, phase_fields()),
+        (OPTION_SET, option_set_fields()),
+        (OPTION, option_fields()),
+        (ISSUE, issue_fields()),
         (SCHEDULE, crate::schedule::fields()),
         (VARIABLE, crate::variable::fields()),
+        (MATERIAL, crate::material::fields()),
         (FAMILY, family_fields()),
         (FAMILY_TYPE, family_type_fields()),
         (COMPONENT, component_fields()),
@@ -1978,6 +2637,14 @@ pub fn register(registry: &mut TypeRegistry) -> Result<()> {
         (VERTICAL_OPENING, vertical_opening_fields()),
         (FLOOR_EDGE, floor_edge_fields()),
         (ELEVATOR, elevator_fields()),
+        (MASS, mass_fields()),
+        (SEPARATION, separation_fields()),
+        (TERRAIN, terrain_fields()),
+        (PAD, pad_fields()),
+        (LINK, link_fields()),
+        (PROPERTY_LINE, property_line_fields()),
+        (AREA_SCHEME, area_scheme_fields()),
+        (AREA, area_fields()),
         (DORMER, dormer_fields()),
         (ROOF_EDGE, roof_edge_fields()),
         (ROOF_EXTRUSION, roof_extrusion_fields()),
@@ -2011,6 +2678,15 @@ pub fn register(registry: &mut TypeRegistry) -> Result<()> {
         }
         if PARAMETER_HOSTS.contains(&key) || TYPE_KEYS.contains(&key) {
             let field = crate::parameter::values_field(&fields);
+            fields.push(field);
+        }
+        if PARAMETER_HOSTS.contains(&key) {
+            for name in ["phase_created", "phase_demolished"] {
+                let field = phase_ref(name, &fields);
+                fields.push(field);
+            }
+            let minor = fields.iter().map(|f| f.since_minor).max().unwrap_or(0) + 1;
+            let field = option_ref(crate::design_option::FIELD, OPTION).since_minor(minor);
             fields.push(field);
         }
         let mut decl = declaration(key, fields)?;
@@ -2474,7 +3150,7 @@ fn model_view_fields() -> Vec<FieldDecl> {
     fields.extend(
         crate::view::Category::ALL
             .iter()
-            .filter(|c| **c != crate::view::Category::Component)
+            .filter(|c| **c < crate::view::Category::Component)
             .map(|c| flag(c.field(), true, "graphics")),
     );
     fields.push(
@@ -2516,7 +3192,158 @@ fn model_view_fields() -> Vec<FieldDecl> {
     fields.push(optional_length("bottom", ELEVATION_RANGE).in_aspect("range"));
     fields.push(optional_length("top", ELEVATION_RANGE).in_aspect("range"));
     fields.push(flag(crate::view::Category::Component.field(), true, "graphics").since_minor(1));
+    fields.push(settings_field(2));
+    fields.extend(graphics_fields(3));
+    fields.extend(
+        crate::view::Category::ALL
+            .iter()
+            .filter(|c| **c > crate::view::Category::Component)
+            .map(|c| flag(c.field(), true, "graphics").since_minor(4)),
+    );
     fields
+}
+
+/// An optional reference that clears when its target is deleted.
+fn clearing_reference(target: &str) -> ValueType {
+    let mut spec = reference_to(target);
+    spec.rule.on_delete = OnDelete::Clear;
+    spec.rule.cardinality = Cardinality::Optional;
+    ValueType::Reference(spec)
+}
+
+/// A list of overrides, each a record that starts with `first` (see [`crate::graphics`]).
+fn overrides_field(name: &str, first: FieldDecl) -> FieldDecl {
+    let optional = |name: &str, value: ValueType| FieldDecl::new(name, value).optional();
+    FieldDecl::new(
+        name,
+        ValueType::List(Box::new(ValueType::Record(vec![
+            first,
+            optional("visible", ValueType::Bool),
+            optional("color", ValueType::String).with_bound(Bound::Length { max: 7 }),
+            optional("weight", ValueType::F64).with_bound(real(crate::graphics::WEIGHT_RANGE)),
+            optional("halftone", ValueType::Bool),
+        ]))),
+    )
+    .with_bound(Bound::Length {
+        max: crate::graphics::MAX_ENTRIES as u64,
+    })
+    .optional()
+    .in_aspect("graphics")
+}
+
+fn category_overrides_field() -> FieldDecl {
+    let category = FieldDecl::new("category", ValueType::String)
+        .with_default(Value::String(String::new()))
+        .with_bound(Bound::Length { max: 32 });
+    overrides_field("overrides", category)
+}
+
+fn filter_overrides_field() -> FieldDecl {
+    let filter = FieldDecl::new("filter", clearing_reference(VIEW_FILTER)).optional();
+    overrides_field("filters", filter)
+}
+
+/// The template, category overrides and filters of a view.
+fn graphics_fields(minor: u32) -> [FieldDecl; 3] {
+    [
+        FieldDecl::new("template", clearing_reference(VIEW_TEMPLATE))
+            .optional()
+            .in_aspect("graphics")
+            .since_minor(minor),
+        category_overrides_field().since_minor(minor),
+        filter_overrides_field().since_minor(minor),
+    ]
+}
+
+fn view_filter_fields() -> Vec<FieldDecl> {
+    vec![
+        name_field("identity"),
+        text_field("categories", 512),
+        text_field("rule", crate::graphics::MAX_RULE as u64),
+    ]
+}
+
+fn view_template_fields() -> Vec<FieldDecl> {
+    vec![
+        name_field("identity"),
+        FieldDecl::new("scale", ValueType::F64)
+            .optional()
+            .with_bound(real(VIEW_SCALE_RANGE))
+            .in_aspect("graphics"),
+        FieldDecl::new(
+            "detail",
+            ValueType::Enum(
+                crate::view::Detail::ALL
+                    .iter()
+                    .map(|d| EnumVariant::new(d.name(), d.code()))
+                    .collect(),
+            ),
+        )
+        .optional()
+        .in_aspect("graphics"),
+        text_field("hidden_categories", 512),
+        category_overrides_field(),
+        filter_overrides_field(),
+    ]
+}
+
+fn sheet_set_fields() -> Vec<FieldDecl> {
+    let mut member = reference_to(SHEET);
+    member.rule.on_delete = OnDelete::Clear;
+    member.rule.cardinality = Cardinality::Optional;
+    vec![
+        name_field("identity"),
+        FieldDecl::new(
+            "members",
+            ValueType::List(Box::new(ValueType::Record(vec![
+                FieldDecl::new("sheet", ValueType::Reference(member)).optional(),
+            ]))),
+        )
+        .optional(),
+    ]
+}
+
+fn revision_fields() -> Vec<FieldDecl> {
+    vec![
+        text_field("number", 16),
+        text_field("date", 10),
+        text_field("description", 256),
+        FieldDecl::new("issued", ValueType::Bool).optional(),
+    ]
+}
+
+fn object_style_fields() -> Vec<FieldDecl> {
+    vec![
+        text_field("category", 32),
+        text_field("color", 7),
+        FieldDecl::new("weight", ValueType::F64)
+            .optional()
+            .with_bound(real(crate::graphics::WEIGHT_RANGE))
+            .in_aspect("graphics"),
+    ]
+}
+
+/// The named settings of a view: a list of key and value texts that features add to without a
+/// field of their own (see [`crate::view_settings`]).
+fn settings_field(minor: u32) -> FieldDecl {
+    let text = |name: &str, max: usize| {
+        FieldDecl::new(name, ValueType::String)
+            .with_default(Value::String(String::new()))
+            .with_bound(Bound::Length { max: max as u64 })
+    };
+    FieldDecl::new(
+        "settings",
+        ValueType::List(Box::new(ValueType::Record(vec![
+            text("key", crate::view_settings::MAX_KEY),
+            text("value", crate::view_settings::MAX_VALUE),
+        ]))),
+    )
+    .with_bound(Bound::Length {
+        max: crate::view_settings::MAX_SETTINGS as u64,
+    })
+    .optional()
+    .in_aspect("graphics")
+    .since_minor(minor)
 }
 
 /// The fields of a plan view: the range, the scale, the detail level, the underlay, one flag per
@@ -2632,6 +3459,7 @@ fn plan_view_fields() -> Vec<FieldDecl> {
         crate::view::Category::ALL
             .iter()
             .skip(plan_view::CATEGORY_COUNT)
+            .filter(|c| **c <= crate::view::Category::Component)
             .map(|c| {
                 // Components came in schema 1.4, after railings and ramps in 1.3.
                 let minor = if *c == crate::view::Category::Component {
@@ -2642,7 +3470,56 @@ fn plan_view_fields() -> Vec<FieldDecl> {
                 flag(c.field(), c.shown_by_default()).since_minor(minor)
             }),
     );
+    fields.push(settings_field(5));
+    fields.extend(graphics_fields(6));
+    // The services categories came in schema 1.7, after the named settings.
+    fields.extend(
+        crate::view::Category::ALL
+            .iter()
+            .filter(|c| **c > crate::view::Category::Component)
+            .map(|c| flag(c.field(), c.shown_by_default()).since_minor(7)),
+    );
+    fields.extend(crop_fields(8));
+    fields.push(
+        FieldDecl::new("drafting", ValueType::Bool)
+            .optional()
+            .in_aspect("identity")
+            .since_minor(9),
+    );
+    let mut object = reference_to(ELEMENTS[0]);
+    object.targets = ELEMENTS
+        .iter()
+        .filter_map(|k| TypeKey::new(*k).ok())
+        .collect();
+    object.rule.on_delete = OnDelete::Clear;
+    object.rule.cardinality = Cardinality::Optional;
+    let object = FieldDecl::new("object", ValueType::Reference(object)).optional();
+    fields.push(overrides_field("element_overrides", object).since_minor(10));
     fields
+}
+
+fn crop_fields(minor: u32) -> Vec<FieldDecl> {
+    let corner = |name: &str| optional_length(name, COORDINATE_RANGE);
+    let mut parent = reference_to(PLAN_VIEW);
+    parent.rule.on_delete = OnDelete::Clear;
+    parent.rule.cardinality = Cardinality::Optional;
+    vec![
+        FieldDecl::new(
+            "crop_box",
+            ValueType::Record(["min_x", "min_y", "max_x", "max_y"].map(corner).to_vec()),
+        )
+        .optional()
+        .in_aspect("range")
+        .since_minor(minor),
+        FieldDecl::new("parent", ValueType::Reference(parent))
+            .optional()
+            .in_aspect("identity")
+            .since_minor(minor),
+        FieldDecl::new("dependent", ValueType::Bool)
+            .optional()
+            .in_aspect("identity")
+            .since_minor(minor),
+    ]
 }
 
 /// The boundary vertices of a floor, ceiling, shaft or vertical opening.
@@ -2689,7 +3566,7 @@ fn lean_field(name: &str) -> FieldDecl {
         .since_minor(6)
 }
 
-fn angle_field(name: &str) -> FieldDecl {
+pub(crate) fn angle_field(name: &str) -> FieldDecl {
     FieldDecl::new(name, ValueType::Quantity(Dimension::ANGLE))
         .with_default(Value::Quantity(Quantity::new(0.0, Dimension::ANGLE)))
         .with_bound(real((-1000.0, 1000.0)))
@@ -2846,6 +3723,120 @@ fn elevator_fields() -> Vec<FieldDecl> {
         })
         .optional()
         .in_aspect("geometry"),
+        pinned_field(0),
+    ]
+}
+
+/// A bounded list of records of the lengths `names` within `range`.
+fn point_list(name: &str, names: &[&str], max: usize) -> FieldDecl {
+    let item = ValueType::Record(
+        names
+            .iter()
+            .map(|n| length_field(n, Some(real(COORDINATE_RANGE))))
+            .collect(),
+    );
+    FieldDecl::new(name, ValueType::List(Box::new(item)))
+        .with_bound(Bound::Length { max: max as u64 })
+        .in_aspect("geometry")
+}
+
+fn terrain_fields() -> Vec<FieldDecl> {
+    use crate::topo::{DEFAULT_DEPTH, DEFAULT_INTERVAL, DEPTH_RANGE, INTERVAL_RANGE, MAX_POINTS};
+    vec![
+        name_field("identity"),
+        point_list("points", &["x", "y", "z"], MAX_POINTS),
+        length_field("depth", Some(real(DEPTH_RANGE))).with_default(length(DEFAULT_DEPTH)),
+        length_field("interval", Some(real(INTERVAL_RANGE))).with_default(length(DEFAULT_INTERVAL)),
+        text_field("material", NAME_BYTES),
+        pinned_field(0),
+    ]
+}
+
+fn link_fields() -> Vec<FieldDecl> {
+    let at = |name| length_field(name, Some(real(COORDINATE_RANGE)));
+    vec![
+        name_field("identity"),
+        text_field("path", 4096),
+        text_field("kind", 8),
+        text_field("hash", 32),
+        at("x"),
+        at("y"),
+        at("z"),
+        angle_field("rotation"),
+        FieldDecl::new(
+            "mesh",
+            ValueType::Geometry(arc_doc::GeometryEncoding {
+                name: FOREIGN_MESH_ENCODING.0.to_owned(),
+                version: FOREIGN_MESH_ENCODING.1,
+            }),
+        )
+        .optional()
+        .in_aspect("geometry"),
+        pinned_field(0),
+    ]
+}
+
+fn pad_fields() -> Vec<FieldDecl> {
+    vec![
+        name_field("identity"),
+        point_list("boundary", &["x", "y"], crate::topo::MAX_CORNERS),
+        length_field("elevation", Some(real(ELEVATION_RANGE))),
+        pinned_field(0),
+    ]
+}
+
+fn property_line_fields() -> Vec<FieldDecl> {
+    vec![
+        name_field("identity"),
+        point_list("points", &["x", "y"], crate::topo::MAX_CORNERS + 1),
+        pinned_field(0),
+    ]
+}
+
+fn mass_fields() -> Vec<FieldDecl> {
+    use crate::mass::HEIGHT_RANGE;
+    vec![
+        name_field("identity"),
+        point_list("points", &["x", "y"], crate::topo::MAX_CORNERS),
+        length_field("height", Some(real(HEIGHT_RANGE))).with_default(length(HEIGHT_RANGE.0)),
+        length_field("offset", Some(real(COORDINATE_RANGE))),
+        pinned_field(0),
+    ]
+}
+
+fn separation_fields() -> Vec<FieldDecl> {
+    let at = |name| length_field(name, Some(real(COORDINATE_RANGE)));
+    vec![
+        name_field("identity"),
+        at("start_x"),
+        at("start_y"),
+        at("end_x"),
+        at("end_y"),
+        pinned_field(0),
+    ]
+}
+
+fn area_scheme_fields() -> Vec<FieldDecl> {
+    use crate::area::Rule;
+    vec![
+        name_field("identity"),
+        coded_field(
+            "rule",
+            Rule::ALL.map(|r| (r.name(), r.code())),
+            Rule::Gross.code(),
+        ),
+    ]
+}
+
+fn area_fields() -> Vec<FieldDecl> {
+    let mut scheme = reference_to(AREA_SCHEME);
+    scheme.rule.on_delete = OnDelete::Cascade;
+    vec![
+        name_field("identity"),
+        FieldDecl::new("scheme", ValueType::Reference(scheme)).in_aspect("geometry"),
+        length_field("x", Some(real(COORDINATE_RANGE))),
+        length_field("y", Some(real(COORDINATE_RANGE))),
+        text_field("usage", NAME_BYTES),
         pinned_field(0),
     ]
 }
@@ -3094,6 +4085,73 @@ fn work_plane_ref(fields: &[FieldDecl]) -> FieldDecl {
         .since_minor(minor)
 }
 
+/// A reference of a physical element to a phase, appended after the latest field of `fields`;
+/// optional, so older files load unchanged. Deleting the phase clears it.
+fn phase_ref(name: &str, fields: &[FieldDecl]) -> FieldDecl {
+    let minor = fields.iter().map(|f| f.since_minor).max().unwrap_or(0) + 1;
+    let mut target = reference_to(PHASE);
+    target.rule.on_delete = OnDelete::Clear;
+    target.rule.cardinality = Cardinality::Optional;
+    FieldDecl::new(name, ValueType::Reference(target))
+        .optional()
+        .in_aspect("data")
+        .since_minor(minor)
+}
+
+fn issue_fields() -> Vec<FieldDecl> {
+    let at = |name| length_field(name, Some(real(COORDINATE_RANGE))).optional();
+    vec![
+        name_field("identity"),
+        text_field("note", 16_384),
+        text_field("status", 8),
+        text_field("elements", 4096),
+        at("x"),
+        at("y"),
+        at("z"),
+        text_field("guid", 64),
+    ]
+}
+
+/// An optional reference field named `name` to a `target` record, cleared when it is deleted.
+fn option_ref(name: &str, target: &str) -> FieldDecl {
+    let mut reference = reference_to(target);
+    reference.rule.on_delete = OnDelete::Clear;
+    reference.rule.cardinality = Cardinality::Optional;
+    FieldDecl::new(name, ValueType::Reference(reference))
+        .optional()
+        .in_aspect("data")
+}
+
+fn option_set_fields() -> Vec<FieldDecl> {
+    vec![name_field("identity"), option_ref("shown", OPTION)]
+}
+
+fn option_fields() -> Vec<FieldDecl> {
+    let flag = |name| {
+        FieldDecl::new(name, ValueType::Bool)
+            .with_default(Value::Bool(false))
+            .in_aspect("identity")
+    };
+    vec![
+        name_field("identity"),
+        option_ref("set", OPTION_SET),
+        flag("primary"),
+        flag("editing"),
+    ]
+}
+
+fn phase_fields() -> Vec<FieldDecl> {
+    vec![
+        name_field("identity"),
+        FieldDecl::new("sequence", ValueType::I64)
+            .with_default(Value::I64(0))
+            .in_aspect("identity"),
+        FieldDecl::new("current", ValueType::Bool)
+            .with_default(Value::Bool(false))
+            .in_aspect("identity"),
+    ]
+}
+
 fn vertical_opening_fields() -> Vec<FieldDecl> {
     vec![
         name_field("identity"),
@@ -3169,7 +4227,7 @@ fn stair_fields() -> Vec<FieldDecl> {
     ]
 }
 
-fn coded_field<const N: usize>(
+pub(crate) fn coded_field<const N: usize>(
     name: &str,
     variants: [(&'static str, u32); N],
     default: u32,
@@ -3494,9 +4552,251 @@ fn room_fields() -> Vec<FieldDecl> {
     ]
 }
 
+/// The field positions of a run record.
+pub mod run {
+    /// The name.
+    pub const NAME: usize = 0;
+    /// What it carries ([`crate::run::Domain`] code).
+    pub const DOMAIN: usize = 1;
+    /// The cross section ([`crate::run::Shape`] code).
+    pub const SHAPE: usize = 2;
+    /// The points of the path, each with x, y and the height above the level.
+    pub const PATH: usize = 3;
+    /// The width.
+    pub const WIDTH: usize = 4;
+    /// The height.
+    pub const HEIGHT: usize = 5;
+    /// The diameter of a round section.
+    pub const DIAMETER: usize = 6;
+    /// The insulation thickness.
+    pub const INSULATION: usize = 7;
+    /// The lining thickness.
+    pub const LINING: usize = 8;
+    /// The system.
+    pub const SYSTEM: usize = 9;
+    /// The run type.
+    pub const RUN_TYPE: usize = 10;
+    /// The spacing of hangers.
+    pub const HANGER_SPACING: usize = 11;
+    /// Whether it is pinned.
+    pub const PINNED: usize = 12;
+}
+
+/// The field positions of a run type record.
+pub mod run_type {
+    /// The name.
+    pub const NAME: usize = 0;
+    /// What it is for ([`crate::run::Domain`] code).
+    pub const DOMAIN: usize = 1;
+    /// The material.
+    pub const MATERIAL: usize = 2;
+    /// The roughness of the inside.
+    pub const ROUGHNESS: usize = 3;
+    /// The bend radius as a multiple of the size.
+    pub const ELBOW_FACTOR: usize = 4;
+}
+
+/// The field positions of a system record.
+pub mod system {
+    /// The name.
+    pub const NAME: usize = 0;
+    /// The class ([`crate::run::Class`] code).
+    pub const CLASS: usize = 1;
+}
+
+fn run_variants<T: Copy>(all: &[T], name: fn(T) -> &'static str, code: fn(T) -> u32) -> ValueType {
+    ValueType::Enum(
+        all.iter()
+            .map(|v| EnumVariant::new(name(*v), code(*v)))
+            .collect(),
+    )
+}
+
+fn run_fields() -> Vec<FieldDecl> {
+    use crate::run::{COATING_RANGE, Domain, HANGER_RANGE, MAX_POINTS, SIZE_RANGE, Shape, Z_RANGE};
+    let size = |name: &str, default: f64| {
+        length_field(name, Some(real(SIZE_RANGE))).with_default(length(default))
+    };
+    let link = |name: &str, target: &str| {
+        let mut spec = reference_to(target);
+        spec.rule.on_delete = OnDelete::Clear;
+        spec.rule.cardinality = Cardinality::Optional;
+        FieldDecl::new(name, ValueType::Reference(spec))
+            .optional()
+            .in_aspect("data")
+    };
+    vec![
+        name_field("identity"),
+        FieldDecl::new(
+            "domain",
+            run_variants(&Domain::ALL, Domain::name, Domain::code),
+        )
+        .with_default(Value::Enum(Domain::Duct.code()))
+        .in_aspect("identity"),
+        FieldDecl::new("shape", run_variants(&Shape::ALL, Shape::name, Shape::code))
+            .with_default(Value::Enum(Shape::Rect.code()))
+            .in_aspect("geometry"),
+        FieldDecl::new(
+            "path",
+            ValueType::List(Box::new(ValueType::Record(vec![
+                length_field("x", Some(real(COORDINATE_RANGE))),
+                length_field("y", Some(real(COORDINATE_RANGE))),
+                length_field("z", Some(real(Z_RANGE))),
+            ]))),
+        )
+        .with_bound(Bound::Length {
+            max: MAX_POINTS as u64,
+        })
+        .in_aspect("geometry"),
+        size("width", 0.4),
+        size("height", 0.25),
+        size("diameter", 0.25),
+        length_field("insulation", Some(real(COATING_RANGE))),
+        length_field("lining", Some(real(COATING_RANGE))),
+        link("system", SYSTEM),
+        link("run_type", RUN_TYPE),
+        length_field("hanger_spacing", Some(real(HANGER_RANGE))),
+        pinned_field(0),
+    ]
+}
+
+fn run_type_fields() -> Vec<FieldDecl> {
+    use crate::run::{Domain, ROUGHNESS_RANGE};
+    vec![
+        name_field("identity"),
+        FieldDecl::new(
+            "domain",
+            run_variants(&Domain::ALL, Domain::name, Domain::code),
+        )
+        .with_default(Value::Enum(Domain::Duct.code()))
+        .in_aspect("identity"),
+        text_field("material", NAME_BYTES),
+        length_field("roughness", Some(real(ROUGHNESS_RANGE))).with_default(length(0.000_15)),
+        FieldDecl::new("elbow_factor", ValueType::F64)
+            .with_default(Value::F64(1.0))
+            .with_bound(real((0.5, 10.0)))
+            .in_aspect("geometry"),
+    ]
+}
+
+fn space_fields() -> Vec<FieldDecl> {
+    let mut room = reference_to(ROOM);
+    room.rule.on_delete = OnDelete::Clear;
+    room.rule.cardinality = Cardinality::Optional;
+    let number = |name: &str, range: (f64, f64), default: f64| {
+        FieldDecl::new(name, ValueType::F64)
+            .with_default(Value::F64(default))
+            .with_bound(real(range))
+            .in_aspect("data")
+    };
+    vec![
+        FieldDecl::new("room", ValueType::Reference(room))
+            .optional()
+            .in_aspect("identity"),
+        FieldDecl::new("zone", ValueType::String)
+            .optional()
+            .in_aspect("data"),
+        FieldDecl::new("people", ValueType::I64)
+            .optional()
+            .in_aspect("data"),
+        number("lighting", space::GAIN_RANGE, 8.0),
+        number("equipment", space::GAIN_RANGE, 10.0),
+        number("heating", space::TEMPERATURE_RANGE, 20.0),
+        number("cooling", space::TEMPERATURE_RANGE, 26.0),
+        number("air_changes", space::AIR_CHANGE_RANGE, 0.5),
+    ]
+}
+
+/// The field positions and ranges of a space record.
+pub mod space {
+    /// The room.
+    pub const ROOM: usize = 0;
+    /// The zone.
+    pub const ZONE: usize = 1;
+    /// The people.
+    pub const PEOPLE: usize = 2;
+    /// Lighting.
+    pub const LIGHTING: usize = 3;
+    /// Equipment.
+    pub const EQUIPMENT: usize = 4;
+    /// Winter temperature.
+    pub const HEATING: usize = 5;
+    /// Summer temperature.
+    pub const COOLING: usize = 6;
+    /// Air changes.
+    pub const AIR_CHANGES: usize = 7;
+    /// Lighting and equipment in watts per square meter.
+    pub const GAIN_RANGE: (f64, f64) = (0.0, 2000.0);
+    /// Temperatures inside.
+    pub const TEMPERATURE_RANGE: (f64, f64) = (-30.0, 60.0);
+    /// Air changes per hour.
+    pub const AIR_CHANGE_RANGE: (f64, f64) = (0.0, 100.0);
+    /// People in one room.
+    pub const PEOPLE_RANGE: (i64, i64) = (0, 100_000);
+}
+
+fn circuit_fields() -> Vec<FieldDecl> {
+    let mut panel = reference_to(COMPONENT);
+    panel.rule.on_delete = OnDelete::Clear;
+    panel.rule.cardinality = Cardinality::Optional;
+    let load = FieldDecl::new("object", ValueType::Reference(panel.clone())).optional();
+    let number = |name: &str, range: (f64, f64), default: f64| {
+        FieldDecl::new(name, ValueType::F64)
+            .with_default(Value::F64(default))
+            .with_bound(real(range))
+            .in_aspect("data")
+    };
+    vec![
+        name_field("identity"),
+        FieldDecl::new("panel", ValueType::Reference(panel))
+            .optional()
+            .in_aspect("identity"),
+        FieldDecl::new("slot", ValueType::I64)
+            .with_default(Value::I64(1))
+            .in_aspect("data"),
+        number("breaker", crate::circuit::BREAKER_RANGE, 16.0),
+        number("wire_size", crate::circuit::WIRE_RANGE, 2.5),
+        FieldDecl::new(
+            "loads",
+            ValueType::List(Box::new(ValueType::Record(vec![load]))),
+        )
+        .with_bound(Bound::Length {
+            max: MAX_SET_MEMBERS as u64,
+        })
+        .optional()
+        .in_aspect("data"),
+    ]
+}
+
+/// The field positions of a circuit record.
+pub mod circuit {
+    /// The name.
+    pub const NAME: usize = 0;
+    /// The panel.
+    pub const PANEL: usize = 1;
+    /// The first slot.
+    pub const SLOT: usize = 2;
+    /// The breaker.
+    pub const BREAKER: usize = 3;
+    /// The conductor cross section.
+    pub const WIRE: usize = 4;
+    /// The devices.
+    pub const LOADS: usize = 5;
+}
+
+fn system_fields() -> Vec<FieldDecl> {
+    use crate::run::Class;
+    vec![
+        name_field("identity"),
+        FieldDecl::new("class", run_variants(&Class::ALL, Class::name, Class::code))
+            .with_default(Value::Enum(Class::Supply.code()))
+            .in_aspect("identity"),
+    ]
+}
+
 /// The pinned flag of an element, appended in schema 1.`minor`: optional, so older files load
 /// with every element unpinned.
-fn pinned_field(minor: u32) -> FieldDecl {
+pub(crate) fn pinned_field(minor: u32) -> FieldDecl {
     FieldDecl::new("pinned", ValueType::Bool)
         .optional()
         .in_aspect("identity")
@@ -3508,6 +4808,20 @@ fn pinned_field(minor: u32) -> FieldDecl {
 #[must_use]
 pub fn pinned_slot(key: &str) -> Option<usize> {
     Some(match key {
+        COLUMN => column::PINNED,
+        BEAM => beam::PINNED,
+        FOUNDATION => foundation::PINNED,
+        BEAM_SYSTEM => beam_system::PINNED,
+        TRUSS => truss::PINNED,
+        REBAR => rebar::PINNED,
+        MASS => mass::PINNED,
+        CONNECTION => connection::PINNED,
+        SEPARATION => separation::PINNED,
+        TERRAIN => terrain::PINNED,
+        PAD => pad::PINNED,
+        LINK => link::PINNED,
+        PROPERTY_LINE => property_line::PINNED,
+        AREA => area::PINNED,
         WALL => wall::PINNED,
         DOOR | WINDOW => insert::PINNED,
         FLOOR => floor::PINNED,
@@ -3525,6 +4839,7 @@ pub fn pinned_slot(key: &str) -> Option<usize> {
         DORMER => dormer::PINNED,
         ROOF_EDGE => roof_edge::PINNED,
         ROOF_EXTRUSION => roof_extrusion::PINNED,
+        RUN => run::PINNED,
         GRID => grid::PINNED,
         REFERENCE_PLANE => reference_plane::PINNED,
         _ => return None,
@@ -3696,7 +5011,17 @@ mod tests {
             ("insert_type", insert::INSERT_TYPE),
             ("pinned", insert::PINNED),
         ];
-        let expect: [(&str, &[(&str, usize)]); 17] = [
+        let expect: [(&str, &[(&str, usize)]); 25] = [
+            (
+                MASS,
+                &[
+                    ("name", mass::NAME),
+                    ("points", mass::POINTS),
+                    ("height", mass::HEIGHT),
+                    ("offset", mass::OFFSET),
+                    ("pinned", mass::PINNED),
+                ],
+            ),
             (
                 ROOF,
                 &[
@@ -3746,6 +5071,75 @@ mod tests {
                     ("top_level", elevator::TOP_LEVEL),
                     ("stops", elevator::STOPS),
                     ("pinned", elevator::PINNED),
+                ],
+            ),
+            (
+                TERRAIN,
+                &[
+                    ("name", terrain::NAME),
+                    ("points", terrain::POINTS),
+                    ("depth", terrain::DEPTH),
+                    ("interval", terrain::INTERVAL),
+                    ("material", terrain::MATERIAL),
+                    ("pinned", terrain::PINNED),
+                ],
+            ),
+            (
+                LINK,
+                &[
+                    ("name", link::NAME),
+                    ("path", link::PATH),
+                    ("kind", link::KIND),
+                    ("hash", link::HASH),
+                    ("x", link::X),
+                    ("y", link::Y),
+                    ("z", link::Z),
+                    ("rotation", link::ROTATION),
+                    ("mesh", link::MESH),
+                    ("pinned", link::PINNED),
+                ],
+            ),
+            (
+                PAD,
+                &[
+                    ("name", pad::NAME),
+                    ("boundary", pad::BOUNDARY),
+                    ("elevation", pad::ELEVATION),
+                    ("pinned", pad::PINNED),
+                ],
+            ),
+            (
+                PROPERTY_LINE,
+                &[
+                    ("name", property_line::NAME),
+                    ("points", property_line::POINTS),
+                    ("pinned", property_line::PINNED),
+                ],
+            ),
+            (
+                SEPARATION,
+                &[
+                    ("name", separation::NAME),
+                    ("start_x", separation::START_X),
+                    ("start_y", separation::START_Y),
+                    ("end_x", separation::END_X),
+                    ("end_y", separation::END_Y),
+                    ("pinned", separation::PINNED),
+                ],
+            ),
+            (
+                AREA_SCHEME,
+                &[("name", area_scheme::NAME), ("rule", area_scheme::RULE)],
+            ),
+            (
+                AREA,
+                &[
+                    ("name", area::NAME),
+                    ("scheme", area::SCHEME),
+                    ("x", area::X),
+                    ("y", area::Y),
+                    ("usage", area::USAGE),
+                    ("pinned", area::PINNED),
                 ],
             ),
             (
@@ -3970,9 +5364,11 @@ mod tests {
             // physical element or element type with its parameter values.
             let stored = usize::from(ON_WORK_PLANE.contains(&key));
             let values = usize::from(PARAMETER_HOSTS.contains(&key) || TYPE_KEYS.contains(&key));
+            // A physical element then names its two phases and its design option.
+            let phases = 3 * usize::from(PARAMETER_HOSTS.contains(&key));
             assert_eq!(
                 decl.schema.fields.len(),
-                fields.len() + stored + values,
+                fields.len() + stored + values + phases,
                 "{key}"
             );
             if stored == 1 {
@@ -3980,7 +5376,7 @@ mod tests {
             }
             if values == 1 {
                 assert_eq!(
-                    decl.schema.fields.last().unwrap().name,
+                    decl.schema.fields[decl.schema.fields.len() - 1 - phases].name,
                     "parameters",
                     "{key}"
                 );

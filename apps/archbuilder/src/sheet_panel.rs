@@ -31,6 +31,9 @@ const SHEET_NEW: Message = Message {
 const SHEET_SHOW: Message = Message {
     message_id: "ab-sheet-show",
 };
+const SHEET_SVG: Message = Message {
+    message_id: "ab-sheet-export-svg",
+};
 const SHEET_PUBLISH: Message = Message {
     message_id: "ab-sheet-publish",
 };
@@ -52,6 +55,12 @@ const SHEET_NO_SCHEDULES: Message = Message {
 const SHEET_NORTH_ARROW: Message = Message {
     message_id: "ab-sheet-add-north-arrow",
 };
+const SHEET_SINGLE_LINE: Message = Message {
+    message_id: "ab-sheet-add-single-line",
+};
+const SHEET_LEGEND: Message = Message {
+    message_id: "ab-sheet-add-legend",
+};
 const SHEET_SCALE_BAR: Message = Message {
     message_id: "ab-sheet-add-scale-bar",
 };
@@ -60,6 +69,30 @@ const SHEET_REMOVE_ITEM: Message = Message {
 };
 const SHEET_EMPTY: Message = Message {
     message_id: "ab-sheet-empty",
+};
+const SHEET_NEW_MANY: Message = Message {
+    message_id: "ab-sheet-new-many",
+};
+const SHEET_SETS: Message = Message {
+    message_id: "ab-sheet-sets",
+};
+const SHEET_SET_NEW: Message = Message {
+    message_id: "ab-sheet-set-new",
+};
+const SHEET_SET_NAME: Message = Message {
+    message_id: "ab-sheet-set-name",
+};
+const SHEET_SET_PUBLISH: Message = Message {
+    message_id: "ab-sheet-set-publish",
+};
+const SHEET_SET_DELETE: Message = Message {
+    message_id: "ab-sheet-set-delete",
+};
+const SHEET_ALIGN: Message = Message {
+    message_id: "ab-sheet-align",
+};
+const SHEET_ALIGN_NONE: Message = Message {
+    message_id: "ab-sheet-align-none",
 };
 
 fn say(localize: &dyn Localize, message: &Message) -> String {
@@ -73,6 +106,50 @@ struct Shown {
     sheet: ObjectId,
     revision: u64,
     data: Option<archbuilder_io::publish::Preview>,
+    zoom: Zoom,
+}
+
+impl Shown {
+    fn new(sheet: ObjectId) -> Self {
+        Self {
+            sheet,
+            revision: 0,
+            data: None,
+            zoom: Zoom::default(),
+        }
+    }
+}
+
+/// The most the sheet window magnifies the fitted page.
+const MAX_ZOOM: f32 = 20.0;
+
+/// How the page stands in the sheet window: magnified `factor` times from the fitted size and
+/// moved by `pan` from the upper left corner.
+#[derive(Debug, Clone, Copy)]
+struct Zoom {
+    factor: f32,
+    pan: Vec2,
+}
+
+impl Default for Zoom {
+    fn default() -> Self {
+        Self {
+            factor: 1.0,
+            pan: Vec2::ZERO,
+        }
+    }
+}
+
+impl Zoom {
+    /// Magnifies by `by`, keeping what lies at `at` (from the window's upper left corner) there.
+    fn by(&mut self, by: f32, at: Vec2) {
+        let factor = (self.factor * by).clamp(1.0, MAX_ZOOM);
+        self.pan = at - (at - self.pan) * (factor / self.factor);
+        self.factor = factor;
+        if factor <= 1.0 {
+            self.pan = Vec2::ZERO;
+        }
+    }
 }
 
 /// The state of the branch: the sheet whose window is open.
@@ -83,9 +160,8 @@ pub struct SheetsBranch {
     drag: Option<Drag>,
 }
 
-/// The number the next new sheet takes: `A-101`, `A-102`, the first not in use.
-#[must_use]
-pub fn next_number(snapshot: &Snapshot) -> String {
+/// The numbers the next `count` new sheets take: `A-101`, `A-102`, those not in use.
+fn next_numbers(snapshot: &Snapshot, count: usize) -> Vec<String> {
     let taken = |n: &str| {
         sheet::sheets(snapshot).iter().any(|s| {
             archbuilder_model::names::same(
@@ -96,8 +172,97 @@ pub fn next_number(snapshot: &Snapshot) -> String {
     };
     (101..)
         .map(|n| format!("A-{n}"))
-        .find(|n| !taken(n))
-        .unwrap_or_default()
+        .filter(|n| !taken(n))
+        .take(count)
+        .collect()
+}
+
+/// The number the next new sheet takes.
+#[must_use]
+pub fn next_number(snapshot: &Snapshot) -> String {
+    next_numbers(snapshot, 1).pop().unwrap_or_default()
+}
+
+/// The command that makes `count` sheets with the next free numbers.
+#[must_use]
+pub fn new_sheets(snapshot: &Snapshot, count: usize) -> Intent {
+    let rows: Vec<serde_json::Value> = next_numbers(snapshot, count)
+        .into_iter()
+        .map(|number| serde_json::json!({ "number": number }))
+        .collect();
+    Intent::new(commands::SHEET_CREATE_MANY).with("sheets", rows)
+}
+
+/// The names of the sheet sets of the project, in name order.
+#[must_use]
+pub fn set_names(snapshot: &Snapshot) -> Vec<String> {
+    let mut names: Vec<String> =
+        archbuilder_model::spatial::objects(snapshot, archbuilder_model::types::SHEET_SET)
+            .iter()
+            .filter_map(|o| archbuilder_model::types::text(&o.values, 0).map(str::to_owned))
+            .collect();
+    names.sort();
+    names
+}
+
+/// The command that puts `sheet` into the set `name` (made when there is none), or takes it out
+/// when it is in it; a set that would be left empty is deleted.
+#[must_use]
+pub fn toggle_in_set(snapshot: &Snapshot, name: &str, sheet: ObjectId) -> Intent {
+    let mut members = sheet::set_of(snapshot, name).map_or_else(Vec::new, |(_, m)| m);
+    if members.contains(&sheet) {
+        members.retain(|m| *m != sheet);
+    } else {
+        members.push(sheet);
+    }
+    if members.is_empty() {
+        return Intent::new(commands::SHEET_SET_DELETE).with("name", name);
+    }
+    Intent::new(commands::SHEET_SET_SAVE)
+        .with("name", name)
+        .with(
+            "sheets",
+            members.iter().map(ToString::to_string).collect::<Vec<_>>(),
+        )
+}
+
+/// The other plan viewports on any sheet that `viewport` can be aligned with (those of its scale),
+/// each with its sheet number, detail number and title; none when it shows no plan view.
+#[must_use]
+pub fn aligns_with(snapshot: &Snapshot, viewport: ObjectId) -> Vec<(ObjectId, String)> {
+    let scale = |view: ObjectId| {
+        let object = archbuilder_model::spatial::get(snapshot, view)?;
+        (archbuilder_model::spatial::type_of(snapshot, view).as_deref()
+            == Some(archbuilder_model::types::PLAN_VIEW))
+        .then(|| archbuilder_model::view::settings_of(snapshot, &object).map(|s| s.scale))
+        .flatten()
+    };
+    let all: Vec<(String, sheet::Placed)> = sheet::sheets(snapshot)
+        .iter()
+        .flat_map(|s| {
+            let number = archbuilder_model::types::text(&s.values, 0)
+                .unwrap_or_default()
+                .to_owned();
+            sheet::viewports(snapshot, s.id)
+                .into_iter()
+                .map(move |p| (number.clone(), p))
+        })
+        .collect();
+    let Some(own) = all
+        .iter()
+        .find(|(_, p)| p.object.id == viewport)
+        .and_then(|(_, p)| scale(p.viewport.view))
+    else {
+        return Vec::new();
+    };
+    all.iter()
+        .filter(|(_, p)| p.object.id != viewport)
+        .filter(|(_, p)| scale(p.viewport.view).is_some_and(|s| (s - own).abs() < 1.0e-9))
+        .map(|(number, p)| {
+            let title = viewport_title(snapshot, p);
+            (p.object.id, format!("{number} / {}  {title}", p.detail))
+        })
+        .collect()
 }
 
 /// The title of a viewport row: its own title, else the name of its view.
@@ -147,6 +312,14 @@ impl SheetsBranch {
                         Intent::new(commands::SHEET_CREATE).with("number", next_number(snapshot)),
                     ));
                 }
+                ui.menu_button(say(cx.localize, &SHEET_NEW_MANY), |ui| {
+                    for count in [2, 5, 10] {
+                        if ui.button(count.to_string()).clicked() {
+                            cx.actions.push(Action::Intent(new_sheets(snapshot, count)));
+                            ui.close();
+                        }
+                    }
+                });
                 if sheets.is_empty() {
                     ui.weak(say(cx.localize, &SHEET_EMPTY));
                 }
@@ -159,25 +332,24 @@ impl SheetsBranch {
                         paper.label(),
                     );
                     if r.double_clicked() {
-                        self.shown = Some(Shown {
-                            sheet: object.id,
-                            revision: 0,
-                            data: None,
-                        });
+                        self.shown = Some(Shown::new(object.id));
                     }
                     r.context_menu(|ui| {
                         if ui.button(say(cx.localize, &SHEET_SHOW)).clicked() {
-                            self.shown = Some(Shown {
-                                sheet: object.id,
-                                revision: 0,
-                                data: None,
-                            });
+                            self.shown = Some(Shown::new(object.id));
                             ui.close();
                         }
                         if ui.button(say(cx.localize, &SHEET_PUBLISH)).clicked() {
                             cx.actions.push(Action::Intent(
                                 Intent::new(archbuilder_io::publish::PUBLISH_PDF)
                                     .with("sheets", arc_ui::object_list(&[object.id])),
+                            ));
+                            ui.close();
+                        }
+                        if ui.button(say(cx.localize, &SHEET_SVG)).clicked() {
+                            cx.actions.push(Action::Intent(
+                                Intent::new(archbuilder_io::publish::EXPORT_SVG)
+                                    .with("sheet", object.id.to_string()),
                             ));
                             ui.close();
                         }
@@ -209,6 +381,28 @@ impl SheetsBranch {
                             )));
                             ui.close();
                         }
+                        if ui.button(say(cx.localize, &SHEET_SINGLE_LINE)).clicked() {
+                            cx.actions.push(Action::Intent(place_intent(
+                                snapshot,
+                                object.id,
+                                ItemKind::SingleLine,
+                                None,
+                                None,
+                            )));
+                            ui.close();
+                        }
+                        if let Some(first) = sheet::viewports(snapshot, object.id).first()
+                            && ui.button(say(cx.localize, &SHEET_LEGEND)).clicked()
+                        {
+                            cx.actions.push(Action::Intent(place_intent(
+                                snapshot,
+                                object.id,
+                                ItemKind::Legend,
+                                None,
+                                Some(first.object.id),
+                            )));
+                            ui.close();
+                        }
                         ui.menu_button(say(cx.localize, &SHEET_SCALE_BAR), |ui| {
                             for placed in sheet::viewports(snapshot, object.id) {
                                 let label = format!(
@@ -235,6 +429,30 @@ impl SheetsBranch {
                             ));
                             ui.close();
                         }
+                        ui.menu_button(say(cx.localize, &SHEET_SETS), |ui| {
+                            let names = set_names(snapshot);
+                            for name in &names {
+                                let inside = sheet::set_of(snapshot, name)
+                                    .is_some_and(|(_, m)| m.contains(&object.id));
+                                if ui.selectable_label(inside, name).clicked() {
+                                    cx.actions.push(Action::Intent(toggle_in_set(
+                                        snapshot, name, object.id,
+                                    )));
+                                    ui.close();
+                                }
+                            }
+                            if ui.button(say(cx.localize, &SHEET_SET_NEW)).clicked() {
+                                let word = say(cx.localize, &SHEET_SET_NAME);
+                                let name = (1..)
+                                    .map(|n| format!("{word} {n}"))
+                                    .find(|n| sheet::set_of(snapshot, n).is_none())
+                                    .unwrap_or_default();
+                                cx.actions.push(Action::Intent(toggle_in_set(
+                                    snapshot, &name, object.id,
+                                )));
+                                ui.close();
+                            }
+                        });
                         if ui.button(say(cx.localize, &SHEET_DELETE)).clicked() {
                             cx.actions.push(Action::Intent(
                                 Intent::new(commands::SHEET_DELETE)
@@ -247,6 +465,22 @@ impl SheetsBranch {
                         let title = viewport_title(snapshot, &placed);
                         let row = ui.label(format!("    {}  {title}", placed.detail));
                         row.context_menu(|ui| {
+                            ui.menu_button(say(cx.localize, &SHEET_ALIGN), |ui| {
+                                let others = aligns_with(snapshot, placed.object.id);
+                                if others.is_empty() {
+                                    ui.weak(say(cx.localize, &SHEET_ALIGN_NONE));
+                                }
+                                for (with, label) in others {
+                                    if ui.button(label).clicked() {
+                                        cx.actions.push(Action::Intent(
+                                            Intent::new(commands::SHEET_ALIGN_VIEW)
+                                                .with("viewport", placed.object.id.to_string())
+                                                .with("with", with.to_string()),
+                                        ));
+                                        ui.close();
+                                    }
+                                }
+                            });
                             if ui.button(say(cx.localize, &SHEET_REMOVE_VIEW)).clicked() {
                                 cx.actions.push(Action::Intent(
                                     Intent::new(commands::SHEET_REMOVE_VIEW)
@@ -267,6 +501,8 @@ impl SheetsBranch {
                                 .unwrap_or_default(),
                             ItemKind::NorthArrow => say(cx.localize, &SHEET_NORTH_ARROW),
                             ItemKind::ScaleBar => say(cx.localize, &SHEET_SCALE_BAR),
+                            ItemKind::SingleLine => say(cx.localize, &SHEET_SINGLE_LINE),
+                            ItemKind::Legend => say(cx.localize, &SHEET_LEGEND),
                         };
                         let row = ui.label(format!("    · {name}"));
                         row.context_menu(|ui| {
@@ -279,6 +515,28 @@ impl SheetsBranch {
                             }
                         });
                     }
+                }
+                for name in set_names(snapshot) {
+                    let count = sheet::set_of(snapshot, &name).map_or(0, |(_, m)| m.len());
+                    let row = ui.label(format!(
+                        "{}: {name} ({count})",
+                        say(cx.localize, &SHEET_SETS)
+                    ));
+                    row.context_menu(|ui| {
+                        if ui.button(say(cx.localize, &SHEET_SET_PUBLISH)).clicked() {
+                            cx.actions.push(Action::Intent(
+                                Intent::new(archbuilder_io::publish::PUBLISH_PDF)
+                                    .with("set", name.clone()),
+                            ));
+                            ui.close();
+                        }
+                        if ui.button(say(cx.localize, &SHEET_SET_DELETE)).clicked() {
+                            cx.actions.push(Action::Intent(
+                                Intent::new(commands::SHEET_SET_DELETE).with("name", name.clone()),
+                            ));
+                            ui.close();
+                        }
+                    });
                 }
             });
         self.window(ui, snapshot, cx);
@@ -297,8 +555,9 @@ impl SheetsBranch {
         let revision = snapshot.revision();
         if open_sheet.data.is_none() || open_sheet.revision != revision {
             open_sheet.revision = revision;
+            let language = archbuilder_model::spatial::language(snapshot).unwrap_or(cx.language);
             open_sheet.data =
-                archbuilder_io::publish::preview(snapshot, open_sheet.sheet, cx.language).ok();
+                archbuilder_io::publish::preview(snapshot, open_sheet.sheet, language).ok();
         }
         let title = sheet::sheets(snapshot)
             .iter()
@@ -316,8 +575,9 @@ impl SheetsBranch {
             .map(|v| v.selection().to_vec())
             .unwrap_or_default();
         let mut open = true;
-        // The page is drawn as large as the window leaves room for, whole, so dragging a corner
-        // zooms it.
+        // The page opens as large as the window leaves room for, whole; the wheel magnifies it,
+        // a drag beside the viewports and items moves it and a double click fits it again.
+        let zoom = &mut open_sheet.zoom;
         #[expect(clippy::cast_possible_truncation, reason = "paper millimeters")]
         let page = Vec2::new(data.width.max(1.0) as f32, data.height.max(1.0) as f32);
         egui::Window::new(title)
@@ -333,31 +593,39 @@ impl SheetsBranch {
             .default_pos(ui.max_rect().right_top() + Vec2::splat(12.0))
             .show(ui.ctx(), |ui| {
                 let room = ui.available_size();
-                let k = f64::from((room.x / page.x).min(room.y / page.y).max(0.01));
-                #[expect(clippy::cast_possible_truncation, reason = "screen points")]
-                let size = Vec2::new((data.width * k) as f32, (data.height * k) as f32);
-                let (rect, response) = ui.allocate_exact_size(size, Sense::click_and_drag());
+                let fit = (room.x / page.x).min(room.y / page.y).max(0.01);
+                let (rect, response) = ui.allocate_exact_size(room, Sense::click_and_drag());
+                if let Some(at) = response.hover_pos() {
+                    let by = ui.input(|i| (i.smooth_scroll_delta.y * 0.004).exp() * i.zoom_delta());
+                    zoom.by(by, at - rect.min);
+                }
+                if response.double_clicked() {
+                    *zoom = Zoom::default();
+                }
+                let k = f64::from(fit * zoom.factor);
+                let sheet =
+                    egui::Rect::from_min_size(rect.min + zoom.pan, page * fit * zoom.factor);
                 let painter = ui.painter_at(rect);
-                painter.rect_filled(rect, 0.0, Color32::WHITE);
+                painter.rect_filled(sheet, 0.0, Color32::WHITE);
                 #[expect(clippy::cast_possible_truncation, reason = "screen points")]
                 let point = |p: &[f64; 2]| {
                     Pos2::new(
-                        rect.left() + (p[0] * k) as f32,
-                        rect.bottom() - (p[1] * k) as f32,
+                        sheet.left() + (p[0] * k) as f32,
+                        sheet.bottom() - (p[1] * k) as f32,
                     )
                 };
                 let millimeters = |p: Pos2| {
                     [
-                        f64::from(p.x - rect.left()) / k,
-                        f64::from(rect.bottom() - p.y) / k,
+                        f64::from(p.x - sheet.left()) / k,
+                        f64::from(sheet.bottom() - p.y) / k,
                     ]
                 };
-                for (loops, gray) in &data.fills {
+                for (loops, tint) in &data.fills {
                     // shortcut: a hole is painted in the paper color over what lies under the
                     // region, not cut out of it; a fill under a hole of another fill is hidden.
                     for (n, l) in loops.iter().enumerate() {
                         let color = if n == 0 {
-                            gray_color(*gray)
+                            tint_color(*tint)
                         } else {
                             Color32::WHITE
                         };
@@ -374,9 +642,10 @@ impl SheetsBranch {
                 for t in &data.texts {
                     #[expect(clippy::cast_possible_truncation, reason = "screen points")]
                     let em = (t.height_mm * k) as f32;
-                    // Text under about 3 px cannot be read; the file has it.
-                    if em >= 3.0 {
-                        text(&painter, t, point(&t.at), em);
+                    // Text under about 2 px is a smear; zooming in shows it.
+                    if em >= 2.0 {
+                        // Half point steps, so zooming does not fill the glyph atlas.
+                        text(&painter, t, point(&t.at), (em * 2.0).round() / 2.0);
                     }
                 }
                 let outline = |r: [f64; 4], color: Color32, width: f32| {
@@ -404,6 +673,10 @@ impl SheetsBranch {
                     *drag = grab
                         .and_then(|g| hit(&data.handles, g, tolerance).map(|i| (i, g)))
                         .and_then(|(i, g)| data.handles.get(i).map(|h| Drag::begin(h, g, page)));
+                }
+                // A drag that took no viewport or item moves the page.
+                if response.dragged() && drag.is_none() && zoom.factor > 1.0 {
+                    zoom.pan += response.drag_delta();
                 }
                 if let Some((d, at)) = drag.as_ref().zip(pointer) {
                     outline(d.outline(at), blue, 2.0);
@@ -435,6 +708,16 @@ impl SheetsBranch {
 const WINDOW_WIDTH: f32 = 760.0;
 /// The least width of the sheet window, in points.
 const WINDOW_MIN: f32 = 320.0;
+
+fn tint_color(c: arc_base::Color) -> Color32 {
+    #[expect(
+        clippy::cast_possible_truncation,
+        clippy::cast_sign_loss,
+        reason = "0..=255"
+    )]
+    let level = |v: f32| (v.clamp(0.0, 1.0) * 255.0).round() as u8;
+    Color32::from_rgba_unmultiplied(level(c.r), level(c.g), level(c.b), level(c.a))
+}
 
 fn gray_color(gray: f32) -> Color32 {
     let level = (gray.clamp(0.0, 1.0) * 255.0).round();
@@ -549,7 +832,22 @@ fn text(painter: &egui::Painter, t: &archbuilder_io::publish::PreviewText, at: P
 
 #[cfg(test)]
 mod tests {
-    use super::ear_clip;
+    use arc_ui::egui::Vec2;
+
+    use super::{MAX_ZOOM, Zoom, ear_clip};
+
+    #[test]
+    fn zooming_keeps_the_point_under_the_pointer_and_stays_in_range() {
+        let mut zoom = Zoom::default();
+        let at = Vec2::new(200.0, 100.0);
+        zoom.by(4.0, at);
+        // The page point under the pointer is the same before and after.
+        assert!(((at - zoom.pan) / zoom.factor - at).length() < 1e-3);
+        zoom.by(1e6, at);
+        assert!((zoom.factor - MAX_ZOOM).abs() < 1e-3);
+        zoom.by(1e-6, at);
+        assert_eq!((zoom.factor, zoom.pan), (1.0, Vec2::ZERO));
+    }
 
     fn area(p: &[[f64; 2]], t: [usize; 3]) -> f64 {
         let (a, b, c) = (p[t[0]], p[t[1]], p[t[2]]);

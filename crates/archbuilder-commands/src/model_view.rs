@@ -215,6 +215,26 @@ fn create_elevations(ctx: &mut Context<'_>, p: CreateElevations) -> Result<Eleva
     let used = spatial::children(ctx.snapshot(), MODEL_VIEW, building);
     let mut views = Vec::new();
     for (side, start, end) in mv::elevation_lines([lo[0], lo[1]], [hi[0], hi[1]]) {
+        // An elevation that already looks from this side stays the one of the side.
+        let looks = |a: [f64; 2], b: [f64; 2]| {
+            let (dx, dy) = (b[0] - a[0], b[1] - a[1]);
+            let length = dx.hypot(dy).max(1.0e-9);
+            [dx / length, dy / length]
+        };
+        let wanted = looks(start, end);
+        let there = used.iter().find(|v| {
+            ModelView::from_values(&v.values)
+                .filter(|v| v.kind == ViewKind::Elevation)
+                .and_then(|v| v.line)
+                .is_some_and(|(a, b)| {
+                    let d = looks(a, b);
+                    (d[0] - wanted[0]).hypot(d[1] - wanted[1]) < 1.0e-6
+                })
+        });
+        if let Some(there) = there {
+            views.push(IdParam(there.id));
+            continue;
+        }
         let base = archbuilder_model::defaults::elevation(&tongue, side);
         let name = free_name(&used, 1, |n| {
             if n == 1 {
@@ -276,7 +296,11 @@ fn replace(ctx: &mut Context<'_>, id: ObjectId, view: &ModelView) -> Result<()> 
         .zip(&names)
         .zip(before.iter().map(Some).chain(std::iter::repeat(None)))
     {
-        if old.cloned().flatten() != value {
+        let kept = matches!(
+            name.as_str(),
+            "settings" | "template" | "overrides" | "filters"
+        );
+        if !kept && old.cloned().flatten() != value {
             txn.modify(id, arc_doc::FieldPath::new(name.as_str()), value)?;
         }
     }

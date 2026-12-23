@@ -211,6 +211,18 @@ pub fn anchors(object: &arc_doc::Object, key: &str) -> Vec<[f64; 2]> {
         types::ROOM => crate::room::Room::from_values(v)
             .map(|r| vec![r.point])
             .unwrap_or_default(),
+        types::TERRAIN | types::PAD | types::PROPERTY_LINE | types::LINK => {
+            crate::topo::plan_points(key, object)
+        }
+        types::MASS => crate::mass::Mass::from_values(v)
+            .map(|m| m.points)
+            .unwrap_or_default(),
+        types::SEPARATION => crate::separation::Separation::from_values(v)
+            .map(|l| vec![l.start, l.end])
+            .unwrap_or_default(),
+        types::AREA => crate::area::Area::from_values(v)
+            .map(|a| vec![a.point])
+            .unwrap_or_default(),
         types::STAIR => crate::stair::Stair::from_values(v)
             .map(|s| vec![s.start])
             .unwrap_or_default(),
@@ -231,6 +243,22 @@ pub fn anchors(object: &arc_doc::Object, key: &str) -> Vec<[f64; 2]> {
             .unwrap_or_default(),
         types::REFERENCE_PLANE => crate::datum::RefPlane::from_values(v)
             .map(|r| vec![r.start, r.end])
+            .unwrap_or_default(),
+        k if crate::structural::KINDS.contains(&k) => crate::structural::anchors(k, v),
+        types::RUN => crate::run::Run::from_values(v)
+            .map(|r| r.plan_path())
+            .unwrap_or_default(),
+        types::ELEVATOR => crate::elevator::Elevator::from_values(v)
+            .map(|e| vec![e.center])
+            .unwrap_or_default(),
+        types::DORMER => crate::dormer::Dormer::from_values(v)
+            .map(|d| vec![d.center])
+            .unwrap_or_default(),
+        types::COMPONENT => crate::family::loaded::Component::of(object)
+            .map(|c| vec![c.origin])
+            .unwrap_or_default(),
+        types::GROUP_INSTANCE => crate::group::Instance::of(object)
+            .map(|i| vec![i.origin])
             .unwrap_or_default(),
         types::FOREIGN_ELEMENT => crate::foreign::bounds(v)
             .map(|(lo, hi)| vec![[lo[0], lo[1]], [hi[0], hi[1]]])

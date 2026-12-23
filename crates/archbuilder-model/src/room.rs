@@ -21,6 +21,7 @@ use arc_base::{ObjectId, Tolerance};
 use arc_doc::{Object, Snapshot, Value};
 
 use crate::floor::{self, Boundary, Face, WallRegion};
+use crate::separation;
 use crate::spatial;
 use crate::types::{self, ROOM, room};
 use crate::wall::Wall;
@@ -530,8 +531,8 @@ pub fn bound_passed_through(
     thickness: f64,
 ) -> Option<Bound> {
     let level = spatial::storey_elevation(snapshot, storey);
-    for (bound, surface) in surfaces(snapshot, storey, level, false) {
-        for above in &surface {
+    for (bound, surface) in surfaces(snapshot, storey, level, false).iter() {
+        for above in surface {
             for piece in pieces {
                 let over = crate::terrain::clip_convex(&piece.points, &above.points);
                 // Both heights are linear over the overlap, so its corners decide.
@@ -540,7 +541,7 @@ pub fn bound_passed_through(
                         .iter()
                         .any(|q| piece.plane.z(*q) + thickness > above.plane.z(*q) + 1.0e-6)
                 {
-                    return Some(bound);
+                    return Some(*bound);
                 }
             }
         }
@@ -574,6 +575,7 @@ static ROOMS: Rooms = std::sync::Mutex::new(Vec::new());
 fn rooms_deps(snapshot: &Snapshot, storey: ObjectId) -> crate::cleanup::Deps {
     let mut deps = crate::cleanup::storey_deps(snapshot, storey, false);
     deps.extend(spatial::children(snapshot, ROOM, storey));
+    deps.extend(spatial::children(snapshot, types::SEPARATION, storey));
     deps.extend(spatial::objects(snapshot, types::STOREY));
     deps.extend(spatial::objects(snapshot, types::LEVEL));
     deps
@@ -610,7 +612,7 @@ fn derive_storey(snapshot: &Snapshot, storey: ObjectId) -> Vec<Entry> {
         .iter()
         .map(|(_, r)| (r.point, r.number.as_deref()))
         .collect();
-    let prints = footprints_ranked(&floor::room_walls(snapshot, storey), &items);
+    let prints = footprints_ranked(&separation::room_bounds(snapshot, storey), &items);
     let level = spatial::storey_elevation(snapshot, &owner);
     let above = spatial::level_above(snapshot, &owner)
         .and_then(|l| types::meters(&l.values, types::level::ELEVATION));
@@ -637,20 +639,23 @@ fn derive_storey(snapshot: &Snapshot, storey: ObjectId) -> Vec<Entry> {
 /// The rooms of the entries whose number another room of the list has too, as identifiers.
 #[must_use]
 pub fn duplicate_numbers(entries: &[Entry]) -> Vec<ObjectId> {
+    // Each number is folded once: this runs on every commit, over every room of the project.
+    let keys: Vec<_> = entries
+        .iter()
+        .map(|e| e.room.number.as_deref().map(number_key))
+        .collect();
+    let mut seen = std::collections::BTreeMap::new();
+    for key in keys.iter().flatten() {
+        *seen.entry(key).or_insert(0_usize) += 1;
+    }
     entries
         .iter()
-        .filter(|e| {
-            e.room.number.as_deref().is_some_and(|n| {
-                entries.iter().any(|o| {
-                    o.id != e.id
-                        && o.room
-                            .number
-                            .as_deref()
-                            .is_some_and(|m| number_key(m) == number_key(n))
-                })
-            })
+        .zip(&keys)
+        .filter(|(_, key)| {
+            key.as_ref()
+                .is_some_and(|k| seen.get(k).is_some_and(|n| *n > 1))
         })
-        .map(|e| e.id)
+        .map(|(e, _)| e.id)
         .collect()
 }
 
@@ -759,6 +764,20 @@ fn big(poly: &[[f64; 2]]) -> bool {
 /// The surfaces above `level` that can bound a room of `storey` from above, each as convex pieces
 /// of its underside (openings taken out) with its kind.
 fn surfaces(
+    snapshot: &Snapshot,
+    storey: &Object,
+    base: f64,
+    ceilings: bool,
+) -> Arc<Vec<(Bound, Vec<crate::terrain::Piece>)>> {
+    // The rooms of a storey share them.
+    let made = crate::made::Made::of(snapshot);
+    let key = (storey.id, base.to_bits(), ceilings);
+    crate::made::once(&made.surfaces, key, || {
+        Arc::new(make_surfaces(snapshot, storey, base, ceilings))
+    })
+}
+
+fn make_surfaces(
     snapshot: &Snapshot,
     storey: &Object,
     base: f64,
@@ -884,8 +903,12 @@ fn compute_shape(snapshot: &Snapshot, entry: &Entry, storey: &Object) -> Option<
                 .collect();
         }
     }
-    let mut found = surfaces(snapshot, storey, base, true);
-    found.sort_by(|a, b| lowest(&a.1).total_cmp(&lowest(&b.1)));
+    let above = surfaces(snapshot, storey, base, true);
+    let mut found: Vec<_> = above
+        .iter()
+        .map(|(bound, pieces)| (*bound, pieces))
+        .collect();
+    found.sort_by(|a, b| lowest(a.1).total_cmp(&lowest(b.1)));
     let mut top: Vec<Piece> = Vec::new();
     let mut bounds = Vec::new();
     let mut clips = 0_usize;
@@ -895,7 +918,7 @@ fn compute_shape(snapshot: &Snapshot, entry: &Entry, storey: &Object) -> Option<
             break;
         }
         let mut used = false;
-        for piece in &pieces {
+        for piece in pieces {
             clips += remaining.len();
             if clips > MAX_CLIPS {
                 return None;
@@ -980,17 +1003,24 @@ static SHAPES: Shapes = std::sync::Mutex::new(Vec::new());
 /// changed. A room renamed elsewhere, or a ceiling of another storey edited, finds it again.
 #[must_use]
 pub fn shape(snapshot: &Snapshot, entry: &Entry) -> Option<Arc<Shape>> {
-    let (storey, deps) = shape_deps(snapshot, entry)?;
-    let stored = crate::cleanup::cached(&SHAPES, entry.id, 0, deps, || {
-        compute_shape(snapshot, entry, &storey).map(Arc::new)
-    });
-    stored.as_ref().clone()
+    let made = crate::made::Made::of(snapshot);
+    crate::made::once(&made.shapes, entry.id, || {
+        let (storey, deps) = shape_deps(snapshot, entry)?;
+        let stored = crate::cleanup::cached(&SHAPES, entry.id, 0, deps, || {
+            compute_shape(snapshot, entry, &storey).map(Arc::new)
+        });
+        stored.as_ref().clone()
+    })
 }
 
 /// [`shape`] when it is derived already for `snapshot` (`Some` of the shape, or of `None` for a
 /// room without one); `None` while it is not.
 #[must_use]
 pub fn shape_ready(snapshot: &Snapshot, entry: &Entry) -> Option<Option<Arc<Shape>>> {
+    let made = crate::made::Made::of(snapshot);
+    if let Some(shape) = crate::made::known(&made.shapes, &entry.id) {
+        return Some(shape);
+    }
     let (_, deps) = shape_deps(snapshot, entry)?;
     crate::cleanup::lookup(&SHAPES, entry.id, 0, &deps).map(|s| s.as_ref().clone())
 }
@@ -1035,6 +1065,7 @@ fn shape_deps(snapshot: &Snapshot, entry: &Entry) -> Option<(Arc<Object>, crate:
         deps.extend(spatial::objects(snapshot, key));
     }
     for key in [
+        types::SEPARATION,
         types::LEVEL,
         types::STOREY,
         types::SHAFT,

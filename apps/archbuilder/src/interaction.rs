@@ -14,6 +14,7 @@
 //! language.
 
 mod attach;
+mod band;
 mod habits;
 mod sketch;
 mod types;
@@ -33,12 +34,12 @@ use arc_app::shell::{
 };
 use arc_base::math::{Point3, Vector3};
 use arc_base::{Error, ObjectId, Result};
-use arc_command::prompt::Accept;
+use arc_command::prompt::{Accept, Prompt};
 use arc_command::{Invocation, Invoker, Registry, Roots, Session};
 use arc_ui::egui::PointerButton;
 use arc_ui::{
-    DynamicEvent, Intent, LineAction, LineStatus, OptionControl, PointerEvent, PointerKind,
-    ProductOverlay, PromptControls, WorkPlane,
+    DynamicEvent, Intent, LineAction, LineStatus, Localize, OptionControl, PointerEvent,
+    PointerKind, ProductOverlay, PromptControls, WorkPlane,
 };
 use archbuilder_commands::floor::{FLOOR_ADD_HOLE, FLOOR_CREATE};
 use archbuilder_commands::floor_slope::FLOOR_SET_SLOPE;
@@ -75,13 +76,57 @@ fn mixed(state: u64) -> u64 {
 }
 
 /// The commands whose button starts their prompts once, on the stair tool's machinery.
-const PROMPTED: [&str; 6] = [
+const PROMPTED: [&str; 15] = [
+    archbuilder_commands::annotation::REPLACE_TEXT,
+    archbuilder_commands::run::DUCT_CREATE,
+    archbuilder_commands::run::PIPE_CREATE,
+    archbuilder_commands::run::TRAY_CREATE,
+    archbuilder_commands::run::CONDUIT_CREATE,
+    archbuilder_commands::run::SYSTEM_CREATE,
+    archbuilder_commands::run::SYSTEM_ASSIGN,
     archbuilder_commands::family_project::COMPONENT_PLACE,
     FLOOR_SET_SLOPE,
     ROOF_EXTRUSION_CREATE,
+    archbuilder_commands::roof_parts::DORMER_CREATE,
+    archbuilder_commands::stair::STAIR_CREATE_SKETCH,
     SET_CREATE,
     SET_SELECT,
     archbuilder_commands::coordinates::COORDINATES_QUERY,
+];
+
+/// The commands whose button starts a tool that asks again after each element it made.
+const REPEATED: [&str; 18] = [
+    archbuilder_commands::framing::TRUSS_CREATE,
+    archbuilder_commands::foundation::FOOTING_CREATE,
+    archbuilder_commands::foundation::FOOTING_STRIP,
+    archbuilder_commands::foundation::PILE_CREATE,
+    archbuilder_commands::foundation::PILE_CAP_CREATE,
+    archbuilder_commands::structural::COLUMN_CREATE,
+    archbuilder_commands::structural::BEAM_CREATE,
+    archbuilder_commands::structural::BRACE_CREATE,
+    STAIR_CREATE,
+    archbuilder_commands::circulation::RAILING_CREATE,
+    archbuilder_commands::circulation::RAMP_CREATE,
+    archbuilder_commands::elevator::ELEVATOR_CREATE,
+    archbuilder_commands::spaces::SEPARATION_CREATE,
+    archbuilder_commands::mass::MASS_CREATE,
+    archbuilder_commands::spaces::AREA_CREATE,
+    archbuilder_commands::site::TERRAIN_CREATE,
+    archbuilder_commands::site::PAD_CREATE,
+    archbuilder_commands::site::PROPERTY_LINE_CREATE,
+];
+
+/// The detail commands, whose points are clicked in the plan.
+const DETAILS: [&str; 9] = [
+    archbuilder_commands::detail::LEGENDS[0].0,
+    archbuilder_commands::detail::LEGENDS[1].0,
+    archbuilder_commands::detail::LEGENDS[2].0,
+    archbuilder_commands::revision::REVISION_CLOUD,
+    archbuilder_commands::detail::DETAIL_LINE,
+    archbuilder_commands::detail::DETAIL_REGION,
+    archbuilder_commands::detail::DETAIL_MASK,
+    archbuilder_commands::detail::DETAIL_INSULATION,
+    archbuilder_commands::detail::DETAIL_BREAK,
 ];
 
 /// The commands whose button starts the datum tool: its points are clicked in the plan.
@@ -90,6 +135,74 @@ const DATUM_COMMANDS: [&str; 3] = [
     archbuilder_commands::datum::REFERENCE_PLANE_CREATE,
     archbuilder_commands::model_view::VIEW_CREATE_SECTION,
 ];
+
+const OPENINGS_SAID: Message = Message {
+    message_id: "ab-openings-said",
+};
+const LOADS_SAID: Message = Message {
+    message_id: "ab-loads-said",
+};
+const SYSTEMS_SIZED: Message = Message {
+    message_id: "ab-systems-sized",
+};
+const FRAME_SOLVED: Message = Message {
+    message_id: "ab-frame-solved",
+};
+
+/// The rows of the report of a solved frame that are listed.
+const FRAME_ROWS: usize = 20;
+
+/// One line per element of a solved frame, the largest values of its pieces, the most bent first.
+fn frame_table(value: &serde_json::Value) -> Vec<String> {
+    let mut rows: std::collections::BTreeMap<(&str, &str), [f64; 4]> =
+        std::collections::BTreeMap::new();
+    let members = value.get("members").and_then(serde_json::Value::as_array);
+    for m in members.into_iter().flatten() {
+        let text = |key| m.get(key).and_then(serde_json::Value::as_str);
+        let row = rows
+            .entry((
+                text("name").unwrap_or_default(),
+                text("element").unwrap_or_default(),
+            ))
+            .or_default();
+        for (slot, key) in row
+            .iter_mut()
+            .zip(["moment", "shear", "axial", "deflection"])
+        {
+            let n = m
+                .get(key)
+                .and_then(serde_json::Value::as_f64)
+                .unwrap_or(0.0);
+            if n.abs() >= slot.abs() {
+                *slot = n;
+            }
+        }
+    }
+    let mut rows: Vec<_> = rows.into_iter().collect();
+    rows.sort_by(|a, b| b.1[0].total_cmp(&a.1[0]));
+    let more = rows.len().saturating_sub(FRAME_ROWS);
+    let mut out: Vec<String> = rows
+        .into_iter()
+        .take(FRAME_ROWS)
+        .map(|((name, _), [moment, shear, axial, sag])| {
+            format!(
+                "{name}: M {:.1} kNm, V {:.1} kN, N {:.1} kN, f {:.1} mm",
+                moment / 1000.0,
+                shear / 1000.0,
+                axial / 1000.0,
+                sag * 1000.0
+            )
+        })
+        .collect();
+    if more > 0 {
+        out.push(format!("+{more}"));
+    }
+    out
+}
+
+const SYSTEMS_CHECKED: Message = Message {
+    message_id: "ab-systems-checked",
+};
 
 /// The report of `archbuilder.model.statistics` as one line: the elements by kind, then the
 /// types, views and selection sets.
@@ -374,6 +487,23 @@ pub fn work_plane(app: &Application, tab: TabId, selection: &[ObjectId]) -> Opti
     crate::chrome::publish(
         tab,
         selection.len(),
+        selection.iter().any(|id| {
+            use archbuilder_model::types;
+            spatial::type_of(&snapshot, *id).is_some_and(|k| {
+                ![
+                    types::PROJECT,
+                    types::SITE,
+                    types::BUILDING,
+                    types::STOREY,
+                    types::LEVEL,
+                    types::PLAN_VIEW,
+                    types::MODEL_VIEW,
+                    types::SHEET,
+                    types::SCHEDULE,
+                ]
+                .contains(&k.as_str())
+            })
+        }),
         found
             .and_then(|(id, _)| spatial::get(&snapshot, id))
             .and_then(|o| archbuilder_model::types::text(&o.values, 0).map(str::to_owned)),
@@ -397,9 +527,26 @@ pub fn work_plane(app: &Application, tab: TabId, selection: &[ObjectId]) -> Opti
             normal: Vector3::new(p.normal[0], p.normal[1], p.normal[2]),
         });
     }
+    // Seen from the side the level is a line: points land on the plane of the view.
+    if let Some(plane) = side_plane(tab, &snapshot) {
+        return Some(plane);
+    }
     Some(WorkPlane {
         origin: Point3::new(0.0, 0.0, elevation),
         normal: Vector3::z(),
+    })
+}
+
+/// The upright plane through the line of the section or elevation shown in `tab`.
+fn side_plane(tab: TabId, snapshot: &arc_doc::Snapshot) -> Option<WorkPlane> {
+    let view = crate::plan_state::model_in(tab, snapshot)?;
+    let object = spatial::get(snapshot, view)?;
+    let settings = archbuilder_model::model_view::ModelView::from_values(&object.values)
+        .filter(archbuilder_model::model_view::ModelView::is_drawing)?;
+    let ((a, b), width) = (settings.line?, settings.width());
+    (width > 0.0).then(|| WorkPlane {
+        origin: Point3::new(a[0], a[1], 0.0),
+        normal: Vector3::new((b[1] - a[1]) / width, (a[0] - b[0]) / width, 0.0),
     })
 }
 
@@ -590,6 +737,10 @@ pub struct WallInteraction {
     annotate: crate::annotation_tool::AnnotationTool,
     /// What the annotation tool would take at the pointer, and its rubber band.
     annotate_hover: Vec<ProductOverlay>,
+    /// The press in a drawing that may become a rubber band.
+    band: Option<band::Drag>,
+    /// The point under the pointer in a section or elevation, on the plane of its line.
+    side_point: Option<Point3>,
     /// An annotation being dragged: it, where the drag started and where the pointer is.
     annotate_drag: Option<(ObjectId, [f64; 2], [f64; 2])>,
     /// The stair tool: stairs from a start and a direction.
@@ -705,6 +856,8 @@ impl WallInteraction {
             rooms: RoomTool::new(),
             annotate: crate::annotation_tool::AnnotationTool::new(),
             annotate_hover: Vec::new(),
+            band: None,
+            side_point: None,
             annotate_drag: None,
             stairs: StairTool::new(),
             datums: crate::datum_tool::DatumTool::new(),
@@ -890,7 +1043,7 @@ impl WallInteraction {
             seed: mixed(self.seed),
         };
         step(&mut self.tool, &env, &mut |invocation| {
-            cx.invoke(invocation)
+            invoke_in_folder(cx, registry, invocation)
         })
     }
 
@@ -920,7 +1073,7 @@ impl WallInteraction {
             seed: mixed(self.seed),
         };
         step(&mut self.inserts, &env, &mut |invocation| {
-            cx.invoke(invocation)
+            invoke_in_folder(cx, registry, invocation)
         })
     }
 
@@ -950,7 +1103,7 @@ impl WallInteraction {
             seed: mixed(self.seed),
         };
         step(&mut self.floors, &env, &mut |invocation| {
-            cx.invoke(invocation)
+            invoke_in_folder(cx, registry, invocation)
         })
     }
 
@@ -980,7 +1133,7 @@ impl WallInteraction {
             seed: mixed(self.seed),
         };
         step(&mut self.rooms, &env, &mut |invocation| {
-            cx.invoke(invocation)
+            invoke_in_folder(cx, registry, invocation)
         })
     }
 
@@ -1014,7 +1167,7 @@ impl WallInteraction {
         let mut chosen: Option<Vec<arc_base::ObjectId>> = None;
         let mut read: Option<serde_json::Value> = None;
         let result = step(&mut self.stairs, &env, &mut |invocation| {
-            let outcome = cx.invoke(invocation)?;
+            let outcome = invoke_in_folder(cx, registry, invocation)?;
             if outcome.command == SET_SELECT {
                 chosen.clone_from(&outcome.selection);
             }
@@ -1062,7 +1215,7 @@ impl WallInteraction {
             seed: mixed(self.seed),
         };
         step(&mut self.datums, &env, &mut |invocation| {
-            cx.invoke(invocation)
+            invoke_in_folder(cx, registry, invocation)
         })
     }
 
@@ -1092,7 +1245,7 @@ impl WallInteraction {
             seed: mixed(self.seed),
         };
         step(&mut self.modify, &env, &mut |invocation| {
-            cx.invoke(invocation)
+            invoke_in_folder(cx, registry, invocation)
         })
     }
 
@@ -1309,8 +1462,29 @@ impl WallInteraction {
         self.push_notice(text);
     }
 
+    /// How a click or a band changes the selection: Shift adds, Ctrl toggles, else it replaces.
+    /// While a command gathers its objects each pick adds, as its prompt says.
+    fn pick_mode(&self, event: &PointerEvent) -> &'static str {
+        if event.modifiers.command || event.modifiers.ctrl {
+            "toggle"
+        } else if event.modifiers.shift || self.modify.gathering() {
+            "add"
+        } else {
+            "replace"
+        }
+    }
+
     fn push_notice(&mut self, text: String) {
         push_bounded(&mut self.notices, &mut self.notices_first, text);
+    }
+
+    /// The interaction with `lines` first in its history.
+    #[must_use]
+    pub fn with_notices(mut self, lines: Vec<String>) -> Self {
+        for line in lines {
+            self.push_notice(line);
+        }
+        self
     }
 
     /// The next invocation's seed.
@@ -1320,20 +1494,225 @@ impl WallInteraction {
     }
 
     /// `text` as the active prompt reads it: a decimal comma becomes a point where the language
-    /// writes one and the prompt takes no point (a point's coordinates are comma-separated).
+    /// writes one ([`comma_entry`]).
     fn typed(&mut self, cx: &InteractionContext<'_>, text: &str) -> String {
         if let Some(id) = self.keyword_named(cx, text) {
             return id;
         }
-        let takes_point = self
-            .current_line()
-            .active()
-            .and_then(|s| s.prompt())
-            .is_some_and(|p| p.accepts.iter().any(|a| matches!(a, Accept::Point { .. })));
-        if cx.decimal_separator() == ',' && !takes_point {
-            text.replace(',', ".")
+        if cx.decimal_separator() != ',' {
+            return text.to_owned();
+        }
+        let prompt = self.current_line().active().and_then(|s| s.prompt());
+        if prompt.is_some_and(takes_point) {
+            comma_entry(text)
         } else {
-            text.to_owned()
+            text.replace(',', ".")
+        }
+    }
+
+    /// `prompt` with how a point is typed after it, in a language with a decimal comma, where a
+    /// comma does not part the coordinates.
+    fn with_point_format(&self, mut prompt: Prompt) -> Prompt {
+        let Some((language, localizer)) = &self.messages else {
+            return prompt;
+        };
+        if archbuilder_model::units::decimal_separator(language) != ','
+            || !takes_point(&prompt) && self.annotate.mode().is_none()
+            || self.annotate.awaiting_text()
+        {
+            return prompt;
+        }
+        let args: Vec<(&str, arc_base::error::Value)> = prompt
+            .message
+            .args
+            .iter()
+            .map(|(k, v)| (k.as_str(), v.clone().into()))
+            .collect();
+        let text = localizer.format(&prompt.message.id, &args).text;
+        let hint = localizer.format(POINT_FORMAT.message_id, &[]).text;
+        prompt.message.id = format!("{text} {hint}");
+        prompt.message.args.clear();
+        prompt
+    }
+}
+
+/// The file command a typed line names, with its file (`path=<file>` or the file alone).
+fn file_line(text: &str) -> Option<Intent> {
+    let text = text.trim();
+    let (word, rest) = text.split_once(char::is_whitespace).unwrap_or((text, ""));
+    let command = FILE_COMMANDS.into_iter().find(|c| *c == word)?;
+    let mut intent = Intent::new(command);
+    let rest = rest.trim();
+    let path = rest.strip_prefix("path=").unwrap_or(rest).trim_matches('"');
+    if !path.is_empty() {
+        intent.params.insert("path".into(), path.into());
+    }
+    Some(intent)
+}
+
+/// The commands of the application that must work whatever prompt is pending.
+const FILE_COMMANDS: [&str; 4] = [
+    arc_app::commands::FILE_NEW,
+    arc_app::commands::FILE_OPEN,
+    arc_app::commands::FILE_SAVE,
+    arc_app::commands::FILE_SAVE_AS,
+];
+
+/// Whether `command` has a file dialog ([`crate::path_dialogs`]).
+fn takes_file(command: &str) -> bool {
+    crate::path_dialogs().iter().any(|(c, _)| *c == command)
+}
+
+/// Invokes what a prompt completed. A command with a file `path` (answered at "Enter path.", or
+/// typed with the line) works in the folder of that file ([`WallInteraction::file_session`]); any
+/// other runs in the session of the shell.
+fn invoke_in_folder(
+    cx: &InteractionContext<'_>,
+    registry: &Registry,
+    mut invocation: Invocation,
+) -> Result<arc_command::Outcome> {
+    let Some(path) = invocation
+        .params
+        .get("path")
+        .and_then(serde_json::Value::as_str)
+        .map(str::to_owned)
+    else {
+        return cx.invoke(invocation);
+    };
+    let (target, session) = WallInteraction::file_session(cx, &path)?;
+    if let Some(params) = invocation.params.as_object_mut() {
+        params.insert("path".to_owned(), target.display().to_string().into());
+    }
+    invocation.selection = cx.selection().to_vec();
+    Invoker::new(registry).invoke(cx.document()?, &session, invocation)
+}
+
+/// How a point is typed where the comma is the decimal mark.
+const POINT_FORMAT: Message = Message {
+    message_id: "ab-prompt-point-format",
+};
+
+fn takes_point(prompt: &Prompt) -> bool {
+    prompt
+        .accepts
+        .iter()
+        .any(|a| matches!(a, Accept::Point { .. }))
+}
+
+/// A point or distance typed with decimal commas, as the prompts read it. A comma between two
+/// digits is the decimal mark, so one number is a distance; coordinates are parted by `;`, by a
+/// space, or by a comma that is not inside a number (`5, 3`). A text that already has a decimal
+/// point (`3.5,4.2`) is left as it is.
+fn comma_entry(text: &str) -> String {
+    let text = text.trim();
+    if text.contains('.') && !text.contains(';') {
+        return text.to_owned();
+    }
+    let chars: Vec<char> = text.chars().collect();
+    let digit = |at: Option<usize>| {
+        at.and_then(|k| chars.get(k))
+            .is_some_and(char::is_ascii_digit)
+    };
+    let marked: String = chars
+        .iter()
+        .enumerate()
+        .map(|(k, c)| match c {
+            ',' if digit(k.checked_sub(1)) && digit(Some(k + 1)) => '.',
+            ',' => ';',
+            c => *c,
+        })
+        .collect();
+    if marked.contains(';') {
+        return marked.replace(';', ",");
+    }
+    // Spaces part coordinates only when each word is a number: `3 m` is one length.
+    let words: Vec<&str> = marked.split_whitespace().collect();
+    let number = |w: &&str| {
+        w.trim_start_matches(['@', '#', '+', '-'])
+            .starts_with(|c: char| c.is_ascii_digit())
+    };
+    if words.len() > 1 && words.iter().all(number) {
+        words.join(",")
+    } else {
+        marked
+    }
+}
+
+#[cfg(test)]
+mod pick_tests {
+    use super::*;
+    use arc_ui::egui;
+
+    fn click(modifiers: egui::Modifiers) -> PointerEvent {
+        PointerEvent {
+            kind: PointerKind::Click,
+            button: Some(PointerButton::Primary),
+            modifiers,
+            pixel: [0.0, 0.0],
+            model: None,
+            pixels_per_unit: None,
+        }
+    }
+
+    /// While a command gathers its objects each pick adds; else a plain click replaces.
+    #[test]
+    fn the_picks_of_a_select_step_add_up() {
+        let document = arc_doc::Document::open(
+            arc_doc::Snapshot::empty(std::sync::Arc::new(archbuilder_commands::types().unwrap())),
+            std::sync::Arc::new(arc_doc::graph::Evaluators::new()),
+            arc_doc::DocumentConfig::default(),
+        )
+        .unwrap();
+        let registry = archbuilder_commands::registry().unwrap();
+        let session = Session::new(arc_command::Surface::Ui, [arc_command::Permission::Edit]);
+        let mut interaction = WallInteraction::new(&AtomicU64::new(1));
+        let none = egui::Modifiers::NONE;
+        assert_eq!(interaction.pick_mode(&click(none)), "replace");
+        assert_eq!(interaction.pick_mode(&click(egui::Modifiers::SHIFT)), "add");
+        let env = Env {
+            registry: &registry,
+            document: &document,
+            session: &session,
+            selection: &[],
+            seed: 1,
+        };
+        interaction
+            .modify
+            .begin(
+                &env,
+                &mut |_| Err(Error::new(arc_command::error::codes::PATH_IO)),
+                archbuilder_commands::modify::MODIFY_MOVE,
+            )
+            .unwrap();
+        assert!(interaction.modify.gathering());
+        assert_eq!(interaction.pick_mode(&click(none)), "add");
+        assert_eq!(
+            interaction.pick_mode(&click(egui::Modifiers::COMMAND)),
+            "toggle"
+        );
+    }
+}
+
+#[cfg(test)]
+mod entry_tests {
+    use super::comma_entry;
+
+    #[test]
+    fn a_decimal_comma_is_part_of_a_number_and_a_semicolon_or_space_parts_coordinates() {
+        for (typed, read) in [
+            ("3,5", "3.5"),
+            ("3,5 m", "3.5 m"),
+            ("3,5;4,2", "3.5,4.2"),
+            ("3,5 4,2", "3.5,4.2"),
+            ("5, 3", "5, 3"),
+            ("3;4", "3,4"),
+            ("3 -4,5", "3,-4.5"),
+            ("@3,5;0", "@3.5,0"),
+            ("@3,5<45", "@3.5<45"),
+            ("3.5,4.2", "3.5,4.2"),
+            ("", ""),
+        ] {
+            assert_eq!(comma_entry(typed), read, "{typed}");
         }
     }
 }
@@ -1438,7 +1817,7 @@ impl Interaction for WallInteraction {
 
     fn handles(&self, command: &str) -> bool {
         // Undo steps back inside a running command and cancels it at its first prompt.
-        command == arc_app::commands::EDIT_UNDO
+        command == arc_app::commands::EDIT_UNDO || FILE_COMMANDS.contains(&command)
     }
 
     fn key(&mut self, cx: &InteractionContext<'_>, input: &KeyInput) -> KeyReply {
@@ -1499,6 +1878,30 @@ impl Interaction for WallInteraction {
     )]
     fn line(&mut self, cx: &InteractionContext<'_>, action: LineAction) -> Result<()> {
         self.just_reported = false;
+        // The prompts of this action are shown in the language of now ([`Self::with_point_format`]).
+        let _ = self.localizer(cx.language());
+        // The application's file commands are asked of the shell directly: a prompt left on its
+        // own command line would otherwise read them as answers, and nothing could be saved.
+        let file = match &action {
+            LineAction::Submit(text) => file_line(text),
+            LineAction::Invoke(i) | LineAction::CancelThen(i) => FILE_COMMANDS
+                .contains(&i.command.as_str())
+                .then(|| i.clone()),
+            _ => None,
+        };
+        if let Some(intent) = file {
+            if ![
+                arc_app::commands::FILE_SAVE,
+                arc_app::commands::FILE_SAVE_AS,
+            ]
+            .contains(&intent.command.as_str())
+            {
+                self.stop_all();
+                crate::component_picker::close();
+            }
+            cx.ask(intent);
+            return Ok(());
+        }
         // Enter decided on an idle line can arrive after a command started in the same frame (a
         // typed shortcut and Enter typed at once): it answers that command, it does not repeat.
         let action = match action {
@@ -1528,8 +1931,10 @@ impl Interaction for WallInteraction {
         self.refresh_highlight(cx);
         self.update_view(cx, None);
         if matches!(action, LineAction::Cancel | LineAction::ClearInput) {
+            crate::component_picker::close();
             self.picker.reset();
             self.direct.cancel();
+            self.band = None;
             self.refresh_direct(cx);
         }
         // A line that is exactly a shortcut starts its command, as Enter on it does.
@@ -1594,6 +1999,11 @@ impl Interaction for WallInteraction {
                     self.stop_all();
                     return Ok(());
                 }
+                let text = if self.annotate.awaiting_text() || cx.decimal_separator() != ',' {
+                    text
+                } else {
+                    comma_entry(&text)
+                };
                 self.annotate_text(cx, &text)
             }
             LineAction::Cancel if datuming => {
@@ -1641,9 +2051,28 @@ impl Interaction for WallInteraction {
             }
             // A button of these commands starts its prompts (or, for statistics, its report).
             LineAction::Submit(text)
-                if PROMPTED.contains(&text.trim()) || text.trim() == STATISTICS =>
+                if PROMPTED.contains(&text.trim())
+                    || habits::OPENS_PROPERTIES.contains(&text.trim())
+                    || text.trim() == archbuilder_commands::structure::STOREY_DELETE
+                    || REPEATED.contains(&text.trim())
+                    || DETAILS.contains(&text.trim())
+                    || text.trim() == archbuilder_commands::curtain::CURTAIN_WALL
+                    || text.trim() == archbuilder_commands::wall::WALL_CREATE_ARC
+                    || text.trim() == STATISTICS
+                    || text.trim() == archbuilder_commands::run::SYSTEM_CHECK
+                    || text.trim() == archbuilder_commands::circuit::CIRCUIT_CREATE
+                    || text.trim() == archbuilder_commands::sizing::SYSTEM_SIZE
+                    || text.trim() == archbuilder_commands::loads::SPACE_LOADS
+                    || text.trim() == archbuilder_commands::run::RUN_OPENINGS
+                    || text.trim()
+                        == archbuilder_commands::family_project::FAMILY_LOAD_SERVICES =>
             {
                 self.stop_all();
+                self.intent(cx, &Intent::new(text.trim()))
+            }
+            // The button or bare name of a command that takes a file asks for it, as its menu
+            // entry does.
+            LineAction::Submit(text) if takes_file(text.trim()) => {
                 self.intent(cx, &Intent::new(text.trim()))
             }
             // The buttons of grids, reference planes and sections start the datum tool, so that
@@ -1854,7 +2283,8 @@ impl Interaction for WallInteraction {
             .or_else(|| self.annotate_prompt())
             .or_else(|| self.match_prompt())
             .or_else(|| self.attach_prompt())
-            .or_else(|| self.sketch_prompt());
+            .or_else(|| self.sketch_prompt())
+            .map(|p| self.with_point_format(p));
         let options = prompt
             .as_ref()
             .map_or_else(PromptControls::default, |p| PromptControls {
@@ -1893,6 +2323,8 @@ impl Interaction for WallInteraction {
                 .chain(self.stair_ghost.iter().cloned())
                 .chain(self.datum_ghost.iter().cloned())
                 .chain(self.annotate_hover.iter().cloned())
+                .chain(self.band_overlay())
+                .chain(self.section_box_edges())
                 .chain(self.pick_hover.iter().cloned())
                 .chain(self.ghost.iter().cloned())
                 .chain(self.direct_overlays.iter().cloned())
@@ -1955,7 +2387,25 @@ impl Interaction for WallInteraction {
 }
 
 impl WallInteraction {
+    #[allow(clippy::too_many_lines, reason = "one branch per tool in use")]
     fn pointer_inner(&mut self, cx: &InteractionContext<'_>, event: &PointerEvent) -> bool {
+        // The tools place on levels: a point on the plane of a section or elevation is for the
+        // selection only (a point on an active work plane stays theirs).
+        let side = cx
+            .document()
+            .ok()
+            .and_then(|d| side_plane(cx.tab(), &d.snapshot()));
+        self.side_point = event
+            .model
+            .filter(|m| side.is_some_and(|p| (m - p.origin).dot(&p.normal).abs() < 1.0e-6));
+        if let Some(taken) = self.side_annotate(cx, event) {
+            return taken;
+        }
+        let level_event = PointerEvent {
+            model: event.model.filter(|_| self.side_point.is_none()),
+            ..*event
+        };
+        let event = &level_event;
         if let Some(ppu) = event.pixels_per_unit.filter(|p| *p > 0.0) {
             self.ppu = ppu;
         }
@@ -1981,6 +2431,7 @@ impl WallInteraction {
             return self.datum_pointer(cx, event);
         }
         if self.annotate.mode().is_some() {
+            self.annotate.set_view(None);
             return self.annotate_pointer(cx, event);
         }
         if self.floors.running() {
@@ -1997,12 +2448,17 @@ impl WallInteraction {
         }
         let Some(chain) = self.tool.chain().cloned() else {
             if !self.tool.active()
-                && let Some(taken) = self.annotate_drag_pointer(cx, event)
+                && let Some(taken) = self.annotate_drag_pointer(cx, event, self.habits.plan)
             {
                 return taken;
             }
             if !self.tool.active()
                 && let Some(taken) = self.direct_pointer(cx, event)
+            {
+                return taken;
+            }
+            if !self.tool.active()
+                && let Some(taken) = self.band_pointer(cx, event)
             {
                 return taken;
             }
@@ -2045,8 +2501,11 @@ impl WallInteraction {
             PointerKind::Click if event.button == Some(PointerButton::Primary) => {
                 if let Some(at) = at {
                     self.cursor = Some(at);
-                    // A click that the command refuses is kept for the next line action.
-                    let _ = self.with_tool(cx, |tool, env, run| tool.click(env, run, at));
+                    let ran = self.with_tool(cx, |tool, env, run| tool.click(env, run, at));
+                    if let Some(error) = ran.err().or_else(|| self.tool.take_error()) {
+                        self.notice_error(cx, &error);
+                        self.wake = WAKE_FRAMES;
+                    }
                 }
                 true
             }
@@ -2410,11 +2869,7 @@ impl WallInteraction {
                     && let Some(id) = crate::direct::body_at(&input)
                 {
                     // The press was the engine's, so the viewport did not see it: select here.
-                    let mode = if event.modifiers.command {
-                        "toggle"
-                    } else {
-                        "replace"
-                    };
+                    let mode = self.pick_mode(event);
                     let mut intent = Intent::new(archbuilder_commands::structure::OBJECT_SELECT);
                     intent.params = serde_json::json!({
                         "objects": [id.to_string()], "mode": mode, "gesture": "click"
@@ -2441,6 +2896,36 @@ impl WallInteraction {
             .is_some_and(|r| r.get(text.trim()).is_some())
     }
 
+    /// Asks for the file of a command that takes one: the shell shows the command's dialog and
+    /// sends the command back with the path. Behind it the path is asked at the command line, so a
+    /// cancelled or missing dialog leaves a way on.
+    fn ask_for_file(&mut self, cx: &InteractionContext<'_>, intent: &Intent) -> Result<()> {
+        // A template replaces the structure of an empty project only: say so before a file is
+        // asked for.
+        if intent.command == archbuilder_io::standards::NEW_FROM_TEMPLATE {
+            let snapshot = cx.document()?.snapshot();
+            let elements: usize = archbuilder_model::types::ELEMENTS
+                .iter()
+                .map(|k| spatial::objects(&snapshot, k).len())
+                .sum();
+            if elements > 0 {
+                let code = archbuilder_commands::error::codes::TEMPLATE_TARGET_HAS_ELEMENTS;
+                return Err(
+                    Error::new(code).with_arg("count", i64::try_from(elements).unwrap_or(i64::MAX))
+                );
+            }
+        }
+        self.stop_all();
+        // A command with preset values would lose them at the prompt: the dialog's hint says how
+        // to type those.
+        if intent.params.is_empty() {
+            let command = intent.command.clone();
+            self.with_tool(cx, |tool, env, run| tool.text(env, run, &command))?;
+        }
+        cx.ask(intent.clone());
+        Ok(())
+    }
+
     /// A command a menu, a key or a toolbar button started. The wall command without parameters
     /// starts the tool; any other command of the product runs with the selection and its
     /// parameters. Shell commands never arrive here.
@@ -2449,6 +2934,13 @@ impl WallInteraction {
         reason = "one block for each tool a command starts"
     )]
     fn intent(&mut self, cx: &InteractionContext<'_>, intent: &Intent) -> Result<()> {
+        if takes_file(&intent.command) {
+            if !intent.params.contains_key("path") {
+                return self.ask_for_file(cx, intent);
+            }
+            // The file came from the dialog: the prompt for it ends.
+            self.stop_all();
+        }
         if let Some(result) = self.ui_intent(cx, intent) {
             return result;
         }
@@ -2565,10 +3057,22 @@ impl WallInteraction {
             self.stop_all();
             return self.with_datums(cx, |tool, env, run| tool.begin(env, run, made));
         }
+        // A choice of the component list: its type is preset, the point is asked.
+        if command == archbuilder_commands::family_project::COMPONENT_PLACE
+            && intent.params.len() == 1
+            && let Some(pick) = intent
+                .params
+                .get("type")
+                .and_then(serde_json::Value::as_str)
+        {
+            return self.place_chosen(cx, pick);
+        }
         // A component of a family hosted by walls goes into a wall: the insert tool asks for it.
         if command == archbuilder_commands::family_project::COMPONENT_PLACE
             && intent.params.is_empty()
         {
+            // The list of types opens beside the prompt, which still takes a typed name.
+            crate::component_picker::open();
             let snapshot = cx.document()?.snapshot();
             let picked = crate::tool_type::current_param(
                 &snapshot,
@@ -2589,14 +3093,18 @@ impl WallInteraction {
         {
             return self.start_prompted(cx, command);
         }
-        if let Some(command) = [
-            STAIR_CREATE,
-            archbuilder_commands::circulation::RAILING_CREATE,
-            archbuilder_commands::circulation::RAMP_CREATE,
-        ]
-        .into_iter()
-        .find(|c| *c == command)
-        .filter(|_| intent.params.is_empty())
+        if let Some(command) = REPEATED
+            .into_iter()
+            .find(|c| *c == command)
+            .filter(|_| intent.params.is_empty())
+        {
+            self.stop_all();
+            return self.with_stairs(cx, |tool, env, run| tool.begin(env, run, command));
+        }
+        if let Some(command) = DETAILS
+            .into_iter()
+            .find(|c| *c == command)
+            .filter(|_| intent.params.is_empty())
         {
             self.stop_all();
             return self.with_stairs(cx, |tool, env, run| tool.begin(env, run, command));
@@ -2651,7 +3159,11 @@ impl WallInteraction {
             serde_json::Value::Object(intent.params.clone()),
         );
         invocation.seed = self.next_seed();
-        let outcome = cx.invoke(invocation)?;
+        let outcome = match &self.registry {
+            // A chosen file is read and written in its own folder.
+            Some(registry) => invoke_in_folder(cx, registry, invocation)?,
+            None => cx.invoke(invocation)?,
+        };
         self.after_command(cx);
         self.say_outcome(cx, command, &outcome.value);
         Ok(())
@@ -2675,13 +3187,73 @@ impl WallInteraction {
                 .ok_or_else(|| Error::new(archbuilder_commands::error::codes::NO_FLOOR_SELECTED))?;
             preset.insert("floor".into(), serde_json::Value::from(floor.to_string()));
         }
-        if command == ROOF_EXTRUSION_CREATE
+        if command == archbuilder_commands::roof_parts::DORMER_CREATE {
+            let roof = cx
+                .selection()
+                .iter()
+                .copied()
+                .find(|id| {
+                    spatial::type_of(&snapshot, *id).as_deref()
+                        == Some(archbuilder_model::types::ROOF)
+                })
+                .ok_or_else(|| Error::new(archbuilder_commands::error::codes::NO_ROOF_SELECTED))?;
+            preset.insert("roof".into(), serde_json::Value::from(roof.to_string()));
+        }
+        if (command == ROOF_EXTRUSION_CREATE
+            || command == archbuilder_commands::stair::STAIR_CREATE_SKETCH
+            || command == archbuilder_commands::run::DUCT_CREATE
+            || command == archbuilder_commands::run::PIPE_CREATE
+            || command == archbuilder_commands::run::TRAY_CREATE
+            || command == archbuilder_commands::run::CONDUIT_CREATE)
             && let Some((storey, _)) = self.working_storey(&snapshot, cx.selection())
         {
             preset.insert("storey".into(), serde_json::Value::from(storey.to_string()));
         }
         self.with_stairs(cx, |tool, env, run| {
             tool.begin_once(env, run, command, preset)
+        })
+    }
+
+    /// Starts placing the family type the component list sent: a library family is loaded
+    /// first, a family hosted by walls goes to the insert tool.
+    fn place_chosen(&mut self, cx: &InteractionContext<'_>, pick: &str) -> Result<()> {
+        use archbuilder_commands::family_project::{
+            COMPONENT_PLACE, FAMILY_LOAD_LIBRARY, hosted_by_walls,
+        };
+        self.stop_all();
+        let family = if let Some(key) = pick.strip_prefix(crate::component_picker::LIBRARY) {
+            let Some(registry) = self.registry.as_ref() else {
+                return Ok(());
+            };
+            if cx.read_only() {
+                return Ok(());
+            }
+            self.seed = self.seed.wrapping_add(0x9E37_79B9_7F4A_7C15);
+            let loaded = invoke_in_folder(
+                cx,
+                registry,
+                Invocation {
+                    seed: mixed(self.seed),
+                    ..Invocation::new(FAMILY_LOAD_LIBRARY, serde_json::json!({"families": [key]}))
+                },
+            )?;
+            let id = loaded.value["families"][0]["types"][0]["id"].as_str();
+            id.map(str::to_owned)
+                .ok_or_else(|| Error::new(archbuilder_commands::error::codes::KIND_MISMATCH))?
+        } else {
+            pick.to_owned()
+        };
+        if let Ok(id) = family.parse() {
+            crate::tool_type::choose(archbuilder_model::element_type::TypeKind::Family, id);
+        }
+        let snapshot = cx.document()?.snapshot();
+        if hosted_by_walls(&snapshot, &family) {
+            return self.with_inserts(cx, |tool, env, run| tool.begin_family(env, run, family));
+        }
+        let mut preset = serde_json::Map::new();
+        preset.insert("type".into(), family.into());
+        self.with_stairs(cx, |tool, env, run| {
+            tool.begin_once(env, run, COMPONENT_PLACE, preset)
         })
     }
 
@@ -2805,6 +3377,7 @@ impl WallInteraction {
     }
 
     /// The notices a command's result asks for: slivers, frozen floor edges, removed inserts.
+    #[allow(clippy::too_many_lines, reason = "one notice per kind of outcome")]
     fn say_outcome(
         &mut self,
         cx: &InteractionContext<'_>,
@@ -2815,6 +3388,94 @@ impl WallInteraction {
             && let Some(text) = self.coordinates_text(cx, value)
         {
             self.push_notice(text);
+        }
+        if command == archbuilder_commands::analytical::ANALYTICAL_SOLVE
+            && let Some(l) = self.localizer(cx.language())
+        {
+            let sway = value.get("max_displacement");
+            let sway = sway.and_then(serde_json::Value::as_f64).unwrap_or(0.0);
+            let sway = format!("{:.1}", sway * 1000.0);
+            let arguments = [("displacement", arc_base::error::Value::Text(sway))];
+            if let Some(text) = l.message(FRAME_SOLVED.message_id, &arguments) {
+                let mut lines = vec![text];
+                lines.extend(frame_table(value));
+                self.push_notice(lines.join("\n"));
+            }
+        }
+        if command == archbuilder_commands::run::SYSTEM_CHECK
+            && let Some(l) = self.localizer(cx.language())
+        {
+            let number = |key: &str| {
+                let n = value.get(key).and_then(serde_json::Value::as_i64);
+                arc_base::error::Value::Int(n.unwrap_or(0))
+            };
+            let arguments = [
+                ("open", number("open_ends")),
+                ("unassigned", number("unassigned")),
+                ("conflicts", number("class_conflicts")),
+                ("elbows", number("elbows")),
+                ("tees", number("tees")),
+                ("transitions", number("transitions")),
+            ];
+            if let Some(text) = l.message(SYSTEMS_CHECKED.message_id, &arguments) {
+                self.push_notice(text);
+            }
+        }
+        if command == archbuilder_commands::sizing::SYSTEM_SIZE
+            && let Some(l) = self.localizer(cx.language())
+        {
+            let number = |n: Option<u64>| {
+                arc_base::error::Value::Int(i64::try_from(n.unwrap_or(0)).unwrap_or(0))
+            };
+            let runs = value.get("runs").and_then(serde_json::Value::as_array);
+            let arguments = [
+                ("runs", number(runs.map(|r| r.len() as u64))),
+                (
+                    "changed",
+                    number(value.get("changed").and_then(serde_json::Value::as_u64)),
+                ),
+            ];
+            if let Some(text) = l.message(SYSTEMS_SIZED.message_id, &arguments) {
+                self.push_notice(text);
+            }
+        }
+        if command == archbuilder_commands::loads::SPACE_LOADS
+            && let Some(l) = self.localizer(cx.language())
+        {
+            let number = |key: &str| {
+                #[allow(clippy::cast_possible_truncation, reason = "whole watts of a building")]
+                let n = value
+                    .get(key)
+                    .and_then(serde_json::Value::as_f64)
+                    .unwrap_or(0.0)
+                    .round() as i64;
+                arc_base::error::Value::Int(n)
+            };
+            let rooms = value.get("rooms").and_then(serde_json::Value::as_array);
+            let count = i64::try_from(rooms.map_or(0, Vec::len)).unwrap_or(0);
+            let arguments = [
+                ("rooms", arc_base::error::Value::Int(count)),
+                ("heating", number("heating")),
+                ("cooling", number("cooling")),
+            ];
+            if let Some(text) = l.message(LOADS_SAID.message_id, &arguments) {
+                self.push_notice(text);
+            }
+        }
+        if command == archbuilder_commands::run::RUN_OPENINGS
+            && let Some(l) = self.localizer(cx.language())
+        {
+            let count = |key: &str| {
+                let n = value.get(key).and_then(serde_json::Value::as_array);
+                arc_base::error::Value::Int(i64::try_from(n.map_or(0, Vec::len)).unwrap_or(0))
+            };
+            let arguments = [
+                ("openings", count("openings")),
+                ("blocked", count("blocked")),
+            ];
+            if let Some(text) = l.message(OPENINGS_SAID.message_id, &arguments) {
+                self.push_notice(text);
+            }
         }
         self.say_project_outcome(cx, command, value);
         if command == STATISTICS
@@ -3133,6 +3794,10 @@ impl WallInteraction {
     /// A click with no tool running: an insert whose opening the view ray enters first is selected,
     /// in plan (where the wall's top hides it) and in 3D alike, ahead of its own wall.
     fn pick_insert(&mut self, cx: &InteractionContext<'_>, event: &PointerEvent) -> bool {
+        if event.kind == PointerKind::Press && event.button == Some(PointerButton::Secondary) {
+            self.select_for_menu(cx, event);
+            return false;
+        }
         if event.kind != PointerKind::Click || event.button != Some(PointerButton::Primary) {
             return false;
         }
@@ -3150,11 +3815,7 @@ impl WallInteraction {
         else {
             return false;
         };
-        let mode = if event.modifiers.ctrl {
-            "toggle"
-        } else {
-            "replace"
-        };
+        let mode = self.pick_mode(event);
         // The shell owns the selection: it carries out the command and shows the result.
         let mut intent = Intent::new(archbuilder_commands::structure::OBJECT_SELECT);
         intent.params =
@@ -3164,6 +3825,31 @@ impl WallInteraction {
                 .unwrap_or_default();
         cx.ask(intent);
         true
+    }
+
+    /// A secondary press in a 3D view on an element that is not selected selects it, so the menu
+    /// that opens is the menu of what is under the pointer.
+    fn select_for_menu(&self, cx: &InteractionContext<'_>, event: &PointerEvent) {
+        let (Some(model), Ok(document)) = (event.model, cx.document()) else {
+            return;
+        };
+        let Some((origin, direction)) = view_ray(cx, model) else {
+            return;
+        };
+        let snapshot = document.snapshot();
+        let hidden: std::collections::BTreeSet<ObjectId> =
+            self.habits.lists.hidden.iter().copied().collect();
+        let only = self.habits.lists.isolated.as_ref();
+        let shown: Vec<ObjectId> = crate::visibility::KINDS
+            .into_iter()
+            .flat_map(|key| spatial::objects(&snapshot, key))
+            .map(|o| o.id)
+            .filter(|id| !hidden.contains(id) && only.is_none_or(|l| l.contains(id)))
+            .collect();
+        let hit = archbuilder_io::mesh::first_hit(&snapshot, &shown, origin, direction);
+        if let Some((id, _)) = hit.filter(|(id, _)| !cx.selection().contains(id)) {
+            cx.ask(habits::select_intent(&[id], "replace"));
+        }
     }
 
     /// The outlines that mark the selected doors and windows, which the wall's body hides in plan.
@@ -3292,10 +3978,10 @@ impl WallInteraction {
             PointerKind::Click if event.button == Some(PointerButton::Primary) => {
                 self.hover = found.clone();
                 if let Some(h) = found {
-                    let _ = self.with_inserts(cx, |tool, env, run| {
+                    let ran = self.with_inserts(cx, |tool, env, run| {
                         tool.click(env, run, h.wall, h.distance, h.interior)
                     });
-                    if let Some(error) = self.inserts.take_error() {
+                    if let Some(error) = ran.err().or_else(|| self.inserts.take_error()) {
                         self.notice_error(cx, &error);
                     }
                 }
@@ -3355,7 +4041,7 @@ impl WallInteraction {
             face(h.opening[3], h.opening[2]),
             ProductOverlay::Label {
                 at: at(mid, h.top),
-                text: format!("{near:.2} m"),
+                text: self.label_units.0.length_text(near, self.label_units.1),
             },
         ]
     }
@@ -3617,6 +4303,11 @@ fn annotation_mode(command: &str) -> Option<crate::annotation_tool::Mode> {
         a::WALL_DIMENSION => Some(Mode::WallDimension),
         a::TEXT => Some(Mode::Text),
         a::TAG => Some(Mode::Tag),
+        a::SPOT => Some(Mode::SpotElevation),
+        a::ANGLE_DIMENSION => Some(Mode::AngleDimension),
+        a::RADIUS_DIMENSION => Some(Mode::RadiusDimension),
+        a::DIAMETER_DIMENSION => Some(Mode::DiameterDimension),
+        a::ARC_DIMENSION => Some(Mode::ArcLengthDimension),
         _ => None,
     }
 }
@@ -3648,7 +4339,7 @@ impl WallInteraction {
             seed: mixed(self.seed),
         };
         f(&mut self.annotate, &env, &mut |invocation| {
-            cx.invoke(invocation)
+            invoke_in_folder(cx, registry, invocation)
         })
         .map(Some)
     }
@@ -3688,10 +4379,7 @@ impl WallInteraction {
             ),
             Mode::Tag => pick(
                 "ab-prompt-annotation-tag",
-                &[
-                    archbuilder_model::types::DOOR,
-                    archbuilder_model::types::WINDOW,
-                ],
+                archbuilder_model::annotation::TAGGABLE,
             ),
             Mode::Text if self.annotate.awaiting_text() => Prompt::new(
                 "text-1",
@@ -3702,6 +4390,24 @@ impl WallInteraction {
                 },
             ),
             Mode::Text => point("point-0", "ab-prompt-annotation-text-point"),
+            Mode::SpotElevation => point("point-0", crate::chrome::spot_prompt()),
+            Mode::AngleDimension
+            | Mode::RadiusDimension
+            | Mode::DiameterDimension
+            | Mode::ArcLengthDimension => {
+                let picked = self.annotate.anchors().len();
+                if mode.walls().is_some_and(|n| picked >= n) {
+                    point("point-2", "ab-prompt-annotation-dimension-line")
+                } else {
+                    let [first, second, arc] = crate::chrome::wall_prompts();
+                    let id = match (mode, picked) {
+                        (Mode::AngleDimension, 0) => first,
+                        (Mode::AngleDimension, _) => second,
+                        _ => arc,
+                    };
+                    pick(id, &[archbuilder_model::types::WALL])
+                }
+            }
         })
     }
 
@@ -3714,6 +4420,37 @@ impl WallInteraction {
             self.notice_error(cx, &error);
         }
         Ok(())
+    }
+
+    /// The pointer on the plane of a section or elevation, for its annotations: the running tool,
+    /// else a drag of one of them (a click selects it). `None` when the event is not for them.
+    fn side_annotate(&mut self, cx: &InteractionContext<'_>, event: &PointerEvent) -> Option<bool> {
+        let at = self.side_point?;
+        let snapshot = cx.document().ok()?.snapshot();
+        let view = crate::plan_state::model_in(cx.tab(), &snapshot)?;
+        let p = crate::annotation_view::Side::of(&snapshot, view)?.drawn(at);
+        // The event with its point in the coordinates of the drawing.
+        let drawn = PointerEvent {
+            model: Some(Point3::new(p[0], p[1], 0.0)),
+            ..*event
+        };
+        if let Some(ppu) = event.pixels_per_unit.filter(|p| *p > 0.0) {
+            self.ppu = ppu;
+        }
+        if self.annotate.mode().is_some() {
+            self.annotate.set_view(Some(view));
+            return Some(self.annotate_pointer(cx, &drawn));
+        }
+        let still = (event.kind == PointerKind::Release)
+            .then_some(self.annotate_drag)
+            .flatten()
+            .filter(|(_, from, _)| *from == p)
+            .map(|(id, ..)| id);
+        let taken = self.annotate_drag_pointer(cx, &drawn, Some(view))?;
+        if let Some(id) = still {
+            cx.ask(band::select(&[id], "replace", "click"));
+        }
+        Some(taken)
     }
 
     /// The pointer while the annotation tool runs: it highlights what a click would take, a click
@@ -3734,7 +4471,12 @@ impl WallInteraction {
                     .plan
                     .and_then(|v| crate::annotation_view::height_of(&snapshot, v))
                     .unwrap_or(0.0);
-                let at3 = |p: [f64; 2]| Point3::new(p[0], p[1], z);
+                let side = self
+                    .annotate
+                    .side_view(&snapshot)
+                    .and_then(|v| crate::annotation_view::Side::of(&snapshot, v));
+                let at3 =
+                    |p: [f64; 2]| side.map_or_else(|| Point3::new(p[0], p[1], z), |s| s.model(p));
                 let mut out = Vec::new();
                 if let Some(hit) = self.annotate.hover(&snapshot, at, aperture, ppu) {
                     if hit.outline.len() >= 2 {
@@ -3758,7 +4500,12 @@ impl WallInteraction {
                         dashed: true,
                     }),
                     [a, b] => {
-                        let r = crate::annotation_tool::rubber(a.at, b.at, at);
+                        let placed = if side.is_some() {
+                            crate::annotation_tool::side_placement(a.at, b.at, at)
+                        } else {
+                            crate::annotation_tool::placement(a.at, b.at, at)
+                        };
+                        let r = crate::annotation_tool::rubber_of(a.at, b.at, placed);
                         for e in r.extensions {
                             out.push(ProductOverlay::Path {
                                 points: e.iter().map(|p| at3(*p)).collect(),
@@ -3799,8 +4546,9 @@ impl WallInteraction {
         &mut self,
         cx: &InteractionContext<'_>,
         event: &PointerEvent,
+        view: Option<ObjectId>,
     ) -> Option<bool> {
-        let (view, model, Ok(document)) = (self.habits.plan?, event.model?, cx.document()) else {
+        let (view, model, Ok(document)) = (view?, event.model?, cx.document()) else {
             return None;
         };
         let at = [model.x, model.y];
@@ -3885,8 +4633,8 @@ impl WallInteraction {
             }
             PointerKind::Click if event.button == Some(PointerButton::Primary) => {
                 if let Some(at) = at {
-                    let _ = self.with_rooms(cx, |tool, env, run| tool.click(env, run, at));
-                    if let Some(error) = self.rooms.take_error() {
+                    let ran = self.with_rooms(cx, |tool, env, run| tool.click(env, run, at));
+                    if let Some(error) = ran.err().or_else(|| self.rooms.take_error()) {
                         self.notice_error(cx, &error);
                     }
                 }
@@ -3958,8 +4706,8 @@ impl WallInteraction {
             }
             PointerKind::Click if event.button == Some(PointerButton::Primary) => {
                 if let Some(at) = at {
-                    let _ = self.with_stairs(cx, |tool, env, run| tool.click(env, run, at));
-                    if let Some(error) = self.stairs.take_error() {
+                    let ran = self.with_stairs(cx, |tool, env, run| tool.click(env, run, at));
+                    if let Some(error) = ran.err().or_else(|| self.stairs.take_error()) {
                         self.notice_error(cx, &error);
                     }
                     self.stair_ghost.clear();
@@ -4018,8 +4766,8 @@ impl WallInteraction {
             }
             PointerKind::Click if event.button == Some(PointerButton::Primary) => {
                 if let Some(at) = at {
-                    let _ = self.with_datums(cx, |tool, env, run| tool.click(env, run, at));
-                    if let Some(error) = self.datums.take_error() {
+                    let ran = self.with_datums(cx, |tool, env, run| tool.click(env, run, at));
+                    if let Some(error) = ran.err().or_else(|| self.datums.take_error()) {
                         self.notice_error(cx, &error);
                     }
                     self.datum_ghost.clear();
@@ -4144,13 +4892,7 @@ impl WallInteraction {
                     .commit(&snapshot, event.pixel, &target, std::time::Instant::now());
                 // The outline shows what a click would pick; after one it waits for the next move.
                 self.pick_hover.clear();
-                let mode = if event.modifiers.shift {
-                    "add"
-                } else if event.modifiers.command {
-                    "toggle"
-                } else {
-                    "replace"
-                };
+                let mode = self.pick_mode(event);
                 let mut intent = Intent::new(archbuilder_commands::structure::OBJECT_SELECT);
                 intent.params = serde_json::json!({
                     "objects": [target.id.to_string()], "mode": mode, "gesture": "click"
@@ -4161,9 +4903,10 @@ impl WallInteraction {
                 cx.ask(intent);
                 true
             }
-            // A secondary click on an object that is not selected selects it, so the menu that
-            // opens is the menu of what is under the pointer.
-            PointerKind::Click if event.button == Some(PointerButton::Secondary) => {
+            // A secondary press on an object that is not selected selects it, so the menu that
+            // opens is the menu of what is under the pointer (the viewport reports no click of
+            // this button).
+            PointerKind::Press if event.button == Some(PointerButton::Secondary) => {
                 if let Some(t) = target.filter(|t| !cx.selection().contains(&t.id)) {
                     cx.ask(habits::select_intent(&[t.id], "replace"));
                 }
@@ -4227,8 +4970,8 @@ impl WallInteraction {
             }
             PointerKind::Click if event.button == Some(PointerButton::Primary) => {
                 if let Some(at) = at {
-                    let _ = self.with_floors(cx, |tool, env, run| tool.click(env, run, at));
-                    if let Some(error) = self.floors.take_error() {
+                    let ran = self.with_floors(cx, |tool, env, run| tool.click(env, run, at));
+                    if let Some(error) = ran.err().or_else(|| self.floors.take_error()) {
                         self.notice_error(cx, &error);
                     }
                 }
@@ -4503,5 +5246,25 @@ mod tests {
         assert_eq!(line("archbuilder.file.export_ifc path="), Some(None));
         assert_eq!(line("archbuilder.file.export_ifcx"), None);
         assert_eq!(line("wall"), None);
+    }
+}
+
+#[cfg(test)]
+mod frame_report {
+    #[test]
+    fn pieces_of_one_element_share_a_row_and_the_most_bent_comes_first() {
+        let piece = |name: &str, moment: f64| {
+            serde_json::json!({"element": name, "name": name, "moment": moment,
+                "shear": 0.0, "axial": -2000.0, "deflection": 0.001})
+        };
+        let value = serde_json::json!({"members":
+            [piece("A", 1000.0), piece("B", 5000.0), piece("A", 3000.0)]});
+        assert_eq!(
+            super::frame_table(&value),
+            [
+                "B: M 5.0 kNm, V 0.0 kN, N -2.0 kN, f 1.0 mm",
+                "A: M 3.0 kNm, V 0.0 kN, N -2.0 kN, f 1.0 mm",
+            ]
+        );
     }
 }

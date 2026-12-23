@@ -4,6 +4,8 @@
 #![allow(clippy::unwrap_used, clippy::panic, reason = "test code")]
 
 mod common;
+#[path = "common/pdf_text.rs"]
+mod pdf_text;
 
 use arc_command::{Invocation, Invoker, Permission, Session, Surface};
 use archbuilder_io::publish::{PublishOptions, publish_pdf};
@@ -11,6 +13,7 @@ use archbuilder_model::sheet;
 use archbuilder_model::spatial;
 use archbuilder_model::types::{PLAN_VIEW, PUBLICATION};
 use common::Env;
+use pdf_text::text_of;
 use serde_json::{Value as Json, json};
 
 const MM_PER_POINT: f64 = 25.4 / 72.0;
@@ -36,7 +39,7 @@ fn plan_set() -> (Env, arc_base::ObjectId) {
 /// middle of an A1 sheet (the drawing and its title line; the border and the title block lie
 /// outside it).
 fn drawing_extent(pdf: &[u8]) -> (f64, f64) {
-    let text = String::from_utf8_lossy(pdf);
+    let text = text_of(pdf);
     let (mut x, mut y) = ((f64::MAX, f64::MIN), (f64::MAX, f64::MIN));
     for line in text.lines() {
         let parts: Vec<&str> = line.split_whitespace().collect();
@@ -97,7 +100,7 @@ fn the_file_embeds_its_fonts_and_maps_the_turkish_letters() {
         std::fs::write(std::path::Path::new(&dir).join("plan-set.pdf"), &out.bytes).unwrap();
     }
     assert!(out.bytes.starts_with(b"%PDF-1.7"));
-    let text = String::from_utf8_lossy(&out.bytes);
+    let text = text_of(&out.bytes);
     for needle in ["/FontFile2", "/Type0", "/ToUnicode"] {
         assert!(text.contains(needle), "{needle}");
     }
@@ -115,7 +118,7 @@ fn every_sheet_is_a_page_with_a_bookmark_and_the_bytes_depend_on_the_document_on
     );
     let out = publish(&env, "en");
     assert_eq!(out.sheets, ["A-101", "A-102"]);
-    let text = String::from_utf8_lossy(&out.bytes);
+    let text = text_of(&out.bytes);
     assert_eq!(
         text.matches("/Type /Page ").count()
             + text.matches("/Type /Page\n").count()
@@ -213,7 +216,7 @@ fn the_command_writes_the_file_and_records_the_revision_it_froze() {
 
 /// The number of path segments the page content draws.
 fn segments(pdf: &[u8]) -> usize {
-    String::from_utf8_lossy(pdf)
+    text_of(pdf)
         .lines()
         .filter(|l| l.ends_with(" l") || l.ends_with(" m"))
         .count()
@@ -371,9 +374,9 @@ fn a_long_door_schedule_prints_every_row_and_splits_with_the_header_repeated() {
     let schedule = archbuilder_model::schedule::all(&snapshot).remove(0);
     let table = archbuilder_model::schedule::table(&snapshot, &schedule).unwrap();
     assert_eq!(table.rows.len(), 30);
-    let single = grid(&table, 1000.0, '.', "en", "Total");
+    let single = grid(&table, 1000.0, '.', "en", "Total", &Default::default());
     assert_eq!(single.blocks.len(), 1);
-    let split = grid(&table, 80.0, '.', "en", "Total");
+    let split = grid(&table, 80.0, '.', "en", "Total", &Default::default());
     let per = rows_per_block(80.0);
     assert!(split.blocks.len() >= 2 && split.blocks.iter().all(|b| b.len() <= per));
     // Every row and the total are in the blocks, in order, and the total ends the last one.
@@ -382,7 +385,10 @@ fn a_long_door_schedule_prints_every_row_and_splits_with_the_header_repeated() {
     assert_eq!(all[30][0], "Total (30)");
     assert_eq!(all[0], &single.blocks[0][0]);
     assert_eq!(split.header[0], "Mark");
-    assert_eq!(grid(&table, 80.0, ',', "tr", "Toplam").header[0], "İşaret");
+    assert_eq!(
+        grid(&table, 80.0, ',', "tr", "Toplam", &Default::default()).header[0],
+        "İşaret"
+    );
 
     // On the sheet each block is a frame of its own with the one header row (a rule under it).
     let before = boxes(&env).len();
@@ -557,4 +563,203 @@ fn the_rooms_of_a_placed_plan_are_labeled_on_its_sheet() {
     assert_eq!(labels.len(), 2, "{:?}", preview.texts);
     assert!(labels.iter().all(|t| t.text.ends_with("\n27.84 m²")));
     assert!(labels.iter().all(|t| (t.height_mm - 2.5).abs() < 1e-9));
+}
+
+#[test]
+fn a_long_sheet_number_and_name_shrink_and_wrap_in_the_title_block_whole() {
+    let (env, _) = plan_set();
+    let sheet = spatial::objects(&env.document.snapshot(), archbuilder_model::types::SHEET)[0].id;
+    let number = "A-101-NORTH-WING-REVISED-2";
+    let name = "Ground floor plan of the north wing with the entrance hall and the two courtyards";
+    env.run(
+        "archbuilder.sheet.set",
+        json!({"sheet": sheet.to_string(), "number": number, "name": name}),
+    );
+    let drawn = archbuilder_io::publish::preview(&env.document.snapshot(), sheet, "en").unwrap();
+    let find = |whole: &str| {
+        drawn
+            .texts
+            .iter()
+            .find(|t| t.text.replace('\n', " ") == whole)
+            .unwrap_or_else(|| panic!("{whole} is cut: {:?}", drawn.texts))
+    };
+    // At its usual 6 mm the number is wider than its cell.
+    assert!(find(number).height_mm < 5.0);
+    assert!(find(name).height_mm < 5.0);
+}
+
+#[test]
+fn a_sheet_lists_the_revisions_it_has_clouds_of_and_an_issued_one_is_locked() {
+    let (env, view) = plan_set();
+    let sheet = spatial::objects(&env.document.snapshot(), archbuilder_model::types::SHEET)[0].id;
+    for (number, description) in [("1", "Door moved"), ("2", "Unmarked change")] {
+        env.run(
+            "archbuilder.revision.create",
+            json!({"number": number, "description": description}),
+        );
+    }
+    let listed = || {
+        let drawn =
+            archbuilder_io::publish::preview(&env.document.snapshot(), sheet, "en").unwrap();
+        drawn
+            .texts
+            .iter()
+            .filter(|t| t.text == "Door moved" || t.text == "Unmarked change")
+            .map(|t| t.text.clone())
+            .collect::<Vec<_>>()
+    };
+    assert!(listed().is_empty());
+    let first = archbuilder_model::revision::all(&env.document.snapshot())[0].id;
+    env.run(
+        "archbuilder.revision.cloud",
+        json!({"view": view.to_string(), "revision": first.to_string(),
+               "points": [[0.0, -1.0], [2.0, -1.0], [2.0, 1.0]]}),
+    );
+    assert_eq!(listed(), ["Door moved"]);
+    env.run(
+        "archbuilder.revision.issue",
+        json!({"revision": first.to_string()}),
+    );
+    let refused = Invoker::new(&env.registry).invoke(
+        &env.document,
+        &env.session,
+        Invocation::new(
+            "archbuilder.revision.set",
+            json!({"revision": first.to_string(), "description": "Other"}),
+        ),
+    );
+    assert!(refused.is_err());
+}
+
+#[test]
+fn many_sheets_are_made_at_once_and_a_set_publishes_its_own() {
+    let (env, _) = plan_set();
+    env.run(
+        "archbuilder.sheet.create_many",
+        json!({"sheets": [{"number": "A-102", "name": "Kesitler"}, {"number": "A-103"}]}),
+    );
+    env.run(
+        "archbuilder.sheet_set.save",
+        json!({"name": "Ruhsat", "sheets": ["A-103", "A-101"]}),
+    );
+    let snapshot = env.document.snapshot();
+    let (_, members) = sheet::set_of(&snapshot, "ruhsat").unwrap();
+    assert_eq!(members.len(), 2);
+    let snapshot = env.document.snapshot();
+    let options = PublishOptions {
+        sheets: Some(sheet::set_of(&snapshot, "Ruhsat").unwrap().1),
+        ..PublishOptions::default()
+    };
+    let published = publish_pdf(&snapshot, &options).unwrap();
+    assert_eq!(published.sheets, ["A-103", "A-101"]);
+}
+
+#[test]
+fn a_viewport_aligns_with_the_same_plan_on_another_sheet() {
+    let (env, view) = plan_set();
+    let part = env.run(
+        "archbuilder.view.create_dependent",
+        json!({"view": view.to_string()}),
+    )["view"]
+        .clone();
+    let sheet_two =
+        env.run("archbuilder.sheet.create", json!({"number": "A-102"}))["sheet"].clone();
+    let moved = env.run(
+        "archbuilder.sheet.place_view",
+        json!({"sheet": sheet_two, "view": part, "x": 100.0, "y": 100.0}),
+    )["viewport"]
+        .clone();
+    let viewports = |id: &Json| {
+        let snapshot = env.document.snapshot();
+        let object = spatial::get(&snapshot, id.as_str().unwrap().parse().unwrap()).unwrap();
+        let value = sheet::Viewport::from_values(&object.values).unwrap();
+        (value.x, value.y)
+    };
+    let first = sheet::sheets(&env.document.snapshot())[0].id;
+    let fixed = sheet::viewports(&env.document.snapshot(), first)[0]
+        .object
+        .id;
+    let fixed = json!(fixed.to_string());
+    env.run(
+        "archbuilder.sheet.align_view",
+        json!({"viewport": moved, "with": fixed}),
+    );
+    // The same view drawn the same way lands on the same place of the paper.
+    let (a, b) = (viewports(&moved), viewports(&fixed));
+    assert!(
+        (a.0 - b.0).abs() < 1.0e-6 && (a.1 - b.1).abs() < 1.0e-6,
+        "{a:?} {b:?}"
+    );
+}
+
+#[test]
+fn a_schedule_is_written_as_a_workbook() {
+    let (env, _) = plan_set();
+    let wall =
+        env.wall(json!({"start": [0.0, 5.0], "end": [6.0, 5.0], "thickness": 0.2, "height": 3.0}));
+    env.run(
+        "archbuilder.door.place",
+        json!({"wall": wall.to_string(), "distance": 1.5}),
+    );
+    env.run(
+        "archbuilder.schedule.create",
+        json!({"name": "Doors", "category": "doors"}),
+    );
+    let folder = std::env::temp_dir().join(format!("ab-xlsx-{}", std::process::id()));
+    std::fs::create_dir_all(&folder).unwrap();
+    let path = folder.join("doors.xlsx");
+    let mut session = arc_command::Session::new(
+        arc_command::Surface::Ui,
+        [
+            arc_command::Permission::Read,
+            arc_command::Permission::FileWrite,
+        ],
+    );
+    session.roots = arc_command::roots::Roots::new([&folder], [&folder]).unwrap();
+    let mut registry = archbuilder_commands::registry().unwrap();
+    archbuilder_io::register(&mut registry).unwrap();
+    let out = arc_command::Invoker::new(&registry)
+        .invoke(
+            &env.document,
+            &session,
+            arc_command::Invocation::new(
+                "archbuilder.schedule.export_xlsx",
+                json!({"schedule": "Doors", "path": path}),
+            ),
+        )
+        .unwrap();
+    assert_eq!(out.value["rows"], 1);
+    let bytes = std::fs::read(&path).unwrap();
+    let options = arc_io_common::ReadOptions::default();
+    let mut archive = arc_io_common::zip::ZipArchive::open(&bytes, &options).unwrap();
+    let at = archive
+        .entries()
+        .iter()
+        .position(|e| e.name == "xl/worksheets/sheet1.xml")
+        .unwrap();
+    let sheet = String::from_utf8(archive.read_entry(at).unwrap()).unwrap();
+    assert!(
+        sheet.contains(">Width (m)<") && sheet.contains("<v>0.9</v>"),
+        "{sheet}"
+    );
+    std::fs::remove_dir_all(&folder).unwrap();
+}
+
+#[test]
+fn a_sheet_is_written_as_svg() {
+    let (env, _) = plan_set();
+    let snapshot = env.document.snapshot();
+    let bytes = archbuilder_io::publish::publish_svg(
+        &snapshot,
+        sheet_id(&env).parse().unwrap(),
+        "en",
+        arc_base::Limits::default(),
+    )
+    .unwrap();
+    let svg = String::from_utf8(bytes).unwrap();
+    assert!(
+        svg.contains("<svg") && svg.contains("<path"),
+        "{}",
+        &svg[..200]
+    );
 }

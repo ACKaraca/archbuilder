@@ -36,8 +36,8 @@ pub struct ViewDrawing {
     pub scale: f64,
     /// The primitives in draw order, in the view's coordinates in meters.
     pub primitives: Vec<Primitive>,
-    /// The texts of a section's or elevation's datums (level heads, grid labels); empty for a
-    /// plan view, whose annotations are read from [`crate::annotation`].
+    /// The texts of the view's datums (grid labels, a section's or elevation's level heads);
+    /// annotations are read from [`crate::annotation`].
     pub texts: Vec<DatumText>,
 }
 
@@ -47,6 +47,13 @@ impl ViewDrawing {
     pub fn bounds(&self) -> Option<([f64; 2], [f64; 2])> {
         let mut boxed = Aabb2::EMPTY;
         for p in &self.primitives {
+            // A translucent tint (a shadow, a room colour) takes no room on a sheet.
+            let tint = matches!(p.shape, Shape::Fill(_) | Shape::Region(_))
+                && (p.color.as_ref().is_some_and(|c| c.value.rgba.a < 1.0)
+                    || p.transparency.as_ref().is_some_and(|t| t.value > 0.0));
+            if tint {
+                continue;
+            }
             match &p.shape {
                 Shape::Point(q) => boxed = boxed.union(&Aabb2::from_points([q])),
                 Shape::Stroke { curve, .. } => {
@@ -138,17 +145,26 @@ pub fn view_drawing(
             for result in built.results() {
                 collect(&mut primitives, result, built.scale);
             }
+            crate::tidy::lines(snapshot, &mut primitives, built.scale);
+            let grids = section_datums::plan_grids(snapshot, view, &settings, built.level);
+            primitives.extend(grids.primitives);
             Some(ViewDrawing {
                 source_revision: built.source_revision,
                 scale: built.scale,
                 primitives,
-                texts: Vec::new(),
+                texts: grids
+                    .texts
+                    .into_iter()
+                    .chain(plan::service_labels(snapshot, view).iter().cloned())
+                    .collect(),
             })
         }
         Some(MODEL_VIEW) => {
-            let settings = ModelView::from_values(&view.values).filter(ModelView::is_drawing)?;
+            let settings =
+                crate::model_view::effective(snapshot, view).filter(ModelView::is_drawing)?;
             let result = plan::build_vertical(snapshot, view, &filter, cancel)?;
             collect(&mut primitives, &result, settings.scale);
+            crate::tidy::lines(snapshot, &mut primitives, settings.scale);
             let mut drawing = ViewDrawing {
                 source_revision: snapshot.revision(),
                 scale: settings.scale,
@@ -184,7 +200,7 @@ pub fn view_scale(snapshot: &arc_doc::Snapshot, view: ObjectId) -> Option<f64> {
     let scale = match crate::spatial::type_of(snapshot, view).as_deref() {
         Some(PLAN_VIEW) => crate::view::settings_of(snapshot, &object)?.scale,
         Some(MODEL_VIEW) => {
-            ModelView::from_values(&object.values)
+            crate::model_view::effective(snapshot, &object)
                 .filter(ModelView::is_drawing)?
                 .scale
         }

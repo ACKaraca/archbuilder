@@ -27,7 +27,7 @@ ab-tool-undo = Geri Al
 ab-tool-undo-hint = Son değişikliği geri al
 ab-tool-redo = Yinele
 ab-tool-redo-hint = Geri alınan değişikliği yinele
-ab-tool-zoom-extents = Tümünü Göster
+ab-tool-zoom-extents = Tümüne yakınlaş
 ab-tool-plan = Plan
 ab-tool-plan-hint = Etkin katın plan görünümünü aç
 ab-tool-view-3d = 3B
@@ -50,7 +50,7 @@ ab-tool-style-shaded = Gölgeli
 ab-tool-style-shaded-with-edges = Kenarlı gölgeli
 ab-tool-style-consistent-colors = Tutarlı renkler
 
-ab-prop-empty = Özelliklerini görmek için Proje gezgininden bir öğe seçin.
+ab-prop-empty = Özelliklerini görmek için Proje tarayıcısından bir öğe seçin.
 ab-prop-not-editable = Taban kotları ve kot referansları ileride kullanılmak üzere saklanır, şimdilik bir şey değiştirmez; bu yüzden düzenlenemez.
 ab-kind-project = Proje
 ab-kind-site = Arsa
@@ -152,6 +152,9 @@ ab-export-mesh-filter-glb = glTF 2.0 ikili (*.glb)
 ab-group-mesh = Ağ
 ab-tool-export-mesh = Ağ ver
 ab-tool-export-mesh-hint = Öğeleri (varsa seçimi, gizlenenler hariç) OBJ, STL veya glTF olarak yazar; dosyanın uzantısı biçimi belirler
+ab-group-publish = Yayımla
+ab-tool-publish-pdf = PDF yayımla
+ab-tool-publish-pdf-hint = Projenin bütün paftalarını gerçek ölçekte tek bir PDF olarak yaz; bir paftanın kendi menüsü yalnızca o paftayı yayımlar
 ab-notice-mesh-exported = { $count } öğe ağ olarak { $name } dosyasına yazıldı.
 ab-notice-published = { $name } yayımlandı.
 ab-notice-file-command-done = { $command } komutu { $name } için çalıştırıldı.
@@ -176,11 +179,11 @@ ab-notice-modify-unjoined = { $names } taşınan duvara yeniden bağlanamadı ve
 ab-notice-modify-meets = "{ $name }" artık "{ $other }" duvarının içine açılıyor.
 ab-notice-picked-point = Nokta: { $x }, { $y }
 
-ab-tool-room = Oda
-ab-tool-room-hint = Duvarlarla kapanan bölgelerin içine tıklayarak oda yerleştir
-ab-tool-room-all = Tüm odalar
-ab-tool-room-all-hint = Katta odası olmayan kapalı her bölgeye oda yerleştir
-ab-kind-room = Oda
+ab-tool-room = Mahal
+ab-tool-room-hint = Duvarlarla kapanan bölgelerin içine tıklayarak mahal yerleştir
+ab-tool-room-all = Tüm mahaller
+ab-tool-room-all-hint = Katta mahalli olmayan kapalı her bölgeye mahal yerleştir
+ab-kind-room = Mahal
 ab-prop-department = Bölüm
 ab-prop-floor-finish = Zemin kaplaması
 ab-prop-wall-finish = Duvar kaplaması
@@ -200,7 +203,7 @@ ab-room-state-redundant = Fazla
 ab-room-upper-default = Üst kat seviyesi (yoksa 3 m)
 ab-room-tag-unenclosed = (kapalı değil)
 ab-room-tag-redundant = (fazla)
-ab-room-tags-hidden = { $count } oda etiketi gösterilmiyor — yakınlaştırın
+ab-room-tags-hidden = { $count } mahal etiketi gösterilmiyor — yakınlaştırın
 
 ab-dim-edit-prompt = Ölçüyü ayarla
 ab-dim-edit-label = Uzunluk
@@ -212,7 +215,7 @@ ab-menu-repeat = Son komutu tekrarla
 ab-menu-paste = Yapıştır
 ab-menu-select-all = Tümünü seç
 ab-menu-zoom-extents = Tümüne yakınlaş
-ab-menu-unhide-all = Tümünü göster
+ab-menu-unhide-all = Gizlenenleri göster
 ab-menu-delete = Sil
 ab-menu-move = Taşı
 ab-menu-copy = Kopyala
@@ -228,7 +231,7 @@ ab-menu-keep-walls = Yalnız duvarları tut
 ab-menu-keep-doors = Yalnız kapıları tut
 ab-menu-keep-windows = Yalnız pencereleri tut
 ab-menu-keep-floors = Yalnız döşemeleri tut
-ab-menu-keep-rooms = Yalnız odaları tut
+ab-menu-keep-rooms = Yalnız mahalleri tut
 ab-menu-properties = Özellikler
 ab-banner-hidden = Gizli: { $count }
 ab-banner-isolated = Yalıtılmış: { $count }
@@ -245,7 +248,7 @@ ab-notice-shortcuts-exported = Kısayollar { $path } dosyasına yazıldı.
 ab-notice-shortcuts-imported = { $count } kısayol alındı.
 ab-notice-selected-id = { $count } nesne tanıtıcıyla seçildi.
 ab-notice-snap = Yakalama { $state }.
-ab-rename-room = Oda adı
+ab-rename-room = Mahal adı
 ab-menu-import = İçe aktar
 ab-shortcuts-export-title = Kısayolları dışa aktar
 ab-shortcuts-import-title = Kısayolları içe aktar
@@ -253,7 +256,7 @@ ab-shortcuts-filter = Kısayol dosyaları (*.json)
 ab-state-on = açık
 ab-state-off = kapalı
 ab-menu-cut = Kes
-ab-notice-paste-on-top = Uyarı: yapıştırılan nesneler özgünlerinin üzerinde duruyor, kapı, pencere ve odaları onlarla çakışıyor.
+ab-notice-paste-on-top = Uyarı: yapıştırılan nesneler özgünlerinin üzerinde duruyor, kapı, pencere ve mahalleri onlarla çakışıyor.
 ab-kind-stair = Merdiven
 ab-prop-stair-shape = Biçim
 ab-prop-stair-turn = Dönüş yönü
@@ -278,7 +281,7 @@ ab-tool-stair = Merdiven
 ab-tool-stair-hint = Bu kattan üstteki seviyeye merdiven oluştur (ST)
 ab-menu-keep-stairs = Yalnızca merdivenleri tut
 ab-menu-new-stair = Yeni merdiven
-ab-notice-room-slivers = { $least } m² altındaki { $count } bölge oda almadı: duvarlar arasında kalan dar şeritler.
+ab-notice-room-slivers = { $least } m² altındaki { $count } bölge mahal almadı: duvarlar arasında kalan dar şeritler.
 ab-stair-down = AŞAĞI
 
 ab-tool-type-hint = Tip: çalışan aracın sonraki yerleştireceği tip ya da seçili duvar, döşeme, kapı veya pencerelerin tipi
@@ -326,7 +329,7 @@ ab-types-in-use = { $count ->
 ab-types-exterior = Dış
 ab-types-interior = İç
 ab-types-load-bearing = Taşıyıcı
-ab-types-room-bounding = Odaları sınırlar
+ab-types-room-bounding = Mahalleri sınırlar
 ab-types-wrap-ends = Serbest uçlarda sar
 ab-types-wrap-inserts = Kapı ve pencerelerde sar
 ab-types-wrap-none = Yok
@@ -428,7 +431,7 @@ ab-warnings-none = Gösterilecek bir şey yok.
 ab-warnings-hint = Bir satıra çift tıklayarak elemanlarını seçin ve onlara yakınlaştırın.
 ab-warnings-kind-all = Tüm türler
 ab-warnings-kind-stair = Merdivenler
-ab-warnings-kind-room = Odalar
+ab-warnings-kind-room = Mahaller
 ab-warnings-kind-wall = Duvarlar
 ab-warnings-kind-floor = Döşemeler
 ab-warnings-kind-insert = Kapılar ve pencereler
@@ -521,7 +524,7 @@ ab-menu-keep-openings = Yalnız duvar boşluklarını tut
 ab-menu-keep-shafts = Yalnız şaftları tut
 ab-menu-keep-cuts = Yalnız düşey boşlukları tut
 ab-tool-ceiling = Tavan
-ab-tool-ceiling-hint = Seçili katta bir odanın içine tıklayarak ya da sınırını çizerek tavan oluştur (CL)
+ab-tool-ceiling-hint = Seçili katta bir mahallin içine tıklayarak ya da sınırını çizerek tavan oluştur (CL)
 ab-tool-opening = Boşluk
 ab-tool-opening-hint = Bir duvarda dikdörtgen ya da kemerli boşluk aç (OP)
 ab-tool-shaft = Şaft
@@ -556,7 +559,7 @@ ab-prop-view-show-ceilings = Tavanları göster
 ab-prop-view-show-doors = Kapıları göster
 ab-prop-view-show-windows = Pencereleri göster
 ab-prop-view-show-stairs = Merdivenleri göster
-ab-prop-view-show-rooms = Odaları göster
+ab-prop-view-show-rooms = Mahalleri göster
 ab-prop-view-show-openings = Boşlukları ve şaftları göster
 ab-prop-view-show-railings = Korkulukları göster
 ab-prop-view-show-ramps = Rampaları göster
@@ -612,7 +615,7 @@ ab-group-build = Yapı
 ab-group-floors-roofs = Döşeme ve çatı
 ab-group-openings = Boşluklar
 ab-group-circulation = Dolaşım
-ab-group-rooms = Odalar
+ab-group-rooms = Mahaller
 ab-group-type = Tip
 ab-group-transform = Dönüştür
 ab-group-edit = Düzenle
@@ -642,7 +645,7 @@ ab-prop-edge-floor = Döşeme
 ab-prop-edge-length = Uzunluk
 ab-prop-edge-volume = Hacim
 ab-kind-roof-extrusion = Ekstrüzyonla çatı
-ab-prop-extrusion-type = Tür
+ab-prop-extrusion-type = Tip
 ab-prop-extrusion-area = Yüzey alanı
 ab-prop-extrusion-volume = Hacim
 
@@ -779,6 +782,8 @@ ab-kind-dormer = Çatı penceresi
 ab-kind-roof-edge = Çatı kenarı
 ab-tool-dormer = Çatı penceresi
 ab-tool-dormer-hint = Bir çatıya beşik ya da tek eğimli çatı penceresi yerleştir
+ab-tool-dormer-opening = Çıkma boşluğu
+ab-tool-dormer-opening-hint = Seçili çatı penceresi duvarlarının çatıyla buluştuğu yerde çatıyı aç
 ab-tool-roof-edge = Çatı kenarı
 ab-tool-roof-edge-hint = Bir çatının eğimli kenarları boyunca saçak silmesi ya da oluk süpür
 ab-tool-elevator = Asansör
@@ -817,7 +822,7 @@ ab-prop-author = Yazar
 ab-prop-organization = Kuruluş
 ab-prop-description = Açıklama
 ab-prop-long-name = Uzun ad
-ab-prop-occupancy-type = Kullanım türü
+ab-prop-occupancy-type = Kullanım tipi
 ab-prop-year-of-construction = Yapım yılı
 ab-prop-construction-method = Yapım yöntemi
 ab-group-project = Proje
@@ -847,28 +852,28 @@ ab-tool-project-parameters = Proje parametreleri
 ab-tool-project-parameters-hint = Seçili elemanların kategorilerine bir proje parametresi ekle; değerleri özelliklerde görünür
 ab-prop-parameters = Parametreler
 ab-prop-parameter-value = { $name } (değer)
-ab-types-kind-family = Aile türleri
+ab-types-kind-family = Aile tipleri
 ab-types-family-values = Değerler
 ab-family-load-title = Aile yükle
 ab-family-load-filter = Aile paketleri ve belgeler
 ab-tool-component = Bileşen
-ab-tool-component-hint = Bir aile türünün örneğini kata yerleştirir.
+ab-tool-component-hint = Bir aile tipinin örneğini kata yerleştirir.
 ab-tool-load-family = Aile yükle
-ab-tool-load-family-hint = Aileleri ve türlerini bir paketten ya da başka bir belgeden projeye kopyalar.
+ab-tool-load-family-hint = Aileleri ve tiplerini bir paketten ya da başka bir belgeden projeye kopyalar.
 ab-group-components = Bileşenler
 ab-group-families = Aileler
 ab-kind-component = Bileşen
 ab-kind-group-instance = Grup örneği
 ab-kind-foreign-element = İçe aktarılmış öğe
 ab-prop-ifc-class = IFC sınıfı
-ab-prop-predefined-type = Önceden tanımlı tür
-ab-prop-object-type = Nesne türü
+ab-prop-predefined-type = Önceden tanımlı tip
+ab-prop-object-type = Nesne tipi
 ab-prop-tag = Etiket
 ab-prop-source-schema = Kaynak şema
 ab-prop-foreign-extent = Plan ölçüsü
 ab-group-groups = Gruplar
 ab-tool-group-create = Grup oluştur
-ab-tool-group-create-hint = Seçilen duvarlardan, bileşenlerden ve odalardan bir grup tanımı oluşturur.
+ab-tool-group-create-hint = Seçilen duvarlardan, bileşenlerden ve mahallerden bir grup tanımı oluşturur.
 ab-tool-group-place = Grup yerleştir
 ab-tool-group-place-hint = Bir grubu katlara yerleştirir; seviyelerini binanın katlarına eşler.
 ab-tool-group-edit = Grubu düzenle
@@ -898,6 +903,7 @@ ab-family-category-furniture = Mobilya
 ab-family-category-casework = Dolap işi
 ab-family-category-generic = Genel model
 ab-warnings-kind-annotation = Ek açıklamalar
+ab-warnings-kind-sheet = Paftalar
 ab-tab-annotate = Açıklama
 ab-group-dimension = Ölçü
 ab-group-text = Metin ve etiketler
@@ -911,6 +917,9 @@ ab-tool-tag = Etiket
 ab-tool-tag-hint = Bir kapıyı ya da pencereyi işareti ve tipiyle etiketle: üzerine tıklayın
 ab-tool-tag-all = Tümünü Etiketle
 ab-tool-tag-all-hint = Plan görünümünde etiketi olmayan her kapıyı ve pencereyi etiketle
+ab-tool-spot-elevation = Nokta Kotu
+ab-tool-spot-elevation-hint = Kesitte ya da görünüşte bir noktanın kotunu yaz
+ab-prompt-annotation-spot = Nokta kotu: kesitte ya da görünüşte bir noktaya tıklayın.
 ab-outliner-sheets = Paftalar
 ab-sheet-new = Yeni pafta
 ab-sheet-show = Paftayı göster
@@ -924,6 +933,14 @@ ab-sheet-no-schedules = Projede çizelge yok.
 ab-sheet-add-north-arrow = Kuzey oku ekle
 ab-sheet-add-scale-bar = Ölçek çubuğu ekle
 ab-sheet-remove-item = Paftadan kaldır
+ab-sheet-new-many = Toplu pafta
+ab-sheet-sets = Pafta takımı
+ab-sheet-set-new = Bu paftayla yeni takım
+ab-sheet-set-name = Takım
+ab-sheet-set-publish = Takımı PDF yayımla
+ab-sheet-set-delete = Takımı sil
+ab-sheet-align = Şununla hizala
+ab-sheet-align-none = Bu ölçekte paftada başka plan görünümü yok.
 ab-view-place-on-sheet = Paftaya yerleştir
 ab-publish-pdf-title = PDF yayımla
 ab-publish-pdf-filter = PDF (*.pdf)
@@ -933,12 +950,12 @@ ab-panel-schedules = Çizelgeler
 ab-schedules-none = Çizelge yok
 ab-schedules-new-doors = Kapı Çizelgesi
 ab-schedules-new-windows = Pencere Çizelgesi
-ab-schedules-new-rooms = Oda Çizelgesi
+ab-schedules-new-rooms = Mahal Çizelgesi
 ab-schedules-new-walls = Duvar Çizelgesi
 ab-schedules-total = Öğe
 ab-schedules-table = Tablo
 ab-schedule-col-mark = İşaret
-ab-schedule-col-type = Tür
+ab-schedule-col-type = Tip
 ab-schedule-col-width = Genişlik
 ab-schedule-col-height = Yükseklik
 ab-schedule-col-sill = Denizlik
@@ -966,3 +983,843 @@ ab-kind-annotation = Not
 ab-prop-annotation-text = Metin
 ab-prop-annotation-override = Değerin yerine metin
 ab-prop-annotation-wrap = Satır genişliği
+ab-kind-column = Kolon
+ab-kind-beam = Kiriş
+ab-prop-struct-web = Gövde / et kalınlığı
+ab-prop-struct-flange = Başlık kalınlığı
+ab-prop-struct-radius = Kök yarıçapı
+ab-prop-struct-material = Malzeme
+ab-prop-struct-class = Malzeme sınıfı
+ab-prop-struct-rotation = Dönüş
+ab-prop-struct-top-level = Üst seviye
+ab-prop-struct-section = Kesit
+ab-prop-struct-justification = Hizalama
+ab-prop-struct-usage = Kullanım
+ab-prop-struct-top-host = Bağlı döşeme
+ab-prop-struct-start-z = Başlangıç yüksekliği
+ab-prop-struct-end-z = Bitiş yüksekliği
+ab-prop-struct-justify-z = Düşey hizalama
+ab-prop-struct-justify-y = Yanal hizalama
+ab-prop-struct-cut-back = Kolonlarda kes
+ab-prop-struct-member-length = Uzunluk
+ab-prop-struct-member-volume = Hacim
+ab-prop-struct-member-mass = Kütle
+ab-prop-struct-section-area = Kesit alanı
+ab-prop-struct-rect = Dikdörtgen
+ab-prop-struct-round = Dairesel
+ab-prop-struct-i = I kesit
+ab-prop-struct-channel = U kesit
+ab-prop-struct-angle = Köşebent
+ab-prop-struct-tee = T kesit
+ab-prop-struct-rhs = Kutu profil
+ab-prop-struct-chs = Boru profil
+ab-prop-struct-concrete = Beton
+ab-prop-struct-steel = Çelik
+ab-prop-struct-timber = Ahşap
+ab-prop-struct-aluminium = Alüminyum
+ab-prop-struct-gravity = Düşey yük
+ab-prop-struct-lateral = Yanal yük sistemi
+ab-prop-struct-front = Ön
+ab-prop-struct-back = Arka
+ab-prop-struct-front-left = Ön sol
+ab-prop-struct-front-right = Ön sağ
+ab-prop-struct-back-left = Arka sol
+ab-prop-struct-back-right = Arka sağ
+ab-prop-struct-girder = Ana kiriş
+ab-prop-struct-joist = Tali kiriş
+ab-prop-struct-purlin = Aşık
+ab-prop-struct-tie = Gergi
+ab-prop-struct-grade = Bağ kirişi
+ab-prop-struct-brace = Çapraz
+ab-tab-structure = Taşıyıcı
+ab-group-columns = Kolonlar
+ab-group-framing = Kirişleme
+ab-tool-column = Kolon
+ab-tool-column-hint = Bir noktaya taşıyıcı kolon yerleştir
+ab-tool-columns-grids = Akslara
+ab-tool-columns-grids-hint = Her aks kesişimine kolon yerleştir
+ab-tool-column-top = Üstü bağla
+ab-tool-column-top-hint = Seçili kolon üstlerini seçili döşemeye ya da seviyeye bağla
+ab-tool-beam = Kiriş
+ab-tool-beam-hint = İki nokta arasına kiriş yerleştir
+ab-tool-beams-grids = Akslara kiriş
+ab-tool-beams-grids-hint = Aks çizgileri boyunca her açıklığa kiriş yerleştir
+ab-tool-brace = Çapraz
+ab-tool-brace-hint = İki nokta arasına çapraz eleman yerleştir
+ab-tab-services = Tesisat
+ab-group-runs = Hatlar
+ab-group-systems = Sistemler
+ab-tool-duct = Hava kanalı
+ab-tool-duct-hint = Nokta nokta hava kanalı çizin.
+ab-tool-pipe = Boru
+ab-tool-pipe-hint = Nokta nokta boru çizin.
+ab-tool-tray = Kablo tavası
+ab-tool-tray-hint = Nokta nokta kablo tavası çizin.
+ab-tool-conduit = Kablo borusu
+ab-tool-conduit-hint = Nokta nokta kablo borusu çizin.
+ab-tool-system = Yeni sistem
+ab-tool-system-hint = Üfleme, su, güç ya da başka bir sistem oluşturun.
+ab-tool-system-assign = Sisteme ata
+ab-tool-system-assign-hint = Hatları bir sisteme koyun.
+ab-kind-run = Hat (kanal, boru, tava ya da kablo borusu)
+ab-prop-run-domain = Taşıdığı
+ab-prop-run-diameter = Çap
+ab-prop-run-insulation = Yalıtım
+ab-prop-run-lining = Astar
+ab-prop-run-system = Sistem
+ab-prop-run-type = Hat tipi
+ab-prop-run-hanger-spacing = Askı aralığı
+ab-prop-run-size = Kesit ölçüsü
+ab-prop-run-length = Hat boyu
+ab-prop-view-show-ducts = Hava kanallarını göster
+ab-prop-view-show-pipes = Boruları göster
+ab-prop-view-show-electrical = Elektriği göster
+ab-variant-run-duct = Hava kanalı
+ab-variant-run-pipe = Boru
+ab-variant-run-tray = Kablo tavası
+ab-variant-run-conduit = Kablo borusu
+ab-variant-run-rect = Dikdörtgen
+ab-variant-run-round = Yuvarlak
+ab-variant-run-oval = Oval
+ab-variant-run-ladder = Merdiven tipi
+ab-panel-materials = Malzemeler
+ab-group-materials = Malzemeler
+ab-tool-materials-hint = Malzemeleri renkleri, taramaları ve değerleriyle gösterir
+ab-materials-none = Malzeme yok
+ab-materials-add = Yeni
+ab-materials-new-name = Yeni malzemenin adı
+ab-materials-from-types = Tiplerden
+ab-materials-apply = Uygula
+ab-materials-revert = Geri al
+ab-materials-delete = Sil
+ab-materials-name = Ad
+ab-materials-class = Sınıf
+ab-materials-pattern = Kesit deseni
+ab-materials-color = Renk
+ab-materials-cut-color = Kendi tarama rengi
+ab-materials-transparency = Saydamlık
+ab-materials-density = Yoğunluk (kg/m³)
+ab-materials-conductivity = Isı iletkenliği (W/m·K)
+ab-materials-heat-capacity = Özgül ısı (J/kg·K)
+ab-materials-carbon = Karbon (kg CO2e/kg)
+ab-materials-cost = m³ birim maliyeti
+ab-materials-roughness = Pürüzlülük
+ab-materials-keynote = Anahtar not
+ab-materials-description = Açıklama
+ab-material-class-generic = Genel
+ab-material-class-concrete = Beton
+ab-material-class-masonry = Kâgir
+ab-material-class-metal = Metal
+ab-material-class-wood = Ahşap
+ab-material-class-insulation = Yalıtım
+ab-material-class-gypsum = Alçı
+ab-material-class-glass = Cam
+ab-material-class-earth = Toprak
+ab-material-class-finish = Kaplama
+ab-material-pattern-none = Katman grisi
+ab-material-pattern-solid = Dolu
+ab-material-pattern-concrete = Beton
+ab-material-pattern-brick = Tuğla
+ab-material-pattern-insulation-soft = Yumuşak yalıtım
+ab-material-pattern-insulation-rigid = Sert yalıtım
+ab-material-pattern-wood = Ahşap
+ab-material-pattern-earth = Toprak
+ab-material-pattern-gravel = Çakıl
+ab-material-pattern-gypsum = Alçı
+ab-material-pattern-steel = Çelik
+ab-material-pattern-tile = Karo
+ab-material-pattern-sand = Kum
+ab-panel-graphics = Görünürlük
+ab-group-graphics = Grafik
+ab-tool-graphics = Görünürlük
+ab-tool-graphics-hint = Açık görünümün görünürlüğü, renkleri, filtreleri ve şablonu (VG)
+ab-prop-view-template = Görünüm şablonu
+ab-graphics-no-view = Neyi göstereceğini ayarlamak için bir plan, kesit veya kayıtlı 3B görünüm açın.
+ab-graphics-extras = 3B'de ayrıca göster:
+ab-graphics-extra-rooms = Mahaller
+ab-graphics-extra-grids = Akslar ve referans düzlemleri
+ab-graphics-extra-levels = Kat kotu çizgileri
+ab-graphics-view = Görünüm: { $name }
+ab-graphics-template = Görünüm şablonu
+ab-graphics-none = Yok
+ab-graphics-template-new = Bu görünümden oluştur
+ab-graphics-template-delete = Şablonu sil
+ab-graphics-controlled = Görünüm şablonu belirler.
+ab-graphics-category = Kategori
+ab-graphics-shown = Göster
+ab-graphics-color = Renk
+ab-graphics-weight = Kalınlık (mm)
+ab-graphics-halftone = Soluk
+ab-graphics-reset = Sıfırla
+ab-graphics-style = Tüm görünümlerde renk
+ab-graphics-filters = Filtreler
+ab-graphics-filter-add = Filtre ekle
+ab-graphics-filter-remove = Kaldır
+ab-graphics-filter-new = Yeni filtre
+ab-graphics-filter-name = Ad
+ab-graphics-filter-rule = Kural, örneğin name == "W1"
+ab-graphics-filter-create = Oluştur
+ab-graphics-cat-wall = Duvarlar
+ab-graphics-cat-floor = Döşemeler
+ab-graphics-cat-roof = Çatılar
+ab-graphics-cat-ceiling = Tavanlar
+ab-graphics-cat-door = Kapılar
+ab-graphics-cat-window = Pencereler
+ab-graphics-cat-stair = Merdivenler
+ab-graphics-cat-room = Mahaller
+ab-graphics-cat-opening = Boşluklar
+ab-graphics-cat-railing = Korkuluklar
+ab-graphics-cat-ramp = Rampalar
+ab-graphics-cat-component = Bileşenler
+ab-panel-phases = Aşamalar ve seçenekler
+ab-phases-empty = Bu projede faz yok: her şey tek bir yeni yapım.
+ab-phases-start = Fazlamayı başlat
+ab-phases-new = Yeni faz
+ab-phases-current = Geçerli
+ab-phases-delete = Sil
+ab-phases-earlier = Öne al
+ab-phases-later = Sona al
+ab-phases-view-phase = Görünüm fazı
+ab-phases-view-filter = Gösterilen
+ab-phases-view-latest = Son faz
+ab-phases-selection = Seçim
+ab-phases-built-in = Yapıldığı faz…
+ab-phases-demolish = Yık
+ab-phases-keep = Koru (yıkılmayacak)
+ab-phases-filter-all = Tümü
+ab-phases-filter-complete = Tamamlanmış durum
+ab-phases-filter-existing = Mevcut
+ab-phases-filter-demolition = Yıkım
+ab-phases-filter-new = Yeni işler
+ab-prop-phase-created = Yapıldığı faz
+ab-prop-phase-demolished = Yıkıldığı faz
+ab-kind-separation = Mahal ayırıcı
+ab-kind-area-scheme = Alan şeması
+ab-kind-area = Alan
+ab-tool-separation = Ayırıcı
+ab-tool-separation-hint = Duvar olmadan mahalleri ve alanları bölen çizgiler çiz
+ab-prop-area-scheme = Alan şeması
+ab-prop-area-usage = Kullanım
+ab-prop-area-rule = Sınır kuralı
+ab-prop-area-size = Büyüklük
+ab-prop-area-perimeter = Çevre
+ab-tool-area = Alan
+ab-tool-area-hint = Duvarlar ve ayırıcılar içindeki alanı ölç
+ab-tool-area-plan = Alan planı
+ab-tool-area-plan-hint = Alanların plan görünümünü oluştur
+ab-schedules-new-areas = Alanlar
+ab-schedule-col-scheme = Alan şeması
+ab-schedule-col-usage = Kullanım
+ab-graphics-parts = Kırpma ve detay görünümleri
+ab-graphics-parts-hint = Görünümde öğe veya mahal seçin, sonra:
+ab-graphics-crop = Seçime kırp
+ab-graphics-crop-remove = Kırpmayı kaldır
+ab-graphics-callout = Seçimin detayı
+ab-graphics-dependent = Bağlı görünüm
+ab-graphics-interior = Mahalin iç görünüşleri
+ab-kind-terrain = Arazi
+ab-kind-pad = Yapı platformu
+ab-kind-property-line = Parsel sınırı
+ab-group-site = Arsa
+ab-tool-terrain = Arazi
+ab-tool-terrain-hint = Planda tıklanan noktalardan arazi oluşturur
+ab-tool-pad = Platform
+ab-tool-pad-hint = Yapının altındaki araziyi düzler
+ab-tool-property-line = Parsel
+ab-tool-property-line-hint = Parsel sınırını çizer
+ab-prop-interval = Eş yükselti aralığı
+ab-prop-material = Malzeme
+ab-prop-point-count = Nokta sayısı
+ab-prop-earth-cut = Kazı
+ab-prop-earth-fill = Dolgu
+ab-prop-closure = Kapanma hatası
+ab-tool-library = Kitaplık
+ab-tool-library-hint = Başlangıç ailelerini yükle
+ab-kind-foundation = Temel
+ab-prop-struct-under-column = Altındaki kolon
+ab-prop-struct-under-wall = Altındaki duvar
+ab-prop-struct-path = Güzergâh
+ab-prop-struct-piles-x = X yönünde kazık
+ab-prop-struct-piles-y = Y yönünde kazık
+ab-prop-struct-pile-spacing = Kazık aralığı
+ab-prop-struct-pile-diameter = Kazık çapı
+ab-prop-struct-pile-length = Kazık boyu
+ab-prop-struct-isolated = Tekil
+ab-prop-struct-strip = Sürekli
+ab-prop-struct-raft = Radye
+ab-prop-struct-pile-cap = Kazık başlığı
+ab-prop-struct-pile = Kazık
+ab-group-foundations = Temeller
+ab-tool-footing = Temel
+ab-tool-footing-hint = Tekil temel yerleştir
+ab-tool-footing-columns = Kolon altı
+ab-tool-footing-columns-hint = Kolonların altına temel yerleştir
+ab-tool-footing-strip = Sürekli
+ab-tool-footing-strip-hint = İki nokta arasına sürekli temel yerleştir
+ab-tool-footing-walls = Duvar altı
+ab-tool-footing-walls-hint = Duvarların altına sürekli temel yerleştir
+ab-tool-raft = Radye
+ab-tool-raft-hint = Seçili döşemeden radye temel oluştur
+ab-tool-pile = Kazık
+ab-tool-pile-hint = Kazık yerleştir
+ab-tool-pile-cap = Kazık başlığı
+ab-tool-pile-cap-hint = Kazıklı başlık yerleştir
+ab-tool-system-check = Sistemleri denetle
+ab-tool-system-check-hint = Açık uçlar, sistemsiz hatlar, sınıf çakışmaları ve bağlantı parçaları.
+ab-tool-services-families = Ekipman yükle
+ab-tool-services-families-hint = Menfez, ekipman ve cihaz ailelerini yükleyin.
+ab-group-equipment = Ekipman
+ab-systems-checked = Sistemler: { $open } açık uç, { $unassigned } sistemsiz hat, { $conflicts } sınıf çakışması; { $elbows } dirsek, { $tees } te, { $transitions } redüksiyon.
+ab-panel-assist = Asistan
+ab-group-assist = Yardım
+ab-tool-assist-hint = Tek tıkla bina tasarlayın veya bağlı bir modele bu projeyi sorun
+ab-assist-design-hint = Binayı anlatın veya bir aile evi için alanı boş bırakın. Tasarım, projeye eklenmeden önce gösterilir.
+ab-assist-design-example = 5 katlı, 20 daireli, 2+1 ve 3+1, balkonlu apartman
+ab-assist-form-kind = Bina
+ab-assist-form-open = Anlatıldığı gibi
+ab-assist-form-shape = Plan biçimi
+ab-assist-shape-bar = Düz
+ab-assist-shape-l = L
+ab-assist-shape-u = U
+ab-assist-shape-courtyard = Avlulu
+ab-assist-shape-t = T
+ab-assist-form-storeys = Kat sayısı
+ab-assist-form-area = Alan (m²)
+ab-assist-form-dwellings = Daire sayısı
+ab-assist-form-automatic = Otomatik
+ab-assist-form-choose = Bir yerleşim seçin:
+ab-assist-form-option = { $number }: { $area } m², %{ $efficiency } kullanılabilir
+ab-assist-kind-house = Ev
+ab-assist-kind-apartment = Apartman
+ab-assist-kind-estate = Konut sitesi
+ab-assist-kind-office = Ofis binası
+ab-assist-kind-school = Okul
+ab-assist-kind-clinic = Sağlık merkezi
+ab-assist-kind-public = Kamu binası
+ab-assist-kind-hotel = Otel
+ab-assist-kind-dormitory = Öğrenci yurdu
+ab-assist-design = Tasarla
+ab-assist-design-with-model = Modelle tasarla
+ab-assist-any-building = Seçimi sana bırakıyorum: eksiksiz bir ev tasarla.
+ab-assist-ask-example = Yatak odaları kaç metrekare? Bütün kapıları 90 cm yap.
+ab-assist-send = Gönder
+ab-assist-stop = Durdur
+ab-assist-new-conversation = Yeni konuşma
+ab-assist-design-form = Bina tasarla
+ab-assist-designed = Bir tasarım hazır. Penceredeki yerleşimlerden birini seçip uygulayın ya da vazgeçin.
+ab-assist-settings = Ayarlar
+ab-assist-back = Konuşmaya dön
+ab-assist-keep-failed = Konuşma kaydedilemedi.
+ab-assist-without-model = Bu cümle model olmadan anlaşılamadı. Neyin değişeceğini kısa bir cümleyle yazın, örneğin "mutfağı 3 metrekare büyüt", yeni bir bina tarif edin ya da serbest anlatım için bir model bağlayın.
+ab-assist-scope = Kapsam
+ab-assist-scope-all = Tüm proje
+ab-assist-scope-selection = Seçim ({ $count })
+ab-assist-scope-storey = Etkin kat
+ab-assist-empty = Bir bina ya da bir değişiklik isteyin. Örneğin:
+ab-assist-example-house = Bir aile evi tasarla
+ab-assist-example-apartment = 5 katlı, 20 daireli, balkonlu apartman
+ab-assist-example-school = Bir ilkokul tasarla
+ab-assist-example-storey = En üst kat gibi bir kat ekle
+ab-assist-example-windows = Güney cephedeki pencereleri genişlet
+ab-assist-example-small-rooms = Hangi odalar kuralların istediğinden küçük?
+ab-assist-example-drawings = Çizimleri tamamla
+ab-assist-example-describe = Seçili olan ne?
+ab-assist-example-move = Seçimi 50 cm kuzeye taşı
+ab-assist-example-delete = Seçimi sil
+ab-assist-steps-taken = Yapılan adımlar: { $count }
+ab-assist-step-overview = Model okunuyor
+ab-assist-step-plan = { $storey } planı okunuyor
+ab-assist-step-find = Modelde arama yapılıyor
+ab-assist-step-object = Bir öğe inceleniyor
+ab-assist-step-locate = Yer belirleniyor
+ab-assist-step-commands = Nasıl yapılacağına bakılıyor
+ab-assist-step-design = Bina tasarlanıyor
+ab-assist-step-complete = Çizimler ve parçalar tamamlanıyor
+ab-assist-step-room-size = Bir odanın boyutu değiştiriliyor
+ab-assist-step-room-split = Bir oda bölünüyor
+ab-assist-step-room-merge = Odalar birleştiriliyor
+ab-assist-step-room-change = Bir odanın kullanımı değiştiriliyor
+ab-assist-step-room-door = İki oda birbirine bağlanıyor
+ab-assist-step-wall-move = Bir duvar taşınıyor
+ab-assist-step-walls = Duvarlar değiştiriliyor
+ab-assist-step-openings = Pencereler ve kapılar değiştiriliyor
+ab-assist-step-storey-add = Kat ekleniyor
+ab-assist-step-storey-remove = Kat kaldırılıyor
+ab-assist-step-storey-height = Kat yüksekliği değiştiriliyor
+ab-assist-step-roof = Çatı yenileniyor
+ab-assist-step-balcony = Balkon ekleniyor
+ab-assist-step-balcony-change = Balkon değiştiriliyor
+ab-assist-step-shops = Daireler dükkana çevriliyor
+ab-assist-step-stairs = Merdivenler ve asansörler değiştiriliyor
+ab-assist-step-outline = Binanın dış hatları değiştiriliyor
+ab-assist-step-furnish = Odalar döşeniyor
+ab-assist-step-take-back = Bir değişiklik geri alınıyor
+ab-assist-step-check = Model denetleniyor
+ab-assist-step-finish = Yanıt yazılıyor
+ab-assist-step-other = Çalışılıyor
+ab-assist-preset = Alanları şunun için doldur
+ab-assist-preset-local = Bu bilgisayardaki model, port { $port }
+ab-assist-preset-service = Messages hizmeti
+ab-assist-test = Bağlantıyı sına
+ab-assist-testing = Küçük bir istek gönderiliyor…
+ab-assist-test-ok = Model yanıt verdi. Bağlantı çalışıyor.
+ab-assist-test-unknown-model = Sağlayıcı bu modeli ya da bu adresi tanımıyor (durum 404).
+ab-assist-test-unreachable = Bu adresten yanıt yok. Ağı ya da bu bilgisayardaki programın çalıştığını denetleyin.
+ab-assist-connect = Model bağla
+ab-assist-working = Çalışıyor…
+ab-assist-finishing = Bina denetleniyor…
+ab-assist-steps = Adım { $done } / { $all }
+ab-assist-tokens = { $count } belirteç
+ab-assist-assistant = Asistan
+ab-assist-stopped-early = İstek tamamlanmadan sona erdi. Hazır olan kısım gösteriliyor.
+ab-assist-stopped-refused = Model isteği reddetti.
+ab-assist-stopped-by-you = Durduruldu. Hiçbir şey değiştirilmedi.
+ab-assist-applied = { $count } değişiklik tek adım olarak uygulandı. Geri al hepsini geri alır.
+ab-assist-discarded = Öneriden vazgeçildi.
+ab-assist-undone = Uygulanan { $count } değişiklik geri alındı. Yinele onları geri getirir.
+ab-assist-given-back = O öneri için geri alınan { $count } uygulanmış değişiklik yeniden modelde.
+ab-assist-not-given-back = Model bu arada değiştirildi; bu yüzden o öneri için geri alınanlar geri getirilmedi.
+ab-assist-log-failed = Yardım günlüğü yazılamadı.
+ab-assist-proposal = Öneri
+ab-assist-understood = Anlaşılan: { $words }
+ab-assist-not-understood = Anlaşılmadı, tasarımda yok: { $words }
+ab-assist-usual-house = Anlaşılan bir sözcük yoksa bir aile evi tasarlanır.
+ab-assist-show-design = Tasarımı göster
+ab-assist-areas = { $gross } m² brüt, { $net } m² net
+ab-assist-beside = Projede zaten bir yapı var. Yeni bina kendi katlarıyla, var olanın 10 m doğusuna yerleştirilir.
+ab-assist-count-storeys = { $count } kat
+ab-assist-count-buildings = { $count } bina
+ab-assist-count-dwellings = { $count } konut
+ab-assist-count-rooms = toplam { $count } mahal
+ab-assist-count-classrooms = { $count } derslik
+ab-assist-count-guest-rooms = { $count } yatak odası
+ab-assist-count-consulting-rooms = { $count } muayene odası
+ab-assist-count-desks = { $count } çalışma masası
+ab-assist-count-offices = { $count } ofis
+ab-assist-remark-storeys = Bina { $limit } değil { $value } katlı: odalar sığmadı.
+ab-assist-remark-units = Bir binada { $limit } değil { $value } konut var: katlardaki konut sayısı eşittir ve her konut merdivene yeterince yakındır.
+ab-assist-remark-shops = { $value ->
+    [0] Binada dükkan yok: dükkanlar yalnızca apartmanların zemin katında, sokak tarafında yapılır.
+   *[other] Binada { $limit } değil { $value } dükkan var: sokak tarafında daha fazlasına yer yok.
+}
+ab-assist-remark-shops-street = { $room } yol cephesinde değil: o cephede ona yer kalmadı.
+ab-assist-remark-entrance-street = Ana giriş ({ $room }) sokağa bakmıyor: bu plan biçiminde başka bir cephede.
+ab-assist-remark-main-rooms = Ana mahal sayısı { $limit } değil { $value }.
+ab-assist-remark-desks = { $limit } kişi için { $value } çalışma masası var.
+ab-assist-remark-rooms = Listedeki şu mahal yerleştirilemedi: { $room }.
+ab-assist-remark-gross-area = Alan { $limit } m² değil { $value } m².
+ab-assist-remark-proportion = { $room } dar: uzunluğu genişliğinin { $value } katı.
+ab-assist-remark-fire-lobby = Merdivenin önündeki yangın güvenlik holü { $limit } m² değil { $value } m²: daha fazlasına yer yok.
+ab-assist-remark-shape = Plan istenen biçimde değil: odalar o biçime sığmadı.
+ab-assist-remark-site-width = Bina { $value } m genişliğinde bir arsa ister; arsa { $limit } m genişliğinde.
+ab-assist-remark-site-depth = Bina { $value } m derinliğinde bir arsa ister; arsa { $limit } m derinliğinde.
+ab-assist-changes = { $created } yeni nesne, { $changed } değişen, { $deleted } silinen
+ab-assist-assumptions = Varsayımlar
+ab-assist-new-problems = Yeni uyarı: { $count }. Uyguladıktan sonra Uyarılar paneli bunları listeler.
+ab-assist-rule-findings = Bu tasarım için { $count } not:
+ab-assist-show-objects = { $label } ({ $count })
+ab-assist-items = Değişiklikler ({ $count })
+ab-assist-apply = Uygula
+ab-assist-apply-part = { $count } değişikliği uygula
+ab-assist-discard = Vazgeç
+ab-assist-review-set = İncelenecek asistan değişiklikleri
+ab-assist-not-certified = Tasarımı kontrol edin. Bir yönetmeliğe uygunluk belgesi değildir.
+ab-assist-settings-about = Bu bilgisayardaki veya bir sağlayıcıdaki model soruları yanıtlar ve değişiklik hazırlar. Anahtar bir ortam değişkeninde kalır; buraya yalnızca değişkenin adını yazın.
+ab-assist-kind-environment = Ortamdan (ARCHBUILDER_ASSIST_…)
+ab-assist-kind-chat = Chat completions, yerel sunucular dahil
+ab-assist-kind-messages = Messages
+ab-assist-key-set = Değişkende bir anahtar var.
+ab-assist-key-unset = Değişken tanımlı değil. Tanımlayıp uygulamayı yeniden başlatın.
+ab-assist-key-none = İstekler anahtarsız gönderilir.
+ab-assist-stays-here = İstekler bu bilgisayarda kalır.
+ab-assist-sends = İstekler, yazdığınız metni ve modelin ilgili bölümlerini bu adrese gönderir.
+ab-assist-save = Kaydet
+ab-setting-assist-provider = Modelin arayüzü
+ab-setting-assist-url = Temel adres
+ab-setting-assist-model = Model
+ab-setting-assist-key-env = Anahtarı tutan ortam değişkeni
+ab-setting-assist-log = Modele gönderilen isteklerin günlüğünü tut
+ab-setting-assist-log-texts = İstek ve yanıt metinlerini de kaydet
+ab-kind-beam-system = Kiriş sistemi
+ab-kind-truss = Makas
+ab-prop-struct-web-section = Örgü kesiti
+ab-prop-struct-boundary = Sınır
+ab-prop-struct-spacing = Aralık
+ab-prop-struct-count = Adet
+ab-prop-struct-z = Seviyeden yükseklik
+ab-prop-struct-panels = Göz sayısı
+ab-prop-struct-max-spacing = En büyük aralık
+ab-prop-struct-pratt = Pratt
+ab-prop-struct-howe = Howe
+ab-prop-struct-warren = Warren
+ab-prop-struct-bowstring = Yay kirişli
+ab-tool-beam-system = Kiriş sistemi
+ab-tool-beam-system-hint = Seçili döşeme sınırını kirişlerle doldur
+ab-tool-truss = Makas
+ab-tool-truss-hint = İki nokta arasına makas yerleştir
+ab-kind-link = Bağlı dosya
+ab-tool-link = Bağla
+ab-tool-link-hint = Bir proje veya IFC dosyasını referans olarak yerleştirir
+ab-link-add-title = Dosya bağla
+ab-link-filter = Proje ve IFC dosyaları
+ab-prop-link-path = Dosya
+ab-prop-link-hash = İçerik özeti
+ab-prop-point-z = Z
+ab-schedule-col-panel = Pano
+ab-schedule-col-slot = Göz
+ab-schedule-col-phase = Faz
+ab-schedule-col-load = Güç (VA)
+ab-schedule-col-voltage = Gerilim (V)
+ab-schedule-col-current = Akım (A)
+ab-schedule-col-breaker = Sigorta (A)
+ab-schedule-col-wire = Kesit (mm2)
+ab-schedule-col-drop = Gerilim düşümü (%)
+ab-schedules-new-circuits = Devre Listesi
+ab-group-circuits = Devreler
+ab-tool-circuit = Yeni devre
+ab-tool-circuit-hint = Bir pano ve cihazlar seçip devrelerini oluşturun.
+ab-panel-issues = Konular
+ab-issues-empty = Koordinasyon konusu yok.
+ab-issues-hint = Elemanlarını çerçevelemek için bir konuya çift tıklayın.
+ab-issues-check = Çakışmaları denetle
+ab-issues-new = Yeni konu
+ab-issues-new-title = Yeni konunun başlığı
+ab-issues-close = Kapat
+ab-issues-reopen = Yeniden aç
+ab-issues-delete = Sil
+ab-bcf-save-title = BCF dışa aktar
+ab-bcf-open-title = BCF içe aktar
+ab-bcf-filter = BCF dosyaları
+ab-group-coordination = Koordinasyon
+ab-tool-clash = Çakışma
+ab-tool-export-bcf = BCF yaz
+ab-tool-import-bcf = BCF oku
+ab-tool-system-size = Boyutlandır
+ab-tool-system-size-hint = Kanal ve boruları uç elemanların debilerine göre boyutlandırır.
+ab-systems-sized = { $runs ->
+    [0] Hiçbir hat boyutlandırılmadı: debi taşıyan hat yok. Hat uçlarını menfez veya armatür bağlantılarına çizin, boruları bir sisteme alın (seçip Yeni sistem) ve yeniden boyutlandırın.
+   *[other] Boyutlandırılan hat: {$runs}, değişen: {$changed}.
+}
+ab-kind-rebar = Donatı
+ab-group-reinforcement = Donatı
+ab-prop-struct-layout = Düzen
+ab-prop-struct-cover = Pas payı
+ab-prop-struct-end-spacing = Sarılma bölgesi aralığı
+ab-prop-struct-end-length = Sarılma bölgesi boyu
+ab-prop-struct-count-x = Genişlik boyunca çubuk
+ab-prop-struct-count-y = Derinlik boyunca çubuk
+ab-prop-struct-longitudinal = Boyuna
+ab-prop-struct-ties = Etriye
+ab-prop-struct-mesh = Hasır
+ab-prop-struct-first-face = Alt / birinci yüz
+ab-prop-struct-second-face = Üst / ikinci yüz
+ab-tool-rebar-cage = Donatı kafesi
+ab-tool-rebar-cage-hint = Seçili kolon ve kirişleri donat
+ab-tool-rebar-area = Alan donatısı
+ab-tool-rebar-area-hint = Seçili döşeme ve duvarları donat
+ab-prop-struct-b420c = B420C
+ab-prop-struct-b500b = B500B
+ab-prop-struct-b500c = B500C
+ab-group-detail = Detay
+ab-tool-detail-line = Çizgi
+ab-tool-detail-region = Bölge
+ab-tool-detail-mask = Maske
+ab-tool-detail-insulation = Yalıtım
+ab-tool-detail-break = Kesme çizgisi
+ab-tool-drafting = Detay görünümü
+ab-tool-detail-line-hint = Tıklanan noktalardan detay çizgileri çizer
+ab-tool-detail-region-hint = Taramalı veya dolu kapalı bir bölge çizer
+ab-tool-detail-mask-hint = Arkasındaki modeli örten bir bölge çizer
+ab-tool-detail-insulation-hint = İki nokta arasına şilte yalıtım çizer
+ab-tool-detail-break-hint = İki nokta arasına kesme çizgisi çizer
+ab-tool-drafting-hint = Model olmadan detay çizmek için boş bir görünüm oluşturur
+ab-tool-loads = Yükler
+ab-tool-loads-hint = Mahallerin ısıtma ve soğutma yükü.
+ab-loads-said = Mahal: {$rooms}. Isıtma {$heating} W, soğutma {$cooling} W.
+ab-tool-run-openings = Geçişler
+ab-tool-run-openings-hint = Hatların geçtiği duvar ve döşemelerde boşluk açar.
+ab-openings-said = Açılan boşluk: {$openings}. Yer bulunamayan hat: {$blocked}.
+ab-group-analysis = Analiz
+ab-tool-analytical-check = Çerçeve denetimi
+ab-tool-analytical-check-hint = Boşta ucu olan elemanları seç
+ab-options-title = Tasarım seçenekleri
+ab-options-new-set = Yeni seçenek kümesi
+ab-options-new = Yeni seçenek
+ab-options-edit = Düzenle
+ab-options-main = Ana modele çiz
+ab-options-primary = birincil
+ab-options-make-primary = Birincil yap
+ab-options-move-here = Seçimi buraya taşı
+ab-options-accept = Birinciliyi kabul et
+ab-prop-design-option = Tasarım seçeneği
+ab-group-revision = Revizyon
+ab-tool-revision-new = Yeni revizyon
+ab-tool-revision-cloud = Bulut
+ab-tool-revision-issue = Yayınla
+ab-tool-revision-new-hint = Çizim takımına bir revizyon ekler
+ab-tool-revision-cloud-hint = Açık olan son revizyonun değiştirdiği yeri bulutla işaretler
+ab-tool-revision-issue-hint = Revizyonu yayınlar; kendisi ve bulutları kilitlenir
+ab-tool-check-ids = IDS denetimi
+ab-ids-open-title = Gereksinim dosyası seç
+ab-ids-filter = IDS dosyaları
+ab-sheet-add-single-line = Tek hat şeması
+ab-sheet-add-legend = Lejant ekle
+ab-prompt-point-format = (nokta: 3,5;4,2 — uzaklık: 3,5)
+ab-settings-language = Dil
+ab-settings-theme = Tema
+ab-settings-density = Aralıklar
+ab-settings-scale = Arayüz boyutu (%)
+ab-settings-log-level = Günlük ayrıntısı
+ab-settings-log-bytes = En büyük günlük dosyası (bayt)
+ab-settings-log-files = Saklanan günlük dosyası
+ab-settings-recent = Listelenen son dosya
+ab-settings-shortcuts = Yazılan kısayollar
+ab-settings-snap = Yakalama
+ab-settings-snap-grid = İnce ızgara adımı (mm)
+ab-settings-assist-provider = Yardımcı sağlayıcısı
+ab-settings-assist-url = Yardımcı adresi
+ab-settings-assist-model = Yardımcı modeli
+ab-settings-assist-key-env = Anahtarı tutan değişken
+ab-settings-assist-log = Yardımcı günlüğü
+ab-settings-assist-log-texts = Metinleri günlüğe yaz
+ab-settings-reset = Sıfırla
+ab-choice-system = Sistem
+ab-choice-english = İngilizce
+ab-choice-turkish = Türkçe
+ab-choice-light = Açık
+ab-choice-dark = Koyu
+ab-choice-contrast-light = Yüksek karşıtlık, açık
+ab-choice-contrast-dark = Yüksek karşıtlık, koyu
+ab-choice-compact = Sıkı
+ab-choice-standard = Standart
+ab-choice-comfortable = Geniş
+ab-choice-error = Hatalar
+ab-choice-warn = Uyarılar
+ab-choice-info = Bilgi
+ab-choice-debug = Hata ayıklama
+ab-choice-trace = Her şey
+ab-choice-environment = Ortam değişkenlerinden
+ab-choice-chat = Sohbet tamamlama
+ab-choice-messages = Mesajlar
+cmd-prompt-param =
+    { $name ->
+        [anchor] Bağlanacağı noktayı girin.
+        [anchors] Bağlanacağı noktaları girin.
+        [angle] Açıyı girin.
+        [annotation] Açıklama öğesini girin.
+        [at] Konumu girin.
+        [axis] Ekseni girin.
+        [base] Taban noktasını girin.
+        [boundary] Sınırı girin.
+        [building] Binayı girin.
+        [categories] Kategorileri girin.
+        [case] Yük durumunu girin.
+        [category] Kategoriyi girin.
+        [cell] Hücreyi girin.
+        [center] Merkez noktasını girin.
+        [circuit] Devreyi girin.
+        [class] Sınıfı girin.
+        [column] Sütunu girin.
+        [count] Adedi girin.
+        [data_type] Veri türünü girin.
+        [direction] Yönü girin.
+        [displacement] Öteleme miktarını girin.
+        [distance] Uzaklığı girin.
+        [edge] Kenarı girin.
+        [element] Öğeyi girin.
+        [elements] Öğeleri girin.
+        [elevation] Kotu girin.
+        [end] Bitiş noktasını girin.
+        [eye] Bakış noktasını girin.
+        [family] Aileyi girin.
+        [field] Alanı girin.
+        [filter] Filtreyi girin.
+        [first] İlk öğeyi girin.
+        [group] Grubu girin.
+        [host] Taşıyıcı öğeyi girin.
+        [index] Sırayı girin.
+        [issue] Yayın kaydını girin.
+        [item] Öğeyi girin.
+        [key] Anahtarı girin.
+        [kind] Türü girin.
+        [length] Uzunluğu girin.
+        [level] Seviyeyi girin.
+        [line] Çizgiyi girin.
+        [link] Bağlantıyı girin.
+        [material] Malzemeyi girin.
+        [name] Adı girin.
+        [number] Numarayı girin.
+        [object] Nesneyi girin.
+        [objects] Nesneleri girin.
+        [on] Açık mı kapalı mı olduğunu girin.
+        [option] Seçeneği girin.
+        [origin] Başlangıç noktasını girin.
+        [other] Diğer öğeyi girin.
+        [panel] Paneli girin.
+        [parameter] Parametreyi girin.
+        [path] Yolu girin.
+        [percent] Yüzdeyi girin.
+        [phase] Evreyi girin.
+        [point] Noktayı girin.
+        [lists] Listeleri girin.
+        [points] Noktaları girin.
+        [prefix] Pafta numarasının başını girin.
+        [sheet_name] Paftanın adını girin.
+        [profile] Profili girin.
+        [railing] Korkuluğu girin.
+        [ramp] Rampayı girin.
+        [reference] Referansı girin.
+        [revision] Revizyonu girin.
+        [room] Mahali girin.
+        [row] Satırı girin.
+        [rule] Kuralı girin.
+        [run] Kolu girin.
+        [runs] Kolları girin.
+        [schedule] Metraj tablosunu girin.
+        [segments] Parçaları girin.
+        [set] Kümeyi girin.
+        [sheet] Paftayı girin.
+        [sheets] Paftaları girin.
+        [with] Birlikte işlenecek öğeyi girin.
+        [find] Aranacak metni girin.
+        [replace] Yeni metni girin.
+        [side] Tarafı girin.
+        [slope] Eğimi girin.
+        [source] Kaynağı girin.
+        [start] Başlangıç noktasını girin.
+        [storey] Katı girin.
+        [style] Stili girin.
+        [system] Sistemi girin.
+        [target] Hedefi girin.
+        [targets] Hedefleri girin.
+        [template] Şablonu girin.
+        [terrain] Araziyi girin.
+        [text] Metni girin.
+        [title] Başlığı girin.
+        [to] Hedef konumu girin.
+        [type] Tipi girin.
+        [value] Değeri girin.
+        [variable] Değişkeni girin.
+        [version] Sürümü girin.
+        [vertex] Köşeyi girin.
+        [vertices] Köşeleri girin.
+        [view] Görünümü girin.
+        [viewport] Pafta görünümünü girin.
+        [views] Görünümleri girin.
+        [wall] Duvarı girin.
+        [walls] İki duvarı girin.
+       *[other] { $name } değerini girin.
+    }
+ab-detail-level-coarse = kaba
+ab-detail-level-medium = orta
+ab-detail-level-fine = ince
+ab-banner-reveal = Gizli öğeler gösteriliyor (macenta). Dönmek için "goster" yazın.
+ab-tool-reveal = Gizlileri göster
+ab-tool-reveal-hint = Görünümün gizli öğelerini macenta renkte gösterir
+ab-schedules-new-structural-columns = Kolon Metrajı
+ab-schedules-new-framing = Kiriş Metrajı
+ab-schedules-new-rebar = Donatı Metrajı
+ab-schedule-col-section = Kesit
+ab-schedule-col-mass = Kütle (kg)
+ab-schedule-col-host = Taşıyıcı eleman
+ab-schedule-col-diameter = Çap
+ab-schedule-col-bars = Çubuk sayısı
+ab-tool-wall-legend = Duvar lejandı
+ab-tool-wall-legend-hint = Kullanılan duvar tiplerinin tablosunu yerleştirir
+ab-tool-door-legend = Kapı lejandı
+ab-tool-door-legend-hint = Kullanılan kapı tiplerinin tablosunu yerleştirir
+ab-tool-window-legend = Pencere lejandı
+ab-tool-window-legend-hint = Kullanılan pencere tiplerinin tablosunu yerleştirir
+ab-kind-connection = Birleşim
+ab-group-connections = Birleşimler
+ab-prop-struct-at-end = Uç
+ab-prop-struct-bolt-diameter = Bulon çapı
+ab-prop-struct-rows = Bulon sırası
+ab-prop-struct-columns = Bulon sütunu
+ab-prop-struct-base-plate = Taban levhası
+ab-prop-struct-end-plate = Alın levhası
+ab-prop-struct-fin-plate = Gövde levhası
+ab-prop-struct-start = Başlangıç
+ab-prop-struct-end = Bitiş
+ab-prop-struct-host = Taşıyıcı eleman
+ab-tool-base-plate = Taban levhası
+ab-tool-base-plate-hint = Çelik kolonların altına taban levhası koy
+ab-tool-end-plate = Alın levhası
+ab-tool-end-plate-hint = Çelik kirişlere alın levhası koy
+ab-tool-fin-plate = Gövde levhası
+ab-tool-fin-plate-hint = Çelik kirişlere gövde levhası koy
+ab-graphics-cat-duct = Hava kanalları
+ab-graphics-cat-pipe = Borular
+ab-graphics-cat-electrical = Elektrik
+ab-graphics-cat-column = Kolonlar
+ab-graphics-cat-framing = Kirişler ve çerçeve
+ab-graphics-cat-foundation = Temeller
+ab-graphics-cat-rebar = Donatı
+ab-schedules-add = Yeni çizelge
+ab-schedules-new-materials = Malzeme metrajı
+ab-schedules-new-floors = Döşeme çizelgesi
+ab-schedules-new-roofs = Çatı çizelgesi
+ab-schedules-new-ceilings = Tavan çizelgesi
+ab-schedules-new-stairs = Merdiven çizelgesi
+ab-schedules-new-ramps = Rampa çizelgesi
+ab-schedules-new-railings = Korkuluk çizelgesi
+ab-schedules-new-components = Bileşen çizelgesi
+ab-schedules-new-foundations = Temel çizelgesi
+ab-schedules-new-runs = Kanal ve boru çizelgesi
+ab-schedule-col-material = Malzeme
+ab-schedule-col-class = Sınıf
+ab-schedule-col-cost = Maliyet
+ab-schedule-col-carbon = Karbon (kg CO2e)
+ab-xlsx-title = Çizelgeyi dışa aktar
+ab-xlsx-filter = Elektronik tablo
+ab-schedules-save-xlsx = XLSX olarak kaydet
+ab-graphics-element-halftone = Seçimi soluk göster
+ab-graphics-element-color = Seçimi kırmızı göster
+ab-graphics-element-clear = Öğe grafiklerini temizle
+ab-components-title = Bileşenler
+ab-components-search = Ara
+ab-components-none = Eşleşen yok.
+ab-start-not-opened = "{ $name }" açılamadı: { $reason }
+ab-start-missing = "{ $name }" bulunamadı. Yerine yeni bir belge açıldı: dosyayı oluşturmak için onu bu adla kaydedin.
+ab-svg-title = Paftayı SVG olarak dışa aktar
+ab-svg-filter = SVG çizimi
+ab-sheet-export-svg = SVG olarak yaz
+ab-tool-compare = Karşılaştır
+ab-compare-open-title = Kayıtlı bir modelle karşılaştır
+ab-compare-filter = ArchBuilder projeleri
+ab-tool-export-cobie = COBie
+ab-cobie-save-title = COBie dışa aktar
+ab-cobie-filter = Çalışma kitapları
+ab-tool-mass = Kütle
+ab-tool-mass-hint = Konsept kütle çiz; yüksekliğini Özellikler'den ayarla
+ab-tool-mass-build = Kütleden oluştur
+ab-tool-mass-build-hint = Seçili kütleden duvar, döşeme ve çatı
+ab-kind-mass = Kütle
+ab-prop-mass-floors = Kat sayısı
+ab-prop-mass-area = Brüt kat alanı
+ab-schedules-new-masses = Kütleler
+ab-tool-export-gbxml = gbXML
+ab-gbxml-save-title = gbXML dışa aktar
+ab-gbxml-filter = Enerji modelleri
+ab-schedule-col-keynote = Açıklama anahtarı
+ab-schedule-col-description = Açıklama
+ab-tool-shadows = Gölgeler
+ab-tool-shadows-hint = Bu plandaki güneş gölgelerini aç veya kapat
+ab-tool-angle-dimension = Açı
+ab-tool-angle-dimension-hint = İki duvara, sonra yayın yerine tıklayın.
+ab-tool-radius-dimension = Yarıçap
+ab-tool-radius-dimension-hint = Eğri bir duvara, sonra ölçünün yerine tıklayın.
+ab-tool-diameter-dimension = Çap
+ab-tool-diameter-dimension-hint = Eğri bir duvara, sonra ölçünün yerine tıklayın.
+ab-tool-arc-dimension = Yay uzunluğu
+ab-tool-arc-dimension-hint = Eğri bir duvara, sonra ölçünün yerine tıklayın.
+ab-tool-replace-text = Bul ve değiştir
+ab-tool-replace-text-hint = Metin notlarındaki sözcükleri değiştirir.
+ab-tool-analytical-solve = Çerçeveyi çöz
+ab-tool-analytical-solve-hint = Çerçeveyi çöz, her elemanın kuvvetlerini ve sehimini listele
+ab-frame-solved = Çerçeve çözüldü. En büyük yer değiştirme { $displacement } mm.
+ab-tool-color-rooms = Odaları renklendir
+ab-tool-color-rooms-hint = Odaları önce ada, sonra bölüme göre renklendir, sonra kapat
+ab-prompt-annotation-angle-first = Açı: birinci duvara tıklayın.
+ab-prompt-annotation-angle-second = Açı: ikinci duvara tıklayın.
+ab-prompt-annotation-arc-wall = Eğri bir duvara tıklayın.

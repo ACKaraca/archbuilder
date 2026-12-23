@@ -130,6 +130,70 @@ fn title(upper: &str) -> String {
     out
 }
 
+/// The lines of the postal address that the attribute `name` of the spatial element `o` refers to.
+fn postal(src: &Source, o: u64, name: &str) -> Option<String> {
+    let address = reference(src.attribute(o, name))?;
+    let mut lines: Vec<String> = match src.attribute(address, "AddressLines") {
+        Some(arc_io_ifc::Parameter::List(items)) => {
+            items.iter().filter_map(|p| text(Some(p))).collect()
+        }
+        _ => Vec::new(),
+    };
+    for field in ["PostalBox", "PostalCode", "Town", "Region", "Country"] {
+        lines.extend(text(src.attribute(address, field)));
+    }
+    lines.retain(|l| !l.trim().is_empty());
+    clean(&Some(lines.join("\n")))
+}
+
+/// The name of the actor of the file that is called `name` or, when a role is given, plays it: an
+/// organization's name, or a person's given and family name.
+fn actor(src: &Source, name: &str, role: Option<&str>) -> Option<String> {
+    let named = |a: u64| {
+        text(src.attribute(a, "Name")).is_some_and(|n| n.trim().eq_ignore_ascii_case(name))
+    };
+    let plays = |a: u64| {
+        reference(src.attribute(a, "TheActor")).is_some_and(|party| {
+            references(src.attribute(party, "Roles"))
+                .into_iter()
+                .any(|r| text(src.attribute(r, "Role")).as_deref() == role)
+        })
+    };
+    let actors: Vec<u64> = src.file.instances_of("IFCACTOR").map(|i| i.name).collect();
+    let found = actors
+        .iter()
+        .find(|a| named(**a))
+        .or_else(|| actors.iter().find(|a| role.is_some() && plays(**a)))?;
+    let party = reference(src.attribute(*found, "TheActor"))?;
+    let whole = text(src.attribute(party, "Name")).or_else(|| {
+        let parts: Vec<String> = ["GivenName", "FamilyName"]
+            .into_iter()
+            .filter_map(|f| text(src.attribute(party, f)))
+            .collect();
+        Some(parts.join(" "))
+    });
+    clean(&whole)
+}
+
+/// The text of the property `name` of the common property set of the building `o`.
+fn building_text(o: &ObjectView, name: &str) -> Option<String> {
+    o.property_sets
+        .iter()
+        .filter(|s| s.name.as_deref() == Some("Pset_BuildingCommon"))
+        .flat_map(|s| &s.properties)
+        .find(|p| p.property.name.as_deref() == Some(name))
+        .and_then(|p| match &p.property.value {
+            PropertyValue::Single {
+                nominal: Some(n), ..
+            } => match &n.value {
+                Value::Text(t) => clean(&Some(t.clone())),
+                Value::Integer(i) => Some(i.to_string()),
+                _ => None,
+            },
+            _ => None,
+        })
+}
+
 fn apply(m: &Matrix, p: [f64; 3]) -> [f64; 3] {
     [
         m[0] * p[0] + m[1] * p[1] + m[2] * p[2] + m[3],
@@ -553,7 +617,9 @@ impl<'a> Mapper<'a> {
 
     fn wall(&mut self, o: &ObjectView, storey: (usize, usize), level: f64) -> Option<Item> {
         let soup = self.soup(o, false)?;
-        let prism = geom::prism(&soup)?;
+        let plain = geom::prism(&soup);
+        let cut = plain.is_none();
+        let prism = plain.or_else(|| geom::notched(&soup))?;
         if !prism.holes.is_empty() {
             return None;
         }
@@ -587,6 +653,13 @@ impl<'a> Mapper<'a> {
         if mismatch {
             self.lose(
                 reasons::IMPORT_LAYERS_MISMATCH,
+                &class_name(self.src, &o.type_name),
+                o,
+            );
+        }
+        if cut {
+            self.lose(
+                reasons::IMPORT_NOTCH_REGENERATED,
                 &class_name(self.src, &o.type_name),
                 o,
             );
@@ -952,28 +1025,24 @@ pub fn map(src: &Source, options: &MapOptions<'_>) -> Result<Plan> {
     // The spatial structure. The export writes one building, so the buildings of a file are one
     // building of the document: the first one's, with the storeys of the others (their names
     // prefixed by their building's); each further building is reported.
-    let mut building_names: Vec<(u64, String)> = Vec::new();
     for o in views
         .objects
         .iter()
         .filter(|o| o.type_name == "IFCBUILDING")
     {
-        if mapper.buildings.is_empty() {
-            let kept = mapper.kept(o);
-            mapper.buildings.push(BuildingPlan {
-                name: mapper.name(o, "Building"),
-                address: None,
-                elevation: o.elevation.unwrap_or(0.0),
-                kept,
-                storeys: Vec::new(),
-                grids: Vec::new(),
-                foreign: Vec::new(),
-            });
-        } else {
-            mapper.lose(reasons::IMPORT_BUILDING_MERGED, "IfcBuilding", o);
-        }
-        building_names.push((o.instance, mapper.name(o, "Building")));
-        mapper.building_of.insert(o.instance, 0);
+        let kept = mapper.kept(o);
+        mapper
+            .building_of
+            .insert(o.instance, mapper.buildings.len());
+        mapper.buildings.push(BuildingPlan {
+            name: mapper.name(o, "Building"),
+            address: postal(src, o.instance, "BuildingAddress"),
+            elevation: o.elevation.unwrap_or(0.0),
+            kept,
+            storeys: Vec::new(),
+            grids: Vec::new(),
+            foreign: Vec::new(),
+        });
     }
     if mapper.buildings.is_empty() {
         mapper.buildings.push(BuildingPlan {
@@ -1009,24 +1078,10 @@ pub fn map(src: &Source, options: &MapOptions<'_>) -> Result<Plan> {
             found
         };
         let kept = mapper.kept(o);
-        let own_building = o
-            .aggregate_parent
-            .and_then(|p| building_names.iter().find(|(i, _)| *i == p))
-            .filter(|(i, _)| {
-                views
-                    .objects
-                    .iter()
-                    .find(|b| b.type_name == "IFCBUILDING")
-                    .is_some_and(|b| b.instance != *i)
-            })
-            .map(|(_, n)| n.clone());
         let list = &mut mapper.buildings[building].storeys;
         let storey_name = clean(&o.name).unwrap_or_else(|| format!("Storey {}", list.len() + 1));
         list.push(StoreyPlan {
-            name: match own_building {
-                Some(b) => format!("{b} - {storey_name}"),
-                None => storey_name,
-            },
+            name: storey_name,
             elevation: 0.0,
             kept,
             items: Vec::new(),
@@ -1109,6 +1164,10 @@ pub fn map(src: &Source, options: &MapOptions<'_>) -> Result<Plan> {
             Kind::Wall => mapper
                 .wall(o, (building, storey), level)
                 .or_else(|| Some(mapper.foreign(o, Some(reasons::IMPORT_SHAPE_NOT_RECOGNIZED)))),
+            // A landing is part of its stair, which is kept as foreign elements, not a floor.
+            Kind::Slab if o.effective_predefined_type.as_deref() == Some("LANDING") => {
+                Some(mapper.foreign(o, None))
+            }
             Kind::Slab => {
                 let predefined = o.effective_predefined_type.as_deref().unwrap_or("");
                 let roof = predefined == "ROOF";
@@ -1208,6 +1267,8 @@ pub fn map(src: &Source, options: &MapOptions<'_>) -> Result<Plan> {
         }
     }
     let project_object = views.objects.iter().find(|o| o.type_name == "IFCPROJECT");
+    let building = views.objects.iter().find(|o| o.type_name == "IFCBUILDING");
+    let of_building = |name: &str| building.and_then(|o| building_text(o, name));
     let project = project_object.map_or_else(ProjectPlan::default, |o| ProjectPlan {
         name: clean(&o.name),
         long_name: src
@@ -1219,6 +1280,19 @@ pub fn map(src: &Source, options: &MapOptions<'_>) -> Result<Plan> {
             .attribute(o.instance, "Phase")
             .and_then(|p| text(Some(p)))
             .filter(|t| !t.trim().is_empty()),
+        number: of_building("Reference"),
+        client: actor(src, "Client", Some("CLIENT")),
+        author: actor(src, "Author", None),
+        organization: actor(src, "Issuer", None),
+        address: views
+            .objects
+            .iter()
+            .filter(|o| o.type_name == "IFCSITE")
+            .find_map(|o| postal(src, o.instance, "SiteAddress"))
+            .or_else(|| postal(src, building?.instance, "BuildingAddress")),
+        occupancy_type: of_building("OccupancyType"),
+        year_of_construction: of_building("YearOfConstruction"),
+        construction_method: of_building("ConstructionMethod"),
         geo: views.georeference.as_ref().and_then(|g| {
             let crs = g.crs.as_ref().and_then(|c| c.name.clone())?;
             let u = g.crs.as_ref().map_or(1.0, |c| c.map_unit_to_meters);

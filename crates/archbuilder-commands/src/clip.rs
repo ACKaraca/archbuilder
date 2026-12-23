@@ -124,7 +124,11 @@ fn with_group_elements(snapshot: &Snapshot, selected: &[ObjectId]) -> Vec<Object
 ///
 /// # Errors
 /// `ab.cmd.nothing_selected` when none of `ids` can be copied.
-#[allow(clippy::too_many_lines, reason = "one arm for each kind captured")]
+#[allow(
+    clippy::too_many_lines,
+    clippy::cognitive_complexity,
+    reason = "one arm for each kind captured"
+)]
 pub fn capture(snapshot: &Snapshot, selected: &[ObjectId]) -> Result<Json> {
     let ids = with_group_elements(snapshot, selected);
     let mut items: Vec<Json> = Vec::new();
@@ -220,16 +224,67 @@ pub fn capture(snapshot: &Snapshot, selected: &[ObjectId]) -> Result<Json> {
             | types::GRID
             | types::REFERENCE_PLANE
             | types::ELEVATOR
+            | types::SEPARATION
+            | types::AREA
+            | types::MASS
+            | types::TERRAIN
+            | types::PAD
+            | types::PROPERTY_LINE
+            | types::LINK
             | types::COMPONENT
             | types::GROUP_INSTANCE
             | types::ROOF_EXTRUSION
-            | types::FOREIGN_ELEMENT => push(
+            | types::FOREIGN_ELEMENT
+            | types::RUN => push(
                 &mut items,
                 *id,
                 None,
                 Json::Array(object.values.iter().map(encode).collect()),
                 &key,
             ),
+            types::COLUMN | types::BEAM | types::FOUNDATION | types::BEAM_SYSTEM | types::TRUSS => {
+                let mut values = if key == types::FOUNDATION {
+                    archbuilder_model::foundation::detached(snapshot, &object)
+                        .unwrap_or_else(|| object.values.clone())
+                } else {
+                    object.values.clone()
+                };
+                // Like a wall: the height is kept, the levels and floor above stay behind.
+                if key == types::COLUMN
+                    && let Some(height) =
+                        archbuilder_model::structural::body(snapshot, &object).map(|b| b.length)
+                {
+                    let mut put = |at: usize, v: Option<Value>| {
+                        if let Some(slot) = values.get_mut(at) {
+                            *slot = v;
+                        }
+                    };
+                    put(types::column::HEIGHT, Some(types::length(height)));
+                    put(types::column::TOP_LEVEL, None);
+                    put(types::column::TOP_HOST, None);
+                }
+                push(
+                    &mut items,
+                    *id,
+                    None,
+                    Json::Array(values.iter().map(encode).collect()),
+                    &key,
+                );
+                // The sections go along, for a document that does not have them.
+                let sections: Vec<Json> = crate::structural::section_slots(&key)
+                    .iter()
+                    .filter_map(|slot| match object.values.get(*slot) {
+                        Some(Some(Value::Reference(s))) => spatial::get(snapshot, *s),
+                        _ => None,
+                    })
+                    .map(|s| Json::Array(s.values.iter().map(encode).collect()))
+                    .collect();
+                if let Some(item) = items.last_mut().and_then(Json::as_object_mut)
+                    && item.get("id").and_then(Json::as_str) == Some(id.to_string().as_str())
+                {
+                    item.insert("sections".into(), Json::Array(sections));
+                }
+            }
             _ => {}
         }
     }
@@ -317,6 +372,28 @@ pub fn capture(snapshot: &Snapshot, selected: &[ObjectId]) -> Result<Json> {
                 Json::Array(object.values.iter().map(encode).collect()),
                 &key,
             );
+        }
+    }
+    // The reinforcement of the captured columns and beams goes along; a set alone is not copied.
+    for kind in crate::structural::HOSTED {
+        for set in spatial::objects(snapshot, kind) {
+            let Some(Some(Value::Reference(host))) = set.values.get(1) else {
+                continue;
+            };
+            if ids.iter().take(MAX_ITEMS).any(|id| id == host)
+                && matches!(
+                    spatial::type_of(snapshot, *host).as_deref(),
+                    Some(types::COLUMN | types::BEAM)
+                )
+            {
+                push(
+                    &mut items,
+                    set.id,
+                    Some(*host),
+                    Json::Array(set.values.iter().map(encode).collect()),
+                    kind,
+                );
+            }
         }
     }
     if items.is_empty() {
@@ -587,6 +664,82 @@ pub(crate) fn paste_content(
             moved.values(&name),
         )?);
     }
+    // Pasted columns and beams by the identifier they were copied from.
+    let mut members: BTreeMap<String, ObjectId> = BTreeMap::new();
+    for item in content
+        .get("items")
+        .and_then(Json::as_array)
+        .into_iter()
+        .flatten()
+        .take(MAX_ITEMS)
+    {
+        let key = item.get("key").and_then(Json::as_str).unwrap_or_default();
+        if !archbuilder_model::structural::KINDS.contains(&key) {
+            continue;
+        }
+        let decode_all = |json: Option<&Json>| -> Vec<Option<Value>> {
+            json.and_then(Json::as_array)
+                .map(|v| v.iter().map(decode).collect())
+                .unwrap_or_default()
+        };
+        let sections: Vec<_> = item
+            .get("sections")
+            .and_then(Json::as_array)
+            .into_iter()
+            .flatten()
+            .map(|s| decode_all(Some(s)))
+            .collect();
+        if crate::structural::HOSTED.contains(&key) {
+            // Its host was pasted before it.
+            let text = |name: &str| item.get(name).and_then(Json::as_str);
+            if let Some(host) = text("host").and_then(|h| members.get(h).copied()) {
+                let mut values = decode_all(item.get("values"));
+                if let Some(slot) = values.get_mut(1) {
+                    *slot = Some(Value::Reference(host));
+                }
+                created.push(crate::structural::paste_hosted(ctx, key, values, storey)?);
+            }
+            continue;
+        }
+        let new = crate::structural::paste(
+            ctx,
+            key,
+            &decode_all(item.get("values")),
+            &sections,
+            &xf,
+            storey,
+        )?;
+        if let Some(old) = item.get("id").and_then(Json::as_str) {
+            members.insert(old.to_owned(), new);
+        }
+        created.push(new);
+    }
+    for (key, _, _, values) in decoded.iter().cloned() {
+        if key != types::RUN {
+            continue;
+        }
+        created.push(crate::run::add_copy(ctx, &values, &xf, storey)?);
+    }
+    for (key, _, _, values) in decoded.iter().cloned() {
+        if key != types::SEPARATION && key != types::AREA && key != types::MASS {
+            continue;
+        }
+        // An area needs its scheme, which a paste from another document does not have.
+        if key == types::AREA
+            && archbuilder_model::area::Area::from_values(&values)
+                .is_none_or(|a| spatial::get(ctx.snapshot(), a.scheme).is_none())
+        {
+            continue;
+        }
+        let name = crate::spaces::next_name(ctx, &key, storey)?;
+        let moved = crate::spaces::moved_values(&key, &values, &name, &xf)?;
+        created.push(create(ctx, &key, Some(storey), moved)?);
+    }
+    for (key, _, _, values) in &decoded {
+        if archbuilder_model::topo::is_site_key(key) {
+            created.push(crate::site::paste(ctx, key, values, &xf)?);
+        }
+    }
     // A component moves with the paste; its family type stays (the type must exist here).
     for (key, _, _, values) in decoded.iter().cloned() {
         if key != types::FOREIGN_ELEMENT {
@@ -794,6 +947,11 @@ pub(crate) fn paste_content(
 /// grids, reference planes and roofs by extrusion (open lines). A ghost of the paste draws them
 /// moved.
 #[must_use]
+#[allow(
+    clippy::too_many_lines,
+    clippy::cognitive_complexity,
+    reason = "one arm for each kind drawn"
+)]
 pub fn outlines(content: &Json) -> Vec<Vec<[f64; 2]>> {
     let items = content.get("items").and_then(Json::as_array);
     let mut out = Vec::new();
@@ -836,6 +994,39 @@ pub fn outlines(content: &Json) -> Vec<Vec<[f64; 2]>> {
             let (s, c) = r.direction.sin_cos();
             let run = r.landing_start + r.length + r.landing_end;
             out.push(vec![r.start, [r.start[0] + c * run, r.start[1] + s * run]]);
+        } else if key == types::COLUMN {
+            if let Some(c) = archbuilder_model::structural::Column::from_values(&values) {
+                let at = |dx: f64, dy: f64| [c.at[0] + dx, c.at[1] + dy];
+                out.push(vec![
+                    at(-0.15, -0.15),
+                    at(0.15, -0.15),
+                    at(0.15, 0.15),
+                    at(-0.15, 0.15),
+                    at(-0.15, -0.15),
+                ]);
+            }
+        } else if key == types::FOUNDATION {
+            if let Some(f) = archbuilder_model::foundation::Foundation::from_values(&values) {
+                out.push(if f.path.is_empty() {
+                    vec![f.at, [f.at[0] + 0.3, f.at[1]]]
+                } else {
+                    f.path
+                });
+            }
+        } else if key == types::TRUSS {
+            if let Some(d) = archbuilder_model::framing::Truss::from_values(&values) {
+                out.push(vec![d.start, d.end]);
+            }
+        } else if key == types::BEAM_SYSTEM {
+            if let Some(d) = archbuilder_model::framing::BeamSystem::from_values(&values) {
+                let mut l = d.points;
+                l.extend(l.first().copied());
+                out.push(l);
+            }
+        } else if key == types::BEAM {
+            if let Some(b) = archbuilder_model::structural::Beam::from_values(&values) {
+                out.push(vec![b.start, b.end]);
+            }
         } else if key == types::GRID
             && let Some(g) = archbuilder_model::datum::Grid::from_values(&values)
         {
@@ -856,6 +1047,10 @@ pub fn outlines(content: &Json) -> Vec<Vec<[f64; 2]>> {
             if lo <= hi {
                 out.push(vec![at(lo), at(hi)]);
             }
+        } else if key == types::RUN
+            && let Some(r) = archbuilder_model::run::Run::from_values(&values)
+        {
+            out.push(r.plan_path());
         } else if key == types::FOREIGN_ELEMENT
             && let Some(outline) = archbuilder_model::foreign::plan_outline(&values)
         {

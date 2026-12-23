@@ -15,7 +15,10 @@ use arc_base::{Error, ObjectId, Result};
 use arc_command::Invocation;
 use arc_command::prompt::{Feedback, Point, PointEntry, PromptInput, PromptSession};
 use arc_doc::Snapshot;
-use archbuilder_commands::annotation::{DIMENSION, SET, TAG, TEXT, WALL_DIMENSION};
+use archbuilder_commands::annotation::{
+    ANGLE_DIMENSION, ARC_DIMENSION, DIAMETER_DIMENSION, DIMENSION, RADIUS_DIMENSION, SET, SPOT,
+    TAG, TEXT, WALL_DIMENSION,
+};
 use archbuilder_model::annotation::{self as model, Anchor, Annotation, Kind, Role};
 use archbuilder_model::spatial;
 use archbuilder_model::types::{DOOR, GRID, WALL, WINDOW};
@@ -37,6 +40,29 @@ pub enum Mode {
     Tag,
     /// A text note at a clicked point.
     Text,
+    /// The elevation of a point of a section or elevation.
+    SpotElevation,
+    /// The angle between two picked walls.
+    AngleDimension,
+    /// The radius of a picked arc wall.
+    RadiusDimension,
+    /// The diameter of a picked arc wall.
+    DiameterDimension,
+    /// The length of a picked arc wall.
+    ArcLengthDimension,
+}
+
+impl Mode {
+    /// How many walls a dimension of an angle or an arc takes before its place; `None` for the
+    /// other modes.
+    #[must_use]
+    pub const fn walls(self) -> Option<usize> {
+        match self {
+            Self::AngleDimension => Some(2),
+            Self::RadiusDimension | Self::DiameterDimension | Self::ArcLengthDimension => Some(1),
+            _ => None,
+        }
+    }
 }
 
 /// What the pointer is on: the element, the anchor a click would take and the outline to
@@ -93,16 +119,22 @@ pub fn hover(
         let key = spatial::type_of(snapshot, id)?;
         let accepted = match mode {
             Mode::Dimension => matches!(key.as_str(), WALL | DOOR | WINDOW | GRID),
-            Mode::WallDimension => key == WALL,
-            Mode::Tag => matches!(key.as_str(), DOOR | WINDOW),
-            Mode::Text => false,
+            Mode::WallDimension
+            | Mode::AngleDimension
+            | Mode::RadiusDimension
+            | Mode::DiameterDimension
+            | Mode::ArcLengthDimension => key == WALL,
+            Mode::Tag => model::taggable(&key),
+            Mode::Text | Mode::SpotElevation => false,
         };
         if !accepted {
             continue;
         }
         let roles: &[Role] = match key.as_str() {
             WALL if mode == Mode::Dimension => &WALL_ROLES,
-            WALL => &[Role::Start],
+            // A straight wall has no center, so only arc walls are taken.
+            WALL if mode.walls() == Some(1) => &[Role::ArcCenter],
+            WALL if mode != Mode::Tag => &[Role::Start],
             GRID => &[Role::GridStart, Role::GridEnd],
             _ => &[Role::Insertion],
         };
@@ -161,9 +193,71 @@ pub fn hover(
     })
 }
 
+/// What `mode` would take at `at` (along the view and up) of the section or elevation `view`: a
+/// tag the element there, a dimension or spot elevation a level, sill, head or free point.
+#[must_use]
+pub fn side_hover(
+    snapshot: &Snapshot,
+    view: ObjectId,
+    mode: Mode,
+    at: [f64; 2],
+    aperture: f64,
+) -> Option<Hit> {
+    match mode {
+        Mode::Tag => {
+            let element = model::side_element(snapshot, view, at)?;
+            let (low, high) = model::side_extent(snapshot, view, element)?;
+            Some(Hit {
+                element: Some(element),
+                anchor: Anchor::free(at),
+                outline: vec![low, [high[0], low[1]], high, [low[0], high[1]], low],
+            })
+        }
+        Mode::Dimension | Mode::SpotElevation => {
+            let anchor = model::side_snap(snapshot, view, at, aperture);
+            // A snapped height is shown as a short level line.
+            let outline = anchor.object.map_or_else(Vec::new, |_| {
+                let (u, z, reach) = (anchor.at[0], anchor.at[1], aperture * 4.0);
+                vec![[u - reach, z], [u + reach, z]]
+            });
+            Some(Hit {
+                element: None,
+                anchor,
+                outline,
+            })
+        }
+        Mode::WallDimension
+        | Mode::Text
+        | Mode::AngleDimension
+        | Mode::RadiusDimension
+        | Mode::DiameterDimension
+        | Mode::ArcLengthDimension => None,
+    }
+}
+
+/// [`placement`] for a section or elevation, where a dimension measures a height or a width and
+/// never the slant between its points.
+#[must_use]
+pub fn side_placement(a: [f64; 2], b: [f64; 2], through: [f64; 2]) -> (&'static str, f64, f64) {
+    let v = [
+        through[0] - f64::midpoint(a[0], b[0]),
+        through[1] - f64::midpoint(a[1], b[1]),
+    ];
+    let height = (b[1] - a[1]).abs() > 1.0e-6;
+    let width = (b[0] - a[0]).abs() > 1.0e-6;
+    if height && (!width || v[0].abs() >= v[1].abs()) {
+        ("linear", std::f64::consts::FRAC_PI_2, a[0] - through[0])
+    } else {
+        ("linear", 0.0, through[1] - a[1])
+    }
+}
+
 /// The `anchors` entry of a command's parameters for `anchor`.
 fn param(anchor: &Anchor) -> Value {
     match anchor.object {
+        Some(object) if anchor.role.is_side() => {
+            json!({"role": anchor.role.name(), "object": object.to_string(), "at": anchor.at})
+        }
         Some(object) if anchor.role != Role::Free => {
             json!({"role": anchor.role.name(), "object": object.to_string()})
         }
@@ -212,7 +306,17 @@ pub struct Rubber {
 /// (the style and offset are those of [`placement`]).
 #[must_use]
 pub fn rubber(a: [f64; 2], b: [f64; 2], through: [f64; 2]) -> Rubber {
-    let (style, rotation, offset) = placement(a, b, through);
+    rubber_of(a, b, placement(a, b, through))
+}
+
+/// The rubber band of a dimension between `a` and `b` placed as [`placement`] or
+/// [`side_placement`] says.
+#[must_use]
+pub fn rubber_of(
+    a: [f64; 2],
+    b: [f64; 2],
+    (style, rotation, offset): (&'static str, f64, f64),
+) -> Rubber {
     let d = [b[0] - a[0], b[1] - a[1]];
     let l = d[0].hypot(d[1]).max(1.0e-9);
     let u = if style == "aligned" {
@@ -328,7 +432,33 @@ impl AnnotationTool {
         if self.awaiting_text() {
             return None;
         }
-        hover(snapshot, self.mode?, at, aperture, pixels_per_unit)
+        self.hit(snapshot, self.mode?, at, aperture, pixels_per_unit)
+    }
+
+    /// The view the next command goes to (`None`: the view the application shows).
+    pub fn set_view(&mut self, view: Option<ObjectId>) {
+        self.view = view;
+    }
+
+    /// The view of the tool when it is a section or elevation.
+    #[must_use]
+    pub fn side_view(&self, snapshot: &Snapshot) -> Option<ObjectId> {
+        self.view
+            .filter(|v| archbuilder_model::model_view::is_model_view(snapshot, *v))
+    }
+
+    fn hit(
+        &self,
+        snapshot: &Snapshot,
+        mode: Mode,
+        at: [f64; 2],
+        aperture: f64,
+        pixels_per_unit: Option<f64>,
+    ) -> Option<Hit> {
+        match self.side_view(snapshot) {
+            Some(view) => side_hover(snapshot, view, mode, at, aperture),
+            None => hover(snapshot, mode, at, aperture, pixels_per_unit),
+        }
     }
 
     /// The dimension a third click at `through` would place, for the rubber band: the anchors'
@@ -338,7 +468,7 @@ impl AnnotationTool {
         let [a, b] = self.anchors.as_slice() else {
             return None;
         };
-        Some(placement(a.at, b.at, through))
+        (self.mode == Some(Mode::Dimension)).then(|| placement(a.at, b.at, through))
     }
 
     fn run(
@@ -372,7 +502,7 @@ impl AnnotationTool {
             return Ok(None);
         };
         let snapshot = env.document.snapshot();
-        let hit = hover(&snapshot, mode, at, aperture, pixels_per_unit);
+        let hit = self.hit(&snapshot, mode, at, aperture, pixels_per_unit);
         match mode {
             Mode::Text => {
                 if self.note_at.is_none() {
@@ -392,6 +522,11 @@ impl AnnotationTool {
                 self.run(env, run, command, json!({ key: element.to_string() }))
                     .map(Some)
             }
+            Mode::SpotElevation => {
+                let anchor = hit.map_or_else(|| Anchor::free(at), |h| h.anchor);
+                self.run(env, run, SPOT, json!({"point": param(&anchor)}))
+                    .map(Some)
+            }
             Mode::Dimension => {
                 if self.anchors.len() < 2 {
                     if let Some(hit) = hit {
@@ -401,7 +536,51 @@ impl AnnotationTool {
                 }
                 self.place(env, run, at)
             }
+            Mode::AngleDimension
+            | Mode::RadiusDimension
+            | Mode::DiameterDimension
+            | Mode::ArcLengthDimension => {
+                if mode.walls().is_some_and(|n| self.anchors.len() < n) {
+                    if let Some(a) = hit
+                        .map(|h| h.anchor)
+                        .filter(|a| self.anchors.iter().all(|p| p.object != a.object))
+                    {
+                        self.anchors.push(a);
+                    }
+                    return Ok(None);
+                }
+                self.place_on_walls(env, run, mode, at)
+            }
         }
+    }
+
+    /// The place of the dimension of an angle or an arc: makes it and starts over.
+    fn place_on_walls(
+        &mut self,
+        env: &Env<'_>,
+        run: Runner<'_>,
+        mode: Mode,
+        at: [f64; 2],
+    ) -> Result<Option<Value>> {
+        let walls: Vec<String> = self
+            .anchors
+            .iter()
+            .filter_map(|a| a.object.map(|id| id.to_string()))
+            .collect();
+        let (command, params) = match mode {
+            Mode::AngleDimension => (ANGLE_DIMENSION, json!({"walls": walls, "at": at})),
+            _ => (
+                match mode {
+                    Mode::RadiusDimension => RADIUS_DIMENSION,
+                    Mode::DiameterDimension => DIAMETER_DIMENSION,
+                    _ => ARC_DIMENSION,
+                },
+                json!({"wall": walls.first(), "at": at}),
+            ),
+        };
+        let made = self.run(env, run, command, params);
+        self.anchors.clear();
+        made.map(Some)
     }
 
     /// The third point of a dimension: places the line through `through` and starts over.
@@ -412,7 +591,10 @@ impl AnnotationTool {
         through: [f64; 2],
     ) -> Result<Option<Value>> {
         let [a, b] = [self.anchors[0], self.anchors[1]];
-        let (style, rotation, offset) = placement(a.at, b.at, through);
+        let (style, rotation, offset) = match self.side_view(&env.document.snapshot()) {
+            Some(_) => side_placement(a.at, b.at, through),
+            None => placement(a.at, b.at, through),
+        };
         let made = self.run(
             env,
             run,
@@ -442,7 +624,10 @@ impl AnnotationTool {
         if self.awaiting_text() {
             return self.type_text(env, run, text);
         }
-        let Some(mode @ (Mode::Dimension | Mode::Text)) = self.mode else {
+        let Some(mode) = self.mode.filter(|m| {
+            matches!(m, Mode::Dimension | Mode::Text)
+                || m.walls().is_some_and(|n| self.anchors.len() >= n)
+        }) else {
             return Ok(None);
         };
         let base = self.anchors.last().map(|a| a.at);
@@ -451,6 +636,9 @@ impl AnnotationTool {
         if mode == Mode::Text {
             self.note_at = Some(at);
             return Ok(None);
+        }
+        if mode.walls().is_some() {
+            return self.place_on_walls(env, run, mode, at);
         }
         if self.anchors.len() < 2 {
             self.anchors.push(Anchor::free(at));
@@ -493,6 +681,69 @@ impl AnnotationTool {
     }
 }
 
+/// The center and the size of the box a text of a drawing fills.
+fn text_box(text: &model::Text) -> ([f64; 2], [f64; 2]) {
+    let lines = text.text.lines().count().max(1) as f64;
+    let width = text
+        .text
+        .lines()
+        .map(|l| l.chars().count())
+        .max()
+        .unwrap_or(0) as f64
+        * 0.6
+        * text.height;
+    let height = lines * text.height;
+    let center = match text.align {
+        model::Align::Center => text.at,
+        model::Align::TopLeft => [text.at[0] + width / 2.0, text.at[1] - height / 2.0],
+    };
+    (center, [width, height])
+}
+
+/// The annotations of the plan view `view` a rubber band takes, as
+/// [`archbuilder_model::plan::in_band`] takes elements.
+#[must_use]
+pub fn annotations_in(
+    snapshot: &Snapshot,
+    view: ObjectId,
+    to: &dyn Fn([f64; 2]) -> [f64; 2],
+    band: ([f64; 2], [f64; 2]),
+    crossing: bool,
+) -> Vec<ObjectId> {
+    let drawing = model::drawing(snapshot, view, '.');
+    let mut found = std::collections::BTreeMap::new();
+    let lines = drawing
+        .strokes
+        .iter()
+        .map(|s| (s.annotation, archbuilder_model::plan::flatten(&s.curve)))
+        .chain(drawing.texts.iter().map(|t| {
+            let ([x, y], [w, h]) = text_box(t);
+            let corner = |i: f64, j: f64| [x + i * w / 2.0, y + j * h / 2.0];
+            let corners = [
+                corner(-1.0, -1.0),
+                corner(1.0, -1.0),
+                corner(1.0, 1.0),
+                corner(-1.0, 1.0),
+                corner(-1.0, -1.0),
+            ];
+            (t.annotation, corners.to_vec())
+        }));
+    for (id, line) in lines {
+        let line: Vec<[f64; 2]> = line.into_iter().map(to).collect();
+        let taken = archbuilder_model::plan::band_takes(&line, band, crossing);
+        let entry = found.entry(id).or_insert(!crossing);
+        *entry = if crossing {
+            *entry || taken
+        } else {
+            *entry && taken
+        };
+    }
+    found
+        .into_iter()
+        .filter_map(|(id, taken)| taken.then_some(id))
+        .collect()
+}
+
 /// The annotation of the plan view `view` that has a line or text within `aperture` meters of
 /// `at`: what a drag would move.
 #[must_use]
@@ -516,20 +767,7 @@ pub fn annotation_at(
         }
     }
     for text in &drawing.texts {
-        let lines = text.text.lines().count().max(1) as f64;
-        let width = text
-            .text
-            .lines()
-            .map(|l| l.chars().count())
-            .max()
-            .unwrap_or(0) as f64
-            * 0.6
-            * text.height;
-        let height = lines * text.height;
-        let center = match text.align {
-            model::Align::Center => text.at,
-            model::Align::TopLeft => [text.at[0] + width / 2.0, text.at[1] - height / 2.0],
-        };
+        let (center, [width, height]) = text_box(text);
         let out = [
             ((at[0] - center[0]).abs() - width / 2.0).max(0.0),
             ((at[1] - center[1]).abs() - height / 2.0).max(0.0),
@@ -555,8 +793,15 @@ pub fn dragged(
         Kind::Dimension => {
             let points = model::points(snapshot, &a);
             let (first, last) = (*points.first()?, *points.last()?);
+            if a.style.anchors().is_some() {
+                // A round dimension's line moves toward or away from its first anchor.
+                let reach = |p: [f64; 2]| (p[0] - first[0]).hypot(p[1] - first[1]);
+                a.offset = (a.offset.abs() + reach(to) - reach(from)).max(0.0);
+                return Some(a);
+            }
             let u = match a.style {
-                model::Style::Aligned => {
+                model::Style::Linear => [a.rotation.cos(), a.rotation.sin()],
+                _ => {
                     let d = [last[0] - first[0], last[1] - first[1]];
                     let l = d[0].hypot(d[1]);
                     if l <= 0.0 {
@@ -564,10 +809,21 @@ pub fn dragged(
                     }
                     [d[0] / l, d[1] / l]
                 }
-                model::Style::Linear => [a.rotation.cos(), a.rotation.sin()],
             };
             a.offset += -u[1] * delta[0] + u[0] * delta[1];
         }
+        Kind::Line
+        | Kind::Region
+        | Kind::Mask
+        | Kind::Insulation
+        | Kind::BreakLine
+        | Kind::RevisionCloud
+        | Kind::Legend => {
+            for anchor in &mut a.anchors {
+                anchor.at = [anchor.at[0] + delta[0], anchor.at[1] + delta[1]];
+            }
+        }
+        Kind::SpotElevation => return None,
         Kind::Text | Kind::Tag => {
             let p = a.position.unwrap_or_default();
             a.position = Some([p[0] + delta[0], p[1] + delta[1]]);
@@ -589,6 +845,18 @@ pub fn drag_params(
     Some(match a.kind {
         Kind::Dimension => json!({"annotation": id.to_string(), "offset": a.offset}),
         Kind::Text | Kind::Tag => json!({"annotation": id.to_string(), "position": a.position}),
+        // Not dragged: `dragged` has returned nothing.
+        Kind::SpotElevation => return None,
+        // A detail item moves as a whole.
+        Kind::Line
+        | Kind::Region
+        | Kind::Mask
+        | Kind::Insulation
+        | Kind::BreakLine
+        | Kind::RevisionCloud
+        | Kind::Legend => {
+            json!({"annotation": id.to_string(), "shift": [to[0] - from[0], to[1] - from[1]]})
+        }
     })
 }
 

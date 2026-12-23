@@ -10,9 +10,10 @@
 //! No function in this crate panics; a solid that cannot be derived or meshed is reported and the
 //! export goes on with the rest.
 
+use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 
-use arc_base::math::Point3;
+use arc_base::math::{Point3, Vector3};
 use arc_base::{Cancel, Error, Limits, ObjectId, Result, Tolerance};
 use arc_doc::{Object, Snapshot};
 use arc_geom::Polyhedron;
@@ -23,11 +24,14 @@ use arc_io_mesh::{
 };
 use arc_mesh::TriMesh;
 use archbuilder_model::cleanup::{self, PieceClass};
+use archbuilder_model::element_type::{Layers, TypeKind, type_of};
 use archbuilder_model::family::def::{Detail, ViewKind};
 use archbuilder_model::insert::{self, Insert, Role};
+use archbuilder_model::material::Library;
 use archbuilder_model::types::{
-    CEILING, COMPONENT, DOOR, DORMER, ELEVATOR, FLOOR, FLOOR_EDGE, RAILING, RAMP, REFERENCE_PLANE,
-    ROOF, ROOF_EDGE, ROOF_EXTRUSION, ROOM, SELECTION_SET, STAIR, WALL, WINDOW, WORK_PLANE,
+    BEAM, BEAM_SYSTEM, CEILING, COLUMN, COMPONENT, CONNECTION, DOOR, DORMER, ELEVATOR, FLOOR,
+    FLOOR_EDGE, FOUNDATION, RAILING, RAMP, REBAR, REFERENCE_PLANE, ROOF, ROOF_EDGE, ROOF_EXTRUSION,
+    ROOM, SELECTION_SET, STAIR, TRUSS, WALL, WINDOW, WORK_PLANE,
 };
 use archbuilder_model::wall::Wall;
 use archbuilder_model::{spatial, types};
@@ -172,7 +176,11 @@ pub struct MeshExport {
 
 /// The materials: a stable name, the color as linear RGB and the opacity. The names are
 /// identifiers, not messages, so a file reads the same in every language.
-const MATERIALS: [(&str, [f32; 3], f32); 25] = [
+const MATERIALS: [(&str, [f32; 3], f32); 33] = [
+    ("terrain", [0.52, 0.45, 0.32], 1.0),
+    ("structure.concrete", [0.55, 0.55, 0.53], 1.0),
+    ("structure.steel", [0.35, 0.40, 0.48], 1.0),
+    ("structure.timber", [0.60, 0.42, 0.22], 1.0),
     ("wall.core", [0.62, 0.58, 0.50], 1.0),
     ("wall.finish", [0.80, 0.77, 0.70], 1.0),
     ("wall.layer", [0.72, 0.66, 0.46], 1.0),
@@ -197,14 +205,27 @@ const MATERIALS: [(&str, [f32; 3], f32); 25] = [
     ("ramp", [0.72, 0.70, 0.66], 1.0),
     ("elevator.car", [0.55, 0.58, 0.62], 1.0),
     ("family.component", [0.7, 0.68, 0.62], 1.0),
+    ("service.duct", [0.45, 0.55, 0.65], 1.0),
+    ("service.pipe", [0.40, 0.45, 0.50], 1.0),
+    ("service.tray", [0.55, 0.50, 0.40], 1.0),
+    ("service.conduit", [0.50, 0.50, 0.55], 1.0),
     ("generic", [0.70, 0.70, 0.70], 1.0),
 ];
 
 /// The solids of one element, each with the material it is drawn with.
-type Bodies = Vec<(&'static str, Polyhedron)>;
+type Bodies = Vec<(Cow<'static, str>, Polyhedron)>;
 
 /// The kinds that have a body, in the order they are written.
-const BODY_KINDS: [&str; 15] = [
+const BODY_KINDS: [&str; 24] = [
+    CONNECTION,
+    REBAR,
+    BEAM_SYSTEM,
+    TRUSS,
+    FOUNDATION,
+    types::TERRAIN,
+    COLUMN,
+    BEAM,
+    types::RUN,
     WALL,
     DOOR,
     WINDOW,
@@ -224,7 +245,13 @@ const BODY_KINDS: [&str; 15] = [
 
 /// The kinds that are not geometry, with what the report says of each: rooms are volumes of air,
 /// the others are drawing aids and lists.
-const BODYLESS: [&str; 6] = [
+const BODYLESS: [&str; 12] = [
+    types::MASS,
+    types::LINK,
+    types::PAD,
+    types::PROPERTY_LINE,
+    types::SEPARATION,
+    types::AREA,
     types::ANNOTATION,
     ROOM,
     types::GRID,
@@ -238,7 +265,7 @@ struct Entry {
     id: Option<ObjectId>,
     key: &'static str,
     label: String,
-    parts: Vec<(&'static str, TriMesh)>,
+    parts: Vec<(Cow<'static, str>, TriMesh)>,
 }
 
 /// A loss of the export, before it is a report item.
@@ -269,7 +296,8 @@ fn label(name: &str, id: ObjectId) -> String {
             }
         })
         .collect();
-    format!("{} [{id}]", clean.trim())
+    // An element without a name starts with its identifier: an OBJ name has no space at its ends.
+    format!("{} [{id}]", clean.trim()).trim().to_owned()
 }
 
 fn curtain_material(class: archbuilder_model::curtain::Class) -> &'static str {
@@ -301,6 +329,84 @@ fn storey_elevation(snapshot: &Snapshot, object: &Object) -> f64 {
         .map_or(0.0, |s| spatial::storey_elevation(snapshot, &s))
 }
 
+/// Whether the ray meets the box between `lo` and `hi`.
+fn enters(lo: [f64; 3], hi: [f64; 3], origin: [f64; 3], direction: [f64; 3]) -> bool {
+    let (mut near, mut far) = (0.0_f64, f64::INFINITY);
+    for k in 0..3 {
+        if direction[k] == 0.0 {
+            if origin[k] < lo[k] || origin[k] > hi[k] {
+                return false;
+            }
+            continue;
+        }
+        let (a, b) = (
+            (lo[k] - origin[k]) / direction[k],
+            (hi[k] - origin[k]) / direction[k],
+        );
+        near = near.max(a.min(b));
+        far = far.min(a.max(b));
+    }
+    near <= far
+}
+
+/// Where the ray crosses a triangle, as a multiple of `direction`; `None` when it misses it.
+fn crossing([a, b, c]: [Point3; 3], origin: Point3, direction: Vector3) -> Option<f64> {
+    let (u, v) = (b - a, c - a);
+    let p = direction.cross(&v);
+    let det = u.dot(&p);
+    if det == 0.0 {
+        return None;
+    }
+    let s = origin - a;
+    let q = s.cross(&u);
+    let (x, y, t) = (s.dot(&p) / det, direction.dot(&q) / det, v.dot(&q) / det);
+    (x >= 0.0 && y >= 0.0 && x + y <= 1.0 && t >= 0.0).then_some(t)
+}
+
+/// The element of `candidates` whose body the ray from `origin` along `direction` enters first,
+/// with the distance as a multiple of `direction`. A candidate without a body is passed over.
+#[must_use]
+pub fn first_hit(
+    snapshot: &Snapshot,
+    candidates: &[ObjectId],
+    origin: [f64; 3],
+    direction: [f64; 3],
+) -> Option<(ObjectId, f64)> {
+    let mut best: Option<(ObjectId, f64)> = None;
+    for id in candidates {
+        let (Some(object), Some(key)) =
+            (spatial::get(snapshot, *id), spatial::type_of(snapshot, *id))
+        else {
+            continue;
+        };
+        let Ok(Some(found)) = bodies(snapshot, &key, &object) else {
+            continue;
+        };
+        for (_, solid) in &found {
+            let b = solid.bounding_box();
+            let (lo, hi) = (b.min(), b.max());
+            if !enters([lo.x, lo.y, lo.z], [hi.x, hi.y, hi.z], origin, direction) {
+                continue;
+            }
+            let Ok(mesh) = mesh_of(solid, 1.0, &Limits::DEFAULT) else {
+                continue;
+            };
+            let points = mesh.positions();
+            for t in mesh.triangles() {
+                let [Some(a), Some(b), Some(c)] = t.map(|k| points.get(k as usize)) else {
+                    continue;
+                };
+                if let Some(at) = crossing([*a, *b, *c], origin.into(), direction.into())
+                    && best.is_none_or(|(_, d)| at < d)
+                {
+                    best = Some((*id, at));
+                }
+            }
+        }
+    }
+    best
+}
+
 /// The solids of `object`, which is of the kind `key`. `Ok(None)` for a record that is not
 /// readable (nothing to draw, as in the viewport).
 #[allow(
@@ -318,7 +424,7 @@ fn bodies(snapshot: &Snapshot, key: &str, object: &Object) -> Result<Option<Bodi
             let _ = wall;
             if let Some(curtain) = archbuilder_model::curtain::Derived::of(snapshot, object) {
                 for piece in curtain.solids()? {
-                    out.push((curtain_material(piece.class), piece.solid));
+                    out.push((curtain_material(piece.class).into(), piece.solid));
                 }
                 return Ok(Some(out));
             }
@@ -333,11 +439,11 @@ fn bodies(snapshot: &Snapshot, key: &str, object: &Object) -> Result<Option<Bodi
                             PieceClass::Finish => "wall.finish",
                             PieceClass::Other => "wall.layer",
                         };
-                        out.push((material, piece.solid));
+                        out.push((material.into(), piece.solid));
                     }
                 }
                 None => match insert::wall_solid(snapshot, object) {
-                    Some(solid) => out.push(("wall", solid?)),
+                    Some(solid) => out.push(("wall".into(), solid?)),
                     None => return Ok(None),
                 },
             }
@@ -357,7 +463,7 @@ fn bodies(snapshot: &Snapshot, key: &str, object: &Object) -> Result<Option<Bodi
             };
             let elevation = storey_elevation(snapshot, &host);
             for (role, solid) in insert::pieces(&wall, elevation, &item)? {
-                out.push((insert_material(role, key == WINDOW), solid));
+                out.push((insert_material(role, key == WINDOW).into(), solid));
             }
         }
         FLOOR => {
@@ -368,28 +474,28 @@ fn bodies(snapshot: &Snapshot, key: &str, object: &Object) -> Result<Option<Bodi
                 Some(Ok(solid)) => solid,
                 _ => floor.solid()?,
             };
-            out.push(("floor", solid));
+            out.push(("floor".into(), solid));
         }
         FLOOR_EDGE => {
             let Some(derived) = archbuilder_model::floor_edge::Derived::of(snapshot, object) else {
                 return Ok(None);
             };
             if let Some(solid) = derived.solid()? {
-                out.push(("floor_edge", solid));
+                out.push(("floor_edge".into(), solid));
             }
         }
         ROOF => {
             let Ok(derived) = archbuilder_model::roof::Derived::of(snapshot, object) else {
                 return Ok(None);
             };
-            out.push(("roof", derived.solid_cut()?.0));
+            out.push(("roof".into(), derived.solid_cut()?.0));
         }
         ROOF_EXTRUSION => {
             let Ok(derived) = archbuilder_model::roof_extrusion::Derived::of(snapshot, object)
             else {
                 return Ok(None);
             };
-            out.push(("roof", derived.solid()?));
+            out.push(("roof".into(), derived.solid()?));
         }
         ROOF_EDGE => {
             let Some(derived) = archbuilder_model::roof_edge::Derived::of(snapshot, object) else {
@@ -400,8 +506,14 @@ fn bodies(snapshot: &Snapshot, key: &str, object: &Object) -> Result<Option<Bodi
                     archbuilder_model::roof_edge::Role::Fascia => "roof.fascia",
                     archbuilder_model::roof_edge::Role::Gutter => "roof.gutter",
                 };
-                out.push((material, solid));
+                out.push((material.into(), solid));
             }
+        }
+        types::TERRAIN => {
+            let Ok(solid) = archbuilder_model::topo::solid(snapshot, object) else {
+                return Ok(None);
+            };
+            out.push(("terrain".into(), solid));
         }
         DORMER => {
             let Ok(derived) = archbuilder_model::dormer::Derived::of(snapshot, object) else {
@@ -413,7 +525,7 @@ fn bodies(snapshot: &Snapshot, key: &str, object: &Object) -> Result<Option<Bodi
                 } else {
                     "dormer.wall"
                 };
-                out.push((material, solid));
+                out.push((material.into(), solid));
             }
         }
         CEILING => {
@@ -423,7 +535,7 @@ fn bodies(snapshot: &Snapshot, key: &str, object: &Object) -> Result<Option<Bodi
             let Some(derived) = archbuilder_model::ceiling::derived(snapshot, &shared) else {
                 return Ok(None);
             };
-            out.push(("ceiling", derived.solid()?));
+            out.push(("ceiling".into(), derived.solid()?));
         }
         STAIR => {
             let Some(placed) = archbuilder_model::stair::Placed::of(snapshot, object) else {
@@ -436,13 +548,13 @@ fn bodies(snapshot: &Snapshot, key: &str, object: &Object) -> Result<Option<Bodi
                 layout
                     .solids(placed.base)?
                     .into_iter()
-                    .map(|s| ("stair", s)),
+                    .map(|s| ("stair".into(), s)),
             );
             out.extend(
                 layout
                     .railing_solids(placed.base)?
                     .into_iter()
-                    .map(|s| ("railing", s)),
+                    .map(|s| ("railing".into(), s)),
             );
         }
         RAMP => {
@@ -452,13 +564,13 @@ fn bodies(snapshot: &Snapshot, key: &str, object: &Object) -> Result<Option<Bodi
             let Ok(layout) = &placed.layout else {
                 return Ok(None);
             };
-            out.push(("ramp", layout.solid(placed.base)?));
+            out.push(("ramp".into(), layout.solid(placed.base)?));
         }
         RAILING => {
             let Ok(derived) = archbuilder_model::railing::Derived::of(snapshot, object) else {
                 return Ok(None);
             };
-            out.extend(derived.solids()?.into_iter().map(|s| ("railing", s)));
+            out.extend(derived.solids()?.into_iter().map(|s| ("railing".into(), s)));
         }
         COMPONENT => {
             // The solids a family shows in 3D, one material for all: the slots are the family's
@@ -476,8 +588,34 @@ fn bodies(snapshot: &Snapshot, key: &str, object: &Object) -> Result<Option<Bodi
                     .into_iter()
                     .chain(shared)
                     .filter(|s| s.shown.at(Detail::High, ViewKind::ThreeD))
-                    .map(|s| ("family.component", s.solid)),
+                    .map(|s| ("family.component".into(), s.solid)),
             );
+        }
+        COLUMN | BEAM | FOUNDATION | BEAM_SYSTEM | TRUSS | REBAR | CONNECTION => {
+            use archbuilder_model::profile::Material;
+            let Some(body) = archbuilder_model::structural::body(snapshot, object) else {
+                return Ok(None);
+            };
+            let material = match body.section.class {
+                Material::Concrete => "structure.concrete",
+                Material::Steel | Material::Aluminium => "structure.steel",
+                Material::Timber => "structure.timber",
+            };
+            out.extend(body.solids.into_iter().map(|s| (material.into(), s)));
+        }
+        types::RUN => {
+            let Some(d) = archbuilder_model::run::derived(snapshot, object) else {
+                return Ok(None);
+            };
+            let material = match d.run.domain {
+                archbuilder_model::run::Domain::Duct => "service.duct",
+                archbuilder_model::run::Domain::Pipe => "service.pipe",
+                archbuilder_model::run::Domain::Tray => "service.tray",
+                archbuilder_model::run::Domain::Conduit => "service.conduit",
+            };
+            let mut solids = d.run.solids(d.base)?;
+            solids.extend(archbuilder_model::fabrication::rods(snapshot, &d)?);
+            out.extend(solids.into_iter().map(|s| (material.into(), s)));
         }
         ELEVATOR => {
             let Some(derived) = archbuilder_model::elevator::derived(snapshot, object) else {
@@ -494,11 +632,83 @@ fn bodies(snapshot: &Snapshot, key: &str, object: &Object) -> Result<Option<Bodi
                 &Tolerance::DEFAULT,
                 &Limits::DEFAULT,
             )?;
-            out.push(("elevator.car", solid));
+            out.push(("elevator.car".into(), solid));
         }
         _ => return Ok(None),
     }
     Ok(Some(out))
+}
+
+/// The materials a file can name besides [`MATERIALS`]: the document's materials, by the name
+/// written in the file, with their shading color and opacity.
+type Shades = BTreeMap<String, ([f32; 3], f32)>;
+
+/// The name a material of the document takes in the file (no spaces, which OBJ cannot hold).
+fn material_name(name: &str) -> String {
+    let clean: String = name
+        .chars()
+        .map(|c| {
+            if c.is_whitespace() || c.is_control() || matches!(c, '#' | '\\') {
+                '_'
+            } else {
+                c
+            }
+        })
+        .collect();
+    format!("material.{clean}")
+}
+
+/// Renames the parts of a layered element to the materials of its layers, where the document has
+/// a material of that name: each piece of a wall by its own layer, a floor, roof or ceiling by
+/// the outer layer of its type.
+fn dress(
+    snapshot: &Snapshot,
+    key: &str,
+    object: &Object,
+    library: &Library,
+    shades: &mut Shades,
+    bodies: &mut Bodies,
+) {
+    let mut named = |part: &mut Cow<'static, str>, layer: &str| {
+        let Some(material) = library.get(layer) else {
+            return;
+        };
+        let name = material_name(&material.name);
+        let c = material.shade();
+        shades.insert(name.clone(), ([c.r, c.g, c.b], c.a));
+        *part = Cow::Owned(name);
+    };
+    let kind = match key {
+        WALL => {
+            // The pieces come in the order of `bodies`: one part for each cleaned piece.
+            let Some(pieces) = cleanup::wall_pieces(snapshot, object)
+                .and_then(Result::ok)
+                .filter(|p| p.len() == bodies.len())
+            else {
+                return;
+            };
+            for (piece, (part, _)) in pieces.iter().zip(bodies) {
+                if let Some(layer) =
+                    cleanup::layer_materials_in(snapshot, object, piece.segment).get(piece.layer)
+                {
+                    named(part, layer);
+                }
+            }
+            return;
+        }
+        FLOOR => TypeKind::Floor,
+        ROOF => TypeKind::Roof,
+        CEILING => TypeKind::Ceiling,
+        _ => return,
+    };
+    let outer = type_of(snapshot, kind, &object.values)
+        .and_then(|t| Layers::from_values(&t.values))
+        .and_then(|l| l.layers.into_iter().find(|l| l.thickness > 1.0e-9));
+    if let Some(outer) = outer {
+        for (part, _) in bodies {
+            named(part, &outer.material);
+        }
+    }
 }
 
 /// The height of the car of an elevator, as the viewport draws it, in meters.
@@ -543,12 +753,13 @@ fn srgb(linear: f32) -> f32 {
     }
 }
 
-fn material_of(name: &str, gltf_file: bool) -> Material {
-    let (_, color, alpha) = MATERIALS
-        .iter()
-        .find(|(n, _, _)| *n == name)
-        .copied()
-        .unwrap_or(("generic", [0.7, 0.7, 0.7], 1.0));
+fn material_of(name: &str, gltf_file: bool, shades: &Shades) -> Material {
+    let (color, alpha) = shades.get(name).copied().unwrap_or_else(|| {
+        MATERIALS
+            .iter()
+            .find(|(n, _, _)| *n == name)
+            .map_or(([0.7, 0.7, 0.7], 1.0), |&(_, c, a)| (c, a))
+    });
     if gltf_file {
         Material {
             name: name.to_owned(),
@@ -588,24 +799,32 @@ fn extras(entry: &Entry, name: &str) -> Preserved {
 }
 
 /// Makes the scene of a collected set of elements.
-fn scene_of(entries: &[Entry], options: &MeshOptions, project: &str) -> Result<MeshScene> {
+fn scene_of(
+    entries: &[Entry],
+    options: &MeshOptions,
+    project: &str,
+    shades: &Shades,
+) -> Result<MeshScene> {
     let gltf_file = options.format.is_gltf();
     let mut scene = MeshScene::default();
     let used: BTreeSet<&str> = entries
         .iter()
-        .flat_map(|e| e.parts.iter().map(|(m, _)| *m))
+        .flat_map(|e| e.parts.iter().map(|(m, _)| m.as_ref()))
         .collect();
     if options.materials {
-        scene.materials = used.iter().map(|m| material_of(m, gltf_file)).collect();
+        scene.materials = used
+            .iter()
+            .map(|m| material_of(m, gltf_file, shades))
+            .collect();
     }
     let material = |name: &str| options.materials.then(|| name.to_owned());
     // The element's parts, or the parts of everything when merged: one per material.
     let merged;
     let entries: &[Entry] = if options.merge {
-        let mut by_material: BTreeMap<&'static str, Vec<&TriMesh>> = BTreeMap::new();
+        let mut by_material: BTreeMap<Cow<'static, str>, Vec<&TriMesh>> = BTreeMap::new();
         for entry in entries {
             for (m, mesh) in &entry.parts {
-                by_material.entry(m).or_default().push(mesh);
+                by_material.entry(m.clone()).or_default().push(mesh);
             }
         }
         let mut parts = Vec::new();
@@ -630,7 +849,7 @@ fn scene_of(entries: &[Entry], options: &MeshOptions, project: &str) -> Result<M
             scene.meshes.push(MeshPart {
                 name: entry.label.clone(),
                 mesh: mesh.clone(),
-                material: material(m),
+                material: material(m.as_ref()),
                 preserved: Preserved::default(),
             });
         }
@@ -700,6 +919,54 @@ fn measure(scene: &MeshScene) -> (usize, [[f64; 3]; 2]) {
     (triangles, [lo, hi])
 }
 
+/// An element, its kind and the meshes of its parts.
+pub(crate) type ElementMeshes = (std::sync::Arc<Object>, &'static str, Vec<TriMesh>);
+
+/// Each element of `snapshot` that has a shape, with its kind and the closed meshes of its
+/// parts in meters. An element whose body fails is left out.
+///
+/// # Errors
+/// The mesh's limits.
+pub(crate) fn element_meshes(snapshot: &Snapshot, limits: &Limits) -> Result<Vec<ElementMeshes>> {
+    let mut out = Vec::new();
+    for key in BODY_KINDS {
+        for object in spatial::objects(snapshot, key) {
+            if let Ok(Some(parts)) = bodies(snapshot, key, &object) {
+                let meshes = parts
+                    .into_iter()
+                    .map(|(_, solid)| mesh_of(&solid, 1.0, limits))
+                    .collect::<Result<Vec<_>>>()?;
+                out.push((object, static_key(key), meshes));
+            }
+        }
+    }
+    for object in spatial::objects(snapshot, types::FOREIGN_ELEMENT) {
+        if let Some(mesh) = archbuilder_model::foreign::mesh(&object.values) {
+            out.push((object, types::FOREIGN_ELEMENT, vec![mesh]));
+        }
+    }
+    for object in spatial::objects(snapshot, types::LINK) {
+        if let Some(mesh) = archbuilder_model::link::placed(&object.values) {
+            out.push((object, types::LINK, vec![mesh]));
+        }
+    }
+    Ok(out)
+}
+
+/// Everything of `snapshot` that has a shape but its links, as one mesh in meters.
+///
+/// # Errors
+/// The mesh's limits.
+pub(crate) fn model_mesh(snapshot: &Snapshot, limits: &Limits) -> Result<TriMesh> {
+    let all = element_meshes(snapshot, limits)?;
+    let meshes: Vec<&TriMesh> = all
+        .iter()
+        .filter(|(_, key, _)| *key != types::LINK)
+        .flat_map(|(_, _, m)| m)
+        .collect();
+    join(&meshes, limits)
+}
+
 /// Writes the elements of `snapshot` as a mesh file.
 ///
 /// # Errors
@@ -717,6 +984,8 @@ pub fn export_mesh(snapshot: &Snapshot, options: &MeshOptions) -> Result<MeshExp
     let mut losses: Vec<Loss> = Vec::new();
     let mut entries: Vec<Entry> = Vec::new();
     let mut inserts = 0_i64;
+    let library = Library::of(snapshot);
+    let mut shades = Shades::new();
     for key in BODY_KINDS {
         for object in spatial::objects(snapshot, key) {
             options.cancel.check()?;
@@ -724,7 +993,15 @@ pub fn export_mesh(snapshot: &Snapshot, options: &MeshOptions) -> Result<MeshExp
                 continue;
             }
             let name = name_of(&object);
-            let derived = bodies(snapshot, key, &object).and_then(|found| {
+            let found = bodies(snapshot, key, &object).map(|found| {
+                found.map(|mut parts| {
+                    if !library.is_empty() {
+                        dress(snapshot, key, &object, &library, &mut shades, &mut parts);
+                    }
+                    parts
+                })
+            });
+            let derived = found.and_then(|found| {
                 found
                     .map(|parts| {
                         parts
@@ -784,7 +1061,7 @@ pub fn export_mesh(snapshot: &Snapshot, options: &MeshOptions) -> Result<MeshExp
                 id: Some(object.id),
                 key: types::FOREIGN_ELEMENT,
                 label: label(&name, object.id),
-                parts: vec![("foreign", mesh)],
+                parts: vec![("foreign".into(), mesh)],
             }),
             _ => losses.push(Loss {
                 reason: reasons::MESH_BODY_FAILED,
@@ -861,7 +1138,7 @@ pub fn export_mesh(snapshot: &Snapshot, options: &MeshOptions) -> Result<MeshExp
         .map(|p| name_of(&p))
         .filter(|n| !n.is_empty())
         .unwrap_or_else(|| "ArchBuilder".to_owned());
-    let scene = scene_of(&entries, options, &project)?;
+    let scene = scene_of(&entries, options, &project, &shades)?;
     let (triangles, bounds) = measure(&scene);
     let mut write_options = WriteOptions {
         cancel: options.cancel.clone(),
@@ -927,4 +1204,16 @@ fn add_losses(report: &mut LossReport, losses: &[Loss]) {
     report.items.sort_by(|a, b| {
         (&a.reason, &a.record_kind, &a.object_id).cmp(&(&b.reason, &b.record_kind, &b.object_id))
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_label_is_a_name_an_obj_file_can_hold() {
+        let id: ObjectId = "016f5e66-e800-707f-a77f-d3d48b345342".parse().unwrap();
+        assert_eq!(label("", id), format!("[{id}]"));
+        assert_eq!(label(" Door #2\n", id), format!("Door _2_ [{id}]"));
+    }
 }

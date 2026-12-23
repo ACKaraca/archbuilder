@@ -13,6 +13,8 @@
 //! fields before them by key; numbers are plain numbers in base units (meters, square meters,
 //! cubic meters), a text is a text.
 
+use crate::material::{Library, Material};
+use crate::units::{UnitKind, UnitSettings};
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
@@ -26,7 +28,7 @@ use crate::error::codes;
 use crate::expr::{self, DataType, Evaluated, Formula};
 use crate::quantity::{self, Quantities};
 use crate::spatial;
-use crate::types::{self, DOOR, ROOM, SCHEDULE, STOREY, WALL, WINDOW};
+use crate::types::{self, AREA, CIRCUIT, DOOR, ROOM, SCHEDULE, STOREY, WALL, WINDOW};
 
 /// The most columns of one schedule.
 pub const MAX_FIELDS: usize = 64;
@@ -67,6 +69,38 @@ coded! {
         Rooms = 2, "rooms";
         /// Walls.
         Walls = 3, "walls";
+        /// Areas of area schemes.
+        Areas = 4, "areas";
+        /// Electrical circuits of the panels.
+        Circuits = 5, "circuits";
+        /// Structural columns, the column schedule.
+        StructuralColumns = 6, "structural_columns";
+        /// Beams and braces, the framing schedule.
+        Framing = 7, "framing";
+        /// Reinforcement sets, the bending totals.
+        Rebar = 8, "rebar";
+        /// Floors.
+        Floors = 9, "floors";
+        /// Roofs drawn by their footprint.
+        Roofs = 10, "roofs";
+        /// Ceilings.
+        Ceilings = 11, "ceilings";
+        /// Stairs.
+        Stairs = 12, "stairs";
+        /// Ramps.
+        Ramps = 13, "ramps";
+        /// Railings.
+        Railings = 14, "railings";
+        /// Placed family components.
+        Components = 15, "components";
+        /// Foundations.
+        Foundations = 16, "foundations";
+        /// Ducts, pipes and trays.
+        Runs = 17, "runs";
+        /// The material takeoff: one row per material of the layered elements.
+        Materials = 18, "materials";
+        /// Concept masses with their floors.
+        Masses = 19, "masses";
     }
 }
 
@@ -79,6 +113,22 @@ impl Category {
             Self::Windows => WINDOW,
             Self::Rooms => ROOM,
             Self::Walls => WALL,
+            Self::Areas => AREA,
+            Self::Masses => types::MASS,
+            Self::Circuits => CIRCUIT,
+            Self::StructuralColumns => crate::types::COLUMN,
+            Self::Framing => crate::types::BEAM,
+            Self::Rebar => crate::types::REBAR,
+            Self::Floors => crate::types::FLOOR,
+            Self::Roofs => crate::types::ROOF,
+            Self::Ceilings => crate::types::CEILING,
+            Self::Stairs => crate::types::STAIR,
+            Self::Ramps => crate::types::RAMP,
+            Self::Railings => crate::types::RAILING,
+            Self::Components => crate::types::COMPONENT,
+            Self::Foundations => crate::types::FOUNDATION,
+            Self::Runs => crate::types::RUN,
+            Self::Materials => crate::types::MATERIAL,
         }
     }
 
@@ -95,6 +145,17 @@ impl Category {
             Self::Doors | Self::Windows => &INSERT_COLUMNS,
             Self::Rooms => &ROOM_COLUMNS,
             Self::Walls => &WALL_COLUMNS,
+            Self::Areas => &AREA_COLUMNS,
+            Self::Masses => &MASS_COLUMNS,
+            Self::Circuits => &CIRCUIT_COLUMNS,
+            Self::StructuralColumns | Self::Framing => &MEMBER_COLUMNS,
+            Self::Rebar => &REBAR_COLUMNS,
+            Self::Floors | Self::Roofs | Self::Ceilings => &SLAB_COLUMNS,
+            Self::Stairs | Self::Ramps | Self::Railings => &PATH_COLUMNS,
+            Self::Components => &COMPONENT_COLUMNS,
+            Self::Foundations => &MEMBER_COLUMNS,
+            Self::Runs => &RUN_COLUMNS,
+            Self::Materials => &MATERIAL_COLUMNS,
         }
     }
 
@@ -105,6 +166,22 @@ impl Category {
             Self::Doors | Self::Windows => &["mark", "type", "width", "height"],
             Self::Rooms => &["number", "name", "area", "perimeter"],
             Self::Walls => &["mark", "type", "length", "height"],
+            Self::Areas => &["name", "scheme", "usage", "area"],
+            Self::Masses => &["name", "height", "area", "storey"],
+            Self::StructuralColumns | Self::Framing => {
+                &["mark", "section", "storey", "length", "volume", "mass"]
+            }
+            Self::Rebar => &["mark", "host", "diameter", "bars", "length", "mass"],
+            Self::Floors | Self::Roofs | Self::Ceilings => &["mark", "type", "area", "volume"],
+            Self::Stairs | Self::Ramps => &["mark", "length", "width", "height"],
+            Self::Railings => &["mark", "length", "storey"],
+            Self::Components => &["mark", "type", "storey", "count"],
+            Self::Foundations => &["mark", "storey", "length", "volume"],
+            Self::Runs => &["mark", "length", "width", "height"],
+            Self::Materials => &["material", "area", "volume", "mass", "cost", "carbon"],
+            Self::Circuits => &[
+                "panel", "slot", "name", "load", "current", "breaker", "wire",
+            ],
         }
     }
 }
@@ -161,6 +238,13 @@ impl std::fmt::Debug for Column {
 /// The key of the column that counts the elements of a row.
 pub const COUNT: &str = "count";
 
+/// A cell of a circuit column: from the circuit, its totals and the name of its panel.
+type CircuitCell = fn(
+    &crate::circuit::Circuit,
+    &crate::circuit::Totals,
+    &dyn Fn(&crate::circuit::Circuit) -> String,
+) -> Cell;
+
 /// What a column reads: one element with its quantities.
 pub struct Source<'a> {
     snapshot: &'a Snapshot,
@@ -183,6 +267,38 @@ impl Source<'_> {
             .map_or(Cell::Empty, |t| Cell::Text(t.to_owned()))
     }
 
+    /// The name of the record the element's section or host field refers to.
+    fn named(&self, field: &str) -> Cell {
+        let at = match field {
+            "host" => types::rebar::HOST,
+            _ if self.is(crate::types::COLUMN) => types::column::SECTION,
+            _ => types::beam::SECTION,
+        };
+        match self.object.values.get(at) {
+            Some(Some(arc_doc::Value::Reference(id))) => crate::spatial::get(self.snapshot, *id)
+                .and_then(|o| types::text(&o.values, 0).map(str::to_owned))
+                .map_or(Cell::Empty, Cell::Text),
+            _ => Cell::Empty,
+        }
+    }
+
+    fn is(&self, key: &str) -> bool {
+        crate::spatial::type_of(self.snapshot, self.object.id).as_deref() == Some(key)
+    }
+
+    /// The mass in kilograms: the net volume at the material's density.
+    fn mass(&self) -> Cell {
+        let density = if self.is(crate::types::REBAR) {
+            Some(crate::rebar::DENSITY)
+        } else {
+            crate::structural::body(self.snapshot, self.object).map(|b| b.section.class.density())
+        };
+        match (density, self.quantities.as_ref().and_then(|q| q.net_volume)) {
+            (Some(d), Some(v)) => Cell::Number((d * v * 10.0).round() / 10.0),
+            _ => Cell::Empty,
+        }
+    }
+
     fn type_name(&self) -> Cell {
         et::type_of_object(self.snapshot, self.object)
             .map(|(_, t)| et::name(&t).to_owned())
@@ -192,12 +308,22 @@ impl Source<'_> {
 
     /// The name of the storey the element stands on.
     fn storey(&self) -> Cell {
+        self.above(STOREY)
+    }
+
+    /// The name of the building the element is in.
+    fn building(&self) -> Cell {
+        self.above(types::BUILDING)
+    }
+
+    /// The name of the nearest owner of the element of the type `kind`.
+    fn above(&self, kind: &str) -> Cell {
         let mut at = self.object.header.owner;
         for _ in 0..4 {
             let Some(object) = at.and_then(|id| spatial::get(self.snapshot, id)) else {
                 break;
             };
-            if spatial::type_of(self.snapshot, object.id).as_deref() == Some(STOREY) {
+            if spatial::type_of(self.snapshot, object.id).as_deref() == Some(kind) {
                 return Cell::Text(
                     types::text(&object.values, 0)
                         .unwrap_or_default()
@@ -217,6 +343,43 @@ impl Source<'_> {
             .map_or(Cell::Empty, |w| {
                 Cell::Text(types::text(&w.values, 0).unwrap_or_default().to_owned())
             })
+    }
+
+    fn area_entry(&self, pick: fn(&crate::area::Entry) -> Option<f64>) -> Cell {
+        crate::area::entry(self.snapshot, self.object)
+            .and_then(|e| pick(&e))
+            .map_or(Cell::Empty, Cell::Number)
+    }
+
+    fn circuit(&self, pick: CircuitCell) -> Cell {
+        let panel = |c: &crate::circuit::Circuit| {
+            c.panel
+                .and_then(|p| spatial::get(self.snapshot, p))
+                .and_then(|o| crate::family::loaded::Component::of(&o))
+                .map(|p| p.name)
+                .unwrap_or_default()
+        };
+        crate::circuit::Circuit::of(self.object).map_or(Cell::Empty, |c| {
+            let totals = crate::circuit::totals(self.snapshot, &c);
+            pick(&c, &totals, &panel)
+        })
+    }
+
+    /// The floor area of the mass on every storey inside it.
+    fn mass_area(&self) -> Cell {
+        let Some(mass) = crate::mass::Mass::from_values(&self.object.values) else {
+            return Cell::Empty;
+        };
+        #[allow(clippy::cast_precision_loss, reason = "a count of storeys")]
+        let floors = crate::mass::floors(self.snapshot, self.object).len() as f64;
+        Cell::Number(mass.footprint() * floors)
+    }
+
+    fn scheme(&self) -> Cell {
+        crate::area::Area::from_values(&self.object.values)
+            .and_then(|a| spatial::get(self.snapshot, a.scheme))
+            .and_then(|o| types::text(&o.values, 0).map(|n| Cell::Text(n.to_owned())))
+            .unwrap_or(Cell::Empty)
     }
 
     fn sill(&self) -> Cell {
@@ -245,7 +408,11 @@ const COUNT_COLUMN: Column = col(COUNT, Measure::Count, Edit::Read, true, |_| {
     Cell::Number(1.0)
 });
 
-const INSERT_COLUMNS: [Column; 10] = [
+const BUILDING_COLUMN: Column = col("building", Measure::Text, Edit::Read, false, |s| {
+    s.building()
+});
+
+const INSERT_COLUMNS: [Column; 11] = [
     col("mark", Measure::Text, Edit::Field("name"), false, |s| {
         s.text(0)
     }),
@@ -269,12 +436,52 @@ const INSERT_COLUMNS: [Column; 10] = [
         s.q(|q| q.net_area)
     }),
     col("storey", Measure::Text, Edit::Read, false, |s| s.storey()),
+    BUILDING_COLUMN,
     col("wall", Measure::Text, Edit::Read, false, |s| s.host()),
     COUNT_COLUMN,
     col("operation", Measure::Text, Edit::Read, false, |s| {
         crate::insert::Insert::of(s.snapshot, s.object)
             .map_or(Cell::Empty, |i| Cell::Text(i.operation.name().to_owned()))
     }),
+];
+
+const MEMBER_COLUMNS: [Column; 7] = [
+    col("mark", Measure::Text, Edit::Field("name"), false, |s| {
+        s.text(0)
+    }),
+    col("section", Measure::Text, Edit::Read, false, |s| {
+        s.named("section")
+    }),
+    col("storey", Measure::Text, Edit::Read, false, |s| s.storey()),
+    col("length", Measure::Length, Edit::Read, true, |s| {
+        s.q(|q| q.length)
+    }),
+    col("volume", Measure::Volume, Edit::Read, true, |s| {
+        s.q(|q| q.net_volume)
+    }),
+    col("mass", Measure::Number, Edit::Read, true, |s| s.mass()),
+    COUNT_COLUMN,
+];
+
+const REBAR_COLUMNS: [Column; 7] = [
+    col("mark", Measure::Text, Edit::Field("name"), false, |s| {
+        s.text(0)
+    }),
+    col("host", Measure::Text, Edit::Read, false, |s| {
+        s.named("host")
+    }),
+    col("diameter", Measure::Length, Edit::Read, false, |s| {
+        s.q(|q| q.width)
+    }),
+    col("bars", Measure::Number, Edit::Read, true, |s| {
+        let n = u32::try_from(crate::rebar::bars(s.snapshot, s.object).len());
+        Cell::Number(f64::from(n.unwrap_or(0)))
+    }),
+    col("length", Measure::Length, Edit::Read, true, |s| {
+        s.q(|q| q.length)
+    }),
+    col("mass", Measure::Number, Edit::Read, true, |s| s.mass()),
+    COUNT_COLUMN,
 ];
 
 const WALL_COLUMNS: [Column; 10] = [
@@ -310,7 +517,8 @@ const WALL_COLUMNS: [Column; 10] = [
     COUNT_COLUMN,
 ];
 
-const ROOM_COLUMNS: [Column; 13] = [
+const ROOM_COLUMNS: [Column; 14] = [
+    BUILDING_COLUMN,
     col("number", Measure::Text, Edit::Field("number"), false, |s| {
         s.text(types::room::NUMBER)
     }),
@@ -367,6 +575,286 @@ const ROOM_COLUMNS: [Column; 13] = [
     col("storey", Measure::Text, Edit::Read, false, |s| s.storey()),
     COUNT_COLUMN,
 ];
+
+const AREA_COLUMNS: [Column; 7] = [
+    col("name", Measure::Text, Edit::Field("name"), false, |s| {
+        s.text(types::area::NAME)
+    }),
+    col("scheme", Measure::Text, Edit::Read, false, |s| s.scheme()),
+    col("usage", Measure::Text, Edit::Field("usage"), false, |s| {
+        s.text(types::area::USAGE)
+    }),
+    col("area", Measure::Area, Edit::Read, true, |s| {
+        s.area_entry(crate::area::Entry::square_meters)
+    }),
+    col("perimeter", Measure::Length, Edit::Read, false, |s| {
+        s.area_entry(crate::area::Entry::perimeter)
+    }),
+    col("storey", Measure::Text, Edit::Read, false, |s| s.storey()),
+    COUNT_COLUMN,
+];
+
+const CIRCUIT_COLUMNS: [Column; 12] = [
+    col("panel", Measure::Text, Edit::Read, false, |s| {
+        s.circuit(|c, _, panel| Cell::Text(panel(c)))
+    }),
+    col("slot", Measure::Count, Edit::Read, false, |s| {
+        s.circuit(|c, _, _| Cell::Number(f64::from(c.slot)))
+    }),
+    col("phase", Measure::Text, Edit::Read, false, |s| {
+        s.circuit(|c, t, _| Cell::Text(crate::circuit::phase(c.slot, t.poles).to_owned()))
+    }),
+    col("name", Measure::Text, Edit::Field("name"), false, |s| {
+        s.text(types::circuit::NAME)
+    }),
+    col("load", Measure::Number, Edit::Read, true, |s| {
+        s.circuit(|_, t, _| Cell::Number(t.va))
+    }),
+    col("voltage", Measure::Number, Edit::Read, false, |s| {
+        s.circuit(|_, t, _| Cell::Number(t.volts))
+    }),
+    col("current", Measure::Number, Edit::Read, false, |s| {
+        s.circuit(|_, t, _| Cell::Number((t.amperes * 100.0).round() / 100.0))
+    }),
+    col("breaker", Measure::Number, Edit::Read, false, |s| {
+        s.circuit(|c, _, _| Cell::Number(c.breaker))
+    }),
+    col("wire", Measure::Number, Edit::Read, false, |s| {
+        s.circuit(|c, _, _| Cell::Number(c.wire))
+    }),
+    col("length", Measure::Length, Edit::Read, false, |s| {
+        s.circuit(|_, t, _| Cell::Number(t.length))
+    }),
+    col("drop", Measure::Number, Edit::Read, false, |s| {
+        s.circuit(|_, t, _| Cell::Number((t.drop_percent * 100.0).round() / 100.0))
+    }),
+    COUNT_COLUMN,
+];
+
+const MASS_COLUMNS: [Column; 5] = [
+    col("name", Measure::Text, Edit::Field("name"), false, |s| {
+        s.text(types::mass::NAME)
+    }),
+    col("height", Measure::Length, Edit::Read, false, |s| {
+        types::meters(&s.object.values, types::mass::HEIGHT).map_or(Cell::Empty, Cell::Number)
+    }),
+    col("area", Measure::Area, Edit::Read, true, |s| s.mass_area()),
+    col("storey", Measure::Text, Edit::Read, false, |s| s.storey()),
+    COUNT_COLUMN,
+];
+
+const SLAB_COLUMNS: [Column; 8] = [
+    col("mark", Measure::Text, Edit::Field("name"), false, |s| {
+        s.text(0)
+    }),
+    col("type", Measure::Text, Edit::Field("type"), false, |s| {
+        s.type_name()
+    }),
+    col("thickness", Measure::Length, Edit::Read, false, |s| {
+        s.q(|q| q.width)
+    }),
+    col("area", Measure::Area, Edit::Read, true, |s| {
+        s.q(|q| q.net_area.or(q.gross_area))
+    }),
+    col("perimeter", Measure::Length, Edit::Read, false, |s| {
+        s.q(|q| q.perimeter)
+    }),
+    col("volume", Measure::Volume, Edit::Read, true, |s| {
+        s.q(|q| q.net_volume)
+    }),
+    col("storey", Measure::Text, Edit::Read, false, |s| s.storey()),
+    COUNT_COLUMN,
+];
+
+const PATH_COLUMNS: [Column; 8] = [
+    col("mark", Measure::Text, Edit::Field("name"), false, |s| {
+        s.text(0)
+    }),
+    col("length", Measure::Length, Edit::Read, true, |s| {
+        s.q(|q| q.length)
+    }),
+    col("width", Measure::Length, Edit::Read, false, |s| {
+        s.q(|q| q.width)
+    }),
+    col("height", Measure::Length, Edit::Read, false, |s| {
+        s.q(|q| q.height)
+    }),
+    col("area", Measure::Area, Edit::Read, true, |s| {
+        s.q(|q| q.net_area)
+    }),
+    col("volume", Measure::Volume, Edit::Read, true, |s| {
+        s.q(|q| q.net_volume)
+    }),
+    col("storey", Measure::Text, Edit::Read, false, |s| s.storey()),
+    COUNT_COLUMN,
+];
+
+const COMPONENT_COLUMNS: [Column; 4] = [
+    col("mark", Measure::Text, Edit::Field("name"), false, |s| {
+        s.text(0)
+    }),
+    col("type", Measure::Text, Edit::Read, false, |s| s.type_name()),
+    col("storey", Measure::Text, Edit::Read, false, |s| s.storey()),
+    COUNT_COLUMN,
+];
+
+const RUN_COLUMNS: [Column; 8] = [
+    col("mark", Measure::Text, Edit::Field("name"), false, |s| {
+        s.text(0)
+    }),
+    col("length", Measure::Length, Edit::Read, true, |s| {
+        s.q(|q| q.length)
+    }),
+    col("width", Measure::Length, Edit::Read, false, |s| {
+        s.q(|q| q.width)
+    }),
+    col("height", Measure::Length, Edit::Read, false, |s| {
+        s.q(|q| q.height)
+    }),
+    col("side_area", Measure::Area, Edit::Read, true, |s| {
+        s.q(|q| q.side_area)
+    }),
+    col("volume", Measure::Volume, Edit::Read, true, |s| {
+        s.q(|q| q.net_volume)
+    }),
+    col("storey", Measure::Text, Edit::Read, false, |s| s.storey()),
+    COUNT_COLUMN,
+];
+
+/// The columns of the material takeoff; their values come from [`takeoff`], not one element.
+const MATERIAL_COLUMNS: [Column; 10] = [
+    col("material", Measure::Text, Edit::Read, false, |_| {
+        Cell::Empty
+    }),
+    col("class", Measure::Text, Edit::Read, false, |_| Cell::Empty),
+    col("area", Measure::Area, Edit::Read, true, |_| Cell::Empty),
+    col("volume", Measure::Volume, Edit::Read, true, |_| Cell::Empty),
+    col("mass", Measure::Number, Edit::Read, true, |_| Cell::Empty),
+    col("cost", Measure::Number, Edit::Read, true, |_| Cell::Empty),
+    col("carbon", Measure::Number, Edit::Read, true, |_| Cell::Empty),
+    col(COUNT, Measure::Count, Edit::Read, true, |_| Cell::Empty),
+    // With the material as the first field, these two make a keynote legend.
+    col("keynote", Measure::Text, Edit::Read, false, |_| Cell::Empty),
+    col("description", Measure::Text, Edit::Read, false, |_| {
+        Cell::Empty
+    }),
+];
+
+/// What one material takes of the layered elements.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Takeoff {
+    /// The material's name; `Generic` for an element without layers.
+    pub material: String,
+    /// Its class, mass, cost and carbon come from the material record of this name.
+    pub record: Material,
+    /// The elements that use it.
+    pub elements: Vec<ObjectId>,
+    /// The face area of its layers in square meters.
+    pub area: f64,
+    /// The volume of its layers in cubic meters.
+    pub volume: f64,
+}
+
+/// The material takeoff of the walls, floors, ceilings and roofs, by material name. The volume
+/// of an element is shared among its layers by their thickness, so the shares add up to it.
+#[must_use]
+pub fn takeoff(snapshot: &Snapshot) -> Vec<Takeoff> {
+    let library = Library::of(snapshot);
+    let mut out: BTreeMap<String, Takeoff> = BTreeMap::new();
+    let keys = [
+        WALL,
+        crate::types::FLOOR,
+        crate::types::CEILING,
+        crate::types::ROOF,
+    ];
+    for key in keys {
+        for object in spatial::objects(snapshot, key) {
+            let Some(q) = quantity::of(snapshot, &object) else {
+                continue;
+            };
+            let layers: Vec<(String, f64)> = et::type_of_object(snapshot, &object)
+                .and_then(|(_, t)| et::Layers::from_values(&t.values))
+                .map(|l| {
+                    l.layers
+                        .into_iter()
+                        .map(|l| (l.material.trim().to_owned(), l.thickness))
+                        .collect()
+                })
+                .unwrap_or_else(|| vec![(String::new(), q.width.unwrap_or(0.0))]);
+            let total: f64 = layers.iter().map(|l| l.1).sum();
+            if total <= 1.0e-9 {
+                continue;
+            }
+            // A roof has no net volume: its sloped surface times the thickness.
+            let area = q.net_area.or(q.gross_area);
+            let Some(volume) = q.net_volume.or_else(|| area.map(|a| a * total)) else {
+                continue;
+            };
+            // A wall's face area with its openings out.
+            let face = if key == WALL {
+                volume / total
+            } else {
+                area.unwrap_or(volume / total)
+            };
+            for (name, thickness) in layers {
+                if thickness <= 1.0e-9 {
+                    continue;
+                }
+                let name = if name.is_empty() {
+                    "Generic".to_owned()
+                } else {
+                    name
+                };
+                let row = out
+                    .entry(crate::names::fold(&name))
+                    .or_insert_with(|| Takeoff {
+                        record: library
+                            .get(&name)
+                            .cloned()
+                            .unwrap_or_else(|| Material::guess(&name)),
+                        material: name,
+                        elements: Vec::new(),
+                        area: 0.0,
+                        volume: 0.0,
+                    });
+                if row.elements.last() != Some(&object.id) {
+                    row.elements.push(object.id);
+                    row.area += face;
+                }
+                row.volume += volume * thickness / total;
+            }
+        }
+    }
+    out.into_values().collect()
+}
+
+fn cents(v: f64) -> f64 {
+    (v * 100.0).round() / 100.0
+}
+
+impl Takeoff {
+    fn values(&self) -> BTreeMap<&'static str, Cell> {
+        let mass = self.volume * self.record.density;
+        BTreeMap::from([
+            ("material", Cell::Text(self.material.clone())),
+            ("class", Cell::Text(self.record.class.name().to_owned())),
+            ("area", Cell::Number(self.area)),
+            ("volume", Cell::Number(self.volume)),
+            ("mass", Cell::Number(cents(mass))),
+            (
+                "cost",
+                Cell::Number(cents(self.volume * self.record.unit_cost)),
+            ),
+            (
+                "carbon",
+                Cell::Number(cents(mass * self.record.carbon_factor)),
+            ),
+            (COUNT, Cell::Number(count_f64(self.elements.len()))),
+            ("keynote", Cell::Text(self.record.keynote.clone())),
+            ("description", Cell::Text(self.record.description.clone())),
+        ])
+    }
+}
 
 /// The built-in field `key` of `category`.
 #[must_use]
@@ -832,20 +1320,39 @@ pub fn table(snapshot: &Snapshot, schedule: &Schedule) -> Result<Table> {
 
     // Every element's values by key; the filter and the sort read keys that are not shown.
     let mut items: Vec<(ObjectId, BTreeMap<&str, Cell>)> = Vec::new();
-    for object in spatial::objects(snapshot, category.element_key()) {
-        if items.len() >= MAX_ROWS {
-            break;
-        }
-        let source = Source {
-            snapshot,
-            object: &object,
-            quantities: quantity::of(snapshot, &object),
-        };
-        let mut values: BTreeMap<&str, Cell> = category
-            .columns()
-            .iter()
-            .map(|c| (c.key, (c.get)(&source)))
-            .collect();
+    // A takeoff row stands for a material, under a stand-in identifier.
+    let mut used: BTreeMap<ObjectId, Vec<ObjectId>> = BTreeMap::new();
+    let rows_of: Vec<(ObjectId, BTreeMap<&str, Cell>)> = if category == Category::Materials {
+        takeoff(snapshot)
+            .into_iter()
+            .zip(1_u128..)
+            .map(|(t, n)| {
+                let id = <ObjectId as arc_base::id::Identifier>::from_u128(n);
+                let values = t.values();
+                used.insert(id, t.elements);
+                (id, values)
+            })
+            .collect()
+    } else {
+        spatial::objects(snapshot, category.element_key())
+            .into_iter()
+            .take(MAX_ROWS)
+            .map(|object| {
+                let source = Source {
+                    snapshot,
+                    object: &object,
+                    quantities: quantity::of(snapshot, &object),
+                };
+                let values = category
+                    .columns()
+                    .iter()
+                    .map(|c| (c.key, (c.get)(&source)))
+                    .collect();
+                (object.id, values)
+            })
+            .collect()
+    };
+    for (id, mut values) in rows_of {
         for (c, formula) in calculated.iter().zip(&formulas) {
             let cell = evaluate(formula, c.data, &values, &measures);
             values.insert(c.key.as_str(), cell);
@@ -856,10 +1363,11 @@ pub fn table(snapshot: &Snapshot, schedule: &Schedule) -> Result<Table> {
                 _ => continue,
             }
         }
-        items.push((object.id, values));
+        items.push((id, values));
     }
 
-    // Without a sort the rows follow the first column, so a mark list reads in order.
+    // Without a sort the rows follow the first two columns, so a mark list reads in order and
+    // the circuits of a panel by their slots.
     let mut order: Vec<(&str, bool)> = schedule
         .sort
         .iter()
@@ -868,10 +1376,14 @@ pub fn table(snapshot: &Snapshot, schedule: &Schedule) -> Result<Table> {
                 .map_or((k.as_str(), false), |k| (k, true))
         })
         .collect();
-    if order.is_empty()
-        && let Some(first) = schedule.fields.first()
-    {
-        order.push((first.key.as_str(), false));
+    if order.is_empty() {
+        order.extend(
+            schedule
+                .fields
+                .iter()
+                .take(2)
+                .map(|f| (f.key.as_str(), false)),
+        );
     }
     let group_of = |values: &BTreeMap<&str, Cell>| {
         schedule
@@ -936,7 +1448,7 @@ pub fn table(snapshot: &Snapshot, schedule: &Schedule) -> Result<Table> {
     // An aggregated row counts its elements.
     for row in &mut rows {
         for (c, cell) in columns.iter().zip(&mut row.cells) {
-            if c.key == COUNT && !c.calculated {
+            if c.key == COUNT && !c.calculated && category != Category::Materials {
                 *cell = Cell::Number(count_f64(row.elements.len()));
             }
         }
@@ -975,10 +1487,16 @@ pub fn table(snapshot: &Snapshot, schedule: &Schedule) -> Result<Table> {
             groups.push(totals(Some(g)));
         }
     }
+    let total = totals(None);
+    for row in &mut rows {
+        if let Some(elements) = row.elements.first().and_then(|id| used.remove(id)) {
+            row.elements = elements;
+        }
+    }
     Ok(Table {
         name: schedule.name.clone(),
         category,
-        total: totals(None),
+        total,
         groups,
         columns,
         rows,
@@ -1071,62 +1589,121 @@ fn natural(a: &str, b: &str) -> std::cmp::Ordering {
     }
 }
 
-/// The table as CSV (RFC 4180, `\r\n` line ends): a header of the column keys, one line per row,
-/// and the totals. Numbers are in base units with at most six decimals; a text that a
-/// spreadsheet would read as a formula is prefixed with `'`.
+/// The unit a column of `measure` is written in; `None` for a column without one.
 #[must_use]
-pub fn csv(table: &Table) -> String {
-    fn field(out: &mut String, text: &str) {
-        if text.contains([',', '"', '\r', '\n']) {
-            out.push('"');
-            out.push_str(&text.replace('"', "\"\""));
-            out.push('"');
-        } else {
-            out.push_str(text);
-        }
-    }
-    fn line(out: &mut String, cells: &[String]) {
-        for (i, cell) in cells.iter().enumerate() {
-            if i > 0 {
-                out.push(',');
-            }
-            field(out, cell);
-        }
-        out.push_str("\r\n");
-    }
-    let mut out = String::new();
-    line(
-        &mut out,
-        &table
+pub fn unit_of(units: &UnitSettings, measure: Measure) -> Option<&'static arc_base::Unit> {
+    let kind = match measure {
+        Measure::Length => UnitKind::Length,
+        Measure::Area => UnitKind::Area,
+        Measure::Volume => UnitKind::Volume,
+        _ => return None,
+    };
+    units
+        .format(kind)
+        .and_then(|f| arc_base::Unit::by_name(f.unit.name).ok())
+}
+
+/// `value`, in base units, as written in a column of `measure`: in the project's unit with the
+/// decimals and rounding of the plans, without the unit; a plain number for a column without one.
+#[must_use]
+pub fn number_text(units: &UnitSettings, measure: Measure, value: f64, separator: char) -> String {
+    let kind = match measure {
+        Measure::Length => Some(UnitKind::Length),
+        Measure::Area => Some(UnitKind::Area),
+        Measure::Volume => Some(UnitKind::Volume),
+        _ => None,
+    };
+    kind.and_then(|k| units.format(k))
+        .and_then(|mut format| {
+            format.show_symbol = false;
+            let quantity = arc_base::Quantity::new(value, format.unit.dimension);
+            format.format(quantity, separator).ok()
+        })
+        .unwrap_or_else(|| plain(value).replace('.', &separator.to_string()))
+}
+
+/// The lines a spreadsheet export writes: the column keys with their units, one line per row and
+/// the totals. Each cell is its text and whether it is a number: in the project's units, rounded
+/// as on the plans, with a decimal point.
+#[must_use]
+pub fn export_lines(
+    table: &Table,
+    units: &UnitSettings,
+    language: &str,
+) -> Vec<Vec<(String, bool)>> {
+    // The column names a sheet shows, in the same language.
+    let name = |key: &str| crate::sheet_layout::header(key, language);
+    let number = |i: usize, v: f64| {
+        let measure = table.columns.get(i).map_or(Measure::Number, |c| c.measure);
+        (number_text(units, measure, v, '.'), true)
+    };
+    let mut lines = vec![
+        table
             .columns
             .iter()
-            .map(|c| c.key.clone())
-            .collect::<Vec<_>>(),
-    );
-    for row in &table.rows {
-        let cells: Vec<String> = row
-            .cells
-            .iter()
-            .map(|c| match c {
-                Cell::Text(t) if t.starts_with(['=', '+', '-', '@', '\t', '\r']) => format!("'{t}"),
-                other => other.display(),
+            .map(|c| match unit_of(units, c.measure) {
+                Some(u) => (format!("{} ({})", name(&c.key), u.symbol), false),
+                None => (name(&c.key), false),
             })
-            .collect();
-        line(&mut out, &cells);
+            .collect::<Vec<_>>(),
+    ];
+    for row in &table.rows {
+        lines.push(
+            row.cells
+                .iter()
+                .enumerate()
+                .map(|(i, c)| match c {
+                    Cell::Number(v) => number(i, *v),
+                    other => (other.display(), false),
+                })
+                .collect(),
+        );
     }
     if table.total.sums.iter().any(Option::is_some) {
-        let mut cells: Vec<String> = table
+        let mut cells: Vec<(String, bool)> = table
             .total
             .sums
             .iter()
-            .map(|s| s.map(plain).unwrap_or_default())
+            .enumerate()
+            .map(|(i, s)| s.map_or((String::new(), false), |v| number(i, v)))
             .collect();
         if let Some(first) = cells.first_mut()
-            && first.is_empty()
+            && first.0.is_empty()
         {
-            "total".clone_into(first);
+            let turkish = language.to_ascii_lowercase().starts_with("tr");
+            first.0 = String::from(if turkish { "Toplam" } else { "Total" });
         }
-        line(&mut out, &cells);
+        lines.push(cells);
+    }
+    lines
+}
+
+/// The table as CSV (RFC 4180, `\r\n` line ends) behind a byte order mark: the lines of
+/// [`export_lines`]. A text that a spreadsheet would read as a formula is prefixed with `'`.
+#[must_use]
+pub fn csv(table: &Table, units: &UnitSettings, language: &str) -> String {
+    let mut out = String::from('\u{feff}');
+    for line in export_lines(table, units, language) {
+        for (i, (text, number)) in line.iter().enumerate() {
+            if i > 0 {
+                out.push(',');
+            }
+            let guard = if !number && text.starts_with(['=', '+', '-', '@', '\t', '\r']) {
+                "'"
+            } else {
+                ""
+            };
+            if text.contains([',', '"', '\r', '\n']) {
+                out.push('"');
+                out.push_str(guard);
+                out.push_str(&text.replace('"', "\"\""));
+                out.push('"');
+            } else {
+                out.push_str(guard);
+                out.push_str(text);
+            }
+        }
+        out.push_str("\r\n");
     }
     out
 }
@@ -1172,7 +1749,10 @@ mod tests {
                 sums: vec![None],
             },
         };
-        assert_eq!(csv(&table), "mark\r\n'=1+1\r\n\"a,\"\"b\"\"\"\r\n");
+        assert_eq!(
+            csv(&table, &UnitSettings::default(), "en"),
+            "\u{feff}Mark\r\n'=1+1\r\n\"a,\"\"b\"\"\"\r\n"
+        );
     }
 
     #[test]

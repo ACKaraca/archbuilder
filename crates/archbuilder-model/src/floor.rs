@@ -646,6 +646,22 @@ impl Floor {
     }
 }
 
+/// Whether the closed loop through `points` crosses or touches itself or folds back.
+#[must_use]
+pub fn loop_crosses(points: &[[f64; 2]]) -> bool {
+    let n = points.len();
+    (0..n).any(|k| {
+        let (a, b) = (points[k], points[(k + 1) % n]);
+        let (d, e) = (sub(b, a), sub(points[(k + 2) % n], b));
+        let folds =
+            cross(d, e).abs() <= 1.0e-9 * d[0].hypot(d[1]) * e[0].hypot(e[1]) && dot(d, e) < 0.0;
+        folds
+            || (k + 2..n).any(|j| {
+                !(k == 0 && j == n - 1) && segments_touch(a, b, points[j], points[(j + 1) % n])
+            })
+    })
+}
+
 fn segments_touch(a: [f64; 2], b: [f64; 2], c: [f64; 2], d: [f64; 2]) -> bool {
     let eps = 1.0e-9;
     let o = |p: [f64; 2], q: [f64; 2], r: [f64; 2]| {
@@ -682,7 +698,7 @@ pub fn signed_area(points: &[[f64; 2]]) -> f64 {
         / 2.0
 }
 
-fn inside(points: &[[f64; 2]], p: [f64; 2]) -> bool {
+pub(crate) fn inside(points: &[[f64; 2]], p: [f64; 2]) -> bool {
     let n = points.len();
     let mut result = false;
     for k in 0..n {
@@ -1193,6 +1209,15 @@ impl Derived {
     /// Reads the floor `object` of `snapshot`; `None` when the record or its edges are unreadable.
     #[must_use]
     pub fn of(snapshot: &Snapshot, object: &arc_doc::Object) -> Option<Self> {
+        let made = crate::made::Made::of(snapshot);
+        if !made.owns(object) {
+            return Self::make(snapshot, object);
+        }
+        let make = || Self::make(snapshot, object).map(std::sync::Arc::new);
+        crate::made::once(&made.floors, object.id, make).map(|d| d.as_ref().clone())
+    }
+
+    fn make(snapshot: &Snapshot, object: &arc_doc::Object) -> Option<Self> {
         let floor = Floor::from_values(&object.values)?;
         let level = object
             .header
@@ -1334,7 +1359,7 @@ pub fn storey_walls(snapshot: &Snapshot, storey: ObjectId) -> Vec<(ObjectId, Wal
 }
 
 /// The walls of `storey` that bound rooms: [`storey_walls`] without those whose type is not
-/// room-bounding.
+/// room-bounding and those a phase demolishes (rooms are those of the finished work).
 #[must_use]
 pub fn room_walls(snapshot: &Snapshot, storey: ObjectId) -> Vec<(ObjectId, Wall)> {
     use crate::element_type::{TypeKind, WallType, type_of};
@@ -1346,7 +1371,7 @@ pub fn room_walls(snapshot: &Snapshot, storey: ObjectId) -> Vec<(ObjectId, Wall)
     };
     storey_walls(snapshot, storey)
         .into_iter()
-        .filter(|(id, _)| bounding(*id))
+        .filter(|(id, _)| bounding(*id) && !crate::phase::is_demolished(snapshot, *id))
         .collect()
 }
 
@@ -1393,29 +1418,52 @@ pub fn vertices_of_walls(
     face: Face,
     offset: f64,
 ) -> std::result::Result<Vec<Vertex>, WallsRefusal> {
+    vertices_by(walls, offset, &|_, _| face)
+}
+
+/// [`vertices_of_walls`] with a face per wall: `want` names the face of the edge along wall `k`,
+/// given the center-line polygon of the chain. A wall that continues one of another thickness on
+/// the same line makes a step of two vertices.
+///
+/// # Errors
+/// [`WallsRefusal`].
+pub fn vertices_by(
+    walls: &[(ObjectId, Wall)],
+    offset: f64,
+    want: &dyn Fn(usize, &[[f64; 2]]) -> Face,
+) -> std::result::Result<Vec<Vertex>, WallsRefusal> {
     let n = walls.len();
     if !(3..=MAX_VERTICES).contains(&n) {
         return Err(WallsRefusal::NoLoop);
     }
-    let lines = |faces: &[Face]| -> std::result::Result<Vec<[f64; 2]>, WallsRefusal> {
+    // Vertex k is where wall k-1 meets wall k: one point, or two where a step is needed.
+    let lines = |faces: &[Face]| -> std::result::Result<Vec<Vec<[f64; 2]>>, WallsRefusal> {
         (0..n)
             .map(|k| {
                 let before = (k + n - 1) % n;
-                let a = Line::of_face(&walls[before].1, faces[before], offset);
-                let b = Line::of_face(&walls[k].1, faces[k], offset);
+                let (w0, w1) = (&walls[before].1, &walls[k].1);
+                let a = Line::of_face(w0, faces[before], offset);
+                let b = Line::of_face(w1, faces[k], offset);
                 let (a, b) = a.zip(b).ok_or(WallsRefusal::Parallel)?;
                 // Collinear neighbors (a wall split in two) meet where their ends meet.
-                a.meet(&b)
-                    .or_else(|| junction(&walls[before].1, &walls[k].1, &a, &b))
-                    .ok_or(WallsRefusal::Parallel)
+                if let Some(p) = a.meet(&b).or_else(|| junction(w0, w1, &a, &b)) {
+                    return Ok(vec![p]);
+                }
+                let base = Line::through(w0.start, w0.end).zip(Line::through(w1.start, w1.end));
+                match base.and_then(|(x, y)| junction(w0, w1, &x, &y)) {
+                    Some(m) => Ok(vec![a.project(m), b.project(m)]),
+                    None => Err(WallsRefusal::Parallel),
+                }
             })
             .collect()
     };
     // The center lines give the polygon whose direction says which side the area is on.
-    let polygon = lines(&vec![Face::Center; n])?;
+    let centers = lines(&vec![Face::Center; n])?;
+    let polygon: Vec<[f64; 2]> = centers.iter().filter_map(|p| p.last().copied()).collect();
     let ccw = signed_area(&polygon) > 0.0;
     let faces: Vec<Face> = (0..n)
         .map(|k| {
+            let face = want(k, &polygon);
             if face == Face::Center {
                 return Face::Center;
             }
@@ -1446,11 +1494,18 @@ pub fn vertices_of_walls(
         .collect();
     let points = lines(&faces)?;
     Ok((0..n)
-        .map(|k| Vertex {
+        .flat_map(|k| {
+            let last = points[k].len() - 1;
+            points[k]
+                .iter()
+                .enumerate()
+                .map(move |(i, point)| (k, i == last, *point))
+        })
+        .map(|(k, along_wall, point)| Vertex {
             loop_index: 0,
-            // Vertex k is where wall k-1 meets wall k; the edge from it follows wall k.
-            point: points[k],
-            edge: Some(Association {
+            point,
+            // The edge from vertex k follows wall k; the step of a separation line follows none.
+            edge: along_wall.then_some(Association {
                 wall: walls[k].0,
                 face: faces[k],
                 offset,
@@ -1756,7 +1811,9 @@ pub fn regions(walls: &[(ObjectId, Wall)]) -> Option<Vec<WallRegion>> {
             }
             let key = (pair[0].min(pair[1]), pair[0].max(pair[1]));
             if let Some(&at) = taken.get(&key) {
-                if length > walls[pieces[at].wall].1.length() {
+                // A wall wins over a separation line on the same stretch, then the longer one.
+                let other = &walls[pieces[at].wall].1;
+                if (w.thickness > 0.0, length) > (other.thickness > 0.0, other.length()) {
                     pieces[at].wall = k;
                     pieces[at + 1].wall = k;
                 }
@@ -1806,6 +1863,7 @@ pub fn regions(walls: &[(ObjectId, Wall)]) -> Option<Vec<WallRegion>> {
     };
     let mut seen = vec![false; pieces.len()];
     let mut found: Vec<WallRegion> = Vec::new();
+    let mut sides: Vec<Vec<usize>> = Vec::new();
     for start in 0..pieces.len() {
         if seen[start] {
             continue;
@@ -1829,27 +1887,38 @@ pub fn regions(walls: &[(ObjectId, Wall)]) -> Option<Vec<WallRegion>> {
         if area <= 0.0 {
             continue;
         }
-        let mut order: Vec<usize> = Vec::new();
-        for &k in &stack {
-            let wall = pieces[k].wall;
-            if order.last() != Some(&wall) {
-                order.push(wall);
-            }
-        }
-        // The loop closes: the last wall may be the first one continued.
-        if order.len() > 1 && order.first() == order.last() {
-            order.pop();
-        }
         found.push(WallRegion {
             area,
             polygon,
-            walls: (order.len() >= 3).then(|| order.into_iter().map(|k| walls[k].0).collect()),
+            walls: chain_of(&stack, &pieces, walls),
             holes: Vec::new(),
             center_area: area,
         });
+        sides.push(stack);
     }
-    nest(&mut found);
+    nest(&mut found, &sides, &pieces, walls);
     Some(found)
+}
+
+/// The walls along `sides` (indices of `pieces`, a closed walk), each once; `None` for fewer than
+/// three.
+fn chain_of(
+    sides: &[usize],
+    pieces: &[Piece],
+    walls: &[(ObjectId, Wall)],
+) -> Option<Vec<ObjectId>> {
+    let mut order: Vec<usize> = Vec::new();
+    for &k in sides {
+        let wall = pieces[k].wall;
+        if order.last() != Some(&wall) {
+            order.push(wall);
+        }
+    }
+    // The loop closes: the last wall may be the first one continued.
+    if order.len() > 1 && order.first() == order.last() {
+        order.pop();
+    }
+    (order.len() >= 3).then(|| order.into_iter().map(|k| walls[k].0).collect())
 }
 
 /// `walls` with each end that lands in the body of another wall (not at its ends, not on its
@@ -1902,36 +1971,72 @@ fn without_spurs(cycle: &[usize], pieces: &[Piece]) -> Vec<usize> {
     stack[lo..hi].to_vec()
 }
 
-/// Gives each region the regions directly inside it as holes. A region is inside another when all
-/// its corners are inside the other's center-line loop; faces of one plan never overlap, so only a
-/// loop that touches no wall of the other can be inside it. A region with a hole whose walls do
-/// make no chain (fewer than three walls) loses its own chain, so no room or floor is made of it.
-fn nest(found: &mut [WallRegion]) {
-    let parents: Vec<Option<usize>> = (0..found.len())
-        .map(|s| {
-            (0..found.len())
-                .filter(|&r| {
-                    r != s
-                        && found[s].area < found[r].area
-                        && found[s]
-                            .polygon
-                            .iter()
-                            .all(|q| inside(&found[r].polygon, *q))
-                })
-                .min_by(|&a, &b| found[a].area.total_cmp(&found[b].area))
-        })
-        .collect();
-    for (s, parent) in parents.into_iter().enumerate() {
-        let Some(r) = parent else { continue };
-        match found[s].walls.clone() {
-            Some(chain) => {
-                let area = found[s].area;
-                found[r].holes.push(chain);
-                found[r].center_area -= area;
-            }
-            None => found[r].walls = None,
+/// Gives each region the regions directly inside it as holes; regions that share a side, such as
+/// the rooms of a core in an open floor, make one hole together. A region is inside another when
+/// all its corners are inside the other's center-line loop; faces of one plan never overlap, so
+/// only a loop that touches no wall of the other can be inside it. A region with a hole whose
+/// walls do make no chain (fewer than three walls) loses its own chain, so no room or floor is made
+/// of it.
+fn nest(
+    found: &mut [WallRegion],
+    sides: &[Vec<usize>],
+    pieces: &[Piece],
+    walls: &[(ObjectId, Wall)],
+) {
+    let mut inner: Vec<Vec<usize>> = vec![Vec::new(); found.len()];
+    for s in 0..found.len() {
+        let parent = (0..found.len())
+            .filter(|&r| {
+                r != s
+                    && found[s].area < found[r].area
+                    && found[s]
+                        .polygon
+                        .iter()
+                        .all(|q| inside(&found[r].polygon, *q))
+            })
+            .min_by(|&a, &b| found[a].area.total_cmp(&found[b].area));
+        if let Some(r) = parent {
+            inner[r].push(s);
         }
     }
+    for (r, inner) in inner.into_iter().enumerate() {
+        for &s in &inner {
+            found[r].center_area -= found[s].area;
+        }
+        for hole in outlines_of(&inner, sides, pieces) {
+            match chain_of(&hole, pieces, walls) {
+                Some(chain) => found[r].holes.push(chain),
+                None => found[r].walls = None,
+            }
+        }
+    }
+}
+
+/// The outlines of the regions `inner` as closed walks: the sides that no two of them share, in
+/// the order of the regions.
+fn outlines_of(inner: &[usize], sides: &[Vec<usize>], pieces: &[Piece]) -> Vec<Vec<usize>> {
+    let all: Vec<usize> = inner.iter().flat_map(|&s| sides[s].clone()).collect();
+    let used: std::collections::BTreeSet<(usize, usize)> = all
+        .iter()
+        .map(|&k| (pieces[k].from, pieces[k].to))
+        .collect();
+    let mut open: Vec<usize> = all
+        .into_iter()
+        .filter(|&k| !used.contains(&(pieces[k].to, pieces[k].from)))
+        .collect();
+    let mut out = Vec::new();
+    while !open.is_empty() {
+        let mut walk = vec![open.remove(0)];
+        while let Some(at) = walk
+            .last()
+            .and_then(|&k| open.iter().position(|&n| pieces[n].from == pieces[k].to))
+            .filter(|_| pieces[walk[walk.len() - 1]].to != pieces[walk[0]].from)
+        {
+            walk.push(open.remove(at));
+        }
+        out.push(walk);
+    }
+    out
 }
 
 #[cfg(test)]
@@ -2005,6 +2110,29 @@ mod tests {
         assert_eq!(wall_at(&walls, [5.0, 1.0]), Some(id(9)));
         assert_eq!(wall_at(&walls, [0.0, 3.0]), Some(id(1)));
         assert_eq!(wall_at(&walls, [3.0, 3.0]), None);
+    }
+
+    #[test]
+    fn rooms_side_by_side_in_a_larger_room_are_one_hole_of_it() {
+        let mut walls = house(true);
+        // Two rooms of 2 x 2 m in the middle, and a third one that stands alone.
+        let rooms = [
+            ([3.0, 2.0], [7.0, 2.0]),
+            ([7.0, 2.0], [7.0, 4.0]),
+            ([7.0, 4.0], [3.0, 4.0]),
+            ([3.0, 4.0], [3.0, 2.0]),
+            ([5.0, 2.0], [5.0, 4.0]),
+            ([1.0, 1.0], [2.0, 1.0]),
+            ([2.0, 1.0], [2.0, 5.0]),
+            ([2.0, 5.0], [1.0, 5.0]),
+            ([1.0, 5.0], [1.0, 1.0]),
+        ];
+        walls.extend((10..).zip(rooms).map(|(n, (a, b))| (id(n), wall(a, b))));
+        let print = &crate::room::footprints(&walls, &[[8.5, 3.0]])[0];
+        assert_eq!(print.holes.len(), 2);
+        let net = 9.8 * 5.8 - 4.2 * 2.2 - 1.2 * 4.2;
+        assert!((print.area().unwrap() - net).abs() < 1e-9);
+        assert!((print.gross_area().unwrap() - (60.0 - 8.0 - 4.0)).abs() < 1e-9);
     }
 
     #[test]

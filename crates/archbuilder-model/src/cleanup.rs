@@ -21,6 +21,7 @@ use arc_geom::{BooleanOp, CurveFlatten, Polyhedron, Region, prism};
 use crate::floor::{Boundary, Derived, FLAT_CHORD};
 use crate::insert::Insert;
 use crate::layered::{self, Layout, Poly, Spec, area, finish_wall};
+use crate::made::{Made, known, once};
 use crate::types::{FLOOR, WALL};
 use crate::wall::{Band, BandFace, Profile, Wall};
 use crate::wall_shape;
@@ -190,6 +191,11 @@ static LAYERS: Store<StoreyLayers> = Mutex::new(Vec::new());
 /// their types changed.
 #[must_use]
 pub fn storey_layers(snapshot: &Snapshot, storey: ObjectId) -> Arc<StoreyLayers> {
+    let made = Made::of(snapshot);
+    once(&made.layers, storey, || layers_of(snapshot, storey))
+}
+
+fn layers_of(snapshot: &Snapshot, storey: ObjectId) -> Arc<StoreyLayers> {
     cached(
         &LAYERS,
         storey,
@@ -502,7 +508,7 @@ pub fn wall_outline(snapshot: &Snapshot, object: &Object) -> Vec<Vec<P>> {
 }
 
 /// The elevation of the base of the wall record `object` and the height of its top above it.
-fn wall_range(snapshot: &Snapshot, object: &Object) -> Option<(f64, f64)> {
+pub(crate) fn wall_range(snapshot: &Snapshot, object: &Object) -> Option<(f64, f64)> {
     let wall = Wall::of(snapshot, object)?;
     let level = object
         .header
@@ -900,11 +906,30 @@ pub fn wall_net_volume_ready(snapshot: &Snapshot, object: &Object) -> Option<Opt
     Some(wall_net_volume(snapshot, object))
 }
 
+fn pieces_in(
+    snapshot: &Snapshot,
+    object: &Object,
+    openings: bool,
+) -> Option<arc_base::Result<Vec<Piece>>> {
+    let made = Made::of(snapshot);
+    if !made.owns(object) {
+        return make_pieces(snapshot, object, openings);
+    }
+    if let Some(pieces) = known(&made.pieces, &(object.id, openings)) {
+        return Some(Ok(pieces.as_ref().clone()));
+    }
+    let pieces = make_pieces(snapshot, object, openings)?;
+    if let (Ok(pieces), Ok(mut m)) = (&pieces, made.pieces.lock()) {
+        m.insert((object.id, openings), Arc::new(pieces.clone()));
+    }
+    Some(pieces)
+}
+
 #[allow(
     clippy::too_many_lines,
     reason = "one pass over the bands of heights: layers, stacks, shapes, bands"
 )]
-fn pieces_in(
+fn make_pieces(
     snapshot: &Snapshot,
     object: &Object,
     openings: bool,
@@ -963,7 +988,8 @@ fn pieces_in(
     marks.sort_by(f64::total_cmp);
     marks.dedup_by(|a, b| (*a - *b).abs() < 1.0e-9);
     let roof = insert::attached_roof(snapshot, object).map(|(_, s)| s);
-    let cleaned = floors(snapshot);
+    let made = Made::of(snapshot);
+    let cleaned = made.clean_floors.get_or_init(|| floors(snapshot));
     let mut out = Vec::new();
     let tolerance = Tolerance::DEFAULT;
     for (band_at, band) in marks.windows(2).enumerate() {
@@ -1042,7 +1068,7 @@ fn pieces_in(
                 if z1 - z0 < 1.0e-6 {
                     continue;
                 }
-                let made = if wall.leans() {
+                let solid = if wall.leans() {
                     // A leaning layer is its polygon moved sideways by height.
                     flatten_region(&region).first().map_or_else(
                         || {
@@ -1055,7 +1081,7 @@ fn pieces_in(
                 } else {
                     prism(&region, z0, z1 - z0, CHORD, &tolerance, &Limits::DEFAULT)
                 };
-                match made {
+                match solid {
                     Ok(solid) => out.push(Piece {
                         class,
                         solid,

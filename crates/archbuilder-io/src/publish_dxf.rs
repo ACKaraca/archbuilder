@@ -12,7 +12,6 @@
 //! meters (`$INSUNITS` 6) in model space, with the line weights of a sheet.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::io::Write;
 use std::path::Path;
 
 use arc_base::{Cancel, Error, ObjectId, Result};
@@ -47,7 +46,7 @@ use crate::time::iso8601;
 /// The layer of an element category and its color (an index of the format's color table): the
 /// default layer mapping. A source that is no row of the table is on [`OTHER_LAYER`]; the sheet's
 /// border, title block and viewport titles (the `sheet` and `sheet_viewport` rows) share one layer.
-pub const LAYER_TABLE: [(&str, &str, i16); 11] = [
+pub const LAYER_TABLE: [(&str, &str, i16); 18] = [
     (WALL, "A-WALL", 7),
     (DOOR, "A-DOOR", 3),
     (WINDOW, "A-WINDOW", 4),
@@ -55,6 +54,13 @@ pub const LAYER_TABLE: [(&str, &str, i16); 11] = [
     (ROOF, "A-ROOF", 30),
     (STAIR, "A-STAIR", 6),
     (ROOM, "A-ROOM", 2),
+    (types::COLUMN, "S-COLS", 1),
+    (types::BEAM, "S-BEAM", 3),
+    (types::FOUNDATION, "S-FNDN", 4),
+    (types::BEAM_SYSTEM, "S-BEAM", 3),
+    (types::TRUSS, "S-BEAM", 3),
+    (types::REBAR, "S-RBAR", 1),
+    (types::CONNECTION, "S-CONN", 6),
     (GRID, "A-GRID", 5),
     (types::ANNOTATION, "A-ANNO", 1),
     (types::SHEET, "A-TITLE", 7),
@@ -338,6 +344,8 @@ impl Sink<'_> {
                     }
                 }
             }
+            // DXF has no covering fill: a masking region keeps only its boundary.
+            ItemKind::Fill { .. } if item.part == archbuilder_model::annotation::MASK_PART => {}
             ItemKind::Fill { region, pen } => {
                 let vertices = region
                     .vertices()
@@ -848,7 +856,7 @@ pub fn publish_dxf(snapshot: &Snapshot, options: &DxfOptions) -> Result<Publishe
         Target::Plan(id) => {
             let unknown = || Error::new(codes::PUBLISH_VIEW_UNKNOWN);
             let view = spatial::get(snapshot, id)
-                .filter(|o| spatial::type_of(snapshot, o.id).as_deref() == Some(types::PLAN_VIEW))
+                .filter(|o| is_exportable(snapshot, o.id))
                 .ok_or_else(unknown)?;
             let drawn = view_drawing(snapshot, &view, &cancel)
                 .filter(|d| d.bounds().is_some())
@@ -917,10 +925,11 @@ pub struct PublishDxfParams {
     /// this or `view`, or neither for the plan view the application shows.
     #[serde(default)]
     pub sheet: Option<String>,
-    /// The plan view to publish in model space in meters; give this or `sheet`.
+    /// The plan view, section or elevation to publish in model space in meters; give this or
+    /// `sheet`.
     #[serde(default)]
     pub view: Option<IdParam>,
-    /// The language of the title block labels (`tr` or `en`); the interface language by default.
+    /// The language of the title block labels (`tr` or `en`); that of the project by default.
     #[serde(default)]
     #[schemars(length(max = 16))]
     pub language: Option<String>,
@@ -949,6 +958,12 @@ pub struct PublishedDxfResult {
     pub publication: IdParam,
 }
 
+/// Whether the view can be exported on its own: a plan, section or elevation.
+fn is_exportable(snapshot: &Snapshot, id: ObjectId) -> bool {
+    spatial::type_of(snapshot, id).as_deref() == Some(types::PLAN_VIEW)
+        || archbuilder_model::model_view::settings(snapshot, id).is_some_and(|s| s.is_drawing())
+}
+
 fn publish_command(ctx: &mut Context<'_>, p: PublishDxfParams) -> Result<PublishedDxfResult> {
     ctx.checkpoint()?;
     let target = match (p.sheet, p.view) {
@@ -960,7 +975,7 @@ fn publish_command(ctx: &mut Context<'_>, p: PublishDxfParams) -> Result<Publish
         (None, None) => ctx
             .setting(archbuilder_commands::annotation::VIEW_SETTING)
             .and_then(|v| v.as_str().and_then(|s| s.parse().ok()))
-            .filter(|id| spatial::type_of(ctx.snapshot(), *id).as_deref() == Some(types::PLAN_VIEW))
+            .filter(|id| is_exportable(ctx.snapshot(), *id))
             .map(Target::Plan)
             .ok_or_else(|| Error::new(codes::PUBLISH_DXF_TARGET))?,
         (Some(_), Some(_)) => return Err(Error::new(codes::PUBLISH_DXF_TARGET)),
@@ -971,11 +986,7 @@ fn publish_command(ctx: &mut Context<'_>, p: PublishDxfParams) -> Result<Publish
         .and_then(|n| n.to_str())
         .unwrap_or_default()
         .to_owned();
-    let language = p.language.unwrap_or_else(|| {
-        ctx.setting("app.language")
-            .and_then(|v| v.as_str().map(str::to_owned))
-            .unwrap_or_default()
-    });
+    let language = crate::publish::sheet_language(ctx, p.language);
     let mut published = publish_dxf(ctx.snapshot(), &DxfOptions { target, language })?;
     // The command's own snapshot is a candidate one revision above the document it started from;
     // the publication froze the document's revision.
@@ -996,10 +1007,7 @@ fn publish_command(ctx: &mut Context<'_>, p: PublishDxfParams) -> Result<Publish
     };
     ctx.txn()?
         .create(types::PUBLICATION, id, header, record.values())?;
-    let mut out = ctx.create_write(path)?;
-    out.write_all(&published.bytes)
-        .and_then(|()| out.flush())
-        .map_err(|e| Error::new(arc_command::error::codes::PATH_IO).with_source(e))?;
+    archbuilder_commands::export_file::write(ctx, path, &published.bytes)?;
     Ok(PublishedDxfResult {
         file,
         bytes: u64::try_from(published.bytes.len()).unwrap_or(u64::MAX),

@@ -15,6 +15,7 @@ use arc_ui::Intent;
 use archbuilder_commands::error::codes;
 use archbuilder_commands::model_view::{VIEW_CREATE_3D, VIEW_SET_CAMERA, VIEW_SET_SECTION_BOX};
 use archbuilder_model::model_view::{self as mv, ModelView, VisualStyle};
+use archbuilder_model::phase::{Display, Phasing};
 use archbuilder_model::spatial;
 use archbuilder_model::types::{ELEMENTS, MODEL_VIEW, STOREY};
 use archbuilder_model::view::Category;
@@ -169,6 +170,28 @@ pub(super) fn turned_plan(a: [f64; 2], b: [f64; 2], z: f64, turn: f64) -> ViewRe
     }
 }
 
+/// The plan filter of the temporary hide state; while revealing, nothing is left out.
+pub(super) fn filter(
+    temporary: &crate::visibility::Lists,
+    reveal: bool,
+) -> archbuilder_model::plan::Filter {
+    let hidden = temporary.hidden.iter().copied().collect();
+    if reveal {
+        return archbuilder_model::plan::Filter {
+            reveal: Some(hidden),
+            ..Default::default()
+        };
+    }
+    archbuilder_model::plan::Filter {
+        hidden,
+        only: temporary
+            .isolated
+            .as_ref()
+            .map(|l| l.iter().copied().collect()),
+        reveal: None,
+    }
+}
+
 impl WallInteraction {
     /// The frame of a model view: a section or elevation shows only its drawing (filtered by the
     /// temporary display state); a 3D view shows the model without the view drawings, the
@@ -180,18 +203,15 @@ impl WallInteraction {
         view: ObjectId,
     ) {
         self.habits.shown_plan = Some(view);
-        let Some(settings) = mv::settings(snapshot, view) else {
+        let Some(settings) = spatial::get(snapshot, view)
+            .filter(|_| mv::is_model_view(snapshot, view))
+            .and_then(|o| mv::effective(snapshot, &o))
+        else {
             return;
         };
         if settings.is_drawing() {
             let temporary = &self.habits.temporary;
-            let filter = archbuilder_model::plan::Filter {
-                hidden: temporary.hidden.iter().copied().collect(),
-                only: temporary
-                    .isolated
-                    .as_ref()
-                    .map(|l| l.iter().copied().collect()),
-            };
+            let filter = filter(temporary, self.habits.reveal);
             if crate::plan_state::set_filter(view, filter) {
                 cx.ask_extraction(&[view]);
             }
@@ -203,9 +223,42 @@ impl WallInteraction {
         }
         let mut hidden = drawings(snapshot);
         hidden.extend(settings.hidden.iter().copied());
+        // The alternatives the model does not show.
+        hidden.extend(archbuilder_model::design_option::hidden_elements(snapshot));
+        let record = spatial::get(snapshot, view);
         for key in ELEMENTS {
-            if Category::of_key(key).is_some_and(|c| !settings.shows(c)) {
-                hidden.extend(spatial::objects(snapshot, key).iter().map(|o| o.id));
+            hidden.extend(
+                spatial::objects(snapshot, key)
+                    .iter()
+                    .filter(|o| {
+                        Category::of_element(key, &o.values).is_some_and(|c| {
+                            !settings.shows(c)
+                                || record.as_ref().is_some_and(|v| {
+                                    c.hidden_by_setting(
+                                        archbuilder_model::types::MODEL_VIEW,
+                                        &v.values,
+                                    )
+                                })
+                        })
+                    })
+                    .map(|o| o.id),
+            );
+        }
+        let (changed, filtered) = crate::view_tint::refresh(snapshot, Some(view));
+        cx.ask_extraction(&changed);
+        hidden.extend(filtered);
+        // What the view's phase does not show. shortcut: 3D draws existing and demolished like
+        // new work; plans and elevations grey and dash them. Add 3D tints when needed.
+        if let Some(object) = spatial::get(snapshot, view)
+            && let Some(phasing) = Phasing::of_view(snapshot, &object)
+        {
+            for key in ELEMENTS {
+                hidden.extend(
+                    spatial::objects(snapshot, key)
+                        .iter()
+                        .map(|o| o.id)
+                        .filter(|id| phasing.display(snapshot, *id) == Display::Hidden),
+                );
             }
         }
         self.habits.lists.hidden.extend(hidden);
@@ -232,7 +285,7 @@ impl WallInteraction {
             .filter(|id| mv::settings(&snapshot, *id).is_some_and(|v| !v.is_drawing()))
     }
 
-    fn run(
+    pub(super) fn run(
         &mut self,
         cx: &InteractionContext<'_>,
         command: &str,
@@ -310,6 +363,30 @@ impl WallInteraction {
             }),
         )
         .map(drop)
+    }
+
+    /// The edges of the section box of the view shown, so what it cuts away has a visible border.
+    pub(super) fn section_box_edges(&self) -> Vec<arc_ui::ProductOverlay> {
+        let Some(SectionBox { min, max }) = self.habits.section.as_ref().and_then(|s| s.volume)
+        else {
+            return Vec::new();
+        };
+        let at = |i: usize| {
+            let pick = |bit: usize, lo: f64, hi: f64| if i & bit == 0 { lo } else { hi };
+            Point3::new(
+                pick(1, min.x, max.x),
+                pick(2, min.y, max.y),
+                pick(4, min.z, max.z),
+            )
+        };
+        (0..8)
+            .flat_map(|i| [1, 2, 4].map(|bit| (i, i | bit)))
+            .filter(|(i, j)| i != j)
+            .map(|(i, j)| arc_ui::ProductOverlay::Path {
+                points: vec![at(i), at(j)],
+                dashed: true,
+            })
+            .collect()
     }
 
     /// Switches the section box of the open saved 3D view on (around the whole model) or off;

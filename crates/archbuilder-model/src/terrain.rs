@@ -97,6 +97,10 @@ pub fn clip_convex(subject: &[[f64; 2]], clip: &[[f64; 2]]) -> Vec<[f64; 2]> {
             return Vec::new();
         };
         let e = sub(b, a);
+        // Two corners that rounding left apart make an edge of any direction.
+        if e[0].abs().max(e[1].abs()) < 1e-9 {
+            continue;
+        }
         let side = |p: [f64; 2]| cross(e, sub(p, a));
         let input = std::mem::take(&mut out);
         let m = input.len();
@@ -583,6 +587,20 @@ pub fn subtract_convex(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_doubled_corner_of_the_clip_cuts_nothing() {
+        let square = [[0.0, 0.0], [2.0, 0.0], [2.0, 2.0], [0.0, 2.0]];
+        let clip = [
+            [0.0, 0.0],
+            [1.0, 0.0],
+            [1.0, 1e-15],
+            [2.0, 0.0],
+            [2.0, 2.0],
+            [0.0, 2.0],
+        ];
+        assert!((double_area(&clip_convex(&square, &clip)) - 8.0).abs() < 1e-9);
+    }
 
     #[test]
     fn a_slab_of_two_pieces_and_a_wall_under_a_ridge() {

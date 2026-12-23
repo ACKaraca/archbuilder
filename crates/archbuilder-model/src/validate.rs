@@ -45,11 +45,21 @@ fn container_of(key: &str) -> Option<&'static [&'static str]> {
         STOREY | LEVEL => Some(&[BUILDING]),
         k if types::is_datum(k) => Some(&[BUILDING]),
         types::PLAN_VIEW => Some(&[STOREY]),
-        types::ANNOTATION => Some(&[types::PLAN_VIEW]),
+        types::ANNOTATION => Some(&[types::PLAN_VIEW, types::MODEL_VIEW]),
         types::SELECTION_SET
+        | types::VIEW_FILTER
+        | types::VIEW_TEMPLATE
+        | types::OBJECT_STYLE
+        | types::REVISION
+        | types::SHEET_SET
         | types::SCHEDULE
         | types::VARIABLE
+        | types::MATERIAL
         | types::PARAMETER
+        | types::CIRCUIT
+        | types::SPACE
+        | types::SYSTEM
+        | types::RUN_TYPE
         | types::FAMILY
         | types::FAMILY_TYPE
         | types::GROUP => Some(&[PROJECT]),
@@ -142,6 +152,7 @@ fn check_object(candidate: &Snapshot, key: &str, object: &Arc<Object>, out: &mut
     if key == types::PLAN_VIEW {
         out.extend(crate::view::problem(object));
     }
+    out.extend(crate::graphics::problem(key, object));
     if key == types::MODEL_VIEW {
         out.extend(crate::model_view::problem(object));
     }
@@ -555,10 +566,38 @@ pub fn check(candidate: &Snapshot, touched: &BTreeMap<ObjectId, Change>) -> Vec<
     check_openings(candidate, touched, &mut out);
     check_floor_edges(candidate, touched, &mut out);
     check_roof_elements(candidate, touched, &mut out);
+    crate::run::check(candidate, touched, &mut out);
     check_roof_extrusions(candidate, touched, &mut out);
     check_roofs(candidate, touched, &mut out);
+    check_structure(candidate, touched, &mut out);
     check_instances_of_types(candidate, touched, &mut out);
     out
+}
+
+/// The sections and structural elements that changed need sizes in their ranges, a section and,
+/// for a column, a top above its base ([`crate::structural::valid`]).
+fn check_structure(
+    candidate: &Snapshot,
+    touched: &BTreeMap<ObjectId, Change>,
+    out: &mut Vec<Error>,
+) {
+    for (id, change) in touched {
+        if *change == Change::Deleted {
+            continue;
+        }
+        let (Some(key), Some(object)) = (type_of(candidate, *id), get(candidate, *id)) else {
+            continue;
+        };
+        if !crate::structural::valid(candidate, &key, &object) {
+            out.push(Error::new(codes::STRUCTURE_INVALID).with_arg("name", display_name(&object)));
+        }
+        if key == types::FOUNDATION
+            && crate::foundation::Foundation::from_values(&object.values)
+                .is_some_and(|f| !f.piles_fit())
+        {
+            out.push(Error::new(codes::PILES_OUTSIDE_CAP).with_arg("name", display_name(&object)));
+        }
+    }
 }
 
 /// The roofs a change can break: those that changed, and those with an edge that follows a wall
@@ -861,6 +900,31 @@ fn check_roof_elements(
             continue;
         };
         let (ok, code) = match key.as_str() {
+            types::TERRAIN => (
+                crate::topo::Terrain::from_values(&object.values)
+                    .is_some_and(|t| t.surface().is_ok()),
+                codes::TERRAIN_INVALID,
+            ),
+            types::PAD => (
+                crate::topo::Pad::from_values(&object.values)
+                    .is_some_and(|p| p.triangles().is_ok()),
+                codes::BOUNDARY_INVALID,
+            ),
+            types::PROPERTY_LINE => (
+                crate::topo::line_points(&object.values)
+                    .is_some_and(|p| crate::topo::measure(&p).length > crate::topo::CLOSED),
+                codes::BOUNDARY_INVALID,
+            ),
+            types::MASS => (
+                crate::mass::Mass::from_values(&object.values)
+                    .is_some_and(|m| m.solid(0.0).is_ok()),
+                codes::BOUNDARY_INVALID,
+            ),
+            types::SEPARATION => (
+                crate::separation::Separation::from_values(&object.values)
+                    .is_some_and(|l| l.length() >= crate::separation::MIN_LENGTH),
+                codes::SEPARATION_SHORT,
+            ),
             types::ELEVATOR => (
                 crate::elevator::Elevator::from_values(&object.values)
                     .is_some_and(|e| e.sizes_ok()),
@@ -945,9 +1009,10 @@ fn check_inserts_of_walls(
     }
 }
 
-/// A level that moved must stay above the base of every wall whose top follows it. The walls are
-/// not touched by the change, so they are found from the level: the walls whose top refers to
-/// it, and the walls standing on the storey whose level it is. One error names the count.
+/// A level that moved must stay above the base of every wall, column, stair and ramp that reaches
+/// it. They are not touched by the change, so they are found from the level: those whose top
+/// refers to it, and those standing on the storey whose level it is. One error names the count.
+/// Braces, trusses, beam systems and runs keep heights above their own level only.
 fn check_walls_of_levels(
     candidate: &Snapshot,
     touched: &BTreeMap<ObjectId, Change>,
@@ -974,6 +1039,33 @@ fn check_walls_of_levels(
             broken.push(display_name(&wall));
         }
     }
+    for key in [types::COLUMN, STAIR, types::RAMP] {
+        for object in objects(candidate, key) {
+            let own = object
+                .header
+                .owner
+                .and_then(|o| get(candidate, o))
+                .and_then(|s| crate::spatial::level_of(candidate, &s))
+                .is_some_and(|l| moved(&l.id));
+            let reaches = object
+                .values
+                .iter()
+                .any(|v| matches!(v, Some(Value::Reference(id)) if moved(id)));
+            if !(own || reaches) || touched.contains_key(&object.id) {
+                continue;
+            }
+            let fits = match key {
+                STAIR => stair_problem(candidate, &object)
+                    .is_none_or(|e| e.code() != codes::STAIR_NO_TOP.code),
+                types::RAMP => ramp_problem(candidate, &object)
+                    .is_none_or(|e| e.code() != codes::RAMP_NO_TOP.code),
+                _ => crate::structural::valid(candidate, key, &object),
+            };
+            if !fits {
+                broken.push(display_name(&object));
+            }
+        }
+    }
     if let Some(first) = broken.first() {
         out.push(
             Error::new(codes::LEVEL_BELOW_WALLS)
@@ -981,6 +1073,56 @@ fn check_walls_of_levels(
                 .with_arg("name", first.clone()),
         );
     }
+}
+
+/// Structural elements lying on top of each other, one of them changed: columns at one point of a
+/// storey, reinforcement sets alike in one host, others with equal records.
+fn structure_overlaps(candidate: &Snapshot, touched: &BTreeMap<ObjectId, Change>) -> Vec<Error> {
+    let changed = |id: &ObjectId| matches!(touched.get(id), Some(c) if *c != Change::Deleted);
+    let mut out = Vec::new();
+    for key in crate::structural::KINDS {
+        if !touched
+            .keys()
+            .any(|id| changed(id) && type_of(candidate, *id).as_deref() == Some(key))
+        {
+            continue;
+        }
+        let mut seen: BTreeMap<String, Arc<Object>> = BTreeMap::new();
+        for object in objects(candidate, key) {
+            let values = &object.values;
+            // The fields that place the element; the first is its name, the last its pin.
+            let place: Vec<usize> = match key {
+                types::COLUMN => vec![
+                    types::column::X,
+                    types::column::Y,
+                    types::column::BASE_OFFSET,
+                ],
+                types::CONNECTION => vec![
+                    types::connection::HOST,
+                    types::connection::KIND,
+                    types::connection::END,
+                ],
+                types::REBAR => vec![types::rebar::HOST, types::rebar::LAYOUT, types::rebar::FACE],
+                _ => (1..values.len().saturating_sub(1)).collect(),
+            };
+            let at: Vec<_> = place.iter().map(|i| values.get(*i)).collect();
+            let signature = format!("{:?} {at:?}", object.header.owner);
+            match seen.get(&signature) {
+                Some(other) if changed(&object.id) || changed(&other.id) => out.push(
+                    Error::new(codes::ELEMENT_OVERLAP)
+                        .with_arg("name", display_name(other))
+                        .with_arg("other", display_name(&object))
+                        .with_detail(OBJECT, other.id.to_string())
+                        .with_detail(OTHER, object.id.to_string()),
+                ),
+                Some(_) => {}
+                None => {
+                    seen.insert(signature, object);
+                }
+            }
+        }
+    }
+    out
 }
 
 /// The grid labels used twice, when a grid changed.
@@ -1023,6 +1165,7 @@ pub fn warnings(candidate: &Snapshot, touched: &BTreeMap<ObjectId, Change>) -> V
     }
     storeys.sort();
     storeys.dedup();
+    out.extend(structure_overlaps(candidate, touched));
     for (id, change) in touched {
         if *change != Change::Deleted
             && type_of(candidate, *id).as_deref() == Some(STAIR)
@@ -1336,6 +1479,21 @@ fn pin_free(key: &str) -> &'static [usize] {
         ],
         types::FLOOR_EDGE => &[types::floor_edge::NAME, types::floor_edge::PINNED],
         types::ELEVATOR => &[types::elevator::NAME, types::elevator::PINNED],
+        types::COLUMN => &[types::column::NAME, types::column::PINNED],
+        types::BEAM => &[types::beam::NAME, types::beam::PINNED],
+        types::FOUNDATION => &[types::foundation::NAME, types::foundation::PINNED],
+        types::BEAM_SYSTEM => &[types::beam_system::NAME, types::beam_system::PINNED],
+        types::TRUSS => &[types::truss::NAME, types::truss::PINNED],
+        types::REBAR => &[types::rebar::NAME, types::rebar::PINNED],
+        types::CONNECTION => &[types::connection::NAME, types::connection::PINNED],
+        types::RUN => &[types::run::NAME, types::run::PINNED],
+        types::MASS => &[types::mass::NAME, types::mass::PINNED],
+        types::SEPARATION => &[types::separation::NAME, types::separation::PINNED],
+        types::TERRAIN => &[types::terrain::NAME, types::terrain::PINNED],
+        types::PAD => &[types::pad::NAME, types::pad::PINNED],
+        types::LINK => &[types::link::NAME, types::link::PINNED],
+        types::PROPERTY_LINE => &[types::property_line::NAME, types::property_line::PINNED],
+        types::AREA => &[types::area::NAME, types::area::PINNED],
         types::DORMER => &[types::dormer::NAME, types::dormer::PINNED],
         types::ROOF_EDGE => &[types::roof_edge::NAME, types::roof_edge::PINNED],
         types::ROOF_EXTRUSION => &[
@@ -1371,10 +1529,12 @@ pub fn pin_refusal(
                 let free = pin_free(&key);
                 // Parameter values are data, not placement: a pinned element takes them.
                 let values = crate::parameter::field_at(base, &key);
+                let phases = crate::phase::slots(base, &key);
                 after.header.owner != before.header.owner
                     || (0..before.values.len().max(after.values.len())).any(|k| {
                         !free.contains(&k)
                             && Some(k) != values
+                            && !phases.contains(&Some(k))
                             && before.values.get(k) != after.values.get(k)
                     })
             }
@@ -1409,11 +1569,13 @@ pub enum WarningKind {
     Location,
     /// An annotation whose anchor no longer resolves.
     Annotation,
+    /// A viewport whose drawing reaches over the frame of its sheet.
+    Sheet,
 }
 
 impl WarningKind {
     /// Every kind, in the order the panel lists them.
-    pub const ALL: [Self; 10] = [
+    pub const ALL: [Self; 11] = [
         Self::Stair,
         Self::Room,
         Self::Wall,
@@ -1424,6 +1586,7 @@ impl WarningKind {
         Self::Datum,
         Self::Location,
         Self::Annotation,
+        Self::Sheet,
     ];
 
     /// The kind of a finding, by its code.
@@ -1446,6 +1609,8 @@ impl WarningKind {
             Self::Datum
         } else if code == codes::ANNOTATION_ORPHANED.code {
             Self::Annotation
+        } else if code == codes::SHEET_VIEWPORT_OUTSIDE.code {
+            Self::Sheet
         } else if code.starts_with("ab.model.location") {
             Self::Location
         } else if code.starts_with("ab.model.type") {
@@ -1478,7 +1643,37 @@ pub const MAX_WARNINGS: usize = 2_000;
 /// and windows and of types), so a condition that no longer holds is no longer listed. Recomputed
 /// from the document; nothing of it is stored.
 #[must_use]
+#[allow(
+    clippy::too_many_lines,
+    clippy::cognitive_complexity,
+    reason = "one block per kind of warning"
+)]
 pub fn register(snapshot: &Snapshot) -> Vec<Warning> {
+    let mut out = register_of_model(snapshot);
+    for (sheet, viewport, view) in crate::sheet_layout::outside_frame(snapshot) {
+        if out.len() >= MAX_WARNINGS {
+            break;
+        }
+        let error = Error::new(codes::SHEET_VIEWPORT_OUTSIDE)
+            .with_arg("name", view)
+            .with_arg("sheet", sheet);
+        out.push(Warning {
+            kind: WarningKind::of(&error),
+            severity: Severity::Warning,
+            error,
+            objects: vec![viewport],
+        });
+    }
+    out
+}
+
+/// The [`register`] without the drawings on the sheets, which are all made to be measured.
+#[must_use]
+#[allow(
+    clippy::too_many_lines,
+    reason = "one list: the findings of every kind, in order"
+)]
+pub fn register_of_model(snapshot: &Snapshot) -> Vec<Warning> {
     let mut touched = BTreeMap::new();
     for key in types::ELEMENTS {
         for object in objects(snapshot, key) {
@@ -1549,6 +1744,14 @@ pub fn register(snapshot: &Snapshot) -> Vec<Warning> {
     for error in ceiling_range_findings(snapshot) {
         let found = ids(&error);
         push(Severity::Warning, error, found);
+    }
+    for roof in objects(snapshot, ROOF) {
+        let uncut = crate::roof::Derived::of(snapshot, &roof)
+            .is_ok_and(|d| !d.cuts.is_empty() && d.solid_cut().is_ok_and(|(_, cut)| !cut));
+        if uncut {
+            let error = Error::new(codes::OPENING_ROOF_UNCUT).with_arg("name", display_name(&roof));
+            push(Severity::Warning, error, vec![roof.id]);
+        }
     }
     for (label, found) in crate::datum::duplicate_labels(snapshot) {
         let error = Error::new(codes::DATUM_LABEL_DUPLICATE)

@@ -231,6 +231,51 @@ impl Names {
     }
 }
 
+/// The names a new project gives its types and materials in `language`, always in the same order.
+#[must_use]
+pub fn standard_names(language: &str) -> Vec<String> {
+    const ALL: [&Msg; 36] = [
+        &GENERIC_WALL,
+        &CURTAIN_WALL,
+        &STACKED_WALL,
+        &CAVITY_WALL,
+        &PARTITION_WALL,
+        &GENERIC_FLOOR,
+        &SLAB_FLOOR,
+        &GENERIC_CEILING,
+        &GRID_CEILING,
+        &M_BOARD,
+        &M_TILE,
+        &GENERIC_ROOF,
+        &RAFTER_ROOF,
+        &M_TILES,
+        &M_BATTENS,
+        &M_UNDERLAY,
+        &M_RAFTERS,
+        &SINGLE_DOOR,
+        &DOUBLE_DOOR,
+        &LARGE_WINDOW,
+        &SLIDING_DOOR,
+        &SLIDING_WINDOW,
+        &SMALL_WINDOW,
+        &M_GENERIC,
+        &M_BRICK,
+        &M_AIR,
+        &M_INSULATION,
+        &M_BARRIER,
+        &M_BLOCK,
+        &M_PLASTER,
+        &M_GYPSUM,
+        &M_STUD,
+        &M_FINISH,
+        &M_SCREED,
+        &M_SEPARATION,
+        &M_CONCRETE,
+    ];
+    let names = Names::new(language);
+    ALL.iter().map(|m| names.text(m, &[])).collect()
+}
+
 fn mm(meters: f64) -> FluentValue<'static> {
     FluentValue::from(format!("{:.0}", meters * 1000.0))
 }
@@ -507,7 +552,9 @@ pub(crate) fn create_defaults(ctx: &mut Context<'_>) -> Result<()> {
         create_type(ctx, kind, t.values(&n.text(name, &[])))?;
     }
     create_roof_defaults(ctx, &n)?;
-    create_ceiling_defaults(ctx, &n)
+    create_ceiling_defaults(ctx, &n)?;
+    crate::material::create_missing(ctx)?;
+    Ok(())
 }
 
 /// The two ceiling types of a new project: a generic board of 20 mm, and a suspended grid of
@@ -790,10 +837,62 @@ pub(crate) fn layered_for(
         types::length(thickness),
     )];
     if kind == TypeKind::Wall {
+        wall_thickness(thickness)?;
         wanted.push((types::wall::CORE_EXTERIOR, types::length(0.0)));
         wanted.push((types::wall::CORE_INTERIOR, types::length(0.0)));
     }
     ensure(ctx, kind, &wanted)
+}
+
+/// Refuses a wall thinner than [`types::MIN_WALL_THICKNESS`]. What the field itself does not take
+/// ([`types::THICKNESS_RANGE`]) is left to the model's own check.
+fn wall_thickness(total: f64) -> Result<()> {
+    if !(types::THICKNESS_RANGE.0..types::MIN_WALL_THICKNESS - SAME).contains(&total) {
+        return Ok(());
+    }
+    Err(Error::new(archbuilder_model::error::codes::TYPE_TOTAL)
+        .with_arg("total", format!("{:.0}", total * 1000.0))
+        .with_arg(
+            "least",
+            format!("{:.0}", types::MIN_WALL_THICKNESS * 1000.0),
+        )
+        .with_arg("most", format!("{:.0}", types::THICKNESS_RANGE.1 * 1000.0)))
+}
+
+/// Refuses a wall or a wall type this change makes thinner than [`types::MIN_WALL_THICKNESS`],
+/// whichever command writes it. A thickness the document already had is let through, so an old
+/// thin wall can still be moved, split and copied.
+pub(crate) fn refuse_thin_walls(txn: &arc_doc::Txn) -> Result<()> {
+    let thickness = |snapshot: &Snapshot, id: ObjectId| -> Option<f64> {
+        let key = spatial::type_of(snapshot, id)?;
+        let object = spatial::get(snapshot, id)?;
+        match key.as_str() {
+            types::WALL => types::meters(&object.values, types::wall::THICKNESS),
+            types::WALL_TYPE => Layers::from_values(&object.values).map(|l| l.total()),
+            _ => None,
+        }
+    };
+    for (id, change) in txn.touched() {
+        if *change == arc_doc::Change::Deleted {
+            continue;
+        }
+        let Some(now) = thickness(txn.snapshot(), *id) else {
+            continue;
+        };
+        if let Err(error) = wall_thickness(now) {
+            let base = txn.base();
+            let known = [types::WALL, types::WALL_TYPE].iter().any(|key| {
+                spatial::objects(base, key)
+                    .iter()
+                    .filter_map(|o| thickness(base, o.id))
+                    .any(|t| (t - now).abs() < SAME)
+            });
+            if !known {
+                return Err(error);
+            }
+        }
+    }
+    Ok(())
 }
 
 /// The type of `kind` that `text` names: its identifier or its name.
@@ -1325,6 +1424,9 @@ pub(crate) fn set_type(ctx: &mut Context<'_>, p: SetType) -> Result<TypeChanged>
         }
         if let Some(problem) = layers.problems().into_iter().next() {
             return Err(problem);
+        }
+        if kind == TypeKind::Wall && p.layers.is_some() {
+            wall_thickness(layers.total())?;
         }
         let [start, end] = layers.core_values();
         fields.extend([

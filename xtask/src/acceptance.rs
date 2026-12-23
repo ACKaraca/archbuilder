@@ -6,6 +6,7 @@
 //! window or a person are not here (the `mvp` scenario, in `mvp.rs`, runs the authoring path of a
 //! small house to a published PDF); `docs/engineering/acceptance-runbook.md` names them.
 
+use std::collections::BTreeSet;
 use std::fs;
 use std::path::Path;
 use std::thread;
@@ -52,7 +53,7 @@ impl Verdict {
 pub fn task(args: &[String]) -> Result<(), Failure> {
     let (out, _, named) = fixture::options(args)?;
     let cli = Cli::locate(&out)?;
-    let all = ["build", "reopen", "crash", "mvp"];
+    let all = ["build", "reopen", "crash", "ifc", "mvp"];
     let chosen: Vec<&str> = if named.is_empty() {
         all.to_vec()
     } else {
@@ -73,6 +74,7 @@ pub fn task(args: &[String]) -> Result<(), Failure> {
         let verdict = match name {
             "build" => build(&cli, &out),
             "reopen" => reopen(&cli, &out),
+            "ifc" => ifc(&cli, &out),
             "mvp" => mvp(&cli, &out),
             _ => crash(&cli, &out),
         };
@@ -99,6 +101,58 @@ pub fn task(args: &[String]) -> Result<(), Failure> {
             failed.join(", ")
         ))
     }
+}
+
+/// Fixture B exported to IFC and imported into a new document: the walls, curtain walls, doors,
+/// windows and floors come back under their identifiers, and the rooms with their areas.
+fn ifc(cli: &Cli, out: &Path) -> Verdict {
+    let mut verdict = Verdict::new();
+    let back = out.join(format!("{FIXTURE_B}-back.archb"));
+    let _ = fs::remove_file(&back);
+    let dumps = fixture_document(cli, out).and_then(|file| {
+        cli.export_ifc(&file)?;
+        cli.import_ifc(&file, &back)?;
+        Ok((cli.inspect(&file)?, cli.inspect(&back)?))
+    });
+    let (before, after) = match dumps {
+        Ok(pair) => pair,
+        Err(failure) => {
+            verdict.problem(failure);
+            return verdict;
+        }
+    };
+    let rows = |dump: &Value, key: &str| dump.get(key).and_then(Value::as_array).cloned();
+    let ids = |dump: &Value, key: &str| -> BTreeSet<String> {
+        rows(dump, key)
+            .unwrap_or_default()
+            .iter()
+            .filter_map(|r| r.get("id").and_then(Value::as_str).map(str::to_owned))
+            .collect()
+    };
+    for key in ["walls", "curtain_walls", "doors", "windows", "floors"] {
+        let mine = ids(&before, key);
+        let theirs = ids(&after, key);
+        if mine.is_empty() || mine != theirs {
+            verdict.problem(format!("{key}: {} became {}", mine.len(), theirs.len()));
+        } else {
+            verdict.note(format!("{key}: {}", mine.len()));
+        }
+    }
+    let areas = |dump: &Value| -> Vec<f64> {
+        rows(dump, "rooms")
+            .unwrap_or_default()
+            .iter()
+            .filter_map(|r| r.get("area").and_then(Value::as_f64))
+            .collect()
+    };
+    let (mine, theirs) = (areas(&before), areas(&after));
+    if mine.is_empty()
+        || mine.len() != theirs.len()
+        || mine.iter().zip(&theirs).any(|(a, b)| (a - b).abs() > 1e-3)
+    {
+        verdict.problem(format!("room areas: {mine:?} became {theirs:?}"));
+    }
+    verdict
 }
 
 /// The path of the fixture in `out`, built first when it is not there.

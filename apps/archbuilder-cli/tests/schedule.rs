@@ -169,10 +169,33 @@ fn the_schedule_subcommand_lists_and_exports_csv() {
         Exit::Success
     );
     let text = std::fs::read_to_string(csv).unwrap();
+    // A byte order mark for spreadsheet programs, and the unit in the header.
     assert!(
-        text.starts_with("number,area\r\n101,56.84\r\ntotal,56.84\r\n"),
+        text.starts_with("\u{feff}Number,Area (m\u{b2})\r\n101,56.84\r\nTotal,56.84\r\n"),
         "{text}"
     );
+    // Turkish names as on the sheet; a real workbook for .xlsx; nothing for another extension.
+    assert_eq!(
+        cli(&["schedule", file, "Rooms", "--out", csv, "--language", "tr"]).0,
+        Exit::Success
+    );
+    let text = std::fs::read_to_string(csv).unwrap();
+    assert!(
+        text.contains("Toplam,56.84") && !text.contains("Area"),
+        "{text}"
+    );
+    let xlsx = dir.join("rooms.xlsx");
+    assert_eq!(
+        cli(&["schedule", file, "Rooms", "--out", xlsx.to_str().unwrap()]).0,
+        Exit::Success
+    );
+    assert!(std::fs::read(&xlsx).unwrap().starts_with(b"PK"));
+    let other = dir.join("rooms.txt");
+    assert_eq!(
+        cli(&["schedule", file, "Rooms", "--out", other.to_str().unwrap()]).0,
+        Exit::Usage
+    );
+    assert!(!other.exists());
     assert_eq!(cli(&["schedule", file, "Nope"]).0, Exit::Usage);
     let _ = std::fs::remove_dir_all(&dir);
 }

@@ -61,6 +61,7 @@ fn drawn(snapshot: &Snapshot, view: &std::sync::Arc<arc_doc::Object>) -> Bounds 
 
 /// The overlays of the section or elevation `view` (its settings `settings`), in `language`.
 #[must_use]
+#[allow(clippy::too_many_lines, reason = "one block per kind of overlay")]
 pub fn overlays(
     snapshot: &Snapshot,
     view: &std::sync::Arc<arc_doc::Object>,
@@ -82,6 +83,8 @@ pub fn overlays(
     let (left, right) = (x0 - GAP_MM * m, x1 + GAP_MM * m);
     let along = [(b[0] - a[0]) / width, (b[1] - a[1]) / width];
     let at = |x: f64, z: f64| Point3::new(a[0] + along[0] * x, a[1] + along[1] * x, z);
+    // Texts run along the line of the view, which is to the right on the screen.
+    let turn = along[1].atan2(along[0]);
     let unit = spatial::unit_settings(snapshot);
     let separator = archbuilder_model::units::decimal_separator(language);
     let levels: Vec<_> = building
@@ -114,7 +117,7 @@ pub fn overlays(
                 text: text.clone(),
                 horizontal,
                 vertical: VAlign::Bottom,
-                rotation: 0.0,
+                rotation: turn,
                 size: LabelSize::World(TEXT_MM * m),
                 plate: false,
             });

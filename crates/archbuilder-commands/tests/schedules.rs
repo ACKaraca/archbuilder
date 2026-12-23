@@ -379,7 +379,132 @@ fn csv_export_returns_text_and_writes_a_file() {
         .unwrap();
     assert_eq!(
         out.value["csv"],
-        json!("mark,count\r\nDoor 1,1\r\nDoor 2,1\r\nDoor 3,1\r\ntotal,3\r\n")
+        json!("\u{feff}Mark,Count\r\nDoor 1,1\r\nDoor 2,1\r\nDoor 3,1\r\nTotal,3\r\n")
     );
     assert_eq!(out.value["rows"], json!(3));
+}
+
+#[test]
+fn csv_follows_the_project_units() {
+    let env = Env::new();
+    env.house();
+    env.run(
+        "archbuilder.project.set_units",
+        json!({"length_unit": "millimeter"}),
+    )
+    .unwrap();
+    env.run(
+        "archbuilder.schedule.create",
+        json!({"name": "Doors", "category": "doors", "fields": ["mark", "width"]}),
+    )
+    .unwrap();
+    let out = env
+        .run(
+            "archbuilder.schedule.export_csv",
+            json!({"schedule": "Doors"}),
+        )
+        .unwrap();
+    let csv = out.value["csv"].as_str().unwrap();
+    assert!(
+        csv.starts_with("\u{feff}Mark,Width (mm)\r\nDoor 1,900\r\n"),
+        "{csv:?}"
+    );
+}
+
+#[test]
+fn csv_areas_are_rounded_and_carry_their_unit() {
+    let env = Env::new();
+    env.house();
+    env.run(
+        "archbuilder.schedule.create",
+        json!({"name": "Walls", "category": "walls", "fields": ["mark", "side_area"]}),
+    )
+    .unwrap();
+    let out = env
+        .run(
+            "archbuilder.schedule.export_csv",
+            json!({"schedule": "Walls"}),
+        )
+        .unwrap();
+    let csv = out.value["csv"].as_str().unwrap();
+    assert!(
+        csv.starts_with("\u{feff}Mark,Side area (m\u{b2})\r\n"),
+        "{csv:?}"
+    );
+    let decimals = |v: &str| v.split_once('.').map_or(0, |(_, d)| d.len());
+    assert!(
+        csv.lines()
+            .skip(1)
+            .all(|l| l.split(',').all(|v| decimals(v) <= 2)),
+        "{csv:?}"
+    );
+}
+
+#[test]
+fn every_category_makes_a_table() {
+    let env = Env::new();
+    env.house();
+    for category in archbuilder_model::schedule::Category::ALL {
+        env.run(
+            "archbuilder.schedule.create",
+            json!({"name": category.name(), "category": category.name()}),
+        )
+        .unwrap_or_else(|e| panic!("{}: {e}", category.name()));
+        env.table(category.name());
+    }
+}
+
+#[test]
+fn the_material_takeoff_adds_up_to_the_wall_volumes() {
+    use archbuilder_model::schedule::{self, takeoff};
+    let env = Env::new();
+    env.house();
+    let snapshot = env.document.snapshot();
+    use archbuilder_model::types::{CEILING, FLOOR, WALL};
+    let walls: f64 = [WALL, FLOOR, CEILING]
+        .iter()
+        .flat_map(|k| archbuilder_model::spatial::objects(&snapshot, k))
+        .filter_map(|w| archbuilder_model::quantity::of(&snapshot, &w)?.net_volume)
+        .sum();
+    let rows = takeoff(&snapshot);
+    let layers: f64 = rows.iter().map(|r| r.volume).sum();
+    assert!(
+        walls > 1.0 && (layers - walls).abs() < 1e-6,
+        "{layers} {walls}"
+    );
+    env.run(
+        "archbuilder.schedule.create",
+        json!({"name": "Takeoff", "category": "materials"}),
+    )
+    .unwrap();
+    let definition = schedule::all(&snapshot_of(&env)).remove(0);
+    let table = schedule::table(&snapshot_of(&env), &definition).unwrap();
+    assert_eq!(table.rows.len(), rows.len());
+    assert_eq!(table.rows[0].elements, rows[0].elements);
+    let volume = table
+        .columns
+        .iter()
+        .position(|c| c.key == "volume")
+        .unwrap();
+    assert!((table.total.sums[volume].unwrap() - walls).abs() < 1e-6);
+    // Keynote and description come from the material record: the schedule is a keynote legend.
+    env.run(
+        "archbuilder.schedule.create",
+        json!({"name": "Keynotes", "category": "materials",
+            "fields": ["keynote", "material", "description"], "sort": ["keynote"]}),
+    )
+    .unwrap();
+    let snapshot = snapshot_of(&env);
+    let legend = schedule::all(&snapshot)
+        .into_iter()
+        .find(|d| d.name == "Keynotes")
+        .unwrap();
+    let table = schedule::table(&snapshot, &legend).unwrap();
+    let keys: Vec<&str> = table.columns.iter().map(|c| c.key.as_str()).collect();
+    assert_eq!(keys, ["keynote", "material", "description"]);
+    assert_eq!(table.rows.len(), rows.len());
+}
+
+fn snapshot_of(env: &Env) -> arc_doc::Snapshot {
+    env.document.snapshot()
 }

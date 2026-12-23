@@ -197,7 +197,7 @@ fn loops(soup: &Soup, picked: &[usize], flip: bool) -> Option<Vec<Vec<[f64; 2]>>
             points.len() - 1
         })
     };
-    let mut edges: HashMap<(usize, usize), i32> = HashMap::new();
+    let mut edges = Edges::new();
     for &k in picked {
         let t = soup.t.get(k)?;
         let v = [
@@ -206,19 +206,32 @@ fn loops(soup: &Soup, picked: &[usize], flip: bool) -> Option<Vec<Vec<[f64; 2]>>
             id_of(soup.at(t[2])),
         ];
         for (a, b) in [(v[0], v[1]), (v[1], v[2]), (v[2], v[0])] {
-            if a == b {
-                continue;
-            }
             let (a, b) = if flip { (b, a) } else { (a, b) };
-            if let Some(count) = edges.get_mut(&(b, a)) {
-                *count -= 1;
-            } else {
-                *edges.entry((a, b)).or_insert(0) += 1;
-            }
+            add_edge(&mut edges, a, b);
         }
     }
+    rings(&points, &edges)
+}
+
+/// Directed edges between points by index, with how often each remains after opposite ones cancel.
+type Edges = HashMap<(usize, usize), i32>;
+
+/// Adds the edge from `a` to `b`, which cancels one from `b` to `a`.
+fn add_edge(edges: &mut Edges, a: usize, b: usize) {
+    if a == b {
+        return;
+    }
+    if let Some(count) = edges.get_mut(&(b, a)) {
+        *count -= 1;
+    } else {
+        *edges.entry((a, b)).or_insert(0) += 1;
+    }
+}
+
+/// The closed rings the remaining `edges` make; `None` when they do not close.
+fn rings(points: &[[f64; 2]], edges: &Edges) -> Option<Vec<Vec<[f64; 2]>>> {
     let mut next: HashMap<usize, Vec<usize>> = HashMap::new();
-    for ((a, b), count) in &edges {
+    for ((a, b), count) in edges {
         if *count > 0 {
             next.entry(*a).or_default().push(*b);
         }
@@ -306,6 +319,215 @@ pub fn prism(soup: &Soup) -> Option<Prism> {
     })
 }
 
+/// The most triangles, and the most planes of horizontal faces, of a body read as a notched wall.
+const MAX_NOTCHED: (usize, usize) = (4096, 64);
+
+/// The share of the height of a wall that a slab may take whole.
+const MAX_COVERED: f64 = 0.2;
+
+/// The section of a body of vertical and horizontal faces at the height `z`, between its horizontal
+/// planes. Faces shared by two parts of the body (the layers of a wall) cancel, also where one part
+/// divides its face at other points than the other.
+fn section(soup: &Soup, z: f64) -> Option<Vec<Vec<[f64; 2]>>> {
+    let mut points: Vec<[f64; 2]> = Vec::new();
+    let mut id_of = |p: [f64; 2]| -> usize {
+        let near = |q: &[f64; 2]| (q[0] - p[0]).hypot(q[1] - p[1]) <= SNAP;
+        points.iter().position(near).unwrap_or_else(|| {
+            points.push(p);
+            points.len() - 1
+        })
+    };
+    let mut segments: Vec<(usize, usize)> = Vec::new();
+    for t in &soup.t {
+        let v = [soup.at(t[0]), soup.at(t[1]), soup.at(t[2])];
+        let n = cross(sub(v[1], v[0]), sub(v[2], v[0]));
+        let crossings: Vec<[f64; 2]> = [(v[0], v[1]), (v[1], v[2]), (v[2], v[0])]
+            .into_iter()
+            .filter(|(a, b)| (a[2] > z) != (b[2] > z))
+            .map(|(a, b)| {
+                let f = (z - a[2]) / (b[2] - a[2]);
+                [a[0] + (b[0] - a[0]) * f, a[1] + (b[1] - a[1]) * f]
+            })
+            .collect();
+        let [p, q] = crossings[..] else { continue };
+        // The body lies on the left: the outward normal points to the right of the edge.
+        let forward = (q[0] - p[0]) * -n[1] + (q[1] - p[1]) * n[0] >= 0.0;
+        let (p, q) = if forward { (p, q) } else { (q, p) };
+        segments.push((id_of(p), id_of(q)));
+    }
+    let mut edges = Edges::new();
+    for (a, b) in segments {
+        let (p, q) = (*points.get(a)?, *points.get(b)?);
+        let d = [q[0] - p[0], q[1] - p[1]];
+        let length = d[0].hypot(d[1]);
+        if length <= SNAP {
+            continue;
+        }
+        let mut on: Vec<(f64, usize)> = points
+            .iter()
+            .enumerate()
+            .filter(|(_, r)| ((r[0] - p[0]) * d[1] - (r[1] - p[1]) * d[0]).abs() <= SNAP * length)
+            .map(|(i, r)| (((r[0] - p[0]) * d[0] + (r[1] - p[1]) * d[1]) / length, i))
+            .filter(|(s, _)| *s > SNAP && *s < length - SNAP)
+            .collect();
+        on.sort_by(|x, y| x.0.total_cmp(&y.0));
+        let mut from = a;
+        for (_, i) in on {
+            add_edge(&mut edges, from, i);
+            from = i;
+        }
+        add_edge(&mut edges, from, b);
+    }
+    rings(&points, &edges)
+}
+
+/// The extent of `points` along the direction `u`.
+fn extent(points: &[[f64; 2]], u: [f64; 2]) -> (f64, f64) {
+    points
+        .iter()
+        .map(|p| p[0] * u[0] + p[1] * u[1])
+        .fold((f64::MAX, f64::MIN), |(l, h), s| (l.min(s), h.max(s)))
+}
+
+/// The direction of the longest edge of a loop.
+fn main_direction(points: &[[f64; 2]]) -> Option<[f64; 2]> {
+    let n = points.len();
+    (0..n)
+        .map(|i| {
+            let (a, b) = (points[i], points[(i + 1) % n]);
+            ([b[0] - a[0], b[1] - a[1]], (b[0] - a[0]).hypot(b[1] - a[1]))
+        })
+        .max_by(|x, y| x.1.total_cmp(&y.1))
+        .filter(|(_, l)| *l > SNAP)
+        .map(|(d, l)| [d[0] / l, d[1] / l])
+}
+
+/// The wall a body with notches along it was before slabs were let into it: every face vertical or
+/// horizontal, and at every height one closed section that runs the whole length, so an opening
+/// through the wall is not taken for a notch. Only at the very top or bottom, over at most
+/// [`MAX_COVERED`] of the height, may less than that be left: a slab on both sides of a wall ends
+/// all of it but what lies in the neighbors. The footprint is the largest section.
+#[must_use]
+pub fn notched(soup: &Soup) -> Option<Prism> {
+    if soup.t.len() > MAX_NOTCHED.0 {
+        return None;
+    }
+    let mut levels: Vec<f64> = Vec::new();
+    for t in &soup.t {
+        let (a, b, c) = (soup.at(t[0]), soup.at(t[1]), soup.at(t[2]));
+        let n = cross(sub(b, a), sub(c, a));
+        let len = dot(n, n).sqrt();
+        if len < 1.0e-12 {
+            continue;
+        }
+        let nz = (n[2] / len).abs();
+        if nz > 1.0 - FLAT {
+            levels.push(a[2]);
+        } else if nz > FLAT {
+            return None;
+        }
+    }
+    levels.sort_by(f64::total_cmp);
+    levels.dedup_by(|a, b| (*a - *b).abs() <= 1.0e-5);
+    if levels.len() < 2 || levels.len() > MAX_NOTCHED.1 {
+        return None;
+    }
+    let mut sections = Vec::new();
+    let mut volume = 0.0;
+    for pair in levels.windows(2) {
+        let found = section(soup, f64::midpoint(pair[0], pair[1]))?;
+        if found.iter().any(|r| area(r) <= 0.0) {
+            return None;
+        }
+        volume += found.iter().map(|r| area(r)).sum::<f64>() * (pair[1] - pair[0]);
+        sections.push(found);
+    }
+    if (volume - soup.volume()).abs() > REL * volume.abs().max(1.0e-9) {
+        return None;
+    }
+    let outer = sections
+        .iter()
+        .flatten()
+        .max_by(|a, b| area(a).total_cmp(&area(b)))?
+        .clone();
+    let u = main_direction(&outer)?;
+    let (from, to) = extent(&outer, u);
+    let (low, high) = extent(&outer, [-u[1], u[0]]);
+    // At a corner the notch shortens the section by the thickness of the neighbor.
+    let reach = 2.0 * (high - low);
+    if to - from <= reach {
+        return None;
+    }
+    let (z0, z1) = (*levels.first()?, *levels.last()?);
+    for (rings, pair) in sections.iter().zip(levels.windows(2)) {
+        let whole = matches!(&rings[..], [ring] if {
+            let (a, b) = extent(ring, u);
+            a - from <= reach && to - b <= reach
+        });
+        let at_end = pair[0] <= z0 || pair[1] >= z1;
+        if !(whole || at_end && pair[1] - pair[0] <= MAX_COVERED * (z1 - z0)) {
+            return None;
+        }
+    }
+    Some(Prism {
+        z0,
+        z1,
+        outer,
+        holes: Vec::new(),
+    })
+}
+
+/// The strip of a wall whose footprint has more than four corners, because its layers meet those of
+/// its neighbors in steps or it ends in a point at a node of several walls: two long sides that
+/// cover most of the length, and ends where the middle line leaves the footprint.
+fn stepped_strip(points: &[[f64; 2]]) -> Option<Strip> {
+    let u = main_direction(points)?;
+    let v = [-u[1], u[0]];
+    let (from, to) = extent(points, u);
+    let (low, high) = extent(points, v);
+    let (length, thickness) = (to - from, high - low);
+    if thickness <= SNAP || length <= thickness || area(points) < 0.6 * length * thickness {
+        return None;
+    }
+    let n = points.len();
+    let edge = |i: usize| {
+        let local = |p: [f64; 2]| [p[0] * u[0] + p[1] * u[1], p[0] * v[0] + p[1] * v[1]];
+        (local(points[i]), local(points[(i + 1) % n]))
+    };
+    let side = |at: f64| -> f64 {
+        (0..n)
+            .map(edge)
+            .filter(|(a, b)| (a[1] - at).abs() <= SNAP * 10.0 && (b[1] - at).abs() <= SNAP * 10.0)
+            .map(|(a, b)| (a[0] - b[0]).abs())
+            .sum()
+    };
+    if side(low) < 0.5 * length || side(high) < 0.5 * length {
+        return None;
+    }
+    let middle = f64::midpoint(low, high);
+    let mut ends: Vec<(f64, bool)> = (0..n)
+        .map(edge)
+        .filter(|(a, b)| (a[1] > middle) != (b[1] > middle))
+        .map(|(a, b)| {
+            let f = (middle - a[1]) / (b[1] - a[1]);
+            // An end narrower than the wall is let into a neighbor: it joins, as a slanted one.
+            let across = (b[1] - a[1]).abs();
+            let square = (b[0] - a[0]).abs() <= REL * across && across >= 0.9 * thickness;
+            (a[0] + (b[0] - a[0]) * f, square)
+        })
+        .collect();
+    ends.sort_by(|a, b| a.0.total_cmp(&b.0));
+    let ((s0, start_square), (s1, end_square)) = (*ends.first()?, *ends.last()?);
+    let at = |s: f64| [u[0] * s + v[0] * middle, u[1] * s + v[1] * middle];
+    Some(Strip {
+        start: at(s0),
+        end: at(s1),
+        thickness,
+        start_square,
+        end_square,
+    })
+}
+
 /// A strip footprint: two parallel long sides with an end across each, which may be slanted (a
 /// wall mitered at its corners). The middle line runs between the middles of the two ends.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -322,11 +544,12 @@ pub struct Strip {
     pub end_square: bool,
 }
 
-/// The strip a loop of four points is, if it is one.
+/// The strip a loop is, if it is one: four points with a parallel pair of sides, or the footprint
+/// of a wall that is stepped or pointed at its ends.
 #[must_use]
 pub fn strip(points: &[[f64; 2]]) -> Option<Strip> {
     let [a, b, c, d] = points else {
-        return None;
+        return stepped_strip(points);
     };
     let edge = |p: [f64; 2], q: [f64; 2]| [q[0] - p[0], q[1] - p[1]];
     let len = |e: [f64; 2]| e[0].hypot(e[1]);
@@ -435,6 +658,32 @@ mod tests {
         assert!((strip.thickness - 0.2).abs() < 1e-9);
         assert!(!strip.start_square && !strip.end_square);
         assert!((strip.start[0] - 0.05).abs() < 1e-9 && strip.start[1].abs() < 1e-9);
+    }
+
+    #[test]
+    fn a_wall_pointed_at_a_node_ends_where_its_middle_line_does() {
+        let outer = [
+            [0.06, -0.1],
+            [4.0, -0.1],
+            [4.0, 0.1],
+            [0.06, 0.1],
+            [0.0, 0.0],
+        ];
+        let strip = strip(&outer).expect("strip");
+        assert!((strip.thickness - 0.2).abs() < 1e-9);
+        // The line runs along the longer side, here against the x axis.
+        assert!(strip.end[0].abs() < 1e-9 && (strip.start[0] - 4.0).abs() < 1e-9);
+        assert!(strip.start_square && !strip.end_square);
+        // An L is no wall.
+        let l = [
+            [0.0, 0.0],
+            [4.0, 0.0],
+            [4.0, 0.2],
+            [0.2, 0.2],
+            [0.2, 3.0],
+            [0.0, 3.0],
+        ];
+        assert!(super::strip(&l).is_none());
     }
 
     #[test]

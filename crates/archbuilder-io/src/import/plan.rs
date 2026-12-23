@@ -192,6 +192,15 @@ pub struct ProjectPlan {
     pub long_name: Option<String>,
     pub description: Option<String>,
     pub phase: Option<String>,
+    pub number: Option<String>,
+    pub client: Option<String>,
+    pub author: Option<String>,
+    pub organization: Option<String>,
+    /// The address of the site, else of the building; one line of text per address line.
+    pub address: Option<String>,
+    pub occupancy_type: Option<String>,
+    pub year_of_construction: Option<String>,
+    pub construction_method: Option<String>,
     pub geo: Option<GeoPlan>,
     pub kept: Kept,
 }

@@ -224,7 +224,11 @@ fn purge_lists_unused_types_with_a_reason_and_removes_them_in_one_undo_step() {
     let preview = run_ok(&env, "archbuilder.project.purge", json!({"preview": true}));
     let listed = preview.value["items"].as_array().unwrap();
     assert!(!listed.is_empty());
-    assert!(listed.iter().all(|i| i["reason"] == "unused"));
+    // The materials that only the unused types name go with them.
+    assert!(listed.iter().all(|i| {
+        i["reason"] == "unused"
+            || (i["kind"] == "archbuilder.material" && i["reason"] == "used_only_by_unused")
+    }));
     assert_eq!(count(&env), before, "a preview changes nothing");
     // The type the wall uses is never offered, nor refused silently when asked for.
     let used = used.unwrap().to_string();

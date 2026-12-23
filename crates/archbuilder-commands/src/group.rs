@@ -20,6 +20,7 @@ use arc_command::{CommandSpec, Context, IdParam, Registry};
 use arc_doc::{FieldPath, Header, Snapshot, Value};
 use archbuilder_model::group::{self, Definition, Instance, Member};
 use archbuilder_model::spatial;
+use archbuilder_model::structural::Column;
 use archbuilder_model::types::{self, GROUP, GROUP_INSTANCE, WALL, component, room};
 use archbuilder_model::wall::Wall;
 use archbuilder_model::{defaults, names};
@@ -262,9 +263,10 @@ fn write_changed(
     Ok(())
 }
 
-/// Deletes the elements `ids` that exist; a hosted element (`true`) goes before its host.
-fn delete_hosted_first(ctx: &mut Context<'_>, mut ids: Vec<(ObjectId, bool)>) -> Result<()> {
-    ids.sort_by_key(|(_, hosted)| !hosted);
+/// Deletes the elements `ids` that exist; a hosted element (of a greater depth) goes before its
+/// host.
+fn delete_hosted_first(ctx: &mut Context<'_>, mut ids: Vec<(ObjectId, u8)>) -> Result<()> {
+    ids.sort_by_key(|(_, depth)| std::cmp::Reverse(*depth));
     for (id, _) in ids {
         if spatial::get(ctx.txn()?.snapshot(), id).is_some() {
             ctx.txn()?.delete(id)?;
@@ -273,16 +275,34 @@ fn delete_hosted_first(ctx: &mut Context<'_>, mut ids: Vec<(ObjectId, bool)>) ->
     Ok(())
 }
 
-/// The generated elements of `instance`, as `(identifier, hosted)`.
-fn generated(snapshot: &Snapshot, instance: ObjectId, def: ObjectId) -> Vec<(ObjectId, bool)> {
+/// The members of `members` that `instance` does not generate: those excluded, and those hosted
+/// by one that is left out.
+fn left_out(members: &[Member], instance: &Instance) -> BTreeSet<ObjectId> {
+    let mut ordered: Vec<&Member> = members.iter().collect();
+    ordered.sort_by_key(|m| group::depth(m.kind));
+    let mut out = BTreeSet::new();
+    for m in ordered {
+        let host = m
+            .object
+            .header
+            .owner
+            .filter(|_| group::is_insert_kind(m.kind));
+        if instance.excluded(m.id)
+            || references(&m.object.values)
+                .chain(host)
+                .any(|r| instance.excluded(r) || out.contains(&r))
+        {
+            out.insert(m.id);
+        }
+    }
+    out
+}
+
+/// The generated elements of `instance`, as `(identifier, depth)`.
+fn generated(snapshot: &Snapshot, instance: ObjectId, def: ObjectId) -> Vec<(ObjectId, u8)> {
     group::members(snapshot, def)
         .iter()
-        .map(|m| {
-            (
-                group::member_id(instance, m.id),
-                group::is_insert_kind(m.kind),
-            )
-        })
+        .map(|m| (group::member_id(instance, m.id), group::depth(m.kind)))
         .collect()
 }
 
@@ -302,16 +322,12 @@ fn regenerate(
         ));
     }
     let members = group::members(&snap, def.id);
+    let out = left_out(&members, &inst);
     for m in &members {
         let child = group::member_id(instance, m.id);
         // A generated element that was deleted directly is a direct edit too (ADR 0010); a
         // hosted one is left out with its excluded host.
-        let left_out = inst.excluded(m.id)
-            || (group::is_insert_kind(m.kind)
-                && m.object
-                    .header
-                    .owner
-                    .is_some_and(|host| inst.excluded(host)));
+        let left_out = out.contains(&m.id);
         if let Some(check) = inst.checks.get(&m.id)
             && !left_out
             && !accept.contains(&m.id)
@@ -326,9 +342,13 @@ fn regenerate(
     let mut created: BTreeSet<ObjectId> = BTreeSet::new();
     let mut checks: BTreeMap<String, Value> = BTreeMap::new();
     let mut ordered: Vec<&Member> = members.iter().collect();
-    ordered.sort_by_key(|m| group::is_insert_kind(m.kind));
+    ordered.sort_by_key(|m| group::depth(m.kind));
+    let children: BTreeMap<ObjectId, ObjectId> = members
+        .iter()
+        .map(|m| (m.id, group::member_id(instance, m.id)))
+        .collect();
     for m in ordered {
-        if inst.excluded(m.id) {
+        if out.contains(&m.id) {
             continue;
         }
         let child = group::member_id(instance, m.id);
@@ -356,6 +376,7 @@ fn regenerate(
         let mut values =
             group::placed_values(m.kind, &m.object.values, &chain, inst.mirror, wall_length)
                 .ok_or_else(|| Error::new(codes::KIND_MISMATCH))?;
+        group::relink(&mut values, &children);
         apply_exceptions(&mut values, m, &inst);
         ctx.txn()?.create(
             m.kind,
@@ -463,10 +484,15 @@ fn capture(ctx: &mut Context<'_>, instance: ObjectId) -> Result<BTreeSet<ObjectI
     let members = group::members(&snap, def.id);
     allow_members(ctx, members.iter().map(|m| m.id))?;
     let mut accepted = BTreeSet::new();
-    let mut gone: Vec<(ObjectId, bool)> = Vec::new();
-    for m in members.iter().filter(|m| !inst.excluded(m.id)) {
+    let out = left_out(&members, &inst);
+    let originals: BTreeMap<ObjectId, ObjectId> = members
+        .iter()
+        .map(|m| (group::member_id(instance, m.id), m.id))
+        .collect();
+    let mut gone: Vec<(ObjectId, u8)> = Vec::new();
+    for m in members.iter().filter(|m| !out.contains(&m.id)) {
         if spatial::get(&snap, group::member_id(instance, m.id)).is_none() {
-            gone.push((m.id, group::is_insert_kind(m.kind)));
+            gone.push((m.id, group::depth(m.kind)));
         }
     }
     delete_hosted_first(ctx, gone)?;
@@ -479,7 +505,7 @@ fn capture(ctx: &mut Context<'_>, instance: ObjectId) -> Result<BTreeSet<ObjectI
     }
     let mut level_changed = false;
     for m in &members {
-        if inst.excluded(m.id) {
+        if out.contains(&m.id) {
             continue;
         }
         let child = group::member_id(instance, m.id);
@@ -520,6 +546,7 @@ fn capture(ctx: &mut Context<'_>, instance: ObjectId) -> Result<BTreeSet<ObjectI
         }
         let mut local = group::placed_values(m.kind, &source, &unchain, inst.mirror, wall_length)
             .ok_or_else(|| Error::new(codes::KIND_MISMATCH))?;
+        group::relink(&mut local, &originals);
         // The names and numbers of the definition stay: exceptions belong to the instance.
         set_opt(&mut local, 0, m.object.values.first().cloned().flatten());
         if m.kind == types::ROOM {
@@ -571,6 +598,8 @@ struct Closure {
     inserts: BTreeSet<ObjectId>,
     components: BTreeSet<ObjectId>,
     rooms: BTreeSet<ObjectId>,
+    runs: BTreeSet<ObjectId>,
+    structure: BTreeSet<ObjectId>,
 }
 
 fn closure(snapshot: &Snapshot, ids: &[ObjectId]) -> Result<Closure> {
@@ -579,6 +608,8 @@ fn closure(snapshot: &Snapshot, ids: &[ObjectId]) -> Result<Closure> {
         inserts: BTreeSet::new(),
         components: BTreeSet::new(),
         rooms: BTreeSet::new(),
+        runs: BTreeSet::new(),
+        structure: BTreeSet::new(),
     };
     let take_wall = |c: &mut Closure, wall: ObjectId| -> Result<()> {
         if c.walls.insert(wall) {
@@ -610,15 +641,105 @@ fn closure(snapshot: &Snapshot, ids: &[ObjectId]) -> Result<Closure> {
             types::ROOM => {
                 c.rooms.insert(*id);
             }
+            types::RUN => {
+                c.runs.insert(*id);
+            }
+            other if archbuilder_model::structural::KINDS.contains(&other) => {
+                take_structure(snapshot, &mut c, *id)?;
+            }
             other => {
                 return Err(Error::new(codes::GROUP_KIND_UNSUPPORTED).with_arg("kind", other));
             }
         }
     }
-    if c.walls.is_empty() && c.components.is_empty() && c.rooms.is_empty() {
+    // Bars and strips hosted by a wall travel with it; a taken host of another host is followed.
+    let walls: Vec<ObjectId> = c.walls.iter().copied().collect();
+    for object in spatial::objects(snapshot, types::REBAR) {
+        if references(&object.values).any(|r| walls.contains(&r)) {
+            take_structure(snapshot, &mut c, object.id)?;
+        }
+    }
+    for id in c.structure.clone() {
+        for object in spatial::objects(snapshot, types::FOUNDATION) {
+            if object.id == id {
+                for host in references(&object.values) {
+                    if spatial::type_of(snapshot, host).as_deref() == Some(WALL) {
+                        take_wall(&mut c, host)?;
+                    }
+                }
+            }
+        }
+    }
+    if c.walls.is_empty()
+        && c.components.is_empty()
+        && c.rooms.is_empty()
+        && c.runs.is_empty()
+        && c.structure.is_empty()
+    {
         return Err(Error::new(codes::NOTHING_SELECTED));
     }
     Ok(c)
+}
+
+fn references(values: &[Option<Value>]) -> impl Iterator<Item = ObjectId> {
+    values.iter().filter_map(|v| match v {
+        Some(Value::Reference(id)) => Some(*id),
+        _ => None,
+    })
+}
+
+/// Takes the structural element `id` with the members it stands on and the bars and connections
+/// it carries.
+fn take_structure(snapshot: &Snapshot, c: &mut Closure, id: ObjectId) -> Result<()> {
+    let mut wanted = vec![id];
+    while let Some(id) = wanted.pop() {
+        if !c.structure.insert(id) {
+            continue;
+        }
+        let kind = spatial::type_of(snapshot, id).unwrap_or_default();
+        let object = spatial::get(snapshot, id).ok_or_else(|| Error::new(codes::KIND_MISMATCH))?;
+        for host in references(&object.values) {
+            match spatial::type_of(snapshot, host).as_deref() {
+                Some(types::COLUMN | types::BEAM | types::FOUNDATION) => wanted.push(host),
+                // Floors are no members, so bars in one cannot be.
+                Some(types::FLOOR) if kind == types::REBAR => {
+                    return Err(
+                        Error::new(codes::GROUP_KIND_UNSUPPORTED).with_arg("kind", types::FLOOR)
+                    );
+                }
+                _ => {}
+            }
+        }
+        for key in crate::structural::HOSTED {
+            wanted.extend(
+                spatial::objects(snapshot, key)
+                    .iter()
+                    .filter(|o| references(&o.values).any(|r| r == id))
+                    .map(|o| o.id),
+            );
+        }
+    }
+    Ok(())
+}
+
+/// The values of the member a column, or another structural element, becomes: a column keeps the
+/// height it has, since a definition has no levels of its own to reach.
+fn standalone(snapshot: &Snapshot, id: ObjectId, key: &str) -> Result<Vec<Option<Value>>> {
+    let object = expect(snapshot, id, key)?;
+    let mut values = object.values.clone();
+    if key == types::COLUMN
+        && let Some(mut column) = Column::from_values(&values)
+        && let Some(level) = archbuilder_model::structural::level_of(snapshot, &object)
+        && let Some((base, top)) = column.span(snapshot, level)
+    {
+        (column.top_level, column.top_host) = (None, None);
+        (column.top_offset, column.height) = (0.0, top - base);
+        let name = types::text(&object.values, 0).unwrap_or_default();
+        for (slot, value) in values.iter_mut().zip(column.values(name)) {
+            *slot = value;
+        }
+    }
+    Ok(values)
 }
 
 /// The level index as a stored value; a level that is none is stored as the first.
@@ -631,7 +752,8 @@ fn level_value(level: Option<usize>) -> Value {
 fn levels_of(snapshot: &Snapshot, c: &Closure) -> Result<(Vec<ObjectId>, Vec<f64>)> {
     let mut storeys: Vec<ObjectId> = Vec::new();
     let mut owners: BTreeSet<Option<ObjectId>> = BTreeSet::new();
-    for id in c.walls.iter().chain(&c.components).chain(&c.rooms) {
+    let members = c.walls.iter().chain(&c.components).chain(&c.rooms);
+    for id in members.chain(&c.runs).chain(&c.structure) {
         let storey = spatial::get(snapshot, *id).and_then(|o| o.header.owner);
         owners.insert(
             storey
@@ -673,7 +795,15 @@ fn origin_of(snapshot: &Snapshot, c: &Closure, given: Option<[f64; 2]>) -> [f64;
         .next()
         .and_then(|w| spatial::get(snapshot, *w))
         .and_then(|w| Wall::from_values(&w.values))
-        .map_or([0.0, 0.0], |w| w.start)
+        .map(|w| w.start)
+        .or_else(|| {
+            c.structure.iter().find_map(|id| {
+                let object = spatial::get(snapshot, *id)?;
+                let body = archbuilder_model::structural::body(snapshot, &object)?;
+                Some([body.frame.0.x, body.frame.0.y])
+            })
+        })
+        .unwrap_or([0.0, 0.0])
 }
 
 /// Copies the members of a closure into the definition `group_id`, with their plan points taken
@@ -693,6 +823,7 @@ fn copy_members(
         |storey: Option<ObjectId>| storey.and_then(|s| storeys.iter().position(|x| *x == s));
     let mut levels_map: BTreeMap<String, Value> = BTreeMap::new();
     let mut used_wall_names: Vec<String> = Vec::new();
+    let mut made: BTreeMap<ObjectId, ObjectId> = BTreeMap::new();
     let mut count = 0;
     for id in &c.walls {
         let object = expect(snapshot, *id, WALL)?;
@@ -712,6 +843,7 @@ fn copy_members(
         }
         used_wall_names.push(names::fold(types::text(&values, 0).unwrap_or_default()));
         let new = create(ctx, WALL, Some(group_id), values)?;
+        made.insert(*id, new);
         levels_map.insert(
             new.as_u128().to_string(),
             level_value(level_of(object.header.owner)),
@@ -730,7 +862,11 @@ fn copy_members(
             }
         }
     }
-    for (ids, key) in [(&c.components, types::COMPONENT), (&c.rooms, types::ROOM)] {
+    for (ids, key) in [
+        (&c.components, types::COMPONENT),
+        (&c.rooms, types::ROOM),
+        (&c.runs, types::RUN),
+    ] {
         for id in ids {
             let object = expect(snapshot, *id, key)?;
             let values = group::placed_values(key, &object.values, &unplace, false, 0.0)
@@ -742,6 +878,23 @@ fn copy_members(
             );
             count += 1;
         }
+    }
+    let mut structure: Vec<(ObjectId, String)> = c
+        .structure
+        .iter()
+        .filter_map(|id| Some((*id, spatial::type_of(snapshot, *id)?)))
+        .collect();
+    structure.sort_by_key(|(_, key)| group::depth(key));
+    for (id, key) in structure {
+        let own = standalone(snapshot, id, &key)?;
+        let mut values = group::placed_values(&key, &own, &unplace, false, 0.0)
+            .ok_or_else(|| Error::new(codes::KIND_MISMATCH))?;
+        group::relink(&mut values, &made);
+        let new = create(ctx, &key, Some(group_id), values)?;
+        made.insert(id, new);
+        let storey = spatial::get(snapshot, id).and_then(|o| o.header.owner);
+        levels_map.insert(new.as_u128().to_string(), level_value(level_of(storey)));
+        count += 1;
     }
     Ok((count, levels_map))
 }
@@ -1021,7 +1174,7 @@ pub(crate) fn separate_instance(
     let snap = ctx.txn()?.snapshot().clone();
     let (inst, def) = load(&snap, instance)?;
     let mut members = group::members(&snap, def.id);
-    members.sort_by_key(|m| group::is_insert_kind(m.kind));
+    members.sort_by_key(|m| group::depth(m.kind));
     let mut pairs: Vec<[ObjectId; 2]> = Vec::new();
     let mut map: BTreeMap<ObjectId, ObjectId> = BTreeMap::new();
     for m in &members {
@@ -1040,7 +1193,9 @@ pub(crate) fn separate_instance(
         } else {
             object.header.owner
         };
-        let new = create(ctx, m.kind, owner, object.values.clone())?;
+        let mut values = object.values.clone();
+        group::relink(&mut values, &map);
+        let new = create(ctx, m.kind, owner, values)?;
         map.insert(child, new);
         pairs.push([child, new]);
     }
@@ -1082,7 +1237,7 @@ fn delete_group(ctx: &mut Context<'_>, p: DeleteGroup) -> Result<()> {
         ctx,
         group::members(&snap, p.group.0)
             .iter()
-            .map(|m| (m.id, group::is_insert_kind(m.kind)))
+            .map(|m| (m.id, group::depth(m.kind)))
             .collect(),
     )?;
     ctx.txn()?.delete(p.group.0)?;

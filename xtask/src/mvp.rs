@@ -12,6 +12,7 @@ use std::path::{Path, PathBuf};
 use serde_json::{Value, json};
 
 use crate::fixture::{self, Cli, id};
+use crate::pdf_text::text_of;
 use crate::workspace::Failure;
 
 /// The name of the scenario's document and of its directory under `fixtures/`.
@@ -373,8 +374,7 @@ pub fn pages(pdf: &[u8]) -> usize {
 /// of the sheet (the drawing; the border and the title block lie outside it): straight segments
 /// on one line that touch end to end make one run, so a dimension chain is measured whole.
 #[must_use]
-pub fn horizontal_runs(pdf: &[u8]) -> Vec<f64> {
-    let text = String::from_utf8_lossy(pdf);
+pub fn horizontal_runs(text: &str) -> Vec<f64> {
     let mut previous: Option<(f64, f64)> = None;
     // The segments by their height in hundredths of a millimeter (positive, so the bits order).
     let mut rows: std::collections::BTreeMap<u64, Vec<(f64, f64)>> =
@@ -460,14 +460,14 @@ pub fn check(cli: &Cli, built: &Built, notes: &mut Vec<String>) -> Result<Vec<St
         let found = csv
             .lines()
             .skip(1)
-            .filter(|line| !line.starts_with("total,"))
+            .filter(|line| !line.starts_with("Total,"))
             .count();
         if Some(found as u64) != rows.as_u64() {
             problems.push(format!("{name}: {found} rows, expected {rows}"));
         }
     }
     let pdf = fs::read(&built.pdf).map_err(|e| format!("{}: {e}", built.pdf.display()))?;
-    let (pages, runs) = (pages(&pdf), horizontal_runs(&pdf));
+    let (pages, runs) = (pages(&pdf), horizontal_runs(&text_of(&pdf)));
     if let Some(want) = expected.pointer("/pdf/pages").and_then(Value::as_u64)
         && pages as u64 != want
     {

@@ -15,9 +15,9 @@ use std::fmt::Write as _;
 use arc_base::{ObjectId, Result, Unit};
 
 use super::def::{
-    Anchor, ArrayDef, ArrayKind, Axis, Category, Definition, Detail, FormDef, FormKind, Header,
-    Hosting, NestedUse, ParamDef, PlaneDef, PlaneRole, ProfileDef, Role, Scope, SymbolDef,
-    SymbolKind, TestCase, TypeDef, Version, Vertex, ViewKind, Visibility, limits,
+    Anchor, ArrayDef, ArrayKind, Axis, Category, ConnectorDef, Definition, Detail, FormDef,
+    FormKind, Header, Hosting, NestedUse, ParamDef, PlaneDef, PlaneRole, ProfileDef, Role, Scope,
+    SymbolDef, SymbolKind, TestCase, TypeDef, Version, Vertex, ViewKind, Visibility, limits,
 };
 use super::table::{ColumnDef, TableDef};
 use crate::error::codes;
@@ -296,6 +296,20 @@ impl Definition {
                 o.word("key", key);
                 o.stored("v", Some(v));
             }
+        }
+        let mut connectors: Vec<&ConnectorDef> = self.connectors.iter().collect();
+        connectors.sort_by(|a, b| a.key.cmp(&b.key));
+        for c in connectors {
+            o.begin("connector");
+            o.word("key", &c.key);
+            o.word("domain", &c.domain);
+            o.word("flow", &c.flow);
+            o.word("dir", &c.direction);
+            for (axis, at) in ["x", "y", "z"].into_iter().zip(&c.at) {
+                o.stored(axis, Some(at));
+            }
+            o.stored("size", Some(&c.size));
+            o.string("class", &c.class);
         }
         let mut arrays: Vec<&ArrayDef> = self.arrays.iter().collect();
         arrays.sort_by(|a, b| a.key.cmp(&b.key));
@@ -671,6 +685,7 @@ impl Reader {
             tables: Vec::new(),
             arrays: Vec::new(),
             nested: Vec::new(),
+            connectors: Vec::new(),
             tests: Vec::new(),
         };
         while let Some(mut l) = self.next_if("parameter") {
@@ -858,6 +873,27 @@ impl Reader {
                 at,
                 rotation,
                 params,
+            });
+        }
+        while let Some(mut l) = self.next_if("connector") {
+            let key = l.word("key")?;
+            let domain = l.word("domain")?;
+            let flow = l.word("flow")?;
+            let direction = l.word("dir")?;
+            let line = l.line;
+            let mut stored = |name: &str| l.stored(name)?.ok_or_else(|| bad(line, name));
+            let at = [stored("x")?, stored("y")?, stored("z")?];
+            let size = stored("size")?;
+            let class = l.string("class")?;
+            l.finish()?;
+            def.connectors.push(ConnectorDef {
+                key,
+                domain,
+                flow,
+                direction,
+                at,
+                size,
+                class,
             });
         }
         while let Some(mut l) = self.next_if("array") {

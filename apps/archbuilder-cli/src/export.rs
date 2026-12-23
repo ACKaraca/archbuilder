@@ -13,6 +13,7 @@ use arc_command::error::codes;
 use arc_command::headless::{Exit, Product, report_error};
 use arc_doc::package::{Mode, Package};
 use arc_doc::{DocumentConfig, LoadOptions};
+use archbuilder_commands::export_file;
 use archbuilder_io::mesh::{MeshFormat, MeshOptions, Unit, export_mesh};
 use archbuilder_io::publish::{PublishOptions, publish_pdf};
 use archbuilder_io::time::iso8601;
@@ -88,8 +89,7 @@ fn export(args: &Args<'_>, product: &Product) -> Result<serde_json::Value> {
         ..ExportOptions::default()
     };
     let export = export_ifc(&document.snapshot(), &options)?;
-    std::fs::write(args.out, &export.bytes)
-        .map_err(|e| Error::new(codes::PATH_IO).with_source(e))?;
+    export_file::write_path(args.out, &export.bytes)?;
     Ok(json!({
         "file": args.out.display().to_string(),
         "bytes": export.bytes.len(),
@@ -208,10 +208,9 @@ fn export_mesh_file(args: MeshArgs<'_>, product: &Product) -> Result<serde_json:
     options.application = format!("{} {}", product.name, product.version);
     options.limits = limits;
     let export = export_mesh(&document.snapshot(), &options)?;
-    let io = |e| Error::new(codes::PATH_IO).with_source(e);
-    std::fs::write(args.out, &export.bytes).map_err(io)?;
+    export_file::write_path(args.out, &export.bytes)?;
     if let Some(mtl) = &export.mtl {
-        std::fs::write(&mtl_out, mtl).map_err(io)?;
+        export_file::write_path(&mtl_out, mtl)?;
     }
     Ok(json!({
         "file": args.out.display().to_string(),
@@ -247,12 +246,12 @@ struct PublishArgs<'a> {
     sheets: Vec<&'a str>,
     /// The plan view names of `publish-dxf --view`.
     views: Vec<&'a str>,
-    language: &'a str,
+    language: Option<&'a str>,
 }
 
 fn parse_publish(args: &[OsString], dxf: bool) -> Result<PublishArgs<'_>> {
     let (mut paths, mut sheets, mut views, mut language) =
-        (Vec::new(), Vec::new(), Vec::new(), "en");
+        (Vec::new(), Vec::new(), Vec::new(), None);
     let mut iter = args.iter();
     while let Some(arg) = iter.next() {
         let mut value = |name: &str| {
@@ -263,7 +262,7 @@ fn parse_publish(args: &[OsString], dxf: bool) -> Result<PublishArgs<'_>> {
         match arg.to_str() {
             Some("--sheet") => sheets.push(value("--sheet")?),
             Some("--view") if dxf => views.push(value("--view")?),
-            Some("--language") => language = value("--language")?,
+            Some("--language") => language = Some(value("--language")?),
             Some(t) if t.starts_with("--") => return Err(usage(&format!("unknown_option:{t}"))),
             _ => paths.push(Path::new(arg)),
         }
@@ -278,6 +277,14 @@ fn parse_publish(args: &[OsString], dxf: bool) -> Result<PublishArgs<'_>> {
         views,
         language,
     })
+}
+
+/// The language asked for, else that of the project.
+fn sheet_language(args: &PublishArgs<'_>, snapshot: &arc_doc::Snapshot) -> String {
+    args.language
+        .or_else(|| archbuilder_model::spatial::language(snapshot))
+        .unwrap_or("en")
+        .to_owned()
 }
 
 fn publish_file(args: &PublishArgs<'_>, product: &Product) -> Result<serde_json::Value> {
@@ -321,12 +328,11 @@ fn publish_file(args: &PublishArgs<'_>, product: &Product) -> Result<serde_json:
         &snapshot,
         &PublishOptions {
             sheets: ids,
-            language: args.language.to_owned(),
+            language: sheet_language(args, &snapshot),
             limits,
         },
     )?;
-    std::fs::write(args.out, &published.bytes)
-        .map_err(|e| Error::new(codes::PATH_IO).with_source(e))?;
+    export_file::write_path(args.out, &published.bytes)?;
     Ok(json!({
         "file": args.out.display().to_string(),
         "bytes": published.bytes.len(),
@@ -392,11 +398,10 @@ fn publish_dxf_file(args: &PublishArgs<'_>, product: &Product) -> Result<serde_j
         &snapshot,
         &DxfOptions {
             target,
-            language: args.language.to_owned(),
+            language: sheet_language(args, &snapshot),
         },
     )?;
-    std::fs::write(args.out, &published.bytes)
-        .map_err(|e| Error::new(codes::PATH_IO).with_source(e))?;
+    export_file::write_path(args.out, &published.bytes)?;
     Ok(json!({
         "file": args.out.display().to_string(),
         "bytes": published.bytes.len(),

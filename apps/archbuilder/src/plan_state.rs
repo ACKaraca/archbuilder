@@ -19,6 +19,57 @@ use archbuilder_model::{spatial, view};
 static CURRENT: Mutex<BTreeMap<TabId, ObjectId>> = Mutex::new(BTreeMap::new());
 static FILTERS: Mutex<BTreeMap<ObjectId, Arc<Filter>>> = Mutex::new(BTreeMap::new());
 
+/// What a 3D view (the default one or a saved one) draws beside the elements of the model: nothing
+/// by default, so that the model stands free. The names of the levels are always shown.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct Extras {
+    /// The fills and tags of the rooms.
+    pub rooms: bool,
+    /// The grids and reference planes.
+    pub grids: bool,
+    /// The outlines of the levels.
+    pub levels: bool,
+}
+
+static EXTRAS: Mutex<BTreeMap<TabId, Extras>> = Mutex::new(BTreeMap::new());
+
+/// What the 3D views of `tab` draw beside the elements.
+#[must_use]
+pub fn extras(tab: TabId) -> Extras {
+    EXTRAS
+        .lock()
+        .ok()
+        .and_then(|m| m.get(&tab).copied())
+        .unwrap_or_default()
+}
+
+/// [`extras`], but a model without a building element shows its datums: there is nothing else to
+/// see, and nothing they would cover.
+#[must_use]
+pub fn extras_shown(tab: TabId, snapshot: &Snapshot) -> Extras {
+    use archbuilder_model::types::{ELEMENTS, GRID, REFERENCE_PLANE, ROOM, WORK_PLANE};
+    let set = extras(tab);
+    let built = ELEMENTS
+        .into_iter()
+        .filter(|k| ![GRID, REFERENCE_PLANE, ROOM, WORK_PLANE].contains(k))
+        .any(|k| !spatial::objects(snapshot, k).is_empty());
+    Extras {
+        rooms: set.rooms,
+        grids: set.grids || !built,
+        levels: set.levels || !built,
+    }
+}
+
+/// Sets what the 3D views of `tab` draw beside the elements.
+pub fn set_extras(tab: TabId, extras: Extras) {
+    if let Ok(mut m) = EXTRAS.lock() {
+        if m.len() >= MAX_TABS && !m.contains_key(&tab) {
+            m.clear();
+        }
+        m.insert(tab, extras);
+    }
+}
+
 /// The most tabs whose view is remembered.
 const MAX_TABS: usize = 256;
 
@@ -154,6 +205,7 @@ mod tests {
         let hide = Filter {
             hidden: [wall].into(),
             only: None,
+            reveal: None,
         };
         assert!(!set_filter(view, Filter::default()));
         assert!(set_filter(view, hide.clone()));

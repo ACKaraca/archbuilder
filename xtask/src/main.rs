@@ -19,6 +19,13 @@ mod fixture;
 mod fixture_a;
 mod layers;
 mod mvp;
+#[path = "../../crates/archbuilder-io/tests/common/pdf_text.rs"]
+#[allow(
+    clippy::unwrap_used,
+    clippy::panic,
+    reason = "shared with the tests; a broken PDF fails the scenario"
+)]
+mod pdf_text;
 mod workspace;
 
 use std::fs;

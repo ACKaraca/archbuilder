@@ -9,6 +9,7 @@ mod common;
 
 use arc_ui::egui;
 use archbuilder::shortcuts::ui;
+use archbuilder_commands::elevator::ELEVATOR_CREATE;
 use archbuilder_commands::floor::FLOOR_CREATE;
 use archbuilder_commands::floor_edge::FLOOR_EDGE_CREATE;
 use archbuilder_commands::floor_slope::FLOOR_SET_SLOPE;
@@ -16,7 +17,7 @@ use archbuilder_commands::roof_extrusion::ROOF_EXTRUSION_CREATE;
 use archbuilder_commands::selection::{SET_CREATE, SET_SELECT};
 use archbuilder_commands::stats::STATISTICS;
 use archbuilder_model::spatial;
-use archbuilder_model::types::{FLOOR, FLOOR_EDGE, ROOF_EXTRUSION, SELECTION_SET};
+use archbuilder_model::types::{ELEVATOR, FLOOR, FLOOR_EDGE, ROOF_EXTRUSION, SELECTION_SET};
 use common::Ui;
 use serde_json::json;
 
@@ -152,6 +153,220 @@ fn the_section_button_takes_its_points_from_clicks_in_the_plan() {
     assert!(
         ui.labels().contains("end of the cut line"),
         "{}",
+        ui.labels()
+    );
+}
+
+#[test]
+fn no_button_of_the_command_tabs_is_refused_for_missing_parameters() {
+    let lines: Vec<String> = archbuilder::chrome::command_tabs()
+        .into_iter()
+        .flat_map(|tab| tab.groups.into_iter().flat_map(|g| g.items))
+        .filter_map(|item| match item {
+            arc_app::shell::ToolItem::IconButton { line, .. } => Some(line),
+            _ => None,
+        })
+        .collect();
+    let mut dead = Vec::new();
+    for line in lines {
+        let mut ui = Ui::new("dead-buttons");
+        ui.draw_walls();
+        ui.line(&line);
+        // A prompt derived from the parameters ("Enter center.") takes no click; a path is typed.
+        let prompt = ui.prompt();
+        let derived = prompt.starts_with("Enter ") && prompt != "Enter path.";
+        if derived || ui.labels().contains("parameter values are not valid") {
+            dead.push(line);
+        }
+    }
+    assert!(dead.is_empty(), "buttons that are refused: {dead:?}");
+}
+
+#[test]
+fn the_elevator_and_the_stair_sketch_buttons_place_with_points_only() {
+    let mut ui = Ui::new("elevator-button");
+    ui.draw_walls();
+    ui.line(ELEVATOR_CREATE);
+    ui.line("2,1.5");
+    ui.line("3,1.5");
+    assert_eq!(ui.count(ELEVATOR), 1, "{}", ui.labels());
+    // The tool asks for the next one.
+    assert!(ui.prompt().contains("middle of the car"), "{}", ui.prompt());
+}
+
+/// Where the comma is the decimal mark, `3,5` is a distance and `3,5;4,2` a point, and the prompt
+/// says so.
+#[test]
+fn a_decimal_comma_is_not_a_point_in_turkish() {
+    let mut ui = Ui::new("decimal-comma");
+    ui.language = "tr-TR";
+    ui.localizer = archbuilder::localizer(&["tr-TR".to_owned()]).unwrap();
+    ui.line("wall");
+    assert!(ui.prompt().contains("3,5;4,2"), "{}", ui.prompt());
+    ui.line("0;0");
+    ui.line("3,5;4,2");
+    assert_eq!(ui.walls(), 1);
+    ui.line("3,5");
+    let tab = ui.app.active().unwrap();
+    let s = ui.app.tab(tab).unwrap().document().snapshot();
+    let walls: Vec<archbuilder_model::wall::Wall> =
+        archbuilder_model::spatial::objects(&s, archbuilder_model::types::WALL)
+            .iter()
+            .map(|w| archbuilder_model::wall::Wall::from_values(&w.values).unwrap())
+            .collect();
+    assert!(walls.iter().any(|w| w.end == [3.5, 4.2]), "{walls:?}");
+    // The bare number is a length along the direction of the pointer or refused, never (3, 5).
+    assert!(walls.iter().all(|w| w.end != [3.0, 5.0]), "{walls:?}");
+}
+
+#[test]
+fn sizing_with_no_flow_says_why_and_what_to_do() {
+    let mut ui = Ui::new("size-nothing");
+    ui.line(archbuilder_commands::sizing::SYSTEM_SIZE);
+    assert!(
+        ui.labels().contains("none carries a flow"),
+        "{}",
+        ui.labels()
+    );
+}
+
+#[test]
+fn in_a_section_the_spot_elevation_button_takes_a_click_on_the_drawing() {
+    let mut ui = Ui::new("section-spot");
+    ui.draw_walls();
+    ui.invoke(
+        "archbuilder.view.create_section",
+        json!({"start": [0.0, -3.0], "end": [6.0, -3.0]}),
+    );
+    let tab = ui.app.active().unwrap();
+    let snapshot = ui.app.tab(tab).unwrap().document().snapshot();
+    let view = spatial::objects(&snapshot, archbuilder_model::types::MODEL_VIEW)[0].id;
+    ui.invoke(ui::OPEN_VIEW, json!({"view": view.to_string()}));
+    ui.frame(Vec::new(), Vec::new());
+    ui.line("archbuilder.annotation.spot_elevation");
+    ui.click_viewport();
+    assert_eq!(
+        ui.count(archbuilder_model::types::ANNOTATION),
+        1,
+        "{}",
+        ui.labels()
+    );
+}
+
+/// A file named on the command line that could not be opened is said in the window, not only on
+/// standard error.
+#[test]
+fn a_file_that_could_not_be_opened_at_the_start_is_said_in_the_history() {
+    let localizer = archbuilder::localizer(&["en-US".to_owned()]).unwrap();
+    let error = arc_base::Error::new(arc_command::error::codes::PATH_IO);
+    let line =
+        archbuilder::not_opened(std::path::Path::new("/new/house.archb"), &error, &localizer);
+    let mut ui = Ui::with_notices("not-opened", vec![line]);
+    let labels = ui.labels();
+    assert!(
+        labels.contains("\"/new/house.archb\" does not exist"),
+        "{labels}"
+    );
+}
+
+#[test]
+fn the_round_dimension_buttons_ask_for_walls_and_find_and_replace_takes_two_lines() {
+    use archbuilder_commands::annotation as a;
+    for (command, asked) in [
+        (a::ANGLE_DIMENSION, "first wall"),
+        (a::RADIUS_DIMENSION, "curved wall"),
+        (a::DIAMETER_DIMENSION, "curved wall"),
+        (a::ARC_DIMENSION, "curved wall"),
+    ] {
+        let mut ui = Ui::new("round-dimension-buttons");
+        ui.draw_walls();
+        ui.line(command);
+        assert!(ui.prompt().contains(asked), "{command}: {}", ui.prompt());
+    }
+    let mut ui = Ui::new("replace-button");
+    ui.draw_walls();
+    ui.invoke(a::TEXT, json!({"at": [1.0, 1.0], "text": "old sill"}));
+    ui.line(a::REPLACE_TEXT);
+    assert!(ui.prompt().contains("text to find"), "{}", ui.prompt());
+    ui.line("old");
+    ui.line("new");
+    let tab = ui.app.active().unwrap();
+    let snapshot = ui.app.tab(tab).unwrap().document().snapshot();
+    let notes: Vec<String> = spatial::objects(&snapshot, archbuilder_model::types::ANNOTATION)
+        .iter()
+        .filter_map(|o| archbuilder_model::annotation::Annotation::from_values(&o.values)?.text)
+        .collect();
+    assert_eq!(notes, ["new sill"], "{}", ui.labels());
+}
+
+#[test]
+fn the_curved_wall_button_asks_for_a_third_point_and_draws_an_arc() {
+    let mut ui = Ui::new("curved-wall-button");
+    ui.line(archbuilder_commands::wall::WALL_CREATE_ARC);
+    ui.line("0,0");
+    ui.line("4,0");
+    assert!(ui.prompt().contains("point on the arc"), "{}", ui.prompt());
+    ui.line("2,1");
+    let tab = ui.app.active().unwrap();
+    let snapshot = ui.app.tab(tab).unwrap().document().snapshot();
+    let walls = spatial::objects(&snapshot, archbuilder_model::types::WALL);
+    assert_eq!(walls.len(), 1, "{}", ui.labels());
+    let wall = archbuilder_model::wall::Wall::from_values(&walls[0].values).unwrap();
+    assert!(wall.bulge.abs() > 0.1, "{}", wall.bulge);
+}
+
+#[test]
+fn a_clicked_schedule_cell_is_a_text_field_that_keeps_ctrl_a_and_the_typing() {
+    use common::{center, click_at};
+    use egui::accesskit;
+    let mut ui = Ui::new("schedule-cell");
+    ui.draw_walls();
+    ui.invoke(
+        "archbuilder.schedule.create",
+        json!({"name": "Walls", "category": "walls", "fields": ["height"]}),
+    );
+    // The panel is a tab of the strip below the viewport; the table is a window of its own.
+    let nodes = ui.frame(Vec::new(), Vec::new());
+    let tab = nodes
+        .iter()
+        .find(|n| n.role() == accesskit::Role::Button && n.label() == Some("Schedules"))
+        .unwrap_or_else(|| {
+            let all: Vec<_> = nodes
+                .iter()
+                .filter_map(|n| n.label().map(|l| (n.role(), l.to_owned())))
+                .collect();
+            panic!("{all:?}")
+        });
+    ui.frame(click_at(center(tab)), Vec::new());
+    ui.frame(Vec::new(), Vec::new());
+    let nodes = ui.frame(Vec::new(), Vec::new());
+    let cell = nodes
+        .iter()
+        .find(|n| n.role() == accesskit::Role::Cell && n.bounds().is_some())
+        .unwrap_or_else(|| panic!("no cell: {}", ui.labels()));
+    ui.frame(click_at(center(cell)), Vec::new());
+    ui.frame(Vec::new(), Vec::new());
+    ui.frame(Vec::new(), Vec::new());
+    let ctrl_a = egui::Event::Key {
+        key: egui::Key::A,
+        physical_key: None,
+        pressed: true,
+        repeat: false,
+        modifiers: egui::Modifiers::COMMAND,
+    };
+    ui.frame(vec![ctrl_a], Vec::new());
+    ui.frame(vec![egui::Event::Text("2.8".into())], Vec::new());
+    ui.key(egui::Key::Enter);
+    let tab = ui.app.active().unwrap();
+    let snapshot = ui.app.tab(tab).unwrap().document().snapshot();
+    let heights: Vec<f64> = spatial::objects(&snapshot, archbuilder_model::types::WALL)
+        .iter()
+        .filter_map(|o| archbuilder_model::wall::Wall::from_values(&o.values))
+        .map(|w| w.height)
+        .collect();
+    assert!(
+        heights.iter().any(|h| (h - 2.8).abs() < 1.0e-9),
+        "{heights:?} {}",
         ui.labels()
     );
 }

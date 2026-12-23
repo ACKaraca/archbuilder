@@ -5,17 +5,25 @@
 //!
 //! No function in this crate panics.
 
+pub mod clash;
+pub mod cobie;
 pub mod command;
+pub mod compare;
 pub mod error;
+pub mod gbxml;
+pub mod ids;
 pub mod ifc;
 pub mod import;
+pub mod issue;
+pub mod link;
 pub mod mesh;
 pub mod publish;
 pub mod publish_dxf;
 pub mod sheet_items;
 pub mod standards;
-pub mod time;
+pub use archbuilder_model::time;
 mod validate;
+pub mod xlsx;
 
 pub use command::register;
 pub use ifc::{Export, ExportOptions, export_ifc};

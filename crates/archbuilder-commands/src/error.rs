@@ -41,11 +41,35 @@ pub mod codes {
         category: Category::InvalidInput,
         message_id: "ab-cmd-annotation-tag-target",
     };
+    /// An export names a project file as its target.
+    pub const EXPORT_OVER_PROJECT: ErrorCode = ErrorCode {
+        code: "ab.cmd.export_over_project",
+        category: Category::Conflict,
+        message_id: "ab-cmd-export-over-project",
+    };
     /// A new project is made in a document that already has one.
     pub const NOT_EMPTY: ErrorCode = ErrorCode {
         code: "ab.cmd.document_not_empty",
         category: Category::Conflict,
         message_id: "ab-cmd-document-not-empty",
+    };
+    /// No mass is named or selected to build from.
+    pub const NO_MASS_SELECTED: ErrorCode = ErrorCode {
+        code: "ab.cmd.no_mass_selected",
+        category: Category::InvalidInput,
+        message_id: "ab-cmd-no-mass-selected",
+    };
+    /// No storey lies inside the height of the mass.
+    pub const MASS_NO_STOREY: ErrorCode = ErrorCode {
+        code: "ab.cmd.mass_no_storey",
+        category: Category::InvalidInput,
+        message_id: "ab-cmd-mass-no-storey",
+    };
+    /// No loaded family type has the name or identifier given.
+    pub const FAMILY_TYPE_UNKNOWN: ErrorCode = ErrorCode {
+        code: "ab.cmd.family_type_unknown",
+        category: Category::InvalidInput,
+        message_id: "ab-cmd-family-type-unknown",
     };
     /// The object is not of the kind the command works on.
     pub const KIND_MISMATCH: ErrorCode = ErrorCode {
@@ -64,6 +88,18 @@ pub mod codes {
         code: "ab.cmd.nothing_selected",
         category: Category::InvalidInput,
         message_id: "ab-cmd-nothing-selected",
+    };
+    /// No section of the project has the name, and it is not a designation.
+    pub const SECTION_UNKNOWN: ErrorCode = ErrorCode {
+        code: "ab.cmd.section_unknown",
+        category: Category::InvalidInput,
+        message_id: "ab-cmd-section-unknown",
+    };
+    /// No crossing of grid lines, or no free span, to place a member at.
+    pub const NO_GRID_CROSSING: ErrorCode = ErrorCode {
+        code: "ab.cmd.no_grid_crossing",
+        category: Category::InvalidInput,
+        message_id: "ab-cmd-no-grid-crossing",
     };
     /// A selection holds an element a group cannot take in (only walls with their openings,
     /// components and rooms are taken).
@@ -108,6 +144,24 @@ pub mod codes {
         code: "ab.cmd.last_storey",
         category: Category::Conflict,
         message_id: "ab-cmd-last-storey",
+    };
+    /// A floor or ceiling is made where the same one already is.
+    pub const ELEMENT_IDENTICAL: ErrorCode = ErrorCode {
+        code: "ab.cmd.element_identical",
+        category: Category::Conflict,
+        message_id: "ab-cmd-element-identical",
+    };
+    /// A storey is given the elevation of another storey of its building.
+    pub const STOREY_ELEVATION_TAKEN: ErrorCode = ErrorCode {
+        code: "ab.cmd.storey_elevation_taken",
+        category: Category::Conflict,
+        message_id: "ab-cmd-storey-elevation-taken",
+    };
+    /// The storey a stair rises to is deleted: the stair would rise to the next level instead.
+    pub const STOREY_HAS_STAIR: ErrorCode = ErrorCode {
+        code: "ab.cmd.storey_has_stair",
+        category: Category::Conflict,
+        message_id: "ab-cmd-storey-has-stair",
     };
     /// A storey that walls stand on is deleted. The walls are not deleted with it.
     pub const STOREY_HAS_WALLS: ErrorCode = ErrorCode {
@@ -217,6 +271,18 @@ pub mod codes {
         code: "ab.cmd.mirror_axis",
         category: Category::InvalidInput,
         message_id: "ab-cmd-mirror-axis",
+    };
+    /// Two terrain points at one place in plan have different heights.
+    pub const TERRAIN_TWO_HEIGHTS: ErrorCode = ErrorCode {
+        code: "ab.site.two_heights",
+        category: Category::InvalidInput,
+        message_id: "ab-site-two-heights",
+    };
+    /// The primary option of a set cannot be deleted.
+    pub const OPTION_PRIMARY: ErrorCode = ErrorCode {
+        code: "ab.option.primary",
+        category: Category::InvalidInput,
+        message_id: "ab-option-primary",
     };
     /// A foreign element (an imported shape) cannot be mirrored: nothing is changed.
     pub const FOREIGN_MIRROR: ErrorCode = ErrorCode {
@@ -411,11 +477,95 @@ pub mod codes {
         category: Category::InvalidInput,
         message_id: "ab-cmd-no-line",
     };
+    /// No panel and devices are named or selected to make a circuit of.
+    pub const NO_CIRCUIT_SELECTED: ErrorCode = ErrorCode {
+        code: "ab.cmd.no_circuit_selected",
+        category: Category::InvalidInput,
+        message_id: "ab-cmd-no-circuit-selected",
+    };
     /// No floor, roof or ceiling is named or selected to host a vertical opening.
     pub const NO_HOST_SELECTED: ErrorCode = ErrorCode {
         code: "ab.cmd.no_host_selected",
         category: Category::InvalidInput,
         message_id: "ab-cmd-no-host-selected",
+    };
+    /// A setting of a view that its template sets.
+    pub const VIEW_CONTROLLED: ErrorCode = ErrorCode {
+        code: "ab.cmd.view_controlled",
+        category: Category::Conflict,
+        message_id: "ab-cmd-view-controlled",
+    };
+    /// Two points of a detail item in a row are the same.
+    pub const DETAIL_POINTS_COINCIDE: ErrorCode = ErrorCode {
+        code: "ab.cmd.detail_points_coincide",
+        category: Category::InvalidInput,
+        message_id: "ab-error-detail-points-coincide",
+    };
+    /// The outline of a region crosses itself.
+    pub const DETAIL_SELF_CROSSING: ErrorCode = ErrorCode {
+        code: "ab.cmd.detail_self_crossing",
+        category: Category::InvalidInput,
+        message_id: "ab-error-detail-self-crossing",
+    };
+    /// An issued revision is locked.
+    pub const REVISION_ISSUED: ErrorCode = ErrorCode {
+        code: "ab.cmd.revision_issued",
+        category: Category::Conflict,
+        message_id: "ab-error-revision-issued",
+    };
+    /// A revision with clouds is not deleted.
+    pub const REVISION_HAS_CLOUDS: ErrorCode = ErrorCode {
+        code: "ab.cmd.revision_has_clouds",
+        category: Category::Conflict,
+        message_id: "ab-error-revision-has-clouds",
+    };
+    /// A crop needs two corners or elements drawn in the view.
+    pub const VIEW_CROP: ErrorCode = ErrorCode {
+        code: "ab.cmd.view_crop",
+        category: Category::InvalidInput,
+        message_id: "ab-error-view-crop",
+    };
+    /// Interior elevations need an enclosed room.
+    pub const ROOM_NOT_ENCLOSED: ErrorCode = ErrorCode {
+        code: "ab.cmd.room_not_enclosed",
+        category: Category::InvalidInput,
+        message_id: "ab-error-room-not-enclosed",
+    };
+    /// A named view setting is out of bounds.
+    pub const VIEW_SETTING: ErrorCode = ErrorCode {
+        code: "ab.cmd.view_setting",
+        category: Category::InvalidInput,
+        message_id: "ab-cmd-view-setting",
+    };
+    /// The object named as a phase is not one, or the document has no phases.
+    pub const PHASE_UNKNOWN: ErrorCode = ErrorCode {
+        code: "ab.cmd.phase_unknown",
+        category: Category::NotFound,
+        message_id: "ab-cmd-phase-unknown",
+    };
+    /// An element would be demolished before it is created.
+    pub const PHASE_ORDER: ErrorCode = ErrorCode {
+        code: "ab.cmd.phase_order",
+        category: Category::InvalidInput,
+        message_id: "ab-cmd-phase-order",
+    };
+    /// A phase name is empty, too long or already used.
+    pub const PHASE_NAME: ErrorCode = ErrorCode {
+        code: "ab.cmd.phase_name",
+        category: Category::InvalidInput,
+        message_id: "ab-cmd-phase-name",
+    };
+    /// The document has the most phases it can hold.
+    pub const PHASE_LIMIT: ErrorCode = ErrorCode {
+        code: "ab.cmd.phase_limit",
+        category: Category::InvalidInput,
+        message_id: "ab-cmd-phase-limit",
+    };
+    /// A line of a point file is not `x, y, z`, or the file is too large.
+    pub const POINT_FILE: ErrorCode = ErrorCode {
+        code: "ab.cmd.point_file",
+        category: Category::InvalidInput,
+        message_id: "ab-cmd-point-file",
     };
     /// The last plan view of a storey is deleted.
     pub const LAST_VIEW: ErrorCode = ErrorCode {
@@ -464,5 +614,23 @@ pub mod codes {
         code: "ab.cmd.schedule_cell_derived",
         category: Category::InvalidInput,
         message_id: "ab-cmd-schedule-cell-derived",
+    };
+    /// A material color is not written `#rrggbb`.
+    pub const MATERIAL_COLOR: ErrorCode = ErrorCode {
+        code: "ab.cmd.material_color",
+        category: Category::InvalidInput,
+        message_id: "ab-cmd-material-color",
+    };
+    /// A value of a material is out of its range or not one of its choices.
+    pub const MATERIAL_VALUE: ErrorCode = ErrorCode {
+        code: "ab.cmd.material_value",
+        category: Category::InvalidInput,
+        message_id: "ab-cmd-material-value",
+    };
+    /// A material that a type uses is deleted.
+    pub const MATERIAL_IN_USE: ErrorCode = ErrorCode {
+        code: "ab.cmd.material_in_use",
+        category: Category::Conflict,
+        message_id: "ab-cmd-material-in-use",
     };
 }

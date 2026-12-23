@@ -1,0 +1,430 @@
+//! A linear elastic solver for space frames: prismatic Euler-Bernoulli members, forces at nodes,
+//! uniform loads along members, fixed degrees of freedom at supports. Units are SI.
+
+use arc_base::math::{Point3, Vector3};
+
+/// The most nodes a solve takes.
+pub const MAX_NODES: usize = 2000;
+
+/// One member.
+#[derive(Debug, Clone, Copy)]
+pub struct Member {
+    /// The start node.
+    pub a: usize,
+    /// The end node.
+    pub b: usize,
+    /// A direction across the axis: the section's width.
+    pub across: Vector3,
+    /// Axial stiffness, N.
+    pub ea: f64,
+    /// Bending stiffness in the depth of the section, N m².
+    pub ei_depth: f64,
+    /// Bending stiffness in the width of the section, N m².
+    pub ei_width: f64,
+    /// Torsional stiffness, N m².
+    pub gj: f64,
+    /// The uniform load along the member in global axes, N/m.
+    pub load: Vector3,
+}
+
+/// A frame and its loads.
+#[derive(Debug, Clone, Default)]
+pub struct Frame {
+    /// The nodes.
+    pub nodes: Vec<Point3>,
+    /// The members.
+    pub members: Vec<Member>,
+    /// Supported nodes: how many degrees of freedom are held, 3 (pinned) or 6 (fixed).
+    pub supports: Vec<(usize, usize)>,
+    /// Forces at nodes, N.
+    pub forces: Vec<(usize, Vector3)>,
+}
+
+/// The forces in one member.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct MemberForces {
+    /// The largest axial force, N; positive in tension.
+    pub axial: f64,
+    /// The largest shear at an end, N.
+    pub shear: f64,
+    /// The largest bending moment at an end or the middle, N m.
+    pub moment: f64,
+    /// How far the middle sags from the straight line between the ends, m.
+    pub deflection: f64,
+}
+
+/// The result of a solve.
+#[derive(Debug, Clone, Default)]
+pub struct Solution {
+    /// The translation of each node, m.
+    pub displacements: Vec<Vector3>,
+    /// The force each support exerts, N, in the order of the supports.
+    pub reactions: Vec<Vector3>,
+    /// The forces of each member, in the order of the members.
+    pub members: Vec<MemberForces>,
+}
+
+type Local = [[f64; 12]; 12];
+
+struct Element {
+    k: Local,
+    /// Local x, y (width), z (depth).
+    r: [Vector3; 3],
+    length: f64,
+    /// The equivalent nodal forces of the uniform load, local.
+    q: [f64; 12],
+    w: [f64; 3],
+    dof: [usize; 12],
+}
+
+fn element(m: &Member, nodes: &[Point3], order: &[usize]) -> Option<Element> {
+    let axis = nodes.get(m.b)? - nodes.get(m.a)?;
+    let l = axis.norm();
+    if !(l > 1.0e-6 && l.is_finite()) {
+        return None;
+    }
+    let x = axis / l;
+    let mut y = m.across - x * m.across.dot(&x);
+    if y.norm() < 1.0e-6 {
+        let other = if x.z.abs() > 0.9 {
+            Vector3::y()
+        } else {
+            Vector3::z()
+        };
+        y = other.cross(&x);
+    }
+    let y = y.normalize();
+    let z = x.cross(&y);
+    let mut k = [[0.0; 12]; 12];
+    let mut add = |dofs: [usize; 4], v: [[f64; 4]; 4]| {
+        for (i, row) in dofs.iter().zip(v) {
+            for (j, value) in dofs.iter().zip(row) {
+                if let Some(slot) = k.get_mut(*i).and_then(|r| r.get_mut(*j)) {
+                    *slot += value;
+                }
+            }
+        }
+    };
+    let bar = |dofs: [usize; 2], s: f64| {
+        (
+            [dofs[0], dofs[1], dofs[0], dofs[1]],
+            [[s, -s, 0.0, 0.0], [-s, s, 0.0, 0.0], [0.0; 4], [0.0; 4]],
+        )
+    };
+    for (dofs, v) in [bar([0, 6], m.ea / l), bar([3, 9], m.gj / l)] {
+        add(dofs, v);
+    }
+    // `s` is the sense of the rotation against the slope in that plane.
+    let bending = |ei: f64, s: f64| {
+        let (a, b, c) = (12.0 * ei / (l * l * l), s * 6.0 * ei / (l * l), ei / l);
+        [
+            [a, b, -a, b],
+            [b, 4.0 * c, -b, 2.0 * c],
+            [-a, -b, a, -b],
+            [b, 2.0 * c, -b, 4.0 * c],
+        ]
+    };
+    add([1, 5, 7, 11], bending(m.ei_width, 1.0));
+    add([2, 4, 8, 10], bending(m.ei_depth, -1.0));
+    let w = [m.load.dot(&x), m.load.dot(&y), m.load.dot(&z)];
+    let (half, twelfth) = (l / 2.0, l * l / 12.0);
+    let [wx, wy, wz] = w;
+    let q = [
+        wx * half,
+        wy * half,
+        wz * half,
+        0.0,
+        -wz * twelfth,
+        wy * twelfth,
+        wx * half,
+        wy * half,
+        wz * half,
+        0.0,
+        wz * twelfth,
+        -wy * twelfth,
+    ];
+    let mut dof = [0; 12];
+    for (i, slot) in dof.iter_mut().enumerate() {
+        let node = if i < 6 { m.a } else { m.b };
+        *slot = order.get(node)? * 6 + i % 6;
+    }
+    Some(Element {
+        k,
+        r: [x, y, z],
+        length: l,
+        q,
+        w,
+        dof,
+    })
+}
+
+/// The local vector `v` in global axes (`back`) or the global one in local axes.
+fn turn(r: &[Vector3; 3], v: &[f64; 12], back: bool) -> [f64; 12] {
+    let mut out = [0.0; 12];
+    for (block, chunk) in out.chunks_mut(3).zip(v.chunks(3)) {
+        let &[a, b, c] = chunk else { continue };
+        let t = if back {
+            r[0] * a + r[1] * b + r[2] * c
+        } else {
+            let g = Vector3::new(a, b, c);
+            Vector3::new(r[0].dot(&g), r[1].dot(&g), r[2].dot(&g))
+        };
+        block.copy_from_slice(&[t.x, t.y, t.z]);
+    }
+    out
+}
+
+/// The element matrix in global axes.
+fn global(e: &Element) -> Local {
+    // k_global = T^T k T, a column at a time.
+    let mut half = [[0.0; 12]; 12];
+    for (out, row) in half.iter_mut().zip(&e.k) {
+        *out = turn(&e.r, row, true);
+    }
+    let mut out = [[0.0; 12]; 12];
+    for j in 0..12 {
+        let mut column = [0.0; 12];
+        for (slot, row) in column.iter_mut().zip(&half) {
+            *slot = row[j];
+        }
+        for (row, value) in out.iter_mut().zip(turn(&e.r, &column, true)) {
+            row[j] = value;
+        }
+    }
+    out
+}
+
+/// A symmetric matrix stored by rows from the first nonzero column to the diagonal.
+struct Skyline {
+    first: Vec<usize>,
+    rows: Vec<Vec<f64>>,
+}
+
+impl Skyline {
+    fn get(&self, i: usize, j: usize) -> f64 {
+        j.checked_sub(self.first[i])
+            .and_then(|k| self.rows[i].get(k))
+            .copied()
+            .unwrap_or(0.0)
+    }
+
+    /// Solves in place by Cholesky factorization; `None` when a pivot vanishes (a mechanism).
+    fn solve(mut self, mut b: Vec<f64>) -> Option<Vec<f64>> {
+        let n = b.len();
+        for i in 0..n {
+            let first = self.first[i];
+            let diagonal = self.get(i, i);
+            for j in first..=i {
+                let from = first.max(self.first[j]);
+                let done: f64 = (from..j).map(|k| self.get(i, k) * self.get(j, k)).sum();
+                let value = self.get(i, j) - done;
+                let value = if i == j {
+                    if value <= diagonal.abs() * 1.0e-10 {
+                        return None;
+                    }
+                    value.sqrt()
+                } else {
+                    value / self.get(j, j)
+                };
+                self.rows[i][j - first] = value;
+            }
+        }
+        for i in 0..n {
+            let done: f64 = (self.first[i]..i).map(|k| self.get(i, k) * b[k]).sum();
+            b[i] = (b[i] - done) / self.get(i, i);
+        }
+        for i in (0..n).rev() {
+            b[i] /= self.get(i, i);
+            let x = b[i];
+            for (k, value) in b.iter_mut().enumerate().take(i).skip(self.first[i]) {
+                *value -= self.get(i, k) * x;
+            }
+        }
+        Some(b)
+    }
+}
+
+/// The forces the members need at the degrees of freedom, and the forces of each member.
+fn member_forces(elements: &[Element], u: &[f64], size: usize) -> (Vec<f64>, Vec<MemberForces>) {
+    let mut internal = vec![0.0; size];
+    let mut members = Vec::with_capacity(elements.len());
+    for e in elements {
+        let mut d = [0.0; 12];
+        for (slot, at) in d.iter_mut().zip(e.dof) {
+            *slot = u[at];
+        }
+        let d = turn(&e.r, &d, false);
+        let mut f = [0.0; 12];
+        for ((slot, row), q) in f.iter_mut().zip(&e.k).zip(e.q) {
+            *slot = row.iter().zip(d).map(|(k, d)| k * d).sum::<f64>() - q;
+        }
+        for (at, value) in e.dof.iter().zip(turn(&e.r, &f, true)) {
+            internal[*at] += value;
+        }
+        let largest = |a: f64, b: f64| if a.abs() >= b.abs() { a } else { b };
+        // The moment halfway: that of the start end and the load on the half.
+        let eighth = e.length * e.length / 8.0;
+        let middle_y = -f[4] - f[2] * e.length / 2.0 - e.w[2] * eighth;
+        let middle_z = -f[5] + f[1] * e.length / 2.0 + e.w[1] * eighth;
+        let moment = [
+            f[4].hypot(f[5]),
+            f[10].hypot(f[11]),
+            middle_y.hypot(middle_z),
+        ];
+        // Hermite shape of the end rotations, and the sag of the held member under its own load.
+        let held = |load: f64, stiffness: f64| load * e.length / (32.0 * stiffness);
+        let sag_y = e.length / 8.0 * (d[5] - d[11]) + held(e.w[1], e.k[1][1]);
+        let sag_z = -e.length / 8.0 * (d[4] - d[10]) + held(e.w[2], e.k[2][2]);
+        members.push(MemberForces {
+            deflection: sag_y.hypot(sag_z),
+            axial: largest(-f[0], f[6]),
+            shear: f[1].hypot(f[2]).max(f[7].hypot(f[8])),
+            moment: moment.into_iter().fold(0.0, f64::max),
+        });
+    }
+    (internal, members)
+}
+
+/// Solves `frame`; `None` when it is empty, too large, or can move as a mechanism.
+#[must_use]
+pub fn solve(frame: &Frame) -> Option<Solution> {
+    let n = frame.nodes.len();
+    if n == 0 || n > MAX_NODES || frame.members.is_empty() {
+        return None;
+    }
+    // Numbering storey by storey keeps the matrix narrow.
+    let mut by_height: Vec<usize> = (0..n).collect();
+    by_height.sort_by(|a, b| {
+        let (p, q) = (frame.nodes[*a], frame.nodes[*b]);
+        p.z.total_cmp(&q.z)
+            .then(p.y.total_cmp(&q.y))
+            .then(p.x.total_cmp(&q.x))
+    });
+    let mut order = vec![0; n];
+    for (new, old) in by_height.iter().enumerate() {
+        order[*old] = new;
+    }
+    let elements: Vec<Element> = frame
+        .members
+        .iter()
+        .map(|m| element(m, &frame.nodes, &order))
+        .collect::<Option<_>>()?;
+    let size = 6 * n;
+    let mut fixed = vec![false; size];
+    for (node, held) in &frame.supports {
+        let base = order.get(*node)? * 6;
+        fixed[base..base + (*held).min(6)].fill(true);
+    }
+    let mut first: Vec<usize> = (0..size).collect();
+    for e in &elements {
+        let low = e.dof.iter().copied().min()?;
+        for d in e.dof {
+            first[d] = first[d].min(low);
+        }
+    }
+    let rows = (0..size).map(|i| vec![0.0; i - first[i] + 1]).collect();
+    let mut matrix = Skyline { first, rows };
+    let mut load = vec![0.0; size];
+    for e in &elements {
+        let k = global(e);
+        for (i, row) in e.dof.iter().zip(&k) {
+            for (j, value) in e.dof.iter().zip(row) {
+                if j <= i && !fixed[*i] && !fixed[*j] {
+                    matrix.rows[*i][j - matrix.first[*i]] += value;
+                }
+            }
+        }
+        for (d, f) in e.dof.iter().zip(turn(&e.r, &e.q, true)) {
+            load[*d] += f;
+        }
+    }
+    for (node, f) in &frame.forces {
+        let base = order.get(*node)? * 6;
+        load[base] += f.x;
+        load[base + 1] += f.y;
+        load[base + 2] += f.z;
+    }
+    // A held degree of freedom is an identity row; its load goes straight into the support.
+    let mut right = load.clone();
+    for i in 0..size {
+        if fixed[i] {
+            let k = i - matrix.first[i];
+            matrix.rows[i][k] = 1.0;
+            right[i] = 0.0;
+        }
+    }
+    let u = matrix.solve(right)?;
+    let (internal, members) = member_forces(&elements, &u, size);
+    let at = |v: &[f64], node: usize| {
+        let base = order[node] * 6;
+        Vector3::new(v[base], v[base + 1], v[base + 2])
+    };
+    // The nodal forces the members need, less what is applied, is what the support gives.
+    let mut applied = vec![0.0; size];
+    for (node, f) in &frame.forces {
+        let base = order.get(*node)? * 6;
+        applied[base] += f.x;
+        applied[base + 1] += f.y;
+        applied[base + 2] += f.z;
+    }
+    Some(Solution {
+        displacements: (0..n).map(|i| at(&u, i)).collect(),
+        reactions: frame
+            .supports
+            .iter()
+            .map(|(node, _)| at(&internal, *node) - at(&applied, *node))
+            .collect(),
+        members,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn member(a: usize, b: usize, load: Vector3) -> Member {
+        Member {
+            a,
+            b,
+            across: Vector3::y(),
+            ea: 1.0e9,
+            ei_depth: 2.0e7,
+            ei_width: 1.0e7,
+            gj: 5.0e6,
+            load,
+        }
+    }
+
+    fn close(a: f64, b: f64) {
+        assert!((a - b).abs() <= 1.0e-6 * b.abs().max(1.0), "{a} != {b}");
+    }
+
+    #[test]
+    fn a_cantilever_and_a_fixed_beam_match_the_textbook() {
+        // Tip load on a 3 m cantilever: PL³/3EI, and the moment PL at the root.
+        let mut frame = Frame {
+            nodes: vec![Point3::new(0.0, 0.0, 0.0), Point3::new(3.0, 0.0, 0.0)],
+            members: vec![member(0, 1, Vector3::zeros())],
+            supports: vec![(0, 6)],
+            forces: vec![(1, Vector3::new(0.0, 0.0, -1000.0))],
+        };
+        let s = solve(&frame).unwrap_or_default();
+        close(s.displacements[1].z, -1000.0 * 27.0 / (3.0 * 2.0e7));
+        close(s.reactions[0].z, 1000.0);
+        close(s.members[0].moment, 3000.0);
+        // Fixed both ends, 2 kN/m over 6 m: half the load at each end, wL²/12 there.
+        frame.nodes[1].x = 6.0;
+        frame.members[0].load = Vector3::new(0.0, 0.0, -2000.0);
+        frame.supports = vec![(0, 6), (1, 6)];
+        frame.forces.clear();
+        let s = solve(&frame).unwrap_or_default();
+        close(s.reactions[0].z, 6000.0);
+        close(s.reactions[1].z, 6000.0);
+        close(s.members[0].moment, 6000.0);
+        // wL⁴/384EI.
+        close(s.members[0].deflection, 2000.0 * 1296.0 / (384.0 * 2.0e7));
+        // Without supports it is a mechanism.
+        frame.supports.clear();
+        assert!(solve(&frame).is_none());
+    }
+}

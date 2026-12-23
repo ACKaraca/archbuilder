@@ -50,7 +50,15 @@ pub fn extract_floor(snapshot: &Snapshot, object: &Object, _cancel: &Cancel) -> 
     extraction.items.push(RenderItem::Mesh(MeshItem {
         geometry,
         origin,
-        instances: vec![MeshInstance::new(COLOR)],
+        instances: vec![MeshInstance::new(crate::material_panel::shade(
+            &archbuilder_model::material::Library::of(snapshot),
+            &crate::material_panel::face_material(
+                snapshot,
+                archbuilder_model::element_type::TypeKind::Floor,
+                &object.values,
+            ),
+            COLOR,
+        ))],
     }));
     Ok(extraction)
 }

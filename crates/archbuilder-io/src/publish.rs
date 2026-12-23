@@ -16,7 +16,6 @@
 //!
 //! One bookmark per sheet is written through `WriteOptions::outline`.
 
-use std::io::Write;
 use std::path::Path;
 
 use arc_base::math::{Matrix3, Point2, Transform2};
@@ -32,8 +31,9 @@ use arc_draft::text_layout::{
     Columns, HAlign, LayoutOptions, RunKind, TextInput, TextStyle, VAlign, layout,
 };
 use arc_geom::{Curve2, Polyline2, PolylineVertex};
-use arc_io_pdf::{OutlineEntry, WriteOptions, write_pdf};
+use arc_io_pdf::{OutlineEntry, WriteOptions, write_pdf, write_svg};
 use archbuilder_model::annotation;
+use archbuilder_model::color_scheme;
 use archbuilder_model::drawing::{ViewDrawing, view_drawing};
 use archbuilder_model::room::State;
 use archbuilder_model::room_labels;
@@ -48,10 +48,7 @@ use crate::error::codes;
 use crate::time::iso8601;
 
 pub use archbuilder_model::sheet_layout::BORDER;
-/// The width of the title block, in millimeters (less on a narrow sheet).
-pub(crate) const BLOCK_WIDTH: f64 = 180.0;
-/// The height of the title block, in millimeters.
-pub(crate) const BLOCK_HEIGHT: f64 = 36.0;
+pub(crate) use archbuilder_model::sheet_layout::{BLOCK_HEIGHT, BLOCK_WIDTH};
 
 /// The options of [`publish_pdf`].
 #[derive(Debug, Clone)]
@@ -96,6 +93,7 @@ pub(crate) struct Labels {
     sheet: &'static str,
     sheet_number: &'static str,
     date: &'static str,
+    scale: &'static str,
     issued_by: &'static str,
     /// The decimal separator of measured values in annotations.
     pub separator: char,
@@ -115,6 +113,7 @@ pub(crate) fn labels(language: &str) -> Labels {
             sheet: "Pafta",
             sheet_number: "Pafta no",
             date: "Tarih",
+            scale: "Ölçek",
             issued_by: "Hazırlayan",
             separator: ',',
             unenclosed: "(kapalı değil)",
@@ -130,6 +129,7 @@ pub(crate) fn labels(language: &str) -> Labels {
             sheet: "Sheet",
             sheet_number: "Sheet no.",
             date: "Date",
+            scale: "Scale",
             issued_by: "Issued by",
             separator: '.',
             unenclosed: "(not enclosed)",
@@ -202,6 +202,12 @@ pub(crate) fn line(source: ObjectId, a: (f64, f64), b: (f64, f64), pen: Pen) -> 
 
 pub(crate) fn shift(x: f64, y: f64) -> Transform2 {
     Transform2::from_matrix_unchecked(Matrix3::new(1.0, 0.0, x, 0.0, 1.0, y, 0.0, 0.0, 1.0))
+}
+
+/// A text placed at `at` and turned about it by `rotation` radians.
+fn turned(at: Point2, rotation: f64) -> Transform2 {
+    let (sin, cos) = rotation.sin_cos();
+    Transform2::from_matrix_unchecked(Matrix3::new(cos, -sin, at.x, sin, cos, at.y, 0.0, 0.0, 1.0))
 }
 
 /// The outline glyph items of `text` with its baseline start at `(x, y)` millimeters.
@@ -319,6 +325,165 @@ pub(crate) fn text_block(
 pub(crate) use archbuilder_model::sheet_layout::cut;
 
 /// The title block: the project information and the number, name and date of the sheet.
+/// The room of a title block value, below its label, in millimeters.
+const VALUE_ROOM: f64 = 6.6;
+/// The text height under which a value is wrapped onto one more line instead of shrunk.
+const READABLE: f64 = 2.2;
+
+/// `text` in at most `lines` lines of about the same length, broken at spaces where one is near.
+fn wrapped(text: &str, lines: usize) -> Vec<String> {
+    let chars: Vec<char> = text.chars().collect();
+    let mut out = Vec::new();
+    let mut at = 0;
+    for left in (1..=lines).rev() {
+        let want = (chars.len() - at).div_ceil(left);
+        let mut end = at + want;
+        if left > 1
+            && end < chars.len()
+            && let Some(space) = chars[at..=end].iter().rposition(|c| *c == ' ')
+            && space > want / 2
+        {
+            end = at + space + 1;
+        }
+        let line: String = chars[at..end.min(chars.len())].iter().collect();
+        if !line.trim().is_empty() {
+            out.push(line.trim().to_owned());
+        }
+        at = end.min(chars.len());
+    }
+    out
+}
+
+/// The width of one line of `text` for a text height of 1, as it is laid out.
+fn unit_width(fonts: &Fonts, text: &str) -> Result<f64> {
+    let paragraphs = [Paragraph {
+        runs: vec![Run {
+            text: text.chars().filter(|c| !c.is_control()).collect(),
+            ..Run::default()
+        }],
+        ..Paragraph::default()
+    }];
+    let style = TextStyle {
+        font: Some(BUNDLED_OUTLINE_FAMILY.to_owned()),
+        ..TextStyle::default()
+    };
+    let laid = layout(
+        &TextInput {
+            paragraphs: &paragraphs,
+            height: 1.0,
+            width: 0.0,
+            halign: HAlign::Left,
+            valign: VAlign::Baseline,
+            columns: Columns::default(),
+            style: &style,
+        },
+        &Substitutions::default(),
+        fonts,
+        &LayoutOptions {
+            tolerance: Tolerance::DEFAULT,
+            max_items: 100_000,
+        },
+    )?;
+    Ok(laid.bounds.map_or(0.0, |(lo, hi)| hi.x - lo.x))
+}
+
+/// All of `text` in a cell `width` wide: at `height` when it fits, else smaller and on up to three
+/// lines. Nothing is cut off.
+fn fitted(fonts: &Fonts, text: &str, height: f64, width: f64) -> Result<(String, f64)> {
+    let mut best = (text.to_owned(), 0.0);
+    for count in 1..=3_u8 {
+        let lines = wrapped(text, usize::from(count));
+        let mut widest = 0.0_f64;
+        for line in &lines {
+            widest = widest.max(unit_width(fonts, line)?);
+        }
+        let mut size = height.min(width / widest.max(f64::EPSILON));
+        if lines.len() > 1 {
+            size = size.min(VALUE_ROOM / (1.6 * f64::from(count)));
+        }
+        if size > best.1 {
+            best = (lines.join("\n"), size);
+        }
+        if best.1 >= READABLE {
+            break;
+        }
+    }
+    Ok(best)
+}
+
+/// The scale denominator a view is drawn at.
+fn view_scale(snapshot: &Snapshot, view: ObjectId) -> Option<f64> {
+    let view = spatial::get(snapshot, view)?;
+    archbuilder_model::view::settings_of(snapshot, &view)
+        .map(|s| s.scale)
+        .or_else(|| {
+            archbuilder_model::model_view::ModelView::from_values(&view.values).map(|v| v.scale)
+        })
+}
+
+/// The scales of the drawings on a sheet, each once.
+fn scales(snapshot: &Snapshot, sheet: ObjectId) -> String {
+    let mut scales: Vec<f64> = archbuilder_model::sheet::viewports(snapshot, sheet)
+        .iter()
+        .filter_map(|v| view_scale(snapshot, v.viewport.view))
+        .collect();
+    scales.sort_by(f64::total_cmp);
+    scales.dedup();
+    let scales: Vec<String> = scales.iter().map(|s| format!("1:{s}")).collect();
+    let mut out = scales.join(", ");
+    // Dimensions written without their unit have it named here.
+    let plain = archbuilder_model::sheet::viewports(snapshot, sheet)
+        .iter()
+        .any(|v| annotation::units_hidden(snapshot, v.viewport.view));
+    if plain {
+        let unit = spatial::unit_settings(snapshot).length;
+        if let Some(symbol) = unit.unit().map(|u| u.symbol) {
+            out = format!("{out} ({symbol})");
+        }
+    }
+    out
+}
+
+/// The revisions with a cloud on this sheet, the latest on top, above the title block.
+fn revisions(
+    snapshot: &Snapshot,
+    fonts: &Fonts,
+    id: ObjectId,
+    paper: &Sheet,
+    notes: &mut Vec<Note>,
+) -> Result<Vec<Item>> {
+    let width = BLOCK_WIDTH.min(paper.width - 2.0 * BORDER);
+    let right = paper.width - BORDER;
+    let left = right - width;
+    let (thin, value_pen) = (ink(0.0, 0.25), ink(0.0, 0.1));
+    let mut items = Vec::new();
+    let mut foot = BORDER + BLOCK_HEIGHT;
+    for r in archbuilder_model::revision::on_sheet(snapshot, id) {
+        if foot + 6.0 > paper.height - BORDER {
+            break;
+        }
+        items.push(rectangle(id, (left, right), (foot, foot + 6.0), thin)?);
+        for (value, at, wide) in [
+            (r.number, left, 16.0),
+            (r.date, left + 16.0, 24.0),
+            (r.description, left + 40.0, width - 40.0),
+        ] {
+            let (value, height) = fitted(fonts, &value, 3.0, wide - 3.0)?;
+            items.extend(text_block(
+                fonts,
+                id,
+                &value,
+                height,
+                (shift(at + 1.5, foot + 1.0), HAlign::Left, VAlign::Bottom),
+                value_pen,
+                notes,
+            )?);
+        }
+        foot += 6.0;
+    }
+    Ok(items)
+}
+
 fn title_block(
     snapshot: &Snapshot,
     fonts: &Fonts,
@@ -349,6 +514,13 @@ fn title_block(
         thin,
     )?);
     items.push(line(id, (split, bottom), (split, top), thin)?);
+    let half = (split + right) / 2.0;
+    items.push(line(
+        id,
+        (half, bottom + row),
+        (half, bottom + 2.0 * row),
+        thin,
+    )?);
     let date = if paper.date.is_empty() {
         field(project::ISSUE_DATE)
     } else {
@@ -372,16 +544,18 @@ fn title_block(
         .collect::<Vec<_>>()
         .join(", ");
     // (label, value, column left, row from the top, value height)
-    let cells: [(&str, String, f64, usize, f64); 6] = [
+    let cells: [(&str, String, f64, usize, f64); 7] = [
         (l.project, project_line, left, 0, 4.5),
         (l.sheet_number, paper.number.clone(), split, 0, 6.0),
         (l.sheet, paper.name.clone(), left, 1, 5.0),
-        (l.date, date, split, 1, 4.5),
+        (l.date, date, split, 1, 4.0),
+        (l.scale, scales(snapshot, id), half, 1, 4.0),
         (l.client, client, left, 2, 3.5),
         (l.issued_by, issued, split, 2, 3.5),
     ];
     let label_pen = ink(0.35, 0.1);
     let value_pen = ink(0.0, 0.1);
+    items.extend(revisions(snapshot, fonts, id, paper, notes)?);
     for (label, value, x, from_top, height) in cells {
         let row_bottom = bottom + (2.0 - f64::from(u8::try_from(from_top).unwrap_or(0))) * row;
         items.extend(text_items(
@@ -393,12 +567,25 @@ fn title_block(
             label_pen,
             notes,
         )?);
-        items.extend(text_items(
+        let end = match from_top {
+            _ if x < split => split,
+            1 if x < half => half,
+            _ => right,
+        };
+        let cell = end - x - 3.0;
+        let (value, height) = fitted(fonts, &value, height, cell)?;
+        // One line stands on its baseline; several are stacked from the foot of the cell.
+        let (anchor, y) = if value.contains('\n') {
+            (VAlign::Bottom, row_bottom + 1.0)
+        } else {
+            (VAlign::Baseline, row_bottom + 2.0)
+        };
+        items.extend(text_block(
             fonts,
             id,
-            &cut(&value),
+            &value,
             height,
-            (x + 1.5, row_bottom + 2.0),
+            (shift(x + 1.5, y), HAlign::Left, anchor),
             value_pen,
             notes,
         )?);
@@ -416,11 +603,31 @@ fn paper_gray(color: Color, fill: bool) -> f32 {
     }
 }
 
+/// A line reads darker on paper than on a dark screen: the values of its hue taken as printed.
+pub(crate) fn printed(color: Color) -> Color {
+    let byte = |v: f32| {
+        #[expect(
+            clippy::cast_possible_truncation,
+            clippy::cast_sign_loss,
+            reason = "a color channel in [0, 1]"
+        )]
+        let out = (v.clamp(0.0, 1.0) * 255.0).round() as u8;
+        out
+    };
+    Color::from_srgb8([byte(color.r), byte(color.g), byte(color.b), 255])
+}
+
 fn pen_of(p: &Primitive, fill: bool) -> Pen {
     let base = p.color.as_ref().map_or(Color::WHITE, |c| c.value.rgba);
     let transparency = p.transparency.as_ref().map_or(0.0, |t| t.value);
     let gray = paper_gray(base, fill);
     let mut pen = ink(gray, 0.0);
+    // What has a hue of its own (a room colour scheme, the line of a system) prints as it is;
+    // the rest in gray.
+    let spread = base.r.max(base.g).max(base.b) - base.r.min(base.g).min(base.b);
+    if spread > 0.12 {
+        pen.color = if fill { base } else { printed(base) };
+    }
     // Narrowing to the file's precision is the intent: an opacity needs no more.
     #[expect(clippy::cast_possible_truncation, reason = "an opacity in [0, 1]")]
     let opacity = (1.0 - transparency.clamp(0.0, 1.0)) as f32;
@@ -500,8 +707,8 @@ pub(crate) fn view_items(
             t.source,
             &t.text(unit, l.separator),
             t.height * k,
-            (shift(at.x, at.y), halign, valign),
-            ink(0.0, 0.1),
+            (turned(at, t.rotation), halign, valign),
+            ink(if t.muted { 0.35 } else { 0.0 }, 0.1),
             notes,
         )?);
     }
@@ -515,18 +722,69 @@ pub(crate) fn view_items(
             to_sheet,
             notes,
         )?);
-        items.extend(annotation_items(
-            snapshot,
-            fonts,
-            l.separator,
-            view.id,
-            to_sheet,
-            k,
-            (&mut *notes, &mut *failed),
-        )?);
         items.extend(crate::sheet_items::marker_items(
             snapshot, fonts, view.id, to_sheet, notes,
         )?);
+    }
+    // Plans, sections and elevations: empty for any other view.
+    items.extend(annotation_items(
+        snapshot,
+        fonts,
+        l.separator,
+        view.id,
+        to_sheet,
+        k,
+        (notes, failed),
+    )?);
+    Ok(items)
+}
+
+/// The legend of a plan's room colour scheme, from `at` downwards: a swatch and a value per line.
+///
+/// shortcut: it stands right of the drawing, so a drawing that reaches the paper's edge pushes it
+/// off; a legend item that can be moved is the next step.
+fn legend_items(
+    snapshot: &Snapshot,
+    fonts: &Fonts,
+    (source, view): (ObjectId, &Object),
+    at: (f64, f64),
+    notes: &mut Vec<Note>,
+) -> Result<Vec<Item>> {
+    let Some((by, (storey, ..))) = color_scheme::of_view(snapshot, view.id)
+        .zip(archbuilder_model::view::levels_of(snapshot, view))
+    else {
+        return Ok(Vec::new());
+    };
+    let mut items = Vec::new();
+    let mut y = at.1;
+    for entry in color_scheme::legend(snapshot, storey, by) {
+        let swatch = [(0.0, 0.0), (5.0, 0.0), (5.0, 3.5), (0.0, 3.5)];
+        let vertices = swatch
+            .iter()
+            .map(|(dx, dy)| PolylineVertex::new(Point2::new(at.0 + dx, y + dy), 0.0))
+            .collect();
+        let mut pen = ink(0.0, 0.0);
+        pen.color = entry.color;
+        items.push(Item {
+            source,
+            part: 0,
+            layer: None,
+            clip: None,
+            kind: ItemKind::Fill {
+                region: Polyline2::new(vertices, true)?,
+                pen,
+            },
+        });
+        items.extend(text_items(
+            fonts,
+            source,
+            &cut(&entry.value),
+            3.0,
+            (at.0 + 7.0, y + 0.5),
+            ink(0.0, 0.1),
+            notes,
+        )?);
+        y -= 5.5;
     }
     Ok(items)
 }
@@ -547,7 +805,10 @@ fn viewport_items(
     let Some(drawing) = view_drawing(snapshot, &view, cancel) else {
         return Ok(None);
     };
-    let Some((lo, hi)) = drawing.bounds() else {
+    let Some((lo, hi)) = drawing
+        .bounds()
+        .or_else(|| annotation_bounds(snapshot, view.id))
+    else {
         return Ok(None);
     };
     if !(drawing.scale.is_finite() && drawing.scale > 0.0) {
@@ -575,6 +836,16 @@ fn viewport_items(
         (&to_sheet, k),
         (&mut *notes, &mut *failed),
     )?;
+    items.extend(legend_items(
+        snapshot,
+        fonts,
+        (placed.object.id, &view),
+        (
+            placed.viewport.x + k * (hi[0] - lo[0]) / 2.0 + 8.0,
+            placed.viewport.y + k * (hi[1] - lo[1]) / 2.0 - 4.0,
+        ),
+        notes,
+    )?);
     // The title line under the drawing: number, title, scale.
     let (left, right) = (
         placed.viewport.x - k * (hi[0] - lo[0]) / 2.0,
@@ -624,6 +895,18 @@ fn viewport_items(
         placed.viewport.y + half.1,
     ];
     Ok(Some((items, frame)))
+}
+
+/// The box of the annotations of a view that draws nothing else (a drafting view).
+fn annotation_bounds(snapshot: &Snapshot, view: ObjectId) -> Option<([f64; 2], [f64; 2])> {
+    let notes = annotation::drawing(snapshot, view, '.');
+    ViewDrawing {
+        source_revision: 0,
+        scale: 1.0,
+        primitives: annotation::primitives(&notes),
+        texts: Vec::new(),
+    }
+    .bounds()
 }
 
 /// The room labels of the plan view `view` (name and number, area or state), centered on each
@@ -686,10 +969,7 @@ fn annotation_items(
             annotation::Align::Center => (HAlign::Center, VAlign::Middle),
             annotation::Align::TopLeft => (HAlign::Left, VAlign::Top),
         };
-        let (sin, cos) = t.rotation.sin_cos();
-        let placement = Transform2::from_matrix_unchecked(Matrix3::new(
-            cos, -sin, at.x, sin, cos, at.y, 0.0, 0.0, 1.0,
-        ));
+        let placement = turned(at, t.rotation);
         let gray = if t.orphaned { 0.5 } else { 0.0 };
         items.extend(text_block(
             fonts,
@@ -818,8 +1098,8 @@ pub struct Preview {
     /// The lines: points in millimeters from the lower left corner, gray (0 black), width in mm.
     pub lines: Vec<(Vec<[f64; 2]>, f32, f64)>,
     /// The filled regions: the loops of each (the outer loop first, then its holes) in
-    /// millimeters from the lower left corner, and the gray (0 black).
-    pub fills: Vec<(Vec<Vec<[f64; 2]>>, f32)>,
+    /// millimeters from the lower left corner, and the color.
+    pub fills: Vec<(Vec<Vec<[f64; 2]>>, Color)>,
     /// The texts.
     pub texts: Vec<PreviewText>,
     /// The viewports and sheet items, in drawing order.
@@ -957,7 +1237,7 @@ pub fn preview(snapshot: &Snapshot, sheet: ObjectId, language: &str) -> Result<P
                 for p in &outer {
                     cover(item.source, *p);
                 }
-                fills.push((vec![outer], pen.color.r));
+                fills.push((vec![outer], pen.color));
             }
             ItemKind::RegionFill { region, pen } => {
                 for part in region.parts() {
@@ -965,7 +1245,7 @@ pub fn preview(snapshot: &Snapshot, sheet: ObjectId, language: &str) -> Result<P
                     for p in loops.iter().flatten() {
                         cover(item.source, *p);
                     }
-                    fills.push((loops, pen.color.r));
+                    fills.push((loops, pen.color));
                 }
             }
             ItemKind::Point { .. } | ItemKind::Mask { .. } | ItemKind::Glyphs { .. } => {}
@@ -1071,6 +1351,91 @@ pub fn publish_pdf(snapshot: &Snapshot, options: &PublishOptions) -> Result<Publ
     })
 }
 
+/// One sheet of `snapshot` as an SVG drawing of its paper size.
+///
+/// # Errors
+/// `ab.io.publish_sheet_unknown` for an identifier that is not a sheet, `ab.io.publish_failed`
+/// when it cannot be drawn, and the limit errors of `arc-io-pdf`.
+pub fn publish_svg(
+    snapshot: &Snapshot,
+    sheet: ObjectId,
+    language: &str,
+    limits: Limits,
+) -> Result<Vec<u8>> {
+    let object = spatial::get(snapshot, sheet)
+        .filter(|o| spatial::type_of(snapshot, o.id).as_deref() == Some(types::SHEET))
+        .ok_or_else(|| Error::new(codes::PUBLISH_SHEET_UNKNOWN))?;
+    let paper =
+        Sheet::from_values(&object.values).ok_or_else(|| Error::new(codes::PUBLISH_FAILED))?;
+    let stream = sheet_stream(
+        snapshot,
+        &Fonts::default(),
+        object.id,
+        &paper,
+        &labels(language),
+        &Cancel::new(),
+        &mut 0,
+    )?
+    .stream;
+    let mut write = WriteOptions {
+        limits,
+        title: Some(paper.number).filter(|n| !n.chars().any(char::is_control)),
+        ..WriteOptions::default()
+    };
+    Ok(write_svg(&stream, &mut write)?.bytes)
+}
+
+/// The identifier of the SVG export.
+pub const EXPORT_SVG: &str = "archbuilder.file.export_svg";
+
+/// Parameters of `archbuilder.file.export_svg`.
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct SvgParams {
+    /// The file to write, inside the session's write roots.
+    #[schemars(length(min = 1, max = 4095))]
+    pub path: String,
+    /// The sheet, by number, name or identifier; the first in number order by default.
+    #[serde(default)]
+    #[schemars(length(max = 256))]
+    pub sheet: Option<String>,
+    /// The language of the title block labels; that of the project by default.
+    #[serde(default)]
+    #[schemars(length(max = 16))]
+    pub language: Option<String>,
+}
+
+/// What `archbuilder.file.export_svg` returns.
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct ExportedSvg {
+    /// The bytes written.
+    pub bytes: usize,
+}
+
+/// The language of a sheet: the one asked for, else that of the project, else of the interface.
+pub(crate) fn sheet_language(ctx: &Context<'_>, asked: Option<String>) -> String {
+    asked
+        .or_else(|| spatial::language(ctx.snapshot()).map(str::to_owned))
+        .or_else(|| {
+            ctx.setting("app.language")
+                .and_then(|v| v.as_str().map(str::to_owned))
+        })
+        .unwrap_or_default()
+}
+
+fn svg_command(ctx: &mut Context<'_>, p: SvgParams) -> Result<ExportedSvg> {
+    ctx.checkpoint()?;
+    let id = match &p.sheet {
+        Some(name) => sheet::find(ctx.snapshot(), name),
+        None => sheet::sheets(ctx.snapshot()).first().map(|s| s.id),
+    }
+    .ok_or_else(|| Error::new(codes::PUBLISH_SHEET_UNKNOWN))?;
+    let language = sheet_language(ctx, p.language);
+    let bytes = publish_svg(ctx.snapshot(), id, &language, *ctx.limits())?;
+    archbuilder_commands::export_file::write(ctx, Path::new(&p.path), &bytes)?;
+    Ok(ExportedSvg { bytes: bytes.len() })
+}
+
 /// The identifier of the publish command.
 pub const PUBLISH_PDF: &str = "archbuilder.file.publish_pdf";
 
@@ -1086,10 +1451,17 @@ pub struct PublishParams {
     #[serde(default)]
     #[schemars(length(max = 10000))]
     pub sheets: Option<Vec<String>>,
-    /// The language of the title block labels (`tr` or `en`); the interface language by default.
+    /// The language of the title block labels (`tr` or `en`); that of the project by default.
     #[serde(default)]
     #[schemars(length(max = 16))]
     pub language: Option<String>,
+    /// A saved sheet set to publish, instead of `sheets`.
+    #[serde(default)]
+    #[schemars(length(max = 256))]
+    pub set: Option<String>,
+    /// Writes one file per sheet, each named after `path` and the sheet's number.
+    #[serde(default)]
+    pub separate: bool,
 }
 
 /// What `archbuilder.file.publish_pdf` returns.
@@ -1097,6 +1469,8 @@ pub struct PublishParams {
 pub struct PublishedPdf {
     /// The name of the file written, without its directory.
     pub file: String,
+    /// The names of every file written: one, or one per sheet.
+    pub files: Vec<String>,
     /// The bytes written.
     pub bytes: u64,
     /// The document revision the sheets were drawn from, recorded in the publication.
@@ -1115,6 +1489,47 @@ struct Message {
     message_id: &'static str,
 }
 
+/// One file per sheet, named after `path` and the sheet's number; `options` is left naming
+/// every one of those sheets.
+fn one_per_sheet(
+    snapshot: &Snapshot,
+    path: &Path,
+    options: &mut PublishOptions,
+) -> Result<Vec<(String, Vec<u8>)>> {
+    let all = options
+        .sheets
+        .clone()
+        .unwrap_or_else(|| sheet::sheets(snapshot).iter().map(|s| s.id).collect());
+    let stem = path
+        .file_stem()
+        .and_then(|n| n.to_str())
+        .unwrap_or_default();
+    let mut singles: Vec<(String, Vec<u8>)> = Vec::new();
+    for id in &all {
+        options.sheets = Some(vec![*id]);
+        let one = publish_pdf(snapshot, options)?;
+        let number: String = one
+            .sheets
+            .iter()
+            .flat_map(|n| n.chars())
+            .map(|c| {
+                if c.is_alphanumeric() || "-_.".contains(c) {
+                    c
+                } else {
+                    '_'
+                }
+            })
+            .collect();
+        let name = format!("{stem}-{number}.pdf");
+        if singles.iter().any(|(n, _)| *n == name) {
+            return Err(Error::new(codes::PUBLISH_FAILED));
+        }
+        singles.push((name, one.bytes));
+    }
+    options.sheets = Some(all);
+    Ok(singles)
+}
+
 fn publish_command(ctx: &mut Context<'_>, p: PublishParams) -> Result<PublishedPdf> {
     ctx.checkpoint()?;
     let path = Path::new(&p.path);
@@ -1123,11 +1538,7 @@ fn publish_command(ctx: &mut Context<'_>, p: PublishParams) -> Result<PublishedP
         .and_then(|n| n.to_str())
         .unwrap_or_default()
         .to_owned();
-    let language = p.language.unwrap_or_else(|| {
-        ctx.setting("app.language")
-            .and_then(|v| v.as_str().map(str::to_owned))
-            .unwrap_or_default()
-    });
+    let language = sheet_language(ctx, p.language);
     let sheets = p
         .sheets
         .map(|names| {
@@ -1138,10 +1549,24 @@ fn publish_command(ctx: &mut Context<'_>, p: PublishParams) -> Result<PublishedP
                 .ok_or_else(|| Error::new(codes::PUBLISH_SHEET_UNKNOWN))
         })
         .transpose()?;
-    let options = PublishOptions {
+    let sheets = match p.set {
+        Some(name) if sheets.is_none() => Some(
+            sheet::set_of(ctx.snapshot(), &name)
+                .ok_or_else(|| Error::new(codes::PUBLISH_SHEET_UNKNOWN))?
+                .1,
+        ),
+        Some(_) => return Err(Error::new(codes::PUBLISH_SHEET_UNKNOWN)),
+        None => sheets,
+    };
+    let mut options = PublishOptions {
         sheets,
         language,
         limits: *ctx.limits(),
+    };
+    let singles = if p.separate {
+        one_per_sheet(ctx.snapshot(), path, &mut options)?
+    } else {
+        Vec::new()
     };
     let mut published = publish_pdf(ctx.snapshot(), &options)?;
     // The command's own snapshot is a candidate one revision above the document it started from;
@@ -1163,13 +1588,19 @@ fn publish_command(ctx: &mut Context<'_>, p: PublishParams) -> Result<PublishedP
     };
     ctx.txn()?
         .create(types::PUBLICATION, id, header, record.values())?;
-    let mut target = ctx.create_write(path)?;
-    target
-        .write_all(&published.bytes)
-        .and_then(|()| target.flush())
-        .map_err(|e| Error::new(arc_command::error::codes::PATH_IO).with_source(e))?;
+    let mut files = Vec::new();
+    if p.separate {
+        for (name, bytes) in singles {
+            archbuilder_commands::export_file::write(ctx, &path.with_file_name(&name), &bytes)?;
+            files.push(name);
+        }
+    } else {
+        archbuilder_commands::export_file::write(ctx, path, &published.bytes)?;
+        files.push(file.clone());
+    }
     Ok(PublishedPdf {
         file,
+        files,
         bytes: u64::try_from(published.bytes.len()).unwrap_or(u64::MAX),
         revision: published.revision,
         sheets: published.sheets,
@@ -1199,5 +1630,21 @@ pub fn register(registry: &mut Registry) -> Result<()> {
             publish_command,
         )
         .with_permissions([Permission::Read, Permission::Edit, Permission::FileWrite]),
+    )?;
+    registry.register(
+        CommandSpec::new(
+            EXPORT_SVG,
+            Message {
+                message_id: "ab-io-command-export-svg-label",
+            }
+            .message_id,
+            Message {
+                message_id: "ab-io-command-export-svg-description",
+            }
+            .message_id,
+            svg_command,
+        )
+        .with_undo(arc_command::UndoBehavior::NotUndoable)
+        .with_permissions([Permission::Read, Permission::FileWrite]),
     )
 }

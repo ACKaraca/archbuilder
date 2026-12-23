@@ -149,6 +149,9 @@ pub struct CreateWall {
     /// A prompt aid: the point the keyword `close` ends the wall at. The command ignores it.
     #[serde(default)]
     pub close_to: Option<[f64; 2]>,
+    /// A prompt aid: whether the prompts ask for a point on the arc. The command ignores it.
+    #[serde(default)]
+    pub arc: Option<bool>,
     /// The bulge of the baseline: the tangent of a quarter of its sweep from the start to the
     /// end, positive counter-clockwise, so the wall is an arc; absent or 0 for a straight wall.
     /// Not together with `through`.
@@ -346,6 +349,7 @@ fn delete_set(
         } else if !kind.as_deref().is_some_and(|k| {
             archbuilder_model::types::is_storey_element(k)
                 || k == archbuilder_model::types::FOREIGN_ELEMENT
+                || archbuilder_model::topo::is_site_key(k)
                 || archbuilder_model::types::is_datum(k)
                 || is_hosted_cut(k)
         }) {
@@ -657,6 +661,7 @@ fn delete_selection(ctx: &mut Context<'_>, _: DeleteSelection) -> Result<Deleted
             spatial::type_of(ctx.snapshot(), *id).is_some_and(|k| {
                 (k != WALL && archbuilder_model::types::is_storey_element(&k))
                     || k == archbuilder_model::types::FOREIGN_ELEMENT
+                    || archbuilder_model::topo::is_site_key(&k)
                     || archbuilder_model::types::is_datum(&k)
                     || is_hosted_cut(&k)
             })
@@ -1132,7 +1137,7 @@ impl WallPrompts {
                             "thickness" => Prompt::new(
                                 format!("value-{at}"),
                                 PROMPT_THICKNESS.message_id,
-                                distance(THICKNESS_RANGE),
+                                distance((types::MIN_WALL_THICKNESS, THICKNESS_RANGE.1)),
                             )
                             .with_default(PromptInput::Distance(shown.meters.0)),
                             "height" => Prompt::new(
@@ -1162,8 +1167,6 @@ impl WallPrompts {
             }
         }
         let mut params = over;
-        // The arc switch is a prompt option, not a parameter of the command.
-        params.remove("arc");
         if let Some(via) = through {
             params.insert("through".to_owned(), Json::from(via.to_vec()));
         }

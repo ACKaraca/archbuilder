@@ -108,6 +108,36 @@ impl Rig {
             &[],
         );
         self.run(
+            "archbuilder.terrain.create",
+            json!({"points": [[-30.0, -30.0], [30.0, -30.0, 1.0], [30.0, 30.0], [-30.0, 30.0]]}),
+            &[],
+        );
+        self.run(
+            "archbuilder.pad.create",
+            json!({"points": [[-25.0, -25.0], [-20.0, -25.0], [-20.0, -20.0]], "elevation": 0.5}),
+            &[],
+        );
+        self.run(
+            "archbuilder.property_line.create",
+            json!({"points": [[-35.0, -35.0], [35.0, -35.0], [35.0, 35.0]]}),
+            &[],
+        );
+        self.run(
+            "archbuilder.separation.create",
+            json!({"points": [[-9.0, -9.0], [-6.0, -9.0]]}),
+            &[],
+        );
+        self.run(
+            "archbuilder.area.create",
+            json!({"points": [[3.0, 2.0]]}),
+            &[],
+        );
+        self.run(
+            "archbuilder.mass.create",
+            json!({"points": [[-20.0, -9.0], [-16.0, -9.0], [-16.0, -5.0]]}),
+            &[],
+        );
+        self.run(
             "archbuilder.stair.create",
             json!({"start": [1.0, 1.0], "to": [4.0, 1.0]}),
             &[],
@@ -141,6 +171,54 @@ impl Rig {
         self.run(
             "archbuilder.elevator.create",
             json!({"center": [20.0, 8.0]}),
+            &[],
+        );
+        self.run("archbuilder.column.create", json!({"at": [24.0, 8.0]}), &[]);
+        self.run(
+            "archbuilder.footing.create",
+            json!({"at": [30.0, 8.0]}),
+            &[],
+        );
+        self.run(
+            "archbuilder.truss.create",
+            json!({"start": [34.0, 8.0], "end": [44.0, 8.0]}),
+            &[],
+        );
+        self.run(
+            "archbuilder.beam_system.create",
+            json!({"points": [[46.0, 8.0], [50.0, 8.0], [50.0, 12.0], [46.0, 12.0]]}),
+            &[],
+        );
+        let column = archbuilder_model::spatial::objects(&self.snapshot(), "archbuilder.column")
+            .first()
+            .map(|o| o.id.to_string());
+        self.run("archbuilder.rebar.cage", json!({"hosts": [column]}), &[]);
+        self.run(
+            "archbuilder.column.create",
+            json!({"at": [56.0, 8.0], "section": "HEB200"}),
+            &[],
+        );
+        let snapshot = self.snapshot();
+        let steel = archbuilder_model::spatial::objects(&snapshot, "archbuilder.column")
+            .iter()
+            .find(|o| {
+                archbuilder_model::structural::body(&snapshot, o)
+                    .is_some_and(|b| b.section.name == "HEB200")
+            })
+            .map(|o| o.id.to_string());
+        self.run(
+            "archbuilder.connection.base_plate",
+            json!({"hosts": [steel]}),
+            &[],
+        );
+        self.run(
+            "archbuilder.beam.create",
+            json!({"start": [24.0, 8.0], "end": [28.0, 8.0]}),
+            &[],
+        );
+        self.run(
+            "archbuilder.pipe.create",
+            json!({"points": [[24.0, 8.0], [27.0, 8.0], [27.0, 10.0]]}),
             &[],
         );
         self.run(
@@ -198,6 +276,7 @@ impl Rig {
         self.component();
         self.hosted(&walls[3]);
         self.foreign();
+        self.link();
     }
 
     /// An imported element: a box in the storey, as the import writes one.
@@ -227,6 +306,37 @@ impl Rig {
     }
 
     /// The default values of a record of `key`.
+    /// A link: a record under the site, as `archbuilder.link.add` writes one.
+    fn link(&self) {
+        let site = spatial::site(&self.snapshot()).unwrap().id;
+        let mut values = self.blank(types::LINK);
+        let text = |v: &str| Some(arc_doc::Value::String(v.to_owned()));
+        values[types::link::NAME] = text("Neighbor");
+        values[types::link::PATH] = text("neighbor.ifc");
+        values[types::link::KIND] = text("ifc");
+        values[types::link::HASH] = text("0");
+        for at in [types::link::X, types::link::Y, types::link::Z] {
+            values[at] = Some(types::length(0.0));
+        }
+        values[types::link::ROTATION] = Some(archbuilder_model::link::angle(0.0));
+        values[types::link::MESH] =
+            archbuilder_model::foreign::box_value([40.0, 0.0, 0.0], [41.0, 1.0, 3.0]);
+        self.document
+            .submit(move |txn| {
+                txn.create(
+                    types::LINK,
+                    ObjectId::from_u128(0xF1),
+                    arc_doc::Header {
+                        owner: Some(site),
+                        ..Default::default()
+                    },
+                    values,
+                )
+            })
+            .wait()
+            .unwrap();
+    }
+
     fn blank(&self, key: &str) -> Vec<Option<arc_doc::Value>> {
         self.snapshot()
             .registry()
@@ -348,6 +458,13 @@ fn with_host(s: &Snapshot, key: &str) -> (ObjectId, Vec<ObjectId>) {
         .filter(|h| spatial::type_of(s, *h).as_deref() != Some(types::BUILDING));
     let mut ids = vec![object.id];
     ids.extend(host);
+    // Reinforcement names its host in a field.
+    // Connections likewise.
+    if (key == types::REBAR || key == types::CONNECTION)
+        && let Some(Some(arc_doc::Value::Reference(host))) = object.values.get(1)
+    {
+        ids.push(*host);
+    }
     (object.id, ids)
 }
 

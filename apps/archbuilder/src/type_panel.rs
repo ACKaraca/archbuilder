@@ -771,6 +771,17 @@ const FAMILY_VALUES_HEADING: Message = Message {
     message_id: "ab-types-family-values",
 };
 
+/// Says why the values typed so far cannot be applied. The place is taken with or without a
+/// reason: a line that comes and goes would give every field after it another identity, and the
+/// field being typed in would lose the keyboard.
+fn problem(ui: &mut egui::Ui, reason: Option<&str>) {
+    ui.scope(|ui| {
+        if let Some(reason) = reason {
+            ui.colored_label(Color32::from_rgb(230, 90, 80), reason);
+        }
+    });
+}
+
 fn combo_text<T: PartialEq + Copy>(
     items: &[(T, Message)],
     value: T,
@@ -923,15 +934,13 @@ impl TypePanel {
         });
         let edited = base != *draft;
         let params = draft.params(id);
-        if let Err(label) = &params {
+        let invalid = params.as_ref().err().map(|label| {
             let field = localize
                 .message(label, &[])
                 .unwrap_or_else(|| (*label).to_owned());
-            ui.colored_label(
-                Color32::from_rgb(230, 90, 80),
-                say(localize, &CIRC_INVALID, &[("field", field.into())]),
-            );
-        }
+            say(localize, &CIRC_INVALID, &[("field", field.into())])
+        });
+        problem(ui, invalid.as_deref());
         ui.horizontal(|ui| {
             let apply = ui.add_enabled(
                 edited && params.is_ok(),
@@ -1201,9 +1210,7 @@ impl TypePanel {
         // Checked on the draft as edited so far; Apply stays in view above the details.
         let edited = base != *draft;
         let params = draft.params(kind, localize);
-        if let Err(reason) = &params {
-            ui.colored_label(Color32::from_rgb(230, 90, 80), reason);
-        }
+        problem(ui, params.as_ref().err().map(String::as_str));
         ui.horizontal(|ui| {
             let apply = ui.add_enabled(
                 edited && params.is_ok(),
@@ -1330,10 +1337,8 @@ impl TypePanel {
                                             );
                                         }
                                     });
-                                ui.add_sized(
-                                    [150.0, 20.0],
-                                    TextEdit::singleline(&mut row.material),
-                                );
+                                // Narrow enough for the thickness to show at the default width.
+                                ui.add_sized([96.0, 20.0], TextEdit::singleline(&mut row.material));
                                 ui.add_sized(
                                     [60.0, 20.0],
                                     TextEdit::singleline(&mut row.thickness),
@@ -1417,5 +1422,27 @@ impl TypePanel {
             self.copying = copying;
         }
         cx.actions.extend(actions.into_iter().map(Action::Intent));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The fields after the reason keep their identity while it comes and goes, so typing goes on.
+    #[test]
+    fn a_reason_that_appears_leaves_the_fields_after_it_their_identity() {
+        let id_after = |reason: Option<&str>| {
+            let ctx = egui::Context::default();
+            let mut id = None;
+            let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
+                problem(ui, reason);
+                id = Some(ui.add(TextEdit::singleline(&mut String::new())).id);
+            });
+            output.textures_delta.clear();
+            id
+        };
+        assert!(id_after(None).is_some());
+        assert_eq!(id_after(None), id_after(Some("no")));
     }
 }

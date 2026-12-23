@@ -301,6 +301,11 @@ impl Component {
             values_value(&self.values),
             // The project parameter values of the element (`parameters`), none yet.
             None,
+            // The phases it is created and demolished in, set by the command that creates it.
+            None,
+            None,
+            // The design option it belongs to.
+            None,
         ]
     }
 }
@@ -424,9 +429,11 @@ pub fn evaluate_in(
     let variables = variable::evaluate(snapshot)?;
     let lookup = |name: &str| variable::lookup(&variables, name);
     // A nested use pins a family identifier and a version; the project holds the copy it loaded.
-    let loaded = families(snapshot);
+    // Read only when there is a nested use: this runs for every component of the project.
+    let loaded = std::cell::OnceCell::new();
     let children = |id: ObjectId, version: Version| -> Option<Arc<Definition>> {
         loaded
+            .get_or_init(|| families(snapshot))
             .iter()
             .find(|f| f.family == id && f.version == version)
             .and_then(|f| f.definition().ok())
@@ -618,6 +625,104 @@ pub fn outline(snapshot: &Snapshot, component: &Component) -> Vec<[f64; 2]> {
     } else {
         vec![component.origin]
     }
+}
+
+/// A connector of a placed component, in project coordinates.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Connector {
+    /// The key in the definition.
+    pub key: String,
+    /// `duct`, `pipe` or `cable`.
+    pub domain: String,
+    /// `in`, `out` or `both`.
+    pub flow: String,
+    /// Where a run joins.
+    pub point: [f64; 3],
+    /// The direction out of the instance, a unit vector.
+    pub direction: [f64; 3],
+    /// The diameter or width.
+    pub size: f64,
+    /// The system class (empty: any of its domain).
+    pub class: String,
+}
+
+/// The connectors of `component` and the numbers of its evaluated parameters (flows, loads);
+/// empty when the component does not evaluate.
+#[must_use]
+pub fn connectors(
+    snapshot: &Snapshot,
+    component: &Component,
+) -> (Vec<Connector>, BTreeMap<String, f64>) {
+    let mut numbers = BTreeMap::new();
+    let Ok(r) = resolve(snapshot, component) else {
+        return (Vec::new(), numbers);
+    };
+    let rated = r
+        .definition
+        .parameters
+        .iter()
+        .any(|p| p.key == "apparent_load" || p.key == "flow");
+    if r.definition.connectors.is_empty() && !rated {
+        return (Vec::new(), numbers);
+    }
+    let Ok(evaluation) = evaluate_in(snapshot, &r.definition, &r.ty, &component.values) else {
+        return (Vec::new(), numbers);
+    };
+    let mut names = BTreeMap::new();
+    for p in &r.definition.parameters {
+        if let Some(v) = evaluation.values.get(&p.key) {
+            names.insert(p.key.clone(), v.to_solve(p.data));
+            if let crate::expr::Evaluated::Number(n) = v {
+                numbers.insert(p.key.clone(), *n);
+            }
+        }
+    }
+    let length = |s: &Stored| {
+        let lookup = |n: &str| Ok(names.get(n).cloned());
+        match s.evaluate_with(&lookup, crate::expr::DataType::Length, None) {
+            Ok(crate::expr::Evaluated::Number(v)) if v.is_finite() => Some(v),
+            _ => None,
+        }
+    };
+    let elevation = component
+        .storey
+        .and_then(|s| spatial::get(snapshot, s))
+        .map_or(0.0, |s| spatial::storey_elevation(snapshot, &s));
+    let (sin, cos) = component.rotation.sin_cos();
+    let m = if component.mirror { -1.0 } else { 1.0 };
+    let turned = |x: f64, y: f64| [m * cos * x - sin * y, m * sin * x + cos * y];
+    let found = r
+        .definition
+        .connectors
+        .iter()
+        .filter_map(|c| {
+            let [x, y, z] = [length(&c.at[0])?, length(&c.at[1])?, length(&c.at[2])?];
+            let at = turned(x, y);
+            let local: [f64; 3] = match c.direction.as_str() {
+                "x+" => [1.0, 0.0, 0.0],
+                "x-" => [-1.0, 0.0, 0.0],
+                "y+" => [0.0, 1.0, 0.0],
+                "y-" => [0.0, -1.0, 0.0],
+                "z-" => [0.0, 0.0, -1.0],
+                _ => [0.0, 0.0, 1.0],
+            };
+            let d = turned(local[0], local[1]);
+            Some(Connector {
+                key: c.key.clone(),
+                domain: c.domain.clone(),
+                flow: c.flow.clone(),
+                point: [
+                    component.origin[0] + at[0],
+                    component.origin[1] + at[1],
+                    elevation + component.offset + z,
+                ],
+                direction: [d[0], d[1], local[2]],
+                size: length(&c.size)?,
+                class: c.class.clone(),
+            })
+        })
+        .collect();
+    (found, numbers)
 }
 
 // ----- hosted family instances ------------------------------------------------------------------

@@ -15,31 +15,36 @@ publish = false
 # Third-party versions follow the arc-core lock; every crate listed must also appear in
 # xtask/layers.toml.
 [workspace.dependencies]
-arc-base = { git = "https://github.com/ACKaraca/arc-core", rev = "8f474720e92a07ce94f9aa6f0a08f7a60e0d17fd" }
-arc-geom = { git = "https://github.com/ACKaraca/arc-core", rev = "8f474720e92a07ce94f9aa6f0a08f7a60e0d17fd" }
-arc-mesh = { git = "https://github.com/ACKaraca/arc-core", rev = "8f474720e92a07ce94f9aa6f0a08f7a60e0d17fd" }
-arc-doc = { git = "https://github.com/ACKaraca/arc-core", rev = "8f474720e92a07ce94f9aa6f0a08f7a60e0d17fd" }
+arc-base = { git = "https://github.com/ACKaraca/arc-core", rev = "a7d2ce7b1286d6c13dd70d334481dafc39c49865" }
+arc-geom = { git = "https://github.com/ACKaraca/arc-core", rev = "a7d2ce7b1286d6c13dd70d334481dafc39c49865" }
+arc-mesh = { git = "https://github.com/ACKaraca/arc-core", rev = "a7d2ce7b1286d6c13dd70d334481dafc39c49865" }
+arc-doc = { git = "https://github.com/ACKaraca/arc-core", rev = "a7d2ce7b1286d6c13dd70d334481dafc39c49865" }
 # `outline-text`: Noto Sans outlines for the text of sheets (Turkish characters, embedded in the PDF).
-arc-draft = { git = "https://github.com/ACKaraca/arc-core", rev = "8f474720e92a07ce94f9aa6f0a08f7a60e0d17fd", features = ["outline-text"] }
-arc-view = { git = "https://github.com/ACKaraca/arc-core", rev = "8f474720e92a07ce94f9aa6f0a08f7a60e0d17fd" }
-arc-command = { git = "https://github.com/ACKaraca/arc-core", rev = "8f474720e92a07ce94f9aa6f0a08f7a60e0d17fd" }
-arc-app = { git = "https://github.com/ACKaraca/arc-core", rev = "8f474720e92a07ce94f9aa6f0a08f7a60e0d17fd" }
-arc-gpu = { git = "https://github.com/ACKaraca/arc-core", rev = "8f474720e92a07ce94f9aa6f0a08f7a60e0d17fd" }
-arc-ui = { git = "https://github.com/ACKaraca/arc-core", rev = "8f474720e92a07ce94f9aa6f0a08f7a60e0d17fd" }
-arc-io-dxf = { git = "https://github.com/ACKaraca/arc-core", rev = "8f474720e92a07ce94f9aa6f0a08f7a60e0d17fd" }
-arc-io-common = { git = "https://github.com/ACKaraca/arc-core", rev = "8f474720e92a07ce94f9aa6f0a08f7a60e0d17fd" }
-arc-io-ifc = { git = "https://github.com/ACKaraca/arc-core", rev = "8f474720e92a07ce94f9aa6f0a08f7a60e0d17fd" }
-arc-io-mesh = { git = "https://github.com/ACKaraca/arc-core", rev = "8f474720e92a07ce94f9aa6f0a08f7a60e0d17fd" }
-arc-io-pdf = { git = "https://github.com/ACKaraca/arc-core", rev = "8f474720e92a07ce94f9aa6f0a08f7a60e0d17fd" }
+arc-draft = { git = "https://github.com/ACKaraca/arc-core", rev = "a7d2ce7b1286d6c13dd70d334481dafc39c49865", features = ["outline-text"] }
+arc-view = { git = "https://github.com/ACKaraca/arc-core", rev = "a7d2ce7b1286d6c13dd70d334481dafc39c49865" }
+arc-command = { git = "https://github.com/ACKaraca/arc-core", rev = "a7d2ce7b1286d6c13dd70d334481dafc39c49865" }
+arc-app = { git = "https://github.com/ACKaraca/arc-core", rev = "a7d2ce7b1286d6c13dd70d334481dafc39c49865" }
+arc-gpu = { git = "https://github.com/ACKaraca/arc-core", rev = "a7d2ce7b1286d6c13dd70d334481dafc39c49865" }
+arc-ui = { git = "https://github.com/ACKaraca/arc-core", rev = "a7d2ce7b1286d6c13dd70d334481dafc39c49865" }
+arc-io-dxf = { git = "https://github.com/ACKaraca/arc-core", rev = "a7d2ce7b1286d6c13dd70d334481dafc39c49865" }
+arc-io-common = { git = "https://github.com/ACKaraca/arc-core", rev = "a7d2ce7b1286d6c13dd70d334481dafc39c49865" }
+arc-io-ifc = { git = "https://github.com/ACKaraca/arc-core", rev = "a7d2ce7b1286d6c13dd70d334481dafc39c49865" }
+arc-io-mesh = { git = "https://github.com/ACKaraca/arc-core", rev = "a7d2ce7b1286d6c13dd70d334481dafc39c49865" }
+arc-io-pdf = { git = "https://github.com/ACKaraca/arc-core", rev = "a7d2ce7b1286d6c13dd70d334481dafc39c49865" }
 # The expression engine of parameters, document variables and families (ADR 0009); only
 # archbuilder-model depends on it.
-arc-solve = { git = "https://github.com/ACKaraca/arc-core", rev = "8f474720e92a07ce94f9aa6f0a08f7a60e0d17fd" }
+arc-solve = { git = "https://github.com/ACKaraca/arc-core", rev = "a7d2ce7b1286d6c13dd70d334481dafc39c49865" }
 
 # Formats the names of the default element types from the message catalogs.
 fluent-bundle = { version = "0.16.0", default-features = false }
 unic-langid = { version = "0.9.6", default-features = false }
 # The checksum of a published family definition (BLAKE3 of its canonical text), as in arc-core.
 blake3 = { version = "1.8.7", default-features = false }
+# The network transport of the assistance crate (feature `http`). The default features are left out:
+# they bring a bundled root store; the certificates the operating system trusts are used instead.
+ureq = { version = "=3.5.2", default-features = false, features = ["rustls-no-provider"] }
+rustls-native-certs = { version = "0.8", default-features = false }
+rustls = { version = "0.23", default-features = false, features = ["aws_lc_rs", "prefer-post-quantum", "std", "tls12"] }
 schemars = { version = "1.2.3", default-features = false, features = ["derive"] }
 serde = { version = "1", features = ["derive"] }
 # `float_roundtrip`: a number read back from JSON is the number that was written.
@@ -81,3 +86,13 @@ too_many_lines = "warn"
 cast_possible_truncation = "warn"
 cast_sign_loss = "warn"
 cast_possible_wrap = "warn"
+
+# Drawing a sheet is mostly hidden-line geometry, many times slower without optimisation.
+[profile.dev.package.arc-view]
+opt-level = 2
+
+[profile.dev.package.arc-geom]
+opt-level = 2
+
+[profile.dev.package.rstar]
+opt-level = 2

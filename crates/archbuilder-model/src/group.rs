@@ -30,7 +30,9 @@ use arc_doc::{Object, Snapshot, Value};
 use crate::curtain::child_id;
 use crate::error::codes;
 use crate::family::loaded::Component;
+use crate::foundation::Foundation;
 use crate::insert::Hand;
+use crate::run::Run;
 use crate::spatial;
 use crate::transform::Xform;
 use crate::types::{self, GROUP, GROUP_INSTANCE, STOREY, group, group_instance};
@@ -44,13 +46,21 @@ pub const MAX_LEVELS: usize = 16;
 pub const MEMBER_ROLE: u32 = 0x4752_5550;
 /// The element kinds a definition may hold. Hosted kinds (doors, windows and wall openings) are
 /// members with their wall as owner.
-pub const MEMBER_KINDS: [&str; 6] = [
+pub const MEMBER_KINDS: [&str; 14] = [
     types::WALL,
     types::DOOR,
     types::WINDOW,
     types::WALL_OPENING,
     types::COMPONENT,
     types::ROOM,
+    types::RUN,
+    types::COLUMN,
+    types::BEAM,
+    types::FOUNDATION,
+    types::BEAM_SYSTEM,
+    types::TRUSS,
+    types::REBAR,
+    types::CONNECTION,
 ];
 /// The text exception kinds: the name of an element, and the number of a room.
 pub const TEXT_KINDS: [&str; 2] = ["name", "number"];
@@ -65,6 +75,29 @@ pub fn is_member_kind(key: &str) -> bool {
 #[must_use]
 pub fn is_insert_kind(key: &str) -> bool {
     matches!(key, types::DOOR | types::WINDOW | types::WALL_OPENING)
+}
+
+/// How far down the hosting chain a kind is: a member is made after, and deleted before, the
+/// members of a lower depth it refers to.
+#[must_use]
+pub fn depth(key: &str) -> u8 {
+    match key {
+        types::REBAR | types::CONNECTION => 2,
+        types::FOUNDATION => 1,
+        k if is_insert_kind(k) => 1,
+        _ => 0,
+    }
+}
+
+/// Points the references in `values` that `map` knows at what it gives for them.
+pub fn relink(values: &mut [Option<Value>], map: &BTreeMap<ObjectId, ObjectId>) {
+    for value in values {
+        if let Some(Value::Reference(id)) = value
+            && let Some(new) = map.get(id)
+        {
+            *id = *new;
+        }
+    }
 }
 
 /// The identifier of the element a definition member generates in `instance`: a function of the
@@ -425,6 +458,47 @@ pub fn through(chain: &[Xform], p: [f64; 2]) -> [f64; 2] {
     chain.iter().fold(p, |q, xf| xf.point(q))
 }
 
+/// The path of a run member under `chain`; heights stay.
+fn placed_path(values: &[Option<Value>], chain: &[Xform]) -> Option<Value> {
+    let mut run = Run::from_values(values)?;
+    for point in &mut run.path {
+        let at = through(chain, [point[0], point[1]]);
+        (point[0], point[1]) = (at[0], at[1]);
+    }
+    Some(Run::path_value(&run.path))
+}
+
+/// [`placed_values`] of a structural member.
+fn placed_structure(
+    kind: &str,
+    values: &[Option<Value>],
+    chain: &[Xform],
+    mirrored: bool,
+) -> Option<Vec<Option<Value>>> {
+    let mut out = values.to_vec();
+    for xf in chain {
+        out = crate::structural::moved_values(kind, &out, xf)?;
+    }
+    // The rotation of a footing under a column is relative to the column, which moves with it.
+    if kind == types::FOUNDATION
+        && let Some(mut d) = Foundation::from_values(&out)
+        && d.column.is_some()
+        && let Some(was) = Foundation::from_values(values)
+    {
+        d.rotation = if mirrored {
+            -was.rotation
+        } else {
+            was.rotation
+        };
+        let name = types::text(values, 0)?;
+        let lead = d.values(name);
+        for (slot, value) in out.iter_mut().zip(lead) {
+            *slot = value;
+        }
+    }
+    Some(out)
+}
+
 /// The values of a member under `chain`, which maps definition-local coordinates to the plan.
 /// `wall_length` is the length of the member's host wall, for a hosted member; `mirrored` says
 /// whether the chain reflects. `None` when the values do not hold a member of `kind`.
@@ -436,6 +510,9 @@ pub fn placed_values(
     mirrored: bool,
     wall_length: f64,
 ) -> Option<Vec<Option<Value>>> {
+    if crate::structural::KINDS.contains(&kind) {
+        return placed_structure(kind, values, chain, mirrored);
+    }
     let mut out = values.to_vec();
     let mut put = |at: usize, value: Value| {
         if let Some(slot) = out.get_mut(at) {
@@ -526,6 +603,7 @@ pub fn placed_values(
             put(types::room::X, types::length(p[0]));
             put(types::room::Y, types::length(p[1]));
         }
+        types::RUN => put(types::run::PATH, placed_path(values, chain)?),
         _ => return None,
     }
     Some(out)

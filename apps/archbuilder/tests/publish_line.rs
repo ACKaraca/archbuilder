@@ -56,3 +56,34 @@ fn a_typed_export_line_writes_the_file_in_its_folder() {
     assert!(mesh_size > 0, "no mesh written: {said_mesh}");
     assert!(ifc_size > 0, "no IFC written: {said}");
 }
+
+/// The button without a file dialog asks for the path at a prompt: the answer works in its folder
+/// like the typed line does.
+#[test]
+fn a_path_answered_at_the_prompt_is_written_in_its_folder() {
+    let dir = std::env::temp_dir().join(format!("archbuilder-prompt-path-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    for (command, name) in [
+        ("archbuilder.file.publish_pdf", "set.pdf"),
+        ("archbuilder.file.publish_dxf", "set.dxf"),
+    ] {
+        let mut ui = Ui::new("prompt-path");
+        ui.draw_walls();
+        ui.invoke(SHEET_CREATE, json!({"number": "A-101"}));
+        if command.ends_with("dxf") {
+            // It writes a sheet or the open plan.
+            ui.invoke(
+                archbuilder::shortcuts::ui::OPEN_VIEW,
+                json!({"view": "plan"}),
+            );
+        }
+        let before = std::fs::read_dir(&dir).unwrap().count();
+        ui.line(command);
+        assert!(ui.labels().contains("Enter path"), "{command}");
+        ui.line(&dir.join(name).display().to_string());
+        let said = ui.labels();
+        let after = std::fs::read_dir(&dir).unwrap().count();
+        assert!(after > before, "{command} wrote nothing: {said}");
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}

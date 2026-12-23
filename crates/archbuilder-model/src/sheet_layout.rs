@@ -6,6 +6,8 @@
 use crate::schedule::{self, Cell, Schedule, Table};
 use crate::sheet::{self, Item, ItemKind};
 use crate::spatial;
+use crate::units::UnitSettings;
+use arc_base::ObjectId;
 use arc_doc::Snapshot;
 
 /// The most characters of a value on a sheet; longer text is cut.
@@ -45,8 +47,18 @@ pub struct Grid {
 
 /// The headers of the built-in columns on paper: key, English, Turkish (the texts of the schedule
 /// panel's catalog; the file writer has no catalog of its own).
-const HEADERS: [(&str, &str, &str); 24] = [
+const HEADERS: [(&str, &str, &str); 43] = [
+    ("keynote", "Keynote", "Açıklama anahtarı"),
+    ("description", "Description", "Açıklama"),
+    ("material", "Material", "Malzeme"),
+    ("class", "Class", "Sınıf"),
+    ("mass", "Mass (kg)", "Kütle (kg)"),
+    ("cost", "Cost", "Maliyet"),
+    ("carbon", "Carbon (kg CO2e)", "Karbon (kg CO2e)"),
+    ("scheme", "Area scheme", "Alan şeması"),
+    ("usage", "Use", "Kullanım"),
     ("area", "Area", "Alan"),
+    ("building", "Building", "Bina"),
     ("base_finish", "Base finish", "Süpürgelik"),
     ("ceiling_finish", "Ceiling finish", "Tavan kaplaması"),
     ("count", "Count", "Adet"),
@@ -65,11 +77,20 @@ const HEADERS: [(&str, &str, &str); 24] = [
     ("sill", "Sill", "Denizlik"),
     ("storey", "Storey", "Kat"),
     ("thickness", "Thickness", "Kalınlık"),
-    ("type", "Type", "Tür"),
+    ("type", "Type", "Tip"),
     ("volume", "Volume", "Hacim"),
     ("wall", "Wall", "Duvar"),
     ("wall_finish", "Wall finish", "Duvar kaplaması"),
     ("width", "Width", "Genişlik"),
+    ("panel", "Panel", "Pano"),
+    ("slot", "Slot", "Göz"),
+    ("phase", "Phase", "Faz"),
+    ("load", "Load (VA)", "Güç (VA)"),
+    ("voltage", "Voltage (V)", "Gerilim (V)"),
+    ("current", "Current (A)", "Akım (A)"),
+    ("breaker", "Breaker (A)", "Sigorta (A)"),
+    ("wire", "Wire (mm2)", "Kesit (mm2)"),
+    ("drop", "Voltage drop (%)", "Gerilim düşümü (%)"),
 ];
 
 /// The header of the column `key` in `language` (`tr` for Turkish, else English).
@@ -138,25 +159,43 @@ pub fn grid(
     separator: char,
     language: &str,
     total_label: &str,
+    units: &UnitSettings,
 ) -> Grid {
     let header: Vec<String> = table
         .columns
         .iter()
-        .map(|c| header(&c.key, language))
+        .map(|c| match schedule::unit_of(units, c.measure) {
+            Some(u) => format!("{} ({})", header(&c.key, language), u.symbol),
+            None => header(&c.key, language),
+        })
         .collect();
+    let number = |i: usize, v: f64| {
+        let measure = table
+            .columns
+            .get(i)
+            .map_or(schedule::Measure::Number, |c| c.measure);
+        schedule::number_text(units, measure, v, separator)
+    };
     let mut rows: Vec<Vec<String>> = table
         .rows
         .iter()
-        .map(|r| r.cells.iter().map(|c| cell_text(c, separator)).collect())
+        .map(|r| {
+            r.cells
+                .iter()
+                .enumerate()
+                .map(|(i, c)| match c {
+                    Cell::Number(v) => number(i, *v),
+                    c => cell_text(c, separator),
+                })
+                .collect()
+        })
         .collect();
     let mut total: Vec<String> = table
         .total
         .sums
         .iter()
-        .map(|s| {
-            s.map(|v| cell_text(&Cell::Number(v), separator))
-                .unwrap_or_default()
-        })
+        .enumerate()
+        .map(|(i, s)| s.map(|v| number(i, v)).unwrap_or_default())
         .collect();
     if let Some(first) = total.first_mut()
         && first.is_empty()
@@ -193,6 +232,376 @@ pub fn grid(
 /// The distance of the sheet border from the edge of the paper, in millimeters.
 pub const BORDER: f64 = 10.0;
 
+/// The width of the title block, in millimeters (less on a narrow sheet).
+pub const BLOCK_WIDTH: f64 = 180.0;
+/// The height of the title block, in millimeters.
+pub const BLOCK_HEIGHT: f64 = 36.0;
+
+/// The room kept around a drawing, and under it for its title, in millimeters.
+const MARGIN: f64 = 5.0;
+const UNDER: f64 = 14.0;
+/// The step in which free places on a sheet are looked for, in millimeters.
+const STEP: f64 = 10.0;
+
+/// Half the width and half the height of the drawing of `view` on paper, in millimeters.
+fn half_size(snapshot: &Snapshot, view: arc_base::ObjectId) -> Option<(f64, f64)> {
+    let object = spatial::get(snapshot, view)?;
+    let drawing = crate::drawing::view_drawing(snapshot, &object, &arc_base::Cancel::new())?;
+    let (lo, hi) = drawing.bounds()?;
+    let mm = 1000.0 / drawing.scale / 2.0;
+    Some(((hi[0] - lo[0]) * mm, (hi[1] - lo[1]) * mm))
+}
+
+/// The viewports whose drawing reaches over the frame of their sheet: the sheet's number, the
+/// viewport and the name of its view.
+#[must_use]
+pub fn outside_frame(snapshot: &Snapshot) -> Vec<(String, arc_base::ObjectId, String)> {
+    let mut out = Vec::new();
+    for object in spatial::objects(snapshot, crate::types::SHEET) {
+        let Some(paper) = sheet::Sheet::from_values(&object.values) else {
+            continue;
+        };
+        let [x0, y0, x1, y1] = frame(paper.width, paper.height);
+        for placed in sheet::viewports(snapshot, object.id) {
+            let v = &placed.viewport;
+            let Some((w, h)) = half_size(snapshot, v.view) else {
+                continue;
+            };
+            // Less than a printed line's width over the frame is not seen.
+            let over = (x0 - (v.x - w))
+                .max(v.x + w - x1)
+                .max(y0 - (v.y - h))
+                .max(v.y + h - y1);
+            if over > 0.5 {
+                let name = spatial::get(snapshot, v.view)
+                    .and_then(|o| crate::types::text(&o.values, 0).map(str::to_owned))
+                    .unwrap_or_default();
+                out.push((paper.number.clone(), placed.object.id, name));
+            }
+        }
+    }
+    out
+}
+
+/// Where the center of the drawing of `view` goes on `sheet` when no place is given: within the
+/// frame and clear of the title block, the drawings and the items already there, as near the
+/// center of the paper as it can. Where the sheet has no such place, the one that covers the
+/// least; a drawing larger than the frame is centered.
+#[must_use]
+pub fn free_place(
+    snapshot: &Snapshot,
+    sheet: arc_base::ObjectId,
+    paper: &sheet::Sheet,
+    view: arc_base::ObjectId,
+) -> (f64, f64) {
+    let center = (paper.width / 2.0, paper.height / 2.0);
+    let around = |x: f64, y: f64, (w, h): (f64, f64)| {
+        [
+            x - w - MARGIN,
+            y - h - UNDER,
+            x + w + MARGIN,
+            y + h + MARGIN,
+        ]
+    };
+    let size = half_size(snapshot, view).unwrap_or((0.0, 0.0));
+    let [x0, y0, x1, y1] = frame(paper.width, paper.height);
+    let mut taken = vec![[x1 - BLOCK_WIDTH.min(x1 - x0), y0, x1, y0 + BLOCK_HEIGHT]];
+    for placed in sheet::viewports(snapshot, sheet) {
+        let v = &placed.viewport;
+        taken.push(around(
+            v.x,
+            v.y,
+            half_size(snapshot, v.view).unwrap_or((0.0, 0.0)),
+        ));
+    }
+    taken.extend(
+        sheet::items(snapshot, sheet)
+            .iter()
+            .map(|(_, item)| extent(snapshot, item)),
+    );
+    // The places of the center that keep the drawing in the frame, the nearest to the center first.
+    let places = |from: f64, to: f64, middle: f64| {
+        if to < from {
+            return vec![middle];
+        }
+        let mut out = vec![middle.clamp(from, to), from, to];
+        let mut at = from + STEP;
+        while at < to && out.len() < 1_000 {
+            out.push(at);
+            at += STEP;
+        }
+        out
+    };
+    let columns = places(x0 + size.0 + MARGIN, x1 - size.0 - MARGIN, center.0);
+    let rows = places(y0 + size.1 + UNDER, y1 - size.1 - MARGIN, center.1);
+    let covered = |x: f64, y: f64| -> f64 {
+        let a = around(x, y, size);
+        taken
+            .iter()
+            .map(|b| {
+                let w = (a[2].min(b[2]) - a[0].max(b[0])).max(0.0);
+                let h = (a[3].min(b[3]) - a[1].max(b[1])).max(0.0);
+                w * h
+            })
+            .sum()
+    };
+    let mut best = (f64::INFINITY, f64::INFINITY, center);
+    for x in &columns {
+        for y in &rows {
+            let cost = (covered(*x, *y), (x - center.0).hypot(y - center.1));
+            if cost.0 < best.0 - 1.0e-6 || (cost.0 <= best.0 + 1.0e-6 && cost.1 < best.1) {
+                best = (cost.0, cost.1, (*x, *y));
+            }
+        }
+    }
+    best.2
+}
+
+/// Where the top left corner of the legend of the sheet of `viewport` goes: clear of the frame,
+/// the title block, the drawings and the items there, as near beside the top of that drawing as
+/// it can. Where the sheet has no such place, the one that covers the least.
+#[must_use]
+pub fn legend_place(
+    snapshot: &Snapshot,
+    sheet: arc_base::ObjectId,
+    paper: &sheet::Sheet,
+    viewport: arc_base::ObjectId,
+) -> (f64, f64) {
+    let (w, h) = legend_size(snapshot, viewport);
+    let [x0, y0, x1, y1] = frame(paper.width, paper.height);
+    let mut taken = vec![title_area(snapshot, sheet, paper)];
+    let mut beside = (x0, y1);
+    for placed in sheet::viewports(snapshot, sheet) {
+        let v = &placed.viewport;
+        let (a, b) = half_size(snapshot, v.view).unwrap_or((0.0, 0.0));
+        let size = [2.0 * a, 2.0 * b];
+        taken.push(viewport_box(size, [v.x, v.y], title_length(snapshot, v)));
+        if placed.object.id == viewport {
+            beside = (v.x + a + MARGIN, v.y + b);
+        }
+    }
+    let items = sheet::items(snapshot, sheet);
+    taken.extend(items.iter().map(|(_, item)| item_box(snapshot, item)));
+    let steps = |from: f64, to: f64, wanted: f64| {
+        let mut out = vec![wanted.clamp(from, to.max(from)), from, to.max(from)];
+        let mut at = from + STEP;
+        while at < to && out.len() < 1_000 {
+            out.push(at);
+            at += STEP;
+        }
+        out
+    };
+    let columns = steps(x0 + MARGIN, x1 - MARGIN - w, beside.0);
+    let rows = steps(y0 + MARGIN + h, y1 - MARGIN, beside.1);
+    let mut best = (f64::INFINITY, f64::INFINITY, (x0 + MARGIN, y1 - MARGIN));
+    for x in &columns {
+        for y in &rows {
+            let covered: f64 = taken
+                .iter()
+                .map(|b| {
+                    let over_x = ((x + w + MARGIN).min(b[2]) - (x - MARGIN).max(b[0])).max(0.0);
+                    let over_y = ((y + MARGIN).min(b[3]) - (y - h - MARGIN).max(b[1])).max(0.0);
+                    over_x * over_y
+                })
+                .sum();
+            let away = (x - beside.0).hypot(y - beside.1);
+            if covered < best.0 - 1.0e-6 || (covered <= best.0 + 1.0e-6 && away < best.1) {
+                best = (covered, away, (*x, *y));
+            }
+        }
+    }
+    best.2
+}
+
+/// The size of a north arrow's letter above it, of a scale bar's figures above it and of the
+/// parts of a title block row, in millimeters.
+const LETTER: f64 = 6.0;
+const REVISION: f64 = 6.0;
+/// The width of one character of a title under a drawing, in millimeters.
+const TITLE_CHAR: f64 = 2.5;
+/// Boxes that reach less than this into each other do not print over each other.
+const TOUCH: f64 = 0.5;
+
+/// What a view draws: the width and height of its lines in meters, its scale, and the
+/// millimetres of paper its texts add to the width. `None` when it draws nothing.
+#[must_use]
+pub fn drawn(snapshot: &Snapshot, view: ObjectId) -> Option<([f64; 2], f64, f64)> {
+    let object = spatial::get(snapshot, view)?;
+    let drawing = crate::drawing::view_drawing(snapshot, &object, &arc_base::Cancel::new())?;
+    let (lo, hi) = drawing.bounds()?;
+    // Texts are not in the bounds, and a level head sticks out past its line. The drawing stays
+    // centred on its lines, so both sides take the reach of the longer one. A text keeps its size
+    // on paper at any scale.
+    let centre = f64::midpoint(lo[0], hi[0]);
+    let mut half = (hi[0] - lo[0]) / 2.0;
+    for text in drawing
+        .texts
+        .iter()
+        .filter(|t| !t.centered && t.rotation == 0.0)
+    {
+        // The elevation adds a gap and a figure such as "+6,000".
+        let chars = text.name.chars().count() + text.elevation.map_or(0, |_| 8);
+        // A count of characters is small enough for the conversion to be exact.
+        #[expect(clippy::cast_precision_loss, reason = "a count of characters")]
+        let reach = chars as f64 * 0.6 * text.height;
+        let end = text.at[0] + if text.right { -reach } else { reach };
+        half = half.max((end - centre).abs());
+    }
+    let past = (2.0 * half - (hi[0] - lo[0])) * 1000.0 / drawing.scale;
+    (drawing.scale > 0.0).then(|| ([hi[0] - lo[0], hi[1] - lo[1]], drawing.scale, past))
+}
+
+/// The box a viewport takes with its title line: the drawing of `size` millimeters centered at
+/// `at`, and `title` characters under it from its left edge.
+#[must_use]
+pub fn viewport_box([w, h]: [f64; 2], [x, y]: [f64; 2], title: usize) -> [f64; 4] {
+    // A count of characters is small enough for the conversion to be exact.
+    #[expect(clippy::cast_precision_loss, reason = "a count of characters")]
+    let text = title as f64 * TITLE_CHAR;
+    let left = x - w / 2.0;
+    [
+        left,
+        y - h / 2.0 - UNDER,
+        left + w.max(20.0).max(text),
+        y + h / 2.0,
+    ]
+}
+
+/// The characters of the title line of a viewport.
+#[must_use]
+pub fn title_length(snapshot: &Snapshot, viewport: &sheet::Viewport) -> usize {
+    let name = if viewport.title.is_empty() {
+        spatial::get(snapshot, viewport.view)
+            .and_then(|o| crate::types::text(&o.values, 0).map(str::to_owned))
+            .unwrap_or_default()
+    } else {
+        viewport.title.clone()
+    };
+    // With the detail number and the space after it.
+    cut(&name).chars().count() + 3
+}
+
+/// The title block of a sheet with the revisions listed above it.
+#[must_use]
+pub fn title_area(snapshot: &Snapshot, sheet: ObjectId, paper: &sheet::Sheet) -> [f64; 4] {
+    let [x0, y0, x1, _] = frame(paper.width, paper.height);
+    // A count of revisions is small enough for the conversion to be exact.
+    #[expect(clippy::cast_precision_loss, reason = "a count of revisions")]
+    let rows = crate::revision::on_sheet(snapshot, sheet).len() as f64;
+    [
+        x1 - BLOCK_WIDTH.min(x1 - x0),
+        y0,
+        x1,
+        y0 + BLOCK_HEIGHT + rows * REVISION,
+    ]
+}
+
+/// The box of an item as it is printed: [`extent`], with the bar of a scale bar and the letter of
+/// a north arrow.
+#[must_use]
+pub fn item_box(snapshot: &Snapshot, item: &Item) -> [f64; 4] {
+    match item.kind {
+        ItemKind::NorthArrow => {
+            let [x0, y0, x1, y1] = extent(snapshot, item);
+            [x0, y0, x1, y1 + LETTER]
+        }
+        ItemKind::ScaleBar => {
+            let scale = item
+                .viewport
+                .and_then(|v| spatial::get(snapshot, v))
+                .and_then(|v| sheet::Viewport::from_values(&v.values))
+                .and_then(|v| crate::drawing::view_scale(snapshot, v.view));
+            let Some(scale) = scale else {
+                return extent(snapshot, item);
+            };
+            let length = if item.size > 0.0 {
+                item.size
+            } else {
+                sheet::round_length(scale)
+            };
+            let half = length * 500.0 / scale;
+            [
+                item.x - half - LETTER / 2.0,
+                item.y,
+                item.x + half + LETTER,
+                item.y + LETTER,
+            ]
+        }
+        _ => extent(snapshot, item),
+    }
+}
+
+/// Whether two boxes print over each other.
+#[must_use]
+pub fn overlap(a: &[f64; 4], b: &[f64; 4]) -> bool {
+    a[2].min(b[2]) - a[0].max(b[0]) > TOUCH && a[3].min(b[3]) - a[1].max(b[1]) > TOUCH
+}
+
+/// Whether a box reaches over the frame.
+#[must_use]
+pub fn over_frame([x0, y0, x1, y1]: [f64; 4], paper: &sheet::Sheet) -> bool {
+    let [a, b, c, d] = frame(paper.width, paper.height);
+    (a - x0).max(x1 - c).max(b - y0).max(y1 - d) > TOUCH
+}
+
+/// What is wrong with the layout of the drawing set, in words: sheets without content, views that
+/// draw nothing, and views, tables, symbols and title blocks that print over each other or over
+/// the frame.
+#[must_use]
+pub fn faults(snapshot: &Snapshot) -> Vec<String> {
+    let mut out = Vec::new();
+    for object in sheet::sheets(snapshot) {
+        let Some(paper) = sheet::Sheet::from_values(&object.values) else {
+            continue;
+        };
+        let number = &paper.number;
+        let mut boxes = vec![(
+            "the title block".to_owned(),
+            title_area(snapshot, object.id, &paper),
+        )];
+        let viewports = sheet::viewports(snapshot, object.id);
+        let items = sheet::items(snapshot, object.id);
+        if viewports.is_empty()
+            && !items
+                .iter()
+                .any(|(_, i)| matches!(i.kind, ItemKind::Schedule | ItemKind::SingleLine))
+        {
+            out.push(format!("{number}: an empty sheet"));
+        }
+        for placed in viewports {
+            let v = &placed.viewport;
+            let name = spatial::get(snapshot, v.view)
+                .and_then(|o| crate::types::text(&o.values, 0).map(str::to_owned))
+                .unwrap_or_default();
+            let Some(([w, h], scale, past)) = drawn(snapshot, v.view) else {
+                out.push(format!("{number}: {name} draws nothing"));
+                continue;
+            };
+            let size = [w * 1000.0 / scale + past, h * 1000.0 / scale];
+            boxes.push((
+                name,
+                viewport_box(size, [v.x, v.y], title_length(snapshot, v)),
+            ));
+        }
+        boxes.extend(
+            items
+                .iter()
+                .map(|(_, item)| (item.kind.name().to_owned(), item_box(snapshot, item))),
+        );
+        for (i, (name, area)) in boxes.iter().enumerate() {
+            if i > 0 && over_frame(*area, &paper) {
+                out.push(format!("{number}: {name} reaches over the frame"));
+            }
+            for (other, b) in boxes.iter().take(i) {
+                if overlap(area, b) {
+                    out.push(format!("{number}: {name} over {other}"));
+                }
+            }
+        }
+    }
+    out
+}
+
 /// The frame of a sheet `width` by `height`: min x, min y, max x, max y.
 #[must_use]
 pub fn frame(width: f64, height: f64) -> [f64; 4] {
@@ -200,7 +609,7 @@ pub fn frame(width: f64, height: f64) -> [f64; 4] {
 }
 
 /// The extent of `item` as min x, min y, max x, max y in millimeters, as it is drawn: a schedule
-/// from its left and top over its columns, a north arrow around its center, any other item as the
+/// or a legend from its left and top, a north arrow around its center, any other item as the
 /// point it is anchored at. The widest of the English and Turkish headers is taken, so the answer
 /// does not depend on the language the sheet is published in.
 #[must_use]
@@ -232,9 +641,11 @@ pub fn extent(snapshot: &Snapshot, item: &Item) -> [f64; 4] {
             } else {
                 sheet::DEFAULT_COLUMN_HEIGHT
             };
+            let units = spatial::unit_settings(snapshot);
             let (en, tr) = (
-                grid(&table, height, '.', "en", ""),
-                grid(&table, height, ',', "tr", ""),
+                // With the labels of the total row, which can be the widest cell of its column.
+                grid(&table, height, '.', "en", "Total", &units),
+                grid(&table, height, ',', "tr", "Toplam", &units),
             );
             let width = |g: &Grid| g.widths.iter().sum::<f64>();
             let g = if width(&tr) > width(&en) { tr } else { en };
@@ -246,5 +657,22 @@ pub fn extent(snapshot: &Snapshot, item: &Item) -> [f64; 4] {
             [item.x, item.y - TITLE - ROW * rows, item.x + w, item.y]
         }
         ItemKind::ScaleBar => point,
+        ItemKind::SingleLine => {
+            let d = crate::circuit::diagram(snapshot);
+            [item.x, item.y - d.height, item.x + d.width, item.y]
+        }
+        ItemKind::Legend => {
+            let (w, h) = item
+                .viewport
+                .map_or((0.0, 0.0), |v| legend_size(snapshot, v));
+            [item.x, item.y - h, item.x + w, item.y]
+        }
     }
+}
+
+/// The width and height of the legend of the sheet of `viewport`, in the wider language.
+fn legend_size(snapshot: &Snapshot, viewport: arc_base::ObjectId) -> (f64, f64) {
+    let keys = crate::plan::legend::keys(snapshot, viewport);
+    let [en, tr] = ["en", "tr"].map(|l| crate::plan::legend::legend(&keys, l));
+    (en.width.max(tr.width), en.height)
 }

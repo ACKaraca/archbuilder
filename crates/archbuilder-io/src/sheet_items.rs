@@ -6,20 +6,23 @@
 //! When the table is taller than the tallest column the item allows, its rows continue in a next
 //! column to the right and each column repeats the header.
 
-use arc_base::math::{Point2, Transform2};
-use arc_base::{ObjectId, Result};
+use arc_base::math::{Point2, Transform2, Vector2};
+use arc_base::{Color, ObjectId, Result, Tolerance};
 use arc_doc::Snapshot;
 use arc_draft::fonts::Fonts;
 use arc_draft::plot::{Item, ItemKind};
 use arc_draft::text_layout::{HAlign, VAlign};
+use archbuilder_model::plan::legend;
 use archbuilder_model::schedule::Cell;
 use archbuilder_model::schedule::{self, Schedule};
 use archbuilder_model::sheet::{self, ItemKind as Kind};
 use archbuilder_model::sheet_layout::{GAP, PAD, ROW, TEXT, TITLE, cell_text, cut};
 pub use archbuilder_model::sheet_layout::{Grid, grid, rows_per_block};
-use archbuilder_model::{drawing, spatial};
+use archbuilder_model::{drawing, sheet_layout, spatial};
 
-use crate::publish::{Note, ink, line, polyline, rectangle, shift, text_block, text_items};
+use crate::publish::{
+    Note, ink, line, polyline, printed, rectangle, shift, text_block, text_items,
+};
 
 /// The items of the schedule `item` placed on a sheet: its name, then each column of the table
 /// with the repeated header.
@@ -53,7 +56,8 @@ pub(crate) fn schedule_items(
     } else {
         sheet::DEFAULT_COLUMN_HEIGHT
     };
-    let g = grid(&table, height, separator, language, total_label);
+    let units = archbuilder_model::spatial::unit_settings(snapshot);
+    let g = grid(&table, height, separator, language, total_label, &units);
     let mut items = text_items(
         fonts,
         source,
@@ -188,6 +192,91 @@ pub(crate) fn north_arrow_items(
     Ok(items)
 }
 
+/// The single-line diagram with its top left corner at `item.x, item.y`.
+fn single_line_items(
+    snapshot: &Snapshot,
+    fonts: &Fonts,
+    source: ObjectId,
+    item: &sheet::Item,
+    notes: &mut Vec<Note>,
+) -> Result<Vec<Item>> {
+    let diagram = archbuilder_model::circuit::diagram(snapshot);
+    let at = |p: [f64; 2]| (item.x + p[0], item.y + p[1]);
+    let mut items = Vec::new();
+    for [a, b] in diagram.lines {
+        items.push(Item {
+            source,
+            part: 0,
+            layer: None,
+            clip: None,
+            kind: ItemKind::Stroke {
+                curve: polyline(&[at(a), at(b)], false)?,
+                pieces: None,
+                pen: ink(0.0, 0.25),
+            },
+        });
+    }
+    for (p, text) in diagram.texts {
+        let (x, y) = at(p);
+        items.extend(text_block(
+            fonts,
+            source,
+            &text,
+            2.5,
+            (shift(x, y), HAlign::Left, VAlign::Middle),
+            ink(0.0, 0.1),
+            notes,
+        )?);
+    }
+    Ok(items)
+}
+
+/// The legend with its top left corner at `item.x, item.y`.
+fn legend_items(
+    snapshot: &Snapshot,
+    fonts: &Fonts,
+    source: ObjectId,
+    item: &sheet::Item,
+    language: &str,
+    notes: &mut Vec<Note>,
+) -> Result<Vec<Item>> {
+    let Some(viewport) = item.viewport else {
+        return Ok(Vec::new());
+    };
+    let drawn = legend::legend(&legend::keys(snapshot, viewport), language);
+    let to_sheet = shift(item.x, item.y);
+    let mut items = Vec::new();
+    for (curve, color, width) in drawn.strokes {
+        let mut pen = ink(0.0, width);
+        if color != Color::BLACK {
+            pen.color = printed(color);
+        }
+        items.push(Item {
+            source,
+            part: 0,
+            layer: None,
+            clip: None,
+            kind: ItemKind::Stroke {
+                curve: curve.transformed(&to_sheet, &Tolerance::DEFAULT)?,
+                pieces: None,
+                pen,
+            },
+        });
+    }
+    for ([x, y], text, height) in drawn.texts {
+        items.extend(text_block(
+            fonts,
+            source,
+            text,
+            height,
+            (shift(item.x + x, item.y + y), HAlign::Left, VAlign::Middle),
+            ink(0.0, 0.1),
+            notes,
+        )?);
+    }
+    Ok(items)
+}
+
 /// A graphic scale bar centered at `item.x, item.y` that measures true length at the scale of the
 /// viewport it names: `length` meters of the model are `length * 1000 / scale` millimeters.
 pub(crate) fn scale_bar_items(
@@ -269,6 +358,10 @@ pub fn bar_length(size: f64, scale: f64) -> (f64, u32) {
     (length, 4)
 }
 
+/// The distance from a marker to its label on paper, in millimeters: past the 4 mm circle of an
+/// elevation.
+const LABEL_GAP: f64 = 5.0;
+
 /// The marker labels of the plan view `view`: `detail/sheet` next to each section or elevation
 /// marker whose view is placed on a sheet.
 pub(crate) fn marker_items(
@@ -279,14 +372,30 @@ pub(crate) fn marker_items(
     notes: &mut Vec<Note>,
 ) -> Result<Vec<Item>> {
     let mut items = Vec::new();
-    for (source, at, label) in sheet::marker_labels(snapshot, view) {
-        let p = to_sheet.transform_point(&Point2::new(at[0], at[1]));
+    for label in sheet::marker_labels(snapshot, view) {
+        let p = to_sheet.transform_point(&Point2::new(label.at[0], label.at[1]));
+        let away = to_sheet
+            .transform_vector(&Vector2::new(label.away[0], label.away[1]))
+            .normalize()
+            * LABEL_GAP;
+        // The side of the label that looks at the marker.
+        let side = |v: f64| (v / LABEL_GAP * 2.0).trunc();
+        let h = match side(away.x) {
+            s if s > 0.0 => HAlign::Left,
+            s if s < 0.0 => HAlign::Right,
+            _ => HAlign::Center,
+        };
+        let v = match side(away.y) {
+            s if s > 0.0 => VAlign::Baseline,
+            s if s < 0.0 => VAlign::Top,
+            _ => VAlign::Middle,
+        };
         items.extend(text_block(
             fonts,
-            source,
-            &label,
+            label.view,
+            &label.text,
             2.5,
-            (shift(p.x + 2.0, p.y + 2.0), HAlign::Left, VAlign::Baseline),
+            (shift(p.x + away.x, p.y + away.y), h, v),
             ink(0.0, 0.1),
             notes,
         )?);
@@ -311,6 +420,8 @@ pub(crate) fn sheet_item_items(
             }
             Kind::NorthArrow => north_arrow_items(snapshot, fonts, object.id, &item, notes)?,
             Kind::ScaleBar => scale_bar_items(snapshot, fonts, object.id, &item, separator, notes)?,
+            Kind::SingleLine => single_line_items(snapshot, fonts, object.id, &item, notes)?,
+            Kind::Legend => legend_items(snapshot, fonts, object.id, &item, texts.0, notes)?,
         });
     }
     Ok(out)
@@ -345,6 +456,13 @@ pub fn default_position(
             width - BORDER - 15.0,
             BORDER + BLOCK_HEIGHT + sheet::DEFAULT_ARROW_HEIGHT,
         ),
+        Kind::SingleLine => (BORDER + 5.0, height - BORDER - 5.0),
+        Kind::Legend => spatial::get(snapshot, sheet_id)
+            .and_then(|o| sheet::Sheet::from_values(&o.values))
+            .zip(viewport)
+            .map_or((BORDER + 5.0, height - BORDER - 5.0), |(paper, v)| {
+                sheet_layout::legend_place(snapshot, sheet_id, &paper, v)
+            }),
         Kind::ScaleBar => {
             let at = viewport
                 .and_then(|v| spatial::get(snapshot, v))

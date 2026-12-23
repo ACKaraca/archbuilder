@@ -8,10 +8,13 @@
 
 use arc_base::{Error, ObjectId, Result};
 use arc_command::{CommandSpec, Context, IdParam, Permission, Registry, UndoBehavior};
+use arc_doc::Snapshot;
 use archbuilder_model::element_type as et;
 use archbuilder_model::expr::DataType;
 use archbuilder_model::schedule::{self as sched, Category, Edit, Field, Schedule};
-use archbuilder_model::types::SCHEDULE;
+use archbuilder_model::sheet::{self, Item, ItemKind, Sheet};
+use archbuilder_model::sheet_layout as layout;
+use archbuilder_model::types::{self, SCHEDULE};
 use archbuilder_model::{names, spatial};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -55,6 +58,38 @@ pub enum CategoryParam {
     Rooms,
     /// Walls.
     Walls,
+    /// Areas of area schemes.
+    Areas,
+    /// Electrical circuits.
+    Circuits,
+    /// Structural columns.
+    StructuralColumns,
+    /// Beams and braces.
+    Framing,
+    /// Reinforcement sets.
+    Rebar,
+    /// Floors.
+    Floors,
+    /// Roofs drawn by their footprint.
+    Roofs,
+    /// Ceilings.
+    Ceilings,
+    /// Stairs.
+    Stairs,
+    /// Ramps.
+    Ramps,
+    /// Railings.
+    Railings,
+    /// Components.
+    Components,
+    /// Foundations.
+    Foundations,
+    /// Ducts, pipes and trays.
+    Runs,
+    /// The material takeoff.
+    Materials,
+    /// Concept masses.
+    Masses,
 }
 
 impl From<CategoryParam> for Category {
@@ -64,6 +99,22 @@ impl From<CategoryParam> for Category {
             CategoryParam::Windows => Self::Windows,
             CategoryParam::Rooms => Self::Rooms,
             CategoryParam::Walls => Self::Walls,
+            CategoryParam::Areas => Self::Areas,
+            CategoryParam::Circuits => Self::Circuits,
+            CategoryParam::StructuralColumns => Self::StructuralColumns,
+            CategoryParam::Framing => Self::Framing,
+            CategoryParam::Rebar => Self::Rebar,
+            CategoryParam::Floors => Self::Floors,
+            CategoryParam::Roofs => Self::Roofs,
+            CategoryParam::Ceilings => Self::Ceilings,
+            CategoryParam::Stairs => Self::Stairs,
+            CategoryParam::Ramps => Self::Ramps,
+            CategoryParam::Railings => Self::Railings,
+            CategoryParam::Components => Self::Components,
+            CategoryParam::Foundations => Self::Foundations,
+            CategoryParam::Runs => Self::Runs,
+            CategoryParam::Materials => Self::Materials,
+            CategoryParam::Masses => Self::Masses,
         }
     }
 }
@@ -154,6 +205,166 @@ pub struct CreateSchedule {
 pub struct ScheduleMade {
     /// The schedule.
     pub schedule: IdParam,
+}
+
+/// The identifier of the command that puts schedules on as many sheets as they need.
+pub const SCHEDULE_PLACE_ALL: &str = "archbuilder.schedule.place_all";
+
+/// One list of `archbuilder.schedule.place_all`.
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ListToPlace {
+    /// The name of the new schedule.
+    #[schemars(length(min = 1, max = 256))]
+    pub name: String,
+    /// The elements listed.
+    pub category: CategoryParam,
+    /// Only the elements of the building of this name (doors, windows and rooms).
+    #[serde(default)]
+    #[schemars(length(max = 256))]
+    pub building: Option<String>,
+}
+
+/// Parameters of `archbuilder.schedule.place_all`.
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct PlaceAll {
+    /// The lists, in the order they are placed; one without a row is not made.
+    #[schemars(length(min = 1, max = 64))]
+    pub lists: Vec<ListToPlace>,
+    /// The name of the sheets.
+    #[schemars(length(max = 256))]
+    pub sheet_name: String,
+    /// What a sheet number starts with (`A-`).
+    #[schemars(length(min = 1, max = 16))]
+    pub prefix: String,
+    /// The first sheet number after the prefix; numbers that are taken are passed over.
+    #[schemars(range(max = 100000))]
+    pub first: u32,
+}
+
+/// What `archbuilder.schedule.place_all` returns.
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct SchedulesPlaced {
+    /// The new sheets.
+    pub sheets: Vec<IdParam>,
+    /// The new schedules.
+    pub schedules: Vec<IdParam>,
+}
+
+/// The lists as items on a `paper` sheet with the width each is drawn with, and the room there is.
+type Measured = ([f64; 2], Vec<(Item, f64)>);
+
+/// The size of each of `lists` as drawn in columns as tall as `paper` takes above the title block.
+fn measure(snapshot: &Snapshot, lists: &[ObjectId], paper: &str) -> Result<Measured> {
+    let (width, height) =
+        sheet::paper(paper).ok_or_else(|| Error::new(codes::SHEET_SIZE_INVALID))?;
+    let room = [
+        width - 2.0 * (layout::BORDER + AROUND),
+        height - 2.0 * (layout::BORDER + AROUND) - layout::BLOCK_HEIGHT,
+    ];
+    let lists = lists.iter().map(|id| {
+        let item = Item {
+            kind: ItemKind::Schedule,
+            x: layout::BORDER + AROUND,
+            y: height - layout::BORDER - AROUND,
+            schedule: Some(*id),
+            viewport: None,
+            size: room[1],
+            order: 0,
+        };
+        let [x0, _, x1, _] = layout::extent(snapshot, &item);
+        (item, x1 - x0)
+    });
+    Ok((room, lists.collect()))
+}
+
+/// The room around the lists and between them, in millimeters.
+const AROUND: f64 = 8.0;
+
+#[allow(clippy::too_many_lines, reason = "one block per step of the layout")]
+fn place_all(ctx: &mut Context<'_>, p: PlaceAll) -> Result<SchedulesPlaced> {
+    let owner = project(ctx)?;
+    let mut out = SchedulesPlaced {
+        sheets: Vec::new(),
+        schedules: Vec::new(),
+    };
+    let mut made = Vec::new();
+    for list in p.lists {
+        let mut s = Schedule::new(&list.name, list.category.into());
+        s.filter = list
+            .building
+            .map(|b| format!("building == \"{}\"", b.replace(['\\', '"'], "")));
+        if sched::table(ctx.snapshot(), &s)?.rows.is_empty() {
+            continue;
+        }
+        let id = create(ctx, SCHEDULE, Some(owner), s.values())?;
+        out.schedules.push(IdParam(id));
+        made.push(id);
+    }
+    if made.is_empty() {
+        return Ok(out);
+    }
+    // The smallest paper that takes all on one sheet, else the smallest that takes each list.
+    let total = |lists: &[(Item, f64)]| lists.iter().map(|(_, w)| w + AROUND).sum::<f64>() - AROUND;
+    let widest = |lists: &[(Item, f64)]| lists.iter().fold(0.0_f64, |m, (_, w)| m.max(*w));
+    let mut chosen = None;
+    for paper in ["A3", "A2", "A1"] {
+        let (room, lists) = measure(ctx.snapshot(), &made, paper)?;
+        if total(&lists) <= room[0] {
+            chosen = Some((paper, room, lists));
+            break;
+        }
+    }
+    if chosen.is_none() {
+        for paper in ["A2", "A1", "A0"] {
+            let (room, lists) = measure(ctx.snapshot(), &made, paper)?;
+            if widest(&lists) <= room[0] || paper == "A0" {
+                chosen = Some((paper, room, lists));
+                break;
+            }
+        }
+    }
+    let Some((paper, room, lists)) = chosen else {
+        return Ok(out);
+    };
+    let taken: Vec<String> = spatial::objects(ctx.snapshot(), types::SHEET)
+        .iter()
+        .filter_map(|o| Sheet::from_values(&o.values).map(|s| s.number))
+        .collect();
+    let mut number = p.first;
+    let (mut used, mut order) = (0.0, 0);
+    // shortcut: a list wider than an A0 sheet runs off it; split it by storey when one does.
+    for (mut item, width) in lists {
+        if out.sheets.is_empty() || used + width > room[0] {
+            while taken.iter().any(|t| *t == format!("{}{number}", p.prefix)) {
+                number += 1;
+            }
+            let sheet = crate::sheet::make(
+                ctx,
+                crate::sheet::CreateSheet {
+                    number: format!("{}{number}", p.prefix),
+                    name: Some(p.sheet_name.clone()),
+                    paper: Some(paper.to_owned()),
+                    width: None,
+                    height: None,
+                    portrait: false,
+                    date: None,
+                },
+            )?;
+            out.sheets.push(sheet.sheet);
+            number += 1;
+            (used, order) = (0.0, 0);
+        }
+        item.x += used;
+        item.order = order;
+        let on = out.sheets.last().map(|s| s.0);
+        create(ctx, types::SHEET_ITEM, on, item.values())?;
+        used += width + AROUND;
+        order += 1;
+    }
+    ensure_valid(ctx)?;
+    Ok(out)
 }
 
 /// Parameters of `archbuilder.schedule.update`; only the given settings change.
@@ -348,7 +559,11 @@ fn delete(ctx: &mut Context<'_>, p: DeleteSchedule) -> Result<()> {
 }
 
 /// The table of the schedule `reference`.
-fn table_of(ctx: &Context<'_>, reference: &str) -> Result<sched::Table> {
+/// The table of the schedule named or identified by `schedule`.
+///
+/// # Errors
+/// The schedule is not in the document, or its table cannot be derived.
+pub fn table_of(ctx: &Context<'_>, reference: &str) -> Result<sched::Table> {
     sched::table(ctx.snapshot(), &resolve(ctx, reference)?)
 }
 
@@ -421,10 +636,14 @@ fn select_row(ctx: &mut Context<'_>, p: SelectRow) -> Result<()> {
 }
 
 fn export_csv(ctx: &mut Context<'_>, p: ExportCsv) -> Result<CsvExported> {
-    use std::io::Write;
     ctx.checkpoint()?;
     let table = table_of(ctx, &p.schedule)?;
-    let text = sched::csv(&table);
+    let units = archbuilder_model::spatial::unit_settings(ctx.snapshot());
+    let language = ctx
+        .setting(crate::structure::LANGUAGE_SETTING)
+        .and_then(|v| v.as_str().map(str::to_owned))
+        .unwrap_or_default();
+    let text = sched::csv(&table, &units, &language);
     let (rows, bytes) = (table.rows.len(), text.len());
     let Some(path) = p.path else {
         return Ok(CsvExported {
@@ -435,11 +654,7 @@ fn export_csv(ctx: &mut Context<'_>, p: ExportCsv) -> Result<CsvExported> {
         });
     };
     let path = std::path::Path::new(&path);
-    let mut target = ctx.create_write(path)?;
-    target
-        .write_all(text.as_bytes())
-        .and_then(|()| target.flush())
-        .map_err(|e| Error::new(arc_command::error::codes::PATH_IO).with_source(e))?;
+    crate::export_file::write(ctx, path, text.as_bytes())?;
     Ok(CsvExported {
         file: path.file_name().and_then(|n| n.to_str()).map(str::to_owned),
         rows,
@@ -525,6 +740,16 @@ pub fn register(registry: &mut Registry) -> Result<()> {
             message_id: "ab-cmd-schedule-create-description",
         },
         make,
+    ))?;
+    registry.register(spec(
+        SCHEDULE_PLACE_ALL,
+        Msg {
+            message_id: "ab-cmd-schedule-place-all-label",
+        },
+        Msg {
+            message_id: "ab-cmd-schedule-place-all-description",
+        },
+        place_all,
     ))?;
     registry.register(spec(
         SCHEDULE_UPDATE,

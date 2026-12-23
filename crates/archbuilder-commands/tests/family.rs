@@ -388,7 +388,7 @@ fn a_component_evaluates_survives_save_and_reopen_and_refuses_a_failing_type() {
             "archbuilder.component.place",
             json!({"type": "none", "point": [0, 0]})
         )),
-        "ab.cmd.kind_mismatch"
+        "ab.cmd.family_type_unknown"
     );
 }
 

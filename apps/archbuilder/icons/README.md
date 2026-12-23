@@ -12,3 +12,10 @@ Vector icons for the command tabs, outliner and panels of the ArchBuilder applic
 - Each file stays under the 16 KiB limit of the atlas.
 - Group icons (`group-create`, `group-place`, `group-edit`, `group-separate`): drawn for this
   project from scratch in the same style; no third-party artwork was used.
+- View graphics icon (`view-graphics`): drawn for this project from scratch in the same style.
+- Assistance icon (`assist`): drawn for this project from scratch in the same style.
+- Detail icons (`detail-*`, `view-drafting`): drawn for this project from scratch in the same style.
+- Revision icons (`revision-*`): drawn for this project from scratch in the same style.
+- Reveal icon (`reveal-hidden`): drawn for this project from scratch in the same style.
+- Legend icon (`legend`): drawn for this project from scratch in the same style.
+- Spot elevation icon (`spot-elevation`): drawn for this project from scratch in the same style.

@@ -33,17 +33,45 @@ struct Message {
     message_id: &'static str,
 }
 
+/// The ids of the prompts of the angle tool (first and second wall) and of the arc tools.
+pub(crate) fn wall_prompts() -> [&'static str; 3] {
+    [
+        Message {
+            message_id: "ab-prompt-annotation-angle-first",
+        },
+        Message {
+            message_id: "ab-prompt-annotation-angle-second",
+        },
+        Message {
+            message_id: "ab-prompt-annotation-arc-wall",
+        },
+    ]
+    .map(|m| m.message_id)
+}
+
+/// The id of the spot elevation tool's prompt, here so the catalog check sees it is used.
+pub(crate) fn spot_prompt() -> &'static str {
+    Message {
+        message_id: "ab-prompt-annotation-spot",
+    }
+    .message_id
+}
+
 /// The words of the command line that the buttons of the application start besides registered
 /// commands (see `habits::typed_word`).
 pub const TYPED_WORDS: &[&str] = &[
     "hide",
     "isolate",
     "unhide",
+    "reveal",
     "createsimilar",
     "matchtype",
     "edittype",
     "editfamily",
     "warnings",
+    "assistant",
+    "materials",
+    "visibility",
     "plan",
     "3d",
     "style wireframe",
@@ -61,16 +89,20 @@ const MAX_TABS: usize = 256;
 
 /// How many objects each tab has selected and the name of its working storey, as the controller
 /// of the tab last saw them (the probes of the shell get no selection).
-static SEEN: Mutex<BTreeMap<TabId, (usize, Option<String>)>> = Mutex::new(BTreeMap::new());
+#[allow(
+    clippy::type_complexity,
+    reason = "the shape is described above and used once"
+)]
+static SEEN: Mutex<BTreeMap<TabId, (usize, bool, Option<String>)>> = Mutex::new(BTreeMap::new());
 
-/// Records what `tab` has selected and which storey it works on, for the contextual tab and the
-/// status text.
-pub fn publish(tab: TabId, selected: usize, storey: Option<String>) {
+/// Records what `tab` has selected, whether an element is in it, and which storey the tab works
+/// on, for the contextual tab and the status text.
+pub fn publish(tab: TabId, selected: usize, element: bool, storey: Option<String>) {
     let mut seen = SEEN.lock().unwrap_or_else(PoisonError::into_inner);
     if seen.len() >= MAX_TABS && !seen.contains_key(&tab) {
         seen.clear();
     }
-    seen.insert(tab, (selected, storey));
+    seen.insert(tab, (selected, element, storey));
 }
 
 /// The number of objects `tab` has selected.
@@ -79,7 +111,17 @@ pub fn selected(tab: TabId) -> usize {
     SEEN.lock()
         .unwrap_or_else(PoisonError::into_inner)
         .get(&tab)
-        .map_or(0, |(n, _)| *n)
+        .map_or(0, |(n, ..)| *n)
+}
+
+/// Whether `tab` has an element selected: something the tools of the Selection tab work on, not
+/// only a storey, a view or another record of the project's structure.
+#[must_use]
+pub fn element_selected(tab: TabId) -> bool {
+    SEEN.lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .get(&tab)
+        .is_some_and(|(_, element, _)| *element)
 }
 
 /// An icon button with a label, an optional tooltip and the line it submits.
@@ -106,6 +148,177 @@ fn group(label: Message, items: Vec<ToolItem>) -> CommandGroup {
     }
 }
 
+/// The Services tab: ducts, pipes, trays, conduits and their systems.
+#[allow(clippy::too_many_lines, reason = "one entry per button")]
+fn services_tab() -> CommandTab {
+    CommandTab {
+        label: Message {
+            message_id: "ab-tab-services",
+        }
+        .message_id
+        .to_owned(),
+        groups: vec![
+            group(
+                Message {
+                    message_id: "ab-group-runs",
+                },
+                vec![
+                    icon_button(
+                        Message {
+                            message_id: "ab-tool-duct",
+                        },
+                        Some(Message {
+                            message_id: "ab-tool-duct-hint",
+                        }),
+                        archbuilder_commands::run::DUCT_CREATE,
+                        "duct",
+                        ButtonSize::Large,
+                    ),
+                    icon_button(
+                        Message {
+                            message_id: "ab-tool-pipe",
+                        },
+                        Some(Message {
+                            message_id: "ab-tool-pipe-hint",
+                        }),
+                        archbuilder_commands::run::PIPE_CREATE,
+                        "pipe",
+                        ButtonSize::Large,
+                    ),
+                    icon_button(
+                        Message {
+                            message_id: "ab-tool-tray",
+                        },
+                        Some(Message {
+                            message_id: "ab-tool-tray-hint",
+                        }),
+                        archbuilder_commands::run::TRAY_CREATE,
+                        "tray",
+                        ButtonSize::Large,
+                    ),
+                    icon_button(
+                        Message {
+                            message_id: "ab-tool-conduit",
+                        },
+                        Some(Message {
+                            message_id: "ab-tool-conduit-hint",
+                        }),
+                        archbuilder_commands::run::CONDUIT_CREATE,
+                        "conduit",
+                        ButtonSize::Large,
+                    ),
+                ],
+            ),
+            group(
+                Message {
+                    message_id: "ab-group-systems",
+                },
+                vec![
+                    icon_button(
+                        Message {
+                            message_id: "ab-tool-system",
+                        },
+                        Some(Message {
+                            message_id: "ab-tool-system-hint",
+                        }),
+                        archbuilder_commands::run::SYSTEM_CREATE,
+                        "system",
+                        ButtonSize::Small,
+                    ),
+                    icon_button(
+                        Message {
+                            message_id: "ab-tool-system-assign",
+                        },
+                        Some(Message {
+                            message_id: "ab-tool-system-assign-hint",
+                        }),
+                        archbuilder_commands::run::SYSTEM_ASSIGN,
+                        "system",
+                        ButtonSize::Small,
+                    ),
+                    icon_button(
+                        Message {
+                            message_id: "ab-tool-system-size",
+                        },
+                        Some(Message {
+                            message_id: "ab-tool-system-size-hint",
+                        }),
+                        archbuilder_commands::sizing::SYSTEM_SIZE,
+                        "system",
+                        ButtonSize::Large,
+                    ),
+                    icon_button(
+                        Message {
+                            message_id: "ab-tool-loads",
+                        },
+                        Some(Message {
+                            message_id: "ab-tool-loads-hint",
+                        }),
+                        archbuilder_commands::loads::SPACE_LOADS,
+                        "system",
+                        ButtonSize::Large,
+                    ),
+                    icon_button(
+                        Message {
+                            message_id: "ab-tool-run-openings",
+                        },
+                        Some(Message {
+                            message_id: "ab-tool-run-openings-hint",
+                        }),
+                        archbuilder_commands::run::RUN_OPENINGS,
+                        "system",
+                        ButtonSize::Large,
+                    ),
+                    icon_button(
+                        Message {
+                            message_id: "ab-tool-system-check",
+                        },
+                        Some(Message {
+                            message_id: "ab-tool-system-check-hint",
+                        }),
+                        archbuilder_commands::run::SYSTEM_CHECK,
+                        "system",
+                        ButtonSize::Small,
+                    ),
+                ],
+            ),
+            group(
+                Message {
+                    message_id: "ab-group-circuits",
+                },
+                vec![icon_button(
+                    Message {
+                        message_id: "ab-tool-circuit",
+                    },
+                    Some(Message {
+                        message_id: "ab-tool-circuit-hint",
+                    }),
+                    archbuilder_commands::circuit::CIRCUIT_CREATE,
+                    "system",
+                    ButtonSize::Large,
+                )],
+            ),
+            group(
+                Message {
+                    message_id: "ab-group-equipment",
+                },
+                vec![icon_button(
+                    Message {
+                        message_id: "ab-tool-services-families",
+                    },
+                    Some(Message {
+                        message_id: "ab-tool-services-families-hint",
+                    }),
+                    archbuilder_commands::family_project::FAMILY_LOAD_SERVICES,
+                    "component",
+                    ButtonSize::Large,
+                )],
+            ),
+        ],
+        context: None,
+    }
+}
+
 /// The command tabs: Architecture, Modify, View, Manage and Exchange, and the Selection tab that
 /// shows while the active document has a selection.
 #[must_use]
@@ -119,6 +332,22 @@ pub fn command_tabs() -> Vec<CommandTab> {
             .message_id
             .to_owned(),
             groups: vec![
+                group(
+                    Message {
+                        message_id: "ab-group-assist",
+                    },
+                    vec![icon_button(
+                        Message {
+                            message_id: "ab-panel-assist",
+                        },
+                        Some(Message {
+                            message_id: "ab-tool-assist-hint",
+                        }),
+                        "assistant",
+                        "assist",
+                        ButtonSize::Large,
+                    )],
+                ),
                 group(
                     Message {
                         message_id: "ab-group-build",
@@ -144,7 +373,7 @@ pub fn command_tabs() -> Vec<CommandTab> {
                             }),
                             archbuilder_commands::curtain::CURTAIN_WALL,
                             "curtain-wall",
-                            ButtonSize::Large,
+                            ButtonSize::Small,
                         ),
                         icon_button(
                             Message {
@@ -183,22 +412,6 @@ pub fn command_tabs() -> Vec<CommandTab> {
                 ),
                 group(
                     Message {
-                        message_id: "ab-group-components",
-                    },
-                    vec![icon_button(
-                        Message {
-                            message_id: "ab-tool-component",
-                        },
-                        Some(Message {
-                            message_id: "ab-tool-component-hint",
-                        }),
-                        archbuilder_commands::family_project::COMPONENT_PLACE,
-                        "component",
-                        ButtonSize::Large,
-                    )],
-                ),
-                group(
-                    Message {
                         message_id: "ab-group-floors-roofs",
                     },
                     vec![
@@ -233,7 +446,7 @@ pub fn command_tabs() -> Vec<CommandTab> {
                             }),
                             archbuilder_commands::ceiling::CEILING_CREATE,
                             "ceiling",
-                            ButtonSize::Large,
+                            ButtonSize::Small,
                         ),
                         icon_button(
                             Message {
@@ -288,68 +501,6 @@ pub fn command_tabs() -> Vec<CommandTab> {
                             }),
                             archbuilder_commands::roof_parts::ROOF_EDGE_CREATE,
                             "roof-edge",
-                            ButtonSize::Small,
-                        ),
-                    ],
-                ),
-                group(
-                    Message {
-                        message_id: "ab-group-openings",
-                    },
-                    vec![
-                        icon_button(
-                            Message {
-                                message_id: "ab-tool-opening",
-                            },
-                            Some(Message {
-                                message_id: "ab-tool-opening-hint",
-                            }),
-                            archbuilder_commands::insert::OPENING_PLACE,
-                            "opening-wall",
-                            ButtonSize::Small,
-                        ),
-                        icon_button(
-                            Message {
-                                message_id: "ab-tool-shaft",
-                            },
-                            Some(Message {
-                                message_id: "ab-tool-shaft-hint",
-                            }),
-                            archbuilder_commands::opening::SHAFT_CREATE,
-                            "opening-shaft",
-                            ButtonSize::Small,
-                        ),
-                        icon_button(
-                            Message {
-                                message_id: "ab-tool-cut",
-                            },
-                            Some(Message {
-                                message_id: "ab-tool-cut-hint",
-                            }),
-                            archbuilder_commands::opening::VERTICAL_OPENING_CREATE,
-                            "opening-vertical",
-                            ButtonSize::Small,
-                        ),
-                        icon_button(
-                            Message {
-                                message_id: "ab-tool-dormer",
-                            },
-                            Some(Message {
-                                message_id: "ab-tool-dormer-hint",
-                            }),
-                            archbuilder_commands::opening::DORMER_OPENING_CREATE,
-                            "opening-dormer",
-                            ButtonSize::Small,
-                        ),
-                        icon_button(
-                            Message {
-                                message_id: "ab-tool-rehost",
-                            },
-                            Some(Message {
-                                message_id: "ab-tool-rehost-hint",
-                            }),
-                            archbuilder_commands::insert::INSERT_REHOST,
-                            "opening-rehost",
                             ButtonSize::Small,
                         ),
                     ],
@@ -443,6 +594,101 @@ pub fn command_tabs() -> Vec<CommandTab> {
                             "room-all",
                             ButtonSize::Small,
                         ),
+                        icon_button(
+                            Message {
+                                message_id: "ab-tool-mass",
+                            },
+                            Some(Message {
+                                message_id: "ab-tool-mass-hint",
+                            }),
+                            archbuilder_commands::mass::MASS_CREATE,
+                            "mass",
+                            ButtonSize::Small,
+                        ),
+                        icon_button(
+                            Message {
+                                message_id: "ab-tool-mass-build",
+                            },
+                            Some(Message {
+                                message_id: "ab-tool-mass-build-hint",
+                            }),
+                            archbuilder_commands::mass::MASS_BUILD,
+                            "mass-build",
+                            ButtonSize::Small,
+                        ),
+                        icon_button(
+                            Message {
+                                message_id: "ab-tool-separation",
+                            },
+                            Some(Message {
+                                message_id: "ab-tool-separation-hint",
+                            }),
+                            archbuilder_commands::spaces::SEPARATION_CREATE,
+                            "separation",
+                            ButtonSize::Small,
+                        ),
+                        icon_button(
+                            Message {
+                                message_id: "ab-tool-area",
+                            },
+                            Some(Message {
+                                message_id: "ab-tool-area-hint",
+                            }),
+                            archbuilder_commands::spaces::AREA_CREATE,
+                            "area",
+                            ButtonSize::Small,
+                        ),
+                        icon_button(
+                            Message {
+                                message_id: "ab-tool-area-plan",
+                            },
+                            Some(Message {
+                                message_id: "ab-tool-area-plan-hint",
+                            }),
+                            archbuilder_commands::spaces::VIEW_CREATE_AREA_PLAN,
+                            "area-plan",
+                            ButtonSize::Small,
+                        ),
+                    ],
+                ),
+                group(
+                    Message {
+                        message_id: "ab-group-site",
+                    },
+                    vec![
+                        icon_button(
+                            Message {
+                                message_id: "ab-tool-terrain",
+                            },
+                            Some(Message {
+                                message_id: "ab-tool-terrain-hint",
+                            }),
+                            archbuilder_commands::site::TERRAIN_CREATE,
+                            "terrain",
+                            ButtonSize::Large,
+                        ),
+                        icon_button(
+                            Message {
+                                message_id: "ab-tool-pad",
+                            },
+                            Some(Message {
+                                message_id: "ab-tool-pad-hint",
+                            }),
+                            archbuilder_commands::site::PAD_CREATE,
+                            "pad",
+                            ButtonSize::Small,
+                        ),
+                        icon_button(
+                            Message {
+                                message_id: "ab-tool-property-line",
+                            },
+                            Some(Message {
+                                message_id: "ab-tool-property-line-hint",
+                            }),
+                            archbuilder_commands::site::PROPERTY_LINE_CREATE,
+                            "property-line",
+                            ButtonSize::Small,
+                        ),
                     ],
                 ),
                 group(
@@ -470,7 +716,7 @@ pub fn command_tabs() -> Vec<CommandTab> {
                             }),
                             REFERENCE_PLANE_CREATE,
                             "reference-plane",
-                            ButtonSize::Large,
+                            ButtonSize::Small,
                         ),
                         icon_button(
                             Message {
@@ -481,7 +727,85 @@ pub fn command_tabs() -> Vec<CommandTab> {
                             }),
                             WORK_PLANE_SET,
                             "work-plane",
-                            ButtonSize::Large,
+                            ButtonSize::Small,
+                        ),
+                    ],
+                ),
+                group(
+                    Message {
+                        message_id: "ab-group-components",
+                    },
+                    vec![icon_button(
+                        Message {
+                            message_id: "ab-tool-component",
+                        },
+                        Some(Message {
+                            message_id: "ab-tool-component-hint",
+                        }),
+                        archbuilder_commands::family_project::COMPONENT_PLACE,
+                        "component",
+                        ButtonSize::Large,
+                    )],
+                ),
+                group(
+                    Message {
+                        message_id: "ab-group-openings",
+                    },
+                    vec![
+                        icon_button(
+                            Message {
+                                message_id: "ab-tool-opening",
+                            },
+                            Some(Message {
+                                message_id: "ab-tool-opening-hint",
+                            }),
+                            archbuilder_commands::insert::OPENING_PLACE,
+                            "opening-wall",
+                            ButtonSize::Small,
+                        ),
+                        icon_button(
+                            Message {
+                                message_id: "ab-tool-shaft",
+                            },
+                            Some(Message {
+                                message_id: "ab-tool-shaft-hint",
+                            }),
+                            archbuilder_commands::opening::SHAFT_CREATE,
+                            "opening-shaft",
+                            ButtonSize::Small,
+                        ),
+                        icon_button(
+                            Message {
+                                message_id: "ab-tool-cut",
+                            },
+                            Some(Message {
+                                message_id: "ab-tool-cut-hint",
+                            }),
+                            archbuilder_commands::opening::VERTICAL_OPENING_CREATE,
+                            "opening-vertical",
+                            ButtonSize::Small,
+                        ),
+                        icon_button(
+                            Message {
+                                message_id: "ab-tool-dormer-opening",
+                            },
+                            Some(Message {
+                                message_id: "ab-tool-dormer-opening-hint",
+                            }),
+                            archbuilder_commands::opening::DORMER_OPENING_CREATE,
+                            "opening-dormer",
+                            ButtonSize::Small,
+                        ),
+                        icon_button(
+                            Message {
+                                message_id: "ab-tool-rehost",
+                            },
+                            Some(Message {
+                                message_id: "ab-tool-rehost-hint",
+                            }),
+                            archbuilder_commands::insert::INSERT_REHOST,
+                            "opening-rehost",
+                            ButtonSize::Small,
                         ),
                     ],
                 ),
@@ -490,6 +814,301 @@ pub fn command_tabs() -> Vec<CommandTab> {
                         message_id: "ab-group-type",
                     },
                     vec![crate::tool_type::toolbar_item()],
+                ),
+            ],
+            context: None,
+        },
+        services_tab(),
+        CommandTab {
+            label: Message {
+                message_id: "ab-tab-structure",
+            }
+            .message_id
+            .to_owned(),
+            groups: vec![
+                group(
+                    Message {
+                        message_id: "ab-group-columns",
+                    },
+                    vec![
+                        icon_button(
+                            Message {
+                                message_id: "ab-tool-column",
+                            },
+                            Some(Message {
+                                message_id: "ab-tool-column-hint",
+                            }),
+                            archbuilder_commands::structural::COLUMN_CREATE,
+                            "column",
+                            ButtonSize::Large,
+                        ),
+                        icon_button(
+                            Message {
+                                message_id: "ab-tool-columns-grids",
+                            },
+                            Some(Message {
+                                message_id: "ab-tool-columns-grids-hint",
+                            }),
+                            archbuilder_commands::structural::COLUMN_AT_GRIDS,
+                            "column-grid",
+                            ButtonSize::Small,
+                        ),
+                        icon_button(
+                            Message {
+                                message_id: "ab-tool-column-top",
+                            },
+                            Some(Message {
+                                message_id: "ab-tool-column-top-hint",
+                            }),
+                            archbuilder_commands::structural::COLUMN_ATTACH_TOP,
+                            "column-top",
+                            ButtonSize::Small,
+                        ),
+                    ],
+                ),
+                group(
+                    Message {
+                        message_id: "ab-group-framing",
+                    },
+                    vec![
+                        icon_button(
+                            Message {
+                                message_id: "ab-tool-beam",
+                            },
+                            Some(Message {
+                                message_id: "ab-tool-beam-hint",
+                            }),
+                            archbuilder_commands::structural::BEAM_CREATE,
+                            "beam",
+                            ButtonSize::Large,
+                        ),
+                        icon_button(
+                            Message {
+                                message_id: "ab-tool-beams-grids",
+                            },
+                            Some(Message {
+                                message_id: "ab-tool-beams-grids-hint",
+                            }),
+                            archbuilder_commands::structural::BEAM_ON_GRIDS,
+                            "beam-grid",
+                            ButtonSize::Small,
+                        ),
+                        icon_button(
+                            Message {
+                                message_id: "ab-tool-brace",
+                            },
+                            Some(Message {
+                                message_id: "ab-tool-brace-hint",
+                            }),
+                            archbuilder_commands::structural::BRACE_CREATE,
+                            "brace",
+                            ButtonSize::Small,
+                        ),
+                        icon_button(
+                            Message {
+                                message_id: "ab-tool-beam-system",
+                            },
+                            Some(Message {
+                                message_id: "ab-tool-beam-system-hint",
+                            }),
+                            archbuilder_commands::framing::BEAM_SYSTEM_CREATE,
+                            "beam-system",
+                            ButtonSize::Small,
+                        ),
+                        icon_button(
+                            Message {
+                                message_id: "ab-tool-truss",
+                            },
+                            Some(Message {
+                                message_id: "ab-tool-truss-hint",
+                            }),
+                            archbuilder_commands::framing::TRUSS_CREATE,
+                            "truss",
+                            ButtonSize::Small,
+                        ),
+                    ],
+                ),
+                group(
+                    Message {
+                        message_id: "ab-group-foundations",
+                    },
+                    vec![
+                        icon_button(
+                            Message {
+                                message_id: "ab-tool-footing",
+                            },
+                            Some(Message {
+                                message_id: "ab-tool-footing-hint",
+                            }),
+                            archbuilder_commands::foundation::FOOTING_CREATE,
+                            "footing",
+                            ButtonSize::Large,
+                        ),
+                        icon_button(
+                            Message {
+                                message_id: "ab-tool-footing-columns",
+                            },
+                            Some(Message {
+                                message_id: "ab-tool-footing-columns-hint",
+                            }),
+                            archbuilder_commands::foundation::FOOTING_UNDER_COLUMNS,
+                            "footing",
+                            ButtonSize::Small,
+                        ),
+                        icon_button(
+                            Message {
+                                message_id: "ab-tool-footing-strip",
+                            },
+                            Some(Message {
+                                message_id: "ab-tool-footing-strip-hint",
+                            }),
+                            archbuilder_commands::foundation::FOOTING_STRIP,
+                            "footing-strip",
+                            ButtonSize::Small,
+                        ),
+                        icon_button(
+                            Message {
+                                message_id: "ab-tool-footing-walls",
+                            },
+                            Some(Message {
+                                message_id: "ab-tool-footing-walls-hint",
+                            }),
+                            archbuilder_commands::foundation::FOOTING_UNDER_WALLS,
+                            "footing-strip",
+                            ButtonSize::Small,
+                        ),
+                        icon_button(
+                            Message {
+                                message_id: "ab-tool-raft",
+                            },
+                            Some(Message {
+                                message_id: "ab-tool-raft-hint",
+                            }),
+                            archbuilder_commands::foundation::RAFT_CREATE,
+                            "raft",
+                            ButtonSize::Small,
+                        ),
+                        icon_button(
+                            Message {
+                                message_id: "ab-tool-pile",
+                            },
+                            Some(Message {
+                                message_id: "ab-tool-pile-hint",
+                            }),
+                            archbuilder_commands::foundation::PILE_CREATE,
+                            "pile",
+                            ButtonSize::Small,
+                        ),
+                        icon_button(
+                            Message {
+                                message_id: "ab-tool-pile-cap",
+                            },
+                            Some(Message {
+                                message_id: "ab-tool-pile-cap-hint",
+                            }),
+                            archbuilder_commands::foundation::PILE_CAP_CREATE,
+                            "pile-cap",
+                            ButtonSize::Small,
+                        ),
+                    ],
+                ),
+                group(
+                    Message {
+                        message_id: "ab-group-reinforcement",
+                    },
+                    vec![
+                        icon_button(
+                            Message {
+                                message_id: "ab-tool-rebar-cage",
+                            },
+                            Some(Message {
+                                message_id: "ab-tool-rebar-cage-hint",
+                            }),
+                            archbuilder_commands::rebar::REBAR_CAGE,
+                            "rebar-cage",
+                            ButtonSize::Large,
+                        ),
+                        icon_button(
+                            Message {
+                                message_id: "ab-tool-rebar-area",
+                            },
+                            Some(Message {
+                                message_id: "ab-tool-rebar-area-hint",
+                            }),
+                            archbuilder_commands::rebar::REBAR_AREA,
+                            "rebar-area",
+                            ButtonSize::Large,
+                        ),
+                    ],
+                ),
+                group(
+                    Message {
+                        message_id: "ab-group-analysis",
+                    },
+                    vec![
+                        icon_button(
+                            Message {
+                                message_id: "ab-tool-analytical-check",
+                            },
+                            Some(Message {
+                                message_id: "ab-tool-analytical-check-hint",
+                            }),
+                            archbuilder_commands::analytical::ANALYTICAL_CHECK,
+                            "analytical",
+                            ButtonSize::Large,
+                        ),
+                        icon_button(
+                            Message {
+                                message_id: "ab-tool-analytical-solve",
+                            },
+                            Some(Message {
+                                message_id: "ab-tool-analytical-solve-hint",
+                            }),
+                            archbuilder_commands::analytical::ANALYTICAL_SOLVE,
+                            "analytical",
+                            ButtonSize::Large,
+                        ),
+                    ],
+                ),
+                group(
+                    Message {
+                        message_id: "ab-group-connections",
+                    },
+                    vec![
+                        icon_button(
+                            Message {
+                                message_id: "ab-tool-base-plate",
+                            },
+                            Some(Message {
+                                message_id: "ab-tool-base-plate-hint",
+                            }),
+                            archbuilder_commands::connection::BASE_PLATE,
+                            "base-plate",
+                            ButtonSize::Small,
+                        ),
+                        icon_button(
+                            Message {
+                                message_id: "ab-tool-end-plate",
+                            },
+                            Some(Message {
+                                message_id: "ab-tool-end-plate-hint",
+                            }),
+                            archbuilder_commands::connection::END_PLATE,
+                            "end-plate",
+                            ButtonSize::Small,
+                        ),
+                        icon_button(
+                            Message {
+                                message_id: "ab-tool-fin-plate",
+                            },
+                            Some(Message {
+                                message_id: "ab-tool-fin-plate-hint",
+                            }),
+                            archbuilder_commands::connection::FIN_PLATE,
+                            "fin-plate",
+                            ButtonSize::Small,
+                        ),
+                    ],
                 ),
             ],
             context: None,
@@ -777,6 +1396,46 @@ pub fn command_tabs() -> Vec<CommandTab> {
                 ),
                 group(
                     Message {
+                        message_id: "ab-group-graphics",
+                    },
+                    vec![
+                        icon_button(
+                            Message {
+                                message_id: "ab-tool-shadows",
+                            },
+                            Some(Message {
+                                message_id: "ab-tool-shadows-hint",
+                            }),
+                            archbuilder_commands::sun::VIEW_SUN,
+                            "shadows",
+                            ButtonSize::Small,
+                        ),
+                        icon_button(
+                            Message {
+                                message_id: "ab-tool-color-rooms",
+                            },
+                            Some(Message {
+                                message_id: "ab-tool-color-rooms-hint",
+                            }),
+                            archbuilder_commands::color_scheme::VIEW_COLOR_ROOMS,
+                            "color-rooms",
+                            ButtonSize::Small,
+                        ),
+                        icon_button(
+                            Message {
+                                message_id: "ab-tool-graphics",
+                            },
+                            Some(Message {
+                                message_id: "ab-tool-graphics-hint",
+                            }),
+                            "visibility",
+                            "view-graphics",
+                            ButtonSize::Small,
+                        ),
+                    ],
+                ),
+                group(
+                    Message {
                         message_id: "ab-group-model-views",
                     },
                     vec![
@@ -921,6 +1580,17 @@ pub fn command_tabs() -> Vec<CommandTab> {
                             "reveal",
                             ButtonSize::Small,
                         ),
+                        icon_button(
+                            Message {
+                                message_id: "ab-tool-reveal",
+                            },
+                            Some(Message {
+                                message_id: "ab-tool-reveal-hint",
+                            }),
+                            "reveal",
+                            "reveal-hidden",
+                            ButtonSize::Small,
+                        ),
                     ],
                 ),
             ],
@@ -951,6 +1621,50 @@ pub fn command_tabs() -> Vec<CommandTab> {
                         ),
                         icon_button(
                             Message {
+                                message_id: "ab-tool-angle-dimension",
+                            },
+                            Some(Message {
+                                message_id: "ab-tool-angle-dimension-hint",
+                            }),
+                            archbuilder_commands::annotation::ANGLE_DIMENSION,
+                            "dimension",
+                            ButtonSize::Small,
+                        ),
+                        icon_button(
+                            Message {
+                                message_id: "ab-tool-radius-dimension",
+                            },
+                            Some(Message {
+                                message_id: "ab-tool-radius-dimension-hint",
+                            }),
+                            archbuilder_commands::annotation::RADIUS_DIMENSION,
+                            "dimension",
+                            ButtonSize::Small,
+                        ),
+                        icon_button(
+                            Message {
+                                message_id: "ab-tool-diameter-dimension",
+                            },
+                            Some(Message {
+                                message_id: "ab-tool-diameter-dimension-hint",
+                            }),
+                            archbuilder_commands::annotation::DIAMETER_DIMENSION,
+                            "dimension",
+                            ButtonSize::Small,
+                        ),
+                        icon_button(
+                            Message {
+                                message_id: "ab-tool-arc-dimension",
+                            },
+                            Some(Message {
+                                message_id: "ab-tool-arc-dimension-hint",
+                            }),
+                            archbuilder_commands::annotation::ARC_DIMENSION,
+                            "dimension",
+                            ButtonSize::Small,
+                        ),
+                        icon_button(
+                            Message {
                                 message_id: "ab-tool-wall-dimension",
                             },
                             Some(Message {
@@ -959,6 +1673,152 @@ pub fn command_tabs() -> Vec<CommandTab> {
                             archbuilder_commands::annotation::WALL_DIMENSION,
                             "wall-dimension",
                             ButtonSize::Large,
+                        ),
+                    ],
+                ),
+                group(
+                    Message {
+                        message_id: "ab-group-detail",
+                    },
+                    vec![
+                        icon_button(
+                            Message {
+                                message_id: "ab-tool-detail-line",
+                            },
+                            Some(Message {
+                                message_id: "ab-tool-detail-line-hint",
+                            }),
+                            archbuilder_commands::detail::DETAIL_LINE,
+                            "detail-line",
+                            ButtonSize::Small,
+                        ),
+                        icon_button(
+                            Message {
+                                message_id: "ab-tool-detail-region",
+                            },
+                            Some(Message {
+                                message_id: "ab-tool-detail-region-hint",
+                            }),
+                            archbuilder_commands::detail::DETAIL_REGION,
+                            "detail-region",
+                            ButtonSize::Small,
+                        ),
+                        icon_button(
+                            Message {
+                                message_id: "ab-tool-detail-mask",
+                            },
+                            Some(Message {
+                                message_id: "ab-tool-detail-mask-hint",
+                            }),
+                            archbuilder_commands::detail::DETAIL_MASK,
+                            "detail-mask",
+                            ButtonSize::Small,
+                        ),
+                        icon_button(
+                            Message {
+                                message_id: "ab-tool-detail-insulation",
+                            },
+                            Some(Message {
+                                message_id: "ab-tool-detail-insulation-hint",
+                            }),
+                            archbuilder_commands::detail::DETAIL_INSULATION,
+                            "detail-insulation",
+                            ButtonSize::Small,
+                        ),
+                        icon_button(
+                            Message {
+                                message_id: "ab-tool-detail-break",
+                            },
+                            Some(Message {
+                                message_id: "ab-tool-detail-break-hint",
+                            }),
+                            archbuilder_commands::detail::DETAIL_BREAK,
+                            "detail-break",
+                            ButtonSize::Small,
+                        ),
+                        icon_button(
+                            Message {
+                                message_id: "ab-tool-drafting",
+                            },
+                            Some(Message {
+                                message_id: "ab-tool-drafting-hint",
+                            }),
+                            archbuilder_commands::crop::VIEW_CREATE_DRAFTING,
+                            "view-drafting",
+                            ButtonSize::Small,
+                        ),
+                        icon_button(
+                            Message {
+                                message_id: "ab-tool-wall-legend",
+                            },
+                            Some(Message {
+                                message_id: "ab-tool-wall-legend-hint",
+                            }),
+                            archbuilder_commands::detail::LEGENDS[0].0,
+                            "legend",
+                            ButtonSize::Small,
+                        ),
+                        icon_button(
+                            Message {
+                                message_id: "ab-tool-door-legend",
+                            },
+                            Some(Message {
+                                message_id: "ab-tool-door-legend-hint",
+                            }),
+                            archbuilder_commands::detail::LEGENDS[1].0,
+                            "legend",
+                            ButtonSize::Small,
+                        ),
+                        icon_button(
+                            Message {
+                                message_id: "ab-tool-window-legend",
+                            },
+                            Some(Message {
+                                message_id: "ab-tool-window-legend-hint",
+                            }),
+                            archbuilder_commands::detail::LEGENDS[2].0,
+                            "legend",
+                            ButtonSize::Small,
+                        ),
+                    ],
+                ),
+                group(
+                    Message {
+                        message_id: "ab-group-revision",
+                    },
+                    vec![
+                        icon_button(
+                            Message {
+                                message_id: "ab-tool-revision-new",
+                            },
+                            Some(Message {
+                                message_id: "ab-tool-revision-new-hint",
+                            }),
+                            archbuilder_commands::revision::REVISION_CREATE,
+                            "revision-new",
+                            ButtonSize::Small,
+                        ),
+                        icon_button(
+                            Message {
+                                message_id: "ab-tool-revision-cloud",
+                            },
+                            Some(Message {
+                                message_id: "ab-tool-revision-cloud-hint",
+                            }),
+                            archbuilder_commands::revision::REVISION_CLOUD,
+                            "revision-cloud",
+                            ButtonSize::Small,
+                        ),
+                        icon_button(
+                            Message {
+                                message_id: "ab-tool-revision-issue",
+                            },
+                            Some(Message {
+                                message_id: "ab-tool-revision-issue-hint",
+                            }),
+                            archbuilder_commands::revision::REVISION_ISSUE,
+                            "revision-issue",
+                            ButtonSize::Small,
                         ),
                     ],
                 ),
@@ -980,6 +1840,17 @@ pub fn command_tabs() -> Vec<CommandTab> {
                         ),
                         icon_button(
                             Message {
+                                message_id: "ab-tool-replace-text",
+                            },
+                            Some(Message {
+                                message_id: "ab-tool-replace-text-hint",
+                            }),
+                            archbuilder_commands::annotation::REPLACE_TEXT,
+                            "text-note",
+                            ButtonSize::Small,
+                        ),
+                        icon_button(
+                            Message {
                                 message_id: "ab-tool-tag",
                             },
                             Some(Message {
@@ -998,6 +1869,17 @@ pub fn command_tabs() -> Vec<CommandTab> {
                             }),
                             archbuilder_commands::annotation::TAG_ALL,
                             "tag-all",
+                            ButtonSize::Small,
+                        ),
+                        icon_button(
+                            Message {
+                                message_id: "ab-tool-spot-elevation",
+                            },
+                            Some(Message {
+                                message_id: "ab-tool-spot-elevation-hint",
+                            }),
+                            archbuilder_commands::annotation::SPOT,
+                            "spot-elevation",
                             ButtonSize::Small,
                         ),
                     ],
@@ -1102,19 +1984,59 @@ pub fn command_tabs() -> Vec<CommandTab> {
                 ),
                 group(
                     Message {
+                        message_id: "ab-group-materials",
+                    },
+                    vec![
+                        icon_button(
+                            Message {
+                                message_id: "ab-panel-materials",
+                            },
+                            Some(Message {
+                                message_id: "ab-tool-materials-hint",
+                            }),
+                            "materials",
+                            "materials",
+                            ButtonSize::Large,
+                        ),
+                        icon_button(
+                            Message {
+                                message_id: "ab-materials-from-types",
+                            },
+                            None,
+                            archbuilder_commands::material::MATERIAL_CREATE_MISSING,
+                            "parameters",
+                            ButtonSize::Small,
+                        ),
+                    ],
+                ),
+                group(
+                    Message {
                         message_id: "ab-group-families",
                     },
-                    vec![icon_button(
-                        Message {
-                            message_id: "ab-tool-load-family",
-                        },
-                        Some(Message {
-                            message_id: "ab-tool-load-family-hint",
-                        }),
-                        archbuilder_commands::family_project::FAMILY_LOAD,
-                        "load-family",
-                        ButtonSize::Large,
-                    )],
+                    vec![
+                        icon_button(
+                            Message {
+                                message_id: "ab-tool-library",
+                            },
+                            Some(Message {
+                                message_id: "ab-tool-library-hint",
+                            }),
+                            archbuilder_commands::family_project::FAMILY_LOAD_LIBRARY,
+                            "library",
+                            ButtonSize::Large,
+                        ),
+                        icon_button(
+                            Message {
+                                message_id: "ab-tool-load-family",
+                            },
+                            Some(Message {
+                                message_id: "ab-tool-load-family-hint",
+                            }),
+                            archbuilder_commands::family_project::FAMILY_LOAD,
+                            "load-family",
+                            ButtonSize::Large,
+                        ),
+                    ],
                 ),
                 group(
                     Message {
@@ -1374,6 +2296,17 @@ pub fn command_tabs() -> Vec<CommandTab> {
                     vec![
                         icon_button(
                             Message {
+                                message_id: "ab-tool-link",
+                            },
+                            Some(Message {
+                                message_id: "ab-tool-link-hint",
+                            }),
+                            archbuilder_io::link::LINK_ADD,
+                            "link",
+                            ButtonSize::Large,
+                        ),
+                        icon_button(
+                            Message {
                                 message_id: "ab-tool-import-ifc",
                             },
                             None,
@@ -1391,6 +2324,92 @@ pub fn command_tabs() -> Vec<CommandTab> {
                             ButtonSize::Large,
                         ),
                     ],
+                ),
+                group(
+                    Message {
+                        message_id: "ab-group-coordination",
+                    },
+                    vec![
+                        icon_button(
+                            Message {
+                                message_id: "ab-tool-clash",
+                            },
+                            None,
+                            archbuilder_io::issue::ISSUE_FROM_CLASHES,
+                            "clash",
+                            ButtonSize::Large,
+                        ),
+                        icon_button(
+                            Message {
+                                message_id: "ab-tool-check-ids",
+                            },
+                            None,
+                            archbuilder_io::issue::ISSUE_FROM_IDS,
+                            "clash",
+                            ButtonSize::Large,
+                        ),
+                        icon_button(
+                            Message {
+                                message_id: "ab-tool-compare",
+                            },
+                            None,
+                            archbuilder_io::issue::ISSUE_FROM_COMPARE,
+                            "clash",
+                            ButtonSize::Large,
+                        ),
+                        icon_button(
+                            Message {
+                                message_id: "ab-tool-export-cobie",
+                            },
+                            None,
+                            archbuilder_io::cobie::EXPORT_COBIE,
+                            "clash",
+                            ButtonSize::Large,
+                        ),
+                        icon_button(
+                            Message {
+                                message_id: "ab-tool-export-gbxml",
+                            },
+                            None,
+                            archbuilder_io::gbxml::EXPORT_GBXML,
+                            "clash",
+                            ButtonSize::Large,
+                        ),
+                        icon_button(
+                            Message {
+                                message_id: "ab-tool-export-bcf",
+                            },
+                            None,
+                            archbuilder_io::issue::EXPORT_BCF,
+                            "export-ifc",
+                            ButtonSize::Large,
+                        ),
+                        icon_button(
+                            Message {
+                                message_id: "ab-tool-import-bcf",
+                            },
+                            None,
+                            archbuilder_io::issue::IMPORT_BCF,
+                            "import-ifc",
+                            ButtonSize::Large,
+                        ),
+                    ],
+                ),
+                group(
+                    Message {
+                        message_id: "ab-group-publish",
+                    },
+                    vec![icon_button(
+                        Message {
+                            message_id: "ab-tool-publish-pdf",
+                        },
+                        Some(Message {
+                            message_id: "ab-tool-publish-pdf-hint",
+                        }),
+                        archbuilder_io::publish::PUBLISH_PDF,
+                        "publish-pdf",
+                        ButtonSize::Large,
+                    )],
                 ),
                 group(
                     Message {
@@ -1675,7 +2694,7 @@ pub fn command_tabs() -> Vec<CommandTab> {
                     vec![crate::tool_type::toolbar_item()],
                 ),
             ],
-            context: Some(ContextProbe(Arc::new(|_, tab| selected(tab) > 0))),
+            context: Some(ContextProbe(Arc::new(|_, tab| element_selected(tab)))),
         },
     ]
 }
@@ -1760,11 +2779,36 @@ pub fn icons() -> Vec<(String, String)> {
         };
     }
     icons![
+        "base-plate",
+        "end-plate",
+        "fin-plate",
+        "analytical",
+        "rebar-cage",
+        "rebar-area",
+        "clash",
+        "beam-system",
+        "truss",
+        "link",
+        "footing",
+        "footing-strip",
+        "raft",
+        "pile",
+        "pile-cap",
+        "column",
+        "column-grid",
+        "column-top",
+        "beam",
+        "beam-grid",
+        "brace",
         "dimension",
+        "terrain",
+        "pad",
+        "property-line",
         "wall-dimension",
         "text-note",
         "tag",
         "tag-all",
+        "spot-elevation",
         "edit-family",
         "new",
         "open",
@@ -1790,14 +2834,27 @@ pub fn icons() -> Vec<(String, String)> {
         "floor-edge",
         "roof-extrusion",
         "elevator",
+        "duct",
+        "pipe",
+        "tray",
+        "conduit",
+        "system",
         "dormer",
         "roof-edge",
         "stair-sketch",
+        "separation",
+        "mass",
+        "mass-build",
+        "shadows",
+        "color-rooms",
+        "area",
+        "area-plan",
         "set",
         "statistics",
         "variables",
         "parameters",
         "component",
+        "library",
         "load-family",
         "group-create",
         "group-place",
@@ -1837,6 +2894,18 @@ pub fn icons() -> Vec<(String, String)> {
         "view-3d",
         "zoom-extents",
         "view-3d-new",
+        "view-graphics",
+        "legend",
+        "reveal-hidden",
+        "revision-new",
+        "revision-cloud",
+        "revision-issue",
+        "detail-line",
+        "detail-region",
+        "detail-mask",
+        "detail-insulation",
+        "detail-break",
+        "view-drafting",
         "save-camera",
         "section-box",
         "section",
@@ -1852,6 +2921,8 @@ pub fn icons() -> Vec<(String, String)> {
         "types",
         "settings",
         "warnings",
+        "materials",
+        "assist",
         "shortcuts",
         "properties",
         "outliner",
@@ -1862,6 +2933,7 @@ pub fn icons() -> Vec<(String, String)> {
         "purge",
         "transfer-standards",
         "export-mesh",
+        "publish-pdf",
     ]
 }
 
@@ -1874,7 +2946,7 @@ pub fn status_text() -> StatusProbe {
             .unwrap_or_else(PoisonError::into_inner)
             .get(&tab)
             .cloned();
-        let Some((selected, storey)) = seen else {
+        let Some((selected, _, storey)) = seen else {
             return Vec::new();
         };
         let mut out = Vec::new();
