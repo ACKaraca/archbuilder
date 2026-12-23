@@ -18,7 +18,7 @@ use arc_command::{Invocation, Invoker, Permission, Session, Surface};
 use arc_doc::graph::Evaluators;
 use arc_doc::{Document, DocumentConfig, Snapshot};
 use arc_ui::DynamicEvent;
-use archbuilder::direct::{Dim, Direct, Done, Frame, Grab, Input, Measure, parse_length};
+use archbuilder::direct::{Dim, Direct, Done, Frame, Grab, Input, Measure};
 use archbuilder::snap::Kind;
 use archbuilder_model::insert::{Insert, hosted};
 use archbuilder_model::spatial;
@@ -1000,15 +1000,6 @@ fn a_wall_end_that_would_leave_a_door_outside_is_refused_naming_it() {
     assert!((door.distance - 7.0).abs() < 1e-9);
 }
 
-#[test]
-fn lengths_are_read_in_the_project_unit_or_with_their_own() {
-    assert_eq!(parse_length("3,5", LengthUnit::Meter), Some(3.5));
-    assert_eq!(parse_length("350", LengthUnit::Centimeter), Some(3.5));
-    assert_eq!(parse_length("3500 mm", LengthUnit::Meter), Some(3.5));
-    assert_eq!(parse_length("abc", LengthUnit::Meter), None);
-    assert_eq!(parse_length("2 parsec", LengthUnit::Meter), None);
-}
-
 fn floor_area(rig: &Rig) -> f64 {
     let snapshot = rig.document.snapshot();
     let floor = spatial::objects(&snapshot, archbuilder_model::types::FLOOR)
@@ -1112,7 +1103,7 @@ fn a_refused_end_move_tells_the_range_after_the_move() {
 }
 
 #[test]
-fn an_invalid_dimension_entry_keeps_the_input_open_and_is_reported() {
+fn the_value_box_echoes_the_reading_and_keeps_a_text_it_cannot_read() {
     let rig = Rig::new();
     let _w1 = rig.wall([0.0, 0.0], [6.0, 0.0]);
     let w2 = rig.wall([0.0, 4.0], [6.0, 4.0]);
@@ -1126,15 +1117,35 @@ fn an_invalid_dimension_entry_keeps_the_input_open_and_is_reported() {
     // The value stands a quarter of the way along the line from the other wall: (0.25 of 4 m) 1 m.
     assert!(direct.press(&click([3.1, 1.15])));
     assert!(direct.release(&click([3.1, 1.15])).is_none());
-    let (_, field) = direct.input().expect("the input is open");
+    let localizer = archbuilder::localizer(&["en-US".to_owned()]).unwrap();
+    let shown = |direct: &Direct| {
+        let (_, mut field) = direct.input().expect("the input is open");
+        direct.explain(&mut field, &localizer);
+        field
+    };
+    let typed = |direct: &mut Direct, text: &str| {
+        direct.edited(&DynamicEvent::Edited {
+            index: 0,
+            text: text.into(),
+        });
+    };
+    let field = shown(&direct);
     assert!(field.select_all);
-    direct.edited(&DynamicEvent::Edited {
-        index: 0,
-        text: "abc".into(),
-    });
+    assert_eq!((field.unit.as_str(), field.note.as_str()), ("m", ""));
+    assert!(field.text.chars().all(|c| !c.is_alphabetic()), "{field:?}");
+    // Any length unit, arithmetic and a change, echoed before Enter.
+    for text in ["4200 mm", "2 + 2.2", "+0.4 - 20 cm"] {
+        typed(&mut direct, text);
+        let note = shown(&direct).note;
+        assert!(note.starts_with("= "), "{text}: {note}");
+    }
+    typed(&mut direct, "abc");
     assert!(direct.edited(&DynamicEvent::Enter { index: 0 }).is_none());
-    assert!(direct.take_invalid());
-    assert!(direct.input().is_some());
+    let field = shown(&direct);
+    assert!(field.warning && !field.note.is_empty(), "{field:?}");
+    assert_eq!(field.text, "abc");
+    typed(&mut direct, "5");
+    assert!(!shown(&direct).warning);
 }
 
 #[test]

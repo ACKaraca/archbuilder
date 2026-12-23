@@ -57,11 +57,13 @@ pub use dims::{Dim, Measure, dims};
 use std::collections::BTreeMap;
 use std::f64::consts::PI;
 
-use arc_base::ObjectId;
 use arc_base::math::Point3;
+use arc_base::{Dimension, ObjectId, Quantity};
 use arc_doc::Snapshot;
 use arc_ui::egui::CursorIcon;
-use arc_ui::{DynamicEvent, DynamicField, OverlayColor, ProductOverlay, SnapKind};
+use arc_ui::{
+    DynamicEvent, DynamicField, Localize, OverlayColor, ProductOverlay, QuantityField, SnapKind,
+};
 use archbuilder_commands::insert::{INSERT_FLIP_FACING, INSERT_FLIP_HAND, INSERT_REHOST};
 use archbuilder_commands::meet::{FixedHint, Gesture, Plan, Request};
 use archbuilder_commands::modify::{MODIFY_COPY, MODIFY_MOVE, MODIFY_ROTATE};
@@ -76,7 +78,7 @@ use archbuilder_model::transform::Xform;
 use archbuilder_model::types::{
     self, CEILING, DOOR, FLOOR, RAILING, RAMP, ROOF, ROOM, STAIR, WALL, WINDOW,
 };
-use archbuilder_model::units::{LengthUnit, UnitKind, UnitSettings, length_text};
+use archbuilder_model::units::{UnitKind, UnitSettings, length_text};
 use archbuilder_model::wall::Wall;
 use serde_json::json;
 
@@ -458,15 +460,22 @@ struct Drag {
 }
 
 /// The input of a temporary dimension being edited.
-#[derive(Debug, Clone)]
+#[derive(Debug)]
 struct Edit {
-    invalid: bool,
+    /// Why Enter refused the text.
+    error: Option<arc_base::Error>,
     dim: Dim,
     text: String,
     /// The text the input opened with: Enter on it changes nothing.
     shown: String,
-    unit: UnitSettings,
+    field: QuantityField,
     at: V2,
+}
+
+impl Edit {
+    fn current(&self) -> Quantity {
+        Quantity::new(self.dim.value(), self.field.dimension)
+    }
 }
 
 /// The state of direct manipulation of one tab.
@@ -1747,32 +1756,19 @@ fn ids_of(objects: &[ObjectId]) -> Vec<String> {
     objects.iter().map(ToString::to_string).collect()
 }
 
-/// Reads a length typed in a field: a number with an optional unit suffix, in the project's unit
-/// without one; the decimal separator is a point or a comma.
-#[must_use]
-pub fn parse_length(text: &str, unit: LengthUnit) -> Option<f64> {
-    let text = text.trim().replace(',', ".");
-    let end = text
-        .find(|c: char| !(c.is_ascii_digit() || matches!(c, '.' | '-' | '+')))
-        .unwrap_or(text.len());
-    let (number, suffix) = text.split_at(end);
-    let value: f64 = number.parse().ok().filter(|v: &f64| v.is_finite())?;
-    let factor = match suffix.trim().to_ascii_lowercase().as_str() {
-        "" => match unit {
-            LengthUnit::Meter => 1.0,
-            LengthUnit::Millimeter => 0.001,
-            LengthUnit::Centimeter => 0.01,
-            LengthUnit::Foot => 0.3048,
-            LengthUnit::Inch => 0.0254,
-        },
-        "m" => 1.0,
-        "mm" => 0.001,
-        "cm" => 0.01,
-        "ft" | "'" => 0.3048,
-        "in" | "\"" => 0.0254,
-        _ => return None,
+/// The reader of the value box for what `measure` is: the box holds the number only, in the
+/// project's unit; a leading sign changes the value.
+fn value_field(measure: Measure, units: UnitSettings, separator: char) -> QuantityField {
+    let (dimension, kind) = if measure == Measure::Angle {
+        (Dimension::ANGLE, UnitKind::Angle)
+    } else {
+        (Dimension::LENGTH, UnitKind::Length)
     };
-    Some(value * factor)
+    QuantityField {
+        decimal_separator: separator,
+        range: Some((0.0, f64::MAX)),
+        ..QuantityField::new(dimension, units.format(kind))
+    }
 }
 
 impl Direct {
@@ -2489,14 +2485,15 @@ impl Direct {
                         .nth(k)
                         .filter(|d| d.measure != Measure::Width)
                     {
-                        let text = dim.text(i.unit, i.separator);
+                        let field = value_field(dim.measure, i.unit, i.separator);
+                        let text = field.number(Quantity::new(dim.value(), field.dimension));
                         self.edit = Some(Edit {
-                            invalid: false,
+                            error: None,
                             at: i.at.unwrap_or(dim.moving),
                             dim,
                             shown: text.clone(),
                             text,
-                            unit: i.unit,
+                            field,
                         });
                     }
                     None
@@ -2666,6 +2663,7 @@ impl Direct {
         match event {
             DynamicEvent::Edited { text, .. } => {
                 edit.text.clone_from(text);
+                edit.error = None;
                 None
             }
             DynamicEvent::Enter { .. } => {
@@ -2673,15 +2671,13 @@ impl Direct {
                     self.edit = None;
                     return None;
                 }
-                let value = if edit.dim.measure == Measure::Angle {
-                    edit.unit.parse(UnitKind::Angle, &edit.text, '.')
-                } else {
-                    parse_length(&edit.text, edit.unit.length)
-                };
-                let Some(value) = value.filter(|v| *v >= 0.0) else {
-                    // The input stays open; the controller says the value is not a length.
-                    edit.invalid = true;
-                    return None;
+                let value = match edit.field.read(&edit.text, Some(edit.current())) {
+                    Ok(q) => q.value(),
+                    // The box stays open and says why.
+                    Err(error) => {
+                        edit.error = Some(error);
+                        return None;
+                    }
                 };
                 let edit = self.edit.take()?;
                 edit.dim.command(value).map(|command| Done {
@@ -2696,11 +2692,18 @@ impl Direct {
         }
     }
 
-    /// Whether the last entry of the dimension input was not a length; taken once.
-    pub fn take_invalid(&mut self) -> bool {
-        self.edit
-            .as_mut()
-            .is_some_and(|e| std::mem::take(&mut e.invalid))
+    /// The line under the value box: what the text reads as, or why Enter refused it.
+    pub fn explain(&self, field: &mut DynamicField, localize: &dyn Localize) {
+        let Some(e) = self.edit.as_ref().filter(|e| e.text != e.shown) else {
+            return;
+        };
+        if let Some(error) = &e.error {
+            field.note = e.field.error_message(error, "", localize);
+            field.warning = true;
+        } else if let Some(echo) = e.field.echo(&e.text, Some(e.current()), localize) {
+            field.note = echo.text;
+            field.warning = echo.warning;
+        }
     }
 
     /// The input panel of a dimension being edited: its position and its field.
@@ -2716,6 +2719,7 @@ impl Direct {
                         EDIT_LABEL.message_id.to_owned()
                     },
                     text: e.text.clone(),
+                    unit: e.field.unit_symbol().to_owned(),
                     locked: true,
                     focused: true,
                     select_all: true,

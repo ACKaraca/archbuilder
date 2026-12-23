@@ -413,11 +413,6 @@ const CUBE_CLEARANCE: f64 = 150.0;
 /// How far a label near the view cube moves to the left of the cursor, in pixels.
 const CUBE_LABEL_SHIFT: f64 = 140.0;
 
-/// What the dimension input says of an entry that is not a length.
-const DIM_INVALID: Message = Message {
-    message_id: "ab-dim-edit-invalid",
-};
-
 /// How far from an object a point of a plan view still picks it, in pixels.
 const PICK_PIXELS: f64 = 5.0;
 /// How long after a typed shortcut an empty Enter still counts as confirming it.
@@ -2122,12 +2117,6 @@ impl Interaction for WallInteraction {
         if let Some(done) = self.direct.edited(event) {
             self.run_direct(cx, done);
         }
-        if self.direct.take_invalid()
-            && let Some(l) = self.localizer(cx.language())
-        {
-            let text = l.format(DIM_INVALID.message_id, &[]).text;
-            self.push_notice(text);
-        }
         self.refresh_direct(cx);
     }
 
@@ -2611,9 +2600,14 @@ impl Interaction for WallInteraction {
             dynamic: self
                 .direct
                 .input()
-                .map(|(_, field)| arc_app::shell::DynamicOutput {
-                    prompt: crate::direct::EDIT_PROMPT.message_id.to_owned(),
-                    fields: vec![field],
+                .map(|(_, mut field)| {
+                    if let Some((_, localizer)) = &self.messages {
+                        self.direct.explain(&mut field, localizer);
+                    }
+                    arc_app::shell::DynamicOutput {
+                        prompt: crate::direct::EDIT_PROMPT.message_id.to_owned(),
+                        fields: vec![field],
+                    }
                 })
                 .or_else(|| {
                     self.habits

@@ -413,9 +413,10 @@ pinned element refuses move and delete through commands; its mark shows in plan.
 
 Select a wall. **Expect:** its length, the clear distance to the nearest parallel wall on each
 side and the handles appear; a pin mark stands at the end that stays and an arrow at the end that
-moves. Click the arrow: the marks swap. Click a value: the prompt `Set dimension`; type `4.5` (a
-unit is accepted); a typo gives `That is not a value the box can read. Type a number, with a unit if
-you like.`; `Enter` on an untouched value moves nothing and adds no undo step. Select a door, a
+moves. Click the arrow: the marks swap. Click a value: the box
+holds the number with the unit beside it; type `4200 mm` or `+0.4`: a line under it reads the result
+and the old value before `Enter`; a typo stays in the box with the reason after `Enter`; `Enter` on
+an untouched value moves nothing and adds no undo step. Select a door, a
 window, a column, a beam, a floor edge and a curved wall in turn, in a plan and in 3D: each shows its
 own distances (a curved wall its radius, angle and arc length). Click the dot at an end of a distance:
 it steps near face, center line, far face; drag the dot at the fixed end onto another face or corner.
