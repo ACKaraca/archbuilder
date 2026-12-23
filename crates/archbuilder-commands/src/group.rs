@@ -394,9 +394,50 @@ fn regenerate(
         );
         created.insert(child);
     }
+    generate_bonds(ctx, &snap, instance, def.id, &children, &created)?;
     ctx.txn()?
         .modify(instance, FieldPath::new("checks"), Some(Value::Map(checks)))?;
     Ok(created.len())
+}
+
+/// The joins and cuts between members hold between the elements they generate: each record of
+/// the definition `def` generates one for `instance`, under an identifier of its own, between
+/// the elements of `children` that were `created`.
+fn generate_bonds(
+    ctx: &mut Context<'_>,
+    snap: &Snapshot,
+    instance: ObjectId,
+    def: ObjectId,
+    children: &BTreeMap<ObjectId, ObjectId>,
+    created: &BTreeSet<ObjectId>,
+) -> Result<()> {
+    use archbuilder_model::bodies::{Cut, Join};
+    let child = |id: ObjectId| children.get(&id).copied().filter(|c| created.contains(c));
+    let owned = |key: &str| {
+        spatial::objects_raw(snap, key)
+            .into_iter()
+            .filter(|o| o.header.owner == Some(def))
+    };
+    let mut records = Vec::new();
+    for join in owned(types::BODY_JOIN).filter_map(|o| Join::of(&o)) {
+        if let (Some(a), Some(b)) = (child(join.first), child(join.second)) {
+            let values = Join::values(a, b, join.state, join.through);
+            records.push((types::BODY_JOIN, join.id, values));
+        }
+    }
+    for cut in owned(types::BODY_CUT).filter_map(|o| Cut::of(&o)) {
+        if let (Some(a), Some(b)) = (child(cut.target), child(cut.cutter)) {
+            records.push((types::BODY_CUT, cut.id, Cut::values(a, b)));
+        }
+    }
+    for (key, record, values) in records {
+        let id = group::member_id(instance, record);
+        // The record of the generation before went with its bodies.
+        if ctx.txn()?.get(id).is_err() {
+            ctx.txn()?.create(key, id, Header::default(), values)?;
+        }
+    }
+    Ok(())
 }
 
 /// The fingerprints of the objects `ids` before a project-wide rewrite, for [`accept_derived`]:
@@ -895,6 +936,22 @@ fn copy_members(
         let storey = spatial::get(snapshot, id).and_then(|o| o.header.owner);
         levels_map.insert(new.as_u128().to_string(), level_value(level_of(storey)));
         count += 1;
+    }
+    // The joins and cuts between the elements hold between their members: the definition owns
+    // a record of each, which is no element of the building.
+    {
+        use archbuilder_model::bodies::{self, Cut, Join};
+        for join in bodies::joins(snapshot) {
+            if let (Some(a), Some(b)) = (made.get(&join.first), made.get(&join.second)) {
+                let values = Join::values(*a, *b, join.state, join.through);
+                create(ctx, types::BODY_JOIN, Some(group_id), values)?;
+            }
+        }
+        for cut in bodies::cuts(snapshot) {
+            if let (Some(a), Some(b)) = (made.get(&cut.target), made.get(&cut.cutter)) {
+                create(ctx, types::BODY_CUT, Some(group_id), Cut::values(*a, *b))?;
+            }
+        }
     }
     Ok((count, levels_map))
 }

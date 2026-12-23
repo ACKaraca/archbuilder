@@ -96,6 +96,25 @@ fn identifier_problem(candidate: &Snapshot, object: &Object) -> Option<Error> {
         .then(|| Error::new(codes::PARAM_IDENTIFIER_TAKEN).with_arg("identifier", own))
 }
 
+/// The kinds that are not told apart by a name: the project; rooms (by number); grids;
+/// components and family instances (an optional mark); foreign elements; and the kinds whose
+/// first field is no name (an annotation's kind, a viewport's or sheet item's sheet, a
+/// publication, the first body of a join or a cut).
+const UNNAMED: [&str; 12] = [
+    PROJECT,
+    ROOM,
+    types::GRID,
+    types::COMPONENT,
+    types::FAMILY_INSERT,
+    types::FOREIGN_ELEMENT,
+    types::ANNOTATION,
+    types::SHEET_VIEWPORT,
+    types::SHEET_ITEM,
+    types::PUBLICATION,
+    types::BODY_JOIN,
+    types::BODY_CUT,
+];
+
 fn name_taken(object: &Object) -> Error {
     Error::new(codes::NAME_TAKEN).with_arg(
         "name",
@@ -190,17 +209,7 @@ fn check_object(candidate: &Snapshot, key: &str, object: &Arc<Object>, out: &mut
                 || o.values.get(types::family_type::FAMILY)
                     == object.values.get(types::family_type::FAMILY))
     };
-    if key != PROJECT
-        && key != ROOM
-        && key != types::GRID
-        && key != types::COMPONENT
-        && key != types::FAMILY_INSERT
-        && key != types::FOREIGN_ELEMENT
-        // An annotation has no name: its first field is its kind.
-        && key != types::ANNOTATION
-        && key != types::SHEET_VIEWPORT
-        && key != types::SHEET_ITEM
-        && key != types::PUBLICATION
+    if !UNNAMED.contains(&key)
         && objects(candidate, key)
             .iter()
             .any(|o| o.id != object.id && scope(o) && named(o, &own))

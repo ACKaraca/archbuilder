@@ -1073,13 +1073,23 @@ pub(crate) fn copy_set(
         xf,
         target,
     )?);
-    created.extend(crate::structural::copy_elements(
-        ctx,
-        &snapshot,
-        &set.structural,
-        xf,
-        target,
-    )?);
+    let members = crate::structural::copy_elements(ctx, &snapshot, &set.structural, xf, target)?;
+    // The copies of the columns and beams, by original, when each one was copied.
+    let originals: Vec<ObjectId> = set
+        .structural
+        .iter()
+        .copied()
+        .filter(|id| {
+            spatial::type_of(&snapshot, *id)
+                .is_some_and(|k| !crate::structural::HOSTED.contains(&k.as_str()))
+        })
+        .collect();
+    let copied_members: BTreeMap<ObjectId, ObjectId> = if originals.len() == members.len() {
+        originals.into_iter().zip(members.iter().copied()).collect()
+    } else {
+        BTreeMap::new()
+    };
+    created.extend(members);
     created.extend(crate::run::copy_runs(
         ctx, &snapshot, &set.runs, xf, target,
     )?);
@@ -1119,6 +1129,25 @@ pub(crate) fn copy_set(
     created.extend(crate::roof_extrusion::copy_roofs(
         ctx, extruded, xf, target,
     )?);
+    // A join or a cut whose two bodies were both copied is copied with them.
+    let copy_of = |id: ObjectId| {
+        map.get(&id)
+            .or_else(|| hosts.get(&id))
+            .or_else(|| copied_members.get(&id))
+            .copied()
+    };
+    for join in archbuilder_model::bodies::joins(&snapshot) {
+        if let (Some(a), Some(b)) = (copy_of(join.first), copy_of(join.second)) {
+            let values = archbuilder_model::bodies::Join::values(a, b, join.state, join.through);
+            create(ctx, types::BODY_JOIN, None, values)?;
+        }
+    }
+    for cut in archbuilder_model::bodies::cuts(&snapshot) {
+        if let (Some(a), Some(b)) = (copy_of(cut.target), copy_of(cut.cutter)) {
+            let values = archbuilder_model::bodies::Cut::values(a, b);
+            create(ctx, types::BODY_CUT, None, values)?;
+        }
+    }
     let meets = ensure_valid_lenient(ctx)?;
     ctx.set_selection_after(created.clone());
     Ok(Modified {

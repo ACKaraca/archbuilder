@@ -248,6 +248,11 @@ pub const FLOOR_EDGE: &str = "archbuilder.floor_edge";
 pub const ELEVATOR: &str = "archbuilder.elevator";
 /// A room separation line on a storey: it bounds rooms and areas without a body.
 pub const SEPARATION: &str = "archbuilder.separation";
+/// The type key of a join of two bodies: they read and count as one, or were left apart on
+/// purpose (see [`crate::bodies`]).
+pub const BODY_JOIN: &str = "archbuilder.body_join";
+/// The type key of a cut: one body removes its space from another (see [`crate::bodies`]).
+pub const BODY_CUT: &str = "archbuilder.body_cut";
 /// The type key of a linked file, owned by the site.
 pub const LINK: &str = "archbuilder.link";
 /// The type key of a terrain, owned by the site.
@@ -455,7 +460,7 @@ pub fn is_storey_element(key: &str) -> bool {
 }
 
 /// Every type key of the model, from the root down.
-pub const KEYS: [&str; 86] = [
+pub const KEYS: [&str; 88] = [
     MASS,
     CONNECTION,
     LOAD_CASE,
@@ -542,6 +547,8 @@ pub const KEYS: [&str; 86] = [
     MODEL_VIEW,
     GROUP,
     GROUP_INSTANCE,
+    BODY_JOIN,
+    BODY_CUT,
 ];
 
 /// The range of an insert's distance along its wall, in meters.
@@ -2019,6 +2026,26 @@ pub mod mass {
     pub const PINNED: usize = 4;
 }
 
+/// Field positions of `archbuilder.body_join`.
+pub mod body_join {
+    /// The first body.
+    pub const FIRST: usize = 0;
+    /// The second body.
+    pub const SECOND: usize = 1;
+    /// Joined, or left apart on purpose.
+    pub const STATE: usize = 2;
+    /// Which body runs through: by the table, the first or the second.
+    pub const THROUGH: usize = 3;
+}
+
+/// Field positions of `archbuilder.body_cut`.
+pub mod body_cut {
+    /// The body that loses space.
+    pub const TARGET: usize = 0;
+    /// The body whose space is removed from the target.
+    pub const CUTTER: usize = 1;
+}
+
 /// Field positions of `archbuilder.separation`.
 pub mod separation {
     /// The name.
@@ -2639,6 +2666,8 @@ pub fn register(registry: &mut TypeRegistry) -> Result<()> {
         (ELEVATOR, elevator_fields()),
         (MASS, mass_fields()),
         (SEPARATION, separation_fields()),
+        (BODY_JOIN, body_join_fields()),
+        (BODY_CUT, body_cut_fields()),
         (TERRAIN, terrain_fields()),
         (PAD, pad_fields()),
         (LINK, link_fields()),
@@ -3802,6 +3831,30 @@ fn mass_fields() -> Vec<FieldDecl> {
         length_field("offset", Some(real(COORDINATE_RANGE))),
         pinned_field(0),
     ]
+}
+
+/// A reference to a body of a join or a cut. The record goes with either of its bodies.
+fn body_ref(name: &str) -> FieldDecl {
+    let mut body = reference_to(WALL);
+    body.targets = [WALL, COLUMN, BEAM, FLOOR, ROOF]
+        .iter()
+        .filter_map(|k| TypeKey::new(*k).ok())
+        .collect();
+    body.rule.on_delete = OnDelete::Cascade;
+    FieldDecl::new(name, ValueType::Reference(body))
+}
+
+fn body_join_fields() -> Vec<FieldDecl> {
+    vec![
+        body_ref("first"),
+        body_ref("second"),
+        coded_field("state", [("joined", 0), ("leave", 1)], 0),
+        coded_field("through", [("auto", 0), ("first", 1), ("second", 2)], 0),
+    ]
+}
+
+fn body_cut_fields() -> Vec<FieldDecl> {
+    vec![body_ref("target"), body_ref("cutter")]
 }
 
 fn separation_fields() -> Vec<FieldDecl> {
@@ -5011,7 +5064,7 @@ mod tests {
             ("insert_type", insert::INSERT_TYPE),
             ("pinned", insert::PINNED),
         ];
-        let expect: [(&str, &[(&str, usize)]); 25] = [
+        let expect: [(&str, &[(&str, usize)]); 27] = [
             (
                 MASS,
                 &[
@@ -5115,6 +5168,19 @@ mod tests {
                     ("points", property_line::POINTS),
                     ("pinned", property_line::PINNED),
                 ],
+            ),
+            (
+                BODY_JOIN,
+                &[
+                    ("first", body_join::FIRST),
+                    ("second", body_join::SECOND),
+                    ("state", body_join::STATE),
+                    ("through", body_join::THROUGH),
+                ],
+            ),
+            (
+                BODY_CUT,
+                &[("target", body_cut::TARGET), ("cutter", body_cut::CUTTER)],
             ),
             (
                 SEPARATION,

@@ -57,6 +57,7 @@ macro_rules! coded {
 pub mod analytical;
 pub mod annotation;
 pub mod area;
+pub mod bodies;
 pub mod ceiling;
 pub mod circuit;
 pub mod cleanup;

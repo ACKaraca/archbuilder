@@ -33,6 +33,7 @@
 pub mod analytical;
 pub mod annotation;
 pub mod audit;
+pub mod bodies;
 pub mod ceiling;
 pub mod circuit;
 pub mod circulation;
@@ -196,6 +197,7 @@ pub fn registry() -> Result<Registry> {
     let mut registry = Registry::new();
     structure::register(&mut registry)?;
     structural::register(&mut registry)?;
+    bodies::register(&mut registry)?;
     foundation::register(&mut registry)?;
     framing::register(&mut registry)?;
     rebar::register(&mut registry)?;

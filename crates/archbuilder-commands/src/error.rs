@@ -71,6 +71,36 @@ pub mod codes {
         category: Category::Conflict,
         message_id: "ab-cmd-would-cut",
     };
+    /// A join or a cut does not name two different walls, columns, beams, floors or roofs.
+    pub const BODY_PAIR: ErrorCode = ErrorCode {
+        code: "ab.cmd.body_pair",
+        category: Category::InvalidInput,
+        message_id: "ab-cmd-body-pair",
+    };
+    /// Two bodies that do not touch are joined.
+    pub const BODIES_APART: ErrorCode = ErrorCode {
+        code: "ab.cmd.bodies_apart",
+        category: Category::Conflict,
+        message_id: "ab-cmd-bodies-apart",
+    };
+    /// A join or a cut would take space from a body that cannot give any.
+    pub const BODY_FIXED: ErrorCode = ErrorCode {
+        code: "ab.cmd.body_fixed",
+        category: Category::Conflict,
+        message_id: "ab-cmd-body-fixed",
+    };
+    /// A join, a swap or a cut would close a ring of bodies that take space from each other.
+    pub const BODY_RING: ErrorCode = ErrorCode {
+        code: "ab.cmd.body_ring",
+        category: Category::Conflict,
+        message_id: "ab-cmd-body-ring",
+    };
+    /// A command works on a join or a cut that the pair does not have.
+    pub const NOT_JOINED: ErrorCode = ErrorCode {
+        code: "ab.cmd.not_joined",
+        category: Category::Conflict,
+        message_id: "ab-cmd-not-joined",
+    };
     /// An export names a project file as its target.
     pub const EXPORT_OVER_PROJECT: ErrorCode = ErrorCode {
         code: "ab.cmd.export_over_project",
