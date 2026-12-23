@@ -326,31 +326,9 @@ fn repeatable(command: &str) -> bool {
 pub(super) const OPENS_PROPERTIES: [&str; 3] =
     [PROJECT_SET_INFO, PROJECT_SET_UNITS, COORDINATES_SET];
 
-/// The name of the wall of the level at `elevation` whose baseline or face the point `at` is on.
+/// The name of the wall the point `at` is on (see [`crate::snap::wall_named`]).
 fn wall_at(cx: &InteractionContext<'_>, at: [f64; 2], elevation: Option<f64>) -> Option<String> {
-    let snapshot = cx.document().ok()?.snapshot();
-    spatial::objects(&snapshot, archbuilder_model::types::WALL)
-        .iter()
-        // Walls stacked on other levels share their plan place, not their name.
-        .filter(|o| {
-            let level = o
-                .header
-                .owner
-                .and_then(|s| spatial::get(&snapshot, s))
-                .map(|s| spatial::storey_elevation(&snapshot, &s));
-            elevation
-                .zip(level)
-                .is_none_or(|(a, b)| (a - b).abs() < 1.0e-6)
-        })
-        .find_map(|o| {
-            let wall = archbuilder_model::wall::Wall::from_values(&o.values)?;
-            let on = wall.point_at(wall.distance_of(at));
-            let off = (on[0] - at[0]).hypot(on[1] - at[1]);
-            (off <= wall.thickness).then(|| {
-                archbuilder_model::types::text(&o.values, archbuilder_model::types::wall::NAME)
-                    .map(str::to_owned)
-            })?
-        })
+    crate::snap::wall_named(&cx.document().ok()?.snapshot(), at, elevation)
 }
 
 impl WallInteraction {
@@ -661,6 +639,8 @@ impl WallInteraction {
             rested: self.rested.points(),
             held: self.held_snap,
             skip: self.snap_skip,
+            // Tool scenes are built without what is not shown.
+            unseen: &[],
         }
     }
 

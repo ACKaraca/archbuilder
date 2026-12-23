@@ -1122,24 +1122,17 @@ pub fn grabbed(i: &Input<'_>) -> Option<ObjectId> {
     }
 }
 
-/// The baselines of the walls of the storey `owner` is on, without `exclude`.
-fn level_scene(snapshot: &Snapshot, objects: &[ObjectId], exclude: &[ObjectId]) -> snap::Scene {
-    let storey = storey_for(snapshot, objects).map(|(storey, _)| storey);
-    let walls = storey
-        .map(|storey| spatial::walls(snapshot, storey))
+/// The scene of the storey `objects` are on, without `exclude`, what is moved and what the view
+/// does not show.
+fn level_scene(i: &Input<'_>, objects: &[ObjectId], exclude: &[ObjectId], at: V2) -> snap::Scene {
+    let snapshot = i.snapshot;
+    // What is moved does not attract itself.
+    let mut unseen: Vec<ObjectId> = [objects, exclude, i.session.unseen].concat();
+    unseen.sort_unstable();
+    let mut scene = storey_for(snapshot, objects)
+        .map(|(storey, _)| snap::Scene::of_storey(snapshot, storey, &unseen, at, Some(i.frame.ppu)))
         .unwrap_or_default();
-    let mut scene = snap::Scene::of(
-        walls
-            .iter()
-            .take(MAX_WALLS)
-            .filter(|o| !exclude.contains(&o.id))
-            .filter_map(|o| Wall::from_values(&o.values)),
-    );
     scene.ends.push([0.0, 0.0]);
-    if let Some(storey) = storey {
-        // What is moved does not attract itself.
-        scene.add_columns(snapshot, storey, objects);
-    }
     scene
 }
 
@@ -1873,22 +1866,20 @@ impl Direct {
                         .copied()
                         .filter(|id| kind_of(snapshot, *id).as_deref() == Some(WALL))
                         .collect();
-                    let scene = level_scene(snapshot, objects, &walls);
                     let (grab, base) = drag.grab.unwrap_or((Grab::Center, drag.start_at));
                     // What snaps is the grabbed part, not the pointer.
                     let pointer = [
                         base[0] + at[0] - drag.start_at[0],
                         base[1] + at[1] - drag.start_at[1],
                     ];
+                    let scene = level_scene(i, objects, &walls, pointer);
                     let hit = land(i, &scene, pointer, Some(base), None, grab == Grab::End);
                     let mut to = hit.as_ref().map_or(pointer, |h| h.point);
-                    // A grabbed face or center line point is arbitrary along the wall: it moves
-                    // by grid steps, not onto the grid.
-                    if matches!(grab, Grab::Face | Grab::Line)
-                        && hit.as_ref().is_some_and(|h| {
-                            h.kind == snap::Kind::Grid || h.degrees.is_some_and(|d| d % 90 == 0)
-                        })
-                    {
+                    // With nothing but the grid to meet, what is grabbed moves by grid steps: it
+                    // need not lie on the grid itself.
+                    if hit.as_ref().is_some_and(|h| {
+                        h.kind == snap::Kind::Grid || h.degrees.is_some_and(|d| d % 90 == 0)
+                    }) {
                         let grid = i.session.grid.max(1.0e-4);
                         to = [0, 1].map(|k| base[k] + ((to[k] - base[k]) / grid).round() * grid);
                     }
@@ -1931,7 +1922,7 @@ impl Direct {
                 let Some(w) = wall_of(snapshot, *wall) else {
                     return;
                 };
-                let scene = level_scene(snapshot, &[*wall], &[*wall]);
+                let scene = level_scene(i, &[*wall], &[*wall], at);
                 let fixed = if *end == 0 { w.wall.end } else { w.wall.start };
                 // Shift keeps the direction the preview has.
                 let keep = (i.shift && drag.out.valid).then_some(drag.out.to);
@@ -2037,7 +2028,7 @@ impl Direct {
                 let Some(f) = roof_footprint(snapshot, *roof) else {
                     return;
                 };
-                let mut scene = level_scene(snapshot, &[*roof], &[]);
+                let mut scene = level_scene(i, &[*roof], &[], at);
                 scene.ends.extend(f.iter().copied());
                 let hit = land(i, &scene, at, None, None, false);
                 let to = hit.as_ref().map_or(at, |h| h.point);
@@ -2089,7 +2080,7 @@ impl Direct {
                 let Some(r) = ramp_of(snapshot, *ramp) else {
                     return;
                 };
-                let scene = level_scene(snapshot, &[*ramp], &[]);
+                let scene = level_scene(i, &[*ramp], &[], at);
                 let hit = land(i, &scene, at, None, None, false);
                 let to = hit.as_ref().map_or(at, |h| h.point);
                 out.to = to;
@@ -2135,7 +2126,7 @@ impl Direct {
                     .iter()
                     .map(|v| [v.point[0], v.point[1]])
                     .collect();
-                let scene = level_scene(snapshot, &[*railing], &[]);
+                let scene = level_scene(i, &[*railing], &[], at);
                 let hit = land(i, &scene, at, None, None, false);
                 let to = hit.as_ref().map_or(at, |h| h.point);
                 out.to = to;
