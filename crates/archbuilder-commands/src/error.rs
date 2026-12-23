@@ -71,6 +71,12 @@ pub mod codes {
         category: Category::Conflict,
         message_id: "ab-cmd-would-cut",
     };
+    /// No two wall ends meet at the point a corner command names.
+    pub const NO_CORNER_AT: ErrorCode = ErrorCode {
+        code: "ab.cmd.no_corner_at",
+        category: Category::NotFound,
+        message_id: "ab-cmd-no-corner-at",
+    };
     /// A join or a cut does not name two different walls, columns, beams, floors or roofs.
     pub const BODY_PAIR: ErrorCode = ErrorCode {
         code: "ab.cmd.body_pair",

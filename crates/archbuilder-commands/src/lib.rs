@@ -41,6 +41,7 @@ pub mod clip;
 pub mod color_scheme;
 pub mod connection;
 pub mod coordinates;
+pub mod corner;
 pub mod crop;
 pub mod curtain;
 pub mod datum;
@@ -198,6 +199,7 @@ pub fn registry() -> Result<Registry> {
     structure::register(&mut registry)?;
     structural::register(&mut registry)?;
     bodies::register(&mut registry)?;
+    corner::register(&mut registry)?;
     foundation::register(&mut registry)?;
     framing::register(&mut registry)?;
     rebar::register(&mut registry)?;

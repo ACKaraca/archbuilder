@@ -47,6 +47,7 @@ pub mod circ_types;
 pub mod clipboard;
 pub mod color_legend;
 pub mod component_picker;
+pub mod corner_tool;
 pub mod datum_tool;
 pub mod datum_view;
 pub mod direct;

@@ -64,6 +64,7 @@ pub mod cleanup;
 pub mod color_scheme;
 pub mod connection;
 pub mod coordinates;
+pub mod corner;
 pub mod crop;
 pub mod curtain;
 pub mod datum;

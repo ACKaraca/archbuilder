@@ -115,6 +115,20 @@ any of them is created, changed or deleted. The cleaned layers, the plan lines a
 the objects they are made from (the walls of the storey, their types and openings, the slab, the stairs, the levels)
 are unchanged, so an edit that touches none of them recomputes nothing.
 
+**Corner arrangements.** The ways the walls whose ends meet at one point can join there are listed
+by `archbuilder_model::corner::arrangements` ([editing behavior](../product/editing-behavior.md),
+section 7.1): the join of all (two walls mitered, more in a star or stopped at the walls that run
+on), each wall stopped at the other (`butt`, and `square` where that is another shape), no join,
+and for three walls or more the join without each one of them. Two entries that give the same
+footprints are listed once, so the list is finite and has no repeats, and each entry carries the
+footprints `join::footprints` makes of it, which is the preview. `archbuilder.wall.corner`
+applies an entry by its position or stepped from the present one, by writing the join styles of
+the ends at that corner only (one undo step); `archbuilder.wall.corner_list` lists them. The
+corner tool (`apps/archbuilder/src/corner_tool.rs`) picks a corner, steps with previous and next,
+ghosts the entry in turn, and applies or cancels. Not built: the order in which three or more
+walls butt, the default by build-up and priority at an L, and the fall back of a long miter to a
+butt (a corner that would reach too far stays square, as before).
+
 **Layers at joins.** The footprint above is divided into the layers of the wall's type, and where
 walls meet, each layer is cleaned by its function. The functions have a priority, from the highest:
 structure, substrate, thermal, finish. At a corner (two walls, or a star) the layers of two
