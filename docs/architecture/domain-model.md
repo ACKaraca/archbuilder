@@ -15,6 +15,17 @@ recomputes when something changes. It is the schema contract for `archbuilder-mo
   quantities; display units apply only at the interface.
 - References between records are by identifier. A reference to a missing record is invalid except
   where a state field explicitly allows it (orphaned annotations, unresolved links).
+- A record holds its fields by place, and its schema version tells which fields it has: a field
+  is read as present when the version of the record is at least the version the field came
+  with. So the order and the versions of the fields a type has are never changed. The fields
+  every element has (the reference to a work plane, the parameter values, the two phases and
+  the design option) are appended by rule behind the fields of the type, each with the version
+  after the latest. A new field of an existing element type therefore never goes into the
+  list of the type's own fields, where it would move those fields and raise their versions and
+  every saved record of the type would be read wrongly: it goes into `types::late_fields`,
+  which appends it behind everything the type had with the next version. A test pins the
+  places and versions for each type that has such fields
+  (`the_place_of_a_room_label_stands_behind_every_field_a_room_had`).
 
 ## Object catalog
 
