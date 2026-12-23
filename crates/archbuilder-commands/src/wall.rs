@@ -903,8 +903,8 @@ pub(crate) fn create_wall(ctx: &mut Context<'_>, p: CreateWall) -> Result<WallCr
 }
 
 /// A message of the catalog, named by identifier.
-struct Msg {
-    message_id: &'static str,
+pub(crate) struct Msg {
+    pub(crate) message_id: &'static str,
 }
 
 const PROMPT_START: Msg = Msg {
@@ -913,25 +913,25 @@ const PROMPT_START: Msg = Msg {
 const PROMPT_END: Msg = Msg {
     message_id: "ab-prompt-wall-end",
 };
-const PROMPT_THICKNESS: Msg = Msg {
+pub(crate) const PROMPT_THICKNESS: Msg = Msg {
     message_id: "ab-prompt-wall-thickness",
 };
-const PROMPT_HEIGHT: Msg = Msg {
+pub(crate) const PROMPT_HEIGHT: Msg = Msg {
     message_id: "ab-prompt-wall-height",
 };
 const PROMPT_LOCATION: Msg = Msg {
     message_id: "ab-prompt-wall-location",
 };
-const KEY_THICKNESS: Msg = Msg {
+pub(crate) const KEY_THICKNESS: Msg = Msg {
     message_id: "ab-keyword-wall-thickness",
 };
-const KEY_HEIGHT: Msg = Msg {
+pub(crate) const KEY_HEIGHT: Msg = Msg {
     message_id: "ab-keyword-wall-height",
 };
-const KEY_LOCATION: Msg = Msg {
+pub(crate) const KEY_LOCATION: Msg = Msg {
     message_id: "ab-keyword-wall-location",
 };
-const KEY_FLIP: Msg = Msg {
+pub(crate) const KEY_FLIP: Msg = Msg {
     message_id: "ab-keyword-wall-flip",
 };
 const KEY_ARC: Msg = Msg {
@@ -967,7 +967,7 @@ const KEY_INTERIOR: Msg = Msg {
 pub struct WallPrompts;
 
 /// The point of a JSON `[x, y]`.
-fn point_of(value: Option<&Json>) -> Option<[f64; 2]> {
+pub(crate) fn point_of(value: Option<&Json>) -> Option<[f64; 2]> {
     let items = value?.as_array()?;
     match items.as_slice() {
         [x, y] => Some([x.as_f64()?, y.as_f64()?]),
@@ -976,23 +976,23 @@ fn point_of(value: Option<&Json>) -> Option<[f64; 2]> {
 }
 
 /// What the prompts show: the storey and the options in effect.
-struct Shown {
+pub(crate) struct Shown {
     storey: String,
     thickness: String,
     height: String,
     location: &'static str,
     /// The thickness and the height in meters, the defaults of their prompts.
-    meters: (f64, f64),
+    pub(crate) meters: (f64, f64),
     /// Whether the interface language is Turkish: its keywords have their own shortcut letters.
-    turkish: bool,
+    pub(crate) turkish: bool,
     /// Whether the wall being placed is flipped.
-    flip: bool,
+    pub(crate) flip: bool,
     /// Whether the wall being placed is an arc: a third point on it is asked for.
     arc: bool,
 }
 
 impl Shown {
-    fn of(state: &PromptState<'_>, over: &Map<String, Json>) -> Self {
+    pub(crate) fn of(state: &PromptState<'_>, over: &Map<String, Json>) -> Self {
         let snapshot = state.snapshot;
         let storey = state
             .preset
@@ -1053,7 +1053,7 @@ impl Shown {
         }
     }
 
-    fn arg(&self, prompt: Prompt) -> Prompt {
+    pub(crate) fn arg(&self, prompt: Prompt) -> Prompt {
         prompt
             .with_arg("storey", self.storey.as_str())
             .with_arg("thickness", self.thickness.as_str())
@@ -1066,7 +1066,7 @@ impl Shown {
     }
 }
 
-fn distance(min_max: (f64, f64)) -> Accept {
+pub(crate) fn distance(min_max: (f64, f64)) -> Accept {
     Accept::Distance {
         min: Some(min_max.0),
         max: Some(min_max.1),
@@ -1074,7 +1074,7 @@ fn distance(min_max: (f64, f64)) -> Accept {
 }
 
 /// The shortcut letter of a keyword: the English one, or the letter the Turkish label gives.
-fn shortcut(shown: &Shown, english: char, turkish: char) -> char {
+pub(crate) fn shortcut(shown: &Shown, english: char, turkish: char) -> char {
     if shown.turkish { turkish } else { english }
 }
 
@@ -1110,7 +1110,7 @@ fn point_prompt(key: String, message: &Msg, close: bool, options: bool, shown: &
     }
 }
 
-fn location_prompt(key: String, shown: &Shown) -> Prompt {
+pub(crate) fn location_prompt(key: String, shown: &Shown) -> Prompt {
     Prompt::new(
         key,
         PROMPT_LOCATION.message_id,

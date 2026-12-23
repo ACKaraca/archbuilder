@@ -205,6 +205,12 @@ pub mod codes {
         category: Category::InvalidInput,
         message_id: "ab-cmd-wall-end-same",
     };
+    /// The points and values of a shape give no walls.
+    pub const WALL_SHAPE: ErrorCode = ErrorCode {
+        code: "ab.cmd.wall_shape",
+        category: Category::InvalidInput,
+        message_id: "ab-cmd-wall-shape",
+    };
     /// A door or window is placed and no wall is named, picked or selected.
     pub const NO_WALL_SELECTED: ErrorCode = ErrorCode {
         code: "ab.cmd.no_wall_selected",

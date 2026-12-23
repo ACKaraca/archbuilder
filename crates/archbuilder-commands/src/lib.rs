@@ -95,6 +95,7 @@ pub mod sun;
 pub mod transfer;
 pub mod view;
 pub mod wall;
+pub mod wall_draw;
 pub mod wall_shape;
 
 use std::sync::Arc;
@@ -202,6 +203,7 @@ pub fn registry() -> Result<Registry> {
     connection::register(&mut registry)?;
     analytical::register(&mut registry)?;
     wall::register(&mut registry)?;
+    wall_draw::register(&mut registry)?;
     group::register(&mut registry)?;
     wall_shape::register(&mut registry)?;
     insert::register(&mut registry)?;
