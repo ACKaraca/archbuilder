@@ -262,6 +262,9 @@ const STATISTICS_REPORT: Message = Message {
 struct Message {
     message_id: &'static str,
 }
+const DRAG_GONE: Message = Message {
+    message_id: "ab-drag-gone",
+};
 const CHIP: Message = Message {
     message_id: "ab-gesture-chip",
 };
@@ -930,6 +933,11 @@ pub struct WallInteraction {
     pending: Option<PointerEvent>,
     /// When the preview last changed, until the command was asked whether it would run.
     unjudged: Option<std::time::Instant>,
+    /// How long the last dry run of a drag took.
+    dry_run_cost: std::time::Duration,
+    /// The plan and model view shown, and the document's revision, as of the last frame.
+    shown: (Option<ObjectId>, Option<ObjectId>),
+    followed: Option<u64>,
     nudged: Option<Nudged>,
     /// A right click that cancelled a gesture opens no menu.
     no_menu: bool,
@@ -1025,6 +1033,9 @@ impl WallInteraction {
             dragged: None,
             pending: None,
             unjudged: None,
+            dry_run_cost: std::time::Duration::ZERO,
+            shown: (None, None),
+            followed: None,
             nudged: None,
             no_menu: false,
             direct_overlays: Vec::new(),
@@ -1930,12 +1941,16 @@ const PAN_EDGE: f64 = 24.0;
 const PAN_STEP: f64 = 8.0;
 /// How long the pointer of a drag rests before the command is asked whether it would run.
 const JUDGE_REST: std::time::Duration = std::time::Duration::from_millis(150);
+/// A dry run that takes less than this runs with every preview.
+const QUICK: std::time::Duration = std::time::Duration::from_millis(8);
 
 thread_local! {
     /// Whether a drag still waits to be judged.
     static UNJUDGED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     /// What the window last said of the display: its scale, the modifier keys held, the size of
     /// the view in points and whether the window has the focus.
+    /// Whether the Space that is held has acted on a drag: its repeats do nothing.
+    static SPACE_USED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     static WINDOW: std::cell::Cell<(f64, arc_ui::egui::Modifiers, [f64; 2], bool)> =
         const { std::cell::Cell::new((1.0, arc_ui::egui::Modifiers::NONE, [0.0; 2], true)) };
 }
@@ -1992,7 +2007,11 @@ pub(crate) fn note_window(
     modifiers: arc_ui::egui::Modifiers,
     size: [f64; 2],
     focused: bool,
+    space: bool,
 ) {
+    if !space {
+        SPACE_USED.set(false);
+    }
     if scale.is_finite() && scale > 0.0 {
         WINDOW.set((scale, without_alt_gr(modifiers), size, focused));
     }
@@ -2829,7 +2848,14 @@ impl WallInteraction {
             PointerKind::Click if event.button == Some(PointerButton::Primary) => {
                 if let Some(at) = at {
                     self.cursor = Some(at);
+                    let split = self
+                        .modify
+                        .current()
+                        .is_some_and(|r| r.command == archbuilder_commands::edit::WALL_SPLIT);
                     let ran = self.with_modify(cx, |tool, env, run| tool.click(env, run, at));
+                    if split {
+                        select_halves(cx, &snapshot);
+                    }
                     // The picked point, then why it was refused, right after it.
                     self.echo_point(cx, at);
                     if let Some(error) = ran.err().or_else(|| self.modify.take_error()) {
@@ -3089,6 +3115,19 @@ impl WallInteraction {
     }
 
     /// Previews the move of a live drag that waits for its frame.
+    /// The verdict of the drag in progress as soon as it is known: what the plan already refuses,
+    /// else a dry run while that is quick enough for every frame.
+    fn judge_now(&mut self, cx: &InteractionContext<'_>) {
+        if let Some(error) = self.direct.plan_error() {
+            let reason = self
+                .localizer(cx.language())
+                .map_or_else(|| error.code().to_owned(), |l| l.format_error(&error).text);
+            self.direct.judge(Some(reason));
+        } else if self.dry_run_cost < QUICK {
+            self.judge_drag(cx);
+        }
+    }
+
     fn flush_drag(&mut self, cx: &InteractionContext<'_>) {
         if let Some(event) = self.pending.take().filter(|_| self.direct.dragging()) {
             self.direct_pointer(cx, &event);
@@ -3122,9 +3161,11 @@ impl WallInteraction {
         let mut invocation = Invocation::new(command.name, command.params);
         invocation.selection = cx.selection().to_vec();
         invocation.seed = self.seed;
+        let started = std::time::Instant::now();
         let refused = Invoker::new(registry)
             .dry_run(document, &Self::session(cx), invocation)
             .err();
+        self.dry_run_cost = started.elapsed();
         let reason = refused.map(|error| {
             self.localizer(cx.language())
                 .map_or_else(|| error.code().to_owned(), |l| l.format_error(&error).text)
@@ -3171,6 +3212,8 @@ impl WallInteraction {
             ..last
         };
         self.pointer_inner(cx, &event);
+        // A drag keeps the move for the next frame: the candidate is wanted now.
+        self.flush_drag(cx);
     }
 
     /// Takes the last move of the live drag again, after its attachment changed.
@@ -3314,12 +3357,25 @@ impl WallInteraction {
     /// that pans while the pointer is at its edge.
     fn follow_drag(&mut self, cx: &InteractionContext<'_>) {
         let (_, held, size, focused) = WINDOW.get();
-        // The release goes to another window: nothing is committed by a later click.
-        if !focused && self.gesture_live() {
+        let snapshot = cx.document().ok().map(arc_doc::Document::snapshot);
+        let shown = (self.habits.plan, self.habits.model);
+        let other_view = std::mem::replace(&mut self.shown, shown) != shown;
+        let gone = snapshot
+            .as_ref()
+            .is_some_and(|s| self.direct.dragging() && self.direct.held_gone(s));
+        // The release goes to another window, or would be read in another view: nothing is
+        // committed by it.
+        if (!focused || other_view || gone) && self.gesture_live() {
             self.direct.cancel();
             self.band = None;
             self.refresh_direct(cx);
+            if gone && let Some(l) = self.localizer(cx.language()) {
+                let text = l.format(DRAG_GONE.message_id, &[]).text;
+                self.push_notice(text);
+            }
         }
+        let revision = snapshot.as_ref().map(arc_doc::Snapshot::revision);
+        let edited = std::mem::replace(&mut self.followed, revision) != revision;
         self.flush_drag(cx);
         let Some(last) = self.dragged.filter(|_| self.direct.dragging()) else {
             return;
@@ -3328,7 +3384,7 @@ impl WallInteraction {
             modifiers: held,
             ..last
         };
-        let mut changed = last.modifiers != held;
+        let mut changed = last.modifiers != held || edited;
         let pan = edge_pan(last.pixel, size);
         // shortcut: a fixed step per frame; time it if the pan's speed matters.
         if pan != [0.0; 2]
@@ -3473,6 +3529,7 @@ impl WallInteraction {
                     self.remember_snap(hit.map(|(_, kind, at)| (kind, [at.x, at.y])));
                     self.dragged = Some(*event);
                     self.unjudged = Some(std::time::Instant::now());
+                    self.judge_now(cx);
                 }
                 if taken {
                     self.pick_hover.clear();
@@ -3489,6 +3546,10 @@ impl WallInteraction {
             }
             PointerKind::Release if primary => {
                 self.dragged = None;
+                // A refused preview runs nothing: its reason stays in the history.
+                if let Some(reason) = self.direct.refused() {
+                    self.push_notice(reason);
+                }
                 if let Some(done) = self.direct.release(&input) {
                     self.run_direct(cx, done);
                 }
@@ -4514,6 +4575,8 @@ impl WallInteraction {
                         .flat_map(|l| std::iter::once(l.source).chain(l.joined.iter().map(|j| j.0)))
                         .collect()
                 });
+        // What an open plan's filter lets through, for while its drawing is being rebuilt.
+        let filter = self.habits.plan.map(crate::plan_state::filter);
         // A section or an elevation lists only itself: its drawing holds the rest.
         let drawing = self
             .habits
@@ -4526,6 +4589,9 @@ impl WallInteraction {
                 && match &drawn {
                     Some(drawn) => drawn.contains(&id),
                     None if drawing => !optional.contains(&id),
+                    None if filter.is_some() => {
+                        !optional.contains(&id) && filter.as_ref().is_some_and(|f| f.shows(id))
+                    }
                     None => {
                         !lists.hidden.contains(&id)
                             && lists.isolated.as_ref().is_none_or(|l| l.contains(&id))
@@ -4942,6 +5008,23 @@ fn modify_id(command: &str) -> Option<&'static str> {
     ]
     .into_iter()
     .find(|c| *c == command)
+}
+
+/// Selects both pieces of a wall split since `before`: each then moves on its own.
+fn select_halves(cx: &InteractionContext<'_>, before: &arc_doc::Snapshot) {
+    let Ok(document) = cx.document() else {
+        return;
+    };
+    let after = document.snapshot();
+    let halves: Vec<ObjectId> = arc_doc::undo::differences(before, &after)
+        .into_iter()
+        .filter(|id| {
+            spatial::type_of(&after, *id).as_deref() == Some(archbuilder_model::types::WALL)
+        })
+        .collect();
+    if !halves.is_empty() {
+        cx.ask(habits::select_intent(&halves, "replace"));
+    }
 }
 
 /// Whether `text` asks for the room tool.

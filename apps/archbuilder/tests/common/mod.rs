@@ -21,12 +21,22 @@ use arc_ui::egui::{self, accesskit};
 use archbuilder_model::spatial;
 use archbuilder_model::types::WALL;
 
+fn texts(shape: &egui::Shape, found: &mut Vec<String>) {
+    match shape {
+        egui::Shape::Text(t) => found.push(t.galley.text().to_owned()),
+        egui::Shape::Vec(shapes) => shapes.iter().for_each(|s| texts(s, found)),
+        _ => {}
+    }
+}
+
 pub struct Ui {
     pub app: Application,
     shell: Shell,
     ctx: egui::Context,
     pub localizer: arc_app::locale::Localizer,
     /// The pointer shape the last frame asked for.
+    /// The texts of the last frame, the labels on the canvas among them.
+    pub painted: Vec<String>,
     pub cursor: egui::CursorIcon,
     /// Whether another window has the focus.
     pub unfocused: bool,
@@ -93,6 +103,7 @@ impl Ui {
             localizer,
             unfocused: false,
             cursor: egui::CursorIcon::Default,
+            painted: Vec::new(),
             language: "en",
             requests: Vec::new(),
             _dir: TempDir(dir),
@@ -128,6 +139,10 @@ impl Ui {
         out.full.textures_delta.clear();
         self.requests.append(&mut out.requests);
         self.cursor = out.full.platform_output.cursor_icon;
+        self.painted.clear();
+        for clipped in &out.full.shapes {
+            texts(&clipped.shape, &mut self.painted);
+        }
         out.full
             .platform_output
             .accesskit_update

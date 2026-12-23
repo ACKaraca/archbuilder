@@ -413,6 +413,8 @@ struct Out {
     origin: Vec<ProductOverlay>,
     /// The reason the command of the release refuses, shown instead of running it.
     refused: Option<String>,
+    /// Why the plan of a wall gesture cannot be made: the command refuses it for the same reason.
+    unplanned: Option<std::sync::Arc<arc_base::Error>>,
     /// The other wall a dragged door or window goes to, and its center's distance on it.
     rehost: Option<(ObjectId, f64)>,
     /// What the gesture does to the walls around the held ones, for the chip at the pointer.
@@ -616,7 +618,11 @@ fn picked_last(snapshot: &Snapshot, id: ObjectId) -> bool {
 /// The box around what is drawn of an element, for the view ray.
 fn drawn_box(snapshot: &Snapshot, id: ObjectId) -> Option<(V3, V3)> {
     let lines = archbuilder_model::pick::outline(snapshot, &[], id);
-    let mut points = lines.iter().flatten();
+    // A railing is outlined by its walking line; its rail stands above that.
+    let rail = spatial::get(snapshot, id)
+        .and_then(|o| archbuilder_model::railing::Derived::of(snapshot, &o).ok())
+        .map(|d| d.rail);
+    let mut points = lines.iter().flatten().chain(rail.iter().flatten());
     let first = *points.next()?;
     Some(points.fold((first, first), |(mut lo, mut hi), p| {
         for k in 0..3 {
@@ -942,11 +948,29 @@ fn under(i: &Input<'_>) -> Vec<ObjectId> {
     let mut found = elements_under(i);
     // Datum lines are overlays or bare planes: neither the drawing nor the meshes meet them.
     for id in i.selection.iter().copied().take(MAX_WALLS) {
-        if datum_under(i, id) && !found.contains(&id) {
+        if (datum_under(i, id) || area_under(i, id)) && !found.contains(&id) {
             found.push(id);
         }
     }
     found
+}
+
+/// Whether the pointer is inside the outline of the area element `id` in a plan view: its drawing
+/// may hold only the edges, or, for a ceiling over the cut plane, nothing.
+fn area_under(i: &Input<'_>, id: ObjectId) -> bool {
+    let Some(at) = i.at.filter(|_| i.plan.is_some() && i.ray.is_some()) else {
+        return false;
+    };
+    if !picked_last(i.snapshot, id) || kind_of(i.snapshot, id).as_deref() == Some(ROOM) {
+        return false;
+    }
+    let lines = archbuilder_model::pick::outline(i.snapshot, &[], id);
+    lines.iter().any(|ring| {
+        let points: Vec<V2> = ring.iter().map(|p| [p[0], p[1]]).collect();
+        ring.len() > 3
+            && ring.first() == ring.last()
+            && archbuilder_model::floor::Boundary::polygons(vec![points]).contains(at)
+    })
 }
 
 /// Whether the pointer is on the line of the datum `id`, or in a model view on the outline of its
@@ -1015,7 +1039,7 @@ fn elements_under(i: &Input<'_>) -> Vec<ObjectId> {
     };
     let (o, d) = ray;
     let aperture =
-        i.at.map_or(0.0, |a| HIT_PIXELS * i.frame.px([a[0], a[1], o[2]]));
+        i.at.map_or(0.0, |a| HIT_PIXELS * i.frame.px([a[0], a[1], 0.0]));
     let a = aperture.min(0.5);
     let mut hits: Vec<(f64, ObjectId)> = Vec::new();
     for object in spatial::objects(i.snapshot, WALL).iter().take(MAX_WALLS) {
@@ -1162,6 +1186,7 @@ fn drag_wall_end(drag: &Drag, i: &Input<'_>, at: V2, held: &[ObjectId], end: usi
     if let Ok(plan) = &plan {
         out.ghost.extend(corner_marks(plan, drag.z, &i.frame));
     }
+    out.unplanned = plan.err().map(|e| std::sync::Arc::new(e.into()));
     if let Some(arc) = moved.arc() {
         out.arc = Some([arc.radius, arc.sweep.abs(), moved.length()]);
         out.label = Some((p3(to, drag.z), String::new()));
@@ -2125,12 +2150,24 @@ impl Direct {
                     let hit = land(i, &scene, pointer, Some(base), None, grab == Grab::End);
                     let mut to = hit.as_ref().map_or(pointer, |h| h.point);
                     // With nothing but the grid to meet, what is grabbed moves by grid steps: it
-                    // need not lie on the grid itself.
-                    if hit.as_ref().is_some_and(|h| {
+                    // need not lie on the grid itself. The steps are counted from the pointer,
+                    // which a grid line has not pulled.
+                    if let Some(h) = hit.as_ref().filter(|h| {
                         h.kind == snap::Kind::Grid || h.degrees.is_some_and(|d| d % 90 == 0)
                     }) {
                         let grid = i.session.grid.max(1.0e-4);
-                        to = [0, 1].map(|k| base[k] + ((to[k] - base[k]) / grid).round() * grid);
+                        // Across a level or an upright direction nothing moves.
+                        let held = [
+                            h.degrees.map(|d| d % 180 == 90),
+                            h.degrees.map(|d| d % 180 == 0),
+                        ];
+                        to = [0, 1].map(|k| {
+                            if held[k] == Some(true) {
+                                base[k]
+                            } else {
+                                base[k] + ((pointer[k] - base[k]) / grid).round() * grid
+                            }
+                        });
                     }
                     out.guides = hit.as_ref().map_or_else(Vec::new, |h| h.guides.clone());
                     out.snap = hit.as_ref().map(|h| (h.kind, h.point));
@@ -2180,12 +2217,18 @@ impl Direct {
                         // A copy, or a move that cannot be: the held walls where they would be.
                         _ => ghost(snapshot, objects, &xf, drag.z, None),
                     };
-                    if let Some(Ok(plan)) = &plan {
+                    let reason = plan.as_ref().and_then(|p| p.as_ref().err());
+                    if reason.is_some() {
+                        out.unplanned = plan
+                            .and_then(Result::err)
+                            .map(|e| std::sync::Arc::new(e.into()));
+                    } else if let Some(Ok(plan)) = &plan {
                         // Walls locked against the way they are pulled: nothing to run.
                         out.valid &= !(plan.changes.is_empty() && walls.len() == objects.len());
                         out.origin = originals(snapshot, &followers(plan), drag.z);
                         out.ghost.extend(corner_marks(plan, drag.z, &i.frame));
-                        out.chip = chip(plan, false, drag.toggled, p3(at, drag.z), &i.frame);
+                        out.chip = chip(plan, false, drag.toggled, p3(at, drag.z), &i.frame)
+                            .filter(|_| !walls.is_empty());
                     }
                     out.ghost.push(ProductOverlay::Line {
                         from: p3(base, drag.z),
@@ -2735,6 +2778,38 @@ impl Direct {
         walls
     }
 
+    /// Why a release of the live drag would do nothing.
+    #[must_use]
+    pub fn refused(&self) -> Option<String> {
+        self.drag.as_ref().filter(|d| d.live)?.out.refused.clone()
+    }
+
+    /// What keeps the plan of the live gesture from being made, when something does.
+    #[must_use]
+    pub fn plan_error(&self) -> Option<std::sync::Arc<arc_base::Error>> {
+        self.drag.as_ref().filter(|d| d.live)?.out.unplanned.clone()
+    }
+
+    /// Whether something the live drag holds is no longer in `snapshot`.
+    #[must_use]
+    pub fn held_gone(&self, snapshot: &Snapshot) -> bool {
+        let held: &[ObjectId] = match self.drag.as_ref().map(|d| &d.what) {
+            Some(What::Move { objects } | What::Rotate { objects, .. }) => objects,
+            Some(
+                What::End { wall, .. }
+                | What::Bulge { wall }
+                | What::Top { wall }
+                | What::RoofVertex { roof: wall, .. }
+                | What::RoofEdge { roof: wall, .. }
+                | What::RampEnd { ramp: wall, .. }
+                | What::RampWidth { ramp: wall }
+                | What::RailingPoint { railing: wall, .. },
+            ) => std::slice::from_ref(wall),
+            _ => &[],
+        };
+        held.iter().any(|id| spatial::get(snapshot, *id).is_none())
+    }
+
     /// The chip of the live wall gesture.
     #[must_use]
     pub fn chip(&self) -> Option<Chip> {
@@ -2812,7 +2887,10 @@ impl Direct {
                     at: p3(at, d.z),
                 });
             }
-            if let Some((at, text)) = &d.out.label {
+            // A curved wall says its values by the pointer and leaves this label empty.
+            if let Some((at, text)) = &d.out.label
+                && (d.out.refused.is_some() || !text.is_empty())
+            {
                 let label = |text: &String| ProductOverlay::Label {
                     at: *at,
                     text: text.clone(),
