@@ -315,7 +315,10 @@ pub(crate) fn picked_walls(
         match (picks.as_slice(), hits.as_slice()) {
             ([q], [None]) => {
                 let region = floor::region_around(&all, *q).ok_or_else(no_loop)?;
-                (region.walls.ok_or_else(no_loop)?, region.holes)
+                (
+                    floor::ids(&region.walls.ok_or_else(no_loop)?),
+                    region.holes.iter().map(|hole| floor::ids(hole)).collect(),
+                )
             }
             _ => {
                 let ids = hits
