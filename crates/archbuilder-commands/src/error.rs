@@ -155,6 +155,12 @@ pub mod codes {
         category: Category::NotFound,
         message_id: "ab-cmd-no-building",
     };
+    /// Without the deleted wall a door or window of another wall would no longer fit.
+    pub const DELETE_UNFITS: ErrorCode = ErrorCode {
+        code: "ab.cmd.delete_unfits",
+        category: Category::Conflict,
+        message_id: "ab-cmd-delete-unfits",
+    };
     /// The command names no object and the selection holds none it can use.
     pub const NOTHING_SELECTED: ErrorCode = ErrorCode {
         code: "ab.cmd.nothing_selected",
