@@ -166,16 +166,11 @@ impl Entry {
 /// shortcut: a wall that is shared along part of its length only is classed by the middle of its
 /// edge; split the wall where the neighbor ends when that matters.
 fn outline(
-    walls: &[(ObjectId, Wall)],
-    ids: &[ObjectId],
+    chain: &[(ObjectId, Wall)],
     rule: Rule,
     others: &[Vec<[f64; 2]>],
     hole: bool,
 ) -> Option<Vec<[f64; 2]>> {
-    let chain: Vec<(ObjectId, Wall)> = ids
-        .iter()
-        .filter_map(|id| walls.iter().find(|(w, _)| w == id).copied())
-        .collect();
     let want = |k: usize, center: &[[f64; 2]]| -> Face {
         match (rule, hole) {
             (Rule::Net, false) => Face::Interior,
@@ -206,12 +201,11 @@ fn outline(
             }
         }
     };
-    let vertices = floor::vertices_by(&chain, 0.0, &want).ok()?;
+    let vertices = floor::vertices_by(chain, 0.0, &want).ok()?;
     Some(vertices.iter().map(|v| v.point).collect())
 }
 
 fn loops_of(
-    walls: &[(ObjectId, Wall)],
     regions: &[WallRegion],
     at: usize,
     centers: &[Vec<[f64; 2]>],
@@ -224,15 +218,9 @@ fn loops_of(
         .filter(|(k, l)| *k != at && !l.is_empty())
         .map(|(_, l)| l.clone())
         .collect();
-    let mut loops = vec![outline(
-        walls,
-        region.walls.as_ref()?,
-        rule,
-        &others,
-        false,
-    )?];
+    let mut loops = vec![outline(region.walls.as_ref()?, rule, &others, false)?];
     for hole in &region.holes {
-        loops.push(outline(walls, hole, rule, &others, true)?);
+        loops.push(outline(hole, rule, &others, true)?);
     }
     Some(loops)
 }
@@ -256,7 +244,7 @@ pub fn of_storey(snapshot: &Snapshot, storey: ObjectId, scheme: Option<ObjectId>
         .map(|r| {
             r.walls
                 .as_ref()
-                .and_then(|ids| outline(&walls, ids, Rule::Center, &[], false))
+                .and_then(|chain| outline(chain, Rule::Center, &[], false))
                 .unwrap_or_default()
         })
         .collect();
@@ -269,7 +257,7 @@ pub fn of_storey(snapshot: &Snapshot, storey: ObjectId, scheme: Option<ObjectId>
                 .map(|s| s.rule)
                 .unwrap_or_default();
             let at = floor::smallest_around(&regions, area.point);
-            let loops = at.and_then(|k| loops_of(&walls, &regions, k, &centers, rule));
+            let loops = at.and_then(|k| loops_of(&regions, k, &centers, rule));
             let (state, loops) = match (at, loops) {
                 (Some(k), Some(loops)) => {
                     if taken.insert((area.scheme, k)) {

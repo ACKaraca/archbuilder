@@ -547,3 +547,82 @@ fn a_room_label_moves_off_a_dimension_chain_and_stays_in_its_room() {
         [5.0, 3.0]
     );
 }
+
+impl Env {
+    fn arc(&self, a: [f64; 2], b: [f64; 2], bulge: f64) {
+        self.run(
+            "archbuilder.wall.create",
+            json!({"start": a, "end": b, "bulge": bulge}),
+        )
+        .unwrap();
+    }
+
+    /// The only rooms of a click at each of `points` have `exact` areas, off by no more than the
+    /// facets of the curved walls are, and the volume of the area under 3 m.
+    fn curved_rooms(&self, points: &[[f64; 2]], exact: &[f64]) {
+        for point in points {
+            self.run("archbuilder.room.place", json!({"points": [point]}))
+                .unwrap();
+        }
+        let rooms = self.rooms();
+        assert_eq!(rooms.len(), exact.len());
+        for (room, exact) in rooms.iter().zip(exact) {
+            assert_eq!(room.state(), State::Enclosed);
+            let area = room.area().unwrap();
+            let within = archbuilder_model::wall::FACET_CHORD * room.perimeter().unwrap();
+            assert!((area - exact).abs() < within, "{area} {exact}");
+            assert!(close(room.volume().unwrap(), area * 3.0));
+        }
+        assert!(self.findings().is_empty());
+    }
+}
+
+/// The area under a circle of radius `r` between `-a` and `a` from its center.
+fn under_circle(r: f64, a: f64) -> f64 {
+    a * (r * r - a * a).sqrt() + r * r * (a / r).asin()
+}
+
+#[test]
+fn a_room_with_one_curved_side_is_enclosed() {
+    let env = Env::new();
+    env.wall([-3.0, 0.0], [3.0, 0.0]);
+    env.arc([3.0, 0.0], [-3.0, 0.0], 1.0);
+    // Half of a circle of radius 2.9, cut 0.1 from its center by the straight wall.
+    let (r, h) = (2.9_f64, 0.1_f64);
+    let exact = r * r * (h / r).acos() - h * (r * r - h * h).sqrt();
+    env.curved_rooms(&[[0.0, 1.5]], &[exact]);
+}
+
+#[test]
+fn a_round_room_of_two_arcs_is_enclosed() {
+    let env = Env::new();
+    env.arc([3.0, 0.0], [-3.0, 0.0], 1.0);
+    env.arc([-3.0, 0.0], [3.0, 0.0], 1.0);
+    env.curved_rooms(&[[0.0, 0.0]], &[std::f64::consts::PI * 2.9 * 2.9]);
+}
+
+#[test]
+fn the_rooms_on_both_sides_of_a_curved_partition_are_enclosed() {
+    let env = Env::new();
+    env.house();
+    // Chord 6 m, bulging 0.9 m toward the second room: radius 5.45 around (0.45, 3).
+    env.arc([5.0, 0.0], [5.0, 6.0], 0.3);
+    let left = 5.8 * (0.45 - 0.1) + under_circle(5.35, 2.9);
+    let right = 5.8 * (9.9 - 0.45) - under_circle(5.55, 2.9);
+    env.curved_rooms(&[[2.5, 3.0], [8.0, 3.0]], &[left, right]);
+}
+
+#[test]
+fn a17_a_half_circle_wall_and_two_of_them_bound_rooms() {
+    let env = Env::new();
+    env.wall([0.0, 0.0], [4.0, 0.0]);
+    env.wall([4.0, 0.0], [4.0, 3.0]);
+    env.wall([0.0, 3.0], [0.0, 0.0]);
+    // Counterclockwise from (4,3) to (0,3): the arc bulges away from the room.
+    env.arc([4.0, 3.0], [0.0, 3.0], 1.0);
+    env.run("archbuilder.room.place", json!({"points": [[2.0, 2.0]]}))
+        .unwrap();
+    let room = &env.rooms()[0];
+    assert!((room.area().unwrap() - 16.69).abs() < 0.02);
+    assert!((room.footprint.gross_area().unwrap() - 18.28).abs() < 0.02);
+}
