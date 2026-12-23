@@ -1491,15 +1491,29 @@ random gestures. The rules per neighbor are the table of section 3.1 of
 - A wall that does not move is not rewritten: a foot that would move less than a nanometer
   stays to the last digit. A pinned door or window whose wall's start moves has its distance
   rewritten and stands where it stood, which the pin allows.
-- A corner counts as opened when an end that met a wall meets none any more, and as closed when
-  an end that met none meets one.
+- A corner counts as opened when an end meets none of the walls it met, and as closed when an
+  end meets a wall and met none of those it meets now; an end that leaves one wall for another
+  opens the one corner and closes the other, and a corner is named once, by its held wall.
+- Both ends of a held wall are settled, and an end on a carrier has slid, before any neighbor
+  follows: a neighbor whose line would meet the held wall only past its end keeps its end, and
+  its corner opens. A wall that follows is tested for being turned end for end only when both
+  its ends have followed; then it stays as it was and its corners open. Where two carriers
+  cross at a held end, the end takes the one it slides least along. None of this depends on the
+  order in which the walls were made (tests plan every order of four walls).
+- With other held walls (`with`), a curved one says where the corner goes: the point of its
+  circle nearest to the pointer; two curved ones cannot share it (`ab.cmd.corner_apart`). Two
+  held walls never come to lie on each other. An end dragged to where it is changes nothing.
+- The rules of the doors and windows also look at where a touched wall was before the change
+  (`validate::check_from`): a wall that leaves a corner, or is deleted, changes the ends of the
+  walls it met. The open corners of a change are searched among the pairs with a touched wall
+  (`join::open_corners_with`), not among every pair of the storey.
 - A plan costs what the walls near the change cost, not what the storey costs. The rules of doors
   and windows look only at those of the changed walls and of the walls whose box in plan comes
   within the widest opening and a meter of one; a wall asked for its joined footprint in a new
   snapshot is joined with the walls at its ends and at their far ends only, which gives the
   footprint of the pass over the storey (a test compares the two for every wall), and after 48
   such walls the storey is joined in one pass. On a storey of 1984 walls and 284 doors a plan
-  takes 3 to 8 ms in a release build (`the_cost_of_a_plan_on_a_storey_of_2000_walls_and_280_doors`).
+  takes 4 to 8 ms and the end drag as a command 10 ms in a release build (`the_cost_of_a_plan_on_a_storey_of_2000_walls_and_280_doors`).
 - `meet::split_plan` tells, before a split is made, the two lengths or that the cut lies in a
   door, window or opening or too close to an end. Doors and windows follow their host wall; one
 that would now open into another wall is allowed with a warning. `inspect --check` and the

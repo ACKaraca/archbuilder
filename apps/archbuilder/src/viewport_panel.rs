@@ -187,6 +187,7 @@ impl Panel for HeaderViewport {
             ui.input(|i| i.modifiers),
             [f64::from(size.x), f64::from(size.y)],
             ui.input(|i| i.focused),
+            ui.input(|i| i.key_down(egui::Key::Space)),
         );
         self.inner.show(ui, cx);
         if let Some(after) = crate::interaction::repaint_after() {
