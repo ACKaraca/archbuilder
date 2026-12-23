@@ -271,11 +271,11 @@ const EDITS: &[(&str, &str)] = &[
     ),
     (
         "Mutfak hariç bütün kapıları 90 cm yap",
-        "edit_openings {action: change, kind: door, openings: [Door 1, Door 2, Door 4, Kapı 6, Kapı 7, Kapı 8], width: 0.9}",
+        "edit_openings {action: change, kind: door, openings: [Door 1, Door 2, Door 4, Door 6, Door 7, Door 8], width: 0.9}",
     ),
     (
         "mutfak ve salon hariç bütün kapıları 90 cm yap",
-        "edit_openings {action: change, kind: door, openings: [Door 1, Door 4, Kapı 6, Kapı 7, Kapı 8], width: 0.9}",
+        "edit_openings {action: change, kind: door, openings: [Door 1, Door 4, Door 6, Door 7, Door 8], width: 0.9}",
     ),
     (
         "zemin katta mutfak hariç bütün kapıları 90 cm yap",
@@ -283,19 +283,19 @@ const EDITS: &[(&str, &str)] = &[
     ),
     (
         "Bütün kapıları 90 cm yap ama mutfak hariç",
-        "edit_openings {action: change, kind: door, openings: [Door 1, Door 2, Door 4, Kapı 6, Kapı 7, Kapı 8], width: 0.9}",
+        "edit_openings {action: change, kind: door, openings: [Door 1, Door 2, Door 4, Door 6, Door 7, Door 8], width: 0.9}",
     ),
     (
         "zemin kat hariç bütün pencereleri 1 m yap",
-        "edit_openings {action: change, kind: window, openings: [Pencere 5, Pencere 6, Pencere 9, Pencere 7, Pencere 8], width: 1.0}",
+        "edit_openings {action: change, kind: window, openings: [Window 5, Window 6, Window 9, Window 7, Window 8], width: 1.0}",
     ),
     (
         "make all windows except the living room and the study 1 m wide",
-        "edit_openings {action: change, kind: window, openings: [Window 4, Pencere 5, Pencere 6, Pencere 9, Pencere 7, Pencere 8], width: 1.0}",
+        "edit_openings {action: change, kind: window, openings: [Window 4, Window 5, Window 6, Window 9, Window 7, Window 8], width: 1.0}",
     ),
     (
         "mutfak hariç dış duvarları Generic 200 yap",
-        "change_walls {type: Generic 200, walls: [Wall 1, Duvar 1, Wall 2, Duvar 2, Duvar 4, Duvar 6]}",
+        "change_walls {type: Generic 200, walls: [Wall 1, Wall 1, Wall 2, Wall 2, Wall 4, Wall 6]}",
     ),
     (
         "salon hariç zemin kattaki bütün odaları döşe",
@@ -325,7 +325,7 @@ const EDITS: &[(&str, &str)] = &[
     ),
     (
         "kapıları ve pencereleri 10 cm genişlet",
-        "edit_openings {action: change, kind: door, openings: [Door 3, Door 4, Kapı 6, Kapı 8], width: 0.9}; edit_openings {action: change, kind: door, openings: [Door 2, Kapı 7], width: 1.0}; edit_openings {action: change, kind: door, openings: [Door 1], width: 1.1}; edit_openings {action: change, kind: window, openings: [Pencere 9], width: 1.1}; edit_openings {action: change, kind: window, openings: [Window 1, Window 3, Window 4, Pencere 5, Pencere 7, Pencere 8], width: 1.3}; edit_openings {action: change, kind: window, openings: [Window 2, Pencere 6], width: 1.6}",
+        "edit_openings {action: change, kind: door, openings: [Door 3, Door 4, Door 6, Door 8], width: 0.9}; edit_openings {action: change, kind: door, openings: [Door 2, Door 7], width: 1.0}; edit_openings {action: change, kind: door, openings: [Door 1], width: 1.1}; edit_openings {action: change, kind: window, openings: [Window 9], width: 1.1}; edit_openings {action: change, kind: window, openings: [Window 1, Window 3, Window 4, Window 5, Window 7, Window 8], width: 1.3}; edit_openings {action: change, kind: window, openings: [Window 2, Window 6], width: 1.6}",
     ),
     (
         "salonun ve mutfağın pencerelerini 20 cm genişlet",
@@ -526,27 +526,27 @@ const EDITS: &[(&str, &str)] = &[
     ),
     (
         "remove the windows on the south side",
-        "edit_openings {action: remove, kind: window, openings: [Window 1, Window 2, Pencere 5, Pencere 6, Pencere 9]}",
+        "edit_openings {action: remove, kind: window, openings: [Window 1, Window 2, Window 5, Window 6, Window 9]}",
     ),
     (
         "güney cephedeki pencereleri 1,8 m genişliğinde yap",
-        "edit_openings {action: change, kind: window, openings: [Window 1, Window 2, Pencere 5, Pencere 6, Pencere 9], width: 1.8}",
+        "edit_openings {action: change, kind: window, openings: [Window 1, Window 2, Window 5, Window 6, Window 9], width: 1.8}",
     ),
     (
         "güney pencerelerini genişlet",
-        "edit_openings {action: change, kind: window, openings: [Pencere 9], width: 1.3}; edit_openings {action: change, kind: window, openings: [Window 1, Pencere 5], width: 1.5}; edit_openings {action: change, kind: window, openings: [Window 2, Pencere 6], width: 1.8}",
+        "edit_openings {action: change, kind: window, openings: [Window 9], width: 1.3}; edit_openings {action: change, kind: window, openings: [Window 1, Window 5], width: 1.5}; edit_openings {action: change, kind: window, openings: [Window 2, Window 6], width: 1.8}",
     ),
     (
         "make all windows 1.4 m high",
-        "edit_openings {action: change, height: 1.4, kind: window, openings: [Window 1, Window 2, Window 3, Window 4, Pencere 5, Pencere 6, Pencere 9, Pencere 7, Pencere 8]}",
+        "edit_openings {action: change, height: 1.4, kind: window, openings: [Window 1, Window 2, Window 3, Window 4, Window 5, Window 6, Window 9, Window 7, Window 8]}",
     ),
     (
         "tüm pencereleri 20 cm genişlet",
-        "edit_openings {action: change, kind: window, openings: [Pencere 9], width: 1.2}; edit_openings {action: change, kind: window, openings: [Window 1, Window 3, Window 4, Pencere 5, Pencere 7, Pencere 8], width: 1.4}; edit_openings {action: change, kind: window, openings: [Window 2, Pencere 6], width: 1.7}",
+        "edit_openings {action: change, kind: window, openings: [Window 9], width: 1.2}; edit_openings {action: change, kind: window, openings: [Window 1, Window 3, Window 4, Window 5, Window 7, Window 8], width: 1.4}; edit_openings {action: change, kind: window, openings: [Window 2, Window 6], width: 1.7}",
     ),
     (
         "butun kapilari 90 cm yap",
-        "edit_openings {action: change, kind: door, openings: [Door 1, Door 3, Door 2, Door 4, Kapı 6, Kapı 7, Kapı 8], width: 0.9}",
+        "edit_openings {action: change, kind: door, openings: [Door 1, Door 3, Door 2, Door 4, Door 6, Door 7, Door 8], width: 0.9}",
     ),
     (
         "zemin kattaki kapıları 1 m yap",
@@ -751,7 +751,7 @@ const EDITS: &[(&str, &str)] = &[
     ),
     (
         "Tüm iç kapıları 90 cm yapalım lütfen, dış kapı 110 cm olsun",
-        "edit_openings {action: change, kind: door, openings: [Door 3, Door 2, Door 4, Kapı 6, Kapı 7, Kapı 8], width: 0.9}; edit_openings {action: change, kind: door, openings: [Door 1], width: 1.1}",
+        "edit_openings {action: change, kind: door, openings: [Door 3, Door 2, Door 4, Door 6, Door 7, Door 8], width: 0.9}; edit_openings {action: change, kind: door, openings: [Door 1], width: 1.1}",
     ),
     (
         "salona doğudan bi pencere daha acalım, 150 cm genişliğinde",
@@ -775,7 +775,7 @@ const EDITS: &[(&str, &str)] = &[
     ),
     (
         "Please widen all the windows on the south facade by 20 cm, thanks",
-        "edit_openings {action: change, kind: window, openings: [Pencere 9], width: 1.2}; edit_openings {action: change, kind: window, openings: [Window 1, Pencere 5], width: 1.4}; edit_openings {action: change, kind: window, openings: [Window 2, Pencere 6], width: 1.7}",
+        "edit_openings {action: change, kind: window, openings: [Window 9], width: 1.2}; edit_openings {action: change, kind: window, openings: [Window 1, Window 5], width: 1.4}; edit_openings {action: change, kind: window, openings: [Window 2, Window 6], width: 1.7}",
     ),
     (
         "Salonla mutfak arasına sürgülü bir kapı koyalım lütfen",
