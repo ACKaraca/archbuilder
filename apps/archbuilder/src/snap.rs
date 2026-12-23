@@ -968,8 +968,13 @@ fn lines(found: &mut Found<'_>) {
     let input = found.input;
     let p = input.pointer;
     let baselines = input.walls.len();
+    let step = input.pixels_per_unit.and_then(major_step);
+    let reach = NEAR_PIXELS * found.point;
+    let grid = Some(input.grid).filter(|g| g.is_finite() && *g > 0.0);
+    let grid = grid.unwrap_or(GRID);
     for (k, (seg, face_axis)) in edges(input).enumerate() {
         if let Some((_, q)) = nearest_on(&seg, p) {
+            let q = on_grid(&seg, q, |v| round_coordinate(v, step, reach, grid));
             let kind = if face_axis.is_some() {
                 Kind::Face
             } else {
@@ -988,6 +993,23 @@ fn lines(found: &mut Found<'_>) {
         if let Some(q) = nearest_on_arc(wall, p) {
             found.offer(5, q, Kind::Nearest);
         }
+    }
+}
+
+/// `q` of the segment `seg`, moved along it onto the grid by `round`: the coordinate along an
+/// axis, else the distance from the segment's start.
+fn on_grid(seg: &[P; 2], q: P, round: impl Fn(f64) -> f64) -> P {
+    let [a, b] = *seg;
+    let within = |v: f64, k: usize| v.clamp(a[k].min(b[k]), a[k].max(b[k]));
+    let (dx, dy) = (b[0] - a[0], b[1] - a[1]);
+    if dy.abs() < 1.0e-9 {
+        [within(round(q[0]), 0), q[1]]
+    } else if dx.abs() < 1.0e-9 {
+        [q[0], within(round(q[1]), 1)]
+    } else {
+        let length = dx.hypot(dy);
+        let t = round((q[0] - a[0]).hypot(q[1] - a[1])).min(length) / length;
+        [a[0] + dx * t, a[1] + dy * t]
     }
 }
 
@@ -1607,5 +1629,20 @@ mod tests {
         assert_eq!(at(0.049, None), [1.2, 0.0]);
         assert_eq!(at(0.049, Some([1.3, 0.1])), [1.2, 0.1]);
         assert_eq!(at(0.051, Some([1.3, 0.0])), [1.2, 0.0]);
+    }
+
+    #[test]
+    fn a_point_on_a_line_lands_on_a_whole_step_along_it() {
+        assert_eq!(
+            at([6.003, 0.02], &[], &[[[0.0, 0.0], [9.0, 0.0]]], None).point,
+            [6.0, 0.0]
+        );
+        let slanted = [[[0.0, 0.0], [3.0, 4.0]]];
+        let s = at([1.8011, 2.4009], &[], &slanted, None);
+        assert!(
+            (s.point[0].hypot(s.point[1]) - 3.0).abs() < 1.0e-9,
+            "{:?}",
+            s.point
+        );
     }
 }

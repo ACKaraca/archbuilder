@@ -2829,7 +2829,14 @@ impl WallInteraction {
             PointerKind::Click if event.button == Some(PointerButton::Primary) => {
                 if let Some(at) = at {
                     self.cursor = Some(at);
+                    let split = self
+                        .modify
+                        .current()
+                        .is_some_and(|r| r.command == archbuilder_commands::edit::WALL_SPLIT);
                     let ran = self.with_modify(cx, |tool, env, run| tool.click(env, run, at));
+                    if split {
+                        select_halves(cx, &snapshot);
+                    }
                     // The picked point, then why it was refused, right after it.
                     self.echo_point(cx, at);
                     if let Some(error) = ran.err().or_else(|| self.modify.take_error()) {
@@ -4943,6 +4950,23 @@ fn modify_id(command: &str) -> Option<&'static str> {
     ]
     .into_iter()
     .find(|c| *c == command)
+}
+
+/// Selects both pieces of a wall split since `before`: each then moves on its own.
+fn select_halves(cx: &InteractionContext<'_>, before: &arc_doc::Snapshot) {
+    let Ok(document) = cx.document() else {
+        return;
+    };
+    let after = document.snapshot();
+    let halves: Vec<ObjectId> = arc_doc::undo::differences(before, &after)
+        .into_iter()
+        .filter(|id| {
+            spatial::type_of(&after, *id).as_deref() == Some(archbuilder_model::types::WALL)
+        })
+        .collect();
+    if !halves.is_empty() {
+        cx.ask(habits::select_intent(&halves, "replace"));
+    }
 }
 
 /// Whether `text` asks for the room tool.

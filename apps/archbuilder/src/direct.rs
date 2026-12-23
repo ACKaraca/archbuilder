@@ -626,7 +626,11 @@ fn picked_last(snapshot: &Snapshot, id: ObjectId) -> bool {
 /// The box around what is drawn of an element, for the view ray.
 fn drawn_box(snapshot: &Snapshot, id: ObjectId) -> Option<(V3, V3)> {
     let lines = archbuilder_model::pick::outline(snapshot, &[], id);
-    let mut points = lines.iter().flatten();
+    // A railing is outlined by its walking line; its rail stands above that.
+    let rail = spatial::get(snapshot, id)
+        .and_then(|o| archbuilder_model::railing::Derived::of(snapshot, &o).ok())
+        .map(|d| d.rail);
+    let mut points = lines.iter().flatten().chain(rail.iter().flatten());
     let first = *points.next()?;
     Some(points.fold((first, first), |(mut lo, mut hi), p| {
         for k in 0..3 {
@@ -1065,11 +1069,29 @@ fn under(i: &Input<'_>) -> Vec<ObjectId> {
     let mut found = elements_under(i);
     // Datum lines are overlays or bare planes: neither the drawing nor the meshes meet them.
     for id in i.selection.iter().copied().take(MAX_WALLS) {
-        if datum_under(i, id) && !found.contains(&id) {
+        if (datum_under(i, id) || area_under(i, id)) && !found.contains(&id) {
             found.push(id);
         }
     }
     found
+}
+
+/// Whether the pointer is inside the outline of the area element `id` in a plan view: its drawing
+/// may hold only the edges, or, for a ceiling over the cut plane, nothing.
+fn area_under(i: &Input<'_>, id: ObjectId) -> bool {
+    let Some(at) = i.at.filter(|_| i.plan.is_some() && i.ray.is_some()) else {
+        return false;
+    };
+    if !picked_last(i.snapshot, id) || kind_of(i.snapshot, id).as_deref() == Some(ROOM) {
+        return false;
+    }
+    let lines = archbuilder_model::pick::outline(i.snapshot, &[], id);
+    lines.iter().any(|ring| {
+        let points: Vec<V2> = ring.iter().map(|p| [p[0], p[1]]).collect();
+        ring.len() > 3
+            && ring.first() == ring.last()
+            && archbuilder_model::floor::Boundary::polygons(vec![points]).contains(at)
+    })
 }
 
 /// Whether the pointer is on the line of the datum `id`, or in a model view on the outline of its
@@ -1138,7 +1160,7 @@ fn elements_under(i: &Input<'_>) -> Vec<ObjectId> {
     };
     let (o, d) = ray;
     let aperture =
-        i.at.map_or(0.0, |a| HIT_PIXELS * i.frame.px([a[0], a[1], o[2]]));
+        i.at.map_or(0.0, |a| HIT_PIXELS * i.frame.px([a[0], a[1], 0.0]));
     let a = aperture.min(0.5);
     let mut hits: Vec<(f64, ObjectId)> = Vec::new();
     for object in spatial::objects(i.snapshot, WALL).iter().take(MAX_WALLS) {

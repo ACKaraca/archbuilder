@@ -430,6 +430,13 @@ fn every_selected_kind_the_move_command_accepts_is_dragged_in_the_plan() {
             [2.0, 1.5],
         ),
         ("roof.create", json!({"points": square}), "roof", [2.0, 0.0]),
+        ("roof.create", json!({"points": square}), "roof", [1.4, 0.3]),
+        (
+            "ceiling.create",
+            json!({"points": square}),
+            "ceiling",
+            [1.4, 0.3],
+        ),
         (
             "column.create",
             json!({"at": [2.0, 1.0]}),
@@ -475,7 +482,7 @@ fn every_selected_kind_the_move_command_accepts_is_dragged_in_the_plan() {
         if command == "stair.create" {
             params = json!({"start": [0.0, 0.0], "to": [4.0, 0.0]});
         }
-        let mut ui = Ui::new(&format!("kind-{kind}"));
+        let mut ui = Ui::new(&format!("kind-{kind}-{}-{}", grab[0], grab[1]));
         ui.run(&format!("archbuilder.{command}"), params);
         plan(&mut ui);
         let element = only(&ui, &format!("archbuilder.{kind}"));
@@ -844,4 +851,155 @@ fn a_move_by_a_meter_is_a_meter_at_every_zoom() {
             assert!((by - 1.0).abs() < 1.0e-9, "column at {per_meter}: {by}");
         }
     }
+}
+
+#[test]
+fn selected_area_and_run_elements_are_dragged_in_3d_and_in_a_section() {
+    let square = json!([[0.0, 0.0], [4.0, 0.0], [4.0, 3.0], [0.0, 3.0]]);
+    let line = json!([[0.0, 0.0], [4.0, 0.0]]);
+    // The command, its parameters, the kind, where it is taken hold of in 3D and, for the
+    // section along x = 2, the point across and above the drawn line.
+    let table = [
+        (
+            "roof.create",
+            json!({"points": square}),
+            "roof",
+            [1.4, 0.3],
+            Some(1.5),
+        ),
+        (
+            "ceiling.create",
+            json!({"points": square}),
+            "ceiling",
+            [1.4, 0.3],
+            Some(1.5),
+        ),
+        (
+            "floor.create",
+            json!({"points": square}),
+            "floor",
+            [1.4, 0.3],
+            Some(1.5),
+        ),
+        (
+            "stair.create",
+            json!({"start": [0.0, 0.0], "to": [4.0, 0.0]}),
+            "stair",
+            [1.0, 0.0],
+            Some(0.0),
+        ),
+        (
+            "ramp.create",
+            json!({"start": [0.0, 0.0], "to": [4.0, 0.0], "rise": 1.0}),
+            "ramp",
+            [2.0, 0.0],
+            Some(0.0),
+        ),
+        (
+            "railing.create",
+            json!({"points": line}),
+            "railing",
+            [2.0, 0.0],
+            Some(0.0),
+        ),
+        (
+            "separation.create",
+            json!({"points": line, "closed": false}),
+            "separation",
+            [2.0, 0.0],
+            None,
+        ),
+    ];
+    let mut failed = Vec::new();
+    for (command, params, kind, grab, across) in table {
+        for section in [false, true] {
+            if section && across.is_none() {
+                continue;
+            }
+            let mut ui = Ui::new(&format!("views-{kind}-{section}"));
+            ui.run(&format!("archbuilder.{command}"), params.clone());
+            let element = only(&ui, &format!("archbuilder.{kind}"));
+            let outline = archbuilder_model::pick::outline(&ui.snapshot(), &[], element);
+            let heights: Vec<f64> = outline.iter().flatten().map(|p| p[2]).collect();
+            let top = heights.iter().copied().fold(f64::NEG_INFINITY, f64::max);
+            // A ramp is met half way up its rise, a railing at its rail.
+            let top = match kind {
+                "ramp" => 0.45,
+                "railing" => 0.9,
+                _ if top.is_finite() => top,
+                _ => 0.0,
+            };
+            let (from, to) = if section {
+                let view = ui.run(
+                    "archbuilder.view.create_section",
+                    json!({"start": [2.0, -3.0], "end": [2.0, 6.0]}),
+                );
+                let view = view["view"].as_str().unwrap().to_owned();
+                ui.invoke(ui::OPEN_VIEW, json!({"view": view}));
+                ui.frame(Vec::new(), Vec::new());
+                let y = across.unwrap();
+                ([2.0, y, top], [2.0, y + 1.0, top])
+            } else {
+                look(&mut ui, [2.0, 1.4, 30.0], [2.0, 1.5, 0.0]);
+                ui.frame(Vec::new(), Vec::new());
+                ([grab[0], grab[1], top], [grab[0], grab[1] + 1.0, top])
+            };
+            ui.select(&[element]);
+            let before = values(&ui, element);
+            drag(&mut ui, from, to);
+            if ui.selection() != [element] || values(&ui, element) == before {
+                let view = if section { "section" } else { "3d" };
+                failed.push(format!("{kind} in {view} (top {top}): not moved"));
+            }
+        }
+    }
+    assert!(failed.is_empty(), "{failed:?}");
+}
+
+#[test]
+fn a_selected_area_is_dragged_in_its_area_plan() {
+    let mut ui = Ui::new("area-drag");
+    room(&mut ui);
+    let made = ui.run("archbuilder.area.create", json!({"points": [[3.0, 2.0]]}));
+    let area: ObjectId = made["areas"][0].as_str().unwrap().parse().unwrap();
+    let view = ui.run("archbuilder.view.create_area_plan", json!({}));
+    let view = view["view"].as_str().unwrap().to_owned();
+    ui.invoke(ui::OPEN_VIEW, json!({"view": view}));
+    settle(&mut ui);
+    ui.select(&[area]);
+    let before = values(&ui, area);
+    drag(&mut ui, [2.0, 1.0, 0.0], [3.0, 2.0, 0.0]);
+    assert_eq!(ui.selection(), [area]);
+    assert_ne!(values(&ui, area), before);
+}
+
+#[test]
+fn a34_a_split_cuts_at_a_whole_step_and_selects_both_pieces() {
+    let mut ui = Ui::new("a34");
+    let w = wall(&mut ui, [0.0, 0.0], [5.0, 0.0]);
+    far_out(&mut ui);
+    ui.run(
+        "archbuilder.door.place",
+        json!({"wall": w.to_string(), "distance": 4.45}),
+    );
+    plan(&mut ui);
+    ui.line("split");
+    // A few millimeters off 3 m, under one step of the grid.
+    let at = ui.screen([2.998, 0.03, 0.0]);
+    ui.point(at);
+    ui.button(at, PointerButton::Primary, true);
+    ui.drop_at(at);
+    ui.frame(Vec::new(), Vec::new());
+    let snapshot = ui.snapshot();
+    let pieces: Vec<_> = spatial::objects(&snapshot, WALL)
+        .into_iter()
+        .filter_map(|o| Some((o.id, archbuilder_model::wall::Wall::from_values(&o.values)?)))
+        .filter(|(_, w)| w.start[1] == 0.0)
+        .collect();
+    let mut ends: Vec<[f64; 2]> = pieces.iter().map(|(_, w)| w.end).collect();
+    ends.sort_by(|a, b| a[0].total_cmp(&b[0]));
+    assert_eq!(ends, [[3.0, 0.0], [5.0, 0.0]]);
+    let selected = ui.selection();
+    assert_eq!(selected.len(), 2);
+    assert!(pieces.iter().all(|(id, _)| selected.contains(id)));
 }
