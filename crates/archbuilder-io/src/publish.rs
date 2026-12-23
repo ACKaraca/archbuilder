@@ -928,6 +928,12 @@ fn room_label_items(
     };
     let mut items = Vec::new();
     for label in room_labels::labels(snapshot, view) {
+        // A label beside its room has a thin leader to it.
+        if let Some(line) = room_labels::leader_primitive(&label)
+            && let Some(item) = placed_item(&line, to_sheet)?
+        {
+            items.push(item);
+        }
         let at = to_sheet.transform_point(&Point2::new(label.at[0], label.at[1]));
         items.extend(text_block(
             fonts,

@@ -568,7 +568,7 @@ fn dump(env: &Env) -> String {
 }
 
 #[test]
-fn a_label_is_moved_inside_its_room_and_back_and_the_room_stays_as_it_is() {
+fn a_label_is_moved_and_put_back_and_the_room_stays_as_it_is() {
     let env = Env::new();
     let walls = env.house();
     env.run("archbuilder.room.place", json!({"points": [[5.0, 3.0]]}))
@@ -598,26 +598,38 @@ fn a_label_is_moved_inside_its_room_and_back_and_the_room_stays_as_it_is() {
     )
     .unwrap();
     assert_eq!(label(&env).at, [3.0, 2.5]);
-    // Outside the room is refused, and nothing changes.
-    let outside = env
+    assert!(label(&env).leader.is_none());
+    // Farther from the room than the storey is wide is refused, and nothing changes.
+    let far = env
         .run(
             "archbuilder.room.move_label",
-            json!({"room": room.id, "to": [12.0, 3.0]}),
+            json!({"room": room.id, "to": [40.0, 3.0]}),
         )
         .unwrap_err();
-    assert_eq!(outside.code(), "ab.cmd.room_label_outside");
+    assert_eq!(far.code(), "ab.cmd.room_label_far");
     assert_eq!(label(&env).at, [3.0, 2.5]);
-    // The wall on the left moves in past the label: it is at the automatic place again, and
-    // back at its own place when the wall moves back.
+    // The wall on the left moves in past the label: the label stays where it was put, now
+    // outside its room, with a leader to the nearest point of the room. When the wall moves
+    // back it is inside again and has none.
     env.run(
         "archbuilder.modify.move",
         json!({"objects": [walls[0]], "displacement": [4.0, 0.0]}),
     )
     .unwrap();
-    assert!(!label(&env).placed);
-    assert_eq!(label(&env).at, [5.0, 3.0]);
+    let outside = label(&env);
+    assert!(outside.placed);
+    assert_eq!(outside.at, [3.0, 2.5]);
+    let (from, to) = outside.leader.unwrap();
+    // The inner face of the moved wall is at x 4.1; the leader runs level to it from the edge
+    // of the text.
+    assert!(close(to[0], 4.1) && close(to[1], 2.5), "{to:?}");
+    assert!(
+        from[0] > 3.0 && from[0] < 4.1 && close(from[1], 2.5),
+        "{from:?}"
+    );
     env.undo();
     assert_eq!(label(&env).at, [3.0, 2.5]);
+    assert!(label(&env).leader.is_none());
     // Back to the automatic place in one step; each step undoes to the document before it.
     let automatic = env
         .run(
@@ -647,6 +659,60 @@ fn a_label_is_moved_inside_its_room_and_back_and_the_room_stays_as_it_is() {
         json!({"room": room.id, "to": [2.0, 2.0], "automatic": true}),
     );
     assert_eq!(both.unwrap_err().code(), "cmd.params.invalid");
+}
+
+#[test]
+fn a_label_beside_a_small_room_has_a_leader_and_counts_for_nothing_of_the_room_it_stands_in() {
+    let env = Env::new();
+    env.house();
+    // A closet of 1 m by 1 m in the corner of the house, and the hall around it.
+    env.wall([1.0, 0.0], [1.0, 1.0]);
+    env.wall([0.0, 1.0], [1.0, 1.0]);
+    env.run(
+        "archbuilder.room.place",
+        json!({"points": [[0.5, 0.5], [5.0, 3.0]]}),
+    )
+    .unwrap();
+    let rooms = env.rooms();
+    let (closet, hall) = (rooms[0].clone(), rooms[1].clone());
+    assert!(closet.area().unwrap() < 1.0 && hall.area().unwrap() > 50.0);
+    let before: Vec<f64> = rooms.iter().map(|r| r.area().unwrap()).collect();
+    // The label of the closet is put into the hall, where its text has room.
+    env.run(
+        "archbuilder.room.move_label",
+        json!({"room": closet.id, "to": [3.0, 2.0]}),
+    )
+    .unwrap();
+    let snapshot = env.document.snapshot();
+    let view = spatial::objects(&snapshot, archbuilder_model::types::PLAN_VIEW)[0].id;
+    let labels = archbuilder_model::room_labels::labels(&snapshot, view);
+    let of = |id| labels.iter().find(|l| l.room == id).unwrap();
+    // It names the closet, with the area of the closet, and leads to the closet.
+    let moved = of(closet.id);
+    assert_eq!(moved.at, [3.0, 2.0]);
+    assert_eq!(moved.name, closet.room.name);
+    assert!(close(moved.area.unwrap(), closet.area().unwrap()));
+    let (from, to) = moved.leader.unwrap();
+    assert!(to[0] <= 1.0 && to[1] <= 1.0, "{to:?}");
+    assert!(from[0] < 3.0 && from[1] < 2.0, "{from:?}");
+    // The hall keeps its own label, its point and its area; so does the closet.
+    let own = of(hall.id);
+    assert!(own.leader.is_none());
+    assert_eq!(own.name, hall.room.name);
+    assert!(close(own.area.unwrap(), hall.area().unwrap()));
+    let after: Vec<f64> = env.rooms().iter().map(|r| r.area().unwrap()).collect();
+    assert_eq!(after, before);
+    assert_eq!(env.rooms()[0].room.point, closet.room.point);
+    assert!(env.findings().is_empty(), "{:?}", env.findings());
+    // Back to the automatic place: no leader.
+    env.run(
+        "archbuilder.room.move_label",
+        json!({"room": closet.id, "automatic": true}),
+    )
+    .unwrap();
+    let snapshot = env.document.snapshot();
+    let labels = archbuilder_model::room_labels::labels(&snapshot, view);
+    assert!(labels.iter().all(|l| l.leader.is_none() && !l.placed));
 }
 
 #[test]

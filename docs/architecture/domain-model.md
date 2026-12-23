@@ -404,7 +404,7 @@ do not bound.
 | `upper_level`, `upper_offset` | The top: the named level, else the level above the storey, else 3 m above the storey's level; plus the offset | The reference is cleared when the level is deleted |
 | `base_offset` | The base's distance above the storey's level | -1000 m to 1000 m; 0 by default |
 | `pinned` | Whether the room is pinned (schema 1.1) | Absent: unpinned |
-| `label_x`, `label_y` | Where the label was put (schema 1.6; the two fields stand behind the parameter values, the phases and the design option, which a room had before them) | Absent: the automatic place. Within the coordinate range; a document written before has neither and opens unchanged |
+| `label_x`, `label_y` | Where the label was put (schema 1.6; the two fields stand behind the parameter values, the phases and the design option, which a room had before them) | Absent: the automatic place. Within the coordinate range, inside the room or beside it: outside, `room_labels` gives the label a leader to the nearest point of the room's boundary. A document written before has neither field and opens unchanged |
 
 The boundary is the smallest closed loop of walls around the point (the floor's loop finding: walls
 are split where an end lies on another wall and where two walls cross; an end inside the body of another wall, as when the pointer snapped to its face, counts as lying on its baseline; so a wall that runs past
