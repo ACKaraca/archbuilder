@@ -1,10 +1,13 @@
 //! The room labels of a plan drawing: what each room of the view's storey is called on the plan
 //! (name and number on one line, the area in the project's unit or the state on the next), where
-//! the label is centered (the room's point) and how tall its text is. The window and the published
+//! the label is centered (the place it was put, else the room's point) and how tall its text is. The window and the published
 //! sheet both read this, so a plan on screen and on paper agree.
 //!
 //! Heights are the annotation text height on paper times the view's scale, in meters of the view
-//! like [`crate::annotation`] texts. Nothing is stored: labels derive from the rooms.
+//! like [`crate::annotation`] texts. Labels derive from the rooms; the one thing stored is the
+//! place a label was put (`label_x`, `label_y` of the room). That place is used while it lies in
+//! the room: when a change of the walls leaves it outside, the label stands at the automatic
+//! place again, and comes back when the room reaches it again.
 
 use std::sync::Mutex;
 
@@ -37,8 +40,12 @@ pub struct RoomLabel {
     pub area: Option<f64>,
     /// What the walls make of the room.
     pub state: State,
-    /// The center of the text, in the view's coordinates in meters: the room's point.
+    /// The center of the text, in the view's coordinates in meters: where it was put, else the
+    /// room's point.
     pub at: [f64; 2],
+    /// Whether the label stands where it was put: it is then not moved to make it fit or to
+    /// clear other things.
+    pub placed: bool,
     /// The text height in meters of the view.
     pub height: f64,
     /// Whether the number has a line of its own, because the room is too narrow for both.
@@ -49,13 +56,15 @@ impl RoomLabel {
     /// The label of `entry` with `area` (its net area), for a view of scale denominator `scale`.
     #[must_use]
     pub fn of(entry: &Entry, area: Option<f64>, scale: f64) -> Self {
+        let placed = entry.room.label.filter(|p| holds(entry, *p));
         Self {
             room: entry.id,
             name: entry.room.name.clone(),
             number: entry.room.number.clone(),
             area,
             state: entry.state(),
-            at: entry.room.point,
+            at: placed.unwrap_or(entry.room.point),
+            placed: placed.is_some(),
             height: paper::TEXT * scale / 1000.0,
             stacked: false,
         }
@@ -94,6 +103,12 @@ impl RoomLabel {
             })
         };
         if self.number.is_none() {
+            return;
+        }
+        // A label put by hand stays where it was put: only the number goes below the name
+        // where both do not fit.
+        if self.placed {
+            self.stacked = !fits(self);
             return;
         }
         // Square meters of the view to square millimeters of paper.
@@ -297,6 +312,7 @@ fn area_labels(
             area: e.square_meters(),
             state: e.state,
             at: e.area.point,
+            placed: false,
             name: e.area.name,
             number: None,
             height: paper::TEXT * scale / 1000.0,
@@ -343,6 +359,12 @@ fn segment_meets(p: [f64; 2], q: [f64; 2], b: Box2) -> bool {
 }
 
 /// Whether `p` lies inside the region of `entry` (outer loop, holes excluded).
+/// Whether the enclosed room `entry` holds the point `p`: a label can be put there.
+#[must_use]
+pub fn holds(entry: &Entry, p: [f64; 2]) -> bool {
+    entry.state() == State::Enclosed && inside(entry, p)
+}
+
 fn inside(entry: &Entry, p: [f64; 2]) -> bool {
     let crossings: usize = entry
         .footprint
@@ -648,7 +670,7 @@ fn clear_of_things(
             })
             .collect()
     });
-    for label in labels {
+    for label in labels.iter_mut().filter(|l| !l.placed) {
         if let Some(&(_, (at, stacked, named))) = places.iter().find(|p| p.0 == label.room) {
             (label.at, label.stacked) = (at, stacked);
             if !named {

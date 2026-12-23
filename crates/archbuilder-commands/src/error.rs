@@ -71,6 +71,18 @@ pub mod codes {
         category: Category::Conflict,
         message_id: "ab-cmd-would-cut",
     };
+    /// The outline of a face region is no closed polygon of three points or more.
+    pub const FACE_OUTLINE: ErrorCode = ErrorCode {
+        code: "ab.cmd.face_outline",
+        category: Category::InvalidInput,
+        message_id: "ab-cmd-face-outline",
+    };
+    /// No two wall ends meet at the point a corner command names.
+    pub const NO_CORNER_AT: ErrorCode = ErrorCode {
+        code: "ab.cmd.no_corner_at",
+        category: Category::NotFound,
+        message_id: "ab-cmd-no-corner-at",
+    };
     /// A join or a cut does not name two different walls, columns, beams, floors or roofs.
     pub const BODY_PAIR: ErrorCode = ErrorCode {
         code: "ab.cmd.body_pair",
@@ -584,6 +596,12 @@ pub mod codes {
         code: "ab.cmd.view_crop",
         category: Category::InvalidInput,
         message_id: "ab-error-view-crop",
+    };
+    /// The label of a room is put at a point the room does not hold.
+    pub const ROOM_LABEL_OUTSIDE: ErrorCode = ErrorCode {
+        code: "ab.cmd.room_label_outside",
+        category: Category::InvalidInput,
+        message_id: "ab-cmd-room-label-outside",
     };
     /// Interior elevations need an enclosed room.
     pub const ROOM_NOT_ENCLOSED: ErrorCode = ErrorCode {

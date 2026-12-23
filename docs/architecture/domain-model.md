@@ -115,6 +115,29 @@ any of them is created, changed or deleted. The cleaned layers, the plan lines a
 the objects they are made from (the walls of the storey, their types and openings, the slab, the stairs, the levels)
 are unchanged, so an edit that touches none of them recomputes nothing.
 
+**Corner arrangements.** The ways the walls whose ends meet at one point can join there are listed
+by `archbuilder_model::corner::arrangements` ([editing behavior](../product/editing-behavior.md),
+section 7.1): the join of all (two walls mitered, more in a star or stopped at the walls that run
+on), each wall stopped at the other (`butt`, and `square` where that is another shape), no join,
+and for three walls or more the join without each one of them. Two entries that give the same
+footprints are listed once, so the list is finite and has no repeats, and each entry carries the
+footprints `join::footprints` makes of it, which is the preview. `archbuilder.wall.corner`
+applies an entry by its position or stepped from the present one, by writing the join styles of
+the ends at that corner only (one undo step); `archbuilder.wall.corner_list` lists them. A
+corner is also a T: an end that lies on the body of a wall (`through` in the result); the wall
+that runs through has no end there and nothing to choose, so the list is the stem stopped at its
+face or not joined. Two walls that only cross have no corner. When the ends of a corner have
+styles no entry gives (two of four ends taken out of the join by hand), the corner has no
+present entry: `current` is absent, every entry can be applied, and a step forward starts at the
+first. Each entry is made from the walls that decide the footprints of the corner's walls (those
+at their ends and at the far ends of those), which gives what the whole storey gives
+(`the_arrangements_among_many_walls_are_those_of_the_storey_joined_whole`); among 1012 walls the
+list takes 1 ms in a release build. The
+corner tool (`apps/archbuilder/src/corner_tool.rs`) picks a corner, steps with previous and next,
+ghosts the entry in turn, and applies or cancels. Not built: the order in which three or more
+walls butt, the default by build-up and priority at an L, and the fall back of a long miter to a
+butt (a corner that would reach too far stays square, as before).
+
 **Layers at joins.** The footprint above is divided into the layers of the wall's type, and where
 walls meet, each layer is cleaned by its function. The functions have a priority, from the highest:
 structure, substrate, thermal, finish. At a corner (two walls, or a star) the layers of two
@@ -370,6 +393,7 @@ do not bound.
 | `upper_level`, `upper_offset` | The top: the named level, else the level above the storey, else 3 m above the storey's level; plus the offset | The reference is cleared when the level is deleted |
 | `base_offset` | The base's distance above the storey's level | -1000 m to 1000 m; 0 by default |
 | `pinned` | Whether the room is pinned (schema 1.1) | Absent: unpinned |
+| `label_x`, `label_y` | Where the label was put (schema 1.6; the two fields stand behind the parameter values, the phases and the design option, which a room had before them) | Absent: the automatic place. Within the coordinate range; a document written before has neither and opens unchanged |
 
 The boundary is the smallest closed loop of walls around the point (the floor's loop finding: walls
 are split where an end lies on another wall and where two walls cross; an end inside the body of another wall, as when the pointer snapped to its face, counts as lying on its baseline; so a wall that runs past
@@ -407,10 +431,20 @@ a view from above only those whose point is in the visible area. A tag is center
 rooms, no sloped tops, no separation lines.
 
 Room labels of a plan (`archbuilder_model::room_labels`, a pure function of the snapshot and a plan
-view; nothing is stored): for each room of the view's storey, name and number on one line
+view; the one thing stored is the place a label was put): for each room of the view's storey, name and number on one line
 (`Name  101`) and on the next the net area in the project's area unit with the language's decimal
 separator, or the state (not enclosed, redundant) when there is no area. The label is centered on
-the room's point; its height is the annotation text height on paper (2.5 mm) times the view's scale,
+the place it was put (`label_x`, `label_y`) while that place lies in the enclosed room, else on
+the room's point: when a change of the walls leaves the place outside, the label stands at the
+automatic place again, and returns when the room reaches it again (the stored place is kept,
+never rewritten by a derivation). A label that was put somewhere is not moved to fit or to clear
+a dimension; only its number goes below the name where both do not fit. `archbuilder.room.move_label`
+puts the label of a room `to` a point inside it, moves it by a `displacement`, or back to the
+`automatic` place (one undo step; a point outside the room is refused; the room's point, boundary
+and area do not change). The place goes with the room when it is moved, rotated, mirrored,
+copied, pasted or generated by a group. The plan in the window, the sheet preview, the PDF and
+the DXF read the same labels, so the place is the same in all of them.
+In every case its height is the annotation text height on paper (2.5 mm) times the view's scale,
 like annotation texts. The window draws it as an anchored label and the published sheet prints it
 as a text block through the notes path (PDF glyphs, DXF `TEXT`/`MTEXT` on the room layer, the sheet
 preview), black on paper, so the two agree; the plan window shows these labels instead of the
@@ -1675,6 +1709,7 @@ occurrence's); a window type is `SINGLE_PANEL` or `DOUBLE_PANEL_VERTICAL`.
 | `OptionSet`, `DesignOption` | Primary flag | Elements |
 | `GroupDefinition`, `GroupInstance` | Members, frame, level mapping, exceptions, identity map | Members are ordinary records flagged with `group_member_of` |
 | `BodyJoin`, `BodyCut` | Two bodies; for a join its state and which body runs through; for a cut the body that loses space and its cutter (`archbuilder.body_join`, `archbuilder.body_cut`, see [Bodies that meet](#bodies-that-meet)) | Walls, columns, beams, floors, roofs; deleted with either body |
+| `FaceRegion` | Host, face, outline in the coordinates of the face, material, order (`archbuilder.face_region`, see [Face regions](#face-regions)) | A wall or floor; deleted with it |
 | `Assembly`, `Part` | Members, source layer, divisions | Derived from elements |
 | `Link`, `LinkInstance`, `MonitoredElement`, `CoordinationItem` | Source, hash, position, state | External references through `arc-doc` |
 | `Issue` | BCF topic, viewpoints, references | Hub synchronized |
@@ -1850,6 +1885,64 @@ profile give way; a beam, a floor, a leaning wall and a wall with a profile take
 their own body, and a roof takes none. Under a roof, the part of a wall above the top of a taker
 is left out where the roof comes down to that top. Whether a join touches is found with the
 prisms around the bodies (a wall by the footprints of its facets).
+
+## Face regions
+
+A region gives part of a face of an element a material of its own without changing the element
+or its type (`archbuilder_model::face_region`; [editing behavior](../product/editing-behavior.md),
+section 7.2; capability AB-VIEW-023).
+
+`archbuilder.face_region`, owned by no element (a group definition owns the regions of its
+members, and each instance generates its own from them):
+
+| Field | Meaning | Rules |
+|---|---|---|
+| `host` | The element the face belongs to | A wall or a floor. The record is deleted with it |
+| `face` | `exterior`, `interior`, `top`, `start` or `end` | `exterior` when absent |
+| `outline` | The closed outline as points `u`, `v` in the coordinates of the face: on a side of a wall the distance along the baseline from its start and the height above its base | At most 256 points, at least three, no crossing. Absent: the whole face |
+| `material` | The material by name | Absent: the region divides the face and paints nothing |
+| `order` | The place in the order the regions of the element were made | Where two overlap, the higher number wins |
+
+The type is new in the format: a document written before it has no such records and opens
+unchanged. An earlier version of the program that opens a document with regions keeps them as
+they are and refuses to delete an element that one of them names.
+
+Derived, never stored: what is visible of a region is its outline clipped to the face, less the
+openings of doors and windows, less what a joined body or a cutter takes of the face of a
+straight wall (where a column runs through the outer layer there is no face), less the regions
+with a material made after it. A region without a material only divides the face: it takes
+nothing from a painted one. Clipping never deletes: a region
+the face no longer reaches is listed as hidden and comes back when the wall grows again
+(`face_region::painted`). The net face is the face with its openings and what other bodies take
+out (`face_region::net_face`); the painted areas and what remains of the finish add up to it. The
+material takeoff (`schedule::takeoff`) gives the painted area to the material of the region and
+takes it from the finish of that side of a wall (its outermost layer), as far as the wall gave
+that row area: a row has the face of a wall once, so a wall of one layer painted on both sides
+leaves nothing of its row and never less.
+
+The regions follow the element: their coordinates are those of the face, so a move or a rotation
+of the whole wall changes nothing; when the start of a wall moves along its line or its arc (an
+end drag, a typed length, a trim, a corner) the outlines shift by what the doors and windows
+shift, so that they keep their place; a wall stored end for end (a flip, a reflection) has its
+outlines measured from the new start, on the same sides; a split wall has the regions on both
+pieces, each in its own coordinates; walls that are merged keep the regions of both, a region of
+a whole face becoming the band over the stretch its wall had, and those of a wall drawn the other
+way going to the other side; a copy, a paste (the clipboard content names them under `regions`)
+and an instance of a group have the regions of their walls; a change of type keeps them.
+
+Commands, each one undo step: `archbuilder.face.region` (an outline or the whole face, with or
+without a material), `archbuilder.face.split` (two regions divided at a `height` over the full
+width, or at a `distance` over the full height; the bands reach past the face, so they follow a
+wall that grows), `archbuilder.face.paint` (a region, or a whole face), `archbuilder.face.clear`,
+`archbuilder.face.set_outline`, `archbuilder.face.remove`, and the read-only
+`archbuilder.face.takeoff` (per face: net area, each region with its area and whether it is
+hidden, painted area, remaining finish).
+
+Limits: areas are derived for the two side faces of a wall, as length by height less openings
+and less what other bodies take of a straight wall; the cut of a corner or of a profile is not
+taken out. A region on another face or on a floor is stored and listed without an area. The
+regions are not drawn in 3D or in elevations yet and are not written to IFC: the loss report
+names them, one item per element (`ab.io.ifc.face_region_not_written`).
 
 ## Regeneration and dependency rules
 

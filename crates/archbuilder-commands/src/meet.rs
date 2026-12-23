@@ -117,6 +117,12 @@ pub struct Change {
     pub new: Wall,
     /// Its doors, windows and openings whose stored place changes.
     pub hosted: Vec<Hosted>,
+    /// How far the start of the wall moved along the wall itself: what its doors, windows and
+    /// the regions of its faces give up to stay where they are. Zero for a wall that moves as a
+    /// whole.
+    pub shift: f64,
+    /// Whether a reflection stores the wall end for end.
+    pub reversed: bool,
 }
 
 /// Why a wall that is not held does not change.
@@ -1005,6 +1011,8 @@ impl Scene {
                 old: item.old,
                 new: item.new,
                 hosted,
+                shift,
+                reversed: turned.is_some(),
             });
         }
         changes.sort_by_key(|c| !c.held);
@@ -1073,6 +1081,9 @@ pub fn write(txn: &mut Txn, changes: &[Change]) -> arc_base::Result<()> {
                 )?;
             }
         }
+        // The regions of the faces keep their place, as the doors and windows do.
+        let reversed = change.reversed.then(|| old.length());
+        crate::face::keep_place(txn, change.wall, change.shift, reversed)?;
         for hosted in &change.hosted {
             txn.modify(
                 hosted.insert,

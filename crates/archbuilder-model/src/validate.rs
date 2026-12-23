@@ -99,8 +99,8 @@ fn identifier_problem(candidate: &Snapshot, object: &Object) -> Option<Error> {
 /// The kinds that are not told apart by a name: the project; rooms (by number); grids;
 /// components and family instances (an optional mark); foreign elements; and the kinds whose
 /// first field is no name (an annotation's kind, a viewport's or sheet item's sheet, a
-/// publication, the first body of a join or a cut).
-const UNNAMED: [&str; 12] = [
+/// publication, the first body of a join or a cut, the host of a face region).
+const UNNAMED: [&str; 13] = [
     PROJECT,
     ROOM,
     types::GRID,
@@ -113,6 +113,7 @@ const UNNAMED: [&str; 12] = [
     types::PUBLICATION,
     types::BODY_JOIN,
     types::BODY_CUT,
+    types::FACE_REGION,
 ];
 
 fn name_taken(object: &Object) -> Error {
@@ -1526,6 +1527,9 @@ fn pin_free(key: &str) -> &'static [usize] {
             room::CEILING_FINISH,
             room::BASE_FINISH,
             room::PINNED,
+            // The pin holds the room, not where its label stands.
+            room::LABEL_X,
+            room::LABEL_Y,
         ],
         ROOF => &[
             types::roof::NAME,

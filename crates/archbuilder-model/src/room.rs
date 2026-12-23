@@ -443,6 +443,9 @@ pub struct Room {
     pub upper_offset: f64,
     /// The base's offset from the level of the storey, in meters.
     pub base_offset: f64,
+    /// Where the label was put; `None` for the automatic place. A place outside the room is
+    /// kept and not used (see [`crate::room_labels`]).
+    pub label: Option<[f64; 2]>,
 }
 
 fn text(values: &[Option<Value>], at: usize) -> Option<String> {
@@ -476,6 +479,9 @@ impl Room {
             },
             upper_offset: types::meters(values, room::UPPER_OFFSET).unwrap_or(0.0),
             base_offset: types::meters(values, room::BASE_OFFSET).unwrap_or(0.0),
+            label: types::meters(values, room::LABEL_X)
+                .zip(types::meters(values, room::LABEL_Y))
+                .map(|(x, y)| [x, y]),
         })
     }
 }

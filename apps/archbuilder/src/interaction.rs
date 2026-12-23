@@ -15,6 +15,7 @@
 
 mod attach;
 mod band;
+mod geometry;
 mod habits;
 mod outcome;
 mod sketch;
@@ -978,6 +979,8 @@ pub struct WallInteraction {
     matching: Option<Option<ObjectId>>,
     /// Attach top in progress: waiting for walls, or for the roof or floor.
     attaching: Option<attach::Attach>,
+    /// The tools of joins, cuts, corners and face regions.
+    geometry: crate::geometry_tools::GeometryTools,
     /// The name of the source's type, for the match prompt.
     match_type_name: String,
     /// Whether the tab's document was checked for types once (see [`upgrade_invocation`]).
@@ -1065,6 +1068,7 @@ impl WallInteraction {
             habits: habits::Habits::default(),
             matching: None,
             attaching: None,
+            geometry: crate::geometry_tools::GeometryTools::new(),
             match_type_name: String::new(),
             upgrade_tried: false,
             wake: 0,
@@ -1460,6 +1464,7 @@ impl WallInteraction {
         self.matching = None;
         self.attaching = None;
         self.sketching = None;
+        self.geometry.stop();
     }
 
     /// The elevation of the plane the running tool works on.
@@ -2279,6 +2284,16 @@ impl Interaction for WallInteraction {
                 self.attach_enter(cx);
                 Ok(())
             }
+            // Joins, cuts, corners and face regions: Escape steps back once, text answers.
+            LineAction::Cancel if self.geometry.running() => {
+                self.geometry.escape();
+                Ok(())
+            }
+            LineAction::Submit(text) if self.geometry.running() => {
+                self.geometry_text(cx, &text);
+                Ok(())
+            }
+            LineAction::Submit(text) if self.geometry_start(cx, text.trim()) => Ok(()),
             LineAction::Cancel if self.matching.is_some() => {
                 self.matching = None;
                 Ok(())
@@ -2597,6 +2612,7 @@ impl Interaction for WallInteraction {
             .or_else(|| self.annotate_prompt())
             .or_else(|| self.match_prompt())
             .or_else(|| self.attach_prompt())
+            .or_else(|| self.geometry_prompt())
             .or_else(|| self.sketch_prompt())
             .map(|p| self.with_point_format(p));
         let options = prompt
@@ -2638,6 +2654,7 @@ impl Interaction for WallInteraction {
                 .chain(self.room_hover.iter().cloned())
                 .chain(self.stair_ghost.iter().cloned())
                 .chain(self.datum_ghost.iter().cloned())
+                .chain(self.geometry.overlays().iter().cloned())
                 .chain(self.annotate_hover.iter().cloned())
                 .chain(self.band_overlay())
                 .chain(self.section_box_edges())
@@ -2766,6 +2783,9 @@ impl WallInteraction {
             return taken;
         }
         if let Some(taken) = self.attach_pointer(cx, event) {
+            return taken;
+        }
+        if let Some(taken) = self.geometry_pointer(cx, event) {
             return taken;
         }
         let Some(chain) = self.tool.chain().cloned() else {
@@ -3828,6 +3848,9 @@ impl WallInteraction {
             self.start_attach(cx);
             return Ok(());
         }
+        if intent.params.is_empty() && self.geometry_start(cx, command) {
+            return Ok(());
+        }
         if command == ROOF_CREATE && intent.params.is_empty() {
             self.tool.stop();
             self.inserts.stop();
@@ -4377,6 +4400,7 @@ impl WallInteraction {
             || self.matching.is_some()
             || self.attaching.is_some()
             || self.sketching.is_some()
+            || self.geometry.running()
     }
 
     /// After a command of the product: what the pointer outlined may be gone (a delete), so the

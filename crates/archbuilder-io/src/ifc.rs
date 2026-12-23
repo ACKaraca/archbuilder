@@ -1908,6 +1908,25 @@ pub fn export_ifc(snapshot: &Snapshot, options: &ExportOptions) -> Result<Export
             &body,
         );
     }
+    // The regions of faces are not written: one item per element that has some.
+    let mut hosts: std::collections::BTreeMap<arc_base::ObjectId, usize> =
+        std::collections::BTreeMap::new();
+    for region in spatial::objects(snapshot, archbuilder_model::types::FACE_REGION)
+        .iter()
+        .filter_map(|o| archbuilder_model::face_region::Region::of(o))
+    {
+        *hosts.entry(region.host).or_default() += 1;
+    }
+    for (host, count) in hosts {
+        if let Some(host) = spatial::get(snapshot, host) {
+            mapper.lose_n(
+                reasons::FACE_REGION_NOT_WRITTEN,
+                "IFCCOVERING",
+                &host,
+                count,
+            );
+        }
+    }
     // The annotations of a plan view are drawn from the model in that view: one item per view.
     for view in spatial::objects(snapshot, archbuilder_model::types::PLAN_VIEW) {
         let count = archbuilder_model::annotation::of_view(snapshot, view.id).len();

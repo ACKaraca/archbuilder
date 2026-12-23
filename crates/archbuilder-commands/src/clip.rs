@@ -422,10 +422,24 @@ pub fn capture(snapshot: &Snapshot, selected: &[ObjectId]) -> Result<Json> {
             }));
         }
     }
+    // The regions of the faces of the elements in the content go with them.
+    let mut regions: Vec<Json> = Vec::new();
+    for object in spatial::objects(snapshot, types::FACE_REGION) {
+        if let Some(region) = archbuilder_model::face_region::Region::of(&object)
+            && has(region.host)
+        {
+            regions.push(json!({
+                "host": region.host.to_string(), "face": region.face.code(),
+                "outline": region.outline, "material": region.material, "order": region.order
+            }));
+        }
+    }
     let mut content = json!({ "format": "archbuilder-clip", "version": 1, "items": items });
-    if let (false, Some(map)) = (bonds.is_empty(), content.as_object_mut()) {
-        bonds.truncate(MAX_ITEMS);
-        map.insert("bonds".into(), Json::Array(bonds));
+    for (name, mut list) in [("bonds", bonds), ("regions", regions)] {
+        if let (false, Some(map)) = (list.is_empty(), content.as_object_mut()) {
+            list.truncate(MAX_ITEMS);
+            map.insert(name.into(), Json::Array(list));
+        }
     }
     Ok(content)
 }
@@ -633,11 +647,15 @@ pub(crate) fn paste_content(
                 .iter()
                 .filter_map(|r| types::text(&r.values, types::room::NUMBER)),
         );
+        let label = crate::room::moved_label(&values, &xf);
         for (slot, value) in [
             (types::room::NUMBER, Value::String(number)),
             (types::room::X, types::length(at[0])),
             (types::room::Y, types::length(at[1])),
-        ] {
+        ]
+        .into_iter()
+        .chain(label)
+        {
             if let Some(v) = values.get_mut(slot) {
                 *v = Some(value);
             }
@@ -1010,6 +1028,41 @@ pub(crate) fn paste_content(
             }
             _ => {}
         }
+    }
+    // The regions of the faces of pasted elements.
+    for region in content
+        .get("regions")
+        .and_then(Json::as_array)
+        .into_iter()
+        .flatten()
+        .take(MAX_ITEMS)
+    {
+        use archbuilder_model::face_region::{Face, MAX_POINTS, Region};
+        let Some(host) = region.get("host").and_then(Json::as_str).and_then(pasted) else {
+            continue;
+        };
+        let code = region
+            .get("face")
+            .and_then(Json::as_u64)
+            .and_then(|c| u32::try_from(c).ok())
+            .unwrap_or(0);
+        let outline: Vec<[f64; 2]> = region
+            .get("outline")
+            .and_then(|o| serde_json::from_value(o.clone()).ok())
+            .unwrap_or_default();
+        // An outline that is not one is left out, as the command that makes regions refuses it.
+        let fine = outline.is_empty()
+            || (outline.len() >= 3
+                && outline.len() <= MAX_POINTS
+                && outline.iter().flatten().all(|v| v.is_finite())
+                && archbuilder_model::bodies::region(&outline).is_some());
+        if !fine {
+            continue;
+        }
+        let material = region.get("material").and_then(Json::as_str).unwrap_or("");
+        let order = region.get("order").and_then(Json::as_i64).unwrap_or(0);
+        let values = Region::values(host, Face::from_code(code), &outline, material, order);
+        create(ctx, types::FACE_REGION, None, values)?;
     }
     let meets = ensure_valid_lenient(ctx)?;
     ctx.set_selection_after(created.clone());
