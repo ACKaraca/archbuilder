@@ -1396,7 +1396,13 @@ fn site_names(out: &mut Vec<Step>, scene: &Scene<'_>, houses: &[House], (plot, s
         ],
         true,
     );
+    let faces = |d: &site::Entrance| d.out[0] * street[0] + d.out[1] * street[1] > 0.5;
     for (of, door) in &doors {
+        let mut same = doors.iter().filter(|d| d.0 == *of).map(|d| &d.1);
+        // The door to the garden of a house that is entered from the street.
+        if !same.clone().any(|d| d.main) && !faces(door) && same.any(|d| faces(d) && !d.shop) {
+            continue;
+        }
         // On the small scales the shops stand closer than the word is long.
         if door.shop && scale > 200 {
             continue;
