@@ -23,6 +23,7 @@ use arc_command::prompt::{
 use arc_command::{CommandSpec, Context, IdParam, QuantityParam, Registry};
 use arc_doc::{Object, Snapshot, Value};
 use archbuilder_model::element_type::TypeKind;
+use archbuilder_model::shape::{self, Segment};
 use archbuilder_model::spatial;
 use archbuilder_model::types::{
     self, DEFAULT_THICKNESS, FLOOR, HEIGHT_RANGE, LEVEL, MIN_WALL_LENGTH, STOREY, THICKNESS_RANGE,
@@ -163,6 +164,9 @@ pub struct CreateWall {
     /// through the three points. Not together with `bulge`.
     #[serde(default)]
     pub through: Option<[f64; 2]>,
+    /// Whether the wall joins its neighbors at its ends; true when absent.
+    #[serde(default)]
+    pub join: Option<bool>,
 }
 
 /// What `archbuilder.wall.create` returns: the wall and the values it was made with, which a
@@ -194,6 +198,10 @@ pub struct WallCreated {
     pub location_line: LocationLineParam,
     /// Whether the wall is an arc: a host that chains walls keeps drawing arcs.
     pub arc: bool,
+    /// Whether the wall joins at its ends.
+    pub join: bool,
+    /// A point behind the end, and the end: the direction a tangent arc leaves the wall in.
+    pub leaves: [[f64; 2]; 2],
 }
 
 /// Parameters of `archbuilder.wall.delete`.
@@ -851,6 +859,13 @@ pub(crate) fn create_wall(ctx: &mut Context<'_>, p: CreateWall) -> Result<WallCr
             .ok_or_else(|| Error::new(arc_command::error::codes::PARAMS_INVALID))?,
         (None, None) => 0.0,
     };
+    let leaves = leaves(p.start, p.end, bulge);
+    let join = p.join.unwrap_or(true);
+    let style = Some(Value::Enum(if join {
+        JoinStyle::Auto.code()
+    } else {
+        JoinStyle::Disallowed.code()
+    }));
     let bulge = if flip { -bulge } else { bulge };
     let id = create(
         ctx,
@@ -867,8 +882,8 @@ pub(crate) fn create_wall(ctx: &mut Context<'_>, p: CreateWall) -> Result<WallCr
             Some(types::length(base_offset)),
             Some(Value::Enum(location.code())),
             top_level.map(Value::Reference),
-            Some(Value::Enum(JoinStyle::Auto.code())),
-            Some(Value::Enum(JoinStyle::Auto.code())),
+            style.clone(),
+            style,
             None,
             Some(types::length(0.0)),
             Some(types::length(0.0)),
@@ -899,7 +914,69 @@ pub(crate) fn create_wall(ctx: &mut Context<'_>, p: CreateWall) -> Result<WallCr
         base_offset,
         location_line: location.into(),
         arc: bulge.abs() >= archbuilder_model::floor::MIN_BULGE,
+        join,
+        leaves,
     })
+}
+
+/// A point behind `end` on the tangent there of the baseline drawn from `start`, and `end`.
+pub(crate) fn leaves(start: [f64; 2], end: [f64; 2], bulge: f64) -> [[f64; 2]; 2] {
+    let way = shape::heading(&Segment { start, end, bulge }, true);
+    let length = way[0].hypot(way[1]).max(f64::MIN_POSITIVE);
+    [[end[0] - way[0] / length, end[1] - way[1] / length], end]
+}
+
+/// Where the keyword `top` moves the top of the walls to: the next level up from `current`, then
+/// unconnected (`None`) after the highest, then the lowest again.
+pub(crate) fn next_top(
+    snapshot: &Snapshot,
+    storey: &Object,
+    current: Option<ObjectId>,
+) -> Option<ObjectId> {
+    let own = spatial::storey_elevation(snapshot, storey);
+    let above: Vec<ObjectId> = spatial::levels(snapshot, storey.header.owner?)
+        .iter()
+        .filter(|l| {
+            types::meters(&l.values, types::level::ELEVATION)
+                .is_some_and(|e| e - own >= HEIGHT_RANGE.0)
+        })
+        .map(|l| l.id)
+        .collect();
+    match current.and_then(|c| above.iter().position(|l| *l == c)) {
+        Some(at) => above.get(at + 1).copied(),
+        None => above.first().copied(),
+    }
+}
+
+/// The keywords that change a value at once, without asking for one.
+fn take_switch(
+    state: &PromptState<'_>,
+    over: &mut Map<String, Json>,
+    shown: &Shown,
+    keyword: &str,
+) {
+    let (name, now) = match keyword {
+        // The other side of the location line.
+        "flip" => ("flip", shown.flip),
+        "arc" => ("arc", shown.arc),
+        "join" => ("join", shown.join),
+        _ => return take_top(state, over, shown),
+    };
+    over.insert(name.to_owned(), Json::from(!now));
+}
+
+/// Moves the top of the walls on: the answer to the keyword `top`.
+pub(crate) fn take_top(state: &PromptState<'_>, over: &mut Map<String, Json>, shown: &Shown) {
+    let Some(storey) = shown.object.as_deref() else {
+        return;
+    };
+    if let Some(level) = next_top(state.snapshot, storey, shown.top) {
+        over.insert("top_level".to_owned(), Json::from(level.to_string()));
+        over.insert("height".to_owned(), Json::Null);
+    } else {
+        over.insert("top_level".to_owned(), Json::Null);
+        over.insert("height".to_owned(), Json::from(shown.meters.1));
+    }
 }
 
 /// A message of the catalog, named by identifier.
@@ -939,6 +1016,12 @@ const KEY_ARC: Msg = Msg {
 };
 const PROMPT_THROUGH: Msg = Msg {
     message_id: "ab-prompt-wall-through",
+};
+pub(crate) const KEY_TOP: Msg = Msg {
+    message_id: "ab-keyword-wall-top",
+};
+pub(crate) const KEY_JOIN: Msg = Msg {
+    message_id: "ab-keyword-wall-join",
 };
 const KEY_CLOSE: Msg = Msg {
     message_id: "ab-keyword-wall-close",
@@ -989,6 +1072,12 @@ pub(crate) struct Shown {
     pub(crate) flip: bool,
     /// Whether the wall being placed is an arc: a third point on it is asked for.
     arc: bool,
+    /// Whether the wall being placed joins at its ends.
+    pub(crate) join: bool,
+    /// The level the top is constrained to, and its name; `None` when unconnected.
+    top: Option<ObjectId>,
+    top_name: String,
+    object: Option<Arc<Object>>,
 }
 
 impl Shown {
@@ -1012,11 +1101,30 @@ impl Shown {
             .and_then(|v| v.as_str().map(str::to_owned))
             .unwrap_or_default();
         let text = |meters| length_text(meters, unit, decimal_separator(&language));
-        let height = number("height").or_else(|| {
-            storey
-                .as_ref()
-                .map(|s| spatial::default_wall_height(snapshot, s))
-        });
+        let value = |key: &str| over.get(key).or_else(|| state.preset.get(key));
+        // A given height leaves the top unconnected; else the chosen or the next level holds it.
+        let top = match value("height").filter(|h| !h.is_null()) {
+            Some(_) => None,
+            None => match value("top_level").and_then(Json::as_str) {
+                Some(id) => ObjectId::from_str(id).ok(),
+                None => storey
+                    .as_ref()
+                    .and_then(|s| spatial::level_above(snapshot, s))
+                    .map(|l| l.id),
+            },
+        };
+        let level = top.and_then(|id| spatial::get(snapshot, id));
+        let height = number("height")
+            .or_else(|| {
+                let own = spatial::storey_elevation(snapshot, storey.as_deref()?);
+                let at = types::meters(&level.as_ref()?.values, types::level::ELEVATION)?;
+                Some(at - own)
+            })
+            .or_else(|| {
+                storey
+                    .as_ref()
+                    .map(|s| spatial::default_wall_height(snapshot, s))
+            });
         let location = match over
             .get("location_line")
             .or_else(|| state.preset.get("location_line"))
@@ -1029,6 +1137,12 @@ impl Shown {
             None => "center",
         };
         Self {
+            join: value("join").and_then(Json::as_bool).unwrap_or(true),
+            top,
+            top_name: level
+                .and_then(|l| types::text(&l.values, types::level::NAME).map(str::to_owned))
+                .unwrap_or_default(),
+            object: storey.clone(),
             storey: storey
                 .and_then(|s| types::text(&s.values, storey::NAME).map(str::to_owned))
                 .unwrap_or_default(),
@@ -1063,6 +1177,9 @@ impl Shown {
             .with_arg("thickness_m", self.meters.0.to_string())
             .with_arg("flip", self.flip.to_string())
             .with_arg("arc", self.arc.to_string())
+            .with_arg("join", self.join.to_string())
+            .with_arg("bound", if self.top.is_some() { "level" } else { "free" })
+            .with_arg("top", self.top_name.as_str())
     }
 }
 
@@ -1088,6 +1205,8 @@ fn point_prompt(key: String, message: &Msg, close: bool, options: bool, shown: &
             .with_shortcut(shortcut(shown, 'l', 'o')),
         KeywordOption::new("flip", KEY_FLIP.message_id).with_shortcut(shortcut(shown, 'f', 'ç')),
         KeywordOption::new("arc", KEY_ARC.message_id).with_shortcut(shortcut(shown, 'a', 'a')),
+        KeywordOption::new("top", KEY_TOP.message_id).with_shortcut(shortcut(shown, 'u', 'ü')),
+        KeywordOption::new("join", KEY_JOIN.message_id).with_shortcut(shortcut(shown, 'j', 'b')),
     ];
     if close {
         keywords.push(
@@ -1182,12 +1301,10 @@ impl WallPrompts {
                         end = close_to;
                         break;
                     }
-                    PromptInput::Keyword(k) if k == "flip" => {
-                        // The other side of the location line.
-                        over.insert("flip".to_owned(), Json::from(!shown.flip));
-                    }
-                    PromptInput::Keyword(k) if k == "arc" => {
-                        over.insert("arc".to_owned(), Json::from(!shown.arc));
+                    PromptInput::Keyword(k)
+                        if matches!(k.as_str(), "flip" | "arc" | "join" | "top") =>
+                    {
+                        take_switch(state, &mut over, &shown, k);
                     }
                     PromptInput::Keyword(k) => {
                         let ask = match k.as_str() {
@@ -1227,7 +1344,7 @@ impl WallPrompts {
         if let Some(via) = through {
             params.insert("through".to_owned(), Json::from(via.to_vec()));
         }
-        if params.contains_key("height") {
+        if params.get("height").is_some_and(|h| !h.is_null()) {
             // A typed height leaves the top unconnected.
             params.insert("top_level".to_owned(), Json::Null);
         }

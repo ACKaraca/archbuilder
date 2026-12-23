@@ -176,11 +176,13 @@ a shape that makes no solid (`ab.model.wall_shape_invalid`), shapes that cannot 
 (`ab.model.wall_profile_inserts`, naming them) and a band that does not fit.
 
 `archbuilder.wall.draw` places the walls of a shape of `archbuilder_model::shape` (rectangle,
-polygon, circle, arc around a center), one wall per segment in one transaction. A closed shape runs
-clockwise, so the walls' exterior faces out and the location line is read against the enclosed
-side. An offset moves the shape outward, a corner radius rounds straight corners with arc walls, and
-`join: false` sets both ends of each wall to not joined. A shape that leaves a side shorter than a
-wall is refused (`ab.cmd.wall_shape`).
+polygon, circle, arc around a center, arc by its ends, tangent arc) or of a path of straight runs,
+one wall per segment in one transaction. A closed shape or path runs clockwise, so the walls'
+exterior faces out and the location line is read against the enclosed side. An offset moves the
+shape outward, a corner radius rounds straight corners with arc walls, and `join: false` sets both
+ends of each wall to not joined (`archbuilder.wall.create` takes `join` too). A shape that leaves a
+side shorter than a wall is refused (`ab.cmd.wall_shape`). The keyword `top` of both commands'
+prompts moves the walls' top to the next level up, then to unconnected.
 
 - **Arc walls.** A wall on an arc is derived as straight facets on the chords of its baseline, flat
   within 2 mm, which join each other by miters and join other walls like straight walls: layers,

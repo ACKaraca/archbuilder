@@ -36,83 +36,160 @@ pub const VALUE_PROMPT: &str = msg(Msg {
 /// The chord tolerance of a previewed arc, in meters.
 const CHORD: f64 = 0.02;
 
-/// The buttons of the shapes: identifier, label, the label when it is the one in use.
-const BUTTONS: [(&str, Option<DrawShape>, &str, &str); 6] = [
-    (
+/// The buttons of the strip, one for each family of shapes.
+const FAMILIES: [&str; 5] = [
+    msg(Msg {
+        message_id: "ab-wall-shape-line",
+    }),
+    msg(Msg {
+        message_id: "ab-wall-shape-rectangle",
+    }),
+    msg(Msg {
+        message_id: "ab-wall-shape-polygon",
+    }),
+    msg(Msg {
+        message_id: "ab-wall-shape-circle",
+    }),
+    msg(Msg {
+        message_id: "ab-wall-shape-arc",
+    }),
+];
+
+/// A way to draw walls: the word that chooses it, the command shape (`None` draws one wall at a
+/// time), whether such walls chain, its family and what the strip says while it is in use.
+#[derive(Clone, Copy)]
+struct Variant {
+    word: &'static str,
+    drawn: Option<DrawShape>,
+    chained: bool,
+    family: usize,
+    now: &'static str,
+}
+
+const fn variant(
+    word: &'static str,
+    drawn: Option<DrawShape>,
+    chained: bool,
+    family: usize,
+    now: &'static str,
+) -> Variant {
+    Variant {
+        word,
+        drawn,
+        chained,
+        family,
+        now,
+    }
+}
+
+const VARIANTS: [Variant; 10] = [
+    variant(
         "line",
         None,
-        msg(Msg {
-            message_id: "ab-wall-shape-line",
-        }),
+        true,
+        0,
         msg(Msg {
             message_id: "ab-wall-shape-line-now",
         }),
     ),
-    (
+    variant(
+        "single",
+        None,
+        false,
+        0,
+        msg(Msg {
+            message_id: "ab-wall-shape-single-now",
+        }),
+    ),
+    variant(
+        "run",
+        Some(DrawShape::Path),
+        true,
+        0,
+        msg(Msg {
+            message_id: "ab-wall-shape-run-now",
+        }),
+    ),
+    variant(
         "rectangle",
         Some(DrawShape::Rectangle),
-        msg(Msg {
-            message_id: "ab-wall-shape-rectangle",
-        }),
+        true,
+        1,
         msg(Msg {
             message_id: "ab-wall-shape-rectangle-now",
         }),
     ),
-    (
+    variant(
         "polygon",
         Some(DrawShape::Polygon),
-        msg(Msg {
-            message_id: "ab-wall-shape-polygon",
-        }),
+        true,
+        2,
         msg(Msg {
             message_id: "ab-wall-shape-polygon-now",
         }),
     ),
-    (
+    variant(
         "outer_polygon",
         Some(DrawShape::PolygonOutside),
-        msg(Msg {
-            message_id: "ab-wall-shape-polygon-outside",
-        }),
+        true,
+        2,
         msg(Msg {
             message_id: "ab-wall-shape-polygon-outside-now",
         }),
     ),
-    (
+    variant(
         "circle",
         Some(DrawShape::Circle),
-        msg(Msg {
-            message_id: "ab-wall-shape-circle",
-        }),
+        true,
+        3,
         msg(Msg {
             message_id: "ab-wall-shape-circle-now",
         }),
     ),
-    (
+    variant(
         "center_arc",
         Some(DrawShape::ArcCenter),
-        msg(Msg {
-            message_id: "ab-wall-shape-arc-center",
-        }),
+        true,
+        4,
         msg(Msg {
             message_id: "ab-wall-shape-arc-center-now",
         }),
     ),
+    variant(
+        "end_arc",
+        Some(DrawShape::ArcEnds),
+        true,
+        4,
+        msg(Msg {
+            message_id: "ab-wall-shape-arc-ends-now",
+        }),
+    ),
+    variant(
+        "tangent_arc",
+        Some(DrawShape::ArcTangent),
+        true,
+        4,
+        msg(Msg {
+            message_id: "ab-wall-shape-arc-tangent-now",
+        }),
+    ),
 ];
 
-/// The shape a button of the strip names; `Some(None)` is the chain of lines.
-pub(super) fn shape_named(text: &str) -> Option<Option<DrawShape>> {
-    BUTTONS
+/// The shape a word of the strip or the command line names, and whether its walls chain.
+pub(super) fn shape_named(text: &str) -> Option<(Option<DrawShape>, bool)> {
+    VARIANTS
         .iter()
-        .find(|b| b.0.eq_ignore_ascii_case(text))
-        .map(|b| b.1)
+        .find(|v| v.word.eq_ignore_ascii_case(text))
+        .map(|v| (v.drawn, v.chained))
 }
 
 /// The shape in use and the options only shapes have.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct ShapeOptions {
-    /// The shape; lines in a chain without one.
+    /// The shape; one wall at a time without one.
     pub drawn: Option<DrawShape>,
+    /// Whether walls drawn one at a time start where the last one ended.
+    pub chained: bool,
     /// How far the walls are moved out of the drawn shape, in meters.
     pub offset: f64,
     /// The corner radius in meters.
@@ -127,6 +204,7 @@ impl Default for ShapeOptions {
     fn default() -> Self {
         Self {
             drawn: None,
+            chained: true,
             offset: 0.0,
             radius: 0.0,
             sides: DEFAULT_SIDES,
@@ -137,7 +215,14 @@ impl Default for ShapeOptions {
 
 impl ShapeOptions {
     /// Adds the options to the preset of the command that draws, and names the command.
-    pub(super) fn preset(&self, preset: &mut Map<String, Value>) -> &'static str {
+    pub(super) fn preset(
+        &self,
+        preset: &mut Map<String, Value>,
+        leaves: Option<[[f64; 2]; 2]>,
+    ) -> &'static str {
+        if !self.join {
+            preset.insert("join".into(), Value::from(false));
+        }
         let Some(shape) = self.drawn else {
             return WALL_CREATE;
         };
@@ -145,10 +230,16 @@ impl ShapeOptions {
         preset.insert("offset".into(), Value::from(self.offset));
         preset.insert("radius".into(), Value::from(self.radius));
         preset.insert("sides".into(), Value::from(self.sides));
-        preset.insert("join".into(), Value::from(self.join));
         // Only the chain of lines has a start, an arc and a point to close at.
         for key in ["start", "arc", "close_to"] {
             preset.remove(key);
+        }
+        // A tangent arc leaves the last wall the way that wall ends.
+        if let (DrawShape::ArcTangent, Some(leaves)) = (shape, leaves) {
+            preset.insert(
+                "points".into(),
+                Value::from(leaves.map(|p| p.to_vec()).to_vec()),
+            );
         }
         WALL_DRAW
     }
@@ -170,12 +261,13 @@ impl Tool {
         &mut self,
         env: &Env<'_>,
         run: Runner<'_>,
-        shape: Option<DrawShape>,
+        (shape, chained): (Option<DrawShape>, bool),
     ) -> Result<()> {
         let Some(chain) = &mut self.chain else {
             return Ok(());
         };
         chain.shape.drawn = shape;
+        chain.shape.chained = chained;
         chain.start = None;
         chain.end = None;
         self.line.cancel();
@@ -198,7 +290,6 @@ impl Tool {
             .and_then(Value::as_u64)
             .and_then(|s| u32::try_from(s).ok())
             .unwrap_or(DEFAULT_SIDES);
-        chain.shape.join = made.get("join").and_then(Value::as_bool).unwrap_or(true);
     }
 
     /// Adds the shapes to the options strip while the tool runs.
@@ -206,39 +297,64 @@ impl Tool {
         let Some(chain) = &self.chain else {
             return;
         };
-        for (id, shape, label, now) in BUTTONS {
-            if shape == chain.shape.drawn {
-                controls.parameters.push(ParameterControl {
-                    name: id.to_owned(),
-                    label: now.to_owned(),
-                    value: String::new(),
-                    editable: false,
-                    choices: Vec::new(),
-                });
-            } else {
-                controls.options.push(OptionControl {
-                    id: id.to_owned(),
-                    label: label.to_owned(),
-                    shortcut: None,
-                });
-            }
+        let shape = &chain.shape;
+        let current = VARIANTS
+            .iter()
+            .find(|v| v.drawn == shape.drawn && (v.drawn.is_some() || v.chained == shape.chained));
+        for (family, label) in FAMILIES.into_iter().enumerate() {
+            let mut of_family = VARIANTS.iter().filter(|v| v.family == family);
+            // The button of the family in use goes through its ways of drawing.
+            let (word, label) = match current.filter(|c| c.family == family) {
+                None => match of_family.next() {
+                    Some(first) => (first.word, label),
+                    None => continue,
+                },
+                Some(c) => {
+                    let next = of_family
+                        .clone()
+                        .skip_while(|v| v.word != c.word)
+                        .nth(1)
+                        .or_else(|| of_family.next())
+                        .filter(|n| n.word != c.word);
+                    match next {
+                        Some(next) => (next.word, c.now),
+                        None => {
+                            controls.parameters.push(ParameterControl {
+                                name: c.word.to_owned(),
+                                label: c.now.to_owned(),
+                                value: String::new(),
+                                editable: false,
+                                choices: Vec::new(),
+                            });
+                            continue;
+                        }
+                    }
+                }
+            };
+            controls.options.push(OptionControl {
+                id: word.to_owned(),
+                label: label.to_owned(),
+                shortcut: None,
+            });
         }
     }
 
-    /// The points clicked of the shape being drawn.
+    /// The points of the shape being drawn: those it starts from, then those clicked.
     fn points(&self) -> Vec<[f64; 2]> {
-        self.line
-            .active()
-            .map(|s| {
-                s.answers()
-                    .iter()
-                    .filter_map(|a| match &a.input {
-                        PromptInput::Point(p) => Some([p.x, p.y]),
-                        _ => None,
-                    })
-                    .collect()
+        let lead = self.chain.iter().flat_map(|c| c.lead.iter().copied());
+        let answers = self.line.active().into_iter().flat_map(|s| {
+            s.answers().iter().filter_map(|a| match &a.input {
+                PromptInput::Point(p) => Some([p.x, p.y]),
+                _ => None,
             })
-            .unwrap_or_default()
+        });
+        lead.chain(answers).collect()
+    }
+
+    /// Whether a path is being drawn that has at least one wall.
+    pub(super) fn path_can_end(&self) -> bool {
+        let path = self.chain.as_ref().and_then(|c| c.shape.drawn) == Some(DrawShape::Path);
+        path && self.asks_point() && self.points().len() >= 2
     }
 
     fn asks_point(&self) -> bool {
@@ -261,6 +377,7 @@ impl Tool {
         };
         points.push(to);
         let at = |p: [f64; 2]| Point3::new(p[0], p[1], chain.elevation);
+        // A path is drawn as far as it goes; the other shapes once their points are there.
         if points.len() < shape.points() {
             return Some(vec![ProductOverlay::Line {
                 from: at(points[0]),
@@ -298,7 +415,7 @@ impl Tool {
             }
             segments.reverse();
         }
-        let closed = !matches!(shape, DrawShape::ArcCenter);
+        let closed = shape.closed(&points);
         let location = arg("location")
             .and_then(|name| LocationLine::ALL.into_iter().find(|l| l.name() == name))
             .unwrap_or(LocationLine::Center);
@@ -349,12 +466,14 @@ impl Tool {
         else {
             return false;
         };
-        let count = match self.chain.as_ref().and_then(|c| c.shape.drawn) {
-            Some(DrawShape::Rectangle) => 2,
-            Some(DrawShape::Polygon | DrawShape::PolygonOutside | DrawShape::Circle) => 1,
+        // How many lengths, typed after how many points.
+        let (count, after) = match self.chain.as_ref().and_then(|c| c.shape.drawn) {
+            Some(DrawShape::Rectangle) => (2, 1),
+            Some(DrawShape::Polygon | DrawShape::PolygonOutside | DrawShape::Circle) => (1, 1),
+            Some(DrawShape::ArcEnds) => (1, 2),
             _ => return false,
         };
-        if self.typed.is_some() || self.points().len() != 1 || !self.asks_point() {
+        if self.typed.is_some() || self.points().len() != after || !self.asks_point() {
             return false;
         }
         self.typed = Some(Typed {
@@ -431,7 +550,8 @@ impl Tool {
     /// The second point the typed lengths give, toward the pointer; an empty field takes the
     /// pointer's value.
     fn typed_point(&self) -> Result<Option<[f64; 2]>> {
-        let (Some(typed), Some(&[from])) = (&self.typed, self.points().get(..)) else {
+        let points = self.points();
+        let (Some(typed), Some(&from)) = (&self.typed, points.first()) else {
             return Ok(None);
         };
         let toward = self.pointer.unwrap_or([from[0] + 1.0, from[1] + 1.0]);
@@ -443,6 +563,27 @@ impl Tool {
             }
             typed.field.read(text, None).map(|q| Some(q.value()))
         };
+        if let Some(&[from, to]) = points.get(..) {
+            // The radius of an arc through both ends, bulging to the side of the pointer.
+            let Some(radius) = value(0)? else {
+                return Ok(Some(toward));
+            };
+            let arc = shape::Shape::ArcRadius {
+                from,
+                to,
+                radius,
+                side: toward,
+            };
+            let segment = arc
+                .segments()
+                .and_then(|s| s.first().copied())
+                .ok_or_else(|| Error::new(archbuilder_commands::error::codes::WALL_SHAPE))?;
+            let half = segment.bulge / 2.0;
+            return Ok(Some([
+                (from[0] + to[0]) / 2.0 + (to[1] - from[1]) * half,
+                (from[1] + to[1]) / 2.0 - (to[0] - from[0]) * half,
+            ]));
+        }
         Ok(Some(if typed.count == 2 {
             let along = |typed: Option<f64>, by: f64| match typed {
                 Some(v) if by < 0.0 => -v,

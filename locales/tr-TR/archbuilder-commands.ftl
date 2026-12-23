@@ -60,21 +60,33 @@ ab-cmd-wall-set-length-description = Bir duvarın uzunluğunu ayarlar: bir uç y
 ab-cmd-object-delete-label = Sil
 ab-cmd-object-delete-description = Seçili duvarları siler; duvar seçili değilse seçili katı siler.
 
-ab-prompt-wall-start = { $storey } üzerinde duvar: başlangıç noktasını belirtin (kalınlık { $thickness }, yükseklik { $height }, çizgi { $location ->
+ab-prompt-wall-start = { $storey } üzerinde duvar: başlangıç noktasını belirtin (kalınlık { $thickness }, { $bound ->
+        [level] üst kot { $top }
+       *[free] yükseklik { $height }
+    }, çizgi { $location ->
         [exterior] dış yüz
         [interior] iç yüz
         [core_center] çekirdek ekseni
         [core_exterior] çekirdek dış yüzü
         [core_interior] çekirdek iç yüzü
        *[other] eksen
+    }{ $join ->
+        [false] , köşeler ayrık
+       *[other] { "" }
     })
-ab-prompt-wall-end = { $storey } üzerinde duvar: sonraki noktayı belirtin ya da bitirmek için Enter'a basın (kalınlık { $thickness }, yükseklik { $height }, çizgi { $location ->
+ab-prompt-wall-end = { $storey } üzerinde duvar: sonraki noktayı belirtin ya da bitirmek için Enter'a basın (kalınlık { $thickness }, { $bound ->
+        [level] üst kot { $top }
+       *[free] yükseklik { $height }
+    }, çizgi { $location ->
         [exterior] dış yüz
         [interior] iç yüz
         [core_center] çekirdek ekseni
         [core_exterior] çekirdek dış yüzü
         [core_interior] çekirdek iç yüzü
        *[other] eksen
+    }{ $join ->
+        [false] , köşeler ayrık
+       *[other] { "" }
     })
 ab-prompt-wall-thickness = Duvar kalınlığı (şimdi { $thickness })
 ab-prompt-wall-height = Duvar yüksekliği (şimdi { $height })
@@ -85,6 +97,8 @@ ab-keyword-wall-location = Konum çizgisi
 ab-keyword-wall-flip = Çevir
 ab-keyword-wall-arc = Yay
 ab-prompt-wall-through = Yay üzerinde bir nokta seçin
+ab-keyword-wall-top = Üst kot
+ab-keyword-wall-done = Bitir
 ab-keyword-wall-close = Kapat
 ab-keyword-wall-center = Eksen
 ab-keyword-wall-exterior = Dış yüz
@@ -1060,12 +1074,24 @@ ab-prompt-draw = { $storey } üzerinde duvarlar: { $step ->
         [side] bir kenarın ortasını belirtin ya da yarıçapı yazın
         [rim] daire üzerinde bir nokta belirtin ya da yarıçapı yazın
         [arc_start] yayın başlangıcını belirtin
-       *[arc_end] bitişin yönünü belirtin
-    } (kalınlık { $thickness }, yükseklik { $height }, öteleme { $offset }, çizgi { $location ->
+        [arc_far] yayın diğer ucunu belirtin
+        [arc_through] yay üzerinde bir nokta belirtin ya da yarıçapı yazın
+        [tail] yayın çıktığı yönün gerisinde bir nokta belirtin
+        [path_start] ilk noktayı belirtin
+        [path_next] sonraki noktayı belirtin
+        [path_more] sonraki noktayı belirtin ya da bitirmek için Enter'a basın
+       *[arc_end] yayın bitişini belirtin
+    } (kalınlık { $thickness }, { $bound ->
+        [level] üst kot { $top }
+       *[free] yükseklik { $height }
+    }, öteleme { $offset }, çizgi { $location ->
         [exterior] dış yüz
         [interior] iç yüz
         [core_center] çekirdek ekseni
         [core_exterior] çekirdek dış yüzü
         [core_interior] çekirdek iç yüzü
        *[other] eksen
+    }{ $join ->
+        [false] , köşeler ayrık
+       *[other] { "" }
     })

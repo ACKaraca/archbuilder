@@ -16,6 +16,15 @@ use archbuilder_model::spatial;
 use common::{Ui, click_at};
 use serde_json::json;
 
+/// The window with the product's fonts, so the strip is as wide as it is on screen, and the wall
+/// tool running.
+fn wall_tool(name: &str) -> Ui {
+    let mut ui = Ui::new(name);
+    arc_app::shell::platform::install_fonts(ui.ctx());
+    ui.menu("archbuilder.wall.create");
+    ui
+}
+
 fn nodes(ui: &mut Ui) -> Vec<egui::accesskit::Node> {
     ui.frame(Vec::new(), Vec::new())
 }
@@ -62,8 +71,7 @@ fn area(ui: &mut Ui, at: [f64; 2]) -> f64 {
 
 #[test]
 fn a23_a_rectangle_typed_on_the_inner_face_has_that_clear_size() {
-    let mut ui = Ui::new("a23");
-    ui.menu("archbuilder.wall.create");
+    let mut ui = wall_tool("a23");
     press(&mut ui, "Rectangle");
     press(&mut ui, "Location line");
     press(&mut ui, "Interior face");
@@ -82,8 +90,7 @@ fn a23_a_rectangle_typed_on_the_inner_face_has_that_clear_size() {
 
 #[test]
 fn a_rectangle_and_a_circle_by_clicks_are_one_undo_step_each() {
-    let mut ui = Ui::new("shapes");
-    ui.menu("archbuilder.wall.create");
+    let mut ui = wall_tool("shapes");
     press(&mut ui, "Rectangle");
     click_model(&mut ui, 0.0, 0.0);
     click_model(&mut ui, 4.0, 3.0);
@@ -99,4 +106,71 @@ fn a_rectangle_and_a_circle_by_clicks_are_one_undo_step_each() {
     assert_eq!(ui.walls(), 4);
     ui.menu("app.edit.undo");
     assert_eq!(ui.walls(), 0);
+}
+
+#[test]
+fn a_family_button_goes_through_its_ways_of_drawing() {
+    let mut ui = wall_tool("families");
+    // Single lines: two clicks a wall, and the next one starts afresh.
+    press(&mut ui, "Drawing: Chained lines");
+    click_model(&mut ui, -4.0, 3.0);
+    click_model(&mut ui, -2.0, 3.0);
+    click_model(&mut ui, 2.0, 3.0);
+    click_model(&mut ui, 4.0, 3.0);
+    assert_eq!(ui.walls(), 2);
+    // A path: every click a corner, Enter draws it as one step.
+    press(&mut ui, "Drawing: Single lines");
+    click_model(&mut ui, -40.0, -20.0);
+    click_model(&mut ui, 0.0, -20.0);
+    click_model(&mut ui, 0.0, -50.0);
+    assert_eq!(ui.walls(), 2);
+    ui.key(egui::Key::Enter);
+    assert_eq!(ui.walls(), 4);
+    // The tool is still there, on the path.
+    press(&mut ui, "Drawing: Path");
+    ui.key(egui::Key::Escape);
+    ui.menu("app.edit.undo");
+    assert_eq!(ui.walls(), 2);
+}
+
+#[test]
+fn a_tangent_arc_leaves_the_last_wall_and_an_arc_by_ends_takes_a_radius() {
+    let mut ui = wall_tool("arcs");
+    click_model(&mut ui, -40.0, 0.0);
+    click_model(&mut ui, 0.0, 0.0);
+    press(&mut ui, "Arc shapes");
+    press(&mut ui, "Drawing: Center arc");
+    press(&mut ui, "Drawing: Arc by ends");
+    // One click: the arc leaves the wall just drawn.
+    click_model(&mut ui, 20.0, 20.0);
+    assert_eq!(ui.walls(), 2);
+    press(&mut ui, "Drawing: Tangent arc");
+    press(&mut ui, "Drawing: Center arc");
+    click_model(&mut ui, -40.0, -30.0);
+    click_model(&mut ui, 0.0, -30.0);
+    let below = ui.screen([-20.0, -60.0, 0.0]);
+    ui.point(below);
+    type_value(&mut ui, "25");
+    ui.key(egui::Key::Enter);
+    assert_eq!(ui.walls(), 3);
+    let tab = ui.app.active().unwrap();
+    let snapshot = ui.app.tab(tab).unwrap().document().snapshot();
+    let storey = spatial::lowest_storey(&snapshot).unwrap();
+    let mut bulges: Vec<f64> = spatial::walls(&snapshot, storey.id)
+        .iter()
+        .map(|w| {
+            archbuilder_model::wall::Wall::of(&snapshot, w)
+                .unwrap()
+                .bulge
+                .abs()
+        })
+        .filter(|b| *b != 0.0)
+        .collect();
+    bulges.sort_by(f64::total_cmp);
+    // The tangent arc is a quarter turn; the arc of radius 25 over a chord of 40 is shallower.
+    assert!(
+        (bulges[0] - (std::f64::consts::PI / 8.0).tan()).abs() < 1.0e-9,
+        "{bulges:?}"
+    );
+    assert!((bulges[1] - 0.5).abs() < 0.02, "{bulges:?}");
 }

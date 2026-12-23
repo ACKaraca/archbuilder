@@ -86,8 +86,12 @@ pub struct Chain {
     /// The start of each wall placed, in order: where the chain goes back to on undo. A shape
     /// drawn counts as one wall here and leaves no start.
     pub trail: Vec<[f64; 2]>,
-    /// The shape being drawn and its options; lines in a chain without one.
+    /// The shape being drawn and its options; one wall at a time without one.
     pub shape: ShapeOptions,
+    /// A point behind the end of the last wall, and that end: where a tangent arc leaves.
+    pub leaves: Option<[[f64; 2]; 2]>,
+    /// The points the shape being drawn starts from.
+    pub lead: Vec<[f64; 2]>,
 }
 
 /// The state of the wall tool of one tab.
@@ -272,6 +276,8 @@ impl Tool {
             arc,
             trail: Vec::new(),
             shape: ShapeOptions::default(),
+            leaves: None,
+            lead: Vec::new(),
         });
         self.next(env, run)
     }
@@ -326,7 +332,15 @@ impl Tool {
         if let (Some(start), true) = (chain.start, chain.walls >= 2) {
             preset.insert("close_to".into(), Value::from(start.to_vec()));
         }
-        let command = chain.shape.preset(&mut preset);
+        let command = chain.shape.preset(&mut preset, chain.leaves);
+        let lead = preset
+            .get("points")
+            .and_then(Value::as_array)
+            .map(|p| p.iter().filter_map(point_of).collect())
+            .unwrap_or_default();
+        if let Some(chain) = &mut self.chain {
+            chain.lead = lead;
+        }
         let localized = BTreeMap::new();
         let step = LineStep::Start { command, preset };
         let result = self.line.drive(&target(env, &localized), step, run);
@@ -385,6 +399,14 @@ impl Tool {
             .and_then(Value::as_f64)
             .filter(|_| chain.top_level.is_none());
         chain.flip = wall.get("flip").and_then(Value::as_bool).unwrap_or(false);
+        chain.shape.join = wall.get("join").and_then(Value::as_bool).unwrap_or(true);
+        chain.leaves =
+            wall.get("leaves")
+                .and_then(Value::as_array)
+                .and_then(|p| match p.as_slice() {
+                    [tail, end] => Some([point_of(tail)?, point_of(end)?]),
+                    _ => None,
+                });
         chain.location = wall
             .get("location_line")
             .and_then(Value::as_str)
@@ -403,6 +425,11 @@ impl Tool {
         chain.walls += 1;
         chain.trail.extend(start);
         Self::carry(chain, wall);
+        // Walls drawn one at a time do not chain.
+        if !chain.shape.chained {
+            chain.start = None;
+            chain.end = None;
+        }
         // The chain goes on with arcs when the last wall was one (the keyword turns it off).
         chain.arc = wall.get("arc").and_then(Value::as_bool).unwrap_or(false);
         if let (Some(first), Some(end), true) = (chain.start, end, chain.walls >= 2)
@@ -447,7 +474,11 @@ impl Tool {
     /// # Errors
     /// The errors of the command line.
     pub fn text(&mut self, env: &Env<'_>, run: Runner<'_>, text: &str) -> Result<()> {
-        let text = text.trim();
+        let mut text = text.trim();
+        // Enter draws a path that has walls.
+        if text.is_empty() && self.path_can_end() {
+            text = "done";
+        }
         if self.active() {
             if let Some(shape) = shapes::shape_named(text) {
                 return self.choose(env, run, shape);
@@ -502,9 +533,10 @@ impl Tool {
         // undoes its transaction ([`Self::take_undo`]) and the chain goes on from that wall's start.
         let answered = self.line.active().is_some_and(|s| !s.answers().is_empty());
         if !answered && let Some(chain) = self.chain.as_mut().filter(|c| c.walls > 0) {
-            let from = chain.trail.pop();
+            let from = chain.trail.pop().filter(|_| chain.shape.chained);
             chain.walls -= 1;
             chain.end = from;
+            chain.leaves = None;
             if chain.walls == 0 {
                 chain.start = None;
                 chain.end = None;

@@ -275,6 +275,43 @@ impl Shape {
     }
 }
 
+/// The segments through `points` in order, closed back to the first when `closed`. A closed one
+/// runs clockwise, whichever way the points do. `None` when they give no walls.
+#[must_use]
+pub fn polyline(points: &[[f64; 2]], closed: bool) -> Option<Vec<Segment>> {
+    if points.len() < if closed { 3 } else { 2 } {
+        return None;
+    }
+    if !closed {
+        return checked(
+            points
+                .windows(2)
+                .map(|w| Segment::line(w[0], w[1]))
+                .collect(),
+        );
+    }
+    let mut corners = points.to_vec();
+    let area: f64 = (0..corners.len())
+        .map(|k| cross(corners[k], corners[(k + 1) % corners.len()]))
+        .sum();
+    if area > 0.0 {
+        corners[1..].reverse();
+    }
+    checked(loop_of(&corners))
+}
+
+/// The direction a segment runs in at its start, or at its end.
+#[must_use]
+pub fn heading(segment: &Segment, at_end: bool) -> [f64; 2] {
+    let chord = sub(segment.end, segment.start);
+    let turn = 2.0 * segment.bulge.atan() * if at_end { 1.0 } else { -1.0 };
+    let (sin, cos) = turn.sin_cos();
+    [
+        chord[0] * cos - chord[1] * sin,
+        chord[0] * sin + chord[1] * cos,
+    ]
+}
+
 /// `segments` moved `distance` to their left: outward for a closed shape. Straight neighbors meet
 /// again where their lines cross; arcs keep their center. `None` when a segment would vanish.
 #[must_use]
@@ -621,6 +658,28 @@ mod tests {
             offset(&line, 0.2, false).unwrap(),
             [Segment::line([0.0, 0.2], [4.0, 0.2])]
         );
+    }
+
+    #[test]
+    fn a_closed_polyline_runs_clockwise_and_an_arc_knows_its_heading() {
+        let ccw = [[0.0, 0.0], [4.0, 0.0], [4.0, 3.0]];
+        same(
+            &starts(&polyline(&ccw, true).unwrap()),
+            &[[0.0, 0.0], [4.0, 3.0], [4.0, 0.0]],
+        );
+        same(&starts(&polyline(&ccw, false).unwrap()), &ccw[..2]);
+        assert_eq!(polyline(&ccw[..1], false), None);
+        // The quarter arc that leaves (0,0) eastward and arrives at (2,2) northward.
+        let arc = Shape::TangentArc {
+            from: [0.0, 0.0],
+            direction: [1.0, 0.0],
+            to: [2.0, 2.0],
+        }
+        .segments()
+        .unwrap()[0];
+        let (first, last) = (heading(&arc, false), heading(&arc, true));
+        assert!(first[1].abs() < 1.0e-9 && first[0] > 0.0);
+        assert!(last[0].abs() < 1.0e-9 && last[1] > 0.0);
     }
 
     #[test]

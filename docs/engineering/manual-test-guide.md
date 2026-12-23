@@ -257,12 +257,15 @@ corner changes. **Check:** moving an end by its handle keeps the join (T-5.15).
 set Exterior/Interior face lean, Profile and Bands on a straight wall (Properties) to see
 slanted, profiled and banded walls.
 
-**T-5.5.4a Wall shapes.** In the wall tool choose **Rectangle**, **Polygon**, **Outer polygon**,
-**Circle** or **Center arc** in the options strip. Draw each by clicking; for a rectangle, polygon
-or circle also type the size after the first point (`Tab` moves between width and depth, `Enter`
-places). Set **Offset**, **Corner radius**, **Sides**, **Join corners** and the location line.
-**Expect:** the dashed preview matches the walls placed; each shape is one Undo; a rectangle on
-the interior face has the typed clear size.
+**T-5.5.4a Wall shapes.** In the wall tool choose **Rectangle**, **Polygon**, **Circle** or
+**Arc shapes** in the options strip; the button of the shape in use goes to the next way of drawing
+(chained lines, single lines, path; polygon, outer polygon; center arc, arc by ends, tangent arc).
+Draw each by clicking; for a rectangle, polygon, circle or arc by ends also type the size or radius
+after the points it needs (`Tab` moves between width and depth, `Enter` places). `Enter` finishes a
+path. A tangent arc takes one click after a wall. Set **Offset**, **Corner radius**, **Sides**,
+**Join corners**, **Top level** and the location line. **Expect:** the dashed preview matches the
+walls placed; each shape or path is one Undo; a rectangle on the interior face has the typed clear
+size; the strip fits the window at 1280 x 800.
 
 **T-5.5.5 Split and merge.** Modify > Edit > **Split**: pick the point, or type a distance; type
 `G` or choose Gap for a gap. **Expect:** two walls. **Merge**: pick the wall that stays, then the

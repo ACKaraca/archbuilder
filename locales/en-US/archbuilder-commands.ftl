@@ -61,21 +61,33 @@ ab-cmd-wall-set-length-description = Sets the length of a wall: one end stays an
 ab-cmd-object-delete-label = Delete
 ab-cmd-object-delete-description = Deletes the selected walls, or the selected storey when no wall is selected.
 
-ab-prompt-wall-start = Wall on { $storey }: specify the start point (thickness { $thickness }, height { $height }, line { $location ->
+ab-prompt-wall-start = Wall on { $storey }: specify the start point (thickness { $thickness }, { $bound ->
+        [level] top { $top }
+       *[free] height { $height }
+    }, line { $location ->
         [exterior] exterior face
         [interior] interior face
         [core_center] core center
         [core_exterior] core exterior face
         [core_interior] core interior face
        *[other] center
+    }{ $join ->
+        [false] , corners not joined
+       *[other] { "" }
     })
-ab-prompt-wall-end = Wall on { $storey }: specify the next point, or press Enter to finish (thickness { $thickness }, height { $height }, line { $location ->
+ab-prompt-wall-end = Wall on { $storey }: specify the next point, or press Enter to finish (thickness { $thickness }, { $bound ->
+        [level] top { $top }
+       *[free] height { $height }
+    }, line { $location ->
         [exterior] exterior face
         [interior] interior face
         [core_center] core center
         [core_exterior] core exterior face
         [core_interior] core interior face
        *[other] center
+    }{ $join ->
+        [false] , corners not joined
+       *[other] { "" }
     })
 ab-prompt-wall-thickness = Wall thickness (now { $thickness })
 ab-prompt-wall-height = Wall height (now { $height })
@@ -86,6 +98,8 @@ ab-keyword-wall-location = Location line
 ab-keyword-wall-flip = Flip
 ab-keyword-wall-arc = Arc
 ab-prompt-wall-through = Pick a point on the arc
+ab-keyword-wall-top = Top level
+ab-keyword-wall-done = Finish
 ab-keyword-wall-close = Close
 ab-keyword-wall-center = Center
 ab-keyword-wall-exterior = Exterior face
@@ -1061,12 +1075,24 @@ ab-prompt-draw = Walls on { $storey }: { $step ->
         [side] specify the middle of a side, or type the radius
         [rim] specify a point on the circle, or type the radius
         [arc_start] specify the start of the arc
-       *[arc_end] specify the direction of the end
-    } (thickness { $thickness }, height { $height }, offset { $offset }, line { $location ->
+        [arc_far] specify the other end of the arc
+        [arc_through] specify a point on the arc, or type the radius
+        [tail] specify a point behind the start, on the line the arc leaves
+        [path_start] specify the first point
+        [path_next] specify the next point
+        [path_more] specify the next point, or press Enter to finish
+       *[arc_end] specify the end of the arc
+    } (thickness { $thickness }, { $bound ->
+        [level] top { $top }
+       *[free] height { $height }
+    }, offset { $offset }, line { $location ->
         [exterior] exterior face
         [interior] interior face
         [core_center] core center
         [core_exterior] core exterior face
         [core_interior] core interior face
        *[other] center
+    }{ $join ->
+        [false] , corners not joined
+       *[other] { "" }
     })

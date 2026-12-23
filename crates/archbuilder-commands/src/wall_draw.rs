@@ -8,17 +8,16 @@ use arc_command::prompt::{
     Accept, KeywordOption, PointDims, Prompt, PromptInput, PromptMachine, PromptState, Step,
 };
 use arc_command::{CommandSpec, Context, IdParam, QuantityParam, Registry};
-use arc_doc::{FieldPath, Value};
 use archbuilder_model::shape::{self, MAX_SIDES, MIN_SIDES, Segment, Shape};
+use archbuilder_model::types::MIN_WALL_LENGTH;
 use archbuilder_model::units::{decimal_separator, length_text};
-use archbuilder_model::wall::JoinStyle;
 use archbuilder_model::{spatial, types};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value as Json};
 
 use crate::error::codes;
-use crate::structure::{LANGUAGE_SETTING, ensure_valid};
+use crate::structure::LANGUAGE_SETTING;
 use crate::wall::{self, CreateWall, LocationLineParam, Msg, Shown, WallCreated};
 
 /// The identifier of the command that draws walls in a shape.
@@ -26,6 +25,9 @@ pub const WALL_DRAW: &str = "archbuilder.wall.draw";
 
 /// The sides of a polygon when none are given.
 pub const DEFAULT_SIDES: u32 = 6;
+
+/// The most points of a path.
+pub const MAX_POINTS: usize = 256;
 
 /// The most a shape is offset or its corners rounded, in meters.
 const MAX_REACH: f64 = 1_000.0;
@@ -44,16 +46,26 @@ pub enum DrawShape {
     Circle,
     /// The center, the start and the direction of the end; the shorter arc.
     ArcCenter,
+    /// The start, the end and a point of the arc between them.
+    ArcEnds,
+    /// A point behind the start, the start and the end: the arc leaves the start in the direction
+    /// from the first point to it.
+    ArcTangent,
+    /// Straight runs through every point; closed when the last point is the first.
+    Path,
 }
 
 impl DrawShape {
     /// Every shape.
-    pub const ALL: [Self; 5] = [
+    pub const ALL: [Self; 8] = [
         Self::Rectangle,
         Self::Polygon,
         Self::PolygonOutside,
         Self::Circle,
         Self::ArcCenter,
+        Self::ArcEnds,
+        Self::ArcTangent,
+        Self::Path,
     ];
 
     /// The name the parameter takes.
@@ -65,23 +77,51 @@ impl DrawShape {
             Self::PolygonOutside => "polygon_outside",
             Self::Circle => "circle",
             Self::ArcCenter => "arc_center",
+            Self::ArcEnds => "arc_ends",
+            Self::ArcTangent => "arc_tangent",
+            Self::Path => "path",
         }
     }
 
-    /// The points that define the shape.
+    /// The points that define the shape; the least a path takes.
     #[must_use]
     pub fn points(self) -> usize {
         match self {
-            Self::ArcCenter => 3,
+            Self::ArcCenter | Self::ArcEnds | Self::ArcTangent => 3,
             _ => 2,
         }
+    }
+
+    /// Whether the shape is an arc.
+    #[must_use]
+    pub fn is_arc(self) -> bool {
+        matches!(self, Self::ArcCenter | Self::ArcEnds | Self::ArcTangent)
     }
 
     /// Whether the shape has straight corners a radius can round.
     #[must_use]
     pub fn has_corners(self) -> bool {
-        matches!(self, Self::Rectangle | Self::Polygon | Self::PolygonOutside)
+        matches!(
+            self,
+            Self::Rectangle | Self::Polygon | Self::PolygonOutside | Self::Path
+        )
     }
+
+    /// Whether the walls through `points` enclose an area: they are read against it and are not
+    /// flipped.
+    #[must_use]
+    pub fn closed(self, points: &[[f64; 2]]) -> bool {
+        match (self, points) {
+            (Self::Path, [first, .., last]) => points.len() >= 4 && near(*first, *last),
+            (Self::Path, _) => false,
+            _ => !self.is_arc(),
+        }
+    }
+}
+
+/// Whether two points are too close to have a wall between them.
+fn near(a: [f64; 2], b: [f64; 2]) -> bool {
+    (a[0] - b[0]).hypot(a[1] - b[1]) < MIN_WALL_LENGTH
 }
 
 /// The baselines of the walls of a shape, for the command and for the preview of it: the shape
@@ -95,6 +135,7 @@ pub fn path(
     offset: f64,
     radius: f64,
 ) -> Option<Vec<Segment>> {
+    let closed = shape.closed(points);
     let drawn = match (shape, points) {
         (DrawShape::Rectangle, &[corner, opposite]) => Shape::Rectangle { corner, opposite },
         (DrawShape::Polygon | DrawShape::PolygonOutside, &[center, through]) => Shape::Polygon {
@@ -111,10 +152,35 @@ pub fn path(
             counterclockwise: (from[0] - center[0]) * (toward[1] - center[1])
                 >= (from[1] - center[1]) * (toward[0] - center[0]),
         },
+        (DrawShape::ArcEnds, &[from, to, through]) => Shape::Arc { from, to, through },
+        (DrawShape::ArcTangent, &[tail, from, to]) => Shape::TangentArc {
+            from,
+            direction: [from[0] - tail[0], from[1] - tail[1]],
+            to,
+        },
+        (DrawShape::Path, _) if points.len() <= MAX_POINTS => {
+            let corners = &points[..points.len() - usize::from(closed)];
+            return finish(
+                shape,
+                shape::polyline(corners, closed)?,
+                closed,
+                offset,
+                radius,
+            );
+        }
         _ => return None,
     };
-    let closed = drawn.is_closed();
-    let mut segments = drawn.segments()?;
+    finish(shape, drawn.segments()?, closed, offset, radius)
+}
+
+/// The offset and the corner radius of a drawn shape.
+fn finish(
+    shape: DrawShape,
+    mut segments: Vec<Segment>,
+    closed: bool,
+    offset: f64,
+    radius: f64,
+) -> Option<Vec<Segment>> {
     if offset != 0.0 {
         segments = shape::offset(&segments, offset, closed)?;
     }
@@ -131,7 +197,7 @@ pub struct DrawWalls {
     /// The shape.
     pub shape: DrawShape,
     /// The points that define it, in meters, project coordinates.
-    #[schemars(length(max = 3))]
+    #[schemars(length(max = 256))]
     pub points: Vec<[f64; 2]>,
     /// The sides of a polygon; 6 when absent.
     #[serde(default)]
@@ -199,6 +265,8 @@ pub struct WallsDrawn {
     pub radius: f64,
     /// Whether the walls join at their ends.
     pub join: bool,
+    /// A point behind the end of the last wall, and that end.
+    pub leaves: [[f64; 2]; 2],
 }
 
 fn draw(ctx: &mut Context<'_>, p: DrawWalls) -> Result<WallsDrawn> {
@@ -210,7 +278,7 @@ fn draw(ctx: &mut Context<'_>, p: DrawWalls) -> Result<WallsDrawn> {
         p.radius.unwrap_or(0.0),
     )
     .ok_or_else(|| Error::new(codes::WALL_SHAPE))?;
-    let flip = p.flip.unwrap_or(false) && p.shape == DrawShape::ArcCenter;
+    let flip = p.flip.unwrap_or(false) && !p.shape.closed(&p.points);
     let mut walls = Vec::with_capacity(segments.len());
     let mut last: Option<WallCreated> = None;
     for segment in segments {
@@ -232,25 +300,13 @@ fn draw(ctx: &mut Context<'_>, p: DrawWalls) -> Result<WallsDrawn> {
                 arc: None,
                 bulge: Some(segment.bulge),
                 through: None,
+                join: p.join,
             },
         )?;
         walls.push(made.wall);
         last = Some(made);
     }
     let last = last.ok_or_else(|| Error::new(codes::WALL_SHAPE))?;
-    if p.join == Some(false) {
-        let txn = ctx.txn()?;
-        for IdParam(id) in &walls {
-            for field in ["start_join", "end_join"] {
-                txn.modify(
-                    *id,
-                    FieldPath::new(field),
-                    Some(Value::Enum(JoinStyle::Disallowed.code())),
-                )?;
-            }
-        }
-        ensure_valid(ctx)?;
-    }
     Ok(WallsDrawn {
         walls,
         thickness: last.thickness,
@@ -262,7 +318,8 @@ fn draw(ctx: &mut Context<'_>, p: DrawWalls) -> Result<WallsDrawn> {
         sides: p.sides.unwrap_or(DEFAULT_SIDES),
         offset: p.offset.unwrap_or(0.0),
         radius: p.radius.unwrap_or(0.0),
-        join: p.join.unwrap_or(true),
+        join: last.join,
+        leaves: last.leaves,
     })
 }
 
@@ -272,8 +329,11 @@ const KEY_OFFSET: Msg = Msg {
 const KEY_RADIUS: Msg = Msg {
     message_id: "ab-keyword-wall-radius",
 };
-const KEY_JOIN: Msg = Msg {
-    message_id: "ab-keyword-wall-join",
+const KEY_DONE: Msg = Msg {
+    message_id: "ab-keyword-wall-done",
+};
+const KEY_CLOSE_PATH: Msg = Msg {
+    message_id: "ab-keyword-wall-close",
 };
 const KEY_SIDES: Msg = Msg {
     message_id: "ab-keyword-wall-sides",
@@ -295,6 +355,14 @@ const PROMPT_POINT: Msg = Msg {
 /// Which point the prompt asks for: the selector of its message.
 fn step_name(shape: DrawShape, at: usize) -> &'static str {
     match (shape, at) {
+        (DrawShape::Path, 0) => "path_start",
+        (DrawShape::Path, 1) => "path_next",
+        (DrawShape::Path, _) => "path_more",
+        (DrawShape::ArcEnds, 0) => "arc_start",
+        (DrawShape::ArcEnds, 1) => "arc_far",
+        (DrawShape::ArcEnds, _) => "arc_through",
+        (DrawShape::ArcTangent, 0) => "tail",
+        (DrawShape::ArcTangent, 1) => "arc_start",
         (DrawShape::Rectangle, 0) => "corner",
         (DrawShape::Rectangle, _) => "opposite",
         (_, 0) => "center",
@@ -302,11 +370,11 @@ fn step_name(shape: DrawShape, at: usize) -> &'static str {
         (DrawShape::PolygonOutside, _) => "side",
         (DrawShape::Circle, _) => "rim",
         (DrawShape::ArcCenter, 1) => "arc_start",
-        (DrawShape::ArcCenter, _) => "arc_end",
+        (DrawShape::ArcCenter | DrawShape::ArcTangent, _) => "arc_end",
     }
 }
 
-fn keywords(shape: DrawShape, turkish: bool) -> Vec<KeywordOption> {
+fn keywords(shape: DrawShape, turkish: bool, points: usize) -> Vec<KeywordOption> {
     let key = |id: &str, message: &Msg, english: char, turkish_key: char| {
         KeywordOption::new(id, message.message_id).with_shortcut(if turkish {
             turkish_key
@@ -319,6 +387,7 @@ fn keywords(shape: DrawShape, turkish: bool) -> Vec<KeywordOption> {
         key("height", &wall::KEY_HEIGHT, 'h', 'y'),
         key("location", &wall::KEY_LOCATION, 'l', 'o'),
         key("offset", &KEY_OFFSET, 'o', 'e'),
+        key("top", &wall::KEY_TOP, 'u', 'ü'),
     ];
     if shape.has_corners() {
         out.push(key("radius", &KEY_RADIUS, 'r', 'r'));
@@ -326,10 +395,18 @@ fn keywords(shape: DrawShape, turkish: bool) -> Vec<KeywordOption> {
     if matches!(shape, DrawShape::Polygon | DrawShape::PolygonOutside) {
         out.push(key("sides", &KEY_SIDES, 's', 'n'));
     }
-    if shape == DrawShape::ArcCenter {
+    if shape.is_arc() || shape == DrawShape::Path {
         out.push(key("flip", &wall::KEY_FLIP, 'f', 'ç'));
     }
-    out.push(key("join", &KEY_JOIN, 'j', 'b'));
+    out.push(key("join", &wall::KEY_JOIN, 'j', 'b'));
+    if shape == DrawShape::Path {
+        if points >= 2 {
+            out.push(key("done", &KEY_DONE, 'd', 'm'));
+        }
+        if points >= 3 {
+            out.push(key("close", &KEY_CLOSE_PATH, 'c', 'p'));
+        }
+    }
     out
 }
 
@@ -338,7 +415,7 @@ fn points_of(value: Option<&Json>) -> Vec<[f64; 2]> {
         .and_then(Json::as_array)
         .map(|list| {
             list.iter()
-                .take(3)
+                .take(MAX_POINTS)
                 .filter_map(|p| wall::point_of(Some(p)))
                 .collect()
         })
@@ -431,16 +508,16 @@ impl DrawPrompts {
                 .unwrap_or_default(),
         );
         let mut at = 0;
-        while points.len() < shape.points() {
+        // A path given whole, as a program gives it, is not asked to go on.
+        let mut done = state.answers.is_empty() && points.len() >= shape.points();
+        while !done
+            && (points.len() < shape.points()
+                || shape == DrawShape::Path && points.len() < MAX_POINTS)
+        {
             let shown = Shown::of(state, &over);
             let offset = number(&over, "offset", 0.0);
             let radius = number(&over, "radius", 0.0);
             let sides = number(&over, "sides", f64::from(DEFAULT_SIDES));
-            let join = over
-                .get("join")
-                .or_else(|| state.preset.get("join"))
-                .and_then(Json::as_bool)
-                .unwrap_or(true);
             // The values in effect, for a host that draws a preview.
             let args = |prompt: Prompt| {
                 shown
@@ -451,7 +528,6 @@ impl DrawPrompts {
                     .with_arg("offset_m", offset.to_string())
                     .with_arg("radius_m", radius.to_string())
                     .with_arg("sides", sides.to_string())
-                    .with_arg("join", join.to_string())
             };
             let Some(answer) = state.answers.get(at) else {
                 let prompt = Prompt::new(
@@ -461,18 +537,33 @@ impl DrawPrompts {
                         dims: PointDims::Two,
                     },
                 )
-                .or(Accept::keywords(keywords(shape, shown.turkish)))
+                .or(Accept::keywords(keywords(
+                    shape,
+                    shown.turkish,
+                    points.len(),
+                )))
                 .with_arg("step", step_name(shape, points.len()));
                 return Ok((shape, points, Step::Ask(args(prompt))));
             };
             at += 1;
             match &answer.input {
-                PromptInput::Point(p) => points.push([p.x, p.y]),
+                PromptInput::Point(p) => {
+                    let point = [p.x, p.y];
+                    // A path ends where it started.
+                    done = shape == DrawShape::Path && points.len() >= 3 && near(points[0], point);
+                    points.push(if done { points[0] } else { point });
+                }
+                PromptInput::Keyword(k) if k == "done" && points.len() >= 2 => done = true,
+                PromptInput::Keyword(k) if k == "close" && points.len() >= 3 => {
+                    points.push(points[0]);
+                    done = true;
+                }
+                PromptInput::Keyword(k) if k == "top" => wall::take_top(state, &mut over, &shown),
                 PromptInput::Keyword(k) if k == "flip" => {
                     over.insert("flip".to_owned(), Json::from(!shown.flip));
                 }
                 PromptInput::Keyword(k) if k == "join" => {
-                    over.insert("join".to_owned(), Json::from(!join));
+                    over.insert("join".to_owned(), Json::from(!shown.join));
                 }
                 PromptInput::Keyword(k) => {
                     let ask = value_prompt(k, format!("value-{at}"), &shown, offset, radius);
@@ -486,7 +577,7 @@ impl DrawPrompts {
             }
         }
         let mut params = over;
-        if params.contains_key("height") {
+        if params.get("height").is_some_and(|h| !h.is_null()) {
             params.insert("top_level".to_owned(), Json::Null);
         }
         params.insert(
@@ -523,7 +614,7 @@ impl PromptMachine for DrawPrompts {
         )]
         let sides = number("sides") as u32;
         // The last point must give walls.
-        if points.len() == shape.points()
+        if points.len() >= shape.points()
             && path(
                 shape,
                 &points,

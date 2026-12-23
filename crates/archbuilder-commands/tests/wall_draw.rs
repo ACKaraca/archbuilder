@@ -184,3 +184,53 @@ fn the_other_shapes_offset_radius_and_joining() {
     assert_eq!(error.code(), "ab.cmd.wall_shape");
     assert!(env.walls().is_empty());
 }
+
+#[test]
+fn a_path_and_the_two_point_arcs() {
+    let env = Env::new();
+    // Closed by coming back to the first point: a triangle read against its enclosed side.
+    env.draw(
+        json!({"shape": "path", "points": [[0.0, 0.0], [4.0, 0.0], [4.0, 3.0], [0.0, 0.0]],
+                    "location_line": "interior"}),
+    )
+    .unwrap();
+    assert_eq!(env.walls().len(), 3);
+    let area = env.room_at([3.0, 1.0]);
+    assert!((area - 6.0).abs() < 1.0e-6, "{area}");
+
+    // Open: two straight walls and the arc that rounds their corner.
+    let env = Env::new();
+    env.draw(
+        json!({"shape": "path", "points": [[0.0, 0.0], [4.0, 0.0], [4.0, 3.0]],
+                    "radius": 1.0}),
+    )
+    .unwrap();
+    assert_eq!(env.walls().len(), 3);
+
+    // The arc from (0,0) to (4,0) through (2,1) has radius 2.5.
+    let env = Env::new();
+    env.draw(json!({"shape": "arc_ends", "points": [[0.0, 0.0], [4.0, 0.0], [2.0, 1.0]]}))
+        .unwrap();
+    let made =
+        env.draw(json!({"shape": "arc_tangent", "points": [[-1.0, 8.0], [0.0, 8.0], [2.0, 10.0]]}));
+    let leaves = &made.unwrap().value["leaves"];
+    // The quarter arc leaves eastward and arrives northward.
+    assert!((leaves[0][0].as_f64().unwrap() - 2.0).abs() < 1.0e-9);
+    assert!((leaves[0][1].as_f64().unwrap() - 9.0).abs() < 1.0e-9);
+    assert_eq!(env.walls().len(), 2);
+}
+
+#[test]
+fn a_chosen_top_level_holds_the_walls() {
+    let env = Env::new();
+    let added = env
+        .run("archbuilder.storey.add", json!({"elevation": 7.0}))
+        .unwrap();
+    let made = env
+        .draw(
+            json!({"shape": "rectangle", "points": [[0.0, 0.0], [4.0, 3.0]],
+                     "top_level": added.value["level"]}),
+        )
+        .unwrap();
+    assert!((made.value["height"].as_f64().unwrap() - 7.0).abs() < 1.0e-9);
+}
