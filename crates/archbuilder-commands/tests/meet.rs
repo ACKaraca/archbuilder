@@ -717,6 +717,21 @@ fn both_walls_of_a_corner_held_move_the_corner_as_one() {
     assert_eq!((new(b).start, new(b).end), ([6.0, -1.0], [5.0, 4.0]));
     assert_eq!((ghost.follows(), ghost.opens()), (0, 0));
     assert!(ghost.changes.iter().all(|change| change.wall != c));
+    // The command takes the other held walls and leaves what the ghost showed, in one step.
+    let before = env.dump();
+    let made = env
+        .run(
+            "archbuilder.wall.move_end",
+            json!({"wall": a, "end": "end", "to": [6.0, -1.0], "with": [b]}),
+        )
+        .unwrap()
+        .value;
+    assert_eq!(made["objects"], 2);
+    assert_eq!(line(&env, a), ([0.0, 0.0], [6.0, -1.0]));
+    assert_eq!(line(&env, b), ([6.0, -1.0], [5.0, 4.0]));
+    assert_eq!(line(&env, c), ([5.0, 4.0], [0.0, 4.0]));
+    undo(&env);
+    assert_eq!(env.dump(), before);
 }
 
 #[test]
