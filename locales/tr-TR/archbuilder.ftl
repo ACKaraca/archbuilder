@@ -1019,6 +1019,7 @@ ab-schedule-col-length = Uzunluk
 ab-schedule-col-thickness = Kalınlık
 ab-schedule-col-side-area = Yan yüz alanı
 ab-schedule-col-volume = Hacim
+ab-schedule-col-shared = Birleştirilmemiş gövdelerle ortak
 ab-schedule-col-gross-volume = Brüt hacim
 ab-schedule-col-number = Numara
 ab-schedule-col-name = Ad

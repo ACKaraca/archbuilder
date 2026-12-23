@@ -1131,6 +1131,27 @@ fn make_pieces(
     object: &Object,
     openings: bool,
 ) -> Option<arc_base::Result<Vec<Piece>>> {
+    make_pieces_under(snapshot, object, openings, &[])
+}
+
+/// [`wall_pieces`] for a drawing in which the bodies `over` stand in front of the wall without
+/// being joined to it: their space is taken from the wall too, so that its lines stop at them.
+/// This is no body of the model: quantities and the 3D view read [`wall_pieces`].
+#[must_use]
+pub fn wall_pieces_under(
+    snapshot: &Snapshot,
+    object: &Object,
+    over: &[crate::bodies::Taker],
+) -> Option<arc_base::Result<Vec<Piece>>> {
+    make_pieces_under(snapshot, object, true, over)
+}
+
+fn make_pieces_under(
+    snapshot: &Snapshot,
+    object: &Object,
+    openings: bool,
+    over: &[crate::bodies::Taker],
+) -> Option<arc_base::Result<Vec<Piece>>> {
     let storey = object.header.owner?;
     let wall = Wall::of(snapshot, object)?;
     let (base, _) = wall_range(snapshot, object)?;
@@ -1158,11 +1179,14 @@ fn make_pieces(
     // come after the corners and the slabs. A layer gives way to a taker of a stronger function,
     // and to one of its own function that runs through. A leaning wall gives nothing: its joins
     // sleep.
-    let takers = if crate::bodies::gives_way(snapshot, object) {
+    let mut takers = if crate::bodies::gives_way(snapshot, object) {
         crate::bodies::takers(snapshot, object.id)
     } else {
         Vec::new()
     };
+    if crate::bodies::gives_way(snapshot, object) {
+        takers.extend(over.iter().cloned());
+    }
     let roof = insert::attached_roof(snapshot, object).map(|(_, s)| s);
     let tolerance = Tolerance::DEFAULT;
     let mut out = Vec::new();

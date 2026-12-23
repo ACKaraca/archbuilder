@@ -55,6 +55,10 @@ pub(crate) struct Made {
     pub parts: Memo<(ObjectId, bool), Option<Arc<Vec<crate::cleanup::Part>>>>,
     /// The join and cut records that count (see [`crate::bodies`]).
     pub relations: OnceLock<(Vec<crate::bodies::Join>, Vec<crate::bodies::Cut>)>,
+    /// The bodies whose prisms share space without a record for the pair.
+    pub marks: OnceLock<Arc<Vec<crate::bodies::Overlap>>>,
+    /// The bodies that share space without a record for the pair.
+    pub overlaps: OnceLock<Arc<Vec<crate::bodies::Overlap>>>,
     /// Whether a join has an effect, by its record.
     pub active: Memo<ObjectId, bool>,
 }
@@ -74,6 +78,8 @@ impl Made {
                 shapes: Mutex::default(),
                 parts: Mutex::default(),
                 relations: OnceLock::new(),
+                overlaps: OnceLock::new(),
+                marks: OnceLock::new(),
                 active: Mutex::default(),
             })
         };

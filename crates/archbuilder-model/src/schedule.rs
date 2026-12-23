@@ -445,7 +445,7 @@ const INSERT_COLUMNS: [Column; 11] = [
     }),
 ];
 
-const MEMBER_COLUMNS: [Column; 7] = [
+const MEMBER_COLUMNS: [Column; 8] = [
     col("mark", Measure::Text, Edit::Field("name"), false, |s| {
         s.text(0)
     }),
@@ -458,6 +458,9 @@ const MEMBER_COLUMNS: [Column; 7] = [
     }),
     col("volume", Measure::Volume, Edit::Read, true, |s| {
         s.q(|q| q.net_volume)
+    }),
+    col("shared", Measure::Volume, Edit::Read, true, |s| {
+        s.q(|q| q.shared_volume)
     }),
     col("mass", Measure::Number, Edit::Read, true, |s| s.mass()),
     COUNT_COLUMN,
@@ -484,7 +487,7 @@ const REBAR_COLUMNS: [Column; 7] = [
     COUNT_COLUMN,
 ];
 
-const WALL_COLUMNS: [Column; 10] = [
+const WALL_COLUMNS: [Column; 11] = [
     col("mark", Measure::Text, Edit::Field("name"), false, |s| {
         s.text(0)
     }),
@@ -509,6 +512,9 @@ const WALL_COLUMNS: [Column; 10] = [
     }),
     col("volume", Measure::Volume, Edit::Read, true, |s| {
         s.q(|q| q.net_volume)
+    }),
+    col("shared", Measure::Volume, Edit::Read, true, |s| {
+        s.q(|q| q.shared_volume)
     }),
     col("gross_volume", Measure::Volume, Edit::Read, true, |s| {
         s.q(|q| q.gross_volume)
@@ -643,7 +649,7 @@ const MASS_COLUMNS: [Column; 5] = [
     COUNT_COLUMN,
 ];
 
-const SLAB_COLUMNS: [Column; 8] = [
+const SLAB_COLUMNS: [Column; 9] = [
     col("mark", Measure::Text, Edit::Field("name"), false, |s| {
         s.text(0)
     }),
@@ -661,6 +667,9 @@ const SLAB_COLUMNS: [Column; 8] = [
     }),
     col("volume", Measure::Volume, Edit::Read, true, |s| {
         s.q(|q| q.net_volume)
+    }),
+    col("shared", Measure::Volume, Edit::Read, true, |s| {
+        s.q(|q| q.shared_volume)
     }),
     col("storey", Measure::Text, Edit::Read, false, |s| s.storey()),
     COUNT_COLUMN,

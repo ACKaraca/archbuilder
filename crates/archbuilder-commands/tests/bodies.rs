@@ -701,6 +701,22 @@ fn the_cost_of_the_plan_of_a_storey_with_200_joins() {
         best
     };
     println!("{} walls, {} columns", walls.len(), pairs.len());
+    // The columns stand in their walls unjoined: the search for what shares space, on a
+    // snapshot that has not been asked yet.
+    run(
+        &env,
+        "archbuilder.wall.create",
+        json!({"start": [40.0, 0.0], "end": [40.0, 2.0], "height": 3.0}),
+    );
+    let started = std::time::Instant::now();
+    let found = bodies::marks(&env.snapshot()).len();
+    println!(
+        "the search for {found} overlaps by their prisms: {:?}",
+        started.elapsed()
+    );
+    let started = std::time::Instant::now();
+    let found = bodies::unjoined(&env.snapshot()).len();
+    println!("their {found} exact volumes: {:?}", started.elapsed());
     let apart = timed(&env);
     println!("the plan without joins: {apart:?}");
     for (wall, column) in &pairs {
@@ -955,4 +971,45 @@ fn the_cost_of_joins_on_a_storey_of_840_walls_and_100_columns() {
     let started = std::time::Instant::now();
     run(&env, "archbuilder.body.separate", pair(wall, column));
     println!("one separate command: {:?}", started.elapsed());
+}
+
+#[test]
+fn an_overlap_marks_the_quantities_of_both_bodies_and_says_where_it_is() {
+    let env = Env::new();
+    let (wall, column) = wall_and_column(&env, 3.0, 3.0);
+    let far = wall_of(&env, [0.0, 10.0], [5.0, 10.0], 0.2);
+    let shared = |id: ObjectId| {
+        let s = env.snapshot();
+        archbuilder_model::quantity::of(&s, &spatial::get(&s, id).unwrap())
+            .unwrap()
+            .shared_volume
+    };
+    // Not joined: nothing is reduced, and both say how much they share.
+    close(common::volume(&env, wall), 3.0);
+    close(shared(wall).unwrap(), 0.24);
+    close(shared(column).unwrap(), 0.24);
+    assert_eq!(shared(far), None);
+    // The list says where the overlap is, and can be asked for the overlaps of one element: the
+    // offer to join or leave stands there when an element is placed into another.
+    let list = run(&env, "archbuilder.body.list", json!({}));
+    let at = &list["overlaps"][0]["at"];
+    close(at[0].as_f64().unwrap(), 2.5);
+    close(at[1].as_f64().unwrap(), 0.0);
+    let of = |id: ObjectId| {
+        run(&env, "archbuilder.body.list", json!({"of": [id]}))["overlaps"]
+            .as_array()
+            .unwrap()
+            .len()
+    };
+    assert_eq!((of(wall), of(column), of(far)), (1, 1, 0));
+    // Left apart: not asked again, and the two still share what they share.
+    run(&env, "archbuilder.body.leave", pair(wall, column));
+    assert_eq!(of(wall), 0);
+    close(shared(wall).unwrap(), 0.24);
+    close(common::volume(&env, wall), 3.0);
+    // Joined: counted once, and nothing is shared.
+    run(&env, "archbuilder.body.join", pair(wall, column));
+    assert_eq!(shared(wall), None);
+    assert_eq!(shared(column), None);
+    close(common::volume(&env, wall), 2.76);
 }

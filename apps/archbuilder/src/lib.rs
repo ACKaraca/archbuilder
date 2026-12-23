@@ -85,6 +85,7 @@ pub mod menu;
 pub mod modify_tool;
 pub mod opening_view;
 pub mod outliner;
+pub mod overlap_view;
 pub mod phase_panel;
 pub mod picker;
 pub mod plan_state;

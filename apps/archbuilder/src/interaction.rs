@@ -2386,6 +2386,7 @@ impl Interaction for WallInteraction {
                 .chain(self.stair_ghost.iter().cloned())
                 .chain(self.datum_ghost.iter().cloned())
                 .chain(self.geometry.overlays().iter().cloned())
+                .chain(self.geometry.hatch().iter().cloned())
                 .chain(self.annotate_hover.iter().cloned())
                 .chain(self.band_overlay())
                 .chain(self.section_box_edges())

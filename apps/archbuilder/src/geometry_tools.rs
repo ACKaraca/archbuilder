@@ -156,6 +156,9 @@ enum State {
 pub struct GeometryTools {
     state: Option<State>,
     overlays: Vec<ProductOverlay>,
+    /// The hatch of the overlaps of the revision in `seen`.
+    hatch: Vec<ProductOverlay>,
+    seen: Option<u64>,
 }
 
 /// The command a typed word or a command identifier starts as a tool here.
@@ -261,6 +264,23 @@ impl GeometryTools {
     #[must_use]
     pub fn overlays(&self) -> &[ProductOverlay] {
         &self.overlays
+    }
+
+    /// Looks at the document as it is now: the hatch of its overlaps is made again when its
+    /// revision is another than the one seen last, and costs nothing otherwise.
+    pub fn watch(&mut self, snapshot: &Snapshot) {
+        let revision = snapshot.revision();
+        if self.seen != Some(revision) {
+            self.seen = Some(revision);
+            self.hatch = crate::overlap_view::hatch(snapshot);
+        }
+    }
+
+    /// The hatch of the bodies that share space without being joined: on screen, whether a
+    /// tool runs or not, and never on paper.
+    #[must_use]
+    pub fn hatch(&self) -> &[ProductOverlay] {
+        &self.hatch
     }
 
     /// Starts the tool of `command` (see [`command_of`]). A join or cut command with exactly two

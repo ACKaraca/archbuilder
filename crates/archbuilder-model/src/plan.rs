@@ -739,7 +739,18 @@ impl PlanSource<'_> {
         if let Some(curtain) = crate::curtain::Derived::of(self.snapshot, object) {
             return self.curtain_object(&curtain);
         }
-        let pieces = cleanup::wall_pieces(self.snapshot, object)?.ok()?;
+        // A column or a beam that the wall is not joined to and that this view cuts too stands
+        // in front of it: the lines of the wall stop at its outline. One that ends below the
+        // cut is seen below and hidden by the cut wall, and takes nothing.
+        let over: Vec<crate::bodies::Taker> = crate::bodies::in_front(self.snapshot, object)
+            .into_iter()
+            .filter(|t| t.z.0 < self.cut && self.cut < t.z.1)
+            .collect();
+        let pieces = if over.is_empty() {
+            cleanup::wall_pieces(self.snapshot, object)?.ok()?
+        } else {
+            cleanup::wall_pieces_under(self.snapshot, object, &over)?.ok()?
+        };
         let stacks: Vec<Vec<String>> = (0..crate::cleanup::stack_ranges_of(self.snapshot, object)
             .len()
             .max(1))

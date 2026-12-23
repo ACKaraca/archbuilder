@@ -35,6 +35,10 @@ impl WallInteraction {
         cx: &InteractionContext<'_>,
         event: &PointerEvent,
     ) -> Option<bool> {
+        // The overlaps of the document are hatched whether a tool runs or not.
+        if let Ok(document) = cx.document() {
+            self.geometry.watch(&document.snapshot());
+        }
         if !self.geometry.running() {
             return None;
         }

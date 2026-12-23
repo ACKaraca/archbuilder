@@ -331,7 +331,13 @@ fn remove_cut(ctx: &mut Context<'_>, p: Pair) -> Result<Bonded> {
 /// Parameters of `archbuilder.body.list`.
 #[derive(Debug, Default, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
-pub struct List {}
+pub struct List {
+    /// Only the overlaps of these elements: what an element that was just placed or dropped
+    /// into another body shares, for the offer to join or leave at the spot. Joins and cuts are
+    /// listed as ever.
+    #[serde(default)]
+    pub of: Option<Vec<IdParam>>,
+}
 
 /// One join of the list.
 #[derive(Debug, Serialize, JsonSchema)]
@@ -358,6 +364,10 @@ pub struct PairRow {
     /// For an overlap: the volume the two share, in cubic meters, counted in both.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub volume: Option<f64>,
+    /// For an overlap: a point `[x, y]` of the shared space in plan, where it is shown and
+    /// where an offer to join or leave stands.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub at: Option<[f64; 2]>,
 }
 
 /// What `archbuilder.body.list` returns.
@@ -371,7 +381,11 @@ pub struct Listed {
     pub overlaps: Vec<PairRow>,
 }
 
-fn list(snapshot: &Snapshot) -> Listed {
+fn list(snapshot: &Snapshot, p: &List) -> Listed {
+    let wanted = |o: &bodies::Overlap| {
+        p.of.as_ref()
+            .is_none_or(|ids| ids.iter().any(|IdParam(id)| o.partner(*id).is_some()))
+    };
     let names = |a, b| [bodies::name_of(snapshot, a), bodies::name_of(snapshot, b)];
     Listed {
         joins: bodies::joins(snapshot)
@@ -396,14 +410,17 @@ fn list(snapshot: &Snapshot) -> Listed {
                 bodies: [IdParam(c.target), IdParam(c.cutter)],
                 names: names(c.target, c.cutter),
                 volume: None,
+                at: None,
             })
             .collect(),
         overlaps: bodies::overlaps(snapshot)
             .iter()
+            .filter(|o| wanted(o))
             .map(|o| PairRow {
                 bodies: [IdParam(o.first), IdParam(o.second)],
                 names: names(o.first, o.second),
                 volume: Some(o.volume),
+                at: o.at(),
             })
             .collect(),
     }
@@ -503,7 +520,7 @@ pub fn register(registry: &mut Registry) -> Result<()> {
             BODY_LIST,
             label.message_id,
             description.message_id,
-            |ctx: &mut Context<'_>, _: List| Ok(list(ctx.snapshot())),
+            |ctx: &mut Context<'_>, p: List| Ok(list(ctx.snapshot(), &p)),
         )
         .with_undo(UndoBehavior::NotUndoable)
         .with_permissions([Permission::Read]),

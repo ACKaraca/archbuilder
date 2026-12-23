@@ -777,3 +777,126 @@ fn a20_a_joined_column_reads_as_one_with_a_wall_of_its_material_and_keeps_a_line
         lines_apart
     );
 }
+
+/// The line segments the plan draws of `source` in the class `class`, read from the display
+/// list.
+fn segments(
+    result: &ViewResult,
+    source: ObjectId,
+    class: VisibilityClass,
+) -> Vec<([f64; 2], [f64; 2])> {
+    let number = |text: &str| text.trim().parse::<f64>().unwrap();
+    let point = |text: &str| {
+        let inner = &text[text.find('[').unwrap() + 1..text.find(']').unwrap()];
+        let mut parts = inner.split(',');
+        [number(parts.next().unwrap()), number(parts.next().unwrap())]
+    };
+    result
+        .links
+        .iter()
+        .enumerate()
+        .filter(|(_, l)| l.source == source && l.class == class && l.kind == PrimitiveKind::Line)
+        .filter_map(|(k, _)| {
+            let text = format!("{:?}", result.list.primitives[k]);
+            let from = text.find("Segment2 { start: ")?;
+            let rest = &text[from..];
+            let end = rest.find("end: ")?;
+            Some((point(&rest[..end]), point(&rest[end..])))
+        })
+        .collect()
+}
+
+#[test]
+fn a21_bodies_that_are_not_joined_are_drawn_in_the_order_of_the_cut_and_of_their_kind() {
+    // A wall (0,0)-(5,0), 0.20 thick, and a column 0.40 x 0.40 at (2.5, 0), not joined; the
+    // plan cuts at 1.20.
+    let scene = |wall_height: f64, column_height: f64| {
+        let env = Env::new();
+        let wall = Env::id(
+            &env.run(
+                "archbuilder.wall.create",
+                json!({"start": [0.0, 0.0], "end": [5.0, 0.0], "thickness": 0.2,
+                       "height": wall_height}),
+            )
+            .unwrap(),
+            "wall",
+        );
+        let column = Env::id(
+            &env.run(
+                "archbuilder.column.create",
+                json!({"at": [2.5, 0.0], "section": "40x40", "height": column_height}),
+            )
+            .unwrap(),
+            "member",
+        );
+        (env, wall, column)
+    };
+    // Whether a segment has a stretch strictly inside the box from `low` to `high`.
+    let inside = |(a, b): &([f64; 2], [f64; 2]), low: [f64; 2], high: [f64; 2]| {
+        let middle = [f64::midpoint(a[0], b[0]), f64::midpoint(a[1], b[1])];
+        let within = |p: [f64; 2]| (0..2).all(|k| p[k] > low[k] + 1e-4 && p[k] < high[k] - 1e-4);
+        within(middle) || within(*a) || within(*b)
+    };
+    let column_box = ([2.3, -0.2], [2.7, 0.2]);
+    let wall_box = ([0.0, -0.1], [5.0, 0.1]);
+    // The wall 1.00 high, the column 3.00: the column is cut and in front; the wall is seen
+    // below, and none of its lines is drawn inside the column's outline.
+    let (env, wall, column) = scene(1.0, 3.0);
+    let built = env.built(env.ground());
+    assert_eq!(
+        segments(&built.geometry, column, VisibilityClass::Cut).len(),
+        4
+    );
+    let below = segments(&built.geometry, wall, VisibilityClass::Beyond);
+    assert!(!below.is_empty());
+    assert!(
+        below.iter().all(|s| !inside(s, column_box.0, column_box.1)),
+        "{below:?}"
+    );
+    // The heights swapped: the wall is cut and in front.
+    let (env, wall, column) = scene(3.0, 1.0);
+    let built = env.built(env.ground());
+    assert_eq!(
+        segments(&built.geometry, wall, VisibilityClass::Cut).len(),
+        4
+    );
+    let below = segments(&built.geometry, column, VisibilityClass::Beyond);
+    assert!(!below.is_empty());
+    assert!(
+        below.iter().all(|s| !inside(s, wall_box.0, wall_box.1)),
+        "{below:?}"
+    );
+    // Both cut: both are drawn, the column in front. Its outline is complete, and the lines of
+    // the wall stop at it. The model is as it was: the wall counts its whole volume, and the
+    // overlap is listed.
+    let (env, wall, column) = scene(3.0, 3.0);
+    let built = env.built(env.ground());
+    assert_eq!(
+        segments(&built.geometry, column, VisibilityClass::Cut).len(),
+        4
+    );
+    let cut = segments(&built.geometry, wall, VisibilityClass::Cut);
+    assert!(cut.len() >= 4, "{cut:?}");
+    assert!(
+        cut.iter().all(|s| !inside(s, column_box.0, column_box.1)),
+        "{cut:?}"
+    );
+    let s = env.document.snapshot();
+    let object = spatial::get(&s, wall).unwrap();
+    let volume = archbuilder_model::cleanup::wall_net_volume(&s, &object).unwrap();
+    assert!((volume - 3.0).abs() < 1e-9);
+    assert_eq!(archbuilder_model::bodies::overlaps(&s).len(), 1);
+    // Left apart on purpose, the order is the same.
+    env.run(
+        "archbuilder.body.leave",
+        json!({"first": wall, "second": column}),
+    )
+    .unwrap();
+    let built = env.built(env.ground());
+    let cut = segments(&built.geometry, wall, VisibilityClass::Cut);
+    assert!(
+        cut.iter().all(|s| !inside(s, column_box.0, column_box.1)),
+        "{cut:?}"
+    );
+    assert!(archbuilder_model::bodies::overlaps(&env.document.snapshot()).is_empty());
+}

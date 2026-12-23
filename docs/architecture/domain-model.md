@@ -1885,9 +1885,25 @@ Derived, never stored:
   material, and it draws no outline of its own over the cut.
 - **Order of derivation** of an element: parameters, profile, openings, corners, joins, cuts,
   face regions.
-- **Overlaps.** `bodies::overlaps` lists pairs of a column or beam with another body that share
-  more than 1 mm of height and 0.0001 m3 and have no record with an effect for the pair; the
-  volume is that of the exact bodies. Their quantities are not reduced.
+- **Overlaps.** `bodies::unjoined` lists pairs of a column or beam with another body that share
+  more than 1 mm of height and 0.0001 m3 and have no join or cut with an effect, each with the
+  shared volume of the exact bodies, the outlines of the shared space in plan and its heights;
+  `bodies::overlaps` is that list without the pairs left apart on purpose, which are not asked
+  about again. Their quantities are not reduced: `quantity::of` gives every body the volume it
+  shares with bodies it is not joined to (`shared_volume`), and the schedules of walls,
+  structural members and slabs have it as the column `shared`. `archbuilder.body.list` gives
+  each overlap its point in plan (`at`) and takes `of`, the elements whose overlaps are wanted:
+  what an element that was placed or dropped into another shares, for an offer at the spot.
+- **Not joined, in a plan.** The body the view cuts is in front of what lies below the cut, as
+  for any two bodies. When the view cuts both, the higher of column, beam, wall, floor stands
+  in front: the drawing of a wall gives way to a column or a beam it shares space with
+  (`bodies::in_front`, applied in the plan only), so the column's outline is complete and the
+  lines of the wall stop at it. The model does not change by this: the wall keeps its volume
+  and its 3D body, and the pair stays listed. A pair left apart is drawn the same way.
+- **On screen.** The viewport hatches the shared space of each overlap that is still to be
+  answered (`apps/archbuilder/src/overlap_view.rs`): its outline and thin lines across it, as
+  overlays, so a sheet, a PDF and a DXF never have them. The hatch is found by the prisms
+  around the bodies (`bodies::marks`), which costs no layer of a wall on the interface thread.
 - **Rings.** Bodies that take space from each other in a ring (a cutter from its target, the
   body of a join that runs through from the other) would each lose the space all share; the
   commands refuse to close one (`ab.cmd.body_ring`).

@@ -1045,6 +1045,7 @@ ab-schedule-col-length = Length
 ab-schedule-col-thickness = Thickness
 ab-schedule-col-side-area = Side area
 ab-schedule-col-volume = Volume
+ab-schedule-col-shared = Shared with unjoined bodies
 ab-schedule-col-gross-volume = Gross volume
 ab-schedule-col-number = Number
 ab-schedule-col-name = Name
