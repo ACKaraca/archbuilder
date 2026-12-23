@@ -335,6 +335,7 @@ dependencies = [
  "archbuilder-commands",
  "archbuilder-io",
  "archbuilder-model",
+ "rfd",
  "schemars",
  "serde",
  "serde_json",
