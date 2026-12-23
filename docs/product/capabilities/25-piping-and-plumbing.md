@@ -32,7 +32,7 @@ This area specifies piped systems: hydronic, domestic water, sanitary and storm 
 
 | ID | Capability | Behavior | Tier | Phase |
 |---|---|---|---|---|
-| AB-PIPE-006 | Pipe drawing | Draws pipes by picking points with size, elevation, offset, and justification, connecting to equipment, fixtures, and other pipes. Fittings are placed as the pipe is drawn. | T1 | 4 |
+| AB-PIPE-006 | Pipe drawing | Draws pipes by picking points or existing lines with size, elevation, offset, and justification, connecting to equipment, fixtures, and other pipes. Fittings are placed as the pipe is drawn. | T1 | 4 |
 | AB-PIPE-007 | Pipe editing | Edits size, elevation, slope, and alignment, with connected elements following. The command breaks pipes, aligns elbows, and swaps fittings by type. | T1 | 4 |
 | AB-PIPE-008 | Parallel pipes | Draws parallel pipe runs with spacing and generates matching fittings at bends and offsets. | T2 | 4 |
 | AB-PIPE-009 | Flexible pipes | Draws flexible pipes between two connectors with minimum bend radius and maximum length, and reports violations. | T2 | 4 |
@@ -117,8 +117,31 @@ This area specifies piped systems: hydronic, domestic water, sanitary and storm 
 
 | ID | Capability | Behavior | Tier | Phase |
 |---|---|---|---|---|
-| AB-PIPE-051 | Pipe insulation | Adds insulation of type and thickness to pipes and fittings by selection, system, or default on the pipe type, counts it in quantities, and draws it in views. | T1 | 4 |
+| AB-PIPE-051 | Pipe insulation | Adds insulation of type and thickness to pipes and fittings by selection, system, or default on the pipe type, in one or more layers with vapor barrier and fire rating attributes, counts it in quantities, and draws it in views. | T1 | 4 |
 | AB-PIPE-052 | Pipe tags and symbols | Tags pipes with size, material, slope, and system, shows rise and drop symbols, and places flow arrows. Tags update with the pipe. | T1 | 4 |
 | AB-PIPE-053 | Pipe schedules | Lists pipes, fittings, accessories, fixtures, and equipment with length, size, and count groups, and writes edits to the elements. | T1 | 4 |
 | AB-PIPE-054 | Piping IFC mapping | Maps pipes, fittings, accessories, fixtures, equipment, sprinklers, and systems to IFC distribution entities and ports with property sets, and reports unmapped data. | T1 | 4 |
 | AB-PIPE-055 | Piping content authoring | Authors fitting, accessory, fixture, and equipment families with connectors, flow data, and lookup tables in the family editor. | T1 | 4 |
+
+## Fuel gas
+
+| ID | Capability | Behavior | Tier | Phase |
+|---|---|---|---|---|
+| AB-PIPE-056 | Fuel gas systems | Creates fuel gas systems with their own class, fuel properties and materials, including meters, regulators and shutoff valves, and connects appliances that carry input power and required inlet pressure. | T3 | 5 |
+| AB-PIPE-057 | Fuel gas sizing | Sizes gas pipes from connected appliance input power with a diversity factor, run length with fittings and the allowable pressure drop of the selected standard table, and reports the pressure at each appliance. | T3 | 5 |
+
+## Pressure, stormwater, and pumping
+
+| ID | Capability | Behavior | Tier | Phase |
+|---|---|---|---|---|
+| AB-PIPE-058 | Residual pressure | Computes residual pressure at each fixture and equipment connection from the source pressure, elevation and path losses, and lists those below demand with the added pump head needed. | T3 | 4 |
+| AB-PIPE-059 | Catchments and storage | Defines catchments from roof faces and drawn areas with a runoff coefficient and assigns them to drains, so area and design flow update with the roof. Catchments without an overflow path are reported, and storage volume is computed for an entered allowable discharge. | T3 | 5 |
+| AB-PIPE-060 | Pump sets | Groups pumps in parallel or series with duty, assist and standby roles, rotation order and linked level or pressure sensors with start and stop setpoints. Setpoints without a deadband are rejected, and pump duty follows the number of running pumps. | T3 | 5 |
+
+## Schematics and process diagrams
+
+| ID | Capability | Behavior | Tier | Phase |
+|---|---|---|---|---|
+| AB-PIPE-061 | Pipe system schematics | Generates a schematic of pipe systems from model connectivity with editable symbols, sizes, flows and a legend, split across sheets when large. Updates keep manual symbol positions. | T3 | 5 |
+| AB-PIPE-062 | Piping and instrumentation diagrams | Draws piping and instrumentation diagrams with equipment, valve, line and instrument symbols, started blank or from a system schematic. Each item is linked to a model element or marked diagram-only, and selecting a linked item finds the element. | T3 | 5 |
+| AB-PIPE-063 | Line and instrument tags | Numbers lines and instruments by a configurable format, keeps each tag unique and shared between model and diagrams, and reports items that are missing on one side or differ in size or connection. | T3 | 5 |

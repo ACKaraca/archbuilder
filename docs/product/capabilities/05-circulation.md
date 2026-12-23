@@ -30,6 +30,7 @@ ladders are specified in [22-steel-detailing.md](22-steel-detailing.md).
 | AB-CIRC-006 | Stair plan representation | Draws the cut line, the portion below the cut solid and the portion above dashed, a walking line with arrow and up or down text, and optional tread or riser numbers, on both connected levels. | T1 | 2 |
 | AB-CIRC-007 | Headroom check | Computes the clearance between the walking surface and overhead elements along each run and landing, and reports the minimum clearance, its location and the obstructing element. Structure below the walking surface is excluded. | T3 | 2 |
 | AB-CIRC-008 | Stair shaft coordination | Lets a stair own a shaft opening that cuts every floor it passes between its base and top levels; moving or deleting the stair updates or removes the opening. | T2 | 2 |
+| AB-CIRC-017 | Riser count override | Lets the user set the riser count or a target riser height of a stair instead of the derived count. The actual riser height is the total rise divided by the count, run length updates, and a result outside the type's rules (AB-CIRC-002) is shown as a warning before commit; clearing the value returns to the derived count. | T1 | 2 |
 
 ## Ramps and railings
 
@@ -40,6 +41,7 @@ ladders are specified in [22-steel-detailing.md](22-steel-detailing.md).
 | AB-CIRC-011 | Railing types | Defines top rail, handrails at several heights and offsets, infill rails, a baluster pattern (spacing, justification, count per tread), posts at start, end and corners, and panel infill. Actual spacing is computed in 3D along the path. | T1 | 2 |
 | AB-CIRC-012 | Rail extensions and transitions | Adds handrail extensions at ends (horizontal, return to wall, return to floor) and transitions at landings and turns, with rails mitered or filleted at joins. | T2 | 2 |
 | AB-CIRC-013 | Continuous rails | Keeps a top rail or handrail continuous across railing segments and hosts, joining segments with miters or fillets instead of separate pieces. | T2 | 2 |
+| AB-CIRC-018 | Railings from picked edges | Creates a railing along picked edges of walls, roofs, floors or generic elements, such as a parapet top or a terrace edge, with a horizontal and vertical offset. The path follows the edges when their element changes; an edge that no longer exists keeps its last path and is reported. | T2 | 3 |
 
 ## Lifts and moving walks
 
@@ -48,3 +50,4 @@ ladders are specified in [22-steel-detailing.md](22-steel-detailing.md).
 | AB-CIRC-014 | Elevator assemblies | Creates an elevator from a cabin type, a list of served levels with offsets, shaft wall and landing door types, pit depth and overrun. Shaft walls and a landing door per served level are generated; unserved levels keep shaft walls only; exports use the IFC transport element. | T2 | 2 |
 | AB-CIRC-015 | Escalators and moving walks | Places escalators and moving walks as family-based assemblies between two levels with inclination, step width and landing lengths, and reserves their structural opening. | T3 | 3 |
 | AB-CIRC-016 | Travel path measurement | Measures the shortest walking path between two points around walls, furniture and other obstacles with a clearance width, and keeps the path as an annotation that updates when the model changes. | T3 | 3 |
+| AB-CIRC-019 | Accessible route check | Checks a drawn route across terrain, floors and ramps against a document rule table that names its source: running slope, cross slope, clear width, step and threshold height and the spacing of level landings. Each failing stretch is highlighted with its value and the result updates with the model; it is not a compliance certificate. | T3 | 3 |

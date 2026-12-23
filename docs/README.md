@@ -11,6 +11,8 @@ This map lists every document in the repository with one line on its purpose.
 - [product/vision.md](product/vision.md) — purpose, users, principles, scope, non-goals, positioning, differentiators.
 - [product/capabilities/README.md](product/capabilities/README.md) — capability index, identifier legend, tiers, phases.
 - [product/capabilities/](product/capabilities/) — one file per capability area with identified capabilities.
+- [product/editing-behavior.md](product/editing-behavior.md) — how selecting, dragging, typing, snapping and joining
+  behave on the canvas, with acceptance scenarios.
 - [product/workflows.md](product/workflows.md) — reference workflows used as acceptance scenarios.
 - [product/open-questions.md](product/open-questions.md) — behaviors to verify and decisions to settle.
 

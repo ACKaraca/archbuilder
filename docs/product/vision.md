@@ -78,11 +78,9 @@ processes. The capability areas are listed in
 
 ## Positioning
 
-ArchBuilder covers the professional scope of building information modeling and documentation
-addressed today by tools such as Autodesk Revit, Graphisoft Archicad, Vectorworks Architect,
-Nemetschek Allplan, Trimble Tekla Structures and Autodesk Advance Steel for structure and steel, and
-early-stage design tools such as Autodesk FormIt, alongside open-source work such as Bonsai and the
-FreeCAD BIM workbench. It is an independent, open-source implementation built on the Arc foundation.
+ArchBuilder covers the professional scope of building information modeling and documentation, from
+early-stage design through structure, steel detailing and building services to the drawing set. It is
+an independent, open-source implementation built on the Arc foundation.
 
 ## Differentiators
 

@@ -185,3 +185,9 @@ This area specifies fabrication-level steel modeling on top of the structural mo
 | AB-STEEL-094 | Revision marks on drawings | Places revision clouds and revision table entries on drawings for changed parts, using the revision data of the document. | T2 | 4 |
 | AB-STEEL-095 | Work areas for steel | Assigns zones of the detailing model to users, who borrow parts in their zone through Hub. Parts outside the zone are read-only. | T3 | 5 |
 | AB-STEEL-096 | Marks exchange with the physical model | Writes assembly marks and part marks back to the physical structural elements, so engineering views and schedules show the same marks. | T1 | 4 |
+
+## Connection data
+
+| ID | Capability | Behavior | Tier | Phase |
+|---|---|---|---|---|
+| AB-STEEL-097 | Connection data export | Exports selected connections with definition name, parameter values, connected parts and marks, fasteners, welds, and the design forces and utilization where present, as CSV and XML keyed by stable identifiers. | T3 | 4 |

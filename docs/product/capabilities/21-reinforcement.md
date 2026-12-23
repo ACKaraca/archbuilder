@@ -58,7 +58,7 @@ This area specifies reinforcing steel in concrete and masonry hosts: individual 
 | AB-REBAR-018 | Area reinforcement boundary | Defines the region from the host face, a sketched boundary, or a selected portion of the host, and updates the layers when the boundary is edited. | T1 | 4 |
 | AB-REBAR-019 | Path reinforcement | Places bars along a path on a floor or wall, such as edge bars and additional top bars, with side, spacing, and lap rules. | T1 | 4 |
 | AB-REBAR-020 | Reinforcement symbols and tags | Annotates area and path reinforcement with a symbol and a text that states bar type and spacing. The text updates when the reinforcement changes. | T1 | 4 |
-| AB-REBAR-021 | Laps and splices | Computes lap lengths from bar size, grade, and concrete class using the detailing standard, and places lap segments on adjacent bars or sets. The lap rules are open tables. | T2 | 4 |
+| AB-REBAR-021 | Laps and splices | Computes lap lengths from bar size, grade, and concrete class using the detailing standard, and places lap segments on adjacent bars or sets, staggering them by a set offset and share of bars per section. The lap rules are open tables. | T2 | 4 |
 
 ## Fabric and couplers
 
@@ -123,3 +123,11 @@ This area specifies reinforcing steel in concrete and masonry hosts: individual 
 | AB-REBAR-048 | Minimum and maximum spacing checks | Checks bar spacing against minimum clear spacing and maximum spacing from the detailing standard and lists violations by host. | T2 | 4 |
 | AB-REBAR-049 | Embodied carbon of reinforcement | Computes carbon from bar mass and per-material coefficients, and reports it per host and per level alongside concrete carbon. | T2 | 4 |
 | AB-REBAR-050 | Reinforcement change comparison | Compares two revisions and lists bars added, removed, or changed in mark, size, or length per host. | T3 | 5 |
+
+## Post-tensioning
+
+| ID | Capability | Behavior | Tier | Phase |
+|---|---|---|---|---|
+| AB-REBAR-051 | Tendons | Places post-tensioning tendons in beams and slabs from a profile of high, low and anchor points (parabolic or straight segments), with strand type and count from the bar type library, duct size, and stressing or dead-end anchors. The profile follows the host, and tendons, ducts and anchors export to the IFC tendon entities. | T3 | 5 |
+| AB-REBAR-052 | Tendon checks and schedules | Reports tendons below the minimum spacing, cover or curvature radius and anchor zones that clash with bars or openings. A schedule lists length, strand mass, anchors and profile heights at a chosen support spacing. | T3 | 5 |
+| AB-REBAR-053 | Tendon forces | Computes force along each tendon from the jacking force, friction and anchorage draw-in by documented formulas, with entered long-term losses, and writes the equivalent loads to a load case of the analytical model. A changed profile marks those loads outdated. | T3 | 5 |

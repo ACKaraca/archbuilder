@@ -1,0 +1,71 @@
+name: release
+
+# Started by hand, once per release, from main. Builds the Windows applications, packs them with a
+# checksum and leaves a draft on the releases page. A maintainer tries the draft and publishes it;
+# the tag is created at that moment. Everyday builds are made locally, not here.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  windows:
+    name: draft release (windows-latest)
+    if: github.ref == 'refs/heads/main'
+    runs-on: windows-latest
+    permissions:
+      # Creating the draft release.
+      contents: write
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - name: Read the version and refuse one that is taken
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -n 1)
+          test -n "$version"
+          taken=$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases" --jq '.[].tag_name')
+          # A leftover tag would make GitHub ignore the commit this release is built from.
+          tags=$(gh api --paginate "repos/$GITHUB_REPOSITORY/tags" --jq '.[].name')
+          if grep -Fxq "v$version" <<< "$taken"$'\n'"$tags"; then
+            echo "::error::v$version is already a release, a draft or a tag. Delete a leftover draft, or raise the version in Cargo.toml."
+            exit 1
+          fi
+          echo "VERSION=$version" >> "$GITHUB_ENV"
+      - name: Install the pinned toolchain
+        run: rustup toolchain install || rustup show
+      # No build cache: a release is built from the source alone.
+      - run: cargo build --release --locked -p archbuilder -p archbuilder-cli
+      - name: Pack the applications and the notices
+        run: |
+          name="ArchBuilder-$VERSION-windows-x64"
+          mkdir "$name"
+          cp target/release/archbuilder.exe target/release/archbuilder-cli.exe LICENSE NOTICE THIRD_PARTY_NOTICES.md "$name/"
+          7z a "$name.zip" "$name"
+          sha256sum "$name.zip" > SHA256SUMS
+          cat SHA256SUMS
+      - name: Leave a draft on the releases page
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cat > notes.md <<'NOTES'
+          Unpack the zip and start `archbuilder.exe`. Nothing is installed; to remove the application, delete the folder.
+
+          The applications are not signed yet, so Windows warns at the first start. Compare the checksum of the zip with `SHA256SUMS` first: `Get-FileHash <file>.zip` in PowerShell.
+          NOTES
+          gh release create "v$VERSION" "ArchBuilder-$VERSION-windows-x64.zip" SHA256SUMS \
+            --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --draft --prerelease \
+            --title "ArchBuilder $VERSION" --notes-file notes.md

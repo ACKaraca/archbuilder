@@ -43,6 +43,7 @@ bound the rooms of [06-rooms-areas-and-spaces.md](06-rooms-areas-and-spaces.md).
 | AB-WALL-017 | Orientation flip | Swaps exterior and interior sides of a wall about its location line, reversing layer order. Inserts keep their facing relative to the room or exterior as their family defines. | T1 | 2 |
 | AB-WALL-018 | Split and merge | Splits a wall at a point or with a gap and merges collinear or concentric walls of the same type and constraints into one, preserving hosted inserts and their identities. | T2 | 2 |
 | AB-WALL-019 | Layer display by detail level | Draws walls as a single outline with optional solid fill at low detail and with individual layers, cut patterns and core boundary at medium and high detail, using material graphics. | T1 | 2 |
+| AB-WALL-028 | Height handles | Drags the top or base of a wall in 3D, elevation and section views, showing the height as a temporary dimension and snapping to levels and element faces. A release on a level sets a level constraint, elsewhere an unconnected height or base offset. Several selected walls change by the same amount; a height of zero or less, or an insert left outside the wall, is refused with the reason. | T1 | 2 |
 
 ## Curtain walls and curtain systems
 
@@ -56,6 +57,8 @@ bound the rooms of [06-rooms-areas-and-spaces.md](06-rooms-areas-and-spaces.md).
 | AB-WALL-025 | Curved curtain walls | Places curtain walls on arcs with planar panels between vertical grid lines, reporting chord deviation per panel. | T2 | 2 |
 | AB-WALL-026 | Curtain systems on faces | Applies curtain grids, panels and mullions to arbitrary planar or ruled faces of mass or generic elements with a UV grid, and regenerates when the face changes. | T2 | 3 |
 | AB-WALL-027 | Panel and mullion counts | Exposes per-panel width, height, area and type and per-mullion length to schedules and IFC, with cell keys that stay stable across regeneration. | T1 | 2 |
+| AB-WALL-029 | Curtain wall profile | Replaces the rectangular elevation outline of a curtain wall with a sketched closed profile. Grid lines and mullions are clipped to it, cut cells keep their actual shape and area, border mullions follow the outline, and clearing the profile restores the rectangle. Door or window panels in cells that stop being rectangular are reported and the edit is refused. | T2 | 3 |
+| AB-WALL-030 | Rainscreen cladding | Lays a panel grid on chosen faces of basic walls at a set cavity depth, with joint width, support rail and bracket spacing and ventilation gaps at base and head, cut around openings. Panels and supports follow the wall, are scheduled with size and area, and never change the wall's layers. | T2 | 3 |
 
 ### Behavior notes: wall shapes
 
