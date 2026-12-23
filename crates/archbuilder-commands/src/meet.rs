@@ -368,8 +368,9 @@ enum Reach {
 }
 
 /// The straight wall `cur` (which was `old`) with end `k` moved along its own line to `target`;
-/// `None` when the lines do not meet there, the corner is too far, or the wall would be left
-/// without a length or turned round.
+/// `None` when the lines do not meet there or the corner is too far. The wall may come out
+/// turned round or without a length while its other end has yet to follow: that is tested when
+/// everything has moved ([`Scene::finish`]).
 fn follow(old: &Wall, cur: &Wall, k: usize, target: &Wall, reach: Reach) -> Option<Wall> {
     let point = end_of(cur, k);
     let q = join::baseline_hits(target, cur.start, sub(cur.end, cur.start))
@@ -384,11 +385,11 @@ fn follow(old: &Wall, cur: &Wall, k: usize, target: &Wall, reach: Reach) -> Opti
     if gap(q, point) <= UNMOVED {
         return Some(*cur);
     }
-    let moved = with_end(cur, k, q);
-    (moved.length() >= types::MIN_WALL_LENGTH
-        && dot(sub(moved.end, moved.start), sub(old.end, old.start)) > 0.0)
-        .then_some(moved)
+    Some(with_end(cur, k, q))
 }
+
+/// An end that meets a wall: the wall of the end, which end, the wall it meets and the point.
+type Met = (usize, usize, usize, P);
 
 /// One wall of the storeys the gesture works in.
 struct Item {
@@ -551,20 +552,34 @@ impl Scene {
                 continue;
             }
             let point = end_of(old, e);
-            let carrier = self.items.iter().enumerate().find(|(j, other)| {
-                *j != i && !other.led && other.akin(&self.items[i]) && on_body(&other.old, point)
-            });
-            let Some((_, carrier)) = carrier else {
-                continue;
-            };
             let at = end_of(&new, t);
-            let slid = join::baseline_hits(&carrier.new, new.start, sub(new.end, new.start))
-                .into_iter()
-                .min_by(|a, b| gap(*a, at).total_cmp(&gap(*b, at)))
-                // Only as far as the carrier reaches: past its end the corner opens.
-                .filter(|q| {
-                    gap(*q, at) <= MAX_STRETCH * new.length()
-                        && join::baseline_distance(&carrier.new, *q) <= JOIN_TOLERANCE
+            // Where two carriers cross at the point, the end takes the one it slides least
+            // along (then the lower point), whichever was made first.
+            let slid = self
+                .items
+                .iter()
+                .enumerate()
+                .filter(|(j, other)| {
+                    *j != i
+                        && !other.led
+                        && other.akin(&self.items[i])
+                        && on_body(&other.old, point)
+                })
+                .filter_map(|(_, carrier)| {
+                    join::baseline_hits(&carrier.new, new.start, sub(new.end, new.start))
+                        .into_iter()
+                        .min_by(|a, b| gap(*a, at).total_cmp(&gap(*b, at)))
+                        // Only as far as the carrier reaches: past its end the corner opens.
+                        .filter(|q| {
+                            gap(*q, at) <= MAX_STRETCH * new.length()
+                                && join::baseline_distance(&carrier.new, *q) <= JOIN_TOLERANCE
+                        })
+                })
+                .min_by(|a, b| {
+                    gap(*a, at)
+                        .total_cmp(&gap(*b, at))
+                        .then(a[0].total_cmp(&b[0]))
+                        .then(a[1].total_cmp(&b[1]))
                 })
                 .map(|q| with_end(&new, t, q))
                 .filter(|c| {
@@ -589,7 +604,9 @@ impl Scene {
         let mut new = rigid;
         let after = |e: usize| if reflects { 1 - e } else { e };
         // The corners of two ends. The followers of one corner are read together, so the result
-        // does not depend on the order of the walls.
+        // does not depend on the order of the walls; both ends are settled before any of them
+        // follows, so that none comes to stand past an end that the other corner moves.
+        let mut corners: Vec<Vec<(usize, usize)>> = Vec::new();
         for e in 0..2 {
             let t = after(e);
             if placed == Some(t) || !joins(&old, e) {
@@ -637,15 +654,16 @@ impl Scene {
                     self.cornered.insert((i, t));
                 }
             }
-            for (j, k) in peers {
-                let other = &self.items[j];
-                if let Some(moved) = follow(&other.old, &other.new, k, &new, Reach::Body) {
-                    self.items[j].new = moved;
-                    self.claimed.insert((j, k));
-                }
-            }
+            corners.push(peers);
         }
         let new = self.slide(i, &old, new, placed, reflects);
+        for (j, k) in corners.into_iter().flatten() {
+            let other = &self.items[j];
+            if let Some(moved) = follow(&other.old, &other.new, k, &new, Reach::Body) {
+                self.items[j].new = moved;
+                self.claimed.insert((j, k));
+            }
+        }
         // The riders: their feet follow as far as the wall now reaches.
         for j in 0..self.items.len() {
             if j == i || !self.items[j].free() || !self.items[j].akin(&self.items[i]) {
@@ -687,29 +705,52 @@ impl Scene {
         let first = self.held[0];
         let own = self.items[first].old;
         let at = end_of(&own, end);
-        let moved = match exact {
-            Some(wall) => wall,
-            None if own.is_arc() => own.end_slid(end, to).ok_or(Impossible::Sweep)?,
-            None => with_end(&own, end, to),
+        // The ends of the other held walls at that corner.
+        let with: Vec<(usize, usize)> = self.held[1..]
+            .iter()
+            .filter(|&&h| joins(&own, end) && self.items[h].akin(&self.items[first]))
+            .filter_map(|&h| {
+                let other = &self.items[h].old;
+                (0..2)
+                    .find(|k| joins(other, *k) && gap(end_of(other, *k), at) <= JOIN_TOLERANCE)
+                    .map(|k| (h, k))
+            })
+            .collect();
+        // The end of a curved wall stays on its circle, so a curved wall among the held ones
+        // says where the corner goes: the others follow it there.
+        let curved = with.iter().find(|(h, _)| self.items[*h].old.is_arc());
+        let moved = match (exact, curved) {
+            (Some(wall), _) => wall,
+            (None, _) if own.is_arc() => own.end_slid(end, to).ok_or(Impossible::Sweep)?,
+            (None, Some(&(h, k))) => {
+                let slid = self.items[h].old.end_slid(k, to).ok_or(Impossible::Sweep)?;
+                with_end(&own, end, end_of(&slid, k))
+            }
+            (None, None) => with_end(&own, end, to),
         };
         let target = end_of(&moved, end);
+        // An end dragged to where it is changes nothing, to the last digit.
+        if exact.is_none() && gap(target, at) <= UNMOVED {
+            return Ok(());
+        }
         // The ends that move: the first held wall's, and those of the other held walls there.
         let mut moving = vec![(first, end, moved)];
-        if joins(&own, end) {
-            for &h in &self.held[1..] {
-                let item = &self.items[h];
-                let met = (0..2).find(|k| {
-                    joins(&item.old, *k) && gap(end_of(&item.old, *k), at) <= JOIN_TOLERANCE
-                });
-                if let Some(k) = met.filter(|_| item.akin(&self.items[first])) {
-                    let wall = if item.old.is_arc() {
-                        item.old.end_slid(k, target).ok_or(Impossible::Sweep)?
-                    } else {
-                        with_end(&item.old, k, target)
-                    };
-                    moving.push((h, k, wall));
-                }
+        for (h, k) in with {
+            let item = &self.items[h];
+            let wall = if item.old.is_arc() {
+                item.old.end_slid(k, target).ok_or(Impossible::Sweep)?
+            } else {
+                with_end(&item.old, k, target)
+            };
+            // Two curved walls end on different circles: the corner cannot go with both.
+            if gap(end_of(&wall, k), target) > JOIN_TOLERANCE {
+                return Err(Impossible::Rule(
+                    Error::new(codes::CORNER_APART)
+                        .with_arg("name", name_of(snapshot, self.items[first].id))
+                        .with_arg("other", name_of(snapshot, item.id)),
+                ));
             }
+            moving.push((h, k, wall));
         }
         // The peers of the corner, before anything moves.
         let peers: Vec<(usize, usize)> = if take_along && joins(&own, end) {
@@ -868,7 +909,7 @@ impl Scene {
     fn turned_corners(&self, reflects: bool) -> Vec<Corner> {
         let (before, after) = (self.corners(false, reflects), self.corners(true, reflects));
         let mut out: Vec<Corner> = Vec::new();
-        let mut note = |c: &(usize, usize, usize, P), opens: bool| {
+        let mut note = |c: &Met, opens: bool| {
             let (a, b) = (&self.items[c.0], &self.items[c.2]);
             let walls = [a.id.min(b.id), a.id.max(b.id)];
             // The two ends of one corner are one corner.
@@ -890,19 +931,30 @@ impl Scene {
                 kept,
             });
         };
-        // A corner opens when an end that met a wall meets none any more, and closes when an end
-        // that met none meets one. An end that leaves one wall of a corner for another (a peer
-        // that now stands on the body of the held wall) opens nothing.
-        let end = |c: &(usize, usize, usize, P)| (c.0, c.1);
-        for c in &before {
-            if !after.iter().any(|d| end(d) == end(c)) {
-                note(c, true);
-            }
+        // A corner opens when an end meets none of the walls it met, and closes when an end
+        // meets a wall and met none of those it meets now. An end that still meets one of its
+        // walls (a peer that now stands on the body of the held wall, a corner of three that is
+        // now the corner of two) opened nothing; an end that leaves one wall for another opens
+        // the one corner and closes the other.
+        let end = |c: &Met| (c.0, c.1);
+        let stays = |c: &Met, then: &[Met]| then.iter().any(|d| end(d) == end(c) && d.2 == c.2);
+        // Of the walls an end met at one point, the held one names the corner: the others
+        // there were at the same corner and are not named again.
+        let lost = |from: &[Met], to: &[Met]| {
+            let at_end = |c: &Met, ask: &dyn Fn(&Met) -> bool| {
+                from.iter().any(|d| end(d) == end(c) && ask(d))
+            };
+            from.iter()
+                .filter(|c| !at_end(c, &|d| stays(d, to)))
+                .filter(|c| self.items[c.2].held || !at_end(c, &|d| self.items[d.2].held))
+                .copied()
+                .collect::<Vec<_>>()
+        };
+        for c in lost(&before, &after) {
+            note(&c, true);
         }
-        for c in &after {
-            if !before.iter().any(|d| end(d) == end(c)) {
-                note(c, false);
-            }
+        for c in lost(&after, &before) {
+            note(&c, false);
         }
         out
     }
@@ -914,8 +966,8 @@ impl Scene {
             if own.old == own.new {
                 continue;
             }
-            let covered = self.items.iter().find(|other| {
-                !other.held
+            let covered = self.items.iter().enumerate().find(|(k, other)| {
+                *k != h
                     && own.akin(other)
                     && (0..2).any(|e| {
                         joins(&own.old, e)
@@ -928,7 +980,7 @@ impl Scene {
                     && !overlap(&own.old, &other.old)
                     && overlap(&own.new, &other.new)
             });
-            if let Some(other) = covered {
+            if let Some((_, other)) = covered {
                 return Some(Impossible::Overlap {
                     name: name_of(snapshot, own.id),
                     other: other.id,
@@ -941,13 +993,32 @@ impl Scene {
 
     /// The checks and the result.
     fn finish(
-        self,
+        mut self,
         snapshot: &Snapshot,
         xf: Option<&Xform>,
         checked: bool,
         placed: Vec<Hosted>,
     ) -> Result<Plan, Impossible> {
         let reflect = xf.filter(|x| x.reflects());
+        // A wall that follows and would be turned end for end, or left without a length, stays
+        // as it was and its corners open. This is asked when both its ends have followed, so
+        // the answer does not depend on which followed first.
+        for j in 0..self.items.len() {
+            let item = &self.items[j];
+            let turned = !item.held
+                && !item.led
+                && !item.new.is_arc()
+                && item.old != item.new
+                && (too_short(&item.new)
+                    || dot(
+                        sub(item.new.end, item.new.start),
+                        sub(item.old.end, item.old.start),
+                    ) <= 0.0);
+            if turned {
+                self.items[j].new = self.items[j].old;
+                self.claimed.retain(|(wall, _)| *wall != j);
+            }
+        }
         if let Some(item) = self.turned.map(|i| &self.items[i]) {
             return Err(Impossible::TooShort {
                 wall: item.id,

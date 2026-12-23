@@ -363,6 +363,7 @@ ab-cmd-body-ring = "{ $name }" and "{ $other }" would close a ring of bodies tha
 ab-cmd-not-joined = These two bodies have no such join or cut.
 ab-cmd-would-cut = "{ $name }" would be cut.
 ab-cmd-would-overlap = "{ $name }" would run into "{ $other }".
+ab-cmd-corner-apart = "{ $name }" and "{ $other }" cannot keep their corner: the end of each curved wall stays on its own circle. Drag one of them alone.
 ab-cmd-arc-sweep = The angle of a curved wall stays between 1° and 337°.
 ab-cmd-arc-radius = The radius must be at least half the distance between the ends of the wall.
 ab-cmd-not-an-arc = This wall is straight. Give it an arc first.

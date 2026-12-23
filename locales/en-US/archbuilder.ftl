@@ -1873,3 +1873,4 @@ ab-notice-undone = Undone: { $what }
 ab-notice-redone = Redone: { $what }
 ab-offer-join = Join
 ab-offer-leave = Leave
+ab-drag-gone = The drag ended: what it held is no longer there.

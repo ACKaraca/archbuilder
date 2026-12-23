@@ -1912,3 +1912,4 @@ ab-notice-undone = Geri alındı: { $what }
 ab-notice-redone = Yinelendi: { $what }
 ab-offer-join = Birleştir
 ab-offer-leave = Ayrı bırak
+ab-drag-gone = Sürükleme sona erdi: tutulan öğe artık yok.
