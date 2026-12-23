@@ -19,7 +19,7 @@
 //! they agree and shared volume is counted once.
 //!
 //! **Priority** is decided per layer: the function of the layer first (structure before
-//! insulation before finish), then the table of [`table`], then the older element; a join can
+//! insulation before finish), then the table of [`table`], then the first body of the record; a join can
 //! swap its pair ([`Through`]). A column, a beam, a floor and a roof are structure; of a wall only
 //! the core takes space from another body.
 //!
@@ -483,7 +483,8 @@ pub fn table(snapshot: &Snapshot, first: &Object, second: &Object) -> Option<boo
 }
 
 /// Whether the first body of `join` runs through the second: as the join says, else as the
-/// [`table`] says, else the older element (the smaller identifier).
+/// [`table`] says, else the first body of the record: the age of an element is not stored (an
+/// identifier does not tell it), so the body named first when the join was made stands for it.
 #[must_use]
 pub fn first_runs_through(snapshot: &Snapshot, join: &Join) -> bool {
     match join.through {
@@ -493,7 +494,7 @@ pub fn first_runs_through(snapshot: &Snapshot, join: &Join) -> bool {
             let decided = spatial::get(snapshot, join.first)
                 .zip(spatial::get(snapshot, join.second))
                 .and_then(|(a, b)| table(snapshot, &a, &b));
-            decided.unwrap_or(join.first < join.second)
+            decided.unwrap_or(true)
         }
     }
 }

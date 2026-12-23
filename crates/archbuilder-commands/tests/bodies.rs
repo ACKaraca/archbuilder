@@ -193,7 +193,7 @@ fn the_table_decides_who_runs_through() {
     let get = |id| spatial::get(&s, id).unwrap();
     assert_eq!(bodies::table(&s, &get(column), &get(wall)), Some(true));
     assert_eq!(bodies::table(&s, &get(wall), &get(column)), Some(false));
-    // A thicker wall runs through a thinner one; equal walls leave it to their age.
+    // A thicker wall runs through a thinner one; equal walls leave it to the record.
     let thick = id(&run(
         &env,
         "archbuilder.wall.create",
