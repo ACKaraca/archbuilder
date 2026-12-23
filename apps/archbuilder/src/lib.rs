@@ -74,6 +74,7 @@ pub mod extract_wall;
 pub mod family_editor;
 pub mod floor_sketch;
 pub mod floor_tool;
+pub mod geometry_tools;
 pub mod graphics_panel;
 pub mod insert_tool;
 pub mod interaction;

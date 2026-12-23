@@ -499,6 +499,24 @@ ab-notice-walls-detached = { $count ->
    *[other] { $count } walls were attached to what was deleted and keep their own top again. Undo brings the attachments back.
 }
 ab-slope-rise-run = Rise : run
+ab-prompt-body-first = Pick the first body: a wall, column, beam, floor or roof
+ab-prompt-body-second = Pick the body that goes with "{ $name }"
+ab-prompt-body-target = Pick the body to cut
+ab-prompt-body-cutter = Pick the body that cuts "{ $name }"
+ab-prompt-corner-pick = Corner: click where the walls meet
+ab-prompt-corner-step = Corner arrangement { $index } of { $count }: next, previous, or apply
+ab-option-corner-next = Next
+ab-option-corner-previous = Previous
+ab-option-corner-apply = Apply
+ab-prompt-face-pick = Paint face: click a side of a wall
+ab-prompt-face-height = Height of the band above the base (Enter takes the whole side)
+ab-prompt-face-material = Material of the region
+ab-notice-body-nothing-there = No wall, column, beam, floor or roof there.
+ab-notice-corner-nothing-there = No two wall ends meet there. Click where the walls meet.
+ab-notice-corner-keys = Type N for the next arrangement, P for the previous one, or A to apply.
+ab-notice-face-nothing-there = No wall there. Click a side of a wall.
+ab-notice-face-height = That is not a height. Type a length above zero, or press Enter for the whole side.
+ab-notice-face-material = Type the name of the material.
 ab-prompt-attach-walls = Attach top: select the walls, then press Enter
 ab-prompt-attach-target = Attach top of the selected walls ({ $count }): click the roof or floor, or press Enter for the one above each wall
 ab-notice-attach-nothing-there = No roof or floor there. Click a roof's outline or lines, or a floor.
