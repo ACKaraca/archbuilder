@@ -103,7 +103,7 @@ fn dot(a: [f64; 3], b: [f64; 3]) -> f64 {
 }
 
 /// `p` in logical pixels right of and above the middle of a view that looks at `target`.
-fn offset(frame: &Frame, target: [f64; 3], p: [f64; 3]) -> [f64; 2] {
+pub(super) fn offset(frame: &Frame, target: [f64; 3], p: [f64; 3]) -> [f64; 2] {
     let from = |o: [f64; 3]| [p[0] - o[0], p[1] - o[1], p[2] - o[2]];
     let (v, scale) = match frame.eye {
         Some(eye) => {
@@ -119,7 +119,7 @@ fn offset(frame: &Frame, target: [f64; 3], p: [f64; 3]) -> [f64; 2] {
 
 /// The model point drawn at `at` logical pixels right of and above the middle of a view that
 /// looks at `target`.
-fn point(frame: &Frame, target: [f64; 3], at: [f64; 2]) -> arc_base::math::Point3 {
+pub(super) fn point(frame: &Frame, target: [f64; 3], at: [f64; 2]) -> arc_base::math::Point3 {
     let [x, y] = at.map(|v| v / frame.ppu.max(1.0e-9));
     let p = [0, 1, 2].map(|k| target[k] + frame.right[k] * x + frame.up[k] * y);
     arc_base::math::Point3::new(p[0], p[1], p[2])

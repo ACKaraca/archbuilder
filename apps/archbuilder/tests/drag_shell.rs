@@ -1295,3 +1295,54 @@ fn a18_a_drag_on_the_selected_room_moves_only_its_label() {
     );
     assert_eq!(ui.selection(), [id]);
 }
+
+/// Two walls whose ends are 14 cm apart, and where the button to join them is drawn.
+fn open_corner(ui: &mut Ui) -> egui::Pos2 {
+    wall(ui, [0.0, 0.0], [4.0, 0.0]);
+    wall(ui, [4.1, 0.1], [4.1, 3.0]);
+    far_out(ui);
+    plan(ui);
+    settle(ui);
+    ui.screen([4.05, 0.05, 0.0]) + egui::vec2(0.0, 34.0)
+}
+
+#[test]
+fn an_open_corner_is_marked_and_joined_by_its_button() {
+    let mut ui = Ui::new("open-corner");
+    let button = open_corner(&mut ui);
+    ui.frame(Vec::new(), Vec::new());
+    assert!(
+        ui.painted.iter().any(|t| t.contains("apart")),
+        "{:?}",
+        ui.painted
+    );
+    press(&mut ui, button);
+    let snapshot = ui.snapshot();
+    let walls: Vec<_> = spatial::objects(&snapshot, WALL)
+        .iter()
+        .filter_map(|o| archbuilder_model::wall::Wall::from_values(&o.values))
+        .collect();
+    assert!(
+        walls.iter().any(|w| w.end == [4.1, 0.0]) && walls.iter().any(|w| w.start == [4.1, 0.0]),
+        "{walls:?}"
+    );
+    ui.frame(Vec::new(), Vec::new());
+    assert!(!ui.painted.iter().any(|t| t.contains("apart")));
+}
+
+#[test]
+fn an_open_corner_takes_no_press_while_a_tool_runs() {
+    let mut ui = Ui::new("open-corner-tool");
+    let button = open_corner(&mut ui);
+    ui.line("wall");
+    ui.frame(Vec::new(), Vec::new());
+    assert!(!ui.painted.iter().any(|t| t.contains("apart")));
+    press(&mut ui, button);
+    let snapshot = ui.snapshot();
+    let ends: Vec<_> = spatial::objects(&snapshot, WALL)
+        .iter()
+        .filter_map(|o| archbuilder_model::wall::Wall::from_values(&o.values))
+        .map(|w| w.end)
+        .collect();
+    assert!(ends.contains(&[4.0, 0.0]), "{ends:?}");
+}

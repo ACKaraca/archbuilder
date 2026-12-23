@@ -15,6 +15,7 @@
 
 mod attach;
 mod band;
+mod corners;
 mod geometry;
 mod habits;
 mod outcome;
@@ -281,6 +282,9 @@ const UNDONE: Message = Message {
 };
 const REDONE: Message = Message {
     message_id: "ab-notice-redone",
+};
+const CORNER_OPEN: Message = Message {
+    message_id: "ab-corner-open",
 };
 const OFFER_JOIN: Message = Message {
     message_id: "ab-offer-join",
@@ -967,6 +971,7 @@ pub struct WallInteraction {
     /// What the last command changed, its flash and arrow, and whether the press on the arrow
     /// still owes its release.
     outcomes: outcome::Outcomes,
+    corners: corners::Corners,
     outcome_overlays: Vec<ProductOverlay>,
     arrow_pressed: bool,
     /// The mouse pointer direct manipulation asks for.
@@ -1068,6 +1073,7 @@ impl WallInteraction {
             no_menu: false,
             direct_overlays: Vec::new(),
             outcomes: outcome::Outcomes::default(),
+            corners: corners::Corners::default(),
             outcome_overlays: Vec::new(),
             arrow_pressed: false,
             direct_icon: None,
@@ -2083,8 +2089,13 @@ impl Interaction for WallInteraction {
         if event.kind == PointerKind::Press {
             self.no_menu = false;
             self.arrow_pressed = false;
+            let size = WINDOW.get().2;
             if event.button == Some(arc_ui::egui::PointerButton::Primary)
-                && let Some(taken) = self.outcomes.take(event.pixel, WINDOW.get().2)
+                && let Some(taken) = self.outcomes.take(event.pixel, size).or_else(|| {
+                    let trim = archbuilder_commands::edit::MODIFY_TRIM;
+                    let params = self.corners.take(event.pixel, size)?;
+                    Some(outcome::Taken::Command(trim, params))
+                })
             {
                 match taken {
                     outcome::Taken::View(view) => self.habits.view = Some(view),
@@ -3286,6 +3297,45 @@ impl WallInteraction {
         );
         self.outcome_overlays = overlays;
         NEXT_OUTCOME.set(next);
+        self.mark_open_corners(cx, &frame, [target.x, target.y, target.z]);
+    }
+
+    /// Adds the open corners of the plan shown to the overlays, while nothing else is going on.
+    fn mark_open_corners(
+        &mut self,
+        cx: &InteractionContext<'_>,
+        frame: &crate::direct::Frame,
+        target: [f64; 3],
+    ) {
+        let free = !self.tool_running() && !self.gesture_live();
+        let shown = self.habits.plan.filter(|_| free).and_then(|view| {
+            let snapshot = cx.document().ok()?.snapshot();
+            let (storey, _) = crate::plan_state::storey_of(&snapshot, view)?;
+            Some((view, snapshot, storey))
+        });
+        let (unit, separator) = self.label_units;
+        // Out of the way while the localizer borrows the whole interaction.
+        let mut corners = std::mem::take(&mut self.corners);
+        let l = self.localizer(cx.language());
+        let (Some((view, snapshot, storey)), Some(l)) = (shown, l) else {
+            corners.clear();
+            self.corners = corners;
+            return;
+        };
+        let filter = crate::plan_state::filter(view);
+        let marks = corners.overlays(
+            (cx.tab(), &snapshot, storey),
+            |id| filter.shows(id),
+            frame,
+            target,
+            |gap| {
+                let distance = archbuilder_model::units::length_text(gap, unit, separator);
+                l.format(CORNER_OPEN.message_id, &[("distance", distance.into())])
+                    .text
+            },
+        );
+        self.corners = corners;
+        self.outcome_overlays.extend(marks);
     }
 
     /// Says what a gesture on the canvas did, with what followed, and keeps it for undo and redo.

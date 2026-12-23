@@ -1931,3 +1931,4 @@ ab-notice-redone = Yinelendi: { $what }
 ab-offer-join = Birleştir
 ab-offer-leave = Ayrı bırak
 ab-drag-gone = Sürükleme sona erdi: tutulan öğe artık yok.
+ab-corner-open = Duvarlar { $distance } ayrık · Birleştir
