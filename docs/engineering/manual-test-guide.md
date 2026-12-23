@@ -419,6 +419,10 @@ tinted, a dashed preview follows with distances to the nearest wall faces; `Ctrl
 and the plus cursor at once; `Shift` keeps the direction; `Alt` suspends snapping; right click or
 `Escape` cancels and no menu opens; a refused move shows its reason and changes nothing. Repeat at
 a 200 % display scale: the same distances in points start the drag.
+Press the arrow keys with the pointer over the view. **Expect:** the selection moves 1 cm per
+press and one Undo takes the whole run back; with nothing selected the keys turn the view. Drag to
+the edge of a plan: the view pans and does not rotate. Drag a door into another wall: that wall is
+outlined and the door moves to it.
 
 ### 5.16 Element types and the type editor
 

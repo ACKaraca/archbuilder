@@ -53,7 +53,7 @@ use arc_base::math::Point3;
 use arc_doc::Snapshot;
 use arc_ui::egui::CursorIcon;
 use arc_ui::{DynamicEvent, DynamicField, OverlayColor, ProductOverlay, SnapKind};
-use archbuilder_commands::insert::{INSERT_FLIP_FACING, INSERT_FLIP_HAND};
+use archbuilder_commands::insert::{INSERT_FLIP_FACING, INSERT_FLIP_HAND, INSERT_REHOST};
 use archbuilder_commands::modify::{MODIFY_COPY, MODIFY_MOVE, MODIFY_ROTATE};
 use archbuilder_commands::structure::PROPERTY_SET;
 use archbuilder_commands::wall::WALL_MOVE_END;
@@ -106,6 +106,9 @@ const MIN_OVERLAP: f64 = 0.05;
 /// The most walls looked at for dimensions and picks.
 const MAX_WALLS: usize = 20_000;
 /// The most elements a preview draws.
+/// How far from its host a dragged door or window takes another wall: meters and points.
+const REHOST_METERS: f64 = 0.30;
+const REHOST_PIXELS: f64 = 20.0;
 const MAX_GHOSTS: usize = 2000;
 /// The travel up to which the viewport itself reports a click after a press.
 const VIEWPORT_CLICK_PIXELS: f64 = arc_ui::gesture::DRAG_THRESHOLD;
@@ -416,6 +419,8 @@ struct Out {
     origin: Vec<ProductOverlay>,
     /// The reason the command of the release refuses, shown instead of running it.
     refused: Option<String>,
+    /// The other wall a dragged door or window goes to, and its center's distance on it.
+    rehost: Option<(ObjectId, f64)>,
 }
 
 #[derive(Debug, Clone)]
@@ -1288,12 +1293,52 @@ impl Slide {
         [u[0] * d, u[1] * d]
     }
 
+    /// Another wall of the storey that the pointer at `at` is inside, well away from the host,
+    /// with the distance along it that the center would take.
+    fn other_host(
+        &self,
+        snapshot: &Snapshot,
+        id: ObjectId,
+        at: V2,
+        ppu: f64,
+    ) -> Option<(ObjectId, Wall, f64)> {
+        let host = spatial::get(snapshot, id)?.header.owner?;
+        let storey = spatial::get(snapshot, host)?.header.owner?;
+        let away = archbuilder_model::join::baseline_distance(&self.wall, at);
+        if away <= REHOST_METERS || away * ppu <= REHOST_PIXELS {
+            return None;
+        }
+        spatial::walls(snapshot, storey)
+            .iter()
+            .take(MAX_WALLS)
+            .filter(|o| o.id != host)
+            .filter_map(|o| Some((o.id, Wall::from_values(&o.values)?)))
+            .find(|(_, w)| archbuilder_model::wall::inside_outline(&w.plain_outline(), at))
+            .and_then(|(wall, target)| {
+                let (u, _) = axes(&target)?;
+                let along = (at[0] - target.start[0]) * u[0] + (at[1] - target.start[1]) * u[1];
+                let half = self.item.width / 2.0 + insert::SIDE_CLEARANCE;
+                let room = target.length() - half;
+                let along = if room >= half {
+                    along.clamp(half, room)
+                } else {
+                    along
+                };
+                Some((wall, target, along))
+            })
+    }
+
     fn outline(&self, distance: f64) -> Vec<ProductOverlay> {
+        self.on_wall(&self.wall, distance)
+    }
+
+    /// The insert as it would stand `distance` along `wall`, dashed.
+    fn on_wall(&self, wall: &Wall, distance: f64) -> Vec<ProductOverlay> {
         let moved = Insert {
             distance,
             ..self.item
         };
-        insert::outline(&self.wall, self.level, &moved)
+        insert::outline(wall, self.level, &moved)
             .unwrap_or_default()
             .into_iter()
             .map(|line| ProductOverlay::Path {
@@ -1519,12 +1564,34 @@ impl Direct {
                     }
                     _ => None,
                 };
-                if let Some((_, slide)) = single {
-                    let raw = [at[0] - drag.start_at[0], at[1] - drag.start_at[1]];
-                    let distance = slide.distance_after(raw);
-                    out.delta = slide.displacement_to(distance);
-                    out.ghost = slide.outline(distance);
-                    out.valid = (distance - slide.item.distance).abs() > 1.0e-9;
+                if let Some((id, slide)) = single {
+                    let other = (!i.ctrl)
+                        .then(|| slide.other_host(snapshot, id, at, i.frame.ppu))
+                        .flatten();
+                    if let Some((wall, host, distance)) = other {
+                        out.rehost = Some((wall, distance));
+                        out.ghost = slide.on_wall(&host, distance);
+                        // The new host is marked.
+                        out.ghost.push(
+                            ProductOverlay::Path {
+                                points: host
+                                    .plain_outline()
+                                    .iter()
+                                    .chain(host.plain_outline().first())
+                                    .map(|p| p3(*p, slide.level))
+                                    .collect(),
+                                dashed: false,
+                            }
+                            .colored(OverlayColor::Accent),
+                        );
+                        out.valid = true;
+                    } else {
+                        let raw = [at[0] - drag.start_at[0], at[1] - drag.start_at[1]];
+                        let distance = slide.distance_after(raw);
+                        out.delta = slide.displacement_to(distance);
+                        out.ghost = slide.outline(distance);
+                        out.valid = (distance - slide.item.distance).abs() > 1.0e-9;
+                    }
                 } else {
                     let walls: Vec<ObjectId> = objects
                         .iter()
@@ -1905,6 +1972,15 @@ impl Direct {
             return None;
         }
         Some(match &drag.what {
+            What::Move { objects } if out.rehost.is_some() => {
+                let (wall, distance) = out.rehost?;
+                Command {
+                    name: INSERT_REHOST,
+                    params: json!({
+                        "inserts": ids_of(objects), "wall": wall.to_string(), "distance": distance
+                    }),
+                }
+            }
             What::Move { objects } => {
                 let name = if out.copy { MODIFY_COPY } else { MODIFY_MOVE };
                 // A lone door or window slides; for the rest the command takes the selection and

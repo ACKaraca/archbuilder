@@ -943,3 +943,27 @@ fn the_handles_of_a_ramp_and_of_a_railing_by_path_move_what_they_belong_to() {
     .unwrap();
     assert_eq!(done.commands[0].name, "archbuilder.modify.move");
 }
+
+#[test]
+fn a_door_dragged_into_another_wall_changes_its_host() {
+    let rig = Rig::new();
+    let first = rig.wall([0.0, 0.0], [6.0, 0.0]);
+    let second = rig.wall([0.0, 3.0], [6.0, 3.0]);
+    rig.run(
+        "archbuilder.door.place",
+        json!({"wall": first, "distance": 2.0}),
+    )
+    .unwrap();
+    let door = hosted(&rig.document.snapshot(), first)[0].0.id;
+    let mut direct = Direct::new();
+    let pointer = Pointer::plan(&[door]);
+    let done = drag(&rig, &mut direct, &pointer, [2.0, 0.0], [4.0, 3.02]).unwrap();
+    assert_eq!(done.commands[0].name, "archbuilder.insert.rehost");
+    rig.execute(&done, &[door]);
+    let snapshot = rig.document.snapshot();
+    assert!(hosted(&snapshot, first).is_empty());
+    assert!((hosted(&snapshot, second)[0].1.distance - 4.0).abs() < 1e-9);
+    // Between the walls it still slides on its own.
+    let done = drag(&rig, &mut direct, &pointer, [4.0, 3.0], [3.0, 2.0]).unwrap();
+    assert_eq!(done.commands[0].name, "archbuilder.modify.move");
+}

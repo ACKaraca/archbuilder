@@ -27,6 +27,8 @@ const FORMAT: &str = "archbuilder-shortcuts";
 /// What the commands named by the default table are: registered commands and the interface
 /// commands the controller handles itself (see [`crate::interaction`]).
 pub mod ui {
+    /// Moves the selection by small steps: `x` to the right and `y` up, on the screen.
+    pub const NUDGE: &str = "archbuilder.view.nudge";
     /// Repeats the last command.
     pub const REPEAT: &str = "archbuilder.view.repeat";
     /// Selects every object of the active storey that is not hidden.

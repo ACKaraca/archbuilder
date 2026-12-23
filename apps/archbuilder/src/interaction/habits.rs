@@ -1270,6 +1270,7 @@ impl WallInteraction {
                 });
                 Ok(())
             }
+            ui::NUDGE => self.nudge(cx, intent),
             ui::SNAP => {
                 let on = intent.params.get("on").and_then(serde_json::Value::as_bool);
                 self.toggle_snap(cx, on);

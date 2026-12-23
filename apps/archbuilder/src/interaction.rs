@@ -43,6 +43,7 @@ use arc_ui::{
 };
 use archbuilder_commands::floor::{FLOOR_ADD_HOLE, FLOOR_CREATE};
 use archbuilder_commands::floor_slope::FLOOR_SET_SLOPE;
+use archbuilder_commands::modify::MODIFY_MOVE;
 use archbuilder_commands::roof::ROOF_CREATE;
 use archbuilder_commands::roof_extrusion::ROOF_EXTRUSION_CREATE;
 use archbuilder_commands::room::ROOM_PLACE;
@@ -858,6 +859,7 @@ pub struct WallInteraction {
     direct: crate::direct::Direct,
     /// The last pointer move of a drag, to update the preview when only a modifier changes.
     dragged: Option<PointerEvent>,
+    nudged: Option<Nudged>,
     /// A right click that cancelled a gesture opens no menu.
     no_menu: bool,
     /// The handles, dimensions and drag preview of the selection, refreshed each frame.
@@ -944,6 +946,7 @@ impl WallInteraction {
             messages: None,
             direct: crate::direct::Direct::new(),
             dragged: None,
+            nudged: None,
             no_menu: false,
             direct_overlays: Vec::new(),
             direct_icon: None,
@@ -1842,16 +1845,60 @@ impl WallInteraction {
     }
 }
 
+/// How near the edge of the view, in points, a drag pans it, and by how much each frame.
+const PAN_EDGE: f64 = 24.0;
+const PAN_STEP: f64 = 8.0;
+
 thread_local! {
-    /// What the window last said of the display: its scale and the modifier keys held.
-    static WINDOW: std::cell::Cell<(f64, arc_ui::egui::Modifiers)> =
-        const { std::cell::Cell::new((1.0, arc_ui::egui::Modifiers::NONE)) };
+    /// What the window last said of the display: its scale, the modifier keys held and the size
+    /// of the view in points.
+    static WINDOW: std::cell::Cell<(f64, arc_ui::egui::Modifiers, [f64; 2])> =
+        const { std::cell::Cell::new((1.0, arc_ui::egui::Modifiers::NONE, [0.0; 2])) };
 }
 
-/// Notes the display scale and the modifier keys of the window's frame.
-pub(crate) fn note_window(scale: f64, modifiers: arc_ui::egui::Modifiers) {
+/// The pan, in points to the right and up, of a drag whose pointer is at `pixel` of a view of
+/// `size`.
+fn edge_pan(pixel: [f64; 2], size: [f64; 2]) -> [f64; 2] {
+    // A view not measured, or too small to have an inside, does not pan.
+    if size.iter().any(|v| *v <= 4.0 * PAN_EDGE) {
+        return [0.0; 2];
+    }
+    let side = |p: f64, length: f64| {
+        if p < PAN_EDGE {
+            -PAN_STEP
+        } else if p > length - PAN_EDGE {
+            PAN_STEP
+        } else {
+            0.0
+        }
+    };
+    [side(pixel[0], size[0]), -side(pixel[1], size[1])]
+}
+
+/// The model distance of one arrow-key nudge, whatever the zoom.
+const NUDGE_STEP: f64 = 0.01;
+
+/// The nudges made in a row: the undo step they are, so that the next one can take its place.
+struct Nudged {
+    txn: arc_base::TransactionId,
+    selection: Vec<ObjectId>,
+    total: [f64; 2],
+}
+
+thread_local! {
+    /// Whether the arrow keys have a selection to nudge, as of the last frame.
+    static NUDGEABLE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Whether the arrow keys belong to the selection rather than to the view.
+pub(crate) fn nudgeable() -> bool {
+    NUDGEABLE.get()
+}
+
+/// Notes the display scale, the modifier keys and the size of the view of the window's frame.
+pub(crate) fn note_window(scale: f64, modifiers: arc_ui::egui::Modifiers, size: [f64; 2]) {
     if scale.is_finite() && scale > 0.0 {
-        WINDOW.set((scale, without_alt_gr(modifiers)));
+        WINDOW.set((scale, without_alt_gr(modifiers), size));
     }
 }
 
@@ -1907,7 +1954,9 @@ impl Interaction for WallInteraction {
 
     fn handles(&self, command: &str) -> bool {
         // Undo steps back inside a running command and cancels it at its first prompt.
-        command == arc_app::commands::EDIT_UNDO || FILE_COMMANDS.contains(&command)
+        command == arc_app::commands::EDIT_UNDO
+            || command == crate::shortcuts::ui::NUDGE
+            || FILE_COMMANDS.contains(&command)
     }
 
     fn key(&mut self, cx: &InteractionContext<'_>, input: &KeyInput) -> KeyReply {
@@ -1941,17 +1990,14 @@ impl Interaction for WallInteraction {
         self.type_frame(cx);
         self.say_stair_warnings(cx);
         self.refresh_highlight(cx);
-        // A modifier pressed or let go while the pointer rests changes the preview at once.
-        let held = WINDOW.get().1;
-        if self.direct.dragging()
-            && let Some(last) = self.dragged.filter(|e| e.modifiers != held)
-        {
-            let event = PointerEvent {
-                modifiers: held,
-                ..last
-            };
-            self.direct_pointer(cx, &event);
-        }
+        self.follow_drag(cx);
+        NUDGEABLE.set(
+            !cx.selection().is_empty()
+                && !cx.read_only()
+                && !self.tool_running()
+                && !self.direct.active()
+                && self.band.is_none(),
+        );
         self.refresh_direct(cx);
     }
 
@@ -2927,6 +2973,152 @@ impl WallInteraction {
                 Err(error) => self.notice_error(cx, &error),
             }
         }
+    }
+
+    /// Moves the selection by [`NUDGE_STEP`] per step of the intent, along the screen's axes.
+    /// Nudges in a row stay one undo step: the last one is undone and made again, longer.
+    fn nudge(&mut self, cx: &InteractionContext<'_>, intent: &Intent) -> Result<()> {
+        if cx.read_only() || self.tool_running() || self.direct.active() {
+            return Ok(());
+        }
+        let steps = |key| {
+            intent
+                .params
+                .get(key)
+                .and_then(serde_json::Value::as_f64)
+                .unwrap_or(0.0)
+        };
+        // The nearest plan axis of a screen direction; up in a side view has none.
+        let axis = |v: Vector3| {
+            if v.x.hypot(v.y) < 0.5 {
+                [0.0, 0.0]
+            } else if v.x.abs() >= v.y.abs() {
+                [v.x.signum(), 0.0]
+            } else {
+                [0.0, v.y.signum()]
+            }
+        };
+        let (right, up) = (axis(cx.camera().right()), axis(cx.camera().up()));
+        let mut delta = [0, 1].map(|k| (right[k] * steps("x") + up[k] * steps("y")) * NUDGE_STEP);
+        if delta == [0.0, 0.0] {
+            return Ok(());
+        }
+        let document = cx.document()?;
+        let top = || document.undo_step_list(1).first().map(|s| s.last);
+        let selection = cx.selection().to_vec();
+        let before = self
+            .nudged
+            .take()
+            .filter(|n| Some(n.txn) == top() && n.selection == selection);
+        if let Some(n) = &before {
+            delta = [delta[0] + n.total[0], delta[1] + n.total[1]];
+            document.undo().wait()?;
+            // Back where the run began: nothing is left to move.
+            if delta.iter().all(|v| v.abs() < NUDGE_STEP / 2.0) {
+                return Ok(());
+            }
+        }
+        let mut params = serde_json::json!({"displacement": delta});
+        if let [one] = selection.as_slice() {
+            params["objects"] = serde_json::json!([one.to_string()]);
+        }
+        let mut invocation = Invocation::new(MODIFY_MOVE, params);
+        invocation.seed = self.next_seed();
+        match cx.invoke(invocation) {
+            Ok(outcome) => {
+                self.nudged = outcome.txn_id.map(|txn| Nudged {
+                    txn,
+                    selection,
+                    total: delta,
+                });
+                self.after_modify(cx, MODIFY_MOVE, &outcome.value);
+            }
+            Err(error) => {
+                if before.is_some() {
+                    document.redo().wait()?;
+                    self.nudged = before.zip(top()).map(|(n, txn)| Nudged { txn, ..n });
+                }
+                self.notice_error(cx, &error);
+            }
+        }
+        Ok(())
+    }
+
+    /// What changes a drag while the pointer rests: a modifier pressed or let go, and the view
+    /// that pans while the pointer is at its edge.
+    fn follow_drag(&mut self, cx: &InteractionContext<'_>) {
+        let (_, held, size) = WINDOW.get();
+        let Some(last) = self.dragged.filter(|_| self.direct.dragging()) else {
+            return;
+        };
+        let mut event = PointerEvent {
+            modifiers: held,
+            ..last
+        };
+        let mut changed = last.modifiers != held;
+        let pan = edge_pan(last.pixel, size);
+        // shortcut: a fixed step per frame; time it if the pan's speed matters.
+        if pan != [0.0; 2]
+            && let Some((model, view)) = last.model.and_then(|m| self.panned(cx, m, pan))
+        {
+            event.model = Some(model);
+            self.habits.view = Some(view);
+            changed = true;
+        }
+        if changed {
+            self.direct_pointer(cx, &event);
+        }
+    }
+
+    /// The view moved by `pan` points, and where the point `model` under the pointer goes with it.
+    fn panned(
+        &self,
+        cx: &InteractionContext<'_>,
+        model: Point3,
+        pan: [f64; 2],
+    ) -> Option<(Point3, ViewRequest)> {
+        let camera = cx.camera();
+        let (right, up, forward) = (camera.right(), camera.up(), camera.forward());
+        // Looking down at an angle, the pan keeps to the ground, so the point under the pointer
+        // moves exactly with the view.
+        let up = if forward.z.abs() > 0.02 && forward.z > -0.98 {
+            Vector3::new(up.x, up.y, 0.0).try_normalize(f64::EPSILON)?
+        } else {
+            up
+        };
+        let ppu = self.ppu.max(1.0e-6);
+        let delta = right * (pan[0] / ppu) + up * (pan[1] / ppu);
+        let locked = self.habits.plan.is_some()
+            || self.habits.model.is_some_and(|view| {
+                cx.document()
+                    .is_ok_and(|d| archbuilder_model::drawing::is_drawable(&d.snapshot(), view))
+            });
+        let view = if locked {
+            // A drawing stays flat: a camera request would let it turn.
+            let size = WINDOW.get().2;
+            let height = visible_height(camera);
+            let target = camera.target() + delta;
+            ViewRequest::Facing {
+                center: [target.x, target.y, target.z],
+                forward: [forward.x, forward.y, forward.z],
+                up: [camera.up().x, camera.up().y, camera.up().z],
+                size: [height * size[0] / size[1], height]
+                    .map(|v| v / arc_app::shell::FACING_MARGIN),
+            }
+        } else {
+            ViewRequest::Camera(
+                arc_geom::view::ViewFrame::new(
+                    camera.eye() + delta,
+                    camera.target() + delta,
+                    camera.up(),
+                    camera.projection(),
+                    camera.near(),
+                    camera.far(),
+                )
+                .ok()?,
+            )
+        };
+        Some((model + delta, view))
     }
 
     /// Direct manipulation of the selection with the pointer; `None` when it leaves the event to
@@ -5257,6 +5449,16 @@ fn changed_warnings(
 #[cfg(test)]
 mod tests {
     use super::{MAX_NOTICES, export_base, export_line, push_bounded};
+
+    #[test]
+    fn a_drag_at_the_edge_pans_the_view_towards_it() {
+        let size = [800.0, 600.0];
+        assert_eq!(super::edge_pan([400.0, 300.0], size), [0.0, 0.0]);
+        assert_eq!(super::edge_pan([10.0, 590.0], size), [-8.0, -8.0]);
+        // Past the edge too, and not at all in a view not yet measured.
+        assert_eq!(super::edge_pan([900.0, -5.0], size), [8.0, 8.0]);
+        assert_eq!(super::edge_pan([0.0, 0.0], [0.0, 0.0]), [0.0, 0.0]);
+    }
 
     #[test]
     fn a27_a28_pointer_sizes_are_logical_and_alt_gr_is_no_modifier() {

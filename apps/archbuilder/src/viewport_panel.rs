@@ -1,8 +1,9 @@
 //! The viewport panel, whose tab names what it shows: the 3D view, or the plan view with
 //! its scale and detail level, or the saved 3D view, section or elevation with its scale. The viewport itself is the shell's.
 
-use arc_app::shell::{Panel, PanelContext, ViewportPanel};
-use arc_ui::egui::Ui;
+use arc_app::shell::{Action, Panel, PanelContext, ViewportPanel};
+use arc_ui::Intent;
+use arc_ui::egui::{self, Ui};
 
 /// A message of the application.
 struct Message {
@@ -58,6 +59,35 @@ impl HeaderViewport {
     }
 }
 
+/// Arrow keys over the view nudge the selection; without one they keep turning the view.
+fn arrow_nudge(ui: &mut Ui, cx: &mut PanelContext<'_>) {
+    if !crate::interaction::nudgeable()
+        || !ui.rect_contains_pointer(ui.available_rect_before_wrap())
+        || ui.ctx().text_edit_focused()
+    {
+        return;
+    }
+    let (x, y) = ui.input_mut(|i| {
+        // With a modifier the keys stay the view's (Shift pans).
+        if i.modifiers.any() {
+            return (0, 0);
+        }
+        let mut count =
+            |key| i32::try_from(i.count_and_consume_key(egui::Modifiers::NONE, key)).unwrap_or(0);
+        (
+            count(egui::Key::ArrowRight) - count(egui::Key::ArrowLeft),
+            count(egui::Key::ArrowUp) - count(egui::Key::ArrowDown),
+        )
+    });
+    if (x, y) != (0, 0) {
+        cx.actions.push(Action::Start(
+            Intent::new(crate::shortcuts::ui::NUDGE)
+                .with("x", x)
+                .with("y", y),
+        ));
+    }
+}
+
 impl Panel for HeaderViewport {
     fn flush(&self) -> bool {
         true
@@ -68,11 +98,7 @@ impl Panel for HeaderViewport {
     }
 
     fn show(&mut self, ui: &mut Ui, cx: &mut PanelContext<'_>) {
-        // The viewport's pointer events carry neither; the tab's controller reads them here.
-        crate::interaction::note_window(
-            f64::from(ui.ctx().pixels_per_point()),
-            ui.input(|i| i.modifiers),
-        );
+        arrow_nudge(ui, cx);
         crate::component_picker::show(ui, cx);
         crate::color_legend::show(ui, cx);
         let text = cx.tab.and_then(|tab| {
@@ -132,6 +158,13 @@ impl Panel for HeaderViewport {
             self.title = Some(text);
             ui.ctx().request_repaint();
         }
+        // The viewport's pointer events carry none of these; the tab's controller reads them here.
+        let size = ui.available_size();
+        crate::interaction::note_window(
+            f64::from(ui.ctx().pixels_per_point()),
+            ui.input(|i| i.modifiers),
+            [f64::from(size.x), f64::from(size.y)],
+        );
         self.inner.show(ui, cx);
     }
 }
