@@ -1077,6 +1077,8 @@ ab-prompt-draw = { $storey } üzerinde duvarlar: { $step ->
         [arc_far] yayın diğer ucunu belirtin
         [arc_through] yay üzerinde bir nokta belirtin ya da yarıçapı yazın
         [tail] yayın çıktığı yönün gerisinde bir nokta belirtin
+        [fillet_first] ilk duvarın kalacak kısmına tıklayın; yarıçap verilmezse 1 m
+        [fillet_other] diğer duvarın kalacak kısmına tıklayın
         [pick_line] bir çizginin yanına tıklayın: duvar çizgi boyunca, iç yüzü tıklanan tarafta olur
         [pick_face] bir yüzün yanına tıklayın: duvar tıklanan tarafta yüze dayanır
         [path_start] ilk noktayı belirtin

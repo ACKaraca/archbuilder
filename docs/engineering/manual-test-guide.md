@@ -272,6 +272,10 @@ line and against a face. Draw a floor, then click beside each of its edges from 
 against a face. **Expect:** a dashed preview under the pointer, four joined walls inside the floor,
 one Undo each. Repeat along a grid line with an **Offset**. A click with nothing near says so.
 
+**T-5.5.4c Rounded corner.** In the wall tool choose **Arc shapes** until **Rounded corner**, set
+**Corner radius**, click two walls of a corner on the parts to keep. **Expect:** the arc is
+previewed over the second wall; both walls end where it starts; one Undo restores the corner.
+
 **T-5.5.5 Split and merge.** Modify > Edit > **Split**: pick the point, or type a distance; type
 `G` or choose Gap for a gap. **Expect:** two walls. **Merge**: pick the wall that stays, then the
 one to merge. **Expect:** one wall again if they are collinear and touch. Do this on a curtain wall

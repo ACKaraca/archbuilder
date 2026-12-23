@@ -1873,6 +1873,7 @@ ab-wall-shape-circle-now = Drawing: Circle
 ab-wall-shape-arc-center-now = Drawing: Center arc
 ab-wall-shape-arc-ends-now = Drawing: Arc by ends
 ab-wall-shape-arc-tangent-now = Drawing: Tangent arc
+ab-wall-shape-fillet-now = Drawing: Rounded corner
 ab-wall-shape-pick-line-now = Drawing: Along a line
 ab-wall-shape-pick-face-now = Drawing: Against a face
 ab-wall-value-prompt = Size of the shape

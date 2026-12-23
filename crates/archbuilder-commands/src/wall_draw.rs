@@ -8,7 +8,7 @@ use arc_command::prompt::{
     Accept, KeywordOption, PointDims, Prompt, PromptInput, PromptMachine, PromptState, Step,
 };
 use arc_command::{CommandSpec, Context, IdParam, QuantityParam, Registry};
-use arc_doc::Snapshot;
+use arc_doc::{Snapshot, Value};
 use archbuilder_model::datum::{self, Grid, RefPlane};
 use archbuilder_model::floor::{FLAT_CHORD, Floor, flatten_edge};
 use archbuilder_model::mass::Mass;
@@ -22,6 +22,7 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value as Json};
 
+use crate::edit;
 use crate::error::codes;
 use crate::modify::MAX_OBJECTS;
 use crate::structure::LANGUAGE_SETTING;
@@ -39,6 +40,15 @@ pub const MAX_POINTS: usize = 256;
 /// How far from its point the command looks for what it picks, in meters. A window picks within
 /// pixels and hands over a point right beside what it found.
 const REACH: f64 = 0.3;
+
+/// The corner radius of a fillet when none is set, in meters.
+const FILLET: f64 = 1.0;
+
+/// The radius a fillet uses when `radius` is set.
+#[must_use]
+pub fn fillet_radius(radius: f64) -> f64 {
+    if radius > 0.0 { radius } else { FILLET }
+}
 
 /// How far beside a picked line that point lies, in meters.
 const BESIDE: f64 = 1.0e-4;
@@ -73,11 +83,14 @@ pub enum DrawShape {
     /// One point beside the face of a wall, column, floor or mass: the wall stands against it,
     /// its exterior face on it.
     PickFace,
+    /// A point on each of two straight walls: their corner is rounded by the radius (1 m when it
+    /// is 0), with an arc wall like the first of them.
+    Fillet,
 }
 
 impl DrawShape {
     /// Every shape.
-    pub const ALL: [Self; 10] = [
+    pub const ALL: [Self; 11] = [
         Self::Rectangle,
         Self::Polygon,
         Self::PolygonOutside,
@@ -88,6 +101,7 @@ impl DrawShape {
         Self::Path,
         Self::PickLine,
         Self::PickFace,
+        Self::Fillet,
     ];
 
     /// The name the parameter takes.
@@ -104,6 +118,7 @@ impl DrawShape {
             Self::Path => "path",
             Self::PickLine => "pick_line",
             Self::PickFace => "pick_face",
+            Self::Fillet => "fillet",
         }
     }
 
@@ -130,7 +145,10 @@ impl DrawShape {
     /// Whether the shape is an arc.
     #[must_use]
     pub fn is_arc(self) -> bool {
-        matches!(self, Self::ArcCenter | Self::ArcEnds | Self::ArcTangent)
+        matches!(
+            self,
+            Self::ArcCenter | Self::ArcEnds | Self::ArcTangent | Self::Fillet
+        )
     }
 
     /// Whether the shape has straight corners a radius can round.
@@ -464,7 +482,76 @@ pub struct WallsDrawn {
     pub leaves: [[f64; 2]; 2],
 }
 
+/// The shape `fillet`: the two walls are cut back and an arc wall like the first joins them.
+fn fillet(ctx: &mut Context<'_>, p: &DrawWalls) -> Result<WallsDrawn> {
+    let storey = wall::storey_for(ctx, p.storey)?.id;
+    let &[first, other] = p.points.as_slice() else {
+        return Err(Error::new(codes::WALL_SHAPE));
+    };
+    let radius = p.radius.unwrap_or(0.0);
+    let snapshot = ctx.snapshot().clone();
+    let corner = edit::rounded_corner(
+        &snapshot,
+        storey,
+        [first, other],
+        fillet_radius(radius),
+        REACH,
+    )?;
+    let [(like, _), _] = corner.walls;
+    let like = spatial::get(&snapshot, like).ok_or_else(|| Error::new(codes::NO_WALL_AT))?;
+    let model = Wall::from_values(&like.values).ok_or_else(|| Error::new(codes::NO_WALL_AT))?;
+    for (id, wall) in &corner.walls {
+        edit::reshape(ctx, *id, wall)?;
+    }
+    let wall_type = match like.values.get(types::wall::WALL_TYPE) {
+        Some(Some(Value::Reference(id))) => Some(id.to_string()),
+        _ => None,
+    };
+    let top_level = Wall::top_level(&like.values).map(IdParam);
+    let length = |value: f64| Some(QuantityParam::Si(value));
+    let made = wall::create_wall(
+        ctx,
+        CreateWall {
+            start: corner.arc.start,
+            end: corner.arc.end,
+            storey: Some(IdParam(storey)),
+            thickness: wall_type
+                .is_none()
+                .then_some(QuantityParam::Si(model.thickness)),
+            wall_type,
+            height: length(model.height).filter(|_| top_level.is_none()),
+            top_level,
+            base_offset: length(model.base_offset),
+            location_line: Some(model.location.into()),
+            name: None,
+            flip: None,
+            close_to: None,
+            arc: None,
+            bulge: Some(corner.arc.bulge),
+            through: None,
+            join: p.join,
+        },
+    )?;
+    Ok(WallsDrawn {
+        walls: vec![made.wall],
+        thickness: made.thickness,
+        wall_type: made.wall_type,
+        height: made.height,
+        top_level: made.top_level,
+        flip: made.flip,
+        location_line: made.location_line,
+        sides: p.sides.unwrap_or(DEFAULT_SIDES),
+        offset: p.offset.unwrap_or(0.0),
+        radius,
+        join: made.join,
+        leaves: made.leaves,
+    })
+}
+
 fn draw(ctx: &mut Context<'_>, p: DrawWalls) -> Result<WallsDrawn> {
+    if p.shape == DrawShape::Fillet {
+        return fillet(ctx, &p);
+    }
     let offset = p.offset.unwrap_or(0.0).clamp(-MAX_REACH, MAX_REACH);
     let segments = match p.shape.picks() {
         Some(faces) => {
@@ -570,6 +657,8 @@ fn step_name(shape: DrawShape, at: usize) -> &'static str {
     match (shape, at) {
         (DrawShape::PickLine, _) => "pick_line",
         (DrawShape::PickFace, _) => "pick_face",
+        (DrawShape::Fillet, 0) => "fillet_first",
+        (DrawShape::Fillet, _) => "fillet_other",
         (DrawShape::Path, 0) => "path_start",
         (DrawShape::Path, 1) => "path_next",
         (DrawShape::Path, _) => "path_more",
@@ -604,7 +693,7 @@ fn keywords(shape: DrawShape, turkish: bool, points: usize) -> Vec<KeywordOption
         key("offset", &KEY_OFFSET, 'o', 'e'),
         key("top", &wall::KEY_TOP, 'u', 'ü'),
     ];
-    if shape.has_corners() {
+    if shape.has_corners() || shape == DrawShape::Fillet {
         out.push(key("radius", &KEY_RADIUS, 'r', 'r'));
     }
     if matches!(shape, DrawShape::Polygon | DrawShape::PolygonOutside) {
@@ -831,6 +920,7 @@ impl PromptMachine for DrawPrompts {
         // The last point must give walls.
         // What a pick finds depends on the storey: the command says when there is nothing.
         if shape.picks().is_none()
+            && shape != DrawShape::Fillet
             && points.len() >= shape.points()
             && path(
                 shape,

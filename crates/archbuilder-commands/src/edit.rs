@@ -36,6 +36,7 @@ use arc_command::{CommandSpec, Context, IdParam, QuantityParam, Registry};
 use arc_doc::{FieldPath, Snapshot, Value};
 use archbuilder_model::floor::{Floor, Vertex, signed_area};
 use archbuilder_model::insert;
+use archbuilder_model::shape::{self, Segment};
 use archbuilder_model::spatial;
 use archbuilder_model::transform::Xform;
 use archbuilder_model::types::{self, FLOOR, STOREY, WALL};
@@ -289,7 +290,7 @@ fn name_of(snapshot: &Snapshot, id: ObjectId) -> String {
 
 /// Writes the baseline and the join styles of wall `id` as `new`; its doors and windows keep their
 /// place in the plan (a door the wall no longer reaches is refused by the model's rules).
-fn reshape(ctx: &mut Context<'_>, id: ObjectId, new: &Wall) -> Result<()> {
+pub(crate) fn reshape(ctx: &mut Context<'_>, id: ObjectId, new: &Wall) -> Result<()> {
     let snapshot = ctx.txn()?.snapshot().clone();
     let old = spatial::get(&snapshot, id)
         .and_then(|o| Wall::from_values(&o.values))
@@ -318,14 +319,88 @@ fn reshape(ctx: &mut Context<'_>, id: ObjectId, new: &Wall) -> Result<()> {
     Ok(())
 }
 
+/// Whether `w`, cut at the point `x` of its line, ends there: `pick`, on the part that stays, is
+/// not beyond it.
+fn ends_at(w: &Wall, x: P, pick: P) -> bool {
+    let u = direction(w).unwrap_or([1.0, 0.0]);
+    dot(sub(pick, w.start), u) <= dot(sub(x, w.start), u)
+}
+
 /// `w` trimmed or extended to the point `x` of its line, keeping the part on the side of `pick`.
 fn keep_side(w: &Wall, x: P, pick: P) -> Wall {
-    let u = direction(w).unwrap_or([1.0, 0.0]);
-    if dot(sub(pick, w.start), u) > dot(sub(x, w.start), u) {
-        Wall { start: x, ..*w }
-    } else {
+    if ends_at(w, x, pick) {
         Wall { end: x, ..*w }
+    } else {
+        Wall { start: x, ..*w }
     }
+}
+
+/// The point of the baseline of the straight wall whose body is nearest `at`, within `reach`.
+#[must_use]
+pub fn axis_near(snapshot: &Snapshot, storey: ObjectId, at: P, reach: f64) -> Option<P> {
+    let (_, w) = wall_at(snapshot, Some(storey), at, reach).ok()?;
+    let u = direction(&w)?;
+    Some(add(
+        w.start,
+        scale(u, dot(sub(at, w.start), u).clamp(0.0, w.length())),
+    ))
+}
+
+/// Two straight walls rounded off where their lines cross.
+#[derive(Debug, Clone, Copy)]
+pub struct Rounded {
+    /// The walls, cut back to where the arc starts.
+    pub walls: [(ObjectId, Wall); 2],
+    /// The baseline of the arc wall between them, turned like the first wall.
+    pub arc: Segment,
+}
+
+/// The corner of the walls at `picks`, rounded by `radius`; each pick is on the part of its wall
+/// that stays. The command and its preview both use this.
+///
+/// # Errors
+/// No wall at a point, the same wall twice, parallel walls, or walls too short for the radius.
+pub fn rounded_corner(
+    snapshot: &Snapshot,
+    storey: ObjectId,
+    picks: [P; 2],
+    radius: f64,
+    reach: f64,
+) -> Result<Rounded> {
+    finite(&picks)?;
+    let [first, other] = picks;
+    let (a, wa) = wall_at(snapshot, Some(storey), first, reach)?;
+    let (b, wb) = wall_at(snapshot, Some(storey), other, reach)?;
+    if a == b {
+        return Err(Error::new(codes::SAME_WALL));
+    }
+    let (Some(ua), Some(ub)) = (direction(&wa), direction(&wb)) else {
+        return Err(Error::new(codes::NO_WALL_AT));
+    };
+    let corner = meet(wa.start, ua, wb.start, ub).ok_or_else(|| Error::new(codes::PARALLEL))?;
+    let (a_ends, b_ends) = (ends_at(&wa, corner, first), ends_at(&wb, corner, other));
+    let far = |w: &Wall, ends: bool| if ends { w.start } else { w.end };
+    let segments = shape::polyline(&[far(&wa, a_ends), corner, far(&wb, b_ends)], false)
+        .and_then(|path| shape::fillet(&path, radius, false));
+    let Some(&[_, mut arc, _]) = segments.as_deref() else {
+        return Err(Error::new(codes::WALL_SHAPE));
+    };
+    let cut = |w: Wall, ends: bool, at: P| {
+        if ends {
+            Wall { end: at, ..w }
+        } else {
+            Wall { start: at, ..w }
+        }
+    };
+    let walls = [
+        (a, cut(wa, a_ends, arc.start)),
+        (b, cut(wb, b_ends, arc.end)),
+    ];
+    if !a_ends {
+        std::mem::swap(&mut arc.start, &mut arc.end);
+        arc.bulge = -arc.bulge;
+    }
+    Ok(Rounded { walls, arc })
 }
 
 /// What the editing commands return: what a modify command returns, and what the next run of a

@@ -1078,6 +1078,8 @@ ab-prompt-draw = Walls on { $storey }: { $step ->
         [arc_far] specify the other end of the arc
         [arc_through] specify a point on the arc, or type the radius
         [tail] specify a point behind the start, on the line the arc leaves
+        [fillet_first] click the first wall on the part that stays; the radius is 1 m unless set
+        [fillet_other] click the other wall on the part that stays
         [pick_line] click beside a line: the wall goes along it, its inner side toward the click
         [pick_face] click beside a face: the wall stands against it, on the side of the click
         [path_start] specify the first point

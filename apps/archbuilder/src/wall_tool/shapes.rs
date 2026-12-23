@@ -10,6 +10,7 @@ use arc_ui::{
     DynamicEvent, DynamicField, OptionControl, ParameterControl, ProductOverlay, PromptControls,
     QuantityField,
 };
+use archbuilder_commands::edit;
 use archbuilder_commands::wall::WALL_CREATE;
 use archbuilder_commands::wall_draw::{self, DEFAULT_SIDES, DrawShape, WALL_DRAW};
 use archbuilder_model::floor::flatten_edge;
@@ -86,7 +87,7 @@ const fn variant(
     }
 }
 
-const VARIANTS: [Variant; 12] = [
+const VARIANTS: [Variant; 13] = [
     variant(
         "line",
         None,
@@ -175,6 +176,15 @@ const VARIANTS: [Variant; 12] = [
         4,
         msg(Msg {
             message_id: "ab-wall-shape-arc-tangent-now",
+        }),
+    ),
+    variant(
+        "fillet",
+        Some(DrawShape::Fillet),
+        true,
+        4,
+        msg(Msg {
+            message_id: "ab-wall-shape-fillet-now",
         }),
     ),
     variant(
@@ -267,6 +277,24 @@ impl ShapeOptions {
     }
 }
 
+/// Where the faces of a wall lie across its baseline.
+fn extent(thickness: f64, core: [f64; 2], location: LocationLine) -> (f64, f64) {
+    Wall {
+        start: [0.0, 0.0],
+        end: [1.0, 0.0],
+        thickness,
+        core,
+        height: 1.0,
+        base_offset: 0.0,
+        location,
+        start_join: JoinStyle::Auto,
+        end_join: JoinStyle::Auto,
+        bulge: 0.0,
+        lean: [0.0; 2],
+    }
+    .extent()
+}
+
 /// The value box: up to two lengths typed after the first point of a shape.
 #[derive(Debug)]
 pub(super) struct Typed {
@@ -290,7 +318,7 @@ impl Tool {
         };
         chain.shape.drawn = shape;
         chain.shape.chained = chained;
-        self.hovered = None;
+        self.hovered.clear();
         chain.start = None;
         chain.end = None;
         self.line.cancel();
@@ -304,6 +332,10 @@ impl Tool {
             return;
         };
         chain.walls += 1;
+        // A fillet copies the walls it joins; the options of the next walls stay.
+        if chain.shape.drawn == Some(DrawShape::Fillet) {
+            return;
+        }
         // A wall against a face has that face as its position line; the next walls keep theirs.
         let location = chain.location.clone();
         Self::carry(chain, made);
@@ -372,20 +404,52 @@ impl Tool {
     pub fn picking(&self) -> bool {
         self.chain
             .as_ref()
-            .is_some_and(|c| c.shape.drawn.and_then(DrawShape::picks).is_some())
+            .and_then(|c| c.shape.drawn)
+            .is_some_and(|s| s.picks().is_some() || s == DrawShape::Fillet)
     }
 
     /// Looks for what a click at `at` would pick within `reach` meters; true when there is
     /// something.
     pub fn hover(&mut self, snapshot: &Snapshot, at: [f64; 2], reach: f64) -> bool {
         self.reach = reach;
-        let found = self.chain.as_ref().and_then(|c| {
-            let faces = c.shape.drawn?.picks()?;
-            wall_draw::picked(snapshot, c.storey, at, reach, faces)
-        });
-        self.hovered = found.map(|f| f.0);
-        self.beside = found.map(|f| f.1);
-        found.is_some()
+        self.hovered.clear();
+        self.beside = None;
+        let Some((shape, storey, radius)) = self
+            .chain
+            .as_ref()
+            .and_then(|c| Some((c.shape.drawn?, c.storey, c.shape.radius)))
+        else {
+            return false;
+        };
+        if let Some(faces) = shape.picks() {
+            if let Some((line, beside)) = wall_draw::picked(snapshot, storey, at, reach, faces) {
+                self.hovered.push(line);
+                self.beside = Some(beside);
+            }
+        } else if shape == DrawShape::Fillet {
+            self.beside = edit::axis_near(snapshot, storey, at, reach);
+            // With the first wall picked, the corner the second would give.
+            if let (Some(&[first]), Some(other)) = (self.points().get(..), self.beside) {
+                let radius = self
+                    .line
+                    .active()
+                    .and_then(|s| s.prompt())
+                    .and_then(|p| p.message.args.get("radius_m")?.parse().ok())
+                    .unwrap_or(radius);
+                let radius = wall_draw::fillet_radius(radius);
+                if let Ok(c) = edit::rounded_corner(snapshot, storey, [first, other], radius, reach)
+                {
+                    let (low, high) = c.walls[0].1.extent();
+                    self.hovered.extend(
+                        [low, high]
+                            .into_iter()
+                            .filter_map(|side| shape::offset(&[c.arc], side, false))
+                            .flatten(),
+                    );
+                }
+            }
+        }
+        self.beside.is_some()
     }
 
     /// The points of the shape being drawn: those it starts from, then those clicked.
@@ -430,8 +494,24 @@ impl Tool {
         let arg = |name: &str| args.and_then(|a| a.get(name));
         let number = |name: &str, or: f64| arg(name).and_then(|v| v.parse().ok()).unwrap_or(or);
         let offset = number("offset_m", chain.shape.offset);
+        let dashed = |s: &shape::Segment| {
+            let mut points: Vec<Point3> = flatten_edge(s.start, s.end, s.bulge, CHORD)
+                .into_iter()
+                .map(at)
+                .collect();
+            points.push(at(s.end));
+            ProductOverlay::Path {
+                points,
+                dashed: true,
+            }
+        };
+        if shape == DrawShape::Fillet {
+            return Some(self.hovered.iter().map(&dashed).collect());
+        }
         let segments = if shape.picks().is_some() {
-            self.hovered.and_then(|s| wall_draw::picked_path(s, offset))
+            self.hovered
+                .first()
+                .and_then(|s| wall_draw::picked_path(*s, offset))
         } else {
             let (Some(to), true) = (to, !points.is_empty() && self.asks_point()) else {
                 return Some(Vec::new());
@@ -481,39 +561,13 @@ impl Tool {
                 .and_then(|name| LocationLine::ALL.into_iter().find(|l| l.name() == name))
                 .unwrap_or(LocationLine::Center)
         };
-        let (low, high) = Wall {
-            start: [0.0, 0.0],
-            end: [1.0, 0.0],
-            thickness: number("thickness_m", chain.thickness),
-            core: chain.core,
-            height: 1.0,
-            base_offset: 0.0,
-            location,
-            start_join: JoinStyle::Auto,
-            end_join: JoinStyle::Auto,
-            bulge: 0.0,
-            lean: [0.0; 2],
-        }
-        .extent();
+        let (low, high) = extent(number("thickness_m", chain.thickness), chain.core, location);
         Some(
             [low, high]
                 .into_iter()
                 .filter_map(|side| shape::offset(&segments, side, closed))
-                .map(|face| {
-                    let mut points: Vec<Point3> = Vec::new();
-                    for s in face {
-                        points.extend(
-                            flatten_edge(s.start, s.end, s.bulge, CHORD)
-                                .into_iter()
-                                .map(at),
-                        );
-                        points.push(at(s.end));
-                    }
-                    ProductOverlay::Path {
-                        points,
-                        dashed: true,
-                    }
-                })
+                .flatten()
+                .map(|s| dashed(&s))
                 .collect(),
         )
     }

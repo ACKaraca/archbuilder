@@ -1913,6 +1913,7 @@ ab-wall-shape-circle-now = Çizim: Daire
 ab-wall-shape-arc-center-now = Çizim: Merkezli yay
 ab-wall-shape-arc-ends-now = Çizim: Uçlardan yay
 ab-wall-shape-arc-tangent-now = Çizim: Teğet yay
+ab-wall-shape-fillet-now = Çizim: Yuvarlak köşe
 ab-wall-shape-pick-line-now = Çizim: Çizgi boyunca
 ab-wall-shape-pick-face-now = Çizim: Yüze karşı
 ab-wall-value-prompt = Şeklin ölçüsü

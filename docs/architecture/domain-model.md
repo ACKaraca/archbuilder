@@ -191,6 +191,11 @@ the side an offset moves toward. A picked line takes the chosen position line; a
 exterior face is the position line. Nothing within 0.3 m is refused (`ab.cmd.no_line_at`); the wall
 tool picks within its pointer aperture.
 
+The shape `fillet` takes a point on each of two straight walls, on the part that stays. Both walls
+are cut back and an arc wall with the type, height and position line of the first joins them; the
+radius is that of its baseline, 1 m when none is set. Parallel walls and walls too short for the
+radius are refused.
+
 - **Arc walls.** A wall on an arc is derived as straight facets on the chords of its baseline, flat
   within 2 mm, which join each other by miters and join other walls like straight walls: layers,
   cleanup, plan lines, rooms (which are bounded by the facets) and picking use them; the facets of one

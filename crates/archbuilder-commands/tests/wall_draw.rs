@@ -312,3 +312,45 @@ fn a_picked_curved_face_gives_a_wall_on_the_same_center() {
     assert!(arc.center[0].abs() < 1.0e-9 && arc.center[1].abs() < 1.0e-9);
     assert!((arc.radius - 5.1).abs() < 1.0e-9, "{arc:?}");
 }
+
+#[test]
+fn a_fillet_cuts_two_walls_back_and_joins_them_with_an_arc_in_both_drawing_directions() {
+    // The corner at (0, 0) of a wall along x and a wall along y, each drawn either way.
+    for (first, other) in [
+        ([[5.0, 0.0], [0.0, 0.0]], [[0.0, 0.0], [0.0, 5.0]]),
+        ([[0.0, 0.0], [5.0, 0.0]], [[0.0, 5.0], [0.0, 0.0]]),
+    ] {
+        let env = Env::new();
+        for wall in [first, other] {
+            env.draw(json!({"shape": "path", "points": wall, "thickness": 0.2}))
+                .unwrap();
+        }
+        let made = env
+            .draw(json!({"shape": "fillet", "points": [[3.0, 0.0], [0.0, 3.0]], "radius": 2.0}))
+            .unwrap()
+            .value;
+        let id = made["walls"][0].as_str().unwrap().parse().unwrap();
+        let snapshot = env.document.snapshot();
+        let arc = Wall::from_values(&spatial::get(&snapshot, id).unwrap().values).unwrap();
+        let circle = arc.arc().unwrap();
+        assert!((circle.radius - 2.0).abs() < 1.0e-9, "{circle:?}");
+        assert!((circle.center[0] - 2.0).abs() < 1.0e-9 && (circle.center[1] - 2.0).abs() < 1.0e-9);
+        assert!((circle.sweep.abs() - std::f64::consts::FRAC_PI_2).abs() < 1.0e-9);
+        // The arc runs like the first wall and both walls stop where it starts.
+        let storey = spatial::lowest_storey(&snapshot).unwrap();
+        let mut ends: Vec<[f64; 2]> = Vec::new();
+        for wall in spatial::walls(&snapshot, storey.id) {
+            let wall = Wall::from_values(&wall.values).unwrap();
+            ends.extend([wall.start, wall.end]);
+        }
+        for at in [[2.0, 0.0], [0.0, 2.0]] {
+            let there = ends
+                .iter()
+                .filter(|p| (p[0] - at[0]).hypot(p[1] - at[1]) < 1.0e-9)
+                .count();
+            assert_eq!(there, 2, "{ends:?}");
+        }
+        assert!(env.document.undo().wait().unwrap().value);
+        assert_eq!(env.walls().len(), 2);
+    }
+}

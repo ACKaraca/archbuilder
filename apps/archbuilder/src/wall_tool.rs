@@ -107,8 +107,9 @@ pub struct Tool {
     pointer: Option<[f64; 2]>,
     /// The value box while it is open.
     typed: Option<Typed>,
-    /// What a click would pick, and how far from the pointer it is looked for, in meters.
-    hovered: Option<shape::Segment>,
+    /// What a click would pick or make (the line of a pick, the faces of a fillet), and how far
+    /// from the pointer it is looked for, in meters.
+    hovered: Vec<shape::Segment>,
     beside: Option<[f64; 2]>,
     reach: f64,
 }

@@ -146,6 +146,7 @@ fn a_tangent_arc_leaves_the_last_wall_and_an_arc_by_ends_takes_a_radius() {
     click_model(&mut ui, 20.0, 20.0);
     assert_eq!(ui.walls(), 2);
     press(&mut ui, "Drawing: Tangent arc");
+    press(&mut ui, "Drawing: Rounded corner");
     press(&mut ui, "Drawing: Center arc");
     click_model(&mut ui, -40.0, -30.0);
     click_model(&mut ui, 0.0, -30.0);
@@ -209,4 +210,28 @@ fn a_picked_face_puts_a_wall_against_it_and_an_empty_pick_only_says_so() {
             .iter()
             .all(|c| c[1] >= -10.0 - 1.0e-9)
     );
+}
+
+#[test]
+fn a_fillet_is_two_clicks_on_the_walls_with_the_corner_previewed() {
+    let mut ui = wall_tool("fillet");
+    ui.run(
+        "archbuilder.wall.draw",
+        json!({"shape": "path", "points": [[20.0, 0.0], [0.0, 0.0], [0.0, 20.0]]}),
+    );
+    press(&mut ui, "Arc shapes");
+    for now in [
+        "Drawing: Center arc",
+        "Drawing: Arc by ends",
+        "Drawing: Tangent arc",
+    ] {
+        press(&mut ui, now);
+    }
+    click_model(&mut ui, 10.0, 0.0);
+    assert_eq!(walls(&ui).len(), 2);
+    click_model(&mut ui, 0.0, 10.0);
+    let made = walls(&ui);
+    assert_eq!(made.len(), 3);
+    let arc = made.iter().find_map(Wall::arc).unwrap();
+    assert!((arc.radius - 1.0).abs() < 1.0e-9, "{arc:?}");
 }
