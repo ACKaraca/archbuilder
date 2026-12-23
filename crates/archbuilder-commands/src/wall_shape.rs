@@ -101,6 +101,9 @@ fn walls_of(ctx: &Context<'_>, named: Option<Vec<IdParam>>) -> Result<BTreeSet<O
 pub struct Shaped {
     /// The walls changed.
     pub walls: usize,
+    /// The walls whose corner with a changed wall is now open.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub unjoined: Vec<String>,
 }
 
 /// Parameters of `archbuilder.wall.set_arc`.
@@ -168,26 +171,37 @@ fn set_arc(ctx: &mut Context<'_>, p: SetArc) -> Result<Shaped> {
         let fixed = crate::meet::fixed_end(&snapshot, *id, &hint)
             .ok_or_else(|| Error::new(codes::KIND_MISMATCH))?;
         let gesture = crate::meet::Gesture::Length { fixed, length };
-        crate::modify::run_gesture(ctx, *id, gesture, false)?;
-        return Ok(Shaped { walls: 1 });
+        let made = crate::modify::run_gesture(ctx, &[*id], gesture, false)?;
+        return Ok(Shaped {
+            walls: 1,
+            unjoined: made.unjoined,
+        });
     }
-    let radius = match &p.radius {
-        Some(radius) => Some(crate::length(ctx, radius)?.value()),
-        None => None,
-    };
+    // The radius keeps both ends: the walls standing on the arc follow or their corner opens,
+    // and the doors keep their place, as the plan has it.
+    if let Some(radius) = &p.radius {
+        let radius = crate::length(ctx, radius)?.value();
+        let mut unjoined = Vec::new();
+        for id in &ids {
+            let gesture = crate::meet::Gesture::Radius(radius);
+            for name in crate::modify::run_gesture(ctx, &[*id], gesture, false)?.unjoined {
+                if !unjoined.contains(&name) {
+                    unjoined.push(name);
+                }
+            }
+        }
+        return Ok(Shaped {
+            walls: ids.len(),
+            unjoined,
+        });
+    }
     let bulge_for = |w: &Wall| -> Result<f64> {
-        match (p.bulge, p.through, radius) {
-            (Some(b), _, _) if b.is_finite() && b.abs() <= archbuilder_model::floor::MAX_BULGE => {
+        match (p.bulge, p.through) {
+            (Some(b), _) if b.is_finite() && b.abs() <= archbuilder_model::floor::MAX_BULGE => {
                 Ok(b)
             }
-            (None, Some(via), _) => {
+            (None, Some(via)) => {
                 archbuilder_model::sketch::bulge_through(w.start, via, w.end).ok_or_else(invalid)
-            }
-            (None, None, Some(radius)) => {
-                w.arc().ok_or_else(|| Error::new(codes::NOT_AN_ARC))?;
-                w.with_radius(radius)
-                    .map(|new| new.bulge)
-                    .ok_or_else(|| Error::new(codes::ARC_RADIUS))
             }
             _ => Err(invalid()),
         }
@@ -218,7 +232,10 @@ fn set_arc(ctx: &mut Context<'_>, p: SetArc) -> Result<Shaped> {
         }
     }
     ensure_valid(ctx)?;
-    Ok(Shaped { walls: ids.len() })
+    Ok(Shaped {
+        walls: ids.len(),
+        unjoined: Vec::new(),
+    })
 }
 
 /// Parameters of `archbuilder.wall.set_lean`.
@@ -261,7 +278,10 @@ fn set_lean(ctx: &mut Context<'_>, p: SetLean) -> Result<Shaped> {
         }
     }
     ensure_valid(ctx)?;
-    Ok(Shaped { walls: ids.len() })
+    Ok(Shaped {
+        walls: ids.len(),
+        ..Shaped::default()
+    })
 }
 
 /// Parameters of `archbuilder.wall.set_profile`.
@@ -296,7 +316,10 @@ fn set_profile(ctx: &mut Context<'_>, p: SetProfile) -> Result<Shaped> {
     };
     ctx.txn()?.modify(id, FieldPath::new("profile"), value)?;
     ensure_valid(ctx)?;
-    Ok(Shaped { walls: 1 })
+    Ok(Shaped {
+        walls: 1,
+        ..Shaped::default()
+    })
 }
 
 /// The side of a wall a band is on.
@@ -368,7 +391,10 @@ fn set_bands(ctx: &mut Context<'_>, p: SetBands) -> Result<Shaped> {
             .modify(*id, FieldPath::new("bands"), value.clone())?;
     }
     ensure_valid(ctx)?;
-    Ok(Shaped { walls: ids.len() })
+    Ok(Shaped {
+        walls: ids.len(),
+        ..Shaped::default()
+    })
 }
 
 /// One segment of a stacked wall type.

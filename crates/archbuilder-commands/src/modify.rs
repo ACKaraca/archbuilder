@@ -546,17 +546,17 @@ pub fn preview_end(snapshot: &Snapshot, id: ObjectId, end: usize, to: [f64; 2]) 
         .unwrap_or_default()
 }
 
-/// Runs the gesture `gesture` on the wall `id` as [`crate::meet::plan`] has it and writes the
-/// result; the rules run on the transaction.
+/// Runs the gesture `gesture` on the held walls (the first is the one the gesture names) as
+/// [`crate::meet::plan`] has it and writes the result; the rules run on the transaction.
 pub(crate) fn run_gesture(
     ctx: &mut Context<'_>,
-    id: ObjectId,
+    held: &[ObjectId],
     gesture: Gesture,
     toggled: bool,
 ) -> Result<Modified> {
     let snapshot = ctx.snapshot().clone();
     let request = Request {
-        held: &[id],
+        held,
         gesture,
         toggled,
     };
@@ -565,7 +565,7 @@ pub(crate) fn run_gesture(
     // A door that now opens into the wall is said, not refused, as a trim says it.
     let meets = ensure_valid_lenient(ctx)?;
     Ok(Modified {
-        objects: 1 + plan.follows(),
+        objects: plan.changes.len().max(1),
         meets,
         ..Modified::of_plan(&snapshot, &plan)
     })
