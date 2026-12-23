@@ -637,3 +637,24 @@ fn a_lounge_has_sofas_and_a_library_has_shelves() {
     assert!(count("Lounge", &["chair"]) <= 4);
     assert!(count("Staff lounge", &["dining_table", "round_table"]) >= 1);
 }
+
+#[test]
+fn a_house_between_neighbours_reaches_both_borders_without_a_given_plot() {
+    let rules = Rules::named("default").unwrap();
+    for (attached, street, free) in [
+        ("row", "south", 0),
+        ("row", "east", 0),
+        ("twin", "south", 3000),
+    ] {
+        let brief =
+            brief(json!({ "building_type": "house", "attached": attached, "street": street }));
+        let plan = plan_with(&brief, &rules).unwrap();
+        let (plot, house) = (plan.plot.unwrap(), plan.buildings[0].footprint);
+        let across = if street == "east" {
+            plot.depth() - house.depth()
+        } else {
+            plot.width() - house.width()
+        };
+        assert_eq!(across, free, "{attached} {street}");
+    }
+}

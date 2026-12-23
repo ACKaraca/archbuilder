@@ -1046,6 +1046,29 @@ fn a_design_is_made_again_with_another_number() {
 }
 
 #[test]
+fn the_drawings_of_a_design_have_a_site_plan_without_site_works() {
+    let house = House::empty();
+    let brief: Brief = serde_json::from_value(json!({
+        "building_type": "house", "attached": "row", "parts": ["drawings"],
+        "furnished": false, "language": "en",
+    }))
+    .unwrap();
+    let (empty, cancel) = (house.snapshot(), Cancel::new());
+    let made = from_brief(&house.registry, &empty, &brief, "en", 1, &cancel, None).unwrap();
+    house.apply(&made.proposal.unwrap(), None).unwrap();
+    let now = house.snapshot();
+    let sheets = archbuilder_model::sheet::sheets(&now);
+    let names: Vec<_> = sheets
+        .iter()
+        .filter_map(|s| archbuilder_model::sheet::Sheet::from_values(&s.values))
+        .map(|s| s.name)
+        .collect();
+    assert!(names.iter().any(|n| n == "Site plan"), "{names:?}");
+    // Nothing is built or planted there.
+    assert!(spatial::objects(&now, types::COMPONENT).is_empty());
+}
+
+#[test]
 fn a_design_tells_what_is_not_as_asked() {
     let house = House::empty();
     let design = |site: Option<[f64; 2]>| {

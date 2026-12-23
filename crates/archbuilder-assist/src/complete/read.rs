@@ -220,7 +220,8 @@ fn crosses(a: P, b: P, c: P, d: P) -> bool {
     side(a, b, c) * side(a, b, d) <= 0.0 && side(c, d, a) * side(c, d, b) < 0.0
 }
 
-/// The use of a room by its name, in either language.
+/// The use of a room by its name, in either language. The words are in the letters that
+/// [`fold`](archbuilder_model::names::fold) leaves: `i` for `ı`.
 pub(super) fn use_of(name: &str) -> Use {
     let n = archbuilder_model::names::fold(name);
     let has = |words: &[&str]| words.iter().any(|w| n.contains(w));
@@ -280,14 +281,16 @@ pub(super) fn use_of(name: &str) -> Use {
                 "archive",
                 "arşiv",
                 "laundry",
-                "çamaşır",
+                "çamaşir",
+                "dressing",
+                "giyinme",
             ],
         ),
         (Use::Shop, &["shop", "dükkan", "mağaza"]),
         (Use::Lobby, &["lobby", "lobi"]),
         (
             Use::MultiPurpose,
-            &["multi-purpose", "amaçlı", "canteen", "kantin"],
+            &["multi-purpose", "amaçli", "canteen", "kantin"],
         ),
         (Use::Waiting, &["waiting", "bekleme"]),
         (Use::Hall, &["hall", "antre", "entrance", "giriş"]),
@@ -311,10 +314,15 @@ pub(super) fn use_of(name: &str) -> Use {
     if word("lift") {
         return Use::Elevator;
     }
+    let rest = if word("hol") || word("holü") {
+        Use::Hall
+    } else {
+        Use::Living
+    };
     table
         .iter()
         .find(|(_, words)| has(words))
-        .map_or(Use::Living, |(u, _)| *u)
+        .map_or(rest, |(u, _)| *u)
 }
 
 /// The turn under which most wall length runs along an axis.

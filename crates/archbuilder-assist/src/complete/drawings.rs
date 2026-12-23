@@ -16,7 +16,6 @@ use archbuilder_model::floor::Floor;
 use archbuilder_model::insert;
 use archbuilder_model::model_view::{ModelView, ViewKind};
 use archbuilder_model::plan::{DISCIPLINE_VIEW, SITE_VIEW, outside_discipline};
-use archbuilder_model::room::Room;
 use archbuilder_model::run::Run;
 use archbuilder_model::sheet::{self, Sheet};
 use archbuilder_model::stair::Placed;
@@ -1397,7 +1396,13 @@ fn site_names(out: &mut Vec<Step>, scene: &Scene<'_>, houses: &[House], (plot, s
         ],
         true,
     );
+    let faces = |d: &site::Entrance| d.out[0] * street[0] + d.out[1] * street[1] > 0.5;
     for (of, door) in &doors {
+        let mut same = doors.iter().filter(|d| d.0 == *of).map(|d| &d.1);
+        // The door to the garden of a house that is entered from the street.
+        if !same.clone().any(|d| d.main) && !faces(door) && same.any(|d| faces(d) && !d.shop) {
+            continue;
+        }
         // On the small scales the shops stand closer than the word is long.
         if door.shop && scale > 200 {
             continue;
@@ -1904,7 +1909,7 @@ fn discipline_plans(
     ] {
         // What stands alike on several storeys is drawn once, and named after all of them.
         let mut groups: Vec<Alike> = Vec::new();
-        for &(storey, _) in &house.storeys {
+        for (at, &(storey, _)) in house.storeys.iter().enumerate() {
             let (arrangement, footed) = arrangement(snapshot, storey, discipline);
             if arrangement.is_empty() {
                 continue;
@@ -1912,6 +1917,7 @@ fn discipline_plans(
             let level = spatial::get(snapshot, storey)
                 .and_then(|o| types::text(&o.values, 0).map(str::to_owned))
                 .unwrap_or_default();
+            let level = (at, level);
             match groups.iter_mut().find(|g| g.0 == arrangement) {
                 Some(group) => {
                     group.3.push(level);
@@ -2073,8 +2079,14 @@ fn discipline_plans(
 }
 
 /// Storeys that are drawn once: what they have, the first of them, whether it stands on
-/// foundations, and the names and identifiers of all.
-type Alike = (Vec<String>, ObjectId, bool, Vec<String>, Vec<ObjectId>);
+/// foundations, and the places, names and identifiers of all.
+type Alike = (
+    Vec<String>,
+    ObjectId,
+    bool,
+    Vec<(usize, String)>,
+    Vec<ObjectId>,
+);
 
 /// Keeps the plan of a discipline around the building and named after the storeys it shows.
 fn follow(out: &mut Vec<Step>, view: &arc_doc::Object, (shown, name, title): (Rect, &str, &str)) {
@@ -2114,18 +2126,23 @@ fn follow(out: &mut Vec<Step>, view: &arc_doc::Object, (shown, name, title): (Re
     }
 }
 
-/// The names of storeys drawn once: "1.–4. kat" for "1. kat" to "4. kat".
-fn span(levels: &[String]) -> String {
-    let (Some(first), Some(last)) = (levels.first(), levels.last()) else {
-        return String::new();
-    };
-    if first == last {
-        return first.clone();
-    }
-    match (first.split_once(' '), last.split_once(' ')) {
-        (Some((a, x)), Some((b, y))) if x == y && a.ends_with('.') => format!("{a}–{b} {x}"),
-        _ => format!("{first} – {last}"),
-    }
+/// The names of storeys drawn once: "1.–4. kat" for "1. kat" to "4. kat", and "2. kat, 4. kat"
+/// when the one between them is drawn on its own.
+fn span(levels: &[(usize, String)]) -> String {
+    let named: Vec<String> = levels
+        .chunk_by(|a, b| a.0 + 1 == b.0)
+        .filter_map(|run| {
+            let (first, last) = (&run.first()?.1, &run.last()?.1);
+            Some(match (first.split_once(' '), last.split_once(' ')) {
+                _ if first == last => first.clone(),
+                (Some((a, x)), Some((b, y))) if x == y && a.ends_with('.') => {
+                    format!("{a}–{b} {x}")
+                }
+                _ => format!("{first} – {last}"),
+            })
+        })
+        .collect();
+    named.join(", ")
 }
 
 /// What a storey has of a discipline, the same on storeys that are alike, and whether it
@@ -2172,10 +2189,10 @@ fn arrangement(snapshot: &Snapshot, storey: ObjectId, discipline: &str) -> (Vec<
                 }
             }
         }
-        for object in spatial::children(snapshot, types::ROOM, storey) {
-            if let Some(room) = Room::from_values(&object.values) {
-                out.push(format!("room {} {:.1?}", room.name, room.point));
-            }
+        // Where a room is, not the point it was made at, which a drawing does not show.
+        for entry in room::of_storey(snapshot, storey) {
+            let middle = Rect::of(entry.footprint.polygon).map(Rect::middle);
+            out.push(format!("room {} {middle:.1?}", entry.room.name));
         }
     }
     out.sort();

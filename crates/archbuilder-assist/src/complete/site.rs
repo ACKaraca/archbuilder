@@ -844,6 +844,16 @@ fn away_from_near(plot: Rect, built: Rect, frame: Frame, rules: &Rules) -> Frame
     other.map_or(frame, |(f, _)| *f)
 }
 
+/// The plot alone, when none is drawn, without anything on it.
+///
+/// # Errors
+/// The errors of reading the document.
+pub fn plot_line(scene: &Scene<'_>) -> Result<Vec<Step>> {
+    let mut steps = complete(scene)?.steps;
+    steps.retain(|s| s.command == "archbuilder.property_line.create");
+    Ok(steps)
+}
+
 /// The commands of this part.
 ///
 /// # Errors

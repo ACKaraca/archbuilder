@@ -267,6 +267,9 @@ fn all(plan: &Plan, target: &Target) -> Vec<Step> {
     out
 }
 
+/// Stretches along a wall.
+type Spans = Vec<(Mm, Mm)>;
+
 /// The name of the day of the run, which the runner knows.
 pub const TODAY: &str = "today";
 
@@ -716,7 +719,7 @@ impl Emitter<'_> {
     fn seat(
         &self,
         k: usize,
-        (runs, taken): (&[WallRun], &[Vec<(Mm, Mm)>]),
+        (runs, taken): (&[WallRun], &[Spans]),
         edge: (Side, Mm, Mm, Mm),
         door: &Door,
     ) -> Option<(usize, Mm, Mm)> {
