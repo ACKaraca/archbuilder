@@ -775,12 +775,14 @@ fn row_of<'a>(
 }
 
 /// The regions of the sides of the wall `object` that have a material of their own: their area
-/// goes from the finish of that side (its outermost layer) to that material, so the painted
-/// areas and what remains add up to the net face.
+/// goes to that material, and comes off the finish of that side (its outermost layer) as far as
+/// the wall gave that row area: a row has the face of the wall once (`face`), so a wall of one
+/// layer painted on both sides leaves nothing of its row and never less.
 fn paint(
     snapshot: &Snapshot,
     object: &Object,
     layers: &[(String, f64)],
+    face: f64,
     library: &Library,
     out: &mut BTreeMap<String, Takeoff>,
 ) {
@@ -788,15 +790,21 @@ fn paint(
     let solid = |l: &&(String, f64)| l.1 > 1.0e-9;
     let exterior = layers.iter().find(solid).map(|l| l.0.as_str());
     let interior = layers.iter().rev().find(solid).map(|l| l.0.as_str());
+    // What this wall gave each row, and has not lost to a region yet.
+    let mut given: BTreeMap<String, f64> = BTreeMap::new();
     for (side, finish) in [(Face::Exterior, exterior), (Face::Interior, interior)] {
         let finish = match finish {
             Some("") => "Generic",
             Some(name) => name,
             None => continue,
         };
+        let key = crate::names::fold(finish);
         for (material, area) in by_material(snapshot, object, side) {
-            if let Some(row) = out.get_mut(&crate::names::fold(finish)) {
-                row.area -= area;
+            let left = given.entry(key.clone()).or_insert(face);
+            let off = area.min(*left).max(0.0);
+            *left -= off;
+            if let Some(row) = out.get_mut(&key) {
+                row.area -= off;
             }
             let row = row_of(out, library, &material);
             if row.elements.last() != Some(&object.id) {
@@ -861,7 +869,7 @@ pub fn takeoff(snapshot: &Snapshot) -> Vec<Takeoff> {
                 row.volume += volume * thickness / total;
             }
             if key == WALL {
-                paint(snapshot, &object, &layers, &library, &mut out);
+                paint(snapshot, &object, &layers, face, &library, &mut out);
             }
         }
     }

@@ -139,10 +139,14 @@ pub fn extract_wall(snapshot: &Snapshot, object: &Object, _cancel: &Cancel) -> R
     }
     // The layers, cleaned at the joins, the openings and the slabs; the plain solid of the wall
     // when they cannot be made.
-    let pieces = archbuilder_model::cleanup::wall_pieces(snapshot, object)
-        .and_then(Result::ok)
-        .filter(|p| !p.is_empty());
-    let Some(pieces) = pieces else {
+    let pieces = archbuilder_model::cleanup::wall_pieces(snapshot, object).and_then(Result::ok);
+    // A wall that joins and cuts leave nothing of shows nothing.
+    if pieces.as_ref().is_some_and(Vec::is_empty)
+        && !archbuilder_model::bodies::takers(snapshot, object.id).is_empty()
+    {
+        return Ok(extraction);
+    }
+    let Some(pieces) = pieces.filter(|p| !p.is_empty()) else {
         let Some(solid) = archbuilder_model::insert::wall_solid(snapshot, object) else {
             return Ok(Extraction::default());
         };
@@ -284,7 +288,8 @@ pub fn dependents(snapshot: &Snapshot, changes: &Changes) -> Vec<ObjectId> {
         && changed_inserts.is_empty()
         && deleted_inserts.is_empty()
     {
-        return Vec::new();
+        // No wall changed, but a join or a cut or a body a wall gives way to may have.
+        return bonded(snapshot, changes);
     }
     let mut owners: BTreeSet<ObjectId> = changed_walls
         .iter()

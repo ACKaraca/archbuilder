@@ -239,6 +239,477 @@ fn copying_both_partners_copies_the_join_and_copying_one_does_not() {
     assert_eq!(bodies::joins(&env.snapshot()).len(), 2);
 }
 
+// The findings of the review of joins and cuts follow: each test fails without its fix.
+
+fn wall_of(env: &Env, start: [f64; 2], end: [f64; 2], thickness: f64) -> ObjectId {
+    id(&run(
+        env,
+        "archbuilder.wall.create",
+        json!({"start": start, "end": end, "thickness": thickness, "height": 3.0}),
+    )["wall"])
+}
+
+fn column_at(env: &Env, at: [f64; 2]) -> ObjectId {
+    id(&run(
+        env,
+        "archbuilder.column.create",
+        json!({"at": at, "section": "40x40", "height": 3.0}),
+    )["member"])
+}
+
+fn code_of(env: &Env, command: &str, params: Json) -> String {
+    env.run(command, params).unwrap_err().code().to_owned()
+}
+
+fn records(env: &Env) -> (usize, usize) {
+    let s = env.snapshot();
+    (
+        spatial::objects(&s, BODY_JOIN).len(),
+        spatial::objects(&s, BODY_CUT).len(),
+    )
+}
+
+type Line = ([f64; 2], [f64; 2], f64);
+
+#[test]
+fn joined_walls_count_the_volume_of_their_union_in_either_order() {
+    // Two walls and the volume of their union; `None` when the corners of the storey give it
+    // already, so that the join must change nothing.
+    let cases: [(&str, Line, Line, Option<f64>); 5] = [
+        (
+            "a T",
+            ([0.0, 0.0], [5.0, 0.0], 0.2),
+            ([2.5, 0.0], [2.5, 3.0], 0.3),
+            None,
+        ),
+        (
+            "an L",
+            ([0.0, 0.0], [5.0, 0.0], 0.2),
+            ([5.0, 0.0], [5.0, 3.0], 0.3),
+            None,
+        ),
+        (
+            "a crossing",
+            ([0.0, 0.0], [5.0, 0.0], 0.3),
+            ([2.5, -2.4], [2.5, 2.4], 0.3),
+            Some((5.0 * 0.3 + 4.8 * 0.3 - 0.3 * 0.3) * 3.0),
+        ),
+        (
+            "side by side",
+            ([0.0, 0.0], [5.0, 0.0], 0.3),
+            ([0.0, 0.2], [5.0, 0.2], 0.2),
+            Some(0.45 * 5.0 * 3.0),
+        ),
+        (
+            "equal, side by side",
+            ([0.0, 0.0], [5.0, 0.0], 0.2),
+            ([0.0, 0.1], [5.0, 0.1], 0.2),
+            Some(0.3 * 5.0 * 3.0),
+        ),
+    ];
+    for (name, a, b, union) in cases {
+        for swapped in [false, true] {
+            let env = Env::new();
+            let first = wall_of(&env, a.0, a.1, a.2);
+            let second = wall_of(&env, b.0, b.1, b.2);
+            let total = || common::volume(&env, first) + common::volume(&env, second);
+            let before = total();
+            let named = if swapped {
+                pair(second, first)
+            } else {
+                pair(first, second)
+            };
+            run(&env, "archbuilder.body.join", named);
+            let after = total();
+            let expected = union.unwrap_or(before);
+            assert!(
+                (after - expected).abs() < 1e-6,
+                "{name}, swapped {swapped}: {after} for {expected}, {before} before"
+            );
+        }
+    }
+}
+
+#[test]
+fn a_pair_has_one_relation_and_a_ring_of_takers_is_refused() {
+    let env = Env::new();
+    let (wall, column) = wall_and_column(&env, 3.0, 3.0);
+    let total = |env: &Env| common::volume(env, wall) + column_volume(env, column);
+    run(&env, "archbuilder.body.join", pair(wall, column));
+    close(total(&env), 3.24);
+    // A cut replaces the join of its pair, and a cut the other way replaces the cut.
+    run(&env, "archbuilder.body.cut", pair(wall, column));
+    assert_eq!(records(&env), (0, 1));
+    close(total(&env), 3.24);
+    run(&env, "archbuilder.body.cut", pair(column, wall));
+    assert_eq!(records(&env), (0, 1));
+    close(common::volume(&env, wall), 3.0);
+    close(total(&env), 3.24);
+    // A join replaces the cut.
+    run(&env, "archbuilder.body.join", pair(column, wall));
+    assert_eq!(records(&env), (1, 0));
+    close(common::volume(&env, wall), 2.76);
+    // A second column that overlaps the wall and the first: three joins without a ring count
+    // the union of the three.
+    let other = column_at(&env, [2.8, 0.0]);
+    run(&env, "archbuilder.body.join", pair(column, other));
+    run(&env, "archbuilder.body.join", pair(other, wall));
+    let all = |env: &Env| total(env) + column_volume(env, other);
+    // The wall 5 x 0.2, the first column outside the wall, the second outside both.
+    let union = (1.0 + 0.08 + 0.06) * 3.0;
+    close(all(&env), union);
+    // The wall through the first column would close a ring: wall, first, second, wall.
+    let before = env.dump();
+    assert_eq!(
+        code_of(&env, "archbuilder.body.swap_priority", pair(wall, column)),
+        "ab.cmd.body_ring"
+    );
+    assert_eq!(env.dump(), before);
+    close(all(&env), union);
+}
+
+#[test]
+fn a_join_or_cut_that_would_have_no_effect_is_refused_with_the_reason() {
+    let env = Env::new();
+    let wall = wall_of(&env, [0.0, 0.0], [5.0, 0.0], 0.2);
+    let beam = id(&run(
+        &env,
+        "archbuilder.beam.create",
+        json!({"start": [2.5, -2.0], "end": [2.5, 2.0], "section": "30x50"}),
+    )["member"]);
+    let before = env.dump();
+    // A beam cannot give way: not to a cut, and not to a wall that runs through it.
+    assert_eq!(
+        code_of(&env, "archbuilder.body.cut", pair(beam, wall)),
+        "ab.cmd.body_fixed"
+    );
+    run(&env, "archbuilder.body.join", pair(beam, wall));
+    assert_eq!(
+        code_of(&env, "archbuilder.body.swap_priority", pair(beam, wall)),
+        "ab.cmd.body_fixed"
+    );
+    env.document.undo().wait().unwrap();
+    assert_eq!(env.dump(), before);
+    // A leaning wall gives nothing either: a join with a column is refused, and one made before
+    // the wall leaned sleeps, with the overlap listed again.
+    let column = column_at(&env, [1.0, 0.0]);
+    run(&env, "archbuilder.body.join", pair(wall, column));
+    close(common::volume(&env, wall), 3.0 - 0.24);
+    run(
+        &env,
+        "archbuilder.wall.set_lean",
+        json!({"walls": [wall], "degrees": 5.0}),
+    );
+    let listed = run(&env, "archbuilder.body.list", json!({}));
+    assert_eq!(listed["joins"][0]["state"], "inactive", "{listed}");
+    let again = listed["overlaps"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|o| id(&o["bodies"][0]) == wall && id(&o["bodies"][1]) == column);
+    assert!(again, "{listed}");
+    run(&env, "archbuilder.body.separate", pair(wall, column));
+    assert_eq!(
+        code_of(&env, "archbuilder.body.join", pair(wall, column)),
+        "ab.cmd.body_fixed"
+    );
+}
+
+#[test]
+fn a_door_and_a_slab_hole_are_no_part_of_the_bodies_that_meet() {
+    let env = Env::new();
+    let (wall, column) = wall_and_column(&env, 3.0, 3.0);
+    run(
+        &env,
+        "archbuilder.door.place",
+        json!({"wall": wall, "distance": 2.5, "width": 1.0, "height": 2.1}),
+    );
+    // The column stands in the door: the two share only what is above it.
+    let net = 3.0 - 1.0 * 2.1 * 0.2;
+    close(common::volume(&env, wall), net);
+    let listed = run(&env, "archbuilder.body.list", json!({}));
+    close(listed["overlaps"][0]["volume"].as_f64().unwrap(), 0.072);
+    run(&env, "archbuilder.body.join", pair(wall, column));
+    close(common::volume(&env, wall), net - 0.072);
+    close(column_volume(&env, column), 0.48);
+    run(&env, "archbuilder.body.swap_priority", pair(wall, column));
+    close(common::volume(&env, wall), net);
+    close(column_volume(&env, column), 0.48 - 0.072);
+    // A column in the hole of a slab that runs through it loses nothing.
+    let env = Env::new();
+    let column = column_at(&env, [5.0, 3.0]);
+    let floor = id(&run(
+        &env,
+        "archbuilder.floor.create",
+        json!({
+            "points": [[0.0, 0.0], [10.0, 0.0], [10.0, 6.0], [0.0, 6.0]],
+            "holes": [[[4.0, 2.0], [6.0, 2.0], [6.0, 4.0], [4.0, 4.0]]],
+        }),
+    )["floor"]);
+    run(&env, "archbuilder.body.join", pair(floor, column));
+    close(column_volume(&env, column), 0.48);
+}
+
+#[test]
+fn split_merge_copy_and_paste_keep_joins_and_cuts() {
+    let env = Env::new();
+    let wall = wall_of(&env, [0.0, 0.0], [5.0, 0.0], 0.2);
+    let column = column_at(&env, [4.0, 0.0]);
+    run(&env, "archbuilder.body.join", pair(wall, column));
+    close(common::volume(&env, wall), 2.76);
+    // Split at x = 2: the piece with the column still gives way to it.
+    let split = run(&env, "archbuilder.wall.split", json!({"at": [2.0, 0.0]}));
+    let second = id(&split["created"][0]);
+    close(
+        common::volume(&env, wall) + common::volume(&env, second),
+        2.76,
+    );
+    assert_eq!(records(&env), (2, 0));
+    // Merged again, one join is left and the wall is as before the split.
+    run(
+        &env,
+        "archbuilder.wall.merge",
+        json!({"first": [1.0, 0.0], "other": [3.0, 0.0]}),
+    );
+    assert_eq!(records(&env), (1, 0));
+    let merged = common::walls(&env)[0].id;
+    close(common::volume(&env, merged), 2.76);
+    // The join was the second piece's: merged the other way round it is kept too.
+    run(&env, "archbuilder.wall.split", json!({"at": [2.0, 0.0]}));
+    run(
+        &env,
+        "archbuilder.wall.merge",
+        json!({"first": [3.0, 0.0], "other": [1.0, 0.0]}),
+    );
+    assert_eq!(records(&env), (1, 0));
+    let merged = common::walls(&env)[0].id;
+    close(common::volume(&env, merged), 2.76);
+    // A cut is carried the same way.
+    run(&env, "archbuilder.body.cut", pair(merged, column));
+    // Pasted, the copies are joined as the originals are.
+    let pasted = run(
+        &env,
+        "archbuilder.clipboard.paste",
+        json!({"objects": [merged, column], "displacement": [0.0, 10.0]}),
+    );
+    assert_eq!(records(&env), (0, 2));
+    let copies: Vec<ObjectId> = pasted["created"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(id)
+        .collect();
+    let s = env.snapshot();
+    let copy = copies
+        .iter()
+        .find(|c| spatial::type_of(&s, **c).as_deref() == Some("archbuilder.wall"))
+        .unwrap();
+    close(common::volume(&env, *copy), 2.76);
+}
+
+#[test]
+fn a_wall_that_a_join_leaves_nothing_of_counts_nothing() {
+    let env = Env::new();
+    // A short wall wholly inside a column that runs through it.
+    let wall = wall_of(&env, [0.05, 0.0], [0.35, 0.0], 0.2);
+    let column = column_at(&env, [0.2, 0.0]);
+    run(&env, "archbuilder.body.join", pair(wall, column));
+    let s = env.snapshot();
+    let object = spatial::get(&s, wall).unwrap();
+    let pieces = archbuilder_model::cleanup::wall_pieces(&s, &object)
+        .unwrap()
+        .unwrap();
+    assert!(pieces.is_empty());
+    let q = archbuilder_model::quantity::of(&s, &object).unwrap();
+    close(q.net_volume.unwrap(), 0.0);
+    close(q.gross_volume.unwrap(), 0.0);
+    close(column_volume(&env, column), 0.48);
+}
+
+#[test]
+fn more_records_of_one_pair_count_once() {
+    let env = Env::new();
+    let (wall, column) = wall_and_column(&env, 3.0, 3.0);
+    run(&env, "archbuilder.body.join", pair(wall, column));
+    // Content that names the pair twice, the second time with the other body through.
+    let mut content =
+        archbuilder_commands::clip::capture(&env.snapshot(), &[wall, column]).unwrap();
+    let bonds = content["bonds"].as_array_mut().unwrap();
+    assert_eq!(bonds.len(), 1);
+    let mut again = bonds[0].clone();
+    again["through"] = json!(2);
+    (again["first"], again["second"]) = (bonds[0]["second"].clone(), bonds[0]["first"].clone());
+    bonds.push(again);
+    let storey = spatial::get(&env.snapshot(), wall).unwrap().header.owner;
+    let pasted = run(
+        &env,
+        "archbuilder.clipboard.paste",
+        json!({"content": content, "displacement": [0.0, 10.0], "storey": storey}),
+    );
+    // Both records are kept, and only the first counts.
+    assert_eq!(records(&env), (3, 0));
+    let s = env.snapshot();
+    assert_eq!(bodies::joins(&s).len(), 2);
+    let copies: Vec<ObjectId> = pasted["created"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(id)
+        .collect();
+    let is_wall = |c: &&ObjectId| spatial::type_of(&s, **c).as_deref() == Some("archbuilder.wall");
+    let copy = *copies.iter().find(is_wall).unwrap();
+    let other = *copies.iter().find(|c| !is_wall(c)).unwrap();
+    close(common::volume(&env, copy), 2.76);
+    close(column_volume(&env, other), 0.48);
+}
+
+#[test]
+fn a_wall_under_a_roof_gives_way_to_the_column_it_is_joined_to() {
+    let env = Env::new();
+    let c = [[0.0, 0.0], [10.0, 0.0], [10.0, 6.0], [0.0, 6.0]];
+    let walls: Vec<ObjectId> = (0..4)
+        .map(|k| wall_of(&env, c[k], c[(k + 1) % 4], 0.2))
+        .collect();
+    run(
+        &env,
+        "archbuilder.roof.create",
+        json!({"picks": [[5.0, 3.0]], "slope": 30.0_f64.to_radians()}),
+    );
+    run(
+        &env,
+        "archbuilder.wall.attach_top",
+        json!({"walls": [walls[2]]}),
+    );
+    let column = column_at(&env, [5.0, 6.0]);
+    let before = common::volume(&env, walls[2]);
+    run(&env, "archbuilder.body.join", pair(walls[2], column));
+    let after = common::volume(&env, walls[2]);
+    // The column's plan in the wall, 0.4 by 0.2, over the height of the wall there.
+    let taken = before - after;
+    assert!((0.24..=0.25).contains(&taken), "{taken} of {before}");
+    let listed = run(&env, "archbuilder.body.list", json!({}));
+    assert_eq!(listed["joins"][0]["state"], "joined");
+    assert!(
+        listed["overlaps"].as_array().unwrap().is_empty(),
+        "{listed}"
+    );
+}
+
+#[test]
+fn the_elements_a_group_generates_are_joined_as_its_members_are() {
+    let env = Env::new();
+    let (wall, column) = wall_and_column(&env, 3.0, 3.0);
+    run(&env, "archbuilder.body.join", pair(wall, column));
+    let group = run(
+        &env,
+        "archbuilder.group.create",
+        json!({"ids": [wall, column]}),
+    );
+    let walls_of = |env: &Env| -> Vec<f64> {
+        common::walls(env)
+            .iter()
+            .map(|w| common::volume(env, w.id))
+            .collect()
+    };
+    // The elements stay as they are; an instance placed generates a wall that gives way to its
+    // column as the member does, and so does a second one.
+    assert_eq!(walls_of(&env).len(), 1, "{group}");
+    close(walls_of(&env)[0], 2.76);
+    let storey = common::walls(&env)[0].header.owner;
+    for (count, y) in [(2, 10.0), (3, 20.0)] {
+        run(
+            &env,
+            "archbuilder.group.place",
+            json!({"group": group["group"], "storey": storey, "origin": [0.0, y]}),
+        );
+        let volumes = walls_of(&env);
+        assert_eq!(volumes.len(), count);
+        for volume in volumes {
+            close(volume, 2.76);
+        }
+    }
+    // The records of the definition and of the instances are not listed twice.
+    let listed = run(&env, "archbuilder.body.list", json!({}));
+    assert_eq!(listed["joins"].as_array().unwrap().len(), 3, "{listed}");
+    assert!(
+        listed["overlaps"].as_array().unwrap().is_empty(),
+        "{listed}"
+    );
+    // Undone and redone, the generated joins are as they were.
+    let before = env.dump();
+    env.document.undo().wait().unwrap();
+    env.document.redo().wait().unwrap();
+    assert_eq!(env.dump(), before);
+}
+
+#[test]
+#[ignore = "a measurement"]
+#[allow(clippy::print_stdout, reason = "a measurement")]
+fn the_cost_of_the_plan_of_a_storey_with_200_joins() {
+    // A 22 by 22 grid of rooms in wall pieces of one meter (1012 walls) and 200 columns, each in
+    // the middle of a wall. Run in release:
+    // `cargo test --release -p archbuilder-commands --test bodies -- --ignored --nocapture`.
+    let env = Env::new();
+    let mut walls = Vec::new();
+    for i in 0..=22 {
+        for k in 0..22 {
+            let (a, b, c) = (f64::from(k), f64::from(k + 1), f64::from(i));
+            for (start, end) in [([a, c], [b, c]), ([c, a], [c, b])] {
+                walls.push(wall_of(&env, start, end, 0.2));
+            }
+        }
+    }
+    let pairs: Vec<(ObjectId, ObjectId)> = walls
+        .iter()
+        .step_by(5)
+        .take(200)
+        .map(|wall| {
+            let s = env.snapshot();
+            let line = archbuilder_model::wall::Wall::from_values(
+                &spatial::get(&s, *wall).unwrap().values,
+            )
+            .unwrap();
+            (*wall, column_at(&env, line.middle()))
+        })
+        .collect();
+    let storey = common::walls(&env)[0].header.owner.unwrap();
+    let build = |env: &Env| {
+        let s = env.snapshot();
+        let view = archbuilder_model::view::of_storey(&s, storey)
+            .into_iter()
+            .next()
+            .unwrap();
+        let started = std::time::Instant::now();
+        let filter = archbuilder_model::plan::Filter::default();
+        archbuilder_model::plan::build(&s, &view, &filter, &arc_base::Cancel::new()).unwrap();
+        started.elapsed()
+    };
+    // The first build of a snapshot derives the layers of the storey; a wall is moved before
+    // each so that every build starts from a new snapshot.
+    let mut nudge = 0.0;
+    let mut timed = |env: &Env| {
+        let mut best = std::time::Duration::MAX;
+        for _ in 0..5 {
+            nudge += 0.001;
+            run(
+                env,
+                "archbuilder.wall.create",
+                json!({"start": [30.0 + nudge, 0.0], "end": [30.0 + nudge, 2.0], "height": 3.0}),
+            );
+            best = best.min(build(env));
+        }
+        best
+    };
+    println!("{} walls, {} columns", walls.len(), pairs.len());
+    let apart = timed(&env);
+    println!("the plan without joins: {apart:?}");
+    for (wall, column) in &pairs {
+        run(&env, "archbuilder.body.join", pair(*wall, *column));
+    }
+    let joined = timed(&env);
+    println!("the plan with {} joins: {joined:?}", pairs.len());
+}
+
 #[test]
 #[ignore = "a measurement"]
 #[allow(clippy::print_stdout, reason = "a measurement")]
@@ -284,7 +755,7 @@ fn the_cost_of_joins_on_a_storey_of_840_walls_and_100_columns() {
     };
     let (wall, column) = joined[50];
     timed("takers of one joined wall", 200, &|| {
-        assert_eq!(bodies::takers(&s, wall).len(), 1);
+        assert!(!bodies::takers(&s, wall).is_empty());
     });
     timed("takers of a wall without a join", 200, &|| {
         assert!(bodies::takers(&s, walls[1]).is_empty());

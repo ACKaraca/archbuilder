@@ -9,8 +9,9 @@
 //! start and the height above its base, for the exterior and the interior side alike.
 //!
 //! What is visible of a region is derived and never stored: its outline clipped to the face, less
-//! the openings of doors and windows, less the regions made after it where they overlap (the
-//! later one wins). Clipping never deletes: a region the face no longer reaches is listed with
+//! the openings of doors and windows and what a joined body or a cutter takes of the face, less
+//! the regions with a material made after it where they overlap (the later one wins; a region
+//! without a material only divides the face and takes nothing from a painted one). Clipping never deletes: a region the face no longer reaches is listed with
 //! no area and comes back when the wall grows again. [`painted`] gives the visible areas, and
 //! [`net_face`] the face with its openings out; the painted areas and what remains of the
 //! finish add up to it, which the material takeoff uses.
@@ -19,8 +20,8 @@
 //! face regions) the regions come last.
 // shortcut: areas are derived for the two side faces of a wall; a region on another face or on a
 // floor is stored and listed without an area. The area of a side face is its length by its
-// height: the cut of a corner or of a joined body is not taken out; upgrade with the face
-// geometry of the resolved body.
+// height, less the openings and less what other bodies take of a straight wall's face: the cut
+// of a corner is not taken out; upgrade with the face geometry of the resolved body.
 
 use arc_base::{Limits, ObjectId, Tolerance};
 use arc_doc::{Object, Snapshot, Value};
@@ -207,8 +208,89 @@ fn area(region: &Area) -> f64 {
     region.measure(&Tolerance::DEFAULT).map_or(0.0, |m| m.area)
 }
 
-/// The side face of a wall with the openings of its doors and windows out; `None` when nothing
-/// of it is left or it has no size.
+/// The priority of the function of the outermost layer of a wall on the side `face`: 0 for a
+/// wall without layers and for a core layer.
+fn outer_rank(snapshot: &Snapshot, object: &Object, face: Face) -> u8 {
+    use crate::element_type as et;
+    let Some(layers) =
+        et::type_of_object(snapshot, object).and_then(|(_, t)| et::Layers::from_values(&t.values))
+    else {
+        return 0;
+    };
+    let solid = |k: &usize| layers.layers[*k].thickness > 1.0e-9;
+    let outer = if face == Face::Exterior {
+        (0..layers.layers.len()).find(solid)
+    } else {
+        (0..layers.layers.len()).rev().find(solid)
+    };
+    match outer {
+        Some(k) if k < layers.core.0 || k >= layers.core.1 => {
+            crate::layered::rank(layers.layers[k].function)
+        }
+        _ => 0,
+    }
+}
+
+/// What the bodies that take space from the straight wall `object` take of its side `face`, as
+/// rectangles in the coordinates of the face: where a joined column runs through the outer
+/// layer, or a cutter removes it, there is no face to paint.
+fn taken(snapshot: &Snapshot, object: &Object, wall: &Wall, face: Face) -> Vec<Area> {
+    let takers = bodies::takers(snapshot, object.id);
+    if takers.is_empty() || wall.is_arc() || !bodies::gives_way(snapshot, object) {
+        return Vec::new();
+    }
+    let rank = outer_rank(snapshot, object, face);
+    let foot = wall.plain_footprint();
+    // The footprint runs start right, end right, end left, start left; the exterior is on the
+    // left of the baseline.
+    let (from, to) = if face == Face::Exterior {
+        (foot[3], foot[2])
+    } else {
+        (foot[0], foot[1])
+    };
+    let length = (to[0] - from[0]).hypot(to[1] - from[1]);
+    if length <= 1.0e-9 {
+        return Vec::new();
+    }
+    let u = [(to[0] - from[0]) / length, (to[1] - from[1]) / length];
+    // A strip of the body a millimeter deep behind the face: a taker that holds it holds the face.
+    let inward = if face == Face::Exterior {
+        [u[1], -u[0]]
+    } else {
+        [-u[1], u[0]]
+    };
+    let deep = |p: P| [p[0] + inward[0] * 0.001, p[1] + inward[1] * 0.001];
+    let Some(strip) = bodies::region(&[from, to, deep(to), deep(from)]) else {
+        return Vec::new();
+    };
+    let base = wall_base(snapshot, object, wall);
+    let mut out = Vec::new();
+    for taker in takers.iter().filter(|t| t.takes_from(rank)) {
+        let Some(held) = combine(&strip, &taker.region, BooleanOp::Intersection) else {
+            continue;
+        };
+        for (outer, _) in crate::cleanup::flatten_parts(&held) {
+            let along = |p: &P| (p[0] - from[0]) * u[0] + (p[1] - from[1]) * u[1];
+            let low = outer.iter().map(along).fold(f64::MAX, f64::min);
+            let high = outer.iter().map(along).fold(f64::MIN, f64::max);
+            out.extend(rectangle((low, high), (taker.z.0 - base, taker.z.1 - base)));
+        }
+    }
+    out
+}
+
+/// The elevation of the base of a wall.
+fn wall_base(snapshot: &Snapshot, object: &Object, wall: &Wall) -> f64 {
+    let storey = object
+        .header
+        .owner
+        .and_then(|id| spatial::get(snapshot, id))
+        .map_or(0.0, |s| spatial::storey_elevation(snapshot, &s));
+    storey + wall.base_offset
+}
+
+/// The side face of a wall with the openings of its doors and windows out, and what joined
+/// bodies and cutters take of it; `None` when nothing of it is left or it has no size.
 fn open_face(snapshot: &Snapshot, object: &Object, face: Face) -> Option<Area> {
     let (length, height) = face_size(snapshot, object, face)?;
     let mut rest = rectangle((0.0, length), (0.0, height))?;
@@ -222,11 +304,16 @@ fn open_face(snapshot: &Snapshot, object: &Object, face: Face) -> Option<Area> {
         };
         rest = combine(&rest, &hole, BooleanOp::Difference)?;
     }
+    if let Some(wall) = Wall::of(snapshot, object) {
+        for hole in taken(snapshot, object, &wall, face) {
+            rest = combine(&rest, &hole, BooleanOp::Difference)?;
+        }
+    }
     Some(rest)
 }
 
-/// The area of the side face `face` of the wall `object` with its openings out, in square
-/// meters; `None` for another element or face.
+/// The area of the side face `face` of the wall `object` with its openings and what other bodies
+/// take of it out, in square meters; `None` for another element or face.
 #[must_use]
 pub fn net_face(snapshot: &Snapshot, object: &Object, face: Face) -> Option<f64> {
     face_size(snapshot, object, face)?;
@@ -265,8 +352,12 @@ pub fn painted(snapshot: &Snapshot, object: &Object) -> Vec<Painted> {
             let Some(mut own) = shape(region, &face) else {
                 return 0.0;
             };
-            // The later region wins where two overlap.
-            for later in regions[k + 1..].iter().filter(|l| l.face == region.face) {
+            // The later region wins where two overlap; one without a material only divides the
+            // face and takes nothing.
+            for later in regions[k + 1..]
+                .iter()
+                .filter(|l| l.face == region.face && !l.material.is_empty())
+            {
                 let Some(over) = shape(later, &face) else {
                     continue;
                 };
