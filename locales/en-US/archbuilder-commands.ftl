@@ -5,6 +5,7 @@ ab-cmd-export-over-project = “{ $file }” is an ArchBuilder project. An expor
 ab-cmd-document-not-empty = A project cannot be created in a document that already has one.
 ab-cmd-kind-mismatch = The object is not the kind of object this command works on.
 ab-cmd-no-building = The document has no building to put a storey in.
+ab-cmd-delete-unfits = "{ $deleted }" cannot be deleted: "{ $name }" would no longer fit in the wall "{ $wall }", whose end changes without it (the opening must then lie between { $from } m and { $to } m along the wall). Move or delete "{ $name }" first.
 ab-cmd-nothing-selected = Select objects first.
 ab-cmd-field-unknown = The field "{ $field }" cannot be edited.
 ab-cmd-value-invalid = The value does not fit the field.
