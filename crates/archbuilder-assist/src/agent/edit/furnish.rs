@@ -221,7 +221,7 @@ fn door_space(layout: &Layout, u: P, only: impl Fn(&ObjectId) -> bool) -> Vec<(P
         .collect()
 }
 
-fn overlap(a: (P, P), b: (P, P), slack: f64) -> bool {
+pub(super) fn overlap(a: (P, P), b: (P, P), slack: f64) -> bool {
     (0..2).all(|i| a.0[i] + slack < b.1[i] && b.0[i] + slack < a.1[i])
 }
 
@@ -270,7 +270,7 @@ fn outer(layout: &Layout, at: usize, (low, high): (P, P), u: P) -> BTreeSet<geom
 }
 
 /// The names of the families by the record of their types.
-fn families(snapshot: &Snapshot, turkish: bool) -> BTreeMap<ObjectId, String> {
+pub(super) fn families(snapshot: &Snapshot, turkish: bool) -> BTreeMap<ObjectId, String> {
     let name = |of: ObjectId| {
         let family = loaded::Loaded::of(&*spatial::get(snapshot, of)?)?;
         let known = library::FAMILIES
@@ -300,7 +300,7 @@ fn counted(names: &[String]) -> String {
 }
 
 /// Whether a shape covers the floor that a door, or an opening, needs.
-fn blocks(layout: &Layout, h: &Hosted, shape: &[P]) -> bool {
+pub(super) fn blocks(layout: &Layout, h: &Hosted, shape: &[P]) -> bool {
     let (Some(wall), true) = (layout.wall(h.wall), h.kind != "window") else {
         return false;
     };
@@ -312,14 +312,16 @@ fn blocks(layout: &Layout, h: &Hosted, shape: &[P]) -> bool {
 }
 
 /// Up to two places with the back of a piece at a wall of the region `at`, clear of the doors and
-/// of `others`, where it `keeps` the ways of the room, the nearest to `wanted` first and those under a window last: its insertion point
-/// and its rotation in degrees.
-fn against_walls(
+/// of `others`, where it `keeps` the ways of the room, only at the walls of the `side` when one is
+/// given, the nearest to `wanted` first and those under a window last: its insertion point and its
+/// rotation in degrees.
+pub(super) fn against_walls(
     snapshot: &Snapshot,
     layout: &Layout,
     at: usize,
     (piece, wanted): (&Component, P),
     others: &[Vec<P>],
+    side: Option<Side>,
     keeps: impl Fn(&[P]) -> bool,
 ) -> Vec<(P, f64)> {
     let region = &layout.regions[at];
@@ -331,7 +333,8 @@ fn against_walls(
     let (low, high) = bounds(&footprint(snapshot, &straight));
     let half = (high[0] - low[0]) / 2.0;
     let mut found: Vec<(bool, f64, P, f64, Vec<P>)> = Vec::new();
-    for edge in &region.edges {
+    let edges = region.edges.iter();
+    for edge in edges.filter(|e| side.is_none_or(|s| s == e.side())) {
         let (d, out) = (edge.direction(), edge.outward());
         // Its left to right along the wall, its back outward.
         let right = [out[1], -out[0]];
@@ -820,9 +823,10 @@ impl Toolbox<'_> {
                 .map(|o| o.points.clone())
                 .chain(others.iter().cloned())
                 .collect();
-            let places = against_walls(&now, &layout, at, (&piece, middle), &taken, |shape| {
-                too_narrow(open, way(shape)).is_none()
-            });
+            let places =
+                against_walls(&now, &layout, at, (&piece, middle), &taken, None, |shape| {
+                    too_narrow(open, way(shape)).is_none()
+                });
             if places.is_empty() {
                 return Some((
                     format!(

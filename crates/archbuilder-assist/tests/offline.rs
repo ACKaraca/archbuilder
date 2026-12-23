@@ -497,6 +497,22 @@ const EDITS: &[(&str, &str)] = &[
         "furnish_rooms {clear: false, rooms: [Salon 101]}",
     ),
     (
+        "salona gardırop koy",
+        "edit_furniture {action: add, piece: wardrobe, room: Salon 101}",
+    ),
+    (
+        "salonun batı duvarına kitaplık koy",
+        "edit_furniture {action: add, piece: bookshelf, room: Salon 101, side: west}",
+    ),
+    (
+        "çalışma odasına çalışma masası ve salona yatak ekle",
+        "edit_furniture {action: add, piece: desk, room: Çalışma odası 104}; edit_furniture {action: add, piece: bed, room: Salon 101}",
+    ),
+    (
+        "put a desk in the study and a sofa in the living room",
+        "edit_furniture {action: add, piece: desk, room: Çalışma odası 104}; edit_furniture {action: add, piece: sofa, room: Salon 101}",
+    ),
+    (
         "clear the furniture of the living room",
         "furnish_rooms {clear: true, rooms: [Salon 101]}",
     ),
