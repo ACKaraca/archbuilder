@@ -187,6 +187,12 @@ pub mod codes {
         message_id: "ab-cmd-group-in-use",
     };
     /// A generated element of an instance was changed directly; a regeneration would overwrite it.
+    /// A wall of an instance was split and its other piece is no element of the instance.
+    pub const GROUP_PIECE: ErrorCode = ErrorCode {
+        code: "ab.cmd.group_piece",
+        category: Category::Conflict,
+        message_id: "ab-cmd-group-piece",
+    };
     /// Edit the group instead, or separate the instance.
     pub const GROUP_EDITED: ErrorCode = ErrorCode {
         code: "ab.cmd.group_edited",
