@@ -887,72 +887,170 @@ fn a_partner_that_does_not_stand_in_the_model_takes_no_space() {
     assert_eq!(listed(&env)["joins"][0]["state"], "inactive");
 }
 
-#[test]
-#[ignore = "a measurement"]
-#[allow(clippy::print_stdout, reason = "a measurement")]
-fn the_cost_of_joins_on_a_storey_of_840_walls_and_100_columns() {
-    // A 20 by 20 grid of rooms in wall pieces of one meter, a column joined into every eighth
-    // wall. Run in release:
-    // `cargo test --release -p archbuilder-commands --test bodies -- --ignored --nocapture`.
-    let env = Env::new();
-    let mut walls = Vec::new();
-    for i in 0..=20 {
-        for k in 0..20 {
-            let (a, b, c) = (f64::from(k), f64::from(k + 1), f64::from(i));
-            for (start, end) in [([a, c], [b, c]), ([c, a], [c, b])] {
-                walls.push(id(&run(
-                    &env,
-                    "archbuilder.wall.create",
-                    json!({"start": start, "end": end, "thickness": 0.2, "height": 3.0}),
-                )["wall"]));
-            }
-        }
+// The findings of the third review of joins and cuts in groups follow.
+
+/// A group of the wall and its column, and three instances of it at y 10, 20 and 30; the
+/// elements of the instance at `y` are found by where they stand.
+fn three_instances(env: &Env, joined: bool) -> [ObjectId; 3] {
+    let (wall, column) = wall_and_column(env, 3.0, 3.0);
+    if joined {
+        run(env, "archbuilder.body.join", pair(wall, column));
     }
-    let mut joined = Vec::new();
-    for wall in walls.iter().step_by(8).take(100) {
-        let s = env.snapshot();
-        let line =
-            archbuilder_model::wall::Wall::from_values(&spatial::get(&s, *wall).unwrap().values)
-                .unwrap();
-        let column = id(&run(
-            &env,
-            "archbuilder.column.create",
-            json!({"at": line.middle(), "section": "40x40", "height": 3.0}),
-        )["member"]);
-        run(&env, "archbuilder.body.join", pair(*wall, column));
-        joined.push((*wall, column));
-    }
-    let s = env.snapshot();
-    let timed = |name: &str, rounds: u32, f: &dyn Fn()| {
-        let started = std::time::Instant::now();
-        for _ in 0..rounds {
-            f();
-        }
-        println!("{name}: {:?}", started.elapsed() / rounds);
-    };
-    let (wall, column) = joined[50];
-    timed("takers of one joined wall", 200, &|| {
-        assert!(!bodies::takers(&s, wall).is_empty());
-    });
-    timed("takers of a wall without a join", 200, &|| {
-        assert!(bodies::takers(&s, walls[1]).is_empty());
-    });
-    timed("resolved body of one joined column", 200, &|| {
-        let _ = structural::body(&s, &spatial::get(&s, column).unwrap());
-    });
-    timed(
-        "the pieces of one joined wall, layers of the storey known",
-        50,
-        &|| {
-            let object = spatial::get(&s, wall).unwrap();
-            let _ = archbuilder_model::cleanup::wall_pieces_whole(&s, &object);
-        },
+    let group = run(
+        env,
+        "archbuilder.group.create",
+        json!({"ids": [wall, column]}),
     );
-    timed("the list of joins, cuts and overlaps", 5, &|| {
-        let _ = bodies::overlaps(&s);
-    });
-    // A join made or undone: the command, with its rules.
-    let started = std::time::Instant::now();
-    run(&env, "archbuilder.body.separate", pair(wall, column));
-    println!("one separate command: {:?}", started.elapsed());
+    let storey = common::walls(env)[0].header.owner;
+    [10.0, 20.0, 30.0].map(|y| {
+        id(&run(
+            env,
+            "archbuilder.group.place",
+            json!({"group": group["group"], "storey": storey, "origin": [0.0, y]}),
+        )["instance"])
+    })
+}
+
+fn elements_at(env: &Env, y: f64) -> (ObjectId, Option<ObjectId>) {
+    let s = env.snapshot();
+    let wall = common::walls(env)
+        .iter()
+        .find(|w| {
+            archbuilder_model::wall::Wall::from_values(&w.values)
+                .is_some_and(|l| (l.start[1] - y).abs() < 0.5)
+        })
+        .unwrap()
+        .id;
+    let column = spatial::objects(&s, "archbuilder.column")
+        .iter()
+        .find(|c| {
+            structural::plain_body(&s, c).is_some_and(|b| (b.outlines[0][0][1] - y).abs() < 0.5)
+        })
+        .map(|c| c.id);
+    (wall, column)
+}
+
+#[test]
+fn an_edit_of_an_instance_that_leaves_a_member_out_keeps_the_joins_of_that_member() {
+    let env = Env::new();
+    let [first, _, _] = three_instances(&env, true);
+    let (_, column) = elements_at(&env, 10.0);
+    run(
+        &env,
+        "archbuilder.group.exclude",
+        json!({"instance": first, "elements": [column.unwrap()]}),
+    );
+    run(&env, "archbuilder.group.edit", json!({"instance": first}));
+    // The first instance has no column and a whole wall; the others keep their join.
+    let (wall, column) = elements_at(&env, 10.0);
+    assert!(column.is_none());
+    close(common::volume(&env, wall), 3.0);
+    for y in [20.0, 30.0] {
+        close(common::volume(&env, elements_at(&env, y).0), 2.76);
+    }
+    let list = listed(&env);
+    assert_eq!(list["joins"].as_array().unwrap().len(), 3, "{list}");
+}
+
+#[test]
+fn a_join_made_by_hand_in_another_instance_refuses_the_edit_of_the_group() {
+    let env = Env::new();
+    let [_, second, _] = three_instances(&env, false);
+    let (wall, column) = elements_at(&env, 10.0);
+    run(&env, "archbuilder.body.join", pair(wall, column.unwrap()));
+    let before = env.dump();
+    // The second instance is edited: the join of the first would vanish without a word.
+    let refused = env.run("archbuilder.group.edit", json!({"instance": second}));
+    assert_eq!(refused.unwrap_err().code(), "ab.cmd.group_edited");
+    assert_eq!(env.dump(), before);
+    close(common::volume(&env, wall), 2.76);
+}
+
+#[test]
+fn a_mirrored_instance_with_a_door_can_be_edited() {
+    let env = Env::new();
+    let wall = wall_of(&env, [0.0, 0.0], [5.0, 0.0], 0.2);
+    run(
+        &env,
+        "archbuilder.door.place",
+        json!({"wall": wall, "distance": 1.5}),
+    );
+    let group = run(&env, "archbuilder.group.create", json!({"ids": [wall]}));
+    let storey = common::walls(&env)[0].header.owner;
+    let mirrored = run(
+        &env,
+        "archbuilder.group.place",
+        json!({"group": group["group"], "storey": storey, "origin": [0.0, 10.0], "mirror": true}),
+    );
+    run(
+        &env,
+        "archbuilder.group.edit",
+        json!({"instance": mirrored["instance"]}),
+    );
+    assert_eq!(common::walls(&env).len(), 2);
+}
+
+#[test]
+fn an_instance_whose_wall_was_split_is_not_taken_for_the_group() {
+    let env = Env::new();
+    let [first, _, _] = three_instances(&env, true);
+    run(&env, "archbuilder.wall.split", json!({"at": [2.0, 10.0]}));
+    let before = env.dump();
+    // The piece split off is no element of the instance: the other instances would be left
+    // with the first 2 m of their wall.
+    let refused = env.run("archbuilder.group.edit", json!({"instance": first}));
+    assert_eq!(refused.unwrap_err().code(), "ab.cmd.group_piece");
+    assert_eq!(env.dump(), before);
+}
+
+#[test]
+fn what_a_command_would_refuse_is_known_before_it_runs() {
+    use archbuilder_commands::bodies::refusal;
+    let env = Env::new();
+    let (wall, column) = wall_and_column(&env, 3.0, 3.0);
+    let far = id(&run(
+        &env,
+        "archbuilder.column.create",
+        json!({"at": [2.5, 5.0], "section": "40x40", "height": 3.0}),
+    )["member"]);
+    let beam = id(&run(
+        &env,
+        "archbuilder.beam.create",
+        json!({"start": [2.5, -2.0], "end": [2.5, 2.0], "section": "30x50"}),
+    )["member"]);
+    // Each pair with each command: what the preview of a tool asks is what the command says,
+    // and a pair that is said to be possible runs.
+    let pairs = [
+        (wall, column),
+        (column, wall),
+        (wall, far),
+        (wall, beam),
+        (beam, wall),
+    ];
+    for command in [
+        "archbuilder.body.join",
+        "archbuilder.body.swap_priority",
+        "archbuilder.body.cut",
+        "archbuilder.body.remove_cut",
+    ] {
+        for (first, second) in pairs {
+            let said = refusal(&env.snapshot(), command, first, second);
+            let before = env.dump();
+            let done = env.run(command, pair(first, second));
+            assert_eq!(
+                said.as_ref().map(arc_base::Error::code),
+                done.as_ref().err().map(arc_base::Error::code),
+                "{command} {first} {second}"
+            );
+            // A refused command changes nothing; one that ran is taken back for the next pair.
+            if done.is_ok() {
+                env.document.undo().wait().unwrap();
+            }
+            assert_eq!(env.dump(), before, "{command}");
+        }
+    }
+    // A cut of bodies that do not touch is refused and not stored.
+    let apart = env.run("archbuilder.body.cut", pair(wall, far));
+    assert_eq!(apart.unwrap_err().code(), "ab.cmd.bodies_apart");
+    assert!(bodies::cuts(&env.snapshot()).is_empty());
 }

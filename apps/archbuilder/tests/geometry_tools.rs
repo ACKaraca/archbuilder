@@ -35,7 +35,22 @@ fn snapshot(ui: &Ui) -> arc_doc::Snapshot {
     ui.app.tab(tab).unwrap().document().snapshot()
 }
 
+/// Builds the drawing of the open plan view for the document as it is, as the workers of the
+/// application do after every change: the headless window runs none, and the tools take only
+/// what that drawing has under the pointer.
+fn draw(ui: &Ui) {
+    let tab = ui.app.active().unwrap();
+    let s = snapshot(ui);
+    let view = archbuilder::plan_state::current_in(tab, &s).and_then(|v| spatial::get(&s, v));
+    if let Some(view) = view {
+        let filter = archbuilder::plan_state::filter(view.id);
+        let built = archbuilder_model::plan::build(&s, &view, &filter, &arc_base::Cancel::new());
+        assert!(built.is_some());
+    }
+}
+
 fn hover(ui: &mut Ui, x: f32, y: f32) {
+    draw(ui);
     ui.frame(
         vec![egui::Event::PointerMoved(egui::pos2(x, y))],
         Vec::new(),
@@ -284,7 +299,7 @@ fn paint_face_takes_the_side_under_the_pointer_a_height_and_a_material() {
 #[test]
 fn the_tools_show_what_the_next_click_takes_before_the_click() {
     use arc_ui::ProductOverlay;
-    use archbuilder::geometry_tools::GeometryTools;
+    use archbuilder::geometry_tools::{GeometryTools, Scene};
     let (mut ui, plan) = plan("geometry-preview");
     let (wall, _) = wall_and_column(&mut ui, &plan);
     let s = snapshot(&ui);
@@ -302,27 +317,30 @@ fn the_tools_show_what_the_next_click_takes_before_the_click() {
     assert!(tools.start("archbuilder.body.join", &s, &[]).run.is_none());
     assert!(tools.overlays().is_empty());
     // Over the wall: its outline, dashed as a candidate. Over nothing: no outline.
-    tools.hover(&s, plan.model(420.0, 450.0), 0.05);
+    tools.hover(&s, plan.model(420.0, 450.0), 0.05, &Scene::whole());
     assert_eq!(dashed(&tools), [true]);
-    tools.hover(&s, plan.model(420.0, 200.0), 0.05);
+    tools.hover(&s, plan.model(420.0, 200.0), 0.05, &Scene::whole());
     assert!(tools.overlays().is_empty());
     // The wall picked, the pointer over the column: the wall will give way and is dashed, the
     // column runs through and is solid.
     assert!(
         tools
-            .click(&s, plan.model(420.0, 450.0), 0.05)
+            .click(&s, plan.model(420.0, 450.0), 0.05, &Scene::whole())
             .run
             .is_none()
     );
-    tools.hover(&s, plan.model(550.0, 450.0), 0.05);
+    tools.hover(&s, plan.model(550.0, 450.0), 0.05, &Scene::whole());
     assert_eq!(dashed(&tools), [true, false]);
-    let run = tools.click(&s, plan.model(550.0, 450.0), 0.05).run.unwrap();
+    let run = tools
+        .click(&s, plan.model(550.0, 450.0), 0.05, &Scene::whole())
+        .run
+        .unwrap();
     assert_eq!(run.command, "archbuilder.body.join");
     assert!(!tools.running() && tools.overlays().is_empty());
     // Paint face: the side under the pointer is marked, one line along that face.
     tools.start("archbuilder.face.paint", &s, &[]);
     let above = plan.model(500.0, 448.0);
-    tools.hover(&s, above, 0.05);
+    tools.hover(&s, above, 0.05, &Scene::whole());
     let Some(ProductOverlay::Path { points, .. }) = tools.overlays().first() else {
         panic!("the side is marked");
     };
@@ -338,7 +356,7 @@ fn the_tools_show_what_the_next_click_takes_before_the_click() {
     tools.start("archbuilder.wall.corner", &s, &[]);
     assert!(
         tools
-            .click(&s, plan.model(750.0, 450.0), 0.05)
+            .click(&s, plan.model(750.0, 450.0), 0.05, &Scene::whole())
             .notice
             .is_none()
     );
@@ -348,7 +366,7 @@ fn the_tools_show_what_the_next_click_takes_before_the_click() {
             .iter()
             .any(|o| matches!(o, ProductOverlay::Label { text, .. } if text.starts_with("1/")))
     );
-    assert!(tools.text(&s, "next").run.is_none());
+    assert!(tools.text(&s, "next", &Scene::whole()).run.is_none());
     assert!(
         tools
             .overlays()
@@ -365,7 +383,7 @@ fn the_cost_of_a_preview_of_the_tools_among_1000_walls() {
     // `cargo test --release -p archbuilder --test geometry_tools -- --ignored --nocapture`.
     use arc_command::{Invocation, Invoker, Permission, Session, Surface};
     use arc_doc::{Document, DocumentConfig, Snapshot};
-    use archbuilder::geometry_tools::{GeometryTools, command_of};
+    use archbuilder::geometry_tools::{GeometryTools, Scene, command_of};
     let document = Document::open(
         Snapshot::empty(std::sync::Arc::new(archbuilder_commands::types().unwrap())),
         std::sync::Arc::new(arc_doc::graph::Evaluators::new()),
@@ -424,22 +442,364 @@ fn the_cost_of_a_preview_of_the_tools_among_1000_walls() {
     let along = |round: u32| [10.3 + f64::from(round % 7) * 0.01, 8.0];
     tools.start(command_of("join").unwrap(), &s, &[]);
     timed("join: the pointer over a body", 200, &mut |r| {
-        tools.hover(&s, along(r), 0.1);
+        tools.hover(&s, along(r), 0.1, &Scene::whole());
     });
-    tools.click(&s, [10.5, 8.0], 0.1);
+    tools.click(&s, [10.5, 8.0], 0.1, &Scene::whole());
     timed("join: the pointer over the second body", 200, &mut |r| {
-        tools.hover(&s, along(r), 0.1);
+        tools.hover(&s, along(r), 0.1, &Scene::whole());
     });
     tools.start(command_of("corner").unwrap(), &s, &[]);
     timed(
         "corner: a click on a corner, with its list and ghost",
         200,
         &mut |r| {
-            tools.click(&s, [f64::from(5 + r % 10), 11.0], 0.1);
+            tools.click(&s, [f64::from(5 + r % 10), 11.0], 0.1, &Scene::whole());
         },
     );
     tools.start(command_of("paintface").unwrap(), &s, &[]);
     timed("paint face: the pointer over a side", 200, &mut |r| {
-        tools.hover(&s, [along(r)[0], 8.05], 0.1);
+        tools.hover(&s, [along(r)[0], 8.05], 0.1, &Scene::whole());
     });
+}
+
+// The findings of the review of the tools follow.
+
+#[test]
+fn the_tools_take_only_what_the_open_view_shows() {
+    use archbuilder::geometry_tools::{GeometryTools, Scene};
+    let (mut ui, plan) = plan("geometry-shown");
+    let (wall, column) = wall_and_column(&mut ui, &plan);
+    ui.invoke(
+        "archbuilder.wall.create",
+        json!({"start": plan.model(750.0, 450.0), "end": plan.model(750.0, 250.0)}),
+    );
+    let s = snapshot(&ui);
+    let storey = spatial::lowest_storey(&s).unwrap().id;
+    let over_wall = plan.model(420.0, 450.0);
+    let corner = plan.model(750.0, 450.0);
+    // A view that hides the wall: no outline over it, a click takes nothing, the corner of the
+    // wall is no corner of this view and its side cannot be painted.
+    let hidden = |id| id != wall;
+    let without_wall = Scene {
+        shown: &hidden,
+        ..Scene::whole()
+    };
+    let mut tools = GeometryTools::new();
+    for command in [
+        "archbuilder.body.join",
+        "archbuilder.wall.corner",
+        "archbuilder.face.paint",
+    ] {
+        tools.start(command, &s, &[]);
+        let at = if command == "archbuilder.wall.corner" {
+            corner
+        } else {
+            over_wall
+        };
+        tools.hover(&s, at, 0.05, &without_wall);
+        assert!(tools.overlays().is_empty(), "{command}");
+        assert!(
+            tools.click(&s, at, 0.05, &without_wall).notice.is_some(),
+            "{command}"
+        );
+        assert!(tools.overlays().is_empty(), "{command}");
+    }
+    // A plan view whose drawing has nothing under the pointer (the wall is on another storey):
+    // the model would find the wall there, the tool does not.
+    let nothing_drawn = Scene {
+        storey: Some(storey),
+        under: Some(&[]),
+        ..Scene::whole()
+    };
+    tools.start("archbuilder.body.join", &s, &[]);
+    assert!(
+        tools
+            .click(&s, over_wall, 0.05, &nothing_drawn)
+            .notice
+            .is_some()
+    );
+    // The corner tool of a plan view works on the storey of the view alone.
+    let other_storey = Scene {
+        storey: Some(column),
+        ..Scene::whole()
+    };
+    tools.start("archbuilder.wall.corner", &s, &[]);
+    assert!(
+        tools
+            .click(&s, corner, 0.05, &other_storey)
+            .notice
+            .is_some()
+    );
+    let this_storey = Scene {
+        storey: Some(storey),
+        ..Scene::whole()
+    };
+    assert!(tools.click(&s, corner, 0.05, &this_storey).notice.is_none());
+}
+
+#[test]
+fn a_refusal_is_shown_before_the_click_and_a_click_on_it_changes_nothing() {
+    use arc_ui::ProductOverlay;
+    use archbuilder::geometry_tools::{GeometryTools, Scene};
+    let (mut ui, plan) = plan("geometry-refused");
+    wall_and_column(&mut ui, &plan);
+    // A second column, away from the wall.
+    ui.invoke(
+        "archbuilder.column.create",
+        json!({"at": plan.model(550.0, 250.0), "section": "40x40", "height": 3.0}),
+    );
+    let s = snapshot(&ui);
+    let (on_wall, on_column, on_far) = (
+        plan.model(420.0, 450.0),
+        plan.model(550.0, 450.0),
+        plan.model(550.0, 250.0),
+    );
+    let warned = |tools: &GeometryTools| {
+        tools
+            .overlays()
+            .iter()
+            .filter(|o| {
+                matches!(o, ProductOverlay::Styled { color, .. }
+                if *color == arc_ui::OverlayColor::Warning)
+            })
+            .count()
+    };
+    let scene = Scene::whole();
+    let mut tools = GeometryTools::new();
+    // Join and cut of bodies that do not touch; swap and remove cut of a pair that is not
+    // joined or cut; a cut of a column by a wall is possible, the other way too.
+    for (command, second, code) in [
+        ("archbuilder.body.join", on_far, Some("ab.cmd.bodies_apart")),
+        ("archbuilder.body.cut", on_far, Some("ab.cmd.bodies_apart")),
+        (
+            "archbuilder.body.swap_priority",
+            on_column,
+            Some("ab.cmd.not_joined"),
+        ),
+        (
+            "archbuilder.body.remove_cut",
+            on_column,
+            Some("ab.cmd.not_joined"),
+        ),
+        ("archbuilder.body.join", on_column, None),
+        ("archbuilder.body.cut", on_column, None),
+    ] {
+        tools.start(command, &s, &[]);
+        tools.click(&s, on_wall, 0.05, &scene);
+        tools.hover(&s, second, 0.05, &scene);
+        assert_eq!(tools.refused().map(|(e, _)| e.code()), code, "{command}");
+        assert_eq!(warned(&tools) > 0, code.is_some(), "{command}");
+        let reply = tools.click(&s, second, 0.05, &scene);
+        match code {
+            // Nothing runs, the reason is said, and the tool still asks for the second body.
+            Some(code) => {
+                assert!(reply.run.is_none(), "{command}");
+                assert_eq!(reply.refused.unwrap().code(), code);
+                assert!(tools.running());
+            }
+            None => assert!(reply.run.is_some() && !tools.running(), "{command}"),
+        }
+    }
+    assert_eq!(ui.count(BODY_JOIN) + ui.count(BODY_CUT), 0);
+}
+
+#[test]
+fn with_equal_walls_the_one_that_gives_way_is_dashed() {
+    use arc_ui::ProductOverlay;
+    use archbuilder::geometry_tools::{GeometryTools, Scene};
+    let (mut ui, plan) = plan("geometry-equal");
+    // Two walls of the same thickness that lie half in each other, side by side.
+    let step = plan.scale[0];
+    let (a, b) = (plan.model(350.0, 450.0), plan.model(750.0, 450.0));
+    for shift in [0.0, 0.1] {
+        ui.invoke(
+            "archbuilder.wall.create",
+            json!({"start": [a[0], a[1] + shift], "end": [b[0], b[1] + shift],
+                   "thickness": 0.2, "height": 3.0}),
+        );
+    }
+    let s = snapshot(&ui);
+    let scene = Scene::whole();
+    let mut tools = GeometryTools::new();
+    tools.start("archbuilder.body.join", &s, &[]);
+    // The lower wall first (a point only it covers), then the upper one.
+    let (low, high) = (
+        [a[0] + 100.0 * step, a[1] - 0.08],
+        [a[0] + 100.0 * step, a[1] + 0.18],
+    );
+    tools.click(&s, low, 0.01, &scene);
+    tools.hover(&s, high, 0.01, &scene);
+    assert!(tools.refused().is_none());
+    let dashed: Vec<bool> = tools
+        .overlays()
+        .iter()
+        .filter_map(|o| match o {
+            ProductOverlay::Path { dashed, .. } => Some(*dashed),
+            _ => None,
+        })
+        .collect();
+    // The body named first runs through where nothing else decides: the second is dashed.
+    assert_eq!(dashed, [false, true]);
+}
+
+#[test]
+fn the_words_of_the_tools_are_read_as_names_are_and_a_height_takes_a_comma_with_a_unit() {
+    use archbuilder::geometry_tools::{GeometryTools, Scene, command_of, is_word};
+    for (word, command) in [
+        ("JOİN", "archbuilder.body.join"),
+        ("joın", "archbuilder.body.join"),
+        ("Join", "archbuilder.body.join"),
+        ("GÖVDEBİRLEŞTİR", "archbuilder.body.join"),
+        ("GÖVDEAYIR", "archbuilder.body.separate"),
+        ("ÖNCELİKTAKAS", "archbuilder.body.swap_priority"),
+        ("KESMEKALDIR", "archbuilder.body.remove_cut"),
+        ("KÖŞE", "archbuilder.wall.corner"),
+        ("YÜZEYBOYA", "archbuilder.face.paint"),
+    ] {
+        assert_eq!(command_of(word), Some(command), "{word}");
+        assert!(is_word(word), "{word}");
+    }
+    assert!(!is_word("archbuilder.body.join") && !is_word("wall"));
+    let (mut ui, plan) = plan("geometry-words");
+    for end in [[750.0, 250.0], [950.0, 450.0]] {
+        ui.invoke(
+            "archbuilder.wall.create",
+            json!({"start": plan.model(750.0, 450.0), "end": plan.model(end[0], end[1])}),
+        );
+    }
+    let s = snapshot(&ui);
+    let scene = Scene::whole();
+    let mut tools = GeometryTools::new();
+    // The options of the corner tool in both languages of the catalogs, in any case.
+    tools.start("archbuilder.wall.corner", &s, &[]);
+    tools.click(&s, plan.model(750.0, 450.0), 0.05, &scene);
+    for word in ["SONRAKİ", "önceki", "Next", "PREVIOUS", "ÖNCEKİ", "sonraki"] {
+        assert!(tools.text(&s, word, &scene).notice.is_none(), "{word}");
+    }
+    assert!(tools.text(&s, "sideways", &scene).notice.is_some());
+    assert!(tools.text(&s, "UYGULA", &scene).notice.is_none());
+    assert!(!tools.running());
+    // The height of a band: a comma or a point, with or without a unit.
+    for height in ["1,2 m", "1.2 m", "1,2", "1.2", "120 cm"] {
+        tools.start("archbuilder.face.paint", &s, &[]);
+        tools.click(&s, plan.model(750.0, 350.0), 0.05, &scene);
+        assert!(tools.text(&s, height, &scene).notice.is_none(), "{height}");
+        let run = tools.text(&s, "Tile", &scene).run.unwrap();
+        let top = run.params["outline"][2][1].as_f64().unwrap();
+        assert!((top - 1.2).abs() < 1e-9, "{height}: {top}");
+    }
+}
+
+#[test]
+fn what_was_picked_is_looked_at_again_when_the_document_or_the_view_changes() {
+    use archbuilder::geometry_tools::{GeometryTools, Scene};
+    let (mut ui, plan) = plan("geometry-stale");
+    let (wall, _) = wall_and_column(&mut ui, &plan);
+    ui.invoke(
+        "archbuilder.wall.create",
+        json!({"start": plan.model(750.0, 450.0), "end": plan.model(750.0, 250.0)}),
+    );
+    let s = snapshot(&ui);
+    let storey = spatial::lowest_storey(&s).unwrap().id;
+    let corner = plan.model(750.0, 450.0);
+    let scene = Scene::whole();
+    let mut tools = GeometryTools::new();
+    // A corner is picked and another arrangement is in turn; then the document changes under
+    // the tool (here: that very arrangement is applied by a command, as an undo or a redo
+    // would change it). The tool shows the arrangement the corner has now, and applying it
+    // changes nothing.
+    tools.start("archbuilder.wall.corner", &s, &[]);
+    tools.click(&s, corner, 0.05, &scene);
+    tools.text(&s, "next", &scene);
+    ui.invoke(
+        "archbuilder.wall.corner",
+        json!({"at": corner, "storey": storey, "arrangement": 2}),
+    );
+    let changed = snapshot(&ui);
+    let reply = tools.text(&changed, "apply", &scene);
+    assert!(reply.run.is_none(), "{:?}", reply.run);
+    // A corner picked in one view is not held in another.
+    tools.start("archbuilder.wall.corner", &changed, &[]);
+    tools.click(&changed, corner, 0.05, &scene);
+    assert!(tools.prompt().unwrap().message.id.contains("step"));
+    let other_view = Scene {
+        view: Some(storey),
+        ..Scene::whole()
+    };
+    tools.hover(&changed, corner, 0.05, &other_view);
+    assert!(tools.prompt().unwrap().message.id.contains("pick"));
+    assert!(tools.overlays().is_empty());
+    // A first body that is deleted is asked for again.
+    tools.start("archbuilder.body.join", &changed, &[]);
+    tools.click(&changed, plan.model(420.0, 450.0), 0.05, &scene);
+    assert!(tools.prompt().unwrap().message.id.contains("second"));
+    ui.menu(ui::SELECT_ALL);
+    ui.invoke("archbuilder.object.delete", json!({}));
+    let gone = snapshot(&ui);
+    assert!(spatial::get(&gone, wall).is_none());
+    tools.hover(&gone, plan.model(550.0, 450.0), 0.05, &scene);
+    assert!(tools.prompt().unwrap().message.id.contains("first"));
+    assert!(tools.overlays().is_empty());
+}
+
+#[test]
+fn a_right_click_steps_back_without_a_menu_and_a_note_keeps_the_words_of_the_tools() {
+    let (mut ui, plan) = plan("geometry-right-click");
+    let (_, _) = wall_and_column(&mut ui, &plan);
+    // What a frame has of menus and their entries: the entries of an open context menu add
+    // to it.
+    let entries = |nodes: &[egui::accesskit::Node]| {
+        nodes
+            .iter()
+            .filter(|n| {
+                matches!(
+                    n.role(),
+                    egui::accesskit::Role::MenuItem | egui::accesskit::Role::Menu
+                )
+            })
+            .count()
+    };
+    let idle = entries(&ui.frame(Vec::new(), Vec::new()));
+    ui.menu("archbuilder.body.join");
+    click(&mut ui, 420.0, 450.0);
+    assert!(ui.prompt().contains("goes with"), "{}", ui.prompt());
+    // A right click: one step back, as Escape, and the tool goes on.
+    let right = |ui: &mut Ui, x: f32, y: f32| {
+        let at = egui::pos2(x, y);
+        let button = |pressed| egui::Event::PointerButton {
+            pos: at,
+            button: egui::PointerButton::Secondary,
+            pressed,
+            modifiers: egui::Modifiers::NONE,
+        };
+        ui.frame(vec![egui::Event::PointerMoved(at)], Vec::new());
+        ui.frame(vec![button(true)], Vec::new());
+        ui.frame(vec![button(false)], Vec::new());
+        ui.frame(Vec::new(), Vec::new())
+    };
+    let nodes = right(&mut ui, 420.0, 450.0);
+    assert!(ui.prompt().contains("first body"), "{}", ui.prompt());
+    // No menu opened: none of its entries is on the screen.
+    assert_eq!(entries(&nodes), idle);
+    // The second right click ends the tool, and still opens no menu.
+    let nodes = right(&mut ui, 420.0, 450.0);
+    assert!(!ui.prompt().contains("body"), "{}", ui.prompt());
+    assert_eq!(entries(&nodes), idle);
+    // Without a tool a right click opens the menu, as before (after the moment in which the
+    // step back keeps it closed).
+    std::thread::sleep(std::time::Duration::from_millis(700));
+    let nodes = right(&mut ui, 420.0, 450.0);
+    assert!(entries(&nodes) > idle, "{} {idle}", entries(&nodes));
+    ui.key(egui::Key::Escape);
+    // A text note whose text is a word of these tools stays a note.
+    ui.line("archbuilder.annotation.text");
+    click(&mut ui, 500.0, 300.0);
+    ui.line("corner");
+    assert_eq!(
+        ui.count(archbuilder_model::types::ANNOTATION),
+        1,
+        "{}",
+        ui.prompt()
+    );
+    assert!(!ui.prompt().contains("corner"), "{}", ui.prompt());
 }

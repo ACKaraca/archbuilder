@@ -1878,6 +1878,10 @@ impl Interaction for WallInteraction {
     }
 
     fn context_menu(&self, cx: &InteractionContext<'_>) -> Vec<ContextEntry> {
+        // A right click during these tools steps back once and opens no menu.
+        if self.geometry.keeps_menu_closed() {
+            return Vec::new();
+        }
         self.habit_menu(cx)
     }
 
@@ -2026,7 +2030,15 @@ impl Interaction for WallInteraction {
                 self.geometry_text(cx, &text);
                 Ok(())
             }
-            LineAction::Submit(text) if self.geometry_start(cx, text.trim()) => Ok(()),
+            // A word of these tools starts one only while no other tool waits for a line (a
+            // text note may hold the same word); a command identifier while no text is asked.
+            LineAction::Submit(text)
+                if !(self.annotate.awaiting_text()
+                    || crate::geometry_tools::is_word(&text) && self.line_active())
+                    && self.geometry_start(cx, text.trim()) =>
+            {
+                Ok(())
+            }
             LineAction::Cancel if self.matching.is_some() => {
                 self.matching = None;
                 Ok(())

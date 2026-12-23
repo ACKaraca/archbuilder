@@ -1046,10 +1046,15 @@ pub(crate) fn paste_content(
             .and_then(Json::as_u64)
             .and_then(|c| u32::try_from(c).ok())
             .unwrap_or(0);
-        let outline: Vec<[f64; 2]> = region
-            .get("outline")
-            .and_then(|o| serde_json::from_value(o.clone()).ok())
-            .unwrap_or_default();
+        // No outline is a whole face; an outline that cannot be read is no region at all (it
+        // must not become a whole face).
+        let outline: Vec<[f64; 2]> = match region.get("outline") {
+            None | Some(Json::Null) => Vec::new(),
+            Some(given) => match serde_json::from_value(given.clone()) {
+                Ok(points) => points,
+                Err(_) => continue,
+            },
+        };
         let material = region.get("material").and_then(Json::as_str).unwrap_or("");
         // A region that is not one is left out and the rest is pasted: an outline that is none
         // or lies outside the range of coordinates, a name too long for a material, a host

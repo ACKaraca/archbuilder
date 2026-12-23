@@ -12,6 +12,9 @@ use archbuilder_commands::corner::WALL_CORNER;
 use archbuilder_model::corner::{self, Arrangement, Corner, Kind};
 use serde_json::json;
 
+/// The reach within which a picked corner is found again at its own point, in meters.
+const AGAIN: f64 = 1.0e-3;
+
 /// The footprints of the facets of one wall: one for a straight wall.
 pub type Facets = Vec<[[f64; 2]; 4]>;
 
@@ -62,18 +65,23 @@ impl CornerTool {
 
     /// A click at `at` on `storey`: picks the corner within `reach` meters, replacing a picked
     /// one. The arrangement the corner has is shown first, else the first of the list. False
-    /// when no two wall ends meet there and no end lies on a wall; the tool then keeps what it
-    /// had.
+    /// when no two wall ends meet there and no end lies on a wall, or when the view does not
+    /// show one of the walls of the corner (`shown`); the tool then keeps what it had.
     pub fn pick(
         &mut self,
         snapshot: &Snapshot,
         storey: ObjectId,
         at: [f64; 2],
         reach: f64,
+        shown: &dyn Fn(ObjectId) -> bool,
     ) -> bool {
         let Some(corner) = corner::corner_at(snapshot, storey, at, reach) else {
             return false;
         };
+        let walls = corner.ends.iter().map(|e| e.wall).chain(corner.through);
+        if !walls.into_iter().all(shown) {
+            return false;
+        }
         let list = corner::arrangements(snapshot, &corner);
         let present = corner::current(snapshot, &corner, &list);
         self.picked = Some(Picked {
@@ -83,6 +91,17 @@ impl CornerTool {
             shown: present.unwrap_or(0),
         });
         true
+    }
+
+    /// Picks the picked corner again in `snapshot`, where it was: after a change of the
+    /// document its arrangements may be others, and the one it has is shown. False when there
+    /// is no corner there any more, or none was picked.
+    pub fn again(&mut self, snapshot: &Snapshot, shown: &dyn Fn(ObjectId) -> bool) -> bool {
+        let Some((storey, at)) = self.picked.as_ref().map(|p| (p.corner.storey, p.corner.at))
+        else {
+            return false;
+        };
+        self.pick(snapshot, storey, at, AGAIN, shown)
     }
 
     fn step(&mut self, by: usize) {
