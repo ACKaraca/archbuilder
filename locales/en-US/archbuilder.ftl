@@ -1871,3 +1871,4 @@ ab-notice-follow = { $count ->
 }
 ab-notice-undone = Undone: { $what }
 ab-notice-redone = Redone: { $what }
+ab-drag-gone = The drag ended: what it held is no longer there.

@@ -1910,3 +1910,4 @@ ab-notice-follow = { $count ->
 }
 ab-notice-undone = Geri alındı: { $what }
 ab-notice-redone = Yinelendi: { $what }
+ab-drag-gone = Sürükleme sona erdi: tutulan öğe artık yok.

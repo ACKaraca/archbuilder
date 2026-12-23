@@ -333,7 +333,7 @@ fn in_plan_escape_during_a_box_ends_the_box_and_keeps_the_selection() {
 }
 
 #[test]
-fn a_drag_is_judged_when_the_pointer_rests() {
+fn a_refused_move_is_shown_without_resting() {
     let mut ui = Ui::new("rest");
     let walls = room(&mut ui);
     ui.run(
@@ -345,13 +345,6 @@ fn a_drag_is_judged_when_the_pointer_rests() {
     let (from, to) = (ui.screen([6.0, 2.0, 0.0]), ui.screen([3.0, 2.0, 0.0]));
     ui.drag(from, to);
     // The last move is taken on the frame after it.
-    ui.frame(Vec::new(), Vec::new());
-    assert_ne!(
-        ui.cursor,
-        egui::CursorIcon::NotAllowed,
-        "not asked while moving"
-    );
-    std::thread::sleep(std::time::Duration::from_millis(200));
     ui.frame(Vec::new(), Vec::new());
     assert_eq!(
         ui.cursor,
@@ -430,6 +423,13 @@ fn every_selected_kind_the_move_command_accepts_is_dragged_in_the_plan() {
             [2.0, 1.5],
         ),
         ("roof.create", json!({"points": square}), "roof", [2.0, 0.0]),
+        ("roof.create", json!({"points": square}), "roof", [1.4, 0.3]),
+        (
+            "ceiling.create",
+            json!({"points": square}),
+            "ceiling",
+            [1.4, 0.3],
+        ),
         (
             "column.create",
             json!({"at": [2.0, 1.0]}),
@@ -475,7 +475,7 @@ fn every_selected_kind_the_move_command_accepts_is_dragged_in_the_plan() {
         if command == "stair.create" {
             params = json!({"start": [0.0, 0.0], "to": [4.0, 0.0]});
         }
-        let mut ui = Ui::new(&format!("kind-{kind}"));
+        let mut ui = Ui::new(&format!("kind-{kind}-{}-{}", grab[0], grab[1]));
         ui.run(&format!("archbuilder.{command}"), params);
         plan(&mut ui);
         let element = only(&ui, &format!("archbuilder.{kind}"));
@@ -795,4 +795,423 @@ fn a33_undo_of_a_move_out_of_view_is_named_and_the_arrow_frames_it() {
     ui.frame(Vec::new(), Vec::new());
     assert!(shown(&mut ui).iter().all(|(seen, _)| *seen));
     assert_eq!(ui.selection(), selected);
+}
+
+#[test]
+fn corners_and_edges_of_roofs_are_targets() {
+    let mut ui = Ui::new("roof-edges");
+    ui.run(
+        "archbuilder.roof.create",
+        json!({"points": [[0.0, 0.0], [4.0, 0.0], [4.0, 3.0], [0.0, 3.0]]}),
+    );
+    let snapshot = ui.snapshot();
+    let storey = only(&ui, "archbuilder.storey");
+    let scene = archbuilder::snap::Scene::of_storey(&snapshot, storey, &[], [0.0; 2], Some(100.0));
+    let at = |pointer: [f64; 2]| {
+        let mut input = scene.input(pointer, Some(100.0), None);
+        input.axis_end = false;
+        let hit = archbuilder::snap::snap(&input).unwrap();
+        (hit.point, hit.kind)
+    };
+    use archbuilder::snap::Kind;
+    // The outline as drawn, 0.5 m out from the footprint by the overhang.
+    assert_eq!(at([4.53, 3.53]), ([4.5, 3.5], Kind::Corner), "roof corner");
+    let (on, kind) = at([1.2, -0.46]);
+    assert!((on[0] - 1.2).abs() < 1.0e-9 && on[1] == -0.5, "{on:?}");
+    assert_eq!(kind, Kind::Nearest, "roof edge");
+}
+
+#[test]
+fn a_wall_end_is_a_target_while_the_plan_is_drawn_anew() {
+    let mut ui = Ui::new("rebuilding");
+    wall(&mut ui, [0.0, 0.0], [5.0, 0.0]);
+    far_out(&mut ui);
+    plan(&mut ui);
+    // An edit, and no time for the new drawing.
+    wall(&mut ui, [8.0, 0.0], [8.0, 1.0]);
+    let new = draw_down_to(&mut ui, [4.98, 0.02]);
+    assert_eq!(new.end, [5.0, 0.0]);
+}
+
+#[test]
+fn a5_an_end_dragged_past_the_reach_of_a_15_degree_ray_goes_where_the_pointer_is() {
+    let mut ui = Ui::new("a5-reach");
+    let w = wall(&mut ui, [0.0, 0.0], [5.0, 0.0]);
+    far_out(&mut ui);
+    plan(&mut ui);
+    ui.select(&[w]);
+    drag(&mut ui, [5.0, 0.0, 0.0], [5.0, 1.0, 0.0]);
+    let snapshot = ui.snapshot();
+    let object = spatial::get(&snapshot, w).unwrap();
+    let after = archbuilder_model::wall::Wall::from_values(&object.values).unwrap();
+    // Within a pointer's pixel of (5, 1), not on the ray at (4.92, 1.32).
+    assert!(
+        (after.end[0] - 5.0).abs() < 0.02 && (after.end[1] - 1.0).abs() < 0.02,
+        "{:?}",
+        after.end
+    );
+}
+
+/// Zooms the plan about `at` until a meter is near `per_meter` pixels wide.
+fn zoom(ui: &mut Ui, at: [f64; 2], per_meter: f32) {
+    for _ in 0..200 {
+        let a = ui.screen([at[0], at[1], 0.0]);
+        let width = ui.screen([at[0] + 1.0, at[1], 0.0]).x - a.x;
+        let off = (per_meter / width).ln();
+        if off.abs() < 0.04 {
+            return;
+        }
+        ui.point(a);
+        let delta = egui::vec2(0.0, (off * 60.0).clamp(-30.0, 30.0));
+        ui.frame(
+            vec![egui::Event::MouseWheel {
+                unit: egui::MouseWheelUnit::Point,
+                source: egui::MouseWheelSource::Wheel,
+                delta,
+                phase: egui::TouchPhase::Move,
+                modifiers: egui::Modifiers::NONE,
+            }],
+            Vec::new(),
+        );
+    }
+    panic!("no zoom near {per_meter} px/m");
+}
+
+#[test]
+fn a_move_by_a_meter_is_a_meter_at_every_zoom() {
+    for (k, per_meter) in [45.0, 60.0, 100.0, 150.0].into_iter().enumerate() {
+        let mut ui = Ui::new(&format!("meter-{k}"));
+        let w = wall(&mut ui, [1.0, 0.0], [3.0, 0.0]);
+        for (at, section) in [([0.0, 1.0], "35x35"), ([0.0, 2.0], "25x25")] {
+            ui.run(
+                "archbuilder.column.create",
+                json!({"at": at, "section": section}),
+            );
+        }
+        plan(&mut ui);
+        zoom(&mut ui, [2.0, 0.5], per_meter);
+        settle(&mut ui);
+        ui.select(&[w]);
+        let before = middle(&ui, w);
+        drag(&mut ui, [2.0, 0.0, 0.0], [3.0, 0.0, 0.0]);
+        let by = middle(&ui, w)[0] - before[0];
+        assert!((by - 1.0).abs() < 1.0e-9, "wall at {per_meter}: {by}");
+        for column in spatial::objects(&ui.snapshot(), "archbuilder.column") {
+            ui.key(egui::Key::Escape);
+            settle(&mut ui);
+            ui.select(&[column.id]);
+            let before = middle(&ui, column.id);
+            let [x, y] = [before[0], before[1]];
+            drag(&mut ui, [x, y, 0.0], [x + 1.0, y, 0.0]);
+            let by = middle(&ui, column.id)[0] - before[0];
+            assert!((by - 1.0).abs() < 1.0e-9, "column at {per_meter}: {by}");
+        }
+    }
+}
+
+#[test]
+fn selected_area_and_run_elements_are_dragged_in_3d_and_in_a_section() {
+    let square = json!([[0.0, 0.0], [4.0, 0.0], [4.0, 3.0], [0.0, 3.0]]);
+    let line = json!([[0.0, 0.0], [4.0, 0.0]]);
+    // The command, its parameters, the kind, where it is taken hold of in 3D and, for the
+    // section along x = 2, the point across and above the drawn line.
+    let table = [
+        (
+            "roof.create",
+            json!({"points": square}),
+            "roof",
+            [1.4, 0.3],
+            Some(1.5),
+        ),
+        (
+            "ceiling.create",
+            json!({"points": square}),
+            "ceiling",
+            [1.4, 0.3],
+            Some(1.5),
+        ),
+        (
+            "floor.create",
+            json!({"points": square}),
+            "floor",
+            [1.4, 0.3],
+            Some(1.5),
+        ),
+        (
+            "stair.create",
+            json!({"start": [0.0, 0.0], "to": [4.0, 0.0]}),
+            "stair",
+            [1.0, 0.0],
+            Some(0.0),
+        ),
+        (
+            "ramp.create",
+            json!({"start": [0.0, 0.0], "to": [4.0, 0.0], "rise": 1.0}),
+            "ramp",
+            [2.0, 0.0],
+            Some(0.0),
+        ),
+        (
+            "railing.create",
+            json!({"points": line}),
+            "railing",
+            [2.0, 0.0],
+            Some(0.0),
+        ),
+        (
+            "separation.create",
+            json!({"points": line, "closed": false}),
+            "separation",
+            [2.0, 0.0],
+            None,
+        ),
+    ];
+    let mut failed = Vec::new();
+    for (command, params, kind, grab, across) in table {
+        for section in [false, true] {
+            if section && across.is_none() {
+                continue;
+            }
+            let mut ui = Ui::new(&format!("views-{kind}-{section}"));
+            ui.run(&format!("archbuilder.{command}"), params.clone());
+            let element = only(&ui, &format!("archbuilder.{kind}"));
+            let outline = archbuilder_model::pick::outline(&ui.snapshot(), &[], element);
+            let heights: Vec<f64> = outline.iter().flatten().map(|p| p[2]).collect();
+            let top = heights.iter().copied().fold(f64::NEG_INFINITY, f64::max);
+            // A ramp is met half way up its rise, a railing at its rail.
+            let top = match kind {
+                "ramp" => 0.45,
+                "railing" => 0.9,
+                _ if top.is_finite() => top,
+                _ => 0.0,
+            };
+            let (from, to) = if section {
+                let view = ui.run(
+                    "archbuilder.view.create_section",
+                    json!({"start": [2.0, -3.0], "end": [2.0, 6.0]}),
+                );
+                let view = view["view"].as_str().unwrap().to_owned();
+                ui.invoke(ui::OPEN_VIEW, json!({"view": view}));
+                ui.frame(Vec::new(), Vec::new());
+                let y = across.unwrap();
+                ([2.0, y, top], [2.0, y + 1.0, top])
+            } else {
+                look(&mut ui, [2.0, 1.4, 30.0], [2.0, 1.5, 0.0]);
+                ui.frame(Vec::new(), Vec::new());
+                ([grab[0], grab[1], top], [grab[0], grab[1] + 1.0, top])
+            };
+            ui.select(&[element]);
+            let before = values(&ui, element);
+            drag(&mut ui, from, to);
+            if ui.selection() != [element] || values(&ui, element) == before {
+                let view = if section { "section" } else { "3d" };
+                failed.push(format!("{kind} in {view} (top {top}): not moved"));
+            }
+        }
+    }
+    assert!(failed.is_empty(), "{failed:?}");
+}
+
+#[test]
+fn a_selected_area_is_dragged_in_its_area_plan() {
+    let mut ui = Ui::new("area-drag");
+    room(&mut ui);
+    let made = ui.run("archbuilder.area.create", json!({"points": [[3.0, 2.0]]}));
+    let area: ObjectId = made["areas"][0].as_str().unwrap().parse().unwrap();
+    let view = ui.run("archbuilder.view.create_area_plan", json!({}));
+    let view = view["view"].as_str().unwrap().to_owned();
+    ui.invoke(ui::OPEN_VIEW, json!({"view": view}));
+    settle(&mut ui);
+    ui.select(&[area]);
+    let before = values(&ui, area);
+    drag(&mut ui, [2.0, 1.0, 0.0], [3.0, 2.0, 0.0]);
+    assert_eq!(ui.selection(), [area]);
+    assert_ne!(values(&ui, area), before);
+}
+
+#[test]
+fn a34_a_split_cuts_at_a_whole_step_and_selects_both_pieces() {
+    let mut ui = Ui::new("a34");
+    let w = wall(&mut ui, [0.0, 0.0], [5.0, 0.0]);
+    far_out(&mut ui);
+    ui.run(
+        "archbuilder.door.place",
+        json!({"wall": w.to_string(), "distance": 4.45}),
+    );
+    plan(&mut ui);
+    ui.line("split");
+    // A few millimeters off 3 m, under one step of the grid.
+    let at = ui.screen([2.998, 0.03, 0.0]);
+    ui.point(at);
+    ui.button(at, PointerButton::Primary, true);
+    ui.drop_at(at);
+    ui.frame(Vec::new(), Vec::new());
+    let snapshot = ui.snapshot();
+    let pieces: Vec<_> = spatial::objects(&snapshot, WALL)
+        .into_iter()
+        .filter_map(|o| Some((o.id, archbuilder_model::wall::Wall::from_values(&o.values)?)))
+        .filter(|(_, w)| w.start[1] == 0.0)
+        .collect();
+    let mut ends: Vec<[f64; 2]> = pieces.iter().map(|(_, w)| w.end).collect();
+    ends.sort_by(|a, b| a[0].total_cmp(&b[0]));
+    assert_eq!(ends, [[3.0, 0.0], [5.0, 0.0]]);
+    let selected = ui.selection();
+    assert_eq!(selected.len(), 2);
+    assert!(pieces.iter().all(|(id, _)| selected.contains(id)));
+}
+
+/// Presses on `from` and moves to `to`, the button still held; both points of the model.
+fn hold(ui: &mut Ui, from: [f64; 3], to: [f64; 3]) -> egui::Pos2 {
+    let (from, to) = (ui.screen(from), ui.screen(to));
+    ui.point(from);
+    ui.button(from, PointerButton::Primary, true);
+    ui.point(from.lerp(to, 0.5));
+    ui.point(to);
+    to
+}
+
+fn space(ui: &mut Ui, repeat: bool) {
+    let key = egui::Event::Key {
+        key: egui::Key::Space,
+        physical_key: None,
+        pressed: true,
+        repeat,
+        modifiers: egui::Modifiers::NONE,
+    };
+    ui.frame(vec![key, egui::Event::Text(" ".into())], Vec::new());
+}
+
+#[test]
+fn a_change_of_view_with_the_button_held_ends_the_drag() {
+    let mut ui = Ui::new("view-change");
+    let w = wall(&mut ui, [0.0, 0.0], [6.0, 0.0]);
+    far_out(&mut ui);
+    plan(&mut ui);
+    ui.select(&[w]);
+    let before = ui.snapshot().revision();
+    let to = hold(&mut ui, [3.0, 0.0, 0.0], [3.0, -0.5, 0.0]);
+    ui.invoke(ui::OPEN_VIEW, json!({"view": "3d"}));
+    ui.frame(Vec::new(), Vec::new());
+    ui.drop_at(to);
+    assert_eq!(ui.snapshot().revision(), before);
+}
+
+#[test]
+fn a31_a_release_at_once_after_a_refused_move_changes_nothing_and_says_why() {
+    let mut ui = Ui::new("a31-quick");
+    let w = wall(&mut ui, [0.0, 0.0], [5.0, 0.0]);
+    far_out(&mut ui);
+    ui.run(
+        "archbuilder.door.place",
+        json!({"wall": w.to_string(), "distance": 4.45}),
+    );
+    plan(&mut ui);
+    ui.select(&[w]);
+    let before = ui.snapshot().revision();
+    drag(&mut ui, [5.0, 0.0, 0.0], [4.5, 0.0, 0.0]);
+    assert_eq!(ui.snapshot().revision(), before);
+    let text = steady(&mut ui);
+    assert!(text.contains("Door"), "{text}");
+}
+
+#[test]
+fn a_held_space_acts_once_and_starts_nothing_after_the_release() {
+    let mut ui = Ui::new("space-held");
+    let walls = room(&mut ui);
+    far_out(&mut ui);
+    plan(&mut ui);
+    ui.select(&walls[0..1]);
+    let kept = values(&ui, walls[1]);
+    let to = hold(&mut ui, [3.0, 0.0, 0.0], [3.0, -0.5, 0.0]);
+    space(&mut ui, false);
+    space(&mut ui, true);
+    ui.drop_at(to);
+    // Once: the neighbors are left where they are.
+    assert_eq!(values(&ui, walls[1]), kept);
+    let after = ui.snapshot().revision();
+    let prompt = ui.prompt();
+    space(&mut ui, true);
+    assert_eq!(ui.snapshot().revision(), after);
+    assert_eq!(ui.prompt(), prompt);
+}
+
+#[test]
+fn a_drag_ends_when_what_it_holds_is_deleted() {
+    let mut ui = Ui::new("held-gone");
+    let w = wall(&mut ui, [0.0, 0.0], [6.0, 0.0]);
+    far_out(&mut ui);
+    plan(&mut ui);
+    ui.select(&[w]);
+    let to = hold(&mut ui, [3.0, 0.0, 0.0], [3.0, -0.5, 0.0]);
+    ui.run("archbuilder.wall.delete", json!({"walls": [w.to_string()]}));
+    ui.frame(Vec::new(), Vec::new());
+    ui.frame(Vec::new(), Vec::new());
+    let after = ui.snapshot().revision();
+    let text = steady(&mut ui);
+    assert!(text.contains("no longer there"), "{text}");
+    ui.drop_at(to);
+    assert_eq!(ui.snapshot().revision(), after);
+}
+
+#[test]
+fn f4_names_the_next_snap_of_a_resting_drag() {
+    let mut ui = Ui::new("f4-drag");
+    wall(&mut ui, [0.0, 0.0], [6.0, 0.0]);
+    let other = wall(&mut ui, [2.0, 3.0], [2.0, 1.0]);
+    far_out(&mut ui);
+    plan(&mut ui);
+    ui.select(&[other]);
+    hold(&mut ui, [2.0, 1.0, 0.0], [2.0, 0.11, 0.0]);
+    let named = |ui: &mut Ui| {
+        ui.frame(Vec::new(), Vec::new());
+        let names = ["Nearest", "Meets", "End point", "face"];
+        let said = ui.painted.iter();
+        said.filter(|t| names.iter().any(|n| t.starts_with(n)))
+            .cloned()
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(named(&mut ui).first().map(String::as_str), Some("Nearest"));
+    ui.key(egui::Key::F4);
+    let after = named(&mut ui);
+    assert!(!after.iter().any(|t| t == "Nearest"), "{after:?}");
+}
+
+#[test]
+fn space_on_a_moved_column_shows_no_wall_chip() {
+    let mut ui = Ui::new("column-chip");
+    ui.run("archbuilder.column.create", json!({"at": [2.0, 2.0]}));
+    let column = only(&ui, "archbuilder.column");
+    far_out(&mut ui);
+    plan(&mut ui);
+    ui.select(&[column]);
+    hold(&mut ui, [2.0, 2.0, 0.0], [3.0, 2.0, 0.0]);
+    space(&mut ui, false);
+    ui.frame(Vec::new(), Vec::new());
+    assert!(
+        !ui.painted.iter().any(|t| t.contains("follow")),
+        "{:?}",
+        ui.painted
+    );
+}
+
+#[test]
+fn a_change_of_the_document_is_seen_by_a_resting_drag() {
+    let mut ui = Ui::new("resting-change");
+    let walls = room(&mut ui);
+    plan(&mut ui);
+    ui.select(&walls[1..2]);
+    hold(&mut ui, [6.0, 2.0, 0.0], [3.0, 2.0, 0.0]);
+    ui.frame(Vec::new(), Vec::new());
+    assert_ne!(ui.cursor, egui::CursorIcon::NotAllowed);
+    ui.run(
+        "archbuilder.door.place",
+        json!({"wall": walls[0].to_string(), "distance": 4.5}),
+    );
+    ui.frame(Vec::new(), Vec::new());
+    ui.frame(Vec::new(), Vec::new());
+    assert_eq!(
+        ui.cursor,
+        egui::CursorIcon::NotAllowed,
+        "the door would be cut"
+    );
 }
