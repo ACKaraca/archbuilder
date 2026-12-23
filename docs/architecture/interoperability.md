@@ -28,7 +28,9 @@ properties, relationships) and **edit** (native, parametric editing after import
 | Arc Scene | Write (stream) | View | To RenderBuilder | AB-VIS-009 |
 | STEP | Read, write | Edit for family geometry (exact solids); view for elements | Through `arc-brep` | AB-IO-015 |
 | LAS, LAZ, E57 | Read | View | Point clouds | AB-LINK-006 |
+| LAS, LAZ, E57 | Write | View | Cropped and thinned point clouds | AB-IO-026 |
 | LandXML | Read | Data | Terrain surfaces | AB-SITE-001, AB-SITE-013 |
+| LandXML, GeoJSON, CSV (points) | Write | Data | Terrain, property lines, site components, survey points | AB-IO-027 |
 | CSV (points) | Read | Data | Terrain points | AB-SITE-001 |
 | GIS vector and raster (via `arc-io-geo`) | Read | View | Underlays and context | AB-SITE-011, AB-SITE-012 |
 | gbXML | Write | Data | Energy model | AB-IO-016 |

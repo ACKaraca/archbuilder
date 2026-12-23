@@ -32,8 +32,8 @@ This area specifies early-design modeling: direct solid sketch modeling, mass fo
 | AB-MASS-007 | Mirror | Reflects selected geometry or instances across a picked plane, with an option to keep the original. | T1 | 3 |
 | AB-MASS-008 | Arrays | Creates linear and radial arrays of geometry or group instances by count and spacing. | T1 | 3 |
 | AB-MASS-009 | Offset | Offsets edges and faces to create walls, slabs, and setbacks by a typed distance, in either direction. | T1 | 3 |
-| AB-MASS-010 | Sweep along path | Sweeps a profile along a path, curved or straight, to create moldings and curved bodies. | T2 | 3 |
-| AB-MASS-011 | Loft and revolve | Creates bodies by lofting between profiles and by revolving a profile about an axis. | T2 | 3 |
+| AB-MASS-010 | Sweep along path | Sweeps a profile along a path, curved or straight, to create moldings and curved bodies, optionally scaling or twisting the profile between the path ends; a self-intersecting result is refused with its location. | T2 | 3 |
+| AB-MASS-011 | Loft and revolve | Creates bodies by lofting between two or more profiles, with ruled or smooth transitions and no requirement for equal vertex counts, and by revolving a profile about an axis. | T2 | 3 |
 | AB-MASS-012 | Boolean operations | Combines solid bodies by union, subtraction, and intersection, with the result kept as one mass or as separate masses. | T1 | 3 |
 | AB-MASS-013 | Slice | Cuts a body by a plane, face, or curve to split a mass into parts. | T1 | 3 |
 | AB-MASS-014 | Edge rounding | Rounds or chamfers selected edges by a typed radius or distance. | T2 | 3 |
@@ -68,6 +68,7 @@ This area specifies early-design modeling: direct solid sketch modeling, mass fo
 | AB-MASS-033 | Divided surfaces | Divides a mass face into a grid by counts or distances and places pattern-based panels, with rectangle, triangle, rhombus, and custom patterns. | T2 | 4 |
 | AB-MASS-034 | Pattern components | Authors panel components that attach to the points of a divided surface, and repeats them along paths and surfaces. | T2 | 4 |
 | AB-MASS-035 | Graph-driven masses | Reads a node graph that outputs curves and solids and creates mass forms from it, retaining the link so that input changes update the forms. | T3 | 5 |
+| AB-MASS-078 | Mass deformations | Tapers, twists or bends a mass form by typed factors or angles about a chosen axis, with the values kept editable and removable. A result that would not be a valid solid is refused with the location of the failure. | T3 | 4 |
 
 ## Mass levels and floors
 
@@ -91,6 +92,8 @@ This area specifies early-design modeling: direct solid sketch modeling, mass fo
 | AB-MASS-046 | Program color overlay | Colors mass floors and areas by program type in views with a legend, and exports the legend as drafting content. | T1 | 3 |
 | AB-MASS-047 | Unit and count metrics | Computes unit counts and parking counts from area and unit-size rules stored on program types. | T3 | 5 |
 | AB-MASS-048 | Scenario comparison | Stores several mass options as named scenarios and compares their metrics side by side, including area, volume, program fit, and study results. | T2 | 4 |
+| AB-MASS-077 | Mass development ratios | Computes site coverage and floor area ratio from mass footprints and mass floors over the area inside the property lines (AB-SITE-007), with a counted share per program type, compares them with the development limits of AB-SPACE-017 and updates during editing. | T1 | 3 |
+| AB-MASS-079 | Early cost and carbon estimate | Applies a document rate table (cost and embodied carbon per gross area by program type and per facade and roof area) to mass quantities and totals them per mass and scenario against an optional budget. Results update with the geometry, name the table's source and edition and are labeled as early estimates. | T3 | 4 |
 
 ## Conversion to building elements
 

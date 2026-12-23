@@ -57,3 +57,15 @@ specified in [30-application-connectors.md](30-application-connectors.md). Publi
 | AB-IO-018 | Preserved foreign data | Keeps content an importer cannot model with its owning element or the document and writes it back when exporting to the same format. | T1 | 2 |
 | AB-IO-019 | Export self-validation | Validates each export against its schema rules before reporting success; an export that fails validation is reported as failed and its file is marked incomplete. | T1 | 2 |
 | AB-IO-020 | Arc exchange package | Reads and writes the Arc exchange package, the open container through which connectors in other applications deliver and receive project data, at data fidelity and, where the connector declares it, edit fidelity. Every exchange produces a loss report. Entry-level behavior is specified in [30-application-connectors.md](30-application-connectors.md). | T3 | 5 |
+
+## Exchange options
+
+| ID | Capability | Behavior | Tier | Phase |
+|---|---|---|---|---|
+| AB-IO-021 | IFC export scope and tolerance | Limits an IFC export to the whole document, the elements visible in a chosen view, or chosen categories and phases, and sets the tessellation tolerance. Hosts, types and spatial containers that exported elements need are added, and excluded elements are counted in the loss report. | T2 | 3 |
+| AB-IO-022 | IFC import selection | Includes or excludes IFC entities by class and storey before an import. Excluded content is listed in the loss report and stays available in the kept source file for a later import. | T2 | 3 |
+| AB-IO-023 | IFC import mapping rules | Maps IFC entities, predefined types, property sets and property values to categories, types and parameters through ordered rules, the first match winning, with unmatched items reported. Named mapping schemes are saved as files and chosen per import. | T2 | 3 |
+| AB-IO-024 | DWG and DXF file version | Chooses the file version of every DWG or DXF output from the versions the writer supports, and lists in the loss report the content the chosen version cannot hold. | T2 | 3 |
+| AB-IO-025 | DWG and DXF import options | Selects the layers to import, overrides the source unit and sets the insertion point, scale and rotation before an import. A preview shows the resulting size, and skipped layers are listed in the loss report. | T2 | 3 |
+| AB-IO-026 | Point cloud export | Writes a linked point cloud, cropped by a section volume and thinned to a point spacing, to LAS, LAZ or E57 in the chosen coordinate basis, keeping the color and intensity the target format can hold. | T3 | 5 |
+| AB-IO-027 | Site data export | Writes terrain surfaces to LandXML, property lines and site components to GeoJSON and survey points to CSV, in the project or survey coordinate system with that system stated in the file or its loss report. | T2 | 3 |

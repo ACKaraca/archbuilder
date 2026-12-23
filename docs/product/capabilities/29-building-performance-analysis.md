@@ -49,11 +49,11 @@ This area specifies performance analysis of building models: generation of energ
 
 | ID | Capability | Behavior | Tier | Phase |
 |---|---|---|---|---|
-| AB-PERF-015 | Schedules and internal gains | Defines occupancy, lighting, equipment, and setpoint schedules by day type and assigns them to zones and space types. | T1 | 4 |
+| AB-PERF-015 | Schedules and internal gains | Defines occupancy, lighting, equipment, hot water, cooking, and setpoint schedules by day type and assigns them to zones and space types. | T1 | 4 |
 | AB-PERF-016 | Weather data | Reads weather data from open climate files by location, and shows the data source and period in the report. | T1 | 4 |
 | AB-PERF-017 | Energy simulation | Runs an hourly energy simulation of the analysis model through an open simulation engine in a separate process, with progress and cancellation. The model is never blocked during the run. | T1 | 4 |
 | AB-PERF-018 | Idealized systems | Runs simulations with idealized heating and cooling systems to obtain loads independent of system choice. | T1 | 4 |
-| AB-PERF-019 | Energy results | Reports annual energy by end use and fuel, peak loads, energy use intensity, and monthly profiles per zone and building. | T1 | 4 |
+| AB-PERF-019 | Energy results | Reports annual energy by end use and fuel, peak loads, energy use intensity, and monthly profiles per zone and building. Monthly values split fuel and electricity by end use, and heating and cooling demand by component (envelope conduction by surface kind, infiltration, ventilation, solar, internal gains). | T1 | 4 |
 | AB-PERF-020 | Conceptual energy comparison | Runs fast conceptual energy estimates on masses and compares alternatives by form, orientation, glazing ratio, and shading. | T2 | 4 |
 | AB-PERF-021 | Parametric energy studies | Varies chosen parameters over a range and runs the resulting simulations in parallel, showing the effect on energy indicators. | T3 | 5 |
 | AB-PERF-022 | Building systems definitions | Assigns system templates such as ideal air, variable air volume, fan coil, and heat pump with efficiencies, for simulation with real systems. | T2 | 4 |
@@ -118,8 +118,32 @@ This area specifies performance analysis of building models: generation of energ
 | ID | Capability | Behavior | Tier | Phase |
 |---|---|---|---|---|
 | AB-PERF-053 | Result overlays | Displays results as colored faces, grids, or sample points in plan, section, and three-dimensional views, with legend, limits, and units. | T1 | 4 |
-| AB-PERF-054 | Result tables and charts | Presents results as sortable tables and charts that export to CSV and image files. | T1 | 4 |
+| AB-PERF-054 | Result tables and charts | Presents results as sortable tables and charts that export to CSV and image files. Charts zoom, show the value at a picked point, and limit the data to a chosen time range. | T1 | 4 |
 | AB-PERF-055 | Alternatives comparison | Stores design alternatives with their results and compares them across energy, carbon, daylight, and cost indicators in one view. | T2 | 4 |
 | AB-PERF-056 | Result provenance and staleness | Stores the model revision, engine, and settings with each result, and marks a result outdated in every view when the model has changed. | T1 | 4 |
 | AB-PERF-057 | Saved result views | Saves result display settings with a view and applies them to new runs. | T2 | 4 |
 | AB-PERF-058 | Headless analysis runs | Runs analysis models and result exports from the command line and from Hub jobs with machine-readable output. | T2 | 5 |
+
+## Settings and climate
+
+| ID | Capability | Behavior | Tier | Phase |
+|---|---|---|---|---|
+| AB-PERF-059 | Simulation settings | Sets run period, time step, convergence tolerances and weather file as a named setup, stored with every run and reused across alternatives. | T3 | 4 |
+| AB-PERF-060 | Climate charts | Shows from the weather data temperature frequency bins, average daily profiles by month, humidity, solar radiation, degree days and design conditions for a chosen period. | T3 | 4 |
+| AB-PERF-061 | Wind rose | Draws wind direction and speed frequency from the weather data for the year, a month or a chosen period, with sector count, speed classes and calm share, and places it oriented to true north on site views and sheets. | T3 | 4 |
+
+## Comfort, demand, and generation
+
+| ID | Capability | Behavior | Tier | Phase |
+|---|---|---|---|---|
+| AB-PERF-062 | Thermal comfort | Computes operative temperature and published comfort indices per zone from simulation results, counts occupied hours outside the chosen comfort range and maps them on plans. | T3 | 5 |
+| AB-PERF-063 | Intensity benchmarks | Reports energy use intensity per floor area or per volume with the basis stated, and compares it with entered benchmark and target values across model revisions and alternatives. | T3 | 4 |
+| AB-PERF-064 | Peak demand | Reports date and time of heating, cooling and electricity peaks per zone and building, the coincident peak against the sum of zone peaks, and load duration curves. | T3 | 4 |
+| AB-PERF-065 | Solar thermal and wind generation | Estimates annual yield of solar collectors from area, tilt and hot water demand, and of small wind turbines from a power curve and wind speed adjusted to hub height, with the assumptions stated. | T3 | 5 |
+
+## Cost and life cycle
+
+| ID | Capability | Behavior | Tier | Phase |
+|---|---|---|---|---|
+| AB-PERF-066 | Energy cost | Applies tariffs by fuel, including time-of-use rates, demand charges and export credit, to simulated consumption, reports annual cost by end use, and recomputes for alternative rates without a new simulation. | T3 | 5 |
+| AB-PERF-067 | Life cycle projection | Projects energy, operational carbon and energy cost over a service life with price escalation, grid factor changes, efficiency loss and replacement intervals, and shows yearly and cumulative values per alternative. | T3 | 5 |

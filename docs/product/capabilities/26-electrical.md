@@ -98,7 +98,7 @@ This area specifies electrical design: equipment and devices, circuits, panels a
 |---|---|---|---|---|
 | AB-ELEC-041 | Cable tray runs | Draws cable tray with width, height, elevation, and justification and generates fittings at bends, tees, crosses, and reducers from routing preferences. | T1 | 4 |
 | AB-ELEC-042 | Conduit runs | Draws conduit with diameter and elevation and generates fittings at bends, couplings, and junctions, including parallel conduit groups with a spacing. | T1 | 4 |
-| AB-ELEC-043 | Containment types and routing preferences | Defines tray and conduit types with materials, sizes, and preferred fittings, and regenerates fittings when a rule changes. | T1 | 4 |
+| AB-ELEC-043 | Containment types and routing preferences | Defines tray and conduit types with materials, sizes, and preferred fittings, and regenerates fittings when a rule changes. A minimum bend radius per size applies, and tighter bends are reported. | T1 | 4 |
 | AB-ELEC-044 | Containment placeholders | Draws placeholder runs for deferred detailing and converts them to real containment with fittings. | T2 | 4 |
 | AB-ELEC-045 | Containment fill | Computes the fill of a tray or conduit from the cables it carries and reports runs above the limit. | T2 | 4 |
 | AB-ELEC-046 | Circuit assignment to containment | Assigns circuits to tray and conduit runs and derives circuit path length from the route. | T2 | 4 |
@@ -143,3 +143,10 @@ This area specifies electrical design: equipment and devices, circuits, panels a
 | ID | Capability | Behavior | Tier | Phase |
 |---|---|---|---|---|
 | AB-ELEC-067 | Electrical IFC mapping | Maps equipment, devices, fixtures, containment, circuits, and systems to IFC electrical entities and ports with property sets, and reports unmapped data. | T1 | 4 |
+
+## Building controls
+
+| ID | Capability | Behavior | Tier | Phase |
+|---|---|---|---|---|
+| AB-ELEC-068 | Control devices | Places sensors (temperature, humidity, pressure, flow, level, air quality, occupancy), controllers and actuators. An actuator attaches to a valve, damper or equipment and follows it, and devices map to the IFC sensor, controller and actuator entities. | T3 | 5 |
+| AB-ELEC-069 | Control points and loops | Records typed analog and binary points and loops that link sensors, a controller and actuators with setpoints, alarm limits and a written sequence, and exports the point list as CSV. The application documents control logic and does not run it. | T3 | 5 |

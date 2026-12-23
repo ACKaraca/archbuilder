@@ -25,6 +25,7 @@ DWG, DXF, images, printers and Arc Hub. Sheets use the same sheet and plot pipel
 | AB-SHEET-005 | Detail numbering | Numbers viewports automatically per sheet, keeps numbers unique, and updates every marker that references the viewport when it moves. | T1 | 2 |
 | AB-SHEET-006 | Schedules on sheets | Places schedules on sheets, splits long schedules into columns or across sheets, and repeats headers on each part. | T1 | 2 |
 | AB-SHEET-007 | Bulk sheet creation | Creates many sheets from a table of numbers and names, including placeholder sheets that appear in sheet lists but are not published. | T2 | 2 |
+| AB-SHEET-019 | Sheet annotations | Places text, dimensions, detail lines and components, images, symbols and revision clouds directly on a sheet in paper units. They belong to the sheet, publish with it and never appear in or change views or the model. | T1 | 2 |
 
 ## Revisions and sets
 
@@ -46,3 +47,4 @@ DWG, DXF, images, printers and Arc Hub. Sheets use the same sheet and plot pipel
 | AB-SHEET-017 | Mixed publish jobs | Publishes, in one job from one recorded revision, any combination of sheet sets, views, model exports (IFC, mesh, 3D DWG), schedules as spreadsheets and a document archive (AB-COLLAB-018), with a status per item (succeeded, partial, failed, cancelled). Cancelling never leaves a file under its final name, and retrying rebuilds failed items from the same revision rather than the current one. | T2 | 3 |
 | AB-SHEET-018 | SVG export | Exports views and sheets as vector SVG at true scale with line weights, patterns and searchable text, from the same drafting output as PDF publishing. | T2 | 3 |
 | AB-SHEET-016 | Publishing to Arc Hub | Publishes sheets and views as versions to an Arc Hub project for web viewing and markup; returned markups are imported as issues linked to the sheet. | T2 | 3 |
+| AB-SHEET-020 | PDF protection | Sets an open password and printing and copying permission flags on published PDF files through the publish profile. The password is asked for at publishing and never stored in the document. | T3 | 3 |

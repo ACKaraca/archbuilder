@@ -51,12 +51,12 @@ This area specifies the physical structural model: columns, framing, beam system
 
 | ID | Capability | Behavior | Tier | Phase |
 |---|---|---|---|---|
-| AB-STRUCT-019 | Beam placement | Places beams by two points, as chains, along grid lines, or between picked columns and walls. The member snaps to supports and records them as references. | T1 | 4 |
+| AB-STRUCT-019 | Beam placement | Places beams by two points, as chains, along grid lines, on picked model lines and element edges (one member per segment, arcs giving curved members), or between picked columns and walls. The member snaps to supports and records them as references. | T1 | 4 |
 | AB-STRUCT-020 | Framing justification and offsets | Sets vertical and horizontal justification, start and end offsets, rotation, and cut length. The analytical member keeps the work-line position while the solid follows the justification. | T1 | 4 |
 | AB-STRUCT-021 | Framing end extensions | Extends or shortens a member end by a distance or to a picked face, independently of the analytical line. Quantities use the cut length. | T2 | 4 |
 | AB-STRUCT-022 | Beam systems | Fills a boundary region with parallel beams by spacing rule: fixed distance, fixed count, maximum spacing, or clear spacing. The generated members are real framing members with their own tags and schedules. | T1 | 4 |
 | AB-STRUCT-023 | Beam system regeneration | Regenerates the members of a beam system when the boundary, direction, or supports change. A member edited by hand is excluded from regeneration and flagged. | T1 | 4 |
-| AB-STRUCT-024 | Braces | Places diagonal members between nodes on columns and beams, and generates single, X, chevron, and K patterns across a bay. Braces keep their end references when the frame moves. | T1 | 4 |
+| AB-STRUCT-024 | Braces | Places diagonal members between nodes on columns and beams, and generates single, X, chevron, and K patterns across one bay or several selected bays. Braces keep their end references when the frame moves. | T1 | 4 |
 | AB-STRUCT-025 | Parametric trusses | Generates a truss between two supports from a type (parallel chord, pitched, Pratt, Warren, Howe, or custom family) with depth, panel count, and chord and web sections. Members are exposed as framing members for tagging and scheduling. | T2 | 4 |
 | AB-STRUCT-026 | Truss editing | Edits individual truss members, swaps sections per chord or web group, and keeps the truss type's topology when span or depth changes. Members changed by hand are marked and retained on regeneration. | T2 | 4 |
 | AB-STRUCT-027 | Curved and tapered members | Creates framing members that are curved along an arc or spline, polyline-bent, or tapered between two sections. Section properties and analytical sections are computed from the varying profile. | T2 | 4 |
@@ -84,10 +84,10 @@ This area specifies the physical structural model: columns, framing, beam system
 
 | ID | Capability | Behavior | Tier | Phase |
 |---|---|---|---|---|
-| AB-STRUCT-042 | Isolated footings | Places a footing under a column with plan size, depth, and bearing elevation, and keeps it centered on the column when the column moves. The footing carries a base level and cuts terrain it penetrates. | T1 | 4 |
+| AB-STRUCT-042 | Isolated footings | Places a footing under a column, or under every selected column in one command, with plan size, depth, and bearing elevation, and keeps it centered on the column when the column moves. The footing carries a base level and cuts terrain it penetrates. | T1 | 4 |
 | AB-STRUCT-043 | Strip footings | Creates continuous footings under walls with width and depth that follow the wall and update when the wall is edited. | T1 | 4 |
 | AB-STRUCT-044 | Raft foundations | Creates a foundation slab from a boundary with thickness, steps, and thickened zones. Analytical panels and reinforcement hosts update with the boundary. | T1 | 4 |
-| AB-STRUCT-045 | Piles and pile caps | Places piles singly or in groups by pattern, with length, diameter, and cutoff elevation, and generates a pile cap sized to the group. | T2 | 4 |
+| AB-STRUCT-045 | Piles and pile caps | Places piles singly or in groups by pattern, with length, diameter, and cutoff elevation, and generates a pile cap sized to the group. Piles closer than a set minimum spacing are reported. | T2 | 4 |
 | AB-STRUCT-046 | Grade and tie beams | Places beams at foundation level that are classified as foundation elements, tie columns and footings, and appear in foundation schedules. | T1 | 4 |
 | AB-STRUCT-047 | Retaining walls | Creates retaining walls with a stem, base slab, and optional key as a single parametric element, retaining height, and fill side. Terrain is cut on the excavation side. | T2 | 4 |
 | AB-STRUCT-048 | Excavation relationship | Cuts the site terrain where foundations penetrate it and reports excavation volume per foundation element. The cut updates as footings change. | T2 | 4 |
@@ -125,6 +125,14 @@ This area specifies the physical structural model: columns, framing, beam system
 | ID | Capability | Behavior | Tier | Phase |
 |---|---|---|---|---|
 | AB-STRUCT-062 | Structural model checks | Runs rule-based checks for members without sections, unsupported member ends, columns without foundations, duplicate or overlapping members, and floating elements. Checks run headless and report to the command line and the issue list. | T2 | 4 |
-| AB-STRUCT-063 | Load path trace | Traces from a selected element downward through the supports it references to the foundation and highlights the chain. A broken chain is reported with the first unsupported element. | T3 | 5 |
+| AB-STRUCT-063 | Load path trace | Traces from a selected element downward through the supports it references to the foundation and highlights the chain. A broken chain is reported with the first unsupported element, and offset (eccentric) transfers are flagged. With an analysis result set chosen, the chain shows the force each element passes on and the utilization where the results provide it. | T3 | 5 |
 | AB-STRUCT-064 | Structural change comparison | Compares two revisions of the structural model and lists added, removed, and changed members by section, material, length, and position. The report is text-diffable and exportable. | T3 | 5 |
 | AB-STRUCT-065 | Structural parameter set manager | Edits shared structural parameters across selected families and instances in one transaction with a preview of the affected elements. | T3 | 5 |
+
+## Precast hardware and isolation
+
+| ID | Capability | Behavior | Tier | Phase |
+|---|---|---|---|---|
+| AB-STRUCT-066 | Precast connections and inserts | Places connection hardware (lifting anchors, sleeves, cast-in plates, dowels, shear keys) from loadable families on faces and edges of precast pieces, cuts the pockets it needs, and repeats it on identical pieces. Pieces with different hardware get different marks, and hardware is scheduled per piece and exported to IFC. | T3 | 5 |
+| AB-STRUCT-067 | Seismic isolation bearings | Places bearings between a foundation or pedestal and the column or wall above, with a type (elastomeric, lead-rubber, flat or curved sliding), size, height, vertical capacity, displacement capacity and effective stiffness and damping. Supported elements follow the bearing height, and elements inside the displacement envelope are reported. | T3 | 5 |
+| AB-STRUCT-068 | Lintels over openings | Places a lintel or header of a chosen family over a door, window or wall opening with set bearing lengths. It follows the width and position of the opening, is cut into the wall, numbered and scheduled, and openings wider than a set value without one are listed. No sizing is performed. | T2 | 4 |
