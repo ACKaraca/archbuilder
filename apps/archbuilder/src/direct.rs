@@ -444,6 +444,8 @@ struct Out {
     origin: Vec<ProductOverlay>,
     /// The reason the command of the release refuses, shown instead of running it.
     refused: Option<String>,
+    /// Why the plan of a wall gesture cannot be made: the command refuses it for the same reason.
+    unplanned: Option<std::sync::Arc<arc_base::Error>>,
     /// The other wall a dragged door or window goes to, and its center's distance on it.
     rehost: Option<(ObjectId, f64)>,
     /// What the gesture does to the walls around the held ones, for the chip at the pointer.
@@ -1307,6 +1309,7 @@ fn drag_wall_end(drag: &Drag, i: &Input<'_>, at: V2, held: &[ObjectId], end: usi
     if let Ok(plan) = &plan {
         out.ghost.extend(corner_marks(plan, drag.z, &i.frame));
     }
+    out.unplanned = plan.err().map(|e| std::sync::Arc::new(e.into()));
     if let Some(arc) = moved.arc() {
         out.arc = Some([arc.radius, arc.sweep.abs(), moved.length()]);
         out.label = Some((p3(to, drag.z), String::new()));
@@ -2241,12 +2244,18 @@ impl Direct {
                         // A copy, or a move that cannot be: the held walls where they would be.
                         _ => ghost(snapshot, objects, &xf, drag.z, None),
                     };
-                    if let Some(Ok(plan)) = &plan {
+                    let reason = plan.as_ref().and_then(|p| p.as_ref().err());
+                    if reason.is_some() {
+                        out.unplanned = plan
+                            .and_then(Result::err)
+                            .map(|e| std::sync::Arc::new(e.into()));
+                    } else if let Some(Ok(plan)) = &plan {
                         // Walls locked against the way they are pulled: nothing to run.
                         out.valid &= !(plan.changes.is_empty() && walls.len() == objects.len());
                         out.origin = originals(snapshot, &followers(plan), drag.z);
                         out.ghost.extend(corner_marks(plan, drag.z, &i.frame));
-                        out.chip = chip(plan, false, drag.toggled, p3(at, drag.z), &i.frame);
+                        out.chip = chip(plan, false, drag.toggled, p3(at, drag.z), &i.frame)
+                            .filter(|_| !walls.is_empty());
                     }
                     out.ghost.push(ProductOverlay::Line {
                         from: p3(base, drag.z),
@@ -2715,6 +2724,38 @@ impl Direct {
         walls
     }
 
+    /// Why a release of the live drag would do nothing.
+    #[must_use]
+    pub fn refused(&self) -> Option<String> {
+        self.drag.as_ref().filter(|d| d.live)?.out.refused.clone()
+    }
+
+    /// What keeps the plan of the live gesture from being made, when something does.
+    #[must_use]
+    pub fn plan_error(&self) -> Option<std::sync::Arc<arc_base::Error>> {
+        self.drag.as_ref().filter(|d| d.live)?.out.unplanned.clone()
+    }
+
+    /// Whether something the live drag holds is no longer in `snapshot`.
+    #[must_use]
+    pub fn held_gone(&self, snapshot: &Snapshot) -> bool {
+        let held: &[ObjectId] = match self.drag.as_ref().map(|d| &d.what) {
+            Some(What::Move { objects } | What::Rotate { objects, .. }) => objects,
+            Some(
+                What::End { wall, .. }
+                | What::Bulge { wall }
+                | What::Top { wall }
+                | What::RoofVertex { roof: wall, .. }
+                | What::RoofEdge { roof: wall, .. }
+                | What::RampEnd { ramp: wall, .. }
+                | What::RampWidth { ramp: wall }
+                | What::RailingPoint { railing: wall, .. },
+            ) => std::slice::from_ref(wall),
+            _ => &[],
+        };
+        held.iter().any(|id| spatial::get(snapshot, *id).is_none())
+    }
+
     /// The chip of the live wall gesture.
     #[must_use]
     pub fn chip(&self) -> Option<Chip> {
@@ -2788,7 +2829,10 @@ impl Direct {
                     at: p3(at, d.z),
                 });
             }
-            if let Some((at, text)) = &d.out.label {
+            // A curved wall says its values by the pointer and leaves this label empty.
+            if let Some((at, text)) = &d.out.label
+                && (d.out.refused.is_some() || !text.is_empty())
+            {
                 let label = |text: &String| ProductOverlay::Label {
                     at: *at,
                     text: text.clone(),

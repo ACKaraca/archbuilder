@@ -333,7 +333,7 @@ fn in_plan_escape_during_a_box_ends_the_box_and_keeps_the_selection() {
 }
 
 #[test]
-fn a_drag_is_judged_when_the_pointer_rests() {
+fn a_refused_move_is_shown_without_resting() {
     let mut ui = Ui::new("rest");
     let walls = room(&mut ui);
     ui.run(
@@ -345,13 +345,6 @@ fn a_drag_is_judged_when_the_pointer_rests() {
     let (from, to) = (ui.screen([6.0, 2.0, 0.0]), ui.screen([3.0, 2.0, 0.0]));
     ui.drag(from, to);
     // The last move is taken on the frame after it.
-    ui.frame(Vec::new(), Vec::new());
-    assert_ne!(
-        ui.cursor,
-        egui::CursorIcon::NotAllowed,
-        "not asked while moving"
-    );
-    std::thread::sleep(std::time::Duration::from_millis(200));
     ui.frame(Vec::new(), Vec::new());
     assert_eq!(
         ui.cursor,
@@ -1002,4 +995,160 @@ fn a34_a_split_cuts_at_a_whole_step_and_selects_both_pieces() {
     let selected = ui.selection();
     assert_eq!(selected.len(), 2);
     assert!(pieces.iter().all(|(id, _)| selected.contains(id)));
+}
+
+/// Presses on `from` and moves to `to`, the button still held; both points of the model.
+fn hold(ui: &mut Ui, from: [f64; 3], to: [f64; 3]) -> egui::Pos2 {
+    let (from, to) = (ui.screen(from), ui.screen(to));
+    ui.point(from);
+    ui.button(from, PointerButton::Primary, true);
+    ui.point(from.lerp(to, 0.5));
+    ui.point(to);
+    to
+}
+
+fn space(ui: &mut Ui, repeat: bool) {
+    let key = egui::Event::Key {
+        key: egui::Key::Space,
+        physical_key: None,
+        pressed: true,
+        repeat,
+        modifiers: egui::Modifiers::NONE,
+    };
+    ui.frame(vec![key, egui::Event::Text(" ".into())], Vec::new());
+}
+
+#[test]
+fn a_change_of_view_with_the_button_held_ends_the_drag() {
+    let mut ui = Ui::new("view-change");
+    let w = wall(&mut ui, [0.0, 0.0], [6.0, 0.0]);
+    far_out(&mut ui);
+    plan(&mut ui);
+    ui.select(&[w]);
+    let before = ui.snapshot().revision();
+    let to = hold(&mut ui, [3.0, 0.0, 0.0], [3.0, -0.5, 0.0]);
+    ui.invoke(ui::OPEN_VIEW, json!({"view": "3d"}));
+    ui.frame(Vec::new(), Vec::new());
+    ui.drop_at(to);
+    assert_eq!(ui.snapshot().revision(), before);
+}
+
+#[test]
+fn a31_a_release_at_once_after_a_refused_move_changes_nothing_and_says_why() {
+    let mut ui = Ui::new("a31-quick");
+    let w = wall(&mut ui, [0.0, 0.0], [5.0, 0.0]);
+    far_out(&mut ui);
+    ui.run(
+        "archbuilder.door.place",
+        json!({"wall": w.to_string(), "distance": 4.45}),
+    );
+    plan(&mut ui);
+    ui.select(&[w]);
+    let before = ui.snapshot().revision();
+    drag(&mut ui, [5.0, 0.0, 0.0], [4.5, 0.0, 0.0]);
+    assert_eq!(ui.snapshot().revision(), before);
+    let text = steady(&mut ui);
+    assert!(text.contains("Door"), "{text}");
+}
+
+#[test]
+fn a_held_space_acts_once_and_starts_nothing_after_the_release() {
+    let mut ui = Ui::new("space-held");
+    let walls = room(&mut ui);
+    far_out(&mut ui);
+    plan(&mut ui);
+    ui.select(&walls[0..1]);
+    let kept = values(&ui, walls[1]);
+    let to = hold(&mut ui, [3.0, 0.0, 0.0], [3.0, -0.5, 0.0]);
+    space(&mut ui, false);
+    space(&mut ui, true);
+    ui.drop_at(to);
+    // Once: the neighbors are left where they are.
+    assert_eq!(values(&ui, walls[1]), kept);
+    let after = ui.snapshot().revision();
+    let prompt = ui.prompt();
+    space(&mut ui, true);
+    assert_eq!(ui.snapshot().revision(), after);
+    assert_eq!(ui.prompt(), prompt);
+}
+
+#[test]
+fn a_drag_ends_when_what_it_holds_is_deleted() {
+    let mut ui = Ui::new("held-gone");
+    let w = wall(&mut ui, [0.0, 0.0], [6.0, 0.0]);
+    far_out(&mut ui);
+    plan(&mut ui);
+    ui.select(&[w]);
+    let to = hold(&mut ui, [3.0, 0.0, 0.0], [3.0, -0.5, 0.0]);
+    ui.run("archbuilder.wall.delete", json!({"walls": [w.to_string()]}));
+    ui.frame(Vec::new(), Vec::new());
+    ui.frame(Vec::new(), Vec::new());
+    let after = ui.snapshot().revision();
+    let text = steady(&mut ui);
+    assert!(text.contains("no longer there"), "{text}");
+    ui.drop_at(to);
+    assert_eq!(ui.snapshot().revision(), after);
+}
+
+#[test]
+fn f4_names_the_next_snap_of_a_resting_drag() {
+    let mut ui = Ui::new("f4-drag");
+    wall(&mut ui, [0.0, 0.0], [6.0, 0.0]);
+    let other = wall(&mut ui, [2.0, 3.0], [2.0, 1.0]);
+    far_out(&mut ui);
+    plan(&mut ui);
+    ui.select(&[other]);
+    hold(&mut ui, [2.0, 1.0, 0.0], [2.0, 0.11, 0.0]);
+    let named = |ui: &mut Ui| {
+        ui.frame(Vec::new(), Vec::new());
+        let names = ["Nearest", "Meets", "End point", "face"];
+        let said = ui.painted.iter();
+        said.filter(|t| names.iter().any(|n| t.starts_with(n)))
+            .cloned()
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(named(&mut ui).first().map(String::as_str), Some("Nearest"));
+    ui.key(egui::Key::F4);
+    let after = named(&mut ui);
+    assert!(!after.iter().any(|t| t == "Nearest"), "{after:?}");
+}
+
+#[test]
+fn space_on_a_moved_column_shows_no_wall_chip() {
+    let mut ui = Ui::new("column-chip");
+    ui.run("archbuilder.column.create", json!({"at": [2.0, 2.0]}));
+    let column = only(&ui, "archbuilder.column");
+    far_out(&mut ui);
+    plan(&mut ui);
+    ui.select(&[column]);
+    hold(&mut ui, [2.0, 2.0, 0.0], [3.0, 2.0, 0.0]);
+    space(&mut ui, false);
+    ui.frame(Vec::new(), Vec::new());
+    assert!(
+        !ui.painted.iter().any(|t| t.contains("follow")),
+        "{:?}",
+        ui.painted
+    );
+}
+
+#[test]
+fn a_change_of_the_document_is_seen_by_a_resting_drag() {
+    let mut ui = Ui::new("resting-change");
+    let walls = room(&mut ui);
+    plan(&mut ui);
+    ui.select(&walls[1..2]);
+    hold(&mut ui, [6.0, 2.0, 0.0], [3.0, 2.0, 0.0]);
+    ui.frame(Vec::new(), Vec::new());
+    assert_ne!(ui.cursor, egui::CursorIcon::NotAllowed);
+    ui.run(
+        "archbuilder.door.place",
+        json!({"wall": walls[0].to_string(), "distance": 4.5}),
+    );
+    ui.frame(Vec::new(), Vec::new());
+    ui.frame(Vec::new(), Vec::new());
+    assert_eq!(
+        ui.cursor,
+        egui::CursorIcon::NotAllowed,
+        "the door would be cut"
+    );
 }

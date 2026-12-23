@@ -1859,3 +1859,4 @@ ab-tool-color-rooms-hint = Colour the rooms by name, then department, then off
 ab-prompt-annotation-angle-first = Angle: click the first wall.
 ab-prompt-annotation-angle-second = Angle: click the second wall.
 ab-prompt-annotation-arc-wall = Click a curved wall.
+ab-drag-gone = The drag ended: what it held is no longer there.
