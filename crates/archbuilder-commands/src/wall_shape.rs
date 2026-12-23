@@ -168,7 +168,7 @@ fn set_arc(ctx: &mut Context<'_>, p: SetArc) -> Result<Shaped> {
         let fixed = crate::meet::fixed_end(&snapshot, *id, &hint)
             .ok_or_else(|| Error::new(codes::KIND_MISMATCH))?;
         let gesture = crate::meet::Gesture::Length { fixed, length };
-        crate::modify::run_gesture(ctx, *id, gesture, false)?;
+        crate::modify::run_gesture(ctx, &[*id], gesture, false)?;
         return Ok(Shaped { walls: 1 });
     }
     let radius = match &p.radius {
