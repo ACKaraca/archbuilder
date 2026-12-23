@@ -1434,19 +1434,38 @@ random gestures. The rules per neighbor are the table of section 3.1 of
   walls created or demolished in other phases are never neighbors.
 - An end drag (`archbuilder.wall.move_end`) changes the held wall; with `take_corner` the walls
   that met the end shift parallel to themselves to the new corner and their far corners, their
-  riders and the wall their far end rests on are kept by length, one level deep. The end of a
+  riders and the wall their far end rests on are kept by length, one level deep. `with` names the
+  other held walls, whose ends at the same corner go to the same point (the corner handle of two
+  selected walls). The end of a
   curved wall slides along its circle: center, radius and the other end stay, and the sweep stays
   between 1 degree and the sweep of the largest stored bulge (a little over 337 degrees).
 - A whole move (`archbuilder.modify.move`, `rotate`, `mirror`) lets the neighbors follow by length
-  and the held end slide along a wall it rests on. A translation of one straight wall that has a
+  and the held end slide along a wall it rests on, as far as that wall reaches. Where several
+  walls meet the held end, the end goes to the corner farthest out along the held wall and the
+  others stand on its body, whatever order the walls were made in. A wall that the corners it
+  keeps would turn end for end makes the result impossible. A translation of one straight wall that has a
   neighbor is locked to the normal of the wall, and the result reports the displacement really
   made (`locked`); a wall embedded along another slides freely. Several held elements move freely.
 - A typed length (`archbuilder.wall.set_length`) is an end drag along the line, or along the
   circle of a curved wall. The end that stays is given, else it is the joined end when only one is
   joined, else the end farther from the click that selected the wall, else the start
   (`meet::fixed_end`).
-- `archbuilder.wall.set_arc` also takes a `radius` (both ends stay), or an `angle` or arc `length`
-  (the center, the radius and one end stay).
+- `archbuilder.wall.set_arc` also takes a `radius` (both ends stay; the walls standing on the arc
+  follow along their own lines or their corner opens and is named; a door keeps its place, the
+  nearest point of the new arc; a radius so large that the wall would be stored straight is
+  refused), or an `angle` or arc `length` (the center, the radius and one end stay).
+- A wall that does not move is not rewritten: a foot that would move less than a nanometer
+  stays to the last digit. A pinned door or window whose wall's start moves has its distance
+  rewritten and stands where it stood, which the pin allows.
+- A corner counts as opened when an end that met a wall meets none any more, and as closed when
+  an end that met none meets one.
+- A plan costs what the walls near the change cost, not what the storey costs. The rules of doors
+  and windows look only at those of the changed walls and of the walls whose box in plan comes
+  within the widest opening and a meter of one; a wall asked for its joined footprint in a new
+  snapshot is joined with the walls at its ends and at their far ends only, which gives the
+  footprint of the pass over the storey (a test compares the two for every wall), and after 48
+  such walls the storey is joined in one pass. On a storey of 1984 walls and 284 doors a plan
+  takes 3 to 8 ms in a release build (`the_cost_of_a_plan_on_a_storey_of_2000_walls_and_280_doors`).
 - `meet::split_plan` tells, before a split is made, the two lengths or that the cut lies in a
   door, window or opening or too close to an end. Doors and windows follow their host wall; one
 that would now open into another wall is allowed with a warning. `inspect --check` and the
