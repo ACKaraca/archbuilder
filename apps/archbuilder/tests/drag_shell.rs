@@ -331,3 +331,174 @@ fn in_plan_escape_during_a_box_ends_the_box_and_keeps_the_selection() {
     ui.key(egui::Key::Escape);
     assert!(ui.selection().is_empty());
 }
+
+/// The values of an object, to see whether it moved.
+fn values(ui: &Ui, id: ObjectId) -> String {
+    format!("{:?}", spatial::get(&ui.snapshot(), id).unwrap().values)
+}
+
+#[test]
+#[allow(clippy::too_many_lines, reason = "one row per kind")]
+fn every_selected_kind_the_move_command_accepts_is_dragged_in_the_plan() {
+    let square = json!([[0.0, 0.0], [4.0, 0.0], [4.0, 3.0], [0.0, 3.0]]);
+    let line = json!([[0.0, 0.0], [4.0, 0.0]]);
+    let ends = |extra: Value| {
+        let mut params = json!({"start": [0.0, 0.0], "end": [4.0, 0.0]});
+        params
+            .as_object_mut()
+            .unwrap()
+            .extend(extra.as_object().unwrap().clone());
+        params
+    };
+    // The command, its parameters, the kind made and where it is taken hold of.
+    let table = [
+        (
+            "wall.create",
+            ends(json!({"height": 3.0})),
+            "wall",
+            [2.0, 0.0],
+        ),
+        ("grid.create", ends(json!({})), "grid", [2.0, 0.0]),
+        (
+            "reference_plane.create",
+            ends(json!({})),
+            "reference_plane",
+            [2.0, 0.0],
+        ),
+        (
+            "separation.create",
+            json!({"points": line, "closed": false}),
+            "separation",
+            [2.0, 0.0],
+        ),
+        (
+            "floor.create",
+            json!({"points": square}),
+            "floor",
+            [2.0, 1.5],
+        ),
+        ("roof.create", json!({"points": square}), "roof", [2.0, 0.0]),
+        (
+            "column.create",
+            json!({"at": [2.0, 1.0]}),
+            "column",
+            [2.0, 1.0],
+        ),
+        ("beam.create", ends(json!({})), "beam", [2.0, 0.0]),
+        (
+            "shaft.create",
+            json!({"points": square}),
+            "shaft",
+            [2.0, 0.0],
+        ),
+        (
+            "pad.create",
+            json!({"points": square, "elevation": 0.0}),
+            "pad",
+            [2.0, 0.0],
+        ),
+        (
+            "property_line.create",
+            json!({"points": square}),
+            "property_line",
+            [2.0, 0.0],
+        ),
+        ("mass.create", json!({"points": square}), "mass", [2.0, 0.0]),
+        ("stair.create", ends(json!({})), "stair", [1.0, 0.0]),
+        (
+            "ramp.create",
+            json!({"start": [0.0, 0.0], "to": [4.0, 0.0]}),
+            "ramp",
+            [2.0, 0.0],
+        ),
+        (
+            "railing.create",
+            json!({"points": line}),
+            "railing",
+            [2.0, 0.0],
+        ),
+    ];
+    let mut failed = Vec::new();
+    for (command, mut params, kind, grab) in table {
+        if command == "stair.create" {
+            params = json!({"start": [0.0, 0.0], "to": [4.0, 0.0]});
+        }
+        let mut ui = Ui::new(&format!("kind-{kind}"));
+        ui.run(&format!("archbuilder.{command}"), params);
+        plan(&mut ui);
+        let element = only(&ui, &format!("archbuilder.{kind}"));
+        ui.select(&[element]);
+        let before = values(&ui, element);
+        drag(
+            &mut ui,
+            [grab[0], grab[1], 0.0],
+            [grab[0], grab[1] + 1.0, 0.0],
+        );
+        if ui.selection() != [element] || values(&ui, element) == before {
+            failed.push(format!("{kind}: not moved"));
+            continue;
+        }
+        ui.menu(arc_app::commands::EDIT_UNDO);
+        if values(&ui, element) != before {
+            failed.push(format!("{kind}: not one undo step"));
+        }
+    }
+    assert!(failed.is_empty(), "{failed:?}");
+}
+
+#[test]
+fn a_slab_edge_in_the_selection_does_not_block_the_move_of_the_rest() {
+    let mut ui = Ui::new("slab-edge");
+    let walls = room(&mut ui);
+    ui.run("archbuilder.floor.create", json!({"picks": [[3.0, 2.0]]}));
+    let floor = only(&ui, FLOOR);
+    ui.run(
+        "archbuilder.floor_edge.create",
+        json!({"floor": floor.to_string(), "edges": [0]}),
+    );
+    plan(&mut ui);
+    let edge = only(&ui, "archbuilder.floor_edge");
+    let mut all = walls.to_vec();
+    all.extend([floor, edge]);
+    ui.select(&all);
+    let before = middle(&ui, walls[0]);
+    drag(&mut ui, [3.0, 0.0, 0.0], [3.0, 1.0, 0.0]);
+    assert_eq!(ui.selection(), all);
+    assert!(moved(before, middle(&ui, walls[0])));
+}
+
+#[test]
+fn arrow_keys_leave_a_room_alone_without_its_walls() {
+    let mut ui = Ui::new("room-nudge");
+    room(&mut ui);
+    ui.run("archbuilder.room.place", json!({"points": [[3.0, 2.0]]}));
+    plan(&mut ui);
+    let placed = only(&ui, "archbuilder.room");
+    ui.select(&[placed]);
+    let before = values(&ui, placed);
+    ui.key(egui::Key::ArrowRight);
+    assert_eq!(values(&ui, placed), before);
+}
+
+#[test]
+fn in_a_section_a_selected_grid_line_is_dragged() {
+    let mut ui = Ui::new("section-grid");
+    room(&mut ui);
+    ui.run(
+        "archbuilder.grid.create",
+        json!({"start": [0.0, 2.0], "end": [6.0, 2.0]}),
+    );
+    let view = ui.run(
+        "archbuilder.view.create_section",
+        json!({"start": [3.0, -2.0], "end": [3.0, 6.0]}),
+    );
+    let view = view["view"].as_str().unwrap().to_owned();
+    ui.invoke(ui::OPEN_VIEW, json!({"view": view}));
+    ui.frame(Vec::new(), Vec::new());
+    let grid = only(&ui, "archbuilder.grid");
+    ui.select(&[grid]);
+    let before = values(&ui, grid);
+    drag(&mut ui, [3.0, 2.0, 1.5], [3.0, 3.0, 1.5]);
+    assert_eq!(ui.selection(), [grid]);
+    assert_ne!(values(&ui, grid), before);
+}

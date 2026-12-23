@@ -245,6 +245,43 @@ pub(crate) fn invalid() -> Error {
     Error::new(arc_command::error::codes::PARAMS_INVALID)
 }
 
+/// Whether the move, copy, rotate and mirror commands take an element of `kind`: naming any other
+/// refuses the whole command.
+#[must_use]
+pub fn takes(kind: &str) -> bool {
+    matches!(
+        kind,
+        WALL | FLOOR
+            | DOOR
+            | WINDOW
+            | types::ROOM
+            | types::STAIR
+            | types::RAMP
+            | types::RAILING
+            | types::ROOF
+            | types::CEILING
+            | types::SHAFT
+            | types::VERTICAL_OPENING
+            | types::GRID
+            | types::REFERENCE_PLANE
+            | types::ROOF_EXTRUSION
+            | types::SEPARATION
+            | types::AREA
+            | types::MASS
+            | types::TERRAIN
+            | types::PAD
+            | types::PROPERTY_LINE
+            | types::LINK
+            | types::ELEVATOR
+            | types::RUN
+            | types::DORMER
+            | types::COMPONENT
+            | types::FOREIGN_ELEMENT
+            | types::WALL_OPENING
+            | types::FAMILY_INSERT
+    ) || archbuilder_model::structural::KINDS.contains(&kind)
+}
+
 /// The objects a command works on: `given`, else the selection; each once, sorted into kinds.
 pub(crate) fn gather(ctx: &Context<'_>, given: Option<Vec<IdParam>>) -> Result<Set> {
     let explicit = given.is_some();
