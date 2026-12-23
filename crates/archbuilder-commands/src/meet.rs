@@ -404,6 +404,9 @@ struct Item {
     kept: Option<Kept>,
     /// How far the start moved along the baseline, when it is not read from `old` and `new`.
     shift: Option<f64>,
+    /// Left out as a follower: following would turn it end for end or leave it without a
+    /// length, so it stays and no leading wall goes to a corner with it.
+    out: bool,
 }
 
 impl Item {
@@ -414,7 +417,7 @@ impl Item {
 
     /// Whether the wall may follow a held wall.
     fn free(&self) -> bool {
-        !self.led && self.kept.is_none()
+        !self.led && self.kept.is_none() && !self.out
     }
 }
 
@@ -457,7 +460,21 @@ impl Item {
                 None
             },
             shift: None,
+            out: false,
         })
+    }
+
+    /// Whether the wall follows and comes out turned end for end or without a length.
+    fn spoiled(&self) -> bool {
+        !self.held
+            && !self.led
+            && !self.new.is_arc()
+            && self.old != self.new
+            && (too_short(&self.new)
+                || dot(
+                    sub(self.new.end, self.new.start),
+                    sub(self.old.end, self.old.start),
+                ) <= 0.0)
     }
 }
 
@@ -1004,17 +1021,7 @@ impl Scene {
         // as it was and its corners open. This is asked when both its ends have followed, so
         // the answer does not depend on which followed first.
         for j in 0..self.items.len() {
-            let item = &self.items[j];
-            let turned = !item.held
-                && !item.led
-                && !item.new.is_arc()
-                && item.old != item.new
-                && (too_short(&item.new)
-                    || dot(
-                        sub(item.new.end, item.new.start),
-                        sub(item.old.end, item.old.start),
-                    ) <= 0.0);
-            if turned {
+            if self.items[j].spoiled() {
                 self.items[j].new = self.items[j].old;
                 self.claimed.retain(|(wall, _)| *wall != j);
             }
@@ -1224,7 +1231,59 @@ pub(crate) fn plan_with(
     checked: bool,
     others: bool,
 ) -> Result<Plan, Impossible> {
+    // A wall that would follow and come out turned end for end, or without a length, stays as
+    // it is. A leading wall must then not have gone to a corner with it either, so the plan is
+    // made again without that wall as a follower, until a round names no wall that is new (a
+    // wall left out may still change by another way, and is then put back at the end).
+    let mut left_out: BTreeSet<ObjectId> = BTreeSet::new();
+    for _ in 0..ROUNDS {
+        let (scene, rest) = moved(snapshot, request, others, &left_out)?;
+        let before = left_out.len();
+        left_out.extend(scene.items.iter().filter(|i| i.spoiled()).map(|i| i.id));
+        if left_out.len() == before {
+            return rest.finish(scene, snapshot, checked);
+        }
+    }
+    let (scene, rest) = moved(snapshot, request, others, &left_out)?;
+    rest.finish(scene, snapshot, checked)
+}
+
+/// How often a plan is made again because a follower came out turned or without a length.
+const ROUNDS: usize = 8;
+
+/// What a gesture leaves beside the scene.
+#[derive(Default)]
+struct Rest {
+    offset: Option<P>,
+    locked: bool,
+    motion: Option<Xform>,
+    /// The doors and windows of the held wall, when the gesture places them itself.
+    placed: Vec<Hosted>,
+}
+
+impl Rest {
+    fn finish(self, scene: Scene, snapshot: &Snapshot, checked: bool) -> Result<Plan, Impossible> {
+        if scene.held.is_empty() {
+            return Ok(Plan::default());
+        }
+        let mut plan = scene.finish(snapshot, self.motion.as_ref(), checked, self.placed)?;
+        plan.offset = self.offset;
+        plan.locked = self.locked;
+        Ok(plan)
+    }
+}
+
+/// The scene of `request` after its gesture, with the walls `left_out` not following.
+fn moved(
+    snapshot: &Snapshot,
+    request: &Request<'_>,
+    others: bool,
+    left_out: &BTreeSet<ObjectId>,
+) -> Result<(Scene, Rest), Impossible> {
     let mut scene = Scene::load(snapshot, request.held, false)?;
+    for item in &mut scene.items {
+        item.out = left_out.contains(&item.id);
+    }
     // An end drag and a typed length are about the first held element, which must be a wall.
     let first = |scene: &Scene| {
         scene
@@ -1234,9 +1293,7 @@ pub(crate) fn plan_with(
             .map(|item| item.old)
             .ok_or_else(|| Impossible::Rule(Error::new(codes::KIND_MISMATCH)))
     };
-    let (mut offset, mut locked, mut motion) = (None, false, None);
-    // The doors and windows of the held wall, when the gesture places them itself.
-    let mut placed: Vec<Hosted> = Vec::new();
+    let mut rest = Rest::default();
     match request.gesture {
         Gesture::End { end, to } => {
             first(&scene)?;
@@ -1283,7 +1340,7 @@ pub(crate) fn plan_with(
             if curved.sweep().abs() > archbuilder_model::wall::SWEEP_RANGE.1 {
                 return Err(Impossible::Sweep);
             }
-            placed = archbuilder_model::insert::hosted(snapshot, request.held[0])
+            rest.placed = archbuilder_model::insert::hosted(snapshot, request.held[0])
                 .iter()
                 .map(|(object, item)| Hosted {
                     insert: object.id,
@@ -1304,7 +1361,7 @@ pub(crate) fn plan_with(
                 return Err(Impossible::Rule(crate::modify::invalid()));
             }
             if scene.held.is_empty() {
-                return Ok(Plan::default());
+                return Ok((scene, rest));
             }
             // A door or window whose wall is held goes with it and is no element of its own
             // here, and an element named twice is one.
@@ -1321,14 +1378,11 @@ pub(crate) fn plan_with(
                 })
                 .count();
             let alone = own == 1 && !others;
-            (offset, locked) = scene.move_whole(&xf, request.toggled, alone);
-            motion = Some(xf);
+            (rest.offset, rest.locked) = scene.move_whole(&xf, request.toggled, alone);
+            rest.motion = Some(xf);
         }
     }
-    let mut plan = scene.finish(snapshot, motion.as_ref(), checked, placed)?;
-    plan.offset = offset;
-    plan.locked = locked;
-    Ok(plan)
+    Ok((scene, rest))
 }
 
 /// What decides which end stays when a length is typed; see [`fixed_end`].
