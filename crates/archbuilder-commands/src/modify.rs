@@ -52,12 +52,13 @@ use archbuilder_model::spatial;
 use archbuilder_model::stair::Stair;
 use archbuilder_model::transform::Xform;
 use archbuilder_model::types::{self, DOOR, FLOOR, WALL, WINDOW};
-use archbuilder_model::wall::{JoinStyle, Wall};
+use archbuilder_model::wall::Wall;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value as Json};
 
 use crate::error::codes;
+use crate::meet::{Gesture, Plan, Request};
 use crate::structure::{create, language};
 
 /// The identifier of the move command.
@@ -90,6 +91,10 @@ pub struct Displace {
     /// A prompt aid: the base point the copy prompts measure from. The command ignores it.
     #[serde(default)]
     pub base: Option<[f64; 2]>,
+    /// A move only: the walls that meet the moved walls stay as they are and the corners open;
+    /// when absent or false they follow along their own lines.
+    #[serde(default)]
+    pub leave_neighbors: Option<bool>,
 }
 
 /// Parameters of `archbuilder.clipboard.paste` and `archbuilder.clipboard.paste_to_storey`.
@@ -126,6 +131,10 @@ pub struct Rotate {
     /// The counterclockwise angle: a JSON number is radians, a text with a unit (`"90 deg"`) says
     /// its own, and a text that is a bare number (`"90"`) is degrees.
     pub angle: QuantityParam,
+    /// The walls that meet the turned walls stay as they are and the corners open; when absent or
+    /// false they follow along their own lines.
+    #[serde(default)]
+    pub leave_neighbors: Option<bool>,
 }
 
 /// Parameters of `archbuilder.modify.mirror`.
@@ -140,6 +149,10 @@ pub struct Mirror {
     /// Whether the originals stay (a mirrored copy); true when absent.
     #[serde(default)]
     pub keep: Option<bool>,
+    /// Without the originals: the walls that meet the mirrored walls stay as they are and the
+    /// corners open; when absent or false they follow along their own lines.
+    #[serde(default)]
+    pub leave_neighbors: Option<bool>,
 }
 
 /// What a modify command returns.
@@ -152,13 +165,17 @@ pub struct Modified {
     /// The floor edges that lost their wall association.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub dissociated_edges: Option<usize>,
-    /// The wall ends of walls outside the selection that were moved to keep a join, and the ends
-    /// of moved walls that slid along a wall they stood on.
+    /// The wall ends of walls outside the selection that followed along their own line to keep a
+    /// corner, and the ends of moved walls that slid along a wall they stood on.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub reconnected: Option<usize>,
-    /// The walls whose join with a moved wall could not be kept and is now open.
+    /// The walls whose corner with a moved wall is now open.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub unjoined: Vec<String>,
+    /// The displacement `[dx, dy]` really made, when the move of one wall that has neighbors was
+    /// locked to the normal of the wall.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub locked: Option<[f64; 2]>,
     /// Doors and windows that now open into another wall, as `[door or window, wall]`.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub meets: Vec<[String; 2]>,
@@ -450,27 +467,6 @@ pub(crate) fn set_length(
         .modify(id, FieldPath::new(field), Some(types::length(value)))
 }
 
-/// How far past its own length a neighbor may be stretched to meet a moved wall, as a multiple
-/// of the neighbor's length; a corner farther away is not made.
-const MAX_STRETCH: f64 = 100.0;
-
-/// One end of a baseline: 0 the start, 1 the end.
-fn end_of(wall: &Wall, end: usize) -> [f64; 2] {
-    if end == 0 { wall.start } else { wall.end }
-}
-
-fn with_end(wall: &Wall, end: usize, to: [f64; 2]) -> Wall {
-    if end == 0 {
-        Wall { start: to, ..*wall }
-    } else {
-        Wall { end: to, ..*wall }
-    }
-}
-
-fn gap(a: [f64; 2], b: [f64; 2]) -> f64 {
-    (a[0] - b[0]).hypot(a[1] - b[1])
-}
-
 /// The distance along the baseline of `wall` from `old.start` to `new.start`, for a start that
 /// moved along the line.
 pub(crate) fn start_shift(old: &Wall, new: &Wall) -> f64 {
@@ -483,311 +479,88 @@ pub(crate) fn start_shift(old: &Wall, new: &Wall) -> f64 {
         / length
 }
 
-/// What keeping the joins of the moved walls does: the new baselines of the walls of the set
-/// (a wall whose end sat on another wall slides along it), the neighbors that follow, and the
-/// names of the walls that could not be reconnected.
-struct Reconnected {
-    moved: Vec<(ObjectId, Wall, Wall)>,
-    neighbors: Vec<(ObjectId, Wall, Wall)>,
-    ends: usize,
-    unjoined: Vec<String>,
-}
-
-/// Joins that a moved wall had with walls outside the set are kept: a neighbor whose end met the
-/// moved wall (at its end, or on its baseline) stretches or shrinks along its own line to the
-/// moved wall's new line; a moved wall whose end sat on a neighbor's baseline slides along that
-/// neighbor. A join that cannot be kept (parallel lines, a corner farther than
-/// [`MAX_STRETCH`] lengths, a wall left with no length) is left open and named in the result.
-#[allow(
-    clippy::too_many_lines,
-    reason = "the two join cases read the same lists"
-)]
-fn reconnect(snapshot: &Snapshot, set: &Set, xf: &Xform) -> Result<Reconnected> {
-    let in_set: BTreeSet<ObjectId> = set.walls.iter().copied().collect();
-    let tol = archbuilder_model::join::JOIN_TOLERANCE;
-    let name_of = |id: ObjectId| {
-        spatial::get(snapshot, id)
-            .and_then(|o| types::text(&o.values, 0).map(str::to_owned))
-            .unwrap_or_default()
-    };
-    let mut moved = Vec::new();
-    let mut storeys = BTreeSet::new();
-    for id in &set.walls {
-        let object = spatial::get(snapshot, *id).ok_or_else(|| Error::new(codes::KIND_MISMATCH))?;
-        let old =
-            Wall::from_values(&object.values).ok_or_else(|| Error::new(codes::KIND_MISMATCH))?;
-        storeys.extend(object.header.owner);
-        moved.push((*id, old, moved_wall(&old, xf)));
-    }
-    let mut neighbors: Vec<(ObjectId, Wall, Wall)> = Vec::new();
-    for storey in storeys {
-        for object in spatial::walls(snapshot, storey) {
-            if !in_set.contains(&object.id)
-                && let Some(w) = Wall::from_values(&object.values)
-            {
-                neighbors.push((object.id, w, w));
-            }
-        }
-    }
-    let mut out = Reconnected {
-        moved: Vec::new(),
-        neighbors: Vec::new(),
-        ends: 0,
-        unjoined: Vec::new(),
-    };
-    let mut claimed: BTreeSet<(ObjectId, usize)> = BTreeSet::new();
-    let mut moved_claimed: BTreeSet<(ObjectId, usize)> = BTreeSet::new();
-    let note = |out: &mut Reconnected, id: ObjectId| {
-        let name = name_of(id);
-        if !out.unjoined.contains(&name) {
-            out.unjoined.push(name);
-        }
-    };
-    for (id, old, new) in &mut moved {
-        let dir = [new.end[0] - new.start[0], new.end[1] - new.start[1]];
-        // A neighbor whose end met the old wall follows the new line.
-        for (nid, nold, nnew) in &mut neighbors {
-            for end in 0..2 {
-                let point = end_of(nold, end);
-                let style = if end == 0 {
-                    nold.start_join
-                } else {
-                    nold.end_join
-                };
-                if claimed.contains(&(*nid, end))
-                    || style == JoinStyle::Disallowed
-                    || archbuilder_model::join::baseline_distance(old, point) > tol
-                {
-                    continue;
-                }
-                let hit = archbuilder_model::join::line_hit(nnew, new.start, dir);
-                let length = nold.length();
-                let kept = hit
-                    .filter(|(q, _)| gap(*q, point) <= MAX_STRETCH * length)
-                    .and_then(|(q, _)| {
-                        let candidate = with_end(nnew, end, q);
-                        let ahead = (candidate.end[0] - candidate.start[0])
-                            * (nold.end[0] - nold.start[0])
-                            + (candidate.end[1] - candidate.start[1])
-                                * (nold.end[1] - nold.start[1]);
-                        (candidate.length() >= types::MIN_WALL_LENGTH && ahead > 0.0)
-                            .then_some(candidate)
-                    });
-                match kept {
-                    Some(candidate) => {
-                        let corner = end_of(&candidate, end);
-                        *nnew = candidate;
-                        claimed.insert((*nid, end));
-                        out.ends += 1;
-                        // A corner closes at both ends: the moved wall's own end meets the
-                        // neighbor at the same point.
-                        let met = (0..2).find(|e| gap(point, end_of(old, *e)) <= tol);
-                        if let Some(e) = met {
-                            let target = if xf.reflects() { 1 - e } else { e };
-                            if moved_claimed.insert((*id, target)) {
-                                *new = with_end(new, target, corner);
-                            }
-                        }
-                    }
-                    None => note(&mut out, *nid),
-                }
-            }
-        }
-        // An end of the old wall on a neighbor's baseline slides along it.
-        for end in 0..2 {
-            let point = end_of(old, end);
-            let target = if xf.reflects() { 1 - end } else { end };
-            if moved_claimed.contains(&(*id, target)) {
-                continue;
-            }
-            for (_, nold, _) in &neighbors {
-                let on = archbuilder_model::join::baseline_distance(nold, point) <= tol
-                    && gap(point, nold.start) > tol
-                    && gap(point, nold.end) > tol;
-                if !on {
-                    continue;
-                }
-                let length = new.length();
-                let hit = archbuilder_model::join::line_hit(nold, new.start, dir);
-                let kept = hit
-                    .filter(|(q, _)| gap(*q, end_of(new, target)) <= MAX_STRETCH * length)
-                    .map(|(q, _)| with_end(new, target, q))
-                    .filter(|c| c.length() >= types::MIN_WALL_LENGTH);
-                match kept {
-                    Some(candidate) => {
-                        *new = candidate;
-                        out.ends += 1;
-                    }
-                    None => note(&mut out, *id),
-                }
-                break;
-            }
-        }
-    }
-    out.moved = moved;
-    out.neighbors = neighbors
-        .into_iter()
-        .filter(|(_, old, new)| old != new)
-        .collect();
-    Ok(out)
-}
-
 /// The walls a move, rotate or mirror of `objects` would change, as they would stand: the moved
-/// walls and the neighbors that stretch to keep their joins. For a host's preview; empty when
-/// the set is too large or the objects hold no wall.
+/// walls and the neighbors that follow. Empty when the motion is impossible or `objects` hold no
+/// wall. [`crate::meet::plan`] gives the same with the corners and the reason.
 #[must_use]
 pub fn preview(snapshot: &Snapshot, objects: &[ObjectId], xf: &Xform) -> Vec<Wall> {
-    let walls: Vec<ObjectId> = objects
-        .iter()
-        .copied()
-        .filter(|id| spatial::type_of(snapshot, *id).as_deref() == Some(WALL))
-        .take(200)
-        .collect();
-    let set = Set {
-        walls,
-        ..Set::default()
+    let request = Request {
+        held: objects,
+        gesture: Gesture::Move(*xf),
+        toggled: false,
     };
-    match reconnect(snapshot, &set, xf) {
-        Ok(r) => r
-            .moved
-            .into_iter()
-            .map(|(_, _, new)| new)
-            .chain(r.neighbors.into_iter().map(|(_, _, new)| new))
-            .collect(),
-        Err(_) => Vec::new(),
-    }
-}
-
-/// What moving one end of a wall changes: the wall as it would stand and the walls that follow.
-struct EndMove {
-    old: Wall,
-    new: Wall,
-    neighbors: Vec<(ObjectId, Wall, Wall)>,
-}
-
-/// Moves end `end` (0 the start, 1 the end) of wall `id` to `to` and keeps its joins: a neighbor
-/// whose end met this end with an auto, butt or square join takes the same corner point, and a
-/// neighbor whose end stood on the wall's baseline (a T) stretches or shrinks along its own line to
-/// the wall's new line. A wall end with a disallowed join, on either side, moves alone, as does a
-/// free end.
-fn end_plan(snapshot: &Snapshot, id: ObjectId, end: usize, to: [f64; 2]) -> Result<EndMove> {
-    let object = spatial::get(snapshot, id).ok_or_else(|| Error::new(codes::KIND_MISMATCH))?;
-    let old = Wall::from_values(&object.values).ok_or_else(|| Error::new(codes::KIND_MISMATCH))?;
-    let new = with_end(&old, end, to);
-    let tol = archbuilder_model::join::JOIN_TOLERANCE;
-    let at = end_of(&old, end);
-    let own = if end == 0 {
-        old.start_join
-    } else {
-        old.end_join
-    };
-    let dir = [new.end[0] - new.start[0], new.end[1] - new.start[1]];
-    let mut neighbors: Vec<(ObjectId, Wall, Wall)> = object
-        .header
-        .owner
-        .map(|storey| spatial::walls(snapshot, storey))
+    crate::meet::plan(snapshot, &request)
+        .map(|plan| plan.changes.into_iter().map(|c| c.new).collect())
         .unwrap_or_default()
-        .iter()
-        .take(MAX_OBJECTS)
-        .filter(|o| o.id != id)
-        .filter_map(|o| Wall::from_values(&o.values).map(|w| (o.id, w, w)))
-        .collect();
-    for (_, nold, nnew) in &mut neighbors {
-        for k in 0..2 {
-            let point = end_of(nold, k);
-            let style = if k == 0 {
-                nold.start_join
-            } else {
-                nold.end_join
-            };
-            if style == JoinStyle::Disallowed {
-                continue;
-            }
-            if gap(point, at) <= tol {
-                if own != JoinStyle::Disallowed {
-                    *nnew = with_end(nnew, k, to);
-                }
-                continue;
-            }
-            let on_body = archbuilder_model::join::baseline_distance(&old, point) <= tol
-                && gap(point, old.start) > tol
-                && gap(point, old.end) > tol;
-            if !on_body {
-                continue;
-            }
-            let reach = MAX_STRETCH * nold.length();
-            let stretched = archbuilder_model::join::line_hit(nnew, new.start, dir)
-                .filter(|(q, _)| gap(*q, point) <= reach)
-                .map(|(q, _)| with_end(nnew, k, q))
-                .filter(|c| c.length() >= types::MIN_WALL_LENGTH);
-            if let Some(candidate) = stretched {
-                *nnew = candidate;
-            }
-        }
-    }
-    neighbors.retain(|(_, o, n)| o != n);
-    Ok(EndMove {
-        old,
-        new,
-        neighbors,
+}
+
+/// The walls moving one end of wall `id` to `to` would leave: the wall and the walls that
+/// follow. Empty when the wall is unknown or the result is impossible. [`crate::meet::plan`] gives
+/// the same with the corners and the reason.
+#[must_use]
+pub fn preview_end(snapshot: &Snapshot, id: ObjectId, end: usize, to: [f64; 2]) -> Vec<Wall> {
+    let request = Request {
+        held: &[id],
+        gesture: Gesture::End { end, to },
+        toggled: false,
+    };
+    crate::meet::plan(snapshot, &request)
+        .map(|plan| plan.changes.into_iter().map(|c| c.new).collect())
+        .unwrap_or_default()
+}
+
+/// Runs the gesture `gesture` on the wall `id` as [`crate::meet::plan`] has it and writes the
+/// result; the rules run on the transaction.
+pub(crate) fn run_gesture(
+    ctx: &mut Context<'_>,
+    id: ObjectId,
+    gesture: Gesture,
+    toggled: bool,
+) -> Result<Modified> {
+    let snapshot = ctx.snapshot().clone();
+    let request = Request {
+        held: &[id],
+        gesture,
+        toggled,
+    };
+    let plan = crate::meet::plan_with(&snapshot, &request, false, false)?;
+    crate::meet::write(ctx.txn()?, &plan.changes)?;
+    // A door that now opens into the wall is said, not refused, as a trim says it.
+    let meets = ensure_valid_lenient(ctx)?;
+    Ok(Modified {
+        objects: 1 + plan.follows(),
+        meets,
+        ..Modified::of_plan(&snapshot, &plan)
     })
 }
 
-/// The walls moving one end of wall `id` to `to` would leave: the wall and the neighbors that
-/// follow, for a host's preview. Empty when the wall is unknown.
-#[must_use]
-pub fn preview_end(snapshot: &Snapshot, id: ObjectId, end: usize, to: [f64; 2]) -> Vec<Wall> {
-    match end_plan(snapshot, id, end, to) {
-        Ok(m) => std::iter::once(m.new)
-            .chain(m.neighbors.into_iter().map(|(_, _, n)| n))
-            .collect(),
-        Err(_) => Vec::new(),
-    }
-}
-
-/// Moves one end of wall `id` (see [`end_plan`]); the openings of the wall keep their distance
-/// from the end that stays and those of the neighbors keep their place along them. Returns the
-/// number of neighbors that followed and the doors and windows that now open into a wall.
-pub(crate) fn move_end_of(
-    ctx: &mut Context<'_>,
-    id: ObjectId,
-    end: usize,
-    to: [f64; 2],
-) -> Result<(usize, Vec<[String; 2]>)> {
-    let snapshot = ctx.snapshot().clone();
-    let plan = end_plan(&snapshot, id, end, to)?;
-    // The range a refused opening is told is the wall as it would stand after the move.
-    let shift = if end == 0 {
-        plan.old.length() - plan.new.length()
-    } else {
-        0.0
-    };
-    let own = shifted_inserts(&snapshot, id, &plan.new, shift, None)?;
-    let mut follows = Vec::new();
-    for (nid, nold, nnew) in &plan.neighbors {
-        follows.push((
-            *nid,
-            *nnew,
-            shifted_inserts(&snapshot, *nid, nnew, start_shift(nold, nnew), None)?,
-        ));
-    }
-    let count = follows.len();
-    for (wid, wall, hosted) in std::iter::once((id, plan.new, own)).chain(follows) {
-        for (field, value) in [
-            ("start_x", wall.start[0]),
-            ("start_y", wall.start[1]),
-            ("end_x", wall.end[0]),
-            ("end_y", wall.end[1]),
-        ] {
-            set_length(ctx, wid, field, value)?;
+impl Modified {
+    /// What a plan says of the walls: the corners kept, and the walls whose corner opened.
+    fn of_plan(snapshot: &Snapshot, plan: &Plan) -> Self {
+        let held: BTreeSet<ObjectId> = plan
+            .changes
+            .iter()
+            .filter(|c| c.held)
+            .map(|c| c.wall)
+            .collect();
+        let mut unjoined = Vec::new();
+        for corner in plan.corners.iter().filter(|c| c.opens) {
+            for id in corner.walls.iter().filter(|id| !held.contains(id)) {
+                let name = spatial::get(snapshot, *id)
+                    .and_then(|o| types::text(&o.values, 0).map(str::to_owned))
+                    .unwrap_or_default();
+                if !unjoined.contains(&name) {
+                    unjoined.push(name);
+                }
+            }
         }
-        for (insert, distance, _) in hosted {
-            set_length(ctx, insert, "distance", distance)?;
+        Self {
+            reconnected: Some(plan.kept).filter(|n| *n > 0),
+            unjoined,
+            locked: plan.offset.filter(|_| plan.locked),
+            ..Self::default()
         }
     }
-    // A door that now opens into the wall is said, not refused, as a trim says it.
-    let meets = ensure_valid_lenient(ctx)?;
-    Ok((count, meets))
 }
 
 /// The doors and windows of `wall` with their distance after the wall's start moved by `shift`
@@ -834,7 +607,12 @@ pub(crate) fn shifted_inserts(
 /// now opens into another wall) is returned as `[name, other]` pairs instead of refusing.
 pub(crate) fn ensure_valid_lenient(ctx: &mut Context<'_>) -> Result<Vec<[String; 2]>> {
     crate::annotation::refresh_anchors(ctx)?;
-    let txn = ctx.txn()?;
+    rules_of(ctx.txn()?)
+}
+
+/// The rules of [`ensure_valid_lenient`] on a transaction: the command's own, and the one a plan
+/// is checked on before it is shown ([`crate::meet::plan`]).
+pub(crate) fn rules_of(txn: &arc_doc::Txn) -> Result<Vec<[String; 2]>> {
     if let Some(error) =
         archbuilder_model::validate::pin_refusal(txn.base(), txn.snapshot(), txn.touched())
     {
@@ -902,30 +680,28 @@ fn move_stairs(
     clippy::too_many_lines,
     reason = "one block for each kind of element moved"
 )]
-pub(crate) fn transform_in_place(ctx: &mut Context<'_>, set: &Set, xf: &Xform) -> Result<Modified> {
+pub(crate) fn transform_in_place(
+    ctx: &mut Context<'_>,
+    set: &Set,
+    xf: &Xform,
+    leave: bool,
+) -> Result<Modified> {
     // The transaction's view: a command may move walls after it changed others.
     let snapshot = ctx.txn()?.snapshot().clone();
     let walls: BTreeSet<ObjectId> = set.walls.iter().copied().collect();
     let mut count = set.len();
-    // Everything is read before the first write.
-    let joined = reconnect(&snapshot, set, xf)?;
-    let mut wall_changes = Vec::new();
-    for (id, old, new) in &joined.moved {
-        // A start that slid along a neighbor moves the doors of the wall with it.
-        let reflect = xf.reflects().then_some(xf);
-        let rigid = moved_wall(old, xf);
-        let shift = start_shift(&rigid, new);
-        let hosted = shifted_inserts(&snapshot, *id, old, shift, reflect)?;
-        count += hosted.len();
-        wall_changes.push((*id, *new, hosted));
-    }
-    let mut follows = Vec::new();
-    for (id, old, new) in &joined.neighbors {
-        follows.push((
-            *id,
-            *new,
-            shifted_inserts(&snapshot, *id, old, start_shift(old, new), None)?,
-        ));
+    // Everything is read before the first write. The walls go as the plan has them; its rules
+    // run at the end, on everything this command moves.
+    let request = Request {
+        held: &set.walls,
+        gesture: Gesture::Move(*xf),
+        toggled: leave,
+    };
+    let joined = crate::meet::plan_with(&snapshot, &request, false, set.len() > set.walls.len())?;
+    // One wall with neighbors moves along its normal only; nothing else is in the set then.
+    let xf = &joined.offset.map_or(*xf, Xform::Translate);
+    for id in &set.walls {
+        count += insert::hosted(&snapshot, *id).len();
     }
     let mut floor_changes = Vec::new();
     let mut dissociated = 0;
@@ -951,33 +727,7 @@ pub(crate) fn transform_in_place(ctx: &mut Context<'_>, set: &Set, xf: &Xform) -
         slides.push((*id, Insert::stored_distance(&snapshot, &object, distance)));
         let _ = item;
     }
-    for (id, wall, hosted) in wall_changes.into_iter().chain(follows) {
-        for (field, value) in [
-            ("start_x", wall.start[0]),
-            ("start_y", wall.start[1]),
-            ("end_x", wall.end[0]),
-            ("end_y", wall.end[1]),
-        ] {
-            set_length(ctx, id, field, value)?;
-        }
-        if xf.reflects() && walls.contains(&id) {
-            let txn = ctx.txn()?;
-            for (field, style) in [("start_join", wall.start_join), ("end_join", wall.end_join)] {
-                txn.modify(id, FieldPath::new(field), Some(Value::Enum(style.code())))?;
-            }
-        }
-        for (insert, distance, hand) in hosted {
-            set_length(ctx, insert, "distance", distance)?;
-            // A bare opening has no hand.
-            if xf.reflects()
-                && walls.contains(&id)
-                && spatial::type_of(&snapshot, insert).as_deref() != Some(types::WALL_OPENING)
-            {
-                ctx.txn()?
-                    .modify(insert, FieldPath::new("hand"), Some(Value::Enum(hand)))?;
-            }
-        }
-    }
+    crate::meet::write(ctx.txn()?, &joined.changes)?;
     for (id, vertices, moved, old) in floor_changes {
         crate::floor::set_vertices(ctx, id, &vertices)?;
         let txn = ctx.txn()?;
@@ -1032,12 +782,9 @@ pub(crate) fn transform_in_place(ctx: &mut Context<'_>, set: &Set, xf: &Xform) -
     let meets = ensure_valid_lenient(ctx)?;
     Ok(Modified {
         objects: count,
-        created: Vec::new(),
         dissociated_edges: Some(dissociated).filter(|n| *n > 0),
-        reconnected: Some(joined.ends).filter(|n| *n > 0),
-        unjoined: joined.unjoined,
         meets,
-        unkept: Vec::new(),
+        ..Modified::of_plan(&snapshot, &joined)
     })
 }
 
@@ -1056,7 +803,7 @@ pub(crate) fn translate_walls(
         walls: walls.to_vec(),
         ..Set::default()
     };
-    transform_in_place(ctx, &set, &Xform::Translate(d))
+    transform_in_place(ctx, &set, &Xform::Translate(d), false)
 }
 
 /// The storey an object belongs to.
@@ -1431,6 +1178,7 @@ fn run(
     objects: Option<Vec<IdParam>>,
     xf: Xform,
     copy: bool,
+    leave: bool,
 ) -> Result<Modified> {
     if !xf.is_finite() {
         return Err(invalid());
@@ -1442,16 +1190,29 @@ fn run(
     if copy {
         copy_set(ctx, &set, &xf, None)
     } else {
-        transform_in_place(ctx, &set, &xf)
+        transform_in_place(ctx, &set, &xf, leave)
     }
 }
 
 fn move_objects(ctx: &mut Context<'_>, p: Displace) -> Result<Modified> {
-    run(ctx, p.objects, Xform::Translate(p.displacement), false)
+    let leave = p.leave_neighbors.unwrap_or(false);
+    run(
+        ctx,
+        p.objects,
+        Xform::Translate(p.displacement),
+        false,
+        leave,
+    )
 }
 
 fn copy_objects(ctx: &mut Context<'_>, p: Displace) -> Result<Modified> {
-    run(ctx, p.objects, Xform::Translate(p.displacement), true)
+    run(
+        ctx,
+        p.objects,
+        Xform::Translate(p.displacement),
+        true,
+        false,
+    )
 }
 
 /// Pastes `p.objects` as a copy by the displacement, into the storey `p.storey` when named.
@@ -1499,12 +1260,14 @@ fn rotate_objects(ctx: &mut Context<'_>, p: Rotate) -> Result<Modified> {
             angle,
         },
         false,
+        p.leave_neighbors.unwrap_or(false),
     )
 }
 
 fn mirror_objects(ctx: &mut Context<'_>, p: Mirror) -> Result<Modified> {
     let xf = Xform::mirror(p.axis[0], p.axis[1]).ok_or_else(|| Error::new(codes::MIRROR_AXIS))?;
-    run(ctx, p.objects, xf, p.keep.unwrap_or(true))
+    let leave = p.leave_neighbors.unwrap_or(false);
+    run(ctx, p.objects, xf, p.keep.unwrap_or(true), leave)
 }
 
 /// A message of the catalog, named by identifier.

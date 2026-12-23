@@ -407,7 +407,7 @@ fn align(ctx: &mut Context<'_>, p: Align) -> Result<Edited> {
 
 fn turn_or_move(ctx: &mut Context<'_>, objects: &[ObjectId], xf: &Xform) -> Result<Modified> {
     let set = gather(ctx, Some(objects.iter().copied().map(IdParam).collect()))?;
-    transform_in_place(ctx, &set, xf)
+    transform_in_place(ctx, &set, xf, false)
 }
 
 /// Parameters of `archbuilder.modify.offset`.
@@ -805,6 +805,7 @@ fn offset(ctx: &mut Context<'_>, p: Offset) -> Result<Edited> {
                         ..Set::default()
                     },
                     &Xform::Translate(sub(new.start, old.start)),
+                    false,
                 )?;
                 out.unjoined.extend(moved.unjoined);
                 out.reconnected = moved.reconnected.or(out.reconnected);
@@ -1004,26 +1005,18 @@ fn split(ctx: &mut Context<'_>, p: Split) -> Result<Edited> {
         None => picked.clamp(0.0, length),
     };
     let (cut_low, cut_high) = (at - gap / 2.0, at + gap / 2.0);
-    if cut_low < types::MIN_WALL_LENGTH || length - cut_high < types::MIN_WALL_LENGTH {
-        return Err(Error::new(codes::SPLIT_END).with_arg("name", name_of(&snapshot, id)));
-    }
+    // The marker on the canvas asks the same before the click.
+    crate::meet::split_plan(&snapshot, id, at, gap).map_err(|reason| match reason {
+        crate::meet::Impossible::TooShort { name, .. } => {
+            Error::new(codes::SPLIT_END).with_arg("name", name)
+        }
+        // An opening across the cut cannot go to either piece.
+        crate::meet::Impossible::Cut { name, wall, .. } => Error::new(codes::SPLIT_INSERT)
+            .with_arg("name", name)
+            .with_arg("wall", wall),
+        other => other.into(),
+    })?;
     let hosted = insert::hosted(&snapshot, id);
-    // An opening across the cut cannot go to either piece.
-    // The same room an opening needs at a wall's end (the fit rule's side clearance).
-    let clear = insert::SIDE_CLEARANCE;
-    if let Some((object, _)) = hosted.iter().find(|(_, item)| {
-        let (low, high) = item.extent();
-        high + clear > cut_low && low - clear < cut_high
-    }) {
-        return Err(Error::new(codes::SPLIT_INSERT)
-            .with_arg(
-                "name",
-                types::text(&object.values, 0)
-                    .unwrap_or_default()
-                    .to_owned(),
-            )
-            .with_arg("wall", name_of(&snapshot, id)));
-    }
     let point = |s: f64| add(w.start, scale(u, s));
     let first = Wall {
         end: point(cut_low),

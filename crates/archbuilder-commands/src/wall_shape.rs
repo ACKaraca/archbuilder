@@ -118,26 +118,80 @@ pub struct SetArc {
     /// end points and this one.
     #[serde(default)]
     pub through: Option<[f64; 2]>,
+    /// The radius of the baseline of walls that are curved, in meters: both ends stay and the
+    /// arc keeps its side.
+    #[serde(default)]
+    pub radius: Option<QuantityParam>,
+    /// The angle of the arc of one curved wall: a JSON number is radians, a text is in the
+    /// project's angle unit or says its own. The center, the radius and one end stay.
+    #[serde(default)]
+    pub angle: Option<QuantityParam>,
+    /// The length along the arc of one curved wall, in meters. The center, the radius and one
+    /// end stay.
+    #[serde(default)]
+    pub length: Option<QuantityParam>,
+    /// For `angle` and `length`: the end that stays; chosen as for
+    /// `archbuilder.wall.set_length` when absent.
+    #[serde(default)]
+    pub fixed: Option<crate::wall::BaselineEnd>,
 }
 
 fn set_arc(ctx: &mut Context<'_>, p: SetArc) -> Result<Shaped> {
     let ids = walls_of(ctx, p.walls)?;
-    if p.through.is_some() && ids.len() != 1 {
+    let given = usize::from(p.bulge.is_some())
+        + usize::from(p.through.is_some())
+        + usize::from(p.radius.is_some())
+        + usize::from(p.angle.is_some())
+        + usize::from(p.length.is_some());
+    let one = p.through.is_some() || p.angle.is_some() || p.length.is_some();
+    if given != 1 || (one && ids.len() != 1) {
         return Err(invalid());
     }
+    let snapshot = ctx.snapshot().clone();
+    // The angle and the arc length are a length typed along the circle: the center, the radius
+    // and one end stay, and the walls that met the other end stay where they are.
+    if let (Some(id), true) = (ids.first(), p.angle.is_some() || p.length.is_some()) {
+        let radius = spatial::get(&snapshot, *id)
+            .and_then(|o| Wall::from_values(&o.values))
+            .and_then(|w| w.arc())
+            .ok_or_else(|| Error::new(codes::NOT_AN_ARC))?
+            .radius;
+        let length = match (&p.angle, &p.length) {
+            (Some(angle), _) => crate::angle(ctx, angle)?.abs() * radius,
+            (None, Some(length)) => crate::length(ctx, length)?.value(),
+            (None, None) => return Err(invalid()),
+        };
+        let hint = crate::meet::FixedHint {
+            pin: p.fixed.map(crate::wall::BaselineEnd::index),
+            ..crate::meet::FixedHint::default()
+        };
+        let fixed = crate::meet::fixed_end(&snapshot, *id, &hint)
+            .ok_or_else(|| Error::new(codes::KIND_MISMATCH))?;
+        let gesture = crate::meet::Gesture::Length { fixed, length };
+        crate::modify::run_gesture(ctx, *id, gesture, false)?;
+        return Ok(Shaped { walls: 1 });
+    }
+    let radius = match &p.radius {
+        Some(radius) => Some(crate::length(ctx, radius)?.value()),
+        None => None,
+    };
     let bulge_for = |w: &Wall| -> Result<f64> {
-        match (p.bulge, p.through) {
-            (Some(_), Some(_)) | (None, None) => Err(invalid()),
-            (Some(b), None) if b.is_finite() && b.abs() <= archbuilder_model::floor::MAX_BULGE => {
+        match (p.bulge, p.through, radius) {
+            (Some(b), _, _) if b.is_finite() && b.abs() <= archbuilder_model::floor::MAX_BULGE => {
                 Ok(b)
             }
-            (Some(_), None) => Err(invalid()),
-            (None, Some(via)) => {
+            (None, Some(via), _) => {
                 archbuilder_model::sketch::bulge_through(w.start, via, w.end).ok_or_else(invalid)
             }
+            (None, None, Some(radius)) => {
+                w.arc().ok_or_else(|| Error::new(codes::NOT_AN_ARC))?;
+                w.with_radius(radius)
+                    .map(|new| new.bulge)
+                    .ok_or_else(|| Error::new(codes::ARC_RADIUS))
+            }
+            _ => Err(invalid()),
         }
     };
-    let snapshot = ctx.snapshot().clone();
     for id in &ids {
         let object =
             spatial::get(&snapshot, *id).ok_or_else(|| Error::new(codes::KIND_MISMATCH))?;

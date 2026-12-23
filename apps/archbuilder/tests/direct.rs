@@ -664,7 +664,7 @@ fn floor_area(rig: &Rig) -> f64 {
 }
 
 #[test]
-fn dragging_a_joined_end_keeps_the_corner_closed_and_the_floor_enclosed() {
+fn dragging_a_joined_end_changes_the_held_wall_only_and_undo_restores_the_floor() {
     let rig = Rig::new();
     let room = rig.room();
     rig.run("archbuilder.floor.create", json!({"picks": [[3.0, 2.0]]}))
@@ -676,20 +676,8 @@ fn dragging_a_joined_end_keeps_the_corner_closed_and_the_floor_enclosed() {
         let done = drag(&rig, &mut direct, &pointer, [6.0, 0.0], target).unwrap();
         rig.execute(&done, &room[0..1]);
         assert_eq!(rig.wall_now(room[0]).end, target);
-        assert_eq!(
-            rig.wall_now(room[1]).start,
-            target,
-            "the joined wall's end came along"
-        );
-        let area = floor_area(&rig);
-        assert!(
-            if target[0] < 6.0 {
-                area < before
-            } else {
-                area > before
-            },
-            "{area}"
-        );
+        // The wall that met the end never turns: it stays and the corner opens.
+        assert_eq!(rig.wall_now(room[1]).start, [6.0, 0.0]);
         rig.undo();
         assert_eq!(rig.wall_now(room[1]).start, [6.0, 0.0]);
         assert!((floor_area(&rig) - before).abs() < 1e-9);

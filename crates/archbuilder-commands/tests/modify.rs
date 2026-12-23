@@ -513,14 +513,19 @@ fn t_joins_follow_and_slide() {
     let after = env.dump();
     env.undo_redo(&before, &after, 1);
     env.document.undo().wait().unwrap();
-    // The stem moves: its start slides along the through wall and the stem keeps its line.
-    env.run(
-        "archbuilder.modify.move",
-        json!({"objects": [stem], "displacement": [1.0, 1.0]}),
-    )
-    .unwrap();
+    // The stem moves: locked to its normal, its start slides along the through wall, which
+    // never changes, and the stem keeps its length.
+    let made = env
+        .run(
+            "archbuilder.modify.move",
+            json!({"objects": [stem], "displacement": [1.0, 1.0]}),
+        )
+        .unwrap()
+        .value;
+    assert_eq!(made["locked"], json!([1.0, 0.0]));
     let s = env.wall(stem);
-    assert_eq!((s.start, s.end), ([4.0, 0.0], [4.0, 4.0]));
+    assert_eq!((s.start, s.end), ([4.0, 0.0], [4.0, 3.0]));
+    assert_eq!(env.wall(through).start, [0.0, 0.0]);
 }
 
 #[test]

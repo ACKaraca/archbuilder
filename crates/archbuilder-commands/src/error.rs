@@ -41,6 +41,36 @@ pub mod codes {
         category: Category::InvalidInput,
         message_id: "ab-cmd-annotation-tag-target",
     };
+    /// The angle of a curved wall would leave the range its end can be slid or typed to.
+    pub const ARC_SWEEP: ErrorCode = ErrorCode {
+        code: "ab.cmd.arc_sweep",
+        category: Category::InvalidInput,
+        message_id: "ab-cmd-arc-sweep",
+    };
+    /// A radius is smaller than half the distance between the ends of the wall.
+    pub const ARC_RADIUS: ErrorCode = ErrorCode {
+        code: "ab.cmd.arc_radius",
+        category: Category::InvalidInput,
+        message_id: "ab-cmd-arc-radius",
+    };
+    /// The command edits the arc of a wall that is straight.
+    pub const NOT_AN_ARC: ErrorCode = ErrorCode {
+        code: "ab.cmd.not_an_arc",
+        category: Category::InvalidInput,
+        message_id: "ab-cmd-not-an-arc",
+    };
+    /// A wall would come to lie on the wall that ran on in its line.
+    pub const WOULD_OVERLAP: ErrorCode = ErrorCode {
+        code: "ab.cmd.would_overlap",
+        category: Category::Conflict,
+        message_id: "ab-cmd-would-overlap",
+    };
+    /// A change of a wall would cut one of its doors, windows or openings.
+    pub const WOULD_CUT: ErrorCode = ErrorCode {
+        code: "ab.cmd.would_cut",
+        category: Category::Conflict,
+        message_id: "ab-cmd-would-cut",
+    };
     /// An export names a project file as its target.
     pub const EXPORT_OVER_PROJECT: ErrorCode = ErrorCode {
         code: "ab.cmd.export_over_project",

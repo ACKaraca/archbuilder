@@ -329,7 +329,7 @@ fn recenter(ctx: &mut Context<'_>, p: Recenter) -> Result<Recentered> {
         let generated = crate::group::fingerprints(&snapshot, ids.iter().map(|IdParam(id)| *id));
         let set = crate::modify::gather(ctx, Some(ids))?;
         moved = set.len();
-        crate::modify::transform_in_place(ctx, &set, &Xform::Translate(offset))?;
+        crate::modify::transform_in_place(ctx, &set, &Xform::Translate(offset), false)?;
         for instance in archbuilder_model::group::instances(&snapshot) {
             for (name, d, v) in [
                 ("origin_x", offset[0], instance.origin[0]),

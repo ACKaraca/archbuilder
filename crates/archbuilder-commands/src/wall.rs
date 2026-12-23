@@ -49,6 +49,8 @@ pub const WALL_DELETE: &str = "archbuilder.wall.delete";
 pub const WALL_FLIP: &str = "archbuilder.wall.flip";
 /// The identifier of the command that moves one end of a wall.
 pub const WALL_MOVE_END: &str = "archbuilder.wall.move_end";
+/// The identifier of the command that sets the length of a wall.
+pub const WALL_SET_LENGTH: &str = "archbuilder.wall.set_length";
 /// The identifier of the command that sets the join style of wall ends.
 pub const WALL_JOIN_STYLE: &str = "archbuilder.wall.join_style";
 /// The identifier of the command that takes wall ends out of joins.
@@ -434,32 +436,76 @@ pub struct MoveEnd {
     pub wall: IdParam,
     /// The end that moves; the other end stays.
     pub end: BaselineEnd,
-    /// The new position `[x, y]` of the end, in meters.
+    /// The new position `[x, y]` of the end, in meters. The end of a curved wall slides along its
+    /// circle toward the point.
     pub to: [f64; 2],
+    /// Whether the corner is taken along: the walls whose ends met this end shift parallel to
+    /// themselves to the new corner. When absent or false they stay and the corner opens.
+    #[serde(default)]
+    pub take_corner: Option<bool>,
 }
 
-/// Moves one end of a wall to a point and keeps the joins: neighbors whose ends met this end
-/// (auto, butt or square joins) take the same corner point, and a stem standing on the wall
-/// follows its new line; a free end or a disallowed join moves alone. The other end of the wall
-/// stays, and so do its doors and windows (their distance from that end), and the openings of the
-/// neighbors keep their place. The command is refused, naming the opening and telling the range of
-/// the wall as it would stand, when an opening would no longer fit.
+impl BaselineEnd {
+    pub(crate) fn index(self) -> usize {
+        match self {
+            Self::Start => 0,
+            Self::End => 1,
+        }
+    }
+}
+
+/// Moves one end of a wall to a point, as [`crate::meet::plan`] has it: the other end stays, and
+/// so do the walls that met the moved end, whose corner opens, unless the corner is taken along. A
+/// wall whose end rests on the body of this wall follows along its own line as far as this wall
+/// still reaches. The doors and windows of the wall keep their distance from the end that stays.
+/// The command is refused, naming the opening, when one would no longer fit, and naming the other
+/// wall when this wall would come to lie on the wall that ran on in its line.
 fn move_end(ctx: &mut Context<'_>, p: MoveEnd) -> Result<crate::modify::Modified> {
     let IdParam(id) = p.wall;
     expect(ctx.snapshot(), id, WALL)?;
     if !p.to.iter().all(|v| v.is_finite()) {
         return Err(Error::new(arc_command::error::codes::PARAMS_INVALID));
     }
-    let end = match p.end {
-        BaselineEnd::Start => 0,
-        BaselineEnd::End => 1,
+    let gesture = crate::meet::Gesture::End {
+        end: p.end.index(),
+        to: p.to,
     };
-    let (followed, meets) = crate::modify::move_end_of(ctx, id, end, p.to)?;
-    Ok(crate::modify::Modified {
-        objects: 1 + followed,
-        meets,
-        ..crate::modify::Modified::default()
-    })
+    crate::modify::run_gesture(ctx, id, gesture, p.take_corner.unwrap_or(false))
+}
+
+/// Parameters of `archbuilder.wall.set_length`.
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct SetLength {
+    /// The wall.
+    pub wall: IdParam,
+    /// The new length along the baseline, in meters (a text may carry its unit).
+    pub length: QuantityParam,
+    /// The end that stays. When absent: the joined end when only one is joined, else the end
+    /// farther from `click`, else the start.
+    #[serde(default)]
+    pub fixed: Option<BaselineEnd>,
+    /// The point `[x, y]` of the click that selected the wall.
+    #[serde(default)]
+    pub click: Option<[f64; 2]>,
+}
+
+/// Sets the length of a wall: one end stays and the other goes along the line of the wall, or
+/// along its circle for a curved wall, whose center and radius stay. Only this wall changes; the
+/// walls that met the moving end stay and the corner opens, as for [`move_end`].
+fn set_wall_length(ctx: &mut Context<'_>, p: SetLength) -> Result<crate::modify::Modified> {
+    let IdParam(id) = p.wall;
+    expect(ctx.snapshot(), id, WALL)?;
+    let length = crate::length(ctx, &p.length)?.value();
+    let hint = crate::meet::FixedHint {
+        pin: p.fixed.map(BaselineEnd::index),
+        click: p.click.filter(|c| c.iter().all(|v| v.is_finite())),
+        handle: None,
+    };
+    let fixed = crate::meet::fixed_end(ctx.snapshot(), id, &hint)
+        .ok_or_else(|| Error::new(codes::KIND_MISMATCH))?;
+    let gesture = crate::meet::Gesture::Length { fixed, length };
+    crate::modify::run_gesture(ctx, id, gesture, false)
 }
 
 /// Flips walls: the baseline is reversed (start and end swap) and the location line stays. The
@@ -1282,6 +1328,18 @@ pub fn register(registry: &mut Registry) -> Result<()> {
         MOVE_END_LABEL.message_id,
         MOVE_END_DESCRIPTION.message_id,
         move_end,
+    ))?;
+    const SET_LENGTH_LABEL: Msg = Msg {
+        message_id: "ab-cmd-wall-set-length-label",
+    };
+    const SET_LENGTH_DESCRIPTION: Msg = Msg {
+        message_id: "ab-cmd-wall-set-length-description",
+    };
+    registry.register(CommandSpec::new(
+        WALL_SET_LENGTH,
+        SET_LENGTH_LABEL.message_id,
+        SET_LENGTH_DESCRIPTION.message_id,
+        set_wall_length,
     ))?;
     const JOIN_STYLE_LABEL: Msg = Msg {
         message_id: "ab-cmd-wall-join-style-label",

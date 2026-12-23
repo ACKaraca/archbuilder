@@ -798,9 +798,10 @@ pub fn open_corners(walls: &[Wall]) -> Vec<(usize, usize)> {
     out
 }
 
-/// Where the baseline of `wall` meets the infinite line through `from` with direction `dir`:
-/// the point and its signed distance along `wall`'s direction from `wall.start`; `None` when
-/// they are parallel.
+/// Where the line of a straight `wall` (its baseline run on without end) meets the infinite line
+/// through `from` with direction `dir`: the point and its signed distance along `wall`'s direction
+/// from `wall.start`; `None` when they are parallel. An arc wall is read by its chord here; use
+/// [`baseline_hits`] for the arc itself.
 #[must_use]
 pub fn line_hit(wall: &Wall, from: P, dir: P) -> Option<(P, f64)> {
     let d = sub(wall.end, wall.start);
@@ -823,10 +824,46 @@ pub fn line_hit(wall: &Wall, from: P, dir: P) -> Option<(P, f64)> {
     Some((along(wall.start, u, s), s))
 }
 
-/// The distance from `p` to the baseline of `wall`.
+/// Where the infinite line through `from` with direction `dir` meets the baseline of `wall`: the
+/// one point on the line of a straight wall (run on past its ends), and for an arc wall the
+/// points on the arc itself, within [`JOIN_TOLERANCE`] of its ends. Empty when they do not meet.
+#[must_use]
+pub fn baseline_hits(wall: &Wall, from: P, dir: P) -> Vec<P> {
+    let Some(a) = wall.arc() else {
+        return line_hit(wall, from, dir)
+            .map(|(q, _)| q)
+            .into_iter()
+            .collect();
+    };
+    let dl = dir[0].hypot(dir[1]);
+    if dl <= 0.0 || !dl.is_finite() {
+        return Vec::new();
+    }
+    let v = [dir[0] / dl, dir[1] / dl];
+    // The foot of the center on the line, and half the chord the circle cuts from it.
+    let t = dot(sub(a.center, from), v);
+    let foot = along(from, v, t);
+    let off = (a.center[0] - foot[0]).hypot(a.center[1] - foot[1]);
+    if off > a.radius + JOIN_TOLERANCE {
+        return Vec::new();
+    }
+    let half = (a.radius * a.radius - off * off).max(0.0).sqrt();
+    [-half, half]
+        .iter()
+        .take(if half > 0.0 { 2 } else { 1 })
+        .map(|h| along(foot, v, *h))
+        .filter(|q| baseline_distance(wall, *q) <= JOIN_TOLERANCE)
+        .collect()
+}
+
+/// The distance from `p` to the baseline of `wall`: to the arc itself for an arc wall.
 #[must_use]
 pub fn baseline_distance(wall: &Wall, p: P) -> f64 {
-    segment_distance(p, wall.start, wall.end)
+    if wall.is_arc() {
+        wall.nearest(p).2
+    } else {
+        segment_distance(p, wall.start, wall.end)
+    }
 }
 
 #[cfg(test)]
@@ -848,6 +885,27 @@ mod tests {
             bulge: 0.0,
             lean: [0.0; 2],
         }
+    }
+
+    #[test]
+    fn an_arc_is_met_on_the_arc_itself_not_on_its_chord() {
+        // The half circle from (0, 0) to (4, 0) about (2, 0) through (2, -2).
+        let arc = Wall {
+            bulge: 1.0,
+            ..wall([0.0, 0.0], [4.0, 0.0], 0.2, LocationLine::Center)
+        };
+        // A point of the chord is 2 m from the arc, and the lowest point of the arc is on it.
+        assert!((baseline_distance(&arc, [2.0, 0.0]) - 2.0).abs() < 1e-9);
+        assert!(baseline_distance(&arc, [2.0, -2.0]) < 1e-9);
+        // A vertical line meets the arc once below the chord; a line above it does not.
+        let hits = baseline_hits(&arc, [3.0, 5.0], [0.0, 1.0]);
+        assert_eq!(hits.len(), 1);
+        assert!((hits[0][0] - 3.0).abs() < 1e-9 && (hits[0][1] + 3.0_f64.sqrt()).abs() < 1e-9);
+        assert!(baseline_hits(&arc, [0.0, 1.0], [1.0, 0.0]).is_empty());
+        assert_eq!(baseline_hits(&arc, [0.0, -1.0], [1.0, 0.0]).len(), 2);
+        // A straight wall is met on its line, also past its ends.
+        let line = wall([0.0, 0.0], [4.0, 0.0], 0.2, LocationLine::Center);
+        assert_eq!(baseline_hits(&line, [9.0, 5.0], [0.0, 1.0]), [[9.0, 0.0]]);
     }
 
     #[test]
