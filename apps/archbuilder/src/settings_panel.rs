@@ -15,7 +15,7 @@ struct Message {
 }
 
 /// The name of each setting.
-const LABELS: [(&str, Message); 17] = [
+const LABELS: [(&str, Message); 18] = [
     (
         "ui.language",
         Message {
@@ -38,6 +38,12 @@ const LABELS: [(&str, Message); 17] = [
         "ui.scale",
         Message {
             message_id: "ab-settings-scale",
+        },
+    ),
+    (
+        "ui.scroll_device",
+        Message {
+            message_id: "ab-settings-scroll-device",
         },
     ),
     (
@@ -121,7 +127,7 @@ const LABELS: [(&str, Message); 17] = [
 ];
 
 /// The name of each value of a choice.
-const CHOICES: [(&str, Message); 18] = [
+const CHOICES: [(&str, Message); 21] = [
     (
         "system",
         Message {
@@ -180,6 +186,24 @@ const CHOICES: [(&str, Message); 18] = [
         "comfortable",
         Message {
             message_id: "ab-choice-comfortable",
+        },
+    ),
+    (
+        "auto",
+        Message {
+            message_id: "ab-choice-scroll-auto",
+        },
+    ),
+    (
+        "mouse",
+        Message {
+            message_id: "ab-choice-scroll-mouse",
+        },
+    ),
+    (
+        "touchpad",
+        Message {
+            message_id: "ab-choice-scroll-touchpad",
         },
     ),
     (
@@ -442,7 +466,33 @@ impl SettingsPanel {
 
 #[cfg(test)]
 mod tests {
+    #![allow(clippy::unwrap_used, reason = "test code")]
+
     use super::*;
+
+    #[test]
+    fn every_setting_and_choice_of_the_product_has_a_name() {
+        let owner = arc_doc::package::LockOwner {
+            user: "test".into(),
+            host: "test".into(),
+            application: "test".into(),
+            time_unix_ms: 0,
+        };
+        let clock = std::sync::Arc::new(arc_command::FixedClock(0));
+        let product = crate::product(clock, owner).unwrap();
+        for setting in product.settings().iter() {
+            assert!(
+                LABELS.iter().any(|(k, _)| *k == setting.key),
+                "{}",
+                setting.key
+            );
+            if let SettingType::Choice(choices) = &setting.ty {
+                for choice in *choices {
+                    assert!(CHOICES.iter().any(|(k, _)| k == choice), "{choice}");
+                }
+            }
+        }
+    }
 
     #[test]
     fn every_setting_stands_in_the_section_of_its_kind() {
