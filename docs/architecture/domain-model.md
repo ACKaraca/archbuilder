@@ -1777,7 +1777,8 @@ Derived, never stored:
   only the core takes space from another body). Between equal functions the pair decides: the
   record's `through`, else the table (a column through a wall and a beam, a beam through a wall, a
   floor through a wall, beam or column, a roof through a wall, a column or beam through a roof,
-  the deeper of two beams, the thicker of two walls), else the older element.
+  the deeper of two beams, the thicker of two walls), else the body the record names first (the
+  age of an element is not stored).
 - **Resolved bodies.** `bodies::takers` lists the space other bodies take from an element. The
   layers of a wall (`cleanup::wall_pieces`) and the body of a column (`structural::body`) are made
   without it. The plan, the sections, the 3D view, the quantities (`quantity::of`), the mesh
