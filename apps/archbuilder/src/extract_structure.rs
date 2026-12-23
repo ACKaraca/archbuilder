@@ -11,7 +11,7 @@ use arc_mesh::TriMesh;
 use archbuilder_model::profile::Material;
 use archbuilder_model::spatial;
 use archbuilder_model::structural::{self, KINDS};
-use archbuilder_model::types::{COLUMN, FLOOR, LEVEL, SECTION_TYPE, STOREY, WALL};
+use archbuilder_model::types::{BEAM, COLUMN, FLOOR, LEVEL, SECTION_TYPE, STOREY, WALL};
 
 const fn color(material: Material) -> Color {
     let (r, g, b) = match material {
@@ -63,6 +63,7 @@ pub fn dependents(snapshot: &Snapshot, changes: &Changes) -> Vec<ObjectId> {
             key.as_str(),
             SECTION_TYPE
                 | COLUMN
+                | BEAM
                 | FLOOR
                 | WALL
                 | STOREY

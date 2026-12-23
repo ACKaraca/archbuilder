@@ -20,8 +20,8 @@ pub type Facets = Vec<[[f64; 2]; 4]>;
 struct Picked {
     corner: Corner,
     list: Vec<Arrangement>,
-    /// The arrangement the corner has.
-    present: usize,
+    /// The arrangement the corner has; none when its ends have styles the list does not give.
+    present: Option<usize>,
     /// The arrangement that is shown.
     shown: usize,
 }
@@ -61,8 +61,9 @@ impl CornerTool {
     }
 
     /// A click at `at` on `storey`: picks the corner within `reach` meters, replacing a picked
-    /// one. The arrangement the corner has is shown first. False when no two wall ends meet
-    /// there; the tool then keeps what it had.
+    /// one. The arrangement the corner has is shown first, else the first of the list. False
+    /// when no two wall ends meet there and no end lies on a wall; the tool then keeps what it
+    /// had.
     pub fn pick(
         &mut self,
         snapshot: &Snapshot,
@@ -74,12 +75,12 @@ impl CornerTool {
             return false;
         };
         let list = corner::arrangements(snapshot, &corner);
-        let present = corner::current(snapshot, &corner, &list).unwrap_or(0);
+        let present = corner::current(snapshot, &corner, &list);
         self.picked = Some(Picked {
             corner,
             list,
             present,
-            shown: present,
+            shown: present.unwrap_or(0),
         });
         true
     }
@@ -117,7 +118,7 @@ impl CornerTool {
             count: p.list.len(),
             kind: a.kind,
             wall: a.wall,
-            present: p.shown == p.present,
+            present: p.present == Some(p.shown),
         })
     }
 
@@ -134,7 +135,7 @@ impl CornerTool {
     /// the corner has that arrangement already (nothing changes and there is no undo step).
     pub fn apply(&mut self) -> Option<Invocation> {
         let p = self.picked.take()?;
-        (p.shown != p.present).then(|| {
+        (p.present != Some(p.shown)).then(|| {
             Invocation::new(
                 WALL_CORNER,
                 json!({

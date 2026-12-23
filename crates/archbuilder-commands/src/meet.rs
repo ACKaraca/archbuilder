@@ -47,6 +47,9 @@ pub const MAX_WALLS: usize = crate::modify::MAX_OBJECTS;
 /// length; a corner farther away opens.
 const MAX_STRETCH: f64 = 100.0;
 
+/// An end that would move less than this stays where it is, in meters.
+const UNMOVED: f64 = 1.0e-9;
+
 type P = [f64; 2];
 
 /// What is done to the held walls.
@@ -70,6 +73,10 @@ pub enum Gesture {
         /// The new length along the baseline, in meters.
         length: f64,
     },
+    /// The radius of the first held wall, a curved one, is set: both ends stay and the arc keeps
+    /// its side. The walls standing on it follow along their own lines, or their corner opens;
+    /// its doors and windows keep their place (the nearest point of the new arc).
+    Radius(f64),
 }
 
 /// The input of [`plan`].
@@ -373,6 +380,10 @@ fn follow(old: &Wall, cur: &Wall, k: usize, target: &Wall, reach: Reach) -> Opti
     {
         return None;
     }
+    // A foot that stays where it is leaves the wall as it is, to the last digit.
+    if gap(q, point) <= UNMOVED {
+        return Some(*cur);
+    }
     let moved = with_end(cur, k, q);
     (moved.length() >= types::MIN_WALL_LENGTH
         && dot(sub(moved.end, moved.start), sub(old.end, old.start)) > 0.0)
@@ -416,6 +427,8 @@ struct Scene {
     cornered: BTreeSet<(usize, usize)>,
     /// The ends of leading walls that slid along a carrier.
     slid: usize,
+    /// A leading wall that the corners it keeps would turn end for end.
+    turned: Option<usize>,
 }
 
 fn name_of(snapshot: &Snapshot, id: ObjectId) -> String {
@@ -486,6 +499,7 @@ impl Scene {
             claimed: BTreeSet::new(),
             cornered: BTreeSet::new(),
             slid: 0,
+            turned: None,
         })
     }
 
@@ -516,6 +530,56 @@ impl Scene {
         })
     }
 
+    /// The leading wall `i`, settled at `new`, with each end that rested on a carrier slid along
+    /// it; the carrier never changes. See [`Scene::settle`] for `placed` and `reflects`.
+    fn slide(
+        &mut self,
+        i: usize,
+        old: &Wall,
+        mut new: Wall,
+        placed: Option<usize>,
+        reflects: bool,
+    ) -> Wall {
+        let after = |e: usize| if reflects { 1 - e } else { e };
+        for e in 0..2 {
+            let t = after(e);
+            if placed == Some(t)
+                || !joins(old, e)
+                || new.is_arc()
+                || self.cornered.contains(&(i, t))
+            {
+                continue;
+            }
+            let point = end_of(old, e);
+            let carrier = self.items.iter().enumerate().find(|(j, other)| {
+                *j != i && !other.led && other.akin(&self.items[i]) && on_body(&other.old, point)
+            });
+            let Some((_, carrier)) = carrier else {
+                continue;
+            };
+            let at = end_of(&new, t);
+            let slid = join::baseline_hits(&carrier.new, new.start, sub(new.end, new.start))
+                .into_iter()
+                .min_by(|a, b| gap(*a, at).total_cmp(&gap(*b, at)))
+                // Only as far as the carrier reaches: past its end the corner opens.
+                .filter(|q| {
+                    gap(*q, at) <= MAX_STRETCH * new.length()
+                        && join::baseline_distance(&carrier.new, *q) <= JOIN_TOLERANCE
+                })
+                .map(|q| with_end(&new, t, q))
+                .filter(|c| {
+                    c.length() >= types::MIN_WALL_LENGTH
+                        && dot(sub(c.end, c.start), sub(new.end, new.start)) > 0.0
+                });
+            if let Some(slid) = slid {
+                new = slid;
+                self.cornered.insert((i, t));
+                self.slid += 1;
+            }
+        }
+        new
+    }
+
     /// Settles the leading wall `i` at `rigid`, where the motion alone puts it: the free walls
     /// whose ends met it follow by length and its own ends go to the corners they keep, an end
     /// that rested on a carrier slides along it, and its riders follow. `placed` is an end that
@@ -524,9 +588,11 @@ impl Scene {
         let old = self.items[i].old;
         let mut new = rigid;
         let after = |e: usize| if reflects { 1 - e } else { e };
-        // The corners of two ends.
+        // The corners of two ends. The followers of one corner are read together, so the result
+        // does not depend on the order of the walls.
         for e in 0..2 {
-            if placed == Some(after(e)) || !joins(&old, e) {
+            let t = after(e);
+            if placed == Some(t) || !joins(&old, e) {
                 continue;
             }
             let point = end_of(&old, e);
@@ -541,66 +607,45 @@ impl Scene {
                                 && gap(end_of(&other.old, k), point) <= JOIN_TOLERANCE
                         })
                 });
-            for j in 0..self.items.len() {
-                if j == i || !self.items[j].free() || !self.items[j].akin(&self.items[i]) {
-                    continue;
+            let peers: Vec<(usize, usize)> = (0..self.items.len())
+                .filter(|j| *j != i && self.items[*j].free() && self.items[*j].akin(&self.items[i]))
+                .flat_map(|j| [(j, 0), (j, 1)])
+                .filter(|(j, k)| {
+                    let other = &self.items[*j];
+                    joins(&other.old, *k)
+                        && !self.claimed.contains(&(*j, *k))
+                        && gap(end_of(&other.old, *k), point) <= JOIN_TOLERANCE
+                })
+                .collect();
+            if !rigid_node {
+                // The end goes to the corner farthest outward along the wall; the other peers
+                // then stand on its body.
+                let outward = |q: P| {
+                    let along = dot(sub(q, new.start), sub(new.end, new.start));
+                    if t == 1 { along } else { -along }
+                };
+                let corner = peers
+                    .iter()
+                    .filter_map(|(j, k)| {
+                        let other = &self.items[*j];
+                        follow(&other.old, &other.new, *k, &new, Reach::Line)
+                            .map(|moved| end_of(&moved, *k))
+                    })
+                    .max_by(|a, b| outward(*a).total_cmp(&outward(*b)));
+                if let Some(corner) = corner {
+                    new = with_end(&new, t, corner);
+                    self.cornered.insert((i, t));
                 }
-                for k in 0..2 {
-                    let other = &self.items[j];
-                    if !joins(&other.old, k)
-                        || self.claimed.contains(&(j, k))
-                        || gap(end_of(&other.old, k), point) > JOIN_TOLERANCE
-                    {
-                        continue;
-                    }
-                    let Some(moved) = follow(&other.old, &other.new, k, &new, Reach::Line) else {
-                        continue;
-                    };
-                    let corner = end_of(&moved, k);
-                    if rigid_node && gap(corner, end_of(&new, after(e))) > JOIN_TOLERANCE {
-                        continue;
-                    }
+            }
+            for (j, k) in peers {
+                let other = &self.items[j];
+                if let Some(moved) = follow(&other.old, &other.new, k, &new, Reach::Body) {
                     self.items[j].new = moved;
                     self.claimed.insert((j, k));
-                    if !rigid_node && self.cornered.insert((i, after(e))) {
-                        new = with_end(&new, after(e), corner);
-                    }
                 }
             }
         }
-        // An end that rested on a carrier slides along it; the carrier never changes.
-        for e in 0..2 {
-            let t = after(e);
-            if placed == Some(t)
-                || !joins(&old, e)
-                || new.is_arc()
-                || self.cornered.contains(&(i, t))
-            {
-                continue;
-            }
-            let point = end_of(&old, e);
-            let carrier = self.items.iter().enumerate().find(|(j, other)| {
-                *j != i && !other.led && other.akin(&self.items[i]) && on_body(&other.old, point)
-            });
-            let Some((_, carrier)) = carrier else {
-                continue;
-            };
-            let at = end_of(&new, t);
-            let slid = join::baseline_hits(&carrier.new, new.start, sub(new.end, new.start))
-                .into_iter()
-                .min_by(|a, b| gap(*a, at).total_cmp(&gap(*b, at)))
-                .filter(|q| gap(*q, at) <= MAX_STRETCH * new.length())
-                .map(|q| with_end(&new, t, q))
-                .filter(|c| {
-                    c.length() >= types::MIN_WALL_LENGTH
-                        && dot(sub(c.end, c.start), sub(new.end, new.start)) > 0.0
-                });
-            if let Some(slid) = slid {
-                new = slid;
-                self.cornered.insert((i, t));
-                self.slid += 1;
-            }
-        }
+        let new = self.slide(i, &old, new, placed, reflects);
         // The riders: their feet follow as far as the wall now reaches.
         for j in 0..self.items.len() {
             if j == i || !self.items[j].free() || !self.items[j].akin(&self.items[i]) {
@@ -619,6 +664,12 @@ impl Scene {
                     self.claimed.insert((j, k));
                 }
             }
+        }
+        // The corners must not turn a straight wall end for end, or leave it without a length.
+        if !new.is_arc()
+            && (too_short(&new) || dot(sub(new.end, new.start), sub(rigid.end, rigid.start)) <= 0.0)
+        {
+            self.turned.get_or_insert(i);
         }
         self.items[i].new = new;
     }
@@ -774,8 +825,16 @@ impl Scene {
 
     /// The corners of the changed walls with their geometry after the gesture (`new`) or before
     /// it: `(wall, end, other wall, point)`.
-    fn corners(&self, new: bool) -> Vec<(usize, usize, usize, P)> {
+    fn corners(&self, new: bool, reflects: bool) -> Vec<(usize, usize, usize, P)> {
         let of = |item: &Item| if new { item.new } else { item.old };
+        // A reflection stores a held wall with its ends swapped: its end is named as it was.
+        let named = |item: &Item, e: usize| {
+            if new && reflects && item.held {
+                1 - e
+            } else {
+                e
+            }
+        };
         let met = |a: &Wall, e: usize, b: &Wall| {
             let p = end_of(a, e);
             joins(a, e)
@@ -785,18 +844,19 @@ impl Scene {
         let changed = |item: &Item| item.old != item.new;
         let mut out = Vec::new();
         for (i, a) in self.items.iter().enumerate().filter(|(_, a)| changed(a)) {
+            let wa = of(a);
             for (j, b) in self.items.iter().enumerate() {
-                if i == j || !a.akin(b) {
+                if i == j || apart(&wa, if new { &b.new } else { &b.old }) || !a.akin(b) {
                     continue;
                 }
-                let (wa, wb) = (of(a), of(b));
+                let wb = of(b);
                 for e in 0..2 {
                     if met(&wa, e, &wb) {
-                        out.push((i, e, j, end_of(&wa, e)));
+                        out.push((i, named(a, e), j, end_of(&wa, e)));
                     }
                     // The ends of a changed wall are read when its own turn comes.
                     if !changed(b) && met(&wb, e, &wa) {
-                        out.push((j, e, i, end_of(&wb, e)));
+                        out.push((j, named(b, e), i, end_of(&wb, e)));
                     }
                 }
             }
@@ -805,9 +865,8 @@ impl Scene {
     }
 
     /// The corners that open or close.
-    fn turned_corners(&self) -> Vec<Corner> {
-        let (before, after) = (self.corners(false), self.corners(true));
-        let key = |c: &(usize, usize, usize, P)| (c.0, c.1, c.2);
+    fn turned_corners(&self, reflects: bool) -> Vec<Corner> {
+        let (before, after) = (self.corners(false, reflects), self.corners(true, reflects));
         let mut out: Vec<Corner> = Vec::new();
         let mut note = |c: &(usize, usize, usize, P), opens: bool| {
             let (a, b) = (&self.items[c.0], &self.items[c.2]);
@@ -831,28 +890,25 @@ impl Scene {
                 kept,
             });
         };
+        // A corner opens when an end that met a wall meets none any more, and closes when an end
+        // that met none meets one. An end that leaves one wall of a corner for another (a peer
+        // that now stands on the body of the held wall) opens nothing.
+        let end = |c: &(usize, usize, usize, P)| (c.0, c.1);
         for c in &before {
-            if !after.iter().any(|d| key(d) == key(c)) {
+            if !after.iter().any(|d| end(d) == end(c)) {
                 note(c, true);
             }
         }
         for c in &after {
-            if !before.iter().any(|d| key(d) == key(c)) {
+            if !before.iter().any(|d| end(d) == end(c)) {
                 note(c, false);
             }
         }
         out
     }
 
-    /// The checks and the result.
-    fn finish(
-        self,
-        snapshot: &Snapshot,
-        xf: Option<&Xform>,
-        checked: bool,
-    ) -> Result<Plan, Impossible> {
-        let reflect = xf.filter(|x| x.reflects());
-        // A held wall never comes to lie on the wall that ran on in its line.
+    /// The refusal of a held wall that would come to lie on the wall that ran on in its line.
+    fn covered(&self, snapshot: &Snapshot) -> Option<Impossible> {
         for &h in &self.held {
             let own = &self.items[h];
             if own.old == own.new {
@@ -873,12 +929,33 @@ impl Scene {
                     && overlap(&own.new, &other.new)
             });
             if let Some(other) = covered {
-                return Err(Impossible::Overlap {
+                return Some(Impossible::Overlap {
                     name: name_of(snapshot, own.id),
                     other: other.id,
                     other_name: name_of(snapshot, other.id),
                 });
             }
+        }
+        None
+    }
+
+    /// The checks and the result.
+    fn finish(
+        self,
+        snapshot: &Snapshot,
+        xf: Option<&Xform>,
+        checked: bool,
+        placed: Vec<Hosted>,
+    ) -> Result<Plan, Impossible> {
+        let reflect = xf.filter(|x| x.reflects());
+        if let Some(item) = self.turned.map(|i| &self.items[i]) {
+            return Err(Impossible::TooShort {
+                wall: item.id,
+                name: name_of(snapshot, item.id),
+            });
+        }
+        if let Some(covered) = self.covered(snapshot) {
+            return Err(covered);
         }
         let mut changes = Vec::new();
         for item in &self.items {
@@ -895,7 +972,9 @@ impl Scene {
                 .shift
                 .unwrap_or_else(|| start_shift(&item.old, &item.new));
             let turned = reflect.filter(|_| item.held);
-            let hosted = if shift == 0.0 && turned.is_none() {
+            let hosted = if item.held && !placed.is_empty() {
+                placed.clone()
+            } else if shift == 0.0 && turned.is_none() {
                 Vec::new()
             } else {
                 // A reflection measures from the other end of the wall as it was.
@@ -935,11 +1014,20 @@ impl Scene {
             Vec::new()
         };
         Ok(Plan {
-            corners: self.turned_corners(),
+            corners: self.turned_corners(reflect.is_some()),
             changes,
             offset: None,
             locked: false,
-            kept: self.claimed.len() + self.slid,
+            // A foot that stayed where it was followed nothing.
+            kept: self.slid
+                + self
+                    .claimed
+                    .iter()
+                    .filter(|(j, k)| {
+                        let item = &self.items[*j];
+                        gap(end_of(&item.old, *k), end_of(&item.new, *k)) > 0.0
+                    })
+                    .count(),
             meets,
         })
     }
@@ -1031,6 +1119,24 @@ fn rules(snapshot: &Snapshot, changes: &[Change]) -> arc_base::Result<Vec<[Strin
     Ok(meets)
 }
 
+/// Whether the baselines of two walls are too far apart to meet: their boxes in plan, with the
+/// arc of a curved one, do not come within the join tolerance. Cheap, and true of nearly every
+/// pair of walls of a storey.
+fn apart(a: &Wall, b: &Wall) -> bool {
+    let reach = |w: &Wall, k: usize| {
+        // An arc lies within its sagitta of its chord.
+        let pad = w.bulge.abs() * w.chord() / 2.0 + JOIN_TOLERANCE;
+        (
+            w.start[k].min(w.end[k]) - pad,
+            w.start[k].max(w.end[k]) + pad,
+        )
+    };
+    (0..2).any(|k| {
+        let ((alo, ahi), (blo, bhi)) = (reach(a, k), reach(b, k));
+        alo > bhi || blo > ahi
+    })
+}
+
 /// The result of a gesture on the held walls, or why it is impossible. The commands and the
 /// preview on the canvas both call this; see the module notes for what each neighbor does.
 ///
@@ -1062,6 +1168,8 @@ pub(crate) fn plan_with(
             .ok_or_else(|| Impossible::Rule(Error::new(codes::KIND_MISMATCH)))
     };
     let (mut offset, mut locked, mut motion) = (None, false, None);
+    // The doors and windows of the held wall, when the gesture places them itself.
+    let mut placed: Vec<Hosted> = Vec::new();
     match request.gesture {
         Gesture::End { end, to } => {
             first(&scene)?;
@@ -1095,6 +1203,35 @@ pub(crate) fn plan_with(
             let to = end_of(&exact, 1 - fixed);
             scene.drag_end(snapshot, 1 - fixed, to, Some(exact), false)?;
         }
+        Gesture::Radius(radius) => {
+            let own = first(&scene)?;
+            if own.arc().is_none() {
+                return Err(Impossible::Rule(Error::new(codes::NOT_AN_ARC)));
+            }
+            // A radius so large that the wall would be stored straight is refused, too.
+            let curved = own
+                .with_radius(radius)
+                .filter(|w| w.is_arc())
+                .ok_or_else(|| Impossible::Rule(Error::new(codes::ARC_RADIUS)))?;
+            if curved.sweep().abs() > archbuilder_model::wall::SWEEP_RANGE.1 {
+                return Err(Impossible::Sweep);
+            }
+            placed = archbuilder_model::insert::hosted(snapshot, request.held[0])
+                .iter()
+                .map(|(object, item)| Hosted {
+                    insert: object.id,
+                    distance: archbuilder_model::insert::Insert::stored_distance(
+                        snapshot,
+                        object,
+                        curved.distance_of(own.point_at(item.distance)),
+                    ),
+                    hand: None,
+                })
+                .collect();
+            let h = scene.held[0];
+            scene.items[h].shift = Some(0.0);
+            scene.settle_riders(h, curved);
+        }
         Gesture::Move(xf) => {
             if !xf.is_finite() {
                 return Err(Impossible::Rule(crate::modify::invalid()));
@@ -1102,12 +1239,26 @@ pub(crate) fn plan_with(
             if scene.held.is_empty() {
                 return Ok(Plan::default());
             }
-            let alone = request.held.len() == 1 && !others;
+            // A door or window whose wall is held goes with it and is no element of its own
+            // here, and an element named twice is one.
+            let distinct: BTreeSet<ObjectId> = request.held.iter().copied().collect();
+            let own = distinct
+                .iter()
+                .filter(|id| {
+                    !spatial::get(snapshot, **id)
+                        .and_then(|o| o.header.owner)
+                        .is_some_and(|host| {
+                            distinct.contains(&host)
+                                && spatial::type_of(snapshot, host).as_deref() == Some(WALL)
+                        })
+                })
+                .count();
+            let alone = own == 1 && !others;
             (offset, locked) = scene.move_whole(&xf, request.toggled, alone);
             motion = Some(xf);
         }
     }
-    let mut plan = scene.finish(snapshot, motion.as_ref(), checked)?;
+    let mut plan = scene.finish(snapshot, motion.as_ref(), checked, placed)?;
     plan.offset = offset;
     plan.locked = locked;
     Ok(plan)

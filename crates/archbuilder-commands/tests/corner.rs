@@ -170,3 +170,183 @@ fn two_walls_offer_the_miter_each_wall_through_and_no_join() {
         .is_err()
     );
 }
+
+// The findings of the review of the corner arrangements follow.
+
+#[test]
+fn a_corner_set_by_hand_to_what_the_list_does_not_offer_has_no_present_entry() {
+    let env = Env::new();
+    let walls = [
+        wall_at(&env, [0.0, 0.0], [5.0, 0.0], 0.2),
+        wall_at(&env, [0.0, 0.0], [0.0, 5.0], 0.2),
+        wall_at(&env, [0.0, 0.0], [-5.0, 1.0], 0.2),
+        wall_at(&env, [0.0, 0.0], [1.0, -5.0], 0.2),
+    ];
+    // Two of the four ends are taken out of the join: the list offers the join of all, the join
+    // without one wall and no join, and none of them is this.
+    for k in [1, 3] {
+        env.run(
+            "archbuilder.wall.join_style",
+            json!({"walls": [walls[k]], "end": "start", "style": "disallowed"}),
+        )
+        .unwrap();
+    }
+    let listed = corner(&env, [0.0, 0.0]);
+    assert!(listed.get("current").is_none(), "{listed}");
+    assert_eq!(listed["arrangements"][0]["kind"], "joined");
+    let s = env.snapshot();
+    let c = corner::corner_at(&s, storey(&env, walls[0]), [0.0, 0.0], 0.3).unwrap();
+    let list = corner::arrangements(&s, &c);
+    assert_eq!(corner::current(&s, &c, &list), None);
+    // The join of all can be chosen: it is no longer taken for the present one.
+    let applied = env
+        .run(
+            "archbuilder.wall.corner",
+            json!({"at": [0.0, 0.0], "arrangement": 0}),
+        )
+        .unwrap()
+        .value;
+    assert_eq!(applied["current"], 0);
+    for id in walls {
+        assert_eq!(wall(&env, id).start_join, JoinStyle::Auto);
+    }
+    // From no present entry, next is the first and previous the last.
+    for (by, expected) in [(1, 0), (-1, list.len() - 1)] {
+        env.document.undo().wait().unwrap();
+        assert_eq!(step(&env, [0.0, 0.0], by)["current"], expected);
+    }
+}
+
+#[test]
+fn a_t_is_a_corner_whose_stem_stops_at_the_wall_that_runs_through_or_not() {
+    let env = Env::new();
+    let through = wall_at(&env, [0.0, 0.0], [5.0, 0.0], 0.2);
+    let stem = wall_at(&env, [2.5, 0.0], [2.5, 3.0], 0.2);
+    let listed = corner(&env, [2.5, 0.1]);
+    assert_eq!(listed["at"], json!([2.5, 0.0]));
+    assert_eq!(listed["walls"], json!([stem.to_string()]));
+    assert_eq!(listed["through"], json!(through.to_string()));
+    // The stem stops at the face (present), or does not join; butt and square give the same
+    // as the first and are not listed again.
+    let kinds: Vec<&str> = listed["arrangements"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|a| a["kind"].as_str().unwrap())
+        .collect();
+    assert_eq!(kinds, ["joined", "apart"]);
+    assert_eq!(listed["current"], 0);
+    let before = env.dump();
+    let apart = step(&env, [2.5, 0.0], 1);
+    assert_eq!(apart["current"], 1);
+    assert_eq!(wall(&env, stem).start_join, JoinStyle::Disallowed);
+    assert_eq!(wall(&env, stem).end_join, JoinStyle::Auto);
+    assert_eq!(wall(&env, through), {
+        env.document.undo().wait().unwrap();
+        wall(&env, through)
+    });
+    assert_eq!(env.dump(), before);
+    // Two walls that only cross have no end at the crossing and so nothing to arrange.
+    let env = Env::new();
+    wall_at(&env, [0.0, 0.0], [5.0, 0.0], 0.2);
+    wall_at(&env, [2.5, -2.0], [2.5, 2.0], 0.2);
+    assert_eq!(
+        env.run("archbuilder.wall.corner_list", json!({"at": [2.5, 0.0]}))
+            .unwrap_err()
+            .code(),
+        "ab.cmd.no_corner_at"
+    );
+}
+
+#[test]
+fn the_arrangements_among_many_walls_are_those_of_the_storey_joined_whole() {
+    // A corner in a grid of walls: the footprints of each arrangement, made from the walls near
+    // the corner, are the footprints the whole storey gives with those styles.
+    let env = Env::new();
+    for i in 0..5 {
+        for k in 0..4 {
+            let (a, b, c) = (
+                f64::from(k) * 3.0,
+                f64::from(k + 1) * 3.0,
+                f64::from(i) * 3.0,
+            );
+            wall_at(&env, [a, c], [b, c], 0.2);
+            wall_at(&env, [c, a], [c, b], 0.3);
+        }
+    }
+    let s = env.snapshot();
+    let ground = storey(&env, common::walls(&env)[0].id);
+    let c = corner::corner_at(&s, ground, [6.0, 6.0], 0.3).unwrap();
+    assert_eq!(c.ends.len(), 4);
+    let list = corner::arrangements(&s, &c);
+    assert!(list.len() >= 3);
+    let whole = |styles: &[JoinStyle]| -> Vec<[[f64; 2]; 4]> {
+        let objects = spatial::walls(&s, ground);
+        let walls: Vec<Wall> = objects
+            .iter()
+            .map(|o| {
+                let mut w = Wall::from_values(&o.values).unwrap();
+                for (end, style) in c.ends.iter().zip(styles) {
+                    if end.wall == o.id && end.end == 0 {
+                        w.start_join = *style;
+                    } else if end.wall == o.id {
+                        w.end_join = *style;
+                    }
+                }
+                w
+            })
+            .collect();
+        let feet = archbuilder_model::join::footprints(&walls);
+        c.ends
+            .iter()
+            .map(|e| feet[objects.iter().position(|o| o.id == e.wall).unwrap()])
+            .collect()
+    };
+    for a in &list {
+        let near: Vec<[[f64; 2]; 4]> = a.footprints.iter().map(|f| f[0]).collect();
+        assert_eq!(near, whole(&a.styles), "{:?}", a.kind);
+    }
+    assert_eq!(corner::current(&s, &c, &list), Some(0));
+}
+
+#[test]
+#[ignore = "a measurement"]
+#[allow(clippy::print_stdout, reason = "a measurement")]
+fn the_cost_of_a_corner_among_1000_walls() {
+    // Run in release:
+    // `cargo test --release -p archbuilder-commands --test corner -- --ignored --nocapture`.
+    let env = Env::new();
+    for i in 0..=22 {
+        for k in 0..22 {
+            let (a, b, c) = (f64::from(k), f64::from(k + 1), f64::from(i));
+            wall_at(&env, [a, c], [b, c], 0.2);
+            wall_at(&env, [c, a], [c, b], 0.2);
+        }
+    }
+    println!("{} walls", common::walls(&env).len());
+    let started = std::time::Instant::now();
+    for _ in 0..20 {
+        corner(&env, [11.0, 11.0]);
+    }
+    println!("the list of a corner: {:?}", started.elapsed() / 20);
+    let started = std::time::Instant::now();
+    for _ in 0..20 {
+        step(&env, [11.0, 11.0], 1);
+    }
+    println!("one step, as a command: {:?}", started.elapsed() / 20);
+    // For comparison: another command that writes one field of one wall.
+    let one = common::walls(&env)[500].id;
+    let started = std::time::Instant::now();
+    for k in 0..20 {
+        let style = if k % 2 == 0 { "butt" } else { "auto" };
+        env.run(
+            "archbuilder.wall.join_style",
+            json!({"walls": [one], "end": "end", "style": style}),
+        )
+        .unwrap();
+    }
+    println!(
+        "a join style set by its own command: {:?}",
+        started.elapsed() / 20
+    );
+}

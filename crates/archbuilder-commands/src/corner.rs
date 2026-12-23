@@ -64,12 +64,17 @@ pub struct Row {
 pub struct Arranged {
     /// The point of the corner.
     pub at: [f64; 2],
-    /// The walls that meet there.
+    /// The walls whose ends meet there.
     pub walls: Vec<IdParam>,
+    /// At a T: the wall the ends lie on, which runs through.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub through: Option<IdParam>,
     /// The arrangements, without repeats.
     pub arrangements: Vec<Row>,
-    /// The position of the arrangement the corner has (after the command).
-    pub current: usize,
+    /// The position of the arrangement the corner has (after the command); absent when its ends
+    /// have join styles that no entry of the list gives.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub current: Option<usize>,
 }
 
 fn found(snapshot: &Snapshot, p: &AtCorner) -> Result<(Corner, Vec<Arrangement>)> {
@@ -100,6 +105,7 @@ fn arranged(snapshot: &Snapshot, corner: &Corner, list: &[Arrangement]) -> Arran
     Arranged {
         at: corner.at,
         walls: corner.ends.iter().map(|e| IdParam(e.wall)).collect(),
+        through: corner.through.map(IdParam),
         arrangements: list
             .iter()
             .map(|a| Row {
@@ -107,7 +113,7 @@ fn arranged(snapshot: &Snapshot, corner: &Corner, list: &[Arrangement]) -> Arran
                 wall: a.wall.map(IdParam),
             })
             .collect(),
-        current: corner::current(snapshot, corner, list).unwrap_or(0),
+        current: corner::current(snapshot, corner, list),
     }
 }
 
@@ -116,12 +122,18 @@ fn set_corner(ctx: &mut Context<'_>, p: AtCorner) -> Result<Arranged> {
     let snapshot = ctx.snapshot().clone();
     let (corner, list) = found(&snapshot, &p)?;
     let count = list.len();
-    let now = corner::current(&snapshot, &corner, &list).unwrap_or(0);
+    let now = corner::current(&snapshot, &corner, &list);
     let target = match (p.arrangement, p.step) {
         (Some(k), None) if k < count => k,
         (None, Some(step)) => {
             let count = i64::try_from(count).unwrap_or(1).max(1);
-            let at = (i64::try_from(now).unwrap_or(0) + step % count).rem_euclid(count);
+            // From a corner without a present entry, the next is the first and the previous
+            // the last.
+            let from = match now {
+                Some(now) => i64::try_from(now).unwrap_or(0),
+                None => -i64::from(step > 0),
+            };
+            let at = (from + step % count).rem_euclid(count);
             usize::try_from(at).unwrap_or(0)
         }
         _ => return Err(Error::new(arc_command::error::codes::PARAMS_INVALID)),

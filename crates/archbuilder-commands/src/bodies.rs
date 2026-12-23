@@ -106,6 +106,128 @@ fn set_state(ctx: &mut Context<'_>, a: ObjectId, b: ObjectId, state: State) -> R
     ensure_valid(ctx)
 }
 
+/// Refuses what the records of the pair would do without an effect or with a wrong one, on the
+/// records as the command has written them: the body that loses space must be able to give it
+/// (`winner` takes from `loser`), and no ring of bodies that take from each other may close.
+fn settle(ctx: &mut Context<'_>, winner: ObjectId, loser: ObjectId) -> Result<()> {
+    let snapshot = ctx.snapshot();
+    let named = |code| {
+        Error::new(code)
+            .with_arg("name", bodies::name_of(snapshot, loser))
+            .with_arg("other", bodies::name_of(snapshot, winner))
+    };
+    let gives = spatial::get(snapshot, loser).is_some_and(|o| bodies::gives_way(snapshot, &o));
+    let takes = spatial::get(snapshot, winner).is_some_and(|o| bodies::takes_space(snapshot, &o));
+    if !gives || !takes {
+        return Err(named(codes::BODY_FIXED));
+    }
+    if bodies::ring(snapshot).is_some() {
+        return Err(named(codes::BODY_RING));
+    }
+    ensure_valid(ctx)
+}
+
+/// The records of the pair, every one a file may hold: joins, then cuts.
+fn records(snapshot: &Snapshot, a: ObjectId, b: ObjectId) -> (Vec<ObjectId>, Vec<ObjectId>) {
+    (
+        spatial::objects(snapshot, BODY_JOIN)
+            .iter()
+            .filter(|o| Join::of(o).is_some_and(|j| j.is_of(a, b)))
+            .map(|o| o.id)
+            .collect(),
+        spatial::objects(snapshot, BODY_CUT)
+            .iter()
+            .filter(|o| Cut::of(o).is_some_and(|c| c.is_of(a, b)))
+            .map(|o| o.id)
+            .collect(),
+    )
+}
+
+/// Gives `piece` the joins and cuts of `of`, as `snapshot` has them: a piece split off a wall
+/// keeps what the wall had. A join of the piece with a body it does not touch sleeps.
+pub(crate) fn copy_records(
+    ctx: &mut Context<'_>,
+    snapshot: &Snapshot,
+    of: ObjectId,
+    piece: ObjectId,
+) -> Result<()> {
+    let swap = |id: ObjectId| if id == of { piece } else { id };
+    for join in bodies::joins(snapshot) {
+        if join.partner(of).is_some() {
+            let values = Join::values(
+                swap(join.first),
+                swap(join.second),
+                join.state,
+                join.through,
+            );
+            create(ctx, BODY_JOIN, None, values)?;
+        }
+    }
+    for cut in bodies::cuts(snapshot) {
+        if cut.target == of || cut.cutter == of {
+            create(
+                ctx,
+                BODY_CUT,
+                None,
+                Cut::values(swap(cut.target), swap(cut.cutter)),
+            )?;
+        }
+    }
+    Ok(())
+}
+
+/// Points the joins and cuts of `from` at `to`, before `from` is deleted: the wall two walls
+/// are merged into keeps what both had. A record `to` already has for the same partner, and one
+/// between the two, goes with `from`.
+pub(crate) fn repoint_records(
+    ctx: &mut Context<'_>,
+    snapshot: &Snapshot,
+    from: ObjectId,
+    to: ObjectId,
+) -> Result<()> {
+    let (joins, cuts) = (bodies::joins(snapshot), bodies::cuts(snapshot));
+    let known = |partner: ObjectId| {
+        partner == to
+            || joins.iter().any(|j| j.is_of(to, partner))
+            || cuts.iter().any(|c| c.is_of(to, partner))
+    };
+    let point = |ctx: &mut Context<'_>, record: ObjectId, field: &str| {
+        ctx.txn()?
+            .modify(record, FieldPath::new(field), Some(Value::Reference(to)))
+    };
+    for join in &joins {
+        if join.partner(from).is_some_and(|p| !known(p)) {
+            let field = if join.first == from {
+                "first"
+            } else {
+                "second"
+            };
+            point(ctx, join.id, field)?;
+        }
+    }
+    for cut in &cuts {
+        let partner = if cut.target == from {
+            cut.cutter
+        } else if cut.cutter == from {
+            cut.target
+        } else {
+            continue;
+        };
+        if !known(partner) {
+            point(
+                ctx,
+                cut.id,
+                if cut.target == from {
+                    "target"
+                } else {
+                    "cutter"
+                },
+            )?;
+        }
+    }
+    Ok(())
+}
+
 fn touching(snapshot: &Snapshot, a: ObjectId, b: ObjectId) -> bool {
     let parts = |id| spatial::get(snapshot, id).and_then(|o| bodies::prisms(snapshot, &o));
     parts(a)
@@ -122,7 +244,14 @@ fn join(ctx: &mut Context<'_>, p: Pair) -> Result<Bonded> {
             .with_arg("name", bodies::name_of(ctx.snapshot(), a))
             .with_arg("other", bodies::name_of(ctx.snapshot(), b)));
     }
+    // One relation for a pair: a join replaces its cuts.
+    for cut in records(ctx.snapshot(), a, b).1 {
+        ctx.txn()?.delete(cut)?;
+    }
     set_state(ctx, a, b, State::Joined)?;
+    let winner = bodies::join_of(ctx.snapshot(), a, b)
+        .map_or(a, |j| bodies::runs_through(ctx.snapshot(), &j));
+    settle(ctx, winner, if winner == a { b } else { a })?;
     Ok(bonded(ctx.snapshot(), a, b))
 }
 
@@ -150,7 +279,12 @@ fn swap_priority(ctx: &mut Context<'_>, p: Pair) -> Result<Bonded> {
         FieldPath::new("through"),
         Some(Value::Enum(through.code())),
     )?;
-    ensure_valid(ctx)?;
+    let winner = if through == Through::First {
+        join.first
+    } else {
+        join.second
+    };
+    settle(ctx, winner, join.partner(winner).unwrap_or(winner))?;
     Ok(bonded(ctx.snapshot(), a, b))
 }
 
@@ -165,8 +299,13 @@ fn cut_of(snapshot: &Snapshot, target: ObjectId, cutter: ObjectId) -> Option<Cut
 fn cut(ctx: &mut Context<'_>, p: Pair) -> Result<Bonded> {
     let (target, cutter) = pair_of(ctx, &p)?;
     if cut_of(ctx.snapshot(), target, cutter).is_none() {
+        // One relation for a pair: a cut replaces its join and the cut the other way.
+        let (joins, cuts) = records(ctx.snapshot(), target, cutter);
+        for record in joins.into_iter().chain(cuts) {
+            ctx.txn()?.delete(record)?;
+        }
         create(ctx, BODY_CUT, None, Cut::values(target, cutter))?;
-        ensure_valid(ctx)?;
+        settle(ctx, cutter, target)?;
     }
     Ok(Bonded {
         bodies: [IdParam(target), IdParam(cutter)],

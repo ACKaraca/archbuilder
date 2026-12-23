@@ -607,14 +607,204 @@ pub fn expand(walls: &[Wall]) -> (Vec<Wall>, Vec<std::ops::Range<usize>>) {
     (out, ranges)
 }
 
-/// The footprints of the walls of one storey at one snapshot, by wall: one per facet.
-type Storey = std::collections::BTreeMap<arc_base::ObjectId, Vec<[P; 4]>>;
+/// The lowest and the highest corner of a box in plan.
+type PlanBox = (P, P);
+
+/// The footprints of the facets of one wall.
+type Feet = Vec<[P; 4]>;
+
+/// Whether two boxes come within `gap` of each other.
+fn boxes_meet(a: &PlanBox, b: &PlanBox, gap: f64) -> bool {
+    (0..2).all(|k| a.0[k] - gap <= b.1[k] && b.0[k] <= a.1[k] + gap)
+}
+
+/// The box of each baseline in plan, with the arc of a curved one.
+fn boxes_of(walls: &[Wall]) -> Vec<PlanBox> {
+    walls
+        .iter()
+        .map(|w| {
+            // An arc lies within its sagitta of its chord.
+            let pad = w.bulge.abs() * w.chord() / 2.0;
+            (
+                [
+                    w.start[0].min(w.end[0]) - pad,
+                    w.start[1].min(w.end[1]) - pad,
+                ],
+                [
+                    w.start[0].max(w.end[0]) + pad,
+                    w.start[1].max(w.end[1]) + pad,
+                ],
+            )
+        })
+        .collect()
+}
+
+/// The walls that can end at or run through one of `points`: those whose baseline box holds
+/// one, in the order of `boxes`.
+fn at_points(boxes: &[PlanBox], points: &[P]) -> Vec<usize> {
+    let gap = 8.0 * JOIN_TOLERANCE;
+    // One box around the points rejects most walls with one comparison.
+    let around = points.iter().fold(
+        ([f64::INFINITY; 2], [f64::NEG_INFINITY; 2]),
+        |(lo, hi), p| {
+            (
+                [lo[0].min(p[0]), lo[1].min(p[1])],
+                [hi[0].max(p[0]), hi[1].max(p[1])],
+            )
+        },
+    );
+    (0..boxes.len())
+        .filter(|&k| {
+            boxes_meet(&boxes[k], &around, gap)
+                && points.iter().any(|p| boxes_meet(&boxes[k], &(*p, *p), gap))
+        })
+        .collect()
+}
+
+/// The walls that decide the joined footprints of the walls `of`, those included, in the order
+/// of `walls`: the walls at their nodes (their ends, and between the facets of an arc) and the
+/// walls at the far ends of those, since what meets the far end of a wall decides how far a
+/// corner may reach. [`footprints`] of these gives the walls `of` the footprints the whole of
+/// `walls` gives them.
+fn deciding(walls: &[Wall], boxes: &[PlanBox], of: &[usize]) -> Vec<usize> {
+    let own: Vec<P> = of
+        .iter()
+        .flat_map(|&i| walls[i].facets())
+        .flat_map(|f| [f.start, f.end])
+        .collect();
+    let ends: Vec<P> = at_points(boxes, &own)
+        .into_iter()
+        .flat_map(|k| [walls[k].start, walls[k].end])
+        .collect();
+    at_points(boxes, &ends)
+}
+
+/// [`deciding`] for walls whose boxes are not known yet.
+pub(crate) fn deciding_among(walls: &[Wall], of: &[usize]) -> Vec<usize> {
+    deciding(walls, &boxes_of(walls), of)
+}
+
+/// The most walls of a storey at one snapshot that are joined with the walls around them only;
+/// when more are asked for, the storey is joined in one pass.
+const LOCAL_WALLS: usize = 48;
+
+/// The walls of one storey at one snapshot and their joined footprints, by wall: one per facet.
+///
+/// The footprint of a wall depends on the walls at its ends and on what meets the far ends of
+/// those (an end that nothing meets lets a corner reach farther), so a wall is joined with the
+/// walls within two steps of it and has the footprint the pass over the storey gives it. A rule
+/// that looks at a few walls of a new snapshot costs those walls; an extraction of the storey
+/// costs one pass.
+struct Storey {
+    ids: Vec<arc_base::ObjectId>,
+    at: HashMap<arc_base::ObjectId, usize>,
+    walls: Vec<Wall>,
+    /// The box of each baseline, with the arc of a curved one.
+    boxes: Vec<PlanBox>,
+    /// The thickest wall, in meters.
+    thickest: f64,
+    /// How many walls were joined on their own, and the footprints known.
+    feet: std::sync::Mutex<(usize, Vec<Option<Feet>>)>,
+}
+
+impl Storey {
+    fn read(snapshot: &arc_doc::Snapshot, storey: arc_base::ObjectId) -> Self {
+        let mut ids = Vec::new();
+        let mut walls = Vec::new();
+        for w in crate::spatial::walls(snapshot, storey) {
+            if let Some(data) = Wall::from_values(&w.values) {
+                ids.push(w.id);
+                walls.push(data);
+            }
+        }
+        Self::new(ids, walls)
+    }
+
+    fn new(ids: Vec<arc_base::ObjectId>, walls: Vec<Wall>) -> Self {
+        let boxes = boxes_of(&walls);
+        Self {
+            at: ids.iter().enumerate().map(|(i, id)| (*id, i)).collect(),
+            thickest: walls.iter().map(|w| w.thickness).fold(0.0, f64::max),
+            feet: std::sync::Mutex::new((0, vec![None; walls.len()])),
+            ids,
+            walls,
+            boxes,
+        }
+    }
+
+    /// The footprints of every wall, in one pass.
+    fn whole(&self) -> Vec<Vec<[P; 4]>> {
+        let (flat, ranges) = expand(&self.walls);
+        let feet = footprints(&flat);
+        ranges
+            .into_iter()
+            .map(|r| feet.get(r).map(<[_]>::to_vec).unwrap_or_default())
+            .collect()
+    }
+
+    /// The footprints of the wall `i` alone, joined with the walls within two steps of it.
+    fn alone(&self, i: usize) -> Vec<[P; 4]> {
+        // shortcut: the pass over the storey finds only the first MAX_LONG very long walls as
+        // through walls and this one the first of those near; they differ on a storey with more.
+        let set = deciding(&self.walls, &self.boxes, &[i]);
+        let part: Vec<Wall> = set.iter().map(|&k| self.walls[k]).collect();
+        let (flat, ranges) = expand(&part);
+        let feet = footprints(&flat);
+        set.binary_search(&i)
+            .ok()
+            .and_then(|at| ranges.get(at).cloned())
+            .and_then(|r| feet.get(r).map(<[_]>::to_vec))
+            .unwrap_or_default()
+    }
+
+    /// The footprints of the facets of the wall `i`.
+    fn feet_of(&self, i: usize) -> Vec<[P; 4]> {
+        let Ok(mut feet) = self.feet.lock() else {
+            return self.alone(i);
+        };
+        if let Some(Some(known)) = feet.1.get(i) {
+            return known.clone();
+        }
+        feet.0 += 1;
+        if feet.0 > LOCAL_WALLS {
+            feet.1 = self.whole().into_iter().map(Some).collect();
+            return feet.1.get(i).cloned().flatten().unwrap_or_default();
+        }
+        let own = self.alone(i);
+        if let Some(slot) = feet.1.get_mut(i) {
+            *slot = Some(own.clone());
+        }
+        own
+    }
+
+    /// The storey of `storey` at `snapshot`: the one read last for that snapshot, or a new one.
+    fn of(snapshot: &arc_doc::Snapshot, storey: arc_base::ObjectId) -> std::sync::Arc<Self> {
+        let cached = CACHE.lock().ok().and_then(|cache| {
+            cache
+                .iter()
+                .find(|(s, snap, _)| *s == storey && snap.ptr_eq(snapshot))
+                .map(|(_, _, f)| std::sync::Arc::clone(f))
+        });
+        cached.unwrap_or_else(|| {
+            let read = std::sync::Arc::new(Self::read(snapshot, storey));
+            if let Ok(mut cache) = CACHE.lock() {
+                // A newer snapshot of the storey replaces the older one.
+                cache.retain(|(s, snap, _)| *s != storey || snap.ptr_eq(snapshot));
+                if cache.len() >= CACHE_STOREYS {
+                    cache.remove(0);
+                }
+                cache.push((storey, snapshot.clone(), std::sync::Arc::clone(&read)));
+            }
+            read
+        })
+    }
+}
 
 /// The most storeys whose footprints the cache keeps.
 const CACHE_STOREYS: usize = 64;
 
-/// The footprints of the storeys read last, each with the snapshot it was computed from: the
-/// extraction of every wall of a storey at one revision shares one pass over its walls.
+/// The storeys read last, each with the snapshot it was read from: every wall of a storey at one
+/// revision shares one reading of its walls.
 static CACHE: std::sync::Mutex<
     Vec<(
         arc_base::ObjectId,
@@ -623,21 +813,50 @@ static CACHE: std::sync::Mutex<
     )>,
 > = std::sync::Mutex::new(Vec::new());
 
-/// The footprints of all the walls of `storey` at `snapshot`, in one pass.
-fn storey_footprints(snapshot: &arc_doc::Snapshot, storey: arc_base::ObjectId) -> Storey {
-    let mut ids = Vec::new();
-    let mut walls = Vec::new();
-    for w in crate::spatial::walls(snapshot, storey) {
-        if let Some(data) = Wall::from_values(&w.values) {
-            ids.push(w.id);
-            walls.push(data);
-        }
-    }
-    let (flat, ranges) = expand(&walls);
-    let feet = footprints(&flat);
-    ids.into_iter()
-        .zip(ranges)
-        .map(|(id, r)| (id, feet.get(r).map(<[_]>::to_vec).unwrap_or_default()))
+/// The joined footprints of the walls of `storey` that can reach into `area`, a convex outline
+/// in plan, by wall and in the order of the storey. A wall that cannot reach it is not joined.
+#[must_use]
+pub fn footprints_in(
+    snapshot: &arc_doc::Snapshot,
+    storey: arc_base::ObjectId,
+    area: &[P; 4],
+) -> Vec<(arc_base::ObjectId, [P; 4])> {
+    let read = Storey::of(snapshot, storey);
+    let around = area.iter().fold((area[0], area[0]), |(lo, hi), p| {
+        (
+            [lo[0].min(p[0]), lo[1].min(p[1])],
+            [hi[0].max(p[0]), hi[1].max(p[1])],
+        )
+    });
+    // A footprint lies between the faces of its wall and at most MITER_LIMIT thicknesses of the
+    // walls it meets past an end.
+    let past = MITER_LIMIT * read.thickest + JOIN_TOLERANCE;
+    (0..read.walls.len())
+        .filter(|&i| {
+            let wall = &read.walls[i];
+            if !boxes_meet(&read.boxes[i], &around, past + wall.thickness) {
+                return false;
+            }
+            // A straight wall made longer by that much at both ends covers its footprint.
+            let length = wall.length();
+            wall.is_arc() || !length.is_finite() || length <= 0.0 || {
+                let step = [
+                    (wall.end[0] - wall.start[0]) / length * past,
+                    (wall.end[1] - wall.start[1]) / length * past,
+                ];
+                let f = wall.plain_footprint();
+                crate::insert::convex_overlap(
+                    &[
+                        sub(f[0], step),
+                        along(f[1], step, 1.0),
+                        along(f[2], step, 1.0),
+                        sub(f[3], step),
+                    ],
+                    area,
+                )
+            }
+        })
+        .filter_map(|i| Some((read.ids[i], carrier(&read.walls[i], &read.feet_of(i))?)))
         .collect()
 }
 
@@ -675,27 +894,11 @@ pub fn footprint_of(snapshot: &arc_doc::Snapshot, object: &arc_doc::Object) -> O
     let Some(storey) = object.header.owner else {
         return Some(own.plain_footprint());
     };
-    let cached = CACHE.lock().ok().and_then(|cache| {
-        cache
-            .iter()
-            .find(|(s, snap, _)| *s == storey && snap.ptr_eq(snapshot))
-            .map(|(_, _, f)| std::sync::Arc::clone(f))
-    });
-    let feet = cached.unwrap_or_else(|| {
-        let feet = std::sync::Arc::new(storey_footprints(snapshot, storey));
-        if let Ok(mut cache) = CACHE.lock() {
-            // A newer snapshot of the storey replaces the older one.
-            cache.retain(|(s, snap, _)| *s != storey || snap.ptr_eq(snapshot));
-            if cache.len() >= CACHE_STOREYS {
-                cache.remove(0);
-            }
-            cache.push((storey, snapshot.clone(), std::sync::Arc::clone(&feet)));
-        }
-        feet
-    });
+    let read = Storey::of(snapshot, storey);
     Some(
-        feet.get(&object.id)
-            .and_then(|f| carrier(&own, f))
+        read.at
+            .get(&object.id)
+            .and_then(|&i| carrier(&own, &read.feet_of(i)))
             .unwrap_or_else(|| own.plain_footprint()),
     )
 }
@@ -713,24 +916,12 @@ pub fn facet_footprints_of(
     let Some(storey) = object.header.owner else {
         return Some(plain());
     };
-    let cached = CACHE.lock().ok().and_then(|cache| {
-        cache
-            .iter()
-            .find(|(s, snap, _)| *s == storey && snap.ptr_eq(snapshot))
-            .map(|(_, _, f)| std::sync::Arc::clone(f))
-    });
-    let feet = cached.unwrap_or_else(|| {
-        let feet = std::sync::Arc::new(storey_footprints(snapshot, storey));
-        if let Ok(mut cache) = CACHE.lock() {
-            cache.retain(|(s, snap, _)| *s != storey || snap.ptr_eq(snapshot));
-            if cache.len() >= CACHE_STOREYS {
-                cache.remove(0);
-            }
-            cache.push((storey, snapshot.clone(), std::sync::Arc::clone(&feet)));
-        }
-        feet
-    });
-    Some(feet.get(&object.id).cloned().unwrap_or_else(plain))
+    let read = Storey::of(snapshot, storey);
+    Some(
+        read.at
+            .get(&object.id)
+            .map_or_else(plain, |&i| read.feet_of(i)),
+    )
 }
 
 /// [`footprint_of`] without the cache: every call joins the whole storey again.
@@ -741,9 +932,10 @@ pub fn footprint_uncached(
 ) -> Option<[P; 4]> {
     let own = Wall::from_values(&object.values)?;
     let storey = object.header.owner?;
-    storey_footprints(snapshot, storey)
+    let read = Storey::read(snapshot, storey);
+    read.at
         .get(&object.id)
-        .and_then(|f| carrier(&own, f))
+        .and_then(|&i| carrier(&own, read.whole().get(i)?))
         .or_else(|| Some(own.plain_footprint()))
 }
 
@@ -870,6 +1062,56 @@ pub fn baseline_distance(wall: &Wall, p: P) -> f64 {
 mod tests {
     use super::*;
     use crate::wall::LocationLine;
+
+    #[test]
+    fn a_wall_joined_with_the_walls_around_it_has_the_footprint_of_the_whole_storey() {
+        use LocationLine::{Center, Exterior};
+        use arc_base::id::Identifier;
+        let mut walls = Vec::new();
+        // Rooms of 4 m in a grid of 6 by 5: corners, T joins, crossings of four and free ends;
+        // every third wall is thicker and every fifth is drawn against its row.
+        for i in 0..6_u32 {
+            for j in 0..5_u32 {
+                let (x, y) = (f64::from(i) * 4.0, f64::from(j) * 4.0);
+                let thick = if (i + j) % 3 == 0 { 0.3 } else { 0.2 };
+                let location = if (i + 2 * j) % 4 == 0 {
+                    Exterior
+                } else {
+                    Center
+                };
+                let (a, b) = ([x, y], [x + 4.0, y]);
+                let (a, b) = if (i + j) % 5 == 0 { (b, a) } else { (a, b) };
+                walls.push(wall(a, b, thick, location));
+                if (i * 7 + j) % 4 != 0 {
+                    walls.push(wall([x, y], [x, y + 4.0], 0.2, Center));
+                }
+                if (i + j) % 6 == 1 {
+                    // A stem on the middle of a wall, a short stub at its far end and a slanted
+                    // wall into the corner.
+                    walls.push(wall([x + 2.0, y], [x + 2.0, y + 2.5], 0.15, Center));
+                    walls.push(wall([x + 2.0, y + 2.5], [x + 2.3, y + 2.5], 0.1, Center));
+                    walls.push(wall([x + 4.0, y], [x + 3.0, y + 1.5], 0.2, Center));
+                }
+            }
+        }
+        // A long wall many walls end on, and a curved wall between two corners.
+        walls.push(wall([-2.0, 20.0], [26.0, 20.0], 0.25, Center));
+        let mut curved = wall([24.0, 0.0], [24.0, 4.0], 0.2, Center);
+        curved.bulge = 0.6;
+        walls.push(curved);
+        let count = u128::try_from(walls.len()).unwrap_or(0);
+        let ids = (1..=count).map(arc_base::ObjectId::from_u128).collect();
+        let storey = Storey::new(ids, walls);
+        let whole = storey.whole();
+        assert!(whole.len() > 60);
+        for (i, feet) in whole.iter().enumerate() {
+            assert_eq!(&storey.alone(i), feet, "wall {i}");
+        }
+        // Asked for one by one, the walls end in the pass over the storey with the same result.
+        for (i, feet) in whole.iter().enumerate() {
+            assert_eq!(&storey.feet_of(i), feet, "wall {i}");
+        }
+    }
 
     fn wall(start: P, end: P, thickness: f64, location: LocationLine) -> Wall {
         Wall {
