@@ -1,7 +1,7 @@
 # ArchBuilder
 
-> **Status: early development.** There are no release builds yet; ArchBuilder is run from source
-> (`cargo run -p archbuilder --release`). The desktop application and the headless CLI cover the
+> **Status: early development.** Unsigned test builds for Windows are put on the releases page; on
+> other systems ArchBuilder is run from source (`cargo run -p archbuilder --release`). The desktop application and the headless CLI cover the
 > path from an empty project to a published drawing set: spatial structure, walls, doors and
 > windows, floors, roofs, rooms, stairs, annotations, sections, schedules, sheets, and PDF and DXF
 > publishing, with IFC import and export. [Getting started](docs/guide/getting-started.md) walks

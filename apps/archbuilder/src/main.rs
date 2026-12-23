@@ -1,7 +1,10 @@
 //! `archbuilder`: the desktop application. Gathers the clock, the edit-lock owner, the data
 //! directory with the user settings, recent files, window states and logs, and the files named
 //! on the command line, builds the product and runs the event loop. A start-up failure is
-//! reported on standard error with a non-zero exit code.
+//! reported on standard error with a non-zero exit code, on Windows in a message box too.
+
+// Without this a release build opens a console window behind the application.
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 use std::io::Write;
 use std::path::PathBuf;
@@ -163,6 +166,12 @@ fn main() -> ExitCode {
         Ok(()) => ExitCode::SUCCESS,
         Err(line) => {
             let _ = writeln!(std::io::stderr(), "{line}");
+            #[cfg(windows)]
+            rfd::MessageDialog::new()
+                .set_level(rfd::MessageLevel::Error)
+                .set_title("ArchBuilder")
+                .set_description(line)
+                .show();
             ExitCode::FAILURE
         }
     }
