@@ -387,8 +387,9 @@ Transform: **Move** (base point, second point or a typed distance, or `D` for a 
 (two points, then `Erase the original objects?`). Edit: **Align**, **Offset** (distance, side, `C`
 Copy or `M` Move), **Trim** (two walls to a corner), **Trim to boundary**, **Split**, **Merge**.
 Arrays: **Array** (count, base point, second point or `L` Last) and **Radial array** (count,
-center, angle). **Expect:** walls keep or reconnect joins (`... could not be reconnected` notices
-name what stayed open); doors and windows travel with their wall. **Round** each.
+center, angle). **Expect:** the walls that met a moved wall follow along their own lines, and a
+corner that cannot be kept (a parallel, pinned or curved wall) is named as open; one wall with
+neighbors moves across its own line only; doors and windows travel with their wall. **Round** each.
 
 ### 5.14 Selection, clipboard, hide and isolate, pin, Tab, context menu
 
@@ -412,7 +413,9 @@ pinned element refuses move and delete through commands; its mark shows in plan.
 Select a wall. **Expect:** temporary dimensions and handles appear. Click a dimension: the prompt
 `Set dimension` with the `Length` field; type `4.5` (a unit is accepted); a typo gives `That is not
 a length.`. Drag an end handle, a floor vertex or edge diamond, a roof vertex or edge, a railing
-point, a ramp end. **Expect:** one undo step per drag; joins and attached elements follow.
+point, a ramp end. **Expect:** one undo step per drag. An end handle changes its own wall only: the wall that
+met it stays and the corner opens, a wall standing on the dragged wall follows along its own line,
+and dragging into the other half of a split wall or across a door is refused with the reason.
 
 ### 5.16 Element types and the type editor
 

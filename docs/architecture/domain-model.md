@@ -1265,13 +1265,12 @@ Shift) still starts the selection band. A drag shorter than 4 pixels is a click.
 - **Handles** of a single selected wall: both baseline ends (`archbuilder.wall.move_end`) and, in
   views not from above, the top (`archbuilder.property.set` of `height`, which disconnects the top
   from its level; steps of 50 mm; the wall shows as a ghost box at the new height with its height
-  as a label). The end keeps the other end and the openings' distance from it, and keeps the
-  joins: a neighbor whose end met this end with an auto, butt or square join takes the same corner
-  point, and a stem whose end stands on the wall stretches or shrinks along its own line to the
-  wall's new line; a free end, or a disallowed join on either side, moves alone. The neighbors'
-  openings keep their place, and the move is refused, naming the opening and the range of the wall
-  as it would stand, when an opening no longer fits. The label while dragging shows the length and
-  the angle measured from the end that stays. A selection with walls or floors has a rotation
+  as a label). The end keeps the other end and the openings' distance from it, and changes this
+  wall only: the walls whose ends met it stay and the corner opens, unless the corner is taken
+  along (`take_corner`), and a stem whose end stands on the wall follows along its own line as far
+  as the wall still reaches (see "Walls that meet" below). The move is refused, naming the opening
+  or the wall, when an opening would be cut or the wall would run into the wall that continued its
+  line. The label while dragging shows the length and the angle measured from the end that stays. A selection with walls or floors has a rotation
   handle about the center of its bounds, in steps of 15 degrees (free with Shift)
   (`archbuilder.modify.rotate`). A selected door or window has two flip handles that flip its hand
   and its facing on a click.
@@ -1414,8 +1413,42 @@ take the selection on Enter. Each run is one transaction. Walls move by their ba
 joins re-derive. A wall outside the selection whose end met a moved wall (at its end or on its
 baseline) stretches or shrinks along its own line to the moved wall's new line in the same
 transaction, and the moved wall's own end goes to the same corner point, and its doors and windows keep their place; a moved wall whose end stood on another
-wall slides along it. A join that cannot be kept (parallel lines, a corner more than 100 lengths
-away) is left open and named in the command line. Doors and windows follow their host wall; one
+wall slides along it. A corner that cannot be kept (parallel lines, a corner more than 100 lengths
+away, a pinned or curved wall) is left open and named in the command line; `leave_neighbors`
+leaves every neighbor as it is.
+
+**Walls that meet.** End drags, whole moves and typed lengths of walls are planned by one
+function, `archbuilder_commands::meet::plan`, of a snapshot, the held elements, the gesture and
+the attachment toggle. It returns the new geometry of every wall that changes, the corners that
+open or close and the doors and windows whose place is rewritten, or the reason why the result is
+impossible (a pinned wall, a wall left without a length, a wall run into the wall that continued
+its line, a door that would be cut, an arc past its sweep, another rule of the model). The plan
+writes its result to a transaction that is thrown away and runs the rules and the commit stages a
+command runs, so the preview on the canvas and the command agree; a test compares a thousand
+random gestures. The rules per neighbor are the table of section 3.1 of
+[editing behavior](../product/editing-behavior.md):
+
+- A wall that is not held never turns; it only gets longer or shorter along its own line, to keep
+  a corner that existed before. A pinned or a curved wall that is not held never changes: its
+  corner opens and the plan says why. Ends with a disallowed join, walls of other storeys and
+  walls created or demolished in other phases are never neighbors.
+- An end drag (`archbuilder.wall.move_end`) changes the held wall; with `take_corner` the walls
+  that met the end shift parallel to themselves to the new corner and their far corners, their
+  riders and the wall their far end rests on are kept by length, one level deep. The end of a
+  curved wall slides along its circle: center, radius and the other end stay, and the sweep stays
+  between 1 degree and the sweep of the largest stored bulge (a little over 337 degrees).
+- A whole move (`archbuilder.modify.move`, `rotate`, `mirror`) lets the neighbors follow by length
+  and the held end slide along a wall it rests on. A translation of one straight wall that has a
+  neighbor is locked to the normal of the wall, and the result reports the displacement really
+  made (`locked`); a wall embedded along another slides freely. Several held elements move freely.
+- A typed length (`archbuilder.wall.set_length`) is an end drag along the line, or along the
+  circle of a curved wall. The end that stays is given, else it is the joined end when only one is
+  joined, else the end farther from the click that selected the wall, else the start
+  (`meet::fixed_end`).
+- `archbuilder.wall.set_arc` also takes a `radius` (both ends stay), or an `angle` or arc `length`
+  (the center, the radius and one end stay).
+- `meet::split_plan` tells, before a split is made, the two lengths or that the cut lies in a
+  door, window or opening or too close to an end. Doors and windows follow their host wall; one
 that would now open into another wall is allowed with a warning. `inspect --check` and the
 validator warn of an open corner (two wall ends within 0.5 m, not joined) and of a floor edge that
 runs past the wall it follows. A copy makes new walls (with their doors and windows), floors and inserts

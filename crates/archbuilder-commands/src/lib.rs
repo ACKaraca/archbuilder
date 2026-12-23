@@ -63,6 +63,7 @@ pub mod insert;
 pub mod loads;
 pub mod mass;
 pub mod material;
+pub mod meet;
 pub mod model_view;
 pub mod modify;
 pub mod opening;

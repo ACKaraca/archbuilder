@@ -747,10 +747,11 @@ fn the_layers_of_a_storey_are_kept_across_commits_that_do_not_touch_them() {
         &lines,
         &cleanup::plan_lines(&after, storey, 1.0)
     ));
-    // A wall moved: the storey is made again.
+    // A wall moved (across its line: a joined wall does not move along itself): the storey is
+    // made again.
     env.run(
         "archbuilder.modify.move",
-        json!({"objects": [walls[0]], "displacement": [0.0, 0.5]}),
+        json!({"objects": [walls[0]], "displacement": [0.5, 0.0]}),
     )
     .unwrap();
     let moved = env.snapshot();

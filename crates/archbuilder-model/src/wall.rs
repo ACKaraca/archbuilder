@@ -336,6 +336,10 @@ pub const FACET_CHORD: f64 = 0.002;
 pub const MIN_RADIUS: f64 = 0.05;
 /// The thinnest a leaning wall may get at its top, in meters.
 pub const MIN_TOP_THICKNESS: f64 = 0.01;
+/// The smallest and the largest sweep the end of an arc wall can be slid or typed to, in radians:
+/// 1 degree, and the sweep of the largest bulge a wall stores ([`crate::floor::MAX_BULGE`]), a
+/// little over 337 degrees.
+pub const SWEEP_RANGE: (f64, f64) = (std::f64::consts::PI / 180.0, 5.884_510_697);
 
 /// The circle of an arc wall's baseline.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -573,6 +577,108 @@ impl Wall {
                 d.clamp(0.0, l)
             }
         }
+    }
+
+    /// The signed sweep of the baseline from the start to the end, in radians, positive
+    /// counter-clockwise; 0 for a straight wall.
+    #[must_use]
+    pub fn sweep(&self) -> f64 {
+        self.arc().map_or(0.0, |a| a.sweep)
+    }
+
+    /// The middle of the baseline: on the arc for an arc wall.
+    #[must_use]
+    pub fn middle(&self) -> [f64; 2] {
+        self.point_at(self.length() / 2.0)
+    }
+
+    /// The point of the baseline nearest to `p` (on the arc for an arc wall), its distance along
+    /// the baseline from the start, and how far it is from `p`.
+    #[must_use]
+    pub fn nearest(&self, p: [f64; 2]) -> ([f64; 2], f64, f64) {
+        let along = self.distance_of(p);
+        let q = self.point_at(along);
+        (q, along, (p[0] - q[0]).hypot(p[1] - q[1]))
+    }
+
+    /// An arc wall with one end (0 the start, 1 the end) slid along its circle toward `toward`:
+    /// the center, the radius and the other end stay, the arc keeps turning the same way, and
+    /// the sweep stays within [`SWEEP_RANGE`] (a point outside it takes the nearer limit).
+    /// `None` for a straight wall.
+    #[must_use]
+    pub fn end_slid(&self, end: usize, toward: [f64; 2]) -> Option<Self> {
+        let a = self.arc()?;
+        let turn = std::f64::consts::TAU;
+        let at = (toward[1] - a.center[1]).atan2(toward[0] - a.center[0]);
+        let sign = a.sweep.signum();
+        // The angle from the end that stays to the pointer, the way the arc turns.
+        let open = if end == 0 {
+            (a.first + a.sweep - at) * sign
+        } else {
+            (at - a.first) * sign
+        }
+        .rem_euclid(turn);
+        let (low, high) = SWEEP_RANGE;
+        let sweep = if open > high && open - high > turn - open + low {
+            low
+        } else {
+            open.clamp(low, high)
+        };
+        self.with_sweep(1 - end.min(1), sweep)
+    }
+
+    /// An arc wall with the sweep `sweep` (radians, taken positive): the center, the radius, the
+    /// turning direction and the end `fixed` (0 the start, 1 the end) stay. `None` for a straight
+    /// wall or a sweep outside [`SWEEP_RANGE`].
+    #[must_use]
+    pub fn with_sweep(&self, fixed: usize, sweep: f64) -> Option<Self> {
+        let a = self.arc()?;
+        if !(SWEEP_RANGE.0..=SWEEP_RANGE.1).contains(&sweep) {
+            return None;
+        }
+        let sign = a.sweep.signum();
+        let on_circle = |t: f64| {
+            [
+                a.center[0] + a.radius * t.cos(),
+                a.center[1] + a.radius * t.sin(),
+            ]
+        };
+        let bulge = sign * (sweep / 4.0).tan();
+        Some(if fixed == 0 {
+            Self {
+                end: on_circle(a.first + sign * sweep),
+                bulge,
+                ..*self
+            }
+        } else {
+            Self {
+                start: on_circle(a.first + a.sweep - sign * sweep),
+                bulge,
+                ..*self
+            }
+        })
+    }
+
+    /// The wall with the radius `radius` between the same two ends, bulging to the same side and
+    /// staying the shorter or the longer way round as it is. `None` for a straight wall or a
+    /// radius smaller than half the chord.
+    #[must_use]
+    pub fn with_radius(&self, radius: f64) -> Option<Self> {
+        let a = self.arc()?;
+        let half = self.chord() / 2.0;
+        if !(radius.is_finite() && radius >= half && half > 0.0) {
+            return None;
+        }
+        let short = 2.0 * (half / radius).clamp(0.0, 1.0).asin();
+        let sweep = if a.sweep.abs() > std::f64::consts::PI {
+            std::f64::consts::TAU - short
+        } else {
+            short
+        };
+        Some(Self {
+            bulge: a.sweep.signum() * (sweep / 4.0).tan(),
+            ..*self
+        })
     }
 
     /// The radius of the face at `side` across the baseline (positive toward the left) of an
@@ -1539,6 +1645,72 @@ mod tests {
         // Points beyond the ends clamp to the nearer end.
         assert!(w.distance_of([5.0, -1.0]).abs() < 1e-9);
         assert!((w.distance_of([-1.0, 5.0]) - w.length()).abs() < 1e-9);
+    }
+
+    /// A16: the half circle from (0, 0) to (4, 0) about (2, 0) through (2, -2).
+    fn half_circle() -> Wall {
+        Wall {
+            start: [0.0, 0.0],
+            end: [4.0, 0.0],
+            bulge: 1.0,
+            ..wall(LocationLine::Center)
+        }
+    }
+
+    #[test]
+    fn a16_an_arc_end_slides_along_its_circle_and_keeps_center_and_radius() {
+        let w = half_circle();
+        let a = w.arc().unwrap();
+        assert!((a.center[0] - 2.0).abs() < 1e-12 && a.center[1].abs() < 1e-12);
+        assert!((w.middle()[0] - 2.0).abs() < 1e-12 && (w.middle()[1] + 2.0).abs() < 1e-12);
+        // The end handle goes to the direction 315 degrees from the center, at any distance.
+        let slid = w.end_slid(1, [2.0 + 7.0, -7.0]).unwrap();
+        let b = slid.arc().unwrap();
+        assert!(
+            (slid.end[0] - 2.0 - std::f64::consts::SQRT_2).abs() < 1e-9
+                && (slid.end[1] + std::f64::consts::SQRT_2).abs() < 1e-9
+        );
+        assert!((b.center[0] - 2.0).abs() < 1e-9 && b.center[1].abs() < 1e-9);
+        assert!((b.radius - 2.0).abs() < 1e-9 && slid.start == w.start);
+        assert!(
+            (slid.bulge - 0.668_178_637_9).abs() < 1e-9,
+            "{}",
+            slid.bulge
+        );
+        assert!((slid.sweep().to_degrees() - 135.0).abs() < 1e-9);
+        assert!((slid.length() - 4.712_388_98).abs() < 1e-6);
+        // The start slides the same way and the end stays.
+        let from = w.end_slid(0, [2.0, -9.0]).unwrap();
+        assert!((from.start[0] - 2.0).abs() < 1e-9 && (from.start[1] + 2.0).abs() < 1e-9);
+        assert!(from.end == w.end && (from.sweep().to_degrees() - 90.0).abs() < 1e-9);
+        // Past the limits the sweep takes the nearer one: 1 degree, or the largest a wall stores.
+        let most = w.end_slid(1, [2.0 - 2.0, 0.3]).unwrap();
+        assert!((most.sweep() - SWEEP_RANGE.1).abs() < 1e-9);
+        assert!(most.bulge <= crate::floor::MAX_BULGE && most.bulge > 9.999);
+        let least = w.end_slid(1, [2.0 - 2.0, 0.01]).unwrap();
+        assert!((least.sweep().to_degrees() - 1.0).abs() < 1e-9);
+        assert!(wall(LocationLine::Center).end_slid(1, [1.0, 1.0]).is_none());
+    }
+
+    #[test]
+    fn radius_and_sweep_of_an_arc_change_alone() {
+        let w = half_circle();
+        // A larger radius between the same ends: a flatter arc on the same side.
+        let flat = w.with_radius(4.0).unwrap();
+        let a = flat.arc().unwrap();
+        assert!((a.radius - 4.0).abs() < 1e-9 && flat.start == w.start && flat.end == w.end);
+        assert!(a.sweep > 0.0 && (a.sweep.to_degrees() - 60.0).abs() < 1e-9);
+        assert!(w.with_radius(1.9).is_none());
+        // The angle keeps the center, the radius and one end.
+        let wide = w.with_sweep(0, 270.0_f64.to_radians()).unwrap();
+        let b = wide.arc().unwrap();
+        assert!((b.radius - 2.0).abs() < 1e-9 && (b.center[0] - 2.0).abs() < 1e-9);
+        assert!((wide.end[0] - 2.0).abs() < 1e-9 && (wide.end[1] - 2.0).abs() < 1e-9);
+        assert!(w.with_sweep(0, 350.0_f64.to_radians()).is_none());
+        // The nearest point is on the arc, not on the chord.
+        let (q, along, gap) = w.nearest([2.0, -3.0]);
+        assert!((q[1] + 2.0).abs() < 1e-9 && (gap - 1.0).abs() < 1e-9);
+        assert!((along - std::f64::consts::PI).abs() < 1e-9);
     }
 
     #[test]
