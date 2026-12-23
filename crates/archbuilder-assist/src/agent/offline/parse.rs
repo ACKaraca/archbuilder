@@ -1130,8 +1130,13 @@ impl Scan<'_> {
 
     /// A room that may have a number after its name.
     fn numbered(&mut self, at: usize, taken: usize, fill: impl FnOnce(&mut RoomRef)) -> usize {
+        // "salona iki sandalye", "in the living room 2 chairs": as many pieces.
+        let cased = |i: &Item| i.case.to || i.case.at;
+        let pieces = matches!(self.lex(at + taken + 1), Some(Lex::Piece(_)))
+            && (!self.out.turkish || cased(&self.items[at + taken - 1]));
         let number = self
             .number(at + taken)
+            .filter(|(_, i)| !pieces || cased(i))
             .filter(|(_, i)| {
                 !matches!(self.lex(at + taken + 1), Some(Lex::Thing(_)))
                     || self.names.has_number(&i.text)
