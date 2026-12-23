@@ -5127,6 +5127,114 @@ impl Heading<'_> {
 #[derive(Default)]
 pub struct PropertiesPanel {
     grid: PropertyGrid,
+    held: Option<Held>,
+}
+
+/// What the grid shows of a selection. Making it reads every object and derives its quantities, so
+/// it is kept until the document, the selection or the language changes.
+struct Held {
+    snapshot: Snapshot,
+    ids: Vec<arc_base::ObjectId>,
+    default_view: Option<arc_base::ObjectId>,
+    language: String,
+    model: PropertyModel,
+    /// The type, which stands above the categories.
+    type_row: Option<PropertyRow>,
+    first_key: String,
+    count: usize,
+    mixed: bool,
+    /// An object with a quantity still being derived. It arrives without a change of the
+    /// document, so this one object is asked again each frame.
+    pending: Option<arc_base::ObjectId>,
+}
+
+/// Whether a value of `shown` is still being derived.
+fn waits(shown: &Shown) -> bool {
+    shown
+        .values
+        .iter()
+        .any(|v| matches!(v, Some(Value::String(text)) if text == PENDING))
+}
+
+fn still_pending(
+    snapshot: &Snapshot,
+    id: arc_base::ObjectId,
+    label_of: &dyn Fn(&str) -> String,
+) -> bool {
+    spatial::type_of(snapshot, id)
+        .zip(spatial::get(snapshot, id))
+        .and_then(|(key, object)| shown(snapshot, &key, &object, label_of))
+        .is_some_and(|s| waits(&s))
+}
+
+/// The rows of `ids`; `None` when none of them has rows. The language is left empty.
+fn gather(
+    snapshot: &Snapshot,
+    ids: &[arc_base::ObjectId],
+    default_view: Option<arc_base::ObjectId>,
+    label_of: &dyn Fn(&str) -> String,
+) -> arc_base::Result<Option<Held>> {
+    // A selected storey stands for its level, which the grid shows through it.
+    let covered: std::collections::BTreeSet<arc_base::ObjectId> = ids
+        .iter()
+        .filter_map(|id| {
+            spatial::get(snapshot, *id)
+                .filter(|_| spatial::type_of(snapshot, *id).as_deref() == Some(STOREY))
+        })
+        .filter_map(|storey| spatial::level_of(snapshot, &storey))
+        .map(|level| level.id)
+        .collect();
+    let items: Vec<(Shown, &arc_base::ObjectId)> = ids
+        .iter()
+        .filter(|id| !covered.contains(id))
+        .filter_map(|id| {
+            if default_view == Some(*id) {
+                let storey = spatial::get(snapshot, *id)?;
+                let settings = archbuilder_model::view::settings_of(snapshot, &storey)?;
+                let object = Object::new(
+                    *id,
+                    storey.version,
+                    arc_doc::Header {
+                        owner: Some(*id),
+                        ..arc_doc::Header::default()
+                    },
+                    settings.values(),
+                );
+                return Some((shown(snapshot, types::PLAN_VIEW, &object, label_of)?, id));
+            }
+            let key = spatial::type_of(snapshot, *id)?;
+            let object = spatial::get(snapshot, *id)?;
+            Some((shown(snapshot, &key, &object, label_of)?, id))
+        })
+        .collect();
+    let Some(first_key) = items.first().map(|(s, _)| s.key.clone()) else {
+        return Ok(None);
+    };
+    let pending = items.iter().find(|(s, _)| waits(s)).map(|(_, id)| **id);
+    let objects: Vec<PropertyObject<'_>> = items
+        .iter()
+        .map(|(s, id)| PropertyObject {
+            id: **id,
+            fields: &s.fields,
+            values: &s.values,
+            read_only: &s.read_only,
+            overridden: &[],
+        })
+        .collect();
+    let mut model = PropertyModel::build(&objects)?;
+    let type_row = take_type(&mut model);
+    Ok(Some(Held {
+        snapshot: snapshot.clone(),
+        ids: ids.to_vec(),
+        default_view,
+        language: String::new(),
+        model,
+        type_row,
+        mixed: items.iter().any(|(s, _)| s.key != first_key),
+        count: items.len(),
+        first_key,
+        pending,
+    }))
 }
 
 impl Panel for PropertiesPanel {
@@ -5152,17 +5260,6 @@ impl Panel for PropertiesPanel {
                 .unwrap_or_else(|| label_text(localize, name))
         };
         let snapshot = tab.document().snapshot();
-        // A selected storey stands for its level, which the grid shows through it.
-        let covered: Vec<arc_base::ObjectId> = view
-            .selection()
-            .iter()
-            .filter_map(|id| {
-                spatial::get(&snapshot, *id)
-                    .filter(|_| spatial::type_of(&snapshot, *id).as_deref() == Some(STOREY))
-            })
-            .filter_map(|storey| spatial::level_of(&snapshot, &storey))
-            .map(|level| level.id)
-            .collect();
         // With nothing selected, the grid shows the settings of the open plan view.
         let open_view: Vec<arc_base::ObjectId> = cx
             .tab
@@ -5184,86 +5281,73 @@ impl Panel for PropertiesPanel {
         } else {
             open_view.as_slice()
         };
-        let items: Vec<(Shown, &arc_base::ObjectId)> = shown_ids
-            .iter()
-            .filter(|id| !covered.contains(id))
-            .filter_map(|id| {
-                if default_view == Some(*id) {
-                    let storey = spatial::get(&snapshot, *id)?;
-                    let settings = archbuilder_model::view::settings_of(&snapshot, &storey)?;
-                    let object = Object::new(
-                        *id,
-                        storey.version,
-                        arc_doc::Header {
-                            owner: Some(*id),
-                            ..arc_doc::Header::default()
-                        },
-                        settings.values(),
-                    );
-                    return Some((shown(&snapshot, types::PLAN_VIEW, &object, &label_of)?, id));
+        let held = self.held.take().filter(|h| {
+            h.snapshot.ptr_eq(&snapshot)
+                && h.ids == shown_ids
+                && h.default_view == default_view
+                && h.language == cx.language
+                && h.pending
+                    .is_none_or(|id| still_pending(&snapshot, id, &label_of))
+        });
+        let held = match held {
+            Some(held) => held,
+            None => match gather(&snapshot, shown_ids, default_view, &label_of) {
+                Ok(Some(gathered)) => Held {
+                    language: cx.language.to_owned(),
+                    ..gathered
+                },
+                Ok(None) => {
+                    let title = say(cx.localize, &EMPTY_TITLE);
+                    kit::empty(ui, &title, &say(cx.localize, &EMPTY), None);
+                    return;
                 }
-                let key = spatial::type_of(&snapshot, *id)?;
-                let object = spatial::get(&snapshot, *id)?;
-                Some((shown(&snapshot, &key, &object, &label_of)?, id))
-            })
-            .collect();
-        let Some(first) = items.first().map(|(s, _)| s) else {
-            let title = say(cx.localize, &EMPTY_TITLE);
-            kit::empty(ui, &title, &say(cx.localize, &EMPTY), None);
-            return;
+                Err(error) => {
+                    cx.actions.push(Action::Error(error));
+                    return;
+                }
+            },
         };
-        let first_key = first.key.clone();
+        let Held {
+            model,
+            type_row,
+            first_key,
+            count,
+            mixed,
+            ..
+        } = &held;
+        let (count, mixed) = (*count, *mixed);
         let kind = KINDS
             .iter()
-            .find(|(k, _)| *k == first.key)
+            .find(|(k, _)| k == first_key)
             .map(|(_, m)| say(cx.localize, m))
             .unwrap_or_default();
-        let mixed = items.iter().any(|(s, _)| s.key != first_key);
         let title = if mixed {
             cx.localize
                 .message(
                     OBJECTS.message_id,
                     &[(
                         "count",
-                        arc_base::error::Value::Int(i64::try_from(items.len()).unwrap_or(i64::MAX)),
+                        arc_base::error::Value::Int(i64::try_from(count).unwrap_or(i64::MAX)),
                     )],
                 )
-                .unwrap_or_else(|| items.len().to_string())
+                .unwrap_or_else(|| count.to_string())
         } else {
             kind
         };
-        let objects: Vec<PropertyObject<'_>> = items
-            .iter()
-            .map(|(s, id)| PropertyObject {
-                id: **id,
-                fields: &s.fields,
-                values: &s.values,
-                read_only: &s.read_only,
-                overridden: &[],
-            })
-            .collect();
-        let mut model = match PropertyModel::build(&objects) {
-            Ok(model) => model,
-            Err(error) => {
-                cx.actions.push(Action::Error(error));
-                return;
-            }
-        };
-        // The type stands on top, above the categories.
-        let type_row = take_type(&mut model);
         let head = Heading {
             icon: if mixed {
                 "select"
             } else {
-                kit::element_icon(&first_key)
+                kit::element_icon(first_key)
             },
             title: &title,
-            count: if mixed { 1 } else { items.len() },
+            count: if mixed { 1 } else { count },
         };
         let chosen = head.show(ui, type_row.as_ref(), cx.localize);
         let retyped = type_row
+            .as_ref()
             .zip(chosen)
-            .map(|(row, value)| model.edit(PROPERTY_SET, &row, &value));
+            .map(|(row, value)| model.edit(PROPERTY_SET, row, &value));
         let units = spatial::unit_settings(&snapshot).display_units();
         let localize = cx.localize;
         let label = |name: &str| {
@@ -5286,7 +5370,7 @@ impl Panel for PropertiesPanel {
             .id_salt("archbuilder-properties")
             .auto_shrink([false, false])
             .show(ui, |ui| {
-                let intent = grid.show(ui, &model, &context);
+                let intent = grid.show(ui, model, &context);
                 // Why some fields cannot be edited, under the grid and inside its scroll area.
                 if let Some(note) = note {
                     kit::padded(ui, |ui| kit::muted(ui, note));
@@ -5319,6 +5403,7 @@ impl Panel for PropertiesPanel {
                 cx.actions.push(Action::Intent(intent));
             }
         }
+        self.held = Some(held);
     }
 }
 
