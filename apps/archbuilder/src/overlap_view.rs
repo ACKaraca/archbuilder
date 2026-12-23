@@ -4,10 +4,11 @@
 //! left apart on purpose has none. These are overlays of the viewport: a sheet, a PDF and a DXF
 //! never have them.
 
+use arc_base::ObjectId;
 use arc_base::math::Point3;
 use arc_doc::Snapshot;
 use arc_ui::ProductOverlay;
-use archbuilder_model::bodies;
+use archbuilder_model::{bodies, spatial};
 
 /// The distance between two lines of the hatch, in meters.
 const SPACING: f64 = 0.05;
@@ -38,13 +39,21 @@ fn across(outline: &[P], offset: f64) -> Vec<(P, P)> {
 }
 
 /// The overlays of the overlaps of `snapshot`: for each, the outline of the shared space at
-/// its top and the lines of its hatch.
+/// its top and the lines of its hatch. With `storey`, the storey of an open plan view, only the
+/// overlaps of bodies of that storey: a plan shows nothing of the storeys above and below.
 #[must_use]
-pub fn hatch(snapshot: &Snapshot) -> Vec<ProductOverlay> {
+pub fn hatch(snapshot: &Snapshot, storey: Option<ObjectId>) -> Vec<ProductOverlay> {
     let mut out = Vec::new();
     let mut lines = 0;
+    let on_storey = |id: ObjectId| {
+        storey.is_none() || spatial::get(snapshot, id).and_then(|o| o.header.owner) == storey
+    };
     // By the prisms around the bodies: no layer of a wall is derived on the interface thread.
-    for overlap in bodies::marks(snapshot).iter().filter(|o| !o.left) {
+    let marks = bodies::marks(snapshot);
+    let shown = marks
+        .iter()
+        .filter(|o| !o.left && (on_storey(o.first) || on_storey(o.second)));
+    for overlap in shown {
         let z = overlap.z.1;
         let point = |p: &P| Point3::new(p[0], p[1], z);
         for outline in &overlap.plan {

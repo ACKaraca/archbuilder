@@ -21,7 +21,7 @@ use arc_command::prompt::{
     Accept, PointDims, Prompt, PromptInput, PromptMachine, PromptState, Step,
 };
 use arc_command::{CommandSpec, Context, IdParam, Registry};
-use arc_doc::Value;
+use arc_doc::{Snapshot, Value};
 use archbuilder_model::floor::Boundary;
 use archbuilder_model::room::{self as model, State};
 use archbuilder_model::separation;
@@ -340,8 +340,9 @@ pub struct LabelMoved {
     pub at: Option<[f64; 2]>,
 }
 
-/// Puts the label of a room at a point inside the room, or back at the automatic place. The
-/// room's point, boundary and area stay; one undo step.
+/// Puts the label of a room at a point, inside the room or beside it (a leader then runs to
+/// the room), or back at the automatic place. Only a place farther from the room than the
+/// storey's drawing is wide is refused. The room's point, boundary and area stay; one undo step.
 fn move_label(ctx: &mut Context<'_>, p: MoveLabel) -> Result<LabelMoved> {
     let invalid = || Error::new(arc_command::error::codes::PARAMS_INVALID);
     let snapshot = ctx.snapshot().clone();
@@ -359,15 +360,10 @@ fn move_label(ctx: &mut Context<'_>, p: MoveLabel) -> Result<LabelMoved> {
                 .find(|e| e.id == id)
         })
         .ok_or_else(|| Error::new(codes::KIND_MISMATCH).with_arg("expected", ROOM))?;
-    let holds = |at: [f64; 2]| archbuilder_model::room_labels::holds(&entry, at);
     let target = match (p.to, p.displacement, p.automatic.unwrap_or(false)) {
         (Some(to), None, false) => Some(to),
         (None, Some(by), false) => {
-            let from = entry
-                .room
-                .label
-                .filter(|at| holds(*at))
-                .unwrap_or(entry.room.point);
+            let from = entry.room.label.unwrap_or(entry.room.point);
             Some([from[0] + by[0], from[1] + by[1]])
         }
         (None, None, true) => None,
@@ -377,8 +373,12 @@ fn move_label(ctx: &mut Context<'_>, p: MoveLabel) -> Result<LabelMoved> {
         if !at.iter().all(|v| v.is_finite()) {
             return Err(invalid());
         }
-        if !holds(at) {
-            return Err(Error::new(codes::ROOM_LABEL_OUTSIDE).with_arg("name", entry.room.name));
+        let away = archbuilder_model::room_labels::distance(&entry, at).unwrap_or_else(|| {
+            let point = entry.room.point;
+            (at[0] - point[0]).hypot(at[1] - point[1])
+        });
+        if away > storey_size(&snapshot, &entry) {
+            return Err(Error::new(codes::ROOM_LABEL_FAR).with_arg("name", entry.room.name));
         }
     }
     let txn = ctx.txn()?;
@@ -391,6 +391,29 @@ fn move_label(ctx: &mut Context<'_>, p: MoveLabel) -> Result<LabelMoved> {
         room: IdParam(id),
         at: target,
     })
+}
+
+/// The size of the drawing of the storey of the room `entry`: the diagonal of the box around
+/// its walls and the room.
+fn storey_size(snapshot: &Snapshot, entry: &model::Entry) -> f64 {
+    let walls = spatial::get(snapshot, entry.id)
+        .and_then(|o| o.header.owner)
+        .map(|storey| spatial::walls(snapshot, storey))
+        .unwrap_or_default();
+    let ends = walls
+        .iter()
+        .filter_map(|w| archbuilder_model::wall::Wall::from_values(&w.values))
+        .flat_map(|w| [w.start, w.end]);
+    let points = ends
+        .chain(entry.footprint.polygon.iter().copied())
+        .chain([entry.room.point]);
+    let (low, high) = points.fold(([f64::MAX; 2], [f64::MIN; 2]), |(low, high), p| {
+        (
+            [low[0].min(p[0]), low[1].min(p[1])],
+            [high[0].max(p[0]), high[1].max(p[1])],
+        )
+    });
+    (high[0] - low[0]).hypot(high[1] - low[1])
 }
 
 /// The place of the label of a room record after the motion `xf`, as field values to write:

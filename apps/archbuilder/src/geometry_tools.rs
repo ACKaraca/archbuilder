@@ -12,23 +12,30 @@
 //! - **Paint face** asks for a side of a wall (the side the pointer is on is marked), a height
 //!   and a material, and makes one region: a band from the base to that height, or the whole side.
 //!
+//! The tools take only what the open view shows ([`Scene`]): in a plan view the elements its
+//! drawing has under the pointer and the corners of its storey, in a model view what is not
+//! hidden. A pair the command would refuse is drawn in the warning color with the reason, and a
+//! click on it changes nothing. What was picked is looked at again when the document or the view
+//! changes, so nothing is applied that is no longer shown.
+//!
 //! The controller calls [`GeometryTools`] with model points and typed text and runs the
 //! invocations it returns; nothing here opens a window or a dialog.
 
-use arc_base::ObjectId;
 use arc_base::math::Point3;
+use arc_base::{Error, ObjectId};
 use arc_command::Invocation;
 use arc_command::prompt::{Accept, KeywordOption, PointDims, Prompt};
 use arc_doc::Snapshot;
-use arc_ui::ProductOverlay;
+use arc_ui::{OverlayColor, ProductOverlay};
 use archbuilder_commands::bodies::{
     BODY_CUT_COMMAND, BODY_JOIN_COMMAND, BODY_REMOVE_CUT, BODY_SEPARATE, BODY_SWAP_PRIORITY,
+    gives_way_in_join, refusal,
 };
 use archbuilder_commands::corner::WALL_CORNER;
 use archbuilder_commands::face::{FACE_PAINT, FACE_REGION_COMMAND};
 use archbuilder_model::types::{STOREY, WALL};
 use archbuilder_model::wall::Wall;
-use archbuilder_model::{bodies, pick, spatial};
+use archbuilder_model::{bodies, names, pick, spatial};
 use serde_json::json;
 
 use crate::corner_tool::CornerTool;
@@ -100,6 +107,54 @@ const CORNER_REACH: f64 = 2.0;
 /// How far a band reaches past the face, in meters, so that it follows a wall that grows.
 const BEYOND: f64 = 10_000.0;
 
+/// How long after a right click the context menu stays closed: the click was a step back.
+const MENU_CLOSED: std::time::Duration = std::time::Duration::from_millis(600);
+
+/// What the open view shows: the tools take nothing else.
+#[derive(Clone, Copy)]
+pub struct Scene<'a> {
+    /// The open view, so that a change of view is noticed; `None` for the model view.
+    pub view: Option<ObjectId>,
+    /// The storey of an open plan view: the corner tool works on it alone. `None` in a model
+    /// view, where the corners of every storey are seen.
+    pub storey: Option<ObjectId>,
+    /// In a plan view, the elements its drawing has under the pointer, in picking order.
+    /// `None` in a model view, where the model says what is under the point.
+    pub under: Option<&'a [ObjectId]>,
+    /// Whether the view shows the element: a hidden one is never taken.
+    pub shown: &'a dyn Fn(ObjectId) -> bool,
+}
+
+fn all(_: ObjectId) -> bool {
+    true
+}
+
+impl Scene<'static> {
+    /// A model view that shows everything.
+    #[must_use]
+    pub fn whole() -> Self {
+        Self {
+            view: None,
+            storey: None,
+            under: None,
+            shown: &all,
+        }
+    }
+}
+
+impl Scene<'_> {
+    /// The elements under `at` that the view shows, in picking order.
+    fn stack(&self, snapshot: &Snapshot, at: [f64; 2], aperture: f64) -> Vec<ObjectId> {
+        // Rooms are no bodies: none are handed to the pick, so a hover derives no room.
+        let mut found = self.under.map_or_else(
+            || pick::stack(snapshot, &[], at, aperture, None),
+            <[ObjectId]>::to_vec,
+        );
+        found.retain(|id| (self.shown)(*id));
+        found
+    }
+}
+
 /// What a click, a typed line or a key leaves for the controller to do.
 #[derive(Debug, Default)]
 pub struct Reply {
@@ -107,20 +162,22 @@ pub struct Reply {
     pub run: Option<Invocation>,
     /// A notice to say, by message identifier.
     pub notice: Option<&'static str>,
+    /// What the command would refuse: said instead of running it.
+    pub refused: Option<Error>,
 }
 
 impl Reply {
     fn run(invocation: Invocation) -> Self {
         Self {
             run: Some(invocation),
-            notice: None,
+            ..Self::default()
         }
     }
 
     fn say(notice: &'static str) -> Self {
         Self {
-            run: None,
             notice: Some(notice),
+            ..Self::default()
         }
     }
 }
@@ -156,24 +213,39 @@ enum State {
 pub struct GeometryTools {
     state: Option<State>,
     overlays: Vec<ProductOverlay>,
-    /// The hatch of the overlaps of the revision in `seen`.
+    /// The hatch of the overlaps of the revision and the storey in `seen`.
     hatch: Vec<ProductOverlay>,
-    seen: Option<u64>,
+    seen: Option<(u64, Option<ObjectId>)>,
+    /// What the command would refuse for the pair under the pointer, and where the pointer is.
+    refused: Option<(Error, [f64; 2])>,
+    /// The revision and the view the picked things were looked at in.
+    looked: Option<(u64, Option<ObjectId>)>,
+    /// When a right click stepped back: the context menu stays closed for a moment.
+    stepped: Option<std::time::Instant>,
 }
 
 /// The command a typed word or a command identifier starts as a tool here.
 #[must_use]
 pub fn command_of(word: &str) -> Option<&'static str> {
-    Some(match word.trim().to_lowercase().as_str() {
+    // Compared as names are, so that the capital and the dotless letters of any keyboard are
+    // the same word: the words below are in that folded form (every i has its dot).
+    Some(match names::fold(word).as_str() {
         "join" | "govdebirlestir" | "gövdebirleştir" | BODY_JOIN_COMMAND => BODY_JOIN_COMMAND,
-        "unjoin" | "govdeayir" | "gövdeayır" | BODY_SEPARATE => BODY_SEPARATE,
+        "unjoin" | "govdeayir" | "gövdeayir" | BODY_SEPARATE => BODY_SEPARATE,
         "swapjoin" | "onceliktakas" | "önceliktakas" | BODY_SWAP_PRIORITY => BODY_SWAP_PRIORITY,
         "cutbody" | "govdekes" | "gövdekes" | BODY_CUT_COMMAND => BODY_CUT_COMMAND,
-        "uncut" | "kesmekaldir" | "kesmekaldır" | BODY_REMOVE_CUT => BODY_REMOVE_CUT,
+        "uncut" | "kesmekaldir" | BODY_REMOVE_CUT => BODY_REMOVE_CUT,
         "corner" | "kose" | "köşe" | WALL_CORNER => WALL_CORNER,
         "paintface" | "yuzeyboya" | "yüzeyboya" | FACE_PAINT => FACE_PAINT,
         _ => return None,
     })
+}
+
+/// Whether `word` is one of the words that start a tool here and no command identifier: such a
+/// word starts a tool only while nothing else waits for text.
+#[must_use]
+pub fn is_word(word: &str) -> bool {
+    command_of(word).is_some_and(|command| names::fold(word) != command)
 }
 
 fn body_at(
@@ -181,9 +253,10 @@ fn body_at(
     at: [f64; 2],
     aperture: f64,
     not: Option<ObjectId>,
+    scene: &Scene<'_>,
 ) -> Option<ObjectId> {
-    // Rooms are no bodies: none are handed to the pick, so a hover derives no room.
-    pick::stack(snapshot, &[], at, aperture, None)
+    scene
+        .stack(snapshot, at, aperture)
         .into_iter()
         .find(|id| Some(*id) != not && bodies::is_body(snapshot, *id))
 }
@@ -207,8 +280,9 @@ fn closed(points: &[[f64; 2]], z: f64, dashed: bool) -> ProductOverlay {
 }
 
 /// The side of the wall under the pointer: the exterior side is on the left of its direction.
-fn side_at(snapshot: &Snapshot, at: [f64; 2], aperture: f64) -> Option<Side> {
-    let wall = pick::stack(snapshot, &[], at, aperture, None)
+fn side_at(snapshot: &Snapshot, at: [f64; 2], aperture: f64, scene: &Scene<'_>) -> Option<Side> {
+    let wall = scene
+        .stack(snapshot, at, aperture)
         .into_iter()
         .find(|id| spatial::type_of(snapshot, *id).as_deref() == Some(WALL))?;
     let data = spatial::get(snapshot, wall).and_then(|o| Wall::from_values(&o.values))?;
@@ -258,6 +332,81 @@ impl GeometryTools {
     pub fn stop(&mut self) {
         self.state = None;
         self.overlays.clear();
+        self.refused = None;
+        self.looked = None;
+    }
+
+    /// What the command would refuse for the pair under the pointer, and where the pointer is:
+    /// the reason the controller writes there ([`Self::say_at`]).
+    #[must_use]
+    pub fn refused(&self) -> Option<(&Error, [f64; 2])> {
+        self.refused.as_ref().map(|(error, at)| (error, *at))
+    }
+
+    /// Writes `text` at `at` in the warning color: the one line of a refusal at the pointer.
+    pub fn say_at(&mut self, at: [f64; 2], text: String) {
+        self.overlays.push(
+            ProductOverlay::Label {
+                at: Point3::new(at[0], at[1], 0.0),
+                text,
+            }
+            .colored(OverlayColor::Warning),
+        );
+    }
+
+    /// A right click while a tool runs: one step back, as Escape, and no menu. False when no
+    /// tool runs.
+    pub fn right_click(&mut self) -> bool {
+        if !self.running() {
+            return false;
+        }
+        self.escape();
+        self.stepped = Some(std::time::Instant::now());
+        true
+    }
+
+    /// Whether the context menu stays closed: a tool runs, or a right click just stepped back.
+    #[must_use]
+    pub fn keeps_menu_closed(&self) -> bool {
+        self.running() || self.stepped.is_some_and(|at| at.elapsed() < MENU_CLOSED)
+    }
+
+    /// Looks at what was picked again when the document or the open view is another than at
+    /// the last look: after an undo, a command or a change of view the tool never holds what is
+    /// no longer there or no longer shown. A picked corner is picked again where it was (its
+    /// arrangements may be others now); a body or a side that is gone, and anything picked in
+    /// another view, is dropped, and the tool asks for it again.
+    pub fn watch(&mut self, snapshot: &Snapshot, scene: &Scene<'_>) {
+        let now = (snapshot.revision(), scene.view);
+        if self.looked == Some(now) || self.state.is_none() {
+            self.looked = Some(now);
+            return;
+        }
+        let other_view = self.looked.is_some_and(|(_, view)| view != scene.view);
+        self.looked = Some(now);
+        let there =
+            |id: ObjectId| !other_view && spatial::get(snapshot, id).is_some() && (scene.shown)(id);
+        match self.state.as_mut() {
+            Some(State::Pair { first, name, .. }) if first.is_some_and(|id| !there(id)) => {
+                *first = None;
+                name.clear();
+            }
+            Some(State::Corner(tool)) => {
+                // Picked again where it was; no corner there any more ends the pick.
+                let kept = !other_view && tool.again(snapshot, scene.shown);
+                if !kept {
+                    tool.cancel();
+                }
+            }
+            Some(State::Face { side, height }) if side.is_some_and(|s| !there(s.wall)) => {
+                *side = None;
+                *height = None;
+            }
+            _ => {}
+        }
+        self.refused = None;
+        self.overlays.clear();
+        self.corner_overlays();
     }
 
     /// What the tool draws: the body, corner or side the next click takes.
@@ -266,13 +415,14 @@ impl GeometryTools {
         &self.overlays
     }
 
-    /// Looks at the document as it is now: the hatch of its overlaps is made again when its
-    /// revision is another than the one seen last, and costs nothing otherwise.
-    pub fn watch(&mut self, snapshot: &Snapshot) {
-        let revision = snapshot.revision();
-        if self.seen != Some(revision) {
-            self.seen = Some(revision);
-            self.hatch = crate::overlap_view::hatch(snapshot);
+    /// Sees the document as it is now, in a plan view of `storey` or in a model view: the
+    /// hatch of its overlaps is made again when the revision or the storey is another than the
+    /// one seen last, and costs nothing otherwise.
+    pub fn see(&mut self, snapshot: &Snapshot, storey: Option<ObjectId>) {
+        let now = (snapshot.revision(), storey);
+        if self.seen != Some(now) {
+            self.seen = Some(now);
+            self.hatch = crate::overlap_view::hatch(snapshot, storey);
         }
     }
 
@@ -406,32 +556,40 @@ impl GeometryTools {
         })
     }
 
-    /// The pointer moved to `at`: shows what a click there would take.
-    pub fn hover(&mut self, snapshot: &Snapshot, at: [f64; 2], aperture: f64) {
+    /// The pointer moved to `at`: shows what a click there would take. A pair the command would
+    /// refuse is drawn in the warning color, and [`Self::refused`] has the reason.
+    pub fn hover(&mut self, snapshot: &Snapshot, at: [f64; 2], aperture: f64, scene: &Scene<'_>) {
+        self.watch(snapshot, scene);
         match &self.state {
             Some(State::Pair { command, first, .. }) => {
-                let candidate = body_at(snapshot, at, aperture, *first);
+                let candidate = body_at(snapshot, at, aperture, *first, scene);
+                let pair = first.zip(candidate);
+                let refused = pair.and_then(|(a, b)| refusal(snapshot, command, a, b));
+                // In a join the body that gives way is dashed, by the rule the command joins
+                // with (so also where two bodies are equal); before the first pick, the body
+                // under the pointer.
+                let loser = pair
+                    .filter(|_| *command == BODY_JOIN_COMMAND && refused.is_none())
+                    .map(|(a, b)| gives_way_in_join(snapshot, a, b));
                 let mut out = Vec::new();
-                // In a join the body that gives way is dashed; else the body under the pointer.
-                let gives_way = |own: ObjectId, other: Option<ObjectId>| -> bool {
-                    let get = |id| spatial::get(snapshot, id);
-                    *command == BODY_JOIN_COMMAND
-                        && other
-                            .and_then(|o| get(own).zip(get(o)))
-                            .and_then(|(a, b)| bodies::table(snapshot, &a, &b))
-                            == Some(false)
-                };
                 if let Some(first) = first {
-                    out.extend(outline_of(snapshot, *first, gives_way(*first, candidate)));
+                    out.extend(outline_of(snapshot, *first, loser == Some(*first)));
                 }
                 if let Some(candidate) = candidate {
-                    let dashed = first.is_none() || gives_way(candidate, *first);
+                    let dashed = first.is_none() || loser == Some(candidate);
                     out.extend(outline_of(snapshot, candidate, dashed));
                 }
+                if refused.is_some() {
+                    out = out
+                        .into_iter()
+                        .map(|o| o.colored(OverlayColor::Warning))
+                        .collect();
+                }
                 self.overlays = out;
+                self.refused = refused.map(|error| (error, at));
             }
             Some(State::Face { side: None, .. }) => {
-                self.overlays = side_at(snapshot, at, aperture)
+                self.overlays = side_at(snapshot, at, aperture, scene)
                     .and_then(|side| side_line(snapshot, side))
                     .into_iter()
                     .collect();
@@ -457,15 +615,23 @@ impl GeometryTools {
         self.overlays = out;
     }
 
-    /// A click at `at`.
-    pub fn click(&mut self, snapshot: &Snapshot, at: [f64; 2], aperture: f64) -> Reply {
+    /// A click at `at`. A pair the command would refuse is not run: the reply has the refusal,
+    /// nothing changes and the tool asks for the second body again.
+    pub fn click(
+        &mut self,
+        snapshot: &Snapshot,
+        at: [f64; 2],
+        aperture: f64,
+        scene: &Scene<'_>,
+    ) -> Reply {
+        self.watch(snapshot, scene);
         match self.state.as_mut() {
             Some(State::Pair {
                 command,
                 first,
                 name,
             }) => {
-                let Some(body) = body_at(snapshot, at, aperture, *first) else {
+                let Some(body) = body_at(snapshot, at, aperture, *first, scene) else {
                     return Reply::say(NOTICE_BODY_NOTHING_THERE.message_id);
                 };
                 match *first {
@@ -476,6 +642,12 @@ impl GeometryTools {
                         Reply::default()
                     }
                     Some(one) => {
+                        if let Some(refused) = refusal(snapshot, command, one, body) {
+                            return Reply {
+                                refused: Some(refused),
+                                ..Reply::default()
+                            };
+                        }
                         let invocation = pair(command, one, body);
                         self.stop();
                         Reply::run(invocation)
@@ -483,9 +655,21 @@ impl GeometryTools {
                 }
             }
             Some(State::Corner(tool)) => {
-                let found = spatial::objects(snapshot, STOREY)
-                    .iter()
-                    .any(|storey| tool.pick(snapshot, storey.id, at, CORNER_REACH * aperture));
+                // In a plan view the corners of its storey; in a model view those of every
+                // storey, of walls the view shows.
+                let storeys = scene.storey.map_or_else(
+                    || {
+                        spatial::objects(snapshot, STOREY)
+                            .iter()
+                            .map(|o| o.id)
+                            .collect()
+                    },
+                    |storey| vec![storey],
+                );
+                let reach = CORNER_REACH * aperture;
+                let found = storeys
+                    .into_iter()
+                    .any(|storey| tool.pick(snapshot, storey, at, reach, scene.shown));
                 self.corner_overlays();
                 if found {
                     Reply::default()
@@ -494,7 +678,7 @@ impl GeometryTools {
                 }
             }
             Some(State::Face { side, .. }) if side.is_none() => {
-                match side_at(snapshot, at, aperture) {
+                match side_at(snapshot, at, aperture, scene) {
                     Some(found) => {
                         *side = Some(found);
                         self.overlays = side_line(snapshot, found).into_iter().collect();
@@ -508,17 +692,23 @@ impl GeometryTools {
     }
 
     /// A line the user typed, or a keyword option that was chosen; an empty line is Enter.
-    pub fn text(&mut self, snapshot: &Snapshot, text: &str) -> Reply {
+    pub fn text(&mut self, snapshot: &Snapshot, text: &str, scene: &Scene<'_>) -> Reply {
+        self.watch(snapshot, scene);
         let word = text.trim();
         match self.state.as_mut() {
             Some(State::Corner(tool)) if tool.running() => {
-                match word.to_lowercase().as_str() {
-                    "next" | "n" => tool.next(),
-                    "previous" | "p" => tool.previous(),
-                    "" | "apply" | "a" => {
+                // The words of the options in the languages of the catalogs, compared as names
+                // are (see [`command_of`]).
+                match names::fold(word).as_str() {
+                    "next" | "n" | "sonraki" => tool.next(),
+                    "previous" | "p" | "onceki" | "önceki" => tool.previous(),
+                    "" | "apply" | "a" | "uygula" => {
                         let run = tool.apply();
                         self.stop();
-                        return Reply { run, notice: None };
+                        return Reply {
+                            run,
+                            ..Reply::default()
+                        };
                     }
                     _ => return Reply::say(NOTICE_CORNER_KEYS.message_id),
                 }
@@ -534,9 +724,12 @@ impl GeometryTools {
                 let parsed = if word.is_empty() {
                     Some(None)
                 } else {
-                    spatial::unit_settings(snapshot)
-                        .parse(archbuilder_model::units::UnitKind::Length, word, '.')
-                        .or_else(|| word.replace(',', ".").parse::<f64>().ok())
+                    // With a point or a comma for the decimals, with or without a unit.
+                    let units = spatial::unit_settings(snapshot);
+                    let length = archbuilder_model::units::UnitKind::Length;
+                    units
+                        .parse(length, word, '.')
+                        .or_else(|| units.parse(length, word, ','))
                         .filter(|h| h.is_finite() && *h > 0.0 && *h < BEYOND)
                         .map(Some)
                 };
@@ -589,6 +782,7 @@ impl GeometryTools {
             }
         }
         self.overlays.clear();
+        self.refused = None;
         true
     }
 }

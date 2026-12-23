@@ -563,6 +563,31 @@ fn the_rooms_of_a_placed_plan_are_labeled_on_its_sheet() {
     assert_eq!(labels.len(), 2, "{:?}", preview.texts);
     assert!(labels.iter().all(|t| t.text.ends_with("\n27.84 m²")));
     assert!(labels.iter().all(|t| (t.height_mm - 2.5).abs() < 1e-9));
+    // A label put beside its room keeps its text and gets one thin line more: its leader.
+    let room = spatial::objects(&snapshot, archbuilder_model::types::ROOM)[0].id;
+    env.run(
+        "archbuilder.room.move_label",
+        json!({"room": room.to_string(), "to": [-3.0, 3.0]}),
+    );
+    let snapshot = env.document.snapshot();
+    let led =
+        archbuilder_io::publish::preview(&snapshot, sheet::sheets(&snapshot)[0].id, "en").unwrap();
+    assert_eq!(led.lines.len(), preview.lines.len() + 1);
+    assert_eq!(
+        led.texts
+            .iter()
+            .filter(|t| t.text.starts_with("Room  10"))
+            .count(),
+        2
+    );
+    let moved = |texts: &[archbuilder_io::publish::PreviewText]| -> Vec<[f64; 2]> {
+        texts
+            .iter()
+            .filter(|t| t.text.starts_with("Room  10"))
+            .map(|t| t.at)
+            .collect()
+    };
+    assert_ne!(moved(&led.texts), moved(&preview.texts));
 }
 
 #[test]

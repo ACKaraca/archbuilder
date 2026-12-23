@@ -660,7 +660,12 @@ fn a_region_that_is_none_is_left_out_of_a_paste_and_an_offset_copy_is_painted() 
     long["material"] = json!("x".repeat(300));
     let mut none = good.clone();
     none["outline"] = json!([[0.0, 0.0], [1.0, 1.0]]);
-    regions.extend([far, long, none]);
+    // An outline that cannot be read is no region, and above all not a whole face.
+    let mut text = good.clone();
+    text["outline"] = json!("everything");
+    let mut mixed = good.clone();
+    mixed["outline"] = json!([[0.0, 0.0], "x", [1.0, 1.0]]);
+    regions.extend([far, long, none, text, mixed]);
     let storey = common::walls(&env)[0].header.owner;
     run(
         &env,
@@ -677,4 +682,59 @@ fn a_region_that_is_none_is_left_out_of_a_paste_and_an_offset_copy_is_painted() 
     );
     let copy = id(&made["created"][0]);
     close(painted(&env, copy), 1.0);
+}
+
+// The findings of the third review of face regions in groups follow.
+
+#[test]
+fn a_left_out_wall_keeps_its_regions_in_the_group_and_paint_by_hand_refuses_another_edit() {
+    let env = Env::new();
+    let painted_wall = plain_wall(&env, [0.0, 0.0], [5.0, 0.0]);
+    let other = plain_wall(&env, [0.0, 2.0], [5.0, 2.0]);
+    band(&env, painted_wall, "exterior", (1.0, 2.0), "Tile");
+    let group = run(
+        &env,
+        "archbuilder.group.create",
+        json!({"ids": [painted_wall, other], "origin": [0.0, 0.0]}),
+    );
+    let storey = common::walls(&env)[0].header.owner;
+    let place = |y: f64| {
+        id(&run(
+            &env,
+            "archbuilder.group.place",
+            json!({"group": group["group"], "storey": storey, "origin": [0.0, y]}),
+        )["instance"])
+    };
+    // An instance at y has its painted wall at y and its other wall at y + 2.
+    let (first, second) = (place(10.0), place(20.0));
+    let wall_at = |y: f64| {
+        common::walls(&env)
+            .iter()
+            .find(|w| {
+                archbuilder_model::wall::Wall::from_values(&w.values)
+                    .is_some_and(|l| (l.start[1] - y).abs() < 0.1)
+            })
+            .map(|w| w.id)
+    };
+    // The first instance leaves the painted wall out and is edited: the second keeps its tile,
+    // and so does an instance placed afterwards.
+    run(
+        &env,
+        "archbuilder.group.exclude",
+        json!({"instance": first, "elements": [wall_at(10.0).unwrap()]}),
+    );
+    run(&env, "archbuilder.group.edit", json!({"instance": first}));
+    assert!(wall_at(10.0).is_none());
+    close(painted(&env, wall_at(20.0).unwrap()), 1.0);
+    place(30.0);
+    close(painted(&env, wall_at(30.0).unwrap()), 1.0);
+    // Painted by hand in the second instance: an edit of the first would throw it away.
+    band(&env, wall_at(22.0).unwrap(), "interior", (0.0, 1.0), "Wood");
+    let before = env.dump();
+    let refused = env.run("archbuilder.group.edit", json!({"instance": first}));
+    assert_eq!(refused.unwrap_err().code(), "ab.cmd.group_edited");
+    assert_eq!(env.dump(), before);
+    // Edited where it was painted, it is taken for the group.
+    run(&env, "archbuilder.group.edit", json!({"instance": second}));
+    close(painted(&env, wall_at(32.0).unwrap()), 1.0);
 }

@@ -171,14 +171,22 @@ fn an_overlap_is_hatched_on_screen_until_it_is_joined_or_left() {
         json!({"start": [0.0, 0.0], "end": [5.0, 0.0], "thickness": 0.2, "height": 3.0}),
         "wall",
     );
-    assert!(hatch(&rig.document.snapshot()).is_empty());
+    assert!(hatch(&rig.document.snapshot(), None).is_empty());
     let column = rig.made(
         "archbuilder.column.create",
         json!({"at": [2.5, 0.0], "section": "40x40", "height": 3.0}),
         "member",
     );
     // The outline of the shared space, 0.4 by 0.2, and the lines across it.
-    let drawn = hatch(&rig.document.snapshot());
+    let drawn = hatch(&rig.document.snapshot(), None);
+    // A plan of the storey of the two has the hatch, a plan of another storey has none.
+    let s = rig.document.snapshot();
+    let storey = archbuilder_model::spatial::get(&s, wall)
+        .unwrap()
+        .header
+        .owner;
+    assert_eq!(hatch(&s, storey).len(), drawn.len());
+    assert!(hatch(&s, Some(column)).is_empty());
     assert!(drawn.len() > 5, "{}", drawn.len());
     for overlay in &drawn {
         let arc_ui::ProductOverlay::Path { points, dashed } = overlay else {
@@ -192,12 +200,12 @@ fn an_overlap_is_hatched_on_screen_until_it_is_joined_or_left() {
     }
     // The tools keep the hatch of the revision they saw last.
     let mut tools = GeometryTools::new();
-    tools.watch(&rig.document.snapshot());
+    tools.see(&rig.document.snapshot(), None);
     assert_eq!(tools.hatch().len(), drawn.len());
     let pair = json!({"first": wall, "second": column});
     rig.run("archbuilder.body.leave", pair.clone());
-    tools.watch(&rig.document.snapshot());
+    tools.see(&rig.document.snapshot(), None);
     assert!(tools.hatch().is_empty());
     rig.run("archbuilder.body.join", pair);
-    assert!(hatch(&rig.document.snapshot()).is_empty());
+    assert!(hatch(&rig.document.snapshot(), None).is_empty());
 }
