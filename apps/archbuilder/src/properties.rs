@@ -9,7 +9,10 @@ use arc_base::Dimension;
 use arc_doc::schema::FieldDecl;
 use arc_doc::{Bound, Object, Snapshot, Value, ValueType};
 use arc_ui::egui::{ScrollArea, Ui};
-use arc_ui::{GridContext, Intent, Localize, PropertyGrid, PropertyModel, PropertyObject};
+use arc_ui::{
+    GridContext, Intent, Localize, PropertyGrid, PropertyModel, PropertyObject, PropertyRow,
+    Shown as Mixture,
+};
 use archbuilder_commands::family_project::VALUE_FIELD as FAMILY_VALUE_FIELD;
 use archbuilder_commands::project_parameter::FIELD_PREFIX as PARAMETER_FIELD;
 use archbuilder_commands::structure::PROPERTY_SET;
@@ -22,6 +25,8 @@ use archbuilder_model::types::{
 };
 use archbuilder_model::units::UnitKind;
 use archbuilder_model::view::PlanView;
+
+pub mod kit;
 
 /// A message of the application.
 struct Message {
@@ -2020,8 +2025,14 @@ pub fn kind_message(key: &str) -> Option<&'static str> {
 const OBJECTS: Message = Message {
     message_id: "ab-prop-objects",
 };
+const EMPTY_TITLE: Message = Message {
+    message_id: "ab-prop-empty-title",
+};
 const EMPTY: Message = Message {
     message_id: "ab-prop-empty",
+};
+const MIXED: Message = Message {
+    message_id: "ab-prop-mixed-types",
 };
 /// Why the base elevation of a building and the reference of a level's elevation are not
 /// editable.
@@ -5028,6 +5039,78 @@ pub fn annotation_edits(intent: &Intent) -> Vec<Intent> {
         .collect()
 }
 
+/// Takes the row of the type out of `model`.
+fn take_type(model: &mut PropertyModel) -> Option<PropertyRow> {
+    model.categories.iter_mut().find_map(|c| {
+        let at = c.rows.iter().position(|r| {
+            r.name == "type" && !r.read_only && matches!(r.value_type, ValueType::Enum(_))
+        })?;
+        Some(c.rows.remove(at))
+    })
+}
+
+/// What stands above the property grid: what is selected and its type.
+struct Heading<'a> {
+    icon: &'a str,
+    title: &'a str,
+    count: usize,
+}
+
+impl Heading<'_> {
+    /// Draws the heading; the type when another one is chosen.
+    fn show(
+        &self,
+        ui: &mut Ui,
+        type_row: Option<&PropertyRow>,
+        localize: &dyn Localize,
+    ) -> Option<Value> {
+        let t = arc_ui::theme::tokens(ui);
+        let mut chosen = None;
+        kit::padded(ui, |ui| {
+            let title = ui.horizontal(|ui| {
+                if let Some(image) = kit::icon(ui, self.icon, t.metrics.icon, t.colors.accent) {
+                    ui.add(image);
+                }
+                let title = ui.label(arc_ui::fonts::title(self.title));
+                if self.count > 1 {
+                    kit::muted(ui, self.count.to_string());
+                }
+                title.id
+            });
+            let Some(row) = type_row else {
+                return;
+            };
+            let ValueType::Enum(variants) = &row.value_type else {
+                return;
+            };
+            let current = match &row.shown {
+                Mixture::Value(Value::Enum(code)) => variants.iter().find(|v| v.code == *code),
+                _ => None,
+            };
+            let text = match (&row.shown, current) {
+                (Mixture::Mixed, _) => say(localize, &MIXED),
+                (_, Some(v)) => v.name.clone(),
+                _ => String::new(),
+            };
+            let _ = kit::combo("archbuilder-properties-type")
+                .width(ui.available_width())
+                .selected_text(text)
+                .show_ui(ui, |ui| {
+                    for v in variants {
+                        let on = current.is_some_and(|c| c.code == v.code);
+                        if ui.selectable_label(on, &v.name).clicked() && !on {
+                            chosen = Some(Value::Enum(v.code));
+                        }
+                    }
+                })
+                .response
+                .labelled_by(title.inner);
+        });
+        arc_ui::controls::line_below(ui.painter(), ui.min_rect(), &t);
+        chosen
+    }
+}
+
 /// The property grid panel.
 #[derive(Default)]
 pub struct PropertiesPanel {
@@ -5035,6 +5118,10 @@ pub struct PropertiesPanel {
 }
 
 impl Panel for PropertiesPanel {
+    fn flush(&self) -> bool {
+        true
+    }
+
     #[allow(
         clippy::too_many_lines,
         reason = "one pass over the selection and the grid"
@@ -5109,7 +5196,8 @@ impl Panel for PropertiesPanel {
             })
             .collect();
         let Some(first) = items.first().map(|(s, _)| s) else {
-            ui.label(say(cx.localize, &EMPTY));
+            let title = say(cx.localize, &EMPTY_TITLE);
+            kit::empty(ui, &title, &say(cx.localize, &EMPTY), None);
             return;
         };
         let first_key = first.key.clone();
@@ -5119,7 +5207,7 @@ impl Panel for PropertiesPanel {
             .map(|(_, m)| say(cx.localize, m))
             .unwrap_or_default();
         let mixed = items.iter().any(|(s, _)| s.key != first_key);
-        let heading = if mixed {
+        let title = if mixed {
             cx.localize
                 .message(
                     OBJECTS.message_id,
@@ -5129,12 +5217,9 @@ impl Panel for PropertiesPanel {
                     )],
                 )
                 .unwrap_or_else(|| items.len().to_string())
-        } else if items.len() > 1 {
-            format!("{kind} ({})", items.len())
         } else {
             kind
         };
-        ui.heading(heading);
         let objects: Vec<PropertyObject<'_>> = items
             .iter()
             .map(|(s, id)| PropertyObject {
@@ -5145,13 +5230,28 @@ impl Panel for PropertiesPanel {
                 overridden: &[],
             })
             .collect();
-        let model = match PropertyModel::build(&objects) {
+        let mut model = match PropertyModel::build(&objects) {
             Ok(model) => model,
             Err(error) => {
                 cx.actions.push(Action::Error(error));
                 return;
             }
         };
+        // The type stands on top, above the categories.
+        let type_row = take_type(&mut model);
+        let head = Heading {
+            icon: if mixed {
+                "select"
+            } else {
+                kit::element_icon(&first_key)
+            },
+            title: &title,
+            count: if mixed { 1 } else { items.len() },
+        };
+        let chosen = head.show(ui, type_row.as_ref(), cx.localize);
+        let retyped = type_row
+            .zip(chosen)
+            .map(|(row, value)| model.edit(PROPERTY_SET, &row, &value));
         let units = spatial::unit_settings(&snapshot).display_units();
         let localize = cx.localize;
         let label = |name: &str| {
@@ -5177,12 +5277,12 @@ impl Panel for PropertiesPanel {
                 let intent = grid.show(ui, &model, &context);
                 // Why some fields cannot be edited, under the grid and inside its scroll area.
                 if let Some(note) = note {
-                    ui.weak(note);
+                    kit::padded(ui, |ui| kit::muted(ui, note));
                 }
                 intent
             })
             .inner;
-        if let Some(intent) = intent {
+        if let Some(intent) = retyped.or(intent) {
             // An edit of a storey's default view sets the view, made by the same step.
             let intent = match default_view {
                 Some(storey) => Intent::new(archbuilder_commands::view::VIEW_SET)

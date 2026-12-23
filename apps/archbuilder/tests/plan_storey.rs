@@ -39,6 +39,31 @@ fn wall_storeys(ui: &Ui) -> Vec<ObjectId> {
         .collect()
 }
 
+/// The button of the window that `matches`, by its label.
+fn button(ui: &mut Ui, matches: impl Fn(&str) -> bool) -> arc_ui::egui::Pos2 {
+    let nodes = ui.frame(Vec::new(), Vec::new());
+    let buttons = nodes
+        .iter()
+        .filter(|n| n.role() == arc_ui::egui::accesskit::Role::Button);
+    // The last one: an open list is drawn over the rest of the window.
+    let found = buttons
+        .filter(|n| n.label().is_some_and(|l| matches(&plain(l))))
+        .last();
+    common::center(found.unwrap())
+}
+
+/// `text` without the marks that isolate the parts of a message.
+fn plain(text: &str) -> String {
+    text.replace(['\u{2068}', '\u{2069}'], "")
+}
+
+/// Clicks the button that `matches`.
+fn press(ui: &mut Ui, matches: impl Fn(&str) -> bool) {
+    let at = button(ui, matches);
+    ui.frame(common::click_at(at), Vec::new());
+    ui.frame(Vec::new(), Vec::new());
+}
+
 /// A rectangle of four walls from `x`, typed.
 fn rectangle(ui: &mut Ui, x: u32) {
     ui.line("wall");
@@ -63,8 +88,7 @@ fn the_open_plan_chooses_the_storey_of_new_walls_else_the_selection() {
     );
     rectangle(&mut ui, 0);
     assert_eq!(wall_storeys(&ui), vec![upper; 4]);
-    let said = ui.labels();
-    assert!(said.contains(&format!("Storey: {upper_name}")), "{said}");
+    button(&mut ui, |l| l == format!("Storey: {upper_name}"));
 
     // No plan open: the storey of the selection (upper walls) decides, not the lowest storey.
     open(&mut ui, Intent::new(ui::OPEN_VIEW).with("view", "3d"));
@@ -82,6 +106,13 @@ fn the_open_plan_chooses_the_storey_of_new_walls_else_the_selection() {
         wall_storeys(&ui).iter().filter(|s| **s == lowest).count(),
         4
     );
-    let said = ui.labels();
-    assert!(said.contains(&format!("Storey: {lowest_name}")), "{said}");
+    // The status bar names it, and its list opens the plan of another storey.
+    press(&mut ui, |l| l == format!("Storey: {lowest_name}"));
+    press(&mut ui, |l| l == upper_name);
+    button(&mut ui, |l| l == format!("Storey: {upper_name}"));
+    rectangle(&mut ui, 30);
+    assert_eq!(
+        wall_storeys(&ui).iter().filter(|s| **s == upper).count(),
+        12
+    );
 }

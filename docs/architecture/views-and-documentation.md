@@ -80,7 +80,7 @@ authored settings; their drawings are derived on the extraction workers and neve
   visual style, a section box and the visibility of a plan view (category flags and the elements
   hidden in the view). Opening one sets its camera; New 3D view and Save camera store the
   viewport's camera. The visual styles are the shading modes of the `arc-gpu` renderer: wireframe,
-  hidden line, shaded, shaded with edges and consistent colors; the default 3D view keeps its style
+  hidden line, shaded, shaded with edges and consistent colors; the default 3D view starts shaded with edges and keeps its style
   for the session. The section box is the renderer's axis-aligned box (switched on without corners it takes the
   extent of the walls): it clips meshes and caps closed solids, not line items. Textures, shadows, ambient occlusion and sun are not provided.
 - **Sections** are a line in plan (they look to the left of start to end) with a far clip
@@ -104,6 +104,10 @@ authored settings; their drawings are derived on the extraction workers and neve
   extent of a level is the width of the view.
 - **Markers**: the plan views of a building draw its sections (line and a triangle at each end
   pointing where the section looks) and elevations (a circle with a triangle toward the building).
+- **First camera**: a plan opens framed on what it draws, the elements of its storey with their
+  annotations and the grid heads; a section or elevation leaves room beside it for the level names.
+  Going back to a view shows it as it was left in the session; opening the open view again, or
+  zoom extents, frames it again. These cameras are not stored in the document.
 - **North**: a plan view oriented to true north is framed turned by the true north angle, so true
   north points up.
 - The project browser lists the 3D view, the plan views, then the saved 3D views, sections and

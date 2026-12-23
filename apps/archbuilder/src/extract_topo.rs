@@ -33,9 +33,9 @@ const LINKED: Color = Color {
     a: 1.0,
 };
 const PROPERTY: Color = Color {
-    r: 0.8,
+    r: 0.6,
     g: 0.2,
-    b: 0.55,
+    b: 0.4,
     a: 1.0,
 };
 
@@ -60,10 +60,13 @@ pub fn extract_terrain(
     let mesh = TriMesh::from_polyhedron(&solid, &Tolerance::DEFAULT, &Limits::DEFAULT)?;
     let mut extraction = Extraction::default();
     let geometry = extraction.add_geometry(mesh, origin);
+    let mut earth = MeshInstance::new(EARTH);
+    // Pavements and floors lie in its plane and show whole.
+    earth.flags |= arc_gpu::draft::GROUND;
     extraction.items.push(RenderItem::Mesh(MeshItem {
         geometry,
         origin,
-        instances: vec![MeshInstance::new(EARTH)],
+        instances: vec![earth],
     }));
     Ok(extraction)
 }

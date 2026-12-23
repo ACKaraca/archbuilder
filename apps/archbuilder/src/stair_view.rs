@@ -35,7 +35,7 @@ const NORMAL: OverlayColor = OverlayColor::Rgba([25, 25, 30, 255]);
 /// The lighter lines (overhead on the lower storey, below the cut on the upper one).
 const LIGHT: OverlayColor = OverlayColor::Rgba([25, 25, 30, 110]);
 /// The walking line and its arrow.
-const WALK: OverlayColor = OverlayColor::Rgba([20, 90, 200, 255]);
+const WALK: OverlayColor = OverlayColor::Accent;
 /// The gap between a stair edge and its text, in pixels.
 const TEXT_GAP_PX: f64 = 6.0;
 

@@ -12,14 +12,16 @@ use arc_app::shell::{Action, PanelContext};
 use arc_base::error::Value;
 use arc_base::{Cancel, Error, Result};
 use arc_ui::Localize;
-use arc_ui::egui::{Button, ComboBox, TextEdit, Ui};
+use arc_ui::egui::{self, Button, Ui};
 use arc_ui::quantity::error_text;
+use arc_ui::theme::tokens;
 use archbuilder_assist::provider::http::{Http, Timeouts};
 use archbuilder_assist::provider::{
     Client, Kind, Message as Said, Provider, ProviderConfig, Request,
 };
 
 use super::{Message, say};
+use crate::properties::kit;
 
 const PROVIDER: &str = "archbuilder.assist.provider";
 const URL: &str = "archbuilder.assist.url";
@@ -31,6 +33,12 @@ const LOG_TEXTS: &str = "archbuilder.assist.log_texts";
 /// The values of [`PROVIDER`]: `environment` takes the `ARCHBUILDER_ASSIST_` variables.
 const KINDS: &[&str] = &["environment", "chat", "messages"];
 
+const CONNECTION: Message = Message {
+    message_id: "ab-assist-section-connection",
+};
+const LOGGING: Message = Message {
+    message_id: "ab-assist-section-log",
+};
 const ABOUT: Message = Message {
     message_id: "ab-assist-settings-about",
 };
@@ -247,35 +255,37 @@ pub fn log(app: &Application) -> Option<(PathBuf, bool)> {
 
 /// Fills the fields with those of a usual provider.
 fn presets(ui: &mut Ui, localize: &dyn Localize, fields: &mut [String; 4]) {
-    let label = ui.label(say(localize, &PRESET, &[]));
-    ComboBox::from_id_salt("archbuilder-assist-preset")
-        .selected_text("…")
-        .show_ui(ui, |ui| {
-            let mut preset = |ui: &mut Ui, text: String, kind: Kind, url: Option<String>| {
-                if ui.selectable_label(false, text).clicked() {
-                    let usual = ProviderConfig::new(kind);
-                    fields[0] = if kind == Kind::Chat {
-                        "chat"
-                    } else {
-                        "messages"
+    kit::field(ui, &say(localize, &PRESET, &[]), |ui, label| {
+        let _ = kit::combo("archbuilder-assist-preset")
+            .width(ui.available_width())
+            .selected_text("…")
+            .show_ui(ui, |ui| {
+                let mut preset = |ui: &mut Ui, text: String, kind: Kind, url: Option<String>| {
+                    if ui.selectable_label(false, text).clicked() {
+                        let usual = ProviderConfig::new(kind);
+                        fields[0] = if kind == Kind::Chat {
+                            "chat"
+                        } else {
+                            "messages"
+                        }
+                        .to_owned();
+                        fields[1] = url.unwrap_or(usual.base_url);
+                        fields[2] = usual.model;
+                        fields[3] = usual.key_env.unwrap_or_default();
                     }
-                    .to_owned();
-                    fields[1] = url.unwrap_or(usual.base_url);
-                    fields[2] = usual.model;
-                    fields[3] = usual.key_env.unwrap_or_default();
+                };
+                for port in LOCAL_PORTS {
+                    let args = [("port", Value::Int(port.into()))];
+                    let url = format!("http://localhost:{port}/v1");
+                    let text = say(localize, &PRESET_LOCAL, &args);
+                    preset(ui, text, Kind::Chat, Some(url));
                 }
-            };
-            for port in LOCAL_PORTS {
-                let args = [("port", Value::Int(port.into()))];
-                let url = format!("http://localhost:{port}/v1");
-                let text = say(localize, &PRESET_LOCAL, &args);
-                preset(ui, text, Kind::Chat, Some(url));
-            }
-            let text = say(localize, &PRESET_SERVICE, &[]);
-            preset(ui, text, Kind::Messages, None);
-        })
-        .response
-        .labelled_by(label.id);
+                let text = say(localize, &PRESET_SERVICE, &[]);
+                preset(ui, text, Kind::Messages, None);
+            })
+            .response
+            .labelled_by(label);
+    });
 }
 
 /// The fields while they are edited. They are written to the settings only when they are valid, so
@@ -288,111 +298,130 @@ pub struct Form {
 }
 
 impl Form {
+    #[allow(clippy::too_many_lines, reason = "one form, top to bottom")]
     pub fn show(&mut self, ui: &mut Ui, cx: &mut PanelContext<'_>) {
         let localize = cx.localize;
         let stored = [PROVIDER, URL, MODEL, KEY_ENV].map(|key| text(cx.app, key));
         let fields = self.fields.get_or_insert_with(|| stored.clone());
-        ui.label(say(localize, &ABOUT, &[]));
-        ui.add_space(6.0);
-        ui.label(say(localize, &KIND, &[]));
+        kit::padded(ui, |ui| kit::note(ui, &say(localize, &ABOUT, &[])));
         let before = fields[0].clone();
-        ComboBox::from_id_salt("archbuilder-assist-kind")
-            .selected_text(kind_name(&fields[0], cx))
-            .show_ui(ui, |ui| {
-                for kind in KINDS {
-                    ui.selectable_value(&mut fields[0], (*kind).to_owned(), kind_name(kind, cx));
-                }
+        let mut ready = None;
+        kit::section(ui, "assist-model", &say(localize, &CONNECTION, &[]), |ui| {
+            kit::field(ui, &say(localize, &KIND, &[]), |ui, label| {
+                let _ = kit::combo("archbuilder-assist-kind")
+                    .width(ui.available_width())
+                    .selected_text(kind_name(&fields[0], cx))
+                    .show_ui(ui, |ui| {
+                        for kind in KINDS {
+                            ui.selectable_value(
+                                &mut fields[0],
+                                (*kind).to_owned(),
+                                kind_name(kind, cx),
+                            );
+                        }
+                    })
+                    .response
+                    .labelled_by(label);
             });
-        if fields[0] != before
-            && let Ok(kind) = Kind::parse(&fields[0])
-        {
-            let usual = ProviderConfig::new(kind);
-            fields[1] = usual.base_url;
-            fields[2] = usual.model;
-            fields[3] = usual.key_env.unwrap_or_default();
-        }
-        presets(ui, localize, fields);
-        let custom = Kind::parse(&fields[0]).ok();
-        if custom.is_some() {
-            for (message, field) in [&ADDRESS, &MODEL_NAME, &VARIABLE]
-                .into_iter()
-                .zip(&mut fields[1..])
+            if fields[0] != before
+                && let Ok(kind) = Kind::parse(&fields[0])
             {
-                let label = ui.label(say(localize, message, &[]));
-                ui.add(TextEdit::singleline(field).desired_width(f32::INFINITY))
-                    .labelled_by(label.id);
+                let usual = ProviderConfig::new(kind);
+                fields[1] = usual.base_url;
+                fields[2] = usual.model;
+                fields[3] = usual.key_env.unwrap_or_default();
             }
-        }
-        let config = match custom {
-            Some(kind) => Some(ProviderConfig {
-                base_url: fields[1].trim().to_owned(),
-                model: fields[2].trim().to_owned(),
-                key_env: Some(fields[3].trim().to_owned()).filter(|v| !v.is_empty()),
-                ..ProviderConfig::new(kind)
-            }),
-            None => ProviderConfig::from_env().ok().flatten(),
-        };
-        let checked = config.as_ref().map_or(Ok(()), ProviderConfig::check);
-        match (&config, &checked) {
-            (Some(_), Err(error)) => {
-                ui.colored_label(cx.colors.error, error_text(error, localize));
+            presets(ui, localize, fields);
+            let custom = Kind::parse(&fields[0]).ok();
+            if custom.is_some() {
+                for (message, field) in [&ADDRESS, &MODEL_NAME, &VARIABLE]
+                    .into_iter()
+                    .zip(&mut fields[1..])
+                {
+                    kit::field(ui, &say(localize, message, &[]), |ui, label| {
+                        let wide = ui.available_width();
+                        ui.add(kit::edit(field).desired_width(wide))
+                            .labelled_by(label);
+                    });
+                }
             }
-            (Some(config), Ok(())) => {
-                ui.label(match config.key_is_set() {
-                    Some(true) => say(localize, &KEY_SET, &[]),
-                    Some(false) => say(localize, &KEY_UNSET, &[]),
-                    None => say(localize, &KEY_NONE, &[]),
-                });
-                ui.label(if config.is_local() {
-                    say(localize, &LOCAL, &[])
-                } else {
-                    say(localize, &SENDS, &[])
-                });
+            let config = match custom {
+                Some(kind) => Some(ProviderConfig {
+                    base_url: fields[1].trim().to_owned(),
+                    model: fields[2].trim().to_owned(),
+                    key_env: Some(fields[3].trim().to_owned()).filter(|v| !v.is_empty()),
+                    ..ProviderConfig::new(kind)
+                }),
+                None => ProviderConfig::from_env().ok().flatten(),
+            };
+            let checked = config.as_ref().map_or(Ok(()), ProviderConfig::check);
+            match (&config, &checked) {
+                (Some(_), Err(error)) => {
+                    kit::remark(ui, "error", cx.colors.error, error_text(error, localize));
+                }
+                (Some(config), Ok(())) => {
+                    let c = cx.colors;
+                    let (icon, color, message) = match config.key_is_set() {
+                        Some(true) => ("success", c.success, &KEY_SET),
+                        Some(false) => ("warning", c.warning, &KEY_UNSET),
+                        None => ("info", c.info, &KEY_NONE),
+                    };
+                    kit::remark(ui, icon, color, say(localize, message, &[]));
+                    let (icon, message) = if config.is_local() {
+                        ("lock", &LOCAL)
+                    } else {
+                        ("info", &SENDS)
+                    };
+                    kit::remark(ui, icon, c.info, say(localize, message, &[]));
+                }
+                (None, _) => {}
             }
-            (None, _) => {}
-        }
-        let ready = config.filter(|_| checked.is_ok());
+            let valid = checked.is_ok();
+            ready = Some((config.filter(|_| valid), valid));
+        });
         let edited = fields.clone();
-        self.test_ui(ui, cx, ready, &edited);
-        let fields = &edited;
-        let changed = *fields != stored;
-        let save = Button::new(say(localize, &SAVE, &[]));
-        if ui.add_enabled(changed && checked.is_ok(), save).clicked() {
-            for (key, value) in [PROVIDER, URL, MODEL, KEY_ENV].into_iter().zip(fields) {
-                cx.actions.push(Action::Setting {
-                    key: key.to_owned(),
-                    value: Some(SettingValue::Text(value.trim().to_owned())),
-                });
+        let (config, valid) = ready.unwrap_or_default();
+        kit::padded(ui, |ui| {
+            let mut save = false;
+            self.test_ui(ui, cx, config, &edited, |ui| {
+                let ready = edited != stored && valid;
+                save = kit::primary(ui, &say(localize, &SAVE, &[]), ready).clicked();
+            });
+            if save {
+                for (key, value) in [PROVIDER, URL, MODEL, KEY_ENV].into_iter().zip(&edited) {
+                    cx.actions.push(Action::Setting {
+                        key: key.to_owned(),
+                        value: Some(SettingValue::Text(value.trim().to_owned())),
+                    });
+                }
             }
-        }
-        ui.separator();
-        for (key, message) in [(LOG, &LOG_ON), (LOG_TEXTS, &LOG_WITH_TEXTS)] {
-            let mut value = on(cx.app, key);
-            if ui
-                .checkbox(&mut value, say(localize, message, &[]))
-                .changed()
-            {
-                cx.actions.push(Action::Setting {
-                    key: key.to_owned(),
-                    value: Some(SettingValue::Bool(value)),
-                });
+        });
+        kit::section(ui, "assist-log", &say(localize, &LOGGING, &[]), |ui| {
+            for (key, message) in [(LOG, &LOG_ON), (LOG_TEXTS, &LOG_WITH_TEXTS)] {
+                let mut value = on(cx.app, key);
+                if ui
+                    .checkbox(&mut value, say(localize, message, &[]))
+                    .changed()
+                {
+                    cx.actions.push(Action::Setting {
+                        key: key.to_owned(),
+                        value: Some(SettingValue::Bool(value)),
+                    });
+                }
             }
-        }
-        ui.weak(
-            crate::data_dir()
-                .join("assistance.jsonl")
-                .display()
-                .to_string(),
-        );
+            let path = crate::data_dir().join("assistance.jsonl");
+            kit::note(ui, &path.display().to_string());
+        });
     }
 
-    /// The button that tries the settings, and what came of it.
+    /// The button that tries the settings, beside the one that `save` draws, and what came of it.
     fn test_ui(
         &mut self,
         ui: &mut Ui,
         cx: &PanelContext<'_>,
         ready: Option<ProviderConfig>,
         fields: &[String; 4],
+        save: impl FnOnce(&mut Ui),
     ) {
         let localize = cx.localize;
         if self.test.as_ref().is_some_and(|t| t.fields != *fields) {
@@ -412,26 +441,39 @@ impl Form {
             }
         }
         let running = self.test.as_ref().is_some_and(|t| t.done.is_none());
-        let button = Button::new(say(localize, &TEST, &[]));
-        if ui
-            .add_enabled(!running && ready.is_some(), button)
-            .clicked()
-            && let Some(config) = ready
-        {
+        let mut tried = false;
+        kit::line_with(
+            ui,
+            |ui| {
+                ui.spacing_mut().item_spacing.x = tokens(ui).metrics.margin;
+                save(ui);
+                let button = Button::new(say(localize, &TEST, &[]));
+                tried = ui
+                    .add_enabled(!running && ready.is_some(), button)
+                    .clicked();
+            },
+            |_| {},
+        );
+        if tried && let Some(config) = ready {
             self.test = Some(Test::start(config, fields.clone()));
         }
         match self.test.as_ref().map(|t| &t.done) {
             Some(None) => {
                 ui.horizontal(|ui| {
-                    ui.spinner();
+                    ui.add(egui::Spinner::new().color(cx.colors.accent));
                     ui.label(say(localize, &TESTING, &[]));
                 });
             }
             Some(Some(Ok(()))) => {
-                ui.colored_label(cx.colors.info, say(localize, &TEST_OK, &[]));
+                kit::remark(
+                    ui,
+                    "success",
+                    cx.colors.success,
+                    say(localize, &TEST_OK, &[]),
+                );
             }
             Some(Some(Err(error))) => {
-                ui.colored_label(cx.colors.error, problem(error, localize));
+                kit::remark(ui, "error", cx.colors.error, problem(error, localize));
             }
             None => {}
         }

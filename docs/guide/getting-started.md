@@ -19,9 +19,10 @@ driver).
 cargo run -p archbuilder --release
 ```
 
-A new, untitled project opens with a site, one building and three storeys: Ground Floor (0 m),
-Floor 1 (3 m) and Floor 2 (6 m). This guide uses the first two and leaves Floor 2 empty. Start with
-a project file by giving its path: `cargo run -p archbuilder --release -- house.archb`.
+The start screen lists New, Open, Design a Building and the recent projects. Choose **New** (or
+`Ctrl+N`). A new, untitled project opens with a site, one building and three storeys: Ground Floor (0 m),
+Floor 1 (3 m) and Floor 2 (6 m). This guide uses the first two and leaves Floor 2 empty. Skip the
+start screen with a project file by giving its path: `cargo run -p archbuilder --release -- house.archb`.
 
 ## 2. The window
 

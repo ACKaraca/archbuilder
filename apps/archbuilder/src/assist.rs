@@ -5,6 +5,7 @@
 //! proposal that a person reviews ([`review::Review`]); only Apply changes the document, as one
 //! undo step.
 
+mod drawing;
 mod form;
 mod markdown;
 mod review;
@@ -24,8 +25,10 @@ use arc_base::error::Value;
 use arc_base::{Cancel, Error, ObjectId, Result};
 use arc_command::Registry;
 use arc_doc::{Document, Snapshot};
-use arc_ui::egui::{self, Align, ComboBox, Key, Modifiers, RichText, ScrollArea, TextEdit, Ui};
+use arc_ui::controls::hairline;
+use arc_ui::egui::{self, Align, Key, Modifiers, RichText, ScrollArea, TextEdit, Ui};
 use arc_ui::quantity::error_text;
+use arc_ui::theme::tokens;
 use arc_ui::{Intent, Localize};
 use archbuilder_assist::Brief;
 use archbuilder_assist::agent::codes::STALE;
@@ -40,6 +43,8 @@ use archbuilder_assist::provider::http::{Http, Timeouts};
 use archbuilder_assist::provider::{Client, Provider, ProviderConfig};
 use archbuilder_model::{health, spatial, types, validate};
 
+use crate::properties::kit;
+use drawing::Floor;
 use form::{Form, Options};
 use review::{Review, Verdict};
 use route::{Route, route};
@@ -51,6 +56,9 @@ struct Message {
     message_id: &'static str,
 }
 
+const PERSON: Message = Message {
+    message_id: "ab-assist-person",
+};
 const DESIGN_HINT: Message = Message {
     message_id: "ab-assist-design-hint",
 };
@@ -317,8 +325,14 @@ enum News {
     Progress(usize, usize),
     /// What the run of a model does.
     Event(Event),
-    /// The end, with the conversation it went on with and the problems the changes would cause.
-    Done(Box<Result<Outcome>>, Option<Box<Conversation>>, Vec<Error>),
+    /// The end, with the conversation it went on with, the problems the changes would cause and
+    /// the storeys they are drawn on.
+    Done(
+        Box<Result<Outcome>>,
+        Option<Box<Conversation>>,
+        Vec<Error>,
+        Vec<Floor>,
+    ),
     /// The sentence needs a model.
     NeedsModel,
     /// The log could not be written.
@@ -359,7 +373,7 @@ impl Job {
     fn show(&self, ui: &mut Ui, localize: &dyn Localize) {
         steps(ui, &self.steps);
         ui.horizontal_wrapped(|ui| {
-            ui.spinner();
+            ui.add(egui::Spinner::new().color(tokens(ui).colors.accent));
             ui.label(match self.progress {
                 // The changes are made: the document takes them in and the building is checked.
                 Some((done, all)) if done >= all => say(localize, &FINISHING, &[]),
@@ -374,7 +388,7 @@ impl Job {
                 let tokens = i64::try_from(self.tokens).unwrap_or(i64::MAX);
                 ui.weak(say(localize, &TOKENS, &[("count", Value::from(tokens))]));
             }
-            if ui.button(say(localize, &STOP, &[])).clicked() {
+            if kit::action(ui, "stop", &say(localize, &STOP, &[]), true).clicked() {
                 self.cancel.cancel();
             }
         });
@@ -386,12 +400,18 @@ impl Job {
 
 fn steps(ui: &mut Ui, steps: &[Step]) {
     for step in steps {
-        let mark = match step.ok {
-            Some(true) => "✔",
-            Some(false) => "✖",
-            None => "…",
+        let c = tokens(ui).colors;
+        let (mark, color) = match step.ok {
+            Some(true) => ("check", c.success),
+            Some(false) => ("close", c.error),
+            None => ("more", c.text_muted),
         };
-        ui.weak(format!("{mark} {}", step.text));
+        kit::remark(
+            ui,
+            mark,
+            color,
+            egui::RichText::new(&step.text).color(c.text_muted),
+        );
     }
 }
 
@@ -510,13 +530,12 @@ pub struct AssistPanel {
 
 /// Which words of the sentence are in the design, and which are not.
 fn understood(ui: &mut Ui, cx: &PanelContext<'_>, reading: &Reading, usual: bool) {
-    for (colour, line) in readings(cx.localize, reading, usual) {
-        let colour = if colour {
-            cx.colors.info
+    for (read, line) in readings(cx.localize, reading, usual) {
+        if read {
+            kit::remark(ui, "success", cx.colors.success, line);
         } else {
-            cx.colors.warning
-        };
-        ui.colored_label(colour, line);
+            kit::remark(ui, "warning", cx.colors.warning, line);
+        }
     }
 }
 
@@ -570,7 +589,9 @@ impl Ask {
             }
         }
         let problems = new_problems(&self.snapshot, &done);
-        let news = News::Done(Box::new(done), Some(Box::new(self.conversation)), problems);
+        let floors = drawing::floors(&self.snapshot, &done);
+        let talk = Some(Box::new(self.conversation));
+        let news = News::Done(Box::new(done), talk, problems, floors);
         let _ = send.send(news);
     }
 
@@ -665,7 +686,8 @@ fn design(snapshot: Snapshot, brief: Brief, language: String, seed: u64) -> Job 
             )
         });
         let problems = new_problems(&snapshot, &outcome);
-        let _ = send.send(News::Done(Box::new(outcome), None, problems));
+        let floors = drawing::floors(&snapshot, &outcome);
+        let _ = send.send(News::Done(Box::new(outcome), None, problems, floors));
     })
 }
 
@@ -681,6 +703,13 @@ impl Talk {
 
     fn note(&mut self, text: String) {
         self.push(Line::new(Who::Note, text));
+    }
+
+    /// Notes what went wrong.
+    fn fail(&mut self, text: String) {
+        let mut line = Line::new(Who::Note, text);
+        line.failed = true;
+        self.push(line);
     }
 
     /// Brings back the conversation of the file the document is in, and keeps it there.
@@ -751,7 +780,7 @@ impl Talk {
                     self.push(line);
                     return;
                 }
-                Ok(News::Done(done, conversation, problems)) => {
+                Ok(News::Done(done, conversation, problems, floors)) => {
                     match conversation {
                         Some(conversation) => self.conversation = *conversation,
                         // A new design does not go on from the open proposal.
@@ -769,7 +798,7 @@ impl Talk {
                         self.conversation.designed(outcome);
                         undone
                     });
-                    self.done(done, &document.snapshot(), steps, problems, localize);
+                    self.done(done, floors, steps, problems, localize);
                     match undone {
                         Ok(0) => {}
                         Ok(n) => self.note(say(localize, &UNDONE, &[("count", count(n))])),
@@ -797,7 +826,11 @@ impl Talk {
         let Some(review) = &self.review else { return };
         let (line, note, entry) = verdict.tell(review, cx, cx.localize);
         let applied = review.chosen();
-        self.note(line);
+        if matches!(verdict, Verdict::Applied(Err(_))) {
+            self.fail(line);
+        } else {
+            self.note(line);
+        }
         if let Some(note) = note {
             match (verdict, applied) {
                 (Verdict::Applied(Ok(applied)), Some(proposal)) => {
@@ -837,7 +870,7 @@ impl Talk {
     fn done(
         &mut self,
         done: Result<Outcome>,
-        base: &Snapshot,
+        floors: Vec<Floor>,
         steps: Vec<Step>,
         problems: Vec<String>,
         localize: &dyn Localize,
@@ -849,12 +882,14 @@ impl Talk {
             Ok(outcome) => outcome,
             Err(error) => {
                 self.review = held;
-                let text = if error.category() == arc_base::Category::Cancelled {
+                let cancelled = error.category() == arc_base::Category::Cancelled;
+                let text = if cancelled {
                     say(localize, &CANCELLED, &[])
                 } else {
                     error_line(&error, localize)
                 };
                 let mut line = Line::new(Who::Note, text);
+                line.failed = !cancelled;
                 line.steps = steps;
                 self.push(line);
                 return;
@@ -895,7 +930,7 @@ impl Talk {
             Some(Stopped::Refused) => self.note(say(localize, &REFUSED, &[])),
             Some(_) => self.note(say(localize, &EARLY, &[])),
         }
-        self.review = Review::of(outcome, base, problems);
+        self.review = Review::of(outcome, floors, problems);
         self.hidden = false;
     }
 
@@ -957,11 +992,19 @@ fn zoom(cx: &mut PanelContext<'_>, objects: &[String]) {
     )));
 }
 
+/// Who says what follows.
+fn speaker(ui: &mut Ui, name: &str) {
+    let t = tokens(ui);
+    let text = RichText::new(name).family(arc_ui::fonts::semibold());
+    ui.label(text.size(t.metrics.text_small).color(t.colors.text_muted));
+}
+
 /// One line of the conversation; true when its button to connect a model was clicked.
 fn line(ui: &mut Ui, cx: &mut PanelContext<'_>, line: &Line) -> bool {
     let localize = cx.localize;
     let mut connect = false;
-    ui.add_space(6.0);
+    let t = tokens(ui);
+    ui.add_space(t.metrics.margin);
     if !line.steps.is_empty() {
         let title = say(
             localize,
@@ -970,32 +1013,43 @@ fn line(ui: &mut Ui, cx: &mut PanelContext<'_>, line: &Line) -> bool {
         );
         egui::CollapsingHeader::new(RichText::new(title).weak())
             .id_salt(ui.next_auto_id())
+            .icon(kit::fold_mark)
             .show(ui, |ui| steps(ui, &line.steps));
     }
     match line.who {
         Who::Person => {
-            egui::Frame::new()
-                .fill(ui.visuals().faint_bg_color)
-                .stroke(egui::Stroke::new(1.0, cx.colors.accent))
-                .corner_radius(6)
-                .inner_margin(6)
+            // An accent bar beside the words of the person; the answers stand free.
+            let said = egui::Frame::new()
+                .inner_margin(egui::Margin {
+                    left: egui::Margin::from(t.metrics.padding_x + t.metrics.indicator).left,
+                    ..egui::Margin::ZERO
+                })
                 .show(ui, |ui| {
                     ui.set_width(ui.available_width());
+                    speaker(ui, &say(localize, &PERSON, &[]));
                     ui.label(&line.text);
                 });
+            let mut bar = said.response.rect;
+            bar.max.x = bar.min.x + t.metrics.indicator;
+            ui.painter().rect_filled(bar, 0.0, t.colors.accent);
         }
         Who::Assistant => {
-            ui.label(RichText::new(say(localize, &ASSISTANT, &[])).small().weak());
+            speaker(ui, &say(localize, &ASSISTANT, &[]));
             markdown::show(ui, line.text.trim());
         }
         Who::Note => {
-            ui.label(RichText::new(&line.text).italics().color(cx.colors.info));
+            if line.failed {
+                kit::remark(ui, "error", t.colors.error, &line.text);
+            } else {
+                let text = RichText::new(&line.text).color(t.colors.text_muted);
+                kit::remark(ui, "info", t.colors.info, text);
+            }
         }
     }
     if !line.assumptions.is_empty() {
-        ui.weak(say(localize, &review::ASSUMPTIONS, &[]));
+        kit::muted(ui, say(localize, &review::ASSUMPTIONS, &[]));
         for assumption in &line.assumptions {
-            ui.weak(format!("• {assumption}"));
+            kit::note(ui, &format!("• {assumption}"));
         }
     }
     for cite in &line.cites {
@@ -1007,11 +1061,11 @@ fn line(ui: &mut Ui, cx: &mut PanelContext<'_>, line: &Line) -> bool {
                 ("count", count(cite.objects.len())),
             ],
         );
-        if ui.button(label).clicked() {
+        if kit::action(ui, "isolate", &label, true).clicked() {
             zoom(cx, &cite.objects);
         }
     }
-    if line.connect && ui.button(say(localize, &CONNECT, &[])).clicked() {
+    if line.connect && kit::action(ui, "link", &say(localize, &CONNECT, &[]), true).clicked() {
         connect = true;
     }
     connect
@@ -1058,7 +1112,7 @@ impl AssistPanel {
             Ok(config) => config,
             Err(error) => {
                 let line = error_line(&error, cx.localize);
-                self.talk(tab).note(line);
+                self.talk(tab).fail(line);
                 None
             }
         };
@@ -1126,7 +1180,13 @@ impl AssistPanel {
                 let news = match done.transpose() {
                     Some(done) => {
                         let problems = new_problems(&snapshot, &done);
-                        News::Done(Box::new(done), Some(Box::new(conversation)), problems)
+                        let floors = drawing::floors(&snapshot, &done);
+                        News::Done(
+                            Box::new(done),
+                            Some(Box::new(conversation)),
+                            problems,
+                            floors,
+                        )
                     }
                     None => News::NeedsModel,
                 };
@@ -1170,7 +1230,7 @@ impl AssistPanel {
                 talk.options = Some(options);
                 talk.job = Some(design(snapshot, brief, cx.language.to_owned(), seed));
             }
-            Err(error) => talk.note(error_line(&error, localize)),
+            Err(error) => talk.fail(error_line(&error, localize)),
         }
     }
 
@@ -1192,7 +1252,8 @@ impl AssistPanel {
             .default_width(380.0)
             .default_pos(screen.center() - egui::vec2(190.0, 160.0))
             .show(ui.ctx(), |ui| {
-                ui.label(say(localize, &DESIGN_HINT, &[]));
+                let gap = tokens(ui).metrics.margin;
+                kit::note(ui, &say(localize, &DESIGN_HINT, &[]));
                 ui.add(
                     TextEdit::multiline(&mut self.sentence)
                         .hint_text(say(localize, &DESIGN_EXAMPLE, &[]))
@@ -1200,17 +1261,22 @@ impl AssistPanel {
                         .desired_width(f32::INFINITY),
                 );
                 let words = read(&self.sentence, cx.language);
-                self.form.show(ui, localize);
-                ui.horizontal_wrapped(|ui| {
-                    let button =
-                        egui::Button::new(RichText::new(say(localize, &DESIGN, &[])).strong());
-                    design = ui.add_enabled(!busy, button).clicked();
-                    if connected {
-                        let button = egui::Button::new(say(localize, &DESIGN_WITH_MODEL, &[]));
-                        with_model = ui.add_enabled(!busy, button).clicked();
-                    }
-                });
                 understood(ui, cx, &words, self.form.is_open());
+                ui.add_space(gap);
+                self.form.show(ui, localize);
+                ui.add_space(gap);
+                kit::line_with(
+                    ui,
+                    |ui| {
+                        ui.spacing_mut().item_spacing.x = gap;
+                        design = kit::primary(ui, &say(localize, &DESIGN, &[]), !busy).clicked();
+                        if connected {
+                            let button = egui::Button::new(say(localize, &DESIGN_WITH_MODEL, &[]));
+                            with_model = ui.add_enabled(!busy, button).clicked();
+                        }
+                    },
+                    |_| {},
+                );
             });
         let text = self.sentence.trim().to_owned();
         if design {
@@ -1260,7 +1326,9 @@ impl AssistPanel {
                     .default_size(300.0)
                     .show(ui, |ui| {
                         ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
-                            if let Some(reading) = &talk.reading {
+                            if let Some(reading) = &talk.reading
+                                && !readings(localize, reading, false).is_empty()
+                            {
                                 understood(ui, cx, reading, false);
                                 ui.separator();
                             }
@@ -1272,7 +1340,7 @@ impl AssistPanel {
                                 ui.separator();
                             }
                             if let Some(options) = &mut talk.options {
-                                other = options.show(ui, localize, cx.colors, !busy);
+                                other = options.show(ui, localize, !busy);
                             }
                         });
                     });
@@ -1281,7 +1349,7 @@ impl AssistPanel {
                         review.drawing(ui, cx);
                     } else if let Some(plan) = talk.options.as_ref().and_then(Options::plan) {
                         let tall = ui.available_height();
-                        form::sketch(ui, plan, true, cx.colors, tall);
+                        form::sketch(ui, plan, tall);
                     }
                 });
             });
@@ -1335,44 +1403,52 @@ impl AssistPanel {
             .min_scrolled_height(0.0)
             .stick_to_bottom(follow)
             .show(ui, |ui| {
-                let talk = self.talk(tab);
-                if talk.lines.is_empty() && talk.job.is_none() {
-                    ui.weak(say(localize, &EMPTY, &[]));
-                    for message in examples {
-                        let text = say(localize, message, &[]);
-                        if ui.add(egui::Button::new(&text).wrap()).clicked() {
-                            example = Some(text);
+                kit::padded(ui, |ui| {
+                    let talk = self.talk(tab);
+                    if talk.lines.is_empty() && talk.job.is_none() {
+                        kit::note(ui, &say(localize, &EMPTY, &[]));
+                        ui.add_space(tokens(ui).metrics.spacing);
+                        for message in examples {
+                            let text = say(localize, message, &[]);
+                            if kit::chip(ui, &text).clicked() {
+                                example = Some(text);
+                            }
                         }
                     }
-                }
-                let asked = talk.lines.iter().rposition(|l| l.who == Who::Person);
-                let mut asked_at = None;
-                for (index, said) in talk.lines.iter().enumerate() {
-                    let shown = ui.push_id(index, |ui| line(ui, cx, said));
-                    connect |= shown.inner;
-                    if Some(index) == asked && index + 1 < talk.lines.len() {
-                        asked_at = Some(shown.response.rect);
+                    let asked = talk.lines.iter().rposition(|l| l.who == Who::Person);
+                    let mut asked_at = None;
+                    for (index, said) in talk.lines.iter().enumerate() {
+                        let shown = ui.push_id(index, |ui| line(ui, cx, said));
+                        connect |= shown.inner;
+                        if Some(index) == asked && index + 1 < talk.lines.len() {
+                            asked_at = Some(shown.response.rect);
+                        }
                     }
-                }
-                if let Some(job) = &talk.job {
-                    ui.add_space(6.0);
-                    job.show(ui, localize);
-                } else if let Some(review) = &mut talk.review
-                    && !review.is_design()
-                {
-                    ui.add_space(6.0);
-                    egui::Frame::group(ui.style()).show(ui, |ui| {
-                        ui.set_width(ui.available_width());
-                        review.details(ui, cx);
-                    });
-                }
-                if std::mem::take(&mut talk.scroll) {
-                    // An open proposal stands under the answer and is often higher than the panel.
-                    match asked_at.filter(|_| talk.job.is_none() && talk.review.is_some()) {
-                        Some(rect) => ui.scroll_to_rect(rect, Some(Align::TOP)),
-                        None => ui.scroll_to_cursor(Some(Align::BOTTOM)),
+                    if let Some(job) = &talk.job {
+                        ui.add_space(tokens(ui).metrics.margin);
+                        job.show(ui, localize);
+                    } else if let Some(review) = &mut talk.review
+                        && !review.is_design()
+                    {
+                        let t = tokens(ui);
+                        ui.add_space(t.metrics.margin);
+                        let block = egui::Frame::new()
+                            .stroke(hairline(&t))
+                            .corner_radius(t.metrics.radius_control)
+                            .inner_margin(t.metrics.margin);
+                        block.show(ui, |ui| {
+                            ui.set_width(ui.available_width());
+                            review.details(ui, cx);
+                        });
                     }
-                }
+                    if std::mem::take(&mut talk.scroll) {
+                        // An open proposal stands under the answer and is often higher than the panel.
+                        match asked_at.filter(|_| talk.job.is_none() && talk.review.is_some()) {
+                            Some(rect) => ui.scroll_to_rect(rect, Some(Align::TOP)),
+                            None => ui.scroll_to_cursor(Some(Align::BOTTOM)),
+                        }
+                    }
+                })
             });
         self.settings_open |= connect;
         if let Some(text) = example {
@@ -1381,13 +1457,16 @@ impl AssistPanel {
     }
 
     /// The decision on the open proposal, the scope and the field to write in.
+    #[allow(clippy::too_many_lines, reason = "the decision and one composed field")]
     fn input(&mut self, ui: &mut Ui, cx: &mut PanelContext<'_>, tab: TabId) {
         let localize = cx.localize;
         let talk = self.talk(tab);
         let busy = talk.job.is_some();
         let designed = talk.review.as_ref().is_some_and(Review::is_design);
         if designed || talk.options.is_some() {
-            if talk.hidden && ui.button(say(localize, &SHOW_DESIGN, &[])).clicked() {
+            if talk.hidden
+                && kit::action(ui, "eye", &say(localize, &SHOW_DESIGN, &[]), true).clicked()
+            {
                 talk.hidden = false;
             }
         } else if let Some(review) = &mut talk.review
@@ -1421,42 +1500,67 @@ impl AssistPanel {
                 i.events.len() < before
             });
         let mut sent = false;
-        ui.horizontal_wrapped(|ui| {
-            let label = ui.label(say(localize, &SCOPE, &[]));
-            ComboBox::from_id_salt("archbuilder-assist-scope")
-                .selected_text(name(self.scope))
-                .show_ui(ui, |ui| {
-                    for (scope, there) in [
-                        (Scope::All, true),
-                        (Scope::Selection, picked > 0),
-                        (Scope::Storey, storey.is_some()),
-                    ] {
-                        if there {
-                            ui.selectable_value(&mut self.scope, scope, name(scope));
-                        }
-                    }
-                })
-                .response
-                .labelled_by(label.id);
-            let ready = !busy && !self.question.trim().is_empty();
-            sent = ui
-                .add_enabled(ready, egui::Button::new(say(localize, &SEND, &[])))
-                .clicked()
-                || (entered && ready);
+        let ready = !busy && !self.question.trim().is_empty();
+        // One field: the question over the scope and the button that sends it.
+        let t = tokens(ui);
+        let m = &t.metrics;
+        let outline = if ui.memory(|m| m.has_focus(field)) {
+            egui::Stroke::new(m.focus_stroke, t.colors.focus)
+        } else {
+            egui::Stroke::new(m.stroke, t.colors.border)
+        };
+        let frame = egui::Frame::new()
+            .fill(t.colors.field)
+            .corner_radius(m.radius_control)
+            .inner_margin(m.spacing);
+        let composed = frame.show(ui, |ui| {
+            ScrollArea::vertical()
+                .id_salt("archbuilder-assist-question")
+                .max_height(m.row_height * 4.0)
+                .show(ui, |ui| {
+                    ui.add(
+                        TextEdit::multiline(&mut self.question)
+                            .id(field)
+                            .frame(egui::Frame::new().inner_margin(m.spacing))
+                            .hint_text(say(localize, &ASK_EXAMPLE, &[]))
+                            .return_key(egui::KeyboardShortcut::new(Modifiers::SHIFT, Key::Enter))
+                            .desired_rows(2)
+                            .desired_width(f32::INFINITY),
+                    );
+                });
+            kit::line_with(
+                ui,
+                |ui| {
+                    sent = kit::primary(ui, &say(localize, &SEND, &[]), ready).clicked()
+                        || (entered && ready);
+                },
+                |ui| {
+                    let label = say(localize, &SCOPE, &[]);
+                    kit::combo("archbuilder-assist-scope")
+                        .width(ui.available_width().min(m.row_height * 7.0))
+                        .selected_text(name(self.scope))
+                        .show_ui(ui, |ui| {
+                            for (scope, there) in [
+                                (Scope::All, true),
+                                (Scope::Selection, picked > 0),
+                                (Scope::Storey, storey.is_some()),
+                            ] {
+                                if there {
+                                    ui.selectable_value(&mut self.scope, scope, name(scope));
+                                }
+                            }
+                        })
+                        .response
+                        .on_hover_text(label);
+                },
+            );
         });
-        ScrollArea::vertical()
-            .id_salt("archbuilder-assist-question")
-            .max_height(96.0)
-            .show(ui, |ui| {
-                ui.add(
-                    TextEdit::multiline(&mut self.question)
-                        .id(field)
-                        .hint_text(say(localize, &ASK_EXAMPLE, &[]))
-                        .return_key(egui::KeyboardShortcut::new(Modifiers::SHIFT, Key::Enter))
-                        .desired_rows(2)
-                        .desired_width(f32::INFINITY),
-                );
-            });
+        ui.painter().rect_stroke(
+            composed.response.rect,
+            m.radius_control,
+            outline,
+            egui::StrokeKind::Inside,
+        );
         if sent {
             let text = std::mem::take(&mut self.question).trim().to_owned();
             self.send(tab, cx, text);
@@ -1466,6 +1570,10 @@ impl AssistPanel {
 }
 
 impl Panel for AssistPanel {
+    fn flush(&self) -> bool {
+        true
+    }
+
     fn show(&mut self, ui: &mut Ui, cx: &mut PanelContext<'_>) {
         let localize = cx.localize;
         self.talks.retain(|(tab, _)| cx.app.tab(*tab).is_ok());
@@ -1486,33 +1594,46 @@ impl Panel for AssistPanel {
         }
         if let Some(tab) = cx.tab {
             self.window(ui, cx, tab);
+            self.designing |= crate::chrome::take_design_request();
             self.design_form(ui, cx, tab);
         }
-        ui.horizontal_wrapped(|ui| {
-            if self.settings_open {
-                if ui.button(say(localize, &BACK, &[])).clicked() {
-                    self.settings_open = false;
-                }
-                return;
-            }
-            let Some(tab) = cx.tab else { return };
-            if ui.button(say(localize, &DESIGN_FORM, &[])).clicked() {
-                self.designing = true;
-            }
-            let talk = self.talk(tab);
-            let fresh = egui::Button::new(say(localize, &NEW_TALK, &[]));
-            if ui.add_enabled(talk.job.is_none(), fresh).clicked() {
+        if self.settings_open {
+            kit::header(
+                ui,
+                |_| {},
+                |ui| {
+                    let back = kit::action(ui, "chevron-left", &say(localize, &BACK, &[]), true);
+                    if back.clicked() {
+                        self.settings_open = false;
+                    }
+                },
+            );
+        } else if let Some(tab) = cx.tab {
+            let (mut settings, mut fresh, mut form) = (false, false, false);
+            let idle = self.talk(tab).job.is_none();
+            kit::header(
+                ui,
+                |ui| {
+                    settings =
+                        kit::tool(ui, "settings", &say(localize, &SETTINGS, &[]), true).clicked();
+                    fresh = kit::tool(ui, "new", &say(localize, &NEW_TALK, &[]), idle).clicked();
+                },
+                |ui| {
+                    let label = say(localize, &DESIGN_FORM, &[]);
+                    form = kit::action(ui, "mass-build", &label, true).clicked();
+                },
+            );
+            self.designing |= form;
+            self.settings_open = settings;
+            if fresh {
+                let talk = self.talk(tab);
                 *talk = Talk {
                     file: talk.file.take(),
                     dirty: true,
                     ..Talk::default()
                 };
             }
-            if ui.button(say(localize, &SETTINGS, &[])).clicked() {
-                self.settings_open = true;
-            }
-        });
-        ui.separator();
+        }
         if self.settings_open {
             ScrollArea::vertical()
                 .id_salt("archbuilder-assist-settings")
@@ -1523,6 +1644,7 @@ impl Panel for AssistPanel {
         let Some(tab) = cx.tab else { return };
         egui::Panel::bottom("archbuilder-assist-input")
             .resizable(false)
+            .frame(egui::Frame::new().inner_margin(tokens(ui).metrics.margin))
             .show(ui, |ui| self.input(ui, cx, tab));
         self.conversation(ui, cx, tab);
     }
@@ -1632,7 +1754,12 @@ mod tests {
             };
             let done = edit_without_model(&registry, &mut conversation, &task, cancel, &mut |_| {});
             let done = Box::new(done.map(Option::unwrap));
-            let _ = send.send(News::Done(done, Some(Box::new(conversation)), Vec::new()));
+            let _ = send.send(News::Done(
+                done,
+                Some(Box::new(conversation)),
+                Vec::new(),
+                Vec::new(),
+            ));
         }));
         while talk.job.is_some() {
             talk.listen(&localizer, registry, document);

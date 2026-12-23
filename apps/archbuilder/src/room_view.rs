@@ -208,9 +208,9 @@ fn tag(
     )
 }
 
-/// The fill of an enclosed room: a faint blue. It lies over the drawing, so it is dark and thin
-/// enough for the light lines of stairs and doors below it to keep their contrast.
-const ENCLOSED_FILL: OverlayColor = OverlayColor::Rgba([50, 90, 150, 60]);
+/// The fill of an enclosed room: a faint blue that tints a dark and a light drawing alike. It
+/// lies over the drawing, so it is thin enough for the lines below it to keep their contrast.
+const ENCLOSED_FILL: OverlayColor = OverlayColor::Rgba([70, 120, 170, 28]);
 /// The fill of a redundant room, whose region another room holds: amber.
 const REDUNDANT_FILL: OverlayColor = OverlayColor::Rgba([230, 165, 55, 105]);
 

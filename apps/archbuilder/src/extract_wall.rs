@@ -86,6 +86,19 @@ pub fn remember_host(insert: ObjectId, wall: ObjectId) {
 /// The most walls whose storey is remembered.
 const MAX_OWNERS: usize = 1_000_000;
 
+/// `bodies` in one mesh: the scene draws no edge at the seams of bodies that touch in one, so the
+/// bands of a layer show as one body.
+fn together(bodies: Vec<TriMesh>) -> Result<TriMesh> {
+    let (mut positions, mut triangles) = (Vec::new(), Vec::new());
+    for body in bodies {
+        let first = u32::try_from(positions.len()).unwrap_or(u32::MAX);
+        positions.extend_from_slice(body.positions());
+        let moved = body.triangles().iter();
+        triangles.extend(moved.map(|t| t.map(|v| v.saturating_add(first))));
+    }
+    TriMesh::new(positions, triangles, &Limits::DEFAULT)
+}
+
 /// The extraction of a wall: its solid as one mesh.
 ///
 /// # Errors
@@ -147,6 +160,8 @@ pub fn extract_wall(snapshot: &Snapshot, object: &Object, _cancel: &Cancel) -> R
     let stacks: Vec<Vec<String>> = (0..segments)
         .map(|k| archbuilder_model::cleanup::layer_materials_in(snapshot, object, k))
         .collect();
+    // The bodies of one layer: a layer is raised in bands where the openings change.
+    let mut bodies: BTreeMap<(usize, usize), (Color, Vec<TriMesh>)> = BTreeMap::new();
     for piece in &pieces {
         let color = match piece.class {
             PieceClass::Core => COLOR,
@@ -157,7 +172,14 @@ pub fn extract_wall(snapshot: &Snapshot, object: &Object, _cancel: &Cancel) -> R
         let color =
             crate::material_panel::shade(&materials, name.map_or("", String::as_str), color);
         let mesh = TriMesh::from_polyhedron(&piece.solid, &Tolerance::DEFAULT, &Limits::DEFAULT)?;
-        let geometry = extraction.add_geometry(mesh, origin);
+        bodies
+            .entry((piece.segment, piece.layer))
+            .or_insert_with(|| (color, Vec::new()))
+            .1
+            .push(mesh);
+    }
+    for (color, meshes) in bodies.into_values() {
+        let geometry = extraction.add_geometry(together(meshes)?, origin);
         extraction.items.push(RenderItem::Mesh(MeshItem {
             geometry,
             origin,

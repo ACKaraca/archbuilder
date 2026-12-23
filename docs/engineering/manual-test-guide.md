@@ -48,6 +48,7 @@ cargo run -p archbuilder-cli -- help
 ```
 
 Files named after the program on the command line are opened at start (`archbuilder.exe my.archb`).
+Without a file the start screen shows; `Ctrl+N` makes a new project.
 A start-up failure is written to standard error and the program exits with a non-zero code.
 
 **Linux and macOS.** The same commands. The gate runs on Linux, Windows and macOS when asked, and
@@ -67,6 +68,7 @@ export DISPLAY=:55
 ARCHBUILDER_DATA=$(mktemp -d) cargo run -p archbuilder &     # the first frame takes 15 to 20 s
 sleep 30; import -window root 00-start.png                   # the window is 1440 x 900, top left
 xdotool windowfocus "$(xdotool search --name . | head -1)"   # once, so typing reaches the window
+xdotool key ctrl+n                                           # a new project
 xdotool mousemove 1200 827 click 1                           # the command field
 xdotool type --delay 60 'archbuilder.model.statistics'; xdotool key Return
 ```
@@ -133,7 +135,8 @@ folder to test a first start, and delete that folder to start again.
   `Ctrl+C`, `Ctrl+X`, `Ctrl+V` (`Ctrl+Shift+V` pastes into the working storey), `Ctrl+A`,
   `Delete`, `Tab`, `Space`, `F3`, `Escape`, `Enter`.
 
-**First project.** Start the application (a new project is open), then use it for section 5. A new
+**First project.** Start the application, choose **New** on the start screen, then use the project
+for section 5. A new
 project has a site, one building and storeys with their levels and plan views; the storey named
 `Ground Floor` is at 0.
 
@@ -186,7 +189,8 @@ and pick a `.archb`. **Expect:** a new project with that file's types and settin
 
 **T-5.1.3 Spatial tree.** In the Project browser open Site > Building > Storeys > Levels and
 Views. **Expect:** a site, one building, storeys each with a level and a plan view. Rename a
-building or storey (the browser or the Name field of Properties). **Check:** names are unique among siblings; a
+building or storey (the browser or the Name field of Properties). The field on top of the browser
+keeps the rows that match a name or a type, with the rows above them. **Check:** names are unique among siblings; a
 duplicate is refused with a message.
 
 **T-5.1.4 Purge and transfer.** Manage tab > Project group: **Purge** removes unused types in one
@@ -414,8 +418,9 @@ point, a ramp end. **Expect:** one undo step per drag; joins and attached elemen
 
 Manage > Types (and Modify > Types): **Edit Type** opens the Types panel on the selected element's
 type; **Create Similar** starts the tool of the selected element with its type; **Match Type**:
-click the source object, then the targets (`Escape` ends). In the panel: Rename, Duplicate,
-Delete (with `Replace with` when in use; `Used by n objects`), Apply and Revert. Kinds: wall,
+click the source object, then the targets (`Escape` ends). In the panel the buttons at the top
+duplicate and delete (with `Replace with` when in use), the one beside the name renames, and Apply
+and Revert appear below while something is changed; `Used by n objects`. Kinds: wall,
 floor, door, window, railing, ramp, roof, family types. **Expect:** a type change reaches every
 object of that type in one step; the last type of a kind cannot be deleted. **Round.**
 
@@ -487,7 +492,7 @@ True north; Coordinate system; Eastings; Northings; Survey point height; Map sca
 
 ### 5.22 Plan views, 3D views, sections and elevations
 
-1. View tab > Navigate: **Plan**, **3D**, **Zoom Extents**. The plan header reads `Plan: <name>
+1. View tab > Navigate: **Plan**, **3D**, **Zoom Extents**. The tab of the view reads `Plan: <name>
 (1:scale, detail detail)`. Select a plan view in the browser: Properties Cut height, Top of range,
 Bottom, View depth, Draw overhead, Scale, Detail level (Coarse, Medium, Fine), Underlay, Show
 walls/floors/... toggles, Elements hidden in view. 2. Views group: **New 3D view** (saves the
@@ -567,7 +572,7 @@ meters and square meters whatever the display units. **Round.**
 **Expect:** a marker in plan; opening the section shows both storeys, the slabs and the roof, cut
 through the partition and the door. **Round.**
 
-**T-5.28.5 Sheets.** Project browser > Sheets: **New sheet** twice (`A-101`, `A-102`; rename or
+**T-5.28.5 Sheets.** Project browser > Sheets: the plus button (**New sheet**) twice (`A-101`, `A-102`; rename or
 edit number and name in Properties). Select the ground plan view in the browser, **Place on
 sheet**, choose A-101; the same for the first floor plan, and the section on the second sheet.
 **Expect:** each viewport shows at the view's scale (the plan title reads `1:100`), the detail

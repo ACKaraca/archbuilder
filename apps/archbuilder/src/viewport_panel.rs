@@ -1,4 +1,4 @@
-//! The viewport panel with a header that names what it shows: the 3D view, or the plan view with
+//! The viewport panel, whose tab names what it shows: the 3D view, or the plan view with
 //! its scale and detail level, or the saved 3D view, section or elevation with its scale. The viewport itself is the shell's.
 
 use arc_app::shell::{Panel, PanelContext, ViewportPanel};
@@ -42,9 +42,10 @@ const HEADER_UPDATING: Message = Message {
     message_id: "ab-viewport-updating",
 };
 
-/// The viewport with its header.
+/// The viewport with the name of its view.
 pub struct HeaderViewport {
     inner: ViewportPanel,
+    title: Option<String>,
 }
 
 impl HeaderViewport {
@@ -53,11 +54,19 @@ impl HeaderViewport {
     pub fn new(select: &str) -> Self {
         let mut inner = ViewportPanel::new();
         inner.commands.select = select.into();
-        Self { inner }
+        Self { inner, title: None }
     }
 }
 
 impl Panel for HeaderViewport {
+    fn flush(&self) -> bool {
+        true
+    }
+
+    fn title(&self) -> Option<String> {
+        self.title.clone()
+    }
+
     fn show(&mut self, ui: &mut Ui, cx: &mut PanelContext<'_>) {
         crate::component_picker::show(ui, cx);
         crate::color_legend::show(ui, cx);
@@ -113,9 +122,11 @@ impl Panel for HeaderViewport {
                 .message(HEADER_3D.message_id, &[])
                 .unwrap_or_else(|| HEADER_3D.message_id.to_owned())
         });
-        ui.horizontal(|ui| {
-            ui.strong(text);
-        });
+        if self.title.as_deref() != Some(text.as_str()) {
+            // The tab was drawn before the panel: it says so in the next frame.
+            self.title = Some(text);
+            ui.ctx().request_repaint();
+        }
         self.inner.show(ui, cx);
     }
 }

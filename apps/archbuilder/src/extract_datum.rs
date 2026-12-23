@@ -14,11 +14,11 @@ use archbuilder_model::datum::{self, Grid, RefPlane};
 use archbuilder_model::spatial;
 use archbuilder_model::types::{GRID, LEVEL, REFERENCE_PLANE, STOREY, WORK_PLANE, work_plane};
 
-/// The color of a grid line.
+/// The color of a grid line: the muted blue of datums, as the theme has it on dark.
 pub const GRID_COLOR: Color = Color {
-    r: 0.85,
-    g: 0.35,
-    b: 0.65,
+    r: 0.27,
+    g: 0.33,
+    b: 0.58,
     a: 1.0,
 };
 /// The color of a reference plane.
@@ -83,7 +83,7 @@ pub fn extract_grid(snapshot: &Snapshot, object: &Object, _cancel: &Cancel) -> R
         wall_of(&g.polyline(), low, high),
         false,
         GRID_COLOR,
-        2.0,
+        1.0,
     ))
 }
 

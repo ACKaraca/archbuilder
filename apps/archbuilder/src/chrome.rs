@@ -4,14 +4,17 @@
 //! as if the user typed it; the shell draws the tabs and the status bar.
 
 use std::collections::BTreeMap;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use arc_app::application::TabId;
 use arc_app::commands;
 use arc_app::settings::SettingValue;
 use arc_app::shell::{
-    ButtonSize, CommandGroup, CommandTab, ContextProbe, StatusProbe, StatusToggle, ToolItem,
+    ButtonSize, CommandGroup, CommandTab, ContextProbe, StartItem, StatusChoice, StatusItem,
+    StatusProbe, StatusToggle, ToolItem,
 };
+use arc_base::ObjectId;
 use arc_base::error::Value;
 use arc_ui::Intent;
 use archbuilder_commands::coordinates::{COORDINATES_QUERY, COORDINATES_RECENTER, COORDINATES_SET};
@@ -233,7 +236,7 @@ fn services_tab() -> CommandTab {
                             message_id: "ab-tool-system-assign-hint",
                         }),
                         archbuilder_commands::run::SYSTEM_ASSIGN,
-                        "system",
+                        "system-assign",
                         ButtonSize::Small,
                     ),
                     icon_button(
@@ -244,7 +247,7 @@ fn services_tab() -> CommandTab {
                             message_id: "ab-tool-system-size-hint",
                         }),
                         archbuilder_commands::sizing::SYSTEM_SIZE,
-                        "system",
+                        "system-size",
                         ButtonSize::Large,
                     ),
                     icon_button(
@@ -255,7 +258,7 @@ fn services_tab() -> CommandTab {
                             message_id: "ab-tool-loads-hint",
                         }),
                         archbuilder_commands::loads::SPACE_LOADS,
-                        "system",
+                        "system-loads",
                         ButtonSize::Large,
                     ),
                     icon_button(
@@ -266,7 +269,7 @@ fn services_tab() -> CommandTab {
                             message_id: "ab-tool-run-openings-hint",
                         }),
                         archbuilder_commands::run::RUN_OPENINGS,
-                        "system",
+                        "run-opening",
                         ButtonSize::Large,
                     ),
                     icon_button(
@@ -277,7 +280,7 @@ fn services_tab() -> CommandTab {
                             message_id: "ab-tool-system-check-hint",
                         }),
                         archbuilder_commands::run::SYSTEM_CHECK,
-                        "system",
+                        "system-check",
                         ButtonSize::Small,
                     ),
                 ],
@@ -294,7 +297,7 @@ fn services_tab() -> CommandTab {
                         message_id: "ab-tool-circuit-hint",
                     }),
                     archbuilder_commands::circuit::CIRCUIT_CREATE,
-                    "system",
+                    "circuit",
                     ButtonSize::Large,
                 )],
             ),
@@ -1065,7 +1068,7 @@ pub fn command_tabs() -> Vec<CommandTab> {
                                 message_id: "ab-tool-analytical-solve-hint",
                             }),
                             archbuilder_commands::analytical::ANALYTICAL_SOLVE,
-                            "analytical",
+                            "analytical-solve",
                             ButtonSize::Large,
                         ),
                     ],
@@ -1627,7 +1630,7 @@ pub fn command_tabs() -> Vec<CommandTab> {
                                 message_id: "ab-tool-angle-dimension-hint",
                             }),
                             archbuilder_commands::annotation::ANGLE_DIMENSION,
-                            "dimension",
+                            "dimension-angle",
                             ButtonSize::Small,
                         ),
                         icon_button(
@@ -1638,7 +1641,7 @@ pub fn command_tabs() -> Vec<CommandTab> {
                                 message_id: "ab-tool-radius-dimension-hint",
                             }),
                             archbuilder_commands::annotation::RADIUS_DIMENSION,
-                            "dimension",
+                            "dimension-radius",
                             ButtonSize::Small,
                         ),
                         icon_button(
@@ -1649,7 +1652,7 @@ pub fn command_tabs() -> Vec<CommandTab> {
                                 message_id: "ab-tool-diameter-dimension-hint",
                             }),
                             archbuilder_commands::annotation::DIAMETER_DIMENSION,
-                            "dimension",
+                            "dimension-diameter",
                             ButtonSize::Small,
                         ),
                         icon_button(
@@ -1660,7 +1663,7 @@ pub fn command_tabs() -> Vec<CommandTab> {
                                 message_id: "ab-tool-arc-dimension-hint",
                             }),
                             archbuilder_commands::annotation::ARC_DIMENSION,
-                            "dimension",
+                            "dimension-arc",
                             ButtonSize::Small,
                         ),
                         icon_button(
@@ -1846,7 +1849,7 @@ pub fn command_tabs() -> Vec<CommandTab> {
                                 message_id: "ab-tool-replace-text-hint",
                             }),
                             archbuilder_commands::annotation::REPLACE_TEXT,
-                            "text-note",
+                            "text-replace",
                             ButtonSize::Small,
                         ),
                         icon_button(
@@ -2345,7 +2348,7 @@ pub fn command_tabs() -> Vec<CommandTab> {
                             },
                             None,
                             archbuilder_io::issue::ISSUE_FROM_IDS,
-                            "clash",
+                            "check-rules",
                             ButtonSize::Large,
                         ),
                         icon_button(
@@ -2354,7 +2357,7 @@ pub fn command_tabs() -> Vec<CommandTab> {
                             },
                             None,
                             archbuilder_io::issue::ISSUE_FROM_COMPARE,
-                            "clash",
+                            "compare",
                             ButtonSize::Large,
                         ),
                         icon_button(
@@ -2363,7 +2366,7 @@ pub fn command_tabs() -> Vec<CommandTab> {
                             },
                             None,
                             archbuilder_io::cobie::EXPORT_COBIE,
-                            "clash",
+                            "export-data",
                             ButtonSize::Large,
                         ),
                         icon_button(
@@ -2372,7 +2375,7 @@ pub fn command_tabs() -> Vec<CommandTab> {
                             },
                             None,
                             archbuilder_io::gbxml::EXPORT_GBXML,
-                            "clash",
+                            "export-data",
                             ButtonSize::Large,
                         ),
                         icon_button(
@@ -2673,7 +2676,7 @@ pub fn command_tabs() -> Vec<CommandTab> {
                             },
                             None,
                             WALL_ATTACH_TOP,
-                            "roof",
+                            "wall-attach",
                             ButtonSize::Small,
                         ),
                         icon_button(
@@ -2682,7 +2685,7 @@ pub fn command_tabs() -> Vec<CommandTab> {
                             },
                             None,
                             WALL_DETACH_TOP,
-                            "wall",
+                            "wall-detach",
                             ButtonSize::Small,
                         ),
                     ],
@@ -2934,42 +2937,161 @@ pub fn icons() -> Vec<(String, String)> {
         "transfer-standards",
         "export-mesh",
         "publish-pdf",
+        "analytical-solve",
+        "check-rules",
+        "circuit",
+        "compare",
+        "dimension-angle",
+        "dimension-arc",
+        "dimension-diameter",
+        "dimension-radius",
+        "edit",
+        "export-data",
+        "issues",
+        "phases",
+        "run-opening",
+        "schedule",
+        "sheet",
+        "system-assign",
+        "system-check",
+        "system-loads",
+        "system-size",
+        "text-replace",
+        "view-ceiling",
+        "view-elevation",
+        "view-section",
+        "wall-attach",
+        "wall-detach",
     ]
 }
 
-/// The status texts: the storey the active tab works on and how many objects it has selected.
+const START_DESIGN: Message = Message {
+    message_id: "ab-start-design",
+};
+const START_DESIGN_HINT: Message = Message {
+    message_id: "ab-start-design-hint",
+};
+const STATUS_STOREY: Message = Message {
+    message_id: "ab-status-storey",
+};
+const STATUS_STOREY_HINT: Message = Message {
+    message_id: "ab-status-storey-hint",
+};
+const STATUS_SELECTED: Message = Message {
+    message_id: "ab-status-selected",
+};
+const STATUS_SCALE_HINT: Message = Message {
+    message_id: "ab-status-scale-hint",
+};
+
+/// Set when a new project was started to design a building, until the assistant opens its window.
+static DESIGN: AtomicBool = AtomicBool::new(false);
+
+/// Asks the assistant to open its design window in the next frame.
+pub fn request_design() {
+    DESIGN.store(true, Ordering::Relaxed);
+}
+
+/// Whether the design window was asked for since the last call.
+pub fn take_design_request() -> bool {
+    DESIGN.swap(false, Ordering::Relaxed)
+}
+
+/// The entries of the start screen besides New and Open: a new project with the assistant.
+#[must_use]
+pub fn start_items() -> Vec<StartItem> {
+    vec![StartItem {
+        label: START_DESIGN.message_id.to_owned(),
+        description: START_DESIGN_HINT.message_id.to_owned(),
+        icon: "mass-build".to_owned(),
+        intent: Intent::new(crate::shortcuts::ui::ASSIST).with("design", true),
+    }]
+}
+
+/// The storeys of the project, the highest first as in a section, each with what makes it the working storey of
+/// `tab`: in a plan view its plan opens, elsewhere it is selected. `active` is the working one.
+fn storey_choices(
+    snapshot: &arc_doc::Snapshot,
+    active: Option<ObjectId>,
+    planned: bool,
+) -> Vec<StatusChoice> {
+    use archbuilder_model::{spatial, types};
+    spatial::buildings(snapshot)
+        .iter()
+        .flat_map(|building| spatial::storeys(snapshot, building.id).into_iter().rev())
+        .map(|found| {
+            let id = found.storey.id;
+            StatusChoice {
+                label: types::text(&found.storey.values, types::storey::NAME)
+                    .unwrap_or_default()
+                    .to_owned(),
+                current: active == Some(id),
+                intent: if planned {
+                    Intent::new(crate::shortcuts::ui::OPEN_VIEW).with("storey", id.to_string())
+                } else {
+                    Intent::new(archbuilder_commands::structure::OBJECT_SELECT)
+                        .with("objects", vec![id.to_string()])
+                        .with("mode", "replace")
+                },
+            }
+        })
+        .collect()
+}
+
+/// The status texts: how many objects the active tab has selected, the scale of its view with the
+/// length unit of the project, and the storey it works on, which opens the list of storeys.
 #[must_use]
 pub fn status_text() -> StatusProbe {
-    StatusProbe(Arc::new(|_, tab, localize| {
+    StatusProbe(Arc::new(|app, tab, localize| {
         let seen = SEEN
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .get(&tab)
             .cloned();
-        let Some((selected, _, storey)) = seen else {
+        let (Some((selected, _, storey)), Ok(open)) = (seen, app.tab(tab)) else {
             return Vec::new();
         };
-        let mut out = Vec::new();
-        if let Some(name) = storey {
-            out.push(arc_ui::resolve(
-                localize,
-                Message {
-                    message_id: "ab-status-storey",
-                }
-                .message_id,
-                &[("name", Value::Text(name))],
-            ));
-        }
+        let snapshot = open.document().snapshot();
+        let mut out: Vec<StatusItem> = Vec::new();
         if selected > 0 {
             let count = i64::try_from(selected).unwrap_or(i64::MAX);
-            out.push(arc_ui::resolve(
-                localize,
-                Message {
-                    message_id: "ab-status-selected",
-                }
-                .message_id,
-                &[("count", Value::Int(count))],
-            ));
+            let args = [("count", Value::Int(count))];
+            out.push(arc_ui::resolve(localize, STATUS_SELECTED.message_id, &args).into());
+        }
+        let plan = crate::plan_state::current_in(tab, &snapshot);
+        let scale = plan
+            .and_then(|id| archbuilder_model::spatial::get(&snapshot, id))
+            .and_then(|view| archbuilder_model::view::settings_of(&snapshot, &view))
+            .map(|view| view.scale)
+            .or_else(|| {
+                let id = crate::plan_state::model_in(tab, &snapshot)?;
+                Some(archbuilder_model::model_view::settings(&snapshot, id)?.scale)
+            });
+        let unit = archbuilder_model::spatial::length_unit(&snapshot)
+            .unit()
+            .map_or("", |unit| unit.symbol);
+        out.push(StatusItem {
+            text: scale.map_or_else(
+                || unit.to_owned(),
+                |scale| format!("1:{scale:.0} \u{b7} {unit}"),
+            ),
+            hint: Some(arc_ui::resolve(localize, STATUS_SCALE_HINT.message_id, &[])),
+            choices: None,
+        });
+        if let Some(name) = storey {
+            let active = crate::room_view::shared().active();
+            let args = [("name", Value::Text(name))];
+            out.push(StatusItem {
+                text: arc_ui::resolve(localize, STATUS_STOREY.message_id, &args),
+                hint: Some(arc_ui::resolve(
+                    localize,
+                    STATUS_STOREY_HINT.message_id,
+                    &[],
+                )),
+                choices: Some(Arc::new(move || {
+                    storey_choices(&snapshot, active, plan.is_some())
+                })),
+            });
         }
         out
     }))

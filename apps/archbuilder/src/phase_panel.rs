@@ -17,6 +17,8 @@ use archbuilder_model::design_option;
 use archbuilder_model::phase::{self, FILTER_KEY, PHASE_KEY, PhaseFilter};
 use archbuilder_model::{spatial, view_settings};
 
+use crate::properties::kit::{self, Row};
+
 /// A message of the application.
 struct Message {
     message_id: &'static str,
@@ -24,6 +26,15 @@ struct Message {
 
 const START: Message = Message {
     message_id: "ab-phases-start",
+};
+const TITLE: Message = Message {
+    message_id: "ab-phases-title",
+};
+const VIEW: Message = Message {
+    message_id: "ab-phases-view",
+};
+const VIEW_HINT: Message = Message {
+    message_id: "ab-phases-view-hint",
 };
 const EMPTY: Message = Message {
     message_id: "ab-phases-empty",
@@ -85,6 +96,9 @@ const FILTERS: [Message; 5] = [
 const OPTIONS: Message = Message {
     message_id: "ab-options-title",
 };
+const OPTIONS_HINT: Message = Message {
+    message_id: "ab-options-hint",
+};
 const NEW_SET: Message = Message {
     message_id: "ab-options-new-set",
 };
@@ -117,15 +131,12 @@ fn options(
     localize: &dyn Localize,
     run: &mut Vec<Intent>,
 ) {
-    ui.separator();
-    ui.horizontal(|ui| {
-        ui.label(say(localize, &OPTIONS));
-        if ui.button(say(localize, &NEW_SET)).clicked() {
-            run.push(Intent::new(SET_CREATE));
-        }
-    });
+    if kit::action(ui, "plus", &say(localize, &NEW_SET), true).clicked() {
+        run.push(Intent::new(SET_CREATE));
+    }
     let sets = design_option::sets(snapshot);
     if sets.is_empty() {
+        kit::note(ui, &say(localize, &OPTIONS_HINT));
         return;
     }
     let editing = design_option::editing(snapshot);
@@ -140,45 +151,62 @@ fn options(
             .unwrap_or_default()
             .to_owned()
     };
+    ui.spacing_mut().item_spacing.y = 0.0;
     for set in &sets {
         let id = set.id.to_string();
         let shown = design_option::shown(snapshot, set);
-        ui.horizontal(|ui| {
-            ui.strong(name(set));
-            if ui.button(say(localize, &NEW_OPTION)).clicked() {
-                run.push(Intent::new(CREATE).with("set", id.clone()));
-            }
-            if ui.button(say(localize, &ACCEPT_PRIMARY)).clicked() {
+        let head = Row {
+            label: &name(set),
+            icon: Some("types"),
+            strong: true,
+            ..Row::default()
+        };
+        kit::row(ui, &head, |ui| {
+            if kit::tool(ui, "success", &say(localize, &ACCEPT_PRIMARY), true).clicked() {
                 run.push(Intent::new(ACCEPT).with("set", id.clone()));
+            }
+            if kit::tool(ui, "plus", &say(localize, &NEW_OPTION), true).clicked() {
+                run.push(Intent::new(CREATE).with("set", id.clone()));
             }
         });
         for option in design_option::of_set(snapshot, set.id) {
             let oid = option.id.to_string();
-            ui.horizontal(|ui| {
-                if ui
-                    .selectable_label(shown == Some(option.id), name(&option))
-                    .clicked()
-                {
-                    run.push(Intent::new(SHOW).with("option", oid.clone()));
-                }
-                let edited = editing == Some(option.id);
-                if ui.radio(edited, say(localize, &EDIT_OPTION)).clicked() {
-                    run.push(Intent::new(EDIT).with("option", oid.clone()));
-                }
-                if ui.small_button(say(localize, &MOVE_HERE)).clicked() {
-                    run.push(Intent::new(ASSIGN).with("option", oid.clone()));
-                }
-                if design_option::is_primary(&option) {
-                    ui.weak(say(localize, &PRIMARY));
-                } else {
-                    if ui.small_button(say(localize, &SET_PRIMARY)).clicked() {
-                        run.push(Intent::new(MAKE_PRIMARY).with("option", oid.clone()));
-                    }
-                    if ui.small_button(say(localize, &DELETE)).clicked() {
+            let primary = design_option::is_primary(&option);
+            let visible = shown == Some(option.id);
+            let edited = editing == Some(option.id);
+            let note = if primary {
+                say(localize, &PRIMARY)
+            } else {
+                String::new()
+            };
+            let row = Row {
+                label: &name(&option),
+                note: &note,
+                icon: Some(if visible { "eye" } else { "eye-off" }),
+                depth: 1,
+                selected: visible,
+                ..Row::default()
+            };
+            let response = kit::row(ui, &row, |ui| {
+                if !primary {
+                    if kit::delete(ui, &say(localize, &DELETE), true).clicked() {
                         run.push(Intent::new(OPTION_DELETE).with("option", oid.clone()));
                     }
+                    if kit::tool(ui, "check", &say(localize, &SET_PRIMARY), true).clicked() {
+                        run.push(Intent::new(MAKE_PRIMARY).with("option", oid.clone()));
+                    }
+                }
+                if kit::tool(ui, "move", &say(localize, &MOVE_HERE), true).clicked() {
+                    run.push(Intent::new(ASSIGN).with("option", oid.clone()));
+                }
+                let label = say(localize, &EDIT_OPTION);
+                if kit::toggle(ui, "edit", &label, true, edited).clicked() {
+                    run.push(Intent::new(EDIT).with("option", oid.clone()));
                 }
             });
+            if response.clicked() {
+                run.push(Intent::new(SHOW).with("option", oid.clone()));
+            }
         }
     }
 }
@@ -196,8 +224,171 @@ pub struct PhasePanel {
     typing: Option<(ObjectId, String)>,
 }
 
+/// The parts of the panel.
+#[derive(Clone, Copy)]
+enum Part {
+    Phases,
+    View,
+    Options,
+}
+
+impl PhasePanel {
+    /// The phases in the order of work.
+    fn list(
+        &mut self,
+        ui: &mut Ui,
+        snapshot: &arc_doc::Snapshot,
+        phases: &[phase::Phase],
+        localize: &dyn Localize,
+        run: &mut Vec<Intent>,
+    ) {
+        if phases.is_empty() {
+            kit::note(ui, &say(localize, &EMPTY));
+            if kit::action(ui, "plus", &say(localize, &START), true).clicked() {
+                run.push(Intent::new(PHASE_CREATE));
+            }
+            return;
+        }
+        let current = phase::current(snapshot);
+        for (at, p) in phases.iter().enumerate() {
+            let id = p.id.to_string();
+            let now = current == Some(p.id);
+            let mut ordered = Vec::new();
+            kit::line_with(
+                ui,
+                |ui| {
+                    if kit::delete(ui, &say(localize, &DELETE), true).clicked() {
+                        ordered.push(Intent::new(PHASE_DELETE).with("phase", id.clone()));
+                    }
+                    for (label, icon, to, enabled) in [
+                        (&LATER, "chevron-down", at + 2, at + 1 < phases.len()),
+                        (&EARLIER, "chevron-up", at, at > 0),
+                    ] {
+                        if kit::tool(ui, icon, &say(localize, label), enabled).clicked() {
+                            let intent = Intent::new(PHASE_SET).with("phase", id.clone());
+                            ordered.push(intent.with("position", to));
+                        }
+                    }
+                },
+                |ui| {
+                    let radio = ui.radio(now, "").on_hover_text(say(localize, &CURRENT));
+                    radio.widget_info(|| {
+                        let label = format!("{}: {}", say(localize, &CURRENT), p.name);
+                        egui::WidgetInfo::selected(egui::Role::RadioButton, true, now, label)
+                    });
+                    if radio.clicked() {
+                        run.push(Intent::new(PHASE_SET_CURRENT).with("phase", id.clone()));
+                    }
+                    let mut text = match &self.typing {
+                        Some((typed, text)) if *typed == p.id => text.clone(),
+                        _ => p.name.clone(),
+                    };
+                    let field = kit::edit(&mut text);
+                    let edit = ui.add(field.desired_width(ui.available_width()));
+                    if edit.changed() {
+                        self.typing = Some((p.id, text.clone()));
+                    }
+                    if edit.lost_focus() && self.typing.take().is_some() && text != p.name {
+                        let intent = Intent::new(PHASE_SET).with("phase", id.clone());
+                        run.push(intent.with("name", text));
+                    }
+                },
+            );
+            run.extend(ordered);
+        }
+        if kit::action(ui, "plus", &say(localize, &NEW), true).clicked() {
+            run.push(Intent::new(PHASE_CREATE));
+        }
+    }
+}
+
+/// The phase and the phase filter of the open view.
+fn view_phase(
+    ui: &mut Ui,
+    snapshot: &arc_doc::Snapshot,
+    view: ObjectId,
+    phases: &[phase::Phase],
+    localize: &dyn Localize,
+    run: &mut Vec<Intent>,
+) {
+    let shown = crate::plan_state::resolve(snapshot, view);
+    let setting = |key| shown.and_then(|v| view_settings::of_view(snapshot, v, key));
+    let chosen = setting(PHASE_KEY);
+    let name = chosen
+        .as_deref()
+        .and_then(|c| phases.iter().find(|p| p.id.to_string() == c))
+        .map_or_else(|| say(localize, &LATEST), |p| p.name.clone());
+    let set = || Intent::new(VIEW_SET_PHASE).with("view", view.to_string());
+    kit::field(ui, &say(localize, &VIEW_PHASE), |ui, label| {
+        let _ = kit::combo("ab-phases-view")
+            .width(ui.available_width())
+            .selected_text(name)
+            .show_ui(ui, |ui| {
+                if ui.button(say(localize, &LATEST)).clicked() {
+                    run.push(set().with("latest", true));
+                }
+                for p in phases {
+                    if ui.button(&p.name).clicked() {
+                        run.push(set().with("phase", p.id.to_string()));
+                    }
+                }
+            })
+            .response
+            .labelled_by(label);
+    });
+    let filter = setting(FILTER_KEY)
+        .map(|f| PhaseFilter::parse(&f))
+        .unwrap_or_default();
+    let name = |f: PhaseFilter| {
+        PhaseFilter::ALL
+            .iter()
+            .zip(&FILTERS)
+            .find(|(k, _)| **k == f)
+            .map_or_else(String::new, |(_, m)| say(localize, m))
+    };
+    kit::field(ui, &say(localize, &VIEW_FILTER), |ui, label| {
+        let _ = kit::combo("ab-phases-filter")
+            .width(ui.available_width())
+            .selected_text(name(filter))
+            .show_ui(ui, |ui| {
+                for f in PhaseFilter::ALL {
+                    if ui.selectable_label(f == filter, name(f)).clicked() {
+                        run.push(set().with("filter", f.name()));
+                    }
+                }
+            })
+            .response
+            .labelled_by(label);
+    });
+}
+
+/// What the selected elements are given: the phase they are built in, or their demolition.
+fn selection(ui: &mut Ui, phases: &[phase::Phase], localize: &dyn Localize, run: &mut Vec<Intent>) {
+    kit::combo("ab-phases-built-in")
+        .width(ui.available_width())
+        .selected_text(say(localize, &BUILT_IN))
+        .show_ui(ui, |ui| {
+            for p in phases {
+                if ui.button(&p.name).clicked() {
+                    run.push(Intent::new(ELEMENT_SET_PHASE).with("created", p.id.to_string()));
+                }
+            }
+        });
+    ui.horizontal_wrapped(|ui| {
+        if kit::action(ui, "delete", &say(localize, &DEMOLISH), true).clicked() {
+            run.push(Intent::new(ELEMENT_DEMOLISH));
+        }
+        if kit::action(ui, "lock", &say(localize, &KEEP), true).clicked() {
+            run.push(Intent::new(ELEMENT_SET_PHASE).with("keep", true));
+        }
+    });
+}
+
 impl Panel for PhasePanel {
-    #[allow(clippy::too_many_lines, reason = "one block per part of the panel")]
+    fn flush(&self) -> bool {
+        true
+    }
+
     fn show(&mut self, ui: &mut Ui, cx: &mut PanelContext<'_>) {
         let Some(tab_id) = cx.tab else {
             return;
@@ -209,152 +400,43 @@ impl Panel for PhasePanel {
         let phases = phase::all(&snapshot);
         let localize = cx.localize;
         let mut run: Vec<Intent> = Vec::new();
-        if phases.is_empty() {
-            ui.label(say(localize, &EMPTY));
-            if ui.button(say(localize, &START)).clicked() {
-                cx.actions.push(Action::Intent(Intent::new(PHASE_CREATE)));
-            }
-            options(ui, &snapshot, localize, &mut run);
-            cx.actions.extend(run.into_iter().map(Action::Intent));
-            return;
-        }
-        let current = phase::current(&snapshot);
+        let view =
+            crate::plan_state::current(tab_id).filter(|v| spatial::get(&snapshot, *v).is_some());
         egui::ScrollArea::vertical()
             .id_salt("ab-phases")
             .auto_shrink([false, false])
             .show(ui, |ui| {
-                for (at, p) in phases.iter().enumerate() {
-                    let id = p.id.to_string();
-                    ui.horizontal(|ui| {
-                        if ui
-                            .radio(current == Some(p.id), say(localize, &CURRENT))
-                            .clicked()
-                        {
-                            run.push(Intent::new(PHASE_SET_CURRENT).with("phase", id.clone()));
-                        }
-                        let mut text = match &self.typing {
-                            Some((typed, text)) if *typed == p.id => text.clone(),
-                            _ => p.name.clone(),
-                        };
-                        let edit =
-                            ui.add(egui::TextEdit::singleline(&mut text).desired_width(160.0));
-                        if edit.changed() {
-                            self.typing = Some((p.id, text.clone()));
-                        }
-                        if edit.lost_focus() && self.typing.take().is_some() && text != p.name {
-                            run.push(
-                                Intent::new(PHASE_SET)
-                                    .with("phase", id.clone())
-                                    .with("name", text),
-                            );
-                        }
-                        for (label, to, enabled) in [
-                            (&EARLIER, at, at > 0),
-                            (&LATER, at + 2, at + 1 < phases.len()),
-                        ] {
-                            if ui
-                                .add_enabled(enabled, egui::Button::new(say(localize, label)))
-                                .clicked()
-                            {
-                                run.push(
-                                    Intent::new(PHASE_SET)
-                                        .with("phase", id.clone())
-                                        .with("position", to),
-                                );
+                // Without phases there is nothing to show or to assign.
+                let parts: &[Part] = if phases.is_empty() {
+                    &[Part::Phases, Part::Options]
+                } else {
+                    &[Part::Phases, Part::View, Part::Options]
+                };
+                kit::spread(ui, parts.len(), kit::FORM, |ui, at| match parts[at] {
+                    Part::Phases => {
+                        kit::section(ui, "phases", &say(localize, &TITLE), |ui| {
+                            self.list(ui, &snapshot, &phases, localize, &mut run);
+                        });
+                    }
+                    Part::View => {
+                        kit::section(ui, "phases-view", &say(localize, &VIEW), |ui| match view {
+                            Some(view) => {
+                                view_phase(ui, &snapshot, view, &phases, localize, &mut run)
                             }
-                        }
-                        if ui.button(say(localize, &DELETE)).clicked() {
-                            run.push(Intent::new(PHASE_DELETE).with("phase", id.clone()));
-                        }
-                    });
-                }
-                if ui.button(say(localize, &NEW)).clicked() {
-                    run.push(Intent::new(PHASE_CREATE));
-                }
-                let view = crate::plan_state::current(tab_id)
-                    .filter(|v| spatial::get(&snapshot, *v).is_some());
-                if let Some(view) = view {
-                    ui.separator();
-                    let shown = crate::plan_state::resolve(&snapshot, view);
-                    let setting =
-                        |key| shown.and_then(|v| view_settings::of_view(&snapshot, v, key));
-                    let chosen = setting(PHASE_KEY);
-                    let name = chosen
-                        .as_deref()
-                        .and_then(|c| phases.iter().find(|p| p.id.to_string() == c))
-                        .map_or_else(|| say(localize, &LATEST), |p| p.name.clone());
-                    let id = view.to_string();
-                    ui.horizontal(|ui| {
-                        ui.label(say(localize, &VIEW_PHASE));
-                        egui::ComboBox::from_id_salt("ab-phases-view")
-                            .selected_text(name)
-                            .show_ui(ui, |ui| {
-                                if ui.button(say(localize, &LATEST)).clicked() {
-                                    run.push(
-                                        Intent::new(VIEW_SET_PHASE)
-                                            .with("view", id.clone())
-                                            .with("latest", true),
-                                    );
-                                }
-                                for p in &phases {
-                                    if ui.button(&p.name).clicked() {
-                                        run.push(
-                                            Intent::new(VIEW_SET_PHASE)
-                                                .with("view", id.clone())
-                                                .with("phase", p.id.to_string()),
-                                        );
-                                    }
-                                }
-                            });
-                        ui.label(say(localize, &VIEW_FILTER));
-                        let filter = setting(FILTER_KEY)
-                            .map(|f| PhaseFilter::parse(&f))
-                            .unwrap_or_default();
-                        let label = |f: PhaseFilter| {
-                            PhaseFilter::ALL
-                                .iter()
-                                .zip(&FILTERS)
-                                .find(|(k, _)| **k == f)
-                                .map_or_else(String::new, |(_, m)| say(localize, m))
-                        };
-                        egui::ComboBox::from_id_salt("ab-phases-filter")
-                            .selected_text(label(filter))
-                            .show_ui(ui, |ui| {
-                                for f in PhaseFilter::ALL {
-                                    if ui.selectable_label(f == filter, label(f)).clicked() {
-                                        run.push(
-                                            Intent::new(VIEW_SET_PHASE)
-                                                .with("view", id.clone())
-                                                .with("filter", f.name()),
-                                        );
-                                    }
-                                }
-                            });
-                    });
-                }
-                ui.separator();
-                ui.horizontal(|ui| {
-                    ui.label(say(localize, &SELECTION));
-                    egui::ComboBox::from_id_salt("ab-phases-built-in")
-                        .selected_text(say(localize, &BUILT_IN))
-                        .show_ui(ui, |ui| {
-                            for p in &phases {
-                                if ui.button(&p.name).clicked() {
-                                    run.push(
-                                        Intent::new(ELEMENT_SET_PHASE)
-                                            .with("created", p.id.to_string()),
-                                    );
-                                }
+                            None => {
+                                kit::note(ui, &say(localize, &VIEW_HINT));
                             }
                         });
-                    if ui.button(say(localize, &DEMOLISH)).clicked() {
-                        run.push(Intent::new(ELEMENT_DEMOLISH));
+                        kit::section(ui, "phases-selection", &say(localize, &SELECTION), |ui| {
+                            selection(ui, &phases, localize, &mut run);
+                        });
                     }
-                    if ui.button(say(localize, &KEEP)).clicked() {
-                        run.push(Intent::new(ELEMENT_SET_PHASE).with("keep", true));
+                    Part::Options => {
+                        kit::section(ui, "options", &say(localize, &OPTIONS), |ui| {
+                            options(ui, &snapshot, localize, &mut run);
+                        });
                     }
                 });
-                options(ui, &snapshot, localize, &mut run);
             });
         cx.actions.extend(run.into_iter().map(Action::Intent));
     }

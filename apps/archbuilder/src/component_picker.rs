@@ -21,6 +21,8 @@ use archbuilder_model::names::fold;
 pub const LIBRARY: &str = "library:";
 const PREVIEW: f32 = 110.0;
 
+use crate::properties::kit;
+
 struct Message {
     message_id: &'static str,
 }
@@ -135,7 +137,11 @@ fn footprint(snapshot: &Snapshot, param: &str) -> Footprint {
 
 /// Draws the footprint seen from above, the back (greatest y) at the top.
 fn draw(ui: &mut Ui, rects: &[[f64; 4]]) {
-    let (area, _) = ui.allocate_exact_size(Vec2::splat(PREVIEW), Sense::hover());
+    let t = arc_ui::theme::tokens(ui);
+    let size = Vec2::new(ui.available_width(), PREVIEW + t.metrics.margin);
+    let (area, _) = ui.allocate_exact_size(size, Sense::hover());
+    ui.painter()
+        .rect_filled(area, t.metrics.radius_control, t.colors.viewport);
     let bounds = rects
         .iter()
         .fold([f64::MAX, f64::MAX, f64::MIN, f64::MIN], |b, r| {
@@ -159,7 +165,7 @@ fn draw(ui: &mut Ui, rects: &[[f64; 4]]) {
                 ((f64::midpoint(bounds[1], bounds[3]) - y) * scale) as f32,
             )
     };
-    let stroke = Stroke::new(1.0, ui.visuals().text_color());
+    let stroke = Stroke::new(t.metrics.stroke, t.colors.text);
     for r in rects {
         ui.painter().rect(
             Rect::from_two_pos(at(r[0], r[1]), at(r[2], r[3])),
@@ -204,18 +210,24 @@ pub fn show(ui: &Ui, cx: &mut PanelContext<'_>) {
             .collapsible(false)
             .default_pos(ui.max_rect().left_top() + Vec2::splat(16.0))
             .show(ui.ctx(), |ui| {
-                ui.add(egui::TextEdit::singleline(&mut picker.search).hint_text(say(&SEARCH)));
+                kit::search_field(ui, &mut picker.search, &say(&SEARCH));
                 let list = entries(&snapshot, turkish, &picker.search);
                 let mut hovered = None;
                 if list.is_empty() {
-                    ui.label(say(&NONE));
+                    kit::note(ui, &say(&NONE));
                 }
                 egui::ScrollArea::vertical()
                     .id_salt("ab-components-list")
                     .max_height(240.0)
                     .show(ui, |ui| {
+                        ui.spacing_mut().item_spacing.y = 0.0;
                         for entry in &list {
-                            let line = ui.selectable_label(false, &entry.label);
+                            let row = kit::Row {
+                                label: &entry.label,
+                                icon: Some("component"),
+                                ..kit::Row::default()
+                            };
+                            let line = kit::row(ui, &row, |_| {});
                             if line.hovered() {
                                 hovered = Some(entry.param.clone());
                             }

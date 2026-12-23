@@ -1,7 +1,7 @@
 //! The little markdown of an answer: paragraphs, lists, headings and bold.
 
 use arc_ui::egui::text::LayoutJob;
-use arc_ui::egui::{Label, TextFormat, TextStyle, Ui};
+use arc_ui::egui::{FontId, Label, TextFormat, TextStyle, Ui};
 
 /// A block of an answer.
 #[derive(Debug, PartialEq)]
@@ -81,12 +81,17 @@ pub fn blocks(text: &str) -> Vec<Block> {
 /// Draws `text` with the width of `ui`.
 pub fn show(ui: &mut Ui, text: &str) {
     let font = TextStyle::Body.resolve(ui.style());
+    let bold_font = FontId::new(font.size, arc_ui::fonts::semibold());
     let (plain, strong) = (ui.visuals().text_color(), ui.visuals().strong_text_color());
     for block in blocks(text) {
         let mut job = LayoutJob::default();
         for (piece, bold) in &block.spans {
             let format = TextFormat {
-                font_id: font.clone(),
+                font_id: if *bold {
+                    bold_font.clone()
+                } else {
+                    font.clone()
+                },
                 color: if *bold { strong } else { plain },
                 ..TextFormat::default()
             };

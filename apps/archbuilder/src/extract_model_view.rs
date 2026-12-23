@@ -18,8 +18,7 @@ use arc_gpu::{Extraction, LineItem, LinePath, RenderItem};
 use archbuilder_model::model_view::ModelView;
 use archbuilder_model::{plan, spatial};
 
-/// Pixels per millimeter of lineweight, as in plan views.
-const PX_PER_MM: f32 = 6.0;
+use crate::extract_view::PX_PER_MM;
 
 /// The world frame of a view: the origin and the world directions of view x, y and z.
 struct Frame {

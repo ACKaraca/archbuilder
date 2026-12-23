@@ -2,10 +2,12 @@
 
 use std::collections::BTreeMap;
 
-use arc_app::settings::{Scope, SettingType, SettingValue};
+use arc_app::settings::{Scope, SettingType, SettingValue, SettingsStore};
 use arc_app::settings_editor;
 use arc_app::shell::{Action, Panel, PanelContext};
 use arc_ui::{Localize, egui::Ui};
+
+use crate::properties::kit;
 
 /// A message of the catalog.
 struct Message {
@@ -233,6 +235,43 @@ const CHOICES: [(&str, Message); 18] = [
 /// The languages offered for the text setting that names one.
 const LANGUAGES: [&str; 3] = ["system", "en-US", "tr-TR"];
 
+/// The sections of the panel; the last holds what no other names.
+const SECTIONS: [(&str, Message); 4] = [
+    (
+        "ui.",
+        Message {
+            message_id: "ab-settings-section-look",
+        },
+    ),
+    (
+        "archbuilder.",
+        Message {
+            message_id: "ab-settings-section-drawing",
+        },
+    ),
+    (
+        "archbuilder.assist.",
+        Message {
+            message_id: "ab-settings-section-assist",
+        },
+    ),
+    (
+        "",
+        Message {
+            message_id: "ab-settings-section-files",
+        },
+    ),
+];
+
+/// The place in [`SECTIONS`] of the setting `key`: the one with the longest matching beginning.
+fn section_of(key: &str) -> usize {
+    let starts = SECTIONS.iter().enumerate();
+    starts
+        .filter(|(_, (start, _))| key.starts_with(start))
+        .max_by_key(|(_, (start, _))| start.len())
+        .map_or(SECTIONS.len() - 1, |(at, _)| at)
+}
+
 const RESET: Message = Message {
     message_id: "ab-settings-reset",
 };
@@ -287,84 +326,130 @@ pub struct SettingsPanel {
 }
 
 impl Panel for SettingsPanel {
+    fn needs_document(&self) -> bool {
+        false
+    }
+
+    fn flush(&self) -> bool {
+        true
+    }
+
     fn show(&mut self, ui: &mut Ui, cx: &mut PanelContext<'_>) {
         use arc_ui::egui;
         let localize = cx.localize;
         let store = cx.app.settings();
+        // In the order of [`LABELS`], which is the order they are used in.
+        let mut rows = settings_editor::rows(store);
+        rows.sort_by_key(|r| {
+            let at = LABELS.iter().position(|(k, _)| *k == r.key);
+            at.unwrap_or(LABELS.len())
+        });
         egui::ScrollArea::vertical()
             .id_salt("ab-settings-rows")
+            .auto_shrink([false, false])
             .show(ui, |ui| {
-                for row in settings_editor::rows(store) {
-                    let Some(setting) = store.registry().get(row.key) else {
-                        continue;
-                    };
-                    let description = arc_ui::resolve(localize, row.message_id, &[]);
-                    let editable = row.scope >= Scope::User && !row.locked;
-                    let mut set = None;
-                    ui.horizontal(|ui| {
-                        let label = ui.label(named(localize, &LABELS, row.key));
-                        ui.add_enabled_ui(editable, |ui| {
-                            let choices: Option<&[&str]> = match &setting.ty {
-                                SettingType::Choice(choices) => Some(choices),
-                                _ if row.key == "ui.language" => Some(&LANGUAGES),
-                                _ => None,
-                            };
-                            match (choices, &row.value) {
-                                (Some(choices), SettingValue::Text(current)) => {
-                                    egui::ComboBox::from_id_salt(("ab-setting", row.key))
-                                        .selected_text(named(localize, &CHOICES, current))
-                                        .show_ui(ui, |ui| {
-                                            for choice in choices {
-                                                let text = named(localize, &CHOICES, choice);
-                                                if ui
-                                                    .selectable_label(*choice == current, text)
-                                                    .clicked()
-                                                    && *choice != current
-                                                {
-                                                    set = Some(Some(SettingValue::Text(
-                                                        (*choice).to_owned(),
-                                                    )));
-                                                }
-                                            }
-                                        });
-                                }
-                                (_, SettingValue::Bool(on)) => {
-                                    let mut v = *on;
-                                    if ui.checkbox(&mut v, "").labelled_by(label.id).changed() {
-                                        set = Some(Some(SettingValue::Bool(v)));
-                                    }
-                                }
-                                (_, value) => {
-                                    let draft =
-                                        self.drafts.entry(row.key).or_insert_with(|| shown(value));
-                                    let response =
-                                        ui.text_edit_singleline(draft).labelled_by(label.id);
-                                    if response.lost_focus() {
-                                        set = parsed(&setting.ty, draft)
-                                            .filter(|v| v != value)
-                                            .map(Some);
-                                        self.drafts.remove(row.key);
-                                    } else if !response.has_focus() {
-                                        *draft = shown(value);
-                                    }
+                let columns: [&[usize]; 3] = [&[0], &[1, 3], &[2]];
+                kit::spread(ui, columns.len(), kit::FORM, |ui, column| {
+                    for at in columns[column].iter().copied() {
+                        let (salt, title) = &SECTIONS[at];
+                        kit::section(ui, salt, &say(localize, title.message_id), |ui| {
+                            for row in rows.iter().filter(|r| section_of(r.key) == at) {
+                                if let Some(value) = self.row(ui, store, row, localize) {
+                                    cx.actions.push(Action::Setting {
+                                        key: row.key.to_owned(),
+                                        value,
+                                    });
                                 }
                             }
-                        })
-                        .response
-                        .on_hover_text(description);
-                        if row.source == Scope::User
-                            && ui.button(say(localize, RESET.message_id)).clicked()
-                        {
-                            set = Some(None);
-                        }
-                    });
-                    if let Some(value) = set {
-                        cx.actions.push(Action::Setting {
-                            key: row.key.to_owned(),
-                            value,
                         });
                     }
-                }
+                });
             });
+    }
+}
+
+impl SettingsPanel {
+    /// One setting; the value the user gave it, or `None` in it to reset it.
+    fn row(
+        &mut self,
+        ui: &mut Ui,
+        store: &SettingsStore,
+        row: &settings_editor::Row,
+        localize: &dyn Localize,
+    ) -> Option<Option<SettingValue>> {
+        let setting = store.registry().get(row.key)?;
+        let description = arc_ui::resolve(localize, row.message_id, &[]);
+        let editable = row.scope >= Scope::User && !row.locked;
+        let changed = row.source == Scope::User;
+        let mut set = None;
+        kit::field(ui, &named(localize, &LABELS, row.key), |ui, label| {
+            let m = arc_ui::theme::tokens(ui).metrics;
+            let gap = ui.spacing().item_spacing.x;
+            // Every field leaves the place of the button that resets it.
+            let wide = ui.available_width().min(m.row_height * 9.0) - m.row_height - gap;
+            ui.add_enabled_ui(editable, |ui| {
+                let choices: Option<&[&str]> = match &setting.ty {
+                    SettingType::Choice(choices) => Some(choices),
+                    _ if row.key == "ui.language" => Some(&LANGUAGES),
+                    _ => None,
+                };
+                match (choices, &row.value) {
+                    (Some(choices), SettingValue::Text(current)) => {
+                        let _ = kit::combo(("ab-setting", row.key))
+                            .width(wide)
+                            .selected_text(named(localize, &CHOICES, current))
+                            .show_ui(ui, |ui| {
+                                for choice in choices {
+                                    let on = *choice == current;
+                                    let text = named(localize, &CHOICES, choice);
+                                    if ui.selectable_label(on, text).clicked() && !on {
+                                        let value = SettingValue::Text((*choice).to_owned());
+                                        set = Some(Some(value));
+                                    }
+                                }
+                            })
+                            .response
+                            .labelled_by(label);
+                    }
+                    (_, SettingValue::Bool(on)) => {
+                        let mut v = *on;
+                        if ui.checkbox(&mut v, "").labelled_by(label).changed() {
+                            set = Some(Some(SettingValue::Bool(v)));
+                        }
+                    }
+                    (_, value) => {
+                        let draft = self.drafts.entry(row.key).or_insert_with(|| shown(value));
+                        let field = kit::edit(draft).desired_width(wide);
+                        let response = ui.add(field).labelled_by(label);
+                        if response.lost_focus() {
+                            set = parsed(&setting.ty, draft).filter(|v| v != value).map(Some);
+                            self.drafts.remove(row.key);
+                        } else if !response.has_focus() {
+                            *draft = shown(value);
+                        }
+                    }
+                }
+            })
+            .response
+            .on_hover_text(description);
+            if changed && kit::tool(ui, "undo", &say(localize, RESET.message_id), true).clicked() {
+                set = Some(None);
+            }
+        });
+        set
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_setting_stands_in_the_section_of_its_kind() {
+        let at = |key| SECTIONS[section_of(key)].0;
+        assert_eq!(at("ui.theme"), "ui.");
+        assert_eq!(at("archbuilder.snap.enabled"), "archbuilder.");
+        assert_eq!(at("archbuilder.assist.url"), "archbuilder.assist.");
+        assert_eq!(at("log.level"), "");
     }
 }

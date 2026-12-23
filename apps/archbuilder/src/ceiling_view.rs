@@ -20,7 +20,7 @@ const OUTLINE: OverlayColor = OverlayColor::Rgba([120, 150, 190, 230]);
 /// The grid pattern: thinner in effect, fainter.
 const GRID: OverlayColor = OverlayColor::Rgba([120, 150, 190, 110]);
 /// The slope arrow.
-const ARROW: OverlayColor = OverlayColor::Rgba([20, 90, 200, 255]);
+const ARROW: OverlayColor = OverlayColor::Accent;
 /// The most ceilings drawn at once and the most grid segments of each.
 const MAX_CEILINGS: usize = 500;
 const MAX_SEGMENTS: usize = 4_000;

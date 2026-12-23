@@ -405,7 +405,17 @@ const CANCELLED: &str = "app-history-cancel";
 /// The snap step of the cursor on the level plane, in meters.
 pub const GRID: f64 = 0.01;
 
-/// The outlines that mark the selected elements in the open plan view: their own lines and the
+/// The height the camera shows, at its target for a perspective one, in meters.
+fn visible_height(camera: &arc_geom::view::ViewFrame) -> f64 {
+    match camera.projection() {
+        arc_geom::view::Projection::Orthographic { height } => height,
+        arc_geom::view::Projection::Perspective { vertical_fov } => {
+            2.0 * (camera.target() - camera.eye()).norm() * (vertical_fov / 2.0).tan()
+        }
+    }
+}
+
+/// The outlines and tints that mark elements in the open plan view: their own lines and the
 /// boundaries of their own cut regions, from the drawing's back-links. A fill joined with other
 /// elements (one region of a material across several walls) is not outlined: it is not the
 /// element's alone, and the element's own cut lines mark it.
@@ -428,7 +438,33 @@ fn plan_highlight(
             .collect(),
         dashed: false,
     };
+    let rooms = |id: &ObjectId| -> Vec<Vec<[f64; 2]>> {
+        archbuilder_model::room::of_storey(snapshot, built.storey)
+            .iter()
+            .find(|e| e.id == *id)
+            .map(|e| e.footprint.loops())
+            .unwrap_or_default()
+    };
+    let fill = |rings: &[Vec<[f64; 2]>]| ProductOverlay::Fill {
+        rings: rings
+            .iter()
+            .map(|r| r.iter().map(|p| Point3::new(p[0], p[1], z)).collect())
+            .collect(),
+    };
     for id in selection.iter().take(1000) {
+        let kind = spatial::type_of(snapshot, *id);
+        // A room is a region of the plan, whether or not the drawing colors it.
+        if kind.as_deref() == Some(archbuilder_model::types::ROOM) {
+            let loops = rooms(id);
+            out.extend(loops.iter().map(|l| path(l, true)));
+            out.push(fill(&loops));
+            continue;
+        }
+        // The tint of a floor is its area; any other tint, such as a shadow, is not the body.
+        let area = matches!(
+            kind.as_deref(),
+            Some(archbuilder_model::types::FLOOR | archbuilder_model::types::AREA)
+        );
         for (pass, index) in built.primitives_of(*id).into_iter().take(4000) {
             let Some(result) = built.results().get(pass).copied() else {
                 continue;
@@ -445,10 +481,18 @@ fn plan_highlight(
                 Shape::Stroke { curve, .. } => {
                     out.push(path(&archbuilder_model::plan::flatten(curve), false));
                 }
-                Shape::Region(region) => {
+                Shape::Region(region)
+                    if area
+                        || primitive
+                            .color
+                            .as_ref()
+                            .is_none_or(|c| c.value.rgba.a >= 1.0) =>
+                {
                     for (outer, holes) in archbuilder_model::cleanup::flatten_parts(region) {
                         out.push(path(&outer, true));
                         out.extend(holes.iter().map(|h| path(h, true)));
+                        let rings: Vec<_> = std::iter::once(outer).chain(holes).collect();
+                        out.push(fill(&rings));
                     }
                 }
                 _ => {}
@@ -822,6 +866,8 @@ pub struct WallInteraction {
     right_xy: [f64; 2],
     /// The pixels per meter of the last pointer event, which sizes the handles.
     ppu: f64,
+    /// The height of the viewport's image in pixels, as the last pointer event told it.
+    image_height: f64,
     /// The project's length unit and the language's decimal separator, for the live labels.
     label_units: (archbuilder_model::units::UnitSettings, char),
     /// Tab, the context menu, the clipboard, shortcuts, hide and isolate (see [`habits`]).
@@ -896,6 +942,7 @@ impl WallInteraction {
             direct_overlays: Vec::new(),
             direct_icon: None,
             ppu: 0.0,
+            image_height: 0.0,
             near_cube: false,
             right_xy: [1.0, 0.0],
             label_units: (archbuilder_model::units::UnitSettings::default(), '.'),
@@ -2408,6 +2455,7 @@ impl WallInteraction {
         let event = &level_event;
         if let Some(ppu) = event.pixels_per_unit.filter(|p| *p > 0.0) {
             self.ppu = ppu;
+            self.image_height = ppu * visible_height(cx.camera());
         }
         // The view cube stands in the top right corner of the viewport: labels keep clear of it.
         self.near_cube = self.view_size.is_some_and(|[w, _]| {
@@ -2766,6 +2814,11 @@ impl WallInteraction {
     fn refresh_direct(&mut self, cx: &InteractionContext<'_>) {
         self.direct_overlays.clear();
         self.direct_icon = None;
+        // The camera may have changed without the pointer: the handles keep their size on screen.
+        let visible = visible_height(cx.camera());
+        if self.image_height > 0.0 && visible > 0.0 {
+            self.ppu = self.image_height / visible;
+        }
         if self.tool_running() || cx.read_only() {
             self.direct.cancel();
             return;
@@ -2812,6 +2865,7 @@ impl WallInteraction {
         let snapshot = document.snapshot();
         if let Some(ppu) = event.pixels_per_unit.filter(|p| *p > 0.0) {
             self.ppu = ppu;
+            self.image_height = ppu * visible_height(cx.camera());
         }
         // In a plan view the drawing says what is under the pointer, as for a click or a hover.
         let candidates = self.habits.plan.zip(event.model).map(|(view, m)| {
@@ -3900,7 +3954,10 @@ impl WallInteraction {
             self.symbols = None;
         }
         if let Some(view) = self.habits.plan {
-            self.highlight = plan_highlight(&snapshot, view, cx.selection());
+            self.highlight = plan_highlight(&snapshot, view, cx.selection())
+                .into_iter()
+                .map(|o| o.colored(arc_ui::OverlayColor::Selection))
+                .collect();
             return;
         }
         for id in cx.selection().iter().take(1000) {
@@ -3923,10 +3980,12 @@ impl WallInteraction {
                 .map_or(0.0, |s| spatial::storey_elevation(&snapshot, &s));
             for line in archbuilder_model::insert::outline(&wall, level, &item).unwrap_or_default()
             {
-                self.highlight.push(ProductOverlay::Path {
+                let outline = ProductOverlay::Path {
                     points: line.iter().map(|p| Point3::new(p[0], p[1], p[2])).collect(),
                     dashed: false,
-                });
+                };
+                self.highlight
+                    .push(outline.colored(arc_ui::OverlayColor::Selection));
             }
         }
     }
@@ -4436,6 +4495,7 @@ impl WallInteraction {
         };
         if let Some(ppu) = event.pixels_per_unit.filter(|p| *p > 0.0) {
             self.ppu = ppu;
+            self.image_height = ppu * visible_height(cx.camera());
         }
         if self.annotate.mode().is_some() {
             self.annotate.set_view(Some(view));
@@ -4865,9 +4925,12 @@ impl WallInteraction {
                 self.pick_hover = target
                     .as_ref()
                     .map(|t| {
-                        // A plan view outlines what its drawing shows of the element.
+                        // A plan view outlines what its drawing shows of the element, in the
+                        // color of a hover; only a selected area is tinted.
                         if let Some(view) = plan {
-                            return plan_highlight(&snapshot, view, &[t.id]);
+                            let mut hover = plan_highlight(&snapshot, view, &[t.id]);
+                            hover.retain(|o| !matches!(o, ProductOverlay::Fill { .. }));
+                            return hover;
                         }
                         self.picker
                             .outline(&snapshot, t.id)

@@ -19,6 +19,8 @@ use archbuilder_model::material::{Class, Library, Material, Pattern};
 use archbuilder_model::spatial;
 use archbuilder_model::types::{CEILING, FLOOR, MATERIAL, ROOF, WALL};
 
+use crate::properties::kit;
+
 /// A message of the application.
 struct Message {
     message_id: &'static str,
@@ -26,6 +28,18 @@ struct Message {
 
 const NONE: Message = Message {
     message_id: "ab-materials-none",
+};
+const NONE_HINT: Message = Message {
+    message_id: "ab-materials-none-hint",
+};
+const ABOUT: Message = Message {
+    message_id: "ab-materials-section-about",
+};
+const LOOK: Message = Message {
+    message_id: "ab-materials-section-look",
+};
+const PHYSICS: Message = Message {
+    message_id: "ab-materials-section-physics",
 };
 const ADD: Message = Message {
     message_id: "ab-materials-add",
@@ -394,105 +408,111 @@ impl MaterialPanel {
     fn form(&mut self, ui: &mut Ui, cx: &mut PanelContext<'_>) {
         let localize = cx.localize;
         let separator = archbuilder_model::units::decimal_separator(cx.language);
-        let Some((id, saved, draft)) = self.form.as_mut() else {
+        let Some((_, _, draft)) = self.form.as_mut() else {
             return;
         };
-        egui::Grid::new("ab-materials-form")
-            .num_columns(2)
-            .show(ui, |ui| {
-                ui.label(say(localize, &NAME));
-                ui.text_edit_singleline(&mut draft.name);
-                ui.end_row();
-                ui.label(say(localize, &CLASS));
-                let label = |class: Class| {
+        let number = |ui: &mut Ui, draft: &mut Material, number: &Number| {
+            let (_, message, (low, high), value) = number;
+            let step = ((high - low) / 1.0e4).clamp(0.01, 10.0);
+            kit::field(ui, &say(localize, message), |ui, label| {
+                let field = egui::DragValue::new(value(draft))
+                    .range(*low..=*high)
+                    .speed(step)
+                    .custom_formatter(move |v, _| {
+                        archbuilder_model::schedule::plain(v).replace('.', &separator.to_string())
+                    })
+                    .custom_parser(|t| t.trim().replace(',', ".").parse().ok());
+                ui.add(field).labelled_by(label);
+            });
+        };
+        let text = |ui: &mut Ui, message: &Message, text: &mut String| {
+            kit::field(ui, &say(localize, message), |ui, label| {
+                let wide = ui.available_width();
+                ui.add(kit::edit(text).desired_width(wide))
+                    .labelled_by(label);
+            });
+        };
+        kit::spread(ui, 3, kit::FORM, |ui, part| match part {
+            0 => kit::section(ui, "material-about", &say(localize, &ABOUT), |ui| {
+                text(ui, &NAME, &mut draft.name);
+                let name = |class: Class| {
                     CLASSES
                         .iter()
                         .find(|(c, _)| *c == class)
                         .map(|(_, m)| say(localize, m))
                         .unwrap_or_default()
                 };
-                egui::ComboBox::from_id_salt("ab-materials-class")
-                    .selected_text(label(draft.class))
-                    .show_ui(ui, |ui| {
-                        for (class, _) in &CLASSES {
-                            ui.selectable_value(&mut draft.class, *class, label(*class));
-                        }
-                    });
-                ui.end_row();
-                ui.label(say(localize, &PATTERN));
-                let label = |pattern: Pattern| {
+                kit::field(ui, &say(localize, &CLASS), |ui, label| {
+                    let _ = kit::combo("ab-materials-class")
+                        .width(ui.available_width())
+                        .selected_text(name(draft.class))
+                        .show_ui(ui, |ui| {
+                            for (class, _) in &CLASSES {
+                                ui.selectable_value(&mut draft.class, *class, name(*class));
+                            }
+                        })
+                        .response
+                        .labelled_by(label);
+                });
+                text(ui, &KEYNOTE, &mut draft.keynote);
+                text(ui, &DESCRIPTION, &mut draft.description);
+            }),
+            1 => kit::section(ui, "material-look", &say(localize, &LOOK), |ui| {
+                let name = |pattern: Pattern| {
                     PATTERNS
                         .iter()
                         .find(|(p, _)| *p == pattern)
                         .map(|(_, m)| say(localize, m))
                         .unwrap_or_default()
                 };
-                egui::ComboBox::from_id_salt("ab-materials-pattern")
-                    .selected_text(label(draft.cut_pattern))
-                    .show_ui(ui, |ui| {
-                        for (pattern, _) in &PATTERNS {
-                            ui.selectable_value(&mut draft.cut_pattern, *pattern, label(*pattern));
-                        }
-                    });
-                ui.end_row();
-                ui.label(say(localize, &COLOR));
-                color_button(ui, &mut draft.color);
-                ui.end_row();
-                ui.label(say(localize, &CUT_COLOR));
-                ui.horizontal(|ui| {
+                kit::field(ui, &say(localize, &COLOR), |ui, _| {
+                    color_button(ui, &mut draft.color);
+                });
+                kit::field(ui, &say(localize, &PATTERN), |ui, label| {
+                    let _ = kit::combo("ab-materials-pattern")
+                        .width(ui.available_width())
+                        .selected_text(name(draft.cut_pattern))
+                        .show_ui(ui, |ui| {
+                            for (pattern, _) in &PATTERNS {
+                                let text = name(*pattern);
+                                ui.selectable_value(&mut draft.cut_pattern, *pattern, text);
+                            }
+                        })
+                        .response
+                        .labelled_by(label);
+                });
+                kit::field(ui, &say(localize, &CUT_COLOR), |ui, label| {
                     let mut own = draft.cut_color.is_some();
-                    if ui.checkbox(&mut own, "").changed() {
+                    if ui.checkbox(&mut own, "").labelled_by(label).changed() {
                         draft.cut_color = own.then_some(draft.color);
                     }
                     if let Some(color) = draft.cut_color.as_mut() {
                         color_button(ui, color);
                     }
                 });
-                ui.end_row();
-                for (_, message, (low, high), value) in &NUMBERS {
-                    ui.label(say(localize, message));
-                    let step = ((high - low) / 1.0e4).clamp(0.01, 10.0);
-                    ui.add(
-                        egui::DragValue::new(value(draft))
-                            .range(*low..=*high)
-                            .speed(step)
-                            .custom_formatter(move |v, _| {
-                                archbuilder_model::schedule::plain(v)
-                                    .replace('.', &separator.to_string())
-                            })
-                            .custom_parser(|t| t.trim().replace(',', ".").parse().ok()),
-                    );
-                    ui.end_row();
+                for n in NUMBERS.iter().filter(|n| is_look(n)) {
+                    number(ui, draft, n);
                 }
-                ui.label(say(localize, &KEYNOTE));
-                ui.text_edit_singleline(&mut draft.keynote);
-                ui.end_row();
-                ui.label(say(localize, &DESCRIPTION));
-                ui.text_edit_singleline(&mut draft.description);
-                ui.end_row();
-            });
-        let pending = changes(*id, saved, draft);
-        ui.horizontal(|ui| {
-            if ui
-                .add_enabled(pending.is_some(), egui::Button::new(say(localize, &APPLY)))
-                .clicked()
-                && let Some(intent) = pending
-            {
-                cx.actions.push(Action::Intent(intent));
-            }
-            if ui.button(say(localize, &REVERT)).clicked() {
-                *draft = saved.clone();
-            }
-            if ui.button(say(localize, &DELETE)).clicked() {
-                cx.actions.push(Action::Intent(
-                    Intent::new(MATERIAL_DELETE).with("material", id.to_string()),
-                ));
-            }
+            }),
+            _ => kit::section(ui, "material-physics", &say(localize, &PHYSICS), |ui| {
+                for n in NUMBERS.iter().filter(|n| !is_look(n)) {
+                    number(ui, draft, n);
+                }
+            }),
         });
     }
 }
 
+/// Whether a number is about how the material looks, not about its physics.
+fn is_look(number: &Number) -> bool {
+    matches!(number.0, "transparency" | "roughness")
+}
+
 impl Panel for MaterialPanel {
+    fn flush(&self) -> bool {
+        true
+    }
+
     fn show(&mut self, ui: &mut Ui, cx: &mut PanelContext<'_>) {
         let Some(tab) = cx.tab.and_then(|t| cx.app.tab(t).ok()) else {
             return;
@@ -506,38 +526,53 @@ impl Panel for MaterialPanel {
         {
             self.chosen = all.first().map(|(i, _)| *i);
         }
-        ui.horizontal(|ui| {
-            let name = all
-                .iter()
-                .find(|(i, _)| Some(*i) == self.chosen)
-                .map_or_else(|| say(cx.localize, &NONE), |(_, m)| m.name.clone());
-            egui::ComboBox::from_id_salt("ab-materials-choose")
-                .selected_text(name)
-                .show_ui(ui, |ui| {
-                    for (id, m) in &all {
-                        ui.selectable_value(&mut self.chosen, Some(*id), &m.name);
+        let (chosen, new_name) = (&mut self.chosen, &mut self.new_name);
+        let mut run = Vec::new();
+        let current = *chosen;
+        kit::header(
+            ui,
+            |ui| {
+                let label = say(cx.localize, &DELETE);
+                if kit::delete(ui, &label, current.is_some()).clicked()
+                    && let Some(id) = current
+                {
+                    run.push(Intent::new(MATERIAL_DELETE).with("material", id.to_string()));
+                }
+                let label = say(cx.localize, &FROM_TYPES);
+                if kit::tool(ui, "parameters", &label, true).clicked() {
+                    run.push(Intent::new(MATERIAL_CREATE_MISSING));
+                }
+                kit::popup(ui, "plus", &say(cx.localize, &ADD), |ui| {
+                    let hint = say(cx.localize, &NEW_NAME);
+                    let field = ui.add(kit::edit(new_name).hint_text(hint));
+                    let entered =
+                        field.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+                    let name = new_name.trim().to_owned();
+                    let label = say(cx.localize, &ADD);
+                    let clicked = kit::primary(ui, &label, !name.is_empty()).clicked();
+                    if clicked || (entered && !name.is_empty()) {
+                        run.push(Intent::new(MATERIAL_CREATE).with("name", name));
+                        new_name.clear();
+                        ui.close();
                     }
                 });
-            ui.add(
-                egui::TextEdit::singleline(&mut self.new_name)
-                    .hint_text(say(cx.localize, &NEW_NAME))
-                    .desired_width(140.0),
-            );
-            let name = self.new_name.trim();
-            if ui
-                .add_enabled(!name.is_empty(), egui::Button::new(say(cx.localize, &ADD)))
-                .clicked()
-            {
-                cx.actions.push(Action::Intent(
-                    Intent::new(MATERIAL_CREATE).with("name", name),
-                ));
-                self.new_name.clear();
-            }
-            if ui.button(say(cx.localize, &FROM_TYPES)).clicked() {
-                cx.actions
-                    .push(Action::Intent(Intent::new(MATERIAL_CREATE_MISSING)));
-            }
-        });
+            },
+            |ui| {
+                let name = all
+                    .iter()
+                    .find(|(i, _)| Some(*i) == *chosen)
+                    .map_or_else(|| say(cx.localize, &NONE), |(_, m)| m.name.clone());
+                kit::combo("ab-materials-choose")
+                    .width(ui.available_width().min(320.0))
+                    .selected_text(name)
+                    .show_ui(ui, |ui| {
+                        for (id, m) in &all {
+                            ui.selectable_value(chosen, Some(*id), &m.name);
+                        }
+                    });
+            },
+        );
+        cx.actions.extend(run.into_iter().map(Action::Intent));
         // The form follows the choice and the document: an applied, undone or foreign change
         // fills it again.
         let current = all
@@ -556,7 +591,23 @@ impl Panel for MaterialPanel {
             }
             None => self.form = None,
         }
-        egui::ScrollArea::vertical().show(ui, |ui| self.form(ui, cx));
+        let Some((id, saved, draft)) = self.form.as_mut() else {
+            let hint = say(cx.localize, &NONE_HINT);
+            kit::empty(ui, &say(cx.localize, &NONE), &hint, None);
+            return;
+        };
+        if let Some(intent) = changes(*id, saved, draft) {
+            let (apply, revert) = (say(cx.localize, &APPLY), say(cx.localize, &REVERT));
+            match kit::decision(ui, "ab-materials-decision", &apply, &revert, true) {
+                Some(true) => cx.actions.push(Action::Intent(intent)),
+                Some(false) => *draft = saved.clone(),
+                None => {}
+            }
+        }
+        egui::ScrollArea::vertical()
+            .id_salt("ab-materials")
+            .auto_shrink([false, false])
+            .show(ui, |ui| self.form(ui, cx));
     }
 }
 

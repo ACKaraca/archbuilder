@@ -46,6 +46,9 @@ pub struct Line {
     pub assumptions: Vec<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub steps: Vec<Step>,
+    /// Whether a note tells of something that failed.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub failed: bool,
     /// Whether the line offers to connect a model.
     #[serde(skip)]
     pub connect: bool,
@@ -59,6 +62,7 @@ impl Line {
             cites: Vec::new(),
             assumptions: Vec::new(),
             steps: Vec::new(),
+            failed: false,
             connect: false,
         }
     }

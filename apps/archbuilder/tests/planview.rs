@@ -232,6 +232,7 @@ fn a_file_saved_before_views_existed_opens_unmodified_and_its_default_views_firs
 }
 
 #[test]
+#[allow(clippy::too_many_lines, reason = "one scene, step by step")]
 fn a_plan_view_opens_straight_down_hides_temporarily_and_gives_the_3d_camera_back() {
     let dir = temp_dir("hide");
     let mut app = app(&dir, 40);
@@ -288,6 +289,8 @@ fn a_plan_view_opens_straight_down_hides_temporarily_and_gives_the_3d_camera_bac
         panic!("not orthographic");
     };
     assert!((6.0..15.0).contains(&height), "{height}");
+    let center = plan.target();
+    assert!((center.x - 5.0).abs() < 0.5 && (center.y - 3.0).abs() < 0.5);
 
     // Hide, isolate and hide by kind are temporary: no document change, the drawing's filter.
     let revision = ui.snapshot().revision();
@@ -333,6 +336,27 @@ fn a_plan_view_opens_straight_down_hides_temporarily_and_gives_the_3d_camera_bac
     ui.menu(Intent::new(ui::OPEN_VIEW).with("view", "3d"));
     assert_eq!(plan_state::current(ui.tab()), None);
     assert_eq!(ui.camera(), camera_3d);
+
+    // So does the plan, with the zoom it was left with; asked for while it is open, it fits again.
+    let same = |a: arc_geom::view::ViewFrame, b: arc_geom::view::ViewFrame| {
+        let height = |f: &arc_geom::view::ViewFrame| match f.projection() {
+            arc_geom::view::Projection::Orthographic { height } => height,
+            arc_geom::view::Projection::Perspective { .. } => f64::NAN,
+        };
+        (a.target() - b.target()).norm() < 1e-6 && (height(&a) - height(&b)).abs() < 1e-6
+    };
+    let open = || Intent::new(ui::OPEN_VIEW).with("view", view.to_string());
+    ui.menu(open());
+    assert!(same(ui.camera(), plan));
+    ui.menu(Intent::new(ui::ZOOM_TO).with("objects", vec![walls[0].to_string()]));
+    let near = ui.camera();
+    assert!(!same(near, plan));
+    ui.menu(Intent::new(ui::OPEN_VIEW).with("view", "3d"));
+    ui.menu(open());
+    assert!(same(ui.camera(), near));
+    // Not exactly the first frame: one wall is hidden in the view by now.
+    ui.menu(open());
+    assert!(!same(ui.camera(), near));
 
     let _ = std::fs::remove_dir_all(&dir);
 }
