@@ -389,6 +389,8 @@ enum What {
     End {
         wall: ObjectId,
         end: usize,
+        /// The other walls of the corner, held with it.
+        with: Vec<ObjectId>,
     },
     /// The middle handle of a curved wall.
     Bulge {
@@ -880,6 +882,26 @@ pub fn handles(snapshot: &Snapshot, selection: &[ObjectId], frame: &Frame) -> Ve
             }
             _ => {}
         }
+    } else if selection.len() <= PLAN_WALLS
+        && selection
+            .iter()
+            .all(|id| kind_of(snapshot, *id).as_deref() == Some(WALL))
+    {
+        // The end handles of every wall; walls that meet in a corner share its handle.
+        for (id, w) in selection
+            .iter()
+            .filter_map(|id| Some((*id, wall_of(snapshot, *id)?)))
+        {
+            for (end, p) in [w.wall.start, w.wall.end].into_iter().enumerate() {
+                let at = [p[0], p[1], w.base];
+                if !out.iter().any(|h| same_corner(h.at, at)) {
+                    out.push(Handle {
+                        kind: HandleKind::End { wall: id, end },
+                        at,
+                    });
+                }
+            }
+        }
     }
     if let Some((_, center, z)) = rotation_of(snapshot, selection) {
         let up = [frame.up[0], frame.up[1]];
@@ -896,6 +918,31 @@ pub fn handles(snapshot: &Snapshot, selection: &[ObjectId], frame: &Frame) -> Ve
         });
     }
     out
+}
+
+fn same_corner(a: [f64; 3], b: [f64; 3]) -> bool {
+    (0..3).all(|k| (a[k] - b[k]).abs() < 1.0e-6)
+}
+
+/// The other selected walls with an end at the corner `end` of `wall`.
+fn corner_mates(
+    snapshot: &Snapshot,
+    selection: &[ObjectId],
+    wall: ObjectId,
+    end: usize,
+) -> Vec<ObjectId> {
+    let ends = |id: ObjectId| {
+        wall_of(snapshot, id).map(|w| [w.wall.start, w.wall.end].map(|p| [p[0], p[1], w.base]))
+    };
+    let Some(at) = ends(wall).map(|e| e[end.min(1)]) else {
+        return Vec::new();
+    };
+    let meets = |id| ends(id).is_some_and(|e| e.iter().any(|p| same_corner(*p, at)));
+    selection
+        .iter()
+        .copied()
+        .filter(|id| *id != wall && meets(*id))
+        .collect()
 }
 
 /// The temporary dimensions of the selection: of a single wall or a single door or window.
@@ -1174,11 +1221,12 @@ pub fn grabbed(i: &Input<'_>) -> Option<ObjectId> {
 }
 
 /// The preview of a dragged wall end: what the plan of the gesture leaves.
-fn drag_wall_end(drag: &Drag, i: &Input<'_>, at: V2, wall: ObjectId, end: usize) -> Option<Out> {
+fn drag_wall_end(drag: &Drag, i: &Input<'_>, at: V2, held: &[ObjectId], end: usize) -> Option<Out> {
     let snapshot = i.snapshot;
+    let wall = *held.first()?;
     let mut out = Out::default();
     let w = wall_of(snapshot, wall)?;
-    let scene = level_scene(i, &[wall], &[wall], at);
+    let scene = level_scene(i, held, held, at);
     let fixed = if end == 0 { w.wall.end } else { w.wall.start };
     // Shift keeps the direction the preview has.
     let keep = (i.shift && drag.out.valid).then_some(drag.out.to);
@@ -1191,17 +1239,17 @@ fn drag_wall_end(drag: &Drag, i: &Input<'_>, at: V2, wall: ObjectId, end: usize)
     let plan = archbuilder_commands::meet::plan(
         snapshot,
         &Request {
-            held: &[wall],
+            held,
             gesture: Gesture::End { end, to },
             toggled: drag.toggled,
         },
     );
-    let held = plan
+    let planned = plan
         .as_ref()
         .ok()
         .and_then(|p| p.changes.iter().find(|c| c.wall == wall).map(|c| c.new));
     // Where it cannot be done, the wall is still drawn where it was asked to be.
-    let moved = held.unwrap_or_else(|| {
+    let moved = planned.unwrap_or_else(|| {
         w.wall.end_slid(end, to).unwrap_or(if end == 0 {
             Wall {
                 start: to,
@@ -1220,7 +1268,7 @@ fn drag_wall_end(drag: &Drag, i: &Input<'_>, at: V2, wall: ObjectId, end: usize)
                 .map(|c| c.new),
         );
         let mut tinted = followers(plan);
-        tinted.push(wall);
+        tinted.extend_from_slice(held);
         out.origin = originals(snapshot, &tinted, drag.z);
         out.chip = chip(plan, true, drag.toggled, p3(at, drag.z), &i.frame);
     }
@@ -1959,7 +2007,11 @@ impl Direct {
         };
         let z = storey_for(i.snapshot, i.selection).map_or(0.0, |(_, z)| z);
         let what = match hit {
-            Hit::Handle(HandleKind::End { wall, end }) => What::End { wall, end },
+            Hit::Handle(HandleKind::End { wall, end }) => What::End {
+                wall,
+                end,
+                with: corner_mates(i.snapshot, i.selection, wall, end),
+            },
             Hit::Handle(HandleKind::Top { wall }) => What::Top { wall },
             Hit::Handle(HandleKind::ArcMiddle(wall)) => What::Bulge { wall },
             Hit::Handle(HandleKind::ArcCenter(wall)) => What::Move {
@@ -2180,8 +2232,9 @@ impl Direct {
                 let shown = length_text(real[0].hypot(real[1]), i.unit, i.separator);
                 out.label = Some((p3(at, drag.z), shown));
             }
-            What::End { wall, end } => {
-                let Some(dragged) = drag_wall_end(drag, i, at, *wall, *end) else {
+            What::End { wall, end, with } => {
+                let held = [&[*wall], with.as_slice()].concat();
+                let Some(dragged) = drag_wall_end(drag, i, at, &held, *end) else {
                     return;
                 };
                 out = dragged;
@@ -2487,7 +2540,7 @@ impl Direct {
                 }
                 Command { name, params }
             }
-            What::End { wall, end } => {
+            What::End { wall, end, with } => {
                 let mut params = json!({
                     "wall": wall.to_string(),
                     "end": if *end == 0 { "start" } else { "end" },
@@ -2497,6 +2550,11 @@ impl Direct {
                     && let Some(map) = params.as_object_mut()
                 {
                     map.insert("take_corner".to_owned(), json!(true));
+                }
+                if !with.is_empty()
+                    && let Some(map) = params.as_object_mut()
+                {
+                    map.insert("with".to_owned(), json!(ids_of(with)));
                 }
                 Command {
                     name: WALL_MOVE_END,

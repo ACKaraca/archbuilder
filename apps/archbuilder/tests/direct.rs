@@ -1153,3 +1153,22 @@ fn a_door_dragged_into_another_wall_changes_its_host() {
     let done = drag(&rig, &mut direct, &pointer, [4.0, 3.0], [3.0, 2.0]).unwrap();
     assert_eq!(done.commands[0].name, "archbuilder.modify.move");
 }
+
+#[test]
+fn the_corner_of_two_selected_walls_has_one_handle_that_turns_both() {
+    let rig = Rig::new();
+    let [a, b, c, _] = room_r(&rig);
+    let selection = [a, b];
+    let snapshot = rig.document.snapshot();
+    let pointer = Pointer::plan(&selection);
+    let mut direct = Direct::new();
+    assert!(direct.press(&pointer.at(&rig, &snapshot, [5.0, 0.0], 0.0)));
+    assert!(direct.moved(&pointer.at(&rig, &snapshot, [6.0, -0.5], 0.0)));
+    let done = direct
+        .release(&pointer.at(&rig, &snapshot, [6.0, -0.5], 0.0))
+        .unwrap();
+    rig.execute(&done, &selection);
+    assert_eq!(ends(&rig, a), [[0.0, 0.0], [6.0, -0.5]]);
+    assert_eq!(ends(&rig, b), [[6.0, -0.5], [5.0, 4.0]]);
+    assert_eq!(ends(&rig, c), [[5.0, 4.0], [0.0, 4.0]]);
+}
