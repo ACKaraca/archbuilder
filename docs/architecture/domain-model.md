@@ -1408,6 +1408,10 @@ creating commands) reads a bare number as meters on every surface: a JSON number
 command line delivers (`value=0.3`, `value="0.35"`). A text with a unit (`"400 mm"`) says its own.
 Text that is no length is refused as before.
 
+Over objects whose numbers differ, a relative entry in the property grid sends `change` in place of
+`value` to `archbuilder.property.set`: the amount is added to what each object holds, in one step
+(annotations take it one call per note).
+
 `archbuilder.modify.move`, `copy`, `rotate` and `mirror` (rotate's `angle`: a JSON number is radians, a text with a unit such as `"90 deg"` says its own, a bare text number is degrees; typed `m`, `co`, `ro`, `mi`, or the
 Turkish `taşı`, `kopyala`, `döndür`, `aynala`) work on the selection, or ask for objects first and
 take the selection on Enter. Each run is one transaction. Walls move by their baselines and their
