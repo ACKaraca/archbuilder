@@ -326,6 +326,27 @@ fn what_stands_of_structure_and_services_gets_its_plans_once() {
 }
 
 #[test]
+fn a_plan_is_named_after_the_storeys_it_shows() {
+    let env = Env::generate(BuildingType::Apartment, |b| {
+        b.storeys = Some(5);
+        b.units = Some(10);
+    });
+    let now = env.document.snapshot();
+    let storeys = spatial::storeys(&now, spatial::buildings(&now)[0].id);
+    for (k, x) in [(1, 1.0), (2, 2.0), (3, 1.0), (4, 1.0)] {
+        env.command(
+            "archbuilder.column.create",
+            json!({"storey": storeys[k].storey.id.to_string(), "at": [x, 1.0]}),
+        );
+    }
+    env.finish(None);
+    for name in ["Floor 1, Floor 3 – Floor 4", "Floor 2"] {
+        let name = format!("Structural plan - {name}");
+        assert!(env.has_view(&name), "{name}");
+    }
+}
+
+#[test]
 fn a_house_keeps_the_given_site_size() {
     for site in [None, Some([22.0, 34.0])] {
         let env = Env::generate(BuildingType::House, |_| {});

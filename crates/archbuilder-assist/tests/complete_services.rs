@@ -143,6 +143,20 @@ fn a_house_gets_water_radiators_and_circuits() {
 }
 
 #[test]
+fn every_storey_of_a_turkish_house_has_power() {
+    // The names of the rooms tell their use: a "Hol" takes the panel of its storey.
+    let report = services(&built(&Brief {
+        storeys: Some(2),
+        gross_area: Some(200.0),
+        bedrooms: Some(4),
+        language: Some("tr".to_owned()),
+        ..Brief::default()
+    }));
+    assert_eq!(count(&report, "unconnected"), 0);
+    assert_eq!(count(&report, "panels"), 2);
+}
+
+#[test]
 fn an_apartment_block_gets_a_panel_in_each_dwelling() {
     let report = services(&built(&Brief {
         building_type: BuildingType::Apartment,
