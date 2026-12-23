@@ -358,18 +358,11 @@ impl Frame {
             d.door(passage, first, 900, At::Middle);
             first
         };
-        self.wet(d, passage, right_room, garden, narrow)
+        self.wet(d, passage, garden, narrow)
     }
 
     /// The rooms beside the passage of an upper storey.
-    fn wet(
-        &self,
-        d: &mut Dwelling<'_>,
-        passage: usize,
-        front: usize,
-        garden: usize,
-        narrow: bool,
-    ) -> Option<()> {
+    fn wet(&self, d: &mut Dwelling<'_>, passage: usize, garden: usize, narrow: bool) -> Option<()> {
         let [_, _, y2, y3, _] = self.y;
         let w = self.width;
         let beside = w - self.way;
@@ -405,14 +398,15 @@ impl Frame {
         d.door(passage, cell, 800, At::Middle);
         let cell = d.cell([self.way, far], [split, y3], Use::Storage, laundry, None);
         d.door(passage, cell, 800, At::Middle);
-        let split = y3 - 2100;
-        let cell = d.cell([far, w], [split, y3], Use::Bath, suite, None);
-        d.door(garden, cell, 800, At::Middle);
+        // The main bedroom has its bathroom behind the dressing room. The other bedrooms do not
+        // touch this place.
+        let least = round_up(BATH_AREA / (w - far - WALLS), 50) + PARTITION;
+        let split = y2 + least.max(1800);
         let name = d.t("Dressing room", "Giyinme odası");
-        let cell = d.cell([far, w], [y2, split], Use::Storage, name, None);
-        // The room at the street reaches this far beside the end of the hall.
-        let corner = d.s.room_cells(d.s.room_of(front)).last().copied();
-        d.door(corner?, cell, 800, At::Middle);
+        let dressing = d.cell([far, w], [split, y3], Use::Storage, name, None);
+        d.door(garden, dressing, 800, At::High);
+        let cell = d.cell([far, w], [y2, split], Use::Bath, suite, None);
+        d.door(dressing, cell, 800, At::High);
         Some(())
     }
 }

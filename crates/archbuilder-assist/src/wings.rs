@@ -292,7 +292,8 @@ pub fn court_width(rules: &Rules, height: Mm) -> Mm {
 }
 
 /// Lays a building out in the form of the brief, or in the first form that suits it. `lay` makes
-/// a plan of a form that keeps to a width and depth.
+/// a plan of a form that keeps to a width and depth, and is told whether the plan is then turned,
+/// which brings its west side to the street.
 ///
 /// # Errors
 /// The refusal of the straight building when no form can be made.
@@ -300,7 +301,7 @@ pub fn choose(
     brief: &FullBrief,
     rules: &Rules,
     rng: &Rng,
-    lay: impl Fn(Shape, Option<[Mm; 2]>, &mut Rng) -> Result<BuildingPlan>,
+    lay: impl Fn(Shape, Option<[Mm; 2]>, bool, &mut Rng) -> Result<BuildingPlan>,
 ) -> Result<BuildingPlan> {
     let storeys = usize::try_from(brief.storeys).unwrap_or(1);
     let room = room_on_site(brief, rules, storeys);
@@ -321,16 +322,15 @@ pub fn choose(
     let mut best: Option<(Mm, BuildingPlan)> = None;
     let mut refused = Error::new(codes::NO_LAYOUT);
     for &shape in forms {
-        let made =
-            limits
-                .iter()
-                .find_map(|&(limit, turn)| match lay(shape, limit, &mut rng.clone()) {
-                    Ok(plan) => Some(if turn { plan.turned() } else { plan }),
-                    Err(error) => {
-                        refused = error;
-                        None
-                    }
-                });
+        let made = limits.iter().find_map(|&(limit, turn)| {
+            match lay(shape, limit, turn, &mut rng.clone()) {
+                Ok(plan) => Some(if turn { plan.turned() } else { plan }),
+                Err(error) => {
+                    refused = error;
+                    None
+                }
+            }
+        });
         let Some(plan) = made else { continue };
         let faults = faults(brief, rules, &plan);
         // A form that was asked for is made also where it is too large.

@@ -49,7 +49,7 @@ const GRID: Mm = 250;
 /// # Errors
 /// `ab.assist.no_layout` when the bedrooms do not fit in the storeys.
 pub fn house(brief: &FullBrief, rules: &Rules, rng: &mut Rng) -> Result<BuildingPlan> {
-    wings::choose(brief, rules, rng, |shape, limit, rng| {
+    wings::choose(brief, rules, rng, |shape, limit, _, rng| {
         let l = match shape {
             Shape::Bar => false,
             Shape::L => true,

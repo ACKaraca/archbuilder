@@ -152,6 +152,28 @@ pub fn project(snapshot: &Snapshot) -> Option<Arc<Object>> {
     objects(snapshot, PROJECT).into_iter().next()
 }
 
+/// The language the project is drawn in, `en` or `tr`, as its storeys are named; `None` when their
+/// names tell neither.
+#[must_use]
+pub fn language(snapshot: &Snapshot) -> Option<&'static str> {
+    let (mut english, mut turkish) = (0, 0);
+    for storey in objects(snapshot, STOREY) {
+        let name = types::text(&storey.values, 0).unwrap_or_default();
+        for word in name.to_lowercase().split(|c: char| !c.is_alphabetic()) {
+            match word {
+                "floor" | "ground" | "storey" | "level" | "basement" | "roof" => english += 1,
+                "kat" | "katı" | "zemin" | "bodrum" | "çatı" => turkish += 1,
+                _ => {}
+            }
+        }
+    }
+    match english.cmp(&turkish) {
+        std::cmp::Ordering::Greater => Some("en"),
+        std::cmp::Ordering::Less => Some("tr"),
+        std::cmp::Ordering::Equal => None,
+    }
+}
+
 /// The first site of the project.
 #[must_use]
 pub fn site(snapshot: &Snapshot) -> Option<Arc<Object>> {

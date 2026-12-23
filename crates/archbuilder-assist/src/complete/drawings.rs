@@ -23,7 +23,7 @@ use archbuilder_model::stair::Placed;
 use archbuilder_model::view::PlanView;
 use archbuilder_model::wall::Wall;
 use archbuilder_model::{
-    room, room_labels, schedule, spatial, structural, topo, types, view, view_settings,
+    graphics, room, room_labels, schedule, spatial, structural, topo, types, view, view_settings,
 };
 use serde_json::{Value, json};
 
@@ -105,7 +105,8 @@ fn house(snapshot: &Snapshot, index: usize, object: &arc_doc::Object) -> Option<
 }
 
 /// What decides how large the drawings are and what the schedules list: of each building the box
-/// of its walls, its storeys with their heights, its roofs, rooms, doors and windows.
+/// of its walls, its storeys with their heights, its roofs, rooms, doors and windows; and what the
+/// site plan names beside it.
 pub(crate) fn shape(snapshot: &Snapshot) -> Vec<String> {
     let mut out = Vec::new();
     for building in spatial::buildings(snapshot) {
@@ -135,6 +136,8 @@ pub(crate) fn shape(snapshot: &Snapshot) -> Vec<String> {
             ));
         }
     }
+    let named = beside(snapshot).into_iter();
+    out.extend(named.map(|b| format!("{} {:.2?}", b.name, b.rect.middle())));
     out
 }
 
@@ -1382,11 +1385,14 @@ fn site_names(out: &mut Vec<Step>, scene: &Scene<'_>, houses: &[House], (plot, s
     let street = site::street(&doors).world([0.0, -1.0]);
     let middle = plot.middle();
     // Below the plot nothing else is written; on the other sides past the dimensions.
-    let away = if street[1] < -0.5 { 5.0 } else { 24.0 } * paper;
+    let below = street[1] < -0.5;
+    let away = if below { 5.0 } else { 24.0 } * paper;
+    // On a narrow plot beside the title, which begins at its left edge.
+    let past = plot.x0 + if below { 40.0 * paper } else { 0.0 };
     note(
         t("STREET", "YOL"),
         [
-            middle[0] + street[0] * (plot.width() / 2.0 + away),
+            middle[0].max(past) + street[0] * (plot.width() / 2.0 + away),
             middle[1] + street[1] * (plot.depth() / 2.0 + away),
         ],
         true,
@@ -1437,6 +1443,108 @@ fn site_names(out: &mut Vec<Step>, scene: &Scene<'_>, houses: &[House], (plot, s
         [plot.x1 + 18.0 * paper, plot.y1],
         false,
     );
+}
+
+/// What the site plan names beside the houses.
+struct Beside {
+    name: String,
+    rect: Rect,
+    /// A floor that must not look like the paving, and its color.
+    colored: Option<(ObjectId, &'static str)>,
+}
+
+fn beside(snapshot: &Snapshot) -> Vec<Beside> {
+    let all = outside::all(snapshot).into_iter();
+    all.filter(|o| {
+        !matches!(
+            o.kind,
+            outside::Kind::GardenWall | outside::Kind::BoundaryWall
+        )
+    })
+    .filter_map(|o| {
+        let floors: Vec<_> = o
+            .parts
+            .iter()
+            .filter_map(|p| spatial::get(snapshot, *p))
+            .filter(|f| Floor::from_values(&f.values).is_some())
+            .collect();
+        let own = |f: &&std::sync::Arc<arc_doc::Object>| {
+            types::text(&f.values, 0) == Some(o.name.as_str())
+        };
+        let body = floors.iter().find(own)?;
+        let colored = match o.kind {
+            outside::Kind::Terrace => Some((body.id, "#ecd9c0")),
+            outside::Kind::Pool => floors
+                .iter()
+                .find(|f| !site::is_paving(snapshot, f))
+                .map(|water| (water.id, "#c3def0")),
+            _ => None,
+        };
+        Some(Beside {
+            rect: Rect::of(outside::floor_outline(snapshot, body.id)?)?,
+            name: o.name,
+            colored,
+        })
+    })
+    .collect()
+}
+
+/// Names what stands beside the houses on the site plan `view`, and gives a terrace and the water
+/// of a pool a color, so that neither reads as paving. The names of what is gone go too.
+fn name_beside(
+    out: &mut Vec<Step>,
+    snapshot: &Snapshot,
+    (view, scale): (&Value, f64),
+    there: Option<ObjectId>,
+) {
+    let height = annotation::paper::TEXT * scale / 1000.0;
+    let entries = there.map_or_else(Vec::new, |v| annotation::of_view(snapshot, v));
+    let object = there.and_then(|v| spatial::get(snapshot, v));
+    let overrides = object.map_or_else(Vec::new, |v| graphics::read_elements(&v.values));
+    let mut old: Vec<(ObjectId, String, [f64; 2])> = entries
+        .iter()
+        .filter(|e| e.annotation.kind == Kind::Text)
+        .filter_map(|e| Some((e.id, e.annotation.text.clone()?, e.annotation.position?)))
+        .filter(|(_, text, _)| outside::is_name(text))
+        .collect();
+    for one in beside(snapshot) {
+        if let Some((floor, color)) = one.colored
+            && !overrides.iter().any(|(e, _)| *e == floor)
+        {
+            out.push(
+                Step::new(
+                    "archbuilder.view.override_elements",
+                    json!({"view": view, "elements": [floor.to_string()], "color": color}),
+                )
+                .optional(),
+            );
+        }
+        let kept = |(_, text, at): &(ObjectId, String, [f64; 2])| {
+            *text == one.name && one.rect.grown(1.0).contains(*at)
+        };
+        if let Some(k) = old.iter().position(kept) {
+            old.remove(k);
+            continue;
+        }
+        let [x0, _, _, y1] = text_box(&one.name, one.rect.middle(), height, 0.0, true);
+        out.push(
+            Step::new(
+                "archbuilder.annotation.text",
+                json!({"view": view, "text": one.name, "at": [x0, y1]}),
+            )
+            .optional(),
+        );
+    }
+    if !old.is_empty() {
+        let gone: Vec<String> = old.iter().map(|o| o.0.to_string()).collect();
+        out.push(
+            Step::new(
+                "archbuilder.annotation.delete",
+                json!({ "annotations": gone }),
+            )
+            .optional(),
+        );
+    }
 }
 
 /// What stands on the roof of a building in the site plan: its name and its storeys.
@@ -1578,6 +1686,11 @@ fn refresh_site(
     (view, plot): (ObjectId, Rect),
 ) {
     yards_follow(out, scene.snapshot, houses, (view, plot));
+    let scale = spatial::get(scene.snapshot, view)
+        .and_then(|v| PlanView::from_values(&v.values))
+        .map_or(200.0, |v| v.scale);
+    let shown = json!(view.to_string());
+    name_beside(out, scene.snapshot, (&shown, scale), Some(view));
     let figures = site_figures(scene.snapshot, plot, scene.turkish);
     let mut wanted: Vec<(String, String)> = houses
         .iter()
@@ -1747,6 +1860,8 @@ fn site_plan(
     let left = [[plot.x0, plot.y0], [plot.x0, plot.y1]];
     out.push(free_dimension(&site, left, up, chain));
     site_names(out, scene, houses, (plot, scale));
+    let denominator = f64::from(u32::try_from(scale).unwrap_or(100));
+    name_beside(out, snapshot, (&site, denominator), None);
     let drawing = Drawing {
         view: site,
         width: mm(shown.width()),

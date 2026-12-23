@@ -1399,7 +1399,7 @@ pub struct SvgParams {
     #[serde(default)]
     #[schemars(length(max = 256))]
     pub sheet: Option<String>,
-    /// The language of the title block labels; the interface language by default.
+    /// The language of the title block labels; that of the project by default.
     #[serde(default)]
     #[schemars(length(max = 16))]
     pub language: Option<String>,
@@ -1412,6 +1412,17 @@ pub struct ExportedSvg {
     pub bytes: usize,
 }
 
+/// The language of a sheet: the one asked for, else that of the project, else of the interface.
+pub(crate) fn sheet_language(ctx: &Context<'_>, asked: Option<String>) -> String {
+    asked
+        .or_else(|| spatial::language(ctx.snapshot()).map(str::to_owned))
+        .or_else(|| {
+            ctx.setting("app.language")
+                .and_then(|v| v.as_str().map(str::to_owned))
+        })
+        .unwrap_or_default()
+}
+
 fn svg_command(ctx: &mut Context<'_>, p: SvgParams) -> Result<ExportedSvg> {
     ctx.checkpoint()?;
     let id = match &p.sheet {
@@ -1419,11 +1430,7 @@ fn svg_command(ctx: &mut Context<'_>, p: SvgParams) -> Result<ExportedSvg> {
         None => sheet::sheets(ctx.snapshot()).first().map(|s| s.id),
     }
     .ok_or_else(|| Error::new(codes::PUBLISH_SHEET_UNKNOWN))?;
-    let language = p.language.unwrap_or_else(|| {
-        ctx.setting("app.language")
-            .and_then(|v| v.as_str().map(str::to_owned))
-            .unwrap_or_default()
-    });
+    let language = sheet_language(ctx, p.language);
     let bytes = publish_svg(ctx.snapshot(), id, &language, *ctx.limits())?;
     archbuilder_commands::export_file::write(ctx, Path::new(&p.path), &bytes)?;
     Ok(ExportedSvg { bytes: bytes.len() })
@@ -1444,7 +1451,7 @@ pub struct PublishParams {
     #[serde(default)]
     #[schemars(length(max = 10000))]
     pub sheets: Option<Vec<String>>,
-    /// The language of the title block labels (`tr` or `en`); the interface language by default.
+    /// The language of the title block labels (`tr` or `en`); that of the project by default.
     #[serde(default)]
     #[schemars(length(max = 16))]
     pub language: Option<String>,
@@ -1531,11 +1538,7 @@ fn publish_command(ctx: &mut Context<'_>, p: PublishParams) -> Result<PublishedP
         .and_then(|n| n.to_str())
         .unwrap_or_default()
         .to_owned();
-    let language = p.language.unwrap_or_else(|| {
-        ctx.setting("app.language")
-            .and_then(|v| v.as_str().map(str::to_owned))
-            .unwrap_or_default()
-    });
+    let language = sheet_language(ctx, p.language);
     let sheets = p
         .sheets
         .map(|names| {

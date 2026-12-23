@@ -170,7 +170,7 @@ const SAID: &[Said] = said! {
     "the {} side would leave the plot: up to its boundary {} m are free there, and {} m with the usual distance of {} m from it" => M { message_id: "ab-assist-why-leaves-plot" },
     "{}; no wall there has space for it clear of the doors and the ways" => M { message_id: "ab-assist-why-no-wall-clear" },
     "{} would stand in front of the door {} in {}" => M { message_id: "ab-assist-why-front-of-door" },
-    "the building has no stair, so none leads to the new storey" => M { message_id: "ab-assist-also-no-stair" },
+    "the building has no stair and no good place for one was found, so none leads to the new storey" => M { message_id: "ab-assist-also-no-stair" },
     "{} of kind {} could not be copied" => M { message_id: "ab-assist-also-not-copied" },
     // Why something was not done, and what would work.
     "{} cannot get {} m². {}. What fits is {} m², with a room beside it smaller than usual: ask for that, or first move what is in the way" => M { message_id: "ab-assist-why-cannot-get-but-small" },

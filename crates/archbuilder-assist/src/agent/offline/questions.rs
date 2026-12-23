@@ -58,6 +58,9 @@ impl Work<'_, '_> {
             .find(|(t, _)| clause.thing(*t))
             .filter(|_| many || clause.ask != Some(Ask::HowLarge))
         {
+            if clause.has(Lex::None) && matches!(thing, Thing::Door | Thing::Window) {
+                return self.rooms_without(clause, thing, key);
+            }
             return self.count(clause, thing, key);
         }
         if clause.thing(Thing::Dwelling) && clause.rooms.is_empty() && clause.dwellings.is_empty() {
@@ -442,6 +445,42 @@ impl Work<'_, '_> {
             .collect();
         if !lines.is_empty() {
             self.lines.push(lines.join("\n"));
+        }
+        Ok(())
+    }
+
+    /// Which rooms have no window or no door.
+    fn rooms_without(&mut self, clause: &Clause, thing: Thing, key: &str) -> Step<()> {
+        let mut rooms = self.asked_rooms(clause)?;
+        let named = self.storeys(clause)?;
+        rooms.retain(|p| named.is_empty() || named.iter().any(|l| l.id == p.storey));
+        let snapshot = self.snapshot();
+        let lit: BTreeSet<(ObjectId, bool)> = self
+            .levels()
+            .iter()
+            .flat_map(|l| ask::openings(&snapshot, l.id))
+            .filter(|o| key.ends_with(o.kind) || thing == Thing::Window && o.facade.is_some())
+            .flat_map(|o| o.rooms.into_iter().map(move |r| (r, o.kind == "window")))
+            .collect();
+        // The glazed door to a balcony or a terrace is a window too; the front door is not.
+        let stays = |p: &Place| uses::of_name(&p.name).is_some_and(Use::is_habitable);
+        rooms.retain(|p| {
+            let has = |window| lit.contains(&(p.id, window));
+            !(has(true) || has(false) && (thing == Thing::Door || stays(p)))
+        });
+        let message = if thing == Thing::Window {
+            Message {
+                message_id: "ab-assist-say-rooms-without-window",
+            }
+        } else {
+            Message {
+                message_id: "ab-assist-say-rooms-without-door",
+            }
+        };
+        let line = self.say(&message, &[("count", &rooms.len().to_string())]);
+        self.lines.push(line);
+        if !rooms.is_empty() {
+            self.list_rooms(&rooms, false);
         }
         Ok(())
     }

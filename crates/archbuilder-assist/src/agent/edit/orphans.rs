@@ -174,6 +174,62 @@ impl Toolbox<'_> {
         Ok(())
     }
 
+    /// A dimension that shows every opening and crossing wall of its wall goes on doing so when
+    /// they change. Of two that say the same the one nearer to the wall is that chain.
+    pub(super) fn whole_chains(&mut self, before: &Snapshot) -> Result<(), String> {
+        let now = self.workspace.snapshot();
+        let key = |a: &Anchor| (a.role, a.object, a.other);
+        let chain = |s: &Snapshot, wall| -> Option<Vec<_>> {
+            Some(
+                annotation::wall_chain(s, wall, true, true)?
+                    .iter()
+                    .map(key)
+                    .collect(),
+            )
+        };
+        let mut found: BTreeMap<(ObjectId, ObjectId), (f64, ObjectId)> = BTreeMap::new();
+        let views = spatial::objects(before, types::PLAN_VIEW);
+        for entry in views.iter().flat_map(|v| annotation::of_view(before, v.id)) {
+            let a = &entry.annotation;
+            let start = a.anchors.iter().find(|a| a.role == Role::Start);
+            let (Some(wall), offset) = (start.and_then(|a| a.object), a.offset) else {
+                continue;
+            };
+            if a.kind != Kind::Dimension
+                || a.style != Style::Aligned
+                || a.text.is_some()
+                || spatial::get(&now, entry.id).is_none()
+            {
+                continue;
+            }
+            let was = chain(before, wall);
+            if was != Some(a.anchors.iter().map(key).collect()) {
+                continue;
+            }
+            // Without a wall there is nothing left to measure: that is an orphan.
+            if chain(&now, wall).is_none_or(|is| Some(is) == was) {
+                continue;
+            }
+            let near = found
+                .entry((entry.view, wall))
+                .or_insert((offset, entry.id));
+            if offset.abs() < near.0.abs() {
+                *near = (offset, entry.id);
+            }
+        }
+        for ((view, wall), (offset, old)) in found {
+            self.act(
+                "archbuilder.annotation.delete",
+                json!({ "annotations": ids(&[old]) }),
+            )?;
+            self.act(
+                "archbuilder.annotation.wall_dimension",
+                json!({ "view": view.to_string(), "wall": wall.to_string(), "offset": offset }),
+            )?;
+        }
+        Ok(())
+    }
+
     /// Dimensions between free points on the corners of a slab beside the house follow the slab,
     /// and go with it.
     pub(super) fn loose_dimensions(&mut self, before: &Snapshot) -> Result<(), String> {

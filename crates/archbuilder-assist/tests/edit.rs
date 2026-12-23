@@ -4,7 +4,7 @@
 
 #![allow(clippy::unwrap_used, clippy::panic, reason = "test code")]
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, OnceLock};
 
 use arc_base::{Cancel, ObjectId};
@@ -725,12 +725,16 @@ fn openings_change_where_they_fit() {
     let before = widths(&m);
     let answer = m.edit(
         "edit_openings",
-        json!({ "action": "change", "side": "south", "width": 2.8 }),
+        json!({ "action": "change", "side": "south", "width": 1.8 }),
     );
     let changed = answer["openings"].as_array().unwrap().len();
-    let wide = |list: &[f64]| list.iter().filter(|w| (**w - 2.8).abs() < 1e-6).count();
+    let wide = |list: &[f64]| list.iter().filter(|w| (**w - 1.8).abs() < 1e-6).count();
     assert_eq!(wide(&widths(&m)), wide(&before) + changed);
-    // The window of the small bathroom cannot be that wide, and the answer says so.
+    // Not every room has a wall for a wider one, and the answer says so.
+    let answer = m.edit(
+        "edit_openings",
+        json!({ "action": "change", "side": "south", "width": 2.6 }),
+    );
     assert!(
         answer["left_out"][0].as_str().unwrap().contains("room for"),
         "{answer:#}"
@@ -2098,6 +2102,43 @@ fn a_terrace_and_a_pool_have_their_sizes_in_the_site_plan() {
 }
 
 #[test]
+fn the_site_plan_names_what_stands_beside_the_house() {
+    use archbuilder_model::annotation;
+    let m = Model::house();
+    let shown = || -> (Vec<String>, usize) {
+        let now = m.document.snapshot();
+        let view = spatial::objects(&now, types::PLAN_VIEW)
+            .into_iter()
+            .find(|v| types::text(&v.values, 0) == Some("Site plan"))
+            .unwrap();
+        let mut names: Vec<String> = annotation::of_view(&now, view.id)
+            .into_iter()
+            .filter_map(|e| e.annotation.text)
+            .filter(|t| ["Pool", "Terrace", "Terrace 2"].contains(&t.as_str()))
+            .collect();
+        names.sort_unstable();
+        let colored = archbuilder_model::graphics::read_elements(&view.values);
+        let stands = |id| spatial::get(&now, id).is_some();
+        (names, colored.iter().filter(|(e, _)| stands(*e)).count())
+    };
+    m.edit("add_outbuilding", json!({ "kind": "pool" }));
+    let terrace = json!({ "kind": "terrace", "side": "north", "width": 4, "length": 2 });
+    m.edit("add_outbuilding", terrace);
+    assert_eq!(shown(), (vec!["Pool".to_owned(), "Terrace".to_owned()], 2));
+    // A larger one keeps its name once, and one that goes takes it away.
+    m.edit(
+        "change_outbuilding",
+        json!({ "outbuilding": "Terrace", "width": 4.6 }),
+    );
+    assert_eq!(shown(), (vec!["Pool".to_owned(), "Terrace".to_owned()], 2));
+    m.edit(
+        "change_outbuilding",
+        json!({ "outbuilding": "Pool", "remove": true }),
+    );
+    assert_eq!(shown(), (vec!["Terrace".to_owned()], 1));
+}
+
+#[test]
 fn a_garage_that_does_not_fit_is_refused_with_places_that_work() {
     let m = Model::house();
     let why = m.refused(
@@ -2471,4 +2512,74 @@ fn a_wardrobe_that_closes_a_hall_is_refused() {
     let calls = [("run_command", closing), ("run_command", there)];
     let (answers, _) = m.ask_about("at 4.2, 2.4", &calls);
     assert!(answers[1].is_ok(), "{answers:#?}");
+}
+
+#[test]
+fn the_way_to_a_side_door_goes_along_when_the_building_gets_longer() {
+    let plan = Model::generated("A three storey office with 1200 m2");
+    for (side, distance) in [("east", 1.0), ("west", 1.0), ("east", 3.0)] {
+        let m = Model::of(plan.clone());
+        let before_door = spatial::objects(&m.document.snapshot(), types::FLOOR)
+            .iter()
+            .filter(|f| !paved(&m.document.snapshot(), f))
+            .filter_map(|f| {
+                let floor = archbuilder_model::floor::Floor::from_values(&f.values)?;
+                Some(floor.boundary_in(&m.document.snapshot())?.loops.concat())
+            })
+            .map(|l| {
+                let of =
+                    |k: usize, f: fn(f64, f64) -> f64, s: f64| l.iter().map(|p| p[k]).fold(s, f);
+                let x = if side == "east" {
+                    of(0, f64::max, f64::MIN) + distance + 0.5
+                } else {
+                    of(0, f64::min, f64::MAX) - distance - 0.5
+                };
+                let y = (of(1, f64::min, f64::MAX) + of(1, f64::max, f64::MIN)) / 2.0;
+                [x, y]
+            })
+            .next()
+            .unwrap();
+        m.edit(
+            "extend_building",
+            json!({ "side": side, "distance": distance }),
+        );
+        if distance < 2.0 {
+            let now = m.document.snapshot();
+            let there = spatial::objects(&now, types::FLOOR).iter().any(|f| {
+                let floor = archbuilder_model::floor::Floor::from_values(&f.values).unwrap();
+                paved(&now, f) && floor.boundary_in(&now).unwrap().contains(before_door)
+            });
+            assert!(there, "no way to the door in the {side}");
+        }
+    }
+}
+
+#[test]
+fn chains_of_a_facade_take_new_openings_in() {
+    use archbuilder_model::annotation::Kind;
+    let m = Model::house();
+    let measured = |m: &Model| -> (BTreeSet<ObjectId>, usize) {
+        let now = m.document.snapshot();
+        let views = spatial::objects(&now, types::PLAN_VIEW);
+        let all: Vec<_> = views
+            .iter()
+            .flat_map(|v| annotation::of_view(&now, v.id))
+            .filter(|e| e.annotation.kind == Kind::Dimension)
+            .collect();
+        let objects = all.iter().flat_map(|e| &e.annotation.anchors);
+        (objects.filter_map(|a| a.object).collect(), all.len())
+    };
+    let windows = |m: &Model| -> BTreeSet<ObjectId> {
+        let all = spatial::objects(&m.document.snapshot(), types::WINDOW);
+        all.iter().map(|o| o.id).collect()
+    };
+    let (old, (_, count)) = (windows(&m), measured(&m));
+    m.edit(
+        "edit_openings",
+        json!({ "action": "add", "rooms": ["Living room"], "count": 1 }),
+    );
+    let (objects, now) = measured(&m);
+    let new: Vec<ObjectId> = windows(&m).difference(&old).copied().collect();
+    assert!(!new.is_empty() && new.iter().all(|w| objects.contains(w)));
+    assert_eq!(now, count);
 }
