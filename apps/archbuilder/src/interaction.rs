@@ -3109,6 +3109,10 @@ impl WallInteraction {
         let document = cx.document()?;
         let top = || document.undo_step_list(1).first().map(|s| s.last);
         let selection = cx.selection().to_vec();
+        let movers = crate::direct::movers(&document.snapshot(), &selection);
+        if movers.is_empty() {
+            return Ok(());
+        }
         let before = self
             .nudged
             .take()
@@ -3121,10 +3125,8 @@ impl WallInteraction {
                 return Ok(());
             }
         }
-        let mut params = serde_json::json!({"displacement": delta});
-        if let [one] = selection.as_slice() {
-            params["objects"] = serde_json::json!([one.to_string()]);
-        }
+        let ids: Vec<String> = movers.iter().map(ToString::to_string).collect();
+        let params = serde_json::json!({"displacement": delta, "objects": ids});
         let mut invocation = Invocation::new(MODIFY_MOVE, params);
         invocation.seed = self.next_seed();
         match cx.invoke(invocation) {
