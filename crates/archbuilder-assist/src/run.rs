@@ -11,7 +11,7 @@ use serde::Serialize;
 use serde_json::Value;
 
 use crate::catalog::Catalog;
-use crate::complete::{Done, Finish, Part, Scene, complete, drawings, tidy};
+use crate::complete::{Done, Finish, Part, Scene, complete, drawings, site, tidy};
 use crate::error::codes;
 use crate::steps::Step;
 
@@ -210,15 +210,28 @@ impl<'a> Runner<'a> {
             .collect();
         for part in finish.parts {
             let snapshot = self.document.snapshot();
+            let scene = Scene {
+                snapshot: &snapshot,
+                buildings: finish.buildings.unwrap_or(&made),
+                rules: finish.rules,
+                turkish: finish.turkish,
+                site: finish.site,
+                street: finish.street,
+            };
+            // The drawings of a new building have a site plan, also when nothing is built there.
+            if *part == Part::Drawings
+                && finish.buildings.is_none()
+                && !finish.parts.contains(&Part::Site)
+            {
+                let steps = site::plot_line(&scene)?;
+                index = self.more(index, &steps, group)?;
+            }
+            let snapshot = self.document.snapshot();
             let part_of = complete(
                 *part,
                 &Scene {
                     snapshot: &snapshot,
-                    buildings: finish.buildings.unwrap_or(&made),
-                    rules: finish.rules,
-                    turkish: finish.turkish,
-                    site: finish.site,
-                    street: finish.street,
+                    ..scene
                 },
             )?;
             self.total += part_of.steps.len();

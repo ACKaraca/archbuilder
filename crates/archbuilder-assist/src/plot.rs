@@ -204,11 +204,32 @@ pub fn fitting(asked: &Brief, rules: &Rules, count: usize) -> Vec<Plan> {
     found
 }
 
-/// The plot around a building: the street at the front distance, the borders at blind sides.
+/// The plot around a building: the street at the front distance, the borders at blind sides. A
+/// building between neighbours has one also when the brief gives no size, with the usual distances
+/// at its free sides.
 fn lines(brief: &FullBrief, rules: &Rules, building: &BuildingPlan) -> Option<Rect> {
     let f = building.footprint;
-    let site = brief.site?;
     let front = rules.mm("setback.front");
+    let [width, depth] = if let Some(site) = brief.site {
+        [mm(site.width), mm(site.depth)]
+    } else {
+        if building.blind.is_empty() {
+            return None;
+        }
+        let [across, along] = if brief.street.vertical() {
+            [f.depth(), f.width()]
+        } else {
+            [f.width(), f.depth()]
+        };
+        let free = Mm::try_from(2usize.saturating_sub(building.blind.len())).unwrap_or(0);
+        let across = across + free * rules.mm("setback.side").max(3000);
+        let along = along + front + rules.mm("setback.rear").max(3000);
+        if brief.street.vertical() {
+            [along, across]
+        } else {
+            [across, along]
+        }
+    };
     // Along x and along y: where the plot begins when the building is `low..high` on that axis.
     let from = |[low, high]: [Mm; 2], size: Mm, [before, after]: [Side; 2]| {
         let blind = |side| building.blind.contains(&side);
@@ -220,7 +241,6 @@ fn lines(brief: &FullBrief, rules: &Rules, building: &BuildingPlan) -> Option<Re
             _ => low - (size - (high - low)) / 2,
         }
     };
-    let (width, depth) = (mm(site.width), mm(site.depth));
     let x0 = from([f.x0, f.x1], width, [Side::West, Side::East]);
     let y0 = from([f.y0, f.y1], depth, [Side::South, Side::North]);
     Some(Rect::new(x0, y0, x0 + width, y0 + depth))
