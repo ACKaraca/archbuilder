@@ -18,7 +18,7 @@ use arc_command::{Invocation, Invoker, Permission, Session, Surface};
 use arc_doc::graph::Evaluators;
 use arc_doc::{Document, DocumentConfig, Snapshot};
 use arc_ui::DynamicEvent;
-use archbuilder::direct::{Direct, Done, Frame, Grab, Input, parse_length};
+use archbuilder::direct::{Dim, Direct, Done, Frame, Grab, Input, Measure, parse_length};
 use archbuilder::snap::Kind;
 use archbuilder_model::insert::{Insert, hosted};
 use archbuilder_model::spatial;
@@ -723,41 +723,252 @@ fn the_top_handle_sets_the_height_in_a_view_from_the_side() {
     assert!((rig.wall_now(wall).height - 3.0).abs() < 1e-9);
 }
 
-#[test]
-fn a_typed_temporary_dimension_moves_the_wall_to_that_distance() {
-    let rig = Rig::new();
-    let w1 = rig.wall([0.0, 0.0], [6.0, 0.0]);
-    let w2 = rig.wall([0.0, 4.0], [6.0, 4.0]);
-    let _ = w1;
-    let dims = archbuilder::direct::dims(&rig.document.snapshot(), &[w2]);
-    assert_eq!(dims.len(), 1);
-    assert!((dims[0].value() - 4.0).abs() < 1e-9);
-    let mut direct = Direct::new();
-    let pointer = Pointer::plan(&[w2]);
-    let snapshot = rig.document.snapshot();
-    // The value's plate lies up and to the right of the quarter of the dimension line, (3, 1).
-    let click = |at: [f64; 2]| Input {
-        pixel: [at[0] * PPU, -at[1] * PPU],
-        ..pointer.at(&rig, &snapshot, at, 0.0)
-    };
-    assert!(direct.press(&click([3.1, 1.15])));
-    assert!(direct.release(&click([3.1, 1.15])).is_none());
-    assert!(direct.take_swallow());
-    assert!(direct.input().is_some());
-    assert!(
-        direct
-            .edited(&DynamicEvent::Edited {
+/// The element a command creates, named `key` in its result.
+fn create(rig: &Rig, command: &str, params: Value, key: &str) -> ObjectId {
+    let value = rig.run(command, params).unwrap().value;
+    value[key].as_str().unwrap().parse().unwrap()
+}
+
+/// A plan engine with one element selected, as the controller drives it.
+struct Dimensions<'a> {
+    rig: &'a Rig,
+    selection: [ObjectId; 1],
+    snapshot: Snapshot,
+    direct: Direct,
+}
+
+impl<'a> Dimensions<'a> {
+    fn of(rig: &'a Rig, selected: ObjectId) -> Self {
+        Self {
+            rig,
+            selection: [selected],
+            snapshot: rig.document.snapshot(),
+            direct: Direct::new(),
+        }
+    }
+
+    fn all(&self) -> Vec<Dim> {
+        let units = LengthUnit::Meter.into();
+        self.direct
+            .measured(&self.snapshot, &self.selection, &plan(), units, '.')
+    }
+
+    fn one(&self, wanted: fn(Measure) -> bool) -> Dim {
+        self.all().into_iter().find(|d| wanted(d.measure)).unwrap()
+    }
+
+    /// Presses and releases at the plan point `at`.
+    fn click(&mut self, at: [f64; 2]) -> Option<Done> {
+        let pointer = Pointer::plan(&self.selection);
+        let input = || pointer.at(self.rig, &self.snapshot, at, 0.0);
+        assert!(self.direct.press(&input()), "{at:?}");
+        let done = self.direct.release(&input());
+        assert!(self.direct.take_swallow());
+        done
+    }
+
+    /// Clicks the value of `dim`, types `text` and presses Enter.
+    fn enter(&mut self, dim: &Dim, text: Option<&str>) -> Option<Done> {
+        let at = dim.anchor(&plan());
+        assert!(self.click([at[0] + 0.1, at[1] + 0.15]).is_none());
+        assert!(self.direct.input().is_some());
+        if let Some(text) = text {
+            let typed = DynamicEvent::Edited {
                 index: 0,
-                text: "3".into()
-            })
+                text: text.into(),
+            };
+            assert!(self.direct.edited(&typed).is_none());
+        }
+        let done = self.direct.edited(&DynamicEvent::Enter { index: 0 });
+        assert!(self.direct.input().is_none());
+        done
+    }
+}
+
+fn gap(m: Measure) -> bool {
+    m == Measure::Gap
+}
+
+fn run_of(m: Measure) -> bool {
+    matches!(m, Measure::Length { .. })
+}
+
+fn near(a: [f64; 2], b: [f64; 2]) -> bool {
+    (a[0] - b[0]).hypot(a[1] - b[1]) < 1.0e-9
+}
+
+#[test]
+fn a09_a_typed_length_keeps_the_joined_end() {
+    let rig = Rig::new();
+    let a = rig.wall([0.0, 0.0], [5.0, 0.0]);
+    let b = rig.wall([5.0, 0.0], [5.0, 4.0]);
+    let mut ui = Dimensions::of(&rig, a);
+    let length = ui.one(run_of);
+    assert_eq!(length.measure, Measure::Length { fixed: 1 });
+    let done = ui.enter(&length, Some("4.2")).unwrap();
+    rig.execute(&done, &[a]);
+    assert!(
+        near(rig.wall_now(a).start, [0.8, 0.0]),
+        "{:?}",
+        rig.wall_now(a)
+    );
+    assert!(near(rig.wall_now(b).start, [5.0, 0.0]));
+}
+
+#[test]
+fn a10_a_typed_length_keeps_the_end_far_from_the_click_and_the_arrow_swaps_it() {
+    let rig = Rig::new();
+    let room = rig.room();
+    let a = room[0];
+    let mut ui = Dimensions::of(&rig, a);
+    // The click that selected the wall was near its end.
+    let pointer = Pointer::plan(&[]);
+    assert!(
+        !ui.direct
+            .press(&pointer.at(&rig, &ui.snapshot, [5.5, 0.0], 0.0))
+    );
+    let length = ui.one(run_of);
+    assert_eq!(length.measure, Measure::Length { fixed: 0 });
+    let (_, arrow) = length.drawn(&plan());
+    assert!(ui.click(arrow).is_none());
+    assert_eq!(ui.one(run_of).measure, Measure::Length { fixed: 1 });
+    let done = ui.enter(&ui.one(run_of), Some("6.3")).unwrap();
+    rig.execute(&done, &[a]);
+    assert!(
+        near(rig.wall_now(a).start, [-0.3, 0.0]),
+        "{:?}",
+        rig.wall_now(a)
+    );
+    assert!(near(rig.wall_now(room[1]).start, [6.0, 0.0]), "B stays");
+}
+
+#[test]
+fn a11_the_clear_distance_is_face_to_face_and_typing_it_moves_the_wall() {
+    let rig = Rig::new();
+    let room = rig.room();
+    let a = room[0];
+    let mut ui = Dimensions::of(&rig, a);
+    let clear = ui.one(gap);
+    let t = 4.0 - clear.value();
+    assert!(t > 0.05, "less than between the center lines");
+    assert!(ui.enter(&clear, None).is_none(), "untouched: nothing");
+    let done = ui.enter(&clear, Some("4")).unwrap();
+    rig.execute(&done, &[a]);
+    assert!((rig.wall_now(a).start[1] - (clear.value() - 4.0)).abs() < 1.0e-9);
+}
+
+#[test]
+fn an_end_dot_steps_to_the_center_lines_and_is_dragged_to_another_reference() {
+    let rig = Rig::new();
+    let room = rig.room();
+    let mut ui = Dimensions::of(&rig, room[0]);
+    let face = ui.one(gap).value();
+    // A click on each dot: from the near faces to the center lines.
+    for end in [0, 1] {
+        let dim = ui.one(gap);
+        let (a, b) = dim.drawn(&plan());
+        assert!(ui.click([a, b][end]).is_none());
+    }
+    assert!((ui.one(gap).value() - 4.0).abs() < 1.0e-9);
+    // The reference end dragged onto the wall's own far corner of the room.
+    let dim = ui.one(gap);
+    let (from, _) = dim.drawn(&plan());
+    let pointer = Pointer::plan(&ui.selection);
+    let to = [6.0, 2.0];
+    assert!(ui.direct.press(&pointer.at(&rig, &ui.snapshot, from, 0.0)));
+    assert!(ui.direct.moved(&pointer.at(&rig, &ui.snapshot, to, 0.0)));
+    assert!(
+        ui.direct
+            .release(&pointer.at(&rig, &ui.snapshot, to, 0.0))
             .is_none()
     );
-    let done = direct.edited(&DynamicEvent::Enter { index: 0 }).unwrap();
-    rig.execute(&done, &[w2]);
-    assert_eq!(rig.wall_now(w2).start, [0.0, 3.0]);
-    assert!(direct.input().is_none());
-    rig.undo();
-    assert_eq!(rig.wall_now(w2).start, [0.0, 4.0]);
+    let dragged = ui.one(gap).value();
+    assert!(
+        (dragged - 4.0).abs() > 0.5 && (dragged - face).abs() > 0.5,
+        "{dragged}"
+    );
+    // Another selection forgets the choice.
+    let mut other = Dimensions::of(&rig, room[0]);
+    other.direct = ui.direct;
+    other.direct.cancel();
+    assert!(
+        !other
+            .direct
+            .press(&Pointer::plan(&[]).at(&rig, &other.snapshot, [9.0, 9.0], 0.0))
+    );
+    assert!((other.one(gap).value() - face).abs() < 1.0e-9);
+}
+
+#[test]
+fn the_keep_mark_makes_the_dimension_permanent_in_the_plan_view() {
+    let rig = Rig::new();
+    let room = rig.room();
+    let mut ui = Dimensions::of(&rig, room[0]);
+    let storey = spatial::objects(&ui.snapshot, "archbuilder.storey")[0].id;
+    ui.direct.set_references(Some(storey), &[]);
+    let clear = ui.one(gap);
+    let at = clear.anchor(&plan());
+    // Right of the value's plate, level with it.
+    let width = 7.0 * clear.text(LengthUnit::Meter.into(), '.').len() as f64;
+    let mark = [at[0] + (24.0 + width) / PPU, at[1] + 15.0 / PPU];
+    let done = ui.click(mark).unwrap();
+    rig.execute(&done, &[room[0]]);
+    let snapshot = rig.document.snapshot();
+    let kept = spatial::objects(&snapshot, archbuilder_model::types::ANNOTATION).len();
+    assert_eq!(kept, 1);
+}
+
+#[test]
+fn a_column_shows_the_faces_along_its_axes_and_typing_moves_it() {
+    let rig = Rig::new();
+    let room = rig.room();
+    let column = create(
+        &rig,
+        "archbuilder.column.create",
+        json!({"at": [2.0, 1.0]}),
+        "member",
+    );
+    let mut ui = Dimensions::of(&rig, column);
+    let found = ui.all();
+    assert_eq!(found.len(), 4, "a wall face in each direction");
+    let left = found
+        .into_iter()
+        .find(|d| d.fixed[0] < d.moving[0] - 0.1)
+        .unwrap();
+    let done = ui.enter(&left, Some("1")).unwrap();
+    rig.execute(&done, &[column]);
+    let after = Dimensions::of(&rig, column);
+    assert!(
+        after
+            .all()
+            .iter()
+            .any(|d| d.fixed[0] < d.moving[0] && (d.value() - 1.0).abs() < 1.0e-9)
+    );
+    let _ = room;
+}
+
+#[test]
+fn an_opening_measures_to_the_next_opening_and_shows_its_width() {
+    let rig = Rig::new();
+    let wall = rig.wall([0.0, 0.0], [6.0, 0.0]);
+    let door = |at: f64| {
+        create(
+            &rig,
+            "archbuilder.door.place",
+            json!({"wall": wall.to_string(), "distance": at}),
+            "insert",
+        )
+    };
+    let (first, second) = (door(1.0), door(4.0));
+    let ui = Dimensions::of(&rig, second);
+    let found = ui.all();
+    let values: Vec<f64> = found.iter().map(Dim::value).collect();
+    let width = found.iter().find(|d| d.measure == Measure::Width).unwrap();
+    assert!((width.value() - 0.9).abs() < 1.0e-9);
+    // From the first door's edge, and to the wall's end face.
+    assert!((values[0] - (3.0 - 0.9)).abs() < 1.0e-9, "{values:?}");
+    assert!((values[1] - (6.0 - 4.45)).abs() < 1.0e-9, "{values:?}");
+    let _ = first;
 }
 
 #[test]

@@ -212,7 +212,8 @@ ab-room-tags-hidden = { $count } mahal etiketi gösterilmiyor — yakınlaştır
 
 ab-dim-edit-prompt = Ölçüyü ayarla
 ab-dim-edit-label = Uzunluk
-ab-dim-edit-invalid = Bu bir uzunluk değil. Bir sayı yazın, isterseniz birimiyle.
+ab-dim-edit-angle-label = Açı
+ab-dim-edit-invalid = Kutu bu değeri okuyamadı. Bir sayı yazın, isterseniz birimiyle.
 ab-menu-enter = Enter
 ab-menu-cancel = İptal
 ab-menu-undo-point = Son noktayı geri al
