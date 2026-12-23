@@ -4,6 +4,7 @@ ab-cmd-export-over-project = “{ $file }” bir ArchBuilder projesi. Dışa akt
 ab-cmd-document-not-empty = Zaten projesi olan bir belgede yeni proje oluşturulamaz.
 ab-cmd-kind-mismatch = Bu komut, bu türdeki bir nesne üzerinde çalışmaz.
 ab-cmd-no-building = Belgede kat eklenecek bir bina yok.
+ab-cmd-delete-unfits = "{ $deleted }" silinemez: "{ $name }", ucu onsuz değişen "{ $wall }" duvarına artık sığmaz (boşluk o zaman duvar boyunca { $from } m ile { $to } m arasında olmalıdır). Önce "{ $name }" öğesini taşıyın ya da silin.
 ab-cmd-nothing-selected = Önce nesneleri seçin.
 ab-cmd-field-unknown = "{ $field }" alanı değiştirilemez.
 ab-cmd-value-invalid = Değer bu alana uygun değil.
