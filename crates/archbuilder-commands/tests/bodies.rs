@@ -886,3 +886,119 @@ fn a_partner_that_does_not_stand_in_the_model_takes_no_space() {
     close(common::volume(&env, wall), 3.0);
     assert_eq!(listed(&env)["joins"][0]["state"], "inactive");
 }
+
+// The findings of the third review of joins and cuts in groups follow.
+
+/// A group of the wall and its column, and three instances of it at y 10, 20 and 30; the
+/// elements of the instance at `y` are found by where they stand.
+fn three_instances(env: &Env, joined: bool) -> [ObjectId; 3] {
+    let (wall, column) = wall_and_column(env, 3.0, 3.0);
+    if joined {
+        run(env, "archbuilder.body.join", pair(wall, column));
+    }
+    let group = run(
+        env,
+        "archbuilder.group.create",
+        json!({"ids": [wall, column]}),
+    );
+    let storey = common::walls(env)[0].header.owner;
+    [10.0, 20.0, 30.0].map(|y| {
+        id(&run(
+            env,
+            "archbuilder.group.place",
+            json!({"group": group["group"], "storey": storey, "origin": [0.0, y]}),
+        )["instance"])
+    })
+}
+
+fn elements_at(env: &Env, y: f64) -> (ObjectId, Option<ObjectId>) {
+    let s = env.snapshot();
+    let wall = common::walls(env)
+        .iter()
+        .find(|w| {
+            archbuilder_model::wall::Wall::from_values(&w.values)
+                .is_some_and(|l| (l.start[1] - y).abs() < 0.5)
+        })
+        .unwrap()
+        .id;
+    let column = spatial::objects(&s, "archbuilder.column")
+        .iter()
+        .find(|c| {
+            structural::plain_body(&s, c).is_some_and(|b| (b.outlines[0][0][1] - y).abs() < 0.5)
+        })
+        .map(|c| c.id);
+    (wall, column)
+}
+
+#[test]
+fn an_edit_of_an_instance_that_leaves_a_member_out_keeps_the_joins_of_that_member() {
+    let env = Env::new();
+    let [first, _, _] = three_instances(&env, true);
+    let (_, column) = elements_at(&env, 10.0);
+    run(
+        &env,
+        "archbuilder.group.exclude",
+        json!({"instance": first, "elements": [column.unwrap()]}),
+    );
+    run(&env, "archbuilder.group.edit", json!({"instance": first}));
+    // The first instance has no column and a whole wall; the others keep their join.
+    let (wall, column) = elements_at(&env, 10.0);
+    assert!(column.is_none());
+    close(common::volume(&env, wall), 3.0);
+    for y in [20.0, 30.0] {
+        close(common::volume(&env, elements_at(&env, y).0), 2.76);
+    }
+    let list = listed(&env);
+    assert_eq!(list["joins"].as_array().unwrap().len(), 3, "{list}");
+}
+
+#[test]
+fn a_join_made_by_hand_in_another_instance_refuses_the_edit_of_the_group() {
+    let env = Env::new();
+    let [_, second, _] = three_instances(&env, false);
+    let (wall, column) = elements_at(&env, 10.0);
+    run(&env, "archbuilder.body.join", pair(wall, column.unwrap()));
+    let before = env.dump();
+    // The second instance is edited: the join of the first would vanish without a word.
+    let refused = env.run("archbuilder.group.edit", json!({"instance": second}));
+    assert_eq!(refused.unwrap_err().code(), "ab.cmd.group_edited");
+    assert_eq!(env.dump(), before);
+    close(common::volume(&env, wall), 2.76);
+}
+
+#[test]
+fn a_mirrored_instance_with_a_door_can_be_edited() {
+    let env = Env::new();
+    let wall = wall_of(&env, [0.0, 0.0], [5.0, 0.0], 0.2);
+    run(
+        &env,
+        "archbuilder.door.place",
+        json!({"wall": wall, "distance": 1.5}),
+    );
+    let group = run(&env, "archbuilder.group.create", json!({"ids": [wall]}));
+    let storey = common::walls(&env)[0].header.owner;
+    let mirrored = run(
+        &env,
+        "archbuilder.group.place",
+        json!({"group": group["group"], "storey": storey, "origin": [0.0, 10.0], "mirror": true}),
+    );
+    run(
+        &env,
+        "archbuilder.group.edit",
+        json!({"instance": mirrored["instance"]}),
+    );
+    assert_eq!(common::walls(&env).len(), 2);
+}
+
+#[test]
+fn an_instance_whose_wall_was_split_is_not_taken_for_the_group() {
+    let env = Env::new();
+    let [first, _, _] = three_instances(&env, true);
+    run(&env, "archbuilder.wall.split", json!({"at": [2.0, 10.0]}));
+    let before = env.dump();
+    // The piece split off is no element of the instance: the other instances would be left
+    // with the first 2 m of their wall.
+    let refused = env.run("archbuilder.group.edit", json!({"instance": first}));
+    assert_eq!(refused.unwrap_err().code(), "ab.cmd.group_piece");
+    assert_eq!(env.dump(), before);
+}
