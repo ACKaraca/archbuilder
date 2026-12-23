@@ -1884,10 +1884,10 @@ const PAN_EDGE: f64 = 24.0;
 const PAN_STEP: f64 = 8.0;
 
 thread_local! {
-    /// What the window last said of the display: its scale, the modifier keys held and the size
-    /// of the view in points.
-    static WINDOW: std::cell::Cell<(f64, arc_ui::egui::Modifiers, [f64; 2])> =
-        const { std::cell::Cell::new((1.0, arc_ui::egui::Modifiers::NONE, [0.0; 2])) };
+    /// What the window last said of the display: its scale, the modifier keys held, the size of
+    /// the view in points and whether the window has the focus.
+    static WINDOW: std::cell::Cell<(f64, arc_ui::egui::Modifiers, [f64; 2], bool)> =
+        const { std::cell::Cell::new((1.0, arc_ui::egui::Modifiers::NONE, [0.0; 2], true)) };
 }
 
 /// The pan, in points to the right and up, of a drag whose pointer is at `pixel` of a view of
@@ -1929,10 +1929,16 @@ pub(crate) fn nudgeable() -> bool {
     NUDGEABLE.get()
 }
 
-/// Notes the display scale, the modifier keys and the size of the view of the window's frame.
-pub(crate) fn note_window(scale: f64, modifiers: arc_ui::egui::Modifiers, size: [f64; 2]) {
+/// Notes the display scale, the modifier keys, the size of the view and the focus of the window's
+/// frame.
+pub(crate) fn note_window(
+    scale: f64,
+    modifiers: arc_ui::egui::Modifiers,
+    size: [f64; 2],
+    focused: bool,
+) {
     if scale.is_finite() && scale > 0.0 {
-        WINDOW.set((scale, without_alt_gr(modifiers), size));
+        WINDOW.set((scale, without_alt_gr(modifiers), size, focused));
     }
 }
 
@@ -1959,7 +1965,7 @@ fn logical(event: &PointerEvent, scale: f64) -> PointerEvent {
 impl Interaction for WallInteraction {
     fn pointer(&mut self, cx: &InteractionContext<'_>, event: &PointerEvent) -> bool {
         let event = &logical(event, WINDOW.get().0);
-        if event.kind == PointerKind::Press && event.button == Some(PointerButton::Primary) {
+        if event.kind == PointerKind::Press {
             self.no_menu = false;
         }
         self.just_reported = false;
@@ -1997,6 +2003,8 @@ impl Interaction for WallInteraction {
         command == arc_app::commands::EDIT_UNDO
             || command == crate::shortcuts::ui::NUDGE
             || command == crate::shortcuts::ui::NEXT_SNAP
+            // Escape during a drag or a box ends it and keeps the selection.
+            || command == arc_app::commands::SELECT_CLEAR && self.gesture_live()
             || FILE_COMMANDS.contains(&command)
     }
 
@@ -2125,6 +2133,9 @@ impl Interaction for WallInteraction {
             .or_else(|| self.modify.take_error());
         self.refresh_highlight(cx);
         self.update_view(cx, None);
+        let kept = self.gesture_live()
+            && matches!(&action, LineAction::Invoke(i) if i.command == arc_app::commands::SELECT_CLEAR);
+        let action = if kept { LineAction::Cancel } else { action };
         if matches!(action, LineAction::Cancel | LineAction::ClearInput) {
             crate::component_picker::close();
             self.picker.reset();
@@ -3136,10 +3147,21 @@ impl WallInteraction {
         Ok(())
     }
 
+    /// Whether a drag of the selection or a selection box is under way.
+    pub(super) fn gesture_live(&self) -> bool {
+        self.direct.dragging() || self.band.is_some()
+    }
+
     /// What changes a drag while the pointer rests: a modifier pressed or let go, and the view
     /// that pans while the pointer is at its edge.
     fn follow_drag(&mut self, cx: &InteractionContext<'_>) {
-        let (_, held, size) = WINDOW.get();
+        let (_, held, size, focused) = WINDOW.get();
+        // The release goes to another window: nothing is committed by a later click.
+        if !focused && self.gesture_live() {
+            self.direct.cancel();
+            self.band = None;
+            self.refresh_direct(cx);
+        }
         let Some(last) = self.dragged.filter(|_| self.direct.dragging()) else {
             return;
         };
@@ -3187,15 +3209,15 @@ impl WallInteraction {
             });
         let view = if locked {
             // A drawing stays flat: a camera request would let it turn.
-            let size = WINDOW.get().2;
             let height = visible_height(camera);
             let target = camera.target() + delta;
             ViewRequest::Facing {
                 center: [target.x, target.y, target.z],
                 forward: [forward.x, forward.y, forward.z],
                 up: [camera.up().x, camera.up().y, camera.up().z],
-                size: [height * size[0] / size[1], height]
-                    .map(|v| v / arc_app::shell::FACING_MARGIN),
+                // The height alone sets the zoom: a width from a rounded view size would
+                // grow it a little with every step.
+                size: [0.0, height / arc_app::shell::FACING_MARGIN],
             }
         } else {
             ViewRequest::Camera(
@@ -3230,15 +3252,24 @@ impl WallInteraction {
             self.ppu = ppu;
             self.image_height = ppu * visible_height(cx.camera());
         }
-        // In a plan view the drawing says what is under the pointer, as for a click or a hover.
-        let candidates = self.habits.plan.zip(event.model).map(|(view, m)| {
-            plan_candidates(
-                &snapshot,
-                view,
-                [m.x, m.y],
-                PICK_PIXELS / self.ppu.max(1.0e-6),
-            )
-        });
+        // A section or elevation: the pointer is on the plane of the view, and a drag moves
+        // along it.
+        let side = self.side_point.filter(|_| event.model.is_none());
+        let model = event.model.or(side);
+        // In a drawing the drawing says what is under the pointer, as for a click or a hover.
+        let candidates = if let Some(at) = side {
+            let view = self.habits.model?;
+            Some(self.drawn_at(cx, view, at).unwrap_or_default())
+        } else {
+            self.habits.plan.zip(event.model).map(|(view, m)| {
+                plan_candidates(
+                    &snapshot,
+                    view,
+                    [m.x, m.y],
+                    PICK_PIXELS / self.ppu.max(1.0e-6),
+                )
+            })
+        };
         // Copies, so that the input does not borrow the controller it changes.
         let datums = self.datum_snap.clone();
         let rested = self.rested.points().to_vec();
@@ -3248,10 +3279,11 @@ impl WallInteraction {
             frame: Self::direct_frame(cx, self.ppu.max(1.0e-6)),
             ray: event.model.and_then(|m| view_ray(cx, m)),
             pixel: event.pixel,
-            at: event.model.map(|m| [m.x, m.y]),
+            at: model.map(|m| [m.x, m.y]),
             shift: event.modifiers.shift,
             ctrl: event.modifiers.ctrl,
-            free: event.modifiers.alt || !self.habits.snap_on,
+            // Plan snap points lie off the plane of a section.
+            free: event.modifiers.alt || !self.habits.snap_on || side.is_some(),
             session: crate::snap::Session {
                 datums: &datums.0,
                 datum_points: &datums.1,
@@ -3297,13 +3329,15 @@ impl WallInteraction {
                         kind: PointerKind::Click,
                         ..*event
                     };
-                    if self.direct_pointer(cx, &click).is_none() {
+                    if self.direct_pointer(cx, &click).is_none()
+                        && (side.is_none() || self.band_pointer(cx, &click).is_none())
+                    {
                         self.pick_idle(cx, &click);
                     }
                 }
                 None
             }
-            PointerKind::Click if primary => {
+            PointerKind::Click if primary && side.is_none() => {
                 if self.direct.take_swallow() {
                     Some(true)
                 } else if !input.frame.top

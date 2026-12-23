@@ -295,6 +295,47 @@ fn a18_a_press_takes_hold_of_a_selected_element_only_and_areas_last() {
 }
 
 #[test]
+fn the_release_moves_what_was_held_whatever_is_selected_by_then() {
+    let rig = Rig::new();
+    let room = rig.room();
+    let snapshot = rig.document.snapshot();
+    let mut direct = Direct::new();
+    let held = Pointer::plan(&room[0..2]);
+    assert!(direct.press(&held.at(&rig, &snapshot, [3.0, 0.0], 1.0)));
+    let all = Pointer::plan(&room);
+    assert!(direct.moved(&all.at(&rig, &snapshot, [3.0, -1.0], 1.0)));
+    let done = direct
+        .release(&all.at(&rig, &snapshot, [3.0, -1.0], 1.0))
+        .unwrap();
+    let ids: Vec<String> = room[0..2].iter().map(ToString::to_string).collect();
+    assert_eq!(done.commands[0].params["objects"], json!(ids));
+}
+
+#[test]
+fn a_room_goes_along_only_with_the_walls_around_it() {
+    let rig = Rig::new();
+    let walls = rig.room();
+    rig.run("archbuilder.room.place", json!({"points": [[3.0, 2.0]]}))
+        .unwrap();
+    let snapshot = rig.document.snapshot();
+    let room = spatial::objects(&snapshot, archbuilder_model::types::ROOM)[0].id;
+    let held = |others: &[ObjectId]| {
+        let selection: Vec<ObjectId> = others.iter().copied().chain([room]).collect();
+        let pointer = Pointer::plan(&selection);
+        let mut direct = Direct::new();
+        assert!(direct.press(&pointer.at(&rig, &snapshot, [3.0, 0.0], 1.0)));
+        direct.moved(&pointer.at(&rig, &snapshot, [3.0, -1.0], 1.0));
+        let done = direct
+            .release(&pointer.at(&rig, &snapshot, [3.0, -1.0], 1.0))
+            .unwrap();
+        let ids = done.commands[0].params["objects"].as_array().unwrap();
+        ids.iter().any(|v| v == &json!(room.to_string()))
+    };
+    assert!(!held(&walls[0..1]));
+    assert!(held(&walls));
+}
+
+#[test]
 fn a30_a_short_slip_of_the_pointer_runs_nothing() {
     let rig = Rig::new();
     let room = rig.room();
