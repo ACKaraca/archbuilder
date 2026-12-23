@@ -129,22 +129,22 @@ fn tab_steps_the_hover_down_the_candidates_and_a_click_selects_what_the_hover_sh
     let first = target(&mut picker, &snapshot, PIXEL, &all).unwrap();
     assert_eq!(kind(&snapshot, first.id), WALL);
     // Tab: the next candidate under the pointer is the floor; again, back to the wall.
-    assert!(picker.step());
+    assert!(picker.step(false));
     let second = target(&mut picker, &snapshot, PIXEL, &all).unwrap();
     assert_eq!(kind(&snapshot, second.id), FLOOR);
-    assert!(picker.step());
+    assert!(picker.step(false));
     assert_eq!(
         target(&mut picker, &snapshot, PIXEL, &all).unwrap().id,
         first.id
     );
     // A move of a few pixels keeps the choice; a move further away starts over at the top.
-    assert!(picker.step());
+    assert!(picker.step(false));
     let near = target(&mut picker, &snapshot, [102.0, 101.0], &all).unwrap();
     assert_eq!(near.id, second.id);
     let far = target(&mut picker, &snapshot, [140.0, 100.0], &all).unwrap();
     assert_eq!(far.id, first.id);
     // A click after Tab selects the candidate the hover showed.
-    assert!(picker.step());
+    assert!(picker.step(false));
     let shown = target(&mut picker, &snapshot, [140.0, 100.0], &all).unwrap();
     assert_eq!(kind(&snapshot, shown.id), FLOOR);
     picker.commit(&snapshot, [140.0, 100.0], &shown, Instant::now());
@@ -164,7 +164,7 @@ fn tab_steps_the_hover_down_the_candidates_and_a_click_selects_what_the_hover_sh
         )
         .unwrap();
     assert_eq!(kind(&snapshot, alone.id), FLOOR);
-    assert!(!lone.step());
+    assert!(!lone.step(false));
 }
 
 #[test]

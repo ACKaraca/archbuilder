@@ -393,8 +393,9 @@ name what stayed open); doors and windows travel with their wall. **Round** each
 ### 5.14 Selection, clipboard, hide and isolate, pin, Tab, context menu
 
 1. Click selects; drag left to right selects what the window fully holds, right to left what it
-touches; `Ctrl+A` selects all; the status line counts. 2. `Tab` while hovering steps to the
-next candidate under the pointer; click takes the highlighted one. 3. Right-click: the context menu
+touches; the box starts on empty space or an unselected element, or anywhere with `Shift`;
+`Ctrl+A` selects all; the status line counts. 2. `Tab` while hovering steps to the next
+candidate under the pointer, `Shift+Tab` to the previous one; click takes the highlighted one. 3. Right-click: the context menu
 offers Move, Copy, Rotate, Mirror, Delete, Hide, Isolate, Hide this kind, Isolate this kind,
 Select all of this kind, Select all of this type, Pin, Unpin, Create Similar, Match Type, Edit
 Type, Properties, Paste, Select all, Zoom extents, Repeat last command, Unhide all, and "Keep only
@@ -413,6 +414,11 @@ Select a wall. **Expect:** temporary dimensions and handles appear. Click a dime
 `Set dimension` with the `Length` field; type `4.5` (a unit is accepted); a typo gives `That is not
 a length.`. Drag an end handle, a floor vertex or edge diamond, a roof vertex or edge, a railing
 point, a ramp end. **Expect:** one undo step per drag; joins and attached elements follow.
+Drag the selected element itself (wall, column, floor, any mix). **Expect:** the original stays
+tinted, a dashed preview follows with distances to the nearest wall faces; `Ctrl` shows a copy
+and the plus cursor at once; `Shift` keeps the direction; `Alt` suspends snapping; right click or
+`Escape` cancels and no menu opens; a refused move shows its reason and changes nothing. Repeat at
+a 200 % display scale: the same distances in points start the drag.
 
 ### 5.16 Element types and the type editor
 

@@ -178,9 +178,14 @@ pub struct Table {
     map: BTreeMap<String, String>,
 }
 
+/// `text` with the dotless and dotted i of a Turkish keyboard read as the letter i.
+fn latin_i(text: &str) -> String {
+    text.replace(['ı', 'İ'], "i")
+}
+
 /// `keys` as a binding key: two ASCII letters, upper case.
 fn key_of(keys: &str) -> Option<String> {
-    let k = keys.trim().to_ascii_uppercase();
+    let k = latin_i(keys.trim()).to_ascii_uppercase();
     (k.len() == 2 && k.bytes().all(|b| b.is_ascii_uppercase())).then_some(k)
 }
 
@@ -246,7 +251,10 @@ impl Table {
     /// Whether a binding starts with the letter `first`.
     #[must_use]
     pub fn begins_with(&self, first: char) -> bool {
-        let f = first.to_ascii_uppercase();
+        let f = match first {
+            'ı' | 'İ' => 'I',
+            c => c.to_ascii_uppercase(),
+        };
         self.map.keys().any(|k| k.starts_with(f))
     }
 
@@ -386,7 +394,7 @@ pub fn command_names(
 /// no command name in `names` that is longer begins with it.
 #[must_use]
 pub fn immediate<'t>(table: &'t Table, names: &BTreeSet<String>, text: &str) -> Option<&'t str> {
-    let lower = text.to_lowercase();
+    let lower = latin_i(text).to_lowercase();
     let command = table.command(&lower)?;
     let longer = names
         .range(lower.clone()..)
@@ -442,6 +450,16 @@ mod tests {
             immediate(&custom, &names, "ww"),
             Some("archbuilder.wall.create")
         );
+    }
+
+    #[test]
+    fn a28_the_dotless_and_dotted_i_of_a_turkish_keyboard_type_shortcuts() {
+        let table = Table::default();
+        for keys in ["ıs", "İS"] {
+            assert_eq!(table.command(keys), table.command("is"), "{keys}");
+        }
+        assert!(table.command("ıs").is_some());
+        assert!(table.begins_with('ı') && table.begins_with('İ'));
     }
 
     #[test]

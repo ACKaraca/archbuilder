@@ -7,16 +7,25 @@
 //!
 //! # Rules
 //!
-//! - A press is claimed when it lands on a handle, a temporary dimension's value, or an object
-//!   (a door or window, else a wall, else a selected floor or stair); otherwise the viewport's rubber band
-//!   starts as before. Shift on the press leaves it to the viewport (add to the selection).
-//! - A press and release closer than [`DRAG_PIXELS`] is a click: the viewport's click selects.
-//! - **Move.** Dragging a selected object moves the whole selection; dragging an unselected one
-//!   selects it first and moves it. The displacement snaps like the Move tool (end points, wall
+//! All pixel sizes are logical: the controller divides pointer positions and the camera scale by
+//! the display scale before they arrive here.
+//!
+//! - A press is claimed when it lands on a handle, a temporary dimension's value, or a selected
+//!   element ([`grabbed`]); otherwise the viewport's rubber band or click takes it, also on an
+//!   element that is not selected. Shift on the press leaves it to the viewport (add to the
+//!   selection, or a box that starts anywhere).
+//! - A press and release no farther apart than [`DRAG_PIXELS`] is a click.
+//! - **Move.** A press-drag on a selected element moves the whole selection; the move command
+//!   decides which kinds it takes. The displacement snaps like the Move tool (end points, wall
 //!   bodies, tracking lines, directions from the press point, the grid); the dragged walls' own
-//!   ends do not attract. Releasing with Ctrl held copies instead of moving. A door or window
-//!   dragged alone slides along its wall and stops at the clear span and the neighboring
-//!   openings.
+//!   ends do not attract. Shift during the drag keeps the direction of that moment. With Ctrl the
+//!   release copies. A door or window dragged alone slides along its wall and stops at the clear
+//!   span and the neighboring openings. A selection of rooms only does not move by dragging: a
+//!   room is where its walls are.
+//! - **Preview.** The element is drawn where it would be, its present place is tinted, and the
+//!   distances to the nearest wall faces are written. The controller runs the release's command as
+//!   a dry run ([`Direct::command`], [`Direct::judge`]): a refused result is drawn in the warning
+//!   color with the reason, and releasing it changes nothing.
 //! - **End handles** of a selected wall move one end; the end snaps like a wall end of the wall
 //!   tool.
 //! - **Top handle** of a selected wall (views that are not from above): the height, in steps of
@@ -52,7 +61,9 @@ use archbuilder_model::floor::Floor;
 use archbuilder_model::insert::{self, Insert};
 use archbuilder_model::spatial;
 use archbuilder_model::transform::Xform;
-use archbuilder_model::types::{self, DOOR, FLOOR, RAILING, RAMP, ROOF, STAIR, WALL, WINDOW};
+use archbuilder_model::types::{
+    self, CEILING, DOOR, FLOOR, RAILING, RAMP, ROOF, ROOM, STAIR, WALL, WINDOW,
+};
 use archbuilder_model::units::{LengthUnit, UnitSettings, length_text};
 use archbuilder_model::wall::Wall;
 use serde_json::json;
@@ -77,7 +88,7 @@ const EDIT_LABEL: Message = Message {
 };
 
 /// A pointer travel in pixels beyond which a press is a drag.
-pub const DRAG_PIXELS: f64 = 4.0;
+pub const DRAG_PIXELS: f64 = 6.0;
 /// How far from a handle's center a press still takes it, in pixels.
 pub const HIT_PIXELS: f64 = 7.0;
 /// Half the size of a handle on the screen, in pixels.
@@ -94,6 +105,10 @@ const PARALLEL: f64 = 0.008;
 const MIN_OVERLAP: f64 = 0.05;
 /// The most walls looked at for dimensions and picks.
 const MAX_WALLS: usize = 20_000;
+/// The most elements a preview draws.
+const MAX_GHOSTS: usize = 2000;
+/// The travel up to which the viewport itself reports a click after a press.
+const VIEWPORT_CLICK_PIXELS: f64 = arc_ui::gesture::DRAG_THRESHOLD;
 
 /// A view ray: the origin and the direction.
 pub type Ray = ([f64; 3], [f64; 3]);
@@ -348,8 +363,9 @@ enum Hit {
 enum What {
     Move {
         objects: Vec<ObjectId>,
-        pick: Option<ObjectId>,
     },
+    /// A press on a selection of rooms only: claimed, so no box starts, but nothing moves.
+    Label,
     End {
         wall: ObjectId,
         end: usize,
@@ -396,6 +412,10 @@ struct Out {
     snap: Option<(SnapKind, V2)>,
     label: Option<(Point3, String)>,
     valid: bool,
+    /// The present place of what is dragged, tinted so the preview stands out.
+    origin: Vec<ProductOverlay>,
+    /// The reason the command of the release refuses, shown instead of running it.
+    refused: Option<String>,
 }
 
 #[derive(Debug, Clone)]
@@ -405,6 +425,8 @@ struct Drag {
     start_at: V2,
     z: f64,
     live: bool,
+    /// The direction a whole move keeps while Shift is held.
+    lock: Option<V2>,
     out: Out,
 }
 
@@ -425,7 +447,7 @@ pub struct Direct {
     hover: Option<Hit>,
     swallow: bool,
     edit: Option<Edit>,
-    select: Option<ObjectId>,
+    click: bool,
 }
 
 // -- Reading the document -------------------------------------------------------------------
@@ -495,6 +517,26 @@ fn movable(snapshot: &Snapshot, ids: &[ObjectId]) -> Vec<ObjectId> {
         .filter(|id| kind_of(snapshot, *id).is_some_and(|k| types::is_element(&k)))
         .take(archbuilder_commands::modify::MAX_OBJECTS)
         .collect()
+}
+
+/// Kinds that are picked after everything else: areas, and the datum lines over them.
+fn picked_last(snapshot: &Snapshot, id: ObjectId) -> bool {
+    kind_of(snapshot, id)
+        .is_some_and(|k| matches!(k.as_str(), ROOM | FLOOR | CEILING | ROOF) || types::is_datum(&k))
+}
+
+/// The box around what is drawn of an element, for the view ray.
+fn drawn_box(snapshot: &Snapshot, id: ObjectId) -> Option<(V3, V3)> {
+    let lines = archbuilder_model::pick::outline(snapshot, &[], id);
+    let mut points = lines.iter().flatten();
+    let first = *points.next()?;
+    Some(points.fold((first, first), |(mut lo, mut hi), p| {
+        for k in 0..3 {
+            lo[k] = lo[k].min(p[k]);
+            hi[k] = hi[k].max(p[k]);
+        }
+        (lo, hi)
+    }))
 }
 
 /// The points of an object, for the center of a turn.
@@ -861,29 +903,25 @@ fn insert_dims(snapshot: &Snapshot, id: ObjectId) -> Vec<Dim> {
     out
 }
 
-/// The object a press at the pointer takes: a door or window, else the nearest wall, else a
-/// selected floor.
-pub fn body_at(i: &Input<'_>) -> Option<ObjectId> {
+/// The elements under the pointer, topmost first. In the 3D view walls, doors and windows are
+/// met by the view ray; of the other kinds only the selected ones are looked for, since the
+/// viewport picks the rest itself.
+fn under(i: &Input<'_>) -> Vec<ObjectId> {
     if let Some(candidates) = i.plan {
-        // The plan view's own candidates, in picking order: an insert or a wall, else a selected
-        // floor, stair or roof.
         return candidates
             .iter()
             .copied()
-            .find(|id| match kind_of(i.snapshot, *id).as_deref() {
-                Some(WALL | DOOR | WINDOW | types::WALL_OPENING) => true,
-                Some(FLOOR | STAIR | ROOF | RAMP | RAILING) => i.selection.contains(id),
-                _ => false,
-            });
+            .filter(|id| kind_of(i.snapshot, *id).is_some_and(|k| types::is_element(&k)))
+            .collect();
     }
-    let ray = i.ray?;
-    if let Some(id) = insert::pick(i.snapshot, ray) {
-        return Some(id);
-    }
+    let Some(ray) = i.ray else {
+        return Vec::new();
+    };
     let (o, d) = ray;
     let aperture =
         i.at.map_or(0.0, |a| HIT_PIXELS * i.frame.px([a[0], a[1], o[2]]));
-    let mut best: Option<(f64, ObjectId)> = None;
+    let a = aperture.min(0.5);
+    let mut hits: Vec<(f64, ObjectId)> = Vec::new();
     for object in spatial::objects(i.snapshot, WALL).iter().take(MAX_WALLS) {
         let Some(w) = wall_of(i.snapshot, object.id) else {
             continue;
@@ -899,27 +937,53 @@ pub fn body_at(i: &Input<'_>) -> Option<ObjectId> {
         ];
         let local_d = [dot3(d, [u[0], u[1], 0.0]), dot3(d, [n[0], n[1], 0.0]), d[2]];
         let (low, high) = w.wall.extent();
-        let a = aperture.min(0.5);
         let min = [-a, low - a, w.base];
         let max = [w.wall.length() + a, high + a, w.base + w.wall.height];
-        if let Some(t) = insert::enters(local_o, local_d, min, max)
-            && best.is_none_or(|(b, _)| t < b)
-        {
-            best = Some((t, object.id));
+        if let Some(t) = insert::enters(local_o, local_d, min, max) {
+            hits.push((t, object.id));
         }
     }
-    if let Some((_, id)) = best {
-        return Some(id);
+    // shortcut: a selected element of another kind is met by the box around its outline; pick its
+    // mesh when the viewport offers that to a product.
+    for id in i.selection.iter().take(MAX_WALLS) {
+        let other = kind_of(i.snapshot, *id)
+            .is_some_and(|k| types::is_element(&k) && k != WALL && k != ROOM);
+        if let Some((lo, hi)) = other.then(|| drawn_box(i.snapshot, *id)).flatten()
+            && let Some(t) = insert::enters(o, d, lo.map(|v| v - a), hi.map(|v| v + a))
+        {
+            hits.push((t, *id));
+        }
     }
-    let at = i.at?;
-    archbuilder_model::pick::stack(i.snapshot, &[], at, aperture, Some(ray))
-        .into_iter()
-        .find(|id| {
-            matches!(
-                kind_of(i.snapshot, *id).as_deref(),
-                Some(FLOOR | STAIR | ROOF | RAMP | RAILING)
-            ) && i.selection.contains(id)
-        })
+    hits.sort_by(|x, y| x.0.total_cmp(&y.0));
+    let mut found: Vec<ObjectId> = insert::pick(i.snapshot, ray).into_iter().collect();
+    found.extend(hits.into_iter().map(|(_, id)| id));
+    if let Some(at) = i.at {
+        found.extend(
+            archbuilder_model::pick::stack(i.snapshot, &[], at, aperture, Some(ray))
+                .into_iter()
+                .filter(|id| i.selection.contains(id)),
+        );
+    }
+    found
+}
+
+/// The topmost element under the pointer.
+#[must_use]
+pub fn body_at(i: &Input<'_>) -> Option<ObjectId> {
+    under(i).first().copied()
+}
+
+/// The selected element a press-drag takes hold of: the topmost element when it is selected.
+/// Areas are picked last, so where only areas lie, any selected one counts. `None` leaves the
+/// press to the rubber band.
+#[must_use]
+pub fn grabbed(i: &Input<'_>) -> Option<ObjectId> {
+    let found = under(i);
+    let selected = |id: &ObjectId| i.selection.contains(id);
+    match found.iter().find(|id| !picked_last(i.snapshot, **id)) {
+        Some(top) => selected(top).then_some(*top),
+        None => found.into_iter().find(selected),
+    }
 }
 
 /// The baselines of the walls of the storey `owner` is on, without `exclude`.
@@ -941,7 +1005,8 @@ fn snap_kind(kind: snap::Kind) -> Option<SnapKind> {
 }
 
 /// The outlines of what a motion would leave, dashed: the walls as they would stand (neighbors
-/// that keep a join included) and, for a copy, the copies; floors' outlines.
+/// that keep a join included) and every other element moved, the doors and windows of a moved
+/// wall with it.
 fn ghost(
     snapshot: &Snapshot,
     objects: &[ObjectId],
@@ -949,13 +1014,30 @@ fn ghost(
     z: f64,
     copy: bool,
 ) -> Vec<ProductOverlay> {
-    let closed = |points: &[V2]| ProductOverlay::Path {
-        points: points
-            .iter()
-            .chain(points.first())
-            .map(|p| p3(*p, z))
-            .collect(),
+    let dashed = |points: Vec<Point3>| ProductOverlay::Path {
+        points,
         dashed: true,
+    };
+    let moved = |id: ObjectId| {
+        archbuilder_model::pick::outline(snapshot, &[], id)
+            .into_iter()
+            .map(|line| {
+                dashed(
+                    line.iter()
+                        .map(|p| p3(xf.point([p[0], p[1]]), p[2]))
+                        .collect(),
+                )
+            })
+            .collect::<Vec<_>>()
+    };
+    let closed = |points: &[V2]| {
+        dashed(
+            points
+                .iter()
+                .chain(points.first())
+                .map(|p| p3(*p, z))
+                .collect(),
+        )
     };
     let mut out = Vec::new();
     if !copy {
@@ -963,43 +1045,111 @@ fn ghost(
             out.push(closed(&wall.plain_outline()));
         }
     }
-    for id in objects.iter().take(2000) {
+    for id in objects.iter().take(MAX_GHOSTS) {
         let Some(object) = spatial::get(snapshot, *id) else {
             continue;
         };
         if let Some(wall) = Wall::from_values(&object.values) {
             if copy {
-                let moved: Vec<V2> = wall.plain_outline().iter().map(|p| xf.point(*p)).collect();
-                out.push(closed(&moved));
+                let points: Vec<V2> = wall.plain_outline().iter().map(|p| xf.point(*p)).collect();
+                out.push(closed(&points));
             }
-        } else if let Some(boundary) =
-            Floor::from_values(&object.values).and_then(|f| f.boundary_in(snapshot))
-        {
-            for ring in &boundary.loops {
-                let moved: Vec<V2> = ring.iter().map(|p| xf.point(*p)).collect();
-                out.push(closed(&moved));
+            for (insert, _) in insert::hosted(snapshot, *id) {
+                out.extend(moved(insert.id));
             }
-        } else if kind_of(snapshot, *id).as_deref() == Some(STAIR)
-            && let Some(placed) = archbuilder_model::stair::Placed::of(snapshot, &object)
-        {
-            let moved: Vec<V2> = placed.outline().iter().map(|p| xf.point(*p)).collect();
-            out.push(closed(&moved));
-        } else if kind_of(snapshot, *id).as_deref() == Some(RAMP)
-            && let Some(placed) = archbuilder_model::ramp::Placed::of(snapshot, &object)
-        {
-            let moved: Vec<V2> = placed.outline().iter().map(|p| xf.point(*p)).collect();
-            out.push(closed(&moved));
-        } else if kind_of(snapshot, *id).as_deref() == Some(RAILING)
-            && let Ok(d) = archbuilder_model::railing::Derived::of(snapshot, &object)
-            && d.railing.host.is_none()
-        {
-            let moved: Vec<V2> = d.plan_line().iter().map(|p| xf.point(*p)).collect();
-            out.push(path_ghost(&moved, z));
-        } else if kind_of(snapshot, *id).as_deref() == Some(ROOF)
-            && let Ok(d) = archbuilder_model::roof::Derived::of(snapshot, &object)
-        {
-            let moved: Vec<V2> = d.surface.outline.iter().map(|p| xf.point(*p)).collect();
-            out.push(closed(&moved));
+        } else if !hosted_railing(snapshot, &object) {
+            out.extend(moved(*id));
+        }
+    }
+    out
+}
+
+/// Whether `object` is a railing that follows a stair, ramp or floor and does not move alone.
+fn hosted_railing(snapshot: &Snapshot, object: &arc_doc::Object) -> bool {
+    kind_of(snapshot, object.id).as_deref() == Some(RAILING)
+        && archbuilder_model::railing::Railing::from_values(&object.values)
+            .is_some_and(|r| r.host.is_some())
+}
+
+/// The present outlines of `objects`, tinted.
+fn originals(snapshot: &Snapshot, objects: &[ObjectId], z: f64) -> Vec<ProductOverlay> {
+    let mut out = Vec::new();
+    for id in objects.iter().take(MAX_GHOSTS) {
+        let wall = spatial::get(snapshot, *id).and_then(|o| Wall::from_values(&o.values));
+        let rings: Vec<Vec<Point3>> = match wall {
+            Some(w) => vec![w.plain_outline().iter().map(|p| p3(*p, z)).collect()],
+            None => archbuilder_model::pick::outline(snapshot, &[], *id)
+                .into_iter()
+                .map(|l| l.iter().map(|p| Point3::new(p[0], p[1], p[2])).collect())
+                .collect(),
+        };
+        for ring in rings {
+            if ring.len() > 2 {
+                out.push(ProductOverlay::Fill { rings: vec![ring] }.colored(OverlayColor::Muted));
+            }
+        }
+    }
+    out
+}
+
+/// The plan box of a set of elements.
+fn plan_box(snapshot: &Snapshot, ids: &[ObjectId]) -> Option<(V2, V2)> {
+    let mut all: Option<(V2, V2)> = None;
+    for id in ids.iter().take(MAX_GHOSTS) {
+        let wall = spatial::get(snapshot, *id).and_then(|o| Wall::from_values(&o.values));
+        let points: Vec<V2> = match wall {
+            Some(w) => w.plain_outline(),
+            None => archbuilder_model::pick::outline(snapshot, &[], *id)
+                .into_iter()
+                .flatten()
+                .map(|p| [p[0], p[1]])
+                .collect(),
+        };
+        for p in points {
+            let (lo, hi) = all.get_or_insert((p, p));
+            for k in 0..2 {
+                lo[k] = lo[k].min(p[k]);
+                hi[k] = hi[k].max(p[k]);
+            }
+        }
+    }
+    all
+}
+
+/// The nearest wall face beyond the box `lo`–`hi` in each plan axis: the two ends of the gap,
+/// for the walls square to the axes that overlap the box sideways.
+#[must_use]
+pub fn clearances(lo: [f64; 2], hi: [f64; 2], walls: &[Vec<[f64; 2]>]) -> Vec<[[f64; 2]; 2]> {
+    let mut out = Vec::new();
+    for axis in 0..2 {
+        let other = 1 - axis;
+        let mut best: Option<(f64, f64, f64)> = None;
+        for outline in walls.iter().take(MAX_WALLS) {
+            // A face is an edge that runs across the axis and beside the box.
+            for (p, q) in outline.iter().zip(outline.iter().cycle().skip(1)) {
+                if (p[axis] - q[axis]).abs() > PARALLEL * (p[other] - q[other]).abs() {
+                    continue;
+                }
+                let (from, to) = (p[other].min(q[other]), p[other].max(q[other]));
+                let (from, to) = (from.max(lo[other]), to.min(hi[other]));
+                if to - from < MIN_OVERLAP {
+                    continue;
+                }
+                let face = (p[axis] + q[axis]) / 2.0;
+                for (edge, gap) in [(lo[axis], lo[axis] - face), (hi[axis], face - hi[axis])] {
+                    if gap > 1.0e-6 && best.is_none_or(|(g, _, _)| gap < g) {
+                        best = Some((gap, edge, face));
+                    }
+                }
+            }
+        }
+        if let Some((_, edge, face)) = best {
+            let across = (lo[other] + hi[other]) / 2.0;
+            let mut a = [across; 2];
+            let mut b = [across; 2];
+            a[axis] = edge;
+            b[axis] = face;
+            out.push([a, b]);
         }
     }
     out
@@ -1021,6 +1171,48 @@ fn roof_ghost(points: &[V2], z: f64) -> ProductOverlay {
             .collect(),
         dashed: true,
     }
+}
+
+/// The distances from what is dragged, at its new place, to the nearest wall faces.
+fn live_distances(
+    snapshot: &Snapshot,
+    objects: &[ObjectId],
+    delta: V2,
+    z: f64,
+    i: &Input<'_>,
+) -> Vec<ProductOverlay> {
+    let Some((lo, hi)) = plan_box(snapshot, objects) else {
+        return Vec::new();
+    };
+    let Some((storey, _)) = storey_for(snapshot, objects) else {
+        return Vec::new();
+    };
+    let walls: Vec<Vec<V2>> = spatial::walls(snapshot, storey)
+        .iter()
+        .take(MAX_WALLS)
+        .filter(|o| !objects.contains(&o.id))
+        .filter_map(|o| Wall::from_values(&o.values))
+        .map(|w| w.plain_outline())
+        .collect();
+    let moved = |p: V2| [p[0] + delta[0], p[1] + delta[1]];
+    let mut out = Vec::new();
+    for [a, b] in clearances(moved(lo), moved(hi), &walls) {
+        out.push(
+            ProductOverlay::Line {
+                from: p3(a, z),
+                to: p3(b, z),
+            }
+            .colored(OverlayColor::Muted),
+        );
+        out.push(
+            ProductOverlay::Label {
+                at: p3([(a[0] + b[0]) / 2.0, (a[1] + b[1]) / 2.0], z),
+                text: length_text(dist2(a, b), i.unit, i.separator),
+            }
+            .colored(OverlayColor::Accent),
+        );
+    }
+    out
 }
 
 /// A door or window sliding along its wall: the range its center may take.
@@ -1163,9 +1355,10 @@ impl Direct {
         self.drag.as_ref().is_some_and(|d| d.live)
     }
 
-    /// The object to select now: the unselected object a drag took, once it moves. Taken once.
-    pub fn take_select(&mut self) -> Option<ObjectId> {
-        self.select.take()
+    /// Whether a release ended a click on an element that the viewport will not report, being
+    /// farther than its click travel but short of a drag: the controller selects. Taken once.
+    pub fn take_click(&mut self) -> bool {
+        std::mem::take(&mut self.click)
     }
 
     /// Whether the click that follows a claimed press is the engine's: the controller leaves it
@@ -1176,7 +1369,6 @@ impl Direct {
 
     /// Ends a gesture or an input (Escape). Whether there was one.
     pub fn cancel(&mut self) -> bool {
-        self.select = None;
         let had = self.drag.is_some() || self.edit.is_some();
         self.drag = None;
         self.edit = None;
@@ -1188,7 +1380,9 @@ impl Direct {
     pub fn icon(&self, selection: &[ObjectId]) -> Option<CursorIcon> {
         if let Some(d) = self.drag.as_ref().filter(|d| d.live) {
             return Some(match d.what {
+                _ if d.out.refused.is_some() => CursorIcon::NotAllowed,
                 What::Top { .. } => CursorIcon::ResizeVertical,
+                What::Move { .. } if d.out.copy => CursorIcon::Copy,
                 What::Move { .. } => CursorIcon::Grabbing,
                 _ => CursorIcon::Crosshair,
             });
@@ -1199,8 +1393,7 @@ impl Direct {
                 Some(CursorIcon::PointingHand)
             }
             Hit::Handle(_) => Some(CursorIcon::Grab),
-            Hit::Body(id) if selection.contains(&id) => Some(CursorIcon::Move),
-            Hit::Body(_) => None,
+            Hit::Body(id) => selection.contains(&id).then_some(CursorIcon::Move),
         }
     }
 
@@ -1222,7 +1415,7 @@ impl Direct {
                 return Some(Hit::Dim(k));
             }
         }
-        body_at(i).map(Hit::Body)
+        grabbed(i).map(Hit::Body)
     }
 
     /// The hover under the pointer, without a button. Whether the pointer is over a handle or a
@@ -1236,6 +1429,7 @@ impl Direct {
     pub fn press(&mut self, i: &Input<'_>) -> bool {
         self.edit = None;
         self.swallow = false;
+        self.click = false;
         if i.shift {
             return false;
         }
@@ -1267,23 +1461,18 @@ impl Direct {
             }
             Hit::Handle(kind) => What::Click(Hit::Handle(kind)),
             Hit::Dim(k) => What::Click(Hit::Dim(k)),
-            Hit::Body(id) if i.selection.contains(&id) => {
+            Hit::Body(_) => {
                 let objects = movable(i.snapshot, i.selection);
                 if objects.is_empty() {
                     return false;
                 }
-                What::Move {
-                    objects,
-                    pick: None,
-                }
-            }
-            Hit::Body(id) => {
-                if movable(i.snapshot, &[id]).is_empty() {
-                    return false;
-                }
-                What::Move {
-                    objects: vec![id],
-                    pick: Some(id),
+                if objects
+                    .iter()
+                    .all(|id| kind_of(i.snapshot, *id).as_deref() == Some(ROOM))
+                {
+                    What::Label
+                } else {
+                    What::Move { objects }
                 }
             }
         };
@@ -1293,6 +1482,7 @@ impl Direct {
             start_at: at,
             z,
             live: false,
+            lock: None,
             out: Out::default(),
         });
         true
@@ -1305,9 +1495,6 @@ impl Direct {
         };
         if !drag.live && dist2(i.pixel, drag.start_px) > DRAG_PIXELS {
             drag.live = true;
-            if let What::Move { pick, .. } = &drag.what {
-                self.select = *pick;
-            }
         }
         if drag.live {
             Self::update(&mut drag, i);
@@ -1325,7 +1512,7 @@ impl Direct {
         let snapshot = i.snapshot;
         let mut out = Out::default();
         match &drag.what {
-            What::Move { objects, .. } => {
+            What::Move { objects } => {
                 let single = match objects.as_slice() {
                     [one] if is_insert(snapshot, *one) => {
                         slide_of(snapshot, *one).map(|s| (*one, s))
@@ -1354,22 +1541,40 @@ impl Direct {
                         .filter(|_| !i.free)
                         .map_or(drag.start_at, |h| h.point);
                     let hit = at_of(at, Some(base)).filter(|_| !i.free);
-                    let to = hit.as_ref().map_or(at, |h| h.point);
-                    out.delta = [to[0] - base[0], to[1] - base[1]];
+                    let mut to = hit.as_ref().map_or(at, |h| h.point);
                     out.guides = hit.as_ref().map_or_else(Vec::new, |h| h.guides.clone());
                     out.snap = hit
                         .as_ref()
                         .and_then(|h| snap_kind(h.kind).map(|k| (k, h.point)));
+                    // Shift keeps the direction the move has when it is pressed.
+                    if !i.shift {
+                        drag.lock = None;
+                    } else if drag.lock.is_none() {
+                        let v = [to[0] - base[0], to[1] - base[1]];
+                        let n = v[0].hypot(v[1]);
+                        drag.lock = (n > 1.0e-6).then(|| [v[0] / n, v[1] / n]);
+                    }
+                    if let Some(dir) = drag.lock {
+                        let t = (to[0] - base[0]) * dir[0] + (to[1] - base[1]) * dir[1];
+                        to = [base[0] + dir[0] * t, base[1] + dir[1] * t];
+                        out.guides = vec![[base, to]];
+                        out.snap = None;
+                    }
+                    out.delta = [to[0] - base[0], to[1] - base[1]];
                     out.valid = dist2(to, base) > 1.0e-9;
-                    out.copy = i.ctrl;
                     let xf = Xform::Translate(out.delta);
                     out.ghost = ghost(snapshot, objects, &xf, drag.z, i.ctrl);
                     out.ghost.push(ProductOverlay::Line {
                         from: p3(base, drag.z),
                         to: p3(to, drag.z),
                     });
+                    out.ghost
+                        .extend(live_distances(snapshot, objects, out.delta, drag.z, i));
                 }
                 out.copy = i.ctrl;
+                if !out.copy {
+                    out.origin = originals(snapshot, objects, drag.z);
+                }
                 let shown = length_text(out.delta[0].hypot(out.delta[1]), i.unit, i.separator);
                 out.label = Some((p3(at, drag.z), shown));
             }
@@ -1463,7 +1668,7 @@ impl Direct {
                 let now = (at[1] - center[1]).atan2(at[0] - center[0]);
                 let mut degrees = (now - first).to_degrees();
                 degrees = (degrees + 180.0).rem_euclid(360.0) - 180.0;
-                if !i.shift && !i.free {
+                if !i.free {
                     degrees = (degrees / ROTATE_STEP).round() * ROTATE_STEP;
                 }
                 out.angle = degrees.to_radians();
@@ -1617,7 +1822,7 @@ impl Direct {
                 }
                 out.ghost = vec![path_ghost(&moved, drag.z)];
             }
-            What::Click(_) => {}
+            What::Click(_) | What::Label => {}
         }
         drag.out = out;
     }
@@ -1661,7 +1866,10 @@ impl Direct {
                     }
                     None
                 }
-                What::Move { .. } => None,
+                What::Move { .. } | What::Label => {
+                    self.click = dist2(i.pixel, drag.start_px) > VIEWPORT_CLICK_PIXELS;
+                    None
+                }
                 _ => {
                     self.swallow = true;
                     None
@@ -1669,20 +1877,51 @@ impl Direct {
             };
         }
         self.swallow = true;
-        let out = drag.out;
-        if !out.valid {
+        Self::command_of(&drag).map(|command| Done {
+            commands: vec![command],
+        })
+    }
+
+    /// The command a release now would run: what the preview shows.
+    #[must_use]
+    pub fn command(&self) -> Option<Command> {
+        self.drag.as_ref().filter(|d| d.live).and_then(|d| {
+            let mut d = d.clone();
+            d.out.refused = None;
+            Self::command_of(&d)
+        })
+    }
+
+    /// Takes the verdict of a dry run of [`Self::command`]: the reason it is refused, if it is.
+    pub fn judge(&mut self, refused: Option<String>) {
+        if let Some(d) = self.drag.as_mut() {
+            d.out.refused = refused;
+        }
+    }
+
+    fn command_of(drag: &Drag) -> Option<Command> {
+        let out = &drag.out;
+        if !out.valid || out.refused.is_some() {
             return None;
         }
-        let command = match drag.what {
-            What::Move { objects, .. } => Command {
-                name: if i.ctrl { MODIFY_COPY } else { MODIFY_MOVE },
-                params: json!({"objects": ids_of(&objects), "displacement": out.delta}),
-            },
+        Some(match &drag.what {
+            What::Move { objects } => {
+                let name = if out.copy { MODIFY_COPY } else { MODIFY_MOVE };
+                // A lone door or window slides; for the rest the command takes the selection and
+                // decides which kinds of it move.
+                let mut params = json!({"displacement": out.delta});
+                if objects.len() == 1
+                    && let Some(map) = params.as_object_mut()
+                {
+                    map.insert("objects".to_owned(), json!(ids_of(objects)));
+                }
+                Command { name, params }
+            }
             What::End { wall, end } => Command {
                 name: WALL_MOVE_END,
                 params: json!({
                     "wall": wall.to_string(),
-                    "end": if end == 0 { "start" } else { "end" },
+                    "end": if *end == 0 { "start" } else { "end" },
                     "to": out.to,
                 }),
             },
@@ -1695,7 +1934,7 @@ impl Direct {
             What::RampEnd { ramp, end } => Command {
                 name: archbuilder_commands::circulation::RAMP_MOVE_END,
                 params: json!({
-                    "ramp": ramp.to_string(), "end": if end { "end" } else { "start" },
+                    "ramp": ramp.to_string(), "end": if *end { "end" } else { "start" },
                     "to": out.to,
                 }),
             },
@@ -1712,7 +1951,7 @@ impl Direct {
             What::Rotate { objects, center } => Command {
                 name: MODIFY_ROTATE,
                 params: json!({
-                    "objects": ids_of(&objects), "base": center, "angle": out.angle
+                    "objects": ids_of(objects), "base": center, "angle": out.angle
                 }),
             },
             What::RoofVertex { roof, vertex } => Command {
@@ -1723,10 +1962,7 @@ impl Direct {
                 name: archbuilder_commands::roof::ROOF_MOVE_EDGE,
                 params: json!({"roof": roof.to_string(), "edge": edge, "distance": out.height}),
             },
-            What::Click(_) => return None,
-        };
-        Some(Done {
-            commands: vec![command],
+            What::Click(_) | What::Label => return None,
         })
     }
 
@@ -1812,7 +2048,17 @@ impl Direct {
     ) -> Vec<ProductOverlay> {
         let mut out = Vec::new();
         if let Some(d) = self.drag.as_ref().filter(|d| d.live) {
-            out.extend(d.out.ghost.iter().cloned());
+            out.extend(d.out.origin.iter().cloned());
+            if d.out.refused.is_some() {
+                out.extend(
+                    d.out
+                        .ghost
+                        .iter()
+                        .map(|o| o.clone().colored(OverlayColor::Warning)),
+                );
+            } else {
+                out.extend(d.out.ghost.iter().cloned());
+            }
             for [a, b] in &d.out.guides {
                 out.push(
                     ProductOverlay::Line {
@@ -1829,9 +2075,13 @@ impl Direct {
                 });
             }
             if let Some((at, text)) = &d.out.label {
-                out.push(ProductOverlay::Label {
+                let label = |text: &String| ProductOverlay::Label {
                     at: *at,
                     text: text.clone(),
+                };
+                out.push(match &d.out.refused {
+                    Some(reason) => label(reason).colored(OverlayColor::Warning),
+                    None => label(text),
                 });
             }
             return out;

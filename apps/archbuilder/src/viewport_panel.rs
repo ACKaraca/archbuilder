@@ -68,6 +68,11 @@ impl Panel for HeaderViewport {
     }
 
     fn show(&mut self, ui: &mut Ui, cx: &mut PanelContext<'_>) {
+        // The viewport's pointer events carry neither; the tab's controller reads them here.
+        crate::interaction::note_window(
+            f64::from(ui.ctx().pixels_per_point()),
+            ui.input(|i| i.modifiers),
+        );
         crate::component_picker::show(ui, cx);
         crate::color_legend::show(ui, cx);
         let text = cx.tab.and_then(|tab| {

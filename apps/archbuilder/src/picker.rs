@@ -182,8 +182,9 @@ impl Picker {
     }
 
     /// Tab: the hover moves to the next candidate under the pointer (and back to the first after
-    /// the last). Returns whether there is more than one candidate to step through.
-    pub fn step(&mut self) -> bool {
+    /// the last), or with `back` to the previous one. Returns whether there is more than one
+    /// candidate to step through.
+    pub fn step(&mut self, back: bool) -> bool {
         let Some(under) = self.under.as_ref().filter(|u| u.stack.len() > 1) else {
             return false;
         };
@@ -191,7 +192,8 @@ impl Picker {
             .tab
             .filter(|(p, _)| near(*p, under.pixel))
             .map_or(0, |(_, i)| i);
-        self.tab = Some((under.pixel, (at + 1) % under.stack.len()));
+        let n = under.stack.len();
+        self.tab = Some((under.pixel, (at + if back { n - 1 } else { 1 }) % n));
         true
     }
 

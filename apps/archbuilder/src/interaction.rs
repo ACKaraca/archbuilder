@@ -856,6 +856,10 @@ pub struct WallInteraction {
     messages: Option<(String, arc_app::locale::Localizer)>,
     /// Direct manipulation: dragging, handles and temporary dimensions.
     direct: crate::direct::Direct,
+    /// The last pointer move of a drag, to update the preview when only a modifier changes.
+    dragged: Option<PointerEvent>,
+    /// A right click that cancelled a gesture opens no menu.
+    no_menu: bool,
     /// The handles, dimensions and drag preview of the selection, refreshed each frame.
     direct_overlays: Vec<ProductOverlay>,
     /// The mouse pointer direct manipulation asks for.
@@ -939,6 +943,8 @@ impl WallInteraction {
             ghost: Vec::new(),
             messages: None,
             direct: crate::direct::Direct::new(),
+            dragged: None,
+            no_menu: false,
             direct_overlays: Vec::new(),
             direct_icon: None,
             ppu: 0.0,
@@ -1836,8 +1842,45 @@ impl WallInteraction {
     }
 }
 
+thread_local! {
+    /// What the window last said of the display: its scale and the modifier keys held.
+    static WINDOW: std::cell::Cell<(f64, arc_ui::egui::Modifiers)> =
+        const { std::cell::Cell::new((1.0, arc_ui::egui::Modifiers::NONE)) };
+}
+
+/// Notes the display scale and the modifier keys of the window's frame.
+pub(crate) fn note_window(scale: f64, modifiers: arc_ui::egui::Modifiers) {
+    if scale.is_finite() && scale > 0.0 {
+        WINDOW.set((scale, without_alt_gr(modifiers)));
+    }
+}
+
+/// `modifiers` with AltGr, which the platform reports as Ctrl and Alt, counted as none.
+fn without_alt_gr(mut modifiers: arc_ui::egui::Modifiers) -> arc_ui::egui::Modifiers {
+    if modifiers.ctrl && modifiers.alt {
+        modifiers.ctrl = false;
+        modifiers.command = false;
+        modifiers.alt = false;
+    }
+    modifiers
+}
+
+/// `event` in logical points, so that every pixel size here holds at any display scale.
+fn logical(event: &PointerEvent, scale: f64) -> PointerEvent {
+    PointerEvent {
+        pixel: event.pixel.map(|v| v / scale),
+        pixels_per_unit: event.pixels_per_unit.map(|p| p / scale),
+        modifiers: without_alt_gr(event.modifiers),
+        ..*event
+    }
+}
+
 impl Interaction for WallInteraction {
     fn pointer(&mut self, cx: &InteractionContext<'_>, event: &PointerEvent) -> bool {
+        let event = &logical(event, WINDOW.get().0);
+        if event.kind == PointerKind::Press && event.button == Some(PointerButton::Primary) {
+            self.no_menu = false;
+        }
         self.just_reported = false;
         if event.kind != PointerKind::Move {
             self.habits.swallow_enter = None;
@@ -1898,6 +1941,17 @@ impl Interaction for WallInteraction {
         self.type_frame(cx);
         self.say_stair_warnings(cx);
         self.refresh_highlight(cx);
+        // A modifier pressed or let go while the pointer rests changes the preview at once.
+        let held = WINDOW.get().1;
+        if self.direct.dragging()
+            && let Some(last) = self.dragged.filter(|e| e.modifiers != held)
+        {
+            let event = PointerEvent {
+                modifiers: held,
+                ..last
+            };
+            self.direct_pointer(cx, &event);
+        }
         self.refresh_direct(cx);
     }
 
@@ -2839,6 +2893,30 @@ impl WallInteraction {
         self.direct_icon = self.direct.icon(cx.selection());
     }
 
+    /// Asks the command of the drag in progress whether it would run: what it refuses is drawn
+    /// as refused, with its reason.
+    fn judge_drag(&mut self, cx: &InteractionContext<'_>) {
+        // shortcut: one dry run per pointer move; keep the verdict per step if a large model
+        // makes the drag stutter.
+        let Some(command) = self.direct.command() else {
+            return;
+        };
+        let (Some(registry), Ok(document)) = (self.registry.as_ref(), cx.document()) else {
+            return;
+        };
+        let mut invocation = Invocation::new(command.name, command.params);
+        invocation.selection = cx.selection().to_vec();
+        invocation.seed = self.seed;
+        let refused = Invoker::new(registry)
+            .dry_run(document, &Self::session(cx), invocation)
+            .err();
+        let reason = refused.map(|error| {
+            self.localizer(cx.language())
+                .map_or_else(|| error.code().to_owned(), |l| l.format_error(&error).text)
+        });
+        self.direct.judge(reason);
+    }
+
     /// Runs the commands of a finished gesture, each one undo step, and says what they report.
     fn run_direct(&mut self, cx: &InteractionContext<'_>, done: crate::direct::Done) {
         for command in done.commands {
@@ -2894,15 +2972,9 @@ impl WallInteraction {
         let taken = match event.kind {
             PointerKind::Move => {
                 let taken = self.direct.moved(&input);
-                if let Some(id) = self.direct.take_select() {
-                    let mut intent = Intent::new(archbuilder_commands::structure::OBJECT_SELECT);
-                    intent.params = serde_json::json!({
-                        "objects": [id.to_string()], "mode": "replace", "gesture": "drag"
-                    })
-                    .as_object()
-                    .cloned()
-                    .unwrap_or_default();
-                    cx.ask(intent);
+                if self.direct.dragging() {
+                    self.dragged = Some(*event);
+                    self.judge_drag(cx);
                 }
                 if taken {
                     self.pick_hover.clear();
@@ -2910,9 +2982,26 @@ impl WallInteraction {
                 taken.then_some(true)
             }
             PointerKind::Press if primary => self.direct.press(&input).then_some(true),
+            // A right click during a gesture cancels it and opens no menu.
+            PointerKind::Press
+                if event.button == Some(PointerButton::Secondary) && self.direct.cancel() =>
+            {
+                self.no_menu = true;
+                Some(true)
+            }
             PointerKind::Release if primary => {
+                self.dragged = None;
                 if let Some(done) = self.direct.release(&input) {
                     self.run_direct(cx, done);
+                }
+                if self.direct.take_click() {
+                    let click = PointerEvent {
+                        kind: PointerKind::Click,
+                        ..*event
+                    };
+                    if self.direct_pointer(cx, &click).is_none() {
+                        self.pick_idle(cx, &click);
+                    }
                 }
                 None
             }
@@ -5168,6 +5257,31 @@ fn changed_warnings(
 #[cfg(test)]
 mod tests {
     use super::{MAX_NOTICES, export_base, export_line, push_bounded};
+
+    #[test]
+    fn a27_a28_pointer_sizes_are_logical_and_alt_gr_is_no_modifier() {
+        use arc_ui::egui::Modifiers;
+        let event = arc_ui::PointerEvent {
+            kind: arc_ui::PointerKind::Move,
+            button: None,
+            modifiers: Modifiers {
+                alt: true,
+                ctrl: true,
+                command: true,
+                shift: true,
+                ..Modifiers::NONE
+            },
+            pixel: [200.0, 100.0],
+            model: None,
+            pixels_per_unit: Some(80.0),
+        };
+        let seen = super::logical(&event, 2.0);
+        assert_eq!(
+            (seen.pixel, seen.pixels_per_unit),
+            ([100.0, 50.0], Some(40.0))
+        );
+        assert_eq!(seen.modifiers, Modifiers::SHIFT);
+    }
 
     #[test]
     fn notices_accumulate_in_order_and_the_oldest_go_beyond_the_bound() {
