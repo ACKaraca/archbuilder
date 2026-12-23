@@ -164,6 +164,7 @@ impl Panel for HeaderViewport {
             f64::from(ui.ctx().pixels_per_point()),
             ui.input(|i| i.modifiers),
             [f64::from(size.x), f64::from(size.y)],
+            ui.input(|i| i.focused),
         );
         self.inner.show(ui, cx);
     }

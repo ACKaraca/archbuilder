@@ -422,7 +422,9 @@ a 200 % display scale: the same distances in points start the drag.
 Press the arrow keys with the pointer over the view. **Expect:** the selection moves 1 cm per
 press and one Undo takes the whole run back; with nothing selected the keys turn the view. Drag to
 the edge of a plan: the view pans and does not rotate. Drag a door into another wall: that wall is
-outlined and the door moves to it.
+outlined and the door moves to it. In
+a section, drag a selected wall: it moves along the view and stays selected. In the 3D view, drag a
+selected ceiling or floor where walls lie behind it, and a selected column in front of a door.
 
 ### 5.16 Element types and the type editor
 

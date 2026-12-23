@@ -998,6 +998,13 @@ impl WallInteraction {
     /// Undo while a command runs steps back inside it, and cancels it at its first prompt; the
     /// document is undone only when nothing runs.
     pub(super) fn undo(&mut self, cx: &InteractionContext<'_>) -> Result<()> {
+        // During a drag or a box, undo ends that and nothing else.
+        if self.gesture_live() {
+            self.direct.cancel();
+            self.band = None;
+            self.refresh_direct(cx);
+            return Ok(());
+        }
         let running = self.tool_running() || self.modify.running();
         if !running {
             cx.ask(Intent::new(arc_app::commands::EDIT_UNDO));
