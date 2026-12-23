@@ -618,6 +618,72 @@ fn boxes_meet(a: &PlanBox, b: &PlanBox, gap: f64) -> bool {
     (0..2).all(|k| a.0[k] - gap <= b.1[k] && b.0[k] <= a.1[k] + gap)
 }
 
+/// The box of each baseline in plan, with the arc of a curved one.
+fn boxes_of(walls: &[Wall]) -> Vec<PlanBox> {
+    walls
+        .iter()
+        .map(|w| {
+            // An arc lies within its sagitta of its chord.
+            let pad = w.bulge.abs() * w.chord() / 2.0;
+            (
+                [
+                    w.start[0].min(w.end[0]) - pad,
+                    w.start[1].min(w.end[1]) - pad,
+                ],
+                [
+                    w.start[0].max(w.end[0]) + pad,
+                    w.start[1].max(w.end[1]) + pad,
+                ],
+            )
+        })
+        .collect()
+}
+
+/// The walls that can end at or run through one of `points`: those whose baseline box holds
+/// one, in the order of `boxes`.
+fn at_points(boxes: &[PlanBox], points: &[P]) -> Vec<usize> {
+    let gap = 8.0 * JOIN_TOLERANCE;
+    // One box around the points rejects most walls with one comparison.
+    let around = points.iter().fold(
+        ([f64::INFINITY; 2], [f64::NEG_INFINITY; 2]),
+        |(lo, hi), p| {
+            (
+                [lo[0].min(p[0]), lo[1].min(p[1])],
+                [hi[0].max(p[0]), hi[1].max(p[1])],
+            )
+        },
+    );
+    (0..boxes.len())
+        .filter(|&k| {
+            boxes_meet(&boxes[k], &around, gap)
+                && points.iter().any(|p| boxes_meet(&boxes[k], &(*p, *p), gap))
+        })
+        .collect()
+}
+
+/// The walls that decide the joined footprints of the walls `of`, those included, in the order
+/// of `walls`: the walls at their nodes (their ends, and between the facets of an arc) and the
+/// walls at the far ends of those, since what meets the far end of a wall decides how far a
+/// corner may reach. [`footprints`] of these gives the walls `of` the footprints the whole of
+/// `walls` gives them.
+fn deciding(walls: &[Wall], boxes: &[PlanBox], of: &[usize]) -> Vec<usize> {
+    let own: Vec<P> = of
+        .iter()
+        .flat_map(|&i| walls[i].facets())
+        .flat_map(|f| [f.start, f.end])
+        .collect();
+    let ends: Vec<P> = at_points(boxes, &own)
+        .into_iter()
+        .flat_map(|k| [walls[k].start, walls[k].end])
+        .collect();
+    at_points(boxes, &ends)
+}
+
+/// [`deciding`] for walls whose boxes are not known yet.
+pub(crate) fn deciding_among(walls: &[Wall], of: &[usize]) -> Vec<usize> {
+    deciding(walls, &boxes_of(walls), of)
+}
+
 /// The most walls of a storey at one snapshot that are joined with the walls around them only;
 /// when more are asked for, the storey is joined in one pass.
 const LOCAL_WALLS: usize = 48;
@@ -655,23 +721,7 @@ impl Storey {
     }
 
     fn new(ids: Vec<arc_base::ObjectId>, walls: Vec<Wall>) -> Self {
-        let boxes = walls
-            .iter()
-            .map(|w| {
-                // An arc lies within its sagitta of its chord.
-                let pad = w.bulge.abs() * w.chord() / 2.0;
-                (
-                    [
-                        w.start[0].min(w.end[0]) - pad,
-                        w.start[1].min(w.end[1]) - pad,
-                    ],
-                    [
-                        w.start[0].max(w.end[0]) + pad,
-                        w.start[1].max(w.end[1]) + pad,
-                    ],
-                )
-            })
-            .collect();
+        let boxes = boxes_of(&walls);
         Self {
             at: ids.iter().enumerate().map(|(i, id)| (*id, i)).collect(),
             thickest: walls.iter().map(|w| w.thickness).fold(0.0, f64::max),
@@ -680,30 +730,6 @@ impl Storey {
             walls,
             boxes,
         }
-    }
-
-    /// The walls that can end at or run through one of `points`: those whose baseline box holds
-    /// one, in the order of the storey.
-    fn at_points(&self, points: &[P]) -> Vec<usize> {
-        let gap = 8.0 * JOIN_TOLERANCE;
-        // One box around the points rejects most walls with one comparison.
-        let around = points.iter().fold(
-            ([f64::INFINITY; 2], [f64::NEG_INFINITY; 2]),
-            |(lo, hi), p| {
-                (
-                    [lo[0].min(p[0]), lo[1].min(p[1])],
-                    [hi[0].max(p[0]), hi[1].max(p[1])],
-                )
-            },
-        );
-        (0..self.walls.len())
-            .filter(|&k| {
-                boxes_meet(&self.boxes[k], &around, gap)
-                    && points
-                        .iter()
-                        .any(|p| boxes_meet(&self.boxes[k], &(*p, *p), gap))
-            })
-            .collect()
     }
 
     /// The footprints of every wall, in one pass.
@@ -720,19 +746,7 @@ impl Storey {
     fn alone(&self, i: usize) -> Vec<[P; 4]> {
         // shortcut: the pass over the storey finds only the first MAX_LONG very long walls as
         // through walls and this one the first of those near; they differ on a storey with more.
-        // The nodes of the wall are at its ends, and along it between the facets of an arc.
-        let own: Vec<P> = self.walls[i]
-            .facets()
-            .iter()
-            .flat_map(|f| [f.start, f.end])
-            .collect();
-        // What meets the far end of a wall at such a node decides how far a corner may reach.
-        let ends: Vec<P> = self
-            .at_points(&own)
-            .into_iter()
-            .flat_map(|k| [self.walls[k].start, self.walls[k].end])
-            .collect();
-        let set = self.at_points(&ends);
+        let set = deciding(&self.walls, &self.boxes, &[i]);
         let part: Vec<Wall> = set.iter().map(|&k| self.walls[k]).collect();
         let (flat, ranges) = expand(&part);
         let feet = footprints(&flat);

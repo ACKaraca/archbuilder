@@ -1,7 +1,8 @@
 //! The arrangements of a wall corner: the ways the walls whose ends meet at one point can be
 //! joined there (`docs/product/editing-behavior.md`, section 7.1).
 //!
-//! A corner is derived: the wall ends of one storey that coincide within the join tolerance. What
+//! A corner is derived: the wall ends of one storey that coincide within the join tolerance, and
+//! the wall on whose body they lie when there is one (a T). What
 //! is authored is the join style of each of those ends ([`JoinStyle`]), which belongs to that end
 //! and so to that corner only. [`arrangements`] lists the combinations of styles that give
 //! different footprints: the list is finite and has no repeats, and each entry is drawn exactly
@@ -10,7 +11,11 @@
 //!
 //! For two walls the list holds the miter, each wall running through with the other stopped at
 //! its face (butt, and cut square where that differs), and no join. For more walls it holds the
-//! join of all, the join without each one of them, and no join.
+//! join of all, the join without each one of them, and no join. At a T the wall that runs through
+//! has no end there and nothing to choose: the list is about the ends that stop at it.
+//!
+//! The ends of a corner may have styles that no entry of the list gives (two of four ends taken
+//! out of the join, by hand): then the corner has no present entry ([`current`] is `None`).
 // shortcut: with three or more walls the order in which they butt is not chosen (the walls that
 // continue each other run through, else all meet in a star); upgrade with the join engine.
 
@@ -44,6 +49,8 @@ pub struct Corner {
     pub at: P,
     /// The ends, in the order of the storey's walls.
     pub ends: Vec<End>,
+    /// At a T, the wall on whose body the ends lie; it runs through and has no end there.
+    pub through: Option<ObjectId>,
 }
 
 /// What an arrangement does.
@@ -98,7 +105,8 @@ fn gap(a: P, b: P) -> f64 {
 }
 
 /// The corner of `storey` nearest to `at` within `reach`: the ends that meet at the nearest wall
-/// end. `None` when no end is that near or only one end is there.
+/// end, and the wall on whose body that point lies. `None` when no end is that near, or one end
+/// is there alone.
 #[must_use]
 pub fn corner_at(snapshot: &Snapshot, storey: ObjectId, at: P, reach: f64) -> Option<Corner> {
     let walls: Vec<(ObjectId, Wall)> = spatial::walls(snapshot, storey)
@@ -119,45 +127,78 @@ pub fn corner_at(snapshot: &Snapshot, storey: ObjectId, at: P, reach: f64) -> Op
         })
         .take(MAX_ENDS)
         .collect();
-    (ends.len() >= 2).then_some(Corner {
+    // A T: the point lies on the body of a wall that has no end there.
+    let through = walls
+        .iter()
+        .find(|(id, w)| {
+            !ends.iter().any(|e| e.wall == *id)
+                && join::baseline_distance(w, node) <= JOIN_TOLERANCE
+        })
+        .map(|(id, _)| *id);
+    (ends.len() >= 2 || (through.is_some() && !ends.is_empty())).then_some(Corner {
         storey,
         at: node,
         ends,
+        through,
     })
 }
 
-/// The footprints of the walls of `corner` when its ends have the join styles `styles`.
-fn footprints_with(snapshot: &Snapshot, corner: &Corner, styles: &[JoinStyle]) -> Vec<Vec<[P; 4]>> {
-    let mut ids = Vec::new();
-    let mut walls = Vec::new();
-    for object in spatial::walls(snapshot, corner.storey) {
-        if let Some(mut wall) = Wall::from_values(&object.values) {
-            for (end, style) in corner.ends.iter().zip(styles) {
-                if end.wall == object.id {
-                    if end.end == 0 {
-                        wall.start_join = *style;
-                    } else {
-                        wall.end_join = *style;
-                    }
-                }
-            }
-            ids.push(object.id);
-            walls.push(wall);
+/// The walls that decide the footprints of the walls of a corner, in the order of the storey:
+/// the walls at their ends and at the far ends of those. The storey is read once for a corner,
+/// and each arrangement joins these walls only.
+struct Near {
+    ids: Vec<ObjectId>,
+    walls: Vec<Wall>,
+}
+
+impl Near {
+    fn of(snapshot: &Snapshot, corner: &Corner) -> Self {
+        let (ids, walls): (Vec<ObjectId>, Vec<Wall>) = spatial::walls(snapshot, corner.storey)
+            .iter()
+            .filter_map(|o| Wall::from_values(&o.values).map(|w| (o.id, w)))
+            .unzip();
+        let of: Vec<usize> = (0..ids.len())
+            .filter(|&k| corner.ends.iter().any(|e| e.wall == ids[k]))
+            .collect();
+        let set = join::deciding_among(&walls, &of);
+        Self {
+            ids: set.iter().map(|&k| ids[k]).collect(),
+            walls: set.iter().map(|&k| walls[k]).collect(),
         }
     }
-    let (flat, ranges) = join::expand(&walls);
-    let feet = join::footprints(&flat);
-    corner
-        .ends
-        .iter()
-        .map(|end| {
-            ids.iter()
+
+    /// The footprints of the walls of `corner` when its ends have the join styles `styles`.
+    fn footprints_with(&self, corner: &Corner, styles: &[JoinStyle]) -> Vec<Vec<[P; 4]>> {
+        let mut walls = self.walls.clone();
+        for (end, style) in corner.ends.iter().zip(styles) {
+            if let Some(wall) = self
+                .ids
+                .iter()
                 .position(|id| *id == end.wall)
-                .and_then(|k| ranges.get(k).cloned())
-                .and_then(|r| feet.get(r).map(<[_]>::to_vec))
-                .unwrap_or_default()
-        })
-        .collect()
+                .and_then(|k| walls.get_mut(k))
+            {
+                if end.end == 0 {
+                    wall.start_join = *style;
+                } else {
+                    wall.end_join = *style;
+                }
+            }
+        }
+        let (flat, ranges) = join::expand(&walls);
+        let feet = join::footprints(&flat);
+        corner
+            .ends
+            .iter()
+            .map(|end| {
+                self.ids
+                    .iter()
+                    .position(|id| *id == end.wall)
+                    .and_then(|k| ranges.get(k).cloned())
+                    .and_then(|r| feet.get(r).map(<[_]>::to_vec))
+                    .unwrap_or_default()
+            })
+            .collect()
+    }
 }
 
 fn same(a: &[Vec<[P; 4]>], b: &[Vec<[P; 4]>]) -> bool {
@@ -216,9 +257,10 @@ pub fn arrangements(snapshot: &Snapshot, corner: &Corner) -> Vec<Arrangement> {
         let left_out = one(k, JoinStyle::Disallowed);
         candidates.push((Kind::Without, Some(corner.ends[k].wall), left_out));
     }
+    let near = Near::of(snapshot, corner);
     let mut out: Vec<Arrangement> = Vec::new();
     for (kind, wall, styles) in candidates {
-        let footprints = footprints_with(snapshot, corner, &styles);
+        let footprints = near.footprints_with(corner, &styles);
         if !out.iter().any(|a| same(&a.footprints, &footprints)) {
             out.push(Arrangement {
                 kind,
@@ -232,9 +274,10 @@ pub fn arrangements(snapshot: &Snapshot, corner: &Corner) -> Vec<Arrangement> {
 }
 
 /// The arrangement of `list` the corner has now: the one that gives the footprints its ends'
-/// present styles give. `None` only for a list that is not the corner's.
+/// present styles give. `None` when no entry does: the styles of the ends were set one by one to
+/// something the list does not offer, or the list is not the corner's.
 #[must_use]
 pub fn current(snapshot: &Snapshot, corner: &Corner, list: &[Arrangement]) -> Option<usize> {
-    let now = footprints_with(snapshot, corner, &styles_of(snapshot, corner));
+    let now = Near::of(snapshot, corner).footprints_with(corner, &styles_of(snapshot, corner));
     list.iter().position(|a| same(&a.footprints, &now))
 }

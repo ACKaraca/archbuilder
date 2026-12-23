@@ -123,7 +123,16 @@ and for three walls or more the join without each one of them. Two entries that 
 footprints are listed once, so the list is finite and has no repeats, and each entry carries the
 footprints `join::footprints` makes of it, which is the preview. `archbuilder.wall.corner`
 applies an entry by its position or stepped from the present one, by writing the join styles of
-the ends at that corner only (one undo step); `archbuilder.wall.corner_list` lists them. The
+the ends at that corner only (one undo step); `archbuilder.wall.corner_list` lists them. A
+corner is also a T: an end that lies on the body of a wall (`through` in the result); the wall
+that runs through has no end there and nothing to choose, so the list is the stem stopped at its
+face or not joined. Two walls that only cross have no corner. When the ends of a corner have
+styles no entry gives (two of four ends taken out of the join by hand), the corner has no
+present entry: `current` is absent, every entry can be applied, and a step forward starts at the
+first. Each entry is made from the walls that decide the footprints of the corner's walls (those
+at their ends and at the far ends of those), which gives what the whole storey gives
+(`the_arrangements_among_many_walls_are_those_of_the_storey_joined_whole`); among 1012 walls the
+list takes 1 ms in a release build. The
 corner tool (`apps/archbuilder/src/corner_tool.rs`) picks a corner, steps with previous and next,
 ghosts the entry in turn, and applies or cancels. Not built: the order in which three or more
 walls butt, the default by build-up and priority at an L, and the fall back of a long miter to a
