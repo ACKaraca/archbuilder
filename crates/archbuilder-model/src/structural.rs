@@ -742,7 +742,7 @@ fn resolved(snapshot: &Snapshot, object: &Object, mut body: Body) -> Body {
     for taker in &takers {
         parts = parts
             .into_iter()
-            .flat_map(|(r, z0, z1)| crate::bodies::without(r, z0, z1, &taker.prism))
+            .flat_map(|(r, z0, z1)| crate::bodies::without(r, z0, z1, taker))
             .collect();
     }
     let mut solids = Vec::with_capacity(parts.len());

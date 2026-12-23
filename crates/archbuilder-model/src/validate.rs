@@ -37,6 +37,11 @@ fn folded(object: &Object) -> String {
     names::fold(types::text(&object.values, 0).unwrap_or_default())
 }
 
+/// Whether the name of `object` has the key `key` of [`folded`]; no key is built for it.
+fn named(object: &Object, key: &str) -> bool {
+    names::folds_to(types::text(&object.values, 0).unwrap_or_default(), key)
+}
+
 /// The type a container of `key` must have; `None` for the root.
 fn container_of(key: &str) -> Option<&'static [&'static str]> {
     match key {
@@ -207,7 +212,7 @@ fn check_object(candidate: &Snapshot, key: &str, object: &Arc<Object>, out: &mut
     if !UNNAMED.contains(&key)
         && objects(candidate, key)
             .iter()
-            .any(|o| o.id != object.id && scope(o) && folded(o) == own)
+            .any(|o| o.id != object.id && scope(o) && named(o, &own))
     {
         out.push(name_taken(object));
     }
@@ -971,28 +976,68 @@ pub fn refusal_code(refusal: crate::floor::Refusal) -> arc_base::ErrorCode {
     }
 }
 
-/// The inserts a change of other objects can break: those of every wall that changed or stands on
-/// a storey that has a changed wall (joins move the ends), and those of walls on a storey or a
-/// level that changed or whose top follows one (the base and the height move). An insert that
-/// changed is checked on its own.
+/// The inserts a change of other objects can break: those of every wall that changed, those of
+/// the walls near a changed wall (joins move the ends, and a door may now open into it), and
+/// those of walls on a storey or a level that changed or whose top follows one (the base and the
+/// height move). An insert that changed is checked on its own.
+///
+/// A wall is near a changed wall when their plan boxes come closer than the widest opening of
+/// the wall and a meter: what a far wall does changes neither its ends nor what its doors open
+/// into. The cost is that of the doors near the change, not of the storey.
 fn check_inserts_of_walls(
     candidate: &Snapshot,
     touched: &BTreeMap<ObjectId, Change>,
     out: &mut Vec<Error>,
 ) {
+    /// The reach of a wall without openings wider than this, in meters: walls farther from every
+    /// changed wall are skipped before their openings are read.
+    const FAR: f64 = 12.0;
     let live = |id: &ObjectId| matches!(touched.get(id), Some(c) if *c != Change::Deleted);
+    /// The lowest and the highest corner of a wall in plan.
+    type PlanBox = ([f64; 2], [f64; 2]);
+    let plan_box = |wall: &Object| -> Option<PlanBox> {
+        let w = crate::wall::Wall::from_values(&wall.values)?;
+        // An arc lies within its sagitta of its chord.
+        let pad = w.thickness + w.bulge.abs() * w.chord() / 2.0;
+        Some((
+            [
+                w.start[0].min(w.end[0]) - pad,
+                w.start[1].min(w.end[1]) - pad,
+            ],
+            [
+                w.start[0].max(w.end[0]) + pad,
+                w.start[1].max(w.end[1]) + pad,
+            ],
+        ))
+    };
     let mut storeys: Vec<ObjectId> = Vec::new();
+    // The storeys that have a changed wall, with the plan boxes of those walls.
+    let mut changed: Vec<(ObjectId, PlanBox)> = Vec::new();
     let mut walls: Vec<Arc<Object>> = Vec::new();
     for (id, change) in touched {
         if *change == Change::Deleted {
             continue;
         }
         match type_of(candidate, *id).as_deref() {
-            Some(WALL) => storeys.extend(get(candidate, *id).and_then(|w| w.header.owner)),
+            Some(WALL) => {
+                if let Some(wall) = get(candidate, *id)
+                    && let (Some(storey), Some(b)) = (wall.header.owner, plan_box(&wall))
+                {
+                    changed.push((storey, b));
+                }
+            }
             Some(STOREY) => storeys.push(*id),
             _ => {}
         }
     }
+    let within = |wall: &Object, reach: f64| {
+        plan_box(wall).is_none_or(|(lo, hi)| {
+            changed.iter().any(|(storey, (clo, chi))| {
+                wall.header.owner == Some(*storey)
+                    && (0..2).all(|k| lo[k] - reach <= chi[k] && clo[k] <= hi[k] + reach)
+            })
+        })
+    };
     let level_moved = touched
         .keys()
         .any(|id| live(id) && type_of(candidate, *id).as_deref() == Some(LEVEL));
@@ -1005,12 +1050,30 @@ fn check_inserts_of_walls(
                     .and_then(|o| get(candidate, o))
                     .and_then(|s| crate::spatial::level_of(candidate, &s))
                     .is_some_and(|l| live(&l.id)));
-        if on_level || wall.header.owner.is_some_and(|o| storeys.contains(&o)) {
+        if on_level
+            || wall.header.owner.is_some_and(|o| storeys.contains(&o))
+            || live(&wall.id)
+            || within(&wall, FAR)
+        {
             walls.push(wall);
         }
     }
-    for wall in walls {
-        for (insert, _) in crate::insert::hosted(candidate, wall.id) {
+    let whole = |wall: &Object| {
+        level_moved || wall.header.owner.is_some_and(|o| storeys.contains(&o)) || live(&wall.id)
+    };
+    // Most walls host nothing: those are not asked for what they host.
+    let hosts: std::collections::BTreeSet<ObjectId> = crate::insert::HOSTED
+        .iter()
+        .flat_map(|key| objects(candidate, key))
+        .filter_map(|o| o.header.owner)
+        .collect();
+    for wall in walls.into_iter().filter(|w| hosts.contains(&w.id)) {
+        let hosted = crate::insert::hosted(candidate, wall.id);
+        let widest = hosted.iter().map(|(_, i)| i.width).fold(0.0, f64::max);
+        if hosted.is_empty() || !(whole(&wall) || within(&wall, widest + 1.0)) {
+            continue;
+        }
+        for (insert, _) in hosted {
             if !live(&insert.id) {
                 out.extend(crate::insert::problems(candidate, &insert));
             }
@@ -1539,10 +1602,15 @@ pub fn pin_refusal(
                 // Parameter values are data, not placement: a pinned element takes them.
                 let values = crate::parameter::field_at(base, &key);
                 let phases = crate::phase::slots(base, &key);
+                // A door, window or opening whose wall's start moved has its distance rewritten
+                // and stands where it stood: that is no change of a pinned one.
+                let distance = crate::phase::field_at(base, &key, "distance")
+                    .filter(|_| insert_stays(base, candidate, &before, &after));
                 after.header.owner != before.header.owner
                     || (0..before.values.len().max(after.values.len())).any(|k| {
                         !free.contains(&k)
                             && Some(k) != values
+                            && Some(k) != distance
                             && !phases.contains(&Some(k))
                             && before.values.get(k) != after.values.get(k)
                     })
@@ -1553,6 +1621,23 @@ pub fn pin_refusal(
         }
     }
     None
+}
+
+/// Whether the door, window or opening `after` stands in the candidate where `before` stood in
+/// the base: on the same wall, at the same point of the plan.
+fn insert_stays(base: &Snapshot, candidate: &Snapshot, before: &Object, after: &Object) -> bool {
+    let place = |snapshot: &Snapshot, object: &Object| {
+        let item = crate::insert::Insert::of(snapshot, object)?;
+        let wall = object
+            .header
+            .owner
+            .and_then(|w| get(snapshot, w))
+            .and_then(|w| crate::wall::Wall::from_values(&w.values))?;
+        Some(wall.point_at(item.distance))
+    };
+    place(base, before)
+        .zip(place(candidate, after))
+        .is_some_and(|(a, b)| (a[0] - b[0]).hypot(a[1] - b[1]) <= 1.0e-6)
 }
 
 /// What a warning of the register is about; the warnings panel filters by it.

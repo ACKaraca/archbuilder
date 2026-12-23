@@ -576,6 +576,59 @@ impl Random {
     }
 }
 
+/// What a plan must hold whatever the commands do with it: no wall that is not held turns end
+/// for end (nor a held one that is only moved), nothing changes by less than a nanometer, and
+/// an end of a wall that is not held, once moved, still meets a wall.
+fn sound(ids: &[ObjectId], fixture: &[Wall], ghost: &Plan, gesture: Gesture, round: usize) {
+    let now: Vec<Wall> = ids
+        .iter()
+        .zip(fixture)
+        .map(|(id, was)| {
+            ghost
+                .changes
+                .iter()
+                .find(|c| c.wall == *id)
+                .map_or(*was, |c| c.new)
+        })
+        .collect();
+    let gap = |a: [f64; 2], b: [f64; 2]| (a[0] - b[0]).hypot(a[1] - b[1]);
+    for change in &ghost.changes {
+        let (old, new) = (&change.old, &change.new);
+        let moved = gap(old.start, new.start).max(gap(old.end, new.end));
+        assert!(
+            moved > 1e-9 || (old.bulge - new.bulge).abs() > 1e-12,
+            "round {round}: {} changes by {moved}",
+            change.wall
+        );
+        let kept_direction = !change.held || matches!(gesture, Gesture::Move(_));
+        if kept_direction && !old.is_arc() {
+            let dot = (new.end[0] - new.start[0]) * (old.end[0] - old.start[0])
+                + (new.end[1] - new.start[1]) * (old.end[1] - old.start[1]);
+            assert!(dot > 0.0, "round {round}: {} is turned round", change.wall);
+        }
+        // A wall that follows moves one end along its line. (A peer taken along with a corner
+        // shifts as a whole, and its far corner may open, which the plan then says.)
+        let follows =
+            !change.held && (gap(old.start, new.start) <= 1e-9 || gap(old.end, new.end) <= 1e-9);
+        if !follows {
+            continue;
+        }
+        for (was, end) in [(old.start, new.start), (old.end, new.end)] {
+            if gap(was, end) <= 1e-9 {
+                continue;
+            }
+            let meets = ids.iter().zip(&now).any(|(id, other)| {
+                *id != change.wall && archbuilder_model::join::baseline_distance(other, end) <= 1e-4
+            });
+            assert!(
+                meets,
+                "round {round}: {} is left hanging at {end:?}",
+                change.wall
+            );
+        }
+    }
+}
+
 #[test]
 fn a31_a_thousand_random_drags_and_moves_end_as_their_ghosts_show() {
     let env = Env::new();
@@ -635,6 +688,9 @@ fn a31_a_thousand_random_drags_and_moves_end_as_their_ghosts_show() {
             }
         };
         let ghost = plan(&env, &[id], gesture, toggled);
+        if let Ok(ghost) = &ghost {
+            sound(&walls, &fixture, ghost, gesture, round);
+        }
         let ran = env.run(command, params);
         match (&ghost, &ran) {
             (Ok(ghost), Ok(_)) => {
@@ -717,6 +773,21 @@ fn both_walls_of_a_corner_held_move_the_corner_as_one() {
     assert_eq!((new(b).start, new(b).end), ([6.0, -1.0], [5.0, 4.0]));
     assert_eq!((ghost.follows(), ghost.opens()), (0, 0));
     assert!(ghost.changes.iter().all(|change| change.wall != c));
+    // The command takes the other held walls and leaves what the ghost showed, in one step.
+    let before = env.dump();
+    let made = env
+        .run(
+            "archbuilder.wall.move_end",
+            json!({"wall": a, "end": "end", "to": [6.0, -1.0], "with": [b]}),
+        )
+        .unwrap()
+        .value;
+    assert_eq!(made["objects"], 2);
+    assert_eq!(line(&env, a), ([0.0, 0.0], [6.0, -1.0]));
+    assert_eq!(line(&env, b), ([6.0, -1.0], [5.0, 4.0]));
+    assert_eq!(line(&env, c), ([5.0, 4.0], [0.0, 4.0]));
+    undo(&env);
+    assert_eq!(env.dump(), before);
 }
 
 #[test]
@@ -741,27 +812,422 @@ fn ends_with_a_disallowed_join_are_no_neighbors() {
 #[test]
 #[ignore = "a measurement"]
 #[allow(clippy::print_stdout, reason = "a measurement")]
-fn the_cost_of_a_plan_on_a_storey_of_840_walls() {
-    // A 20 by 20 grid of rooms in pieces of one meter. Run in release:
+fn the_cost_of_a_plan_on_a_storey_of_2000_walls_and_280_doors() {
+    // A 31 by 31 grid of rooms in wall pieces of one meter (1984 walls), a door in every seventh
+    // wall. Run in release:
     // `cargo test --release -p archbuilder-commands --test meet -- --ignored --nocapture`.
     let env = Env::new();
-    let mut first = None;
-    for i in 0..=20 {
-        for k in 0..20 {
+    let mut walls = Vec::new();
+    for i in 0..=31 {
+        for k in 0..31 {
             let (a, b, c) = (f64::from(k), f64::from(k + 1), f64::from(i));
-            let id = wall_at(&env, [a, c], [b, c]);
-            wall_at(&env, [c, a], [c, b]);
-            first.get_or_insert(id);
+            walls.push(wall_at(&env, [a, c], [b, c]));
+            walls.push(wall_at(&env, [c, a], [c, b]));
         }
     }
-    let held = [first.unwrap()];
-    let started = std::time::Instant::now();
-    for round in 0..50 {
-        let to = [1.0, 0.01 * f64::from(round) + 0.1];
-        let end = Gesture::End { end: 1, to };
-        let _ = plan(&env, &held, end, round % 2 == 0);
-        let drag = Gesture::Move(Xform::Translate([0.0, -0.01 * f64::from(round) - 0.1]));
-        let _ = plan(&env, &held, drag, false);
+    let mut doors = 0;
+    for wall in walls.iter().step_by(7) {
+        let placed = env.run(
+            "archbuilder.door.place",
+            json!({"wall": wall, "distance": 0.5, "width": 0.6}),
+        );
+        doors += usize::from(placed.is_ok());
     }
-    println!("one plan: {:?}", started.elapsed() / 100);
+    println!("{} walls, {doors} doors", walls.len());
+    // A wall in the middle of the grid, with peers at both ends and doors around it.
+    let held = [walls[walls.len() / 2 + 8]];
+    let timed = |name: &str, toggled: bool, gesture: &dyn Fn(u32) -> Gesture| {
+        let started = std::time::Instant::now();
+        let mut normal = 0;
+        for round in 0..100 {
+            normal += u32::from(plan(&env, &held, gesture(round), toggled).is_ok());
+        }
+        println!(
+            "{name}: {:?} a plan, {normal} of 100 normal",
+            started.elapsed() / 100
+        );
+    };
+    let own = wall(&env, held[0]);
+    let step = |round: u32| 0.002 * f64::from(round) + 0.05;
+    let along = [own.end[0] - own.start[0], own.end[1] - own.start[1]];
+    timed("end drag", false, &|r| Gesture::End {
+        end: 1,
+        to: [
+            own.end[0] - along[0] * step(r),
+            own.end[1] - along[1] * step(r),
+        ],
+    });
+    timed("end drag, corner taken along", true, &|r| Gesture::End {
+        end: 1,
+        to: [
+            own.end[0] - along[0] * step(r),
+            own.end[1] - along[1] * step(r),
+        ],
+    });
+    timed("whole move", false, &|r| {
+        Gesture::Move(Xform::Translate([-along[1] * step(r), along[0] * step(r)]))
+    });
+    timed("whole move, neighbors left", true, &|r| {
+        Gesture::Move(Xform::Translate([step(r), step(r)]))
+    });
+}
+
+// The findings of the review of the plan function follow: each test fails without its fix.
+
+fn mv(env: &Env, ids: &[ObjectId], d: [f64; 2]) -> arc_base::Result<Json> {
+    env.run(
+        "archbuilder.modify.move",
+        json!({"objects": ids, "displacement": d}),
+    )
+    .map(|o| o.value)
+}
+
+#[test]
+fn three_walls_in_one_corner_follow_the_same_way_in_every_creation_order() {
+    // A (0,0)-(5,0), B (5,0)-(5,4), C (5,0)-(8,3): the three meet at (5, 0).
+    let lines = [
+        ([0.0, 0.0], [5.0, 0.0]),
+        ([5.0, 0.0], [5.0, 4.0]),
+        ([5.0, 0.0], [8.0, 3.0]),
+    ];
+    for order in [
+        [0, 1, 2],
+        [0, 2, 1],
+        [1, 0, 2],
+        [1, 2, 0],
+        [2, 0, 1],
+        [2, 1, 0],
+    ] {
+        for up in [true, false] {
+            let env = Env::new();
+            let mut ids = [None; 3];
+            for k in order {
+                ids[k] = Some(wall_at(&env, lines[k].0, lines[k].1));
+            }
+            let [a, b, c] = ids.map(Option::unwrap);
+            let made = mv(&env, &[a], [0.0, if up { 1.0 } else { -1.0 }]).unwrap();
+            // A's end goes to the corner farthest out; the other wall stands on A's body.
+            let (end, foot_b, foot_c) = if up {
+                ([6.0, 1.0], [5.0, 1.0], [6.0, 1.0])
+            } else {
+                ([5.0, -1.0], [5.0, -1.0], [4.0, -1.0])
+            };
+            near(wall(&env, a).end, end);
+            near(wall(&env, b).start, foot_b);
+            near(wall(&env, c).start, foot_c);
+            assert_eq!(wall(&env, b).end, [5.0, 4.0]);
+            assert_eq!(wall(&env, c).end, [8.0, 3.0]);
+            assert_eq!(made["reconnected"], 2, "{order:?} {up}");
+            assert!(made.get("unjoined").is_none(), "{order:?} {up}: {made}");
+        }
+    }
+}
+
+#[test]
+fn a_stem_between_two_held_halves_lands_on_the_half_it_meets() {
+    let env = Env::new();
+    let (first, second) = split_halves(&env);
+    let stem = wall_at(&env, [5.0, 0.0], [5.0, 4.0]);
+    mv(&env, &[first, second], [0.7, -0.5]).unwrap();
+    near(wall(&env, first).end, [5.7, -0.5]);
+    near(wall(&env, second).start, [5.7, -0.5]);
+    near(wall(&env, stem).start, [5.0, -0.5]);
+    assert_eq!(wall(&env, stem).end, [5.0, 4.0]);
+}
+
+#[test]
+fn a_wall_that_its_corners_would_turn_end_for_end_is_impossible() {
+    let too_short = |result: Result<Plan, Impossible>| match result {
+        Err(Impossible::TooShort { wall, .. }) => wall,
+        other => panic!("{other:?}"),
+    };
+    // Held: the corners of A's two ends would cross each other.
+    let env = Env::new();
+    let a = wall_at(&env, [0.0, 0.0], [5.0, 0.0]);
+    wall_at(&env, [5.0, 0.0], [8.0, -3.0]);
+    wall_at(&env, [-3.0, -3.0], [0.0, 0.0]);
+    let up = Gesture::Move(Xform::Translate([0.0, 3.0]));
+    assert_eq!(too_short(plan(&env, &[a], up, false)), a);
+    let before = env.dump();
+    assert_eq!(
+        mv(&env, &[a], [0.0, 3.0]).unwrap_err().code(),
+        "ab.model.wall_too_short"
+    );
+    assert_eq!(env.dump(), before);
+    // Held: a nearly parallel peer would pull the end far behind the start.
+    let env = Env::new();
+    let a = wall_at(&env, [0.0, 0.0], [5.0, 0.0]);
+    wall_at(&env, [5.0, 0.0], [10.0, 0.1]);
+    let down = Gesture::Move(Xform::Translate([0.0, -0.5]));
+    assert_eq!(too_short(plan(&env, &[a], down, false)), a);
+    // Not held: a peer taken along with the corner would be turned by its far corner.
+    let env = Env::new();
+    let a = wall_at(&env, [5.0, -3.0], [5.0, 0.0]);
+    let b = wall_at(&env, [2.0, 0.0], [5.0, 0.0]);
+    wall_at(&env, [2.0, 0.0], [5.0, 3.0]);
+    let end = Gesture::End {
+        end: 1,
+        to: [4.0, 2.5],
+    };
+    assert_eq!(too_short(plan(&env, &[a], end, true)), b);
+}
+
+#[test]
+fn a_held_end_does_not_slide_past_the_end_of_its_carrier() {
+    let env = Env::new();
+    let carrier = wall_at(&env, [0.0, 0.0], [5.0, 5.0]);
+    let stem = wall_at(&env, [2.0, 2.0], [2.0, 9.0]);
+    let made = mv(&env, &[stem], [4.0, 0.0]).unwrap();
+    // The carrier ends at (5, 5): the stem keeps its length and its corner opens.
+    assert_eq!(line(&env, stem), ([6.0, 2.0], [6.0, 9.0]));
+    assert_eq!(line(&env, carrier), ([0.0, 0.0], [5.0, 5.0]));
+    assert_eq!(made["unjoined"].as_array().unwrap().len(), 1);
+    // Within the carrier it still slides.
+    env.document.undo().wait().unwrap();
+    mv(&env, &[stem], [2.0, 0.0]).unwrap();
+    near(wall(&env, stem).start, [4.0, 4.0]);
+}
+
+#[test]
+fn a_wall_held_with_its_own_door_or_named_twice_is_one_held_wall() {
+    let env = Env::new();
+    let a = wall_at(&env, [0.0, 0.0], [5.0, 0.0]);
+    wall_at(&env, [5.0, 0.0], [5.0, 4.0]);
+    let door: ObjectId = env
+        .run(
+            "archbuilder.door.place",
+            json!({"wall": a, "distance": 2.0}),
+        )
+        .unwrap()
+        .value["insert"]
+        .as_str()
+        .unwrap()
+        .parse()
+        .unwrap();
+    let drag = Gesture::Move(Xform::Translate([0.7, -0.5]));
+    for held in [vec![a, door], vec![a, a], vec![door, a]] {
+        let ghost = plan(&env, &held, drag, false).unwrap();
+        assert!(ghost.locked, "{held:?}");
+        near(ghost.offset.unwrap(), [0.0, -0.5]);
+    }
+    // The command agrees with the plan.
+    mv(&env, &[a, door], [0.7, -0.5]).unwrap();
+    assert_eq!(line(&env, a), ([0.0, -0.5], [5.0, -0.5]));
+}
+
+#[test]
+fn a_rider_that_stays_is_not_rewritten_and_a_pinned_door_that_keeps_its_place_refuses_nothing() {
+    // The rider is drawn away from the wall, then toward it: the result is the same.
+    for toward in [false, true] {
+        let env = Env::new();
+        let a = wall_at(&env, [0.0, 0.0], [5.0, 0.0]);
+        let rider = if toward {
+            wall_at(&env, [2.0, 3.0], [2.0, 0.0])
+        } else {
+            wall_at(&env, [2.0, 0.0], [2.0, 3.0])
+        };
+        let door: ObjectId = env
+            .run(
+                "archbuilder.door.place",
+                json!({"wall": rider, "distance": 1.5}),
+            )
+            .unwrap()
+            .value["insert"]
+            .as_str()
+            .unwrap()
+            .parse()
+            .unwrap();
+        env.run("archbuilder.element.pin", json!({"objects": [door]}))
+            .unwrap();
+        let was = wall(&env, rider);
+        // The end of A drags along A's own line, with odd numbers: the rider does not change.
+        for x in [4.123_456_789, 6.987_654_321, 3.000_000_001] {
+            let end = Gesture::End {
+                end: 1,
+                to: [x, 0.0],
+            };
+            let ghost = plan(&env, &[a], end, false).unwrap();
+            assert_eq!(ghost.changes.len(), 1, "{toward} {x}");
+            assert_eq!(ghost.kept, 0);
+            move_end(&env, a, [x, 0.0], false).unwrap();
+            assert_eq!(wall(&env, rider), was);
+            undo(&env);
+        }
+        // A moves across: the rider follows, and its pinned door stands where it stood.
+        let place = |env: &Env| {
+            let s = env.snapshot();
+            let item = &hosted(&s, rider)[0].1;
+            wall(env, rider).point_at(item.distance)
+        };
+        let stood = place(&env);
+        mv(&env, &[a], [0.0, -1.0]).unwrap();
+        near(place(&env), stood);
+        assert!((wall(&env, rider).length() - 4.0).abs() < 1e-9);
+    }
+}
+
+#[test]
+fn mirroring_a_joined_wall_names_no_corner_that_stays_closed() {
+    let env = Env::new();
+    let [a, b, _, d] = room_r(&env);
+    let made = env
+        .run(
+            "archbuilder.modify.mirror",
+            json!({"objects": [a], "axis": [[0.0, -1.0], [1.0, -1.0]], "keep": false}),
+        )
+        .unwrap()
+        .value;
+    // A lies on y = -2 now, B and D reach down to it: every corner is closed.
+    near(wall(&env, b).start, [5.0, -2.0]);
+    near(wall(&env, d).end, [0.0, -2.0]);
+    assert!(made.get("unjoined").is_none(), "{made}");
+    assert_eq!(made["reconnected"], 2);
+}
+
+#[test]
+fn a_typed_radius_goes_through_the_plan() {
+    let env = Env::new();
+    let arc = half_circle(&env);
+    // A wall standing on the lowest point of the arc, one beside the arc that it will not
+    // reach, and a door in the middle of the arc.
+    let rider = wall_at(&env, [2.0, -2.0], [2.0, -5.0]);
+    env.run(
+        "archbuilder.door.place",
+        json!({"wall": arc, "distance": std::f64::consts::PI, "width": 0.9}),
+    )
+    .unwrap();
+    let made = env
+        .run(
+            "archbuilder.wall.set_arc",
+            json!({"walls": [arc], "radius": 4.0}),
+        )
+        .unwrap()
+        .value;
+    let flat = wall(&env, arc);
+    assert_eq!((flat.start, flat.end), ([0.0, 0.0], [4.0, 0.0]));
+    // The arc is flatter: its lowest point is 4 - sqrt(12) below the chord. The rider follows
+    // along its own line, and the door is in the middle still.
+    let low = -(4.0 - 12.0_f64.sqrt());
+    near(wall(&env, rider).start, [2.0, low]);
+    assert!(made.get("unjoined").is_none(), "{made}");
+    let door = hosted(&env.snapshot(), arc)[0].1.distance;
+    assert!((door - flat.length() / 2.0).abs() < 1e-9);
+    undo(&env);
+    // A wall on the arc that the new arc does not meet: its corner opens and it is named.
+    let low = -std::f64::consts::SQRT_2;
+    let aside = wall_at(&env, [0.585_786_437_626_905, low], [-3.0, low]);
+    let made = env
+        .run(
+            "archbuilder.wall.set_arc",
+            json!({"walls": [arc], "radius": 4.0}),
+        )
+        .unwrap()
+        .value;
+    assert_eq!(made["unjoined"].as_array().unwrap().len(), 1, "{made}");
+    assert_eq!(wall(&env, aside).start[1], low);
+    undo(&env);
+    // A radius so large that the wall would be straight is refused, not taken silently.
+    let before = env.dump();
+    assert_eq!(
+        env.run(
+            "archbuilder.wall.set_arc",
+            json!({"walls": [arc], "radius": 1.0e12})
+        )
+        .unwrap_err()
+        .code(),
+        "ab.cmd.arc_radius"
+    );
+    assert_eq!(env.dump(), before);
+}
+
+/// The fixture of the order test: lines by a fixed index.
+const ORDERED: [([f64; 2], [f64; 2]); 9] = [
+    ([0.0, 0.0], [5.0, 0.0]),
+    ([5.0, 0.0], [5.0, 4.0]),
+    ([5.0, 4.0], [0.0, 4.0]),
+    ([0.0, 4.0], [0.0, 0.0]),
+    ([3.0, 0.0], [3.0, 4.0]),
+    ([3.0, 2.0], [5.0, 2.0]),
+    ([5.0, 0.0], [8.0, 3.0]),
+    ([5.0, 0.0], [8.0, 0.0]),
+    ([0.0, 0.0], [-2.0, -2.0]),
+];
+
+/// What a plan does to the walls of [`ORDERED`], by index: the new lines, or the reason.
+fn outcome(env: &Env, ids: &[ObjectId], held: usize, gesture: Gesture, toggled: bool) -> String {
+    match plan(env, &[ids[held]], gesture, toggled) {
+        Ok(ghost) => {
+            let mut lines: Vec<String> = ghost
+                .changes
+                .iter()
+                .map(|c| {
+                    let k = ids.iter().position(|id| *id == c.wall).unwrap();
+                    format!("{k}: {:?} {:?}", c.new.start, c.new.end)
+                })
+                .collect();
+            lines.sort();
+            let mut corners: Vec<String> = ghost
+                .corners
+                .iter()
+                .map(|c| format!("{} {:?}", c.opens, c.at))
+                .collect();
+            corners.sort();
+            format!("{lines:?} {corners:?} {} {:?}", ghost.kept, ghost.offset)
+        }
+        Err(reason) => std::mem::discriminant(&reason).pipe_debug(),
+    }
+}
+
+trait PipeDebug {
+    fn pipe_debug(&self) -> String;
+}
+
+impl<T: std::fmt::Debug> PipeDebug for T {
+    fn pipe_debug(&self) -> String {
+        format!("{self:?}")
+    }
+}
+
+#[test]
+fn a_plan_does_not_depend_on_the_order_the_walls_were_made_in() {
+    let build = |order: &[usize]| {
+        let env = Env::new();
+        let mut ids = vec![None; ORDERED.len()];
+        for &k in order {
+            ids[k] = Some(wall_at(&env, ORDERED[k].0, ORDERED[k].1));
+        }
+        let ids: Vec<ObjectId> = ids.into_iter().map(Option::unwrap).collect();
+        (env, ids)
+    };
+    let (forward, a) = build(&[0, 1, 2, 3, 4, 5, 6, 7, 8]);
+    let (backward, b) = build(&[8, 7, 6, 5, 4, 3, 2, 1, 0]);
+    let (mixed, c) = build(&[6, 1, 8, 0, 5, 3, 7, 2, 4]);
+    let mut random = Random(121);
+    for round in 0..400 {
+        let held = random.below(ORDERED.len() as u64);
+        let toggled = random.below(2) == 1;
+        let to = [random.coordinate(), random.coordinate()];
+        let gesture = match random.below(3) {
+            0 => Gesture::End {
+                end: random.below(2),
+                to,
+            },
+            1 => Gesture::Move(Xform::Translate(to)),
+            _ => Gesture::Length {
+                fixed: random.below(2),
+                length: to[0].abs() + 0.25,
+            },
+        };
+        let first = outcome(&forward, &a, held, gesture, toggled);
+        assert_eq!(
+            first,
+            outcome(&backward, &b, held, gesture, toggled),
+            "round {round}"
+        );
+        assert_eq!(
+            first,
+            outcome(&mixed, &c, held, gesture, toggled),
+            "round {round}"
+        );
+    }
 }

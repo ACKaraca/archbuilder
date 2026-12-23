@@ -146,13 +146,15 @@ pub struct Join {
 }
 
 impl Join {
-    /// The join of a record; `None` when a body is missing.
+    /// The join of a record; `None` when a body is missing or both are one element.
     #[must_use]
     pub fn of(object: &Object) -> Option<Self> {
-        Some(Self {
+        let first = reference(&object.values, body_join::FIRST)?;
+        let second = reference(&object.values, body_join::SECOND)?;
+        (first != second).then_some(Self {
             id: object.id,
-            first: reference(&object.values, body_join::FIRST)?,
-            second: reference(&object.values, body_join::SECOND)?,
+            first,
+            second,
             state: State::from_code(code(&object.values, body_join::STATE)),
             through: Through::from_code(code(&object.values, body_join::THROUGH)),
         })
@@ -205,14 +207,22 @@ pub struct Cut {
 }
 
 impl Cut {
-    /// The cut of a record; `None` when a body is missing.
+    /// The cut of a record; `None` when a body is missing or both are one element.
     #[must_use]
     pub fn of(object: &Object) -> Option<Self> {
-        Some(Self {
+        let target = reference(&object.values, body_cut::TARGET)?;
+        let cutter = reference(&object.values, body_cut::CUTTER)?;
+        (target != cutter).then_some(Self {
             id: object.id,
-            target: reference(&object.values, body_cut::TARGET)?,
-            cutter: reference(&object.values, body_cut::CUTTER)?,
+            target,
+            cutter,
         })
+    }
+
+    /// Whether the record is about the pair, in either order.
+    #[must_use]
+    pub fn is_of(&self, a: ObjectId, b: ObjectId) -> bool {
+        (self.target == a && self.cutter == b) || (self.target == b && self.cutter == a)
     }
 
     /// The field values of a cut record.
@@ -225,22 +235,41 @@ impl Cut {
     }
 }
 
-/// The join records of the document.
-#[must_use]
-pub fn joins(snapshot: &Snapshot) -> Vec<Join> {
-    spatial::objects(snapshot, BODY_JOIN)
-        .iter()
-        .filter_map(|o| Join::of(o))
-        .collect()
+/// The join and the cut records of the document that count, read once for a snapshot: one join
+/// for a pair of bodies and one cut for a pair, whichever cuts, the first in the order of the
+/// records. A file may hold more; they are kept and have no effect.
+fn relations(snapshot: &Snapshot) -> (Vec<Join>, Vec<Cut>) {
+    let made = crate::made::Made::of(snapshot);
+    made.relations
+        .get_or_init(|| {
+            let pair = |a: ObjectId, b: ObjectId| (a.min(b), a.max(b));
+            let mut seen = std::collections::HashSet::new();
+            let joins = spatial::objects(snapshot, BODY_JOIN)
+                .iter()
+                .filter_map(|o| Join::of(o))
+                .filter(|j| seen.insert(pair(j.first, j.second)))
+                .collect();
+            seen.clear();
+            let cuts = spatial::objects(snapshot, BODY_CUT)
+                .iter()
+                .filter_map(|o| Cut::of(o))
+                .filter(|c| seen.insert(pair(c.target, c.cutter)))
+                .collect();
+            (joins, cuts)
+        })
+        .clone()
 }
 
-/// The cut records of the document.
+/// The join records of the document that count: see [`relations`].
+#[must_use]
+pub fn joins(snapshot: &Snapshot) -> Vec<Join> {
+    relations(snapshot).0
+}
+
+/// The cut records of the document that count: see [`relations`].
 #[must_use]
 pub fn cuts(snapshot: &Snapshot) -> Vec<Cut> {
-    spatial::objects(snapshot, BODY_CUT)
-        .iter()
-        .filter_map(|o| Cut::of(o))
-        .collect()
+    relations(snapshot).1
 }
 
 /// The join record of the pair, in either order.
@@ -337,6 +366,106 @@ pub fn prisms_of(snapshot: &Snapshot, object: &Object, core: bool) -> Option<Vec
 #[must_use]
 pub fn prisms(snapshot: &Snapshot, object: &Object) -> Option<Vec<Prism>> {
     prisms_of(snapshot, object, false)
+}
+
+/// A part of the exact body of an element: a region of plan over a range of heights.
+#[derive(Debug, Clone)]
+pub struct Space {
+    /// The part in plan, with its holes.
+    pub region: Region,
+    /// The lowest and the highest elevation.
+    pub z: (f64, f64),
+    /// The priority of the function of the layer the part is of: 0 is structure, lower is
+    /// stronger. A column, a beam and a floor are structure.
+    pub rank: u8,
+}
+
+/// The exact body of the element `object` before joins and cuts: a wall by its layers in bands
+/// of heights with the openings of its doors and windows cut, as its corners and the slabs leave
+/// them; a column and a beam by their outline; a floor by its boundary with its holes. Empty for
+/// another kind and for a roof.
+#[must_use]
+pub fn spaces(snapshot: &Snapshot, object: &Object) -> Vec<Space> {
+    let kind = spatial::type_of(snapshot, object.id);
+    if kind.as_deref() == Some(WALL)
+        && let Some(parts) = crate::cleanup::layer_parts(snapshot, object, true)
+    {
+        return parts
+            .iter()
+            .map(|p| Space {
+                region: p.region.clone(),
+                z: p.z,
+                rank: p.rank,
+            })
+            .collect();
+    }
+    if kind.as_deref() == Some(FLOOR) {
+        return crate::floor::Derived::of(snapshot, object)
+            .and_then(|d| Some((d.boundary.region().ok()?, d.z_range())))
+            .map(|(region, z)| Space { region, z, rank: 0 })
+            .into_iter()
+            .collect();
+    }
+    // A wall whose layers cannot be read in bands (a profile) is the prism around it.
+    prisms(snapshot, object)
+        .unwrap_or_default()
+        .into_iter()
+        .filter_map(|p| {
+            Some(Space {
+                region: region(&p.outline)?,
+                z: p.z,
+                rank: 0,
+            })
+        })
+        .collect()
+}
+
+/// The volume the exact bodies of two elements share, in cubic meters.
+fn shared_exactly(a: &[Space], b: &[Space]) -> f64 {
+    let mut volume = 0.0;
+    for p in a {
+        for q in b {
+            let height = p.z.1.min(q.z.1) - p.z.0.max(q.z.0);
+            if height <= 0.0 {
+                continue;
+            }
+            let plan = arc_geom::boolean(
+                &p.region,
+                &q.region,
+                BooleanOp::Intersection,
+                &Tolerance::DEFAULT,
+                &Limits::DEFAULT,
+            )
+            .ok()
+            .flatten()
+            .map_or(0.0, |r| area(&r));
+            volume += plan * height;
+        }
+    }
+    volume
+}
+
+/// Whether the element `object` can give space to another body: a wall that stands upright
+/// without a profile, and a column. The solids of the other kinds are not cut by a join or a cut.
+// shortcut: a beam, a floor, a roof, a leaning wall and a wall with a profile give nothing; the
+// commands refuse a join or a cut that would ask them to, until their solids can be cut.
+#[must_use]
+pub fn gives_way(snapshot: &Snapshot, object: &Object) -> bool {
+    match spatial::type_of(snapshot, object.id).as_deref() {
+        Some(WALL) => Wall::of(snapshot, object).is_some_and(|w| {
+            !w.leans()
+                && !crate::wall::Profile::of(&object.values)
+                    .is_some_and(|p| p.fits(w.length(), w.height))
+        }),
+        Some(COLUMN) => true,
+        _ => false,
+    }
+}
+
+/// Whether the element `object` has a body that takes space: every kind but a roof.
+#[must_use]
+pub fn takes_space(snapshot: &Snapshot, object: &Object) -> bool {
+    spatial::type_of(snapshot, object.id).is_some_and(|k| KINDS.contains(&k.as_str()) && k != ROOF)
 }
 
 /// The region of a plan outline.
@@ -509,44 +638,117 @@ pub fn runs_through(snapshot: &Snapshot, join: &Join) -> ObjectId {
     }
 }
 
-/// Whether the two bodies of `join` are joined and touch: a join of bodies apart sleeps.
+/// Whether `join` has an effect: its bodies are joined and touch, the one that runs through has
+/// a body and the other can give way. A join of bodies apart sleeps, and so does one whose wall
+/// was made to lean or given a profile since.
 #[must_use]
 pub fn is_active(snapshot: &Snapshot, join: &Join) -> bool {
-    join.state == State::Joined
-        && spatial::get(snapshot, join.first)
-            .and_then(|o| prisms(snapshot, &o))
-            .zip(spatial::get(snapshot, join.second).and_then(|o| prisms(snapshot, &o)))
+    if join.state != State::Joined {
+        return false;
+    }
+    let made = crate::made::Made::of(snapshot);
+    crate::made::once(&made.active, join.id, || touches(snapshot, join))
+}
+
+/// [`is_active`] for a join whose state is joined.
+fn touches(snapshot: &Snapshot, join: &Join) -> bool {
+    let (Some(first), Some(second)) = (
+        spatial::get(snapshot, join.first),
+        spatial::get(snapshot, join.second),
+    ) else {
+        return false;
+    };
+    let (winner, loser) = if first_runs_through(snapshot, join) {
+        (&first, &second)
+    } else {
+        (&second, &first)
+    };
+    takes_space(snapshot, winner)
+        && gives_way(snapshot, loser)
+        && prisms(snapshot, &first)
+            .zip(prisms(snapshot, &second))
             .is_some_and(|(a, b)| touch(&a, &b))
 }
 
+/// Whether `cut` has an effect: the cutter has a body and the target can give way.
+#[must_use]
+pub fn cut_applies(snapshot: &Snapshot, cut: &Cut) -> bool {
+    spatial::get(snapshot, cut.cutter).is_some_and(|o| takes_space(snapshot, &o))
+        && spatial::get(snapshot, cut.target).is_some_and(|o| gives_way(snapshot, &o))
+}
+
+/// A ring of bodies in which each takes space from the next: a cutter from its target, the body
+/// of a join that runs through from the other. In such a ring the space all share would be taken
+/// from every one of them and counted in none, so the commands refuse to close one. `None` when
+/// there is none; else the bodies of one ring.
+#[must_use]
+pub fn ring(snapshot: &Snapshot) -> Option<Vec<ObjectId>> {
+    let cuts = cuts(snapshot);
+    let mut edges: Vec<(ObjectId, ObjectId)> = cuts.iter().map(|c| (c.cutter, c.target)).collect();
+    for join in joins(snapshot) {
+        // A cut of the pair replaces its join.
+        if join.state != State::Joined || cuts.iter().any(|c| c.is_of(join.first, join.second)) {
+            continue;
+        }
+        let winner = runs_through(snapshot, &join);
+        edges.push((winner, join.partner(winner).unwrap_or(winner)));
+    }
+    // Bodies that take from nothing in the rest are removed until none is left or a ring is.
+    loop {
+        let before = edges.len();
+        let takers: Vec<ObjectId> = edges.iter().map(|e| e.0).collect();
+        edges.retain(|e| takers.contains(&e.1));
+        if edges.is_empty() {
+            return None;
+        }
+        if edges.len() == before {
+            let losers: Vec<ObjectId> = edges.iter().map(|e| e.1).collect();
+            edges.retain(|e| losers.contains(&e.0));
+            if edges.len() == before {
+                let mut ring: Vec<ObjectId> = edges.iter().map(|e| e.0).collect();
+                ring.sort_unstable();
+                ring.dedup();
+                return Some(ring);
+            }
+        }
+    }
+}
+
 /// Space that another body takes from an element.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone)]
 pub struct Taker {
     /// The body that takes the space.
     pub by: ObjectId,
-    /// The space.
-    pub prism: Prism,
+    /// The space in plan.
+    pub region: Region,
+    /// The lowest and the highest elevation of the space.
+    pub z: (f64, f64),
+    /// The priority of the function of the taker's layer (0 is structure; lower is stronger).
+    pub rank: u8,
     /// Whether a cut takes it: then it goes whatever the layers are.
     pub cut: bool,
-    /// Whether the taker wins against a layer of its own function (structure): it runs through.
+    /// Whether the taker wins against a layer of its own function: its body runs through.
     pub through: bool,
 }
 
 impl Taker {
-    /// Whether the taker takes its space from a layer whose function has the priority `rank`
-    /// (0 is structure; lower is stronger). A taker is structure.
+    /// Whether the taker takes its space from a layer whose function has the priority `rank`:
+    /// a cut always, a join when the taker's function is stronger, and between layers of one
+    /// function when the taker's body runs through. Of two layers that share space exactly one
+    /// gives way, so the bodies of a join count the volume of their union.
     #[must_use]
     pub fn takes_from(&self, rank: u8) -> bool {
-        self.cut || rank > 0 || self.through
+        self.cut || self.rank < rank || (self.rank == rank && self.through)
     }
 }
 
 /// What takes space from the element `id`: its cutters, and the bodies it is joined to and
-/// touches. Empty for an element without such records, which costs one look at the two lists.
+/// touches, each by its exact body before joins and cuts ([`spaces`]). A cut of a pair replaces
+/// its join. Empty for an element without such records, which costs one look at the two lists.
 #[must_use]
 pub fn takers(snapshot: &Snapshot, id: ObjectId) -> Vec<Taker> {
     let (joins, cuts) = (joins(snapshot), cuts(snapshot));
-    if joins.is_empty() && cuts.is_empty() {
+    if !joins.iter().any(|j| j.partner(id).is_some()) && !cuts.iter().any(|c| c.target == id) {
         return Vec::new();
     }
     let mut out = Vec::new();
@@ -554,52 +756,62 @@ pub fn takers(snapshot: &Snapshot, id: ObjectId) -> Vec<Taker> {
         let Some(object) = spatial::get(snapshot, by) else {
             return;
         };
-        // Of a wall only the core takes space from another body; a cutter takes all of itself.
-        for prism in prisms_of(snapshot, &object, !cut).unwrap_or_default() {
-            out.push(Taker {
-                by,
-                prism,
-                cut,
-                through,
-            });
-        }
+        out.extend(spaces(snapshot, &object).into_iter().map(|space| Taker {
+            by,
+            region: space.region,
+            z: space.z,
+            rank: space.rank,
+            cut,
+            through,
+        }));
     };
     for cut in cuts.iter().filter(|c| c.target == id) {
-        add(cut.cutter, true, true);
+        if cut_applies(snapshot, cut) {
+            add(cut.cutter, true, true);
+        }
     }
     for join in &joins {
         let Some(partner) = join.partner(id) else {
             continue;
         };
-        if is_active(snapshot, join) {
+        if !cuts.iter().any(|c| c.is_of(id, partner)) && is_active(snapshot, join) {
             add(partner, false, runs_through(snapshot, join) == partner);
         }
     }
     out
 }
 
+/// `region` divided by the plan of `taker`: the part inside it and the part outside, each `None`
+/// when it is nothing.
+pub(crate) fn divided(region: &Region, taker: &Taker) -> (Option<Region>, Option<Region>) {
+    let go = |op| {
+        arc_geom::boolean(
+            region,
+            &taker.region,
+            op,
+            &Tolerance::DEFAULT,
+            &Limits::DEFAULT,
+        )
+        .ok()
+        .flatten()
+        .filter(|r| area(r) > 1.0e-9)
+    };
+    (go(BooleanOp::Intersection), go(BooleanOp::Difference))
+}
+
 /// `region` over the heights `z0` to `z1` without the space of `taker`: the part outside its plan
 /// keeps the heights, the part inside keeps what lies below it and above it.
 #[must_use]
-pub fn without(region: Region, z0: f64, z1: f64, taker: &Prism) -> Vec<(Region, f64, f64)> {
+pub fn without(region: Region, z0: f64, z1: f64, taker: &Taker) -> Vec<(Region, f64, f64)> {
     let (zb, zt) = taker.z;
     if z1 <= zb + 1.0e-9 || z0 >= zt - 1.0e-9 {
         return vec![(region, z0, z1)];
     }
-    let Some(space) = self::region(&taker.outline) else {
-        return vec![(region, z0, z1)];
-    };
-    let go = |op| {
-        arc_geom::boolean(&region, &space, op, &Tolerance::DEFAULT, &Limits::DEFAULT)
-            .ok()
-            .flatten()
-            .filter(|r| area(r) > 1.0e-9)
-    };
-    let Some(inside) = go(BooleanOp::Intersection) else {
+    let (Some(inside), outside) = divided(&region, taker) else {
         return vec![(region, z0, z1)];
     };
     let mut out = Vec::new();
-    if let Some(outside) = go(BooleanOp::Difference) {
+    if let Some(outside) = outside {
         out.push((outside, z0, z1));
     }
     out.push((inside.clone(), z0, z1.min(zb)));
@@ -653,16 +865,28 @@ pub fn overlaps(snapshot: &Snapshot) -> Vec<Overlap> {
             break;
         }
         for (b, kind_b, parts_b) in bodies.iter().skip(i + 1) {
-            if !compared(kind_a, kind_b)
-                || joins.iter().any(|j| j.is_of(*a, *b))
-                || cuts.iter().any(|c| {
-                    (c.target == *a && c.cutter == *b) || (c.target == *b && c.cutter == *a)
-                })
-            {
+            // A record without an effect (a body that cannot give way) hides nothing.
+            let settled = match cuts.iter().find(|c| c.is_of(*a, *b)) {
+                Some(cut) => cut_applies(snapshot, cut),
+                None => joins
+                    .iter()
+                    .find(|j| j.is_of(*a, *b))
+                    .is_some_and(|j| j.state == State::Leave || is_active(snapshot, j)),
+            };
+            if !compared(kind_a, kind_b) || settled {
                 continue;
             }
             let (volume, depth) = shared(parts_a, parts_b);
-            if volume > OVERLAP_VOLUME && depth > OVERLAP_DEPTH {
+            if volume <= OVERLAP_VOLUME || depth <= OVERLAP_DEPTH {
+                continue;
+            }
+            // The prisms ignore the openings of a wall and the holes of a slab: the pairs they
+            // find are measured by the exact bodies.
+            let exact = |id: ObjectId| {
+                spatial::get(snapshot, id).map_or_else(Vec::new, |o| spaces(snapshot, &o))
+            };
+            let volume = shared_exactly(&exact(*a), &exact(*b));
+            if volume > OVERLAP_VOLUME {
                 out.push(Overlap {
                     first: (*a).min(*b),
                     second: (*a).max(*b),
@@ -709,4 +933,29 @@ pub fn name_of(snapshot: &Snapshot, id: ObjectId) -> String {
     spatial::get(snapshot, id)
         .and_then(|o| types::text(&o.values, 0).map(str::to_owned))
         .unwrap_or_default()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use arc_base::id::Identifier;
+
+    #[test]
+    fn a_record_of_one_body_with_itself_is_no_record() {
+        let id = ObjectId::from_u128;
+        let record = |values| {
+            Object::new(
+                id(9),
+                arc_doc::SchemaVersion { major: 1, minor: 0 },
+                arc_doc::Header::default(),
+                values,
+            )
+        };
+        let join = |a, b| record(Join::values(id(a), id(b), State::Joined, Through::Auto));
+        assert!(Join::of(&join(1, 2)).is_some());
+        assert!(Join::of(&join(1, 1)).is_none());
+        let cut = |a, b| record(Cut::values(id(a), id(b)));
+        assert!(Cut::of(&cut(1, 2)).is_some());
+        assert!(Cut::of(&cut(2, 2)).is_none());
+    }
 }
