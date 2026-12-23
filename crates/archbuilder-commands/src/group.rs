@@ -458,11 +458,63 @@ fn generate_bonds(
         let values = Region::values(host, region.face, &outline, &region.material, region.order);
         records.push((types::FACE_REGION, region.id, values));
     }
+    // The records between the elements of the instance are those of the definition, no more
+    // and no other: what was there (of the generation before, or made between the elements by
+    // hand) goes first.
+    let now = ctx.txn()?.snapshot().clone();
+    let own: BTreeSet<ObjectId> = children.values().copied().collect();
+    for old in between(&now, &own) {
+        ctx.txn()?.delete(old)?;
+    }
     for (key, record, values) in records {
         let id = group::member_id(instance, record);
-        // The record of the generation before went with its bodies.
-        if ctx.txn()?.get(id).is_err() {
-            ctx.txn()?.create(key, id, Header::default(), values)?;
+        ctx.txn()?.create(key, id, Header::default(), values)?;
+    }
+    Ok(())
+}
+
+/// The join and cut records of `snapshot` whose bodies are both among `elements`, and the
+/// regions on the faces of those elements, whoever owns them.
+fn between(snapshot: &Snapshot, elements: &BTreeSet<ObjectId>) -> Vec<ObjectId> {
+    use archbuilder_model::bodies::{Cut, Join};
+    let has = |a: ObjectId, b: ObjectId| elements.contains(&a) && elements.contains(&b);
+    let joins = spatial::objects_raw(snapshot, types::BODY_JOIN)
+        .into_iter()
+        .filter(|o| Join::of(o).is_some_and(|j| has(j.first, j.second)))
+        .map(|o| o.id);
+    let cuts = spatial::objects_raw(snapshot, types::BODY_CUT)
+        .into_iter()
+        .filter(|o| Cut::of(o).is_some_and(|c| has(c.target, c.cutter)))
+        .map(|o| o.id);
+    let regions = spatial::objects_raw(snapshot, types::FACE_REGION)
+        .into_iter()
+        .filter(|o| {
+            archbuilder_model::face_region::Region::of(o)
+                .is_some_and(|r| elements.contains(&r.host))
+        })
+        .map(|o| o.id);
+    joins.chain(cuts).chain(regions).collect()
+}
+
+/// Copies the joins and cuts between the elements `map` knows a counterpart of to those
+/// counterparts, as `snapshot` has them; `owner` owns the copies (a group definition for its
+/// members, nothing for elements of the building).
+fn copy_bonds(
+    ctx: &mut Context<'_>,
+    snapshot: &Snapshot,
+    map: &BTreeMap<ObjectId, ObjectId>,
+    owner: Option<ObjectId>,
+) -> Result<()> {
+    use archbuilder_model::bodies::{self, Cut, Join};
+    for join in bodies::joins(snapshot) {
+        if let (Some(a), Some(b)) = (map.get(&join.first), map.get(&join.second)) {
+            let values = Join::values(*a, *b, join.state, join.through);
+            create(ctx, types::BODY_JOIN, owner, values)?;
+        }
+    }
+    for cut in bodies::cuts(snapshot) {
+        if let (Some(a), Some(b)) = (map.get(&cut.target), map.get(&cut.cutter)) {
+            create(ctx, types::BODY_CUT, owner, Cut::values(*a, *b))?;
         }
     }
     Ok(())
@@ -634,6 +686,21 @@ fn capture(ctx: &mut Context<'_>, instance: ObjectId) -> Result<BTreeSet<ObjectI
             Some(Value::Map(levels)),
         )?;
     }
+    // The joins and cuts of the definition are those between the elements of this instance
+    // now: the ones the definition had go, and each one between two elements is taken for
+    // their members.
+    for key in [types::BODY_JOIN, types::BODY_CUT, types::FACE_REGION] {
+        for old in spatial::objects_raw(&snap, key) {
+            if old.header.owner == Some(def.id) {
+                ctx.txn()?.delete(old.id)?;
+            }
+        }
+    }
+    copy_bonds(ctx, &snap, &originals, Some(def.id))?;
+    // The regions on the faces of the elements likewise; a mirrored instance stores its walls
+    // end for end, so its regions are turned back for the members.
+    let member = |id: ObjectId| originals.get(&id).copied();
+    crate::face::copy_regions(ctx, &snap, &member, inst.mirror, Some(def.id))?;
     Ok(accepted)
 }
 
@@ -965,48 +1032,13 @@ fn copy_members(
         levels_map.insert(new.as_u128().to_string(), level_value(level_of(storey)));
         count += 1;
     }
-    own_records(ctx, snapshot, group_id, &made)?;
+    // The joins and cuts between the elements hold between their members, and the regions of
+    // their faces are on their members: the definition owns a record of each, which is no
+    // element of the building.
+    copy_bonds(ctx, snapshot, &made, Some(group_id))?;
+    let member = |id: ObjectId| made.get(&id).copied();
+    crate::face::copy_regions(ctx, snapshot, &member, false, Some(group_id))?;
     Ok((count, levels_map))
-}
-
-/// The joins and cuts between the elements hold between their members, and the regions of
-/// their faces are on their members: the definition `group_id` owns a record of each, which is
-/// no element of the building. `made` gives the member of each element.
-fn own_records(
-    ctx: &mut Context<'_>,
-    snapshot: &Snapshot,
-    group_id: ObjectId,
-    made: &BTreeMap<ObjectId, ObjectId>,
-) -> Result<()> {
-    use archbuilder_model::bodies::{self, Cut, Join};
-    for join in bodies::joins(snapshot) {
-        if let (Some(a), Some(b)) = (made.get(&join.first), made.get(&join.second)) {
-            let values = Join::values(*a, *b, join.state, join.through);
-            create(ctx, types::BODY_JOIN, Some(group_id), values)?;
-        }
-    }
-    for cut in bodies::cuts(snapshot) {
-        if let (Some(a), Some(b)) = (made.get(&cut.target), made.get(&cut.cutter)) {
-            create(ctx, types::BODY_CUT, Some(group_id), Cut::values(*a, *b))?;
-        }
-    }
-    // The regions of the faces of the elements, likewise.
-    for object in spatial::objects(snapshot, types::FACE_REGION) {
-        use archbuilder_model::face_region::Region;
-        if let Some(region) = Region::of(&object)
-            && let Some(member) = made.get(&region.host)
-        {
-            let values = Region::values(
-                *member,
-                region.face,
-                &region.outline,
-                &region.material,
-                region.order,
-            );
-            create(ctx, types::FACE_REGION, Some(group_id), values)?;
-        }
-    }
-    Ok(())
 }
 
 fn create_group(ctx: &mut Context<'_>, p: CreateGroup) -> Result<GroupCreated> {
@@ -1309,6 +1341,10 @@ pub(crate) fn separate_instance(
         map.insert(child, new);
         pairs.push([child, new]);
     }
+    // The joins and cuts between the generated elements hold between the ordinary ones.
+    copy_bonds(ctx, &snap, &map, None)?;
+    let ordinary = |id: ObjectId| map.get(&id).copied();
+    crate::face::copy_regions(ctx, &snap, &ordinary, false, None)?;
     delete_hosted_first(ctx, generated(&snap, instance, def.id))?;
     ctx.txn()?.delete(instance)?;
     Ok(pairs)

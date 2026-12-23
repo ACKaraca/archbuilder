@@ -400,11 +400,17 @@ pub(crate) fn keep_place(
     Ok(())
 }
 
+/// A region of merged walls with what it becomes: its face, the outlines of its parts and its
+/// place in the order.
+type Kept = (Region, Face, Vec<Vec<[f64; 2]>>, i64);
+
 /// Gives the wall `to` the regions of the wall `from`, which is merged into it: `along` maps a
 /// distance along `from` to the distance along the merged wall, `turned` says that `from` runs
 /// against it (its sides are then the other sides), and `spans` are the stretches of the merged
-/// wall that were `to` and `from`. A region of a whole face becomes the band over the stretch its
-/// wall had, so each wall keeps what it had and no more.
+/// wall that were `to` and `from`. Each wall keeps what it had and no more: a region of a whole
+/// face becomes the band over the stretch its wall had, and an outline that reaches past that
+/// stretch (a band over the full width) is cut to it. A region of which nothing lies in the
+/// stretch goes: its place is the other wall's now.
 pub(crate) fn merge(
     ctx: &mut Context<'_>,
     snapshot: &Snapshot,
@@ -414,21 +420,27 @@ pub(crate) fn merge(
     spans: [(f64, f64); 2],
 ) -> Result<()> {
     let band = |(a, b): (f64, f64)| vec![[a, -BEYOND], [b, -BEYOND], [b, BEYOND], [a, BEYOND]];
-    let list = archbuilder_model::topo::list;
     let kept = face_region::of_host(snapshot, to);
-    for region in kept.iter().filter(|r| r.outline.is_empty()) {
-        ctx.txn()?.modify(
-            region.id,
-            FieldPath::new("outline"),
-            Some(list(&band(spans[0]))),
-        )?;
-    }
     let after = kept.last().map_or(0, |r| r.order.saturating_add(1));
-    for region in face_region::of_host(snapshot, from) {
-        let outline = if region.outline.is_empty() {
-            band(spans[1])
+    // The regions of the wall that stays are in its coordinates of before the merge: its start
+    // lies `spans[0].0` along the merged wall.
+    let shift = spans[0].0;
+    let mut plans: Vec<Kept> = Vec::new();
+    for region in kept {
+        let parts = if region.outline.is_empty() {
+            vec![band(spans[0])]
         } else {
-            placed(&region.outline, along, turned)
+            let moved = placed(&region.outline, &|u| u + shift, false);
+            face_region::within(&moved, spans[0])
+        };
+        let (face, order) = (region.face, region.order);
+        plans.push((region, face, parts, order));
+    }
+    for region in face_region::of_host(snapshot, from) {
+        let parts = if region.outline.is_empty() {
+            vec![band(spans[1])]
+        } else {
+            face_region::within(&placed(&region.outline, along, turned), spans[1])
         };
         let face = match (turned, region.face) {
             (true, Face::Exterior) => Face::Interior,
@@ -436,6 +448,15 @@ pub(crate) fn merge(
             (true, Face::Start) => Face::End,
             (true, Face::End) => Face::Start,
             (_, face) => face,
+        };
+        let order = after.saturating_add(region.order.max(0));
+        plans.push((region, face, parts, order));
+    }
+    let list = archbuilder_model::topo::list;
+    for (region, face, parts, order) in plans {
+        let Some((first, more)) = parts.split_first() else {
+            ctx.txn()?.delete(region.id)?;
+            continue;
         };
         let txn = ctx.txn()?;
         txn.modify(
@@ -448,24 +469,27 @@ pub(crate) fn merge(
             FieldPath::new("face"),
             Some(Value::Enum(face.code())),
         )?;
-        txn.modify(region.id, FieldPath::new("outline"), Some(list(&outline)))?;
-        txn.modify(
-            region.id,
-            FieldPath::new("order"),
-            Some(Value::I64(after.saturating_add(region.order.max(0)))),
-        )?;
+        txn.modify(region.id, FieldPath::new("outline"), Some(list(first)))?;
+        txn.modify(region.id, FieldPath::new("order"), Some(Value::I64(order)))?;
+        // A stretch that cuts an outline apart leaves a region for each part.
+        for part in more {
+            let values = Region::values(to, face, part, &region.material, order);
+            create(ctx, FACE_REGION, None, values)?;
+        }
     }
     Ok(())
 }
 
 /// Copies the regions of the elements that `copy_of` knows a copy of to those copies, as
 /// `snapshot` has them; `reversed` says that the copies are reflected, so a wall's copy is
-/// stored end for end.
+/// stored end for end. `owner` owns the copies: a group definition for the regions of its
+/// members, nothing for those of elements of the building.
 pub(crate) fn copy_regions(
     ctx: &mut Context<'_>,
     snapshot: &Snapshot,
     copy_of: &dyn Fn(ObjectId) -> Option<ObjectId>,
     reversed: bool,
+    owner: Option<ObjectId>,
 ) -> Result<()> {
     for object in spatial::objects(snapshot, FACE_REGION) {
         let Some(region) = Region::of(&object) else {
@@ -484,7 +508,7 @@ pub(crate) fn copy_regions(
         create(
             ctx,
             FACE_REGION,
-            None,
+            owner,
             Region::values(copy, region.face, &outline, &region.material, region.order),
         )?;
     }

@@ -798,6 +798,10 @@ fn offset(ctx: &mut Context<'_>, p: Offset) -> Result<Edited> {
                         &tongue,
                     )?);
                 }
+                // The regions of its faces likewise.
+                let copy = |host: ObjectId| (host == *id).then_some(wall);
+                crate::face::copy_regions(ctx, &snapshot, &copy, false, None)?;
+                crate::face::keep_place(ctx.txn()?, wall, shift, None)?;
             } else if chain.len() == 1 && !closed {
                 // A wall alone moves as a move does: its neighbors keep their joins.
                 let moved = transform_in_place(
