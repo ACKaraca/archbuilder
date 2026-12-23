@@ -31,6 +31,7 @@ mod openings;
 mod orphans;
 pub(super) mod outbuilding;
 mod outline;
+mod pieces;
 mod plan;
 pub(super) mod plot;
 mod roof;
@@ -65,6 +66,7 @@ pub(super) fn tools() -> Vec<Tool> {
         stairs::tools(),
         outline::tools(),
         furnish::tools(),
+        pieces::tools(),
     ]
     .concat()
 }
@@ -218,6 +220,7 @@ impl Toolbox<'_> {
                 self.with_facts(answer)
             }
             "furnish_rooms" => self.furnish_rooms(input),
+            "edit_furniture" => self.edit_furniture(input),
             _ => return None,
         })
     }

@@ -154,6 +154,10 @@ const SAID: &[Said] = said! {
     "set out again {}" => M { message_id: "ab-assist-furniture-again" },
     "moved {}" => M { message_id: "ab-assist-furniture-moved" },
     "taken away {}" => M { message_id: "ab-assist-furniture-gone" },
+    "{} finds no place at the {} wall of {} clear of the doors, the ways and what stands there" => M { message_id: "ab-assist-why-piece-no-place-side" },
+    "{} finds no place in {} clear of the doors, the ways and what stands there" => M { message_id: "ab-assist-why-piece-no-place" },
+    "{} has no {} to move or take away" => M { message_id: "ab-assist-why-piece-missing" },
+    "{} has {} of these: {}; say `all` or name one kind" => M { message_id: "ab-assist-why-pieces-several" },
     "{} has no space for furniture of its use" => M { message_id: "ab-assist-why-no-space-for-furniture" },
     "; the wall stands beside a window or door, not exactly where asked{}" => M { message_id: "ab-assist-also-beside-window" },
     ", with a door to {}" => M { message_id: "ab-assist-also-door-to" },
@@ -623,6 +627,10 @@ mod tests {
             // Told as one change of all windows, with the count of this module.
             "{} of {} changed",
             "both storeys must be of one building",
+            // The sentence names a known piece, one room and the side.
+            "there is no piece {}; there are: {}",
+            "{} fits {} rooms; give the number of one",
+            "`move` needs a side",
         ];
         // Beginnings of a call that lacks something, and objects a sound model always has.
         const INTERNAL: &[&str] = &[

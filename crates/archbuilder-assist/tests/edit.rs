@@ -621,6 +621,38 @@ fn rooms_are_furnished_and_cleared() {
 }
 
 #[test]
+fn one_piece_of_furniture_is_put_moved_and_taken_away() {
+    let m = Model::drawn();
+    let ask =
+        |action: &str, piece: &str| json!({ "action": action, "piece": piece, "room": "Bedroom" });
+    let furniture = |answer: &serde_json::Value| answer["furniture"].to_string();
+    let answer = m.edit("edit_furniture", ask("add", "wardrobe"));
+    assert!(furniture(&answer).contains("placed Wardrobe"), "{answer}");
+    let one = m.count(types::COMPONENT);
+    m.edit("edit_furniture", ask("add", "table"));
+    assert_eq!(m.count(types::COMPONENT), one + 1);
+    // The wall it stands at now differs from the best one on at least one of these.
+    for side in ["north", "south"] {
+        let mut input = ask("move", "wardrobe");
+        input["side"] = json!(side);
+        m.edit("edit_furniture", input);
+        assert_eq!(m.count(types::COMPONENT), one + 1);
+    }
+    let answer = m.edit("edit_furniture", ask("remove", "Wardrobe"));
+    assert!(
+        furniture(&answer).contains("taken away Wardrobe"),
+        "{answer}"
+    );
+    let said = m.refused("edit_furniture", ask("remove", "wardrobe"));
+    assert!(said.contains("has no Wardrobe"), "{said}");
+    let said = m.refused("edit_furniture", ask("add", "piano"));
+    assert!(said.contains("bookshelf"), "{said}");
+    let (answers, _) = m.ask(&vec![("edit_furniture", ask("add", "bed_double")); 12]);
+    let said = answers.last().unwrap().clone().unwrap_err();
+    assert!(said.contains("finds no place"), "{said}");
+}
+
+#[test]
 fn walls_move_with_what_is_joined_to_them() {
     let m = Model::drawn();
     let (hall, bedroom) = (m.area("Hall"), m.area("Bedroom"));

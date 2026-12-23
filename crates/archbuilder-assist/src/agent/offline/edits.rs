@@ -138,6 +138,8 @@ fn subject(clause: &Clause, act: Act) -> Subject {
         || clause.count.is_some();
     if names_something && matches!(act, Act::Rename | Act::Make | Act::Change) {
         Subject::Name
+    } else if !clause.pieces.is_empty() {
+        Subject::Furniture
     } else if thing(Thing::Column) || thing(Thing::Step) || !climbs(clause, act).is_empty() {
         Subject::Climbs
     } else if opening_kind(clause).is_some() || named(Named::Opening) {
@@ -857,7 +859,63 @@ impl Work<'_, '_> {
 
     // ---- Furniture, parts, balconies, roof
 
+    /// One kind of furniture in a room: put there, moved to another wall, taken away.
+    fn pieces(&mut self, clause: &Clause, act: Act) -> Step<()> {
+        let action = match act {
+            Act::Add => "add",
+            Act::Move => "move",
+            Act::Delete => "remove",
+            _ => return Err(Stop::Unread),
+        };
+        // No tool gives a piece a size.
+        if !clause.measures.is_empty() {
+            return Err(Stop::Unread);
+        }
+        // "a desk in room 107 and a bookshelf in room 102"
+        let each = clause.rooms.len() > 1;
+        if each && clause.rooms.len() != clause.pieces.len() {
+            return Err(Stop::Unread);
+        }
+        let rooms = self.rooms(clause)?;
+        if rooms.is_empty() {
+            return self.ask(
+                &Message {
+                    message_id: "ab-assist-ask-which-rooms",
+                },
+                &[],
+            );
+        }
+        let side = match act {
+            Act::Move => Some(self.asked_side(clause)?),
+            _ => self.side(clause)?,
+        };
+        self.memory.rooms = rooms.iter().flatten().map(|p| p.id).collect();
+        let several = clause.all() || clause.count.is_some_and(|n| n > 1);
+        let times = clause.count.filter(|_| act == Act::Add).unwrap_or(1);
+        for (k, (piece, plural)) in clause.pieces.iter().enumerate() {
+            for room in &rooms[if each { k } else { 0 }] {
+                let mut input = Map::new();
+                put(&mut input, "action", Some(json!(action)));
+                put(&mut input, "piece", Some(json!(piece)));
+                put(&mut input, "room", Some(json!(room.id.to_string())));
+                put(&mut input, "side", side.map(|s| json!(s)));
+                let all = act != Act::Add && (several || *plural);
+                put(&mut input, "all", all.then_some(Value::Bool(true)));
+                for _ in 0..times.min(12) {
+                    let input = Value::Object(input.clone());
+                    if self.call("edit_furniture", input)?.is_none() {
+                        break;
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+
     fn furniture(&mut self, clause: &Clause, act: Act) -> Step<()> {
+        if !clause.pieces.is_empty() {
+            return self.pieces(clause, act);
+        }
         let rooms: Vec<Place> = self.rooms(clause)?.into_iter().flatten().collect();
         let levels = self.storeys(clause)?;
         let clear = matches!(act, Act::Delete | Act::Clear);

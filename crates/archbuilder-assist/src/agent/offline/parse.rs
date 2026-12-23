@@ -123,6 +123,8 @@ pub(super) struct Clause {
     pub(super) measures: Vec<Measure>,
     pub(super) count: Option<usize>,
     pub(super) parts: Vec<Part>,
+    /// Furniture by the piece, and whether all of the kind are meant: `sandalyeleri`.
+    pub(super) pieces: Vec<(&'static str, bool)>,
     pub(super) shape: Option<&'static str>,
     pub(super) leaf: Option<&'static str>,
     pub(super) named: Vec<(Named, String)>,
@@ -327,6 +329,7 @@ impl Clause {
             || !self.parts.is_empty()
             || !self.named.is_empty()
             || !self.dwellings.is_empty()
+            || !self.pieces.is_empty()
             || self.shape.is_some()
             || self.has(Lex::Picked)
             || self.moves_facade()
@@ -729,7 +732,44 @@ struct Scan<'a> {
     order: Vec<Result<usize, Dim>>,
 }
 
+/// The items with each word for a piece of furniture as one where the request puts it somewhere,
+/// and as a word without a meaning where it does not: "name the room Bookshelf".
+fn with_pieces(items: &[Item], turkish: bool) -> Vec<Item> {
+    let act = |k: usize| match items.get(k)?.mean {
+        Mean::Lex(Lex::Do(act @ (Act::Add | Act::Move | Act::Delete))) => Some(act),
+        _ => None,
+    };
+    let other = |i: &Item| {
+        matches!(i.mean, Mean::Lex(Lex::Ask(_)))
+            || i.is(Lex::Thing(Thing::Name))
+            || i.is(Lex::Do(Act::Rename))
+    };
+    let put = (0..items.len()).any(|k| act(k).is_some()) && !items.iter().any(other);
+    let mut out = items.to_vec();
+    for (k, item) in out.iter_mut().enumerate() {
+        // "yatak" and "lavabo" are rooms, but not in "yatak ekle" and "yatağı taşı".
+        let piece = match item.mean {
+            Mean::Lex(Lex::Use(Use::Bedroom)) => "bed",
+            Mean::Lex(Lex::Use(Use::Wc)) if plain(&item.text).starts_with("lavabo") => "washbasin",
+            Mean::Lex(Lex::Use(Use::Bath)) if plain(&item.text).starts_with("dus") => "shower",
+            Mean::Lex(Lex::Piece(_)) if !put => {
+                item.mean = Mean::Unknown;
+                continue;
+            }
+            _ => continue,
+        };
+        let shifted = |k: usize| matches!(act(k), Some(Act::Move | Act::Delete));
+        let object = item.case.object && (0..items.len()).any(shifted);
+        let bare = !item.case.to && !item.case.at && act(k + 1).is_some();
+        if turkish && put && !item.text.contains(' ') && (object || bare) {
+            item.mean = Mean::Lex(Lex::Piece(piece));
+        }
+    }
+    out
+}
+
 fn clause(items: &[Item], turkish: bool, names: &Names) -> Clause {
+    let items = &with_pieces(items, turkish);
     let mut scan = Scan {
         items,
         names,
@@ -812,6 +852,7 @@ impl Scan<'_> {
             Lex::Dim(dim) => self.dim(dim),
             Lex::Side(side) => self.out.sides.push(side),
             Lex::Part(part) => self.out.parts.push(part),
+            Lex::Piece(piece) => self.out.pieces.push((piece, item.case.plural)),
             Lex::Shape(shape) => self.out.shape = Some(shape),
             Lex::Leaf(leaf) => self.out.leaf = Some(leaf),
             Lex::Nth(n) => return self.order(at, 1, n),
@@ -1051,8 +1092,10 @@ impl Scan<'_> {
                 )
             })
             .is_some_and(|k| {
-                matches!(self.lex(k), Some(Lex::Thing(_) | Lex::Use(_)))
-                    || matches!(self.items[k].mean, Mean::Name(_))
+                matches!(
+                    self.lex(k),
+                    Some(Lex::Thing(_) | Lex::Use(_) | Lex::Piece(_))
+                ) || matches!(self.items[k].mean, Mean::Name(_))
             });
         if let (true, Some(n)) = (counted && (!known || value < 20.0), whole) {
             self.out.count = usize::try_from(n).ok();

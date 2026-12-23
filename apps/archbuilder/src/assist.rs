@@ -468,7 +468,7 @@ fn step_text(
         "change_balcony" => &STEP_BALCONY_CHANGE,
         "edit_stairs" => &STEP_STAIRS,
         "extend_building" => &STEP_OUTLINE,
-        "furnish_rooms" => &STEP_FURNISH,
+        "furnish_rooms" | "edit_furniture" => &STEP_FURNISH,
         "take_back" | "undo_applied" => &STEP_TAKE_BACK,
         "check" => &STEP_CHECK,
         "finish" => &STEP_FINISH,

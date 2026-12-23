@@ -1265,8 +1265,19 @@ fn accessible_fits(room: &mut Room, washes: bool) -> bool {
         pieces: vec![("wc", [if low { WALL } else { BESIDE }, 0], false)],
     };
     let one = |family: &'static str| Group::row(&[family], 0, 500);
+    // The wall with the door comes last: columns stand in the walls of a corridor.
+    let r = room.rect;
+    let mut sides = SIDES;
+    sides.sort_by_key(|side| {
+        room.free.iter().any(|f| match side {
+            Side::North => f.y0 < r.y1 && r.y1 < f.y1,
+            Side::South => f.y0 < r.y0 && r.y0 < f.y1,
+            Side::West => f.x0 < r.x0 && r.x0 < f.x1,
+            Side::East => f.x0 < r.x1 && r.x1 < f.x1,
+        })
+    });
     for toilet in [toilet(true), toilet(false)] {
-        for side in SIDES {
+        for side in sides {
             let long = if side.vertical() {
                 room.rect.depth()
             } else {
@@ -1286,7 +1297,7 @@ fn accessible_fits(room: &mut Room, washes: bool) -> bool {
                 if washes {
                     rest.push(one("shower"));
                 }
-                if room.all(&rest, &SIDES) && room.has_circle(TURN) {
+                if room.all(&rest, &sides) && room.has_circle(TURN) {
                     return true;
                 }
                 room.pieces.clear();
