@@ -367,6 +367,7 @@ ab-cmd-wall-corner-list-description = Bir köşedeki duvarların birleşebilece�
 ab-cmd-no-corner-at = Orada iki duvar ucu buluşmuyor. Duvarların buluştuğu noktayı seçin.
 ab-cmd-would-cut = "{ $name }" kesilirdi.
 ab-cmd-would-overlap = "{ $name }", "{ $other }" duvarının içine girerdi.
+ab-cmd-corner-apart = "{ $name }" ile "{ $other }" köşelerini koruyamaz: her eğri duvarın ucu kendi çemberinde kalır. Birini tek başına sürükleyin.
 ab-cmd-arc-sweep = Eğri bir duvarın açısı 1° ile 337° arasında kalır.
 ab-cmd-arc-radius = Yarıçap, duvarın uçları arasındaki uzaklığın en az yarısı olmalıdır.
 ab-cmd-not-an-arc = Bu duvar düz. Önce ona bir yay verin.

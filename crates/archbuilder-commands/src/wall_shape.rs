@@ -139,6 +139,43 @@ pub struct SetArc {
     pub fixed: Option<crate::wall::BaselineEnd>,
 }
 
+/// The names of the walls that stood on one of the walls `ids` in `before` and do not reach its
+/// line in `after`: a bulge that takes an arc away from them leaves them behind.
+fn left_behind(
+    before: &arc_doc::Snapshot,
+    after: &arc_doc::Snapshot,
+    ids: &BTreeSet<ObjectId>,
+) -> Vec<String> {
+    let mut unjoined = Vec::new();
+    for id in ids {
+        let lines =
+            |s: &arc_doc::Snapshot| spatial::get(s, *id).and_then(|o| Wall::from_values(&o.values));
+        let (Some(old), Some(new), Some(storey)) = (
+            lines(before),
+            lines(after),
+            spatial::get(before, *id).and_then(|o| o.header.owner),
+        ) else {
+            continue;
+        };
+        let on = |w: &Wall, p: [f64; 2]| {
+            archbuilder_model::join::baseline_distance(w, p)
+                <= archbuilder_model::join::JOIN_TOLERANCE
+        };
+        for other in spatial::walls(before, storey) {
+            let left = Wall::from_values(&other.values).is_some_and(|w| {
+                [w.start, w.end]
+                    .iter()
+                    .any(|p| on(&old, *p) && !on(&new, *p))
+            });
+            let name = types::text(&other.values, 0).unwrap_or_default().to_owned();
+            if other.id != *id && left && !unjoined.contains(&name) {
+                unjoined.push(name);
+            }
+        }
+    }
+    unjoined
+}
+
 fn set_arc(ctx: &mut Context<'_>, p: SetArc) -> Result<Shaped> {
     let ids = walls_of(ctx, p.walls)?;
     let given = usize::from(p.bulge.is_some())
@@ -231,10 +268,11 @@ fn set_arc(ctx: &mut Context<'_>, p: SetArc) -> Result<Shaped> {
             )?;
         }
     }
+    let unjoined = left_behind(&snapshot, ctx.snapshot(), &ids);
     ensure_valid(ctx)?;
     Ok(Shaped {
         walls: ids.len(),
-        unjoined: Vec::new(),
+        unjoined,
     })
 }
 

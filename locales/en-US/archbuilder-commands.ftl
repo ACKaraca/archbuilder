@@ -368,6 +368,7 @@ ab-cmd-wall-corner-list-description = Lists the ways the walls at a corner can j
 ab-cmd-no-corner-at = No two wall ends meet there. Pick the point where the walls meet.
 ab-cmd-would-cut = "{ $name }" would be cut.
 ab-cmd-would-overlap = "{ $name }" would run into "{ $other }".
+ab-cmd-corner-apart = "{ $name }" and "{ $other }" cannot keep their corner: the end of each curved wall stays on its own circle. Drag one of them alone.
 ab-cmd-arc-sweep = The angle of a curved wall stays between 1° and 337°.
 ab-cmd-arc-radius = The radius must be at least half the distance between the ends of the wall.
 ab-cmd-not-an-arc = This wall is straight. Give it an arc first.
