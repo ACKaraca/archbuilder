@@ -4510,6 +4510,8 @@ impl WallInteraction {
                         .flat_map(|l| std::iter::once(l.source).chain(l.joined.iter().map(|j| j.0)))
                         .collect()
                 });
+        // What an open plan's filter lets through, for while its drawing is being rebuilt.
+        let filter = self.habits.plan.map(crate::plan_state::filter);
         // A section or an elevation lists only itself: its drawing holds the rest.
         let drawing = self
             .habits
@@ -4522,6 +4524,9 @@ impl WallInteraction {
                 && match &drawn {
                     Some(drawn) => drawn.contains(&id),
                     None if drawing => !optional.contains(&id),
+                    None if filter.is_some() => {
+                        !optional.contains(&id) && filter.as_ref().is_some_and(|f| f.shows(id))
+                    }
                     None => {
                         !lists.hidden.contains(&id)
                             && lists.isolated.as_ref().is_none_or(|l| l.contains(&id))
