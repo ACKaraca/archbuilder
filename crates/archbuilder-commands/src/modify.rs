@@ -657,7 +657,9 @@ pub(crate) fn rules_of(txn: &arc_doc::Txn) -> Result<Vec<[String; 2]>> {
     }
     crate::element_type::refuse_thin_walls(txn)?;
     let mut meets = Vec::new();
-    for error in archbuilder_model::validate::check(txn.snapshot(), txn.touched()) {
+    for error in
+        archbuilder_model::validate::check_from(Some(txn.base()), txn.snapshot(), txn.touched())
+    {
         if !archbuilder_model::validate::is_warning(&error)
             || crate::structure::refuses_always(txn, &error)
         {

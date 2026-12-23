@@ -870,6 +870,16 @@ fn the_cost_of_a_plan_on_a_storey_of_2000_walls_and_280_doors() {
     timed("whole move, neighbors left", true, &|r| {
         Gesture::Move(Xform::Translate([step(r), step(r)]))
     });
+    // The command itself: the plan, the write, the rules of the transaction and the commit.
+    let started = std::time::Instant::now();
+    for round in 0..20_u32 {
+        let to = [
+            own.end[0] - along[0] * step(round),
+            own.end[1] - along[1] * step(round),
+        ];
+        let _ = move_end(&env, held[0], to, false);
+    }
+    println!("the end drag as a command: {:?}", started.elapsed() / 20);
 }
 
 // The findings of the review of the plan function follow: each test fails without its fix.
@@ -1229,5 +1239,322 @@ fn a_plan_does_not_depend_on_the_order_the_walls_were_made_in() {
             outcome(&mixed, &c, held, gesture, toggled),
             "round {round}"
         );
+    }
+}
+
+// The findings of the second review of the plan function follow.
+
+/// Every order in which `n` walls can be made.
+fn orders(n: usize) -> Vec<Vec<usize>> {
+    if n == 0 {
+        return vec![Vec::new()];
+    }
+    orders(n - 1)
+        .into_iter()
+        .flat_map(|rest| {
+            (0..=rest.len()).map(move |at| {
+                let mut order = rest.clone();
+                order.insert(at, n - 1);
+                order
+            })
+        })
+        .collect()
+}
+
+/// The walls of `lines`, made in `order`; the identifiers in the order of `lines`.
+fn made_in(env: &Env, lines: &[([f64; 2], [f64; 2])], order: &[usize]) -> Vec<ObjectId> {
+    let mut ids = vec![None; lines.len()];
+    for &k in order {
+        ids[k] = Some(wall_at(env, lines[k].0, lines[k].1));
+    }
+    ids.into_iter().map(Option::unwrap).collect()
+}
+
+#[test]
+fn a_wall_that_leaves_a_corner_has_the_doors_it_left_behind_checked() {
+    // B and X continue each other at (0, 0); C comes into the corner, so B stops at C's face
+    // and its door 0.5 m from the corner still fits. When X leaves, B and C make a corner of
+    // two and the door is in it.
+    let scene = || {
+        let env = Env::new();
+        let b = wall_at(&env, [0.0, 0.0], [5.0, 0.0]);
+        let x = wall_at(&env, [0.0, 0.0], [-5.0, 0.0]);
+        env.run(
+            "archbuilder.door.place",
+            json!({"wall": b, "distance": 0.5, "width": 0.9}),
+        )
+        .unwrap();
+        let c = wall_at(&env, [0.0, -20.0], [0.0, -16.0]);
+        move_by(&env, c, [0.0, 20.0], false).unwrap();
+        (env, x)
+    };
+    let (env, x) = scene();
+    let before = env.dump();
+    let code = |r: arc_base::Result<Json>| r.unwrap_err().code().to_owned();
+    assert_eq!(
+        code(move_by(&env, x, [0.0, 30.0], true)),
+        "ab.model.insert_outside"
+    );
+    assert_eq!(
+        code(move_end(&env, x, [-5.0, 30.0], false)),
+        "ab.model.insert_outside"
+    );
+    let turned = env
+        .run(
+            "archbuilder.modify.rotate",
+            json!({"objects": [x], "base": [-5.0, 0.0], "angle": "90 deg", "leave_neighbors": true}),
+        )
+        .map(|o| o.value);
+    assert_eq!(code(turned), "ab.model.insert_outside");
+    let deleted = env
+        .run("archbuilder.wall.delete", json!({"walls": [x]}))
+        .map(|o| o.value);
+    assert_eq!(code(deleted), "ab.model.insert_outside");
+    assert_eq!(env.dump(), before);
+    // The plan says the same before the command.
+    let ghost = plan(
+        &env,
+        &[x],
+        Gesture::Move(Xform::Translate([0.0, 30.0])),
+        true,
+    );
+    assert!(
+        matches!(ghost, Err(Impossible::Cut { .. } | Impossible::Rule(_))),
+        "{ghost:?}"
+    );
+}
+
+#[test]
+fn a_door_is_not_placed_in_the_foot_of_a_wall_that_meets_its_host_at_a_flat_angle() {
+    let env = Env::new();
+    let host = wall_at(&env, [0.0, 0.0], [12.0, 0.0]);
+    // A stem from (6, 0), 5 m long, 12 degrees below the host, its line on its exterior face.
+    let turn = 12.0_f64.to_radians();
+    env.run(
+        "archbuilder.wall.create",
+        json!({"start": [6.0, 0.0], "end": [6.0 + 5.0 * turn.cos(), -5.0 * turn.sin()],
+               "thickness": 0.2, "location_line": "exterior"}),
+    )
+    .unwrap();
+    let placed = env.run(
+        "archbuilder.door.place",
+        json!({"wall": host, "distance": 5.1, "width": 0.9}),
+    );
+    assert_eq!(placed.unwrap_err().code(), "ab.model.insert_meets_wall");
+}
+
+#[test]
+fn a_held_curved_wall_says_where_the_corner_of_the_held_walls_goes() {
+    let env = Env::new();
+    let a = wall_at(&env, [0.0, 0.0], [5.0, 0.0]);
+    let b = wall_at(&env, [5.0, 0.0], [5.0, 4.0]);
+    env.run(
+        "archbuilder.wall.set_arc",
+        json!({"walls": [b], "bulge": 0.5}),
+    )
+    .unwrap();
+    let arc = wall(&env, b);
+    let circle = arc.arc().unwrap();
+    let (center, radius) = (circle.center, circle.radius);
+    let made = env
+        .run(
+            "archbuilder.wall.move_end",
+            json!({"wall": a, "end": "end", "to": [5.5, 0.7], "with": [b]}),
+        )
+        .unwrap()
+        .value;
+    // Both ends are at the point of B's circle nearest to the pointer, and nothing opened.
+    let corner = wall(&env, a).end;
+    near(corner, wall(&env, b).start);
+    assert!((corner[0] - 5.596).abs() < 1e-3 && (corner[1] - 0.638).abs() < 1e-3);
+    let on_circle = (corner[0] - center[0]).hypot(corner[1] - center[1]) - radius;
+    assert!(on_circle.abs() < 1e-9);
+    assert!(made.get("unjoined").is_none(), "{made}");
+    assert_eq!(wall(&env, b).end, [5.0, 4.0]);
+    undo(&env);
+    // Two curved walls end on two circles: the corner cannot go with both.
+    env.run(
+        "archbuilder.wall.set_arc",
+        json!({"walls": [a], "bulge": 0.2}),
+    )
+    .unwrap();
+    let both = env.run(
+        "archbuilder.wall.move_end",
+        json!({"wall": a, "end": "end", "to": [5.5, 0.7], "with": [b]}),
+    );
+    assert_eq!(both.unwrap_err().code(), "ab.cmd.corner_apart");
+}
+
+#[test]
+fn a_corner_taken_along_gives_the_same_walls_in_every_creation_order() {
+    // A's end, with B and C at it, goes to (1.5, 0); D joins the far ends of B and C and
+    // follows both, shorter and never turned.
+    let lines = [
+        ([-4.0, 0.0], [0.0, 0.0]),
+        ([0.0, 0.0], [4.0, 2.0]),
+        ([0.0, 0.0], [4.0, 3.0]),
+        ([4.0, 2.0], [4.0, 3.0]),
+    ];
+    for order in orders(4) {
+        let env = Env::new();
+        let ids = made_in(&env, &lines, &order);
+        let made = move_end(&env, ids[0], [1.5, 0.0], true).unwrap();
+        near(wall(&env, ids[3]).start, [4.0, 1.25]);
+        near(wall(&env, ids[3]).end, [4.0, 1.875]);
+        near(wall(&env, ids[1]).end, [4.0, 1.25]);
+        near(wall(&env, ids[2]).end, [4.0, 1.875]);
+        assert!(made.get("unjoined").is_none(), "{order:?}: {made}");
+    }
+}
+
+#[test]
+fn a_wall_that_would_end_past_the_held_wall_keeps_its_end_and_its_corner_opens() {
+    // A (8,4)-(8,5) with B and C at its start and D at its end, moved by (-1, 0): the corners
+    // with C and D shorten A to (7,3.4)-(7,4.2), which B's line meets only past its end.
+    let lines = [
+        ([8.0, 4.0], [8.0, 5.0]),
+        ([3.0, 8.0], [8.0, 4.0]),
+        ([3.0, 1.0], [8.0, 4.0]),
+        ([3.0, 1.0], [8.0, 5.0]),
+    ];
+    for order in orders(4) {
+        let env = Env::new();
+        let ids = made_in(&env, &lines, &order);
+        let made = mv(&env, &[ids[0]], [-1.0, 0.0]).unwrap();
+        near(wall(&env, ids[0]).start, [7.0, 3.4]);
+        near(wall(&env, ids[0]).end, [7.0, 4.2]);
+        assert_eq!(wall(&env, ids[1]), {
+            undo(&env);
+            wall(&env, ids[1])
+        });
+        let names: Vec<&str> = made["unjoined"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(Json::as_str)
+            .collect();
+        assert_eq!(names.len(), 1, "{order:?}: {made}");
+    }
+}
+
+#[test]
+fn smaller_findings_of_the_second_review() {
+    // Two held walls must not come to lie on each other: the corner of two halves dragged past
+    // the far end of the second lays it on the first.
+    let env = Env::new();
+    let (first, second) = split_halves(&env);
+    let folded = env.run(
+        "archbuilder.wall.move_end",
+        json!({"wall": first, "end": "end", "to": [12.0, 0.0], "with": [second]}),
+    );
+    assert_eq!(folded.unwrap_err().code(), "ab.cmd.would_overlap");
+    // An arc end dragged to where it is changes nothing and is no undo step.
+    let env = Env::new();
+    let arc = half_circle(&env);
+    let stem = wall_at(&env, wall(&env, arc).end, [9.0, 9.0]);
+    let before = env.dump();
+    let ghost = plan(
+        &env,
+        &[arc],
+        Gesture::End {
+            end: 1,
+            to: wall(&env, arc).end,
+        },
+        false,
+    )
+    .unwrap();
+    assert!(ghost.changes.is_empty());
+    move_end(&env, arc, wall(&env, arc).end, false).unwrap();
+    assert_eq!(env.dump(), before);
+    // A bulge that takes the arc away from a wall standing on it names that wall.
+    let made = env
+        .run(
+            "archbuilder.wall.set_arc",
+            json!({"walls": [arc], "bulge": 0.3}),
+        )
+        .unwrap()
+        .value;
+    assert!(made.get("unjoined").is_none(), "its end stays: {made}");
+    let rider = wall_at(&env, wall(&env, arc).middle(), [20.0, 20.0]);
+    let made = env
+        .run(
+            "archbuilder.wall.set_arc",
+            json!({"walls": [arc], "bulge": 0.6}),
+        )
+        .unwrap()
+        .value;
+    assert_eq!(made["unjoined"].as_array().unwrap().len(), 1, "{made}");
+    let _ = (stem, rider);
+}
+
+#[test]
+fn an_end_that_leaves_one_wall_for_another_opens_the_one_corner_and_closes_the_other() {
+    // A's end at B's start; C lies 1 m further along A's line. A's end dragged onto C's start.
+    let env = Env::new();
+    let a = wall_at(&env, [0.0, 0.0], [5.0, 0.0]);
+    let b = wall_at(&env, [5.0, 0.0], [5.0, 4.0]);
+    let c = wall_at(&env, [6.0, 0.0], [6.0, -4.0]);
+    let ghost = plan(
+        &env,
+        &[a],
+        Gesture::End {
+            end: 1,
+            to: [6.0, 0.0],
+        },
+        false,
+    )
+    .unwrap();
+    let opened: Vec<[ObjectId; 2]> = ghost
+        .corners
+        .iter()
+        .filter(|k| k.opens)
+        .map(|k| k.walls)
+        .collect();
+    let closed: Vec<[ObjectId; 2]> = ghost
+        .corners
+        .iter()
+        .filter(|k| !k.opens)
+        .map(|k| k.walls)
+        .collect();
+    // B's end now lies on A's body, so A and B still meet; A and C meet anew.
+    assert!(
+        opened.is_empty() || opened == [[a.min(b), a.max(b)]],
+        "{opened:?}"
+    );
+    assert_eq!(closed, [[a.min(c), a.max(c)]]);
+}
+
+#[test]
+fn the_open_corners_of_touched_walls_are_those_of_the_whole_search() {
+    use archbuilder_model::join::{open_corners, open_corners_with};
+    // Walls with ends a little apart, on each other and far from each other.
+    let mut seed = 7_u64;
+    let mut next = || {
+        seed = seed
+            .wrapping_mul(6_364_136_223_846_793_005)
+            .wrapping_add(1_442_695_040_888_963_407);
+        f64::from(u32::try_from(seed >> 40).unwrap() % 41) * 0.25
+    };
+    let env = Env::new();
+    let template = wall(&env, wall_at(&env, [0.0, 0.0], [1.0, 0.0]));
+    let walls: Vec<Wall> = (0..120)
+        .map(|_| {
+            let start = [next(), next()];
+            Wall {
+                start,
+                end: [start[0] + next() - 5.0, start[1] + next() - 5.0],
+                ..template
+            }
+        })
+        .collect();
+    let all = open_corners(&walls);
+    assert!(all.len() > 5, "{}", all.len());
+    for of in [vec![], vec![3], vec![0, 17, 44, 119], (0..120).collect()] {
+        let expected: Vec<(usize, usize)> = all
+            .iter()
+            .copied()
+            .filter(|(i, j)| of.contains(i) || of.contains(j))
+            .collect();
+        assert_eq!(open_corners_with(&walls, &of), expected);
     }
 }
