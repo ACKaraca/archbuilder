@@ -3084,7 +3084,8 @@ impl WallInteraction {
         // A dimension is kept in the plan view shown; a model view keeps none.
         let plan = crate::plan_state::current_in(cx.tab(), &snapshot)
             .filter(|_| crate::plan_state::model_in(cx.tab(), &snapshot).is_none());
-        self.direct.set_references(plan, &self.datum_snap.0);
+        let unseen = self.unseen(cx);
+        self.direct.set_references(plan, &unseen);
         self.direct_overlays = self.direct.overlays(
             &snapshot,
             cx.selection(),

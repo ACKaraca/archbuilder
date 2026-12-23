@@ -52,7 +52,7 @@
 
 mod dims;
 
-pub use dims::{Dim, Measure, dims};
+pub use dims::{Dim, Measure};
 
 use std::collections::BTreeMap;
 use std::f64::consts::PI;
@@ -61,7 +61,9 @@ use arc_base::ObjectId;
 use arc_base::math::Point3;
 use arc_doc::Snapshot;
 use arc_ui::egui::CursorIcon;
-use arc_ui::{DynamicEvent, DynamicField, OverlayColor, ProductOverlay, SnapKind};
+use arc_ui::{
+    DynamicEvent, DynamicField, HAlign, LabelSize, OverlayColor, ProductOverlay, SnapKind, VAlign,
+};
 use archbuilder_commands::insert::{INSERT_FLIP_FACING, INSERT_FLIP_HAND, INSERT_REHOST};
 use archbuilder_commands::meet::{FixedHint, Gesture, Plan, Request};
 use archbuilder_commands::modify::{MODIFY_COPY, MODIFY_MOVE, MODIFY_ROTATE};
@@ -191,6 +193,13 @@ impl Frame {
             None => self.ppu,
         };
         1.0 / ppu.max(1.0e-9)
+    }
+
+    /// Where `p` shows on the screen, in pixels from the middle of the view (x right, y down).
+    fn screen(&self, p: V3) -> V2 {
+        let w = sub3(p, self.eye.unwrap_or([0.0; 3]));
+        let k = 1.0 / self.px(p);
+        [dot3(w, self.right) * k, -dot3(w, self.up) * k]
     }
 
     /// The screen offset in pixels (x right, y down) from `p` to where `ray` passes it.
@@ -351,7 +360,7 @@ enum What {
     Label,
     /// The end of a temporary dimension being put on another reference.
     DimEnd {
-        k: usize,
+        slot: dims::Slot,
         end: usize,
         before: Option<dims::Pick>,
     },
@@ -482,16 +491,16 @@ pub struct Direct {
     chosen: Chosen,
     /// Where the last press off the selection was: the click that selected an element.
     clicked: Option<V2>,
-    /// The plan view shown, and its grid and reference lines.
+    /// The plan view shown, and what the view hides (sorted), which is not measured.
     view: Option<ObjectId>,
-    datums: Vec<[V2; 2]>,
+    unseen: Vec<ObjectId>,
 }
 
 /// What the user chose on the temporary dimensions, kept while the selection stays.
 #[derive(Debug, Default)]
 struct Chosen {
     selection: Vec<ObjectId>,
-    picks: BTreeMap<(usize, usize), dims::Pick>,
+    picks: BTreeMap<(dims::Slot, usize), dims::Pick>,
     /// The end of a wall whose pin keeps it, and the end whose handle was last taken.
     pin: Option<usize>,
     handle: Option<usize>,
@@ -1831,11 +1840,11 @@ impl Direct {
         std::mem::take(&mut self.swallow)
     }
 
-    /// Takes the plan view shown, if one is, and its grid and reference lines.
-    pub fn set_references(&mut self, view: Option<ObjectId>, datums: &[[V2; 2]]) {
+    /// Takes the plan view shown, if one is, and the elements the view hides.
+    pub fn set_references(&mut self, view: Option<ObjectId>, unseen: &[ObjectId]) {
         self.view = view;
-        if self.datums != datums {
-            self.datums = datums.to_vec();
+        if self.unseen != unseen {
+            self.unseen = unseen.to_vec();
         }
     }
 
@@ -1865,10 +1874,13 @@ impl Direct {
             pin: chosen.and_then(|c| c.pin),
             click: self.clicked,
         };
-        let mut found = dims::dims_with(snapshot, selection, &hint, &self.datums);
-        for ((k, end), pick) in chosen.iter().flat_map(|c| &c.picks) {
-            if let Some(dim) = found.get_mut(*k) {
-                dim.stand(*end, *pick);
+        let mut found = dims::dims_with(snapshot, selection, &hint, &self.unseen);
+        if let (Some(chosen), [id]) = (chosen.filter(|c| !c.picks.is_empty()), selection) {
+            let references = dims::references(snapshot, *id, &self.unseen);
+            for ((slot, end), pick) in &chosen.picks {
+                if let Some(dim) = found.iter_mut().find(|d| d.slot == *slot) {
+                    dim.stand(*end, *pick, &references);
+                }
             }
         }
         dims::keep_clear(&mut found, snapshot, selection, frame, unit, separator);
@@ -1879,13 +1891,13 @@ impl Direct {
     pub fn cancel(&mut self) -> bool {
         let had = self.drag.is_some() || self.edit.is_some();
         if let Some(Drag {
-            what: What::DimEnd { k, end, before },
+            what: What::DimEnd { slot, end, before },
             ..
         }) = self.drag.take()
         {
             match before {
-                Some(pick) => self.chosen.picks.insert((k, end), pick),
-                None => self.chosen.picks.remove(&(k, end)),
+                Some(pick) => self.chosen.picks.insert((slot, end), pick),
+                None => self.chosen.picks.remove(&(slot, end)),
             };
         }
         self.edit = None;
@@ -1932,8 +1944,7 @@ impl Direct {
             (dx - x).hypot(dy - y) <= HIT_PIXELS
         };
         for (k, d) in found.iter().enumerate() {
-            if matches!(d.measure, Measure::Gap | Measure::Length { .. }) {
-                let (a, b) = d.drawn(&i.frame);
+            if let Some((a, b)) = d.marks(&i.frame) {
                 // The moving end first: it lies on the element the user works on.
                 for (end, p) in [(1, b), (0, a)] {
                     if near([p[0], p[1], d.z], 0.0, 0.0) {
@@ -1945,7 +1956,9 @@ impl Direct {
         for (k, d) in found.iter().enumerate() {
             let anchor = d.anchor(&i.frame);
             let (low, high) = d.plate(i.unit, i.separator);
-            if self.view.is_some() && near(anchor, high[0] + KEEP_PIXELS, -15.0) {
+            if self.kept(i.snapshot, d, &i.frame).is_some()
+                && near(anchor, high[0] + KEEP_PIXELS, -15.0)
+            {
                 return Some(Hit::Keep(k));
             }
             let [x, y] = i.frame.offset(&ray, anchor);
@@ -2081,10 +2094,14 @@ impl Direct {
         }
         if drag.live {
             Self::update(&mut drag, i);
-            if let What::DimEnd { k, end, .. } = drag.what {
-                self.chosen
-                    .picks
-                    .insert((k, end), dims::Pick::At(drag.out.to));
+            if let (What::DimEnd { slot, end, .. }, [id]) = (&drag.what, i.selection) {
+                let (slot, end) = (*slot, *end);
+                let found = self.measured(i.snapshot, i.selection, &i.frame, i.unit, i.separator);
+                if let Some(dim) = found.iter().find(|d| d.slot == slot) {
+                    let references = dims::references(i.snapshot, *id, &self.unseen);
+                    let pick = dim.pick_at(drag.out.to, &references);
+                    self.chosen.picks.insert((slot, end), pick);
+                }
             }
         }
         self.drag = Some(drag);
@@ -2462,40 +2479,53 @@ impl Direct {
     /// reference; the others act on a click.
     fn dot_press(&self, i: &Input<'_>, k: usize, end: usize) -> What {
         let found = self.measured(i.snapshot, i.selection, &i.frame, i.unit, i.separator);
-        if end == 0 && found.get(k).is_some_and(|d| d.measure == Measure::Gap) {
-            What::DimEnd {
-                k,
+        match found.get(k) {
+            Some(d) if end == 0 && d.measure == Measure::Gap => What::DimEnd {
+                slot: d.slot,
                 end,
-                before: self.chosen.picks.get(&(k, end)).copied(),
-            }
-        } else {
-            What::Click(Hit::Dot(k, end))
+                before: self.chosen.picks.get(&(d.slot, end)).copied(),
+            },
+            _ => What::Click(Hit::Dot(k, end)),
         }
     }
 
-    /// A click on an end dot or mark: the arrow of a wall's length makes its end the one that
-    /// stays; a dot of a distance steps to the next of near face, center line and far face.
+    /// A click on an end dot or mark: the arrow of a wall's length or arc makes its end the one
+    /// that stays; a dot of a distance steps to the next of near face, center line and far face.
     fn click_dot(&mut self, i: &Input<'_>, k: usize, end: usize) {
         let found = self.measured(i.snapshot, i.selection, &i.frame, i.unit, i.separator);
-        match found.get(k).map(|d| d.measure) {
-            Some(Measure::Length { fixed }) if end == 1 => {
+        let Some(dim) = found.get(k) else {
+            return;
+        };
+        match dim.stays() {
+            Some(fixed) if end == 1 => {
                 self.chosen.pin = Some(1 - fixed);
                 self.chosen.handle = None;
             }
-            Some(Measure::Gap) => {
-                let before = self.chosen.picks.get(&(k, end)).copied();
-                self.step_dot(i, k, end, before);
+            None if dim.measure == Measure::Gap => {
+                let before = self.chosen.picks.get(&(dim.slot, end)).copied();
+                self.step_dot(i, dim.slot, end, before);
             }
             _ => {}
         }
     }
 
-    /// Puts `end` of dimension `k` on the place after `before`.
-    fn step_dot(&mut self, i: &Input<'_>, k: usize, end: usize, before: Option<dims::Pick>) {
-        let found = dims::dims_with(i.snapshot, i.selection, &FixedHint::default(), &self.datums);
-        if let Some(dim) = found.get(k) {
-            self.chosen.picks.insert((k, end), dim.step(end, before));
+    /// Puts `end` of the dimension `slot` on the place after `before`.
+    fn step_dot(
+        &mut self,
+        i: &Input<'_>,
+        slot: dims::Slot,
+        end: usize,
+        before: Option<dims::Pick>,
+    ) {
+        let found = dims::dims_with(i.snapshot, i.selection, &FixedHint::default(), &self.unseen);
+        if let Some(dim) = found.iter().find(|d| d.slot == slot) {
+            self.chosen.picks.insert((slot, end), dim.step(end, before));
         }
+    }
+
+    /// The command of the keep mark of `dim`, where it has one.
+    fn kept(&self, snapshot: &Snapshot, dim: &Dim, frame: &Frame) -> Option<Command> {
+        dim.keep(snapshot, self.view?, frame)
     }
 
     /// A release of the primary button: the commands the gesture ends in, if any.
@@ -2548,18 +2578,21 @@ impl Direct {
                     self.swallow = true;
                     let found =
                         self.measured(i.snapshot, i.selection, &i.frame, i.unit, i.separator);
-                    found.get(k).zip(self.view).map(|(dim, view)| Done {
-                        commands: vec![dim.keep(view, &i.frame)],
-                    })
+                    found
+                        .get(k)
+                        .and_then(|dim| self.kept(i.snapshot, dim, &i.frame))
+                        .map(|command| Done {
+                            commands: vec![command],
+                        })
                 }
                 What::Click(Hit::Dot(k, end)) => {
                     self.swallow = true;
                     self.click_dot(i, k, end);
                     None
                 }
-                What::DimEnd { k, end, before } => {
+                What::DimEnd { slot, end, before } => {
                     self.swallow = true;
-                    self.step_dot(i, k, end, before);
+                    self.step_dot(i, slot, end, before);
                     None
                 }
                 What::Move { .. } if drag.dot.is_some() => {
@@ -2903,7 +2936,8 @@ impl Direct {
             return out;
         }
         for dim in self.measured(snapshot, selection, frame, unit, separator) {
-            draw_dim(&mut out, &dim, frame, unit, separator, self.view.is_some());
+            let keep = self.kept(snapshot, &dim, frame).is_some();
+            draw_dim(&mut out, &dim, frame, unit, separator, keep);
         }
         if let Some(d) = self.drag.as_ref().filter(|d| d.live)
             && let Some((kind, at)) = d.out.snap.and_then(|(k, at)| Some((k.marker()?, at)))
@@ -2952,7 +2986,6 @@ impl Direct {
     }
 }
 
-/// The outline of a handle on the screen.
 /// One temporary dimension: its lines, value, end dots or fixed-end marks and the keep mark.
 fn draw_dim(
     out: &mut Vec<ProductOverlay>,
@@ -2972,16 +3005,20 @@ fn draw_dim(
     };
     let (a, b) = dim.drawn(frame);
     let anchor = dim.anchor(frame);
-    let dir = dim.direction();
-    let side = [-dir[1], dir[0]];
     let px = frame.px(anchor);
     if dim.has_line() {
-        out.push(muted(a, b));
-        for end in [a, b] {
-            let t = 6.0 * px;
+        let path = dim.path(frame);
+        out.extend(path.windows(2).map(|w| muted(w[0], w[1])));
+        let ticks = [
+            path.first().zip(path.get(1)),
+            path.last().zip(path.iter().rev().nth(1)),
+        ];
+        for (end, next) in ticks.into_iter().flatten() {
+            let along = [next[0] - end[0], next[1] - end[1]];
+            let t = 6.0 * px / along[0].hypot(along[1]).max(1.0e-9);
             out.push(muted(
-                [end[0] + side[0] * t, end[1] + side[1] * t],
-                [end[0] - side[0] * t, end[1] - side[1] * t],
+                [end[0] - along[1] * t, end[1] + along[0] * t],
+                [end[0] + along[1] * t, end[1] - along[0] * t],
             ));
         }
         for (from, to) in [(dim.fixed, a), (dim.moving, b)] {
@@ -2999,36 +3036,34 @@ fn draw_dim(
         out.push(ProductOverlay::Fill { rings: vec![ring] }.colored(OverlayColor::Accent));
     };
     let square = |r: f64| [[-r, -r], [r, -r], [r, r], [-r, r]];
-    match dim.measure {
-        Measure::Gap => {
-            for end in [a, b] {
-                mark([end[0], end[1], z], &square(3.0));
-            }
+    if dim.measure == Measure::Gap {
+        for end in [a, b] {
+            mark([end[0], end[1], z], &square(3.0));
         }
-        Measure::Length { .. } => {
-            // A pin on the end that stays, an arrow on the one that moves.
-            mark([a[0], a[1], z], &square(4.5));
-            let k = 1.0 / frame.px([b[0], b[1], z]);
-            let step = frame.offset(
-                &([b[0] + dir[0], b[1] + dir[1], z], frame.forward),
-                [b[0], b[1], z],
-            );
-            let n = step[0].hypot(step[1]).max(1.0e-9) / k.max(1.0e-9) * k;
-            let (x, y) = (step[0] / n, -step[1] / n);
-            mark(
-                [b[0], b[1], z],
-                &[
-                    [x * 8.0, y * 8.0],
-                    [-y * 5.0 - x * 2.0, x * 5.0 - y * 2.0],
-                    [y * 5.0 - x * 2.0, -x * 5.0 - y * 2.0],
-                ],
-            );
-        }
-        _ => {}
+    } else if let (Some(_), Some((a, b))) = (dim.stays(), dim.marks(frame)) {
+        // A pin on the end that stays, an arrow on the one that moves.
+        mark([a[0], a[1], z], &square(4.5));
+        let [from, to] = [a, b].map(|p| frame.screen([p[0], p[1], z]));
+        let n = (to[0] - from[0]).hypot(to[1] - from[1]).max(1.0e-9);
+        let (x, y) = ((to[0] - from[0]) / n, (from[1] - to[1]) / n);
+        mark(
+            [b[0], b[1], z],
+            &[
+                [x * 8.0, y * 8.0],
+                [-y * 5.0 - x * 2.0, x * 5.0 - y * 2.0],
+                [y * 5.0 - x * 2.0, -x * 5.0 - y * 2.0],
+            ],
+        );
     }
-    let label = ProductOverlay::Label {
-        at: Point3::new(anchor[0], anchor[1], z),
+    // Placed exactly where it is clicked: `keep_clear` has already set the labels apart.
+    let label = ProductOverlay::AnchoredLabel {
+        at: frame.shifted(anchor, 8.0, 8.0),
         text: dim.text(unit, separator),
+        horizontal: HAlign::Left,
+        vertical: VAlign::Bottom,
+        rotation: frame.right[1].atan2(frame.right[0]),
+        size: LabelSize::Points(13.0),
+        plate: true,
     };
     out.push(label.colored(if dim.measure == Measure::Width {
         OverlayColor::Muted
@@ -3050,6 +3085,7 @@ fn draw_dim(
     }
 }
 
+/// The outline of a handle on the screen.
 fn shape(frame: &Frame, h: &Handle) -> Vec<Point3> {
     let r = HANDLE_HALF;
     let offsets: Vec<[f64; 2]> = match h.kind {
