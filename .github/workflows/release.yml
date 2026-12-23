@@ -31,15 +31,17 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           persist-credentials: false
-      - name: Read the version and refuse one that is already on the releases page
+      - name: Read the version and refuse one that is taken
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -n 1)
           test -n "$version"
           taken=$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases" --jq '.[].tag_name')
-          if grep -Fxq "v$version" <<< "$taken"; then
-            echo "::error::v$version is already on the releases page. Raise the version in Cargo.toml."
+          # A leftover tag would make GitHub ignore the commit this release is built from.
+          tags=$(gh api --paginate "repos/$GITHUB_REPOSITORY/tags" --jq '.[].name')
+          if grep -Fxq "v$version" <<< "$taken"$'\n'"$tags"; then
+            echo "::error::v$version is already a release, a draft or a tag. Delete a leftover draft, or raise the version in Cargo.toml."
             exit 1
           fi
           echo "VERSION=$version" >> "$GITHUB_ENV"
@@ -51,7 +53,7 @@ jobs:
         run: |
           name="ArchBuilder-$VERSION-windows-x64"
           mkdir "$name"
-          cp target/release/archbuilder.exe target/release/archbuilder-cli.exe LICENSE NOTICE "$name/"
+          cp target/release/archbuilder.exe target/release/archbuilder-cli.exe LICENSE NOTICE THIRD_PARTY_NOTICES.md "$name/"
           7z a "$name.zip" "$name"
           sha256sum "$name.zip" > SHA256SUMS
           cat SHA256SUMS
