@@ -5,6 +5,7 @@ use arc_app::shell::KeyInput;
 use arc_base::math::Point3;
 use arc_base::{Dimension, Error, Result};
 use arc_command::prompt::{Accept, PromptInput};
+use arc_doc::Snapshot;
 use arc_ui::{
     DynamicEvent, DynamicField, OptionControl, ParameterControl, ProductOverlay, PromptControls,
     QuantityField,
@@ -37,7 +38,7 @@ pub const VALUE_PROMPT: &str = msg(Msg {
 const CHORD: f64 = 0.02;
 
 /// The buttons of the strip, one for each family of shapes.
-const FAMILIES: [&str; 5] = [
+const FAMILIES: [&str; 6] = [
     msg(Msg {
         message_id: "ab-wall-shape-line",
     }),
@@ -52,6 +53,9 @@ const FAMILIES: [&str; 5] = [
     }),
     msg(Msg {
         message_id: "ab-wall-shape-arc",
+    }),
+    msg(Msg {
+        message_id: "ab-wall-shape-pick",
     }),
 ];
 
@@ -82,7 +86,7 @@ const fn variant(
     }
 }
 
-const VARIANTS: [Variant; 10] = [
+const VARIANTS: [Variant; 12] = [
     variant(
         "line",
         None,
@@ -171,6 +175,24 @@ const VARIANTS: [Variant; 10] = [
         4,
         msg(Msg {
             message_id: "ab-wall-shape-arc-tangent-now",
+        }),
+    ),
+    variant(
+        "pick_line",
+        Some(DrawShape::PickLine),
+        true,
+        5,
+        msg(Msg {
+            message_id: "ab-wall-shape-pick-line-now",
+        }),
+    ),
+    variant(
+        "pick_face",
+        Some(DrawShape::PickFace),
+        true,
+        5,
+        msg(Msg {
+            message_id: "ab-wall-shape-pick-face-now",
         }),
     ),
 ];
@@ -268,6 +290,7 @@ impl Tool {
         };
         chain.shape.drawn = shape;
         chain.shape.chained = chained;
+        self.hovered = None;
         chain.start = None;
         chain.end = None;
         self.line.cancel();
@@ -281,7 +304,12 @@ impl Tool {
             return;
         };
         chain.walls += 1;
+        // A wall against a face has that face as its position line; the next walls keep theirs.
+        let location = chain.location.clone();
         Self::carry(chain, made);
+        if chain.shape.drawn == Some(DrawShape::PickFace) {
+            chain.location = location;
+        }
         let number = |key: &str| made.get(key).and_then(Value::as_f64);
         chain.shape.offset = number("offset").unwrap_or(0.0);
         chain.shape.radius = number("radius").unwrap_or(0.0);
@@ -339,6 +367,27 @@ impl Tool {
         }
     }
 
+    /// Whether the shape picks what it follows: the pointer is not snapped then.
+    #[must_use]
+    pub fn picking(&self) -> bool {
+        self.chain
+            .as_ref()
+            .is_some_and(|c| c.shape.drawn.and_then(DrawShape::picks).is_some())
+    }
+
+    /// Looks for what a click at `at` would pick within `reach` meters; true when there is
+    /// something.
+    pub fn hover(&mut self, snapshot: &Snapshot, at: [f64; 2], reach: f64) -> bool {
+        self.reach = reach;
+        let found = self.chain.as_ref().and_then(|c| {
+            let faces = c.shape.drawn?.picks()?;
+            wall_draw::picked(snapshot, c.storey, at, reach, faces)
+        });
+        self.hovered = found.map(|f| f.0);
+        self.beside = found.map(|f| f.1);
+        found.is_some()
+    }
+
     /// The points of the shape being drawn: those it starts from, then those clicked.
     fn points(&self) -> Vec<[f64; 2]> {
         let lead = self.chain.iter().flat_map(|c| c.lead.iter().copied());
@@ -372,18 +421,7 @@ impl Tool {
         let shape = chain.shape.drawn?;
         let mut points = self.points();
         let to = self.typed_point().ok().flatten().or(cursor);
-        let (Some(to), true) = (to, !points.is_empty() && self.asks_point()) else {
-            return Some(Vec::new());
-        };
-        points.push(to);
         let at = |p: [f64; 2]| Point3::new(p[0], p[1], chain.elevation);
-        // A path is drawn as far as it goes; the other shapes once their points are there.
-        if points.len() < shape.points() {
-            return Some(vec![ProductOverlay::Line {
-                from: at(points[0]),
-                to: at(to),
-            }]);
-        }
         let args = self
             .line
             .active()
@@ -391,22 +429,42 @@ impl Tool {
             .map(|p| &p.message.args);
         let arg = |name: &str| args.and_then(|a| a.get(name));
         let number = |name: &str, or: f64| arg(name).and_then(|v| v.parse().ok()).unwrap_or(or);
-        let sides = arg("sides")
-            .and_then(|v| v.parse::<f64>().ok())
-            .map_or(chain.shape.sides, |v| {
-                format!("{v:.0}").parse().unwrap_or(DEFAULT_SIDES)
+        let offset = number("offset_m", chain.shape.offset);
+        let segments = if shape.picks().is_some() {
+            self.hovered.and_then(|s| wall_draw::picked_path(s, offset))
+        } else {
+            let (Some(to), true) = (to, !points.is_empty() && self.asks_point()) else {
+                return Some(Vec::new());
+            };
+            points.push(to);
+            // A path is drawn as far as it goes; the other shapes once their points are there.
+            if points.len() < shape.points() {
+                return Some(vec![ProductOverlay::Line {
+                    from: at(points[0]),
+                    to: at(to),
+                }]);
+            }
+            let sides = arg("sides")
+                .and_then(|v| v.parse::<f64>().ok())
+                .map_or(chain.shape.sides, |v| {
+                    format!("{v:.0}").parse().unwrap_or(DEFAULT_SIDES)
+                });
+            wall_draw::path(
+                shape,
+                &points,
+                sides,
+                offset,
+                number("radius_m", chain.shape.radius),
+            )
+        };
+        let Some(mut segments) = segments else {
+            return Some(match (to, points.first()) {
+                (Some(to), Some(&from)) => vec![ProductOverlay::Line {
+                    from: at(from),
+                    to: at(to),
+                }],
+                _ => Vec::new(),
             });
-        let Some(mut segments) = wall_draw::path(
-            shape,
-            &points,
-            sides,
-            number("offset_m", chain.shape.offset),
-            number("radius_m", chain.shape.radius),
-        ) else {
-            return Some(vec![ProductOverlay::Line {
-                from: at(points[0]),
-                to: at(to),
-            }]);
         };
         if arg("flip").is_some_and(|f| f == "true") {
             for s in &mut segments {
@@ -416,9 +474,13 @@ impl Tool {
             segments.reverse();
         }
         let closed = shape.closed(&points);
-        let location = arg("location")
-            .and_then(|name| LocationLine::ALL.into_iter().find(|l| l.name() == name))
-            .unwrap_or(LocationLine::Center);
+        let location = if shape == DrawShape::PickFace {
+            LocationLine::Exterior
+        } else {
+            arg("location")
+                .and_then(|name| LocationLine::ALL.into_iter().find(|l| l.name() == name))
+                .unwrap_or(LocationLine::Center)
+        };
         let (low, high) = Wall {
             start: [0.0, 0.0],
             end: [1.0, 0.0],

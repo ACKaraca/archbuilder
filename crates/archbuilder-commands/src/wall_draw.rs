@@ -3,20 +3,27 @@
 
 use std::sync::Arc;
 
-use arc_base::{Error, Result};
+use arc_base::{Error, ObjectId, Result};
 use arc_command::prompt::{
     Accept, KeywordOption, PointDims, Prompt, PromptInput, PromptMachine, PromptState, Step,
 };
 use arc_command::{CommandSpec, Context, IdParam, QuantityParam, Registry};
+use arc_doc::Snapshot;
+use archbuilder_model::datum::{self, Grid, RefPlane};
+use archbuilder_model::floor::{FLAT_CHORD, Floor, flatten_edge};
+use archbuilder_model::mass::Mass;
+use archbuilder_model::separation::Separation;
 use archbuilder_model::shape::{self, MAX_SIDES, MIN_SIDES, Segment, Shape};
 use archbuilder_model::types::MIN_WALL_LENGTH;
 use archbuilder_model::units::{decimal_separator, length_text};
-use archbuilder_model::{spatial, types};
+use archbuilder_model::wall::Wall;
+use archbuilder_model::{pick, spatial, types};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value as Json};
 
 use crate::error::codes;
+use crate::modify::MAX_OBJECTS;
 use crate::structure::LANGUAGE_SETTING;
 use crate::wall::{self, CreateWall, LocationLineParam, Msg, Shown, WallCreated};
 
@@ -28,6 +35,13 @@ pub const DEFAULT_SIDES: u32 = 6;
 
 /// The most points of a path.
 pub const MAX_POINTS: usize = 256;
+
+/// How far from its point the command looks for what it picks, in meters. A window picks within
+/// pixels and hands over a point right beside what it found.
+const REACH: f64 = 0.3;
+
+/// How far beside a picked line that point lies, in meters.
+const BESIDE: f64 = 1.0e-4;
 
 /// The most a shape is offset or its corners rounded, in meters.
 const MAX_REACH: f64 = 1_000.0;
@@ -53,11 +67,17 @@ pub enum DrawShape {
     ArcTangent,
     /// Straight runs through every point; closed when the last point is the first.
     Path,
+    /// One point beside a line: a grid line, a reference plane, a room separation line, the
+    /// center line of a wall or the edge of a floor. The position line of the wall goes on it.
+    PickLine,
+    /// One point beside the face of a wall, column, floor or mass: the wall stands against it,
+    /// its exterior face on it.
+    PickFace,
 }
 
 impl DrawShape {
     /// Every shape.
-    pub const ALL: [Self; 8] = [
+    pub const ALL: [Self; 10] = [
         Self::Rectangle,
         Self::Polygon,
         Self::PolygonOutside,
@@ -66,6 +86,8 @@ impl DrawShape {
         Self::ArcEnds,
         Self::ArcTangent,
         Self::Path,
+        Self::PickLine,
+        Self::PickFace,
     ];
 
     /// The name the parameter takes.
@@ -80,6 +102,8 @@ impl DrawShape {
             Self::ArcEnds => "arc_ends",
             Self::ArcTangent => "arc_tangent",
             Self::Path => "path",
+            Self::PickLine => "pick_line",
+            Self::PickFace => "pick_face",
         }
     }
 
@@ -87,8 +111,19 @@ impl DrawShape {
     #[must_use]
     pub fn points(self) -> usize {
         match self {
+            Self::PickLine | Self::PickFace => 1,
             Self::ArcCenter | Self::ArcEnds | Self::ArcTangent => 3,
             _ => 2,
+        }
+    }
+
+    /// For a shape that picks what it follows: whether it picks faces.
+    #[must_use]
+    pub fn picks(self) -> Option<bool> {
+        match self {
+            Self::PickLine => Some(false),
+            Self::PickFace => Some(true),
+            _ => None,
         }
     }
 
@@ -113,7 +148,7 @@ impl DrawShape {
     pub fn closed(self, points: &[[f64; 2]]) -> bool {
         match (self, points) {
             (Self::Path, [first, .., last]) => points.len() >= 4 && near(*first, *last),
-            (Self::Path, _) => false,
+            (Self::Path | Self::PickLine | Self::PickFace, _) => false,
             _ => !self.is_arc(),
         }
     }
@@ -171,6 +206,166 @@ pub fn path(
         _ => return None,
     };
     finish(shape, drawn.segments()?, closed, offset, radius)
+}
+
+/// The segments through `points`, the last one back to the first.
+fn ring(points: &[[f64; 2]], bulges: &[f64]) -> impl Iterator<Item = Segment> {
+    points
+        .iter()
+        .zip(points.iter().cycle().skip(1))
+        .enumerate()
+        .map(|(k, (a, b))| Segment {
+            start: *a,
+            end: *b,
+            bulge: bulges.get(k).copied().unwrap_or(0.0),
+        })
+}
+
+/// Everything a pick on `storey` may choose: lines, or the faces of elements.
+fn pickable(snapshot: &Snapshot, storey: ObjectId, faces: bool) -> Vec<Segment> {
+    let mut out = Vec::new();
+    for object in spatial::walls(snapshot, storey).iter().take(MAX_OBJECTS) {
+        let Some(w) = Wall::from_values(&object.values) else {
+            continue;
+        };
+        let axis = Segment {
+            start: w.start,
+            end: w.end,
+            bulge: w.bulge,
+        };
+        if faces {
+            let (low, high) = w.extent();
+            for side in [low, high] {
+                out.extend(shape::offset(&[axis], side, false).into_iter().flatten());
+            }
+        } else {
+            out.push(axis);
+        }
+    }
+    let children = |key| {
+        spatial::children(snapshot, key, storey)
+            .into_iter()
+            .take(MAX_OBJECTS)
+    };
+    for object in children(types::FLOOR) {
+        let Some(b) = Floor::from_values(&object.values).and_then(|f| f.boundary_in(snapshot))
+        else {
+            continue;
+        };
+        for (k, points) in b.loops.iter().enumerate() {
+            out.extend(ring(points, b.bulges.get(k).map_or(&[], Vec::as_slice)));
+        }
+    }
+    if faces {
+        for object in children(types::MASS) {
+            if let Some(mass) = Mass::from_values(&object.values) {
+                out.extend(ring(&mass.points, &[]));
+            }
+        }
+        for object in children(types::COLUMN) {
+            // The top and the bottom outline lie on each other in plan.
+            if let Some(line) = pick::outline(snapshot, &[], object.id).first() {
+                let points: Vec<[f64; 2]> = line.iter().map(|p| [p[0], p[1]]).collect();
+                out.extend(points.windows(2).filter_map(|w| {
+                    Some(Segment {
+                        start: *w.first()?,
+                        end: *w.get(1)?,
+                        bulge: 0.0,
+                    })
+                }));
+            }
+        }
+        return out;
+    }
+    for object in children(types::SEPARATION) {
+        if let Some(l) = Separation::from_values(&object.values) {
+            out.push(Segment {
+                start: l.start,
+                end: l.end,
+                bulge: 0.0,
+            });
+        }
+    }
+    let elevation = spatial::get(snapshot, storey).map(|o| spatial::storey_elevation(snapshot, &o));
+    for line in datum::lines(snapshot, elevation).iter().take(MAX_OBJECTS) {
+        let Some(object) = spatial::get(snapshot, line.id) else {
+            continue;
+        };
+        if let Some(grid) = Grid::from_values(&object.values) {
+            let mut from = grid.start;
+            for (to, bulge) in grid.via.iter().copied().chain([(grid.end, grid.bulge)]) {
+                out.push(Segment {
+                    start: from,
+                    end: to,
+                    bulge,
+                });
+                from = to;
+            }
+        } else if let Some(plane) = RefPlane::from_values(&object.values) {
+            out.push(Segment {
+                start: plane.start,
+                end: plane.end,
+                bulge: 0.0,
+            });
+        }
+    }
+    out
+}
+
+/// The line (or with `faces` the face) of `storey` nearest `at` within `reach` meters, turned so
+/// that `at` lies to its right (the interior side of a wall along it), and a point right beside
+/// it on that side, which picks the same again. The command and its preview both use this.
+#[must_use]
+pub fn picked(
+    snapshot: &Snapshot,
+    storey: ObjectId,
+    at: [f64; 2],
+    reach: f64,
+    faces: bool,
+) -> Option<(Segment, [f64; 2])> {
+    // The distance from `at`, whether it is left of the segment there, and the point beside it.
+    let measure = |s: Segment| -> Option<(f64, bool, [f64; 2], Segment)> {
+        if near(s.start, s.end) {
+            return None;
+        }
+        let mut points = flatten_edge(s.start, s.end, s.bulge, FLAT_CHORD);
+        points.push(s.end);
+        points
+            .windows(2)
+            .filter_map(|w| {
+                let (a, b) = (*w.first()?, *w.get(1)?);
+                let d = [b[0] - a[0], b[1] - a[1]];
+                let to = [at[0] - a[0], at[1] - a[1]];
+                let length = d[0].mul_add(d[0], d[1] * d[1]);
+                if length <= 0.0 {
+                    return None;
+                }
+                let t = ((to[0] * d[0] + to[1] * d[1]) / length).clamp(0.0, 1.0);
+                let away = (to[0] - d[0] * t).hypot(to[1] - d[1] * t);
+                let left = d[0] * to[1] - d[1] * to[0] > 0.0;
+                let step = if left { BESIDE } else { -BESIDE } / length.sqrt();
+                let beside = [a[0] + d[0] * t - d[1] * step, a[1] + d[1] * t + d[0] * step];
+                Some((away, left, beside, s))
+            })
+            .min_by(|a, b| a.0.total_cmp(&b.0))
+    };
+    let (_, left, beside, mut s) = pickable(snapshot, storey, faces)
+        .into_iter()
+        .filter_map(measure)
+        .filter(|(away, ..)| *away <= reach)
+        .min_by(|a, b| a.0.total_cmp(&b.0))?;
+    if left {
+        std::mem::swap(&mut s.start, &mut s.end);
+        s.bulge = -s.bulge;
+    }
+    Some((s, beside))
+}
+
+/// The baseline of a wall along a picked segment, moved `offset` toward the point of the pick.
+#[must_use]
+pub fn picked_path(segment: Segment, offset: f64) -> Option<Vec<Segment>> {
+    // The pick is to the right; `offset` moves to the left.
+    shape::offset(&[segment], -offset, false)
 }
 
 /// The offset and the corner radius of a drawn shape.
@@ -270,14 +465,32 @@ pub struct WallsDrawn {
 }
 
 fn draw(ctx: &mut Context<'_>, p: DrawWalls) -> Result<WallsDrawn> {
-    let segments = path(
-        p.shape,
-        &p.points,
-        p.sides.unwrap_or(DEFAULT_SIDES),
-        p.offset.unwrap_or(0.0).clamp(-MAX_REACH, MAX_REACH),
-        p.radius.unwrap_or(0.0),
-    )
+    let offset = p.offset.unwrap_or(0.0).clamp(-MAX_REACH, MAX_REACH);
+    let segments = match p.shape.picks() {
+        Some(faces) => {
+            let storey = wall::storey_for(ctx, p.storey)?.id;
+            let &[at] = p.points.as_slice() else {
+                return Err(Error::new(codes::WALL_SHAPE));
+            };
+            let (segment, _) = picked(ctx.snapshot(), storey, at, REACH, faces)
+                .ok_or_else(|| Error::new(codes::NO_LINE_AT))?;
+            picked_path(segment, offset)
+        }
+        None => path(
+            p.shape,
+            &p.points,
+            p.sides.unwrap_or(DEFAULT_SIDES),
+            offset,
+            p.radius.unwrap_or(0.0),
+        ),
+    }
     .ok_or_else(|| Error::new(codes::WALL_SHAPE))?;
+    // A wall against a face has that face as its position line.
+    let location_line = if p.shape == DrawShape::PickFace {
+        Some(LocationLineParam::Exterior)
+    } else {
+        p.location_line
+    };
     let flip = p.flip.unwrap_or(false) && !p.shape.closed(&p.points);
     let mut walls = Vec::with_capacity(segments.len());
     let mut last: Option<WallCreated> = None;
@@ -293,7 +506,7 @@ fn draw(ctx: &mut Context<'_>, p: DrawWalls) -> Result<WallsDrawn> {
                 height: p.height.clone(),
                 top_level: p.top_level,
                 base_offset: p.base_offset.clone(),
-                location_line: p.location_line,
+                location_line,
                 name: None,
                 flip: Some(flip),
                 close_to: None,
@@ -355,6 +568,8 @@ const PROMPT_POINT: Msg = Msg {
 /// Which point the prompt asks for: the selector of its message.
 fn step_name(shape: DrawShape, at: usize) -> &'static str {
     match (shape, at) {
+        (DrawShape::PickLine, _) => "pick_line",
+        (DrawShape::PickFace, _) => "pick_face",
         (DrawShape::Path, 0) => "path_start",
         (DrawShape::Path, 1) => "path_next",
         (DrawShape::Path, _) => "path_more",
@@ -395,7 +610,7 @@ fn keywords(shape: DrawShape, turkish: bool, points: usize) -> Vec<KeywordOption
     if matches!(shape, DrawShape::Polygon | DrawShape::PolygonOutside) {
         out.push(key("sides", &KEY_SIDES, 's', 'n'));
     }
-    if shape.is_arc() || shape == DrawShape::Path {
+    if shape.is_arc() || shape.picks().is_some() || shape == DrawShape::Path {
         out.push(key("flip", &wall::KEY_FLIP, 'f', 'ç'));
     }
     out.push(key("join", &wall::KEY_JOIN, 'j', 'b'));
@@ -614,7 +829,9 @@ impl PromptMachine for DrawPrompts {
         )]
         let sides = number("sides") as u32;
         // The last point must give walls.
-        if points.len() >= shape.points()
+        // What a pick finds depends on the storey: the command says when there is nothing.
+        if shape.picks().is_none()
+            && points.len() >= shape.points()
             && path(
                 shape,
                 &points,

@@ -13,6 +13,7 @@ mod common;
 use arc_ui::egui;
 use archbuilder_model::room;
 use archbuilder_model::spatial;
+use archbuilder_model::wall::Wall;
 use common::{Ui, click_at};
 use serde_json::json;
 
@@ -173,4 +174,39 @@ fn a_tangent_arc_leaves_the_last_wall_and_an_arc_by_ends_takes_a_radius() {
         "{bulges:?}"
     );
     assert!((bulges[1] - 0.5).abs() < 0.02, "{bulges:?}");
+}
+
+/// The walls of the lowest storey.
+fn walls(ui: &Ui) -> Vec<Wall> {
+    let snapshot = ui.snapshot();
+    let storey = spatial::lowest_storey(&snapshot).unwrap();
+    spatial::walls(&snapshot, storey.id)
+        .iter()
+        .filter_map(|w| Wall::from_values(&w.values))
+        .collect()
+}
+
+#[test]
+fn a_picked_face_puts_a_wall_against_it_and_an_empty_pick_only_says_so() {
+    let mut ui = wall_tool("picks");
+    ui.run(
+        "archbuilder.floor.create",
+        json!({"points": [[-20.0, -10.0], [20.0, -10.0], [20.0, 10.0], [-20.0, 10.0]]}),
+    );
+    press(&mut ui, "Pick");
+    press(&mut ui, "Drawing: Along a line");
+    // Far from everything.
+    click_model(&mut ui, 0.0, 0.0);
+    assert!(walls(&ui).is_empty());
+    // Beside the lower edge, inside the floor.
+    click_model(&mut ui, 0.0, -9.0);
+    let made = walls(&ui);
+    assert_eq!(made.len(), 1);
+    assert!((made[0].start[1] + 10.0).abs() < 1.0e-9 && (made[0].end[1] + 10.0).abs() < 1.0e-9);
+    assert!(
+        made[0]
+            .plain_footprint()
+            .iter()
+            .all(|c| c[1] >= -10.0 - 1.0e-9)
+    );
 }

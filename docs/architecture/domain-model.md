@@ -184,6 +184,13 @@ ends of each wall to not joined (`archbuilder.wall.create` takes `join` too). A 
 side shorter than a wall is refused (`ab.cmd.wall_shape`). The keyword `top` of both commands'
 prompts moves the walls' top to the next level up, then to unconnected.
 
+The shapes `pick_line` and `pick_face` take one point and place one wall along what lies nearest it
+on the storey: a grid line, reference plane, room separation line, wall center line or floor edge,
+or the face of a wall, column, floor or mass. The side of the point is the wall's interior side and
+the side an offset moves toward. A picked line takes the chosen position line; against a face the
+exterior face is the position line. Nothing within 0.3 m is refused (`ab.cmd.no_line_at`); the wall
+tool picks within its pointer aperture.
+
 - **Arc walls.** A wall on an arc is derived as straight facets on the chords of its baseline, flat
   within 2 mm, which join each other by miters and join other walls like straight walls: layers,
   cleanup, plan lines, rooms (which are bounded by the facets) and picking use them; the facets of one

@@ -2772,6 +2772,17 @@ impl WallInteraction {
             crate::snap::snap(&input)
         });
         let at = hit.as_ref().map(|h| h.point);
+        // A pick takes the pointer as it is: a snapped point would lie on the line it picks.
+        let (hit, at) = match event.model {
+            Some(m) if self.tool.picking() => {
+                let reach = crate::snap::APERTURE_PIXELS / self.ppu.max(1.0e-6);
+                if let Ok(document) = cx.document() {
+                    self.tool.hover(&document.snapshot(), [m.x, m.y], reach);
+                }
+                (None, Some([m.x, m.y]))
+            }
+            _ => (hit, at),
+        };
         self.took_snap(cx, hit.as_ref());
         match event.kind {
             PointerKind::Move => {

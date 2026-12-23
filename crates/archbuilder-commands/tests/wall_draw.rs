@@ -10,6 +10,7 @@ use arc_doc::{Document, DocumentConfig, Snapshot};
 use archbuilder_model::room::{self, State};
 use archbuilder_model::spatial;
 use archbuilder_model::types;
+use archbuilder_model::wall::{LocationLine, Wall};
 use serde_json::{Value as Json, json};
 
 struct Env {
@@ -233,4 +234,81 @@ fn a_chosen_top_level_holds_the_walls() {
         )
         .unwrap();
     assert!((made.value["height"].as_f64().unwrap() - 7.0).abs() < 1.0e-9);
+}
+
+#[test]
+fn picked_floor_edges_give_joined_walls_inside_them_that_enclose_a_room() {
+    let env = Env::new();
+    env.run(
+        "archbuilder.floor.create",
+        json!({"points": [[0.0, 0.0], [6.0, 0.0], [6.0, 4.0], [0.0, 4.0]]}),
+    )
+    .unwrap();
+    // One click beside each edge, on the inside.
+    for at in [[3.0, 0.2], [5.8, 2.0], [3.0, 3.8], [0.2, 2.0]] {
+        env.draw(
+            json!({"shape": "pick_face", "points": [at], "thickness": 0.2,
+                        "location_line": "center"}),
+        )
+        .unwrap();
+    }
+    let snapshot = env.document.snapshot();
+    let storey = spatial::lowest_storey(&snapshot).unwrap();
+    for wall in spatial::walls(&snapshot, storey.id) {
+        let wall = Wall::from_values(&wall.values).unwrap();
+        // The baseline is the exterior face, on the picked edge; the body is inside it.
+        assert_eq!(wall.location, LocationLine::Exterior);
+        for corner in wall.plain_footprint() {
+            assert!(
+                (-1.0e-9..=6.0 + 1.0e-9).contains(&corner[0])
+                    && (-1.0e-9..=4.0 + 1.0e-9).contains(&corner[1]),
+                "{corner:?}"
+            );
+        }
+    }
+    // 5.6 m by 3.6 m between the inner faces.
+    assert!((env.room_at([3.0, 2.0]) - 20.16).abs() < 1.0e-6);
+}
+
+#[test]
+fn a_picked_line_takes_the_position_line_and_offsets_toward_the_click() {
+    let env = Env::new();
+    // Nothing there to pick.
+    let nothing = env.draw(json!({"shape": "pick_line", "points": [[1.0, 1.0]]}));
+    assert!(nothing.is_err());
+    env.draw(json!({"shape": "path", "points": [[0.0, 0.0], [5.0, 0.0]], "thickness": 0.2}))
+        .unwrap();
+    let made = env
+        .draw(
+            json!({"shape": "pick_line", "points": [[2.0, -0.25]], "offset": 1.0,
+                     "location_line": "center", "thickness": 0.2}),
+        )
+        .unwrap()
+        .value;
+    let id = made["walls"][0].as_str().unwrap().parse().unwrap();
+    let snapshot = env.document.snapshot();
+    let wall = Wall::from_values(&spatial::get(&snapshot, id).unwrap().values).unwrap();
+    // The click is below the axis: the new wall is 1 m below it, with the click's side inside.
+    assert!((wall.start[1] + 1.0).abs() < 1.0e-9 && (wall.end[1] + 1.0).abs() < 1.0e-9);
+    assert!(wall.start[0] < wall.end[0], "{wall:?}");
+}
+
+#[test]
+fn a_picked_curved_face_gives_a_wall_on_the_same_center() {
+    let env = Env::new();
+    // A quarter circle of radius 5 about the origin, 0.2 thick: its outer face has radius 5.1.
+    env.draw(json!({"shape": "arc_ends", "thickness": 0.2,
+                    "points": [[5.0, 0.0], [0.0, 5.0], [3.5355339059327378, 3.5355339059327378]]}))
+        .unwrap();
+    let out = 5.15 * std::f64::consts::FRAC_1_SQRT_2;
+    let made = env
+        .draw(json!({"shape": "pick_face", "points": [[out, out]], "thickness": 0.2}))
+        .unwrap()
+        .value;
+    let id = made["walls"][0].as_str().unwrap().parse().unwrap();
+    let snapshot = env.document.snapshot();
+    let wall = Wall::from_values(&spatial::get(&snapshot, id).unwrap().values).unwrap();
+    let arc = wall.arc().unwrap();
+    assert!(arc.center[0].abs() < 1.0e-9 && arc.center[1].abs() < 1.0e-9);
+    assert!((arc.radius - 5.1).abs() < 1.0e-9, "{arc:?}");
 }

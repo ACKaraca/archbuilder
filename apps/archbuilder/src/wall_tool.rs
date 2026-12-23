@@ -22,6 +22,7 @@ use arc_doc::{Document, Snapshot};
 use archbuilder_commands::wall::WALL_CREATE;
 use archbuilder_commands::wall_draw::WALL_DRAW;
 use archbuilder_model::element_type::TypeKind;
+use archbuilder_model::shape;
 use archbuilder_model::spatial;
 use archbuilder_model::types::{DEFAULT_THICKNESS, DOOR, MIN_WALL_LENGTH, STOREY, WINDOW};
 use serde_json::{Map, Value};
@@ -106,6 +107,10 @@ pub struct Tool {
     pointer: Option<[f64; 2]>,
     /// The value box while it is open.
     typed: Option<Typed>,
+    /// What a click would pick, and how far from the pointer it is looked for, in meters.
+    hovered: Option<shape::Segment>,
+    beside: Option<[f64; 2]>,
+    reach: f64,
 }
 
 pub(crate) fn target<'a>(env: &'a Env<'_>, localized: &'a BTreeMap<String, String>) -> Target<'a> {
@@ -445,6 +450,7 @@ impl Tool {
     /// The errors of the command line.
     pub fn click(&mut self, env: &Env<'_>, run: Runner<'_>, at: [f64; 2]) -> Result<()> {
         self.typed = None;
+        let picking = self.picking();
         let Some(prompt) = self.line.active().and_then(|s| s.prompt()) else {
             return Ok(());
         };
@@ -455,6 +461,17 @@ impl Tool {
         {
             return Ok(());
         }
+        // A pick answers with a point beside what it found within the pointer's reach, and with
+        // nothing there says so.
+        let at = if picking {
+            if !self.hover(&env.document.snapshot(), at, self.reach) {
+                self.error = Some(Error::new(archbuilder_commands::error::codes::NO_LINE_AT));
+                return Ok(());
+            }
+            self.beside.unwrap_or(at)
+        } else {
+            at
+        };
         let input = PromptInput::Point(Point {
             x: at[0],
             y: at[1],

@@ -267,6 +267,11 @@ path. A tangent arc takes one click after a wall. Set **Offset**, **Corner radiu
 walls placed; each shape or path is one Undo; a rectangle on the interior face has the typed clear
 size; the strip fits the window at 1280 x 800.
 
+**T-5.5.4b Picked walls.** In the wall tool choose **Pick**; the button switches between along a
+line and against a face. Draw a floor, then click beside each of its edges from the inside with
+against a face. **Expect:** a dashed preview under the pointer, four joined walls inside the floor,
+one Undo each. Repeat along a grid line with an **Offset**. A click with nothing near says so.
+
 **T-5.5.5 Split and merge.** Modify > Edit > **Split**: pick the point, or type a distance; type
 `G` or choose Gap for a gap. **Expect:** two walls. **Merge**: pick the wall that stays, then the
 one to merge. **Expect:** one wall again if they are collinear and touch. Do this on a curtain wall
