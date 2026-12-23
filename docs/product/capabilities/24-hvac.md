@@ -27,7 +27,7 @@ This area specifies heating, ventilation, and air conditioning design: spaces an
 | AB-HVAC-002 | Space data | Stores occupancy type, number of people, design temperature and humidity, ventilation rate, equipment and lighting gains, and infiltration on each space, defaulting from a space type table. | T1 | 4 |
 | AB-HVAC-003 | Space boundaries | Derives space boundaries and boundary conditions (exterior, interior, ground, adiabatic) from the linked architectural model, and exposes each boundary with area, orientation, construction, and openings. | T1 | 4 |
 | AB-HVAC-004 | Space separators | Subdivides or limits a space with separation lines for open areas and keeps the resulting areas and volumes consistent. | T2 | 4 |
-| AB-HVAC-005 | Zones | Groups spaces into zones with a thermostat setting and schedule, and shows zone membership in the system browser and schedules. | T1 | 4 |
+| AB-HVAC-005 | Zones | Groups spaces into zones with a thermostat setting, schedule and serving equipment, and shows zone membership in the system browser and schedules. | T1 | 4 |
 | AB-HVAC-006 | Space and zone schedules | Lists spaces and zones with area, volume, loads, airflow, and occupancy, and writes edited values back to the objects. | T1 | 4 |
 | AB-HVAC-007 | Color schemes for spaces | Colors spaces in a view by a chosen parameter, such as zone, load, or airflow, with a legend. | T2 | 4 |
 | AB-HVAC-008 | Space reconciliation | Reports spaces that no longer match their rooms in area, volume, or boundary, and offers an update command. | T2 | 4 |
@@ -49,7 +49,7 @@ This area specifies heating, ventilation, and air conditioning design: spaces an
 
 | ID | Capability | Behavior | Tier | Phase |
 |---|---|---|---|---|
-| AB-HVAC-017 | Duct drawing | Draws rectangular, round, and oval ducts by picking points with size, elevation, offset, and justification. Ducts connect to equipment and terminals and carry a system. | T1 | 4 |
+| AB-HVAC-017 | Duct drawing | Draws rectangular, round, and oval ducts by picking points or existing lines with size, elevation, offset, and justification. Ducts connect to equipment and terminals and carry a system. | T1 | 4 |
 | AB-HVAC-018 | Duct types and routing preferences | Defines duct types that select fittings for elbows, tees, crosses, transitions, and taps, with minimum lengths and angle rules. Changing the type regenerates fittings. | T1 | 4 |
 | AB-HVAC-019 | Automatic fittings | Inserts fittings at changes of direction, size, and branching as ducts are drawn or edited, and keeps fitting dimensions and losses current. | T1 | 4 |
 | AB-HVAC-020 | Placeholders | Draws duct and fitting placeholders for deferred routing detail, and converts them to real ducts and fittings on request. | T2 | 4 |
@@ -114,7 +114,7 @@ This area specifies heating, ventilation, and air conditioning design: spaces an
 
 | ID | Capability | Behavior | Tier | Phase |
 |---|---|---|---|---|
-| AB-HVAC-052 | Duct insulation | Adds external insulation of type and thickness to ducts and fittings by selection, by system, or by default on the duct type. Insulation is counted in quantities and drawn in views. | T1 | 4 |
+| AB-HVAC-052 | Duct insulation | Adds external insulation of type and thickness to ducts and fittings by selection, by system, or by default on the duct type, in one or more layers with vapor barrier and fire rating attributes. Insulation is counted in quantities and drawn in views. | T1 | 4 |
 | AB-HVAC-053 | Duct lining | Adds internal lining with type and thickness, reduces the net free area for sizing, and counts lining area. | T2 | 4 |
 | AB-HVAC-054 | Insulation editing | Changes, hides, or removes insulation on selected elements and lists elements whose insulation is missing against the default. | T2 | 4 |
 | AB-HVAC-055 | Insulation schedules | Totals insulation area and volume by system, type, and thickness. | T1 | 4 |
@@ -124,7 +124,7 @@ This area specifies heating, ventilation, and air conditioning design: spaces an
 | ID | Capability | Behavior | Tier | Phase |
 |---|---|---|---|---|
 | AB-HVAC-056 | Single-line representation | Draws ducts as single lines with symbols at coarse detail and as double lines at fine detail, per view, without altering the model. | T1 | 4 |
-| AB-HVAC-057 | Schematic diagrams | Generates a schematic of a system from model connectivity, with symbols, flow values, and sizes, laid out on a sheet and updated on demand. | T3 | 5 |
+| AB-HVAC-057 | Schematic diagrams | Generates a schematic of a system from model connectivity, with symbols, flow values, and sizes, laid out on a sheet with a legend, continued across sheets when large, and updated on demand. | T3 | 5 |
 | AB-HVAC-058 | Duct tags | Tags ducts with size, elevation, flow, and system. Tags update when the duct changes and show rise and drop symbols for vertical runs. | T1 | 4 |
 | AB-HVAC-059 | Line gaps at crossings | Draws gaps in lines where a duct passes over another service in plan, with the gap size set per view. | T2 | 4 |
 | AB-HVAC-060 | Equipment and duct schedules | Lists equipment, terminals, accessories, and duct quantities with length, area, and size groups, and writes edits to the elements. | T1 | 4 |
@@ -143,3 +143,9 @@ This area specifies heating, ventilation, and air conditioning design: spaces an
 |---|---|---|---|---|
 | AB-HVAC-064 | HVAC IFC mapping | Maps ducts, fittings, accessories, terminals, equipment, spaces, zones, and systems to IFC distribution entities and ports, with property sets and system membership, and reports unmapped data. | T1 | 4 |
 | AB-HVAC-065 | HVAC content authoring | Authors fitting, terminal, and equipment families with connectors, parameters, and lookup tables in the family editor, and tests them by flexing parameters. | T1 | 4 |
+
+## Insulation sizing
+
+| ID | Capability | Behavior | Tier | Phase |
+|---|---|---|---|---|
+| AB-HVAC-066 | Insulation thickness rules | Selects insulation thickness for ducts and pipes from a rule table by medium temperature, size and ambient conditions, checks surface condensation risk, applies the result to chosen systems and reports elements below the required thickness. | T3 | 5 |

@@ -22,7 +22,7 @@ ceilings. Structural floors and slabs extend these objects in
 
 | ID | Capability | Behavior | Tier | Phase |
 |---|---|---|---|---|
-| AB-SLAB-001 | Floor by sketch or walls | Creates a floor from a sketched boundary of lines and arcs with holes, or by picking walls with offset to their core or finish face, on a level with offset. Self-intersecting rings, overlapping holes and edges shorter than the model tolerance are rejected before commit. | T1 | 2 |
+| AB-SLAB-001 | Floor by sketch or walls | Creates a floor from a sketched boundary of lines and arcs with holes, or by picking walls with offset to their core or finish face, on a level with offset. Self-intersecting rings, overlapping holes and edges shorter than the model tolerance are rejected before commit. Several separate outlines sketched in one session create one floor each in one undo step. | T1 | 2 |
 | AB-SLAB-002 | Associative boundaries | Keeps boundary edges created by picking walls associated with those walls, so the floor follows when a wall moves or changes thickness. Deleting the wall keeps the edge at its last position and reports the lost association. | T1 | 2 |
 | AB-SLAB-003 | Layered floor types | Defines floor types as layers with function, material and thickness, including one variable layer that absorbs slope while the other layers keep constant thickness. | T1 | 2 |
 | AB-SLAB-004 | Floor slope | Slopes a floor by a slope arrow, by a sloped boundary edge, or by elevations at three points. | T1 | 2 |

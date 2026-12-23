@@ -34,7 +34,7 @@ uses the same drafting engine as DraftBuilder. Anchoring and orphan rules are de
 
 | ID | Capability | Behavior | Tier | Phase |
 |---|---|---|---|---|
-| AB-ANNO-007 | Text notes | Creates rich text (bold, italic, underline, lists, subscript, superscript) with straight or arc leaders, wrap width and text types, with spelling check and find and replace across the document. | T1 | 2 |
+| AB-ANNO-007 | Text notes | Creates rich text (bold, italic, underline, lists, subscript, superscript) with one or several straight or arc leaders per note (movable elbows, arrowheads anchored to elements per AB-ANNO-019), wrap width and text types, with spelling check and find and replace across the document. | T1 | 2 |
 | AB-ANNO-008 | Tags | Tags elements by category, by multi-category tag or by material, with leaders and orientation, optionally on placement. Tags read live parameter values and can edit them in place. | T1 | 2 |
 | AB-ANNO-009 | Bulk tagging | Tags every element of chosen categories visible in a view that has no tag yet, placing tags at the family's default offset and skipping elements already tagged. | T2 | 2 |
 | AB-ANNO-010 | Collision-free placement | Arranges tags and labels in a view to avoid overlaps with each other and with model lines, following leader rules, as a command that previews before applying. | T3 | 3 |

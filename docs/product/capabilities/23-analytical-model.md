@@ -72,8 +72,8 @@ This area specifies the structural analytical model: members and panels derived 
 | AB-ANALYT-028 | Load distribution | Distributes area loads on floors with a one-way or two-way rule to supporting beams and walls, with the rule recorded on the load. | T2 | 4 |
 | AB-ANALYT-029 | Load definitions from usage | Assigns standard imposed loads by space occupancy type from a load table, and writes them as area loads on floors in those spaces. | T2 | 4 |
 | AB-ANALYT-030 | Temperature and settlement loads | Defines uniform and gradient temperature loads and imposed support displacements by load case. | T2 | 4 |
-| AB-ANALYT-031 | Wind loads on enclosure | Generates wind pressures on façade and roof panels from a wind speed, terrain category, and pressure coefficients, distributed over several panels. | T3 | 5 |
-| AB-ANALYT-032 | Snow and seismic load tools | Generates snow loads on roofs and equivalent seismic masses and forces by story from code parameters. Parameter tables are open data. | T3 | 5 |
+| AB-ANALYT-031 | Wind loads on enclosure | Generates wind pressures on façade and roof panels from a wind speed, terrain category, and pressure coefficients, distributed over several panels. Edge and corner zones are editable regions with their own external coefficients, and each case carries an internal pressure coefficient. | T3 | 5 |
+| AB-ANALYT-032 | Snow and seismic load tools | Generates snow loads on roofs and equivalent seismic masses and forces by story from code parameters. Snow loads apply pitch and exposure factors per roof face and produce unbalanced and drift patterns as separate load cases. Seismic forces are generated per horizontal direction and sign with accidental eccentricity, distributed by story mass and height or by an entered shape. Parameter tables are open data. | T3 | 5 |
 
 ## Load cases and combinations
 
@@ -126,3 +126,14 @@ This area specifies the structural analytical model: members and panels derived 
 | AB-ANALYT-057 | Results tables | Lists result values per element, node, case, and combination in sortable tables that export to CSV. | T1 | 4 |
 | AB-ANALYT-058 | Result display styles | Saves display styles (quantity, scale, colors, limits) and applies them per view, so one model can show several result views at once. | T2 | 4 |
 | AB-ANALYT-059 | Result staleness | Marks a result set as outdated when the analytical model has changed since the results were produced and shows that state in every view using it. | T1 | 4 |
+
+## Diaphragms, dynamics, and checks
+
+| ID | Capability | Behavior | Tier | Phase |
+|---|---|---|---|---|
+| AB-ANALYT-060 | Diaphragms | Assigns rigid, semi-rigid or flexible diaphragm behavior to one or several levels or to chosen panels, with the boundary and openings taken from the panels. The exchange carries the assignment, and vertical members not connected to their level diaphragm are listed. | T3 | 4 |
+| AB-ANALYT-061 | Link elements | Creates two-node and support links with stiffness, damping, gap or friction values per direction. Seismic isolation bearings (AB-STRUCT-067) generate them and keep their values current. | T3 | 5 |
+| AB-ANALYT-062 | Analysis settings | Stores second-order settings (frame sway and member deflection effects), initial sway and bow imperfections and the number of modes for an external analysis, writes them to the exchange, and records on each result set the settings that produced it. Second-order analysis itself runs in the analysis program. | T3 | 5 |
+| AB-ANALYT-063 | Mass source | Defines seismic mass from self-weight, chosen load cases with factors and added masses, and reports mass and center of mass per level before exchange. | T3 | 5 |
+| AB-ANALYT-064 | Modal results | Displays imported mode shapes with periods and tabulates mass participation per direction and cumulatively, flagging a cumulative value below a set target. | T3 | 5 |
+| AB-ANALYT-065 | Footing bearing pressure | Computes contact pressure under isolated, strip and raft footings from support reactions of a chosen combination and the footing plan, assuming a rigid base without tension, and lists footings above the entered allowable pressure or partly lifting off. | T3 | 5 |
