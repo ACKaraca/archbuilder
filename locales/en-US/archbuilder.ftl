@@ -264,6 +264,18 @@ ab-snap-crossing = Crossing
 ab-snap-face = On face
 ab-snap-line = On line
 ab-snap-on = On { $name }
+ab-gesture-chip = { $follows ->
+    [one] 1 follows
+   *[other] { $follows } follow
+} · { $opens ->
+    [one] 1 opens
+   *[other] { $opens } open
+} · Space: { $action }
+ab-gesture-take-corner = take the corner along
+ab-gesture-leave-corner = leave the corner
+ab-gesture-leave-neighbors = leave the neighbors
+ab-gesture-take-neighbors = take the neighbors
+ab-gesture-arc = radius { $radius }, angle { $angle }, length { $length }
 ab-snap-meets = Meets { $name }
 ab-grab-face = Face
 ab-grab-line = Center line

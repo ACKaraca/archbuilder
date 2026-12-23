@@ -434,6 +434,12 @@ vertical guide runs through it. `F4` and `Shift+F4` step through the candidates,
 direction, `Alt` suspends snapping. Drag a wall by a face, an end or its middle: that part is
 marked and is what snaps, and the label names both sides. A curved wall is met on its arc.
 
+Draw a room of four walls and select one. Drag an end handle: **Expect:** only that wall is in the
+preview, the corner that opens is marked and the chip reads `0 follow · 1 opens · Space: take the
+corner along`; `Space` shows the neighbors following and the chip changes. Drag the wall itself:
+it moves across only, the neighbors follow, and `Space` leaves them. On a curved wall drag the
+middle and the center handle. **Expect:** radius, angle and length are read out.
+
 ### 5.16 Element types and the type editor
 
 Manage > Types (and Modify > Types): **Edit Type** opens the Types panel on the selected element's

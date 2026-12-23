@@ -262,6 +262,24 @@ const STATISTICS_REPORT: Message = Message {
 struct Message {
     message_id: &'static str,
 }
+const CHIP: Message = Message {
+    message_id: "ab-gesture-chip",
+};
+const CHIP_TAKE_CORNER: Message = Message {
+    message_id: "ab-gesture-take-corner",
+};
+const CHIP_LEAVE_CORNER: Message = Message {
+    message_id: "ab-gesture-leave-corner",
+};
+const CHIP_LEAVE_NEIGHBORS: Message = Message {
+    message_id: "ab-gesture-leave-neighbors",
+};
+const CHIP_TAKE_NEIGHBORS: Message = Message {
+    message_id: "ab-gesture-take-neighbors",
+};
+const ARC_READOUT: Message = Message {
+    message_id: "ab-gesture-arc",
+};
 const SNAP_PAIR: Message = Message {
     message_id: "ab-snap-pair",
 };
@@ -2999,6 +3017,7 @@ impl WallInteraction {
             self.direct_overlays
                 .push(ProductOverlay::Label { at, text });
         }
+        self.gesture_labels(cx);
         self.direct_icon = self.direct.icon(cx.selection());
     }
 
@@ -3065,6 +3084,66 @@ impl WallInteraction {
             ..last
         };
         self.pointer_inner(cx, &event);
+    }
+
+    /// Takes the last move of the live drag again, after its attachment changed.
+    fn redo_drag(&mut self, cx: &InteractionContext<'_>) {
+        if let Some(last) = self.dragged {
+            self.direct_pointer(cx, &last);
+        }
+    }
+
+    /// The chip and the arc's values of a wall gesture, as labels.
+    fn gesture_labels(&mut self, cx: &InteractionContext<'_>) {
+        let (chip, arc) = (self.direct.chip(), self.direct.arc_readout());
+        if chip.is_none() && arc.is_none() {
+            return;
+        }
+        let Ok(document) = cx.document() else {
+            return;
+        };
+        let unit = archbuilder_model::spatial::unit_settings(&document.snapshot());
+        let separator = cx.decimal_separator();
+        let Some(l) = self.localizer(cx.language()) else {
+            return;
+        };
+        let mut labels = Vec::new();
+        if let Some(chip) = chip {
+            let action = match (chip.end_drag, chip.toggled) {
+                (true, false) => CHIP_TAKE_CORNER,
+                (true, true) => CHIP_LEAVE_CORNER,
+                (false, false) => CHIP_LEAVE_NEIGHBORS,
+                (false, true) => CHIP_TAKE_NEIGHBORS,
+            };
+            let action = l.format(action.message_id, &[]).text;
+            let count = |n: usize| i64::try_from(n).unwrap_or(i64::MAX);
+            let text = l
+                .format(
+                    CHIP.message_id,
+                    &[
+                        ("follows", count(chip.follows).into()),
+                        ("opens", count(chip.opens).into()),
+                        ("action", action.into()),
+                    ],
+                )
+                .text;
+            labels.push(ProductOverlay::Label { at: chip.at, text });
+        }
+        if let Some(([radius, sweep, length], at)) = arc {
+            let length_of = |v| archbuilder_model::units::length_text(v, unit, separator);
+            let text = l
+                .format(
+                    ARC_READOUT.message_id,
+                    &[
+                        ("radius", length_of(radius).into()),
+                        ("angle", unit.angle_text(sweep, separator).into()),
+                        ("length", length_of(length).into()),
+                    ],
+                )
+                .text;
+            labels.push(ProductOverlay::Label { at, text });
+        }
+        self.direct_overlays.extend(labels);
     }
 
     /// Moves the selection by [`NUDGE_STEP`] per step of the intent, along the screen's axes.

@@ -54,9 +54,11 @@ use arc_doc::Snapshot;
 use arc_ui::egui::CursorIcon;
 use arc_ui::{DynamicEvent, DynamicField, OverlayColor, ProductOverlay, SnapKind};
 use archbuilder_commands::insert::{INSERT_FLIP_FACING, INSERT_FLIP_HAND, INSERT_REHOST};
+use archbuilder_commands::meet::{Gesture, Plan, Request};
 use archbuilder_commands::modify::{MODIFY_COPY, MODIFY_MOVE, MODIFY_ROTATE};
 use archbuilder_commands::structure::PROPERTY_SET;
 use archbuilder_commands::wall::WALL_MOVE_END;
+use archbuilder_commands::wall_shape::WALL_SET_ARC;
 use archbuilder_model::floor::Floor;
 use archbuilder_model::insert::{self, Insert};
 use archbuilder_model::spatial;
@@ -87,6 +89,8 @@ const EDIT_LABEL: Message = Message {
     message_id: "ab-dim-edit-label",
 };
 
+/// How far below the pointer the chip of a wall gesture stands, in logical points.
+const CHIP_PIXELS: f64 = 24.0;
 /// How near an end, corner or face a press takes hold of it, in logical points.
 const GRAB_PIXELS: f64 = 12.0;
 /// A pointer travel in pixels beyond which a press is a drag.
@@ -204,6 +208,10 @@ pub enum HandleKind {
         /// The end.
         end: usize,
     },
+    /// The middle of a curved wall: its radius, both ends staying.
+    ArcMiddle(ObjectId),
+    /// The center of a curved wall: the whole wall.
+    ArcCenter(ObjectId),
     /// The top of a wall.
     Top {
         /// The wall.
@@ -377,6 +385,10 @@ enum What {
         wall: ObjectId,
         end: usize,
     },
+    /// The middle handle of a curved wall.
+    Bulge {
+        wall: ObjectId,
+    },
     Top {
         wall: ObjectId,
     },
@@ -427,6 +439,25 @@ struct Out {
     refused: Option<String>,
     /// The other wall a dragged door or window goes to, and its center's distance on it.
     rehost: Option<(ObjectId, f64)>,
+    /// What the gesture does to the walls around the held ones, for the chip at the pointer.
+    chip: Option<Chip>,
+    /// The radius, angle (radians) and arc length of a curved wall being shaped, in meters.
+    arc: Option<[f64; 3]>,
+}
+
+/// What the chip at the pointer says of a wall gesture.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Chip {
+    /// Walls not held that follow.
+    pub follows: usize,
+    /// Corners that open.
+    pub opens: usize,
+    /// Whether it is an end drag; else a whole move.
+    pub end_drag: bool,
+    /// Whether Space switched the attachment.
+    pub toggled: bool,
+    /// Where the chip goes.
+    pub at: Point3,
 }
 
 #[derive(Debug, Clone)]
@@ -440,6 +471,8 @@ struct Drag {
     lock: Option<V2>,
     /// The part of the moved elements the press took hold of, which is what snaps.
     grab: Option<(Grab, V2)>,
+    /// Whether Space switched the attachment of walls: the corner taken along, neighbors left.
+    toggled: bool,
     out: Out,
 }
 
@@ -708,6 +741,18 @@ pub fn handles(snapshot: &Snapshot, selection: &[ObjectId], frame: &Frame) -> Ve
                             kind: HandleKind::End { wall: *id, end },
                             at: [p[0], p[1], w.base],
                         });
+                    }
+                    if let Some(arc) = w.wall.arc() {
+                        let m = w.wall.point_at(w.wall.length() / 2.0);
+                        for (kind, p) in [
+                            (HandleKind::ArcMiddle(*id), m),
+                            (HandleKind::ArcCenter(*id), arc.center),
+                        ] {
+                            out.push(Handle {
+                                kind,
+                                at: [p[0], p[1], w.base],
+                            });
+                        }
                     }
                     if !frame.top {
                         let m = at_wall(&w.wall, w.wall.length() / 2.0, middle(&w.wall));
@@ -1000,6 +1045,160 @@ pub fn grabbed(i: &Input<'_>) -> Option<ObjectId> {
 }
 
 /// The baselines of the walls of the storey `owner` is on, without `exclude`.
+/// The preview of a dragged wall end: what the plan of the gesture leaves.
+fn drag_wall_end(drag: &Drag, i: &Input<'_>, at: V2, wall: ObjectId, end: usize) -> Option<Out> {
+    let snapshot = i.snapshot;
+    let mut out = Out::default();
+    let w = wall_of(snapshot, wall)?;
+    let scene = level_scene(snapshot, &[wall], &[wall]);
+    let fixed = if end == 0 { w.wall.end } else { w.wall.start };
+    // Shift keeps the direction the preview has.
+    let keep = (i.shift && drag.out.valid).then_some(drag.out.to);
+    let hit = land(i, &scene, at, Some(fixed), keep, true);
+    let to = hit.as_ref().map_or(at, |h| h.point);
+    out.to = to;
+    out.guides = hit.as_ref().map_or_else(Vec::new, |h| h.guides.clone());
+    out.snap = hit.as_ref().map(|h| (h.kind, h.point));
+    out.valid = dist2(to, fixed) > types::MIN_WALL_LENGTH;
+    let plan = archbuilder_commands::meet::plan(
+        snapshot,
+        &Request {
+            held: &[wall],
+            gesture: Gesture::End { end, to },
+            toggled: drag.toggled,
+        },
+    );
+    let held = plan
+        .as_ref()
+        .ok()
+        .and_then(|p| p.changes.iter().find(|c| c.wall == wall).map(|c| c.new));
+    // Where it cannot be done, the wall is still drawn where it was asked to be.
+    let moved = held.unwrap_or_else(|| {
+        w.wall.end_slid(end, to).unwrap_or(if end == 0 {
+            Wall {
+                start: to,
+                ..w.wall
+            }
+        } else {
+            Wall { end: to, ..w.wall }
+        })
+    });
+    let mut walls = vec![moved];
+    if let Ok(plan) = &plan {
+        walls.extend(
+            plan.changes
+                .iter()
+                .filter(|c| c.wall != wall)
+                .map(|c| c.new),
+        );
+        let mut tinted = followers(plan);
+        tinted.push(wall);
+        out.origin = originals(snapshot, &tinted, drag.z);
+        out.chip = chip(plan, true, drag.toggled, p3(at, drag.z), &i.frame);
+    }
+    out.ghost = walls
+        .iter()
+        .map(|wall| {
+            let f = wall.plain_outline();
+            ProductOverlay::Path {
+                points: f.iter().chain(f.first()).map(|p| p3(*p, w.base)).collect(),
+                dashed: true,
+            }
+        })
+        .collect();
+    if let Ok(plan) = &plan {
+        out.ghost.extend(corner_marks(plan, drag.z, &i.frame));
+    }
+    if let Some(arc) = moved.arc() {
+        out.arc = Some([arc.radius, arc.sweep.abs(), moved.length()]);
+        out.label = Some((p3(to, drag.z), String::new()));
+    } else {
+        let (dx, dy) = (to[0] - fixed[0], to[1] - fixed[1]);
+        out.label = Some((
+            p3(to, drag.z),
+            format!(
+                "{}  {}",
+                length_text(dist2(to, fixed), i.unit, i.separator),
+                i.unit.angle_text(dy.atan2(dx), i.separator)
+            ),
+        ));
+    }
+    Some(out)
+}
+
+/// The preview of a dragged middle handle: the arc through both ends and the pointer.
+fn drag_bulge(drag: &Drag, i: &Input<'_>, at: V2, wall: ObjectId) -> Option<Out> {
+    let snapshot = i.snapshot;
+    let mut out = Out::default();
+    let w = wall_of(snapshot, wall)?;
+    let scene = level_scene(snapshot, &[wall], &[wall]);
+    let hit = land(i, &scene, at, None, None, false);
+    let to = hit.as_ref().map_or(at, |h| h.point);
+    out.to = to;
+    out.snap = hit.as_ref().map(|h| (h.kind, h.point));
+    let bulge = archbuilder_model::sketch::bulge_through(w.wall.start, to, w.wall.end);
+    out.valid = bulge.is_some();
+    if let Some(bulge) = bulge {
+        let moved = Wall { bulge, ..w.wall };
+        let f = moved.plain_outline();
+        out.ghost = vec![ProductOverlay::Path {
+            points: f.iter().chain(f.first()).map(|p| p3(*p, w.base)).collect(),
+            dashed: true,
+        }];
+        out.arc = moved
+            .arc()
+            .map(|arc| [arc.radius, arc.sweep.abs(), moved.length()]);
+        out.label = Some((p3(to, drag.z), String::new()));
+    }
+    out.origin = originals(snapshot, &[wall], drag.z);
+    Some(out)
+}
+
+/// The walls a plan changes that are not held.
+fn followers(plan: &Plan) -> Vec<ObjectId> {
+    plan.changes
+        .iter()
+        .filter(|c| !c.held)
+        .map(|c| c.wall)
+        .collect()
+}
+
+/// A square at each corner the gesture opens (warning) or closes.
+fn corner_marks(plan: &Plan, z: f64, frame: &Frame) -> Vec<ProductOverlay> {
+    let r = HANDLE_HALF + 2.0;
+    plan.corners
+        .iter()
+        .map(|corner| {
+            let points = [[-r, -r], [r, -r], [r, r], [-r, r], [-r, -r]]
+                .iter()
+                .map(|[x, y]| frame.shifted([corner.at[0], corner.at[1], z], *x, *y))
+                .collect();
+            let color = if corner.opens {
+                OverlayColor::Warning
+            } else {
+                OverlayColor::Accent
+            };
+            ProductOverlay::Path {
+                points,
+                dashed: false,
+            }
+            .colored(color)
+        })
+        .collect()
+}
+
+/// The chip of a gesture: none while nothing is attached.
+fn chip(plan: &Plan, end_drag: bool, toggled: bool, at: Point3, frame: &Frame) -> Option<Chip> {
+    (toggled || plan.follows() > 0 || !plan.corners.is_empty()).then(|| Chip {
+        follows: plan.follows(),
+        opens: plan.opens(),
+        end_drag,
+        toggled,
+        // Below the pointer, clear of the distance beside it.
+        at: frame.shifted([at.x, at.y, at.z], 0.0, -CHIP_PIXELS),
+    })
+}
+
 fn level_scene(snapshot: &Snapshot, objects: &[ObjectId], exclude: &[ObjectId]) -> snap::Scene {
     let storey = storey_for(snapshot, objects).map(|(storey, _)| storey);
     let walls = storey
@@ -1159,7 +1358,8 @@ fn ghost(
     objects: &[ObjectId],
     xf: &Xform,
     z: f64,
-    copy: bool,
+    // The walls as the command leaves them; none for a copy, whose walls only move.
+    planned: Option<&[Wall]>,
 ) -> Vec<ProductOverlay> {
     let dashed = |points: Vec<Point3>| ProductOverlay::Path {
         points,
@@ -1187,17 +1387,15 @@ fn ghost(
         )
     };
     let mut out = Vec::new();
-    if !copy {
-        for wall in archbuilder_commands::modify::preview(snapshot, objects, xf) {
-            out.push(closed(&wall.plain_outline()));
-        }
+    for wall in planned.unwrap_or_default() {
+        out.push(closed(&wall.plain_outline()));
     }
     for id in objects.iter().take(MAX_GHOSTS) {
         let Some(object) = spatial::get(snapshot, *id) else {
             continue;
         };
         if let Some(wall) = Wall::from_values(&object.values) {
-            if copy {
+            if planned.is_none() {
                 let points: Vec<V2> = wall.plain_outline().iter().map(|p| xf.point(*p)).collect();
                 out.push(closed(&points));
             }
@@ -1630,6 +1828,10 @@ impl Direct {
         let what = match hit {
             Hit::Handle(HandleKind::End { wall, end }) => What::End { wall, end },
             Hit::Handle(HandleKind::Top { wall }) => What::Top { wall },
+            Hit::Handle(HandleKind::ArcMiddle(wall)) => What::Bulge { wall },
+            Hit::Handle(HandleKind::ArcCenter(wall)) => What::Move {
+                objects: vec![wall],
+            },
             Hit::Handle(HandleKind::RoofVertex { roof, vertex }) => {
                 What::RoofVertex { roof, vertex }
             }
@@ -1664,6 +1866,13 @@ impl Direct {
             }
         };
         let grab = match &what {
+            // A curved wall taken by its center snaps by its center.
+            What::Move { objects } if matches!(hit, Hit::Handle(HandleKind::ArcCenter(_))) => {
+                objects
+                    .first()
+                    .and_then(|id| wall_of(i.snapshot, *id)?.wall.arc())
+                    .map(|arc| (Grab::Center, arc.center))
+            }
             What::Move { objects } => Some(grabbed_part(
                 i.snapshot,
                 objects,
@@ -1680,6 +1889,7 @@ impl Direct {
             live: false,
             lock: None,
             grab,
+            toggled: false,
             out: Out::default(),
         });
         true
@@ -1786,66 +1996,69 @@ impl Direct {
                     }
                     out.delta = [to[0] - base[0], to[1] - base[1]];
                     out.valid = dist2(to, base) > 1.0e-9;
+                    let plan = (!i.ctrl).then(|| {
+                        archbuilder_commands::meet::plan(
+                            snapshot,
+                            &Request {
+                                held: objects,
+                                gesture: Gesture::Move(Xform::Translate(out.delta)),
+                                toggled: drag.toggled,
+                            },
+                        )
+                    });
+                    // A wall with neighbors is locked to its normal: what is drawn and measured
+                    // is the displacement the plan really makes.
+                    let real = plan
+                        .as_ref()
+                        .and_then(|p| p.as_ref().ok()?.offset)
+                        .unwrap_or(out.delta);
+                    let to = [base[0] + real[0], base[1] + real[1]];
                     out.grab = Some((grab, to));
-                    let xf = Xform::Translate(out.delta);
-                    out.ghost = ghost(snapshot, objects, &xf, drag.z, i.ctrl);
+                    let xf = Xform::Translate(real);
+                    out.ghost = match &plan {
+                        Some(Ok(plan)) => {
+                            let walls: Vec<Wall> = plan.changes.iter().map(|c| c.new).collect();
+                            ghost(snapshot, objects, &xf, drag.z, Some(&walls))
+                        }
+                        // A copy, or a move that cannot be: the held walls where they would be.
+                        _ => ghost(snapshot, objects, &xf, drag.z, None),
+                    };
+                    if let Some(Ok(plan)) = &plan {
+                        // Walls locked against the way they are pulled: nothing to run.
+                        out.valid &= !(plan.changes.is_empty() && walls.len() == objects.len());
+                        out.origin = originals(snapshot, &followers(plan), drag.z);
+                        out.ghost.extend(corner_marks(plan, drag.z, &i.frame));
+                        out.chip = chip(plan, false, drag.toggled, p3(at, drag.z), &i.frame);
+                    }
                     out.ghost.push(ProductOverlay::Line {
                         from: p3(base, drag.z),
                         to: p3(to, drag.z),
                     });
                     out.ghost
-                        .extend(live_distances(snapshot, objects, out.delta, drag.z, i));
+                        .extend(live_distances(snapshot, objects, real, drag.z, i));
                 }
                 out.copy = i.ctrl;
                 if !out.copy {
-                    out.origin = originals(snapshot, objects, drag.z);
+                    out.origin.extend(originals(snapshot, objects, drag.z));
                 }
-                let shown = length_text(out.delta[0].hypot(out.delta[1]), i.unit, i.separator);
+                let real = out.grab.map_or(out.delta, |(_, to)| {
+                    let (_, base) = drag.grab.unwrap_or((Grab::Center, drag.start_at));
+                    [to[0] - base[0], to[1] - base[1]]
+                });
+                let shown = length_text(real[0].hypot(real[1]), i.unit, i.separator);
                 out.label = Some((p3(at, drag.z), shown));
             }
             What::End { wall, end } => {
-                let Some(w) = wall_of(snapshot, *wall) else {
+                let Some(dragged) = drag_wall_end(drag, i, at, *wall, *end) else {
                     return;
                 };
-                let scene = level_scene(snapshot, &[*wall], &[*wall]);
-                let fixed = if *end == 0 { w.wall.end } else { w.wall.start };
-                // Shift keeps the direction the preview has.
-                let keep = (i.shift && drag.out.valid).then_some(drag.out.to);
-                let hit = land(i, &scene, at, Some(fixed), keep, true);
-                let to = hit.as_ref().map_or(at, |h| h.point);
-                out.to = to;
-                out.guides = hit.as_ref().map_or_else(Vec::new, |h| h.guides.clone());
-                out.snap = hit.as_ref().map(|h| (h.kind, h.point));
-                let moved = if *end == 0 {
-                    Wall {
-                        start: to,
-                        ..w.wall
-                    }
-                } else {
-                    Wall { end: to, ..w.wall }
+                out = dragged;
+            }
+            What::Bulge { wall } => {
+                let Some(dragged) = drag_bulge(drag, i, at, *wall) else {
+                    return;
                 };
-                out.valid = dist2(to, fixed) > types::MIN_WALL_LENGTH;
-                let (dx, dy) = (to[0] - fixed[0], to[1] - fixed[1]);
-                let degrees = dy.atan2(dx).to_degrees();
-                out.label = Some((
-                    p3(to, drag.z),
-                    format!(
-                        "{}  {}",
-                        length_text(dist2(to, fixed), i.unit, i.separator),
-                        i.unit.angle_text(degrees.to_radians(), i.separator)
-                    ),
-                ));
-                let _ = moved;
-                out.ghost = archbuilder_commands::modify::preview_end(snapshot, *wall, *end, to)
-                    .iter()
-                    .map(|wall| {
-                        let f = wall.plain_outline();
-                        ProductOverlay::Path {
-                            points: f.iter().chain(f.first()).map(|p| p3(*p, w.base)).collect(),
-                            dashed: true,
-                        }
-                    })
-                    .collect();
+                out = dragged;
             }
             What::Top { wall } => {
                 let (Some(w), Some((o, d))) = (wall_of(snapshot, *wall), i.ray) else {
@@ -1899,7 +2112,8 @@ impl Direct {
                     base: *center,
                     angle: out.angle,
                 };
-                out.ghost = ghost(snapshot, objects, &xf, drag.z, false);
+                let walls = archbuilder_commands::modify::preview(snapshot, objects, &xf);
+                out.ghost = ghost(snapshot, objects, &xf, drag.z, Some(&walls));
                 out.ghost.push(ProductOverlay::Line {
                     from: p3(*center, drag.z),
                     to: p3(at, drag.z),
@@ -2131,15 +2345,33 @@ impl Direct {
                 {
                     map.insert("objects".to_owned(), json!(ids_of(objects)));
                 }
+                if drag.toggled
+                    && !out.copy
+                    && let Some(map) = params.as_object_mut()
+                {
+                    map.insert("leave_neighbors".to_owned(), json!(true));
+                }
                 Command { name, params }
             }
-            What::End { wall, end } => Command {
-                name: WALL_MOVE_END,
-                params: json!({
+            What::End { wall, end } => {
+                let mut params = json!({
                     "wall": wall.to_string(),
                     "end": if *end == 0 { "start" } else { "end" },
                     "to": out.to,
-                }),
+                });
+                if drag.toggled
+                    && let Some(map) = params.as_object_mut()
+                {
+                    map.insert("take_corner".to_owned(), json!(true));
+                }
+                Command {
+                    name: WALL_MOVE_END,
+                    params,
+                }
+            }
+            What::Bulge { wall } => Command {
+                name: WALL_SET_ARC,
+                params: json!({"walls": [wall.to_string()], "through": out.to}),
             },
             What::Top { wall } => Command {
                 name: PROPERTY_SET,
@@ -2245,6 +2477,32 @@ impl Direct {
                 },
             )
         })
+    }
+
+    /// Space: switches the attachment of the walls of the live drag. Whether the drag has one.
+    pub fn toggle(&mut self) -> bool {
+        let Some(drag) = self.drag.as_mut().filter(|d| d.live) else {
+            return false;
+        };
+        let walls = matches!(drag.what, What::End { .. } | What::Move { .. }) && !drag.out.copy;
+        drag.toggled ^= walls;
+        walls
+    }
+
+    /// The chip of the live wall gesture.
+    #[must_use]
+    pub fn chip(&self) -> Option<Chip> {
+        self.drag.as_ref().filter(|d| d.live)?.out.chip
+    }
+
+    /// The radius, angle and arc length of the curved wall being shaped, and where to say them.
+    #[must_use]
+    pub fn arc_readout(&self) -> Option<([f64; 3], Point3)> {
+        let d = self
+            .drag
+            .as_ref()
+            .filter(|d| d.live && d.out.refused.is_none())?;
+        Some((d.out.arc?, d.out.label.as_ref()?.0))
     }
 
     /// What the live drag snapped to: the grabbed part of a move, the kind and the place.
@@ -2401,6 +2659,13 @@ fn shape(frame: &Frame, h: &Handle) -> Vec<Point3> {
     let r = HANDLE_HALF;
     let offsets: Vec<[f64; 2]> = match h.kind {
         HandleKind::End { .. } => vec![[-r, -r], [r, -r], [r, r], [-r, r]],
+        HandleKind::ArcMiddle(_) => vec![
+            [0.0, -r - 1.0],
+            [r + 1.0, 0.0],
+            [0.0, r + 1.0],
+            [-r - 1.0, 0.0],
+        ],
+        HandleKind::ArcCenter(_) => vec![[-r, 0.0], [0.0, r], [r, 0.0], [0.0, -r]],
         HandleKind::Top { .. } => vec![
             [0.0, -r - 2.0],
             [r + 2.0, 0.0],

@@ -345,6 +345,120 @@ fn the_grabbed_face_of_a_wall_snaps_to_the_face_of_another() {
     assert!(start(still)[1].abs() < 1.0e-9);
 }
 
+/// Room R of the specification: walls A to D, 5 by 4 meters.
+fn room_r(rig: &Rig) -> [ObjectId; 4] {
+    [
+        ([0.0, 0.0], [5.0, 0.0]),
+        ([5.0, 0.0], [5.0, 4.0]),
+        ([5.0, 4.0], [0.0, 4.0]),
+        ([0.0, 4.0], [0.0, 0.0]),
+    ]
+    .map(|(a, b)| rig.wall(a, b))
+}
+
+fn ends(rig: &Rig, id: ObjectId) -> [[f64; 2]; 2] {
+    let wall = rig.walls().into_iter().find(|(o, _)| *o == id).unwrap().1;
+    [wall.start, wall.end]
+}
+
+/// Drags the end of wall A at (5, 0) to (4, 0), with or without Space, and releases.
+fn drag_the_end_of_a(toggled: bool) -> (Rig, [ObjectId; 4], archbuilder::direct::Chip) {
+    let rig = Rig::new();
+    let walls = room_r(&rig);
+    let selection = [walls[0]];
+    let snapshot = rig.document.snapshot();
+    let pointer = Pointer::plan(&selection);
+    let mut direct = Direct::new();
+    assert!(direct.press(&pointer.at(&rig, &snapshot, [5.0, 0.0], 0.0)));
+    assert!(direct.moved(&pointer.at(&rig, &snapshot, [4.0, 0.0], 0.0)));
+    if toggled {
+        assert!(direct.toggle());
+        assert!(direct.moved(&pointer.at(&rig, &snapshot, [4.0, 0.0], 0.0)));
+    }
+    let chip = direct.chip().unwrap();
+    let done = direct
+        .release(&pointer.at(&rig, &snapshot, [4.0, 0.0], 0.0))
+        .unwrap();
+    rig.execute(&done, &selection);
+    (rig, walls, chip)
+}
+
+#[test]
+fn a01_the_end_drag_changes_the_held_wall_and_the_chip_counts_one_opening() {
+    let (rig, [a, b, ..], chip) = drag_the_end_of_a(false);
+    assert_eq!((chip.follows, chip.opens, chip.toggled), (0, 1, false));
+    assert_eq!(ends(&rig, a), [[0.0, 0.0], [4.0, 0.0]]);
+    assert_eq!(ends(&rig, b), [[5.0, 0.0], [5.0, 4.0]]);
+}
+
+#[test]
+fn a02_space_takes_the_corner_along() {
+    let (rig, [a, b, c, _], chip) = drag_the_end_of_a(true);
+    assert!(chip.toggled && chip.opens == 0, "{chip:?}");
+    assert_eq!(ends(&rig, a), [[0.0, 0.0], [4.0, 0.0]]);
+    assert_eq!(ends(&rig, b), [[4.0, 0.0], [4.0, 4.0]]);
+    assert_eq!(ends(&rig, c), [[4.0, 4.0], [0.0, 4.0]]);
+}
+
+#[test]
+fn a07_a_whole_move_of_a_joined_wall_is_locked_and_labels_the_real_offset() {
+    let rig = Rig::new();
+    let [a, b, ..] = room_r(&rig);
+    let selection = [a];
+    let snapshot = rig.document.snapshot();
+    let pointer = Pointer::plan(&selection);
+    let mut direct = Direct::new();
+    assert!(direct.press(&pointer.at(&rig, &snapshot, [2.5, 0.0], 0.0)));
+    assert!(direct.moved(&pointer.at(&rig, &snapshot, [3.2, -0.5], 0.0)));
+    let shown = format!(
+        "{:?}",
+        direct.overlays(
+            &snapshot,
+            &selection,
+            &plan(),
+            LengthUnit::Meter.into(),
+            '.'
+        )
+    );
+    assert!(shown.contains("\"0.5 m\""), "{shown}");
+    let done = direct
+        .release(&pointer.at(&rig, &snapshot, [3.2, -0.5], 0.0))
+        .unwrap();
+    rig.execute(&done, &selection);
+    assert_eq!(ends(&rig, a), [[0.0, -0.5], [5.0, -0.5]]);
+    assert_eq!(ends(&rig, b), [[5.0, -0.5], [5.0, 4.0]]);
+}
+
+#[test]
+fn the_middle_handle_of_a_curved_wall_changes_its_radius_between_the_same_ends() {
+    let rig = Rig::new();
+    let wall = rig.wall([0.0, 0.0], [4.0, 0.0]);
+    rig.run(
+        "archbuilder.wall.set_arc",
+        json!({"walls": [wall.to_string()], "through": [2.0, 1.0]}),
+    )
+    .unwrap();
+    let selection = [wall];
+    let snapshot = rig.document.snapshot();
+    let pointer = Pointer::plan(&selection);
+    let mut direct = Direct::new();
+    assert!(direct.press(&pointer.at(&rig, &snapshot, [2.0, 1.0], 0.0)));
+    assert!(direct.moved(&pointer.at(&rig, &snapshot, [2.0, 2.0], 0.0)));
+    let ([radius, sweep, length], _) = direct.arc_readout().unwrap();
+    // Through (2, 2): a half circle of radius 2.
+    assert!((radius - 2.0).abs() < 1.0e-9, "{radius}");
+    assert!((sweep - std::f64::consts::PI).abs() < 1.0e-9, "{sweep}");
+    assert!(
+        (length - 2.0 * std::f64::consts::PI).abs() < 1.0e-9,
+        "{length}"
+    );
+    let done = direct
+        .release(&pointer.at(&rig, &snapshot, [2.0, 2.0], 0.0))
+        .unwrap();
+    rig.execute(&done, &selection);
+    assert_eq!(ends(&rig, wall), [[0.0, 0.0], [4.0, 0.0]]);
+}
+
 #[test]
 fn a13_a_selected_column_drags_with_its_distances_to_the_nearest_faces() {
     let rig = Rig::new();

@@ -744,6 +744,11 @@ impl WallInteraction {
             // During a drag Tab and Space stay here: neither leaves the viewport nor ends
             // anything on the command line.
             (Some(Key::Tab), _) if self.direct.active() => KeyReply::Consumed,
+            // Space during a drag of walls: the corner is taken along, or the neighbors are left.
+            (None, Some(" ")) if self.direct.toggle() => {
+                self.redo_drag(cx);
+                KeyReply::Consumed
+            }
             (None, Some(" ")) if self.direct.active() || self.band.is_some() => KeyReply::Consumed,
             (Some(Key::Tab), _) if !self.busy() => self.tab_step(cx, input.modifiers.shift),
             (Some(Key::C), _) if command => {
