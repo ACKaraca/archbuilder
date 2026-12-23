@@ -1383,3 +1383,24 @@ fn the_corner_of_two_selected_walls_has_one_handle_that_turns_both() {
     assert_eq!(ends(&rig, b), [[6.0, -0.5], [5.0, 4.0]]);
     assert_eq!(ends(&rig, c), [[5.0, 4.0], [0.0, 4.0]]);
 }
+
+#[test]
+fn a_curved_wall_shows_radius_angle_and_arc_length_and_takes_a_typed_radius() {
+    let rig = Rig::new();
+    let a = create(
+        &rig,
+        "archbuilder.wall.create",
+        json!({"start": [0.0, 0.0], "end": [4.0, 0.0], "through": [2.0, -1.0]}),
+        "wall",
+    );
+    let mut ui = Dimensions::of(&rig, a);
+    let found: Vec<Measure> = ui.all().iter().map(|d| d.measure).collect();
+    for wanted in [Measure::Radius, Measure::Angle, Measure::ArcLength] {
+        assert!(found.contains(&wanted), "{found:?}");
+    }
+    let radius = ui.one(|m| m == Measure::Radius);
+    let done = ui.enter(&radius, Some("5")).unwrap();
+    rig.execute(&done, &[a]);
+    let arc = rig.wall_now(a).arc().unwrap();
+    assert!((arc.radius - 5.0).abs() < 1.0e-9, "{}", arc.radius);
+}
