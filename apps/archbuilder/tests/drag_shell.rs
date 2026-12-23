@@ -670,3 +670,115 @@ fn edges_of_columns_and_floors_are_targets() {
     );
     assert_eq!(at([8.01, 0.81]), ([8.0, 0.8], Kind::Midpoint));
 }
+
+#[test]
+fn corners_and_edges_of_roofs_are_targets() {
+    let mut ui = Ui::new("roof-edges");
+    ui.run(
+        "archbuilder.roof.create",
+        json!({"points": [[0.0, 0.0], [4.0, 0.0], [4.0, 3.0], [0.0, 3.0]]}),
+    );
+    let snapshot = ui.snapshot();
+    let storey = only(&ui, "archbuilder.storey");
+    let scene = archbuilder::snap::Scene::of_storey(&snapshot, storey, &[], [0.0; 2], Some(100.0));
+    let at = |pointer: [f64; 2]| {
+        let mut input = scene.input(pointer, Some(100.0), None);
+        input.axis_end = false;
+        let hit = archbuilder::snap::snap(&input).unwrap();
+        (hit.point, hit.kind)
+    };
+    use archbuilder::snap::Kind;
+    // The outline as drawn, 0.5 m out from the footprint by the overhang.
+    assert_eq!(at([4.53, 3.53]), ([4.5, 3.5], Kind::Corner), "roof corner");
+    let (on, kind) = at([1.2, -0.46]);
+    assert!((on[0] - 1.2).abs() < 1.0e-9 && on[1] == -0.5, "{on:?}");
+    assert_eq!(kind, Kind::Nearest, "roof edge");
+}
+
+#[test]
+fn a_wall_end_is_a_target_while_the_plan_is_drawn_anew() {
+    let mut ui = Ui::new("rebuilding");
+    wall(&mut ui, [0.0, 0.0], [5.0, 0.0]);
+    far_out(&mut ui);
+    plan(&mut ui);
+    // An edit, and no time for the new drawing.
+    wall(&mut ui, [8.0, 0.0], [8.0, 1.0]);
+    let new = draw_down_to(&mut ui, [4.98, 0.02]);
+    assert_eq!(new.end, [5.0, 0.0]);
+}
+
+#[test]
+fn a5_an_end_dragged_past_the_reach_of_a_15_degree_ray_goes_where_the_pointer_is() {
+    let mut ui = Ui::new("a5-reach");
+    let w = wall(&mut ui, [0.0, 0.0], [5.0, 0.0]);
+    far_out(&mut ui);
+    plan(&mut ui);
+    ui.select(&[w]);
+    drag(&mut ui, [5.0, 0.0, 0.0], [5.0, 1.0, 0.0]);
+    let snapshot = ui.snapshot();
+    let object = spatial::get(&snapshot, w).unwrap();
+    let after = archbuilder_model::wall::Wall::from_values(&object.values).unwrap();
+    // Within a pointer's pixel of (5, 1), not on the ray at (4.92, 1.32).
+    assert!(
+        (after.end[0] - 5.0).abs() < 0.02 && (after.end[1] - 1.0).abs() < 0.02,
+        "{:?}",
+        after.end
+    );
+}
+
+/// Zooms the plan about `at` until a meter is near `per_meter` pixels wide.
+fn zoom(ui: &mut Ui, at: [f64; 2], per_meter: f32) {
+    for _ in 0..200 {
+        let a = ui.screen([at[0], at[1], 0.0]);
+        let width = ui.screen([at[0] + 1.0, at[1], 0.0]).x - a.x;
+        let off = (per_meter / width).ln();
+        if off.abs() < 0.04 {
+            return;
+        }
+        ui.point(a);
+        let delta = egui::vec2(0.0, (off * 60.0).clamp(-30.0, 30.0));
+        ui.frame(
+            vec![egui::Event::MouseWheel {
+                unit: egui::MouseWheelUnit::Point,
+                source: egui::MouseWheelSource::Unknown,
+                delta,
+                phase: egui::TouchPhase::Move,
+                modifiers: egui::Modifiers::NONE,
+            }],
+            Vec::new(),
+        );
+    }
+    panic!("no zoom near {per_meter} px/m");
+}
+
+#[test]
+fn a_move_by_a_meter_is_a_meter_at_every_zoom() {
+    for (k, per_meter) in [45.0, 60.0, 100.0, 150.0].into_iter().enumerate() {
+        let mut ui = Ui::new(&format!("meter-{k}"));
+        let w = wall(&mut ui, [1.0, 0.0], [3.0, 0.0]);
+        for (at, section) in [([0.0, 1.0], "35x35"), ([0.0, 2.0], "25x25")] {
+            ui.run(
+                "archbuilder.column.create",
+                json!({"at": at, "section": section}),
+            );
+        }
+        plan(&mut ui);
+        zoom(&mut ui, [2.0, 0.5], per_meter);
+        settle(&mut ui);
+        ui.select(&[w]);
+        let before = middle(&ui, w);
+        drag(&mut ui, [2.0, 0.0, 0.0], [3.0, 0.0, 0.0]);
+        let by = middle(&ui, w)[0] - before[0];
+        assert!((by - 1.0).abs() < 1.0e-9, "wall at {per_meter}: {by}");
+        for column in spatial::objects(&ui.snapshot(), "archbuilder.column") {
+            ui.key(egui::Key::Escape);
+            settle(&mut ui);
+            ui.select(&[column.id]);
+            let before = middle(&ui, column.id);
+            let [x, y] = [before[0], before[1]];
+            drag(&mut ui, [x, y, 0.0], [x + 1.0, y, 0.0]);
+            let by = middle(&ui, column.id)[0] - before[0];
+            assert!((by - 1.0).abs() < 1.0e-9, "column at {per_meter}: {by}");
+        }
+    }
+}

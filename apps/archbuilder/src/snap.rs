@@ -1043,9 +1043,14 @@ pub fn snap(input: &Input<'_>) -> Option<Snapped> {
         list: Vec::new(),
         on_held_line: false,
     };
-    let ray = input
-        .from
-        .and_then(|from| direction(from, p).map(|(dir, degrees)| (from, dir, degrees)));
+    // A direction also has to be near: a few degrees are many points on a long segment.
+    let ray = input.from.and_then(|from| {
+        direction(from, p)
+            .filter(|(dir, _)| {
+                (dir[0] * (p[1] - from[1]) - dir[1] * (p[0] - from[0])).abs() <= reach
+            })
+            .map(|(dir, degrees)| (from, dir, degrees))
+    });
     let ray_guide = ray.map(|(from, dir, degrees)| Guide {
         at: from,
         dir,

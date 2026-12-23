@@ -1876,12 +1876,24 @@ impl Direct {
                     let hit = land(i, &scene, pointer, Some(base), None, grab == Grab::End);
                     let mut to = hit.as_ref().map_or(pointer, |h| h.point);
                     // With nothing but the grid to meet, what is grabbed moves by grid steps: it
-                    // need not lie on the grid itself.
-                    if hit.as_ref().is_some_and(|h| {
+                    // need not lie on the grid itself. The steps are counted from the pointer,
+                    // which a grid line has not pulled.
+                    if let Some(h) = hit.as_ref().filter(|h| {
                         h.kind == snap::Kind::Grid || h.degrees.is_some_and(|d| d % 90 == 0)
                     }) {
                         let grid = i.session.grid.max(1.0e-4);
-                        to = [0, 1].map(|k| base[k] + ((to[k] - base[k]) / grid).round() * grid);
+                        // Across a level or an upright direction nothing moves.
+                        let held = [
+                            h.degrees.map(|d| d % 180 == 90),
+                            h.degrees.map(|d| d % 180 == 0),
+                        ];
+                        to = [0, 1].map(|k| {
+                            if held[k] == Some(true) {
+                                base[k]
+                            } else {
+                                base[k] + ((pointer[k] - base[k]) / grid).round() * grid
+                            }
+                        });
                     }
                     out.guides = hit.as_ref().map_or_else(Vec::new, |h| h.guides.clone());
                     out.snap = hit.as_ref().map(|h| (h.kind, h.point));
