@@ -356,3 +356,90 @@ fn the_tools_show_what_the_next_click_takes_before_the_click() {
             .any(|o| matches!(o, ProductOverlay::Label { text, .. } if text.starts_with("2/")))
     );
 }
+
+#[test]
+#[ignore = "a measurement"]
+#[allow(clippy::print_stdout, reason = "a measurement")]
+fn the_cost_of_a_preview_of_the_tools_among_1000_walls() {
+    // The tools without the window, on a storey of 1012 walls and 100 columns. Run in release:
+    // `cargo test --release -p archbuilder --test geometry_tools -- --ignored --nocapture`.
+    use arc_command::{Invocation, Invoker, Permission, Session, Surface};
+    use arc_doc::{Document, DocumentConfig, Snapshot};
+    use archbuilder::geometry_tools::{GeometryTools, command_of};
+    let document = Document::open(
+        Snapshot::empty(std::sync::Arc::new(archbuilder_commands::types().unwrap())),
+        std::sync::Arc::new(arc_doc::graph::Evaluators::new()),
+        DocumentConfig {
+            workers: 0,
+            ..DocumentConfig::default()
+        },
+    )
+    .unwrap();
+    archbuilder_commands::install(&document);
+    let registry = archbuilder_commands::registry().unwrap();
+    let session = Session::new(Surface::CommandLine, [Permission::Read, Permission::Edit]);
+    let run = |command: &str, params: serde_json::Value| {
+        let invocation = Invocation {
+            seed: 3,
+            ..Invocation::new(command, params)
+        };
+        Invoker::new(&registry)
+            .invoke(&document, &session, invocation)
+            .unwrap()
+            .value
+    };
+    run("archbuilder.project.new", json!({}));
+    for i in 0..=22 {
+        for k in 0..22 {
+            let (a, b, c) = (f64::from(k), f64::from(k + 1), f64::from(i));
+            for (start, end) in [([a, c], [b, c]), ([c, a], [c, b])] {
+                run(
+                    "archbuilder.wall.create",
+                    json!({"start": start, "end": end, "thickness": 0.2, "height": 3.0}),
+                );
+            }
+        }
+    }
+    for k in 0..100_u32 {
+        let at = [f64::from(k % 20) + 0.5, f64::from(k / 20) * 4.0];
+        run(
+            "archbuilder.column.create",
+            json!({"at": at, "section": "40x40", "height": 3.0}),
+        );
+    }
+    let s = document.snapshot();
+    println!(
+        "{} walls, {} columns",
+        spatial::objects(&s, WALL).len(),
+        spatial::objects(&s, COLUMN).len()
+    );
+    let timed = |name: &str, rounds: u32, f: &mut dyn FnMut(u32)| {
+        let started = std::time::Instant::now();
+        for round in 0..rounds {
+            f(round);
+        }
+        println!("{name}: {:?}", started.elapsed() / rounds);
+    };
+    let mut tools = GeometryTools::new();
+    let along = |round: u32| [10.3 + f64::from(round % 7) * 0.01, 8.0];
+    tools.start(command_of("join").unwrap(), &s, &[]);
+    timed("join: the pointer over a body", 200, &mut |r| {
+        tools.hover(&s, along(r), 0.1);
+    });
+    tools.click(&s, [10.5, 8.0], 0.1);
+    timed("join: the pointer over the second body", 200, &mut |r| {
+        tools.hover(&s, along(r), 0.1);
+    });
+    tools.start(command_of("corner").unwrap(), &s, &[]);
+    timed(
+        "corner: a click on a corner, with its list and ghost",
+        200,
+        &mut |r| {
+            tools.click(&s, [f64::from(5 + r % 10), 11.0], 0.1);
+        },
+    );
+    tools.start(command_of("paintface").unwrap(), &s, &[]);
+    timed("paint face: the pointer over a side", 200, &mut |r| {
+        tools.hover(&s, [along(r)[0], 8.05], 0.1);
+    });
+}
