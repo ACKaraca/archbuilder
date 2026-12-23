@@ -443,6 +443,10 @@ pub struct MoveEnd {
     /// themselves to the new corner. When absent or false they stay and the corner opens.
     #[serde(default)]
     pub take_corner: Option<bool>,
+    /// Other walls that are held with this one: their ends at the same corner go to the same
+    /// point, and they may turn (the corner handle of two selected walls).
+    #[serde(default)]
+    pub with: Option<Vec<IdParam>>,
 }
 
 impl BaselineEnd {
@@ -470,7 +474,14 @@ fn move_end(ctx: &mut Context<'_>, p: MoveEnd) -> Result<crate::modify::Modified
         end: p.end.index(),
         to: p.to,
     };
-    crate::modify::run_gesture(ctx, id, gesture, p.take_corner.unwrap_or(false))
+    let mut held = vec![id];
+    for IdParam(other) in p.with.unwrap_or_default() {
+        expect(ctx.snapshot(), other, WALL)?;
+        if !held.contains(&other) {
+            held.push(other);
+        }
+    }
+    crate::modify::run_gesture(ctx, &held, gesture, p.take_corner.unwrap_or(false))
 }
 
 /// Parameters of `archbuilder.wall.set_length`.
@@ -505,7 +516,7 @@ fn set_wall_length(ctx: &mut Context<'_>, p: SetLength) -> Result<crate::modify:
     let fixed = crate::meet::fixed_end(ctx.snapshot(), id, &hint)
         .ok_or_else(|| Error::new(codes::KIND_MISMATCH))?;
     let gesture = crate::meet::Gesture::Length { fixed, length };
-    crate::modify::run_gesture(ctx, id, gesture, false)
+    crate::modify::run_gesture(ctx, &[id], gesture, false)
 }
 
 /// Flips walls: the baseline is reversed (start and end swap) and the location line stays. The

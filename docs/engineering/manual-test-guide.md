@@ -411,9 +411,15 @@ pinned element refuses move and delete through commands; its mark shows in plan.
 
 ### 5.15 Temporary dimensions and handles
 
-Select a wall. **Expect:** temporary dimensions and handles appear. Click a dimension: the prompt
-`Set dimension` with the `Length` field; type `4.5` (a unit is accepted); a typo gives `That is not
-a length.`. Drag an end handle, a floor vertex or edge diamond, a roof vertex or edge, a railing
+Select a wall. **Expect:** its length, the clear distance to the nearest parallel wall on each
+side and the handles appear; a pin mark stands at the end that stays and an arrow at the end that
+moves. Click the arrow: the marks swap. Click a value: the prompt `Set dimension`; type `4.5` (a
+unit is accepted); a typo gives `That is not a value the box can read. Type a number, with a unit if
+you like.`; `Enter` on an untouched value moves nothing and adds no undo step. Select a door, a
+window, a column, a beam, a floor edge and a curved wall in turn, in a plan and in 3D: each shows its
+own distances (a curved wall its radius, angle and arc length). Click the dot at an end of a distance:
+it steps near face, center line, far face; drag the dot at the fixed end onto another face or corner.
+Click the mark beside a value in a plan: the dimension becomes permanent. Drag an end handle, a floor vertex or edge diamond, a roof vertex or edge, a railing
 point, a ramp end. **Expect:** one undo step per drag. An end handle changes its own wall only: the wall that
 met it stays and the corner opens, a wall standing on the dragged wall follows along its own line,
 and dragging into the other half of a split wall or across a door is refused with the reason.

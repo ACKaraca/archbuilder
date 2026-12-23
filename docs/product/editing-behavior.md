@@ -87,7 +87,7 @@ before the click. Both halves stay selected and are independent from then on (3.
 
 | Handle | Moves | Stays |
 |---|---|---|
-| end | the end along its circle; sweep 1° to 345° | center, radius, other end |
+| end | the end along its circle; sweep 1° to 337° (the largest stored bulge) | center, radius, other end |
 | middle | the radius | both ends |
 | center | the whole wall | radius, sweep |
 
@@ -169,6 +169,9 @@ anything is typed; clicking the other mark swaps them.
 | 5 | on a face, center line or grid line | 6 |
 | 6 | guide through a rested point; 15° directions | 6 |
 | 7 | grid and round values | always |
+
+Columns, floors and roofs attract by their edges too: their corners (class 2; a column's stay in
+class 1), the middles of their edges (class 3) and the edges themselves (class 5).
 
 3. The present candidate stays until another is 3 px better or the pointer leaves its reach by 3 px.
 4. When several class 1 points lie within 6 px, the one of the same kind as the thing being placed wins:

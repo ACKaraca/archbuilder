@@ -654,41 +654,63 @@ pub fn snap_direction(from: [f64; 2], to: [f64; 2]) -> Option<([f64; 2], i32)> {
     Some(([from[0] + c * length, from[1] + s * length], k * 15))
 }
 
-/// The walls of `storey` as the snap reads them.
-fn snap_scene(cx: &InteractionContext<'_>, storey: ObjectId) -> crate::snap::Scene {
+/// The scene of `storey` around the pointer of `event` (see [`crate::snap::Scene::of_storey`]).
+fn scene_at(
+    snapshot: &arc_doc::Snapshot,
+    storey: ObjectId,
+    unseen: &[ObjectId],
+    event: &PointerEvent,
+) -> crate::snap::Scene {
+    let at = event.model.map_or([0.0; 2], |m| [m.x, m.y]);
+    crate::snap::Scene::of_storey(snapshot, storey, unseen, at, event.pixels_per_unit)
+}
+
+/// What the snaps of `storey` look at: the elements the view shows as they are drawn, and in a
+/// plan view the other cut lines of its drawing (jambs, cut bodies).
+fn snap_scene(
+    cx: &InteractionContext<'_>,
+    storey: ObjectId,
+    unseen: &[ObjectId],
+    event: &PointerEvent,
+) -> crate::snap::Scene {
     let Ok(document) = cx.document() else {
         return crate::snap::Scene::default();
     };
     let snapshot = document.snapshot();
-    let mut scene = crate::snap::Scene::of(
-        spatial::walls(&snapshot, storey)
-            .iter()
-            .filter_map(|w| archbuilder_model::wall::Wall::from_values(&w.values)),
-    );
-    scene.add_columns(&snapshot, storey, &[]);
-    // In a plan view the cut lines of its drawing attract too: their corners are end points, their
-    // middles and crossings the other snaps. A curved wall is met on its arc instead.
-    let cuts = cut_segments(&snapshot, cx.tab(), storey);
+    let mut scene = scene_at(&snapshot, storey, unseen, event);
     let on_arc = |p: [f64; 2]| {
         scene.arcs.iter().any(|wall| {
             let q = wall.point_at(wall.distance_of(p));
             (p[0] - q[0]).hypot(p[1] - q[1]) <= wall.thickness
         })
     };
-    let cuts: Vec<_> = cuts
+    // A cut line on a face is that face, which the scene has with its wall's baseline. A curved
+    // wall is met on its arc instead.
+    let on_face = |source: ObjectId, line: [[f64; 2]; 2]| {
+        spatial::get(&snapshot, source)
+            .and_then(|o| archbuilder_model::wall::Wall::from_values(&o.values))
+            .is_some_and(|w| crate::snap::face_of(&w, line).is_some())
+    };
+    let cuts: Vec<_> = cut_segments(&snapshot, cx.tab(), storey)
         .into_iter()
-        .filter(|s| !(on_arc(s[0]) && on_arc(s[1])))
+        .filter(|(source, s)| !(on_face(*source, *s) || on_arc(s[0]) && on_arc(s[1])))
+        .map(|(_, s)| s)
         .collect();
     scene.ends.extend(cuts.iter().flatten().copied());
-    scene.walls.extend(cuts);
+    scene.edges.extend(cuts);
     scene
 }
 
 /// The most cut-line segments the snaps look at.
 const MAX_CUT_SEGMENTS: usize = 4_000;
 
-/// The segments of the cut lines of the open plan view of `storey`; none without one.
-fn cut_segments(snapshot: &arc_doc::Snapshot, tab: TabId, storey: ObjectId) -> Vec<[[f64; 2]; 2]> {
+/// The segments of the cut lines of the open plan view of `storey`, each with the object it draws;
+/// none without one.
+fn cut_segments(
+    snapshot: &arc_doc::Snapshot,
+    tab: TabId,
+    storey: ObjectId,
+) -> Vec<(ObjectId, [[f64; 2]; 2])> {
     use arc_view::{PrimitiveKind, VisibilityClass};
     let Some(built) = crate::plan_state::current_in(tab, snapshot)
         .and_then(|v| crate::plan_state::peek(snapshot, v))
@@ -712,7 +734,7 @@ fn cut_segments(snapshot: &arc_doc::Snapshot, tab: TabId, storey: ObjectId) -> V
             out.extend(
                 points
                     .windows(2)
-                    .filter_map(|w| Some([*w.first()?, *w.get(1)?])),
+                    .filter_map(|w| Some((link.source, [*w.first()?, *w.get(1)?]))),
             );
         }
         if out.len() >= MAX_CUT_SEGMENTS {
@@ -2716,7 +2738,8 @@ impl WallInteraction {
             }
             return self.pick_idle(cx, event);
         };
-        let mut scene = snap_scene(cx, chain.storey);
+        let unseen = self.unseen(cx);
+        let mut scene = snap_scene(cx, chain.storey, &unseen, event);
         let centers = self.room_centers(cx, chain.storey);
         // The origin, the start of the chain and the ends of the walls attract.
         scene.ends.push([0.0, 0.0]);
@@ -2780,7 +2803,8 @@ impl WallInteraction {
             return false;
         };
         self.plane = Some(z);
-        let mut scene = snap_scene(cx, storey);
+        let unseen = self.unseen(cx);
+        let mut scene = snap_scene(cx, storey, &unseen, event);
         let centers = self.room_centers(cx, storey);
         scene.ends.push([0.0, 0.0]);
         let from = self.modify.line().base_point().map(|p| [p.x, p.y]);
@@ -3241,6 +3265,10 @@ impl WallInteraction {
         let document = cx.document()?;
         let top = || document.undo_step_list(1).first().map(|s| s.last);
         let selection = cx.selection().to_vec();
+        let movers = crate::direct::movers(&document.snapshot(), &selection);
+        if movers.is_empty() {
+            return Ok(());
+        }
         let before = self
             .nudged
             .take()
@@ -3253,10 +3281,8 @@ impl WallInteraction {
                 return Ok(());
             }
         }
-        let mut params = serde_json::json!({"displacement": delta});
-        if let [one] = selection.as_slice() {
-            params["objects"] = serde_json::json!([one.to_string()]);
-        }
+        let ids: Vec<String> = movers.iter().map(ToString::to_string).collect();
+        let params = serde_json::json!({"displacement": delta, "objects": ids});
         let mut invocation = Invocation::new(MODIFY_MOVE, params);
         invocation.seed = self.next_seed();
         match cx.invoke(invocation) {
@@ -3405,6 +3431,12 @@ impl WallInteraction {
                 )
             })
         };
+        // Only a press and a drag snap.
+        let unseen = if self.direct.dragging() || event.kind != PointerKind::Move {
+            self.unseen(cx)
+        } else {
+            Vec::new()
+        };
         // Copies, so that the input does not borrow the controller it changes.
         let datums = self.datum_snap.clone();
         let rested = self.rested.points().to_vec();
@@ -3426,6 +3458,7 @@ impl WallInteraction {
                 grid: self.habits.grid,
                 held: self.held_snap,
                 skip: self.snap_skip,
+                unseen: &unseen,
             },
             unit: archbuilder_model::spatial::unit_settings(&snapshot),
             separator: cx.decimal_separator(),
@@ -4462,6 +4495,54 @@ impl WallInteraction {
         }
     }
 
+    /// The walls, columns, floors and roofs the view does not show, sorted: nothing hidden
+    /// attracts the pointer. A plan shows what its drawing holds, which follows categories,
+    /// phases, design options and temporary hides; a model view hides what its lists name.
+    fn unseen(&self, cx: &InteractionContext<'_>) -> Vec<ObjectId> {
+        let Ok(document) = cx.document() else {
+            return Vec::new();
+        };
+        let snapshot = document.snapshot();
+        let drawn: Option<std::collections::BTreeSet<ObjectId>> =
+            crate::plan_state::current_in(cx.tab(), &snapshot)
+                .and_then(|view| crate::plan_state::peek(&snapshot, view))
+                .map(|built| {
+                    built
+                        .results()
+                        .iter()
+                        .flat_map(|r| r.links.iter())
+                        .flat_map(|l| std::iter::once(l.source).chain(l.joined.iter().map(|j| j.0)))
+                        .collect()
+                });
+        // A section or an elevation lists only itself: its drawing holds the rest.
+        let drawing = self
+            .habits
+            .model
+            .is_some_and(|view| archbuilder_model::drawing::is_drawable(&snapshot, view));
+        let optional = archbuilder_model::design_option::hidden_elements(&snapshot);
+        let lists = &self.habits.lists;
+        let seen = |id: ObjectId| {
+            self.habits.vis.shows(&snapshot, id)
+                && match &drawn {
+                    Some(drawn) => drawn.contains(&id),
+                    None if drawing => !optional.contains(&id),
+                    None => {
+                        !lists.hidden.contains(&id)
+                            && lists.isolated.as_ref().is_none_or(|l| l.contains(&id))
+                    }
+                }
+        };
+        use archbuilder_model::types::{COLUMN, FLOOR, ROOF, WALL};
+        let mut unseen: Vec<ObjectId> = [WALL, COLUMN, FLOOR, ROOF]
+            .into_iter()
+            .flat_map(|key| spatial::objects(&snapshot, key))
+            .map(|o| o.id)
+            .filter(|id| !seen(*id))
+            .collect();
+        unseen.sort_unstable();
+        unseen
+    }
+
     /// The outlines that mark the selected doors and windows, which the wall's body hides in plan.
     fn refresh_highlight(&mut self, cx: &InteractionContext<'_>) {
         self.highlight.clear();
@@ -5281,8 +5362,7 @@ impl WallInteraction {
             return false;
         };
         let snapshot = document.snapshot();
-        let walls = archbuilder_model::floor::storey_walls(&snapshot, storey);
-        let mut scene = crate::snap::Scene::of(walls.iter().map(|(_, w)| *w));
+        let mut scene = scene_at(&snapshot, storey, &self.unseen(cx), event);
         let centers = self.room_centers(cx, storey);
         scene.ends = vec![[0.0, 0.0]];
         let from = self.stairs.line().base_point().map(|p| [p.x, p.y]);
@@ -5346,10 +5426,9 @@ impl WallInteraction {
         let storey = self
             .working_storey(&snapshot, cx.selection())
             .map(|(s, _)| s);
-        let walls = storey
-            .map(|s| archbuilder_model::floor::storey_walls(&snapshot, s))
+        let mut scene = storey
+            .map(|s| scene_at(&snapshot, s, &self.unseen(cx), event))
             .unwrap_or_default();
-        let mut scene = crate::snap::Scene::of(walls.iter().map(|(_, w)| *w));
         scene.ends = vec![[0.0, 0.0]];
         let from = self.datums.line().base_point().map(|p| [p.x, p.y]);
         let tracked = self.tracked(from);
@@ -5547,7 +5626,13 @@ impl WallInteraction {
             .map(|d| archbuilder_model::floor::storey_walls(&d.snapshot(), state.storey))
             .unwrap_or_default();
         let at = if sketch {
-            let mut scene = crate::snap::Scene::of(walls.iter().map(|(_, w)| *w));
+            let mut scene = cx
+                .document()
+                .map(|d| {
+                    let unseen = self.unseen(cx);
+                    scene_at(&d.snapshot(), state.storey, &unseen, event)
+                })
+                .unwrap_or_default();
             let centers = self.room_centers(cx, state.storey);
             scene.ends = vec![[0.0, 0.0]];
             scene.ends.extend(points.iter().copied());

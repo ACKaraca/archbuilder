@@ -68,6 +68,7 @@ use archbuilder_commands::modify::{MODIFY_COPY, MODIFY_MOVE, MODIFY_ROTATE};
 use archbuilder_commands::structure::PROPERTY_SET;
 use archbuilder_commands::wall::WALL_MOVE_END;
 use archbuilder_commands::wall_shape::WALL_SET_ARC;
+use archbuilder_model::datum::{Grid, RefPlane};
 use archbuilder_model::floor::Floor;
 use archbuilder_model::insert::{self, Insert};
 use archbuilder_model::spatial;
@@ -357,6 +358,8 @@ enum What {
     End {
         wall: ObjectId,
         end: usize,
+        /// The other walls of the corner, held with it.
+        with: Vec<ObjectId>,
     },
     /// The middle handle of a curved wall.
     Bulge {
@@ -556,7 +559,9 @@ fn middle(wall: &Wall) -> f64 {
 fn movable(snapshot: &Snapshot, ids: &[ObjectId]) -> Vec<ObjectId> {
     ids.iter()
         .copied()
-        .filter(|id| kind_of(snapshot, *id).is_some_and(|k| types::is_element(&k)))
+        .filter(|id| {
+            kind_of(snapshot, *id).is_some_and(|k| archbuilder_commands::modify::takes(&k))
+        })
         .take(archbuilder_commands::modify::MAX_OBJECTS)
         .collect()
 }
@@ -587,6 +592,19 @@ fn with_rooms_held(snapshot: &Snapshot, objects: &[ObjectId]) -> Vec<ObjectId> {
             kind_of(snapshot, *id).as_deref() != Some(ROOM) || around(*id).unwrap_or(false)
         })
         .collect()
+}
+
+/// What a drag or an arrow key moves of the selection `ids`: nothing when only rooms are
+/// selected, since a room goes along only with the walls around it.
+pub(crate) fn movers(snapshot: &Snapshot, ids: &[ObjectId]) -> Vec<ObjectId> {
+    let objects = movable(snapshot, ids);
+    if objects
+        .iter()
+        .all(|id| kind_of(snapshot, *id).as_deref() == Some(ROOM))
+    {
+        return Vec::new();
+    }
+    with_rooms_held(snapshot, &objects)
 }
 
 /// Kinds that are picked after everything else: areas, and the datum lines over them.
@@ -854,6 +872,26 @@ pub fn handles(snapshot: &Snapshot, selection: &[ObjectId], frame: &Frame) -> Ve
             }
             _ => {}
         }
+    } else if selection.len() <= PLAN_WALLS
+        && selection
+            .iter()
+            .all(|id| kind_of(snapshot, *id).as_deref() == Some(WALL))
+    {
+        // The end handles of every wall; walls that meet in a corner share its handle.
+        for (id, w) in selection
+            .iter()
+            .filter_map(|id| Some((*id, wall_of(snapshot, *id)?)))
+        {
+            for (end, p) in [w.wall.start, w.wall.end].into_iter().enumerate() {
+                let at = [p[0], p[1], w.base];
+                if !out.iter().any(|h| same_corner(h.at, at)) {
+                    out.push(Handle {
+                        kind: HandleKind::End { wall: id, end },
+                        at,
+                    });
+                }
+            }
+        }
     }
     if let Some((_, center, z)) = rotation_of(snapshot, selection) {
         let up = [frame.up[0], frame.up[1]];
@@ -872,10 +910,99 @@ pub fn handles(snapshot: &Snapshot, selection: &[ObjectId], frame: &Frame) -> Ve
     out
 }
 
+fn same_corner(a: [f64; 3], b: [f64; 3]) -> bool {
+    (0..3).all(|k| (a[k] - b[k]).abs() < 1.0e-6)
+}
+
+/// The other selected walls with an end at the corner `end` of `wall`.
+fn corner_mates(
+    snapshot: &Snapshot,
+    selection: &[ObjectId],
+    wall: ObjectId,
+    end: usize,
+) -> Vec<ObjectId> {
+    let ends = |id: ObjectId| {
+        wall_of(snapshot, id).map(|w| [w.wall.start, w.wall.end].map(|p| [p[0], p[1], w.base]))
+    };
+    let Some(at) = ends(wall).map(|e| e[end.min(1)]) else {
+        return Vec::new();
+    };
+    let meets = |id| ends(id).is_some_and(|e| e.iter().any(|p| same_corner(*p, at)));
+    selection
+        .iter()
+        .copied()
+        .filter(|id| *id != wall && meets(*id))
+        .collect()
+}
+
 /// The elements under the pointer, topmost first. In the 3D view walls, doors, windows, columns
 /// and furniture are met by the view ray; of the other kinds only the selected ones are looked
 /// for, since the viewport picks the rest itself.
 fn under(i: &Input<'_>) -> Vec<ObjectId> {
+    let mut found = elements_under(i);
+    // Datum lines are overlays or bare planes: neither the drawing nor the meshes meet them.
+    for id in i.selection.iter().copied().take(MAX_WALLS) {
+        if datum_under(i, id) && !found.contains(&id) {
+            found.push(id);
+        }
+    }
+    found
+}
+
+/// Whether the pointer is on the line of the datum `id`, or in a model view on the outline of its
+/// plane.
+fn datum_under(i: &Input<'_>, id: ObjectId) -> bool {
+    let Some(object) = spatial::get(i.snapshot, id) else {
+        return false;
+    };
+    let line = Grid::from_values(&object.values)
+        .map(|g| g.polyline())
+        .or_else(|| RefPlane::from_values(&object.values).map(|r| r.line().to_vec()));
+    let (Some(line), Some(at)) = (line, i.at) else {
+        return false;
+    };
+    let reach = (HIT_PIXELS * i.frame.px([at[0], at[1], 0.0])).min(0.5);
+    let segments = || {
+        line.windows(2)
+            .filter_map(|w| Some((*w.first()?, *w.get(1)?)))
+    };
+    if segments().any(|(a, b)| {
+        let (v, p) = ([b[0] - a[0], b[1] - a[1]], [at[0] - a[0], at[1] - a[1]]);
+        let t = ((p[0] * v[0] + p[1] * v[1]) / (v[0] * v[0] + v[1] * v[1])).clamp(0.0, 1.0);
+        (p[0] - v[0] * t).hypot(p[1] - v[1] * t) <= reach
+    }) {
+        return true;
+    }
+    let Some(ray) = i.ray.filter(|_| i.plan.is_none()) else {
+        return false;
+    };
+    let (low, high) = archbuilder_model::datum::grid_extent(i.snapshot, &object);
+    segments().any(|(a, b)| {
+        [low, high]
+            .into_iter()
+            .any(|z| ray_distance(ray, [a[0], a[1], z], [b[0], b[1], z]) <= reach)
+    })
+}
+
+/// The distance between the view ray and the segment from `a` to `b`.
+fn ray_distance((o, d): (V3, V3), a: V3, b: V3) -> f64 {
+    let (e, r) = (sub3(b, a), sub3(a, o));
+    let (dd, de, ee) = (dot3(d, d), dot3(d, e), dot3(e, e));
+    let denominator = dd * ee - de * de;
+    // Where on the segment the two come closest; its start when they are parallel.
+    let s = if denominator > 1.0e-12 {
+        ((de * dot3(d, r) - dd * dot3(e, r)) / denominator).clamp(0.0, 1.0)
+    } else {
+        0.0
+    };
+    let p = [a[0] + e[0] * s, a[1] + e[1] * s, a[2] + e[2] * s];
+    let t = dot3(d, sub3(p, o)) / dd.max(1.0e-12);
+    let gap = sub3(p, [o[0] + d[0] * t, o[1] + d[1] * t, o[2] + d[2] * t]);
+    dot3(gap, gap).sqrt()
+}
+
+/// What the drawing or the view ray meets under the pointer, topmost first.
+fn elements_under(i: &Input<'_>) -> Vec<ObjectId> {
     if let Some(candidates) = i.plan {
         return candidates
             .iter()
@@ -970,13 +1097,13 @@ pub fn grabbed(i: &Input<'_>) -> Option<ObjectId> {
     }
 }
 
-/// The baselines of the walls of the storey `owner` is on, without `exclude`.
 /// The preview of a dragged wall end: what the plan of the gesture leaves.
-fn drag_wall_end(drag: &Drag, i: &Input<'_>, at: V2, wall: ObjectId, end: usize) -> Option<Out> {
+fn drag_wall_end(drag: &Drag, i: &Input<'_>, at: V2, held: &[ObjectId], end: usize) -> Option<Out> {
     let snapshot = i.snapshot;
+    let wall = *held.first()?;
     let mut out = Out::default();
     let w = wall_of(snapshot, wall)?;
-    let scene = level_scene(snapshot, &[wall], &[wall]);
+    let scene = level_scene(i, held, held, at);
     let fixed = if end == 0 { w.wall.end } else { w.wall.start };
     // Shift keeps the direction the preview has.
     let keep = (i.shift && drag.out.valid).then_some(drag.out.to);
@@ -989,17 +1116,17 @@ fn drag_wall_end(drag: &Drag, i: &Input<'_>, at: V2, wall: ObjectId, end: usize)
     let plan = archbuilder_commands::meet::plan(
         snapshot,
         &Request {
-            held: &[wall],
+            held,
             gesture: Gesture::End { end, to },
             toggled: drag.toggled,
         },
     );
-    let held = plan
+    let planned = plan
         .as_ref()
         .ok()
         .and_then(|p| p.changes.iter().find(|c| c.wall == wall).map(|c| c.new));
     // Where it cannot be done, the wall is still drawn where it was asked to be.
-    let moved = held.unwrap_or_else(|| {
+    let moved = planned.unwrap_or_else(|| {
         w.wall.end_slid(end, to).unwrap_or(if end == 0 {
             Wall {
                 start: to,
@@ -1018,7 +1145,7 @@ fn drag_wall_end(drag: &Drag, i: &Input<'_>, at: V2, wall: ObjectId, end: usize)
                 .map(|c| c.new),
         );
         let mut tinted = followers(plan);
-        tinted.push(wall);
+        tinted.extend_from_slice(held);
         out.origin = originals(snapshot, &tinted, drag.z);
         out.chip = chip(plan, true, drag.toggled, p3(at, drag.z), &i.frame);
     }
@@ -1057,7 +1184,7 @@ fn drag_bulge(drag: &Drag, i: &Input<'_>, at: V2, wall: ObjectId) -> Option<Out>
     let snapshot = i.snapshot;
     let mut out = Out::default();
     let w = wall_of(snapshot, wall)?;
-    let scene = level_scene(snapshot, &[wall], &[wall]);
+    let scene = level_scene(i, &[wall], &[wall], at);
     let hit = land(i, &scene, at, None, None, false);
     let to = hit.as_ref().map_or(at, |h| h.point);
     out.to = to;
@@ -1125,23 +1252,17 @@ fn chip(plan: &Plan, end_drag: bool, toggled: bool, at: Point3, frame: &Frame) -
     })
 }
 
-fn level_scene(snapshot: &Snapshot, objects: &[ObjectId], exclude: &[ObjectId]) -> snap::Scene {
-    let storey = storey_for(snapshot, objects).map(|(storey, _)| storey);
-    let walls = storey
-        .map(|storey| spatial::walls(snapshot, storey))
+/// The scene of the storey `objects` are on, without `exclude`, what is moved and what the view
+/// does not show.
+fn level_scene(i: &Input<'_>, objects: &[ObjectId], exclude: &[ObjectId], at: V2) -> snap::Scene {
+    let snapshot = i.snapshot;
+    // What is moved does not attract itself.
+    let mut unseen: Vec<ObjectId> = [objects, exclude, i.session.unseen].concat();
+    unseen.sort_unstable();
+    let mut scene = storey_for(snapshot, objects)
+        .map(|(storey, _)| snap::Scene::of_storey(snapshot, storey, &unseen, at, Some(i.frame.ppu)))
         .unwrap_or_default();
-    let mut scene = snap::Scene::of(
-        walls
-            .iter()
-            .take(MAX_WALLS)
-            .filter(|o| !exclude.contains(&o.id))
-            .filter_map(|o| Wall::from_values(&o.values)),
-    );
     scene.ends.push([0.0, 0.0]);
-    if let Some(storey) = storey {
-        // What is moved does not attract itself.
-        scene.add_columns(snapshot, storey, objects);
-    }
     scene
 }
 
@@ -1851,7 +1972,11 @@ impl Direct {
             _ => hit,
         };
         let what = match hit {
-            Hit::Handle(HandleKind::End { wall, end }) => What::End { wall, end },
+            Hit::Handle(HandleKind::End { wall, end }) => What::End {
+                wall,
+                end,
+                with: corner_mates(i.snapshot, i.selection, wall, end),
+            },
             Hit::Handle(HandleKind::Top { wall }) => What::Top { wall },
             Hit::Handle(HandleKind::ArcMiddle(wall)) => What::Bulge { wall },
             Hit::Handle(HandleKind::ArcCenter(wall)) => What::Move {
@@ -1878,19 +2003,14 @@ impl Direct {
             Hit::Keep(k) => What::Click(Hit::Keep(k)),
             Hit::Dot(k, end) => self.dot_press(i, k, end),
             Hit::Body(_) => {
-                let objects = movable(i.snapshot, i.selection);
-                if objects.is_empty() {
+                if movable(i.snapshot, i.selection).is_empty() {
                     return false;
                 }
-                if objects
-                    .iter()
-                    .all(|id| kind_of(i.snapshot, *id).as_deref() == Some(ROOM))
-                {
+                let objects = movers(i.snapshot, i.selection);
+                if objects.is_empty() {
                     What::Label
                 } else {
-                    What::Move {
-                        objects: with_rooms_held(i.snapshot, &objects),
-                    }
+                    What::Move { objects }
                 }
             }
         };
@@ -1995,22 +2115,20 @@ impl Direct {
                         .copied()
                         .filter(|id| kind_of(snapshot, *id).as_deref() == Some(WALL))
                         .collect();
-                    let scene = level_scene(snapshot, objects, &walls);
                     let (grab, base) = drag.grab.unwrap_or((Grab::Center, drag.start_at));
                     // What snaps is the grabbed part, not the pointer.
                     let pointer = [
                         base[0] + at[0] - drag.start_at[0],
                         base[1] + at[1] - drag.start_at[1],
                     ];
+                    let scene = level_scene(i, objects, &walls, pointer);
                     let hit = land(i, &scene, pointer, Some(base), None, grab == Grab::End);
                     let mut to = hit.as_ref().map_or(pointer, |h| h.point);
-                    // A grabbed face or center line point is arbitrary along the wall: it moves
-                    // by grid steps, not onto the grid.
-                    if matches!(grab, Grab::Face | Grab::Line)
-                        && hit.as_ref().is_some_and(|h| {
-                            h.kind == snap::Kind::Grid || h.degrees.is_some_and(|d| d % 90 == 0)
-                        })
-                    {
+                    // With nothing but the grid to meet, what is grabbed moves by grid steps: it
+                    // need not lie on the grid itself.
+                    if hit.as_ref().is_some_and(|h| {
+                        h.kind == snap::Kind::Grid || h.degrees.is_some_and(|d| d % 90 == 0)
+                    }) {
                         let grid = i.session.grid.max(1.0e-4);
                         to = [0, 1].map(|k| base[k] + ((to[k] - base[k]) / grid).round() * grid);
                     }
@@ -2087,8 +2205,9 @@ impl Direct {
                 let shown = length_text(real[0].hypot(real[1]), i.unit, i.separator);
                 out.label = Some((p3(at, drag.z), shown));
             }
-            What::End { wall, end } => {
-                let Some(dragged) = drag_wall_end(drag, i, at, *wall, *end) else {
+            What::End { wall, end, with } => {
+                let held = [&[*wall], with.as_slice()].concat();
+                let Some(dragged) = drag_wall_end(drag, i, at, &held, *end) else {
                     return;
                 };
                 out = dragged;
@@ -2167,7 +2286,7 @@ impl Direct {
                 let Some(f) = roof_footprint(snapshot, *roof) else {
                     return;
                 };
-                let mut scene = level_scene(snapshot, &[*roof], &[]);
+                let mut scene = level_scene(i, &[*roof], &[], at);
                 scene.ends.extend(f.iter().copied());
                 let hit = land(i, &scene, at, None, None, false);
                 let to = hit.as_ref().map_or(at, |h| h.point);
@@ -2219,7 +2338,7 @@ impl Direct {
                 let Some(r) = ramp_of(snapshot, *ramp) else {
                     return;
                 };
-                let scene = level_scene(snapshot, &[*ramp], &[]);
+                let scene = level_scene(i, &[*ramp], &[], at);
                 let hit = land(i, &scene, at, None, None, false);
                 let to = hit.as_ref().map_or(at, |h| h.point);
                 out.to = to;
@@ -2265,7 +2384,7 @@ impl Direct {
                     .iter()
                     .map(|v| [v.point[0], v.point[1]])
                     .collect();
-                let scene = level_scene(snapshot, &[*railing], &[]);
+                let scene = level_scene(i, &[*railing], &[], at);
                 let hit = land(i, &scene, at, None, None, false);
                 let to = hit.as_ref().map_or(at, |h| h.point);
                 out.to = to;
@@ -2285,7 +2404,8 @@ impl Direct {
             }
             What::DimEnd { .. } => {
                 // Any face, axis, center or corner the snap knows.
-                let scene = level_scene(snapshot, i.selection, &[]);
+                // What is measured does not attract its own reference.
+                let scene = level_scene(i, i.selection, &[], at);
                 let hit = land(i, &scene, at, None, None, false);
                 out.to = hit.as_ref().map_or(at, |h| h.point);
                 out.snap = hit.as_ref().map(|h| (h.kind, h.point));
@@ -2473,7 +2593,7 @@ impl Direct {
                 }
                 Command { name, params }
             }
-            What::End { wall, end } => {
+            What::End { wall, end, with } => {
                 let mut params = json!({
                     "wall": wall.to_string(),
                     "end": if *end == 0 { "start" } else { "end" },
@@ -2483,6 +2603,11 @@ impl Direct {
                     && let Some(map) = params.as_object_mut()
                 {
                     map.insert("take_corner".to_owned(), json!(true));
+                }
+                if !with.is_empty()
+                    && let Some(map) = params.as_object_mut()
+                {
+                    map.insert("with".to_owned(), json!(ids_of(with)));
                 }
                 Command {
                     name: WALL_MOVE_END,
