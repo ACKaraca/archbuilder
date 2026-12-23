@@ -1222,7 +1222,7 @@ fn what_is_missing_is_asked() {
         ),
         (
             "çalışma odasını sil",
-            "hangi mahalle birleşsin",
+            "hangi mahal ile birleşsin",
             "hol",
             "merge_rooms {room: Hol 103, with: Çalışma odası 104}",
         ),
