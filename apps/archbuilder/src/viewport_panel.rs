@@ -61,7 +61,8 @@ impl HeaderViewport {
 
 /// F4 and Shift+F4 over the view step through what the pointer can snap to.
 fn next_snap(ui: &mut Ui, cx: &mut PanelContext<'_>) {
-    if !ui.rect_contains_pointer(ui.available_rect_before_wrap()) || ui.ctx().text_edit_focused() {
+    // A function key types nothing: it works while the command line has the focus.
+    if !ui.rect_contains_pointer(ui.available_rect_before_wrap()) {
         return;
     }
     // Shift first: a key asked for without modifiers also matches with Shift.

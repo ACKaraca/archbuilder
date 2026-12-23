@@ -26,9 +26,9 @@
 
 use arc_base::ObjectId;
 use arc_doc::Snapshot;
-use archbuilder_model::spatial;
-use archbuilder_model::types::COLUMN;
+use archbuilder_model::types::{COLUMN, FLOOR, ROOF, WALL};
 use archbuilder_model::wall::Wall;
+use archbuilder_model::{cleanup, spatial};
 
 use crate::interaction::GRID;
 
@@ -43,8 +43,8 @@ const NEAR_PIXELS: f64 = 6.0;
 const HOLD_PIXELS: f64 = 3.0;
 /// How far from a 15 degree step the pointer direction snaps, in degrees.
 pub const ANGLE_WINDOW: f64 = 4.0;
-/// The most columns that attract.
-const MAX_COLUMNS: usize = 1024;
+/// The most columns, floors or roofs that attract.
+const MAX_BODIES: usize = 1024;
 /// The most points that throw guides.
 const MAX_TRACKED: usize = 8;
 /// The most edges near the pointer that are crossed with each other.
@@ -160,6 +160,59 @@ pub struct Face {
     pub axis: [P; 2],
 }
 
+/// The segment as a face of the straight wall `wall`, when it lies on one.
+#[must_use]
+pub fn face_of(wall: &Wall, line: [P; 2]) -> Option<Face> {
+    let length = wall.chord();
+    if wall.is_arc() || length <= 0.0 {
+        return None;
+    }
+    let n = [
+        -(wall.end[1] - wall.start[1]) / length,
+        (wall.end[0] - wall.start[0]) / length,
+    ];
+    let off = |p: P| (p[0] - wall.start[0]) * n[0] + (p[1] - wall.start[1]) * n[1];
+    let (low, high) = wall.extent();
+    [low, high]
+        .into_iter()
+        .any(|side| line.iter().all(|p| (off(*p) - side).abs() < 1.0e-6))
+        .then_some(Face {
+            line,
+            axis: [wall.start, wall.end],
+        })
+}
+
+/// The name of the wall of the level at `elevation` whose baseline or face the point `at` is on;
+/// of several in reach, the nearest.
+#[must_use]
+pub fn wall_named(snapshot: &Snapshot, at: P, elevation: Option<f64>) -> Option<String> {
+    spatial::objects(snapshot, WALL)
+        .iter()
+        // Walls stacked on other levels share their plan place, not their name.
+        .filter(|o| {
+            let level = o
+                .header
+                .owner
+                .and_then(|s| spatial::get(snapshot, s))
+                .map(|s| spatial::storey_elevation(snapshot, &s));
+            elevation
+                .zip(level)
+                .is_none_or(|(a, b)| (a - b).abs() < 1.0e-6)
+        })
+        .filter_map(|o| {
+            let wall = Wall::from_values(&o.values)?;
+            let off = dist(wall.point_at(wall.distance_of(at)), at);
+            // How far from the baseline or from a face, whichever the point is on.
+            let apart = off.min((off - wall.thickness / 2.0).abs());
+            (off <= wall.thickness).then_some((apart, o))
+        })
+        .min_by(|a, b| a.0.total_cmp(&b.0))
+        .and_then(|(_, o)| {
+            archbuilder_model::types::text(&o.values, archbuilder_model::types::wall::NAME)
+                .map(str::to_owned)
+        })
+}
+
 /// A snapped point.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Snapped {
@@ -189,6 +242,10 @@ pub struct Scene {
     pub corners: Vec<P>,
     /// The centers of the columns.
     pub column_centers: Vec<P>,
+    /// The edges of columns, floors and roofs.
+    pub edges: Vec<[P; 2]>,
+    /// The corners of floors and roofs.
+    pub edge_ends: Vec<P>,
 }
 
 impl Scene {
@@ -220,27 +277,75 @@ impl Scene {
         scene
     }
 
-    /// Adds the columns of `storey`, the excepted ones left out: their corners and centers attract.
-    pub fn add_columns(&mut self, snapshot: &Snapshot, storey: ObjectId, exclude: &[ObjectId]) {
+    /// The scene of `storey` as it is drawn: walls, columns, floors and roofs. What `unseen`
+    /// (sorted) names attracts nothing. The walls in reach of `pointer` have the faces their joins
+    /// leave; the others are too far for their faces to matter.
+    #[must_use]
+    pub fn of_storey(
+        snapshot: &Snapshot,
+        storey: ObjectId,
+        unseen: &[ObjectId],
+        pointer: P,
+        pixels_per_unit: Option<f64>,
+    ) -> Self {
+        let walls: Vec<(std::sync::Arc<arc_doc::Object>, Wall)> = spatial::walls(snapshot, storey)
+            .into_iter()
+            .filter(|o| unseen.binary_search(&o.id).is_err())
+            .filter_map(|o| Wall::from_values(&o.values).map(|w| (o, w)))
+            .collect();
+        let mut scene = Self::of(walls.iter().map(|(_, w)| *w));
+        let reach = pixels_per_unit.map_or(0.0, |s| (APERTURE_PIXELS + HOLD_PIXELS) / s);
+        scene.faces.clear();
+        for (object, wall) in &walls {
+            let on = wall.point_at(wall.distance_of(pointer));
+            if wall.is_arc() || dist(on, pointer) > wall.thickness + reach {
+                continue;
+            }
+            for ring in cleanup::wall_outline(snapshot, object) {
+                let closed = ring.iter().zip(ring.iter().cycle().skip(1));
+                scene
+                    .faces
+                    .extend(closed.filter_map(|(a, b)| face_of(wall, [*a, *b])));
+            }
+        }
         // shortcut: outlined again on every pointer move; cache with the scene if it shows.
-        for column in spatial::children(snapshot, COLUMN, storey)
-            .iter()
-            .filter(|o| !exclude.contains(&o.id))
-            .take(MAX_COLUMNS)
-        {
-            let ring: Vec<P> = archbuilder_model::pick::outline(snapshot, &[], column.id)
-                .first()
-                .map(|l| l.iter().map(|p| [p[0], p[1]]).collect())
-                .unwrap_or_default();
-            if let Some(&first) = ring.first() {
-                let (low, high) = ring.iter().fold((first, first), |(low, high), p| {
-                    (
-                        [low[0].min(p[0]), low[1].min(p[1])],
-                        [high[0].max(p[0]), high[1].max(p[1])],
-                    )
-                });
-                self.column_centers
-                    .push([(low[0] + high[0]) / 2.0, (low[1] + high[1]) / 2.0]);
+        for key in [COLUMN, FLOOR, ROOF] {
+            for body in spatial::children(snapshot, key, storey)
+                .iter()
+                .filter(|o| unseen.binary_search(&o.id).is_err())
+                .take(MAX_BODIES)
+            {
+                scene.add_body(snapshot, key, body.id);
+            }
+        }
+        scene
+    }
+
+    /// The outline of a column, floor or roof: its corners and edges, and a column's center.
+    fn add_body(&mut self, snapshot: &Snapshot, key: &str, id: ObjectId) {
+        for line in archbuilder_model::pick::outline(snapshot, &[], id) {
+            let ring: Vec<P> = line.iter().map(|p| [p[0], p[1]]).collect();
+            self.edges.extend(
+                ring.windows(2)
+                    .filter_map(|w| Some([*w.first()?, *w.get(1)?])),
+            );
+            let Some(&first) = ring.first() else {
+                continue;
+            };
+            if key != COLUMN {
+                self.edge_ends.extend(ring);
+                continue;
+            }
+            let (low, high) = ring.iter().fold((first, first), |(low, high), p| {
+                (
+                    [low[0].min(p[0]), low[1].min(p[1])],
+                    [high[0].max(p[0]), high[1].max(p[1])],
+                )
+            });
+            let center = [(low[0] + high[0]) / 2.0, (low[1] + high[1]) / 2.0];
+            // The top and the bottom outline lie on each other in plan.
+            if !self.column_centers.contains(&center) {
+                self.column_centers.push(center);
                 self.corners.extend(ring);
             }
         }
@@ -259,6 +364,8 @@ impl Scene {
         input.faces = &self.faces;
         input.corners = &self.corners;
         input.column_centers = &self.column_centers;
+        input.edges = &self.edges;
+        input.edge_ends = &self.edge_ends;
         input
     }
 }
@@ -278,6 +385,8 @@ pub struct Session<'a> {
     pub held: Option<P>,
     /// The candidates stepped past with the next and previous keys.
     pub skip: i32,
+    /// What the view does not show, sorted: nothing of it attracts the pointer.
+    pub unseen: &'a [ObjectId],
 }
 
 impl<'a> Session<'a> {
@@ -350,6 +459,10 @@ pub struct Input<'a> {
     pub corners: &'a [P],
     /// The centers of columns.
     pub column_centers: &'a [P],
+    /// The edges of columns, floors and roofs, which no wall end lands behind.
+    pub edges: &'a [[P; 2]],
+    /// The corners of floors and roofs.
+    pub edge_ends: &'a [P],
     /// The points that throw horizontal and vertical guides: the start of the gesture, the fixed
     /// end and the points the pointer rested on.
     pub tracked: &'a [P],
@@ -394,6 +507,8 @@ impl<'a> Input<'a> {
             faces: &[],
             corners: &[],
             column_centers: &[],
+            edges: &[],
+            edge_ends: &[],
             tracked: &[],
             axis_end: true,
             held: None,
@@ -582,6 +697,8 @@ struct Candidate {
     snapped: Snapped,
     /// The baseline a wall end put here lands on.
     axis: Option<[P; 2]>,
+    /// Whether the point held last is this one, or lies on the line it is on.
+    held: bool,
 }
 
 /// The candidates within reach of the pointer.
@@ -590,6 +707,8 @@ struct Found<'a> {
     /// Model units per logical point; 0 without a scale, when only exact points are in reach.
     point: f64,
     list: Vec<Candidate>,
+    /// Whether the candidates offered now lie on the line of the point held last.
+    on_held_line: bool,
 }
 
 impl Found<'_> {
@@ -616,10 +735,15 @@ impl Found<'_> {
         axis: Option<[P; 2]>,
     ) {
         let away = dist(at, self.input.pointer);
-        let held = self
-            .input
-            .held
-            .is_some_and(|h| class <= 4 && dist(h, at) < 1.0e-9);
+        let landed = axis
+            .filter(|_| self.input.axis_end)
+            .and_then(|a| project(&a, at))
+            .map_or(at, |(_, q)| q);
+        let held = self.on_held_line
+            || self
+                .input
+                .held
+                .is_some_and(|h| dist(h, at) < 1.0e-9 || dist(h, landed) < 1.0e-9);
         let slack = if held { HOLD_PIXELS * self.point } else { 0.0 };
         if away > self.reach(class) + slack {
             return;
@@ -641,6 +765,7 @@ impl Found<'_> {
                 degrees,
             },
             axis,
+            held,
         });
     }
 }
@@ -648,7 +773,9 @@ impl Found<'_> {
 /// The edges with their baselines: walls, grid and reference lines, faces.
 fn edges<'a>(input: &'a Input<'a>) -> impl Iterator<Item = ([P; 2], Option<[P; 2]>)> + 'a {
     let lines = input.walls.iter().chain(input.datums).map(|w| (*w, None));
-    lines.chain(input.faces.iter().map(|f| (f.line, Some(f.axis))))
+    lines
+        .chain(input.faces.iter().map(|f| (f.line, Some(f.axis))))
+        .chain(input.edges.iter().map(|e| (*e, None)))
 }
 
 /// The guide lines: through the tracked points near the pointer.
@@ -683,7 +810,11 @@ fn drawn(with: &[&Guide], at: P) -> Vec<[P; 2]> {
         .collect()
 }
 
-/// Classes 1 and 3: the points of the model.
+fn halfway([a, b]: [P; 2]) -> P {
+    [(a[0] + b[0]) / 2.0, (a[1] + b[1]) / 2.0]
+}
+
+/// Classes 1 to 3: the points of the model.
 fn points(found: &mut Found<'_>) {
     let input = found.input;
     for e in input.ends {
@@ -696,6 +827,14 @@ fn points(found: &mut Found<'_>) {
         for e in face.line {
             found.offer_with(1, e, Kind::Corner, Vec::new(), None, Some(face.axis));
         }
+        let middle = halfway(face.line);
+        found.offer_with(3, middle, Kind::Midpoint, Vec::new(), None, Some(face.axis));
+    }
+    for e in input.edge_ends {
+        found.offer(2, *e, Kind::Corner);
+    }
+    for edge in input.edges {
+        found.offer(3, halfway(*edge), Kind::Midpoint);
     }
     for e in input.corners {
         found.offer(1, *e, Kind::Corner);
@@ -704,8 +843,7 @@ fn points(found: &mut Found<'_>) {
         found.offer(1, *e, Kind::Center);
     }
     for w in input.walls {
-        let middle = [(w[0][0] + w[1][0]) / 2.0, (w[0][1] + w[1][1]) / 2.0];
-        found.offer(3, middle, Kind::Midpoint);
+        found.offer(3, halfway(*w), Kind::Midpoint);
     }
     for wall in input.arcs {
         found.offer(3, wall.point_at(wall.length() / 2.0), Kind::Midpoint);
@@ -825,20 +963,27 @@ fn from_start(found: &mut Found<'_>, from: P) {
     }
 }
 
-/// Class 5: on a baseline, a grid line or a face.
+/// Class 5: on a baseline, a grid line, a face or an edge.
 fn lines(found: &mut Found<'_>) {
     let input = found.input;
     let p = input.pointer;
-    for (seg, axis) in edges(input) {
+    let baselines = input.walls.len();
+    for (k, (seg, face_axis)) in edges(input).enumerate() {
         if let Some((_, q)) = nearest_on(&seg, p) {
-            let kind = if axis.is_some() {
+            let kind = if face_axis.is_some() {
                 Kind::Face
             } else {
                 Kind::Nearest
             };
+            // A wall end put on a center line meets that wall as one put on a face does.
+            let axis = face_axis.or_else(|| (k < baselines).then_some(seg));
+            found.on_held_line = input
+                .held
+                .is_some_and(|h| nearest_on(&seg, h).is_some_and(|(d, _)| d < 1.0e-9));
             found.offer_with(5, q, kind, Vec::new(), None, axis);
         }
     }
+    found.on_held_line = false;
     for wall in input.arcs {
         if let Some(q) = nearest_on_arc(wall, p) {
             found.offer(5, q, Kind::Nearest);
@@ -896,6 +1041,7 @@ pub fn snap(input: &Input<'_>) -> Option<Snapped> {
         input,
         point,
         list: Vec::new(),
+        on_held_line: false,
     };
     let ray = input
         .from
@@ -990,11 +1136,22 @@ fn choose(mut found: Found<'_>, free: Snapped) -> Snapped {
             .cmp(&(b.class, b.rank))
             .then(a.away.total_cmp(&b.away))
     });
-    // One candidate per point, under its most telling name.
+    // One candidate per point a click would give, under its most telling name.
+    let lands = |c: &Candidate| {
+        c.axis
+            .filter(|_| input.axis_end)
+            .and_then(|a| project(&a, c.snapped.point))
+            .map_or(c.snapped.point, |(_, q)| q)
+    };
     let mut list: Vec<Candidate> = Vec::new();
     for c in found.list {
-        let same = |k: &&mut Candidate| dist(k.snapped.point, c.snapped.point) < 1.0e-9;
+        let same = |k: &&mut Candidate| dist(lands(k), lands(&c)) < 1.0e-9;
         if let Some(kept) = list.iter_mut().find(same) {
+            kept.held |= c.held;
+            // The foot of the perpendicular on a wall that is also hit meets that wall.
+            if kept.snapped.kind == Kind::Perpendicular {
+                kept.axis = kept.axis.or(c.axis);
+            }
             let told = matches!(
                 c.snapped.kind,
                 Kind::Midpoint | Kind::Center | Kind::Perpendicular | Kind::Tangent
@@ -1007,10 +1164,9 @@ fn choose(mut found: Found<'_>, free: Snapped) -> Snapped {
         }
     }
     // Stepping through the candidates starts from the best one, not from the held one.
-    let held = input.held.filter(|_| input.skip == 0).and_then(|h| {
-        list.iter()
-            .position(|c| c.class <= 4 && dist(c.snapped.point, h) < 1.0e-9)
-    });
+    let held = (input.skip == 0)
+        .then(|| list.iter().position(|c| c.held))
+        .flatten();
     let mut at = 0;
     if let Some(k) = held
         && let (Some(best), Some(old)) = (list.first(), list.get(k))
@@ -1030,13 +1186,38 @@ fn choose(mut found: Found<'_>, free: Snapped) -> Snapped {
         && let Some(axis) = chosen.axis
         && let Some((_, q)) = project(&axis, snapped.point)
     {
-        snapped.point = q;
+        // A held or stepped direction is not broken: the end is where it runs into the baseline.
+        let along = input.from.zip(input.keep).or_else(|| {
+            input
+                .from
+                .filter(|_| snapped.degrees.is_some())
+                .map(|from| (from, snapped.point))
+        });
+        let near = 4.0 * NEAR_PIXELS * found.point;
+        snapped.point = along
+            .and_then(|(a, b)| cross([a, b], axis))
+            .filter(|x| dist(*x, input.pointer) <= near)
+            .unwrap_or(q);
         // With a start point the wall being placed or stretched runs into this one.
         if input.from.is_some() {
             snapped.kind = Kind::Meets;
         }
     }
     snapped
+}
+
+/// Where the lines through two segments cross.
+fn cross(a: [P; 2], b: [P; 2]) -> Option<P> {
+    let line = |[from, to]: [P; 2]| {
+        let len = dist(from, to);
+        (len > 0.0).then(|| Guide {
+            at: from,
+            dir: [(to[0] - from[0]) / len, (to[1] - from[1]) / len],
+            tracker: None,
+            degrees: None,
+        })
+    };
+    meet(&line(a)?, &line(b)?)
 }
 
 #[cfg(test)]
@@ -1387,5 +1568,39 @@ mod tests {
         input.pointer = [3.337, 7.211];
         let s = snap(&input).unwrap();
         assert!((s.point[0] - 3.35).abs() < 1e-9 && (s.point[1] - 7.2).abs() < 1e-9);
+    }
+
+    #[test]
+    fn a_wall_meets_a_wall_without_leaving_the_held_direction() {
+        let scene = Scene::of([Wall {
+            end: [5.0, 0.0],
+            bulge: 0.0,
+            ..arc_wall()
+        }]);
+        // 315 degrees from (1, 3), the pointer just short of the upper face.
+        let mut input = scene.input([3.88, 0.12], Some(50.0), Some([1.0, 3.0]));
+        input.keep = Some([2.0, 2.0]);
+        let s = snap(&input).unwrap();
+        assert!(dist(s.point, [4.0, 0.0]) < 1.0e-9, "{:?}", s.point);
+        assert_eq!(s.kind, Kind::Meets);
+    }
+
+    #[test]
+    fn a_held_line_stays_between_a_face_and_the_center_line() {
+        let scene = Scene::of([Wall {
+            end: [5.0, 0.0],
+            bulge: 0.0,
+            ..arc_wall()
+        }]);
+        let at = |y: f64, held: Option<P>| {
+            let mut input = scene.input([1.2, y], Some(100.0), None);
+            input.axis_end = false;
+            input.held = held;
+            snap(&input).unwrap().point
+        };
+        assert_eq!(at(0.051, None), [1.2, 0.1]);
+        assert_eq!(at(0.049, None), [1.2, 0.0]);
+        assert_eq!(at(0.049, Some([1.3, 0.1])), [1.2, 0.1]);
+        assert_eq!(at(0.051, Some([1.3, 0.0])), [1.2, 0.0]);
     }
 }

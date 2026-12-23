@@ -198,6 +198,7 @@ impl Pointer {
                 rested: &[],
                 held: None,
                 skip: 0,
+                unseen: &[],
             },
             unit: LengthUnit::Meter.into(),
             separator: '.',
