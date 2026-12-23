@@ -18,7 +18,8 @@ use arc_command::{Invocation, Invoker, Permission, Session, Surface};
 use arc_doc::graph::Evaluators;
 use arc_doc::{Document, DocumentConfig, Snapshot};
 use arc_ui::DynamicEvent;
-use archbuilder::direct::{Direct, Done, Frame, Input, parse_length};
+use archbuilder::direct::{Direct, Done, Frame, Grab, Input, parse_length};
+use archbuilder::snap::Kind;
 use archbuilder_model::insert::{Insert, hosted};
 use archbuilder_model::spatial;
 use archbuilder_model::types::WALL;
@@ -190,6 +191,14 @@ impl Pointer {
             shift: false,
             ctrl: self.ctrl,
             free: false,
+            session: archbuilder::snap::Session {
+                grid: 0.01,
+                datums: &[],
+                datum_points: &[],
+                rested: &[],
+                held: None,
+                skip: 0,
+            },
             unit: LengthUnit::Meter.into(),
             separator: '.',
             plan: None,
@@ -301,6 +310,39 @@ fn a30_a_short_slip_of_the_pointer_runs_nothing() {
     assert!(done.is_none());
     assert!(direct.take_click(), "the controller reports the click");
     assert!(!direct.take_swallow());
+}
+
+#[test]
+fn the_grabbed_face_of_a_wall_snaps_to_the_face_of_another() {
+    let rig = Rig::new();
+    let still = rig.wall([0.0, 0.0], [4.0, 0.0]);
+    let moved = rig.wall([0.0, 1.0], [4.0, 1.0]);
+    let selection = [moved];
+    let snapshot = rig.document.snapshot();
+    let pointer = Pointer::plan(&selection);
+    let mut direct = Direct::new();
+    // Taken by its lower face (y = 0.9) and brought near the other wall's upper face (y = 0.1):
+    // the faces meet, although the pointer is nowhere near a whole step.
+    assert!(direct.press(&pointer.at(&rig, &snapshot, [2.0, 0.9], 0.0)));
+    assert!(direct.moved(&pointer.at(&rig, &snapshot, [2.1, 0.13], 0.0)));
+    let (grab, kind, at) = direct.snapped().unwrap();
+    assert_eq!(grab, Some(Grab::Face));
+    assert_eq!(kind, Kind::Face);
+    assert!((at.y - 0.1).abs() < 1.0e-9, "{at:?}");
+    let done = direct
+        .release(&pointer.at(&rig, &snapshot, [2.1, 0.13], 0.0))
+        .unwrap();
+    rig.execute(&done, &selection);
+    let start = |id| {
+        rig.walls()
+            .into_iter()
+            .find(|(o, _)| *o == id)
+            .unwrap()
+            .1
+            .start
+    };
+    assert!((start(moved)[1] - 0.2).abs() < 1.0e-9, "{:?}", start(moved));
+    assert!(start(still)[1].abs() < 1.0e-9);
 }
 
 #[test]

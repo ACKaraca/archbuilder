@@ -424,6 +424,13 @@ press and one Undo takes the whole run back; with nothing selected the keys turn
 the edge of a plan: the view pans and does not rotate. Drag a door into another wall: that wall is
 outlined and the door moves to it.
 
+Draw a wall near other walls and columns. **Expect:** the marker names what is snapped to
+(`End point`, `Corner`, `Midpoint`, `On Wall 1`); ending on a face of a wall reads `Meets` and the
+new wall ends on its baseline; rest on a point for half a second and move away: a horizontal or
+vertical guide runs through it. `F4` and `Shift+F4` step through the candidates, `Shift` keeps the
+direction, `Alt` suspends snapping. Drag a wall by a face, an end or its middle: that part is
+marked and is what snaps, and the label names both sides. A curved wall is met on its arc.
+
 ### 5.16 Element types and the type editor
 
 Manage > Types (and Modify > Types): **Edit Type** opens the Types panel on the selected element's

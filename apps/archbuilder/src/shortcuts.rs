@@ -29,6 +29,8 @@ const FORMAT: &str = "archbuilder-shortcuts";
 pub mod ui {
     /// Moves the selection by small steps: `x` to the right and `y` up, on the screen.
     pub const NUDGE: &str = "archbuilder.view.nudge";
+    /// Steps to the next or previous snap candidate under the pointer (F4, Shift+F4).
+    pub const NEXT_SNAP: &str = "archbuilder.view.next_snap";
     /// Repeats the last command.
     pub const REPEAT: &str = "archbuilder.view.repeat";
     /// Selects every object of the active storey that is not hidden.

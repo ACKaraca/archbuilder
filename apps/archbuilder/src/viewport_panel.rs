@@ -59,6 +59,26 @@ impl HeaderViewport {
     }
 }
 
+/// F4 and Shift+F4 over the view step through what the pointer can snap to.
+fn next_snap(ui: &mut Ui, cx: &mut PanelContext<'_>) {
+    if !ui.rect_contains_pointer(ui.available_rect_before_wrap()) || ui.ctx().text_edit_focused() {
+        return;
+    }
+    // Shift first: a key asked for without modifiers also matches with Shift.
+    let step = ui.input_mut(|i| {
+        if i.consume_key(egui::Modifiers::SHIFT, egui::Key::F4) {
+            -1
+        } else {
+            i32::from(i.consume_key(egui::Modifiers::NONE, egui::Key::F4))
+        }
+    });
+    if step != 0 {
+        cx.actions.push(Action::Start(
+            Intent::new(crate::shortcuts::ui::NEXT_SNAP).with("step", step),
+        ));
+    }
+}
+
 /// Arrow keys over the view nudge the selection; without one they keep turning the view.
 fn arrow_nudge(ui: &mut Ui, cx: &mut PanelContext<'_>) {
     if !crate::interaction::nudgeable()
@@ -99,6 +119,7 @@ impl Panel for HeaderViewport {
 
     fn show(&mut self, ui: &mut Ui, cx: &mut PanelContext<'_>) {
         arrow_nudge(ui, cx);
+        next_snap(ui, cx);
         crate::component_picker::show(ui, cx);
         crate::color_legend::show(ui, cx);
         let text = cx.tab.and_then(|tab| {

@@ -87,6 +87,8 @@ const EDIT_LABEL: Message = Message {
     message_id: "ab-dim-edit-label",
 };
 
+/// How near an end, corner or face a press takes hold of it, in logical points.
+const GRAB_PIXELS: f64 = 12.0;
 /// A pointer travel in pixels beyond which a press is a drag.
 pub const DRAG_PIXELS: f64 = 6.0;
 /// How far from a handle's center a press still takes it, in pixels.
@@ -343,6 +345,8 @@ pub struct Input<'a> {
     pub ctrl: bool,
     /// Whether snapping is off for this event (Alt held).
     pub free: bool,
+    /// The snap settings and memory.
+    pub session: snap::Session<'a>,
     /// The project's length unit.
     pub unit: UnitSettings,
     /// The decimal separator of the interface language.
@@ -412,7 +416,9 @@ struct Out {
     copy: bool,
     ghost: Vec<ProductOverlay>,
     guides: Vec<[V2; 2]>,
-    snap: Option<(SnapKind, V2)>,
+    snap: Option<(snap::Kind, V2)>,
+    /// The part of what is moved that was grabbed, and where the move puts it.
+    grab: Option<(Grab, V2)>,
     label: Option<(Point3, String)>,
     valid: bool,
     /// The present place of what is dragged, tinted so the preview stands out.
@@ -432,6 +438,8 @@ struct Drag {
     live: bool,
     /// The direction a whole move keeps while Shift is held.
     lock: Option<V2>,
+    /// The part of the moved elements the press took hold of, which is what snaps.
+    grab: Option<(Grab, V2)>,
     out: Out,
 }
 
@@ -992,21 +1000,155 @@ pub fn grabbed(i: &Input<'_>) -> Option<ObjectId> {
 }
 
 /// The baselines of the walls of the storey `owner` is on, without `exclude`.
-fn baselines(snapshot: &Snapshot, objects: &[ObjectId], exclude: &[ObjectId]) -> Vec<[V2; 2]> {
-    let Some((storey, _)) = storey_for(snapshot, objects) else {
-        return Vec::new();
-    };
-    spatial::walls(snapshot, storey)
-        .iter()
-        .take(MAX_WALLS)
-        .filter(|o| !exclude.contains(&o.id))
-        .filter_map(|o| Wall::from_values(&o.values))
-        .map(|w| [w.start, w.end])
-        .collect()
+fn level_scene(snapshot: &Snapshot, objects: &[ObjectId], exclude: &[ObjectId]) -> snap::Scene {
+    let storey = storey_for(snapshot, objects).map(|(storey, _)| storey);
+    let walls = storey
+        .map(|storey| spatial::walls(snapshot, storey))
+        .unwrap_or_default();
+    let mut scene = snap::Scene::of(
+        walls
+            .iter()
+            .take(MAX_WALLS)
+            .filter(|o| !exclude.contains(&o.id))
+            .filter_map(|o| Wall::from_values(&o.values)),
+    );
+    scene.ends.push([0.0, 0.0]);
+    if let Some(storey) = storey {
+        // What is moved does not attract itself.
+        scene.add_columns(snapshot, storey, objects);
+    }
+    scene
 }
 
-fn snap_kind(kind: snap::Kind) -> Option<SnapKind> {
-    kind.marker()
+/// Where a dragged point lands on `scene`; none while snapping is off.
+fn land(
+    i: &Input<'_>,
+    scene: &snap::Scene,
+    at: V2,
+    from: Option<V2>,
+    keep: Option<V2>,
+    axis_end: bool,
+) -> Option<snap::Snapped> {
+    if i.free {
+        return None;
+    }
+    let tracked: Vec<V2> = from
+        .into_iter()
+        .chain(i.session.rested.iter().copied())
+        .collect();
+    let mut input = scene.input(at, Some(i.frame.ppu), from);
+    i.session.apply(&mut input);
+    input.tracked = &tracked;
+    input.keep = keep;
+    input.axis_end = axis_end;
+    snap::snap(&input)
+}
+
+/// The part of a moved element that a press takes hold of: what snaps during the move.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Grab {
+    /// A wall's end.
+    End,
+    /// A corner.
+    Corner,
+    /// A face or an edge.
+    Face,
+    /// A wall's center line.
+    Line,
+    /// The center of what is dragged.
+    Center,
+}
+
+impl Grab {
+    /// The message of its short name.
+    #[must_use]
+    pub fn name(self) -> snap::Name {
+        match self {
+            Self::End => snap::Name {
+                message_id: "ab-snap-end",
+            },
+            Self::Corner => snap::Name {
+                message_id: "ab-snap-corner",
+            },
+            Self::Face => snap::Name {
+                message_id: "ab-grab-face",
+            },
+            Self::Line => snap::Name {
+                message_id: "ab-grab-line",
+            },
+            Self::Center => snap::Name {
+                message_id: "ab-snap-center",
+            },
+        }
+    }
+}
+
+/// The nearest end or corner within `reach` of the press, else the nearest face, else the center
+/// line, else the center.
+fn grabbed_part(snapshot: &Snapshot, objects: &[ObjectId], at: V2, reach: f64) -> (Grab, V2) {
+    let (mut points, mut faces, mut axes) = (Vec::new(), Vec::new(), Vec::new());
+    for id in objects.iter().take(MAX_GHOSTS) {
+        if let Some(wall) = spatial::get(snapshot, *id).and_then(|o| Wall::from_values(&o.values)) {
+            points.extend([wall.start, wall.end].map(|p| (Grab::End, p)));
+            let ring = wall.plain_outline();
+            points.extend(ring.iter().map(|p| (Grab::Corner, *p)));
+            faces.extend(
+                ring.iter()
+                    .zip(ring.iter().cycle().skip(1))
+                    .map(|(a, b)| [*a, *b]),
+            );
+            axes.push(wall);
+        } else {
+            for line in archbuilder_model::pick::outline(snapshot, &[], *id) {
+                points.extend(line.iter().map(|p| (Grab::Corner, [p[0], p[1]])));
+                faces.extend(line.windows(2).filter_map(|w| match w {
+                    [a, b] => Some([[a[0], a[1]], [b[0], b[1]]]),
+                    _ => None,
+                }));
+            }
+        }
+    }
+    let nearest = |of: Vec<(Grab, V2)>| {
+        of.into_iter()
+            .filter(|(_, p)| dist2(*p, at) <= reach)
+            .min_by(|a, b| dist2(a.1, at).total_cmp(&dist2(b.1, at)))
+    };
+    let on_segment = |[a, b]: [V2; 2]| {
+        let d = [b[0] - a[0], b[1] - a[1]];
+        let len2 = d[0] * d[0] + d[1] * d[1];
+        let t = ((at[0] - a[0]) * d[0] + (at[1] - a[1]) * d[1]) / len2;
+        let t = if t.is_finite() {
+            t.clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
+        [a[0] + d[0] * t, a[1] + d[1] * t]
+    };
+    // The middle of the plan box: outlines repeat points, so an average would lean.
+    let center = || {
+        let first = points.first()?.1;
+        let (low, high) = points.iter().fold((first, first), |(low, high), (_, p)| {
+            (
+                [low[0].min(p[0]), low[1].min(p[1])],
+                [high[0].max(p[0]), high[1].max(p[1])],
+            )
+        });
+        Some((
+            Grab::Center,
+            [(low[0] + high[0]) / 2.0, (low[1] + high[1]) / 2.0],
+        ))
+    };
+    nearest(points.clone())
+        .or_else(|| nearest(faces.iter().map(|s| (Grab::Face, on_segment(*s))).collect()))
+        .or_else(|| {
+            nearest(
+                axes.iter()
+                    .map(|w| (Grab::Line, w.point_at(w.distance_of(at))))
+                    .collect(),
+            )
+        })
+        .or_else(center)
+        .unwrap_or((Grab::Center, at))
 }
 
 /// The outlines of what a motion would leave, dashed: the walls as they would stand (neighbors
@@ -1521,6 +1663,15 @@ impl Direct {
                 }
             }
         };
+        let grab = match &what {
+            What::Move { objects } => Some(grabbed_part(
+                i.snapshot,
+                objects,
+                at,
+                GRAB_PIXELS / i.frame.ppu.max(1.0e-6),
+            )),
+            _ => None,
+        };
         self.drag = Some(Drag {
             what,
             start_px: i.pixel,
@@ -1528,6 +1679,7 @@ impl Direct {
             z,
             live: false,
             lock: None,
+            grab,
             out: Out::default(),
         });
         true
@@ -1553,7 +1705,6 @@ impl Direct {
         let Some(at) = i.at else {
             return;
         };
-        let ppu = Some(i.frame.ppu);
         let snapshot = i.snapshot;
         let mut out = Out::default();
         match &drag.what {
@@ -1598,21 +1749,27 @@ impl Direct {
                         .copied()
                         .filter(|id| kind_of(snapshot, *id).as_deref() == Some(WALL))
                         .collect();
-                    let lines = baselines(snapshot, objects, &walls);
-                    let mut ends = vec![[0.0, 0.0]];
-                    ends.extend(lines.iter().flatten().copied());
-                    let at_of = |pointer: V2, from: Option<V2>| {
-                        snap::snap(&snap::Input::new(pointer, ppu, &ends, &lines, from))
-                    };
-                    let base = at_of(drag.start_at, None)
-                        .filter(|_| !i.free)
-                        .map_or(drag.start_at, |h| h.point);
-                    let hit = at_of(at, Some(base)).filter(|_| !i.free);
-                    let mut to = hit.as_ref().map_or(at, |h| h.point);
+                    let scene = level_scene(snapshot, objects, &walls);
+                    let (grab, base) = drag.grab.unwrap_or((Grab::Center, drag.start_at));
+                    // What snaps is the grabbed part, not the pointer.
+                    let pointer = [
+                        base[0] + at[0] - drag.start_at[0],
+                        base[1] + at[1] - drag.start_at[1],
+                    ];
+                    let hit = land(i, &scene, pointer, Some(base), None, grab == Grab::End);
+                    let mut to = hit.as_ref().map_or(pointer, |h| h.point);
+                    // A grabbed face or center line point is arbitrary along the wall: it moves
+                    // by grid steps, not onto the grid.
+                    if matches!(grab, Grab::Face | Grab::Line)
+                        && hit.as_ref().is_some_and(|h| {
+                            h.kind == snap::Kind::Grid || h.degrees.is_some_and(|d| d % 90 == 0)
+                        })
+                    {
+                        let grid = i.session.grid.max(1.0e-4);
+                        to = [0, 1].map(|k| base[k] + ((to[k] - base[k]) / grid).round() * grid);
+                    }
                     out.guides = hit.as_ref().map_or_else(Vec::new, |h| h.guides.clone());
-                    out.snap = hit
-                        .as_ref()
-                        .and_then(|h| snap_kind(h.kind).map(|k| (k, h.point)));
+                    out.snap = hit.as_ref().map(|h| (h.kind, h.point));
                     // Shift keeps the direction the move has when it is pressed.
                     if !i.shift {
                         drag.lock = None;
@@ -1629,6 +1786,7 @@ impl Direct {
                     }
                     out.delta = [to[0] - base[0], to[1] - base[1]];
                     out.valid = dist2(to, base) > 1.0e-9;
+                    out.grab = Some((grab, to));
                     let xf = Xform::Translate(out.delta);
                     out.ghost = ghost(snapshot, objects, &xf, drag.z, i.ctrl);
                     out.ghost.push(ProductOverlay::Line {
@@ -1649,18 +1807,15 @@ impl Direct {
                 let Some(w) = wall_of(snapshot, *wall) else {
                     return;
                 };
-                let lines = baselines(snapshot, &[*wall], &[*wall]);
-                let mut ends = vec![[0.0, 0.0]];
-                ends.extend(lines.iter().flatten().copied());
+                let scene = level_scene(snapshot, &[*wall], &[*wall]);
                 let fixed = if *end == 0 { w.wall.end } else { w.wall.start };
-                let hit = snap::snap(&snap::Input::new(at, ppu, &ends, &lines, Some(fixed)))
-                    .filter(|_| !i.free);
+                // Shift keeps the direction the preview has.
+                let keep = (i.shift && drag.out.valid).then_some(drag.out.to);
+                let hit = land(i, &scene, at, Some(fixed), keep, true);
                 let to = hit.as_ref().map_or(at, |h| h.point);
                 out.to = to;
                 out.guides = hit.as_ref().map_or_else(Vec::new, |h| h.guides.clone());
-                out.snap = hit
-                    .as_ref()
-                    .and_then(|h| snap_kind(h.kind).map(|k| (k, h.point)));
+                out.snap = hit.as_ref().map(|h| (h.kind, h.point));
                 let moved = if *end == 0 {
                     Wall {
                         start: to,
@@ -1758,17 +1913,12 @@ impl Direct {
                 let Some(f) = roof_footprint(snapshot, *roof) else {
                     return;
                 };
-                let lines = baselines(snapshot, &[*roof], &[]);
-                let mut ends = vec![[0.0, 0.0]];
-                ends.extend(lines.iter().flatten().copied());
-                ends.extend(f.iter().copied());
-                let hit =
-                    snap::snap(&snap::Input::new(at, ppu, &ends, &lines, None)).filter(|_| !i.free);
+                let mut scene = level_scene(snapshot, &[*roof], &[]);
+                scene.ends.extend(f.iter().copied());
+                let hit = land(i, &scene, at, None, None, false);
                 let to = hit.as_ref().map_or(at, |h| h.point);
                 out.to = to;
-                out.snap = hit
-                    .as_ref()
-                    .and_then(|h| snap_kind(h.kind).map(|k| (k, h.point)));
+                out.snap = hit.as_ref().map(|h| (h.kind, h.point));
                 out.valid = f.get(*vertex).is_some_and(|p| dist2(*p, to) > 1.0e-9);
                 let mut moved = f.clone();
                 if let Some(p) = moved.get_mut(*vertex) {
@@ -1815,16 +1965,11 @@ impl Direct {
                 let Some(r) = ramp_of(snapshot, *ramp) else {
                     return;
                 };
-                let lines = baselines(snapshot, &[*ramp], &[]);
-                let mut ends = vec![[0.0, 0.0]];
-                ends.extend(lines.iter().flatten().copied());
-                let hit =
-                    snap::snap(&snap::Input::new(at, ppu, &ends, &lines, None)).filter(|_| !i.free);
+                let scene = level_scene(snapshot, &[*ramp], &[]);
+                let hit = land(i, &scene, at, None, None, false);
                 let to = hit.as_ref().map_or(at, |h| h.point);
                 out.to = to;
-                out.snap = hit
-                    .as_ref()
-                    .and_then(|h| snap_kind(h.kind).map(|k| (k, h.point)));
+                out.snap = hit.as_ref().map(|h| (h.kind, h.point));
                 let moved = r.with_end_moved(*end, to);
                 out.valid = moved.is_some();
                 if let Some(m) = &moved {
@@ -1866,16 +2011,11 @@ impl Direct {
                     .iter()
                     .map(|v| [v.point[0], v.point[1]])
                     .collect();
-                let lines = baselines(snapshot, &[*railing], &[]);
-                let mut ends = vec![[0.0, 0.0]];
-                ends.extend(lines.iter().flatten().copied());
-                let hit =
-                    snap::snap(&snap::Input::new(at, ppu, &ends, &lines, None)).filter(|_| !i.free);
+                let scene = level_scene(snapshot, &[*railing], &[]);
+                let hit = land(i, &scene, at, None, None, false);
                 let to = hit.as_ref().map_or(at, |h| h.point);
                 out.to = to;
-                out.snap = hit
-                    .as_ref()
-                    .and_then(|h| snap_kind(h.kind).map(|k| (k, h.point)));
+                out.snap = hit.as_ref().map(|h| (h.kind, h.point));
                 let n = path.len();
                 // A point on a neighbor would make an edge of no length.
                 out.valid = path.get(*vertex).is_some_and(|p| dist2(*p, to) > 1.0e-9)
@@ -2107,6 +2247,14 @@ impl Direct {
         })
     }
 
+    /// What the live drag snapped to: the grabbed part of a move, the kind and the place.
+    #[must_use]
+    pub fn snapped(&self) -> Option<(Option<Grab>, snap::Kind, Point3)> {
+        let d = self.drag.as_ref().filter(|d| d.live)?;
+        let (kind, at) = d.out.snap?;
+        Some((d.out.grab.map(|(g, _)| g), kind, p3(at, d.z)))
+    }
+
     /// The overlays: the preview of a drag, else the handles and the temporary dimensions of the
     /// selection.
     #[must_use]
@@ -2144,7 +2292,13 @@ impl Direct {
                     .colored(OverlayColor::Muted),
                 );
             }
-            if let Some((kind, at)) = d.out.snap {
+            // The snap's marker, else the grabbed part's.
+            let marker = d
+                .out
+                .snap
+                .and_then(|(kind, at)| Some((kind.marker()?, at)))
+                .or_else(|| d.out.grab.map(|(_, at)| (SnapKind::Node, at)));
+            if let Some((kind, at)) = marker {
                 out.push(ProductOverlay::Snap {
                     kind,
                     at: p3(at, d.z),
