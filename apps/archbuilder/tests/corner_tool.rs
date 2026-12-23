@@ -66,9 +66,8 @@ impl Rig {
     }
 }
 
-#[test]
-fn a22_the_tool_ghosts_each_arrangement_and_applies_the_one_in_turn_in_one_step() {
-    let rig = Rig::new();
+/// Three walls meeting at (0, 0), and their storey.
+fn node(rig: &Rig) -> ([ObjectId; 3], ObjectId) {
     let walls = [
         rig.wall([0.0, 0.0], [5.0, 0.0]),
         rig.wall([0.0, 0.0], [-3.0, 4.0]),
@@ -80,6 +79,14 @@ fn a22_the_tool_ghosts_each_arrangement_and_applies_the_one_in_turn_in_one_step(
         .header
         .owner
         .unwrap();
+    (walls, storey)
+}
+
+#[test]
+fn a22_the_tool_ghosts_the_present_arrangement_and_steps_round_the_list() {
+    let rig = Rig::new();
+    let (_, storey) = node(&rig);
+    let snapshot = rig.document.snapshot();
     let mut tool = CornerTool::new();
     // A click away from any corner picks nothing.
     assert!(!tool.pick(&snapshot, storey, [2.5, 1.0], 0.3));
@@ -110,36 +117,44 @@ fn a22_the_tool_ghosts_each_arrangement_and_applies_the_one_in_turn_in_one_step(
     // Applying the present arrangement changes nothing: no invocation, no undo step.
     assert!(tool.apply().is_none());
     assert!(!tool.running());
-    // The second arrangement, applied: the walls stand exactly as the ghost showed them.
+    // Cancelling a pick changes nothing either.
     assert!(tool.pick(&snapshot, storey, [0.0, 0.0], 0.3));
-    tool.next();
-    let ghost: Vec<[[f64; 2]; 4]> = tool.ghost().unwrap().1.iter().map(|f| f[0]).collect();
-    let far: Vec<Wall> = walls
-        .iter()
-        .map(|w| Wall::from_values(&spatial::get(&snapshot, *w).unwrap().values).unwrap())
-        .collect();
-    let invocation = tool.apply().unwrap();
-    assert_eq!(invocation.command, "archbuilder.wall.corner");
-    rig.run(invocation);
-    for (wall, shown) in walls.iter().zip(&ghost) {
-        assert_eq!(rig.footprint(*wall), *shown);
-    }
-    // Stored for this node only: the far ends keep their join style.
-    let after = rig.document.snapshot();
-    for (wall, before) in walls.iter().zip(&far) {
-        let now = Wall::from_values(&spatial::get(&after, *wall).unwrap().values).unwrap();
-        assert_eq!(now.end_join, before.end_join);
-        assert_eq!((now.start, now.end), (before.start, before.end));
-    }
-    // One undo step restores the corner; cancelling a pick changes nothing.
-    assert!(rig.document.undo().wait().unwrap().value);
-    assert_eq!(rig.footprint(walls[0]), {
-        let s = rig.document.snapshot();
-        archbuilder_model::join::footprint_of(&s, &spatial::get(&s, walls[0]).unwrap()).unwrap()
-    });
-    assert!(tool.pick(&rig.document.snapshot(), storey, [0.0, 0.0], 0.3));
-    assert!(tool.shown().unwrap().present);
     tool.next();
     tool.cancel();
     assert!(!tool.running() && tool.ghost().is_none());
+}
+
+#[test]
+fn a22_applying_leaves_the_walls_as_the_ghost_showed_them_for_this_node_only() {
+    let rig = Rig::new();
+    let (walls, storey) = node(&rig);
+    let snapshot = rig.document.snapshot();
+    let read = |snapshot: &Snapshot, id: ObjectId| {
+        Wall::from_values(&spatial::get(snapshot, id).unwrap().values).unwrap()
+    };
+    let before: Vec<[[f64; 2]; 4]> = walls.iter().map(|w| rig.footprint(*w)).collect();
+    let far: Vec<Wall> = walls.iter().map(|w| read(&snapshot, *w)).collect();
+    let mut tool = CornerTool::new();
+    assert!(tool.pick(&snapshot, storey, [0.0, 0.0], 0.3));
+    tool.next();
+    let ghost: Vec<[[f64; 2]; 4]> = tool.ghost().unwrap().1.iter().map(|f| f[0]).collect();
+    assert_ne!(ghost, before);
+    let invocation = tool.apply().unwrap();
+    assert_eq!(invocation.command, "archbuilder.wall.corner");
+    rig.run(invocation);
+    let now: Vec<[[f64; 2]; 4]> = walls.iter().map(|w| rig.footprint(*w)).collect();
+    assert_eq!(now, ghost);
+    // Stored for this node only: the far ends keep their place and their join style.
+    let after = rig.document.snapshot();
+    for (wall, was) in walls.iter().zip(&far) {
+        let wall = read(&after, *wall);
+        assert_eq!(wall.end_join, was.end_join);
+        assert_eq!((wall.start, wall.end), (was.start, was.end));
+    }
+    // One undo step restores the corner, and the tool shows it as the present one again.
+    assert!(rig.document.undo().wait().unwrap().value);
+    let restored: Vec<[[f64; 2]; 4]> = walls.iter().map(|w| rig.footprint(*w)).collect();
+    assert_eq!(restored, before);
+    assert!(tool.pick(&rig.document.snapshot(), storey, [0.0, 0.0], 0.3));
+    assert!(tool.shown().unwrap().present);
 }
