@@ -205,7 +205,7 @@ pub enum Impossible {
         wall: String,
         /// The refusal of the fit rule, which tells the range the opening must lie in; a command
         /// returns this one.
-        rule: Option<Error>,
+        rule: Option<Box<Error>>,
     },
     /// The angle of a curved wall would leave the range its end can be slid or typed to
     /// ([`archbuilder_model::wall::SWEEP_RANGE`]).
@@ -267,7 +267,7 @@ impl Impossible {
             Self::Cut {
                 name: arg("name"),
                 wall: arg("wall"),
-                rule: Some(error),
+                rule: Some(Box::new(error)),
             }
         } else {
             Self::Rule(error)
@@ -278,10 +278,10 @@ impl Impossible {
 impl From<Impossible> for Error {
     fn from(reason: Impossible) -> Self {
         match reason {
-            Impossible::Rule(error)
-            | Impossible::Cut {
+            Impossible::Rule(error) => error,
+            Impossible::Cut {
                 rule: Some(error), ..
-            } => error,
+            } => *error,
             other => other.error(),
         }
     }
