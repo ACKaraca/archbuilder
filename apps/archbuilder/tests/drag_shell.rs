@@ -722,3 +722,14 @@ fn edges_of_columns_and_floors_are_targets() {
     );
     assert_eq!(at([8.01, 0.81]), ([8.0, 0.8], Kind::Midpoint));
 }
+
+#[test]
+fn a_joined_wall_dragged_along_itself_is_not_a_step() {
+    let mut ui = Ui::new("along");
+    let walls = room(&mut ui);
+    plan(&mut ui);
+    ui.select(&walls[0..1]);
+    let before = ui.snapshot().revision();
+    drag(&mut ui, [3.0, 0.0, 0.0], [4.0, 0.0, 0.0]);
+    assert_eq!(ui.snapshot().revision(), before);
+}
