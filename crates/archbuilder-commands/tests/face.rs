@@ -660,7 +660,12 @@ fn a_region_that_is_none_is_left_out_of_a_paste_and_an_offset_copy_is_painted() 
     long["material"] = json!("x".repeat(300));
     let mut none = good.clone();
     none["outline"] = json!([[0.0, 0.0], [1.0, 1.0]]);
-    regions.extend([far, long, none]);
+    // An outline that cannot be read is no region, and above all not a whole face.
+    let mut text = good.clone();
+    text["outline"] = json!("everything");
+    let mut mixed = good.clone();
+    mixed["outline"] = json!([[0.0, 0.0], "x", [1.0, 1.0]]);
+    regions.extend([far, long, none, text, mixed]);
     let storey = common::walls(&env)[0].header.owner;
     run(
         &env,
