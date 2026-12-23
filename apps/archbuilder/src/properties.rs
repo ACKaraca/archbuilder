@@ -1245,6 +1245,24 @@ const LABELS: &[(&str, Message)] = &[
         },
     ),
     (
+        "arc_radius",
+        Message {
+            message_id: "ab-prop-wall-arc-radius",
+        },
+    ),
+    (
+        "arc_angle",
+        Message {
+            message_id: "ab-prop-wall-arc-angle",
+        },
+    ),
+    (
+        "arc_length",
+        Message {
+            message_id: "ab-prop-wall-arc-length",
+        },
+    ),
+    (
         "lean_exterior",
         Message {
             message_id: "ab-prop-wall-lean-exterior",
@@ -3501,6 +3519,27 @@ fn shown(
                 if let Some(decl) = decl.schema.fields.get(at) {
                     fields.push(decl.clone());
                     values.push(object.values.get(at).cloned().flatten());
+                }
+            }
+            // A curved wall also shows its circle; each of the three can be typed.
+            if let Some(arc) =
+                archbuilder_model::wall::Wall::from_values(&object.values).and_then(|w| w.arc())
+            {
+                for (name, dimension, value) in [
+                    ("arc_radius", Dimension::LENGTH, arc.radius),
+                    ("arc_angle", Dimension::ANGLE, arc.sweep.abs()),
+                    (
+                        "arc_length",
+                        Dimension::LENGTH,
+                        arc.sweep.abs() * arc.radius,
+                    ),
+                ] {
+                    fields.push(
+                        FieldDecl::new(name, ValueType::Quantity(dimension)).in_aspect("geometry"),
+                    );
+                    values.push(Some(Value::Quantity(arc_base::Quantity::new(
+                        value, dimension,
+                    ))));
                 }
             }
             if let Some(profile) = archbuilder_model::wall::Profile::of(&object.values) {
