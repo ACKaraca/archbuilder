@@ -120,6 +120,7 @@ pub mod schedule;
 pub mod section_datums;
 pub mod selection;
 pub mod separation;
+pub mod shape;
 pub mod sheet;
 pub mod sheet_layout;
 pub mod sizing;
