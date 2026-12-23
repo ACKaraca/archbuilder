@@ -565,6 +565,34 @@ fn movable(snapshot: &Snapshot, ids: &[ObjectId]) -> Vec<ObjectId> {
         .collect()
 }
 
+/// `objects` without the rooms whose walls stay: a room's point goes along with other elements
+/// only when the walls around it are held as well.
+fn with_rooms_held(snapshot: &Snapshot, objects: &[ObjectId]) -> Vec<ObjectId> {
+    let around = |id: ObjectId| {
+        let object = spatial::get(snapshot, id)?;
+        let room = archbuilder_model::room::Room::from_values(&object.values)?;
+        let all = archbuilder_model::floor::room_walls(snapshot, object.header.owner?);
+        let held: Vec<_> = all
+            .iter()
+            .copied()
+            .filter(|(wall, _)| objects.contains(wall))
+            .collect();
+        let area = |walls| {
+            archbuilder_model::room::footprints(walls, &[room.point])
+                .first()
+                .and_then(archbuilder_model::room::Footprint::gross_area)
+        };
+        Some((area(&held)? - area(&all)?).abs() < 1.0e-6)
+    };
+    objects
+        .iter()
+        .copied()
+        .filter(|id| {
+            kind_of(snapshot, *id).as_deref() != Some(ROOM) || around(*id).unwrap_or(false)
+        })
+        .collect()
+}
+
 /// Kinds that are picked after everything else: areas, and the datum lines over them.
 fn picked_last(snapshot: &Snapshot, id: ObjectId) -> bool {
     kind_of(snapshot, id)
@@ -961,9 +989,9 @@ fn insert_dims(snapshot: &Snapshot, id: ObjectId) -> Vec<Dim> {
     out
 }
 
-/// The elements under the pointer, topmost first. In the 3D view walls, doors and windows are
-/// met by the view ray; of the other kinds only the selected ones are looked for, since the
-/// viewport picks the rest itself.
+/// The elements under the pointer, topmost first. In the 3D view walls, doors, windows, columns
+/// and furniture are met by the view ray; of the other kinds only the selected ones are looked
+/// for, since the viewport picks the rest itself.
 fn under(i: &Input<'_>) -> Vec<ObjectId> {
     if let Some(candidates) = i.plan {
         return candidates
@@ -1003,18 +1031,32 @@ fn under(i: &Input<'_>) -> Vec<ObjectId> {
     }
     // shortcut: a selected element of another kind is met by the box around its outline; pick its
     // mesh when the viewport offers that to a product.
-    for id in i.selection.iter().take(MAX_WALLS) {
-        let other = kind_of(i.snapshot, *id)
-            .is_some_and(|k| types::is_element(&k) && k != WALL && k != ROOM);
-        if let Some((lo, hi)) = other.then(|| drawn_box(i.snapshot, *id)).flatten()
+    let selected = i.selection.iter().copied().filter(|id| {
+        kind_of(i.snapshot, *id).is_some_and(|k| types::is_element(&k) && k != WALL && k != ROOM)
+    });
+    // Compact kinds hide what is behind them whether selected or not.
+    let compact = [types::COLUMN, types::FAMILY_INSERT]
+        .into_iter()
+        .flat_map(|key| spatial::objects(i.snapshot, key))
+        .map(|object| object.id);
+    for id in selected.take(MAX_WALLS).chain(compact.take(MAX_WALLS)) {
+        if let Some((lo, hi)) = drawn_box(i.snapshot, id)
             && let Some(t) = insert::enters(o, d, lo.map(|v| v - a), hi.map(|v| v + a))
         {
-            hits.push((t, *id));
+            hits.push((t, id));
         }
     }
+    // An opening lies where its wall is met: just before it, behind what stands in front.
+    if let Some(id) = insert::pick(i.snapshot, ray) {
+        let host = spatial::get(i.snapshot, id).and_then(|o| o.header.owner);
+        let t = hits
+            .iter()
+            .find(|(_, hit)| Some(*hit) == host)
+            .map_or(0.0, |(t, _)| *t);
+        hits.push((t - 1.0e-9, id));
+    }
     hits.sort_by(|x, y| x.0.total_cmp(&y.0));
-    let mut found: Vec<ObjectId> = insert::pick(i.snapshot, ray).into_iter().collect();
-    found.extend(hits.into_iter().map(|(_, id)| id));
+    let mut found: Vec<ObjectId> = hits.into_iter().map(|(_, id)| id).collect();
     if let Some(at) = i.at {
         found.extend(
             archbuilder_model::pick::stack(i.snapshot, &[], at, aperture, Some(ray))
@@ -1032,13 +1074,14 @@ pub fn body_at(i: &Input<'_>) -> Option<ObjectId> {
 }
 
 /// The selected element a press-drag takes hold of: the topmost element when it is selected.
-/// Areas are picked last, so where only areas lie, any selected one counts. `None` leaves the
-/// press to the rubber band.
+/// In a drawing areas are picked last, so where only areas lie, any selected one counts; in the 3D
+/// view the nearest on the view ray is the topmost. `None` leaves the press to the rubber band.
 #[must_use]
 pub fn grabbed(i: &Input<'_>) -> Option<ObjectId> {
     let found = under(i);
     let selected = |id: &ObjectId| i.selection.contains(id);
-    match found.iter().find(|id| !picked_last(i.snapshot, **id)) {
+    let topmost = |id: &&ObjectId| i.plan.is_none() || !picked_last(i.snapshot, **id);
+    match found.iter().find(topmost) {
         Some(top) => selected(top).then_some(*top),
         None => found.into_iter().find(selected),
     }
@@ -1783,7 +1826,10 @@ impl Direct {
     }
 
     fn hit(&self, i: &Input<'_>) -> Option<Hit> {
-        let ray = i.ray?;
+        // A section or elevation gives no ray: there only the elements themselves are held.
+        let Some(ray) = i.ray else {
+            return grabbed(i).map(Hit::Body);
+        };
         for h in handles(i.snapshot, i.selection, &i.frame) {
             let [x, y] = i.frame.offset(&ray, h.at);
             if x.hypot(y) <= HIT_PIXELS {
@@ -1812,6 +1858,7 @@ impl Direct {
 
     /// A press of the primary button. Whether the engine claims it.
     pub fn press(&mut self, i: &Input<'_>) -> bool {
+        self.drag = None;
         self.edit = None;
         self.swallow = false;
         self.click = false;
@@ -1861,7 +1908,9 @@ impl Direct {
                 {
                     What::Label
                 } else {
-                    What::Move { objects }
+                    What::Move {
+                        objects: with_rooms_held(i.snapshot, &objects),
+                    }
                 }
             }
         };
@@ -2337,14 +2386,8 @@ impl Direct {
             }
             What::Move { objects } => {
                 let name = if out.copy { MODIFY_COPY } else { MODIFY_MOVE };
-                // A lone door or window slides; for the rest the command takes the selection and
-                // decides which kinds of it move.
-                let mut params = json!({"displacement": out.delta});
-                if objects.len() == 1
-                    && let Some(map) = params.as_object_mut()
-                {
-                    map.insert("objects".to_owned(), json!(ids_of(objects)));
-                }
+                // What was held, not what is selected by now.
+                let mut params = json!({"displacement": out.delta, "objects": ids_of(objects)});
                 if drag.toggled
                     && !out.copy
                     && let Some(map) = params.as_object_mut()

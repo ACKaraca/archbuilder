@@ -122,18 +122,9 @@ impl WallInteraction {
                     && self.habits.plan.is_none() =>
             {
                 let at = self.under(event)?;
-                let reach = super::PICK_PIXELS / self.ppu.max(1.0e-6);
-                let camera = cx.camera();
-                let off = (camera.right() + camera.up()) * reach;
-                let found = self.in_drawing(cx, view, [at - off, at + off], BandKind::Crossing)?;
+                let found = self.drawn_at(cx, view, at)?;
                 let mode = self.pick_mode(event);
-                // A door or window comes before the wall whose edge it shares.
-                let snapshot = cx.document().ok()?.snapshot();
-                let hosted = |id: &&ObjectId| {
-                    let kind = spatial::type_of(&snapshot, **id);
-                    matches!(kind.as_deref(), Some(types::DOOR | types::WINDOW))
-                };
-                let id = found.iter().find(hosted).or(found.first());
+                let id = found.first();
                 if secondary {
                     // The menu that opens is the menu of what is under the pointer.
                     if let Some(id) = id.filter(|id| !cx.selection().contains(id)) {
@@ -162,6 +153,26 @@ impl WallInteraction {
     /// tools never see because they place on levels.
     fn under(&self, event: &PointerEvent) -> Option<Point3> {
         event.model.or(self.side_point)
+    }
+
+    /// What the drawing of `view` has at `at`, a door or window before the wall whose edge it
+    /// shares.
+    pub(super) fn drawn_at(
+        &self,
+        cx: &InteractionContext<'_>,
+        view: ObjectId,
+        at: Point3,
+    ) -> Option<Vec<ObjectId>> {
+        let reach = super::PICK_PIXELS / self.ppu.max(1.0e-6);
+        let camera = cx.camera();
+        let off = (camera.right() + camera.up()) * reach;
+        let mut found = self.in_drawing(cx, view, [at - off, at + off], BandKind::Crossing)?;
+        let snapshot = cx.document().ok()?.snapshot();
+        found.sort_by_key(|id| {
+            let kind = spatial::type_of(&snapshot, *id);
+            !matches!(kind.as_deref(), Some(types::DOOR | types::WINDOW))
+        });
+        Some(found)
     }
 
     /// The objects between two corners, given in the world, of the drawing of `view`: elements,
