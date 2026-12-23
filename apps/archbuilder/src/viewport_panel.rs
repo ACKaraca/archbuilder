@@ -188,5 +188,8 @@ impl Panel for HeaderViewport {
             ui.input(|i| i.focused),
         );
         self.inner.show(ui, cx);
+        if let Some(after) = crate::interaction::repaint_after() {
+            ui.ctx().request_repaint_after(after);
+        }
     }
 }

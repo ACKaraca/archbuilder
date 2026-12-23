@@ -116,6 +116,10 @@ const MAX_WALLS: usize = 20_000;
 const REHOST_METERS: f64 = 0.30;
 const REHOST_PIXELS: f64 = 20.0;
 const MAX_GHOSTS: usize = 2000;
+/// The most elements a drag draws one by one.
+const MAX_DRAWN: usize = 300;
+/// The most held walls a preview plans while the pointer moves.
+pub(crate) const PLAN_WALLS: usize = 100;
 /// The travel up to which the viewport itself reports a click after a press.
 const VIEWPORT_CLICK_PIXELS: f64 = arc_ui::gesture::DRAG_THRESHOLD;
 
@@ -473,6 +477,8 @@ struct Drag {
     grab: Option<(Grab, V2)>,
     /// Whether Space switched the attachment of walls: the corner taken along, neighbors left.
     toggled: bool,
+    /// Whether the pointer rests: what is too slow for every frame is worked out then.
+    resting: bool,
     out: Out,
 }
 
@@ -1430,10 +1436,17 @@ fn ghost(
         )
     };
     let mut out = Vec::new();
-    for wall in planned.unwrap_or_default() {
+    for wall in planned.unwrap_or_default().iter().take(MAX_DRAWN) {
         out.push(closed(&wall.plain_outline()));
     }
-    for id in objects.iter().take(MAX_GHOSTS) {
+    // Dashes are costly to draw: past the cap, one box stands for the whole selection.
+    if objects.len() > MAX_DRAWN
+        && let Some((lo, hi)) = plan_box(snapshot, objects)
+    {
+        let corners = [lo, [hi[0], lo[1]], hi, [lo[0], hi[1]]].map(|p| xf.point(p));
+        out.push(closed(&corners));
+    }
+    for id in objects.iter().take(MAX_DRAWN) {
         let Some(object) = spatial::get(snapshot, *id) else {
             continue;
         };
@@ -1462,7 +1475,7 @@ fn hosted_railing(snapshot: &Snapshot, object: &arc_doc::Object) -> bool {
 /// The present outlines of `objects`, tinted.
 fn originals(snapshot: &Snapshot, objects: &[ObjectId], z: f64) -> Vec<ProductOverlay> {
     let mut out = Vec::new();
-    for id in objects.iter().take(MAX_GHOSTS) {
+    for id in objects.iter().take(MAX_DRAWN) {
         let wall = spatial::get(snapshot, *id).and_then(|o| Wall::from_values(&o.values));
         let rings: Vec<Vec<Point3>> = match wall {
             Some(w) => vec![w.plain_outline().iter().map(|p| p3(*p, z)).collect()],
@@ -1939,6 +1952,7 @@ impl Direct {
             lock: None,
             grab,
             toggled: false,
+            resting: false,
             out: Out::default(),
         });
         true
@@ -2045,7 +2059,10 @@ impl Direct {
                     }
                     out.delta = [to[0] - base[0], to[1] - base[1]];
                     out.valid = dist2(to, base) > 1.0e-9;
-                    let plan = (!i.ctrl).then(|| {
+                    // shortcut: a large selection gets plain outlines while it moves and its
+                    // plan when the pointer rests; lift this when a plan costs a few ms.
+                    let light = drag.resting || walls.len() <= PLAN_WALLS;
+                    let plan = (!i.ctrl && light).then(|| {
                         archbuilder_commands::meet::plan(
                             snapshot,
                             &Request {
@@ -2161,8 +2178,9 @@ impl Direct {
                     base: *center,
                     angle: out.angle,
                 };
-                let walls = archbuilder_commands::modify::preview(snapshot, objects, &xf);
-                out.ghost = ghost(snapshot, objects, &xf, drag.z, Some(&walls));
+                let walls = (objects.len() <= PLAN_WALLS)
+                    .then(|| archbuilder_commands::modify::preview(snapshot, objects, &xf));
+                out.ghost = ghost(snapshot, objects, &xf, drag.z, walls.as_deref());
                 out.ghost.push(ProductOverlay::Line {
                     from: p3(*center, drag.z),
                     to: p3(at, drag.z),
@@ -2360,6 +2378,13 @@ impl Direct {
             d.out.refused = None;
             Self::command_of(&d)
         })
+    }
+
+    /// Says whether the pointer rests; the next move then works out everything.
+    pub fn at_rest(&mut self, resting: bool) {
+        if let Some(drag) = self.drag.as_mut() {
+            drag.resting = resting;
+        }
     }
 
     /// Takes the verdict of a dry run of [`Self::command`]: the reason it is refused, if it is.

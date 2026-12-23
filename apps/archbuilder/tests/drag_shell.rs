@@ -331,3 +331,55 @@ fn in_plan_escape_during_a_box_ends_the_box_and_keeps_the_selection() {
     ui.key(egui::Key::Escape);
     assert!(ui.selection().is_empty());
 }
+
+#[test]
+fn a_drag_is_judged_when_the_pointer_rests() {
+    let mut ui = Ui::new("rest");
+    let walls = room(&mut ui);
+    ui.run(
+        "archbuilder.door.place",
+        json!({"wall": walls[0].to_string(), "distance": 4.5}),
+    );
+    plan(&mut ui);
+    ui.select(&walls[1..2]);
+    let (from, to) = (ui.screen([6.0, 2.0, 0.0]), ui.screen([3.0, 2.0, 0.0]));
+    ui.drag(from, to);
+    // The last move is taken on the frame after it.
+    ui.frame(Vec::new(), Vec::new());
+    assert_ne!(
+        ui.cursor,
+        egui::CursorIcon::NotAllowed,
+        "not asked while moving"
+    );
+    std::thread::sleep(std::time::Duration::from_millis(200));
+    ui.frame(Vec::new(), Vec::new());
+    assert_eq!(
+        ui.cursor,
+        egui::CursorIcon::NotAllowed,
+        "the door would be cut"
+    );
+}
+
+#[test]
+fn moves_of_one_frame_are_previewed_once_and_the_release_takes_the_last() {
+    let mut ui = Ui::new("coalesce");
+    let w = wall(&mut ui, [0.0, 0.0], [6.0, 0.0]);
+    plan(&mut ui);
+    ui.select(&[w]);
+    let before = middle(&ui, w);
+    let (from, to) = (ui.screen([3.0, 0.0, 0.0]), ui.screen([3.0, 1.0, 0.0]));
+    ui.point(from);
+    ui.button(from, PointerButton::Primary, true);
+    ui.point(from.lerp(to, 0.5));
+    let moves = [0.6, 0.8, 1.0].map(|t| egui::Event::PointerMoved(from.lerp(to, t)));
+    let mut events = moves.to_vec();
+    events.push(egui::Event::PointerButton {
+        pos: to,
+        button: PointerButton::Primary,
+        pressed: false,
+        modifiers: egui::Modifiers::NONE,
+    });
+    ui.frame(events, Vec::new());
+    ui.frame(Vec::new(), Vec::new());
+    assert!((middle(&ui, w)[1] - before[1] - 1.0).abs() < 0.05);
+}

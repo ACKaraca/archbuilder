@@ -26,6 +26,8 @@ pub struct Ui {
     shell: Shell,
     ctx: egui::Context,
     pub localizer: arc_app::locale::Localizer,
+    /// The pointer shape the last frame asked for.
+    pub cursor: egui::CursorIcon,
     /// Whether another window has the focus.
     pub unfocused: bool,
     /// The interface language the frames are drawn in.
@@ -90,6 +92,7 @@ impl Ui {
             ctx,
             localizer,
             unfocused: false,
+            cursor: egui::CursorIcon::Default,
             language: "en",
             requests: Vec::new(),
             _dir: TempDir(dir),
@@ -124,6 +127,7 @@ impl Ui {
         );
         out.full.textures_delta.clear();
         self.requests.append(&mut out.requests);
+        self.cursor = out.full.platform_output.cursor_icon;
         out.full
             .platform_output
             .accesskit_update

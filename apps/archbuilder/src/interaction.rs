@@ -904,6 +904,10 @@ pub struct WallInteraction {
     direct: crate::direct::Direct,
     /// The last pointer move of a drag, to update the preview when only a modifier changes.
     dragged: Option<PointerEvent>,
+    /// The latest move of a live drag, not yet previewed: one preview a frame.
+    pending: Option<PointerEvent>,
+    /// When the preview last changed, until the command was asked whether it would run.
+    unjudged: Option<std::time::Instant>,
     nudged: Option<Nudged>,
     /// A right click that cancelled a gesture opens no menu.
     no_menu: bool,
@@ -997,6 +1001,8 @@ impl WallInteraction {
             messages: None,
             direct: crate::direct::Direct::new(),
             dragged: None,
+            pending: None,
+            unjudged: None,
             nudged: None,
             no_menu: false,
             direct_overlays: Vec::new(),
@@ -1900,8 +1906,12 @@ impl WallInteraction {
 /// How near the edge of the view, in points, a drag pans it, and by how much each frame.
 const PAN_EDGE: f64 = 24.0;
 const PAN_STEP: f64 = 8.0;
+/// How long the pointer of a drag rests before the command is asked whether it would run.
+const JUDGE_REST: std::time::Duration = std::time::Duration::from_millis(150);
 
 thread_local! {
+    /// Whether a drag still waits to be judged.
+    static UNJUDGED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     /// What the window last said of the display: its scale, the modifier keys held, the size of
     /// the view in points and whether the window has the focus.
     static WINDOW: std::cell::Cell<(f64, arc_ui::egui::Modifiers, [f64; 2], bool)> =
@@ -1945,6 +1955,12 @@ thread_local! {
 /// Whether the arrow keys belong to the selection rather than to the view.
 pub(crate) fn nudgeable() -> bool {
     NUDGEABLE.get()
+}
+
+/// How soon the window should draw again for a drag that has not been judged, if at all: nothing
+/// else would draw once the pointer rests.
+pub(crate) fn repaint_after() -> Option<std::time::Duration> {
+    UNJUDGED.get().then_some(JUDGE_REST)
 }
 
 /// Notes the display scale, the modifier keys, the size of the view and the focus of the window's
@@ -2058,6 +2074,7 @@ impl Interaction for WallInteraction {
         self.say_stair_warnings(cx);
         self.refresh_highlight(cx);
         self.follow_drag(cx);
+        UNJUDGED.set(self.unjudged.is_some() && self.direct.dragging());
         // What the snap held and tracked ends with the tool or the drag it served.
         if !self.tool_running() && !self.direct.active() {
             self.held_snap = None;
@@ -2678,6 +2695,15 @@ impl WallInteraction {
             {
                 return taken;
             }
+            // A live drag keeps the latest position for the next frame; anything else first
+            // takes what is waiting.
+            if !self.tool.active() && event.kind == PointerKind::Move && self.direct.dragging() {
+                self.pending = Some(*event);
+                UNJUDGED.set(true);
+                self.pick_hover.clear();
+                return true;
+            }
+            self.flush_drag(cx);
             if !self.tool.active()
                 && let Some(taken) = self.direct_pointer(cx, event)
             {
@@ -2919,7 +2945,9 @@ impl WallInteraction {
             }
             return out;
         }
-        if !copying {
+        // The plan of a large selection stops short and is slow: its walls get plain outlines.
+        let plain = copying || objects.len() > crate::direct::PLAN_WALLS;
+        if !plain {
             for wall in archbuilder_commands::modify::preview(snapshot, objects, &xf) {
                 out.push(ProductOverlay::Path {
                     points: {
@@ -2939,7 +2967,7 @@ impl WallInteraction {
                 continue;
             };
             if let Some(wall) = archbuilder_model::wall::Wall::from_values(&object.values) {
-                if copying {
+                if plain {
                     out.push(path(&wall.plain_outline()));
                 }
             } else if let Some(boundary) =
@@ -3032,11 +3060,31 @@ impl WallInteraction {
         self.direct_icon = self.direct.icon(cx.selection());
     }
 
+    /// Previews the move of a live drag that waits for its frame.
+    fn flush_drag(&mut self, cx: &InteractionContext<'_>) {
+        if let Some(event) = self.pending.take().filter(|_| self.direct.dragging()) {
+            self.direct_pointer(cx, &event);
+        }
+    }
+
+    /// When the pointer rests: the whole preview, and the verdict of the command.
+    fn judge_at_rest(&mut self, cx: &InteractionContext<'_>) {
+        let Some(since) = self.unjudged.filter(|_| self.direct.dragging()) else {
+            return;
+        };
+        if since.elapsed() < JUDGE_REST {
+            return;
+        }
+        self.direct.at_rest(true);
+        self.redo_drag(cx);
+        self.direct.at_rest(false);
+        self.judge_drag(cx);
+        self.unjudged = None;
+    }
+
     /// Asks the command of the drag in progress whether it would run: what it refuses is drawn
-    /// as refused, with its reason.
+    /// as refused, with its reason. A dry run reads the whole document.
     fn judge_drag(&mut self, cx: &InteractionContext<'_>) {
-        // shortcut: one dry run per pointer move; keep the verdict per step if a large model
-        // makes the drag stutter.
         let Some(command) = self.direct.command() else {
             return;
         };
@@ -3099,6 +3147,7 @@ impl WallInteraction {
 
     /// Takes the last move of the live drag again, after its attachment changed.
     fn redo_drag(&mut self, cx: &InteractionContext<'_>) {
+        self.flush_drag(cx);
         if let Some(last) = self.dragged {
             self.direct_pointer(cx, &last);
         }
@@ -3241,6 +3290,7 @@ impl WallInteraction {
             self.band = None;
             self.refresh_direct(cx);
         }
+        self.flush_drag(cx);
         let Some(last) = self.dragged.filter(|_| self.direct.dragging()) else {
             return;
         };
@@ -3260,6 +3310,8 @@ impl WallInteraction {
         }
         if changed {
             self.direct_pointer(cx, &event);
+        } else {
+            self.judge_at_rest(cx);
         }
     }
 
@@ -3383,7 +3435,7 @@ impl WallInteraction {
                     let hit = self.direct.snapped();
                     self.remember_snap(hit.map(|(_, kind, at)| (kind, [at.x, at.y])));
                     self.dragged = Some(*event);
-                    self.judge_drag(cx);
+                    self.unjudged = Some(std::time::Instant::now());
                 }
                 if taken {
                     self.pick_hover.clear();
