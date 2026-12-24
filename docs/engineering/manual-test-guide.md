@@ -279,9 +279,9 @@ one Undo each. Repeat along a grid line with an **Offset**. A click with nothing
 second click at the same place puts no second wall, hidden elements are not picked, and against a
 face there is no location line or Flip.
 
-**T-5.5.4d Sketched shapes.** Start a ceiling, or a floor or roof in sketch mode (`sketch`), or a
-room separation line, and choose **Rectangle**, **Polygon** or **Circle** (circle: ceilings, shafts and openings)
-among the command's options; click the two points, or type the second as `@10,8`. **Expect:** a
+**T-5.5.4d Sketched shapes.** Start a floor, ceiling, roof or room separation line and choose
+**Rectangle**, **Polygon** or **Circle** (no circle for roofs and separation lines) in the options
+strip; the one in use is pressed, and **Line** goes back to point by point; click the two points, or type the second as `@10,8`. **Expect:** a
 dashed preview under the pointer and one element (four separation lines for a rectangle), one Undo;
 `Esc` drops the chosen shape before it ends the tool; the options read in both languages.
 

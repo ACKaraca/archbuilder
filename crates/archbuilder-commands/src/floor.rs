@@ -97,6 +97,10 @@ pub struct CreateFloor {
     /// Holes for a sketched floor: each a list of points.
     #[serde(default)]
     pub holes: Option<Vec<Vec<[f64; 2]>>>,
+    /// Arc edges of the boundary: pairs of the number of the vertex the edge starts at and its
+    /// bulge (the tangent of a quarter of the arc's angle, positive counterclockwise).
+    #[serde(default)]
+    pub arcs: Option<Vec<[f64; 2]>>,
     /// Walls of the storey in order around the area, each meeting the next.
     #[serde(default)]
     pub walls: Option<Vec<IdParam>>,
@@ -408,7 +412,10 @@ pub(crate) fn create_floor(ctx: &mut Context<'_>, p: CreateFloor) -> Result<Floo
     let edge_offset = meters(ctx, &p.edge_offset, 0.0)?;
     let face = p.face.map_or(Face::Interior, Into::into);
     let walls = picked_walls(ctx, storey, &p, false)?;
-    let vertices = boundary_vertices(&walls, &p, face, edge_offset)?;
+    let vertices = crate::opening::with_arcs(
+        boundary_vertices(&walls, &p, face, edge_offset)?,
+        p.arcs.as_deref(),
+    );
     let language = language(ctx);
     let name = match p.name.as_deref().map(str::trim).filter(|n| !n.is_empty()) {
         Some(name) => name.to_owned(),
@@ -427,6 +434,9 @@ pub(crate) fn create_floor(ctx: &mut Context<'_>, p: CreateFloor) -> Result<Floo
             None,
         ],
     )?;
+    if p.arcs.is_some() {
+        set_vertices(ctx, id, &vertices)?;
+    }
     crate::element_type::assign(ctx, id, TypeKind::Floor, floor_type)?;
     crate::datum::store_work_plane(ctx, id, p.work_plane)?;
     refuse_identical(ctx, id)?;
@@ -906,7 +916,7 @@ impl FloorPrompts {
                             .with_shortcut(shortcut(turkish, 'o', 'o')),
                     );
                 }
-                if scan.sketch && self.subject != Subject::Floor && count > 0 {
+                if scan.sketch && !self.hole && count > 0 {
                     options.push(
                         KeywordOption::new("arc", KEY_ARC.message_id)
                             .with_shortcut(shortcut(turkish, 'a', 'y')),
@@ -925,8 +935,8 @@ impl FloorPrompts {
                     }
                 }
                 if scan.sketch && count == 0 {
-                    // Only the elements whose edges may be arcs take a circle.
-                    options.extend(outline::keywords(turkish, self.subject != Subject::Floor));
+                    // A hole in a floor takes no arcs.
+                    options.extend(outline::keywords(turkish, !self.hole));
                 }
                 if scan.sketch {
                     options.push(

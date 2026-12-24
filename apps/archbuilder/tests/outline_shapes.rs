@@ -4,6 +4,7 @@
 
 mod common;
 
+use arc_ui::egui;
 use archbuilder_model::spatial;
 use archbuilder_model::types::{CEILING, FLOOR, ROOF, SEPARATION};
 use common::{Ui, click_at};
@@ -89,4 +90,71 @@ fn separation_lines_take_a_rectangle() {
     assert!(lines(&mut ui) > before);
     click_model(&mut ui, 0.0, 0.0);
     assert_eq!(count(&ui, SEPARATION), 4);
+}
+
+/// Clicks the button `name` of the options strip; true when it was pressed.
+fn press(ui: &mut Ui, name: &str) -> bool {
+    let node = button(ui, name).unwrap();
+    let pressed = node.toggled() == Some(egui::accesskit::Toggled::True);
+    let b = node.bounds().unwrap();
+    #[allow(clippy::cast_possible_truncation, reason = "screen points")]
+    let at = egui::pos2(
+        f64::midpoint(b.x0, b.x1) as f32,
+        f64::midpoint(b.y0, b.y1) as f32,
+    );
+    ui.frame(click_at(at), Vec::new());
+    ui.frame(Vec::new(), Vec::new());
+    pressed
+}
+
+fn button(ui: &mut Ui, name: &str) -> Option<egui::accesskit::Node> {
+    ui.frame(Vec::new(), Vec::new()).into_iter().find(|n| {
+        n.role() == egui::accesskit::Role::Button
+            && n.label()
+                .is_some_and(|l| l == name || l.starts_with(&format!("{name} (")))
+    })
+}
+
+#[test]
+fn the_strip_offers_the_shapes_and_shows_the_one_in_use() {
+    let mut ui = open("floor-buttons");
+    // The floor tool starts by picking walls: a shape button switches to the sketch.
+    ui.menu("archbuilder.floor.create");
+    assert!(!press(&mut ui, "Rectangle"));
+    click_model(&mut ui, -20.0, -10.0);
+    assert!(press(&mut ui, "Rectangle"), "the shape in use is pressed");
+    // Another shape drops the unfinished one.
+    press(&mut ui, "Circle");
+    click_model(&mut ui, 0.0, 0.0);
+    click_model(&mut ui, 5.0, 0.0);
+    assert_eq!(count(&ui, FLOOR), 1);
+    // The edges are arcs: the area is the circle's.
+    let snapshot = ui.snapshot();
+    let floor = &spatial::objects(&snapshot, FLOOR)[0];
+    let area = archbuilder_model::floor::Derived::of(&snapshot, floor)
+        .unwrap()
+        .area();
+    assert!((area - 25.0 * std::f64::consts::PI).abs() < 2.0, "{area}");
+    // Back to lines: three points and Enter.
+    press(&mut ui, "Line");
+    click_model(&mut ui, 20.0, 0.0);
+    click_model(&mut ui, 30.0, 0.0);
+    assert!(press(&mut ui, "Line"), "the lines in use are pressed");
+    click_model(&mut ui, 30.0, 10.0);
+    ui.line("");
+    assert_eq!(count(&ui, FLOOR), 2);
+    // A roof footprint and a separation line have no arcs.
+    ui.key(egui::Key::Escape);
+    ui.key(egui::Key::Escape);
+    ui.menu("archbuilder.roof.create");
+    assert!(button(&mut ui, "Polygon").is_some());
+    assert!(button(&mut ui, "Circle").is_none());
+    ui.key(egui::Key::Escape);
+    ui.key(egui::Key::Escape);
+    ui.menu("archbuilder.separation.create");
+    assert!(button(&mut ui, "Circle").is_none());
+    press(&mut ui, "Rectangle");
+    click_model(&mut ui, -20.0, 20.0);
+    click_model(&mut ui, -10.0, 30.0);
+    assert!(count(&ui, SEPARATION) > 0);
 }

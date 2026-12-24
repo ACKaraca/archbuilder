@@ -344,7 +344,8 @@ both). Rules, checked on every commit that touches the floor or a wall of its st
 simple (no crossing, touching or fold-back), no edge is shorter than 1 mm, the outer loop has an
 area of at least 1 cm², holes lie inside the outer loop and apart from each other.
 
-`archbuilder.floor.create` takes `points` (with optional `holes`), `walls` (a closed chain in order)
+`archbuilder.floor.create` takes `points` (with optional `holes` and `arcs`, pairs of the number of
+the vertex an edge starts at and its bulge), `walls` (a closed chain in order)
 or `picks` (points: each on a wall picks it; a single point inside a closed loop of joined walls,
 including walls that end on other walls, picks the smallest loop around it), with `face`,
 `type`, `thickness` (a thickness other than the type's gives the floor a one-layer type of that
@@ -357,9 +358,10 @@ on the exact arcs; the boundary is checked, drawn and written to IFC as chords w
 arcs.
 
 A sketch can start with a shape instead of its first corner: `rectangle` (two opposite corners),
-`polygon` (the number of sides, the center, a corner) and, for ceilings, shafts and vertical
-openings, whose edges may be arcs, `circle` (the center, a point). Floors and their holes, roof
-footprints and room separation lines take `rectangle` and `polygon`. The shape previews under the
+`polygon` (the number of sides, the center, a corner) and, for floors, ceilings, shafts and
+vertical openings, whose edges may be arcs, `circle` (the center, a point). Holes in floors, roof
+footprints and room separation lines take `rectangle` and `polygon`. The options strip has a button
+for each shape and for lines, the one in use pressed; another one drops what was begun. The shape previews under the
 pointer and makes the element at once; a side too short is refused (`ab.cmd.outline_shape`).
 
 **Cleanup with walls.** Where a floor and a wall *of its own storey* overlap in plan and in height,

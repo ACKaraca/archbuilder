@@ -21,6 +21,7 @@ use std::collections::BTreeMap;
 use arc_base::{Error, ObjectId, Result};
 use arc_command::prompt::{Accept, Point, PromptInput};
 use arc_command::{CommandLine, LineStep, Submitted, Target};
+use arc_ui::{OptionControl, PromptControls};
 use archbuilder_commands::ceiling::CEILING_CREATE;
 use archbuilder_commands::floor::{FLOOR_ADD_HOLE, FLOOR_CREATE};
 use archbuilder_commands::opening::{SHAFT_CREATE, VERTICAL_OPENING_CREATE};
@@ -539,6 +540,73 @@ impl FloorTool {
         self.state = None;
         self.band_off = false;
     }
+}
+
+/// A message of the catalog, named by identifier.
+struct Msg {
+    message_id: &'static str,
+}
+
+const fn msg(of: Msg) -> &'static str {
+    of.message_id
+}
+
+/// The shape buttons of the options strip for an outline: the word a click submits, the button's
+/// name and what it does, as in the wall tool.
+const SHAPES: [(&str, &str, &str); 4] = [
+    (
+        "line",
+        msg(Msg {
+            message_id: "ab-wall-shape-line",
+        }),
+        msg(Msg {
+            message_id: "ab-tip-outline-line",
+        }),
+    ),
+    (
+        "rectangle",
+        msg(Msg {
+            message_id: "ab-wall-shape-rectangle",
+        }),
+        msg(Msg {
+            message_id: "ab-tip-outline-rectangle",
+        }),
+    ),
+    (
+        "polygon",
+        msg(Msg {
+            message_id: "ab-wall-shape-polygon",
+        }),
+        msg(Msg {
+            message_id: "ab-tip-outline-polygon",
+        }),
+    ),
+    (
+        "circle",
+        msg(Msg {
+            message_id: "ab-wall-shape-circle",
+        }),
+        msg(Msg {
+            message_id: "ab-tip-outline-circle",
+        }),
+    ),
+];
+
+/// Puts the shape buttons first in the strip, the one in use pressed, in place of the shape
+/// keywords of the prompt. The circle is left out where the edges cannot be arcs.
+pub(crate) fn shape_buttons(controls: &mut PromptControls, chosen: Option<&str>, circle: bool) {
+    controls.options.retain(|o| !outline::is_shape(&o.id));
+    let buttons = SHAPES
+        .into_iter()
+        .filter(|(word, ..)| circle || *word != "circle")
+        .map(|(word, label, tip)| OptionControl {
+            id: word.to_owned(),
+            label: label.to_owned(),
+            shortcut: None,
+            tooltip: Some(tip.to_owned()),
+            selected: chosen == Some(word),
+        });
+    controls.options.splice(0..0, buttons.collect::<Vec<_>>());
 }
 
 /// Whether `text` names the floor command: its identifier or the word `floor` or `doseme`.

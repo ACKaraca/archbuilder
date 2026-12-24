@@ -816,6 +816,20 @@ fn is_erase_word(text: &str) -> bool {
         .any(|w| text.eq_ignore_ascii_case(w))
 }
 
+/// A tool drawing an outline, for the shape buttons.
+struct OutlineRun {
+    /// The shape in use; none while walls are picked.
+    chosen: Option<&'static str>,
+    /// Whether its edges may be arcs.
+    circle: bool,
+    /// Whether the prompt takes a shape now.
+    ready: bool,
+    /// Whether it picks walls and offers the sketch.
+    walls: bool,
+    /// The answers given so far.
+    answers: usize,
+}
+
 /// The controller of a tab.
 pub struct WallInteraction {
     tool: Tool,
@@ -2413,6 +2427,9 @@ impl Interaction for WallInteraction {
                 }
                 r
             }
+            LineAction::Submit(text) if self.outline_takes(text.trim()) => {
+                self.choose_outline(cx, text.trim())
+            }
             LineAction::Submit(text) if stairing => {
                 let text = self.typed(cx, &text);
                 let r = self.with_stairs(cx, |tool, env, run| tool.text(env, run, &text));
@@ -2577,6 +2594,9 @@ impl Interaction for WallInteraction {
                     parameters: Vec::new(),
                 });
         self.tool.controls(&mut options);
+        if let Some(run) = self.outline_run() {
+            crate::floor_tool::shape_buttons(&mut options, run.chosen, run.circle);
+        }
         // The selection is the tab's: the shell fills `has_selection` and the highlight from it.
         InteractionOutput {
             status: LineStatus {
@@ -4598,6 +4618,96 @@ impl WallInteraction {
             .collect();
         unseen.sort_unstable();
         unseen
+    }
+
+    /// The running tool, when what it draws is an outline that takes the shapes.
+    fn outline_run(&self) -> Option<OutlineRun> {
+        use archbuilder_commands::outline;
+        let (line, sketching, circle) = if self.stairs.running() {
+            if self.stairs.command() != archbuilder_commands::spaces::SEPARATION_CREATE {
+                return None;
+            }
+            (self.stairs.line(), true, false)
+        } else if self.floors.running() {
+            let state = self.floors.state()?;
+            let sketch_only = matches!(
+                state.command,
+                archbuilder_commands::opening::SHAFT_CREATE
+                    | archbuilder_commands::opening::VERTICAL_OPENING_CREATE
+            ) || state.hole_in.is_some();
+            let circle = !state.roof && state.hole_in.is_none();
+            let sketching = sketch_only || self.floors.progress().0;
+            (self.floors.line(), sketching, circle)
+        } else {
+            return None;
+        };
+        let session = line.active()?;
+        let given = outline::given(session.answers().iter().map(|a| &a.input));
+        let chosen = sketching.then(|| match given.map(|g| g.0) {
+            Some("rectangle") => "rectangle",
+            Some("polygon") => "polygon",
+            Some("circle") => "circle",
+            _ => "line",
+        });
+        let prompt = session.prompt();
+        let offers = |word: &str| prompt.is_some_and(|p| p.keyword_options().any(|o| o.id == word));
+        let points = session
+            .answers()
+            .iter()
+            .any(|a| matches!(a.input, arc_command::prompt::PromptInput::Point(_)));
+        Some(OutlineRun {
+            chosen,
+            circle,
+            ready: given.is_none() && !points && (offers("rectangle") || offers("sketch")),
+            walls: offers("sketch"),
+            answers: session.answers().len(),
+        })
+    }
+
+    fn outline_takes(&self, word: &str) -> bool {
+        self.outline_run().is_some_and(|run| {
+            matches!(word, "line" | "rectangle" | "polygon") || (word == "circle" && run.circle)
+        })
+    }
+
+    /// Changes the shape the running tool draws: what was begun and not placed is dropped, as in
+    /// the wall tool.
+    fn choose_outline(&mut self, cx: &InteractionContext<'_>, word: &str) -> Result<()> {
+        let stairs = self.stairs.running();
+        let mut left = self.outline_run().map_or(0, |run| run.answers);
+        while self
+            .outline_run()
+            .is_some_and(|run| run.chosen != Some(word) && !run.ready && left > 0)
+        {
+            left -= 1;
+            if stairs {
+                self.with_stairs(cx, |tool, env, run| tool.back(env, run))?;
+            } else {
+                self.with_floors(cx, |tool, env, run| tool.back(env, run))?;
+            }
+        }
+        let Some(run) = self.outline_run() else {
+            return Ok(());
+        };
+        if run.chosen == Some(word) {
+            return Ok(());
+        }
+        let walls = run.walls;
+        let mut words = Vec::new();
+        if walls {
+            words.push("sketch");
+        }
+        if word != "line" {
+            words.push(word);
+        }
+        for word in words {
+            if stairs {
+                self.with_stairs(cx, |tool, env, run| tool.text(env, run, word))?;
+            } else {
+                self.with_floors(cx, |tool, env, run| tool.text(env, run, word))?;
+            }
+        }
+        Ok(())
     }
 
     /// What a pick passes over, sorted: what the view does not show.
