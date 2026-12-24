@@ -50,6 +50,11 @@ impl PromptMachine for PointsPrompts {
             }
             Ok(Step::Done(params))
         };
+        let turkish = || {
+            state
+                .setting(LANGUAGE_SETTING)
+                .is_some_and(|v| v.as_str().is_some_and(|l| l.starts_with("tr")))
+        };
         let mut at = 0;
         while let Some(answer) = state.answers.get(at) {
             at += 1;
@@ -61,7 +66,7 @@ impl PromptMachine for PointsPrompts {
                 PromptInput::Keyword(k)
                     if self.shapes && points.is_empty() && outline::is_shape(k) =>
                 {
-                    match outline::walk(k, state, &mut at) {
+                    match outline::walk(k, state, &mut at, &[], turkish(), |_, _| Ok(())) {
                         Err(prompt) => return Ok(Step::Ask(*prompt)),
                         Ok(Some((corners, _))) => {
                             let corners = corners.iter().map(|p| Json::from(p.to_vec()));
@@ -85,10 +90,7 @@ impl PromptMachine for PointsPrompts {
         )
         .with_arg("count", count.to_string());
         if self.shapes && count == 0 {
-            let turkish = state
-                .setting(LANGUAGE_SETTING)
-                .is_some_and(|v| v.as_str().is_some_and(|l| l.starts_with("tr")));
-            prompt = prompt.or(Accept::keywords(outline::keywords(turkish, false)));
+            prompt = prompt.or(Accept::keywords(outline::keywords(turkish(), false)));
         }
         if count >= self.least {
             prompt = prompt

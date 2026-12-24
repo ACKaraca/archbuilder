@@ -489,7 +489,17 @@ pub fn rounded_corner(
     // The arc between the ends the two walls have now is one rounded before.
     let end = |w: &Wall, ends: bool| if ends { w.end } else { w.start };
     let (at_a, at_b) = (end(&wa, a_ends), add(end(&wb, b_ends), shift));
-    let old = arc_between(snapshot, storey, [a, b], [at_a, at_b]);
+    // Picked the other way round, the second wall's position line set the arc: the walls were
+    // shifted on the first one's side then.
+    let back = Wall {
+        location: wb.location,
+        ..wa
+    };
+    let back = scale(left(ua), middle(&wa) - turned * middle(&back));
+    let old = arc_between(snapshot, storey, [a, b], [at_a, at_b]).or_else(|| {
+        let ends = [add(end(&wa, a_ends), back), end(&wb, b_ends)];
+        arc_between(snapshot, storey, [a, b], ends)
+    });
     let cut = |w: Wall, ends: bool, at: P| {
         if ends {
             Wall { end: at, ..w }
@@ -507,7 +517,9 @@ pub fn rounded_corner(
     }
     if let Some((id, w)) = old {
         // It keeps its own direction, and with it the side its doors open to.
-        let turned = !wall_draw::near(w.start, if a_ends { at_a } else { at_b });
+        let (here, there) = if a_ends { (at_a, at_b) } else { (at_b, at_a) };
+        let from = |p: P| dot(sub(w.start, p), sub(w.start, p));
+        let turned = from(here) > from(there);
         let (start, end, bulge) = if turned {
             (arc.end, arc.start, -arc.bulge)
         } else {

@@ -30,7 +30,8 @@ use serde_json::{Map, Value};
 
 mod shapes;
 
-use shapes::{ShapeOptions, Typed};
+use shapes::ShapeOptions;
+pub(crate) use shapes::{Measure, Typed, ValueBox};
 pub use shapes::{VALUE_PROMPT, shape_word};
 
 /// What the tool reads from the outside: the commands, the document, the session (with the

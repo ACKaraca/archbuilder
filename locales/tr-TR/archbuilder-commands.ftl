@@ -1132,18 +1132,19 @@ ab-prompt-draw = { $storey } üzerinde duvarlar: { $step ->
 ab-keyword-outline-rectangle = Dikdörtgen
 ab-keyword-outline-polygon = Çokgen
 ab-keyword-outline-circle = Daire
+ab-keyword-outline-sides = Kenar sayısı
 ab-prompt-outline-sides = Çokgenin kenar sayısı
 ab-prompt-outline-point = { $shape ->
     [polygon] { $step ->
-        [0] Çokgen: merkezi belirtin
-       *[1] { $sides } kenarlı çokgen: bir köşeyi belirtin
+        [first] { $sides } kenarlı çokgen: merkezi belirtin
+       *[second] { $sides } kenarlı çokgen: bir köşeyi belirtin
     }
     [circle] { $step ->
-        [0] Daire: merkezi belirtin
-       *[1] Daire: üzerinde bir nokta belirtin
+        [first] Daire: merkezi belirtin
+       *[second] Daire: üzerinde bir nokta belirtin
     }
    *[rectangle] { $step ->
-        [0] Dikdörtgen: bir köşeyi belirtin
-       *[1] Dikdörtgen: karşı köşeyi belirtin
+        [first] Dikdörtgen: bir köşeyi belirtin
+       *[second] Dikdörtgen: karşı köşeyi belirtin
     }
 }

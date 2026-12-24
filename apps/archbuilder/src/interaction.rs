@@ -59,13 +59,13 @@ use archbuilder_model::spatial;
 use archbuilder_model::wall::LocationLine;
 use std::path::{Path, PathBuf};
 
-use crate::floor_tool::FloorTool;
+use crate::floor_tool::{FloorTool, OutlineBox};
 use crate::insert_tool::{Hover, InsertTool, command as insert_command, kind_named};
 use crate::modify_tool::{ModifyTool, command_named};
 use crate::picker::Picker;
 use crate::room_tool::RoomTool;
 use crate::stair_tool::StairTool;
-use crate::wall_tool::{Env, Tool, storey_for};
+use crate::wall_tool::{Env, Tool, ValueBox, storey_for};
 
 /// The seed of an invocation from the controller's counter `state`: the SplitMix64 output, not
 /// the counter. The command context mixes the snapshot revision in as a multiple of the same
@@ -846,8 +846,6 @@ struct OutlineRun {
     ready: bool,
     /// Whether it picks walls and offers the sketch.
     walls: bool,
-    /// The answers given so far.
-    answers: usize,
 }
 
 /// The controller of a tab.
@@ -857,6 +855,8 @@ pub struct WallInteraction {
     inserts: InsertTool,
     /// The floor tool: floors made from picked walls or a sketch, and their holes.
     floors: FloorTool,
+    /// The value box of an outline shape, for the floor and separation tools.
+    outline_box: OutlineBox,
     /// The boundary sketch of a floor while it is open.
     sketching: Option<crate::floor_sketch::FloorSketch>,
     /// Whether the sketch passes the checks of a floor, for its color.
@@ -1006,6 +1006,7 @@ impl WallInteraction {
             tool: Tool::new(),
             inserts: InsertTool::new(),
             floors: FloorTool::new(),
+            outline_box: OutlineBox::default(),
             sketching: None,
             sketch_valid: true,
             modify: ModifyTool::new(),
@@ -2082,6 +2083,7 @@ impl Interaction for WallInteraction {
             self.habits.pointer = Some(*event);
         }
         let handled = self.pointer_inner(cx, event);
+        self.follow_outline();
         self.report_chains(cx);
         self.note_last();
         if !self.modify.running() && !self.ghost.is_empty() {
@@ -2106,7 +2108,8 @@ impl Interaction for WallInteraction {
 
     fn key(&mut self, cx: &InteractionContext<'_>, input: &KeyInput) -> KeyReply {
         self.habits.swallow_enter = None;
-        if self.tool.type_value(input) {
+        self.follow_outline();
+        if self.tool.type_value(input) || self.outline_box.type_value(input) {
             return KeyReply::Consumed;
         }
         self.habit_key(cx, input)
@@ -2129,9 +2132,11 @@ impl Interaction for WallInteraction {
             let unit = archbuilder_model::spatial::unit_settings(&document.snapshot());
             self.label_units = (unit, cx.decimal_separator());
             self.tool.frame(unit, cx.decimal_separator());
+            self.outline_box.frame(unit, cx.decimal_separator());
         }
+        self.follow_outline();
         // The value box and the reason a shape is refused are written from the catalogs.
-        if self.tool.chain().is_some() {
+        if self.tool.chain().is_some() || self.floors.running() || self.stairs.running() {
             let _ = self.localizer(cx.language());
         }
         if self.wake > 0 {
@@ -2181,6 +2186,10 @@ impl Interaction for WallInteraction {
                 self.notice_error(cx, &error);
                 self.wake = WAKE_FRAMES;
             }
+        }
+        self.follow_outline();
+        if self.outline_box.value_event(event) {
+            self.place_outline(cx);
         }
         if let Some(done) = self.direct.edited(event) {
             self.run_direct(cx, done);
@@ -2329,6 +2338,12 @@ impl Interaction for WallInteraction {
             LineAction::Cancel if datuming => {
                 self.stop_all();
                 Ok(())
+            }
+            LineAction::Cancel
+                if stairing
+                    && self.stairs.command() == archbuilder_commands::spaces::SEPARATION_CREATE =>
+            {
+                self.with_stairs(cx, |tool, env, run| tool.escape(env, run))
             }
             LineAction::Cancel if rooming => {
                 self.stop_all();
@@ -2712,6 +2727,16 @@ impl Interaction for WallInteraction {
                     let mut fields = self.tool.value_box(self.cursor)?;
                     if let Some((_, localizer)) = &self.messages {
                         self.tool.explain(&mut fields, localizer);
+                    }
+                    Some(arc_app::shell::DynamicOutput {
+                        prompt: crate::wall_tool::VALUE_PROMPT.to_owned(),
+                        fields,
+                    })
+                })
+                .or_else(|| {
+                    let mut fields = self.outline_box.value_box(self.cursor)?;
+                    if let Some((_, localizer)) = &self.messages {
+                        self.outline_box.explain(&mut fields, localizer);
                     }
                     Some(arc_app::shell::DynamicOutput {
                         prompt: crate::wall_tool::VALUE_PROMPT.to_owned(),
@@ -4715,7 +4740,6 @@ impl WallInteraction {
             circle,
             ready: given.is_none() && !points && (offers("rectangle") || offers("sketch")),
             walls: offers("sketch"),
-            answers: session.answers().len(),
         })
     }
 
@@ -4729,16 +4753,14 @@ impl WallInteraction {
     /// the wall tool.
     fn choose_outline(&mut self, cx: &InteractionContext<'_>, word: &str) -> Result<()> {
         let stairs = self.stairs.running();
-        let mut left = self.outline_run().map_or(0, |run| run.answers);
-        while self
+        if self
             .outline_run()
-            .is_some_and(|run| run.chosen != Some(word) && !run.ready && left > 0)
+            .is_some_and(|run| run.chosen != Some(word) && !run.ready)
         {
-            left -= 1;
             if stairs {
-                self.with_stairs(cx, |tool, env, run| tool.back(env, run))?;
+                self.with_stairs(cx, |tool, env, run| tool.restart(env, run, false))?;
             } else {
-                self.with_floors(cx, |tool, env, run| tool.back(env, run))?;
+                self.with_floors(cx, |tool, env, run| tool.restart(env, run, false))?;
             }
         }
         let Some(run) = self.outline_run() else {
@@ -4763,6 +4785,81 @@ impl WallInteraction {
             }
         }
         Ok(())
+    }
+
+    /// The value box of outline shapes follows the tool that draws one.
+    fn follow_outline(&mut self) {
+        let line = if self.stairs.running() {
+            (self.stairs.command() == archbuilder_commands::spaces::SEPARATION_CREATE)
+                .then(|| self.stairs.line())
+        } else {
+            self.floors.running().then(|| self.floors.line())
+        };
+        self.outline_box.follow(line, self.cursor);
+    }
+
+    /// A typed size holds against the click, as the preview shows; true when it was taken so.
+    fn place_typed(&mut self, cx: &InteractionContext<'_>, at: [f64; 2]) -> bool {
+        self.cursor = Some(at);
+        self.follow_outline();
+        if self.outline_box.typed().is_none() {
+            return false;
+        }
+        self.place_outline(cx);
+        true
+    }
+
+    /// Places the shape with the typed sizes; the box stays open while they are refused.
+    fn place_outline(&mut self, cx: &InteractionContext<'_>) {
+        let at = match self.outline_box.typed_point() {
+            Ok(Some(at)) => at,
+            Ok(None) => return,
+            Err(error) => return self.notice_error(cx, &error),
+        };
+        let error = if self.stairs.running() {
+            self.with_stairs(cx, |tool, env, run| tool.click(env, run, at))
+                .err()
+                .or_else(|| self.stairs.take_error())
+        } else {
+            self.with_floors(cx, |tool, env, run| tool.click(env, run, at))
+                .err()
+                .or_else(|| self.floors.take_error())
+        };
+        if let Some(error) = error {
+            if let Some(typed) = self.outline_box.typed_mut() {
+                typed.refuse(&error);
+            }
+            self.notice_error(cx, &error);
+            self.wake = WAKE_FRAMES;
+        }
+        self.follow_outline();
+    }
+
+    /// The shape through `a` and the typed or pointed second point; in the warning color, with
+    /// the reason, where they give none.
+    fn shape_ghost(&self, word: &str, sides: u32, a: [f64; 2], z: f64) -> Vec<ProductOverlay> {
+        let typed = self.outline_box.typed_point().ok().flatten();
+        let Some(b) = typed.or(self.cursor) else {
+            return Vec::new();
+        };
+        if let Some((corners, arcs)) = outline::outline(word, a, b, sides) {
+            return vec![outline_path(&corners, &arcs, z)];
+        }
+        let at = |p: [f64; 2]| Point3::new(p[0], p[1], z);
+        let line = ProductOverlay::Path {
+            points: vec![at(a), at(b)],
+            dashed: true,
+        };
+        let mut out = vec![line.colored(arc_ui::OverlayColor::Warning)];
+        if let Some((_, localizer)) = &self.messages {
+            let reason = Error::new(archbuilder_commands::error::codes::OUTLINE_SHAPE);
+            let label = ProductOverlay::Label {
+                at: at(b),
+                text: localizer.format_error(&reason).text,
+            };
+            out.push(label.colored(arc_ui::OverlayColor::Warning));
+        }
+        out
     }
 
     /// What a pick passes over, sorted: what the view does not show.
@@ -5663,18 +5760,12 @@ impl WallInteraction {
                         })
                     })
                     .unwrap_or_default();
-                // A command that lists points, given a shape: room separation lines.
-                if let (Some(session), Some(at)) = (self.stairs.line().active(), at)
-                    && let Some((word, sides, Some(first))) =
-                        outline::given(session.answers().iter().map(|a| &a.input))
-                    && let Some((corners, arcs)) = outline::outline(word, first, at, sides)
-                {
-                    self.stair_ghost = vec![outline_path(&corners, &arcs, z)];
-                }
                 false
             }
             PointerKind::Click if event.button == Some(PointerButton::Primary) => {
-                if let Some(at) = at {
+                if let Some(at) = at
+                    && !self.place_typed(cx, at)
+                {
                     let ran = self.with_stairs(cx, |tool, env, run| tool.click(env, run, at));
                     if let Some(error) = ran.err().or_else(|| self.stairs.take_error()) {
                         self.notice_error(cx, &error);
@@ -5934,7 +6025,9 @@ impl WallInteraction {
                 false
             }
             PointerKind::Click if event.button == Some(PointerButton::Primary) => {
-                if let Some(at) = at {
+                if let Some(at) = at
+                    && !self.place_typed(cx, at)
+                {
                     let ran = self.with_floors(cx, |tool, env, run| tool.click(env, run, at));
                     if let Some(error) = ran.err().or_else(|| self.floors.take_error()) {
                         self.notice_error(cx, &error);
@@ -5991,16 +6084,24 @@ impl WallInteraction {
     /// The overlays of the floor tool: the outline of what a click would pick, and the sketch with
     /// its rubber band.
     fn floor_overlays(&self) -> Vec<ProductOverlay> {
+        // A command that lists points, given a shape: room separation lines.
+        if self.stairs.running()
+            && !self.stairs.band_off()
+            && let Some((_, z)) = self.stairs.storey()
+            && let Some(session) = self.stairs.line().active()
+            && let Some((word, sides, Some(a))) =
+                outline::given(session.answers().iter().map(|a| &a.input))
+        {
+            return self.shape_ghost(word, sides, a, z);
+        }
         let (Some(state), true) = (self.floors.state(), self.floors.running()) else {
             return Vec::new();
         };
         let (sketch, points) = self.floors.progress();
         let mut out = self.floor_hover.clone();
         if let Some((word, sides, first)) = self.floors.shape() {
-            if let (Some(a), Some(b)) = (first, self.cursor.filter(|_| !self.floors.band_off()))
-                && let Some((corners, arcs)) = outline::outline(word, a, b, sides)
-            {
-                out.push(outline_path(&corners, &arcs, state.elevation));
+            if let Some(a) = first.filter(|_| !self.floors.band_off()) {
+                out.extend(self.shape_ghost(word, sides, a, state.elevation));
             }
         } else if sketch && !points.is_empty() {
             let z = state.elevation;

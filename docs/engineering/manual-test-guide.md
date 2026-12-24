@@ -282,9 +282,13 @@ face there is no location line or Flip.
 
 **T-5.5.4d Sketched shapes.** Start a floor, ceiling, roof or room separation line and choose
 **Rectangle**, **Polygon** or **Circle** (no circle for roofs and separation lines) in the options
-strip; the one in use is pressed, and **Line** goes back to point by point; click the two points, or type the second as `@10,8`. **Expect:** a
-dashed preview under the pointer and one element (four separation lines for a rectangle), one Undo;
-`Esc` drops the chosen shape before it ends the tool; the options read in both languages.
+strip; the one in use is pressed, and **Line** goes back to point by point; click the two points, or type
+the second as `@10,8`. After the first point, type a size at the pointer: the radius, or the width, `Tab`
+and the depth. A polygon starts with six sides; **Sides** changes them. **Expect:** a dashed preview under
+the pointer, in the warning color with the reason where the points give no shape, and one element (four
+separation lines for a rectangle), one Undo; the next element keeps the shape, thickness, level offset and
+slope. `Enter` after one point keeps the shape. `Esc` with a point placed hides the shape, then drops the
+point; with none it ends the tool. The options read in both languages.
 
 **T-5.5.4c Rounded corner.** In the wall tool choose **Arc shapes** until **Rounded corner**, set
 **Corner radius** or type it into the box, click two walls of a corner on the parts to keep.

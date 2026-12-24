@@ -1391,6 +1391,9 @@ impl Mapper<'_> {
             Vector3::x(),
         );
         element.predefined_type = Some("FLOOR".to_owned());
+        if derived.boundary.has_arcs() {
+            self.lose(reasons::ARC_FACETED, "IFCSLAB", object);
+        }
         // The pitch is the angle of the top's steepest slope with the horizontal.
         let pitch = derived.plane.grad[0].hypot(derived.plane.grad[1]).atan();
         psets::attach(
