@@ -704,8 +704,10 @@ fn edges_of_columns_and_floors_are_targets() {
     );
     let snapshot = ui.snapshot();
     let storey = only(&ui, "archbuilder.storey");
-    let scene = archbuilder::snap::Scene::of_storey(&snapshot, storey, &[], [0.0; 2], Some(100.0));
     let at = |pointer: [f64; 2]| {
+        // As in the window, the scene is of the point that snaps.
+        let scene =
+            archbuilder::snap::Scene::of_storey(&snapshot, storey, &[], pointer, Some(100.0));
         let mut input = scene.input(pointer, Some(100.0), None);
         input.axis_end = false;
         let hit = archbuilder::snap::snap(&input).unwrap();

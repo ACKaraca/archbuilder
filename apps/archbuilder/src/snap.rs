@@ -41,6 +41,8 @@ const NEAR_PIXELS: f64 = 6.0;
 /// How much better another candidate must be to take over from the held one, and how far past
 /// its reach the held one stays.
 const HOLD_PIXELS: f64 = 3.0;
+/// No column section reaches farther than this from its place, in meters.
+const COLUMN_REACH: f64 = 6.0;
 /// How far from a 15 degree step the pointer direction snaps, in degrees.
 pub const ANGLE_WINDOW: f64 = 4.0;
 /// The most columns, floors or roofs that attract.
@@ -279,7 +281,8 @@ impl Scene {
 
     /// The scene of `storey` as it is drawn: walls, columns, floors and roofs. What `unseen`
     /// (sorted) names attracts nothing. The walls in reach of `pointer` have the faces their joins
-    /// leave; the others are too far for their faces to matter.
+    /// leave; the others are too far for their faces to matter, and so are the columns beyond
+    /// their reach.
     #[must_use]
     pub fn of_storey(
         snapshot: &Snapshot,
@@ -308,11 +311,18 @@ impl Scene {
                     .extend(closed.filter_map(|(a, b)| face_of(wall, [*a, *b])));
             }
         }
+        // A column attracts only near the pointer, so the others are not outlined.
+        let near = |values: &[Option<arc_doc::Value>]| {
+            archbuilder_model::structural::anchors(COLUMN, values)
+                .iter()
+                .any(|a| dist(*a, pointer) <= COLUMN_REACH + reach)
+        };
         // shortcut: outlined again on every pointer move; cache with the scene if it shows.
         for key in [COLUMN, FLOOR, ROOF] {
             for body in spatial::children(snapshot, key, storey)
                 .iter()
                 .filter(|o| unseen.binary_search(&o.id).is_err())
+                .filter(|o| key != COLUMN || near(&o.values))
                 .take(MAX_BODIES)
             {
                 scene.add_body(snapshot, key, body.id);
