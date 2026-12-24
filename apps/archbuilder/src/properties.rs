@@ -1239,12 +1239,6 @@ const LABELS: &[(&str, Message)] = &[
         },
     ),
     (
-        "bulge",
-        Message {
-            message_id: "ab-prop-wall-bulge",
-        },
-    ),
-    (
         "arc_radius",
         Message {
             message_id: "ab-prop-wall-arc-radius",
@@ -3509,13 +3503,10 @@ fn shown(
                 fields.push(field);
                 values.push(value);
             }
-            // The shape of the wall: the bulge of an arc and the lean of each face are edited
-            // here; the profile and the bands are edited by their commands and shown as a count.
-            for at in [
-                types::wall::BULGE,
-                types::wall::LEAN_EXTERIOR,
-                types::wall::LEAN_INTERIOR,
-            ] {
+            // The shape of the wall: the lean of each face is edited here; the profile and the
+            // bands are edited by their commands and shown as a count. The raw arc ratio is not
+            // shown.
+            for at in [types::wall::LEAN_EXTERIOR, types::wall::LEAN_INTERIOR] {
                 if let Some(decl) = decl.schema.fields.get(at) {
                     fields.push(decl.clone());
                     values.push(object.values.get(at).cloned().flatten());

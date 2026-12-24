@@ -252,7 +252,7 @@ are cleaned at the join by function. Set one end join to Butt, Square, Not joine
 corner changes. **Check:** moving an end by its handle keeps the join (T-5.15).
 
 **T-5.5.4 Curved wall.** Architecture > Build > **Curved wall**: start point, end point, a point on
-the arc (`Pick a point on the arc`). **Expect:** an arc wall; Properties show Bulge (arc). Also
+the arc (`Pick a point on the arc`). **Expect:** an arc wall; Properties show its radius, angle and arc length. Also
 set Exterior/Interior face lean, Profile and Bands on a straight wall (Properties) to see
 slanted, profiled and banded walls.
 

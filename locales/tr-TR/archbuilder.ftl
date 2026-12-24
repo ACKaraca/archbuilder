@@ -134,7 +134,6 @@ ab-tool-floor = Döşeme
 ab-tool-floor-hint = Seçili katta duvar seçerek ya da sınırını çizerek döşeme oluştur
 ab-kind-floor = Döşeme
 ab-prop-top-offset = Kot farkı
-ab-prop-wall-bulge = Bombe (yay)
 ab-prop-wall-arc-radius = Yarıçap
 ab-prop-wall-arc-angle = Yay açısı
 ab-prop-wall-arc-length = Yay uzunluğu
