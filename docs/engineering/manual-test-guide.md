@@ -297,7 +297,10 @@ restores the corner. Rounding the same corner again changes its arc. The next co
 radius. A radius too large says why before the second click, and the first click stays.
 
 **T-5.5.5 Split and merge.** Modify > Edit > **Split**: pick the point, or type a distance; type
-`G` or choose Gap for a gap. **Expect:** two walls. **Merge**: pick the wall that stays, then the
+`G` or choose Gap for a gap. **Expect:** before the click a mark across the wall with the two
+lengths, or in the warning color with the door's name where a door is in the way; after it, two
+walls, both selected. Their shared handle moves only the half it is dragged into; with Space the
+shared point slides. **Merge**: pick the wall that stays, then the
 one to merge. **Expect:** one wall again if they are collinear and touch. Do this on a curtain wall
 (T-5.5.6): grid edits and overrides go to the piece they belong to.
 
@@ -523,6 +526,9 @@ that side is marked before the click; then the height of the band is asked (Ente
 side) and the material. `archbuilder.face.takeoff host=<wall>` lists the painted area. Start it
 again, choose **Clear paint** in the options strip and click the painted side. **Expect:** the
 material made last on that side is gone, in one undo step.
+
+In a 3D view, with a second wall behind the first, start `paintface` and click the middle of the
+face you see. **Expect:** that face of the front wall is painted, not the wall behind it.
 
 ### 5.16 Element types and the type editor
 

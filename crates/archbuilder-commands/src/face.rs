@@ -226,7 +226,7 @@ fn paint(ctx: &mut Context<'_>, p: FaceParams) -> Result<Regions> {
     } else {
         let host = host_of(ctx.snapshot(), &p)?;
         let face = p.face.map_or(Face::Exterior, FaceParam::face);
-        make(ctx, host, face, &[], &material)?
+        make(ctx, host, face, &checked(p.outline.as_ref())?, &material)?
     };
     ensure_valid(ctx)?;
     Ok(Regions {

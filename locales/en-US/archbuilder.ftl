@@ -553,6 +553,7 @@ ab-notice-walls-detached = { $count ->
 ab-slope-rise-run = Rise : run
 ab-prompt-body-first = Pick the first body: a wall, column, beam, floor or roof
 ab-prompt-body-second = Pick the body that goes with "{ $name }"
+ab-prompt-body-other = Pick the second body
 ab-prompt-body-target = Pick the body to cut
 ab-prompt-body-cutter = Pick the body that cuts "{ $name }"
 ab-prompt-corner-pick = Corner: click where the walls meet

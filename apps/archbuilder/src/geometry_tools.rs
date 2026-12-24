@@ -33,7 +33,7 @@ use archbuilder_commands::bodies::{
     gives_way_in_join, refusal,
 };
 use archbuilder_commands::corner::WALL_CORNER;
-use archbuilder_commands::face::{FACE_CLEAR, FACE_PAINT, FACE_REGION_COMMAND};
+use archbuilder_commands::face::{FACE_CLEAR, FACE_PAINT};
 use archbuilder_model::corner::Kind;
 use archbuilder_model::types::{STOREY, WALL};
 use archbuilder_model::wall::Wall;
@@ -88,6 +88,9 @@ const PROMPT_BODY_CUTTER: Msg = Msg {
 };
 const PROMPT_BODY_FIRST: Msg = Msg {
     message_id: "ab-prompt-body-first",
+};
+const PROMPT_BODY_OTHER: Msg = Msg {
+    message_id: "ab-prompt-body-other",
 };
 const PROMPT_BODY_SECOND: Msg = Msg {
     message_id: "ab-prompt-body-second",
@@ -144,11 +147,11 @@ const MENU_CLOSED: std::time::Duration = std::time::Duration::from_millis(600);
 pub struct Scene<'a> {
     /// The open view, so that a change of view is noticed; `None` for the model view.
     pub view: Option<ObjectId>,
-    /// The storey of an open plan view: the corner tool works on it alone. `None` in a model
-    /// view, where the corners of every storey are seen.
+    /// The storey the corner tool works on alone: that of an open plan view, or of the element
+    /// the view ray meets. `None` where neither says one.
     pub storey: Option<ObjectId>,
-    /// In a plan view, the elements its drawing has under the pointer, in picking order.
-    /// `None` in a model view, where the model says what is under the point.
+    /// In a plan view, the elements its drawing has under the pointer, in picking order; in a
+    /// 3D view, the one the view ray meets. `None` where the model says what is under the point.
     pub under: Option<&'a [ObjectId]>,
     /// Whether the view shows the element: a hidden one is never taken.
     pub shown: &'a dyn Fn(ObjectId) -> bool,
@@ -327,10 +330,12 @@ fn side_at(snapshot: &Snapshot, at: [f64; 2], aperture: f64, scene: &Scene<'_>) 
     let (p, along, _) = data.nearest(at);
     let t = data.tangent_at(along);
     let across = t[0] * (at[1] - p[1]) - t[1] * (at[0] - p[0]);
-    // On the baseline of a wall by its center the exterior side is taken.
+    let (low, high) = data.extent();
     Some(Side {
         wall,
-        exterior: across >= 0.0,
+        // Told from the middle of the wall, as the location line may lie on a face; on the
+        // middle the exterior side is taken.
+        exterior: across >= f64::midpoint(low, high),
     })
 }
 
@@ -593,9 +598,12 @@ impl GeometryTools {
                 name,
             } => {
                 let cutting = matches!(*command, BODY_CUT_COMMAND | BODY_REMOVE_CUT);
+                // Separate and swap priority take no body along with the first one.
+                let apart = matches!(*command, BODY_SEPARATE | BODY_SWAP_PRIORITY);
                 match (first, cutting) {
                     (None, false) => pick(PROMPT_BODY_FIRST.message_id),
                     (None, true) => pick(PROMPT_BODY_TARGET.message_id),
+                    (Some(_), false) if apart => pick(PROMPT_BODY_OTHER.message_id),
                     (Some(_), false) => {
                         pick(PROMPT_BODY_SECOND.message_id).with_arg("name", name.clone())
                     }
@@ -903,7 +911,7 @@ impl GeometryTools {
                     map.insert("outline".into(), json!(band));
                 }
                 self.stop();
-                Reply::run(Invocation::new(FACE_REGION_COMMAND, params))
+                Reply::run(Invocation::new(FACE_PAINT, params))
             }
             _ => Reply::default(),
         }

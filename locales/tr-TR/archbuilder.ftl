@@ -525,6 +525,7 @@ ab-notice-walls-detached = Silinen öğeye bağlı { $count } duvar yeniden kend
 ab-slope-rise-run = Yükselti : yatay
 ab-prompt-body-first = İlk gövdeyi seçin: duvar, kolon, kiriş, döşeme ya da çatı
 ab-prompt-body-second = "{ $name }" ile birleşecek gövdeyi seçin
+ab-prompt-body-other = İkinci gövdeyi seçin
 ab-prompt-body-target = Kesilecek gövdeyi seçin
 ab-prompt-body-cutter = "{ $name }" gövdesini kesecek gövdeyi seçin
 ab-prompt-corner-pick = Köşe: duvarların buluştuğu yere tıklayın
