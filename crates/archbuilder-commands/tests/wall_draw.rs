@@ -354,3 +354,105 @@ fn a_fillet_cuts_two_walls_back_and_joins_them_with_an_arc_in_both_drawing_direc
         assert_eq!(env.walls().len(), 2);
     }
 }
+
+/// The arc walls of the lowest storey.
+fn arcs(env: &Env) -> Vec<Wall> {
+    let snapshot = env.document.snapshot();
+    let storey = spatial::lowest_storey(&snapshot).unwrap();
+    spatial::walls(&snapshot, storey.id)
+        .iter()
+        .filter_map(|w| Wall::from_values(&w.values))
+        .filter(Wall::is_arc)
+        .collect()
+}
+
+#[test]
+fn rounding_a_corner_again_replaces_its_arc() {
+    let env = Env::new();
+    env.draw(json!({"shape": "path", "points": [[5.0, 0.0], [0.0, 0.0], [0.0, 5.0]]}))
+        .unwrap();
+    let corner = |radius: f64| {
+        env.draw(json!({"shape": "fillet", "points": [[3.0, 0.0], [0.0, 3.0]], "radius": radius}))
+    };
+    let first = corner(1.0).unwrap().value;
+    for radius in [1.0, 2.0] {
+        let again = corner(radius).unwrap().value;
+        assert_eq!(again["walls"], first["walls"]);
+        assert_eq!(env.walls().len(), 3);
+        let arc = arcs(&env)[0].arc().unwrap();
+        assert!((arc.radius - radius).abs() < 1.0e-9, "{arc:?}");
+    }
+    assert_eq!(
+        corner(-1.0).unwrap_err().code(),
+        arc_command::error::codes::PARAMS_INVALID.code
+    );
+}
+
+#[test]
+fn walls_drawn_away_from_their_corner_stay_closed_around_the_arc() {
+    for line in ["exterior", "interior"] {
+        let env = Env::new();
+        for end in [[5.0, 0.0], [0.0, 5.0]] {
+            env.draw(json!({"shape": "path", "points": [[0.0, 0.0], end],
+                "thickness": 0.2, "location_line": line}))
+                .unwrap();
+        }
+        env.draw(json!({"shape": "fillet", "points": [[3.0, 0.0], [0.0, 3.0]], "radius": 2.0}))
+            .unwrap();
+        let arc = arcs(&env)[0];
+        let snapshot = env.document.snapshot();
+        let storey = spatial::lowest_storey(&snapshot).unwrap();
+        let ends: Vec<[f64; 2]> = spatial::walls(&snapshot, storey.id)
+            .iter()
+            .filter_map(|w| Wall::from_values(&w.values))
+            .filter(|w| !w.is_arc())
+            .flat_map(|w| w.plain_footprint())
+            .collect();
+        // Both faces of the arc meet a face of each wall at its two ends.
+        for corner in arc.plain_footprint() {
+            assert!(
+                ends.iter()
+                    .any(|p| (p[0] - corner[0]).hypot(p[1] - corner[1]) < 1.0e-9),
+                "{line}: {corner:?} of the arc, {ends:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn a_rounded_corner_copies_the_top_and_keeps_hidden_and_pinned_walls() {
+    let env = Env::new();
+    env.draw(json!({"shape": "path", "points": [[5.0, 0.0], [0.0, 0.0], [0.0, 5.0]]}))
+        .unwrap();
+    let snapshot = env.document.snapshot();
+    let storey = spatial::lowest_storey(&snapshot).unwrap();
+    let walls: Vec<String> = spatial::walls(&snapshot, storey.id)
+        .iter()
+        .map(|w| w.id.to_string())
+        .collect();
+    env.run(
+        "archbuilder.property.set",
+        json!({"objects": walls, "field": "top_offset", "value": "0.4 m"}),
+    )
+    .unwrap();
+    let fillet = json!({"shape": "fillet", "points": [[3.0, 0.0], [0.0, 3.0]]});
+    let mut hidden = fillet.clone();
+    hidden["except"] = json!(walls);
+    assert_eq!(
+        env.draw(hidden).unwrap_err().code(),
+        archbuilder_commands::error::codes::NO_WALL_AT.code
+    );
+    env.run("archbuilder.element.pin", json!({"objects": walls}))
+        .unwrap();
+    assert_eq!(
+        env.draw(fillet.clone()).unwrap_err().code(),
+        archbuilder_model::error::codes::PINNED.code
+    );
+    env.run("archbuilder.element.unpin", json!({"objects": walls}))
+        .unwrap();
+    let made = env.draw(fillet).unwrap().value;
+    let id = made["walls"][0].as_str().unwrap().parse().unwrap();
+    let snapshot = env.document.snapshot();
+    let arc = spatial::get(&snapshot, id).unwrap();
+    assert!((archbuilder_model::wall::top_offset(&arc.values) - 0.4).abs() < 1.0e-9);
+}

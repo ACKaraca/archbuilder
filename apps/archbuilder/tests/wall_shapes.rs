@@ -825,3 +825,56 @@ fn a_pick_passes_over_what_the_view_hides() {
     click_model(&mut ui, 0.0, -9.0);
     assert!(walls(&ui).is_empty());
 }
+
+/// The radii of the arc walls, smallest first.
+fn radii(ui: &Ui) -> Vec<f64> {
+    let mut radii: Vec<f64> = walls(ui)
+        .iter()
+        .filter_map(Wall::arc)
+        .map(|a| (a.radius * 1000.0).round() / 1000.0)
+        .collect();
+    radii.sort_by(f64::total_cmp);
+    radii
+}
+
+#[test]
+fn a_rounded_corner_in_a_plan_keeps_its_radius_and_after_a_refusal_its_first_click() {
+    let mut ui = wall_tool("fillet-plan");
+    ui.run(
+        "archbuilder.wall.draw",
+        json!({"shape": "path", "points": [[20.0, 0.0], [0.0, 0.0], [0.0, 20.0], [20.0, 20.0]]}),
+    );
+    // The drawing of the plan is never built here: the walls are picked all the same.
+    ui.invoke(
+        archbuilder::shortcuts::ui::OPEN_VIEW,
+        json!({"view": "plan"}),
+    );
+    // Center arc, arc by ends, tangent arc, rounded corner.
+    for _ in 0..4 {
+        press(&mut ui, "Arc shapes");
+    }
+    let prompt = ui.prompt();
+    assert!(
+        prompt.contains("corner radius") && !prompt.contains("thickness"),
+        "{prompt}"
+    );
+
+    // Too large for the walls: the reason is said before the second click, the first one stays.
+    point_at(&mut ui, 5.0, 5.0);
+    type_value(&mut ui, "50");
+    ui.key(egui::Key::Enter);
+    click_model(&mut ui, 10.0, 0.0);
+    click_model(&mut ui, 0.0, 10.0);
+    assert_eq!(walls(&ui).len(), 3);
+
+    // With a radius that fits, the second wall alone finishes the corner.
+    type_value(&mut ui, "2");
+    ui.key(egui::Key::Enter);
+    click_model(&mut ui, 0.0, 10.0);
+    assert_eq!(radii(&ui), [2.0]);
+    // The next corner takes the same radius.
+    click_model(&mut ui, 0.0, 10.0);
+    click_model(&mut ui, 10.0, 20.0);
+    assert_eq!(radii(&ui), [2.0, 2.0]);
+    assert_eq!(walls(&ui).len(), 5);
+}

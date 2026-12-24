@@ -191,15 +191,19 @@ on the storey: a grid line, reference plane, room separation line, wall center l
 or the face of a wall, column, floor or mass. The side of the point is the wall's interior side and
 the side an offset moves toward. A picked line takes the chosen position line; against a face the
 exterior face is the position line, and it is not flipped. The optional `except` lists objects the
-pick passes over; the wall tool passes what its view does not show. Nothing within 0.3 m is refused
+pick passes over; the wall tool passes what its view does not show (a grid or reference line only
+where it is hidden temporarily, by element or kind). Nothing within 0.3 m is refused
 (`ab.cmd.nothing_to_pick`), as is a wall on the center line of an existing one
 (`ab.cmd.wall_there`); the wall tool picks within its pointer aperture and also refuses the same
 click again while the wall it gave is there.
 
 The shape `fillet` takes a point on each of two straight walls, on the part that stays. Both walls
 are cut back and an arc wall with the type, height and position line of the first joins them; the
-radius is that of its baseline, 1 m when none is set. Parallel walls and walls too short for the
-radius are refused.
+radius is that of its baseline, 1 m when none is set. The arc also takes the first wall's top offset
+and attachment, and meets the second wall on the line of it that continues the first's, whichever way
+the walls were drawn. An arc that already joins the two is reshaped instead of adding another.
+Parallel walls, walls too short for the radius, a negative radius, a pinned wall and a door or
+window in a part cut off are refused; `except` lists walls that are passed over.
 
 - **Arc walls.** A wall on an arc is derived as straight facets on the chords of its baseline, flat
   within 2 mm, which join each other by miters and join other walls like straight walls: layers,

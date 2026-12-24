@@ -4581,6 +4581,17 @@ impl WallInteraction {
                 && match &drawn {
                     Some(drawn) => drawn.contains(&id),
                     None if drawing => !optional.contains(&id),
+                    // A plan whose drawing is not there yet: its lists name only the view.
+                    None if self.habits.plan.is_some() => {
+                        !optional.contains(&id)
+                            && !self.habits.temporary.hidden.contains(&id)
+                            && self
+                                .habits
+                                .temporary
+                                .isolated
+                                .as_ref()
+                                .is_none_or(|l| l.contains(&id))
+                    }
                     None => {
                         !lists.hidden.contains(&id)
                             && lists.isolated.as_ref().is_none_or(|l| l.contains(&id))
