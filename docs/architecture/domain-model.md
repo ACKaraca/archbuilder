@@ -353,6 +353,12 @@ times thickness) and the solid, a prism of the boundary from the top down by the
 on the exact arcs; the boundary is checked, drawn and written to IFC as chords within 2 mm of the
 arcs.
 
+A sketch can start with a shape instead of its first corner: `rectangle` (two opposite corners),
+`polygon` (the number of sides, the center, a corner) and, for ceilings, shafts and vertical
+openings, whose edges may be arcs, `circle` (the center, a point). Floors and their holes, roof
+footprints and room separation lines take `rectangle` and `polygon`. The shape previews under the
+pointer and makes the element at once; a side too short is refused (`ab.cmd.outline_shape`).
+
 **Cleanup with walls.** Where a floor and a wall *of its own storey* overlap in plan and in height,
 the wall's core runs through: the solid of the floor loses the footprint of the core and, when the floor lies on one
 side only, of the wall's layers on the other side, so a floor whose edge is on the exterior face is

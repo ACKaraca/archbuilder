@@ -40,6 +40,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value as Json};
 
 use crate::error::codes;
+use crate::outline;
 use crate::structure::{
     LANGUAGE_SETTING, create, ensure_valid, expect, language, named, refuse_identical,
 };
@@ -923,6 +924,10 @@ impl FloorPrompts {
                         );
                     }
                 }
+                if scan.sketch && count == 0 {
+                    // Only the elements whose edges may be arcs take a circle.
+                    options.extend(outline::keywords(turkish, self.subject != Subject::Floor));
+                }
                 if scan.sketch {
                     options.push(
                         KeywordOption::new("close", KEY_CLOSE.message_id)
@@ -1001,6 +1006,18 @@ impl FloorPrompts {
                             scan.arcs.retain(|a| a[0] < n - 1.0);
                         } else {
                             scan.picks.pop();
+                        }
+                    }
+                    word if scan.sketch && scan.points.is_empty() && outline::is_shape(word) => {
+                        match outline::walk(word, state, &mut at) {
+                            Err(prompt) => return (scan, Step::Ask(*prompt)),
+                            Ok(Some((points, arcs))) => {
+                                scan.points = points;
+                                scan.arcs = arcs;
+                                break;
+                            }
+                            // Refused by the check before it got here.
+                            Ok(None) => {}
                         }
                     }
                     "close" if scan.points.len() >= 3 => break,
@@ -1154,7 +1171,8 @@ impl PromptMachine for FloorPrompts {
         Ok(self.scan(state).1)
     }
 
-    fn check(&self, state: &PromptState<'_>, _: &Prompt, input: &PromptInput) -> Result<()> {
+    fn check(&self, state: &PromptState<'_>, prompt: &Prompt, input: &PromptInput) -> Result<()> {
+        outline::check(state, prompt, input)?;
         // A point that repeats the last one of a sketch makes an edge of no length.
         if let (PromptInput::Point(Point { x, y, .. }), (scan, _)) = (input, self.scan(state))
             && scan.sketch

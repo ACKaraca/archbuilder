@@ -68,6 +68,7 @@ pub mod model_view;
 pub mod modify;
 pub mod opening;
 pub mod options;
+pub mod outline;
 pub mod parameter;
 pub mod phase;
 pub mod points;

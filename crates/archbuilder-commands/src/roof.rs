@@ -35,6 +35,7 @@ use serde_json::{Map, Value as Json};
 
 use crate::error::codes;
 use crate::floor::FaceParam;
+use crate::outline;
 use crate::structure::{LANGUAGE_SETTING, create, ensure_valid, expect, language, named};
 
 /// The identifier of the create-roof command.
@@ -1098,6 +1099,10 @@ impl RoofPrompts {
                     KeywordOption::new("base", M_AB_KEYWORD_ROOF_BASE.message_id)
                         .with_shortcut(key(turkish, 'b', 'k')),
                 ];
+                if scan.sketch && count == 0 {
+                    // A footprint has no arcs.
+                    options.extend(outline::keywords(turkish, false));
+                }
                 if scan.sketch {
                     options.push(
                         KeywordOption::new("close", M_AB_KEYWORD_FLOOR_CLOSE.message_id)
@@ -1159,6 +1164,16 @@ impl RoofPrompts {
                     }
                     "undo" => {
                         scan.points.pop();
+                    }
+                    word @ ("rectangle" | "polygon") if scan.sketch && scan.points.is_empty() => {
+                        match outline::walk(word, state, &mut at) {
+                            Err(prompt) => return (scan, Step::Ask(*prompt)),
+                            Ok(Some((points, _))) => {
+                                scan.points = points;
+                                break;
+                            }
+                            Ok(None) => {}
+                        }
                     }
                     "close" if scan.sketch && scan.points.len() >= 3 => break,
                     "done" if !scan.sketch && !scan.points.is_empty() => break,
@@ -1237,7 +1252,7 @@ impl PromptMachine for RoofPrompts {
         {
             parse_slope(state.snapshot, t)?;
         }
-        Ok(())
+        outline::check(state, prompt, input)
     }
 }
 

@@ -44,6 +44,7 @@ use arc_ui::{
 use archbuilder_commands::floor::{FLOOR_ADD_HOLE, FLOOR_CREATE};
 use archbuilder_commands::floor_slope::FLOOR_SET_SLOPE;
 use archbuilder_commands::modify::MODIFY_MOVE;
+use archbuilder_commands::outline;
 use archbuilder_commands::roof::ROOF_CREATE;
 use archbuilder_commands::roof_extrusion::ROOF_EXTRUSION_CREATE;
 use archbuilder_commands::room::ROOM_PLACE;
@@ -53,6 +54,7 @@ use archbuilder_commands::stats::STATISTICS;
 use archbuilder_commands::structure::LANGUAGE_SETTING;
 use archbuilder_commands::wall::{OBJECT_DELETE, WALL_CREATE, WALL_DELETE};
 use archbuilder_io::command::EXPORT_IFC;
+use archbuilder_model::floor::flatten_edge;
 use archbuilder_model::spatial;
 use archbuilder_model::wall::LocationLine;
 use std::path::{Path, PathBuf};
@@ -5469,6 +5471,14 @@ impl WallInteraction {
                         })
                     })
                     .unwrap_or_default();
+                // A command that lists points, given a shape: room separation lines.
+                if let (Some(session), Some(at)) = (self.stairs.line().active(), at)
+                    && let Some((word, sides, Some(first))) =
+                        outline::given(session.answers().iter().map(|a| &a.input))
+                    && let Some((corners, arcs)) = outline::outline(word, first, at, sides)
+                {
+                    self.stair_ghost = vec![outline_path(&corners, &arcs, z)];
+                }
                 false
             }
             PointerKind::Click if event.button == Some(PointerButton::Primary) => {
@@ -5794,7 +5804,13 @@ impl WallInteraction {
         };
         let (sketch, points) = self.floors.progress();
         let mut out = self.floor_hover.clone();
-        if sketch && !points.is_empty() {
+        if let Some((word, sides, first)) = self.floors.shape() {
+            if let (Some(a), Some(b)) = (first, self.cursor.filter(|_| !self.floors.band_off()))
+                && let Some((corners, arcs)) = outline::outline(word, a, b, sides)
+            {
+                out.push(outline_path(&corners, &arcs, state.elevation));
+            }
+        } else if sketch && !points.is_empty() {
             let z = state.elevation;
             let mut line: Vec<Point3> = points.iter().map(|p| Point3::new(p[0], p[1], z)).collect();
             if let Some(c) = self.cursor.filter(|_| !self.floors.band_off()) {
@@ -5809,6 +5825,29 @@ impl WallInteraction {
             });
         }
         out
+    }
+}
+
+/// The dashed loop of a sketched shape at the elevation `z`, its arc edges as arcs.
+fn outline_path(corners: &[[f64; 2]], arcs: &[[f64; 2]], z: f64) -> ProductOverlay {
+    let at = |p: [f64; 2]| Point3::new(p[0], p[1], z);
+    let mut points = Vec::new();
+    for (k, (from, to)) in corners
+        .iter()
+        .zip(corners.iter().cycle().skip(1))
+        .enumerate()
+    {
+        let bulge = arcs
+            .iter()
+            .find(|a| a[0].to_bits() == f64::from(u32::try_from(k).unwrap_or(u32::MAX)).to_bits())
+            .map_or(0.0, |a| a[1]);
+        let edge = flatten_edge(*from, *to, bulge, 0.02);
+        points.extend(edge.into_iter().map(at));
+    }
+    points.extend(corners.first().copied().map(at));
+    ProductOverlay::Path {
+        points,
+        dashed: true,
     }
 }
 

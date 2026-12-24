@@ -231,6 +231,7 @@ pub fn register(registry: &mut Registry) -> Result<()> {
             .message_id,
             least: 3,
             keep: &["storey", "height"],
+            shapes: false,
         })),
     )?;
     registry.register(CommandSpec::new(

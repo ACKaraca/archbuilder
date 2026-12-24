@@ -1063,6 +1063,7 @@ ab-prompt-annotation-replace-with = Yeni metni girin
 ab-cmd-view-color-rooms-label = Odaları renklendir
 ab-cmd-view-color-rooms-description = Bir plan görünümündeki odaları ada veya bölüme göre renklendirir, lejantıyla birlikte.
 ab-cmd-wall-shape = Bu noktalar ve değerlerden duvar çıkmıyor: bir kenar duvardan kısa kalırdı.
+ab-cmd-outline-shape = Bu değerler bir şekil vermiyor: bir kenar çok kısa kalır ya da çokgen 3 ile 64 arasında kenar alır.
 ab-cmd-wall-tight = Yay bu duvar için çok dar: yay duvarın iç yüzünde yarıçap en az 5 cm olmalı. Daha büyük bir yarıçap ya da daha ince bir duvar kullanın.
 ab-cmd-wall-draw-label = Duvar Şekli
 ab-cmd-wall-draw-description = Öteleme, köşe yarıçapı ve duvar değerleriyle bir şekil biçiminde (dikdörtgen, çokgen, daire veya merkezli yay) duvarları tek adımda yerleştirir.
@@ -1116,3 +1117,21 @@ ab-prompt-draw = { $storey } üzerinde duvarlar: { $step ->
         [true] , çevrilmiş
        *[other] { "" }
     })
+ab-keyword-outline-rectangle = Dikdörtgen
+ab-keyword-outline-polygon = Çokgen
+ab-keyword-outline-circle = Daire
+ab-prompt-outline-sides = Çokgenin kenar sayısı
+ab-prompt-outline-point = { $shape ->
+    [polygon] { $step ->
+        [0] Çokgen: merkezi belirtin
+       *[1] { $sides } kenarlı çokgen: bir köşeyi belirtin
+    }
+    [circle] { $step ->
+        [0] Daire: merkezi belirtin
+       *[1] Daire: üzerinde bir nokta belirtin
+    }
+   *[rectangle] { $step ->
+        [0] Dikdörtgen: bir köşeyi belirtin
+       *[1] Dikdörtgen: karşı köşeyi belirtin
+    }
+}

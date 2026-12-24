@@ -24,6 +24,7 @@ use arc_command::{CommandLine, LineStep, Submitted, Target};
 use archbuilder_commands::ceiling::CEILING_CREATE;
 use archbuilder_commands::floor::{FLOOR_ADD_HOLE, FLOOR_CREATE};
 use archbuilder_commands::opening::{SHAFT_CREATE, VERTICAL_OPENING_CREATE};
+use archbuilder_commands::outline;
 use archbuilder_commands::roof::ROOF_CREATE;
 use archbuilder_model::floor;
 use serde_json::{Map, Value};
@@ -77,6 +78,12 @@ impl FloorTool {
     #[must_use]
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// The sketched shape being given: its keyword, the sides of a polygon and its first point.
+    #[must_use]
+    pub fn shape(&self) -> Option<(&str, u32, Option<[f64; 2]>)> {
+        outline::given(self.line.active()?.answers().iter().map(|a| &a.input))
     }
 
     /// The command line, for the prompt and the options it shows.
@@ -511,7 +518,8 @@ impl FloorTool {
     /// # Errors
     /// The errors of the command line.
     pub fn escape(&mut self, env: &Env<'_>, run: Runner<'_>) -> Result<()> {
-        if self.progress().1.is_empty() {
+        // A chosen shape is dropped before the tool ends.
+        if self.progress().1.is_empty() && self.shape().is_none() {
             self.stop();
             return Ok(());
         }

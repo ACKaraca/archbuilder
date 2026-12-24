@@ -7,6 +7,9 @@ use arc_command::prompt::{
 };
 use serde_json::{Map, Value as Json};
 
+use crate::outline;
+use crate::structure::LANGUAGE_SETTING;
+
 /// A message of the catalog, named by identifier.
 struct Msg {
     message_id: &'static str,
@@ -27,23 +30,46 @@ pub struct PointsPrompts {
     pub least: usize,
     /// The preset parameters passed on.
     pub keep: &'static [&'static str],
+    /// Whether a rectangle or a polygon can be given instead, sent as closed points.
+    pub shapes: bool,
 }
 
 impl PromptMachine for PointsPrompts {
     fn next(&self, state: &PromptState<'_>) -> Result<Step> {
         let mut points: Vec<Json> = Vec::new();
-        for answer in state.answers {
+        let done = |points: Vec<Json>, closed: bool| {
+            let mut params = Map::new();
+            params.insert("points".into(), Json::Array(points));
+            if closed {
+                params.insert("closed".into(), Json::from(true));
+            }
+            for key in self.keep {
+                if let Some(v) = state.preset.get(*key) {
+                    params.insert((*key).into(), v.clone());
+                }
+            }
+            Ok(Step::Done(params))
+        };
+        let mut at = 0;
+        while let Some(answer) = state.answers.get(at) {
+            at += 1;
             match &answer.input {
                 PromptInput::Point(p) => points.push(Json::from(vec![p.x, p.y])),
                 PromptInput::Keyword(k) if k == "done" && points.len() >= self.least => {
-                    let mut params = Map::new();
-                    params.insert("points".into(), Json::Array(points));
-                    for key in self.keep {
-                        if let Some(v) = state.preset.get(*key) {
-                            params.insert((*key).into(), v.clone());
+                    return done(points, false);
+                }
+                PromptInput::Keyword(k)
+                    if self.shapes && points.is_empty() && outline::is_shape(k) =>
+                {
+                    match outline::walk(k, state, &mut at) {
+                        Err(prompt) => return Ok(Step::Ask(*prompt)),
+                        Ok(Some((corners, _))) => {
+                            let corners = corners.iter().map(|p| Json::from(p.to_vec()));
+                            return done(corners.collect(), true);
                         }
+                        // Refused by the check before it got here.
+                        Ok(None) => {}
                     }
-                    return Ok(Step::Done(params));
                 }
                 _ => {}
             }
@@ -58,6 +84,12 @@ impl PromptMachine for PointsPrompts {
             },
         )
         .with_arg("count", count.to_string());
+        if self.shapes && count == 0 {
+            let turkish = state
+                .setting(LANGUAGE_SETTING)
+                .is_some_and(|v| v.as_str().is_some_and(|l| l.starts_with("tr")));
+            prompt = prompt.or(Accept::keywords(outline::keywords(turkish, false)));
+        }
         if count >= self.least {
             prompt = prompt
                 .or(Accept::keywords([KeywordOption::new(
@@ -68,5 +100,9 @@ impl PromptMachine for PointsPrompts {
                 .with_default(PromptInput::Keyword("done".to_owned()));
         }
         Ok(Step::Ask(prompt))
+    }
+
+    fn check(&self, state: &PromptState<'_>, prompt: &Prompt, input: &PromptInput) -> Result<()> {
+        outline::check(state, prompt, input)
     }
 }

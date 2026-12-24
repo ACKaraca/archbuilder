@@ -211,6 +211,12 @@ pub mod codes {
         category: Category::InvalidInput,
         message_id: "ab-cmd-wall-shape",
     };
+    /// The points and values of a sketched shape give no outline.
+    pub const OUTLINE_SHAPE: ErrorCode = ErrorCode {
+        code: "ab.cmd.outline_shape",
+        category: Category::InvalidInput,
+        message_id: "ab-cmd-outline-shape",
+    };
     /// An arc of a shape is tighter than a wall of this thickness can be built.
     pub const WALL_TIGHT: ErrorCode = ErrorCode {
         code: "ab.cmd.wall_tight",

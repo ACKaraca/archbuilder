@@ -277,6 +277,12 @@ line and against a face. Draw a floor, then click beside each of its edges from 
 against a face. **Expect:** a dashed preview under the pointer, four joined walls inside the floor,
 one Undo each. Repeat along a grid line with an **Offset**. A click with nothing near says so.
 
+**T-5.5.4d Sketched shapes.** Start a ceiling, or a floor or roof in sketch mode (`sketch`), or a
+room separation line, and choose **Rectangle**, **Polygon** or **Circle** (circle: ceilings, shafts and openings)
+among the command's options; click the two points, or type the second as `@10,8`. **Expect:** a
+dashed preview under the pointer and one element (four separation lines for a rectangle), one Undo;
+`Esc` drops the chosen shape before it ends the tool; the options read in both languages.
+
 **T-5.5.4c Rounded corner.** In the wall tool choose **Arc shapes** until **Rounded corner**, set
 **Corner radius**, click two walls of a corner on the parts to keep. **Expect:** the arc is
 previewed over the second wall; both walls end where it starts; one Undo restores the corner.

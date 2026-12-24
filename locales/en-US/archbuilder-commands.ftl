@@ -1064,6 +1064,7 @@ ab-prompt-annotation-replace-with = Type the new text
 ab-cmd-view-color-rooms-label = Colour rooms
 ab-cmd-view-color-rooms-description = Colours the rooms of a plan view by name or department, with a legend.
 ab-cmd-wall-shape = These points and values give no walls: a side would be shorter than a wall.
+ab-cmd-outline-shape = These values give no shape: a side would be too short, or a polygon takes 3 to 64 sides.
 ab-cmd-wall-tight = The arc is too tight for this wall: the inner face of an arc wall needs a radius of at least 5 cm. Use a larger radius or a thinner wall.
 ab-cmd-wall-draw-label = Wall Shape
 ab-cmd-wall-draw-description = Places walls in a shape (rectangle, polygon, circle or arc around a center), with an offset, a corner radius and the values of a wall, as one step.
@@ -1117,3 +1118,21 @@ ab-prompt-draw = Walls on { $storey }: { $step ->
         [true] , flipped
        *[other] { "" }
     })
+ab-keyword-outline-rectangle = Rectangle
+ab-keyword-outline-polygon = Polygon
+ab-keyword-outline-circle = Circle
+ab-prompt-outline-sides = Number of sides of the polygon
+ab-prompt-outline-point = { $shape ->
+    [polygon] { $step ->
+        [0] Polygon: specify the center
+       *[1] Polygon of { $sides } sides: specify a corner
+    }
+    [circle] { $step ->
+        [0] Circle: specify the center
+       *[1] Circle: specify a point on it
+    }
+   *[rectangle] { $step ->
+        [0] Rectangle: specify a corner
+       *[1] Rectangle: specify the opposite corner
+    }
+}
