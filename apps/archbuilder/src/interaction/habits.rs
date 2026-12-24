@@ -1113,10 +1113,20 @@ impl WallInteraction {
             cx.ask(Intent::new(arc_app::commands::EDIT_UNDO));
             return Ok(());
         }
+        // Answers a tool gave again itself are not the user's to step back through; with none
+        // of the user's own, Undo takes back the last element made.
+        let (replayed, made) = if self.floors.running() {
+            (self.floors.replayed(), self.floors.made())
+        } else if self.stairs.running() {
+            (self.stairs.replayed(), self.stairs.made())
+        } else {
+            (0, 0)
+        };
         let answered = self
             .current_line()
             .active()
-            .is_some_and(|s| !s.answers().is_empty())
+            .is_some_and(|s| s.answers().len() > replayed)
+            || made > 0
             || self.tool.chain().is_some_and(|c| c.walls > 0);
         if answered {
             self.line(cx, LineAction::Back)

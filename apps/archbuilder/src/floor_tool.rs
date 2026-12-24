@@ -43,6 +43,12 @@ pub struct FloorTool {
     /// The first Escape cancelled the segment that follows the pointer; the next answer brings
     /// it back.
     band_off: bool,
+    /// How many answers of the prompt in progress the tool gave again itself.
+    replayed: usize,
+    /// The elements this run of the tool made and Undo has not taken back.
+    made: usize,
+    /// Whether Undo asked for the last element back.
+    undo_wanted: bool,
 }
 
 /// What the tool is doing.
@@ -148,18 +154,51 @@ impl FloorTool {
         (sketch, points)
     }
 
-    /// A type was picked in the type selector: the prompt starts again with it while nothing of
-    /// the floor was answered yet; otherwise the next floor takes it.
+    /// How many answers of the prompt in progress the tool gave again itself.
+    #[must_use]
+    pub fn replayed(&self) -> usize {
+        self.replayed
+    }
+
+    /// The elements Undo can still take back one by one while the tool runs.
+    #[must_use]
+    pub fn made(&self) -> usize {
+        self.made
+    }
+
+    /// Whether an element was taken back since the last call, so the host must undo its
+    /// transaction; taken once.
+    pub fn take_undo(&mut self) -> bool {
+        std::mem::take(&mut self.undo_wanted)
+    }
+
+    /// A type was picked in the type selector: the prompt starts again with it while no point of
+    /// the floor was given yet; otherwise the next floor takes it.
     ///
     /// # Errors
     /// The errors of the command line.
     pub fn retype(&mut self, env: &Env<'_>, run: Runner<'_>) -> Result<()> {
-        let answered = self.line.active().is_some_and(|s| !s.answers().is_empty());
-        if self.state.as_ref().is_none_or(|s| s.hole_in.is_some()) || answered {
+        let placed = !self.progress().1.is_empty();
+        if self.state.as_ref().is_none_or(|s| s.hole_in.is_some()) || placed {
             return Ok(());
         }
+        let mut keep = kept(&self.answers());
+        // The type sets the thickness.
+        while let Some(at) = keep
+            .iter()
+            .position(|a| matches!(a, PromptInput::Keyword(k) if k == "thickness"))
+        {
+            keep.drain(at..(at + 2).min(keep.len()));
+        }
         self.line.cancel();
-        self.next(env, run)
+        self.next(env, run)?;
+        self.give_again(env, run, keep);
+        Ok(())
+    }
+
+    fn give_again(&mut self, env: &Env<'_>, run: Runner<'_>, answers: Vec<PromptInput>) {
+        give(&mut self.line, env, run, answers);
+        self.replayed = self.answers().len();
     }
 
     /// Starts the tool on the storey of the selection (else the lowest); with `hole_in`, the
@@ -175,6 +214,7 @@ impl FloorTool {
     ) -> Result<()> {
         self.line.cancel();
         self.state = None;
+        self.made = 0;
         let (storey, elevation) = env
             .storey()
             .ok_or_else(|| Error::new(archbuilder_commands::error::codes::NO_BUILDING))?;
@@ -205,6 +245,7 @@ impl FloorTool {
     ) -> Result<()> {
         self.line.cancel();
         self.state = None;
+        self.made = 0;
         let (storey, elevation) = env
             .storey()
             .ok_or_else(|| Error::new(archbuilder_commands::error::codes::NO_BUILDING))?;
@@ -229,6 +270,7 @@ impl FloorTool {
     pub fn begin_roof(&mut self, env: &Env<'_>, run: Runner<'_>) -> Result<()> {
         self.line.cancel();
         self.state = None;
+        self.made = 0;
         let (storey, elevation) = env
             .storey()
             .ok_or_else(|| Error::new(archbuilder_commands::error::codes::NO_BUILDING))?;
@@ -246,6 +288,7 @@ impl FloorTool {
     }
 
     fn next(&mut self, env: &Env<'_>, run: Runner<'_>) -> Result<()> {
+        self.replayed = 0;
         let Some(state) = &self.state else {
             return Ok(());
         };
@@ -368,6 +411,7 @@ impl FloorTool {
         self.band_off = false;
         self.remember_mode();
         let before = self.answers();
+        let replayed = self.replayed;
         let localized = BTreeMap::new();
         let result = self.line.drive(&target(env, &localized), step, run);
         match result {
@@ -385,13 +429,15 @@ impl FloorTool {
                         .line
                         .drive(&target(env, &localized), LineStep::Answer(input), run);
                 }
+                self.replayed = replayed;
                 Ok(())
             }
             other => {
                 let made = matches!(other, Ok(Submitted::Ran(_)));
                 self.follow(env, run, other)?;
-                if made {
-                    give(&mut self.line, env, run, kept(&before));
+                if made && self.running() {
+                    self.made += 1;
+                    self.give_again(env, run, kept(&before));
                 }
                 Ok(())
             }
@@ -518,6 +564,13 @@ impl FloorTool {
             return Ok(());
         }
         self.band_off = false;
+        // Nothing given for the next element: take back the last one. The host undoes its
+        // transaction ([`Self::take_undo`]).
+        if self.made > 0 && self.answers().len() <= self.replayed {
+            self.made -= 1;
+            self.undo_wanted = true;
+            return Ok(());
+        }
         let localized = BTreeMap::new();
         let result = self
             .line
@@ -560,7 +613,7 @@ impl FloorTool {
         keep.retain(|a| keep_shape || !is_shape_word(a));
         self.line.cancel();
         self.next(env, run)?;
-        give(&mut self.line, env, run, keep);
+        self.give_again(env, run, keep);
         Ok(())
     }
 
@@ -569,6 +622,7 @@ impl FloorTool {
         self.line.cancel();
         self.state = None;
         self.band_off = false;
+        self.made = 0;
     }
 }
 

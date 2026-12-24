@@ -268,3 +268,52 @@ fn a_shape_with_no_size_is_warned_and_escape_steps_back_in_the_separation_tool()
     ui.key(egui::Key::Escape);
     assert!(!ui.prompt().contains("Rectangle"), "{}", ui.prompt());
 }
+
+#[test]
+fn a_picked_type_takes_the_next_floor_and_undo_takes_one_element_a_press() {
+    let mut ui = open("floor-type-undo");
+    ui.menu("archbuilder.floor.create");
+    for line in ["sketch", "polygon", "sides", "5", "thickness", "0.3"] {
+        ui.line(line);
+    }
+    click_model(&mut ui, -20.0, 0.0);
+    click_model(&mut ui, -15.0, 0.0);
+    ui.invoke(
+        "archbuilder.type.pick",
+        serde_json::json!({"name": "Concrete slab with screed and finish"}),
+    );
+    click_model(&mut ui, 10.0, 0.0);
+    click_model(&mut ui, 15.0, 0.0);
+    let snapshot = ui.snapshot();
+    let mut thickness: Vec<f64> = spatial::objects(&snapshot, FLOOR)
+        .iter()
+        .map(|f| {
+            let derived = archbuilder_model::floor::Derived::of(&snapshot, f).unwrap();
+            derived.volume() / derived.area()
+        })
+        .collect();
+    thickness.sort_by(f64::total_cmp);
+    assert_eq!(thickness.len(), 2);
+    // The typed 0.3 for the first floor, the picked type's own thickness for the second.
+    assert!((thickness[0] - 0.26).abs() < 1e-6, "{thickness:?}");
+    assert!((thickness[1] - 0.3).abs() < 1e-6, "{thickness:?}");
+    for left in [1, 0] {
+        ui.menu(arc_app::commands::EDIT_UNDO);
+        assert_eq!(count(&ui, FLOOR), left);
+        assert!(
+            ui.prompt().contains("specify the center"),
+            "{}",
+            ui.prompt()
+        );
+    }
+
+    ui.key(egui::Key::Escape);
+    ui.menu("archbuilder.separation.create");
+    ui.line("rectangle");
+    click_model(&mut ui, -20.0, -20.0);
+    click_model(&mut ui, -10.0, -10.0);
+    assert_eq!(count(&ui, SEPARATION), 4);
+    ui.menu(arc_app::commands::EDIT_UNDO);
+    assert_eq!(count(&ui, SEPARATION), 0);
+    assert!(ui.prompt().contains("specify a corner"), "{}", ui.prompt());
+}
