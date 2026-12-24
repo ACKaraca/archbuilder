@@ -190,6 +190,17 @@ pub fn extract_wall(snapshot: &Snapshot, object: &Object, _cancel: &Cancel) -> R
             instances: vec![MeshInstance::new(color)],
         }));
     }
+    // The painted regions of the faces, in the color of their material.
+    for slab in archbuilder_model::face_region::slabs(snapshot, object) {
+        let color = crate::material_panel::shade(&materials, &slab.material, FINISH_COLOR);
+        let mesh = TriMesh::from_polyhedron(&slab.solid, &Tolerance::DEFAULT, &Limits::DEFAULT)?;
+        let geometry = extraction.add_geometry(mesh, origin);
+        extraction.items.push(RenderItem::Mesh(MeshItem {
+            geometry,
+            origin,
+            instances: vec![MeshInstance::new(color)],
+        }));
+    }
     Ok(extraction)
 }
 
@@ -357,7 +368,8 @@ pub fn dependents(snapshot: &Snapshot, changes: &Changes) -> Vec<ObjectId> {
 }
 
 /// The walls whose layers give way to another body by a join or a cut
-/// (`archbuilder_model::bodies`) that changed: every wall when a record was made, changed or
+/// (`archbuilder_model::bodies`) that changed, and those whose faces are painted: every wall
+/// when a join, a cut or a face region was made, changed or
 /// deleted (a deleted record no longer names its walls), else the walls of the records when a
 /// column, a beam or a section changed.
 fn bonded(snapshot: &Snapshot, changes: &Changes) -> Vec<ObjectId> {
@@ -375,7 +387,8 @@ fn bonded(snapshot: &Snapshot, changes: &Changes) -> Vec<ObjectId> {
         })
     };
     let is_wall = |id: &ObjectId| spatial::type_of(snapshot, *id).as_deref() == Some(WALL);
-    if any(&[BODY_JOIN, BODY_CUT]) {
+    // A face region likewise: one that was deleted no longer names its wall.
+    if any(&[BODY_JOIN, BODY_CUT, archbuilder_model::types::FACE_REGION]) {
         return spatial::objects(snapshot, WALL)
             .iter()
             .map(|w| w.id)

@@ -352,10 +352,11 @@ pub struct Painted {
     pub area: Option<f64>,
 }
 
-/// What is visible of each region of the element `object`, in the order they were made. A
-/// region that the face no longer reaches is listed with no area, not dropped.
-#[must_use]
-pub fn painted(snapshot: &Snapshot, object: &Object) -> Vec<Painted> {
+/// What is visible of each region of the element `object`, in the order they were made, as a
+/// shape in the coordinates of its face: the outline on the face, less openings, what other
+/// bodies take and the later regions. `None` for a face whose shapes are not derived, an empty
+/// list of loops for a region of which nothing shows.
+fn shapes(snapshot: &Snapshot, object: &Object) -> Vec<(Region, Option<Option<Area>>)> {
     let regions = of_host(snapshot, object.id);
     let mut out = Vec::with_capacity(regions.len());
     for (k, region) in regions.iter().enumerate() {
@@ -367,9 +368,7 @@ pub fn painted(snapshot: &Snapshot, object: &Object) -> Vec<Painted> {
             }
         };
         let visible = open_face(snapshot, object, region.face).map(|face| {
-            let Some(mut own) = shape(region, &face) else {
-                return 0.0;
-            };
+            let mut own = shape(region, &face)?;
             // The later region wins where two overlap; one without a material only divides the
             // face and takes nothing.
             for later in regions[k + 1..]
@@ -379,19 +378,125 @@ pub fn painted(snapshot: &Snapshot, object: &Object) -> Vec<Painted> {
                 let Some(over) = shape(later, &face) else {
                     continue;
                 };
-                match combine(&own, &over, BooleanOp::Difference) {
-                    Some(rest) => own = rest,
-                    None => return 0.0,
-                }
+                own = combine(&own, &over, BooleanOp::Difference)?;
             }
-            area(&own)
+            Some(own)
         });
-        out.push(Painted {
+        out.push((region.clone(), visible));
+    }
+    out
+}
+
+/// What is visible of each region of the element `object`, in the order they were made. A
+/// region that the face no longer reaches is listed with no area, not dropped.
+#[must_use]
+pub fn painted(snapshot: &Snapshot, object: &Object) -> Vec<Painted> {
+    shapes(snapshot, object)
+        .into_iter()
+        .map(|(region, visible)| Painted {
             region: region.id,
             face: region.face,
-            material: region.material.clone(),
-            area: visible.or_else(|| face_size(snapshot, object, region.face).map(|_| 0.0)),
-        });
+            area: visible
+                .map(|shape| shape.as_ref().map_or(0.0, area))
+                .or_else(|| face_size(snapshot, object, region.face).map(|_| 0.0)),
+            material: region.material,
+        })
+        .collect()
+}
+
+/// How far the solid of a painted region stands proud of its face, in meters: enough to be
+/// seen as a surface of its own in a 3D view and to have its outline in an elevation, too
+/// little to count for anything.
+pub const PROUD: f64 = 0.002;
+
+/// The solid of what is visible of a painted region: for 3D views, sections and elevations.
+#[derive(Debug, Clone)]
+pub struct Slab {
+    /// The region.
+    pub region: ObjectId,
+    /// Its face.
+    pub face: Face,
+    /// Its material.
+    pub material: String,
+    /// What shows of it, [`PROUD`] thick, on the face of the wall in the model's coordinates.
+    pub solid: arc_geom::Polyhedron,
+}
+
+/// The painted regions of the wall `object` as thin solids on its side faces, from the same
+/// shapes whose areas [`painted`] gives: a region with a material, where it shows. A curved
+/// wall has one solid for each facet of its face. Regions without a material, and those of
+/// other faces and elements, have none.
+#[must_use]
+pub fn slabs(snapshot: &Snapshot, object: &Object) -> Vec<Slab> {
+    let Some(wall) = Wall::of(snapshot, object) else {
+        return Vec::new();
+    };
+    let base = wall_base(snapshot, object, &wall);
+    let (low, high) = wall.extent();
+    let marks = wall.facet_marks();
+    let (tolerance, limits) = (Tolerance::DEFAULT, Limits::DEFAULT);
+    let mut out = Vec::new();
+    for (region, shape) in shapes(snapshot, object) {
+        let Some(Some(shape)) = shape.filter(|_| !region.material.is_empty()) else {
+            continue;
+        };
+        // The exterior side is on the left of the baseline.
+        let (offset, outward) = match region.face {
+            Face::Exterior => (high, -PROUD),
+            Face::Interior => (low, PROUD),
+            _ => continue,
+        };
+        let on_face = |s: f64| {
+            let (p, t) = (wall.point_at(s), wall.tangent_at(s));
+            [p[0] - t[1] * offset, p[1] + t[0] * offset]
+        };
+        for pair in marks.windows(2) {
+            let (from, to) = (pair[0], pair[1]);
+            let (a, b) = (on_face(from), on_face(to));
+            let chord = (b[0] - a[0]).hypot(b[1] - a[1]);
+            if to - from <= 1.0e-9 || chord <= 1.0e-9 {
+                continue;
+            }
+            // The part of the shape on this facet, in the plane of the facet: along it from
+            // its first point, and the elevation.
+            let Some(strip) = rectangle(
+                (from, to),
+                (-types::COORDINATE_RANGE.1, types::COORDINATE_RANGE.1),
+            )
+            .and_then(|facet| combine(&shape, &facet, BooleanOp::Intersection)) else {
+                continue;
+            };
+            let along = chord / (to - from);
+            let Ok(frame) = arc_geom::PlaneFrame::new(
+                arc_base::math::Point3::new(a[0], a[1], 0.0),
+                arc_base::math::Vector3::new((b[0] - a[0]) / chord, (b[1] - a[1]) / chord, 0.0),
+                arc_base::math::Vector3::z(),
+                &tolerance,
+            ) else {
+                continue;
+            };
+            for (outer, holes) in crate::cleanup::flatten_parts(&strip) {
+                let placed = |ring: Vec<P>| -> Vec<P> {
+                    ring.iter()
+                        .map(|p| [(p[0] - from) * along, base + p[1]])
+                        .collect()
+                };
+                let loops: Vec<Vec<P>> = std::iter::once(outer).chain(holes).map(placed).collect();
+                let solid = crate::floor::Boundary::polygons(loops)
+                    .region()
+                    .and_then(|r| {
+                        arc_geom::extrude(&r, &frame, outward, 0.01, &tolerance, &limits)
+                    });
+                if let Ok(solid) = solid {
+                    out.push(Slab {
+                        region: region.id,
+                        face: region.face,
+                        material: region.material.clone(),
+                        solid,
+                    });
+                }
+            }
+        }
     }
     out
 }

@@ -738,3 +738,169 @@ fn a_left_out_wall_keeps_its_regions_in_the_group_and_paint_by_hand_refuses_anot
     run(&env, "archbuilder.group.edit", json!({"instance": second}));
     close(painted(&env, wall_at(32.0).unwrap()), 1.0);
 }
+
+// Face regions in 3D views and in elevations.
+
+/// The solids of the painted regions of `wall`.
+fn slabs(env: &Env, wall: ObjectId) -> Vec<face_region::Slab> {
+    let s = env.snapshot();
+    face_region::slabs(&s, &spatial::get(&s, wall).unwrap())
+}
+
+#[test]
+fn a_painted_region_is_a_thin_solid_on_its_face_of_the_area_that_shows() {
+    use archbuilder_model::face_region::PROUD;
+    let env = Env::new();
+    let wall = wall_with_door(&env);
+    assert!(slabs(&env, wall).is_empty());
+    // A band 1 m high over the whole exterior side: the door takes 0.9 m of it.
+    band(&env, wall, "exterior", (0.0, 5.0), "Tile");
+    let made = slabs(&env, wall);
+    let volume: f64 = made.iter().map(|s| s.solid.volume()).sum();
+    close(volume, painted(&env, wall) * PROUD);
+    close(painted(&env, wall), 4.1);
+    // It stands on the exterior face (0.1 m to the left of the baseline), proud of it, from the
+    // base of the wall to 1 m.
+    for slab in &made {
+        let b = slab.solid.bounding_box();
+        close(b.min().y, 0.1);
+        close(b.max().y, 0.1 + PROUD);
+        close(b.min().z, 0.0);
+        close(b.max().z, 1.0);
+        assert_eq!(slab.material, "Tile");
+    }
+    // The interior side: on the other face, proud of it the other way. A later region covers
+    // the earlier one where they overlap, and a region without a material is no solid.
+    band(&env, wall, "interior", (0.0, 1.0), "Wood");
+    band(&env, wall, "interior", (0.5, 1.5), "Paint");
+    run(
+        &env,
+        "archbuilder.face.region",
+        json!({"host": wall, "face": "interior",
+               "outline": [[3.0, 0.0], [4.0, 0.0], [4.0, 1.0], [3.0, 1.0]]}),
+    );
+    let made = slabs(&env, wall);
+    let inside: Vec<_> = made
+        .iter()
+        .filter(|s| s.face == face_region::Face::Interior)
+        .collect();
+    assert_eq!(inside.len(), 2);
+    for slab in &inside {
+        let b = slab.solid.bounding_box();
+        close(b.max().y, -0.1);
+        close(b.min().y, -0.1 - PROUD);
+    }
+    let of = |material: &str| -> f64 {
+        inside
+            .iter()
+            .filter(|s| s.material == material)
+            .map(|s| s.solid.volume())
+            .sum()
+    };
+    close(of("Wood"), 0.5 * PROUD);
+    close(of("Paint"), 1.0 * PROUD);
+    let all: f64 = made.iter().map(|s| s.solid.volume()).sum();
+    close(all, painted(&env, wall) * PROUD);
+}
+
+#[test]
+fn a_painted_region_of_a_curved_wall_follows_its_facets() {
+    use archbuilder_model::face_region::PROUD;
+    let env = Env::new();
+    let wall = common::arc(&env);
+    // The whole exterior side of a quarter circle.
+    run(
+        &env,
+        "archbuilder.face.region",
+        json!({"host": wall, "face": "exterior", "material": "Tile"}),
+    );
+    let made = slabs(&env, wall);
+    assert!(made.len() > 4, "{}", made.len());
+    let s = env.snapshot();
+    let line = archbuilder_model::wall::Wall::from_values(&spatial::get(&s, wall).unwrap().values)
+        .unwrap();
+    let (_, high) = line.extent();
+    // Each solid lies on the face. The exterior of this wall (counter-clockwise about the
+    // origin) is on its left, toward the center: the points of the solids are at the radius of
+    // that face, or proud of it toward the center, and never outside it.
+    let face = 5.0 - high;
+    for slab in &made {
+        for v in slab.solid.vertices() {
+            let r = v.x.hypot(v.y);
+            assert!(r <= face + 1e-6 && r > face - PROUD - 0.06, "{r} vs {face}");
+        }
+    }
+    // Their areas add up to the face, as the chords of the facets measure it.
+    let volume: f64 = made.iter().map(|s| s.solid.volume()).sum();
+    let area = volume / PROUD;
+    let exact = painted(&env, wall);
+    assert!(
+        area > 0.9 * exact && area <= exact + 1e-6,
+        "{area} vs {exact}"
+    );
+}
+
+#[test]
+fn an_elevation_has_the_outline_of_a_painted_region() {
+    use arc_base::Cancel;
+    use arc_draft::display::Shape;
+    use archbuilder_model::plan::{self, FACE_KEY, Filter};
+    let env = Env::new();
+    // A house, so that the elevations have something to look at; the south wall runs along x
+    // from right to left, so its exterior looks south.
+    let c = [[0.0, 0.0], [0.0, 4.0], [6.0, 4.0], [6.0, 0.0]];
+    let walls: Vec<ObjectId> = (0..4)
+        .map(|k| plain_wall(&env, c[k], c[(k + 1) % 4]))
+        .collect();
+    let views = run(&env, "archbuilder.view.create_elevations", json!({}));
+    // For each elevation (north, east, south, west) the lines of the regions of the wall that
+    // lie above its base, as the height of each of their ends.
+    let lines = |env: &Env, wall: ObjectId| -> Vec<Vec<(u32, f64, f64)>> {
+        let s = env.snapshot();
+        views["views"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|v| {
+                let view = spatial::get(&s, id(v)).unwrap();
+                let built =
+                    plan::build_vertical(&s, &view, &Filter::default(), &Cancel::new()).unwrap();
+                built
+                    .links
+                    .iter()
+                    .zip(&built.list.primitives)
+                    .filter(|(l, _)| l.source == wall && l.sub_key >= FACE_KEY)
+                    .filter_map(|(l, p)| match &p.shape {
+                        Shape::Stroke {
+                            curve: arc_geom::Curve2::Segment(g),
+                            ..
+                        } => Some((l.sub_key, g.start().y, g.end().y)),
+                        _ => None,
+                    })
+                    .filter(|(_, a, b)| a.max(*b) > 0.01)
+                    .collect()
+            })
+            .collect()
+    };
+    let wall = walls[3];
+    assert!(lines(&env, wall).iter().all(Vec::is_empty));
+    // A band 1 m high on the exterior: the south elevation has its outline, with its upper
+    // edge at 1 m; the north elevation, which looks at the back of the house, has none of it.
+    band(&env, wall, "exterior", (1.0, 3.0), "Tile");
+    let seen = lines(&env, wall);
+    let top = |view: &[(u32, f64, f64)]| {
+        view.iter()
+            .filter(|(_, a, b)| (a - 1.0).abs() < 1e-6 && (b - 1.0).abs() < 1e-6)
+            .count()
+    };
+    assert!(seen[2].len() >= 3 && top(&seen[2]) >= 1, "{:?}", seen[2]);
+    assert!(seen[0].is_empty(), "{:?}", seen[0]);
+    // A band on the interior side is inside the house: no elevation has a line of it.
+    band(&env, wall, "interior", (1.0, 3.0), "Wood");
+    let both = lines(&env, wall);
+    assert!(
+        both.iter().flatten().all(|(key, _, _)| *key == FACE_KEY),
+        "{both:?}"
+    );
+    assert_eq!(both[2].len(), seen[2].len());
+}

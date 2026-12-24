@@ -209,3 +209,43 @@ fn an_overlap_is_hatched_on_screen_until_it_is_joined_or_left() {
     rig.run("archbuilder.body.join", pair);
     assert!(hatch(&rig.document.snapshot(), None).is_empty());
 }
+
+#[test]
+fn a_painted_region_is_a_surface_of_its_own_in_3d_and_extracts_its_wall_again() {
+    use archbuilder_model::types::FACE_REGION;
+    let rig = Rig::new();
+    let wall = rig.made(
+        "archbuilder.wall.create",
+        json!({"start": [0.0, 0.0], "end": [5.0, 0.0], "thickness": 0.2, "height": 3.0}),
+        "wall",
+    );
+    let meshes = |rig: &Rig| {
+        let s = rig.document.snapshot();
+        let object = archbuilder_model::spatial::get(&s, wall).unwrap();
+        extract_wall::extract_wall(&s, &object, &arc_base::Cancel::new())
+            .unwrap()
+            .items
+            .len()
+    };
+    let plain = meshes(&rig);
+    let made = rig.run(
+        "archbuilder.face.region",
+        json!({"host": wall, "face": "exterior", "material": "Tile",
+               "outline": [[1.0, 0.0], [3.0, 0.0], [3.0, 1.0], [1.0, 1.0]]}),
+    );
+    // One mesh more: the band, which is drawn in the color of its material.
+    assert_eq!(meshes(&rig), plain + 1);
+    // A region made, changed or deleted extracts the wall again.
+    let region: ObjectId = made["regions"][0].as_str().unwrap().parse().unwrap();
+    let s = rig.document.snapshot();
+    for change in [
+        created(FACE_REGION, region),
+        modified(FACE_REGION, region),
+        deleted(FACE_REGION, region),
+    ] {
+        assert!(
+            extract_wall::dependents(&s, &change).contains(&wall),
+            "{change:?}"
+        );
+    }
+}

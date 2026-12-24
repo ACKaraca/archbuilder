@@ -53,6 +53,8 @@ pub const AREA_KEY: u32 = 0xFFFF_0000;
 const MAX_SITE_LINES: usize = 20_000;
 /// The sub-key of the first tread line of a stair arriving from below.
 pub const TREAD_KEY: u32 = 1100;
+/// The first sub-key of the painted regions of a wall's faces in a section or elevation.
+pub const FACE_KEY: u32 = 2000;
 const CHORD: f64 = 0.01;
 /// The drawing category of the markers of sections and elevations, which no view hides.
 pub const MARKER_CATEGORY: &str = "view_marker";
@@ -1815,6 +1817,8 @@ fn deps(snapshot: &Snapshot, view: &Arc<Object>, pass: Pass) -> Deps {
             crate::types::SECTION_TYPE,
             crate::types::BODY_JOIN,
             crate::types::BODY_CUT,
+            // The painted regions of a wall's faces show in sections and elevations.
+            crate::types::FACE_REGION,
             SHAFT,
             ELEVATOR,
             SEPARATION,
@@ -2274,6 +2278,16 @@ impl ViewSource for VerticalSource<'_> {
                 }
                 if spatial::type_of(self.snapshot, id).as_deref() == Some(WALL) {
                     lap(&mut o.parts);
+                    // The painted regions of its faces stand a little proud of them, so an
+                    // elevation has their outlines.
+                    if let Some(wall) = spatial::get(self.snapshot, id) {
+                        let slabs = crate::face_region::slabs(self.snapshot, &wall);
+                        o.parts.extend(
+                            (FACE_KEY..)
+                                .zip(slabs)
+                                .map(|(key, slab)| Part::new(key, Geometry::Solid(slab.solid))),
+                        );
+                    }
                 }
                 (!o.parts.is_empty()).then(|| apart(o, self.phased.get(&id)))
             }))

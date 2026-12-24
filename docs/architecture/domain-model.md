@@ -1963,7 +1963,11 @@ with a material made after it. A region without a material only divides the face
 nothing from a painted one. Clipping never deletes: a region
 the face no longer reaches is listed as hidden and comes back when the wall grows again
 (`face_region::painted`). The net face is the face with its openings and what other bodies take
-out (`face_region::net_face`); the painted areas and what remains of the finish add up to it. The
+out (`face_region::net_face`); the painted areas and what remains of the finish add up to it.
+For 3D views, sections and elevations the same shapes are solids that stand 2 mm proud of the
+face (`face_region::slabs`, one for each facet of a curved wall): a 3D view draws them in the
+color of their material, and a section or an elevation has their outlines as parts of the wall
+from the sub-key `plan::FACE_KEY`. Nothing of them is stored, and they count for no quantity. The
 material takeoff (`schedule::takeoff`) gives the painted area to the material of the region and
 takes it from the finish of that side of a wall (its outermost layer), as far as the wall gave
 that row area: a row has the face of a wall once, so a wall of one layer painted on both sides
