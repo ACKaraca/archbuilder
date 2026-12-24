@@ -2,7 +2,7 @@
 //! what was done, taken back or done again, and an arrow at the edge of the view points to changes
 //! outside it. A body put into another one is offered a join (section 7, item 3).
 
-use std::collections::VecDeque;
+use std::collections::{BTreeSet, VecDeque};
 use std::time::{Duration, Instant};
 
 use arc_app::application::TabId;
@@ -138,13 +138,14 @@ fn offer_of(before: &Snapshot, now: &Snapshot, ids: &[ObjectId]) -> Option<Offer
     let shape = |snapshot: &Snapshot, id| {
         spatial::get(snapshot, id).and_then(|o| bodies::prisms_of(snapshot, &o, false))
     };
-    let reshaped: Vec<ObjectId> = ids
-        .iter()
-        .copied()
-        .filter(|&id| shape(before, id) != shape(now, id))
-        .collect();
+    let changed: BTreeSet<ObjectId> = ids.iter().copied().collect();
+    // The shapes are compared only for the pairs that overlap: a wall's costs too much to
+    // compute for every element of a large change.
+    let reshaped = |id| changed.contains(&id) && shape(before, id) != shape(now, id);
     // shortcut: one pair at a time; the others wait for their next move.
-    let found = *bodies::overlaps_with(now, &reshaped).first()?;
+    let found = bodies::overlaps_with(now, ids)
+        .into_iter()
+        .find(|o| reshaped(o.first) || reshaped(o.second))?;
     let pair = [found.first, found.second];
     let [a, b] = pair.map(|id| bounds(pick::outline(now, &[], id).into_iter().flatten()));
     let (a, b) = (a?, b?);

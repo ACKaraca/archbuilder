@@ -483,6 +483,12 @@ pub mod codes {
         category: Category::InvalidInput,
         message_id: "ab-cmd-same-wall",
     };
+    /// The wall to keep as it is is neither of the two picked.
+    pub const FIXED_ELSEWHERE: ErrorCode = ErrorCode {
+        code: "ab.cmd.fixed_elsewhere",
+        category: Category::InvalidInput,
+        message_id: "ab-cmd-fixed-elsewhere",
+    };
     /// A split would leave a piece shorter than the shortest wall.
     pub const SPLIT_END: ErrorCode = ErrorCode {
         code: "ab.cmd.split_end",

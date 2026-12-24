@@ -52,6 +52,8 @@ pub(super) struct Corners {
     pairs: Vec<[ObjectId; 2]>,
     found: Vec<Corner>,
     drawn: Vec<Button>,
+    /// Zoomed out, the corner whose button the pointer has brought up.
+    hovered: Option<[ObjectId; 2]>,
 }
 
 /// What a frame draws the corners with.
@@ -132,6 +134,7 @@ impl Corners {
     /// Nothing is marked: nothing takes a press.
     pub(super) fn clear(&mut self) {
         self.drawn.clear();
+        self.hovered = None;
     }
 
     /// Looks for the open corners of `storey` again after a change, only around the walls that
@@ -166,6 +169,8 @@ impl Corners {
         let (ids, walls) = walls_of(snapshot, storey);
         let index: std::collections::HashMap<ObjectId, usize> =
             ids.iter().enumerate().map(|(i, id)| (*id, i)).collect();
+        // When most walls changed, looking around each costs more than looking at all.
+        let changed = changed.filter(|(moved, _)| moved.len() <= walls.len() / 2);
         let pairs: Vec<(usize, usize)> = match &changed {
             None => join::open_corners(&walls),
             Some((moved, places)) => {
@@ -215,6 +220,7 @@ impl Corners {
         let &Look { frame, target, .. } = look;
         self.drawn.clear();
         let mut out = Vec::new();
+        let before = self.hovered.take();
         let shown = self.found.iter().filter(|c| {
             c.walls
                 .iter()
@@ -249,11 +255,17 @@ impl Corners {
                     [0.0, MARK],
                 ],
             );
-            // Under the pointer: on the mark, the button or the way between them.
+            // Zoomed out the button comes up with the pointer on the mark itself, so that a click
+            // on what lies beside it never trims, and stays for the way from there to the button.
             let under = look.pointer.is_some_and(|p| {
-                (p[0] - spot[0]).abs() <= half
-                    && (middle[1] - HALF_HEIGHT..=spot[1] + MARK).contains(&p[1])
+                (p[0] - spot[0]).abs() + (p[1] - spot[1]).abs() <= MARK
+                    || before == Some(corner.walls)
+                        && (p[0] - spot[0]).abs() <= half
+                        && (middle[1] - HALF_HEIGHT..=spot[1]).contains(&p[1])
             });
+            if under {
+                self.hovered = Some(corner.walls);
+            }
             let asked = frame.ppu >= BUTTONS_FROM
                 || under
                 || corner.walls.iter().any(|id| look.selection.contains(id));
