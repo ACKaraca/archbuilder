@@ -199,14 +199,8 @@ fn bodies_group() -> CommandGroup {
     use archbuilder_commands::bodies::{
         BODY_CUT_COMMAND, BODY_JOIN_COMMAND, BODY_REMOVE_CUT, BODY_SEPARATE, BODY_SWAP_PRIORITY,
     };
-    let button = |label: &'static str, hint: &'static str, line: &str, icon: &str| {
-        icon_button(
-            Message { message_id: label },
-            Some(Message { message_id: hint }),
-            line,
-            icon,
-            ButtonSize::Small,
-        )
+    let button = |label: Message, hint: Message, line: &str, icon: &str| {
+        icon_button(label, Some(hint), line, icon, ButtonSize::Small)
     };
     group(
         Message {
@@ -214,44 +208,72 @@ fn bodies_group() -> CommandGroup {
         },
         vec![
             button(
-                "ab-tool-body-join",
-                "ab-tool-body-join-hint",
+                Message {
+                    message_id: "ab-tool-body-join",
+                },
+                Message {
+                    message_id: "ab-tool-body-join-hint",
+                },
                 BODY_JOIN_COMMAND,
                 "link",
             ),
             button(
-                "ab-tool-body-separate",
-                "ab-tool-body-separate-hint",
+                Message {
+                    message_id: "ab-tool-body-separate",
+                },
+                Message {
+                    message_id: "ab-tool-body-separate-hint",
+                },
                 BODY_SEPARATE,
                 "group-separate",
             ),
             button(
-                "ab-tool-body-swap",
-                "ab-tool-body-swap-hint",
+                Message {
+                    message_id: "ab-tool-body-swap",
+                },
+                Message {
+                    message_id: "ab-tool-body-swap-hint",
+                },
                 BODY_SWAP_PRIORITY,
                 "compare",
             ),
             button(
-                "ab-tool-body-cut",
-                "ab-tool-body-cut-hint",
+                Message {
+                    message_id: "ab-tool-body-cut",
+                },
+                Message {
+                    message_id: "ab-tool-body-cut-hint",
+                },
                 BODY_CUT_COMMAND,
                 "opening-vertical",
             ),
             button(
-                "ab-tool-body-uncut",
-                "ab-tool-body-uncut-hint",
+                Message {
+                    message_id: "ab-tool-body-uncut",
+                },
+                Message {
+                    message_id: "ab-tool-body-uncut-hint",
+                },
                 BODY_REMOVE_CUT,
                 "opening-wall",
             ),
             button(
-                "ab-tool-wall-corner",
-                "ab-tool-wall-corner-hint",
+                Message {
+                    message_id: "ab-tool-wall-corner",
+                },
+                Message {
+                    message_id: "ab-tool-wall-corner-hint",
+                },
                 archbuilder_commands::corner::WALL_CORNER,
                 "dimension-angle",
             ),
             button(
-                "ab-tool-paint-face",
-                "ab-tool-paint-face-hint",
+                Message {
+                    message_id: "ab-tool-paint-face",
+                },
+                Message {
+                    message_id: "ab-tool-paint-face-hint",
+                },
                 archbuilder_commands::face::FACE_PAINT,
                 "materials",
             ),
