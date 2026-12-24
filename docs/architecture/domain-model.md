@@ -1923,7 +1923,8 @@ Derived, never stored:
   when it shows both bodies: in a plan those its drawing has, and none hidden for the moment.
   It is looked at in every frame, so it follows an undo, a new column and a hidden element
   without a move of the pointer. The hatch is found by the prisms around the bodies
-  (`bodies::marks`), which costs no layer of a wall on the interface thread.
+  (`bodies::marks`), which costs no layer of a wall on the interface thread; a body that
+  stands wholly in a door, a window or an opening of a wall is left out there.
 - **Rings.** Bodies that take space from each other in a ring (a cutter from its target, the
   body of a join that runs through from the other) would each lose the space all share; the
   commands refuse to close one (`ab.cmd.body_ring`).
@@ -1997,7 +1998,8 @@ out (`face_region::net_face`); the painted areas and what remains of the finish 
 For 3D views, sections and elevations the same shapes are solids that stand 2 mm proud of the
 face (`face_region::slabs`, one for each facet of a curved wall): a 3D view draws them in the
 color of their material, and a section or an elevation has their outlines as parts of the wall
-from the sub-key `plan::FACE_KEY`. Nothing of them is stored, and they count for no quantity. The
+from the sub-key `plan::FACE_KEY`. Nothing of them is stored, and they count for no quantity.
+The face of a wall whose top is attached to a roof ends under the roof, and its paint with it. The
 material takeoff (`schedule::takeoff`) gives the painted area to the material of the region and
 takes it from the finish of that side of a wall (its outermost layer), as far as the wall gave
 that row area: a row has the face of a wall once, so a wall of one layer painted on both sides

@@ -19,7 +19,15 @@ use serde_json::json;
 struct Plan {
     origin: [f64; 2],
     scale: [f64; 2],
+    /// Held while the test runs: see [`ALONE`].
+    _alone: std::sync::MutexGuard<'static, ()>,
 }
+
+/// The tests of this file run one at a time. Their documents are made from one seed, so their
+/// storeys have the same identifiers, and the model keeps only a few drawings for one
+/// identifier: side by side, one test's drawing could be dropped for another's between the
+/// moment it is built here and the click that reads it.
+static ALONE: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
 impl Plan {
     fn model(&self, x: f32, y: f32) -> [f64; 2] {
@@ -72,6 +80,9 @@ fn undo(ui: &mut Ui) {
 /// A window with the plan of the lowest storey open, and where its pixels are in the model: two
 /// walls are drawn by clicks, read back and deleted again.
 fn plan(name: &str) -> (Ui, Plan) {
+    let alone = ALONE
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     // Each test has a data folder of its own: they run side by side.
     let mut ui = Ui::new(name);
     let storey = spatial::lowest_storey(&snapshot(&ui)).unwrap().id;
@@ -105,7 +116,14 @@ fn plan(name: &str) -> (Ui, Plan) {
     undo(&mut ui);
     undo(&mut ui);
     assert_eq!(ui.count(WALL), 0);
-    (ui, Plan { origin, scale })
+    (
+        ui,
+        Plan {
+            origin,
+            scale,
+            _alone: alone,
+        },
+    )
 }
 
 /// A wall along the screen from pixel 350 to 750 at the height 450, and a column in its middle.
@@ -213,12 +231,30 @@ fn the_corner_tool_picks_a_corner_steps_and_applies_in_one_undo_step() {
         ui.prompt()
     );
     click(&mut ui, 700.0, 450.0);
-    assert!(ui.prompt().contains("arrangement 1 of"), "{}", ui.prompt());
-    // Next and previous step through the list; nothing changes yet.
+    // The prompt names the arrangement in turn: the two walls are of one build-up, so the
+    // corner is joined as without a choice.
+    assert!(ui.prompt().contains("Corner 1 of"), "{}", ui.prompt());
+    assert!(
+        ui.prompt().contains("as without a choice"),
+        "{}",
+        ui.prompt()
+    );
+    // Next and previous step through the list; nothing changes yet. Each entry is named, and
+    // one of them is a butt, whose prompt names the wall that stops.
     ui.line("n");
-    assert!(ui.prompt().contains("arrangement 2 of"), "{}", ui.prompt());
+    assert!(ui.prompt().contains("Corner 2 of"), "{}", ui.prompt());
+    let mut named = vec![ui.prompt()];
+    ui.line("n");
+    named.push(ui.prompt());
+    assert!(
+        named
+            .iter()
+            .any(|p| p.contains("stops at the other wall") && p.contains("\"Wall ")),
+        "{named:?}"
+    );
     ui.line("p");
-    assert!(ui.prompt().contains("arrangement 1 of"), "{}", ui.prompt());
+    ui.line("p");
+    assert!(ui.prompt().contains("Corner 1 of"), "{}", ui.prompt());
     ui.line("n");
     assert_eq!(styles(&ui), before);
     // Escape lets the corner go and asks for one again; then pick, step and apply with Enter.
@@ -232,7 +268,7 @@ fn the_corner_tool_picks_a_corner_steps_and_applies_in_one_undo_step() {
     ui.line("n");
     ui.line("a");
     assert_ne!(styles(&ui), before);
-    assert!(!ui.prompt().contains("arrangement"), "{}", ui.prompt());
+    assert!(!ui.prompt().contains("Corner "), "{}", ui.prompt());
     undo(&mut ui);
     assert_eq!(styles(&ui), before);
 }

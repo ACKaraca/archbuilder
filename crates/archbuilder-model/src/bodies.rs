@@ -1226,7 +1226,11 @@ fn find_marks(snapshot: &Snapshot) -> Vec<Overlap> {
                     );
                 }
             }
-            if volume > OVERLAP_VOLUME {
+            // A body that stands wholly in an opening of a wall shares nothing with the wall.
+            let in_opening = [(*kind_a, *a), (*kind_b, *b)]
+                .iter()
+                .any(|(kind, id)| *kind == WALL && opening_holds(snapshot, *id, &plan, z));
+            if volume > OVERLAP_VOLUME && !in_opening {
                 out.push(Overlap {
                     first: (*a).min(*b),
                     second: (*a).max(*b),
@@ -1239,6 +1243,42 @@ fn find_marks(snapshot: &Snapshot) -> Vec<Overlap> {
         }
     }
     out
+}
+
+/// Whether one opening of the straight wall `wall` (a door, a window, an opening) holds the
+/// space with the plan outlines `plan` over the heights `z`: along the wall and in height.
+fn opening_holds(snapshot: &Snapshot, wall: ObjectId, plan: &[Vec<P>], z: (f64, f64)) -> bool {
+    const NEAR: f64 = 1.0e-6;
+    let Some(object) = spatial::get(snapshot, wall) else {
+        return false;
+    };
+    let (Some(own), Some((base, _))) = (
+        Wall::from_values(&object.values).filter(|w| !w.is_arc()),
+        wall_heights(snapshot, &object),
+    ) else {
+        return false;
+    };
+    let length = own.length();
+    if length <= NEAR || plan.is_empty() {
+        return false;
+    }
+    let u = [
+        (own.end[0] - own.start[0]) / length,
+        (own.end[1] - own.start[1]) / length,
+    ];
+    let along = |p: &P| (p[0] - own.start[0]) * u[0] + (p[1] - own.start[1]) * u[1];
+    let (from, to) = plan
+        .iter()
+        .flatten()
+        .map(along)
+        .fold((f64::MAX, f64::MIN), |(lo, hi), t| (lo.min(t), hi.max(t)));
+    crate::insert::openings_of(snapshot, wall).iter().any(|o| {
+        let (start, end) = o.extent();
+        start <= from + NEAR
+            && end >= to - NEAR
+            && base + o.sill <= z.0 + NEAR
+            && base + o.top() >= z.1 - NEAR
+    })
 }
 
 fn find_overlaps(snapshot: &Snapshot) -> Vec<Overlap> {

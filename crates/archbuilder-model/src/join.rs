@@ -261,9 +261,14 @@ fn resolve_node(rays: &[Ray]) -> Option<Vec<Corners>> {
     };
     if let [a, b] = rays {
         // A miter that reaches too far falls back to a butt, where the ends leave the choice:
-        // the longer wall runs through, and of two of one length the first counterclockwise.
-        let first = a.length > b.length
-            || (a.length == b.length && a.dir[1].atan2(a.dir[0]) <= b.dir[1].atan2(b.dir[0]));
+        // the longer wall runs through, and of two of one length the one from which the other
+        // turns to the left, which is the same wall however the corner is turned.
+        let same_length = (a.length - b.length).abs() <= JOIN_TOLERANCE;
+        let first = if same_length {
+            cross(a.dir, b.dir) > 0.0
+        } else {
+            a.length > b.length
+        };
         return unchosen(a, b).then(|| stops(a, b, first)).flatten();
     }
     if rays.len() < 3 {
@@ -1494,6 +1499,26 @@ mod tests {
             "{f:?}"
         );
         assert!(f[0][1][0] > 10.0 && f[0][2][0] > 10.0, "{f:?}");
+        // Two walls of one length: the same wall runs through however the corner is turned,
+        // and whichever of the two is listed first.
+        let through_of = |turn: f64| {
+            let at = |angle: f64, length: f64| [length * angle.cos(), length * angle.sin()];
+            let first = wall(at(turn, 6.0), [0.0, 0.0], 0.2, LocationLine::Center);
+            let second = wall([0.0, 0.0], at(turn + 0.26, 6.0), 0.2, LocationLine::Center);
+            let f = footprints(&[first, second]);
+            let g = footprints(&[second, first]);
+            // The wall that runs through reaches past the end of its baseline and covers more
+            // than its plain footprint; the wall that stops covers less.
+            let longer = |foot: &[P; 4], own: &Wall| area(foot) > own.length() * own.thickness;
+            let first_through = longer(&f[0], &first);
+            assert_eq!(first_through, longer(&g[1], &first));
+            assert_ne!(first_through, longer(&f[1], &second));
+            first_through
+        };
+        let reference = through_of(0.0);
+        for turn in [0.5, 1.2, 2.0, std::f64::consts::PI, 4.0, 5.5] {
+            assert_eq!(through_of(turn), reference, "turned by {turn}");
+        }
         // At 60 degrees the miter is short enough, and stays.
         let a = wall([0.0, 0.0], [10.0, 0.0], 0.2, LocationLine::Center);
         let b = wall([10.0, 0.0], [7.0, 5.196_152_4], 0.2, LocationLine::Center);

@@ -27,6 +27,8 @@ struct Picked {
     present: Option<usize>,
     /// The arrangement that is shown.
     shown: usize,
+    /// The name of the wall each arrangement is about, where it is about one.
+    names: Vec<Option<String>>,
 }
 
 /// The state of the corner tool of one tab.
@@ -84,7 +86,16 @@ impl CornerTool {
         }
         let list = corner::arrangements(snapshot, &corner);
         let present = corner::current(snapshot, &corner, &list);
+        let names = list
+            .iter()
+            .map(|a| {
+                a.wall
+                    .and_then(|id| archbuilder_model::spatial::get(snapshot, id))
+                    .and_then(|o| archbuilder_model::types::text(&o.values, 0).map(str::to_owned))
+            })
+            .collect();
         self.picked = Some(Picked {
+            names,
             corner,
             list,
             present,
@@ -139,6 +150,14 @@ impl CornerTool {
             wall: a.wall,
             present: p.present == Some(p.shown),
         })
+    }
+
+    /// The name of the wall the arrangement in turn is about: the one that stops or is left
+    /// out.
+    #[must_use]
+    pub fn wall_name(&self) -> Option<&str> {
+        let p = self.picked.as_ref()?;
+        p.names.get(p.shown)?.as_deref()
     }
 
     /// The ghost: the footprints of the walls of the corner under the arrangement in turn, one

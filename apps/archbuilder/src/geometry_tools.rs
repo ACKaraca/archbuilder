@@ -33,6 +33,7 @@ use archbuilder_commands::bodies::{
 };
 use archbuilder_commands::corner::WALL_CORNER;
 use archbuilder_commands::face::{FACE_PAINT, FACE_REGION_COMMAND};
+use archbuilder_model::corner::Kind;
 use archbuilder_model::types::{STOREY, WALL};
 use archbuilder_model::wall::Wall;
 use archbuilder_model::{bodies, names, pick, spatial};
@@ -87,8 +88,23 @@ const PROMPT_BODY_TARGET: Msg = Msg {
 const PROMPT_CORNER_PICK: Msg = Msg {
     message_id: "ab-prompt-corner-pick",
 };
-const PROMPT_CORNER_STEP: Msg = Msg {
-    message_id: "ab-prompt-corner-step",
+const PROMPT_CORNER_APART: Msg = Msg {
+    message_id: "ab-prompt-corner-step-apart",
+};
+const PROMPT_CORNER_BUTT: Msg = Msg {
+    message_id: "ab-prompt-corner-step-butt",
+};
+const PROMPT_CORNER_JOINED: Msg = Msg {
+    message_id: "ab-prompt-corner-step-joined",
+};
+const PROMPT_CORNER_MITER: Msg = Msg {
+    message_id: "ab-prompt-corner-step-miter",
+};
+const PROMPT_CORNER_SQUARE: Msg = Msg {
+    message_id: "ab-prompt-corner-step-square",
+};
+const PROMPT_CORNER_WITHOUT: Msg = Msg {
+    message_id: "ab-prompt-corner-step-without",
 };
 const PROMPT_FACE_HEIGHT: Msg = Msg {
     message_id: "ab-prompt-face-height",
@@ -218,9 +234,9 @@ pub struct GeometryTools {
     marks: Vec<crate::overlap_view::Hatch>,
     seen: Option<(u64, Vec<bool>)>,
     hatch: Vec<ProductOverlay>,
-    /// The elements the plan drawing whose passes have these addresses draws.
+    /// The plan drawing read last, and the elements it draws.
     drawn: Option<(
-        [usize; 3],
+        std::sync::Arc<archbuilder_model::plan::Built>,
         std::sync::Arc<std::collections::BTreeSet<ObjectId>>,
     )>,
     /// What the command would refuse for the pair under the pointer, and where the pointer is.
@@ -457,13 +473,15 @@ impl GeometryTools {
         let Some(built) = built else {
             return std::sync::Arc::default();
         };
-        // The passes of a drawing are kept while what they read is unchanged: their addresses
-        // say whether this is the drawing read before.
-        let address = built
-            .results()
-            .map(|pass| std::ptr::from_ref(pass) as usize);
+        // The passes of a drawing are kept while what they read is unchanged: the drawing read
+        // before is held, so its passes cannot be freed and their places taken by others.
+        let same = |a: &archbuilder_model::plan::Built, b: &archbuilder_model::plan::Built| {
+            std::sync::Arc::ptr_eq(&a.floors, &b.floors)
+                && std::sync::Arc::ptr_eq(&a.geometry, &b.geometry)
+                && std::sync::Arc::ptr_eq(&a.notes, &b.notes)
+        };
         if let Some((known, set)) = &self.drawn
-            && *known == address
+            && same(known, built)
         {
             return std::sync::Arc::clone(set);
         }
@@ -473,7 +491,7 @@ impl GeometryTools {
             .flat_map(|r| r.links.iter().map(|l| l.source))
             .collect();
         let set = std::sync::Arc::new(set);
-        self.drawn = Some((address, std::sync::Arc::clone(&set)));
+        self.drawn = Some((std::sync::Arc::clone(built), std::sync::Arc::clone(&set)));
         set
     }
 
@@ -563,9 +581,18 @@ impl GeometryTools {
                         dims: PointDims::Two,
                     },
                 ),
+                // The prompt names the arrangement in turn, and the wall it is about.
                 Some(shown) => Prompt::new(
                     "corner-step",
-                    PROMPT_CORNER_STEP.message_id,
+                    match shown.kind {
+                        Kind::Joined => PROMPT_CORNER_JOINED,
+                        Kind::Miter => PROMPT_CORNER_MITER,
+                        Kind::Butt => PROMPT_CORNER_BUTT,
+                        Kind::Square => PROMPT_CORNER_SQUARE,
+                        Kind::Without => PROMPT_CORNER_WITHOUT,
+                        Kind::Apart => PROMPT_CORNER_APART,
+                    }
+                    .message_id,
                     Accept::keywords([
                         KeywordOption::new("next", OPTION_CORNER_NEXT.message_id)
                             .with_shortcut('n'),
@@ -579,7 +606,8 @@ impl GeometryTools {
                     dims: PointDims::Two,
                 })
                 .with_arg("index", (shown.index + 1).to_string())
-                .with_arg("count", shown.count.to_string()),
+                .with_arg("count", shown.count.to_string())
+                .with_arg("wall", tool.wall_name().unwrap_or_default().to_owned()),
             },
             State::Face { side: None, .. } => Prompt::new(
                 "face-pick",

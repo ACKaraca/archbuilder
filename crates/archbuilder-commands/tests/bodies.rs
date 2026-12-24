@@ -1549,3 +1549,32 @@ fn a_floor_has_a_hole_for_each_of_eighty_columns() {
     assert_eq!(derived.boundary.loops.len(), 81);
     close(derived.area(), 1600.0 - 80.0 * 0.16);
 }
+
+#[test]
+fn a_column_that_stands_wholly_in_a_door_shares_nothing_with_the_wall() {
+    let env = Env::new();
+    let wall = wall_of(&env, [0.0, 0.0], [5.0, 0.0], 0.2);
+    run(
+        &env,
+        "archbuilder.door.place",
+        json!({"wall": wall, "distance": 2.5, "width": 1.0, "height": 2.1}),
+    );
+    // A column 2 m high in the door, which is 2.1 m high: by the prisms around the two it
+    // would be an overlap; the opening holds it, so nothing is marked or hatched.
+    let low = id(&run(
+        &env,
+        "archbuilder.column.create",
+        json!({"at": [2.5, 0.0], "section": "40x40", "height": 2.0}),
+    )["member"]);
+    let s = env.snapshot();
+    assert!(bodies::marks(&s).is_empty());
+    assert!(bodies::unjoined(&s).is_empty());
+    let _ = low;
+    // A column 3 m high in the same door shares what is above the door, and is marked.
+    let tall = column_at(&env, [2.3, 0.0]);
+    let with_wall: Vec<ObjectId> = bodies::marks(&env.snapshot())
+        .iter()
+        .filter_map(|o| o.partner(wall))
+        .collect();
+    assert_eq!(with_wall, [tall]);
+}

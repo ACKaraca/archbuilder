@@ -904,3 +904,56 @@ fn an_elevation_has_the_outline_of_a_painted_region() {
     );
     assert_eq!(both[2].len(), seen[2].len());
 }
+
+#[test]
+fn the_paint_of_a_wall_under_a_roof_ends_where_the_wall_ends() {
+    let env = Env::new();
+    // A house of 10 by 6 m under a hip roof of 30 degrees that starts at 3 m; one of its long
+    // walls is 5 m high by itself and attached to the roof, which cuts it off near 3 m.
+    let c = [[0.0, 0.0], [10.0, 0.0], [10.0, 6.0], [0.0, 6.0]];
+    let walls: Vec<ObjectId> = (0..4)
+        .map(|k| {
+            id(&run(
+                &env,
+                "archbuilder.wall.create",
+                json!({"start": c[k], "end": c[(k + 1) % 4], "thickness": 0.2,
+                       "height": if k == 0 { 5.0 } else { 3.0 }}),
+            )["wall"])
+        })
+        .collect();
+    run(
+        &env,
+        "archbuilder.roof.create",
+        json!({"picks": [[5.0, 3.0]], "slope": 30.0_f64.to_radians(), "base_offset": 3.0}),
+    );
+    let wall = walls[0];
+    run(
+        &env,
+        "archbuilder.face.region",
+        json!({"host": wall, "face": "interior", "material": "Paint"}),
+    );
+    let free = painted(&env, wall);
+    close(free, 50.0);
+    run(
+        &env,
+        "archbuilder.wall.attach_top",
+        json!({"walls": [wall]}),
+    );
+    // Attached, the wall ends under the roof: its paint covers what is left of the side, and
+    // the solid of the paint stands nowhere above the wall.
+    let attached = painted(&env, wall);
+    assert!(attached < 0.75 * free && attached > 20.0, "{attached}");
+    let s = env.snapshot();
+    let top = archbuilder_model::cleanup::wall_pieces(&s, &spatial::get(&s, wall).unwrap())
+        .unwrap()
+        .unwrap()
+        .iter()
+        .map(|p| p.solid.bounding_box().max().z)
+        .fold(f64::MIN, f64::max);
+    for slab in slabs(&env, wall) {
+        let high = slab.solid.bounding_box().max().z;
+        assert!(high <= top + 0.02, "{high} above {top}");
+    }
+    let volume: f64 = slabs(&env, wall).iter().map(|s| s.solid.volume()).sum();
+    close(volume, attached * archbuilder_model::face_region::PROUD);
+}
