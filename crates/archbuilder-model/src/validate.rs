@@ -705,7 +705,10 @@ fn check_floors(candidate: &Snapshot, touched: &BTreeMap<ObjectId, Change>, out:
     floors.sort_by_key(|f| f.id);
     floors.dedup_by_key(|f| f.id);
     for floor in floors {
-        let error = match crate::floor::Derived::of(candidate, &floor) {
+        // The floor as its record makes it: the columns and beams that pass through it by a
+        // join or a cut are derived holes without a limit of their number, and a hole of one
+        // that touches an edge or another hole is no fault of the floor.
+        let error = match crate::floor::Derived::plain(candidate, &floor) {
             None => codes::FLOOR_MALFORMED,
             Some(d) => match d.boundary.check() {
                 Ok(()) if d.slope_ok() => continue,

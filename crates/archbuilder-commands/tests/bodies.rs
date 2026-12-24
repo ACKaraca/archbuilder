@@ -1525,7 +1525,7 @@ fn members_through_a_floor_are_taken_out_one_by_one_and_never_divide_it() {
         code_of(&env, "archbuilder.body.cut", pair(floor, across)),
         "ab.cmd.body_fixed"
     );
-    assert_eq!(floor_of(&env, floor).unpassed, 0);
+    assert!(floor_of(&env, floor).unpassed.is_empty());
 }
 
 #[test]
@@ -1548,4 +1548,174 @@ fn a_floor_has_a_hole_for_each_of_eighty_columns() {
     let derived = floor_of(&env, floor);
     assert_eq!(derived.boundary.loops.len(), 81);
     close(derived.area(), 1600.0 - 80.0 * 0.16);
+}
+
+// The second check of bodies that give way.
+
+#[test]
+fn a_slab_with_many_members_through_it_does_not_block_what_is_done_beside_it() {
+    let env = Env::new();
+    let floor = id(&run(
+        &env,
+        "archbuilder.floor.create",
+        json!({"points": [[0.0, 0.0], [40.0, 0.0], [40.0, 40.0], [0.0, 40.0]], "thickness": 0.2}),
+    )["floor"]);
+    let through = |at: [f64; 2]| {
+        let column = id(&run(
+            &env,
+            "archbuilder.column.create",
+            json!({"at": at, "section": "40x40", "height": 3.0, "base_offset": -1.0}),
+        )["member"]);
+        run(&env, "archbuilder.body.cut", pair(floor, column));
+        column
+    };
+    // 64 columns through the slab: more loops than a drawn boundary may have. The slab is
+    // judged by what was drawn, so a wall elsewhere, a move of the slab and a change of its
+    // boundary all go through.
+    for k in 0..64 {
+        through([2.0 + 4.0 * f64::from(k % 8), 2.0 + 4.5 * f64::from(k / 8)]);
+    }
+    assert_eq!(floor_of(&env, floor).boundary.loops.len(), 65);
+    wall_of(&env, [50.0, 0.0], [55.0, 0.0], 0.2);
+    run(
+        &env,
+        "archbuilder.modify.move",
+        json!({"objects": [floor], "displacement": [0.1, 0.0]}),
+    );
+    run(
+        &env,
+        "archbuilder.floor.add_hole",
+        json!({"floor": floor, "points": [[36.0, 36.0], [38.0, 36.0], [38.0, 38.0], [36.0, 38.0]]}),
+    );
+    let outline = [[0.1, 0.0], [40.1, 0.0], [40.1, 41.0], [0.1, 41.0]];
+    let vertices: Vec<Json> = outline
+        .iter()
+        .map(|p| json!({"loop_index": 0, "point": p}))
+        .collect();
+    run(
+        &env,
+        "archbuilder.floor.edit_boundary",
+        json!({"floor": floor, "vertices": vertices}),
+    );
+    // Two columns that touch corner to corner, and one whose face lies half a millimeter
+    // inside the edge of the slab: derived holes that a drawn boundary would not be allowed.
+    let env = Env::new();
+    let floor = id(&run(
+        &env,
+        "archbuilder.floor.create",
+        json!({"points": [[0.0, 0.0], [10.0, 0.0], [10.0, 6.0], [0.0, 6.0]], "thickness": 0.2}),
+    )["floor"]);
+    let through = |at: [f64; 2]| {
+        let column = id(&run(
+            &env,
+            "archbuilder.column.create",
+            json!({"at": at, "section": "40x40", "height": 3.0, "base_offset": -1.0}),
+        )["member"]);
+        run(&env, "archbuilder.body.cut", pair(floor, column));
+    };
+    through([3.0, 3.0]);
+    through([3.4, 3.4]);
+    through([0.2005, 1.0]);
+    close(floor_of(&env, floor).area(), 60.0 - 3.0 * 0.16);
+    wall_of(&env, [20.0, 0.0], [25.0, 0.0], 0.2);
+}
+
+#[test]
+fn a_beam_must_reach_through_the_roof_along_its_whole_way_under_it() {
+    let env = Env::new();
+    let roof = roofed_house(&env);
+    let whole = roof_volume(&env, roof);
+    let beam = |from: [f64; 2], to: [f64; 2], section: &str, z: f64| {
+        id(&run(
+            &env,
+            "archbuilder.beam.create",
+            json!({"start": from, "end": to, "section": section, "z": z}),
+        )["member"])
+    };
+    // A beam across the house under the ridge, its top at 3.5 m: at the eaves it reaches
+    // through the slab, 1.2 m below the ridge it does not. Refused, the roof stays whole.
+    let low = beam([5.0, 0.0], [5.0, 6.0], "30x50", 3.5);
+    assert_eq!(
+        code_of(&env, "archbuilder.body.cut", pair(roof, low)),
+        "ab.cmd.body_fixed"
+    );
+    assert_eq!(
+        code_of(&env, "archbuilder.body.join", pair(roof, low)),
+        "ab.cmd.body_fixed"
+    );
+    close(roof_volume(&env, roof), whole);
+    // A beam 4 m deep that reaches through the whole roof and sticks out past both eaves: what
+    // lies under the roof counts, and it is cut out.
+    let deep = beam([2.0, -2.0], [2.0, 8.0], "300x4000", 6.0);
+    run(&env, "archbuilder.body.cut", pair(roof, deep));
+    assert!(
+        roof_volume(&env, roof) < whole - 0.3,
+        "{}",
+        roof_volume(&env, roof)
+    );
+}
+
+#[test]
+fn a_member_moved_to_divide_a_floor_has_no_effect_and_blocks_no_other() {
+    let env = Env::new();
+    let floor = id(&run(
+        &env,
+        "archbuilder.floor.create",
+        json!({"points": [[0.0, 0.0], [10.0, 0.0], [10.0, 6.0], [0.0, 6.0]], "thickness": 0.2}),
+    )["floor"]);
+    let beam = |from: [f64; 2], to: [f64; 2]| {
+        id(&run(
+            &env,
+            "archbuilder.beam.create",
+            json!({"start": from, "end": to, "section": "30x50", "z": 0.1}),
+        )["member"])
+    };
+    // Three beams of a ring, and the fourth 1 m aside, where it divides nothing: all four cut.
+    let ring = [
+        beam([2.0, 1.5], [8.0, 1.5]),
+        beam([8.0, 1.5], [8.0, 4.5]),
+        beam([8.0, 4.5], [2.0, 4.5]),
+    ];
+    let fourth = beam([1.0, 4.5], [1.0, 1.5]);
+    for member in ring.iter().chain([&fourth]) {
+        run(&env, "archbuilder.body.cut", pair(floor, *member));
+    }
+    let before = floor_of(&env, floor).area();
+    // The fourth moved to close the ring: its cut has no effect now. The slab keeps the plan
+    // of the fourth (no beam is taken out twice, none removes the bay), the cut is listed as
+    // inactive and the pair is an overlap again.
+    run(
+        &env,
+        "archbuilder.modify.move",
+        json!({"objects": [fourth], "displacement": [1.0, 0.0]}),
+    );
+    let derived = floor_of(&env, floor);
+    assert_eq!(derived.unpassed, [fourth]);
+    assert!(derived.area() > before, "{} {before}", derived.area());
+    let list = listed(&env);
+    let cut = list["cuts"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|c| c["bodies"][1] == json!(fourth))
+        .unwrap()
+        .clone();
+    assert_eq!(cut["active"], false, "{list}");
+    assert!(
+        list["overlaps"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|o| o["bodies"].as_array().unwrap().contains(&json!(fourth))),
+        "{list}"
+    );
+    // A column elsewhere in the slab is cut as ever: the beam without effect blocks no other.
+    let column = id(&run(
+        &env,
+        "archbuilder.column.create",
+        json!({"at": [9.0, 0.8], "section": "40x40", "height": 3.0, "base_offset": -1.0}),
+    )["member"]);
+    let with_beam = floor_of(&env, floor).area();
+    run(&env, "archbuilder.body.cut", pair(floor, column));
+    close(floor_of(&env, floor).area(), with_beam - 0.16);
 }

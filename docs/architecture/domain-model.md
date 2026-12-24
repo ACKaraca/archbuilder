@@ -1950,8 +1950,14 @@ exchange file of the slab have the hole. The plans of the members are taken out 
 one (`floor::Boundary::without`), without a limit of their number, and the space a ring of
 members encloses stays slab; a floor stays one piece, so a member that would divide it is
 refused (`ab.cmd.body_fixed` for one member alone, `ab.cmd.body_divides` for the one that would
-close a ring), and one that comes to divide it by a later change is counted in
-`floor::Derived::unpassed` and not taken out. A leaning wall, a wall with a profile, a sloped floor and any other beam take
+close a ring), and one that comes to divide it by a later change is named in
+`floor::Derived::unpassed` and not taken out: its record has no effect, is listed as inactive,
+the pair is an overlap again, and it stands in the way of no other member. A floor is judged
+valid by the boundary its record makes (`floor::Derived::plain`); the holes of passing members
+are derived and may be more, and nearer to an edge or to each other, than a drawn boundary may
+have. Under a roof a member is asked along the sides of its plan, every 0.1 m, so that a ridge
+or a hip between its corners is seen, and what sticks out past the edge of the roof does not
+count. A leaning wall, a wall with a profile, a sloped floor and any other beam take
 space but keep their own body, and a roof takes none: a join or a cut that would ask otherwise is
 refused (`ab.cmd.body_fixed`). Under a roof, the part of a wall above the top of a taker
 is left out where the roof comes down to that top. Whether a join touches is found with the
