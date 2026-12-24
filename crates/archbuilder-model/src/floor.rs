@@ -1514,6 +1514,59 @@ pub fn vertices_by(
     offset: f64,
     want: &dyn Fn(usize, &[[f64; 2]]) -> Face,
 ) -> std::result::Result<Vec<Vertex>, WallsRefusal> {
+    // A wall shorter than it is thick may have no edge of its own on the chosen face: the
+    // faces of its neighbors meet before they reach it (a rest of a few millimeters between two
+    // rounded corners, a facet on the inside of a tight arc). Such walls are left out and the
+    // chain is read again, until every wall that is left has its edge.
+    let mut chain: Vec<(usize, (ObjectId, Wall))> = walls.iter().copied().enumerate().collect();
+    loop {
+        let current: Vec<(ObjectId, Wall)> = chain.iter().map(|(_, wall)| *wall).collect();
+        let original: Vec<usize> = chain.iter().map(|(k, _)| *k).collect();
+        let face =
+            |k: usize, polygon: &[[f64; 2]]| want(original.get(k).copied().unwrap_or(k), polygon);
+        match vertices_once(&current, offset, &face)? {
+            Made::Vertices(vertices) => return Ok(vertices),
+            Made::Swallowed(gone) => {
+                let mut at = 0;
+                chain.retain(|_| {
+                    at += 1;
+                    !gone.contains(&(at - 1))
+                });
+            }
+        }
+    }
+}
+
+/// What one reading of a chain gives: its vertices, or the walls that have no edge of their own.
+enum Made {
+    Vertices(Vec<Vertex>),
+    Swallowed(Vec<usize>),
+}
+
+/// The sine of the angle below which two walls that follow each other run nearly in one line:
+/// 7.5 degrees, more than a facet of an arc turns from the wall the arc runs into.
+const NEARLY_IN_LINE: f64 = 0.13;
+
+/// Where two walls that follow each other meet: the middle of their nearest ends.
+fn joint(w0: &Wall, w1: &Wall) -> [f64; 2] {
+    let mut best = (f64::MAX, w0.end);
+    for p in [w0.start, w0.end] {
+        for q in [w1.start, w1.end] {
+            let d = sub(q, p);
+            let gap = d[0].hypot(d[1]);
+            if gap < best.0 {
+                best = (gap, [(p[0] + q[0]) / 2.0, (p[1] + q[1]) / 2.0]);
+            }
+        }
+    }
+    best.1
+}
+
+fn vertices_once(
+    walls: &[(ObjectId, Wall)],
+    offset: f64,
+    want: &dyn Fn(usize, &[[f64; 2]]) -> Face,
+) -> std::result::Result<Made, WallsRefusal> {
     let n = walls.len();
     if !(3..=MAX_VERTICES).contains(&n) {
         return Err(WallsRefusal::NoLoop);
@@ -1527,8 +1580,22 @@ pub fn vertices_by(
                 let a = Line::of_face(w0, faces[before], offset);
                 let b = Line::of_face(w1, faces[k], offset);
                 let (a, b) = a.zip(b).ok_or(WallsRefusal::Parallel)?;
+                // Walls that run nearly in one line but whose faces do not (another thickness:
+                // a facet of an arc and the wall the arc runs into) have face lines that meet
+                // far from where the walls meet. They make a step there instead, as walls in
+                // one line do.
+                if let Some(p) = a.meet(&b) {
+                    let m = joint(w0, w1);
+                    let far = sub(p, m);
+                    if cross(a.dir, b.dir).abs() < NEARLY_IN_LINE
+                        && far[0].hypot(far[1]) > w0.thickness.max(w1.thickness)
+                    {
+                        return Ok(vec![a.project(m), b.project(m)]);
+                    }
+                    return Ok(vec![p]);
+                }
                 // Collinear neighbors (a wall split in two) meet where their ends meet.
-                if let Some(p) = a.meet(&b).or_else(|| junction(w0, w1, &a, &b)) {
+                if let Some(p) = junction(w0, w1, &a, &b) {
                     return Ok(vec![p]);
                 }
                 let base = Line::through(w0.start, w0.end).zip(Line::through(w1.start, w1.end));
@@ -1575,26 +1642,43 @@ pub fn vertices_by(
         })
         .collect();
     let points = lines(&faces)?;
-    Ok((0..n)
-        .flat_map(|k| {
-            let last = points[k].len() - 1;
-            points[k]
-                .iter()
-                .enumerate()
-                .map(move |(i, point)| (k, i == last, *point))
+    // A short wall whose edge on its face would run against the wall has none.
+    let swallowed: Vec<usize> = (0..n)
+        .filter(|&k| {
+            let next = (k + 1) % n;
+            let (Some(from), Some(to)) = (points[k].last(), points[next].first()) else {
+                return false;
+            };
+            let run = sub(polygon[next], polygon[k]);
+            let wall = &walls[k].1;
+            dot(sub(*to, *from), run) < -1.0e-12 && wall.length() < wall.thickness
         })
-        .map(|(k, along_wall, point)| Vertex {
-            loop_index: 0,
-            point,
-            // The edge from vertex k follows wall k; the step of a separation line follows none.
-            edge: along_wall.then_some(Association {
-                wall: walls[k].0,
-                face: faces[k],
-                offset,
-            }),
-            bulge: 0.0,
-        })
-        .collect())
+        .collect();
+    if !swallowed.is_empty() && n - swallowed.len() >= 3 {
+        return Ok(Made::Swallowed(swallowed));
+    }
+    Ok(Made::Vertices(
+        (0..n)
+            .flat_map(|k| {
+                let last = points[k].len() - 1;
+                points[k]
+                    .iter()
+                    .enumerate()
+                    .map(move |(i, point)| (k, i == last, *point))
+            })
+            .map(|(k, along_wall, point)| Vertex {
+                loop_index: 0,
+                point,
+                // The edge from vertex k follows wall k; the step of a separation line follows none.
+                edge: along_wall.then_some(Association {
+                    wall: walls[k].0,
+                    face: faces[k],
+                    offset,
+                }),
+                bulge: 0.0,
+            })
+            .collect(),
+    ))
 }
 
 /// The vertices of an outline over the open chain `walls` (two or more, in order, each meeting the

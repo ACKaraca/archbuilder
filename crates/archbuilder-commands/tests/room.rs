@@ -942,3 +942,63 @@ fn a17_a_half_circle_wall_and_two_of_them_bound_rooms() {
     assert!((room.area().unwrap() - 16.69).abs() < 0.02);
     assert!((room.footprint.gross_area().unwrap() - 18.28).abs() < 0.02);
 }
+
+// Issue 122, the cases left after the correction for curved walls.
+
+impl Env {
+    /// A wall of `thickness`, straight or with `bulge`.
+    fn thick(&self, a: [f64; 2], b: [f64; 2], thickness: f64, bulge: f64) {
+        self.run(
+            "archbuilder.wall.create",
+            json!({"start": a, "end": b, "thickness": thickness, "bulge": bulge}),
+        )
+        .unwrap();
+    }
+}
+
+/// The bulge of a quarter circle that turns to the left.
+const QUARTER: f64 = 0.414_213_562_373_095_03;
+
+#[test]
+fn a_rounded_corner_between_walls_of_two_thicknesses_encloses_its_room() {
+    // A room of 6 by 4 m by the center lines of its walls, 0.2 and 0.4 m thick in turn, with
+    // the corner at (6, 0) rounded with a radius of 1 m.
+    let room = |arc: f64| {
+        let env = Env::new();
+        env.thick([0.0, 0.0], [5.0, 0.0], 0.2, 0.0);
+        env.thick([5.0, 0.0], [6.0, 1.0], arc, QUARTER);
+        env.thick([6.0, 1.0], [6.0, 4.0], 0.4, 0.0);
+        env.thick([6.0, 4.0], [0.0, 4.0], 0.2, 0.0);
+        env.thick([0.0, 4.0], [0.0, 0.0], 0.4, 0.0);
+        env
+    };
+    // Between the inner faces the room is 5.6 by 3.8 m. In the corner, the square of 0.8 by
+    // 0.9 m from the center of the arc gives way to what lies inside the inner face of the arc.
+    let square = 5.6 * 3.8 - 0.8 * 0.9;
+    let quarter = |r: f64| std::f64::consts::PI * r * r / 4.0;
+    // The arc as thick as the wall it leaves, 0.2 m: its inner face has the radius 0.9 and ends
+    // 0.1 m before the face of the thicker wall, with a step.
+    room(0.2).curved_rooms(&[[3.0, 2.0]], &[square + quarter(0.9)]);
+    // The arc as thick as the wall it arrives at, 0.4 m: radius 0.8, and the step is at its
+    // start, 0.1 m up from the face of the thinner wall.
+    room(0.4).curved_rooms(&[[3.0, 2.0]], &[square + quarter(0.8)]);
+}
+
+#[test]
+fn a_straight_rest_of_millimeters_between_two_rounded_corners_encloses_its_room() {
+    // A room of 6 by 3 m whose side of 3 m has both corners rounded with a radius of 1.498 m:
+    // 4 mm of that side stay straight.
+    let env = Env::new();
+    let r = 1.498;
+    env.thick([r, 0.0], [6.0, 0.0], 0.2, 0.0);
+    env.thick([6.0, 0.0], [6.0, 3.0], 0.2, 0.0);
+    env.thick([6.0, 3.0], [r, 3.0], 0.2, 0.0);
+    env.thick([r, 3.0], [0.0, 3.0 - r], 0.2, QUARTER);
+    env.thick([0.0, 3.0 - r], [0.0, r], 0.2, 0.0);
+    env.thick([0.0, r], [r, 0.0], 0.2, QUARTER);
+    // Between the inner faces 5.8 by 2.8 m; at each rounded corner the square of 1.398 m gives
+    // way to the quarter circle of that radius.
+    let inner = r - 0.1;
+    let corner = inner * inner * (1.0 - std::f64::consts::PI / 4.0);
+    env.curved_rooms(&[[3.0, 1.5]], &[5.8 * 2.8 - 2.0 * corner]);
+}
