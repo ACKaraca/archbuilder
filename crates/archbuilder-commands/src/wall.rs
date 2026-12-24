@@ -420,10 +420,10 @@ fn because_of_deletion(error: Error, named: &[String]) -> Error {
     if named.is_empty() || error.code() != archbuilder_model::error::codes::INSERT_OUTSIDE.code {
         return error;
     }
+    // Which of several walls is the cause is not known here: all are named, three at most.
     let deleted = match named {
-        [one] => one.clone(),
-        [first, rest @ ..] => format!("{first} (+{})", rest.len()),
-        [] => String::new(),
+        [first, second, third, _, ..] => format!("{first}, {second}, {third}, …"),
+        some => some.join(", "),
     };
     let mut out = Error::new(codes::DELETE_UNFITS).with_arg("deleted", deleted);
     for (name, value) in error.arguments() {
