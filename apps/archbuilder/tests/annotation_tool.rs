@@ -533,7 +533,7 @@ fn the_grid_edits_of_an_annotation_are_annotation_set_calls() {
             .with("value", value)
     };
     for (field, value) in [("style", json!(1)), ("override_text", json!("{} net"))] {
-        let calls = archbuilder::properties::annotation_edits(&edit(field, value));
+        let calls = archbuilder::properties::annotation_edits(&edit(field, value), &rig.snapshot());
         assert_eq!(calls.len(), 1);
         assert_eq!(calls[0].command, "archbuilder.annotation.set");
         rig.invoke(&calls[0].command, Value::Object(calls[0].params.clone()));
@@ -541,7 +541,37 @@ fn the_grid_edits_of_an_annotation_are_annotation_set_calls() {
     let a = &rig.annotations()[0].annotation;
     assert_eq!(a.style, Style::Linear);
     assert_eq!(a.text.as_deref(), Some("{} net"));
-    assert!(archbuilder::properties::annotation_edits(&edit("kind", json!(1))).is_empty());
+    assert!(
+        archbuilder::properties::annotation_edits(&edit("kind", json!(1)), &rig.snapshot())
+            .is_empty()
+    );
+}
+
+#[test]
+fn a_change_of_the_wrap_width_adds_to_each_note() {
+    use arc_ui::Intent;
+    let rig = Rig::new();
+    for (at, wrap) in [(1.0, 1.5), (3.0, 2.0)] {
+        rig.invoke(
+            "archbuilder.annotation.text",
+            json!({"at": [at, 2.0], "text": "note", "wrap": wrap}),
+        );
+    }
+    let notes: Vec<String> = rig.annotations().iter().map(|e| e.id.to_string()).collect();
+    let intent = Intent::new("archbuilder.property.set")
+        .with("objects", json!(notes))
+        .with("field", "wrap")
+        .with("change", json!(0.25));
+    for call in archbuilder::properties::annotation_edits(&intent, &rig.snapshot()) {
+        rig.invoke(&call.command, Value::Object(call.params));
+    }
+    let mut wraps: Vec<f64> = rig
+        .annotations()
+        .iter()
+        .filter_map(|e| e.annotation.wrap)
+        .collect();
+    wraps.sort_by(f64::total_cmp);
+    assert_eq!(wraps, [1.75, 2.25]);
 }
 
 #[test]

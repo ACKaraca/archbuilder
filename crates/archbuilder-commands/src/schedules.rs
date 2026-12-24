@@ -717,6 +717,7 @@ fn set_cell(ctx: &mut Context<'_>, p: SetCell) -> Result<CellSet> {
                     objects: vec![IdParam(id)],
                     field: name.to_owned(),
                     value: p.value.clone(),
+                    change: None,
                 },
             )?;
             out.changed += 1;

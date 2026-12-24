@@ -5006,10 +5006,11 @@ fn text_field(name: &str) -> FieldDecl {
 }
 
 /// The `archbuilder.annotation.set` calls that make the grid edit `intent` (`objects`, `field`,
-/// `value`) of annotations: one per object, none for a row the command has no parameter for.
+/// `value`, or `change` of the wrap width) of annotations: one per object, none for a row the
+/// command has no parameter for.
 #[must_use]
-pub fn annotation_edits(intent: &Intent) -> Vec<Intent> {
-    use archbuilder_model::annotation::Style;
+pub fn annotation_edits(intent: &Intent, snapshot: &Snapshot) -> Vec<Intent> {
+    use archbuilder_model::annotation::{Annotation, Style};
     let params = &intent.params;
     let value = params.get("value");
     let (name, value) = match (params.get("field").and_then(|f| f.as_str()), value) {
@@ -5022,19 +5023,30 @@ pub fn annotation_edits(intent: &Intent) -> Vec<Intent> {
             ("style", style.map(serde_json::Value::from))
         }
         (Some("text" | "override_text"), Some(v)) => ("text", v.is_string().then(|| v.clone())),
-        (Some("wrap"), Some(v)) => ("wrap", v.is_number().then(|| v.clone())),
+        (Some("wrap"), v) => ("wrap", v.filter(|v| v.is_number()).cloned()),
         _ => return Vec::new(),
     };
-    let (Some(value), Some(objects)) = (value, params.get("objects").and_then(|o| o.as_array()))
-    else {
+    let Some(objects) = params.get("objects").and_then(|o| o.as_array()) else {
         return Vec::new();
     };
+    let change = params.get("change").and_then(serde_json::Value::as_f64);
     objects
         .iter()
-        .map(|id| {
-            Intent::new(archbuilder_commands::annotation::SET)
-                .with("annotation", id.clone())
-                .with(name, value.clone())
+        .filter_map(|id| {
+            let value = match change {
+                // A note that does not wrap counts from nothing; the command checks the range.
+                Some(change) if name == "wrap" => {
+                    let object = spatial::get(snapshot, id.as_str()?.parse().ok()?)?;
+                    let note = Annotation::from_values(&object.values)?;
+                    serde_json::Value::from(note.wrap.unwrap_or(0.0) + change)
+                }
+                _ => value.clone()?,
+            };
+            Some(
+                Intent::new(archbuilder_commands::annotation::SET)
+                    .with("annotation", id.clone())
+                    .with(name, value),
+            )
         })
         .collect()
 }
@@ -5298,8 +5310,11 @@ impl Panel for PropertiesPanel {
                 None => intent,
             };
             if first_key == types::ANNOTATION && !mixed {
-                cx.actions
-                    .extend(annotation_edits(&intent).into_iter().map(Action::Intent));
+                cx.actions.extend(
+                    annotation_edits(&intent, &snapshot)
+                        .into_iter()
+                        .map(Action::Intent),
+                );
             } else {
                 cx.actions.push(Action::Intent(intent));
             }

@@ -435,3 +435,31 @@ fn splitting_a_wall_under_a_floor_keeps_the_floor_whole_without_a_warning_and_me
     near(area(&env), before);
     assert_eq!(floor_warnings(&env), 0);
 }
+
+#[test]
+fn a_change_adds_to_what_each_of_several_objects_holds() {
+    let env = Env::new();
+    let low = env.wall([0.0, 0.0], [4.0, 0.0]);
+    let high = env.wall([0.0, 2.0], [4.0, 2.0]);
+    env.run(
+        "archbuilder.property.set",
+        json!({"objects": [high], "field": "height", "value": 4.0}),
+    )
+    .unwrap();
+    let before = (env.get(low).height, env.get(high).height);
+    env.run(
+        "archbuilder.property.set",
+        json!({"objects": [low, high], "field": "height", "change": 0.2}),
+    )
+    .unwrap();
+    near(env.get(low).height, before.0 + 0.2);
+    near(env.get(high).height, before.1 + 0.2);
+    // A value and a change at once is refused, and so is a change of a text.
+    for params in [
+        json!({"objects": [low], "field": "height", "value": 3.0, "change": 0.2}),
+        json!({"objects": [low], "field": "name", "change": 0.2}),
+    ] {
+        let refused = env.run("archbuilder.property.set", params).unwrap_err();
+        assert_eq!(refused.code(), "ab.cmd.value_invalid");
+    }
+}

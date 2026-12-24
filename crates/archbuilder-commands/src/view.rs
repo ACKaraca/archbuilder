@@ -275,6 +275,7 @@ fn set(ctx: &mut Context<'_>, p: SetView) -> Result<ViewMade> {
             objects: vec![IdParam(id)],
             field: p.field,
             value: p.value,
+            change: None,
         },
     )?;
     ensure_valid(ctx)?;
