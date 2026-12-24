@@ -957,3 +957,53 @@ fn the_paint_of_a_wall_under_a_roof_ends_where_the_wall_ends() {
     let volume: f64 = slabs(&env, wall).iter().map(|s| s.solid.volume()).sum();
     close(volume, attached * archbuilder_model::face_region::PROUD);
 }
+
+#[test]
+fn the_paint_of_a_wall_that_reaches_up_to_its_roof_reaches_up_with_it() {
+    let env = Env::new();
+    // A house of 10 by 6 m whose walls are 2 m high by their records, under a hip roof that
+    // starts at 3 m. A wall attached to the roof reaches up to its underside, and so does the
+    // paint of its side: more than the 2 m of the record.
+    let c = [[0.0, 0.0], [10.0, 0.0], [10.0, 6.0], [0.0, 6.0]];
+    let walls: Vec<ObjectId> = (0..4)
+        .map(|k| {
+            id(&run(
+                &env,
+                "archbuilder.wall.create",
+                json!({"start": c[k], "end": c[(k + 1) % 4], "thickness": 0.2, "height": 2.0}),
+            )["wall"])
+        })
+        .collect();
+    run(
+        &env,
+        "archbuilder.roof.create",
+        json!({"picks": [[5.0, 3.0]], "slope": 30.0_f64.to_radians(), "base_offset": 3.0}),
+    );
+    let wall = walls[0];
+    run(
+        &env,
+        "archbuilder.face.region",
+        json!({"host": wall, "face": "exterior", "material": "Paint"}),
+    );
+    close(painted(&env, wall), 20.0);
+    run(
+        &env,
+        "archbuilder.wall.attach_top",
+        json!({"walls": [wall]}),
+    );
+    let s = env.snapshot();
+    let top = archbuilder_model::cleanup::wall_pieces(&s, &spatial::get(&s, wall).unwrap())
+        .unwrap()
+        .unwrap()
+        .iter()
+        .map(|p| p.solid.bounding_box().max().z)
+        .fold(f64::MIN, f64::max);
+    assert!(top > 2.5, "{top}");
+    let reached = painted(&env, wall);
+    assert!(reached > 25.0, "{reached}");
+    let high = slabs(&env, wall)
+        .iter()
+        .map(|slab| slab.solid.bounding_box().max().z)
+        .fold(f64::MIN, f64::max);
+    assert!((high - top).abs() < 0.2, "{high} vs {top}");
+}

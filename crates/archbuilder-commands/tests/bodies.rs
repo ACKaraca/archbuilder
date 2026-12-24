@@ -1746,3 +1746,24 @@ fn a_member_moved_to_divide_a_floor_has_no_effect_and_blocks_no_other() {
     run(&env, "archbuilder.body.cut", pair(floor, column));
     close(floor_of(&env, floor).area(), with_beam - 0.16);
 }
+
+#[test]
+fn a_column_that_stands_wholly_in_a_door_of_a_curved_wall_shares_nothing_with_it() {
+    let env = Env::new();
+    // A quarter circle of radius 5 about the origin, and a door in its middle.
+    let wall = common::arc(&env);
+    let quarter = std::f64::consts::FRAC_PI_2 * 5.0;
+    run(
+        &env,
+        "archbuilder.door.place",
+        json!({"wall": wall, "distance": quarter / 2.0, "width": 1.2, "height": 2.1}),
+    );
+    // A column 2 m high where the door is, on the arc at 45 degrees.
+    let at = 5.0 * std::f64::consts::FRAC_PI_4.cos();
+    id(&run(
+        &env,
+        "archbuilder.column.create",
+        json!({"at": [at, at], "section": "30x30", "height": 2.0}),
+    )["member"]);
+    assert!(bodies::marks(&env.snapshot()).is_empty());
+}
