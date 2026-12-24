@@ -282,6 +282,7 @@ pub fn labels(snapshot: &Snapshot, view: ObjectId) -> Vec<RoomLabel> {
         .iter()
         .map(|e| RoomLabel::of(e, room::net_area(snapshot, e), scale))
         .collect();
+    into_crop(snapshot, view, &entries, &mut labels);
     fit(&entries, &mut labels);
     clear_of_things(snapshot, view, &entries, &mut labels);
     cropped(snapshot, view, labels)
@@ -292,6 +293,21 @@ fn fit(entries: &[Entry], labels: &mut [RoomLabel]) {
     for (entry, label) in entries.iter().zip(labels) {
         label.fit(entry);
         label.lead(entry);
+    }
+}
+
+/// In a cropped view, a label that was put outside the crop while its room's point is inside
+/// stands at the automatic place: the view shows the room, so it names it.
+fn into_crop(snapshot: &Snapshot, view: ObjectId, entries: &[Entry], labels: &mut [RoomLabel]) {
+    let Some(crop) = crate::spatial::get(snapshot, view).and_then(|v| crate::crop::of(&v.values))
+    else {
+        return;
+    };
+    for (entry, label) in entries.iter().zip(labels) {
+        if label.placed && !crop.contains(label.at) && crop.contains(entry.room.point) {
+            label.at = entry.room.point;
+            label.placed = false;
+        }
     }
 }
 
@@ -318,6 +334,7 @@ pub fn labels_ready(snapshot: &Snapshot, view: ObjectId) -> Option<Vec<RoomLabel
         .iter()
         .map(|e| Some(RoomLabel::of(e, room::net_area_ready(snapshot, e)?, scale)))
         .collect::<Option<Vec<_>>>()?;
+    into_crop(snapshot, view, &entries, &mut labels);
     fit(&entries, &mut labels);
     clear_of_things(snapshot, view, &entries, &mut labels);
     Some(cropped(snapshot, view, labels))
