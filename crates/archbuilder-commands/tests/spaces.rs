@@ -192,3 +192,32 @@ fn an_area_plan_shows_its_areas_and_marks_move_with_the_model() {
         1
     );
 }
+
+#[test]
+fn an_area_bounded_by_curved_walls_is_enclosed() {
+    let env = Env::new();
+    for (a, b) in [([3.0, 0.0], [-3.0, 0.0]), ([-3.0, 0.0], [3.0, 0.0])] {
+        env.run(
+            "archbuilder.wall.create",
+            json!({"start": a, "end": b, "bulge": 1.0, "thickness": 0.2}),
+        )
+        .unwrap();
+    }
+    env.run(
+        "archbuilder.area_scheme.create",
+        json!({"name": "clear", "rule": "net"}),
+    )
+    .unwrap();
+    let made = env
+        .run(
+            "archbuilder.area.create",
+            json!({"scheme": "clear", "points": [[0.0, 0.0]]}),
+        )
+        .unwrap()
+        .value;
+    let size = made["sizes"][0].as_f64().unwrap();
+    assert!(
+        (size - std::f64::consts::PI * 2.9 * 2.9).abs() < 0.04,
+        "{size}"
+    );
+}

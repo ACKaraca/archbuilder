@@ -803,7 +803,7 @@ fn zoom(ui: &mut Ui, at: [f64; 2], per_meter: f32) {
         ui.frame(
             vec![egui::Event::MouseWheel {
                 unit: egui::MouseWheelUnit::Point,
-                source: egui::MouseWheelSource::Unknown,
+                source: egui::MouseWheelSource::Wheel,
                 delta,
                 phase: egui::TouchPhase::Move,
                 modifiers: egui::Modifiers::NONE,

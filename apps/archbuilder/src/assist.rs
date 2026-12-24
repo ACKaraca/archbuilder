@@ -1108,7 +1108,12 @@ impl AssistPanel {
             return;
         };
         let snapshot = document.snapshot();
-        let config = match settings::provider(cx.app) {
+        let config = settings::provider(cx.app).and_then(|config| {
+            config
+                .map(|c| self.settings.with_saved_key(cx.app, c))
+                .transpose()
+        });
+        let config = match config {
             Ok(config) => config,
             Err(error) => {
                 let line = error_line(&error, cx.localize);

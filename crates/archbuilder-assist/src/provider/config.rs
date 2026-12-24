@@ -1,5 +1,5 @@
-//! The settings of a provider. A key is never part of them: they name the environment variable
-//! that holds it.
+//! The settings of a provider. A key is never written with them: they name the environment
+//! variable that holds it, and a key the person saved is handed over for the requests only.
 
 use arc_base::{Error, Result};
 use serde::{Deserialize, Serialize};
@@ -31,6 +31,9 @@ pub struct ProviderConfig {
     /// (local runtimes).
     #[serde(default)]
     pub key_env: Option<String>,
+    /// A key the person saved for this address, used before the variable; never serialized.
+    #[serde(skip)]
+    pub saved_key: Option<Key>,
     /// The longest answer of one turn, in tokens.
     #[serde(default = "default_max_tokens")]
     pub max_tokens: u32,
@@ -50,7 +53,8 @@ fn default_stream() -> bool {
     true
 }
 
-/// A key read from the environment. Its `Debug` form does not show it.
+/// A key read from the environment or saved by the person. Its `Debug` form does not show it.
+#[derive(Clone, PartialEq, Eq)]
 pub struct Key(String);
 
 impl std::fmt::Debug for Key {
@@ -64,6 +68,12 @@ impl Key {
     #[must_use]
     pub fn new(key: &str) -> Self {
         Self(key.trim().to_owned())
+    }
+
+    /// Whether the text can be sent as a key.
+    #[must_use]
+    pub fn is_usable(&self) -> bool {
+        !self.0.is_empty() && self.0.chars().all(|c| c.is_ascii_graphic())
     }
 
     pub(super) fn expose(&self) -> &str {
@@ -102,6 +112,7 @@ impl ProviderConfig {
             base_url: base_url.to_owned(),
             model: model.to_owned(),
             key_env,
+            saved_key: None,
             // What the model thinks counts too; a local runtime may hold no more than the default.
             max_tokens: match kind {
                 Kind::Chat => default_max_tokens(),
@@ -172,23 +183,29 @@ impl ProviderConfig {
         parse_url(&self.base_url).is_some_and(|u| is_loopback(u.host))
     }
 
-    /// Whether the key variable is set; `None` when the settings name none.
+    /// Whether a key is saved or the variable is set; `None` when there is neither to look for.
     #[must_use]
     pub fn key_is_set(&self) -> Option<bool> {
+        if self.saved_key.is_some() {
+            return Some(true);
+        }
         self.key_env
             .as_ref()
             .map(|name| std::env::var(name).is_ok_and(|v| !v.trim().is_empty()))
     }
 
-    /// Reads the key, if the settings name a variable.
+    /// The saved key, else the one the variable holds, if the settings name a variable.
     pub(super) fn key(&self) -> Result<Option<Key>> {
+        if let Some(key) = self.saved_key.as_ref().filter(|key| key.is_usable()) {
+            return Ok(Some(key.clone()));
+        }
         let Some(name) = &self.key_env else {
             return Ok(None);
         };
         std::env::var(name)
             .ok()
             .map(|value| Key::new(&value))
-            .filter(|key| !key.0.is_empty() && key.0.chars().all(|c| c.is_ascii_graphic()))
+            .filter(Key::is_usable)
             .map(Some)
             .ok_or_else(|| Error::new(codes::KEY_MISSING).with_arg("variable", name.as_str()))
     }
@@ -269,6 +286,16 @@ fn check_url(url: &str) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_saved_key_goes_before_the_variable() {
+        let config = ProviderConfig {
+            key_env: Some("ARCHBUILDER_TEST_NO_SUCH_VARIABLE".to_owned()),
+            saved_key: Some(Key::new(" saved-key-value\n")),
+            ..ProviderConfig::new(Kind::Chat)
+        };
+        assert_eq!(config.key().unwrap().unwrap().expose(), "saved-key-value");
+    }
 
     #[test]
     fn only_https_or_this_machine() {

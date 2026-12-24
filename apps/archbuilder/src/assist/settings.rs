@@ -1,5 +1,6 @@
-//! The provider of the assistant: the kind of interface, the address, the model, and the name of
-//! the environment variable that holds the key. The key itself is never entered, kept or shown.
+//! The provider of the assistant: the kind of interface, the address, the model and the key. A
+//! key is entered in a masked field and kept by [`Secrets`] for its address only, never in the
+//! settings. An environment variable that holds it is the advanced choice.
 
 use std::path::PathBuf;
 use std::sync::mpsc::{Receiver, TryRecvError, channel};
@@ -7,17 +8,18 @@ use std::time::Duration;
 
 use arc_app::application::Application;
 use arc_app::product::ProductBuilder;
+use arc_app::secrets::{Kept, Secret, Secrets};
 use arc_app::settings::{Scope, Setting, SettingType, SettingValue};
 use arc_app::shell::{Action, PanelContext};
 use arc_base::error::Value;
 use arc_base::{Cancel, Error, Result};
-use arc_ui::Localize;
 use arc_ui::egui::{self, Button, Ui};
 use arc_ui::quantity::error_text;
 use arc_ui::theme::tokens;
+use arc_ui::{Localize, SecretAction, SecretField};
 use archbuilder_assist::provider::http::{Http, Timeouts};
 use archbuilder_assist::provider::{
-    Client, Kind, Message as Said, Provider, ProviderConfig, Request,
+    Client, Key, Kind, Message as Said, Provider, ProviderConfig, Request,
 };
 
 use super::{Message, say};
@@ -103,14 +105,32 @@ const TEST_UNKNOWN: Message = Message {
 const TEST_NO_NETWORK: Message = Message {
     message_id: "ab-assist-test-unreachable",
 };
+const TEST_REFUSED: Message = Message {
+    message_id: "ab-assist-test-key-refused",
+};
+const ADVANCED: Message = Message {
+    message_id: "ab-assist-advanced",
+};
+const KEY_INVALID: Message = Message {
+    message_id: "ab-assist-key-invalid",
+};
+const KEY_NOT_STORED: Message = Message {
+    message_id: "ab-assist-key-not-stored",
+};
+
+/// The name the keys are kept under.
+const SERVICE: &str = "archbuilder";
 
 /// The ports local model runtimes usually listen on.
 const LOCAL_PORTS: [u16; 3] = [11434, 1234, 8080];
 
 /// Why the test did not work, in plain words.
 fn problem(error: &Error, localize: &dyn Localize) -> String {
-    let not_found = error.arguments().get("status") == Some(&Value::Int(404));
+    let status = error.arguments().get("status");
+    let not_found = status == Some(&Value::Int(404));
+    let refused = matches!(status, Some(Value::Int(401 | 403)));
     match error.code() {
+        "ab.assist.provider_error" if refused => say(localize, &TEST_REFUSED, &[]),
         "ab.assist.provider_error" if not_found => say(localize, &TEST_UNKNOWN, &[]),
         "ab.assist.unreachable" => say(localize, &TEST_NO_NETWORK, &[]),
         // A missing variable, a refused key and the rest say it themselves.
@@ -134,6 +154,16 @@ impl Drop for Test {
 }
 
 impl Test {
+    /// A test that could not be sent.
+    fn failed(error: Error, fields: [String; 4]) -> Self {
+        Self {
+            fields,
+            cancel: Cancel::new(),
+            answer: channel().1,
+            done: Some(Err(error)),
+        }
+    }
+
     fn start(config: ProviderConfig, fields: [String; 4]) -> Self {
         let (send, answer) = channel();
         let cancel = Cancel::new();
@@ -253,6 +283,14 @@ pub fn log(app: &Application) -> Option<(PathBuf, bool)> {
     })
 }
 
+fn text_field(ui: &mut Ui, label: &str, text: &mut String) {
+    kit::field(ui, label, |ui, label| {
+        let wide = ui.available_width();
+        ui.add(kit::edit(text).desired_width(wide))
+            .labelled_by(label);
+    });
+}
+
 /// Fills the fields with those of a usual provider.
 fn presets(ui: &mut Ui, localize: &dyn Localize, fields: &mut [String; 4]) {
     kit::field(ui, &say(localize, &PRESET, &[]), |ui, label| {
@@ -288,16 +326,139 @@ fn presets(ui: &mut Ui, localize: &dyn Localize, fields: &mut [String; 4]) {
     });
 }
 
+/// The key field of one provider address.
+struct KeyEntry {
+    address: String,
+    field: SecretField,
+    /// The end of the key kept for the address, when one is.
+    kept: Option<String>,
+    /// What went wrong with the last thing done with the key.
+    problem: Option<String>,
+}
+
+/// What the person did with the key.
+enum Asked {
+    Nothing,
+    /// A key was saved or removed: an earlier test says nothing about the one there is now.
+    Changed,
+    Test,
+}
+
+/// The keys of the providers and the field of the address shown.
+struct Keys {
+    secrets: Secrets,
+    entry: Option<KeyEntry>,
+}
+
+impl Keys {
+    fn saved(&self, address: &str) -> Result<Option<Key>> {
+        let secret = self.secrets.get(address)?;
+        Ok(secret.map(|s| Key::new(s.expose())))
+    }
+
+    /// The masked key field of `address`.
+    fn show(&mut self, ui: &mut Ui, cx: &PanelContext<'_>, address: &str) -> Asked {
+        let localize = cx.localize;
+        let address = address.trim().trim_end_matches('/');
+        // Another address: another field, with nothing typed for the one before.
+        if self.entry.as_ref().is_none_or(|e| e.address != address) {
+            self.entry = None;
+        }
+        let entry = self.entry.get_or_insert_with(|| {
+            let (kept, problem) = match self.secrets.get(address) {
+                Ok(secret) => (secret.map(|s| s.ending().to_owned()), None),
+                Err(error) => (None, Some(error_text(&error, localize))),
+            };
+            KeyEntry {
+                address: address.to_owned(),
+                field: SecretField::default(),
+                kept,
+                problem,
+            }
+        });
+        let persists = self.secrets.persists();
+        let action = ui.push_id(address, |ui| {
+            let kept = entry.kept.as_deref();
+            entry.field.show(ui, kept, persists, localize)
+        });
+        let asked = match action.inner {
+            Some(SecretAction::Save(text)) if !Key::new(&text).is_usable() => {
+                entry.problem = Some(say(localize, &KEY_INVALID, &[]));
+                Asked::Nothing
+            }
+            Some(SecretAction::Save(text)) => {
+                let secret = Secret::new(text);
+                let end = secret.ending().to_owned();
+                match self.secrets.set(address, secret) {
+                    Ok(kept) => {
+                        entry.kept = Some(end);
+                        entry.problem = (persists && kept == Kept::Session)
+                            .then(|| say(localize, &KEY_NOT_STORED, &[]));
+                    }
+                    Err(error) => entry.problem = Some(error_text(&error, localize)),
+                }
+                Asked::Changed
+            }
+            Some(SecretAction::Remove) => {
+                match self.secrets.remove(address) {
+                    Ok(()) => (entry.kept, entry.problem) = (None, None),
+                    Err(error) => entry.problem = Some(error_text(&error, localize)),
+                }
+                Asked::Changed
+            }
+            Some(SecretAction::Test) => Asked::Test,
+            None => Asked::Nothing,
+        };
+        if let Some(problem) = &entry.problem {
+            kit::remark(ui, "warning", cx.colors.warning, problem.clone());
+        }
+        asked
+    }
+}
+
 /// The fields while they are edited. They are written to the settings only when they are valid, so
 /// a key that was entered in place of a name never gets into the settings file.
-#[derive(Default)]
 pub struct Form {
     /// The kind, address, model and variable; `None` until the settings are read.
     fields: Option<[String; 4]>,
     test: Option<Test>,
+    keys: Keys,
+}
+
+impl Default for Form {
+    fn default() -> Self {
+        Self::new(Secrets::new(SERVICE))
+    }
 }
 
 impl Form {
+    /// The form over `secrets`.
+    fn new(secrets: Secrets) -> Self {
+        Self {
+            fields: None,
+            test: None,
+            keys: Keys {
+                secrets,
+                entry: None,
+            },
+        }
+    }
+
+    /// `config` with the key saved for its address, when the settings name the address.
+    ///
+    /// # Errors
+    /// `app.secrets.store` when the credential store cannot be read.
+    pub fn with_saved_key(
+        &self,
+        app: &Application,
+        mut config: ProviderConfig,
+    ) -> Result<ProviderConfig> {
+        if Kind::parse(&text(app, PROVIDER)).is_ok() {
+            config.saved_key = self.keys.saved(&config.base_url)?;
+        }
+        Ok(config)
+    }
+
     #[allow(clippy::too_many_lines, reason = "one form, top to bottom")]
     pub fn show(&mut self, ui: &mut Ui, cx: &mut PanelContext<'_>) {
         let localize = cx.localize;
@@ -306,6 +467,7 @@ impl Form {
         kit::padded(ui, |ui| kit::note(ui, &say(localize, &ABOUT, &[])));
         let before = fields[0].clone();
         let mut ready = None;
+        let mut try_key = false;
         kit::section(ui, "assist-model", &say(localize, &CONNECTION, &[]), |ui| {
             kit::field(ui, &say(localize, &KIND, &[]), |ui, label| {
                 let _ = kit::combo("archbuilder-assist-kind")
@@ -334,15 +496,8 @@ impl Form {
             presets(ui, localize, fields);
             let custom = Kind::parse(&fields[0]).ok();
             if custom.is_some() {
-                for (message, field) in [&ADDRESS, &MODEL_NAME, &VARIABLE]
-                    .into_iter()
-                    .zip(&mut fields[1..])
-                {
-                    kit::field(ui, &say(localize, message, &[]), |ui, label| {
-                        let wide = ui.available_width();
-                        ui.add(kit::edit(field).desired_width(wide))
-                            .labelled_by(label);
-                    });
+                for (message, field) in [&ADDRESS, &MODEL_NAME].into_iter().zip(&mut fields[1..]) {
+                    text_field(ui, &say(localize, message, &[]), field);
                 }
             }
             let config = match custom {
@@ -355,18 +510,36 @@ impl Form {
                 None => ProviderConfig::from_env().ok().flatten(),
             };
             let checked = config.as_ref().map_or(Ok(()), ProviderConfig::check);
+            // A key is entered for an address a request could go to.
+            if custom.is_some() && checked.is_ok() {
+                match self.keys.show(ui, cx, &fields[1]) {
+                    Asked::Test => try_key = true,
+                    Asked::Changed => self.test = None,
+                    Asked::Nothing => {}
+                }
+            }
+            if custom.is_some() {
+                let title = say(localize, &ADVANCED, &[]);
+                kit::fold(ui, "assist-advanced", &title, false, |ui| {
+                    text_field(ui, &say(localize, &VARIABLE, &[]), &mut fields[3]);
+                });
+            }
             match (&config, &checked) {
                 (Some(_), Err(error)) => {
                     kit::remark(ui, "error", cx.colors.error, error_text(error, localize));
                 }
                 (Some(config), Ok(())) => {
                     let c = cx.colors;
-                    let (icon, color, message) = match config.key_is_set() {
-                        Some(true) => ("success", c.success, &KEY_SET),
-                        Some(false) => ("warning", c.warning, &KEY_UNSET),
-                        None => ("info", c.info, &KEY_NONE),
-                    };
-                    kit::remark(ui, icon, color, say(localize, message, &[]));
+                    let saved = custom.is_some()
+                        && self.keys.entry.as_ref().is_some_and(|e| e.kept.is_some());
+                    if !saved {
+                        let (icon, color, message) = match config.key_is_set() {
+                            Some(true) => ("success", c.success, &KEY_SET),
+                            Some(false) => ("warning", c.warning, &KEY_UNSET),
+                            None => ("info", c.info, &KEY_NONE),
+                        };
+                        kit::remark(ui, icon, color, say(localize, message, &[]));
+                    }
                     let (icon, message) = if config.is_local() {
                         ("lock", &LOCAL)
                     } else {
@@ -383,7 +556,7 @@ impl Form {
         let (config, valid) = ready.unwrap_or_default();
         kit::padded(ui, |ui| {
             let mut save = false;
-            self.test_ui(ui, cx, config, &edited, |ui| {
+            self.test_ui(ui, cx, config, &edited, try_key, |ui| {
                 let ready = edited != stored && valid;
                 save = kit::primary(ui, &say(localize, &SAVE, &[]), ready).clicked();
             });
@@ -421,6 +594,7 @@ impl Form {
         cx: &PanelContext<'_>,
         ready: Option<ProviderConfig>,
         fields: &[String; 4],
+        asked: bool,
         save: impl FnOnce(&mut Ui),
     ) {
         let localize = cx.localize;
@@ -454,8 +628,22 @@ impl Form {
             },
             |_| {},
         );
-        if tried && let Some(config) = ready {
-            self.test = Some(Test::start(config, fields.clone()));
+        if (tried || (asked && !running))
+            && let Some(mut config) = ready
+        {
+            // The key is read for the request only.
+            let saved = if Kind::parse(&fields[0]).is_ok() {
+                self.keys.saved(&config.base_url)
+            } else {
+                Ok(None)
+            };
+            self.test = Some(match saved {
+                Ok(key) => {
+                    config.saved_key = key;
+                    Test::start(config, fields.clone())
+                }
+                Err(error) => Test::failed(error, fields.clone()),
+            });
         }
         match self.test.as_ref().map(|t| &t.done) {
             Some(None) => {
@@ -497,4 +685,32 @@ fn kind_name(kind: &str, cx: &PanelContext<'_>) -> String {
         },
     };
     say(cx.localize, &message, &[])
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used, reason = "test code")]
+
+    use super::*;
+
+    #[test]
+    fn a_saved_key_is_handed_to_its_address_only_and_never_printed() {
+        let mut form = Form::new(Secrets::with_store("test", None));
+        let secret = Secret::new("test-key-0001");
+        form.keys
+            .secrets
+            .set("https://one.example/v1", secret)
+            .unwrap();
+        // As the settings name the address, with a trailing slash.
+        let key = form.keys.saved("https://one.example/v1/").unwrap();
+        assert!(key.is_some());
+        assert_eq!(form.keys.saved("https://two.example/v1").unwrap(), None);
+        let config = ProviderConfig {
+            saved_key: key,
+            ..ProviderConfig::new(Kind::Messages)
+        };
+        assert_eq!(config.key_is_set(), Some(true));
+        let written = format!("{config:?} {}", serde_json::to_string(&config).unwrap());
+        assert!(!written.contains("test-key"), "{written}");
+    }
 }

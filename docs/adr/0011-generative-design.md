@@ -37,8 +37,10 @@ close, stairs fit and doors have room.
 - **Providers.** A neutral trait with two adapters, the chat-completions format and the Messages
   format, over plain HTTP requests. A maintained client library would be asynchronous, would need a
   newer compiler than the pinned one and would serve one format only.
-- **The key is named, not stored.** Settings hold the name of an environment variable. The operating
-  system's credential store can be added later as a second source.
+- **The key is never a setting.** A key entered in the application is kept for its provider address in
+  the operating system's credential store (on Windows, for this machine only); without a store it lasts
+  for the session. Settings can also name an environment variable that holds the key; a saved key is
+  used before it.
 - **HTTP client behind a feature.** `ureq` with `rustls` and the platform's certificate verifier, off
   by default in the crate. The bundled root certificates are not used: their licence is not on the
   allowlist.
