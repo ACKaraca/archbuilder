@@ -777,6 +777,47 @@ pub fn annotation_at(
     found.map(|(_, id)| id)
 }
 
+/// The anchored ends of the linear dimensions of `view` that `selection` holds: the dimension,
+/// the anchor's place in it and where it lies.
+#[must_use]
+pub fn ends(
+    snapshot: &Snapshot,
+    view: ObjectId,
+    selection: &[ObjectId],
+) -> Vec<(ObjectId, usize, [f64; 2])> {
+    selection
+        .iter()
+        .filter_map(|id| {
+            let object = spatial::get(snapshot, *id)?;
+            let a = Annotation::from_values(&object.values)?;
+            (object.header.owner == Some(view)
+                && a.kind == Kind::Dimension
+                // A round dimension's anchors are not interchangeable points.
+                && a.style.anchors().is_none())
+            .then(|| (*id, model::points(snapshot, &a)))
+        })
+        .flat_map(|(id, points)| points.into_iter().enumerate().map(move |(k, p)| (id, k, p)))
+        .collect()
+}
+
+/// The dimension `id` with its anchor `index` on `hit`, and the parameters of the
+/// `archbuilder.annotation.reattach` that makes it so; `None` when the hit names no element.
+#[must_use]
+pub fn reattached(
+    snapshot: &Snapshot,
+    id: ObjectId,
+    index: usize,
+    hit: &Hit,
+) -> Option<(Annotation, Value)> {
+    hit.anchor.object?;
+    let mut a = Annotation::from_values(&spatial::get(snapshot, id)?.values)?;
+    *a.anchors.get_mut(index)? = hit.anchor;
+    let params = json!({
+        "annotation": id.to_string(), "index": index, "anchor": param(&hit.anchor)
+    });
+    Some((a, params))
+}
+
 /// Annotation `id` as it is after the pointer's move from `from` to `to`: a dimension's line (its
 /// offset changes by the part of the move across the measured direction), a note's position or a
 /// tag's offset. `None` for anything else.

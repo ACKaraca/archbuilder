@@ -420,7 +420,8 @@ an untouched value moves nothing and adds no undo step. Select a door, a
 window, a column, a beam, a floor edge and a curved wall in turn, in a plan and in 3D: each shows its
 own distances (a curved wall its radius, angle and arc length). Click the dot at an end of a distance:
 it steps near face, center line, far face; drag the dot at the fixed end onto another face or corner.
-Click the mark beside a value in a plan: the dimension becomes permanent. Drag an end handle, a floor vertex or edge diamond, a roof vertex or edge, a railing
+Click the mark beside a value in a plan: the dimension becomes permanent; select it and drag one of
+its end handles onto another wall. Drag an end handle, a floor vertex or edge diamond, a roof vertex or edge, a railing
 point, a ramp end. **Expect:** one undo step per drag. An end handle changes its own wall only: the wall that
 met it stays and the corner opens, a wall standing on the dragged wall follows along its own line,
 and dragging into the other half of a split wall or across a door is refused with the reason.

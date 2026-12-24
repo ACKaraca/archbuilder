@@ -249,9 +249,20 @@ pub fn drag_overlays(
     to: [f64; 2],
     separator: char,
 ) -> Vec<ProductOverlay> {
-    let Some(moved) = crate::annotation_tool::dragged(snapshot, id, from, to) else {
-        return Vec::new();
-    };
+    crate::annotation_tool::dragged(snapshot, id, from, to).map_or_else(Vec::new, |moved| {
+        changed_overlays(snapshot, view, id, moved, separator)
+    })
+}
+
+/// The overlays of annotation `id` of `view` as it would be drawn once it is `moved`.
+#[must_use]
+pub fn changed_overlays(
+    snapshot: &Snapshot,
+    view: arc_base::ObjectId,
+    id: arc_base::ObjectId,
+    moved: annotation::Annotation,
+    separator: char,
+) -> Vec<ProductOverlay> {
     let drawing = annotation::preview(snapshot, view, separator, id, moved);
     match (Side::of(snapshot, view), height_of(snapshot, view)) {
         (Some(side), _) => side.overlays(&drawing),

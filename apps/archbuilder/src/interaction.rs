@@ -44,6 +44,7 @@ use arc_ui::{
     DynamicEvent, Intent, LineAction, LineStatus, Localize, OptionControl, PointerEvent,
     PointerKind, ProductOverlay, PromptControls, WorkPlane,
 };
+use archbuilder_commands::annotation::REATTACH;
 use archbuilder_commands::floor::{FLOOR_ADD_HOLE, FLOOR_CREATE};
 use archbuilder_commands::floor_slope::FLOOR_SET_SLOPE;
 use archbuilder_commands::modify::MODIFY_MOVE;
@@ -878,6 +879,8 @@ pub struct WallInteraction {
     side_point: Option<Point3>,
     /// An annotation being dragged: it, where the drag started and where the pointer is.
     annotate_drag: Option<(ObjectId, [f64; 2], [f64; 2])>,
+    /// The end of the dragged dimension that goes to another reference; none moves the whole.
+    annotate_end: Option<usize>,
     /// The stair tool: stairs from a start and a direction.
     stairs: StairTool,
     /// The datum tool: grids and reference planes from two points.
@@ -1029,6 +1032,7 @@ impl WallInteraction {
             band: None,
             side_point: None,
             annotate_drag: None,
+            annotate_end: None,
             stairs: StairTool::new(),
             datums: crate::datum_tool::DatumTool::new(),
             datum_snap: (Vec::new(), Vec::new()),
@@ -4955,7 +4959,23 @@ impl WallInteraction {
             self.symbols = None;
         }
         if let Some(view) = self.habits.plan {
-            self.highlight = plan_highlight(&snapshot, view, cx.selection())
+            let mut marks = plan_highlight(&snapshot, view, cx.selection());
+            // The ends of a selected dimension can be dragged: each carries a handle.
+            if let Some(z) = crate::annotation_view::height_of(&snapshot, view) {
+                let r = 4.5 / self.ppu.max(1.0e-6);
+                marks.extend(
+                    crate::annotation_tool::ends(&snapshot, view, cx.selection())
+                        .into_iter()
+                        .map(|(_, _, [x, y])| ProductOverlay::Path {
+                            points: [[-r, -r], [r, -r], [r, r], [-r, r], [-r, -r]]
+                                .iter()
+                                .map(|[u, v]| Point3::new(x + u, y + v, z))
+                                .collect(),
+                            dashed: false,
+                        }),
+                );
+            }
+            self.highlight = marks
                 .into_iter()
                 .map(|o| o.colored(arc_ui::OverlayColor::Selection))
                 .collect();
@@ -5643,12 +5663,18 @@ impl WallInteraction {
         match event.kind {
             PointerKind::Press if event.button == Some(PointerButton::Primary) => {
                 let aperture = PICK_PIXELS / self.ppu.max(1.0e-6);
-                let id = crate::annotation_tool::annotation_at(
-                    &document.snapshot(),
-                    view,
-                    at,
-                    aperture,
-                )?;
+                let snapshot = document.snapshot();
+                // An end of a selected dimension comes before the dimension as a whole.
+                let end = crate::annotation_tool::ends(&snapshot, view, cx.selection())
+                    .into_iter()
+                    .map(|(id, k, p)| ((p[0] - at[0]).hypot(p[1] - at[1]), id, k))
+                    .filter(|(d, ..)| self.habits.plan == Some(view) && *d <= aperture)
+                    .min_by(|a, b| a.0.total_cmp(&b.0));
+                self.annotate_end = end.map(|(.., k)| k);
+                let id = match end {
+                    Some((_, id, _)) => id,
+                    None => crate::annotation_tool::annotation_at(&snapshot, view, at, aperture)?,
+                };
                 self.annotate_drag = Some((id, at, at));
                 Some(true)
             }
@@ -5656,6 +5682,10 @@ impl WallInteraction {
                 let drag = self.annotate_drag.as_mut()?;
                 drag.2 = at;
                 let (id, from) = (drag.0, drag.1);
+                if let Some(index) = self.annotate_end {
+                    self.annotate_hover = self.end_preview(cx, view, id, index, at);
+                    return Some(true);
+                }
                 // The annotation is drawn where the release would leave it.
                 self.annotate_hover = crate::annotation_view::drag_overlays(
                     &document.snapshot(),
@@ -5670,7 +5700,17 @@ impl WallInteraction {
             PointerKind::Release => {
                 let (id, from, _) = self.annotate_drag.take()?;
                 self.annotate_hover.clear();
-                if from != at
+                if let Some(index) = self.annotate_end.take() {
+                    if from != at
+                        && let Some((_, params)) = self.end_hit(cx, id, index, at)
+                    {
+                        let mut invocation = Invocation::new(REATTACH, params);
+                        invocation.seed = self.next_seed();
+                        if let Err(error) = cx.invoke(invocation) {
+                            self.notice_error(cx, &error);
+                        }
+                    }
+                } else if from != at
                     && let Err(error) = self.with_annotate(cx, |_, env, run| {
                         crate::annotation_tool::drag(env, run, id, from, at)
                     })
@@ -5681,6 +5721,44 @@ impl WallInteraction {
             }
             _ => None,
         }
+    }
+
+    /// The dimension `id` with its end `index` on the reference under `at`, and the command that
+    /// puts it there.
+    fn end_hit(
+        &self,
+        cx: &InteractionContext<'_>,
+        id: ObjectId,
+        index: usize,
+        at: [f64; 2],
+    ) -> Option<(archbuilder_model::annotation::Annotation, serde_json::Value)> {
+        let snapshot = cx.document().ok()?.snapshot();
+        let ppu = self.ppu.max(1.0e-6);
+        let mode = crate::annotation_tool::Mode::Dimension;
+        let hit = crate::annotation_tool::hover(&snapshot, mode, at, PICK_PIXELS / ppu, Some(ppu))?;
+        crate::annotation_tool::reattached(&snapshot, id, index, &hit)
+    }
+
+    /// The dimension as the release of a dragged end would leave it; nothing over no reference.
+    fn end_preview(
+        &self,
+        cx: &InteractionContext<'_>,
+        view: ObjectId,
+        id: ObjectId,
+        index: usize,
+        at: [f64; 2],
+    ) -> Vec<ProductOverlay> {
+        let (Some((moved, _)), Ok(document)) = (self.end_hit(cx, id, index, at), cx.document())
+        else {
+            return Vec::new();
+        };
+        crate::annotation_view::changed_overlays(
+            &document.snapshot(),
+            view,
+            id,
+            moved,
+            cx.decimal_separator(),
+        )
     }
 
     /// The pointer while the room tool runs: it outlines the region under it, a click places a

@@ -1934,3 +1934,34 @@ fn f4_names_the_next_snap_of_a_resting_wall_tool() {
     ui.key(egui::Key::F4);
     assert_eq!(named(&mut ui), before);
 }
+
+#[test]
+fn an_end_of_a_selected_permanent_dimension_drags_to_another_reference() {
+    let mut ui = Ui::new("dimension-end");
+    let a = wall(&mut ui, [0.0, 0.0], [0.0, 3.0]);
+    let b = wall(&mut ui, [4.0, 0.0], [4.0, 3.0]);
+    let c = wall(&mut ui, [6.0, 0.0], [6.0, 3.0]);
+    plan(&mut ui);
+    let dimension = ui.run(
+        "archbuilder.annotation.dimension",
+        json!({
+            "anchors": [
+                {"role": "start", "object": a.to_string()},
+                {"role": "start", "object": b.to_string()},
+            ],
+            "offset": -1.0,
+        }),
+    );
+    let dimension = id(&dimension["annotation"]);
+    settle(&mut ui);
+    ui.select(&[dimension]);
+    ui.frame(Vec::new(), Vec::new());
+    drag(&mut ui, [4.0, 0.0, 0.0], [6.0, 0.0, 0.0]);
+    let after = permanent(&ui).remove(0);
+    assert_eq!(after.anchors[1].object, Some(c));
+    assert!(close(after.anchors[0].at[0], 0.0) && close(anchors_at(&ui, &after)[1][0], 6.0));
+    assert_eq!(ui.selection(), [dimension]);
+    // Over no reference the end stays where it was.
+    drag(&mut ui, [6.0, 0.0, 0.0], [8.0, 2.0, 0.0]);
+    assert_eq!(permanent(&ui).remove(0).anchors[1].object, Some(c));
+}
