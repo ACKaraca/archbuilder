@@ -472,6 +472,25 @@ impl FloorSketch {
         json!({"floor": self.floor.to_string(), "vertices": vertices})
     }
 
+    /// The clear distances beside the selected edge: a dashed line and its value.
+    fn gap_overlays(&self, p3: &dyn Fn(P) -> Point3) -> Vec<ProductOverlay> {
+        self.gaps
+            .iter()
+            .flat_map(|([a, b], text)| {
+                [
+                    ProductOverlay::Path {
+                        points: vec![p3(*a), p3(*b)],
+                        dashed: true,
+                    },
+                    ProductOverlay::Label {
+                        at: p3([(a[0] + b[0]) / 2.0, (a[1] + b[1]) / 2.0]),
+                        text: text.clone(),
+                    },
+                ]
+            })
+            .collect()
+    }
+
     /// What to draw: the loops (the outline and the openings, arcs as their chords), the
     /// handles, the selection and, when the sketch is invalid, the outline in the warning color.
     #[must_use]
@@ -548,18 +567,7 @@ impl FloorSketch {
                 });
             }
         }
-        out.extend(self.gaps.iter().flat_map(|([a, b], text)| {
-            [
-                ProductOverlay::Path {
-                    points: vec![p3(*a), p3(*b)],
-                    dashed: true,
-                },
-                ProductOverlay::Label {
-                    at: p3([(a[0] + b[0]) / 2.0, (a[1] + b[1]) / 2.0]),
-                    text: text.clone(),
-                },
-            ]
-        }));
+        out.extend(self.gap_overlays(&p3));
         for (k, v) in self.sketch.vertices.iter().enumerate() {
             let c = v.point;
             let color = if self.selected == Some(Sel::Vertex(k)) {
