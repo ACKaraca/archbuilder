@@ -24,6 +24,36 @@ impl WallInteraction {
         true
     }
 
+    /// Each frame: the tool looks again at what was picked when the document or the view is
+    /// another, so that after an undo its prompt never names a body that is gone, also while
+    /// the pointer rests.
+    pub(super) fn geometry_frame(&mut self, cx: &InteractionContext<'_>) {
+        let Ok(document) = cx.document() else {
+            return;
+        };
+        let snapshot = document.snapshot();
+        // The overlaps of the document are hatched whether a tool runs or not, where the open
+        // view shows both bodies: in a plan what its drawing has, and nothing hidden for the
+        // moment.
+        let plan = self.habits.plan;
+        let built = plan.and_then(|view| crate::plan_state::peek(&snapshot, view));
+        let drawn = plan.map(|_| self.geometry.drawn(built.as_ref()));
+        let vis = &self.habits.vis;
+        let shown =
+            |id| vis.shows(&snapshot, id) && drawn.as_ref().is_none_or(|set| set.contains(&id));
+        self.geometry.see(&snapshot, &shown);
+        if !self.geometry.running() {
+            return;
+        }
+        let scene = Scene {
+            view: plan,
+            storey: None,
+            under: None,
+            shown: &|id| vis.shows(&snapshot, id),
+        };
+        self.geometry.watch(&snapshot, &scene);
+    }
+
     /// The prompt of the tool while it runs.
     pub(super) fn geometry_prompt(&self) -> Option<Prompt> {
         self.geometry.prompt()
@@ -36,16 +66,6 @@ impl WallInteraction {
         cx: &InteractionContext<'_>,
         event: &PointerEvent,
     ) -> Option<bool> {
-        // The overlaps of the document are hatched whether a tool runs or not.
-        if let Ok(document) = cx.document() {
-            let snapshot = document.snapshot();
-            let storey = self
-                .habits
-                .plan
-                .and_then(|view| crate::plan_state::storey_of(&snapshot, view))
-                .map(|(storey, _)| storey);
-            self.geometry.see(&snapshot, storey);
-        }
         if !self.geometry.running() {
             return None;
         }

@@ -8,7 +8,7 @@ use arc_base::ObjectId;
 use arc_base::math::Point3;
 use arc_doc::Snapshot;
 use arc_ui::ProductOverlay;
-use archbuilder_model::{bodies, spatial};
+use archbuilder_model::bodies;
 
 /// The distance between two lines of the hatch, in meters.
 const SPACING: f64 = 0.05;
@@ -38,22 +38,26 @@ fn across(outline: &[P], offset: f64) -> Vec<(P, P)> {
         .collect()
 }
 
-/// The overlays of the overlaps of `snapshot`: for each, the outline of the shared space at
-/// its top and the lines of its hatch. With `storey`, the storey of an open plan view, only the
-/// overlaps of bodies of that storey: a plan shows nothing of the storeys above and below.
+/// The hatch of one overlap: its two bodies, and the outline of the shared space at its top
+/// with the lines across it.
+#[derive(Debug, Clone)]
+pub struct Hatch {
+    /// The two bodies.
+    pub bodies: [ObjectId; 2],
+    /// The overlays.
+    pub overlays: Vec<ProductOverlay>,
+}
+
+/// The hatches of the overlaps of `snapshot` that are still to be answered, one for each pair.
+/// A view shows the hatch of a pair only when it shows both bodies ([`shown`]).
 #[must_use]
-pub fn hatch(snapshot: &Snapshot, storey: Option<ObjectId>) -> Vec<ProductOverlay> {
-    let mut out = Vec::new();
+pub fn hatches(snapshot: &Snapshot) -> Vec<Hatch> {
+    let mut all = Vec::new();
     let mut lines = 0;
-    let on_storey = |id: ObjectId| {
-        storey.is_none() || spatial::get(snapshot, id).and_then(|o| o.header.owner) == storey
-    };
     // By the prisms around the bodies: no layer of a wall is derived on the interface thread.
     let marks = bodies::marks(snapshot);
-    let shown = marks
-        .iter()
-        .filter(|o| !o.left && (on_storey(o.first) || on_storey(o.second)));
-    for overlap in shown {
+    for overlap in marks.iter().filter(|o| !o.left) {
+        let mut out = Vec::new();
         let z = overlap.z.1;
         let point = |p: &P| Point3::new(p[0], p[1], z);
         for outline in &overlap.plan {
@@ -77,8 +81,24 @@ pub fn hatch(snapshot: &Snapshot, storey: Option<ObjectId>) -> Vec<ProductOverla
                 offset += SPACING;
             }
         }
+        all.push(Hatch {
+            bodies: [overlap.first, overlap.second],
+            overlays: out,
+        });
     }
-    out
+    all
+}
+
+/// The overlays of the hatches whose two bodies the view shows: a body that is hidden in the
+/// view, by its filter, its phase, its category or for the moment, or that the plan does not
+/// draw (another storey, outside the crop), has no hatch there.
+#[must_use]
+pub fn shown(hatches: &[Hatch], shows: &dyn Fn(ObjectId) -> bool) -> Vec<ProductOverlay> {
+    hatches
+        .iter()
+        .filter(|h| h.bodies.iter().all(|id| shows(*id)))
+        .flat_map(|h| h.overlays.iter().cloned())
+        .collect()
 }
 
 #[cfg(test)]

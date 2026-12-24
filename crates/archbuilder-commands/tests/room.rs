@@ -792,3 +792,74 @@ fn a_label_goes_with_its_room_when_the_room_is_moved_copied_mirrored_or_pasted()
     assert_eq!(both.len(), 2, "{both:?}");
     assert!(close(both[1][0] - both[0][0], 0.0), "{both:?}");
 }
+
+#[test]
+fn a_room_offset_in_an_instance_takes_its_label_along_and_a_crop_that_shows_a_room_names_it() {
+    let env = Env::new();
+    let walls = env.house();
+    env.run("archbuilder.room.place", json!({"points": [[5.0, 3.0]]}))
+        .unwrap();
+    let room = env.rooms()[0].id;
+    env.run(
+        "archbuilder.room.move_label",
+        json!({"room": room, "to": [2.0, 1.5]}),
+    )
+    .unwrap();
+    // A crop around the right half of the room: the room's point is in it, the place of the
+    // label is not. The view shows the room, so it names it, at the automatic place.
+    let snapshot = env.document.snapshot();
+    let view = spatial::objects(&snapshot, archbuilder_model::types::PLAN_VIEW)[0].id;
+    env.run(
+        "archbuilder.view.set_crop",
+        json!({"view": view, "from": [4.0, -1.0], "to": [11.0, 7.0]}),
+    )
+    .unwrap();
+    let cropped = label(&env);
+    assert_eq!(cropped.at, [5.0, 3.0]);
+    assert!(!cropped.placed);
+    env.undo();
+    assert_eq!(label(&env).at, [2.0, 1.5]);
+    // A group of the house and its room, placed 20 m to the right; the room of the instance is
+    // offset by (1, 1), and its label goes with it.
+    let mut all: Vec<Json> = walls.iter().map(|w| json!(w)).collect();
+    all.push(json!(room));
+    let group = env
+        .run(
+            "archbuilder.group.create",
+            json!({"ids": all, "origin": [0.0, 0.0]}),
+        )
+        .unwrap()
+        .value;
+    let storey = spatial::lowest_storey(&env.document.snapshot()).unwrap().id;
+    let instance = env
+        .run(
+            "archbuilder.group.place",
+            json!({"group": group["group"], "storey": storey, "origin": [20.0, 0.0]}),
+        )
+        .unwrap()
+        .value["instance"]
+        .clone();
+    let placed = |env: &Env| -> Vec<[f64; 2]> {
+        let mut out: Vec<[f64; 2]> = env.rooms().iter().filter_map(|e| e.room.label).collect();
+        out.sort_by(|a, b| a[0].total_cmp(&b[0]));
+        out
+    };
+    assert_eq!(placed(&env), [[2.0, 1.5], [22.0, 1.5]]);
+    let generated = env
+        .rooms()
+        .iter()
+        .find(|e| e.room.point[0] > 20.0)
+        .unwrap()
+        .id;
+    env.run(
+        "archbuilder.group.set_exception",
+        json!({"instance": instance, "element": generated, "kind": "offset", "offset": [1.0, 1.0]}),
+    )
+    .unwrap();
+    assert_eq!(placed(&env), [[2.0, 1.5], [23.0, 2.5]]);
+    // Taken for the group, the label of the member is where it was: the offset is the
+    // instance's own.
+    env.run("archbuilder.group.edit", json!({"instance": instance}))
+        .unwrap();
+    assert_eq!(placed(&env), [[2.0, 1.5], [23.0, 2.5]]);
+}
