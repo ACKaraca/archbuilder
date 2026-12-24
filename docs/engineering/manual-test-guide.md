@@ -38,6 +38,9 @@ The toolchain is pinned by `rust-toolchain.toml`; `rustup` installs it on the fi
 `arc-core` foundation is fetched by revision from its repository, so the first build needs network
 access and takes several minutes.
 
+On Windows the build also needs the Visual Studio C++ build tools with a Windows SDK, and NASM or the
+environment variable `AWS_LC_SYS_PREBUILT_NASM=1` (for the TLS library of the assistant).
+
 **Windows (the primary target).** In a terminal in the repository folder:
 
 ```sh
@@ -699,6 +702,44 @@ when the title block is in Turkish (`language` `tr`). **Check:** the publication
 project (`inspect` lists an `archbuilder.publication`); undo removes the record, not the file.
 **Round.**
 
+### 5.29 Release 0.2.0: what to try by hand on Windows
+
+Use a release build (`cargo build --release -p archbuilder -p archbuilder-cli`).
+
+**T-5.29.1 The programs themselves.** Right-click each `.exe` > Properties > Details. **Expect:**
+ArchBuilder, a description, version 0.2.0 and the copyright; the arch icon in the folder and on the
+taskbar. `archbuilder-cli --version` and `archbuilder --version | more` print 0.2.0, as the start
+screen does. Start both on a machine without the Visual C++ redistributable, or run
+`dumpbin /dependents archbuilder.exe`. **Expect:** no `VCRUNTIME140.dll`.
+
+**T-5.29.2 Touchpad.** In a plan and in 3D: move two fingers, then pinch. **Expect:** two fingers
+pan, a pinch zooms about the pointer; with a mouse the wheel zooms. Set **Settings > Scrolling in
+views** to each value and try again.
+
+**T-5.29.3 Assistant key.** Architecture > Assistant > Settings: type a test value that is not a real
+key, **Save**, close and open the application, **Replace**, **Remove**. **Expect:** only the last four
+characters show; Windows Credential Manager holds one entry after Save and none after Remove; the
+value is not in `settings.toml`, the project or `logs/`.
+
+**T-5.29.4 Two monitors.** With two monitors of different scaling, float a panel, drag it to the
+other monitor, close and open the application. **Expect:** the panel is on the same monitor, sharp
+and fully reachable. Unplug that monitor and start again. **Expect:** the panel is on screen.
+
+**T-5.29.5 Minimize, sleep and wake.** With a project open, minimize and restore; put the computer
+to sleep and wake it; restart the graphics driver (`Win+Ctrl+Shift+B`). **Expect:** the window draws
+again and nothing is lost.
+
+**T-5.29.6 Paste from another program.** Copy `3,5` and a room name in a text editor and paste them
+into a value field and the name field. **Expect:** the text arrives, and the number is read with the
+comma as a decimal.
+
+**T-5.29.7 Light theme.** **Settings > Appearance > Theme:** `light`. Select elements, run the wall
+tool, open the assistant. **Expect:** previews, markers, warnings and icons are readable.
+
+**T-5.29.8 Turkish strip width.** Set **Language** to `tr-TR` and narrow the window to about 1000
+points; run the wall tool, the floor tool and select walls. **Expect:** every option in the strip
+can be reached, and no label is cut in half.
+
 ## 6. The CLI
 
 Run `archbuilder-cli` from `target/debug` (or `cargo run -p archbuilder-cli --`). Every answer is
@@ -896,10 +937,10 @@ Do not file these as defects; add a comment to the open issue if you hit one in 
   built.
 - **The acceptance `build` scenario is flaky** (T-4.2).
 - **Sheets and PDF:** a view goes on one sheet only; legends and viewport rotation or
-  clipping are not on sheets yet, there is one PDF for all sheets or one sheet, no revisions or
-  title block types. Annotations are dimensions of walls and points, text notes and door and
+  clipping are not on sheets yet, there is one PDF for all sheets or one sheet, no title block
+  types. Annotations are dimensions of walls and points, text notes and door and
   window tags: angular, radial and spot dimensions and rich text are not built.
-- Not built: area plans, space program comparison, DWG and DXF, BCF.
+- Not built: space program comparison, DWG.
 
 ## 9. Recording results and filing issues
 
