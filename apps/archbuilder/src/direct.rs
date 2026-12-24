@@ -2365,6 +2365,7 @@ impl Direct {
                     focused: true,
                     select_all: true,
                     escape_cancels: true,
+                    ..DynamicField::default()
                 },
             )
         })
