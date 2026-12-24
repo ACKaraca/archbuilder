@@ -332,9 +332,9 @@ Pointer 8 px from the middle and 1 px from the face: label "On Wall-1", point on
 5 px from the middle: "Midpoint", point (2.5,0). Pointer 9 px from the end: "End", point (5,0). Moving
 1 px back and forth across a class boundary does not change the label (stickiness).
 
-**A15 Wall end meets a face.** Given Room R. Draw a wall from (2,3) down; click with the pointer at
-(2,0.11), on A's inner face. After: the new wall ends at (2,0), label read "Meets Wall A"; rooms
-placed left and right of it are both enclosed.
+**A15 Wall end meets a face.** Given Room R. Draw a wall from C's inner face at (2,3.9) down;
+click with the pointer at (2,0.11), on A's inner face. After: the new wall ends at (2,0), label read
+"Meets Wall A"; rooms placed left and right of it are both enclosed.
 
 **A16 Arc end.** Given an arc wall from (0,0) to (4,0), center (2,0), radius 2, sweep
 180° through (2,-2). Drag the end handle to the direction 315° from the center. During the drag the
