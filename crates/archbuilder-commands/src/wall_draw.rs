@@ -1,22 +1,25 @@
 //! `archbuilder.wall.draw`: walls in one of the shapes of [`archbuilder_model::shape`], one wall
 //! per segment in one transaction, joined by the rules of walls drawn one by one.
 
+use std::str::FromStr;
 use std::sync::Arc;
 
-use arc_base::{Error, ObjectId, Result};
+use arc_base::{Error, ObjectId, Result, Tolerance};
 use arc_command::prompt::{
     Accept, KeywordOption, PointDims, Prompt, PromptInput, PromptMachine, PromptState, Step,
 };
 use arc_command::{CommandSpec, Context, IdParam, QuantityParam, Registry};
 use arc_doc::Snapshot;
 use archbuilder_model::datum::{self, Grid, RefPlane};
+use archbuilder_model::element_type::{Layers, TypeKind};
+use archbuilder_model::floor::MAX_BULGE;
 use archbuilder_model::floor::{FLAT_CHORD, Floor, flatten_edge};
 use archbuilder_model::mass::Mass;
 use archbuilder_model::separation::Separation;
 use archbuilder_model::shape::{self, MAX_SIDES, MIN_SIDES, Segment, Shape};
 use archbuilder_model::types::MIN_WALL_LENGTH;
 use archbuilder_model::units::{decimal_separator, length_text};
-use archbuilder_model::wall::Wall;
+use archbuilder_model::wall::{JoinStyle, LocationLine, Wall};
 use archbuilder_model::{pick, spatial, types};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -155,28 +158,89 @@ impl DrawShape {
 }
 
 /// Whether two points are too close to have a wall between them.
-fn near(a: [f64; 2], b: [f64; 2]) -> bool {
+#[must_use]
+pub fn near(a: [f64; 2], b: [f64; 2]) -> bool {
     (a[0] - b[0]).hypot(a[1] - b[1]) < MIN_WALL_LENGTH
 }
 
-/// The baselines of the walls of a shape, for the command and for the preview of it: the shape
-/// through `points`, moved `offset` outward (to the left of an open shape) and its corners rounded
-/// by `radius`. `None` when that gives no walls.
+/// What a shape is drawn with, besides its points.
+#[derive(Debug, Clone, Copy)]
+pub struct Build {
+    /// The sides of a polygon.
+    pub sides: u32,
+    /// How far the walls are moved outward, in meters.
+    pub offset: f64,
+    /// The corner radius in meters.
+    pub radius: f64,
+    /// Whether an open shape is flipped. A closed one never is.
+    pub flip: bool,
+    /// A wall like the ones drawn, but for its baseline: see [`template`].
+    pub like: Wall,
+}
+
+/// A wall of `thickness` whose baseline is yet to be given: what decides whether an arc of a shape
+/// can be built.
 #[must_use]
-pub fn path(
-    shape: DrawShape,
-    points: &[[f64; 2]],
-    sides: u32,
-    offset: f64,
-    radius: f64,
-) -> Option<Vec<Segment>> {
+pub fn template(thickness: f64, core: [f64; 2], location: LocationLine) -> Wall {
+    Wall {
+        start: [0.0, 0.0],
+        end: [1.0, 0.0],
+        thickness,
+        core,
+        height: 1.0,
+        base_offset: 0.0,
+        location,
+        start_join: JoinStyle::Auto,
+        end_join: JoinStyle::Auto,
+        bulge: 0.0,
+        lean: [0.0; 2],
+    }
+}
+
+/// The baselines of the walls of a shape, for the command and for the preview of it: the shape
+/// through `points`, moved outward (to the left of an open shape) and its corners rounded.
+///
+/// # Errors
+/// `ab.cmd.wall_shape` when that gives no walls; `ab.cmd.arc_sweep` and `ab.cmd.wall_tight` when
+/// an arc of it cannot be built as a wall.
+pub fn path(shape: DrawShape, points: &[[f64; 2]], build: &Build) -> Result<Vec<Segment>> {
+    let segments = baselines(shape, points, build).ok_or_else(|| Error::new(codes::WALL_SHAPE))?;
+    fitting(segments, build.flip && !shape.closed(points), &build.like)
+}
+
+/// `segments` when walls like `like` can stand on each.
+fn fitting(segments: Vec<Segment>, flipped: bool, like: &Wall) -> Result<Vec<Segment>> {
+    for s in &segments {
+        if s.bulge.abs() > MAX_BULGE {
+            return Err(Error::new(codes::ARC_SWEEP));
+        }
+        // A flipped wall stores its baseline reversed, which swaps the faces of the arc.
+        let (start, end, bulge) = if flipped {
+            (s.end, s.start, -s.bulge)
+        } else {
+            (s.start, s.end, s.bulge)
+        };
+        let wall = Wall {
+            start,
+            end,
+            bulge,
+            ..*like
+        };
+        if !wall.shape_fits() {
+            return Err(Error::new(codes::WALL_TIGHT));
+        }
+    }
+    Ok(segments)
+}
+
+fn baselines(shape: DrawShape, points: &[[f64; 2]], build: &Build) -> Option<Vec<Segment>> {
     let closed = shape.closed(points);
     let drawn = match (shape, points) {
         (DrawShape::Rectangle, &[corner, opposite]) => Shape::Rectangle { corner, opposite },
         (DrawShape::Polygon | DrawShape::PolygonOutside, &[center, through]) => Shape::Polygon {
             center,
             through,
-            sides,
+            sides: build.sides,
             circumscribed: shape == DrawShape::PolygonOutside,
         },
         (DrawShape::Circle, &[center, through]) => Shape::Circle { center, through },
@@ -195,17 +259,11 @@ pub fn path(
         },
         (DrawShape::Path, _) if points.len() <= MAX_POINTS => {
             let corners = &points[..points.len() - usize::from(closed)];
-            return finish(
-                shape,
-                shape::polyline(corners, closed)?,
-                closed,
-                offset,
-                radius,
-            );
+            return finish(shape, shape::polyline(corners, closed)?, closed, build);
         }
         _ => return None,
     };
-    finish(shape, drawn.segments()?, closed, offset, radius)
+    finish(shape, drawn.segments()?, closed, build)
 }
 
 /// The segments through `points`, the last one back to the first.
@@ -361,11 +419,16 @@ pub fn picked(
     Some((s, beside))
 }
 
-/// The baseline of a wall along a picked segment, moved `offset` toward the point of the pick.
-#[must_use]
-pub fn picked_path(segment: Segment, offset: f64) -> Option<Vec<Segment>> {
-    // The pick is to the right; `offset` moves to the left.
-    shape::offset(&[segment], -offset, false)
+/// The baseline of a wall along a picked segment, moved by the offset toward the point of the
+/// pick.
+///
+/// # Errors
+/// As [`path`].
+pub fn picked_path(segment: Segment, build: &Build) -> Result<Vec<Segment>> {
+    // The pick is to the right; a positive offset moves to the left.
+    let segments = shape::offset(&[segment], -build.offset, false)
+        .ok_or_else(|| Error::new(codes::WALL_SHAPE))?;
+    fitting(segments, build.flip, &build.like)
 }
 
 /// The offset and the corner radius of a drawn shape.
@@ -373,14 +436,13 @@ fn finish(
     shape: DrawShape,
     mut segments: Vec<Segment>,
     closed: bool,
-    offset: f64,
-    radius: f64,
+    build: &Build,
 ) -> Option<Vec<Segment>> {
-    if offset != 0.0 {
-        segments = shape::offset(&segments, offset, closed)?;
+    if build.offset != 0.0 {
+        segments = shape::offset(&segments, build.offset, closed)?;
     }
     if shape.has_corners() {
-        segments = shape::fillet(&segments, radius, closed)?;
+        segments = shape::fillet(&segments, build.radius, closed)?;
     }
     Some(segments)
 }
@@ -465,7 +527,33 @@ pub struct WallsDrawn {
 }
 
 fn draw(ctx: &mut Context<'_>, p: DrawWalls) -> Result<WallsDrawn> {
-    let offset = p.offset.unwrap_or(0.0).clamp(-MAX_REACH, MAX_REACH);
+    // A wall against a face has that face as its position line.
+    let location_line = if p.shape == DrawShape::PickFace {
+        Some(LocationLineParam::Exterior)
+    } else {
+        p.location_line
+    };
+    let kind = crate::element_type::layered_for(
+        ctx,
+        TypeKind::Wall,
+        p.wall_type.as_deref(),
+        p.thickness.as_ref(),
+    )?;
+    let layers =
+        spatial::get(ctx.txn()?.snapshot(), kind).and_then(|t| Layers::from_values(&t.values));
+    let build = Build {
+        sides: p.sides.unwrap_or(DEFAULT_SIDES),
+        offset: p.offset.unwrap_or(0.0).clamp(-MAX_REACH, MAX_REACH),
+        radius: p.radius.unwrap_or(0.0),
+        flip: p.flip.unwrap_or(false),
+        like: template(
+            layers
+                .as_ref()
+                .map_or(types::DEFAULT_THICKNESS, Layers::total),
+            layers.as_ref().map_or([0.0; 2], Layers::core_offsets),
+            location_line.map_or(LocationLine::Center, Into::into),
+        ),
+    };
     let segments = match p.shape.picks() {
         Some(faces) => {
             let storey = wall::storey_for(ctx, p.storey)?.id;
@@ -474,22 +562,9 @@ fn draw(ctx: &mut Context<'_>, p: DrawWalls) -> Result<WallsDrawn> {
             };
             let (segment, _) = picked(ctx.snapshot(), storey, at, REACH, faces)
                 .ok_or_else(|| Error::new(codes::NO_LINE_AT))?;
-            picked_path(segment, offset)
+            picked_path(segment, &build)?
         }
-        None => path(
-            p.shape,
-            &p.points,
-            p.sides.unwrap_or(DEFAULT_SIDES),
-            offset,
-            p.radius.unwrap_or(0.0),
-        ),
-    }
-    .ok_or_else(|| Error::new(codes::WALL_SHAPE))?;
-    // A wall against a face has that face as its position line.
-    let location_line = if p.shape == DrawShape::PickFace {
-        Some(LocationLineParam::Exterior)
-    } else {
-        p.location_line
+        None => path(p.shape, &p.points, &build)?,
     };
     let flip = p.flip.unwrap_or(false) && !p.shape.closed(&p.points);
     let mut walls = Vec::with_capacity(segments.len());
@@ -589,13 +664,10 @@ fn step_name(shape: DrawShape, at: usize) -> &'static str {
     }
 }
 
-fn keywords(shape: DrawShape, turkish: bool, points: usize) -> Vec<KeywordOption> {
-    let key = |id: &str, message: &Msg, english: char, turkish_key: char| {
-        KeywordOption::new(id, message.message_id).with_shortcut(if turkish {
-            turkish_key
-        } else {
-            english
-        })
+fn keywords(shape: DrawShape, shown: &Shown, points: usize) -> Vec<KeywordOption> {
+    let key = |id: &str, message: &Msg, english: char, turkish: char| {
+        KeywordOption::new(id, message.message_id)
+            .with_shortcut(wall::shortcut(shown, english, turkish))
     };
     let mut out = vec![
         key("thickness", &wall::KEY_THICKNESS, 't', 'k'),
@@ -743,6 +815,9 @@ impl DrawPrompts {
                     .with_arg("offset_m", offset.to_string())
                     .with_arg("radius_m", radius.to_string())
                     .with_arg("sides", sides.to_string())
+                    // For the message of the prompt: what differs from a plain shape.
+                    .with_arg("rounded", if radius > 0.0 { "yes" } else { "no" })
+                    .with_arg("moved", if offset == 0.0 { "no" } else { "yes" })
             };
             let Some(answer) = state.answers.get(at) else {
                 let prompt = Prompt::new(
@@ -752,11 +827,7 @@ impl DrawPrompts {
                         dims: PointDims::Two,
                     },
                 )
-                .or(Accept::keywords(keywords(
-                    shape,
-                    shown.turkish,
-                    points.len(),
-                )))
+                .or(Accept::keywords(keywords(shape, &shown, points.len())))
                 .with_arg("step", step_name(shape, points.len()));
                 return Ok((shape, points, Step::Ask(args(prompt))));
             };
@@ -809,41 +880,45 @@ impl PromptMachine for DrawPrompts {
     }
 
     fn check(&self, state: &PromptState<'_>, prompt: &Prompt, input: &PromptInput) -> Result<()> {
-        let PromptInput::Point(p) = input else {
-            return Ok(());
-        };
         let (shape, mut points, _) = Self::scan(state)?;
-        points.push([p.x, p.y]);
-        let number = |name: &str| {
-            prompt
-                .message
-                .args
-                .get(name)
-                .and_then(|v| v.parse::<f64>().ok())
-                .unwrap_or(0.0)
-        };
-        #[allow(
-            clippy::cast_possible_truncation,
-            clippy::cast_sign_loss,
-            reason = "a side count between the limits"
-        )]
-        let sides = number("sides") as u32;
+        match input {
+            PromptInput::Point(p) => points.push([p.x, p.y]),
+            PromptInput::Keyword(k) if k == "done" => {}
+            PromptInput::Keyword(k) if k == "close" && !points.is_empty() => {
+                points.push(points[0]);
+            }
+            _ => return Ok(()),
+        }
         // The last point must give walls.
         // What a pick finds depends on the storey: the command says when there is nothing.
-        if shape.picks().is_none()
-            && points.len() >= shape.points()
-            && path(
-                shape,
-                &points,
-                sides,
-                number("offset_m"),
-                number("radius_m"),
-            )
-            .is_none()
-        {
-            return Err(Error::new(codes::WALL_SHAPE));
+        if shape.picks().is_some() || points.len() < shape.points() {
+            return Ok(());
         }
-        Ok(())
+        let arg = |name: &str| prompt.message.args.get(name);
+        let number = |name: &str| arg(name).and_then(|v| v.parse::<f64>().ok()).unwrap_or(0.0);
+        let layers = state
+            .preset
+            .get("type")
+            .and_then(Json::as_str)
+            .and_then(|id| ObjectId::from_str(id).ok())
+            .and_then(|id| spatial::get(state.snapshot, id))
+            .and_then(|t| Layers::from_values(&t.values))
+            // A typed thickness gives a one-layer type.
+            .filter(|l| (l.total() - number("thickness_m")).abs() <= Tolerance::DEFAULT.linear);
+        let location = arg("location")
+            .and_then(|name| LocationLine::ALL.into_iter().find(|l| l.name() == name));
+        let build = Build {
+            sides: arg("sides").and_then(|v| v.parse().ok()).unwrap_or(0),
+            offset: number("offset_m"),
+            radius: number("radius_m"),
+            flip: arg("flip").is_some_and(|f| f == "true"),
+            like: template(
+                number("thickness_m"),
+                layers.as_ref().map_or([0.0; 2], Layers::core_offsets),
+                location.unwrap_or(LocationLine::Center),
+            ),
+        };
+        path(shape, &points, &build).map(|_| ())
     }
 }
 

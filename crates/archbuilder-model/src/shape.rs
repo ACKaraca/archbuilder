@@ -6,6 +6,7 @@
 
 use crate::floor::arc_geometry;
 use crate::types::MIN_WALL_LENGTH;
+use arc_base::Tolerance;
 
 type P = [f64; 2];
 
@@ -38,13 +39,6 @@ impl Segment {
 /// A shape as its defining points.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Shape {
-    /// A straight line.
-    Line {
-        /// The first point.
-        from: P,
-        /// The second point.
-        to: P,
-    },
     /// A rectangle along the axes.
     Rectangle {
         /// A corner.
@@ -154,22 +148,12 @@ fn loop_of(corners: &[P]) -> Vec<Segment> {
 }
 
 impl Shape {
-    /// Whether the shape encloses an area.
-    #[must_use]
-    pub fn is_closed(&self) -> bool {
-        matches!(
-            self,
-            Self::Rectangle { .. } | Self::Polygon { .. } | Self::Circle { .. }
-        )
-    }
-
     /// The segments in drawing order; `None` when the points give no such shape.
     #[must_use]
     #[allow(clippy::too_many_lines, reason = "one arm per shape")]
     pub fn segments(&self) -> Option<Vec<Segment>> {
         let arc = |start: P, end: P, bulge: f64| vec![Segment { start, end, bulge }];
         checked(match *self {
-            Self::Line { from, to } => vec![Segment::line(from, to)],
             Self::Rectangle { corner, opposite } => {
                 let (x0, x1) = (corner[0].min(opposite[0]), corner[0].max(opposite[0]));
                 let (y0, y1) = (corner[1].min(opposite[1]), corner[1].max(opposite[1]));
@@ -411,12 +395,17 @@ pub fn fillet(segments: &[Segment], radius: f64, closed: bool) -> Option<Vec<Seg
         let left = sub(line.end, line.start);
         // Both corners together may not take more than the segment has; what they use up is left
         // out.
-        if line.bulge == 0.0 && dot(left, sub(old.end, old.start)) < -MIN_WALL_LENGTH {
+        let along = sub(old.end, old.start);
+        if line.bulge == 0.0 && dot(left, along) < -Tolerance::DEFAULT.linear * length(along) {
             return None;
         }
         if length(left) >= MIN_WALL_LENGTH {
             out.push(line);
         }
+    }
+    // Where a straight part under a wall's length was left out, the corners still meet.
+    for k in usize::from(!closed)..out.len() {
+        out[k].start = out[(k + out.len() - 1) % out.len()].end;
     }
     checked(out)
 }
@@ -477,15 +466,7 @@ mod tests {
     }
 
     #[test]
-    fn a_line_and_a_rectangle_give_their_exact_points() {
-        let line = Shape::Line {
-            from: [1.0, 2.0],
-            to: [4.0, 2.0],
-        };
-        assert_eq!(
-            line.segments().unwrap(),
-            [Segment::line([1.0, 2.0], [4.0, 2.0])]
-        );
+    fn a_rectangle_gives_its_exact_points() {
         // Drawn from any corner to the one across, the same loop, clockwise.
         let expected = [[0.0, 0.0], [0.0, 3.0], [4.0, 3.0], [4.0, 0.0]];
         for (corner, opposite) in [
@@ -534,7 +515,6 @@ mod tests {
     #[test]
     fn the_position_line_is_read_against_the_enclosed_side() {
         let inside = |shape: Shape, holds: &dyn Fn(P) -> bool| {
-            assert!(shape.is_closed());
             for segment in shape.segments().unwrap() {
                 let at = body(&segment);
                 assert!(!holds(at), "{shape:?} {segment:?} {at:?}");
@@ -705,5 +685,16 @@ mod tests {
         assert_eq!(fillet(&room, 1.5, true).unwrap().len(), 6);
         assert_eq!(fillet(&room, 1.6, true), None);
         assert_eq!(fillet(&room, 0.0, true).unwrap(), room);
+    }
+
+    #[test]
+    fn corners_that_nearly_use_up_a_side_meet_and_corners_past_it_are_refused() {
+        let corners = loop_of(&[[0.0, 0.0], [0.0, 0.5], [10.0, 0.5], [10.0, 0.0]]);
+        assert!(fillet(&corners, 0.2503, true).is_none());
+        let rounded = fillet(&corners, 0.2497, true).unwrap();
+        for (k, segment) in rounded.iter().enumerate() {
+            let before = rounded[(k + rounded.len() - 1) % rounded.len()];
+            assert_eq!(segment.start, before.end);
+        }
     }
 }

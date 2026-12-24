@@ -73,6 +73,9 @@ ab-prompt-wall-start = { $storey } üzerinde duvar: başlangıç noktasını bel
     }{ $join ->
         [false] , köşeler ayrık
        *[other] { "" }
+    }{ $flip ->
+        [true] , çevrilmiş
+       *[other] { "" }
     })
 ab-prompt-wall-end = { $storey } üzerinde duvar: sonraki noktayı belirtin ya da bitirmek için Enter'a basın (kalınlık { $thickness }, { $bound ->
         [level] üst kot { $top }
@@ -86,6 +89,9 @@ ab-prompt-wall-end = { $storey } üzerinde duvar: sonraki noktayı belirtin ya d
        *[other] eksen
     }{ $join ->
         [false] , köşeler ayrık
+       *[other] { "" }
+    }{ $flip ->
+        [true] , çevrilmiş
        *[other] { "" }
     })
 ab-prompt-wall-thickness = Duvar kalınlığı (şimdi { $thickness })
@@ -1057,11 +1063,12 @@ ab-prompt-annotation-replace-with = Yeni metni girin
 ab-cmd-view-color-rooms-label = Odaları renklendir
 ab-cmd-view-color-rooms-description = Bir plan görünümündeki odaları ada veya bölüme göre renklendirir, lejantıyla birlikte.
 ab-cmd-wall-shape = Bu noktalar ve değerlerden duvar çıkmıyor: bir kenar duvardan kısa kalırdı.
+ab-cmd-wall-tight = Yay bu duvar için çok dar: yay duvarın iç yüzünde yarıçap en az 5 cm olmalı. Daha büyük bir yarıçap ya da daha ince bir duvar kullanın.
 ab-cmd-wall-draw-label = Duvar Şekli
 ab-cmd-wall-draw-description = Öteleme, köşe yarıçapı ve duvar değerleriyle bir şekil biçiminde (dikdörtgen, çokgen, daire veya merkezli yay) duvarları tek adımda yerleştirir.
 ab-keyword-wall-offset = Öteleme
 ab-keyword-wall-radius = Köşe yarıçapı
-ab-keyword-wall-join = Köşeleri birleştir
+ab-keyword-wall-join = Birleştir
 ab-keyword-wall-sides = Kenar sayısı
 ab-prompt-wall-offset = Çizilen şekilden öteleme
 ab-prompt-wall-radius = Köşe yarıçapı
@@ -1095,5 +1102,15 @@ ab-prompt-draw = { $storey } üzerinde duvarlar: { $step ->
        *[other] eksen
     }{ $join ->
         [false] , köşeler ayrık
+       *[other] { "" }
+    }{ $rounded ->
+        [yes] , köşe yarıçapı { $radius }
+       *[other] { "" }
+    }{ $shape ->
+        [polygon] , { $sides } kenar
+        [polygon_outside] , { $sides } kenar
+       *[other] { "" }
+    }{ $flip ->
+        [true] , çevrilmiş
        *[other] { "" }
     })
