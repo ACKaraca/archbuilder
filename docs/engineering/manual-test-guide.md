@@ -114,7 +114,7 @@ folder to test a first start, and delete that folder to start again.
 - **Menu.** File (with an Export submenu: Export IFC, Export mesh, Export keys; and an Import
   submenu: Import IFC, Import keys), Structure and Modify.
 - **Command tabs.** Architecture, Modify, View, Manage and Exchange are always there; a contextual tab
-  appears while elements are selected (**Walls**, **Doors and windows**, **Floors, ceilings and shafts**, else
+  appears beside them, without taking over, while elements are selected (**Walls**, **Doors and windows**, **Floors, ceilings and shafts**, else
   **Selection**), and the options strip offers the same selection's main commands while no tool runs. The buttons are listed per feature below. A
   button starts a command exactly as if its identifier were typed in the Command line.
 - **Quick access.** New, Open, Save, Save As, Undo, Redo, then the status line: `Storey: <name>`,

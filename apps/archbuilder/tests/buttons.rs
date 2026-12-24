@@ -386,7 +386,7 @@ fn a_selection_has_the_tab_of_its_kind_and_its_commands_in_the_strip() {
     );
     let wall = spatial::objects(&ui.snapshot(), archbuilder_model::types::WALL)[0].id;
     let floor = spatial::objects(&ui.snapshot(), archbuilder_model::types::FLOOR)[0].id;
-    // The buttons called `name`: one in the tab and one in the strip under it.
+    // The buttons called `name`: one in the strip, and one in the tab above it once it is open.
     let buttons = |ui: &mut Ui, name: &str| {
         let mut found: Vec<_> = ui
             .frame(Vec::new(), Vec::new())
@@ -397,15 +397,29 @@ fn a_selection_has_the_tab_of_its_kind_and_its_commands_in_the_strip() {
         found.sort_by(|a, b| a.y0.total_cmp(&b.y0));
         found
     };
+    let open = |ui: &mut Ui, name: &str| {
+        let at = ui
+            .frame(Vec::new(), Vec::new())
+            .iter()
+            .find(|n| n.role() == egui::accesskit::Role::Tab && n.label() == Some(name))
+            .map(common::center)
+            .unwrap();
+        ui.frame(common::click_at(at), Vec::new());
+    };
     ui.select(&[floor]);
     let tab = ui.app.active().unwrap();
     assert_eq!(picked(tab), Some(Picked::Floors));
+    // The tab is only offered: the one in use stays until the user opens it.
+    assert_eq!(buttons(&mut ui, "Edit boundary").len(), 1);
+    open(&mut ui, "Floors, ceilings and shafts");
     assert_eq!(buttons(&mut ui, "Edit boundary").len(), 2);
     ui.select(&[wall, floor]);
+    open(&mut ui, "Selection");
     assert_eq!(picked(tab), Some(Picked::Other));
     // Only its tab has the walls' command; the strip keeps to what takes mixed elements.
     assert_eq!(buttons(&mut ui, "Attach top").len(), 1);
     ui.select(&[wall]);
+    open(&mut ui, "Walls");
     assert_eq!(picked(tab), Some(Picked::Walls));
     assert!(buttons(&mut ui, "Flip hand").is_empty());
     // Move to Delete stand first in the strip, before the walls' own commands.
@@ -419,12 +433,14 @@ fn a_selection_has_the_tab_of_its_kind_and_its_commands_in_the_strip() {
     );
     let shaft = spatial::objects(&ui.snapshot(), archbuilder_model::types::SHAFT)[0].id;
     ui.select(&[shaft]);
+    open(&mut ui, "Floors, ceilings and shafts");
     assert_eq!(picked(tab), Some(Picked::Floors));
     assert_eq!(buttons(&mut ui, "Edit boundary").len(), 2);
     let wall_type = spatial::objects(&ui.snapshot(), archbuilder_model::types::WALL_TYPE)[0].id;
     ui.select(&[wall_type]);
     assert_eq!(picked(tab), None);
     ui.select(&[wall]);
+    open(&mut ui, "Walls");
     let delete = buttons(&mut ui, "Delete");
     assert_eq!(delete.len(), 2);
     #[allow(clippy::cast_possible_truncation, reason = "screen points")]

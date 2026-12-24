@@ -1,6 +1,6 @@
 # 0012 A message box for start errors on Windows
 
-Status: Proposed
+Status: Accepted
 
 ## Context
 

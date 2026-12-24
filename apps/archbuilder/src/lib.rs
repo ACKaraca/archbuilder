@@ -1331,6 +1331,8 @@ pub fn config(seed: u64) -> Result<ShellConfig> {
         start_items: chrome::start_items(),
         toolbar: Vec::new(),
         command_tabs: chrome::command_tabs(),
+        // A selection offers its commands; the tab in use stays (editing behavior 9.4).
+        offer_contextual_tabs: true,
         quick_access: chrome::quick_access(),
         icons: chrome::icons(),
         status: chrome::status(),
