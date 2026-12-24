@@ -4,8 +4,10 @@
 //! application's, not the document's: it is read by the outliner, the viewport header, the
 //! controller, the overlays and the extractor (on the extraction workers), which run in different
 //! places, so it lives here, keyed by tab and by view. Only an open view is drawn
-//! ([`is_open`]); a view's identifier belongs to one document, so its filter belongs to the one
-//! tab that shows it.
+//! ([`is_open`]).
+//!
+//! shortcut: a filter is keyed by its view alone, so two open copies of one file, which have the
+//! same identifiers, share it. Key it by document too once the extractor is told the document.
 
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
