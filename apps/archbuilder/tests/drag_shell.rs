@@ -1152,3 +1152,56 @@ fn a_change_of_the_document_is_seen_by_a_resting_drag() {
         "the door would be cut"
     );
 }
+
+#[test]
+fn in_3d_a_selected_element_is_dragged_by_its_higher_part_on_an_upper_floor() {
+    let square = [[0.0, 0.0], [4.0, 0.0], [4.0, 3.0], [0.0, 3.0]];
+    // What is made, and a point of it well above its base.
+    let table = [
+        (
+            "roof.create",
+            json!({"points": square}),
+            "roof",
+            [2.0, 1.5, 0.5],
+        ),
+        (
+            "stair.create",
+            json!({"start": [0.0, 0.0], "to": [4.0, 0.0]}),
+            "stair",
+            [3.5, 0.0, 2.0],
+        ),
+        (
+            "ramp.create",
+            json!({"start": [-7.0, 0.0], "to": [6.0, 0.0]}),
+            "ramp",
+            [4.0, 0.0, 0.8],
+        ),
+        (
+            "railing.create",
+            json!({"points": [[0.0, 0.0], [4.0, 0.0]]}),
+            "railing",
+            [2.0, 0.0, 0.9],
+        ),
+    ];
+    let mut failed = Vec::new();
+    for (command, mut params, kind, grab) in table {
+        let mut ui = Ui::new(&format!("upper-{kind}"));
+        let made = ui.run("archbuilder.storey.add", json!({"elevation": 9.0}));
+        params["storey"] = made["storey"].clone();
+        // Where a stair or ramp from there arrives: a ramp climbs less.
+        let above = if kind == "ramp" { 10.0 } else { 12.0 };
+        ui.run("archbuilder.storey.add", json!({"elevation": above}));
+        ui.run(&format!("archbuilder.{command}"), params);
+        let base = if kind == "roof" { grab[2] } else { 0.0 };
+        look(&mut ui, [2.0, -14.0, 11.0], [2.0, 0.0, 10.0]);
+        let element = only(&ui, &format!("archbuilder.{kind}"));
+        ui.select(&[element]);
+        let before = values(&ui, element);
+        let at = [grab[0], grab[1], 9.0 + grab[2] + base];
+        drag(&mut ui, at, [at[0] - 1.0, at[1], at[2]]);
+        if ui.selection() != [element] || values(&ui, element) == before {
+            failed.push(kind);
+        }
+    }
+    assert!(failed.is_empty(), "{failed:?}");
+}
