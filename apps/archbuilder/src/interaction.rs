@@ -557,11 +557,15 @@ fn picked(snapshot: &arc_doc::Snapshot, selection: &[ObjectId]) -> Option<crate:
                 types::SCHEDULE,
             ]
             .contains(&k.as_str())
+                // A type chosen in the browser is no element of the drawing.
+                && !k.ends_with("_type")
         })
         .map(|k| match k.as_str() {
             types::WALL => Picked::Walls,
             types::DOOR | types::WINDOW => Picked::Openings,
-            types::FLOOR | types::CEILING => Picked::Floors,
+            types::FLOOR | types::CEILING | types::SHAFT | types::VERTICAL_OPENING => {
+                Picked::Floors
+            }
             _ => Picked::Other,
         });
     let first = kinds.next()?;

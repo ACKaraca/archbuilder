@@ -106,7 +106,7 @@ pub enum Picked {
     Walls,
     /// Doors and windows only.
     Openings,
-    /// Floors and ceilings only.
+    /// Floors, ceilings, shafts and vertical openings only.
     Floors,
     /// Other elements, or more than one of the kinds above.
     Other,
@@ -150,18 +150,19 @@ pub fn picked(tab: TabId) -> Option<Picked> {
 /// The commands of a selection that the options strip offers, taken from the buttons of its tab:
 /// each as the line a click submits, its label and its tooltip.
 pub(crate) fn quick_commands(picked: Picked) -> Vec<(String, String, Option<String>)> {
+    // Move to Delete keep their places whatever is selected.
     const QUICK: [&str; 11] = [
+        MODIFY_MOVE,
+        MODIFY_COPY,
+        MODIFY_ROTATE,
+        MODIFY_MIRROR,
+        OBJECT_DELETE,
         WALL_ATTACH_TOP,
         WALL_DETACH_TOP,
         edit::WALL_SPLIT,
         INSERT_FLIP_HAND,
         INSERT_FLIP_FACING,
         FLOOR_EDIT_BOUNDARY,
-        MODIFY_MOVE,
-        MODIFY_COPY,
-        MODIFY_ROTATE,
-        MODIFY_MIRROR,
-        OBJECT_DELETE,
     ];
     let tabs = selection_tabs(selection_tab());
     let Some(tab) = tabs.into_iter().find(|(of, _)| *of == picked) else {
@@ -2788,7 +2789,9 @@ fn selection_tab() -> CommandTab {
                         Message {
                             message_id: "ab-menu-delete",
                         },
-                        None,
+                        Some(Message {
+                            message_id: "ab-tool-delete-hint",
+                        }),
                         OBJECT_DELETE,
                         "delete",
                         ButtonSize::Small,
@@ -2797,7 +2800,9 @@ fn selection_tab() -> CommandTab {
                         Message {
                             message_id: "ab-menu-edit-boundary",
                         },
-                        None,
+                        Some(Message {
+                            message_id: "ab-tool-edit-boundary-hint",
+                        }),
                         FLOOR_EDIT_BOUNDARY,
                         "edit-family",
                         ButtonSize::Small,
@@ -2813,7 +2818,9 @@ fn selection_tab() -> CommandTab {
                         Message {
                             message_id: "ab-tool-flip-hand",
                         },
-                        None,
+                        Some(Message {
+                            message_id: "ab-tool-flip-hand-hint",
+                        }),
                         INSERT_FLIP_HAND,
                         "move",
                         ButtonSize::Small,
@@ -2822,7 +2829,9 @@ fn selection_tab() -> CommandTab {
                         Message {
                             message_id: "ab-tool-flip-facing",
                         },
-                        None,
+                        Some(Message {
+                            message_id: "ab-tool-flip-facing-hint",
+                        }),
                         INSERT_FLIP_FACING,
                         "mirror",
                         ButtonSize::Small,
@@ -2831,7 +2840,9 @@ fn selection_tab() -> CommandTab {
                         Message {
                             message_id: "ab-tool-attach-top",
                         },
-                        None,
+                        Some(Message {
+                            message_id: "ab-tool-attach-top-hint",
+                        }),
                         WALL_ATTACH_TOP,
                         "wall-attach",
                         ButtonSize::Small,
@@ -2840,7 +2851,9 @@ fn selection_tab() -> CommandTab {
                         Message {
                             message_id: "ab-tool-detach-top",
                         },
-                        None,
+                        Some(Message {
+                            message_id: "ab-tool-detach-top-hint",
+                        }),
                         WALL_DETACH_TOP,
                         "wall-detach",
                         ButtonSize::Small,

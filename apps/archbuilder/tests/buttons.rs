@@ -408,6 +408,23 @@ fn a_selection_has_the_tab_of_its_kind_and_its_commands_in_the_strip() {
     ui.select(&[wall]);
     assert_eq!(picked(tab), Some(Picked::Walls));
     assert!(buttons(&mut ui, "Flip hand").is_empty());
+    // Move to Delete stand first in the strip, before the walls' own commands.
+    let strip = |ui: &mut Ui, name: &str| buttons(ui, name)[1].x0;
+    assert!(strip(&mut ui, "Move") < strip(&mut ui, "Delete"));
+    assert!(strip(&mut ui, "Delete") < strip(&mut ui, "Attach top"));
+    // A shaft takes Edit boundary; a type chosen in the browser is no element.
+    ui.run(
+        "archbuilder.shaft.create",
+        json!({"points": [[6.0, 0.0], [7.0, 0.0], [7.0, 1.0]]}),
+    );
+    let shaft = spatial::objects(&ui.snapshot(), archbuilder_model::types::SHAFT)[0].id;
+    ui.select(&[shaft]);
+    assert_eq!(picked(tab), Some(Picked::Floors));
+    assert_eq!(buttons(&mut ui, "Edit boundary").len(), 2);
+    let wall_type = spatial::objects(&ui.snapshot(), archbuilder_model::types::WALL_TYPE)[0].id;
+    ui.select(&[wall_type]);
+    assert_eq!(picked(tab), None);
+    ui.select(&[wall]);
     let delete = buttons(&mut ui, "Delete");
     assert_eq!(delete.len(), 2);
     #[allow(clippy::cast_possible_truncation, reason = "screen points")]
