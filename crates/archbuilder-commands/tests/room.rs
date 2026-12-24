@@ -1053,3 +1053,95 @@ fn plans_of_straight_walls_that_closed_before_close_as_they_did() {
     // the thin wall leaves more room than the thick one before it.
     assert!(close(only(&env, [2.0, 2.0]), 4.6 * 3.6 + 0.95 * 0.1));
 }
+
+/// Room R: 0.2 m walls on their center lines, 5 x 4, with a 0.1 m partition at x = 3 and a room
+/// on each side of it, 101 with its point close to it.
+fn room_r(env: &Env) -> ObjectId {
+    let c = [[0.0, 0.0], [5.0, 0.0], [5.0, 4.0], [0.0, 4.0]];
+    for k in 0..4 {
+        env.wall(c[k], c[(k + 1) % 4]);
+    }
+    let partition = env
+        .run(
+            "archbuilder.wall.create",
+            json!({"start": [3.0, 0.0], "end": [3.0, 4.0], "thickness": 0.1}),
+        )
+        .unwrap()
+        .value["wall"]
+        .as_str()
+        .unwrap()
+        .parse()
+        .unwrap();
+    for point in [[2.8, 2.0], [4.0, 2.0]] {
+        env.run("archbuilder.room.place", json!({"points": [point]}))
+            .unwrap();
+    }
+    partition
+}
+
+fn points(env: &Env) -> Vec<[f64; 2]> {
+    env.rooms().iter().map(|r| r.room.point).collect()
+}
+
+/// Moves the partition to x = 2.5 and says what became of the rooms: seated, left outside.
+fn move_partition(env: &Env, partition: ObjectId) -> (Vec<ObjectId>, Vec<ObjectId>) {
+    let before = env.document.snapshot();
+    env.run(
+        "archbuilder.modify.move",
+        json!({"objects": [partition.to_string()], "displacement": [-0.5, 0.0]}),
+    )
+    .unwrap();
+    let after = env.document.snapshot();
+    let changed = arc_doc::undo::differences(&before, &after);
+    room::seating(&before, &after, &changed)
+}
+
+#[test]
+fn a19_a_room_keeps_its_space_when_the_partition_moves_across_its_point() {
+    let env = Env::new();
+    let partition = room_r(&env);
+    let first = env.rooms()[0].id;
+    let said = move_partition(&env, partition);
+    assert_eq!(said, (vec![first], vec![]));
+    let rooms = env.rooms();
+    assert!(rooms[0].room.point[0] < 2.45, "{:?}", rooms[0].room.point);
+    assert_eq!(rooms[1].room.point, [4.0, 2.0]);
+    for room in &rooms {
+        assert_eq!(room.state(), State::Enclosed);
+        assert!(close(room.area().unwrap(), 2.35 * 3.8));
+    }
+    assert!(env.findings().is_empty());
+    env.undo();
+    assert_eq!(points(&env), [[2.8, 2.0], [4.0, 2.0]]);
+}
+
+#[test]
+fn a_room_whose_space_holds_another_room_stays_and_is_named() {
+    let env = Env::new();
+    let partition = room_r(&env);
+    let first = env.rooms()[0].id;
+    // A third room beside 101, redundant there.
+    env.run(
+        "archbuilder.modify.copy",
+        json!({"objects": [first.to_string()], "displacement": [-1.8, 0.0]}),
+    )
+    .unwrap();
+    let said = move_partition(&env, partition);
+    assert_eq!(said, (vec![], vec![first]));
+    assert_eq!(env.rooms()[0].room.point, [2.8, 2.0]);
+}
+
+#[test]
+fn a_pinned_room_stays_and_the_wall_still_moves() {
+    let env = Env::new();
+    let partition = room_r(&env);
+    let first = env.rooms()[0].id;
+    env.run(
+        "archbuilder.element.pin",
+        json!({"objects": [first.to_string()]}),
+    )
+    .unwrap();
+    let said = move_partition(&env, partition);
+    assert_eq!(said, (vec![], vec![first]));
+    assert_eq!(env.rooms()[0].room.point, [2.8, 2.0]);
+}
