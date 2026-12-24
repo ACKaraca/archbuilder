@@ -1216,15 +1216,18 @@ fn place_group(ctx: &mut Context<'_>, p: PlaceGroup) -> Result<GroupPlaced> {
 /// is an ordinary wall and no element of the instance, so the group would take the shorter wall
 /// alone and every other instance would lose the rest of it. Elements made in an instance are
 /// not taken into its group.
-// shortcut: found by its shape (a wall of the storey that continues a shorter generated wall by
-// what that wall lost); upgrade when an edit can add members to a group.
+// shortcut: found by its place and its build-up (a wall that is no element of the instance, as
+// thick as the member, with both ends on the line the member had here, in the stretch the
+// member no longer covers); upgrade when an edit can add members to a group.
 fn refuse_split_off(snap: &Snapshot, instance: ObjectId) -> Result<()> {
+    const ON: f64 = 1.0e-4;
     let (inst, def) = load(snap, instance)?;
     let members = group::members(snap, def.id);
     let generated: BTreeSet<ObjectId> = members
         .iter()
         .map(|m| group::member_id(instance, m.id))
         .collect();
+    let chain = group::placing(inst.origin, inst.rotation, inst.mirror);
     for m in members.iter().filter(|m| m.kind == types::WALL) {
         let child = group::member_id(instance, m.id);
         let (Some(object), Some(was)) = (
@@ -1237,22 +1240,41 @@ fn refuse_split_off(snap: &Snapshot, instance: ObjectId) -> Result<()> {
         else {
             continue;
         };
-        let lost = was.length() - now.length();
-        if lost <= 1.0e-6 {
+        if was.is_arc() || now.is_arc() {
             continue;
         }
-        let near = |a: [f64; 2], b: [f64; 2]| (a[0] - b[0]).hypot(a[1] - b[1]) <= 1.0e-4;
+        // The line the member had in this instance, from its start, and where a point lies
+        // along it; `None` for a point off the line.
+        let by = inst.offsets.get(&m.id).copied().unwrap_or([0.0, 0.0]);
+        let placed = |p: [f64; 2]| {
+            let q = group::through(&chain, p);
+            [q[0] + by[0], q[1] + by[1]]
+        };
+        let (from, to) = (placed(was.start), placed(was.end));
+        let length = (to[0] - from[0]).hypot(to[1] - from[1]);
+        if length <= ON {
+            continue;
+        }
+        let u = [(to[0] - from[0]) / length, (to[1] - from[1]) / length];
+        let along = |p: [f64; 2]| {
+            let d = [p[0] - from[0], p[1] - from[1]];
+            ((d[0] * u[1] - d[1] * u[0]).abs() <= ON).then(|| d[0] * u[0] + d[1] * u[1])
+        };
+        // The stretch the wall still covers; a wall that left its line lost nothing here.
+        let (Some(a), Some(b)) = (along(now.start), along(now.end)) else {
+            continue;
+        };
+        let (kept_from, kept_to) = (a.min(b), a.max(b));
+        let lost =
+            |t: f64| (t >= -ON && t <= kept_from + ON) || (t >= kept_to - ON && t <= length + ON);
         let piece = spatial::walls(snap, storey).into_iter().find(|other| {
             !generated.contains(&other.id)
                 && Wall::from_values(&other.values).is_some_and(|w| {
-                    (w.length() - lost).abs() <= 1.0e-3
-                        && [w.start, w.end]
-                            .iter()
-                            .any(|p| near(*p, now.start) || near(*p, now.end))
-                        && archbuilder_model::join::baseline_distance(
-                            &was_line(&now, &was),
-                            w.start,
-                        ) <= 1.0e-4
+                    !w.is_arc()
+                        && (w.thickness - was.thickness).abs() <= 1.0e-9
+                        && along(w.start).zip(along(w.end)).is_some_and(|(s, e)| {
+                            lost(s) && lost(e) && (s <= kept_from + ON) == (e <= kept_from + ON)
+                        })
                 })
         });
         if let Some(piece) = piece {
@@ -1265,26 +1287,6 @@ fn refuse_split_off(snap: &Snapshot, instance: ObjectId) -> Result<()> {
         }
     }
     Ok(())
-}
-
-/// The wall `now` run on along its own line to the length `was` had, from the end it kept: the
-/// line a piece split off it lies on.
-fn was_line(now: &Wall, was: &Wall) -> Wall {
-    let length = now.length().max(1.0e-9);
-    let reach = was.length() / length;
-    let on = |from: [f64; 2], to: [f64; 2]| {
-        [
-            from[0] + (to[0] - from[0]) * reach,
-            from[1] + (to[1] - from[1]) * reach,
-        ]
-    };
-    // Either end may be the one that moved: the line through both, as long as the wall was, each
-    // way.
-    Wall {
-        start: on(now.end, now.start),
-        end: on(now.start, now.end),
-        ..*now
-    }
 }
 
 fn edit_group(ctx: &mut Context<'_>, p: InstanceParam) -> Result<()> {
