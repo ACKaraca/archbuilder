@@ -1113,6 +1113,57 @@ impl Boundary {
         (out, uncut)
     }
 
+    /// The boundary without the plan `outline` of a member that passes through the slab: a hole
+    /// where the outline lies inside, a notch where it crosses an edge, the boundary as it is
+    /// where it does not reach. `None` when what is left is nothing or more than one piece.
+    /// Unlike the shafts of [`Self::with_openings`], such outlines are taken out one by one
+    /// (the space they enclose stays slab) and their number has no limit.
+    #[must_use]
+    pub fn without(&self, outline: &[[f64; 2]]) -> Option<Self> {
+        if outline.len() < 3 {
+            return Some(self.clone());
+        }
+        let box_of = |points: &[[f64; 2]]| {
+            points
+                .iter()
+                .fold(([f64::MAX; 2], [f64::MIN; 2]), |(lo, hi), p| {
+                    (
+                        [lo[0].min(p[0]), lo[1].min(p[1])],
+                        [hi[0].max(p[0]), hi[1].max(p[1])],
+                    )
+                })
+        };
+        let (lo, hi) = box_of(outline);
+        let meets = |other: ([f64; 2], [f64; 2])| {
+            (0..2).all(|k| other.0[k] <= hi[k] + MIN_EDGE && other.1[k] >= lo[k] - MIN_EDGE)
+        };
+        let outer = self.loops.first()?;
+        // The usual case costs no boolean: the outline lies inside the outer loop, clear of its
+        // edges and of every hole, and becomes a hole as it is.
+        let clear = !self.has_arcs()
+            && outline.iter().all(|p| inside(outer, *p))
+            && !(0..outer.len()).any(|k| meets(box_of(&[outer[k], outer[(k + 1) % outer.len()]])))
+            && !self.loops.iter().skip(1).any(|hole| meets(box_of(hole)));
+        if clear {
+            let mut out = self.clone();
+            out.loops.push(outline.to_vec());
+            if !out.bulges.is_empty() {
+                out.bulges.resize(out.loops.len(), Vec::new());
+            }
+            return Some(out);
+        }
+        let tool = Self::polygons(vec![outline.to_vec()]).region().ok()?;
+        let result = arc_geom::boolean(
+            &self.region().ok()?,
+            &tool,
+            arc_geom::BooleanOp::Difference,
+            &Tolerance::DEFAULT,
+            &Limits::DEFAULT,
+        )
+        .ok()??;
+        Self::of_region(&result)
+    }
+
     /// The boundary less the polygon `cut`, when the result is one valid boundary.
     fn subtract(&self, cut: &[[f64; 2]]) -> Option<Self> {
         let tool = Self::polygons(vec![cut.to_vec()]).region().ok()?;
@@ -1199,6 +1250,9 @@ pub struct Derived {
     pub boundary: Boundary,
     /// The shaft openings that reach the floor but could not be cut.
     pub uncut: usize,
+    /// The columns and beams that pass through the slab by a join or a cut but could not be
+    /// taken out of it, because the slab would be left in two pieces or not at all.
+    pub unpassed: usize,
     /// The slope arrow; `None` for a level slab.
     pub arrow: Option<Arrow>,
     /// The plane of the top over the plan: level at `top` without an arrow.
@@ -1252,10 +1306,16 @@ impl Derived {
         let arrow = Arrow::read(&object.values, floor::ARROW);
         // A column or a beam the slab gives way to by a join or a cut passes through it like
         // a shaft (see `bodies::gives_way_to`); a sloped slab gives way to none.
+        let (mut boundary, uncut) = floor.boundary_in(snapshot)?.with_openings(&openings);
+        let mut unpassed = 0;
         if joined && arrow.is_none() {
-            openings.extend(crate::bodies::passing(snapshot, object.id));
+            for outline in crate::bodies::passing(snapshot, object.id) {
+                match boundary.without(&outline) {
+                    Some(rest) => boundary = rest,
+                    None => unpassed += 1,
+                }
+            }
         }
-        let (boundary, uncut) = floor.boundary_in(snapshot)?.with_openings(&openings);
         let plane = match arrow {
             Some(a) => {
                 let g = a.gradient(floor.top_offset);
@@ -1272,6 +1332,7 @@ impl Derived {
             floor,
             boundary,
             uncut,
+            unpassed,
             arrow,
             plane,
         })

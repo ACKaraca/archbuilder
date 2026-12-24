@@ -1950,9 +1950,16 @@ rectangular take the prism around them. What gives way (`bodies::gives_way`, and
 `bodies::gives_way_to`): an upright wall without a profile and a column, to every body; a beam
 whose body is a level prism (a rectangular section, not turned, not sloped), to every body, in
 pieces of its plan and its heights like a column; a level floor and a roof, only to a column or a
-beam that passes through them (a floor: through its whole thickness), which cuts them in plan as
-a shaft does (`bodies::passing`), so the area, the volume, the views and the exchange file of the
-slab have the hole. A leaning wall, a wall with a profile, a sloped floor and any other beam take
+beam that passes through them: through the whole thickness of a floor, and through the real slab
+of a roof where the member stands (from below its underside to above its upper surface there; a
+member that ends under the slab, or a cut whose member no longer reaches, has no effect). The
+member cuts the slab in plan (`bodies::passing`), so the area, the volume, the views and the
+exchange file of the slab have the hole. The plans of the members are taken out of a floor one by
+one (`floor::Boundary::without`), without a limit of their number, and the space a ring of
+members encloses stays slab; a floor stays one piece, so a member that would divide it is
+refused (`ab.cmd.body_fixed` for one member alone, `ab.cmd.body_divides` for the one that would
+close a ring), and one that comes to divide it by a later change is counted in
+`floor::Derived::unpassed` and not taken out. A leaning wall, a wall with a profile, a sloped floor and any other beam take
 space but keep their own body, and a roof takes none: a join or a cut that would ask otherwise is
 refused (`ab.cmd.body_fixed`). Under a roof, the part of a wall above the top of a taker
 is left out where the roof comes down to that top. Whether a join touches is found with the

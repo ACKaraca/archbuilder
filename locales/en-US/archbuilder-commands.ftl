@@ -364,6 +364,7 @@ ab-cmd-body-pair = Name two different walls, columns, beams, floors or roofs, or
 ab-cmd-bodies-apart = "{ $name }" and "{ $other }" do not touch, so one cannot be joined to the other or cut by it.
 ab-cmd-body-fixed = "{ $name }" cannot give space to "{ $other }": a leaning wall, a wall with a profile, a sloped floor and a beam that is sloped, turned or not rectangular give none; a floor and a roof give way only to a column or a beam that passes through them; a roof takes none.
 ab-cmd-body-ring = "{ $name }" and "{ $other }" would close a ring of bodies that take space from each other. Separate one pair of the ring first, or swap its priority.
+ab-cmd-body-divides = "{ $other }" would leave "{ $name }" in two pieces, together with the bodies that pass through it already: a floor stays one piece. Shorten "{ $other }", or draw two floors.
 ab-cmd-not-joined = These two bodies have no such join or cut.
 ab-cmd-wall-corner-label = Wall Corner
 ab-cmd-wall-corner-description = Sets how the walls whose ends meet at a point join there: by position in the list of arrangements, or stepped to the next or the previous one. Only the ends at that corner change.
