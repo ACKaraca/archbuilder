@@ -235,6 +235,20 @@ fn apply_exceptions(values: &mut [Option<Value>], member: &Member, inst: &Instan
     {
         set(values, xi, types::length(meters_of(values, xi) + offset[0]));
         set(values, yi, types::length(meters_of(values, yi) + offset[1]));
+        shift_label(values, member.kind, *offset);
+    }
+}
+
+/// Moves the place of the label of a room record by `by`, when the label was put somewhere: a
+/// room that an instance offsets takes its label along.
+fn shift_label(values: &mut [Option<Value>], kind: &str, by: [f64; 2]) {
+    if kind != types::ROOM {
+        return;
+    }
+    let label = types::meters(values, room::LABEL_X).zip(types::meters(values, room::LABEL_Y));
+    if let Some((x, y)) = label {
+        set(values, room::LABEL_X, types::length(x + by[0]));
+        set(values, room::LABEL_Y, types::length(y + by[1]));
     }
 }
 
@@ -394,9 +408,177 @@ fn regenerate(
         );
         created.insert(child);
     }
+    generate_bonds(ctx, &snap, instance, def.id, &children, &created)?;
     ctx.txn()?
         .modify(instance, FieldPath::new("checks"), Some(Value::Map(checks)))?;
     Ok(created.len())
+}
+
+/// A record an instance generates: its type, its identifier and its values.
+type Generated = (&'static str, ObjectId, Vec<Option<Value>>);
+
+/// The joins, cuts and face regions the definition `def` gives `instance`: each record between
+/// two members whose elements `exists` says are there, and each region on a member, generates
+/// one for those elements, under an identifier of its own.
+fn records_of(
+    snap: &Snapshot,
+    instance: ObjectId,
+    def: ObjectId,
+    children: &BTreeMap<ObjectId, ObjectId>,
+    exists: &dyn Fn(ObjectId) -> bool,
+) -> Vec<Generated> {
+    use archbuilder_model::bodies::{Cut, Join};
+    let child = |id: ObjectId| children.get(&id).copied().filter(|c| exists(*c));
+    let owned = |key: &str| {
+        spatial::objects_raw(snap, key)
+            .into_iter()
+            .filter(|o| o.header.owner == Some(def))
+    };
+    let mut records: Vec<Generated> = Vec::new();
+    for join in owned(types::BODY_JOIN).filter_map(|o| Join::of(&o)) {
+        if let (Some(a), Some(b)) = (child(join.first), child(join.second)) {
+            let values = Join::values(a, b, join.state, join.through);
+            records.push((
+                types::BODY_JOIN,
+                group::member_id(instance, join.id),
+                values,
+            ));
+        }
+    }
+    for cut in owned(types::BODY_CUT).filter_map(|o| Cut::of(&o)) {
+        if let (Some(a), Some(b)) = (child(cut.target), child(cut.cutter)) {
+            let id = group::member_id(instance, cut.id);
+            records.push((types::BODY_CUT, id, Cut::values(a, b)));
+        }
+    }
+    // The regions of the faces of the members, on the elements they generate. A mirrored
+    // instance stores its walls end for end, and their regions with them.
+    let mirrored = spatial::get(snap, instance)
+        .and_then(|o| group::Instance::of(&o))
+        .is_some_and(|i| i.mirror);
+    for object in owned(types::FACE_REGION) {
+        use archbuilder_model::face_region::Region;
+        let Some(region) = Region::of(&object) else {
+            continue;
+        };
+        let Some(host) = child(region.host) else {
+            continue;
+        };
+        let length = spatial::get(snap, region.host)
+            .and_then(|o| Wall::from_values(&o.values))
+            .map(|w| w.length());
+        let outline: Vec<[f64; 2]> = match length.filter(|_| mirrored) {
+            Some(length) => region
+                .outline
+                .iter()
+                .rev()
+                .map(|p| [length - p[0], p[1]])
+                .collect(),
+            None => region.outline.clone(),
+        };
+        let values = Region::values(host, region.face, &outline, &region.material, region.order);
+        records.push((
+            types::FACE_REGION,
+            group::member_id(instance, region.id),
+            values,
+        ));
+    }
+    records
+}
+
+/// The joins and cuts between members hold between the elements they generate: the records
+/// between the elements of `instance` are those of the definition `def`, no more and no other.
+/// What was there (of the generation before) goes first.
+fn generate_bonds(
+    ctx: &mut Context<'_>,
+    snap: &Snapshot,
+    instance: ObjectId,
+    def: ObjectId,
+    children: &BTreeMap<ObjectId, ObjectId>,
+    created: &BTreeSet<ObjectId>,
+) -> Result<()> {
+    let records = records_of(snap, instance, def, children, &|id| created.contains(&id));
+    let now = ctx.txn()?.snapshot().clone();
+    let own: BTreeSet<ObjectId> = children.values().copied().collect();
+    for old in between(&now, &own) {
+        ctx.txn()?.delete(old)?;
+    }
+    for (key, id, values) in records {
+        ctx.txn()?.create(key, id, Header::default(), values)?;
+    }
+    Ok(())
+}
+
+/// Refuses to regenerate `instance` when a join or a cut between its elements is not what its
+/// definition gave it: one made, changed or removed by hand would vanish without a word, as a
+/// changed value of an element would. The instance it was made in is edited instead, which
+/// takes it for the group.
+fn refuse_other_bonds(snap: &Snapshot, instance: ObjectId) -> Result<()> {
+    let (inst, def) = load(snap, instance)?;
+    let children: BTreeMap<ObjectId, ObjectId> = group::members(snap, def.id)
+        .iter()
+        .map(|m| (m.id, group::member_id(instance, m.id)))
+        .collect();
+    let exists = |id: ObjectId| spatial::get(snap, id).is_some();
+    let given = records_of(snap, instance, def.id, &children, &exists);
+    let own: BTreeSet<ObjectId> = children.values().copied().collect();
+    let there = between(snap, &own);
+    let same = there.len() == given.len()
+        && given.iter().all(|(_, id, values)| {
+            there.contains(id) && spatial::get(snap, *id).is_some_and(|o| &o.values == values)
+        });
+    if same {
+        Ok(())
+    } else {
+        Err(Error::new(codes::GROUP_EDITED).with_arg("name", inst.name))
+    }
+}
+
+/// The join and cut records of `snapshot` whose bodies are both among `elements`, and the
+/// regions on the faces of those elements, whoever owns them.
+fn between(snapshot: &Snapshot, elements: &BTreeSet<ObjectId>) -> Vec<ObjectId> {
+    use archbuilder_model::bodies::{Cut, Join};
+    let has = |a: ObjectId, b: ObjectId| elements.contains(&a) && elements.contains(&b);
+    let joins = spatial::objects_raw(snapshot, types::BODY_JOIN)
+        .into_iter()
+        .filter(|o| Join::of(o).is_some_and(|j| has(j.first, j.second)))
+        .map(|o| o.id);
+    let cuts = spatial::objects_raw(snapshot, types::BODY_CUT)
+        .into_iter()
+        .filter(|o| Cut::of(o).is_some_and(|c| has(c.target, c.cutter)))
+        .map(|o| o.id);
+    let regions = spatial::objects_raw(snapshot, types::FACE_REGION)
+        .into_iter()
+        .filter(|o| {
+            archbuilder_model::face_region::Region::of(o)
+                .is_some_and(|r| elements.contains(&r.host))
+        })
+        .map(|o| o.id);
+    joins.chain(cuts).chain(regions).collect()
+}
+
+/// Copies the joins and cuts between the elements `map` knows a counterpart of to those
+/// counterparts, as `snapshot` has them; `owner` owns the copies (a group definition for its
+/// members, nothing for elements of the building).
+fn copy_bonds(
+    ctx: &mut Context<'_>,
+    snapshot: &Snapshot,
+    map: &BTreeMap<ObjectId, ObjectId>,
+    owner: Option<ObjectId>,
+) -> Result<()> {
+    use archbuilder_model::bodies::{self, Cut, Join};
+    for join in bodies::joins(snapshot) {
+        if let (Some(a), Some(b)) = (map.get(&join.first), map.get(&join.second)) {
+            let values = Join::values(*a, *b, join.state, join.through);
+            create(ctx, types::BODY_JOIN, owner, values)?;
+        }
+    }
+    for cut in bodies::cuts(snapshot) {
+        if let (Some(a), Some(b)) = (map.get(&cut.target), map.get(&cut.cutter)) {
+            create(ctx, types::BODY_CUT, owner, Cut::values(*a, *b))?;
+        }
+    }
+    Ok(())
 }
 
 /// The fingerprints of the objects `ids` before a project-wide rewrite, for [`accept_derived`]:
@@ -517,7 +699,8 @@ fn capture(ctx: &mut Context<'_>, instance: ObjectId) -> Result<BTreeSet<ObjectI
         let mut source = object.values.clone();
         let mut wall_length = 0.0;
         if group::is_insert_kind(m.kind) {
-            let host_child = object.header.owner.map(|h| group::member_id(instance, h));
+            // The owner of a generated door is the generated wall already.
+            let host_child = object.header.owner;
             if let Some(host) = host_child.and_then(|h| spatial::get(&snap, h))
                 && let Some(w) = Wall::from_values(&host.values)
             {
@@ -543,6 +726,7 @@ fn capture(ctx: &mut Context<'_>, instance: ObjectId) -> Result<BTreeSet<ObjectI
             );
             set(&mut source, xi, types::length(x));
             set(&mut source, yi, types::length(y));
+            shift_label(&mut source, m.kind, [-offset[0], -offset[1]]);
         }
         let mut local = group::placed_values(m.kind, &source, &unchain, inst.mirror, wall_length)
             .ok_or_else(|| Error::new(codes::KIND_MISMATCH))?;
@@ -565,7 +749,50 @@ fn capture(ctx: &mut Context<'_>, instance: ObjectId) -> Result<BTreeSet<ObjectI
             Some(Value::Map(levels)),
         )?;
     }
+    take_bonds(ctx, &snap, def.id, &out, &originals, inst.mirror)?;
     Ok(accepted)
+}
+
+/// Makes the joins, cuts and face regions of the definition `def` those of the elements of the
+/// edited instance (`mirrored` says that it is a mirrored one): the ones the definition had go, and each one between two elements is taken for
+/// their members (`originals` gives the member of each element). A record that names a member
+/// the instance leaves out (`out`) is kept: the instance has no element of it and so nothing
+/// to say about it.
+fn take_bonds(
+    ctx: &mut Context<'_>,
+    snap: &Snapshot,
+    def: ObjectId,
+    out: &BTreeSet<ObjectId>,
+    originals: &BTreeMap<ObjectId, ObjectId>,
+    mirrored: bool,
+) -> Result<()> {
+    let left_out = |id: ObjectId| out.contains(&id);
+    // The regions on the faces of the elements likewise; a mirrored instance stores its walls
+    // end for end, so its regions are turned back for the members.
+    for old in spatial::objects_raw(snap, types::FACE_REGION) {
+        let kept =
+            archbuilder_model::face_region::Region::of(&old).is_some_and(|r| left_out(r.host));
+        if old.header.owner == Some(def) && !kept {
+            ctx.txn()?.delete(old.id)?;
+        }
+    }
+    let member = |id: ObjectId| originals.get(&id).copied();
+    crate::face::copy_regions(ctx, snap, &member, mirrored, Some(def))?;
+    for old in spatial::objects_raw(snap, types::BODY_JOIN) {
+        let kept = archbuilder_model::bodies::Join::of(&old)
+            .is_some_and(|j| left_out(j.first) || left_out(j.second));
+        if old.header.owner == Some(def) && !kept {
+            ctx.txn()?.delete(old.id)?;
+        }
+    }
+    for old in spatial::objects_raw(snap, types::BODY_CUT) {
+        let kept = archbuilder_model::bodies::Cut::of(&old)
+            .is_some_and(|c| left_out(c.target) || left_out(c.cutter));
+        if old.header.owner == Some(def) && !kept {
+            ctx.txn()?.delete(old.id)?;
+        }
+    }
+    copy_bonds(ctx, snap, originals, Some(def))
 }
 
 fn set_opt(values: &mut [Option<Value>], at: usize, value: Option<Value>) {
@@ -896,6 +1123,11 @@ fn copy_members(
         levels_map.insert(new.as_u128().to_string(), level_value(level_of(storey)));
         count += 1;
     }
+    // The joins and cuts between the elements hold between their members: the definition owns
+    // a record of each, which is no element of the building.
+    copy_bonds(ctx, snapshot, &made, Some(group_id))?;
+    let member = |id: ObjectId| made.get(&id).copied();
+    crate::face::copy_regions(ctx, snapshot, &member, false, Some(group_id))?;
     Ok((count, levels_map))
 }
 
@@ -1048,10 +1280,94 @@ fn place_group(ctx: &mut Context<'_>, p: PlaceGroup) -> Result<GroupPlaced> {
     })
 }
 
+/// Refuses the edit of an instance one of whose walls was split: the piece that was split off
+/// is an ordinary wall and no element of the instance, so the group would take the shorter wall
+/// alone and every other instance would lose the rest of it. Elements made in an instance are
+/// not taken into its group.
+// shortcut: found by its place and its build-up (a wall that is no element of the instance, as
+// thick as the member, with both ends on the line the member had here, in the stretch the
+// member no longer covers); upgrade when an edit can add members to a group.
+fn refuse_split_off(snap: &Snapshot, instance: ObjectId) -> Result<()> {
+    const ON: f64 = 1.0e-4;
+    let (inst, def) = load(snap, instance)?;
+    let members = group::members(snap, def.id);
+    let generated: BTreeSet<ObjectId> = members
+        .iter()
+        .map(|m| group::member_id(instance, m.id))
+        .collect();
+    let chain = group::placing(inst.origin, inst.rotation, inst.mirror);
+    for m in members.iter().filter(|m| m.kind == types::WALL) {
+        let child = group::member_id(instance, m.id);
+        let (Some(object), Some(was)) = (
+            spatial::get(snap, child),
+            Wall::from_values(&m.object.values),
+        ) else {
+            continue;
+        };
+        let (Some(now), Some(storey)) = (Wall::from_values(&object.values), object.header.owner)
+        else {
+            continue;
+        };
+        if was.is_arc() || now.is_arc() {
+            continue;
+        }
+        // The line the member had in this instance, from its start, and where a point lies
+        // along it; `None` for a point off the line.
+        let by = inst.offsets.get(&m.id).copied().unwrap_or([0.0, 0.0]);
+        let placed = |p: [f64; 2]| {
+            let q = group::through(&chain, p);
+            [q[0] + by[0], q[1] + by[1]]
+        };
+        let (from, to) = (placed(was.start), placed(was.end));
+        let length = (to[0] - from[0]).hypot(to[1] - from[1]);
+        if length <= ON {
+            continue;
+        }
+        let u = [(to[0] - from[0]) / length, (to[1] - from[1]) / length];
+        let along = |p: [f64; 2]| {
+            let d = [p[0] - from[0], p[1] - from[1]];
+            ((d[0] * u[1] - d[1] * u[0]).abs() <= ON).then(|| d[0] * u[0] + d[1] * u[1])
+        };
+        // The stretch the wall still covers; a wall that left its line lost nothing here.
+        let (Some(a), Some(b)) = (along(now.start), along(now.end)) else {
+            continue;
+        };
+        let (kept_from, kept_to) = (a.min(b), a.max(b));
+        let lost =
+            |t: f64| (t >= -ON && t <= kept_from + ON) || (t >= kept_to - ON && t <= length + ON);
+        let piece = spatial::walls(snap, storey).into_iter().find(|other| {
+            !generated.contains(&other.id)
+                && Wall::from_values(&other.values).is_some_and(|w| {
+                    !w.is_arc()
+                        && (w.thickness - was.thickness).abs() <= 1.0e-9
+                        && along(w.start).zip(along(w.end)).is_some_and(|(s, e)| {
+                            lost(s) && lost(e) && (s <= kept_from + ON) == (e <= kept_from + ON)
+                        })
+                })
+        });
+        if let Some(piece) = piece {
+            return Err(Error::new(codes::GROUP_PIECE)
+                .with_arg("name", inst.name)
+                .with_arg(
+                    "wall",
+                    types::text(&piece.values, 0).unwrap_or_default().to_owned(),
+                ));
+        }
+    }
+    Ok(())
+}
+
 fn edit_group(ctx: &mut Context<'_>, p: InstanceParam) -> Result<()> {
     let instance = instance_in(ctx, p.instance)?;
     let snap = ctx.snapshot().clone();
     let (inst, _) = load(&snap, instance)?;
+    refuse_split_off(&snap, instance)?;
+    // A join or a cut made by hand in another instance is not thrown away with it.
+    for other in instances_of(&snap, inst.definition) {
+        if other != instance {
+            refuse_other_bonds(&snap, other)?;
+        }
+    }
     let accepted = capture(ctx, instance)?;
     for other in instances_of(ctx.txn()?.snapshot(), inst.definition) {
         let accept = if other == instance {
@@ -1199,6 +1515,10 @@ pub(crate) fn separate_instance(
         map.insert(child, new);
         pairs.push([child, new]);
     }
+    // The joins and cuts between the generated elements hold between the ordinary ones.
+    copy_bonds(ctx, &snap, &map, None)?;
+    let ordinary = |id: ObjectId| map.get(&id).copied();
+    crate::face::copy_regions(ctx, &snap, &ordinary, false, None)?;
     delete_hosted_first(ctx, generated(&snap, instance, def.id))?;
     ctx.txn()?.delete(instance)?;
     Ok(pairs)

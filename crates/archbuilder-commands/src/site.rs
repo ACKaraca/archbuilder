@@ -591,6 +591,7 @@ pub fn register(registry: &mut Registry) -> Result<()> {
             .message_id,
             least: 3,
             keep: &[],
+            shapes: false,
         })),
     )?;
     registry.register(
@@ -644,6 +645,7 @@ pub fn register(registry: &mut Registry) -> Result<()> {
             .message_id,
             least: 3,
             keep: &["elevation"],
+            shapes: false,
         })),
     )?;
     registry.register(
@@ -670,6 +672,7 @@ pub fn register(registry: &mut Registry) -> Result<()> {
             .message_id,
             least: 3,
             keep: &[],
+            shapes: false,
         })),
     )?;
     registry.register(

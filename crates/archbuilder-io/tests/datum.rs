@@ -169,3 +169,79 @@ fn the_annotations_of_a_plan_view_are_one_item_of_the_loss_report_per_view() {
     );
     assert!(!String::from_utf8_lossy(&exported.bytes).contains("IFCBUILDINGELEMENTPROXY"));
 }
+
+#[test]
+fn a20_a_joined_wall_is_written_resolved_and_the_relation_is_named_in_the_loss_report() {
+    let document = Document::open(
+        Snapshot::empty(Arc::new(archbuilder_commands::types().unwrap())),
+        Arc::new(Evaluators::new()),
+        DocumentConfig {
+            workers: 0,
+            ..DocumentConfig::default()
+        },
+    )
+    .unwrap();
+    archbuilder_commands::install(&document);
+    let registry = archbuilder_commands::registry().unwrap();
+    run(&document, &registry, "archbuilder.project.new", json!({}));
+    let wall = run(
+        &document,
+        &registry,
+        "archbuilder.wall.create",
+        json!({"start": [0.0, 0.0], "end": [5.0, 0.0], "thickness": 0.2, "height": 3.0}),
+    )["wall"]
+        .clone();
+    let column = run(
+        &document,
+        &registry,
+        "archbuilder.column.create",
+        json!({"at": [2.5, 0.0], "section": "40x40", "height": 3.0}),
+    )["member"]
+        .clone();
+    // The net volume the file gives the wall, as text of its quantity.
+    let net = |document: &Document| {
+        let exported = export_ifc(&document.snapshot(), &ExportOptions::default()).unwrap();
+        let text = String::from_utf8_lossy(&exported.bytes).into_owned();
+        let relation = exported
+            .report
+            .items
+            .iter()
+            .filter(|i| i.reason == "ab.io.ifc.body_relation_not_written")
+            .count();
+        (
+            text.contains("'NetVolume',$,$,2.76") || text.contains("'NetVolume',$,$,2.7600"),
+            text.contains("'NetVolume',$,$,3."),
+            relation,
+        )
+    };
+    // Not joined: the whole wall, and nothing to report.
+    assert_eq!(net(&document), (false, true, 0));
+    run(
+        &document,
+        &registry,
+        "archbuilder.body.join",
+        json!({"first": wall, "second": column}),
+    );
+    // Joined: the body and the quantity of the wall are without the column's space, once.
+    assert_eq!(net(&document), (true, false, 1));
+    // The regions of the wall's faces are not written, and the report says so for the wall.
+    let regions = |document: &Document| -> usize {
+        export_ifc(&document.snapshot(), &ExportOptions::default())
+            .unwrap()
+            .report
+            .items
+            .iter()
+            .filter(|i| i.reason == "ab.io.ifc.face_region_not_written")
+            .count()
+    };
+    assert_eq!(regions(&document), 0);
+    for face in ["exterior", "interior"] {
+        run(
+            &document,
+            &registry,
+            "archbuilder.face.paint",
+            json!({"host": wall, "face": face, "material": "Tile"}),
+        );
+    }
+    assert_eq!(regions(&document), 1);
+}

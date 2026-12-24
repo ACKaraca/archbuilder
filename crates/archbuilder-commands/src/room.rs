@@ -8,6 +8,11 @@
 //! [`model::MIN_ROOM_AREA`] is a sliver: `place_all` skips it and reports how many it skipped, and
 //! `place` refuses a point in one. One call is one transaction. The
 //! prompt machine asks for one point per room; the tool chains them until Escape.
+//!
+//! `archbuilder.room.move_label` puts the label of a room at a point, inside the room or beside
+//! it (a leader then runs to the room), or back at the automatic place. Only the place of the
+//! label is written: the room's point, its boundary and
+//! its area do not change.
 
 use std::str::FromStr;
 use std::sync::Arc;
@@ -17,7 +22,7 @@ use arc_command::prompt::{
     Accept, PointDims, Prompt, PromptInput, PromptMachine, PromptState, Step,
 };
 use arc_command::{CommandSpec, Context, IdParam, Registry};
-use arc_doc::Value;
+use arc_doc::{Snapshot, Value};
 use archbuilder_model::floor::Boundary;
 use archbuilder_model::room::{self as model, State};
 use archbuilder_model::separation;
@@ -34,6 +39,8 @@ use crate::structure::{create, ensure_valid, language, named};
 pub const ROOM_PLACE: &str = "archbuilder.room.place";
 /// The identifier of the command that places a room in every region that has none.
 pub const ROOM_PLACE_ALL: &str = "archbuilder.room.place_all";
+/// The identifier of the command that moves the label of a room.
+pub const ROOM_MOVE_LABEL: &str = "archbuilder.room.move_label";
 
 /// A message of the catalog, named by identifier.
 struct Msg {
@@ -54,6 +61,12 @@ const PLACE_ALL_LABEL: Msg = Msg {
 };
 const PLACE_ALL_DESCRIPTION: Msg = Msg {
     message_id: "ab-cmd-room-place-all-description",
+};
+const MOVE_LABEL_LABEL: Msg = Msg {
+    message_id: "ab-cmd-room-move-label-label",
+};
+const MOVE_LABEL_DESCRIPTION: Msg = Msg {
+    message_id: "ab-cmd-room-move-label-description",
 };
 
 /// The most rooms one call places.
@@ -298,11 +311,141 @@ impl PromptMachine for RoomPrompts {
     }
 }
 
+/// Parameters of `archbuilder.room.move_label`: exactly one of `to`, `displacement` and
+/// `automatic`.
+#[derive(Debug, Default, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct MoveLabel {
+    /// The room; the one selected room when absent.
+    #[serde(default)]
+    pub room: Option<IdParam>,
+    /// Where the center of the label goes, `[x, y]` in meters: inside the room, or beside it
+    /// with a leader to the room.
+    #[serde(default)]
+    pub to: Option<[f64; 2]>,
+    /// How far the label moves, `[dx, dy]` in meters, from the place it was put (from the
+    /// room's point when it was never put anywhere).
+    #[serde(default)]
+    pub displacement: Option<[f64; 2]>,
+    /// `true` puts the label back at the automatic place.
+    #[serde(default)]
+    pub automatic: Option<bool>,
+}
+
+/// What `archbuilder.room.move_label` returns.
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct LabelMoved {
+    /// The room.
+    pub room: IdParam,
+    /// Where the label was put; absent when it is at the automatic place again.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub at: Option<[f64; 2]>,
+}
+
+/// Puts the label of a room at a point, inside the room or beside it (a leader then runs to
+/// the room), or back at the automatic place. Only a place farther from the room than the
+/// storey's drawing is wide is refused. The room's point, boundary and area stay; one undo step.
+fn move_label(ctx: &mut Context<'_>, p: MoveLabel) -> Result<LabelMoved> {
+    let invalid = || Error::new(arc_command::error::codes::PARAMS_INVALID);
+    let snapshot = ctx.snapshot().clone();
+    let id = match (p.room, ctx.selection()) {
+        (Some(IdParam(id)), _) => id,
+        (None, [one]) => *one,
+        _ => return Err(Error::new(codes::NOTHING_SELECTED)),
+    };
+    let entry = spatial::get(&snapshot, id)
+        .filter(|_| spatial::type_of(&snapshot, id).as_deref() == Some(ROOM))
+        .and_then(|o| o.header.owner)
+        .and_then(|storey| {
+            model::of_storey(&snapshot, storey)
+                .into_iter()
+                .find(|e| e.id == id)
+        })
+        .ok_or_else(|| Error::new(codes::KIND_MISMATCH).with_arg("expected", ROOM))?;
+    let target = match (p.to, p.displacement, p.automatic.unwrap_or(false)) {
+        (Some(to), None, false) => Some(to),
+        (None, Some(by), false) => {
+            let from = entry.room.label.unwrap_or(entry.room.point);
+            Some([from[0] + by[0], from[1] + by[1]])
+        }
+        (None, None, true) => None,
+        _ => return Err(invalid()),
+    };
+    if let Some(at) = target {
+        if !at.iter().all(|v| v.is_finite()) {
+            return Err(invalid());
+        }
+        let away = archbuilder_model::room_labels::distance(&entry, at).unwrap_or_else(|| {
+            let point = entry.room.point;
+            (at[0] - point[0]).hypot(at[1] - point[1])
+        });
+        if away > storey_size(&snapshot, &entry) {
+            return Err(Error::new(codes::ROOM_LABEL_FAR).with_arg("name", entry.room.name));
+        }
+    }
+    let txn = ctx.txn()?;
+    for (field, k) in [("label_x", 0), ("label_y", 1)] {
+        let value = target.map(|at| types::length(at[k]));
+        txn.modify(id, arc_doc::FieldPath::new(field), value)?;
+    }
+    ensure_valid(ctx)?;
+    Ok(LabelMoved {
+        room: IdParam(id),
+        at: target,
+    })
+}
+
+/// The size of the drawing of the storey of the room `entry`: the diagonal of the box around
+/// its walls and the room.
+fn storey_size(snapshot: &Snapshot, entry: &model::Entry) -> f64 {
+    let walls = spatial::get(snapshot, entry.id)
+        .and_then(|o| o.header.owner)
+        .map(|storey| spatial::walls(snapshot, storey))
+        .unwrap_or_default();
+    let ends = walls
+        .iter()
+        .filter_map(|w| archbuilder_model::wall::Wall::from_values(&w.values))
+        .flat_map(|w| [w.start, w.end]);
+    let points = ends
+        .chain(entry.footprint.polygon.iter().copied())
+        .chain([entry.room.point]);
+    let (low, high) = points.fold(([f64::MAX; 2], [f64::MIN; 2]), |(low, high), p| {
+        (
+            [low[0].min(p[0]), low[1].min(p[1])],
+            [high[0].max(p[0]), high[1].max(p[1])],
+        )
+    });
+    (high[0] - low[0]).hypot(high[1] - low[1])
+}
+
+/// The place of the label of a room record after the motion `xf`, as field values to write:
+/// a label that was put somewhere goes with its room. Empty for a room with the automatic place.
+pub(crate) fn moved_label(
+    values: &[Option<Value>],
+    xf: &archbuilder_model::transform::Xform,
+) -> Vec<(usize, Value)> {
+    let at = types::meters(values, types::room::LABEL_X)
+        .zip(types::meters(values, types::room::LABEL_Y))
+        .map(|(x, y)| xf.point([x, y]));
+    at.map_or_else(Vec::new, |at| {
+        vec![
+            (types::room::LABEL_X, types::length(at[0])),
+            (types::room::LABEL_Y, types::length(at[1])),
+        ]
+    })
+}
+
 /// Registers the commands of this module.
 ///
 /// # Errors
 /// `cmd.duplicate` when an identifier is already registered.
 pub fn register(registry: &mut Registry) -> Result<()> {
+    registry.register(CommandSpec::new(
+        ROOM_MOVE_LABEL,
+        MOVE_LABEL_LABEL.message_id,
+        MOVE_LABEL_DESCRIPTION.message_id,
+        |ctx: &mut Context<'_>, p: MoveLabel| move_label(ctx, p),
+    ))?;
     registry.register(
         CommandSpec::new(
             ROOM_PLACE,

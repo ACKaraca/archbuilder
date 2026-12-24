@@ -87,7 +87,7 @@ before the click. Both halves stay selected and are independent from then on (3.
 
 | Handle | Moves | Stays |
 |---|---|---|
-| end | the end along its circle; sweep 1° to 345° | center, radius, other end |
+| end | the end along its circle; sweep 1° to 337° (the largest stored bulge) | center, radius, other end |
 | middle | the radius | both ends |
 | center | the whole wall | radius, sweep |
 

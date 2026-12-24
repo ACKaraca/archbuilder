@@ -170,6 +170,7 @@ fn outline(
     rule: Rule,
     others: &[Vec<[f64; 2]>],
     hole: bool,
+    arcs: &[ObjectId],
 ) -> Option<Vec<[f64; 2]>> {
     let want = |k: usize, center: &[[f64; 2]]| -> Face {
         match (rule, hole) {
@@ -201,7 +202,7 @@ fn outline(
             }
         }
     };
-    let vertices = floor::vertices_by(chain, 0.0, &want).ok()?;
+    let vertices = floor::vertices_with(chain, 0.0, &want, arcs).ok()?;
     Some(vertices.iter().map(|v| v.point).collect())
 }
 
@@ -218,9 +219,15 @@ fn loops_of(
         .filter(|(k, l)| *k != at && !l.is_empty())
         .map(|(_, l)| l.clone())
         .collect();
-    let mut loops = vec![outline(region.walls.as_ref()?, rule, &others, false)?];
+    let mut loops = vec![outline(
+        region.walls.as_ref()?,
+        rule,
+        &others,
+        false,
+        &region.arcs,
+    )?];
     for hole in &region.holes {
-        loops.push(outline(hole, rule, &others, true)?);
+        loops.push(outline(hole, rule, &others, true, &region.arcs)?);
     }
     Some(loops)
 }
@@ -244,7 +251,7 @@ pub fn of_storey(snapshot: &Snapshot, storey: ObjectId, scheme: Option<ObjectId>
         .map(|r| {
             r.walls
                 .as_ref()
-                .and_then(|chain| outline(chain, Rule::Center, &[], false))
+                .and_then(|chain| outline(chain, Rule::Center, &[], false, &r.arcs))
                 .unwrap_or_default()
         })
         .collect();

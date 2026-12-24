@@ -341,7 +341,7 @@ pub(crate) fn ensure_valid(ctx: &mut Context<'_>) -> Result<()> {
     }
     crate::element_type::refuse_thin_walls(txn)?;
     // A warning refuses only when this command placed the door or drew the wall.
-    if let Some(error) = validate::check(txn.snapshot(), txn.touched())
+    if let Some(error) = validate::check_from(Some(txn.base()), txn.snapshot(), txn.touched())
         .into_iter()
         .find(|e| !validate::is_warning(e) || refuses(txn, e))
     {
@@ -1013,6 +1013,9 @@ pub(crate) fn set_property(ctx: &mut Context<'_>, p: SetProperty) -> Result<()> 
                 let txn = ctx.txn()?;
                 txn.modify(id, FieldPath::new("location_line"), Some(Value::Enum(code)))?;
                 ensure_valid(ctx)?;
+            }
+            (WALL, "arc_radius" | "arc_angle" | "arc_length") => {
+                crate::wall_shape::set_arc_value(ctx, id, &p.field, value)?;
             }
             (WALL, "top_constraint") => {
                 let object =

@@ -5,6 +5,7 @@ ab-cmd-export-over-project = “{ $file }” is an ArchBuilder project. An expor
 ab-cmd-document-not-empty = A project cannot be created in a document that already has one.
 ab-cmd-kind-mismatch = The object is not the kind of object this command works on.
 ab-cmd-no-building = The document has no building to put a storey in.
+ab-cmd-delete-unfits = "{ $deleted }" cannot be deleted: "{ $name }" would no longer fit in the wall "{ $wall }", whose end changes without it (the opening must then lie between { $from } m and { $to } m along the wall). Move or delete "{ $name }" first.
 ab-cmd-nothing-selected = Select objects first.
 ab-cmd-field-unknown = The field "{ $field }" cannot be edited.
 ab-cmd-value-invalid = The value does not fit the field.
@@ -45,7 +46,7 @@ ab-cmd-wall-delete-description = Deletes walls, the selected ones unless walls a
 ab-cmd-wall-flip-label = Flip Wall
 ab-cmd-wall-flip-description = Flips walls: the baseline is reversed, so the exterior side swaps; the location line stays.
 ab-cmd-wall-set-arc-label = Curved Wall
-ab-cmd-wall-set-arc-description = Makes walls arcs by a bulge or by a point on the arc, or straight again. The doors and windows keep their place along the wall.
+ab-cmd-wall-set-arc-description = Makes walls arcs by a bulge or by a point on the arc, or straight again, and sets the radius, the angle or the arc length of a curved wall: the radius keeps both ends, the angle and the arc length keep the center and one end. The doors and windows keep their place along the wall.
 ab-cmd-wall-set-lean-label = Slant and Taper
 ab-cmd-wall-set-lean-description = Leans the faces of walls from the vertical: one angle for a slanted wall, two for a tapered one.
 ab-cmd-wall-set-profile-label = Edit Wall Profile
@@ -55,25 +56,45 @@ ab-cmd-wall-set-bands-description = Sets the horizontal and vertical bands, proj
 ab-cmd-wall-stack-type-label = Stacked Wall Type
 ab-cmd-wall-stack-type-description = Makes a wall type of basic wall types stacked from the base up at fixed heights with one variable segment. Assign it to walls like any wall type.
 ab-cmd-wall-move-end-label = Move Wall End
-ab-cmd-wall-move-end-description = Moves one end of a wall to a point; the other end stays and doors and windows keep their place along the wall, or the move is refused naming them.
+ab-cmd-wall-move-end-description = Moves one end of a wall to a point; the other end stays and doors and windows keep their place along the wall, or the move is refused naming them. The walls that met the end stay and the corner opens, unless the corner is taken along.
+ab-cmd-wall-set-length-label = Set Wall Length
+ab-cmd-wall-set-length-description = Sets the length of a wall: one end stays and the other goes along the line of the wall, or along its circle for a curved wall. Only this wall changes.
 ab-cmd-object-delete-label = Delete
 ab-cmd-object-delete-description = Deletes the selected walls, or the selected storey when no wall is selected.
 
-ab-prompt-wall-start = Wall on { $storey }: specify the start point (thickness { $thickness }, height { $height }, line { $location ->
+ab-prompt-wall-start = Wall on { $storey }: specify the start point (thickness { $thickness }, { $bound ->
+        [level] top { $top }
+       *[free] height { $height }
+    }, line { $location ->
         [exterior] exterior face
         [interior] interior face
         [core_center] core center
         [core_exterior] core exterior face
         [core_interior] core interior face
        *[other] center
+    }{ $join ->
+        [false] , corners not joined
+       *[other] { "" }
+    }{ $flip ->
+        [true] , flipped
+       *[other] { "" }
     })
-ab-prompt-wall-end = Wall on { $storey }: specify the next point, or press Enter to finish (thickness { $thickness }, height { $height }, line { $location ->
+ab-prompt-wall-end = Wall on { $storey }: specify the next point, or press Enter to finish (thickness { $thickness }, { $bound ->
+        [level] top { $top }
+       *[free] height { $height }
+    }, line { $location ->
         [exterior] exterior face
         [interior] interior face
         [core_center] core center
         [core_exterior] core exterior face
         [core_interior] core interior face
        *[other] center
+    }{ $join ->
+        [false] , corners not joined
+       *[other] { "" }
+    }{ $flip ->
+        [true] , flipped
+       *[other] { "" }
     })
 ab-prompt-wall-thickness = Wall thickness (now { $thickness })
 ab-prompt-wall-height = Wall height (now { $height })
@@ -84,6 +105,8 @@ ab-keyword-wall-location = Location line
 ab-keyword-wall-flip = Flip
 ab-keyword-wall-arc = Arc
 ab-prompt-wall-through = Pick a point on the arc
+ab-keyword-wall-top = Top level
+ab-keyword-wall-done = Finish
 ab-keyword-wall-close = Close
 ab-keyword-wall-center = Center
 ab-keyword-wall-exterior = Exterior face
@@ -182,6 +205,9 @@ ab-cmd-room-none-missing = Every enclosed region of this storey already has a ro
 ab-cmd-room-region-unresolved = { $count } region(s) enclosed by walls have a boundary that cannot be resolved, so they have no room. Check the walls around them.
 ab-cmd-room-region-sliver = This region has { $area } m², less than the least room area of { $least } m²: it is a sliver between walls and gets no room.
 ab-cmd-room-only-slivers = Every region without a room is smaller than the least room area of { $least } m² ({ $count } slivers): no room was placed.
+ab-cmd-room-label-far = The label of "{ $name }" would stand farther from its room than the storey is wide. Put it nearer.
+ab-cmd-room-move-label-label = Move Room Label
+ab-cmd-room-move-label-description = Puts the label of a room at a point, inside the room or beside it with a leader to the room, or back at the automatic place. The room itself, its boundary and its area do not change.
 ab-cmd-room-place-label = Room
 ab-cmd-room-place-description = Places a room on a storey at a point inside a region closed by walls. The boundary, area, perimeter and volume follow the walls; the room gets the next number of the storey.
 ab-cmd-room-place-all-label = Place all rooms
@@ -338,8 +364,60 @@ ab-prompt-array-angle = Type the angle the items cover, or pick a direction (Ent
 ab-cmd-no-wall-at = No wall at that point. Pick on a wall.
 ab-cmd-arc-wall-unsupported = This edit works on straight walls only; the wall "{ $name }" is an arc. Make it straight first, or move, rotate, mirror or copy it instead.
 ab-cmd-no-line-at = No wall face, wall center line or floor edge at that point. Pick closer to one.
+ab-cmd-nothing-to-pick = Nothing to pick at that point. Pick closer to { $faces ->
+    [yes] a wall face, floor edge, mass or column
+   *[no] a wall, floor edge, grid line, reference plane or room separation line
+}.
+ab-cmd-wall-there = A wall already stands there.
 ab-cmd-parallel = The two lines are parallel and never meet.
 ab-cmd-same-wall = The same wall was picked twice. Pick another one.
+ab-cmd-fixed-elsewhere = The wall to keep as it is must be one of the two walls.
+ab-cmd-body-join-label = Join Bodies
+ab-cmd-body-join-description = Joins two bodies that touch (walls, columns, beams, floors): they read and count as one, and the one with priority runs through the other.
+ab-cmd-body-separate-label = Separate Bodies
+ab-cmd-body-separate-description = Separates two joined bodies. The pair is remembered as left apart, so its overlap is not asked about again.
+ab-cmd-body-leave-label = Leave Overlap
+ab-cmd-body-leave-description = Leaves two overlapping bodies as they are and does not ask about the pair again.
+ab-cmd-body-swap-priority-label = Swap Join Priority
+ab-cmd-body-swap-priority-description = Swaps which of two joined bodies runs through the other.
+ab-cmd-body-cut-label = Cut Body
+ab-cmd-body-cut-description = Removes the space of the second body from the first in every view, in the quantities and in exchange files.
+ab-cmd-body-remove-cut-label = Remove Cut
+ab-cmd-body-remove-cut-description = Removes the cut of the first body by the second; the body is whole again.
+ab-cmd-body-list-label = List Joins and Overlaps
+ab-cmd-body-list-description = Lists the joins (also the inactive ones and the pairs left apart), the cuts, and the bodies that overlap without a join.
+ab-cmd-body-pair = Name two different walls, columns, beams, floors or roofs, or select exactly two of them.
+ab-cmd-bodies-apart = "{ $name }" and "{ $other }" do not touch, so one cannot be joined to the other or cut by it.
+ab-cmd-body-fixed = "{ $name }" cannot give space to "{ $other }": a leaning wall, a wall with a profile, a sloped floor and a beam that is sloped, turned or not rectangular give none; a floor and a roof give way only to a column or a beam that passes through them; a roof takes none.
+ab-cmd-body-ring = "{ $name }" and "{ $other }" would close a ring of bodies that take space from each other. Separate one pair of the ring first, or swap its priority.
+ab-cmd-body-divides = "{ $other }" would leave "{ $name }" in two pieces, together with the bodies that pass through it already: a floor stays one piece. Shorten "{ $other }", or draw two floors.
+ab-cmd-not-joined = These two bodies have no such join or cut.
+ab-cmd-wall-corner-label = Wall Corner
+ab-cmd-wall-corner-description = Sets how the walls whose ends meet at a point join there: by position in the list of arrangements, or stepped to the next or the previous one. Only the ends at that corner change.
+ab-cmd-wall-corner-list-label = List Corner Arrangements
+ab-cmd-wall-corner-list-description = Lists the ways the walls at a corner can join (mitered, one stopped at the other, one left out, not joined), without repeats, and which one the corner has.
+ab-cmd-no-corner-at = No two wall ends meet there. Pick the point where the walls meet.
+ab-cmd-face-region-label = Face Region
+ab-cmd-face-region-description = Makes a region on a face of a wall or floor: a closed outline in the coordinates of the face, or the whole face, with or without a material. The element and its type do not change.
+ab-cmd-face-split-label = Split Face
+ab-cmd-face-split-description = Divides a face in two regions by a line over its full width (at a height) or over its full height (at a distance).
+ab-cmd-face-paint-label = Paint Face
+ab-cmd-face-paint-description = Gives a region of a face, or a whole face, a material of its own. Openings are not painted; the painted area is counted for that material.
+ab-cmd-face-clear-label = Clear Face Material
+ab-cmd-face-clear-description = Takes the material of a region away. The region still divides the face.
+ab-cmd-face-set-outline-label = Edit Region Outline
+ab-cmd-face-set-outline-description = Replaces the outline of a region of a face; without an outline the region is the whole face.
+ab-cmd-face-remove-label = Remove Face Region
+ab-cmd-face-remove-description = Removes a region of a face.
+ab-cmd-face-takeoff-label = Face Areas
+ab-cmd-face-takeoff-description = Lists the faces of an element with their net area, the area of each region, the painted area and what remains of the finish; a region that is not visible now is listed as hidden.
+ab-cmd-face-outline = The outline of a region needs at least three points that make a closed shape without crossing itself.
+ab-cmd-would-cut = "{ $name }" would be cut.
+ab-cmd-would-overlap = "{ $name }" would run into "{ $other }".
+ab-cmd-corner-apart = "{ $name }" and "{ $other }" cannot keep their corner: the end of each curved wall stays on its own circle. Drag one of them alone.
+ab-cmd-arc-sweep = The angle of a curved wall stays between 1° and 337°.
+ab-cmd-arc-radius = The radius must be at least half the distance between the ends of the wall.
+ab-cmd-not-an-arc = This wall is straight. Give it an arc first.
 ab-cmd-split-end = Splitting "{ $name }" there would leave a piece too short. Pick farther from its ends.
 ab-cmd-split-insert = "{ $name }" lies across the split point of "{ $wall }". Split beside it, or move it first.
 ab-cmd-merge-refused = "{ $name }" and "{ $other }" cannot merge: they must be collinear, touch end to end and have the same type, height, base, top and location line.
@@ -665,6 +743,7 @@ ab-cmd-group-delete-description = Deletes a group definition that has no instanc
 ab-cmd-group-kind-unsupported = A group cannot hold a { $kind }. Walls with their openings, family components and rooms can be grouped.
 ab-cmd-group-in-use = The group has instances. Separate or delete them first.
 ab-cmd-group-edited = An element generated by the group instance "{ $name }" was changed directly. Edit the group, exclude the element from the instance, or separate the instance.
+ab-cmd-group-piece = A wall of "{ $name }" was split, and the piece "{ $wall }" is no element of the group: taking this edit would leave every other instance with the shorter wall alone. Merge the pieces again, or separate the instance.
 ab-cmd-group-level-mapped = A group instance maps this storey. Separate the instance before removing the storey.
 ab-prompt-group = Group name or identifier
 ab-prompt-group-origin = Pick the reference point of the group
@@ -1036,3 +1115,84 @@ ab-prompt-annotation-replace-find = Type the text to find
 ab-prompt-annotation-replace-with = Type the new text
 ab-cmd-view-color-rooms-label = Colour rooms
 ab-cmd-view-color-rooms-description = Colours the rooms of a plan view by name or department, with a legend.
+ab-cmd-wall-shape = These points and values give no walls: a side would be shorter than a wall.
+ab-cmd-outline-shape = These values give no shape: a side would be too short, or a polygon takes 3 to 64 sides.
+ab-cmd-wall-tight = The arc is too tight for this wall: the inner face of an arc wall needs a radius of at least 5 cm. Use a larger radius or a thinner wall.
+ab-cmd-wall-draw-label = Wall Shape
+ab-cmd-wall-draw-description = Places walls in a shape (rectangle, polygon, circle or arc around a center), with an offset, a corner radius and the values of a wall, as one step.
+ab-keyword-wall-offset = Offset
+ab-keyword-wall-radius = Corner radius
+ab-keyword-wall-join = Join
+ab-keyword-wall-sides = Sides
+ab-prompt-wall-offset = Offset from the drawn shape
+ab-prompt-wall-radius = Corner radius
+ab-prompt-wall-sides = Number of sides
+ab-prompt-draw = Walls on { $storey }: { $step ->
+        [corner] specify a corner
+        [opposite] specify the opposite corner, or type width and depth
+        [center] specify the center
+        [vertex] specify a corner, or type the radius
+        [side] specify the middle of a side, or type the radius
+        [rim] specify a point on the circle, or type the radius
+        [arc_start] specify the start of the arc
+        [arc_far] specify the other end of the arc
+        [arc_through] specify a point on the arc, or type the radius
+        [tail] specify a point behind the start, on the line the arc leaves
+        [fillet_first] click the first wall on the part that stays
+        [fillet_other] click the other wall on the part that stays
+        [pick_line] click beside a line: the wall goes along it, its inner side toward the click
+        [pick_face] click beside a face: the wall stands against it, on the side of the click
+        [path_start] specify the first point
+        [path_next] specify the next point
+        [path_more] specify the next point, or press Enter to finish
+       *[arc_end] specify the end of the arc
+    } { $shape ->
+        [fillet] (corner radius { $radius })
+       *[other] (thickness { $thickness }, { $bound ->
+        [level] top { $top }
+       *[free] height { $height }
+    }, offset { $offset }{ $location ->
+        [face] { "" }
+        [exterior] , line exterior face
+        [interior] , line interior face
+        [core_center] , line core center
+        [core_exterior] , line core exterior face
+        [core_interior] , line core interior face
+       *[other] , line center
+    }{ $join ->
+        [false] , corners not joined
+       *[other] { "" }
+    }{ $rounded ->
+        [yes] , corner radius { $radius }
+       *[other] { "" }
+    }{ $shape ->
+        [polygon] , { $sides } sides
+        [polygon_outside] , { $sides } sides
+       *[other] { "" }
+    }{ $location ->
+        [face] { "" }
+       *[other] { $flip ->
+            [true] , flipped
+           *[other] { "" }
+        }
+    })
+    }
+ab-keyword-outline-rectangle = Rectangle
+ab-keyword-outline-polygon = Polygon
+ab-keyword-outline-circle = Circle
+ab-keyword-outline-sides = Sides
+ab-prompt-outline-sides = Number of sides of the polygon
+ab-prompt-outline-point = { $shape ->
+    [polygon] { $step ->
+        [first] Polygon of { $sides } sides: specify the center
+       *[second] Polygon of { $sides } sides: specify a corner
+    }
+    [circle] { $step ->
+        [first] Circle: specify the center
+       *[second] Circle: specify a point on it
+    }
+   *[rectangle] { $step ->
+        [first] Rectangle: specify a corner
+       *[second] Rectangle: specify the opposite corner
+    }
+}

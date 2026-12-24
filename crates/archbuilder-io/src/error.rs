@@ -278,6 +278,24 @@ pub mod reasons {
         severity: Severity::Info,
         message_id: "ab-io-loss-datum-not-written",
     };
+    /// A join or a cut of two bodies: the bodies are written already resolved (the space one
+    /// takes from the other is gone from it), so a reader never subtracts twice; the relation
+    /// between the two elements is not in the file. One item per record, on its first body.
+    pub const BODY_RELATION_NOT_WRITTEN: Reason = Reason {
+        code: "ab.io.ifc.body_relation_not_written",
+        outcome: Outcome::Approximated,
+        severity: Severity::Info,
+        message_id: "ab-io-loss-body-relation-not-written",
+    };
+    /// The regions of the faces of an element with a material of their own (a tiled band, a
+    /// painted side): they are not in the IFC file, whose bodies carry the materials of the
+    /// element's type. One item per element, counting its regions.
+    pub const FACE_REGION_NOT_WRITTEN: Reason = Reason {
+        code: "ab.io.ifc.face_region_not_written",
+        outcome: Outcome::Dropped,
+        severity: Severity::Warning,
+        message_id: "ab-io-loss-face-region-not-written",
+    };
     /// The annotations of a plan view (dimensions, text notes, tags): they are drawn from the model
     /// in the view, so they are not in the IFC file. One item per plan view, counting them.
     pub const ANNOTATION_NOT_WRITTEN: Reason = Reason {

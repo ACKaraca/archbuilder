@@ -248,6 +248,14 @@ pub const FLOOR_EDGE: &str = "archbuilder.floor_edge";
 pub const ELEVATOR: &str = "archbuilder.elevator";
 /// A room separation line on a storey: it bounds rooms and areas without a body.
 pub const SEPARATION: &str = "archbuilder.separation";
+/// The type key of a join of two bodies: they read and count as one, or were left apart on
+/// purpose (see [`crate::bodies`]).
+pub const BODY_JOIN: &str = "archbuilder.body_join";
+/// The type key of a cut: one body removes its space from another (see [`crate::bodies`]).
+pub const BODY_CUT: &str = "archbuilder.body_cut";
+/// The type key of a region of a face of an element with a material of its own (see
+/// [`crate::face_region`]).
+pub const FACE_REGION: &str = "archbuilder.face_region";
 /// The type key of a linked file, owned by the site.
 pub const LINK: &str = "archbuilder.link";
 /// The type key of a terrain, owned by the site.
@@ -455,7 +463,7 @@ pub fn is_storey_element(key: &str) -> bool {
 }
 
 /// Every type key of the model, from the root down.
-pub const KEYS: [&str; 86] = [
+pub const KEYS: [&str; 89] = [
     MASS,
     CONNECTION,
     LOAD_CASE,
@@ -542,6 +550,9 @@ pub const KEYS: [&str; 86] = [
     MODEL_VIEW,
     GROUP,
     GROUP_INSTANCE,
+    BODY_JOIN,
+    BODY_CUT,
+    FACE_REGION,
 ];
 
 /// The range of an insert's distance along its wall, in meters.
@@ -1011,6 +1022,12 @@ pub mod room {
     pub const BASE_OFFSET: usize = 11;
     /// Whether the room is pinned.
     pub const PINNED: usize = 12;
+    /// The x coordinate of the place of the label, in meters; absent for the automatic place.
+    /// The two fields of the place come after the fields every element has (the parameter
+    /// values, the two phases and the design option), which were there before them.
+    pub const LABEL_X: usize = 17;
+    /// The y coordinate of the place of the label, in meters.
+    pub const LABEL_Y: usize = 18;
 }
 
 /// Field positions of `archbuilder.roof`.
@@ -2019,6 +2036,41 @@ pub mod mass {
     pub const PINNED: usize = 4;
 }
 
+/// Field positions of `archbuilder.body_join`.
+pub mod body_join {
+    /// The first body.
+    pub const FIRST: usize = 0;
+    /// The second body.
+    pub const SECOND: usize = 1;
+    /// Joined, or left apart on purpose.
+    pub const STATE: usize = 2;
+    /// Which body runs through: by the table, the first or the second.
+    pub const THROUGH: usize = 3;
+}
+
+/// Field positions of `archbuilder.body_cut`.
+pub mod body_cut {
+    /// The body that loses space.
+    pub const TARGET: usize = 0;
+    /// The body whose space is removed from the target.
+    pub const CUTTER: usize = 1;
+}
+
+/// Field positions of `archbuilder.face_region`.
+pub mod face_region {
+    /// The element the face belongs to.
+    pub const HOST: usize = 0;
+    /// The face.
+    pub const FACE: usize = 1;
+    /// The closed outline in the coordinates of the face; absent for the whole face.
+    pub const OUTLINE: usize = 2;
+    /// The material; absent for a region that only divides the face.
+    pub const MATERIAL: usize = 3;
+    /// The place in the order the regions of the element were made: where two overlap, the one
+    /// with the higher number wins.
+    pub const ORDER: usize = 4;
+}
+
 /// Field positions of `archbuilder.separation`.
 pub mod separation {
     /// The name.
@@ -2639,6 +2691,9 @@ pub fn register(registry: &mut TypeRegistry) -> Result<()> {
         (ELEVATOR, elevator_fields()),
         (MASS, mass_fields()),
         (SEPARATION, separation_fields()),
+        (BODY_JOIN, body_join_fields()),
+        (BODY_CUT, body_cut_fields()),
+        (FACE_REGION, face_region_fields()),
         (TERRAIN, terrain_fields()),
         (PAD, pad_fields()),
         (LINK, link_fields()),
@@ -2688,6 +2743,10 @@ pub fn register(registry: &mut TypeRegistry) -> Result<()> {
             let minor = fields.iter().map(|f| f.since_minor).max().unwrap_or(0) + 1;
             let field = option_ref(crate::design_option::FIELD, OPTION).since_minor(minor);
             fields.push(field);
+        }
+        for batch in late_fields(key) {
+            let minor = fields.iter().map(|f| f.since_minor).max().unwrap_or(0) + 1;
+            fields.extend(batch.into_iter().map(|f| f.since_minor(minor)));
         }
         let mut decl = declaration(key, fields)?;
         match key {
@@ -3804,6 +3863,52 @@ fn mass_fields() -> Vec<FieldDecl> {
     ]
 }
 
+/// A reference to a body of a join or a cut. The record goes with either of its bodies.
+fn body_ref(name: &str) -> FieldDecl {
+    let mut body = reference_to(WALL);
+    body.targets = [WALL, COLUMN, BEAM, FLOOR, ROOF]
+        .iter()
+        .filter_map(|k| TypeKey::new(*k).ok())
+        .collect();
+    body.rule.on_delete = OnDelete::Cascade;
+    FieldDecl::new(name, ValueType::Reference(body))
+}
+
+fn body_join_fields() -> Vec<FieldDecl> {
+    vec![
+        body_ref("first"),
+        body_ref("second"),
+        coded_field("state", [("joined", 0), ("leave", 1)], 0),
+        coded_field("through", [("auto", 0), ("first", 1), ("second", 2)], 0),
+    ]
+}
+
+fn face_region_fields() -> Vec<FieldDecl> {
+    use crate::face_region::{Face, MAX_POINTS};
+    // The region goes with its element.
+    let mut host = reference_to(WALL);
+    host.targets = [WALL, FLOOR]
+        .iter()
+        .filter_map(|k| TypeKey::new(*k).ok())
+        .collect();
+    host.rule.on_delete = OnDelete::Cascade;
+    vec![
+        FieldDecl::new("host", ValueType::Reference(host)),
+        coded_field(
+            "face",
+            Face::ALL.map(|f| (f.name(), f.code())),
+            Face::Exterior.code(),
+        ),
+        point_list("outline", &["u", "v"], MAX_POINTS).optional(),
+        text_field("material", NAME_BYTES),
+        FieldDecl::new("order", ValueType::I64).with_default(Value::I64(0)),
+    ]
+}
+
+fn body_cut_fields() -> Vec<FieldDecl> {
+    vec![body_ref("target"), body_ref("cutter")]
+}
+
 fn separation_fields() -> Vec<FieldDecl> {
     let at = |name| length_field(name, Some(real(COORDINATE_RANGE)));
     vec![
@@ -4552,6 +4657,22 @@ fn room_fields() -> Vec<FieldDecl> {
     ]
 }
 
+/// The fields a type got after the fields every element has, in the order they were added:
+/// each batch is appended behind everything the type had, with the next minor version, so that
+/// no field a document already holds changes its place or its version. A new field of an
+/// element goes here, never into the list of its own fields.
+fn late_fields(key: &str) -> Vec<Vec<FieldDecl>> {
+    match key {
+        // The place of the label: absent, the label stands where the room's point and the fit
+        // put it.
+        ROOM => vec![vec![
+            optional_length("label_x", COORDINATE_RANGE),
+            optional_length("label_y", COORDINATE_RANGE),
+        ]],
+        _ => Vec::new(),
+    }
+}
+
 /// The field positions of a run record.
 pub mod run {
     /// The name.
@@ -4993,6 +5114,36 @@ mod tests {
     }
 
     #[test]
+    fn the_place_of_a_room_label_stands_behind_every_field_a_room_had() {
+        // A document holds the fields of a record by place and version: the fields a room had
+        // keep both, and the two of the label come after them with a version of their own.
+        let mut registry = TypeRegistry::new();
+        register(&mut registry).unwrap();
+        let fields = &registry.get(ROOM).unwrap().schema.fields;
+        let had: Vec<(&str, u32)> = fields[room::PINNED..room::LABEL_X]
+            .iter()
+            .map(|f| (f.name.as_str(), f.since_minor))
+            .collect();
+        assert_eq!(
+            had,
+            [
+                ("pinned", 1),
+                ("parameters", 2),
+                ("phase_created", 3),
+                ("phase_demolished", 4),
+                (crate::design_option::FIELD, 5),
+            ]
+        );
+        assert_eq!(fields.len(), room::LABEL_Y + 1);
+        for (at, name) in [(room::LABEL_X, "label_x"), (room::LABEL_Y, "label_y")] {
+            assert_eq!(
+                (fields[at].name.as_str(), fields[at].since_minor),
+                (name, 6)
+            );
+        }
+    }
+
+    #[test]
     #[allow(clippy::too_many_lines, reason = "one table of every type")]
     fn field_positions_match_the_declarations() {
         let mut registry = TypeRegistry::new();
@@ -5011,7 +5162,7 @@ mod tests {
             ("insert_type", insert::INSERT_TYPE),
             ("pinned", insert::PINNED),
         ];
-        let expect: [(&str, &[(&str, usize)]); 25] = [
+        let expect: [(&str, &[(&str, usize)]); 28] = [
             (
                 MASS,
                 &[
@@ -5117,6 +5268,29 @@ mod tests {
                 ],
             ),
             (
+                BODY_JOIN,
+                &[
+                    ("first", body_join::FIRST),
+                    ("second", body_join::SECOND),
+                    ("state", body_join::STATE),
+                    ("through", body_join::THROUGH),
+                ],
+            ),
+            (
+                BODY_CUT,
+                &[("target", body_cut::TARGET), ("cutter", body_cut::CUTTER)],
+            ),
+            (
+                FACE_REGION,
+                &[
+                    ("host", face_region::HOST),
+                    ("face", face_region::FACE),
+                    ("outline", face_region::OUTLINE),
+                    ("material", face_region::MATERIAL),
+                    ("order", face_region::ORDER),
+                ],
+            ),
+            (
                 SEPARATION,
                 &[
                     ("name", separation::NAME),
@@ -5184,6 +5358,8 @@ mod tests {
                     ("upper_offset", room::UPPER_OFFSET),
                     ("base_offset", room::BASE_OFFSET),
                     ("pinned", room::PINNED),
+                    ("label_x", room::LABEL_X),
+                    ("label_y", room::LABEL_Y),
                 ],
             ),
             (
@@ -5366,17 +5542,20 @@ mod tests {
             let values = usize::from(PARAMETER_HOSTS.contains(&key) || TYPE_KEYS.contains(&key));
             // A physical element then names its two phases and its design option.
             let phases = 3 * usize::from(PARAMETER_HOSTS.contains(&key));
+            // The fields a type got later stand behind those and are listed with its own.
+            let late: usize = late_fields(key).iter().map(Vec::len).sum();
             assert_eq!(
                 decl.schema.fields.len(),
                 fields.len() + stored + values + phases,
                 "{key}"
             );
+            let fields = &fields[..fields.len() - late];
             if stored == 1 {
                 assert_eq!(decl.schema.fields[fields.len()].name, "work_plane", "{key}");
             }
             if values == 1 {
                 assert_eq!(
-                    decl.schema.fields[decl.schema.fields.len() - 1 - phases].name,
+                    decl.schema.fields[decl.schema.fields.len() - 1 - phases - late].name,
                     "parameters",
                     "{key}"
                 );

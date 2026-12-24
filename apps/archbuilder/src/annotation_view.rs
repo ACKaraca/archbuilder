@@ -179,8 +179,19 @@ pub fn room_labels(
     labels
         .iter()
         .filter(|l| !hidden(l.room))
-        .map(|l| {
-            ProductOverlay::AnchoredLabel {
+        .flat_map(|l| {
+            // A label beside its room has a thin leader to it, as the sheet prints it.
+            let leader = l.leader.map(|(from, to)| {
+                ProductOverlay::Path {
+                    points: vec![
+                        Point3::new(from[0], from[1], z),
+                        Point3::new(to[0], to[1], z),
+                    ],
+                    dashed: false,
+                }
+                .colored(INK)
+            });
+            let text = ProductOverlay::AnchoredLabel {
                 at: Point3::new(l.at[0], l.at[1], z),
                 text: l.text(&unit, separator, &state),
                 horizontal: HAlign::Center,
@@ -189,7 +200,8 @@ pub fn room_labels(
                 size: LabelSize::World(l.height),
                 plate: false,
             }
-            .colored(INK)
+            .colored(INK);
+            leader.into_iter().chain([text])
         })
         .collect()
 }
@@ -249,9 +261,20 @@ pub fn drag_overlays(
     to: [f64; 2],
     separator: char,
 ) -> Vec<ProductOverlay> {
-    let Some(moved) = crate::annotation_tool::dragged(snapshot, id, from, to) else {
-        return Vec::new();
-    };
+    crate::annotation_tool::dragged(snapshot, id, from, to).map_or_else(Vec::new, |moved| {
+        changed_overlays(snapshot, view, id, moved, separator)
+    })
+}
+
+/// The overlays of annotation `id` of `view` as it would be drawn once it is `moved`.
+#[must_use]
+pub fn changed_overlays(
+    snapshot: &Snapshot,
+    view: arc_base::ObjectId,
+    id: arc_base::ObjectId,
+    moved: annotation::Annotation,
+    separator: char,
+) -> Vec<ProductOverlay> {
     let drawing = annotation::preview(snapshot, view, separator, id, moved);
     match (Side::of(snapshot, view), height_of(snapshot, view)) {
         (Some(side), _) => side.overlays(&drawing),

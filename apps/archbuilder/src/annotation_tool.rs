@@ -113,9 +113,12 @@ pub fn hover(
     at: [f64; 2],
     aperture: f64,
     pixels_per_unit: Option<f64>,
+    unseen: &[ObjectId],
 ) -> Option<Hit> {
+    // What the view does not show, such as the storey above, is not taken.
+    let seen = |id: ObjectId| unseen.binary_search(&id).is_err();
     let stack = archbuilder_model::pick::stack(snapshot, &[], at, aperture, None);
-    for id in stack {
+    for id in stack.into_iter().filter(|id| seen(*id)) {
         let key = spatial::type_of(snapshot, id)?;
         let accepted = match mode {
             Mode::Dimension => matches!(key.as_str(), WALL | DOOR | WINDOW | GRID),
@@ -181,6 +184,7 @@ pub fn hover(
     }
     let ends: Vec<[f64; 2]> = spatial::objects(snapshot, WALL)
         .iter()
+        .filter(|o| seen(o.id))
         .filter_map(|o| archbuilder_model::wall::Wall::from_values(&o.values))
         .flat_map(|w| [w.start, w.end])
         .collect();
@@ -384,6 +388,7 @@ pub struct AnnotationTool {
     view: Option<ObjectId>,
     anchors: Vec<Anchor>,
     note_at: Option<[f64; 2]>,
+    unseen: Vec<ObjectId>,
 }
 
 impl AnnotationTool {
@@ -435,6 +440,11 @@ impl AnnotationTool {
         self.hit(snapshot, self.mode?, at, aperture, pixels_per_unit)
     }
 
+    /// The elements the view does not show, sorted.
+    pub fn set_unseen(&mut self, unseen: Vec<ObjectId>) {
+        self.unseen = unseen;
+    }
+
     /// The view the next command goes to (`None`: the view the application shows).
     pub fn set_view(&mut self, view: Option<ObjectId>) {
         self.view = view;
@@ -457,7 +467,7 @@ impl AnnotationTool {
     ) -> Option<Hit> {
         match self.side_view(snapshot) {
             Some(view) => side_hover(snapshot, view, mode, at, aperture),
-            None => hover(snapshot, mode, at, aperture, pixels_per_unit),
+            None => hover(snapshot, mode, at, aperture, pixels_per_unit, &self.unseen),
         }
     }
 
@@ -775,6 +785,59 @@ pub fn annotation_at(
         offer(out[0].hypot(out[1]), text.annotation);
     }
     found.map(|(_, id)| id)
+}
+
+/// The anchored ends of the linear dimensions of `view` that `selection` holds: the dimension,
+/// the anchor's place in it and where it lies.
+#[must_use]
+pub fn ends(
+    snapshot: &Snapshot,
+    view: ObjectId,
+    selection: &[ObjectId],
+) -> Vec<(ObjectId, usize, [f64; 2])> {
+    selection
+        .iter()
+        .filter_map(|id| {
+            let object = spatial::get(snapshot, *id)?;
+            let a = Annotation::from_values(&object.values)?;
+            (object.header.owner == Some(view)
+                && a.kind == Kind::Dimension
+                // A round dimension's anchors are not interchangeable points.
+                && a.style.anchors().is_none())
+            .then(|| (*id, model::points(snapshot, &a)))
+        })
+        .flat_map(|(id, points)| points.into_iter().enumerate().map(move |(k, p)| (id, k, p)))
+        .collect()
+}
+
+/// The dimension `id` with its anchor `index` on `hit`, and the parameters of the
+/// `archbuilder.annotation.reattach` that makes it so; `None` when the hit names no element.
+#[must_use]
+pub fn reattached(
+    snapshot: &Snapshot,
+    id: ObjectId,
+    index: usize,
+    hit: &Hit,
+) -> Option<(Annotation, Value)> {
+    hit.anchor.object?;
+    let mut a = Annotation::from_values(&spatial::get(snapshot, id)?.values)?;
+    let end = a.anchors.get_mut(index)?;
+    // Back on its own reference is no change.
+    if (end.role, end.object, end.other) == (hit.anchor.role, hit.anchor.object, hit.anchor.other) {
+        return None;
+    }
+    *end = hit.anchor;
+    // An end on the place of another would measure nothing.
+    let places = model::points(snapshot, &a);
+    if places.windows(2).any(|w| dist(w[0], w[1]) < 1e-4)
+        || model::measured(snapshot, &a).iter().any(|v| *v < 1e-4)
+    {
+        return None;
+    }
+    let params = json!({
+        "annotation": id.to_string(), "index": index, "anchor": param(&hit.anchor)
+    });
+    Some((a, params))
 }
 
 /// Annotation `id` as it is after the pointer's move from `from` to `to`: a dimension's line (its

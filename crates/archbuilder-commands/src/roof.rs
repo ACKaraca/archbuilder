@@ -35,6 +35,7 @@ use serde_json::{Map, Value as Json};
 
 use crate::error::codes;
 use crate::floor::FaceParam;
+use crate::outline;
 use crate::structure::{LANGUAGE_SETTING, create, ensure_valid, expect, language, named};
 
 /// The identifier of the create-roof command.
@@ -1050,6 +1051,86 @@ struct Scan {
 }
 
 impl RoofPrompts {
+    /// Reads the value that follows the keyword `word`: the slope, overhang or base offset.
+    /// Other words are not values.
+    fn value(
+        word: &str,
+        state: &PromptState<'_>,
+        scan: &mut Scan,
+        at: &mut usize,
+    ) -> std::result::Result<(), Box<Prompt>> {
+        let language = state
+            .setting(LANGUAGE_SETTING)
+            .and_then(|v| v.as_str().map(str::to_owned))
+            .unwrap_or_default();
+        let separator = decimal_separator(&language);
+        let unit = spatial::unit_settings(state.snapshot);
+        let slopes = unit;
+        match word {
+            "slope" | "overhang" | "base" => {
+                let (message, accept, now) = match word {
+                    "slope" => (
+                        &PROMPT_SLOPE,
+                        Accept::Text {
+                            min_chars: 1,
+                            max_chars: Some(32),
+                        },
+                        PromptInput::Text(slope_text(scan.slope, slopes, '.')),
+                    ),
+                    "overhang" => (
+                        &PROMPT_OVERHANG,
+                        Accept::Distance {
+                            min: Some(model::OVERHANG_RANGE.0),
+                            max: Some(model::OVERHANG_RANGE.1),
+                        },
+                        PromptInput::Distance(scan.overhang),
+                    ),
+                    _ => (
+                        &PROMPT_BASE,
+                        Accept::Distance {
+                            min: Some(types::BASE_OFFSET_RANGE.0),
+                            max: Some(types::BASE_OFFSET_RANGE.1),
+                        },
+                        PromptInput::Distance(scan.base.unwrap_or(0.0)),
+                    ),
+                };
+                let prompt = Prompt::new(format!("value-{at}"), message.message_id, accept)
+                    .with_default(now)
+                    .with_arg("slope", slope_text(scan.slope, slopes, separator))
+                    .with_arg("overhang", length_text(scan.overhang, unit, separator));
+                let Some(value) = state.answers.get(*at) else {
+                    return Err(Box::new(prompt));
+                };
+                *at += 1;
+                match (word, &value.input) {
+                    ("slope", PromptInput::Text(t)) => {
+                        if let Ok(a) = parse_slope(state.snapshot, t) {
+                            scan.slope = a;
+                        }
+                    }
+                    ("overhang", PromptInput::Distance(d)) => scan.overhang = *d,
+                    ("base", PromptInput::Distance(d)) => scan.base = Some(*d),
+                    _ => {}
+                }
+            }
+            _ => {}
+        }
+        Ok(())
+    }
+
+    /// The options that give a value: they stay while a shape is being given.
+    fn value_options(turkish: bool) -> Vec<KeywordOption> {
+        let key = |en: char, tr: char| if turkish { tr } else { en };
+        vec![
+            KeywordOption::new("slope", M_AB_KEYWORD_ROOF_SLOPE.message_id)
+                .with_shortcut(key('s', 'e')),
+            KeywordOption::new("overhang", M_AB_KEYWORD_ROOF_OVERHANG.message_id)
+                .with_shortcut(key('o', 't')),
+            KeywordOption::new("base", M_AB_KEYWORD_ROOF_BASE.message_id)
+                .with_shortcut(key('b', 'k')),
+        ]
+    }
+
     #[allow(
         clippy::too_many_lines,
         reason = "one pass over the answers of the prompt machine"
@@ -1090,14 +1171,11 @@ impl RoofPrompts {
                     (true, 0) => &PROMPT_START,
                     (true, _) => &PROMPT_NEXT,
                 };
-                let mut options = vec![
-                    KeywordOption::new("slope", M_AB_KEYWORD_ROOF_SLOPE.message_id)
-                        .with_shortcut(key(turkish, 's', 'e')),
-                    KeywordOption::new("overhang", M_AB_KEYWORD_ROOF_OVERHANG.message_id)
-                        .with_shortcut(key(turkish, 'o', 't')),
-                    KeywordOption::new("base", M_AB_KEYWORD_ROOF_BASE.message_id)
-                        .with_shortcut(key(turkish, 'b', 'k')),
-                ];
+                let mut options = Self::value_options(turkish);
+                if scan.sketch && count == 0 {
+                    // A footprint has no arcs.
+                    options.extend(outline::keywords(turkish, false));
+                }
                 if scan.sketch {
                     options.push(
                         KeywordOption::new("close", M_AB_KEYWORD_FLOOR_CLOSE.message_id)
@@ -1160,55 +1238,25 @@ impl RoofPrompts {
                     "undo" => {
                         scan.points.pop();
                     }
-                    "close" if scan.sketch && scan.points.len() >= 3 => break,
-                    "done" if !scan.sketch && !scan.points.is_empty() => break,
-                    "slope" | "overhang" | "base" => {
-                        let (message, accept, now) = match k.as_str() {
-                            "slope" => (
-                                &PROMPT_SLOPE,
-                                Accept::Text {
-                                    min_chars: 1,
-                                    max_chars: Some(32),
-                                },
-                                PromptInput::Text(slope_text(scan.slope, slopes, '.')),
-                            ),
-                            "overhang" => (
-                                &PROMPT_OVERHANG,
-                                Accept::Distance {
-                                    min: Some(model::OVERHANG_RANGE.0),
-                                    max: Some(model::OVERHANG_RANGE.1),
-                                },
-                                PromptInput::Distance(scan.overhang),
-                            ),
-                            _ => (
-                                &PROMPT_BASE,
-                                Accept::Distance {
-                                    min: Some(types::BASE_OFFSET_RANGE.0),
-                                    max: Some(types::BASE_OFFSET_RANGE.1),
-                                },
-                                PromptInput::Distance(scan.base.unwrap_or(0.0)),
-                            ),
-                        };
-                        let prompt = Prompt::new(format!("value-{at}"), message.message_id, accept)
-                            .with_default(now)
-                            .with_arg("slope", slope_text(scan.slope, slopes, separator))
-                            .with_arg("overhang", length_text(scan.overhang, unit, separator));
-                        let Some(value) = state.answers.get(at) else {
-                            return (scan, Step::Ask(prompt));
-                        };
-                        at += 1;
-                        match (k.as_str(), &value.input) {
-                            ("slope", PromptInput::Text(t)) => {
-                                if let Ok(a) = parse_slope(state.snapshot, t) {
-                                    scan.slope = a;
-                                }
+                    word @ ("rectangle" | "polygon") if scan.sketch && scan.points.is_empty() => {
+                        let options = Self::value_options(turkish);
+                        let value = |k: &str, at: &mut usize| Self::value(k, state, &mut scan, at);
+                        match outline::walk(word, state, &mut at, &options, turkish, value) {
+                            Err(prompt) => return (scan, Step::Ask(*prompt)),
+                            Ok(Some((points, _))) => {
+                                scan.points = points;
+                                break;
                             }
-                            ("overhang", PromptInput::Distance(d)) => scan.overhang = *d,
-                            ("base", PromptInput::Distance(d)) => scan.base = Some(*d),
-                            _ => {}
+                            Ok(None) => {}
                         }
                     }
-                    _ => {}
+                    "close" if scan.sketch && scan.points.len() >= 3 => break,
+                    "done" if !scan.sketch && !scan.points.is_empty() => break,
+                    word => {
+                        if let Err(prompt) = Self::value(word, state, &mut scan, &mut at) {
+                            return (scan, Step::Ask(*prompt));
+                        }
+                    }
                 },
                 _ => {}
             }
@@ -1237,7 +1285,7 @@ impl PromptMachine for RoofPrompts {
         {
             parse_slope(state.snapshot, t)?;
         }
-        Ok(())
+        outline::check(state, prompt, input)
     }
 }
 

@@ -45,12 +45,24 @@ pub(crate) struct Made {
     pub lists: Memo<String, Arc<Listed>>,
     pub clean_floors: OnceLock<Vec<Arc<CleanFloor>>>,
     pub floors: Memo<ObjectId, Option<Arc<floor::Derived>>>,
+    /// The floors before joins and cuts.
+    pub plain_floors: Memo<ObjectId, Option<Arc<floor::Derived>>>,
     pub layers: Memo<ObjectId, Arc<StoreyLayers>>,
     /// The solids of a wall, with its openings cut or not.
     pub pieces: Memo<(ObjectId, bool), Arc<Vec<Piece>>>,
     /// What bounds the rooms of a storey above a base (by its bits), with ceilings or without.
     pub surfaces: Memo<(ObjectId, u64, bool), Arc<Surfaces>>,
     pub shapes: Memo<ObjectId, Option<Arc<room::Shape>>>,
+    /// The layers of a wall in bands, before joins and cuts, with its openings cut or not.
+    pub parts: Memo<(ObjectId, bool), Option<Arc<Vec<crate::cleanup::Part>>>>,
+    /// The join and cut records that count (see [`crate::bodies`]).
+    pub relations: OnceLock<(Vec<crate::bodies::Join>, Vec<crate::bodies::Cut>)>,
+    /// The bodies whose prisms share space without a record for the pair.
+    pub marks: OnceLock<Arc<Vec<crate::bodies::Overlap>>>,
+    /// The bodies that share space without a record for the pair.
+    pub overlaps: OnceLock<Arc<Vec<crate::bodies::Overlap>>>,
+    /// Whether a join has an effect, by its record.
+    pub active: Memo<ObjectId, bool>,
 }
 
 impl Made {
@@ -62,10 +74,16 @@ impl Made {
                 lists: Mutex::default(),
                 clean_floors: OnceLock::new(),
                 floors: Mutex::default(),
+                plain_floors: Mutex::default(),
                 layers: Mutex::default(),
                 pieces: Mutex::default(),
                 surfaces: Mutex::default(),
                 shapes: Mutex::default(),
+                parts: Mutex::default(),
+                relations: OnceLock::new(),
+                overlaps: OnceLock::new(),
+                marks: OnceLock::new(),
+                active: Mutex::default(),
             })
         };
         let Ok(mut all) = MADE.lock() else {

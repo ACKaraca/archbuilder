@@ -14,14 +14,20 @@
 //!   three or four walls meet in a closed star, and two collinear walls of equal faces meet flush.
 //! - An end that lies on the interior of another wall's baseline is a T: it stops at the face of
 //!   that wall on its own side and never enters it.
+//! - Two walls of the same build-up miter. Two walls of different build-ups, without a choice at
+//!   either end, do not: the one with priority runs through to the far face of the other, which
+//!   stops at its face ([`through_first`]). A miter that would reach too far falls back to this
+//!   too, the longer wall running through.
 //! - [`JoinStyle::Butt`] and [`JoinStyle::Square`] at a corner of two walls make this wall stop at
-//!   the face of the other, which runs through to the far face of this one.
+//!   the face of the other, which runs through to the far face of this one. Both ends butt is
+//!   the miter by choice, whatever the build-ups.
 //! - [`JoinStyle::Disallowed`] takes the end out of every join.
-//! - A corner that would reach more than [`MITER_LIMIT`] thicknesses past the end, or past the
-//!   middle of the wall (past the whole of a wall whose other end is free), is refused: that end
-//!   stays square and the other ends of the node join without it; of two walls both stay square.
-//!   This covers angles close to 0 and to 180 degrees whose faces do not line up, and a wall so
-//!   short that it lies within the others.
+//! - A miter that would reach more than [`MITER_LIMIT`] times the larger thickness past the end
+//!   falls back to a butt where the ends leave the choice. A corner that reaches farther than a
+//!   stopping wall may ([`STOP_LIMIT`]), or past the middle of the wall (past the whole of a wall
+//!   whose other end is free), is refused: that end stays square and the other ends of the node
+//!   join without it; of two walls both stay square. This covers angles close to 0 and to 180
+//!   degrees whose faces do not line up, and a wall so short that it lies within the others.
 //!
 //! The result of a node depends only on the walls that meet there, so a wall's footprint is the
 //! same whichever wall's extraction computes it. Known limits: a wall that crosses another
@@ -34,14 +40,18 @@ use crate::wall::{JoinStyle, Wall};
 
 /// Ends closer than this are one node, and an end this close to a baseline lies on it, in meters.
 pub const JOIN_TOLERANCE: f64 = 1e-4;
-/// The most a corner may reach past its end, in thicknesses of the walls that meet.
-pub const MITER_LIMIT: f64 = 2.0;
+/// The most a miter may reach past its end, in thicknesses of the thicker of the walls that
+/// meet: a longer miter falls back to a butt.
+pub const MITER_LIMIT: f64 = 3.0;
+/// The most a wall that stops at another, or runs through to its far face, may reach past its
+/// end, in sums of the two thicknesses.
+pub const STOP_LIMIT: f64 = 2.0;
 /// Ends of two walls closer than this, but not joined, are an open corner (see [`open_corners`]).
 pub const OPEN_CORNER: f64 = 0.5;
 /// The most walls [`open_corners`] compares.
 const MAX_COMPARED: usize = 2000;
 /// A corner must stay this share of the wall's length from the other end.
-const MAX_REACH: f64 = 0.45;
+pub(crate) const MAX_REACH: f64 = 0.45;
 /// That share for a wall whose other end is free: no corner comes from there to meet it.
 const FREE_REACH: f64 = 0.95;
 /// Two unit directions whose cross product is smaller are parallel.
@@ -106,6 +116,8 @@ pub(crate) struct Ray {
     pub(crate) hi: f64,
     pub(crate) length: f64,
     pub(crate) thickness: f64,
+    /// The thickness of the layers outside the core, on the exterior and on the interior side.
+    pub(crate) finish: [f64; 2],
     pub(crate) style: JoinStyle,
     /// The share of the length a corner may take: [`MAX_REACH`], or [`FREE_REACH`] when nothing
     /// is joined at the other end.
@@ -137,6 +149,7 @@ impl Ray {
                 hi: -low,
                 length,
                 thickness: w.thickness,
+                finish: w.core,
                 style: w.end_join,
                 reach: MAX_REACH,
             }
@@ -150,6 +163,7 @@ impl Ray {
                 hi: high,
                 length,
                 thickness: w.thickness,
+                finish: w.core,
                 style: w.start_join,
                 reach: MAX_REACH,
             }
@@ -187,15 +201,12 @@ impl Ray {
         ])
     }
 
-    /// Whether `corners` stay within the reach this wall allows, `reference` being the
-    /// thickness the limit is counted in.
-    pub(crate) fn fits(&self, corners: Corners, reference: f64) -> bool {
+    /// Whether `corners` stay within the reach this wall allows and no more than `past` meters
+    /// beyond its end.
+    pub(crate) fn fits(&self, corners: Corners, past: f64) -> bool {
         corners.iter().all(|c| {
             let t = dot(sub(*c, self.point), self.dir);
-            c[0].is_finite()
-                && c[1].is_finite()
-                && t <= self.reach * self.length
-                && t >= -MITER_LIMIT * reference
+            c[0].is_finite() && c[1].is_finite() && t <= self.reach * self.length && t >= -past
         })
     }
 }
@@ -227,19 +238,39 @@ fn resolve_node(rays: &[Ray]) -> Option<Vec<Corners>> {
             done.reverse();
             return Some(done);
         }
+        // Without a choice, walls of different build-ups do not miter: the one with priority
+        // runs through. Where that cannot be (a corner too sharp), the rules below decide.
+        if unchosen(a, b)
+            && let Some(first) = through_first(a, b)
+            && let Some(done) = stops(a, b, first)
+        {
+            return Some(done);
+        }
     }
     let corners = star(rays)?;
-    let reference = |r: &Ray| rays.iter().map(|r| r.thickness).fold(r.thickness, f64::max);
+    let thickest = rays.iter().map(|r| r.thickness).fold(0.0, f64::max);
     let refused = rays
         .iter()
         .zip(&corners)
         .enumerate()
-        .filter(|(_, (r, c))| !r.fits(**c, reference(r)))
+        .filter(|(_, (r, c))| !r.fits(**c, MITER_LIMIT * thickest))
         .min_by(|(_, (a, _)), (_, (b, _))| a.length.total_cmp(&b.length).then(b.wall.cmp(&a.wall)))
         .map(|(k, _)| k);
     let Some(k) = refused else {
         return Some(corners);
     };
+    if let [a, b] = rays {
+        // A miter that reaches too far falls back to a butt, where the ends leave the choice:
+        // the longer wall runs through, and of two of one length the one from which the other
+        // turns to the left, which is the same wall however the corner is turned.
+        let same_length = (a.length - b.length).abs() <= JOIN_TOLERANCE;
+        let first = if same_length {
+            cross(a.dir, b.dir) > 0.0
+        } else {
+            a.length > b.length
+        };
+        return unchosen(a, b).then(|| stops(a, b, first)).flatten();
+    }
     if rays.len() < 3 {
         return None;
     }
@@ -251,6 +282,46 @@ fn resolve_node(rays: &[Ray]) -> Option<Vec<Corners>> {
     Some(corners)
 }
 
+/// Whether neither end of a corner of two walls says how it joins.
+fn unchosen(a: &Ray, b: &Ray) -> bool {
+    a.style == JoinStyle::Auto && b.style == JoinStyle::Auto
+}
+
+/// Which of two walls of different build-ups runs through at their corner: `Some(true)` the
+/// first, `Some(false)` the second, `None` for walls of the same build-up, which miter. The
+/// build-up of a wall is what its record holds of its type: the thickness, and the thickness of
+/// the layers outside the core on each side. The wall with priority is the one with the
+/// thicker core, its structure; then the thicker wall; then, of two with the same core and the
+/// same thickness, the one with more outside its core on the exterior side. None of this
+/// depends on which wall was made first or on an identifier.
+// shortcut: two types that differ only in the materials or the functions of their layers are one
+// build-up here, because the wall record holds thicknesses only; upgrade when the join reads types.
+#[must_use]
+pub(crate) fn through_first(a: &Ray, b: &Ray) -> Option<bool> {
+    const SAME: f64 = 1.0e-9;
+    let core = |r: &Ray| r.thickness - r.finish[0] - r.finish[1];
+    [
+        (core(a), core(b)),
+        (a.thickness, b.thickness),
+        (a.finish[0], b.finish[0]),
+    ]
+    .into_iter()
+    .find(|(x, y)| (x - y).abs() > SAME)
+    .map(|(x, y)| x > y)
+}
+
+/// The corner of two walls with one of them running through: the corners of `a` and of `b`,
+/// `first` saying that `a` runs through and `b` stops at its face.
+fn stops(a: &Ray, b: &Ray, first: bool) -> Option<Vec<Corners>> {
+    if first {
+        let mut done = stopped(b, a, false)?;
+        done.reverse();
+        Some(done)
+    } else {
+        stopped(a, b, false)
+    }
+}
+
 /// A corner of two walls where exactly one end is butt or square: that one stops at the face of
 /// the other, which is extended to the far face of the first.
 fn butt(a: &Ray, b: &Ray) -> Option<Vec<Corners>> {
@@ -258,6 +329,12 @@ fn butt(a: &Ray, b: &Ray) -> Option<Vec<Corners>> {
     if !trimmed(a) || trimmed(b) {
         return None;
     }
+    stopped(a, b, a.style == JoinStyle::Square)
+}
+
+/// `a` stopped at the face of `b` (cut square across when `square`), and `b` extended to the
+/// far face of `a`; `None` when the walls are parallel or a corner would reach too far.
+fn stopped(a: &Ray, b: &Ray, square: bool) -> Option<Vec<Corners>> {
     let turn = cross(b.dir, a.dir);
     if turn.abs() < PARALLEL {
         return None;
@@ -265,8 +342,8 @@ fn butt(a: &Ray, b: &Ray) -> Option<Vec<Corners>> {
     // The face of `b` that looks at `a`, and the face of `a` that looks away from `b`.
     let near = b.face(if turn > 0.0 { b.hi } else { b.lo });
     let far = a.face(if turn > 0.0 { a.hi } else { a.lo });
-    let reference = a.thickness + b.thickness;
-    let ca = if a.style == JoinStyle::Square {
+    let reference = STOP_LIMIT * (a.thickness + b.thickness);
+    let ca = if square {
         a.square_at(near)?
     } else {
         a.cut_along(near)?
@@ -360,7 +437,7 @@ fn tee(a: &Ray, through: Through) -> Option<Corners> {
     } else {
         a.cut_along(cut)?
     };
-    a.fits(corners, a.thickness + through.thickness)
+    a.fits(corners, STOP_LIMIT * (a.thickness + through.thickness))
         .then_some(corners)
 }
 
@@ -607,14 +684,204 @@ pub fn expand(walls: &[Wall]) -> (Vec<Wall>, Vec<std::ops::Range<usize>>) {
     (out, ranges)
 }
 
-/// The footprints of the walls of one storey at one snapshot, by wall: one per facet.
-type Storey = std::collections::BTreeMap<arc_base::ObjectId, Vec<[P; 4]>>;
+/// The lowest and the highest corner of a box in plan.
+type PlanBox = (P, P);
+
+/// The footprints of the facets of one wall.
+type Feet = Vec<[P; 4]>;
+
+/// Whether two boxes come within `gap` of each other.
+fn boxes_meet(a: &PlanBox, b: &PlanBox, gap: f64) -> bool {
+    (0..2).all(|k| a.0[k] - gap <= b.1[k] && b.0[k] <= a.1[k] + gap)
+}
+
+/// The box of each baseline in plan, with the arc of a curved one.
+fn boxes_of(walls: &[Wall]) -> Vec<PlanBox> {
+    walls
+        .iter()
+        .map(|w| {
+            // An arc lies within its sagitta of its chord.
+            let pad = w.bulge.abs() * w.chord() / 2.0;
+            (
+                [
+                    w.start[0].min(w.end[0]) - pad,
+                    w.start[1].min(w.end[1]) - pad,
+                ],
+                [
+                    w.start[0].max(w.end[0]) + pad,
+                    w.start[1].max(w.end[1]) + pad,
+                ],
+            )
+        })
+        .collect()
+}
+
+/// The walls that can end at or run through one of `points`: those whose baseline box holds
+/// one, in the order of `boxes`.
+fn at_points(boxes: &[PlanBox], points: &[P]) -> Vec<usize> {
+    let gap = 8.0 * JOIN_TOLERANCE;
+    // One box around the points rejects most walls with one comparison.
+    let around = points.iter().fold(
+        ([f64::INFINITY; 2], [f64::NEG_INFINITY; 2]),
+        |(lo, hi), p| {
+            (
+                [lo[0].min(p[0]), lo[1].min(p[1])],
+                [hi[0].max(p[0]), hi[1].max(p[1])],
+            )
+        },
+    );
+    (0..boxes.len())
+        .filter(|&k| {
+            boxes_meet(&boxes[k], &around, gap)
+                && points.iter().any(|p| boxes_meet(&boxes[k], &(*p, *p), gap))
+        })
+        .collect()
+}
+
+/// The walls that decide the joined footprints of the walls `of`, those included, in the order
+/// of `walls`: the walls at their nodes (their ends, and between the facets of an arc) and the
+/// walls at the far ends of those, since what meets the far end of a wall decides how far a
+/// corner may reach. [`footprints`] of these gives the walls `of` the footprints the whole of
+/// `walls` gives them.
+fn deciding(walls: &[Wall], boxes: &[PlanBox], of: &[usize]) -> Vec<usize> {
+    let own: Vec<P> = of
+        .iter()
+        .flat_map(|&i| walls[i].facets())
+        .flat_map(|f| [f.start, f.end])
+        .collect();
+    let ends: Vec<P> = at_points(boxes, &own)
+        .into_iter()
+        .flat_map(|k| [walls[k].start, walls[k].end])
+        .collect();
+    at_points(boxes, &ends)
+}
+
+/// [`deciding`] for walls whose boxes are not known yet.
+pub(crate) fn deciding_among(walls: &[Wall], of: &[usize]) -> Vec<usize> {
+    deciding(walls, &boxes_of(walls), of)
+}
+
+/// The most walls of a storey at one snapshot that are joined with the walls around them only;
+/// when more are asked for, the storey is joined in one pass.
+const LOCAL_WALLS: usize = 48;
+
+/// The walls of one storey at one snapshot and their joined footprints, by wall: one per facet.
+///
+/// The footprint of a wall depends on the walls at its ends and on what meets the far ends of
+/// those (an end that nothing meets lets a corner reach farther), so a wall is joined with the
+/// walls within two steps of it and has the footprint the pass over the storey gives it. A rule
+/// that looks at a few walls of a new snapshot costs those walls; an extraction of the storey
+/// costs one pass.
+struct Storey {
+    ids: Vec<arc_base::ObjectId>,
+    at: HashMap<arc_base::ObjectId, usize>,
+    walls: Vec<Wall>,
+    /// The box of each baseline, with the arc of a curved one.
+    boxes: Vec<PlanBox>,
+    /// The thickest wall, in meters.
+    thickest: f64,
+    /// How many walls were joined on their own, and the footprints known.
+    feet: std::sync::Mutex<(usize, Vec<Option<Feet>>)>,
+}
+
+impl Storey {
+    fn read(snapshot: &arc_doc::Snapshot, storey: arc_base::ObjectId) -> Self {
+        let mut ids = Vec::new();
+        let mut walls = Vec::new();
+        for w in crate::spatial::walls(snapshot, storey) {
+            if let Some(data) = Wall::from_values(&w.values) {
+                ids.push(w.id);
+                walls.push(data);
+            }
+        }
+        Self::new(ids, walls)
+    }
+
+    fn new(ids: Vec<arc_base::ObjectId>, walls: Vec<Wall>) -> Self {
+        let boxes = boxes_of(&walls);
+        Self {
+            at: ids.iter().enumerate().map(|(i, id)| (*id, i)).collect(),
+            thickest: walls.iter().map(|w| w.thickness).fold(0.0, f64::max),
+            feet: std::sync::Mutex::new((0, vec![None; walls.len()])),
+            ids,
+            walls,
+            boxes,
+        }
+    }
+
+    /// The footprints of every wall, in one pass.
+    fn whole(&self) -> Vec<Vec<[P; 4]>> {
+        let (flat, ranges) = expand(&self.walls);
+        let feet = footprints(&flat);
+        ranges
+            .into_iter()
+            .map(|r| feet.get(r).map(<[_]>::to_vec).unwrap_or_default())
+            .collect()
+    }
+
+    /// The footprints of the wall `i` alone, joined with the walls within two steps of it.
+    fn alone(&self, i: usize) -> Vec<[P; 4]> {
+        // shortcut: the pass over the storey finds only the first MAX_LONG very long walls as
+        // through walls and this one the first of those near; they differ on a storey with more.
+        let set = deciding(&self.walls, &self.boxes, &[i]);
+        let part: Vec<Wall> = set.iter().map(|&k| self.walls[k]).collect();
+        let (flat, ranges) = expand(&part);
+        let feet = footprints(&flat);
+        set.binary_search(&i)
+            .ok()
+            .and_then(|at| ranges.get(at).cloned())
+            .and_then(|r| feet.get(r).map(<[_]>::to_vec))
+            .unwrap_or_default()
+    }
+
+    /// The footprints of the facets of the wall `i`.
+    fn feet_of(&self, i: usize) -> Vec<[P; 4]> {
+        let Ok(mut feet) = self.feet.lock() else {
+            return self.alone(i);
+        };
+        if let Some(Some(known)) = feet.1.get(i) {
+            return known.clone();
+        }
+        feet.0 += 1;
+        if feet.0 > LOCAL_WALLS {
+            feet.1 = self.whole().into_iter().map(Some).collect();
+            return feet.1.get(i).cloned().flatten().unwrap_or_default();
+        }
+        let own = self.alone(i);
+        if let Some(slot) = feet.1.get_mut(i) {
+            *slot = Some(own.clone());
+        }
+        own
+    }
+
+    /// The storey of `storey` at `snapshot`: the one read last for that snapshot, or a new one.
+    fn of(snapshot: &arc_doc::Snapshot, storey: arc_base::ObjectId) -> std::sync::Arc<Self> {
+        let cached = CACHE.lock().ok().and_then(|cache| {
+            cache
+                .iter()
+                .find(|(s, snap, _)| *s == storey && snap.ptr_eq(snapshot))
+                .map(|(_, _, f)| std::sync::Arc::clone(f))
+        });
+        cached.unwrap_or_else(|| {
+            let read = std::sync::Arc::new(Self::read(snapshot, storey));
+            if let Ok(mut cache) = CACHE.lock() {
+                // A newer snapshot of the storey replaces the older one.
+                cache.retain(|(s, snap, _)| *s != storey || snap.ptr_eq(snapshot));
+                if cache.len() >= CACHE_STOREYS {
+                    cache.remove(0);
+                }
+                cache.push((storey, snapshot.clone(), std::sync::Arc::clone(&read)));
+            }
+            read
+        })
+    }
+}
 
 /// The most storeys whose footprints the cache keeps.
 const CACHE_STOREYS: usize = 64;
 
-/// The footprints of the storeys read last, each with the snapshot it was computed from: the
-/// extraction of every wall of a storey at one revision shares one pass over its walls.
+/// The storeys read last, each with the snapshot it was read from: every wall of a storey at one
+/// revision shares one reading of its walls.
 static CACHE: std::sync::Mutex<
     Vec<(
         arc_base::ObjectId,
@@ -623,21 +890,50 @@ static CACHE: std::sync::Mutex<
     )>,
 > = std::sync::Mutex::new(Vec::new());
 
-/// The footprints of all the walls of `storey` at `snapshot`, in one pass.
-fn storey_footprints(snapshot: &arc_doc::Snapshot, storey: arc_base::ObjectId) -> Storey {
-    let mut ids = Vec::new();
-    let mut walls = Vec::new();
-    for w in crate::spatial::walls(snapshot, storey) {
-        if let Some(data) = Wall::from_values(&w.values) {
-            ids.push(w.id);
-            walls.push(data);
-        }
-    }
-    let (flat, ranges) = expand(&walls);
-    let feet = footprints(&flat);
-    ids.into_iter()
-        .zip(ranges)
-        .map(|(id, r)| (id, feet.get(r).map(<[_]>::to_vec).unwrap_or_default()))
+/// The joined footprints of the walls of `storey` that can reach into `area`, a convex outline
+/// in plan, by wall and in the order of the storey. A wall that cannot reach it is not joined.
+#[must_use]
+pub fn footprints_in(
+    snapshot: &arc_doc::Snapshot,
+    storey: arc_base::ObjectId,
+    area: &[P; 4],
+) -> Vec<(arc_base::ObjectId, [P; 4])> {
+    let read = Storey::of(snapshot, storey);
+    let around = area.iter().fold((area[0], area[0]), |(lo, hi), p| {
+        (
+            [lo[0].min(p[0]), lo[1].min(p[1])],
+            [hi[0].max(p[0]), hi[1].max(p[1])],
+        )
+    });
+    // A footprint lies between the faces of its wall and no farther past an end than a miter
+    // or a stopping wall may reach: the larger of the two limits, in the thickest wall.
+    let past = MITER_LIMIT.max(2.0 * STOP_LIMIT) * read.thickest + JOIN_TOLERANCE;
+    (0..read.walls.len())
+        .filter(|&i| {
+            let wall = &read.walls[i];
+            if !boxes_meet(&read.boxes[i], &around, past + wall.thickness) {
+                return false;
+            }
+            // A straight wall made longer by that much at both ends covers its footprint.
+            let length = wall.length();
+            wall.is_arc() || !length.is_finite() || length <= 0.0 || {
+                let step = [
+                    (wall.end[0] - wall.start[0]) / length * past,
+                    (wall.end[1] - wall.start[1]) / length * past,
+                ];
+                let f = wall.plain_footprint();
+                crate::insert::convex_overlap(
+                    &[
+                        sub(f[0], step),
+                        along(f[1], step, 1.0),
+                        along(f[2], step, 1.0),
+                        sub(f[3], step),
+                    ],
+                    area,
+                )
+            }
+        })
+        .filter_map(|i| Some((read.ids[i], carrier(&read.walls[i], &read.feet_of(i))?)))
         .collect()
 }
 
@@ -675,27 +971,11 @@ pub fn footprint_of(snapshot: &arc_doc::Snapshot, object: &arc_doc::Object) -> O
     let Some(storey) = object.header.owner else {
         return Some(own.plain_footprint());
     };
-    let cached = CACHE.lock().ok().and_then(|cache| {
-        cache
-            .iter()
-            .find(|(s, snap, _)| *s == storey && snap.ptr_eq(snapshot))
-            .map(|(_, _, f)| std::sync::Arc::clone(f))
-    });
-    let feet = cached.unwrap_or_else(|| {
-        let feet = std::sync::Arc::new(storey_footprints(snapshot, storey));
-        if let Ok(mut cache) = CACHE.lock() {
-            // A newer snapshot of the storey replaces the older one.
-            cache.retain(|(s, snap, _)| *s != storey || snap.ptr_eq(snapshot));
-            if cache.len() >= CACHE_STOREYS {
-                cache.remove(0);
-            }
-            cache.push((storey, snapshot.clone(), std::sync::Arc::clone(&feet)));
-        }
-        feet
-    });
+    let read = Storey::of(snapshot, storey);
     Some(
-        feet.get(&object.id)
-            .and_then(|f| carrier(&own, f))
+        read.at
+            .get(&object.id)
+            .and_then(|&i| carrier(&own, &read.feet_of(i)))
             .unwrap_or_else(|| own.plain_footprint()),
     )
 }
@@ -713,24 +993,12 @@ pub fn facet_footprints_of(
     let Some(storey) = object.header.owner else {
         return Some(plain());
     };
-    let cached = CACHE.lock().ok().and_then(|cache| {
-        cache
-            .iter()
-            .find(|(s, snap, _)| *s == storey && snap.ptr_eq(snapshot))
-            .map(|(_, _, f)| std::sync::Arc::clone(f))
-    });
-    let feet = cached.unwrap_or_else(|| {
-        let feet = std::sync::Arc::new(storey_footprints(snapshot, storey));
-        if let Ok(mut cache) = CACHE.lock() {
-            cache.retain(|(s, snap, _)| *s != storey || snap.ptr_eq(snapshot));
-            if cache.len() >= CACHE_STOREYS {
-                cache.remove(0);
-            }
-            cache.push((storey, snapshot.clone(), std::sync::Arc::clone(&feet)));
-        }
-        feet
-    });
-    Some(feet.get(&object.id).cloned().unwrap_or_else(plain))
+    let read = Storey::of(snapshot, storey);
+    Some(
+        read.at
+            .get(&object.id)
+            .map_or_else(plain, |&i| read.feet_of(i)),
+    )
 }
 
 /// [`footprint_of`] without the cache: every call joins the whole storey again.
@@ -741,14 +1009,16 @@ pub fn footprint_uncached(
 ) -> Option<[P; 4]> {
     let own = Wall::from_values(&object.values)?;
     let storey = object.header.owner?;
-    storey_footprints(snapshot, storey)
+    let read = Storey::read(snapshot, storey);
+    read.at
         .get(&object.id)
-        .and_then(|f| carrier(&own, f))
+        .and_then(|&i| carrier(&own, read.whole().get(i)?))
         .or_else(|| Some(own.plain_footprint()))
 }
 
 /// The distance from `p` to the segment `a`-`b`.
-fn segment_distance(p: P, a: P, b: P) -> f64 {
+#[must_use]
+pub fn segment_distance(p: P, a: P, b: P) -> f64 {
     let ab = sub(b, a);
     let len2 = dot(ab, ab);
     let t = if len2 > 0.0 {
@@ -770,27 +1040,7 @@ pub fn open_corners(walls: &[Wall]) -> Vec<(usize, usize)> {
     let n = walls.len().min(MAX_COMPARED);
     for i in 0..n {
         for j in i + 1..n {
-            let (a, b) = (&walls[i], &walls[j]);
-            let (da, db) = (sub(a.end, a.start), sub(b.end, b.start));
-            let (la, lb) = (da[0].hypot(da[1]), db[0].hypot(db[1]));
-            if la <= 0.0 || lb <= 0.0 || (cross(da, db) / (la * lb)).abs() < 1e-3 {
-                continue;
-            }
-            let open = [a.start, a.end].iter().any(|&pa| {
-                [b.start, b.end].iter().any(|&pb| {
-                    let d = (pa[0] - pb[0]).hypot(pa[1] - pb[1]);
-                    d > JOIN_TOLERANCE
-                        && d <= OPEN_CORNER
-                        && segment_distance(pa, b.start, b.end) > JOIN_TOLERANCE
-                        && segment_distance(pb, a.start, a.end) > JOIN_TOLERANCE
-                        && !walls[..n].iter().any(|c| {
-                            [pa, pb]
-                                .iter()
-                                .all(|p| segment_distance(*p, c.start, c.end) <= JOIN_TOLERANCE)
-                        })
-                })
-            });
-            if open {
+            if open_corner(&walls[..n], i, j) {
                 out.push((i, j));
             }
         }
@@ -798,9 +1048,63 @@ pub fn open_corners(walls: &[Wall]) -> Vec<(usize, usize)> {
     out
 }
 
-/// Where the baseline of `wall` meets the infinite line through `from` with direction `dir`:
-/// the point and its signed distance along `wall`'s direction from `wall.start`; `None` when
-/// they are parallel.
+/// The pairs of [`open_corners`] that hold one of the walls `of` (by index), in the same order:
+/// what a change of those walls can have opened, at the cost of those walls and not of every
+/// pair of the storey.
+#[must_use]
+pub fn open_corners_with(walls: &[Wall], of: &[usize]) -> Vec<(usize, usize)> {
+    let n = walls.len().min(MAX_COMPARED);
+    let mut out: Vec<(usize, usize)> = of
+        .iter()
+        .filter(|&&i| i < n)
+        .flat_map(|&i| {
+            (0..n)
+                .filter(move |&j| j != i)
+                .map(move |j| (i.min(j), i.max(j)))
+        })
+        .filter(|&(i, j)| open_corner(&walls[..n], i, j))
+        .collect();
+    out.sort_unstable();
+    out.dedup();
+    out
+}
+
+/// Whether the walls `i` and `j` of `walls` have an open corner; see [`open_corners`].
+fn open_corner(walls: &[Wall], i: usize, j: usize) -> bool {
+    let (a, b) = (&walls[i], &walls[j]);
+    let (da, db) = (sub(a.end, a.start), sub(b.end, b.start));
+    // Walls whose boxes are farther apart than an open corner is wide have none.
+    let apart = |k: usize| {
+        a.start[k].min(a.end[k]) - OPEN_CORNER > b.start[k].max(b.end[k])
+            || b.start[k].min(b.end[k]) - OPEN_CORNER > a.start[k].max(a.end[k])
+    };
+    if apart(0) || apart(1) {
+        return false;
+    }
+    let (la, lb) = (da[0].hypot(da[1]), db[0].hypot(db[1]));
+    if la <= 0.0 || lb <= 0.0 || (cross(da, db) / (la * lb)).abs() < 1e-3 {
+        return false;
+    }
+    [a.start, a.end].iter().any(|&pa| {
+        [b.start, b.end].iter().any(|&pb| {
+            let d = (pa[0] - pb[0]).hypot(pa[1] - pb[1]);
+            d > JOIN_TOLERANCE
+                && d <= OPEN_CORNER
+                && segment_distance(pa, b.start, b.end) > JOIN_TOLERANCE
+                && segment_distance(pb, a.start, a.end) > JOIN_TOLERANCE
+                && !walls.iter().any(|c| {
+                    [pa, pb]
+                        .iter()
+                        .all(|p| segment_distance(*p, c.start, c.end) <= JOIN_TOLERANCE)
+                })
+        })
+    })
+}
+
+/// Where the line of a straight `wall` (its baseline run on without end) meets the infinite line
+/// through `from` with direction `dir`: the point and its signed distance along `wall`'s direction
+/// from `wall.start`; `None` when they are parallel. An arc wall is read by its chord here; use
+/// [`baseline_hits`] for the arc itself.
 #[must_use]
 pub fn line_hit(wall: &Wall, from: P, dir: P) -> Option<(P, f64)> {
     let d = sub(wall.end, wall.start);
@@ -823,16 +1127,102 @@ pub fn line_hit(wall: &Wall, from: P, dir: P) -> Option<(P, f64)> {
     Some((along(wall.start, u, s), s))
 }
 
-/// The distance from `p` to the baseline of `wall`.
+/// Where the infinite line through `from` with direction `dir` meets the baseline of `wall`: the
+/// one point on the line of a straight wall (run on past its ends), and for an arc wall the
+/// points on the arc itself, within [`JOIN_TOLERANCE`] of its ends. Empty when they do not meet.
+#[must_use]
+pub fn baseline_hits(wall: &Wall, from: P, dir: P) -> Vec<P> {
+    let Some(a) = wall.arc() else {
+        return line_hit(wall, from, dir)
+            .map(|(q, _)| q)
+            .into_iter()
+            .collect();
+    };
+    let dl = dir[0].hypot(dir[1]);
+    if dl <= 0.0 || !dl.is_finite() {
+        return Vec::new();
+    }
+    let v = [dir[0] / dl, dir[1] / dl];
+    // The foot of the center on the line, and half the chord the circle cuts from it.
+    let t = dot(sub(a.center, from), v);
+    let foot = along(from, v, t);
+    let off = (a.center[0] - foot[0]).hypot(a.center[1] - foot[1]);
+    if off > a.radius + JOIN_TOLERANCE {
+        return Vec::new();
+    }
+    let half = (a.radius * a.radius - off * off).max(0.0).sqrt();
+    [-half, half]
+        .iter()
+        .take(if half > 0.0 { 2 } else { 1 })
+        .map(|h| along(foot, v, *h))
+        .filter(|q| baseline_distance(wall, *q) <= JOIN_TOLERANCE)
+        .collect()
+}
+
+/// The distance from `p` to the baseline of `wall`: to the arc itself for an arc wall.
 #[must_use]
 pub fn baseline_distance(wall: &Wall, p: P) -> f64 {
-    segment_distance(p, wall.start, wall.end)
+    if wall.is_arc() {
+        wall.nearest(p).2
+    } else {
+        segment_distance(p, wall.start, wall.end)
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::wall::LocationLine;
+
+    #[test]
+    fn a_wall_joined_with_the_walls_around_it_has_the_footprint_of_the_whole_storey() {
+        use LocationLine::{Center, Exterior};
+        use arc_base::id::Identifier;
+        let mut walls = Vec::new();
+        // Rooms of 4 m in a grid of 6 by 5: corners, T joins, crossings of four and free ends;
+        // every third wall is thicker and every fifth is drawn against its row.
+        for i in 0..6_u32 {
+            for j in 0..5_u32 {
+                let (x, y) = (f64::from(i) * 4.0, f64::from(j) * 4.0);
+                let thick = if (i + j) % 3 == 0 { 0.3 } else { 0.2 };
+                let location = if (i + 2 * j) % 4 == 0 {
+                    Exterior
+                } else {
+                    Center
+                };
+                let (a, b) = ([x, y], [x + 4.0, y]);
+                let (a, b) = if (i + j) % 5 == 0 { (b, a) } else { (a, b) };
+                walls.push(wall(a, b, thick, location));
+                if (i * 7 + j) % 4 != 0 {
+                    walls.push(wall([x, y], [x, y + 4.0], 0.2, Center));
+                }
+                if (i + j) % 6 == 1 {
+                    // A stem on the middle of a wall, a short stub at its far end and a slanted
+                    // wall into the corner.
+                    walls.push(wall([x + 2.0, y], [x + 2.0, y + 2.5], 0.15, Center));
+                    walls.push(wall([x + 2.0, y + 2.5], [x + 2.3, y + 2.5], 0.1, Center));
+                    walls.push(wall([x + 4.0, y], [x + 3.0, y + 1.5], 0.2, Center));
+                }
+            }
+        }
+        // A long wall many walls end on, and a curved wall between two corners.
+        walls.push(wall([-2.0, 20.0], [26.0, 20.0], 0.25, Center));
+        let mut curved = wall([24.0, 0.0], [24.0, 4.0], 0.2, Center);
+        curved.bulge = 0.6;
+        walls.push(curved);
+        let count = u128::try_from(walls.len()).unwrap_or(0);
+        let ids = (1..=count).map(arc_base::ObjectId::from_u128).collect();
+        let storey = Storey::new(ids, walls);
+        let whole = storey.whole();
+        assert!(whole.len() > 60);
+        for (i, feet) in whole.iter().enumerate() {
+            assert_eq!(&storey.alone(i), feet, "wall {i}");
+        }
+        // Asked for one by one, the walls end in the pass over the storey with the same result.
+        for (i, feet) in whole.iter().enumerate() {
+            assert_eq!(&storey.feet_of(i), feet, "wall {i}");
+        }
+    }
 
     fn wall(start: P, end: P, thickness: f64, location: LocationLine) -> Wall {
         Wall {
@@ -848,6 +1238,27 @@ mod tests {
             bulge: 0.0,
             lean: [0.0; 2],
         }
+    }
+
+    #[test]
+    fn an_arc_is_met_on_the_arc_itself_not_on_its_chord() {
+        // The half circle from (0, 0) to (4, 0) about (2, 0) through (2, -2).
+        let arc = Wall {
+            bulge: 1.0,
+            ..wall([0.0, 0.0], [4.0, 0.0], 0.2, LocationLine::Center)
+        };
+        // A point of the chord is 2 m from the arc, and the lowest point of the arc is on it.
+        assert!((baseline_distance(&arc, [2.0, 0.0]) - 2.0).abs() < 1e-9);
+        assert!(baseline_distance(&arc, [2.0, -2.0]) < 1e-9);
+        // A vertical line meets the arc once below the chord; a line above it does not.
+        let hits = baseline_hits(&arc, [3.0, 5.0], [0.0, 1.0]);
+        assert_eq!(hits.len(), 1);
+        assert!((hits[0][0] - 3.0).abs() < 1e-9 && (hits[0][1] + 3.0_f64.sqrt()).abs() < 1e-9);
+        assert!(baseline_hits(&arc, [0.0, 1.0], [1.0, 0.0]).is_empty());
+        assert_eq!(baseline_hits(&arc, [0.0, -1.0], [1.0, 0.0]).len(), 2);
+        // A straight wall is met on its line, also past its ends.
+        let line = wall([0.0, 0.0], [4.0, 0.0], 0.2, LocationLine::Center);
+        assert_eq!(baseline_hits(&line, [9.0, 5.0], [0.0, 1.0]), [[9.0, 0.0]]);
     }
 
     #[test]
@@ -906,8 +1317,14 @@ mod tests {
         let mut walls = house([0.2, 0.3, 0.2, 0.3], LocationLine::Center);
         walls[0].location = LocationLine::Exterior;
         walls[1].location = LocationLine::Interior;
-        let feet = footprints(&walls);
-        // The ends of neighbors share their two corners: no gap and no overlap.
+        let total = |walls: &[Wall]| -> f64 { footprints(walls).iter().map(|f| area(f)).sum() };
+        // Mitered by choice (both ends butt), the ends of neighbors share their two corners: no
+        // gap and no overlap.
+        let mut mitered = walls.clone();
+        for w in &mut mitered {
+            (w.start_join, w.end_join) = (JoinStyle::Butt, JoinStyle::Butt);
+        }
+        let feet = footprints(&mitered);
         for k in 0..4 {
             let (a, b) = (feet[k], feet[(k + 1) % 4]);
             let same = |p: P, q: P| (p[0] - q[0]).abs() < 1e-9 && (p[1] - q[1]).abs() < 1e-9;
@@ -916,10 +1333,12 @@ mod tests {
                 .all(|p| [b[0], b[3]].iter().any(|q| same(*p, *q)));
             assert!(shared, "corner {k}");
         }
-        let total: f64 = feet.iter().map(|f| area(f)).sum();
-        // The footprints tile a ring: no overlap means the areas add up to the ring's area.
-        let outer = area(&[feet[0][0], feet[1][0], feet[2][0], feet[3][0]]);
-        assert!(total > 0.0 && outer > 0.0);
+        // Without a choice the thicker walls run through and the thinner ones stop at them:
+        // other footprints that tile the same ring, so the areas add up to the same.
+        let through = footprints(&walls);
+        assert!(through != feet);
+        assert!((total(&walls) - total(&mitered)).abs() < 1e-9);
+        assert!(total(&walls) > 0.0);
     }
 
     #[test]
@@ -1003,6 +1422,109 @@ mod tests {
         both[1].start_join = JoinStyle::Butt;
         assert!((volume(&both) - ring).abs() < 1e-9);
         assert!((footprints(&both)[0][2][0] - 3.9).abs() < 1e-9);
+    }
+
+    #[test]
+    fn walls_of_different_build_ups_do_not_miter_without_a_choice() {
+        // An L of a wall 0.30 thick and one 0.15 thick, by their centers.
+        let thick = wall([0.0, 0.0], [4.0, 0.0], 0.3, LocationLine::Center);
+        let thin = wall([4.0, 0.0], [4.0, 3.0], 0.15, LocationLine::Center);
+        let f = footprints(&[thick, thin]);
+        // The thicker one runs through to the far face of the thinner one (x = 4.075), square;
+        // the thinner one stops at its face (y = 0.15).
+        assert!(
+            (f[0][1][0] - 4.075).abs() < 1e-9 && (f[0][2][0] - 4.075).abs() < 1e-9,
+            "{f:?}"
+        );
+        assert!(
+            (f[1][0][1] - 0.15).abs() < 1e-9 && (f[1][3][1] - 0.15).abs() < 1e-9,
+            "{f:?}"
+        );
+        // Whichever is listed first: the corner depends on the walls, not on their order.
+        let g = footprints(&[thin, thick]);
+        assert_eq!((g[0], g[1]), (f[1], f[0]));
+        // The same thickness with a thicker core: the core decides before the thickness.
+        let mut solid = wall([0.0, 0.0], [4.0, 0.0], 0.3, LocationLine::Center);
+        let mut clad = wall([4.0, 0.0], [4.0, 3.0], 0.3, LocationLine::Center);
+        clad.core = [0.05, 0.02];
+        let f = footprints(&[solid, clad]);
+        assert!((f[0][1][0] - 4.15).abs() < 1e-9, "{f:?}");
+        // A thinner wall whose core is thicker runs through a thicker wall with less core.
+        solid.thickness = 0.25;
+        let f = footprints(&[solid, clad]);
+        assert!((f[0][1][0] - 4.15).abs() < 1e-9, "{f:?}");
+        // The same core and the same thickness: the one with more outside its core on the
+        // exterior side.
+        let mut other = clad;
+        (other.start, other.end) = ([0.0, 0.0], [4.0, 0.0]);
+        other.core = [0.02, 0.05];
+        let f = footprints(&[other, clad]);
+        assert!((f[1][0][1] + 0.15).abs() < 1e-9, "{f:?}");
+        // The same build-up miters, as ever, and so do two walls whose ends both say butt.
+        let same = [
+            wall([0.0, 0.0], [4.0, 0.0], 0.3, LocationLine::Center),
+            wall([4.0, 0.0], [4.0, 3.0], 0.3, LocationLine::Center),
+        ];
+        let f = footprints(&same);
+        assert!((f[0][1][0] - 4.15).abs() < 1e-9 && (f[0][2][0] - 3.85).abs() < 1e-9);
+        let mut chosen = [thick, thin];
+        chosen[0].end_join = JoinStyle::Butt;
+        chosen[1].start_join = JoinStyle::Butt;
+        let f = footprints(&chosen);
+        assert!(
+            (f[0][1][0] - 4.075).abs() < 1e-9 && (f[0][2][0] - 3.925).abs() < 1e-9,
+            "{f:?}"
+        );
+    }
+
+    #[test]
+    fn a_miter_that_is_too_long_falls_back_to_a_butt() {
+        // Two walls of one build-up at 15 degrees: the miter would reach 0.76 m past the end,
+        // more than three times the thickness of 0.2. The longer wall runs through.
+        let long = wall([0.0, 0.0], [10.0, 0.0], 0.2, LocationLine::Center);
+        let short = wall(
+            [10.0, 0.0],
+            [4.204_444_5, 1.552_914_3],
+            0.2,
+            LocationLine::Center,
+        );
+        let f = footprints(&[long, short]);
+        assert!(
+            f[0] != long.plain_footprint() && f[1] != short.plain_footprint(),
+            "{f:?}"
+        );
+        // The shorter one stops at the face of the longer one (y = 0.1), which reaches past
+        // its baseline's end to the far face of the shorter one.
+        assert!(
+            (f[1][0][1] - 0.1).abs() < 1e-9 && (f[1][3][1] - 0.1).abs() < 1e-9,
+            "{f:?}"
+        );
+        assert!(f[0][1][0] > 10.0 && f[0][2][0] > 10.0, "{f:?}");
+        // Two walls of one length: the same wall runs through however the corner is turned,
+        // and whichever of the two is listed first.
+        let through_of = |turn: f64| {
+            let at = |angle: f64, length: f64| [length * angle.cos(), length * angle.sin()];
+            let first = wall(at(turn, 6.0), [0.0, 0.0], 0.2, LocationLine::Center);
+            let second = wall([0.0, 0.0], at(turn + 0.26, 6.0), 0.2, LocationLine::Center);
+            let f = footprints(&[first, second]);
+            let g = footprints(&[second, first]);
+            // The wall that runs through reaches past the end of its baseline and covers more
+            // than its plain footprint; the wall that stops covers less.
+            let longer = |foot: &[P; 4], own: &Wall| area(foot) > own.length() * own.thickness;
+            let first_through = longer(&f[0], &first);
+            assert_eq!(first_through, longer(&g[1], &first));
+            assert_ne!(first_through, longer(&f[1], &second));
+            first_through
+        };
+        let reference = through_of(0.0);
+        for turn in [0.5, 1.2, 2.0, std::f64::consts::PI, 4.0, 5.5] {
+            assert_eq!(through_of(turn), reference, "turned by {turn}");
+        }
+        // At 60 degrees the miter is short enough, and stays.
+        let a = wall([0.0, 0.0], [10.0, 0.0], 0.2, LocationLine::Center);
+        let b = wall([10.0, 0.0], [7.0, 5.196_152_4], 0.2, LocationLine::Center);
+        let f = footprints(&[a, b]);
+        assert!((f[0][1][0] - f[0][2][0]).abs() > 0.1, "{f:?}");
     }
 
     #[test]

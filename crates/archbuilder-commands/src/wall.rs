@@ -23,6 +23,7 @@ use arc_command::prompt::{
 use arc_command::{CommandSpec, Context, IdParam, QuantityParam, Registry};
 use arc_doc::{Object, Snapshot, Value};
 use archbuilder_model::element_type::TypeKind;
+use archbuilder_model::shape::{self, Segment};
 use archbuilder_model::spatial;
 use archbuilder_model::types::{
     self, DEFAULT_THICKNESS, FLOOR, HEIGHT_RANGE, LEVEL, MIN_WALL_LENGTH, STOREY, THICKNESS_RANGE,
@@ -49,6 +50,8 @@ pub const WALL_DELETE: &str = "archbuilder.wall.delete";
 pub const WALL_FLIP: &str = "archbuilder.wall.flip";
 /// The identifier of the command that moves one end of a wall.
 pub const WALL_MOVE_END: &str = "archbuilder.wall.move_end";
+/// The identifier of the command that sets the length of a wall.
+pub const WALL_SET_LENGTH: &str = "archbuilder.wall.set_length";
 /// The identifier of the command that sets the join style of wall ends.
 pub const WALL_JOIN_STYLE: &str = "archbuilder.wall.join_style";
 /// The identifier of the command that takes wall ends out of joins.
@@ -161,6 +164,9 @@ pub struct CreateWall {
     /// through the three points. Not together with `bulge`.
     #[serde(default)]
     pub through: Option<[f64; 2]>,
+    /// Whether the wall joins its neighbors at its ends; true when absent.
+    #[serde(default)]
+    pub join: Option<bool>,
 }
 
 /// What `archbuilder.wall.create` returns: the wall and the values it was made with, which a
@@ -192,6 +198,10 @@ pub struct WallCreated {
     pub location_line: LocationLineParam,
     /// Whether the wall is an arc: a host that chains walls keeps drawing arcs.
     pub arc: bool,
+    /// Whether the wall joins at its ends.
+    pub join: bool,
+    /// A point behind the end, and the end: the direction a tangent arc leaves the wall in.
+    pub leaves: [[f64; 2]; 2],
 }
 
 /// Parameters of `archbuilder.wall.delete`.
@@ -334,6 +344,12 @@ fn delete_set(
     for id in &walls {
         expect(ctx.snapshot(), *id, WALL)?;
     }
+    // The names of the walls, for a refusal that the deletion causes in another wall.
+    let named: Vec<String> = walls
+        .iter()
+        .filter_map(|id| spatial::get(ctx.snapshot(), *id))
+        .filter_map(|o| types::text(&o.values, 0).map(str::to_owned))
+        .collect();
     // The third set holds floors, rooms and stairs, which nothing else depends on.
     let mut room_count = 0;
     let mut stair_count = 0;
@@ -391,7 +407,7 @@ fn delete_set(
         }
     }
     txn.apply_delete_rules(&limits)?;
-    ensure_valid(ctx)?;
+    ensure_valid(ctx).map_err(|error| because_of_deletion(error, &named))?;
     Ok(Deleted {
         walls: walls.len(),
         inserts: count,
@@ -402,6 +418,29 @@ fn delete_set(
         frozen_edges: Some(frozen_edges).filter(|n| *n > 0),
         detached_walls: Some(detached).filter(|n| *n > 0),
     })
+}
+
+/// The refusal of a deletion of the walls `named` as the person meets it. Without a wall at
+/// its corner the wall beside it ends otherwise, and a door or window near that end may no
+/// longer fit: the rule then names the door and its own wall, and says nothing of the deletion
+/// that is the cause. The refusal stays; its text names the deleted wall first.
+fn because_of_deletion(error: Error, named: &[String]) -> Error {
+    if named.is_empty() || error.code() != archbuilder_model::error::codes::INSERT_OUTSIDE.code {
+        return error;
+    }
+    // Which of several walls is the cause is not known here: all are named, three at most.
+    let deleted = match named {
+        [first, second, third, _, ..] => format!("{first}, {second}, {third}, …"),
+        some => some.join(", "),
+    };
+    let mut out = Error::new(codes::DELETE_UNFITS).with_arg("deleted", deleted);
+    for (name, value) in error.arguments() {
+        out = out.with_arg(name, value.clone());
+    }
+    for (name, value) in error.details() {
+        out = out.with_detail(name, value.clone());
+    }
+    out
 }
 
 /// Deletes walls (with their inserts) in one transaction.
@@ -434,32 +473,87 @@ pub struct MoveEnd {
     pub wall: IdParam,
     /// The end that moves; the other end stays.
     pub end: BaselineEnd,
-    /// The new position `[x, y]` of the end, in meters.
+    /// The new position `[x, y]` of the end, in meters. The end of a curved wall slides along its
+    /// circle toward the point.
     pub to: [f64; 2],
+    /// Whether the corner is taken along: the walls whose ends met this end shift parallel to
+    /// themselves to the new corner. When absent or false they stay and the corner opens.
+    #[serde(default)]
+    pub take_corner: Option<bool>,
+    /// Other walls that are held with this one: their ends at the same corner go to the same
+    /// point, and they may turn (the corner handle of two selected walls).
+    #[serde(default)]
+    pub with: Option<Vec<IdParam>>,
 }
 
-/// Moves one end of a wall to a point and keeps the joins: neighbors whose ends met this end
-/// (auto, butt or square joins) take the same corner point, and a stem standing on the wall
-/// follows its new line; a free end or a disallowed join moves alone. The other end of the wall
-/// stays, and so do its doors and windows (their distance from that end), and the openings of the
-/// neighbors keep their place. The command is refused, naming the opening and telling the range of
-/// the wall as it would stand, when an opening would no longer fit.
+impl BaselineEnd {
+    pub(crate) fn index(self) -> usize {
+        match self {
+            Self::Start => 0,
+            Self::End => 1,
+        }
+    }
+}
+
+/// Moves one end of a wall to a point, as [`crate::meet::plan`] has it: the other end stays, and
+/// so do the walls that met the moved end, whose corner opens, unless the corner is taken along. A
+/// wall whose end rests on the body of this wall follows along its own line as far as this wall
+/// still reaches. The doors and windows of the wall keep their distance from the end that stays.
+/// The command is refused, naming the opening, when one would no longer fit, and naming the other
+/// wall when this wall would come to lie on the wall that ran on in its line.
 fn move_end(ctx: &mut Context<'_>, p: MoveEnd) -> Result<crate::modify::Modified> {
     let IdParam(id) = p.wall;
     expect(ctx.snapshot(), id, WALL)?;
     if !p.to.iter().all(|v| v.is_finite()) {
         return Err(Error::new(arc_command::error::codes::PARAMS_INVALID));
     }
-    let end = match p.end {
-        BaselineEnd::Start => 0,
-        BaselineEnd::End => 1,
+    let gesture = crate::meet::Gesture::End {
+        end: p.end.index(),
+        to: p.to,
     };
-    let (followed, meets) = crate::modify::move_end_of(ctx, id, end, p.to)?;
-    Ok(crate::modify::Modified {
-        objects: 1 + followed,
-        meets,
-        ..crate::modify::Modified::default()
-    })
+    let mut held = vec![id];
+    for IdParam(other) in p.with.unwrap_or_default() {
+        expect(ctx.snapshot(), other, WALL)?;
+        if !held.contains(&other) {
+            held.push(other);
+        }
+    }
+    crate::modify::run_gesture(ctx, &held, gesture, p.take_corner.unwrap_or(false))
+}
+
+/// Parameters of `archbuilder.wall.set_length`.
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct SetLength {
+    /// The wall.
+    pub wall: IdParam,
+    /// The new length along the baseline, in meters (a text may carry its unit).
+    pub length: QuantityParam,
+    /// The end that stays. When absent: the joined end when only one is joined, else the end
+    /// farther from `click`, else the start.
+    #[serde(default)]
+    pub fixed: Option<BaselineEnd>,
+    /// The point `[x, y]` of the click that selected the wall.
+    #[serde(default)]
+    pub click: Option<[f64; 2]>,
+}
+
+/// Sets the length of a wall: one end stays and the other goes along the line of the wall, or
+/// along its circle for a curved wall, whose center and radius stay. Only this wall changes; the
+/// walls that met the moving end stay and the corner opens, as for [`move_end`].
+fn set_wall_length(ctx: &mut Context<'_>, p: SetLength) -> Result<crate::modify::Modified> {
+    let IdParam(id) = p.wall;
+    expect(ctx.snapshot(), id, WALL)?;
+    let length = crate::length(ctx, &p.length)?.value();
+    let hint = crate::meet::FixedHint {
+        pin: p.fixed.map(BaselineEnd::index),
+        click: p.click.filter(|c| c.iter().all(|v| v.is_finite())),
+        handle: None,
+    };
+    let fixed = crate::meet::fixed_end(ctx.snapshot(), id, &hint)
+        .ok_or_else(|| Error::new(codes::KIND_MISMATCH))?;
+    let gesture = crate::meet::Gesture::Length { fixed, length };
+    crate::modify::run_gesture(ctx, &[id], gesture, false)
 }
 
 /// Flips walls: the baseline is reversed (start and end swap) and the location line stays. The
@@ -525,6 +619,8 @@ fn flip_walls(ctx: &mut Context<'_>, p: FlipWalls) -> Result<()> {
         // The inserts keep their place and swing: distance from the new start, the other facing.
         let hosted = archbuilder_model::insert::hosted(ctx.snapshot(), id);
         let txn = ctx.txn()?;
+        // The regions of the faces go with their sides, measured from the new start.
+        crate::face::keep_place(txn, id, 0.0, Some(wall.length()))?;
         for (object, item) in hosted {
             txn.modify(
                 object.id,
@@ -794,6 +890,13 @@ pub(crate) fn create_wall(ctx: &mut Context<'_>, p: CreateWall) -> Result<WallCr
             .ok_or_else(|| Error::new(arc_command::error::codes::PARAMS_INVALID))?,
         (None, None) => 0.0,
     };
+    let leaves = leaves(p.start, p.end, bulge);
+    let join = p.join.unwrap_or(true);
+    let style = Some(Value::Enum(if join {
+        JoinStyle::Auto.code()
+    } else {
+        JoinStyle::Disallowed.code()
+    }));
     let bulge = if flip { -bulge } else { bulge };
     let id = create(
         ctx,
@@ -810,8 +913,8 @@ pub(crate) fn create_wall(ctx: &mut Context<'_>, p: CreateWall) -> Result<WallCr
             Some(types::length(base_offset)),
             Some(Value::Enum(location.code())),
             top_level.map(Value::Reference),
-            Some(Value::Enum(JoinStyle::Auto.code())),
-            Some(Value::Enum(JoinStyle::Auto.code())),
+            style.clone(),
+            style,
             None,
             Some(types::length(0.0)),
             Some(types::length(0.0)),
@@ -842,12 +945,74 @@ pub(crate) fn create_wall(ctx: &mut Context<'_>, p: CreateWall) -> Result<WallCr
         base_offset,
         location_line: location.into(),
         arc: bulge.abs() >= archbuilder_model::floor::MIN_BULGE,
+        join,
+        leaves,
     })
 }
 
+/// A point behind `end` on the tangent there of the baseline drawn from `start`, and `end`.
+pub(crate) fn leaves(start: [f64; 2], end: [f64; 2], bulge: f64) -> [[f64; 2]; 2] {
+    let way = shape::heading(&Segment { start, end, bulge }, true);
+    let length = way[0].hypot(way[1]).max(f64::MIN_POSITIVE);
+    [[end[0] - way[0] / length, end[1] - way[1] / length], end]
+}
+
+/// Where the keyword `top` moves the top of the walls to: the next level up from `current`, then
+/// unconnected (`None`) after the highest, then the lowest again.
+pub(crate) fn next_top(
+    snapshot: &Snapshot,
+    storey: &Object,
+    current: Option<ObjectId>,
+) -> Option<ObjectId> {
+    let own = spatial::storey_elevation(snapshot, storey);
+    let above: Vec<ObjectId> = spatial::levels(snapshot, storey.header.owner?)
+        .iter()
+        .filter(|l| {
+            types::meters(&l.values, types::level::ELEVATION)
+                .is_some_and(|e| e - own >= HEIGHT_RANGE.0)
+        })
+        .map(|l| l.id)
+        .collect();
+    match current.and_then(|c| above.iter().position(|l| *l == c)) {
+        Some(at) => above.get(at + 1).copied(),
+        None => above.first().copied(),
+    }
+}
+
+/// The keywords that change a value at once, without asking for one.
+fn take_switch(
+    state: &PromptState<'_>,
+    over: &mut Map<String, Json>,
+    shown: &Shown,
+    keyword: &str,
+) {
+    let (name, now) = match keyword {
+        // The other side of the location line.
+        "flip" => ("flip", shown.flip),
+        "arc" => ("arc", shown.arc),
+        "join" => ("join", shown.join),
+        _ => return take_top(state, over, shown),
+    };
+    over.insert(name.to_owned(), Json::from(!now));
+}
+
+/// Moves the top of the walls on: the answer to the keyword `top`.
+pub(crate) fn take_top(state: &PromptState<'_>, over: &mut Map<String, Json>, shown: &Shown) {
+    let Some(storey) = shown.object.as_deref() else {
+        return;
+    };
+    if let Some(level) = next_top(state.snapshot, storey, shown.top) {
+        over.insert("top_level".to_owned(), Json::from(level.to_string()));
+        over.insert("height".to_owned(), Json::Null);
+    } else {
+        over.insert("top_level".to_owned(), Json::Null);
+        over.insert("height".to_owned(), Json::from(shown.meters.1));
+    }
+}
+
 /// A message of the catalog, named by identifier.
-struct Msg {
-    message_id: &'static str,
+pub(crate) struct Msg {
+    pub(crate) message_id: &'static str,
 }
 
 const PROMPT_START: Msg = Msg {
@@ -856,25 +1021,25 @@ const PROMPT_START: Msg = Msg {
 const PROMPT_END: Msg = Msg {
     message_id: "ab-prompt-wall-end",
 };
-const PROMPT_THICKNESS: Msg = Msg {
+pub(crate) const PROMPT_THICKNESS: Msg = Msg {
     message_id: "ab-prompt-wall-thickness",
 };
-const PROMPT_HEIGHT: Msg = Msg {
+pub(crate) const PROMPT_HEIGHT: Msg = Msg {
     message_id: "ab-prompt-wall-height",
 };
 const PROMPT_LOCATION: Msg = Msg {
     message_id: "ab-prompt-wall-location",
 };
-const KEY_THICKNESS: Msg = Msg {
+pub(crate) const KEY_THICKNESS: Msg = Msg {
     message_id: "ab-keyword-wall-thickness",
 };
-const KEY_HEIGHT: Msg = Msg {
+pub(crate) const KEY_HEIGHT: Msg = Msg {
     message_id: "ab-keyword-wall-height",
 };
-const KEY_LOCATION: Msg = Msg {
+pub(crate) const KEY_LOCATION: Msg = Msg {
     message_id: "ab-keyword-wall-location",
 };
-const KEY_FLIP: Msg = Msg {
+pub(crate) const KEY_FLIP: Msg = Msg {
     message_id: "ab-keyword-wall-flip",
 };
 const KEY_ARC: Msg = Msg {
@@ -882,6 +1047,12 @@ const KEY_ARC: Msg = Msg {
 };
 const PROMPT_THROUGH: Msg = Msg {
     message_id: "ab-prompt-wall-through",
+};
+pub(crate) const KEY_TOP: Msg = Msg {
+    message_id: "ab-keyword-wall-top",
+};
+pub(crate) const KEY_JOIN: Msg = Msg {
+    message_id: "ab-keyword-wall-join",
 };
 const KEY_CLOSE: Msg = Msg {
     message_id: "ab-keyword-wall-close",
@@ -910,7 +1081,7 @@ const KEY_INTERIOR: Msg = Msg {
 pub struct WallPrompts;
 
 /// The point of a JSON `[x, y]`.
-fn point_of(value: Option<&Json>) -> Option<[f64; 2]> {
+pub fn point_of(value: Option<&Json>) -> Option<[f64; 2]> {
     let items = value?.as_array()?;
     match items.as_slice() {
         [x, y] => Some([x.as_f64()?, y.as_f64()?]),
@@ -919,23 +1090,29 @@ fn point_of(value: Option<&Json>) -> Option<[f64; 2]> {
 }
 
 /// What the prompts show: the storey and the options in effect.
-struct Shown {
+pub(crate) struct Shown {
     storey: String,
     thickness: String,
     height: String,
     location: &'static str,
     /// The thickness and the height in meters, the defaults of their prompts.
-    meters: (f64, f64),
+    pub(crate) meters: (f64, f64),
     /// Whether the interface language is Turkish: its keywords have their own shortcut letters.
-    turkish: bool,
+    pub(crate) turkish: bool,
     /// Whether the wall being placed is flipped.
-    flip: bool,
+    pub(crate) flip: bool,
     /// Whether the wall being placed is an arc: a third point on it is asked for.
     arc: bool,
+    /// Whether the wall being placed joins at its ends.
+    pub(crate) join: bool,
+    /// The level the top is constrained to, and its name; `None` when unconnected.
+    top: Option<ObjectId>,
+    top_name: String,
+    object: Option<Arc<Object>>,
 }
 
 impl Shown {
-    fn of(state: &PromptState<'_>, over: &Map<String, Json>) -> Self {
+    pub(crate) fn of(state: &PromptState<'_>, over: &Map<String, Json>) -> Self {
         let snapshot = state.snapshot;
         let storey = state
             .preset
@@ -955,11 +1132,30 @@ impl Shown {
             .and_then(|v| v.as_str().map(str::to_owned))
             .unwrap_or_default();
         let text = |meters| length_text(meters, unit, decimal_separator(&language));
-        let height = number("height").or_else(|| {
-            storey
-                .as_ref()
-                .map(|s| spatial::default_wall_height(snapshot, s))
-        });
+        let value = |key: &str| over.get(key).or_else(|| state.preset.get(key));
+        // A given height leaves the top unconnected; else the chosen or the next level holds it.
+        let top = match value("height").filter(|h| !h.is_null()) {
+            Some(_) => None,
+            None => match value("top_level").and_then(Json::as_str) {
+                Some(id) => ObjectId::from_str(id).ok(),
+                None => storey
+                    .as_ref()
+                    .and_then(|s| spatial::level_above(snapshot, s))
+                    .map(|l| l.id),
+            },
+        };
+        let level = top.and_then(|id| spatial::get(snapshot, id));
+        let height = number("height")
+            .or_else(|| {
+                let own = spatial::storey_elevation(snapshot, storey.as_deref()?);
+                let at = types::meters(&level.as_ref()?.values, types::level::ELEVATION)?;
+                Some(at - own)
+            })
+            .or_else(|| {
+                storey
+                    .as_ref()
+                    .map(|s| spatial::default_wall_height(snapshot, s))
+            });
         let location = match over
             .get("location_line")
             .or_else(|| state.preset.get("location_line"))
@@ -972,6 +1168,12 @@ impl Shown {
             None => "center",
         };
         Self {
+            join: value("join").and_then(Json::as_bool).unwrap_or(true),
+            top,
+            top_name: level
+                .and_then(|l| types::text(&l.values, types::level::NAME).map(str::to_owned))
+                .unwrap_or_default(),
+            object: storey.clone(),
             storey: storey
                 .and_then(|s| types::text(&s.values, storey::NAME).map(str::to_owned))
                 .unwrap_or_default(),
@@ -996,7 +1198,7 @@ impl Shown {
         }
     }
 
-    fn arg(&self, prompt: Prompt) -> Prompt {
+    pub(crate) fn arg(&self, prompt: Prompt) -> Prompt {
         prompt
             .with_arg("storey", self.storey.as_str())
             .with_arg("thickness", self.thickness.as_str())
@@ -1004,12 +1206,20 @@ impl Shown {
             .with_arg("location", self.location)
             // The values in effect as plain numbers and words, for a host that draws a preview.
             .with_arg("thickness_m", self.meters.0.to_string())
+            .with_arg("height_m", self.meters.1.to_string())
+            .with_arg(
+                "top_level",
+                self.top.map(|l| l.to_string()).unwrap_or_default(),
+            )
             .with_arg("flip", self.flip.to_string())
             .with_arg("arc", self.arc.to_string())
+            .with_arg("join", self.join.to_string())
+            .with_arg("bound", if self.top.is_some() { "level" } else { "free" })
+            .with_arg("top", self.top_name.as_str())
     }
 }
 
-fn distance(min_max: (f64, f64)) -> Accept {
+pub(crate) fn distance(min_max: (f64, f64)) -> Accept {
     Accept::Distance {
         min: Some(min_max.0),
         max: Some(min_max.1),
@@ -1017,7 +1227,7 @@ fn distance(min_max: (f64, f64)) -> Accept {
 }
 
 /// The shortcut letter of a keyword: the English one, or the letter the Turkish label gives.
-fn shortcut(shown: &Shown, english: char, turkish: char) -> char {
+pub(crate) fn shortcut(shown: &Shown, english: char, turkish: char) -> char {
     if shown.turkish { turkish } else { english }
 }
 
@@ -1031,6 +1241,8 @@ fn point_prompt(key: String, message: &Msg, close: bool, options: bool, shown: &
             .with_shortcut(shortcut(shown, 'l', 'o')),
         KeywordOption::new("flip", KEY_FLIP.message_id).with_shortcut(shortcut(shown, 'f', 'ç')),
         KeywordOption::new("arc", KEY_ARC.message_id).with_shortcut(shortcut(shown, 'a', 'a')),
+        KeywordOption::new("top", KEY_TOP.message_id).with_shortcut(shortcut(shown, 'u', 'ü')),
+        KeywordOption::new("join", KEY_JOIN.message_id).with_shortcut(shortcut(shown, 'j', 'b')),
     ];
     if close {
         keywords.push(
@@ -1053,7 +1265,7 @@ fn point_prompt(key: String, message: &Msg, close: bool, options: bool, shown: &
     }
 }
 
-fn location_prompt(key: String, shown: &Shown) -> Prompt {
+pub(crate) fn location_prompt(key: String, shown: &Shown) -> Prompt {
     Prompt::new(
         key,
         PROMPT_LOCATION.message_id,
@@ -1125,12 +1337,10 @@ impl WallPrompts {
                         end = close_to;
                         break;
                     }
-                    PromptInput::Keyword(k) if k == "flip" => {
-                        // The other side of the location line.
-                        over.insert("flip".to_owned(), Json::from(!shown.flip));
-                    }
-                    PromptInput::Keyword(k) if k == "arc" => {
-                        over.insert("arc".to_owned(), Json::from(!shown.arc));
+                    PromptInput::Keyword(k)
+                        if matches!(k.as_str(), "flip" | "arc" | "join" | "top") =>
+                    {
+                        take_switch(state, &mut over, &shown, k);
                     }
                     PromptInput::Keyword(k) => {
                         let ask = match k.as_str() {
@@ -1170,7 +1380,7 @@ impl WallPrompts {
         if let Some(via) = through {
             params.insert("through".to_owned(), Json::from(via.to_vec()));
         }
-        if params.contains_key("height") {
+        if params.get("height").is_some_and(|h| !h.is_null()) {
             // A typed height leaves the top unconnected.
             params.insert("top_level".to_owned(), Json::Null);
         }
@@ -1282,6 +1492,18 @@ pub fn register(registry: &mut Registry) -> Result<()> {
         MOVE_END_LABEL.message_id,
         MOVE_END_DESCRIPTION.message_id,
         move_end,
+    ))?;
+    const SET_LENGTH_LABEL: Msg = Msg {
+        message_id: "ab-cmd-wall-set-length-label",
+    };
+    const SET_LENGTH_DESCRIPTION: Msg = Msg {
+        message_id: "ab-cmd-wall-set-length-description",
+    };
+    registry.register(CommandSpec::new(
+        WALL_SET_LENGTH,
+        SET_LENGTH_LABEL.message_id,
+        SET_LENGTH_DESCRIPTION.message_id,
+        set_wall_length,
     ))?;
     const JOIN_STYLE_LABEL: Msg = Msg {
         message_id: "ab-cmd-wall-join-style-label",

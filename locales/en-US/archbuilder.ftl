@@ -141,7 +141,9 @@ ab-tool-floor = Floor
 ab-tool-floor-hint = Create a floor by picking walls or sketching its boundary on the selected storey
 ab-kind-floor = Floor
 ab-prop-top-offset = Level offset
-ab-prop-wall-bulge = Bulge (arc)
+ab-prop-wall-arc-radius = Radius
+ab-prop-wall-arc-angle = Arc angle
+ab-prop-wall-arc-length = Arc length
 ab-prop-wall-lean-exterior = Exterior face lean
 ab-prop-wall-lean-interior = Interior face lean
 ab-prop-wall-profile = Profile (points / openings)
@@ -222,7 +224,16 @@ ab-room-tags-hidden = { $count } room tags not shown — zoom in
 
 ab-dim-edit-prompt = Set dimension
 ab-dim-edit-label = Length
-ab-dim-edit-invalid = That is not a length. Type a number, with a unit if you like.
+ab-dim-edit-angle-label = Angle
+ab-dim-edit-clear-label = Clear distance
+ab-dim-edit-center-label = Distance from center
+ab-dim-edit-radius-label = Radius
+ab-dim-edit-arc-label = Arc length
+ab-dim-edit-negative = The value must not be negative.
+ab-dim-edit-opens = { $count ->
+    [one] 1 corner opens
+   *[other] { $count } corners open
+}
 ab-menu-enter = Enter
 ab-menu-cancel = Cancel
 ab-menu-undo-point = Undo last point
@@ -264,6 +275,18 @@ ab-snap-crossing = Crossing
 ab-snap-face = On face
 ab-snap-line = On line
 ab-snap-on = On { $name }
+ab-gesture-chip = { $follows ->
+    [one] 1 follows
+   *[other] { $follows } follow
+} · { $opens ->
+    [one] 1 opens
+   *[other] { $opens } open
+} · Space: { $action }
+ab-gesture-take-corner = take the corner along
+ab-gesture-leave-corner = leave the corner
+ab-gesture-leave-neighbors = leave the neighbors
+ab-gesture-take-neighbors = take the neighbors
+ab-gesture-arc = radius { $radius }, angle { $angle }, length { $length }
 ab-snap-meets = Meets { $name }
 ab-grab-face = Face
 ab-grab-line = Center line
@@ -514,6 +537,29 @@ ab-notice-walls-detached = { $count ->
    *[other] { $count } walls were attached to what was deleted and keep their own top again. Undo brings the attachments back.
 }
 ab-slope-rise-run = Rise : run
+ab-prompt-body-first = Pick the first body: a wall, column, beam, floor or roof
+ab-prompt-body-second = Pick the body that goes with "{ $name }"
+ab-prompt-body-target = Pick the body to cut
+ab-prompt-body-cutter = Pick the body that cuts "{ $name }"
+ab-prompt-corner-pick = Corner: click where the walls meet
+ab-prompt-corner-step-joined = Corner { $index } of { $count }: joined as without a choice. Next, previous, or apply
+ab-prompt-corner-step-miter = Corner { $index } of { $count }: mitered. Next, previous, or apply
+ab-prompt-corner-step-butt = Corner { $index } of { $count }: "{ $wall }" stops at the other wall. Next, previous, or apply
+ab-prompt-corner-step-square = Corner { $index } of { $count }: "{ $wall }" stops, cut square. Next, previous, or apply
+ab-prompt-corner-step-without = Corner { $index } of { $count }: joined without "{ $wall }". Next, previous, or apply
+ab-prompt-corner-step-apart = Corner { $index } of { $count }: not joined. Next, previous, or apply
+ab-option-corner-next = Next
+ab-option-corner-previous = Previous
+ab-option-corner-apply = Apply
+ab-prompt-face-pick = Paint face: click a side of a wall
+ab-prompt-face-height = Height of the band above the base (Enter takes the whole side)
+ab-prompt-face-material = Material of the region
+ab-notice-body-nothing-there = No wall, column, beam, floor or roof there.
+ab-notice-corner-nothing-there = No two wall ends meet there. Click where the walls meet.
+ab-notice-corner-keys = Type next (N) for the next arrangement, previous (P) for the one before, or apply (A).
+ab-notice-face-nothing-there = No wall there. Click a side of a wall.
+ab-notice-face-height = That is not a height. Type a length above zero, or press Enter for the whole side.
+ab-notice-face-material = Type the name of the material.
 ab-prompt-attach-walls = Attach top: select the walls, then press Enter
 ab-prompt-attach-target = Attach top of the selected walls ({ $count }): click the roof or floor, or press Enter for the one above each wall
 ab-notice-attach-nothing-there = No roof or floor there. Click a roof's outline or lines, or a floor.
@@ -670,6 +716,9 @@ ab-tab-view = View
 ab-tab-manage = Manage
 ab-tab-exchange = Exchange
 ab-tab-selection = Selection
+ab-tab-walls = Walls
+ab-tab-openings = Doors and windows
+ab-tab-floors = Floors, ceilings and shafts
 ab-group-build = Build
 ab-group-floors-roofs = Floors and roofs
 ab-group-openings = Openings
@@ -692,6 +741,12 @@ ab-tool-flip-hand = Flip hand
 ab-tool-flip-facing = Flip facing
 ab-tool-attach-top = Attach top
 ab-tool-detach-top = Detach top
+ab-tool-delete-hint = Delete the selected elements (Del)
+ab-tool-edit-boundary-hint = Redraw the outline of the selected element (EB)
+ab-tool-flip-hand-hint = Move the hinge of the selected door or window to the other side
+ab-tool-flip-facing-hint = Turn the selected door or window to open to the other side of the wall
+ab-tool-attach-top-hint = Attach the top of the selected walls to a floor or roof
+ab-tool-detach-top-hint = Detach the top of the selected walls
 ab-tool-shortcuts-export = Export keys
 ab-tool-shortcuts-import = Import keys
 ab-tool-import-ifc = Import IFC
@@ -772,8 +827,6 @@ ab-source-grid = Grid
 ab-source-reference-plane = Reference plane
 ab-tool-curtain-wall = Curtain wall
 ab-tool-curtain-wall-hint = Draw curtain walls: a grid of glazed panels and mullions on the selected storey, with the first curtain wall type
-ab-tool-wall-arc = Curved wall
-ab-tool-wall-arc-hint = Draw walls as arcs: the start point, the end point and a point on the arc
 ab-prop-curtain-panels = Panels (count / area)
 ab-prop-curtain-mullions = Mullions (count / length)
 ab-tool-floor-slope = Floor slope
@@ -1042,6 +1095,7 @@ ab-schedule-col-length = Length
 ab-schedule-col-thickness = Thickness
 ab-schedule-col-side-area = Side area
 ab-schedule-col-volume = Volume
+ab-schedule-col-shared = Shared with unjoined bodies
 ab-schedule-col-gross-volume = Gross volume
 ab-schedule-col-number = Number
 ab-schedule-col-name = Name
@@ -1855,3 +1909,66 @@ ab-tool-color-rooms-hint = Colour the rooms by name, then department, then off
 ab-prompt-annotation-angle-first = Angle: click the first wall.
 ab-prompt-annotation-angle-second = Angle: click the second wall.
 ab-prompt-annotation-arc-wall = Click a curved wall.
+ab-notice-moved = Moved { $name } by { $distance }
+ab-notice-end-moved = Moved the end of { $name }
+ab-notice-elements = { $count ->
+    [one] 1 element
+   *[other] { $count } elements
+}
+ab-notice-follow = { $count ->
+    [one] 1 wall follows
+   *[other] { $count } walls follow
+}
+ab-notice-undone = Undone: { $what }
+ab-notice-redone = Redone: { $what }
+ab-offer-join = Join
+ab-offer-leave = Leave
+ab-edit-too-far = The value is too large: the element would leave the range of the model.
+ab-drag-gone = The drag ended: what it held is no longer there.
+ab-corner-open = Walls { $distance } apart · Join
+ab-wall-shape-line = Line
+ab-wall-shape-rectangle = Rectangle
+ab-wall-shape-polygon = Polygon
+ab-wall-shape-circle = Circle
+ab-wall-shape-arc = Arc shapes
+ab-wall-shape-pick = Pick
+ab-wall-shape-line-now = Chained lines
+ab-wall-shape-single-now = Single lines
+ab-wall-shape-run-now = Path
+ab-wall-shape-rectangle-now = Rectangle
+ab-wall-shape-polygon-now = Polygon
+ab-wall-shape-polygon-outside-now = Outer polygon
+ab-wall-shape-circle-now = Circle
+ab-wall-shape-arc-center-now = Center arc
+ab-wall-shape-arc-ends-now = Arc by ends
+ab-wall-shape-arc-tangent-now = Tangent arc
+ab-wall-shape-fillet-now = Rounded corner
+ab-wall-shape-pick-line-now = Along a line
+ab-wall-shape-pick-face-now = Against a face
+ab-wall-value-prompt = Size of the shape
+ab-wall-value-width = Width
+ab-wall-value-depth = Depth
+ab-wall-value-radius = Radius
+ab-wall-value-angle = Angle
+ab-wall-value-length = Arc length
+ab-tip-outline-line = Straight lines from point to point.
+ab-tip-outline-rectangle = A rectangle from two opposite corners.
+ab-tip-outline-polygon = A regular polygon from its center and a corner, with the number of sides you give.
+ab-tip-outline-circle = A circle from its center and a point on it.
+ab-tip-wall-shape-line = Walls along lines. Click again for single lines, then for a path.
+ab-tip-wall-shape-rectangle = Four walls from two opposite corners.
+ab-tip-wall-shape-polygon = A regular polygon by a corner. Click again for one by the middle of a side.
+ab-tip-wall-shape-circle = A round wall from its center and a point on it.
+ab-tip-wall-shape-arc = Curved walls by center. Click again for arcs by their ends, for tangent arcs, then for a rounded corner.
+ab-tip-wall-shape-pick = Walls along a line of the drawing. Click again to stand them against a face.
+ab-tip-wall-thickness = The thickness of the next walls.
+ab-tip-wall-height = The height of the next walls, with the top unconnected.
+ab-tip-wall-location = Which line of the wall the points are on.
+ab-tip-wall-top = The level the top of the walls follows; each click takes the next one.
+ab-tip-wall-join = Whether walls join at their corners.
+ab-tip-wall-offset = How far the walls stand outside the drawn shape.
+ab-tip-wall-radius = The radius that rounds the corners.
+ab-tip-wall-sides = The number of sides of the polygon.
+ab-tip-wall-flip = Puts the exterior face on the other side.
+ab-tip-wall-done = Draws the path as it is.
+ab-tip-wall-close = Draws the last wall back to the start.

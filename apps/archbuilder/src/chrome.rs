@@ -20,7 +20,7 @@ use arc_ui::Intent;
 use archbuilder_commands::coordinates::{COORDINATES_QUERY, COORDINATES_RECENTER, COORDINATES_SET};
 use archbuilder_commands::datum::{GRID_CREATE, REFERENCE_PLANE_CREATE, WORK_PLANE_SET};
 use archbuilder_commands::edit;
-use archbuilder_commands::floor::FLOOR_CREATE;
+use archbuilder_commands::floor::{FLOOR_CREATE, FLOOR_EDIT_BOUNDARY};
 use archbuilder_commands::insert::{
     DOOR_PLACE, INSERT_FLIP_FACING, INSERT_FLIP_HAND, WINDOW_PLACE,
 };
@@ -96,16 +96,30 @@ const MAX_TABS: usize = 256;
     clippy::type_complexity,
     reason = "the shape is described above and used once"
 )]
-static SEEN: Mutex<BTreeMap<TabId, (usize, bool, Option<String>)>> = Mutex::new(BTreeMap::new());
+static SEEN: Mutex<BTreeMap<TabId, (usize, Option<Picked>, Option<String>)>> =
+    Mutex::new(BTreeMap::new());
+
+/// What the elements of a selection are, for the tab offered and the commands in the strip.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Picked {
+    /// Walls only.
+    Walls,
+    /// Doors and windows only.
+    Openings,
+    /// Floors, ceilings, shafts and vertical openings only.
+    Floors,
+    /// Other elements, or more than one of the kinds above.
+    Other,
+}
 
 /// Records what `tab` has selected, whether an element is in it, and which storey the tab works
 /// on, for the contextual tab and the status text.
-pub fn publish(tab: TabId, selected: usize, element: bool, storey: Option<String>) {
+pub fn publish(tab: TabId, selected: usize, picked: Option<Picked>, storey: Option<String>) {
     let mut seen = SEEN.lock().unwrap_or_else(PoisonError::into_inner);
     if seen.len() >= MAX_TABS && !seen.contains_key(&tab) {
         seen.clear();
     }
-    seen.insert(tab, (selected, element, storey));
+    seen.insert(tab, (selected, picked, storey));
 }
 
 /// The number of objects `tab` has selected.
@@ -121,10 +135,148 @@ pub fn selected(tab: TabId) -> usize {
 /// only a storey, a view or another record of the project's structure.
 #[must_use]
 pub fn element_selected(tab: TabId) -> bool {
+    picked(tab).is_some()
+}
+
+/// What `tab` has selected, when an element is in it.
+#[must_use]
+pub fn picked(tab: TabId) -> Option<Picked> {
     SEEN.lock()
         .unwrap_or_else(PoisonError::into_inner)
         .get(&tab)
-        .is_some_and(|(_, element, _)| *element)
+        .and_then(|(_, picked, _)| *picked)
+}
+
+/// The commands of a selection that the options strip offers, taken from the buttons of its tab:
+/// each as the line a click submits, its label and its tooltip.
+pub(crate) fn quick_commands(picked: Picked) -> Vec<(String, String, Option<String>)> {
+    // Move to Delete keep their places whatever is selected.
+    const QUICK: [&str; 11] = [
+        MODIFY_MOVE,
+        MODIFY_COPY,
+        MODIFY_ROTATE,
+        MODIFY_MIRROR,
+        OBJECT_DELETE,
+        WALL_ATTACH_TOP,
+        WALL_DETACH_TOP,
+        edit::WALL_SPLIT,
+        INSERT_FLIP_HAND,
+        INSERT_FLIP_FACING,
+        FLOOR_EDIT_BOUNDARY,
+    ];
+    let tabs = selection_tabs(selection_tab());
+    let Some(tab) = tabs.into_iter().find(|(of, _)| *of == picked) else {
+        return Vec::new();
+    };
+    let items: Vec<ToolItem> = tab.1.groups.into_iter().flat_map(|g| g.items).collect();
+    QUICK
+        .into_iter()
+        // Among mixed elements a command of one kind would refuse the others.
+        .filter(|line| {
+            picked != Picked::Other
+                || [
+                    MODIFY_MOVE,
+                    MODIFY_COPY,
+                    MODIFY_ROTATE,
+                    MODIFY_MIRROR,
+                    OBJECT_DELETE,
+                ]
+                .contains(line)
+        })
+        .filter_map(|wanted| {
+            items.iter().find_map(|item| match item {
+                ToolItem::IconButton {
+                    label, hint, line, ..
+                } if line == wanted => Some((line.clone(), label.clone(), hint.clone())),
+                _ => None,
+            })
+        })
+        .collect()
+}
+
+/// The contextual tabs, one for each kind of selection: the commands of `all` that work on it.
+fn selection_tabs(all: CommandTab) -> [(Picked, CommandTab); 4] {
+    let tab = |picked: Picked, label: Message, without: &[&str]| {
+        let groups = all
+            .groups
+            .iter()
+            .filter_map(|g| {
+                let items: Vec<ToolItem> = g
+                    .items
+                    .iter()
+                    .filter(|item| match item {
+                        ToolItem::IconButton { line, .. } => !without.contains(&line.as_str()),
+                        _ => true,
+                    })
+                    .cloned()
+                    .collect();
+                (!items.is_empty()).then(|| CommandGroup {
+                    label: g.label.clone(),
+                    items,
+                })
+            })
+            .collect();
+        (
+            picked,
+            CommandTab {
+                label: label.message_id.to_owned(),
+                groups,
+                context: Some(ContextProbe(Arc::new(move |_, tab| {
+                    self::picked(tab) == Some(picked)
+                }))),
+            },
+        )
+    };
+    let walls = tab(
+        Picked::Walls,
+        Message {
+            message_id: "ab-tab-walls",
+        },
+        &[
+            "editfamily",
+            INSERT_FLIP_HAND,
+            INSERT_FLIP_FACING,
+            FLOOR_EDIT_BOUNDARY,
+        ],
+    );
+    let openings = tab(
+        Picked::Openings,
+        Message {
+            message_id: "ab-tab-openings",
+        },
+        &[
+            edit::WALL_SPLIT,
+            edit::WALL_MERGE,
+            edit::MODIFY_TRIM,
+            edit::MODIFY_TRIM_TO,
+            WALL_ATTACH_TOP,
+            WALL_DETACH_TOP,
+            FLOOR_EDIT_BOUNDARY,
+        ],
+    );
+    let floors = tab(
+        Picked::Floors,
+        Message {
+            message_id: "ab-tab-floors",
+        },
+        &[
+            "editfamily",
+            edit::WALL_SPLIT,
+            edit::WALL_MERGE,
+            INSERT_FLIP_HAND,
+            INSERT_FLIP_FACING,
+            WALL_ATTACH_TOP,
+            WALL_DETACH_TOP,
+        ],
+    );
+    let other = tab(
+        Picked::Other,
+        Message {
+            message_id: "ab-tab-selection",
+        },
+        &[FLOOR_EDIT_BOUNDARY],
+    );
+    [walls, openings, floors, other]
 }
 
 /// An icon button with a label, an optional tooltip and the line it submits.
@@ -327,7 +479,7 @@ fn services_tab() -> CommandTab {
 #[must_use]
 #[allow(clippy::too_many_lines, reason = "one entry per button")]
 pub fn command_tabs() -> Vec<CommandTab> {
-    vec![
+    let mut tabs = vec![
         CommandTab {
             label: Message {
                 message_id: "ab-tab-architecture",
@@ -376,17 +528,6 @@ pub fn command_tabs() -> Vec<CommandTab> {
                             }),
                             archbuilder_commands::curtain::CURTAIN_WALL,
                             "curtain-wall",
-                            ButtonSize::Small,
-                        ),
-                        icon_button(
-                            Message {
-                                message_id: "ab-tool-wall-arc",
-                            },
-                            Some(Message {
-                                message_id: "ab-tool-wall-arc-hint",
-                            }),
-                            archbuilder_commands::wall::WALL_CREATE_ARC,
-                            "wall-arc",
                             ButtonSize::Small,
                         ),
                         icon_button(
@@ -2433,273 +2574,301 @@ pub fn command_tabs() -> Vec<CommandTab> {
             ],
             context: None,
         },
-        CommandTab {
-            label: Message {
-                message_id: "ab-tab-selection",
-            }
-            .message_id
-            .to_owned(),
-            groups: vec![
-                group(
+    ];
+    tabs.extend(selection_tabs(selection_tab()).map(|(_, tab)| tab));
+    tabs
+}
+
+/// Every command of a selection, whatever it holds.
+#[allow(clippy::too_many_lines, reason = "one entry per button")]
+fn selection_tab() -> CommandTab {
+    CommandTab {
+        label: Message {
+            message_id: "ab-tab-selection",
+        }
+        .message_id
+        .to_owned(),
+        groups: vec![
+            group(
+                Message {
+                    message_id: "ab-group-family",
+                },
+                vec![icon_button(
                     Message {
-                        message_id: "ab-group-family",
+                        message_id: "ab-tool-edit-family",
                     },
-                    vec![icon_button(
+                    Some(Message {
+                        message_id: "ab-tool-edit-family-hint",
+                    }),
+                    "editfamily",
+                    "edit-family",
+                    ButtonSize::Large,
+                )],
+            ),
+            group(
+                Message {
+                    message_id: "ab-group-transform",
+                },
+                vec![
+                    icon_button(
                         Message {
-                            message_id: "ab-tool-edit-family",
+                            message_id: "ab-tool-move",
                         },
                         Some(Message {
-                            message_id: "ab-tool-edit-family-hint",
+                            message_id: "ab-tool-move-hint",
                         }),
-                        "editfamily",
-                        "edit-family",
+                        MODIFY_MOVE,
+                        "move",
                         ButtonSize::Large,
-                    )],
-                ),
-                group(
-                    Message {
-                        message_id: "ab-group-transform",
-                    },
-                    vec![
-                        icon_button(
-                            Message {
-                                message_id: "ab-tool-move",
-                            },
-                            Some(Message {
-                                message_id: "ab-tool-move-hint",
-                            }),
-                            MODIFY_MOVE,
-                            "move",
-                            ButtonSize::Large,
-                        ),
-                        icon_button(
-                            Message {
-                                message_id: "ab-tool-copy",
-                            },
-                            Some(Message {
-                                message_id: "ab-tool-copy-hint",
-                            }),
-                            MODIFY_COPY,
-                            "copy",
-                            ButtonSize::Large,
-                        ),
-                        icon_button(
-                            Message {
-                                message_id: "ab-tool-rotate",
-                            },
-                            Some(Message {
-                                message_id: "ab-tool-rotate-hint",
-                            }),
-                            MODIFY_ROTATE,
-                            "rotate",
-                            ButtonSize::Large,
-                        ),
-                        icon_button(
-                            Message {
-                                message_id: "ab-tool-mirror",
-                            },
-                            Some(Message {
-                                message_id: "ab-tool-mirror-hint",
-                            }),
-                            MODIFY_MIRROR,
-                            "mirror",
-                            ButtonSize::Large,
-                        ),
-                    ],
-                ),
-                group(
-                    Message {
-                        message_id: "ab-group-edit",
-                    },
-                    vec![
-                        icon_button(
-                            Message {
-                                message_id: "ab-tool-align",
-                            },
-                            Some(Message {
-                                message_id: "ab-tool-align-hint",
-                            }),
-                            edit::MODIFY_ALIGN,
-                            "align",
-                            ButtonSize::Small,
-                        ),
-                        icon_button(
-                            Message {
-                                message_id: "ab-tool-offset",
-                            },
-                            Some(Message {
-                                message_id: "ab-tool-offset-hint",
-                            }),
-                            edit::MODIFY_OFFSET,
-                            "offset",
-                            ButtonSize::Small,
-                        ),
-                        icon_button(
-                            Message {
-                                message_id: "ab-tool-trim",
-                            },
-                            Some(Message {
-                                message_id: "ab-tool-trim-hint",
-                            }),
-                            edit::MODIFY_TRIM,
-                            "trim",
-                            ButtonSize::Small,
-                        ),
-                        icon_button(
-                            Message {
-                                message_id: "ab-tool-trim-to",
-                            },
-                            Some(Message {
-                                message_id: "ab-tool-trim-to-hint",
-                            }),
-                            edit::MODIFY_TRIM_TO,
-                            "trim-boundary",
-                            ButtonSize::Small,
-                        ),
-                        icon_button(
-                            Message {
-                                message_id: "ab-tool-split",
-                            },
-                            Some(Message {
-                                message_id: "ab-tool-split-hint",
-                            }),
-                            edit::WALL_SPLIT,
-                            "split",
-                            ButtonSize::Small,
-                        ),
-                        icon_button(
-                            Message {
-                                message_id: "ab-tool-merge",
-                            },
-                            Some(Message {
-                                message_id: "ab-tool-merge-hint",
-                            }),
-                            edit::WALL_MERGE,
-                            "merge",
-                            ButtonSize::Small,
-                        ),
-                    ],
-                ),
-                group(
-                    Message {
-                        message_id: "ab-group-arrays",
-                    },
-                    vec![
-                        icon_button(
-                            Message {
-                                message_id: "ab-tool-array",
-                            },
-                            Some(Message {
-                                message_id: "ab-tool-array-hint",
-                            }),
-                            edit::MODIFY_ARRAY,
-                            "array",
-                            ButtonSize::Small,
-                        ),
-                        icon_button(
-                            Message {
-                                message_id: "ab-tool-array-radial",
-                            },
-                            Some(Message {
-                                message_id: "ab-tool-array-radial-hint",
-                            }),
-                            edit::MODIFY_ARRAY_RADIAL,
-                            "array-radial",
-                            ButtonSize::Small,
-                        ),
-                    ],
-                ),
-                group(
-                    Message {
-                        message_id: "ab-group-element",
-                    },
-                    vec![
-                        icon_button(
-                            Message {
-                                message_id: "ab-tool-pin",
-                            },
-                            Some(Message {
-                                message_id: "ab-tool-pin-hint",
-                            }),
-                            edit::ELEMENT_PIN,
-                            "pin",
-                            ButtonSize::Small,
-                        ),
-                        icon_button(
-                            Message {
-                                message_id: "ab-tool-unpin",
-                            },
-                            Some(Message {
-                                message_id: "ab-tool-unpin-hint",
-                            }),
-                            edit::ELEMENT_UNPIN,
-                            "unpin",
-                            ButtonSize::Small,
-                        ),
-                        icon_button(
-                            Message {
-                                message_id: "ab-menu-delete",
-                            },
-                            None,
-                            OBJECT_DELETE,
-                            "delete",
-                            ButtonSize::Small,
-                        ),
-                    ],
-                ),
-                group(
-                    Message {
-                        message_id: "ab-group-hosted",
-                    },
-                    vec![
-                        icon_button(
-                            Message {
-                                message_id: "ab-tool-flip-hand",
-                            },
-                            None,
-                            INSERT_FLIP_HAND,
-                            "move",
-                            ButtonSize::Small,
-                        ),
-                        icon_button(
-                            Message {
-                                message_id: "ab-tool-flip-facing",
-                            },
-                            None,
-                            INSERT_FLIP_FACING,
-                            "mirror",
-                            ButtonSize::Small,
-                        ),
-                        icon_button(
-                            Message {
-                                message_id: "ab-tool-attach-top",
-                            },
-                            None,
-                            WALL_ATTACH_TOP,
-                            "wall-attach",
-                            ButtonSize::Small,
-                        ),
-                        icon_button(
-                            Message {
-                                message_id: "ab-tool-detach-top",
-                            },
-                            None,
-                            WALL_DETACH_TOP,
-                            "wall-detach",
-                            ButtonSize::Small,
-                        ),
-                    ],
-                ),
-                group(
-                    Message {
-                        message_id: "ab-group-type",
-                    },
-                    vec![crate::tool_type::toolbar_item()],
-                ),
-            ],
-            context: Some(ContextProbe(Arc::new(|_, tab| element_selected(tab)))),
-        },
-    ]
+                    ),
+                    icon_button(
+                        Message {
+                            message_id: "ab-tool-copy",
+                        },
+                        Some(Message {
+                            message_id: "ab-tool-copy-hint",
+                        }),
+                        MODIFY_COPY,
+                        "copy",
+                        ButtonSize::Large,
+                    ),
+                    icon_button(
+                        Message {
+                            message_id: "ab-tool-rotate",
+                        },
+                        Some(Message {
+                            message_id: "ab-tool-rotate-hint",
+                        }),
+                        MODIFY_ROTATE,
+                        "rotate",
+                        ButtonSize::Large,
+                    ),
+                    icon_button(
+                        Message {
+                            message_id: "ab-tool-mirror",
+                        },
+                        Some(Message {
+                            message_id: "ab-tool-mirror-hint",
+                        }),
+                        MODIFY_MIRROR,
+                        "mirror",
+                        ButtonSize::Large,
+                    ),
+                ],
+            ),
+            group(
+                Message {
+                    message_id: "ab-group-edit",
+                },
+                vec![
+                    icon_button(
+                        Message {
+                            message_id: "ab-tool-align",
+                        },
+                        Some(Message {
+                            message_id: "ab-tool-align-hint",
+                        }),
+                        edit::MODIFY_ALIGN,
+                        "align",
+                        ButtonSize::Small,
+                    ),
+                    icon_button(
+                        Message {
+                            message_id: "ab-tool-offset",
+                        },
+                        Some(Message {
+                            message_id: "ab-tool-offset-hint",
+                        }),
+                        edit::MODIFY_OFFSET,
+                        "offset",
+                        ButtonSize::Small,
+                    ),
+                    icon_button(
+                        Message {
+                            message_id: "ab-tool-trim",
+                        },
+                        Some(Message {
+                            message_id: "ab-tool-trim-hint",
+                        }),
+                        edit::MODIFY_TRIM,
+                        "trim",
+                        ButtonSize::Small,
+                    ),
+                    icon_button(
+                        Message {
+                            message_id: "ab-tool-trim-to",
+                        },
+                        Some(Message {
+                            message_id: "ab-tool-trim-to-hint",
+                        }),
+                        edit::MODIFY_TRIM_TO,
+                        "trim-boundary",
+                        ButtonSize::Small,
+                    ),
+                    icon_button(
+                        Message {
+                            message_id: "ab-tool-split",
+                        },
+                        Some(Message {
+                            message_id: "ab-tool-split-hint",
+                        }),
+                        edit::WALL_SPLIT,
+                        "split",
+                        ButtonSize::Small,
+                    ),
+                    icon_button(
+                        Message {
+                            message_id: "ab-tool-merge",
+                        },
+                        Some(Message {
+                            message_id: "ab-tool-merge-hint",
+                        }),
+                        edit::WALL_MERGE,
+                        "merge",
+                        ButtonSize::Small,
+                    ),
+                ],
+            ),
+            group(
+                Message {
+                    message_id: "ab-group-arrays",
+                },
+                vec![
+                    icon_button(
+                        Message {
+                            message_id: "ab-tool-array",
+                        },
+                        Some(Message {
+                            message_id: "ab-tool-array-hint",
+                        }),
+                        edit::MODIFY_ARRAY,
+                        "array",
+                        ButtonSize::Small,
+                    ),
+                    icon_button(
+                        Message {
+                            message_id: "ab-tool-array-radial",
+                        },
+                        Some(Message {
+                            message_id: "ab-tool-array-radial-hint",
+                        }),
+                        edit::MODIFY_ARRAY_RADIAL,
+                        "array-radial",
+                        ButtonSize::Small,
+                    ),
+                ],
+            ),
+            group(
+                Message {
+                    message_id: "ab-group-element",
+                },
+                vec![
+                    icon_button(
+                        Message {
+                            message_id: "ab-tool-pin",
+                        },
+                        Some(Message {
+                            message_id: "ab-tool-pin-hint",
+                        }),
+                        edit::ELEMENT_PIN,
+                        "pin",
+                        ButtonSize::Small,
+                    ),
+                    icon_button(
+                        Message {
+                            message_id: "ab-tool-unpin",
+                        },
+                        Some(Message {
+                            message_id: "ab-tool-unpin-hint",
+                        }),
+                        edit::ELEMENT_UNPIN,
+                        "unpin",
+                        ButtonSize::Small,
+                    ),
+                    icon_button(
+                        Message {
+                            message_id: "ab-menu-delete",
+                        },
+                        Some(Message {
+                            message_id: "ab-tool-delete-hint",
+                        }),
+                        OBJECT_DELETE,
+                        "delete",
+                        ButtonSize::Small,
+                    ),
+                    icon_button(
+                        Message {
+                            message_id: "ab-menu-edit-boundary",
+                        },
+                        Some(Message {
+                            message_id: "ab-tool-edit-boundary-hint",
+                        }),
+                        FLOOR_EDIT_BOUNDARY,
+                        "edit-family",
+                        ButtonSize::Small,
+                    ),
+                ],
+            ),
+            group(
+                Message {
+                    message_id: "ab-group-hosted",
+                },
+                vec![
+                    icon_button(
+                        Message {
+                            message_id: "ab-tool-flip-hand",
+                        },
+                        Some(Message {
+                            message_id: "ab-tool-flip-hand-hint",
+                        }),
+                        INSERT_FLIP_HAND,
+                        "move",
+                        ButtonSize::Small,
+                    ),
+                    icon_button(
+                        Message {
+                            message_id: "ab-tool-flip-facing",
+                        },
+                        Some(Message {
+                            message_id: "ab-tool-flip-facing-hint",
+                        }),
+                        INSERT_FLIP_FACING,
+                        "mirror",
+                        ButtonSize::Small,
+                    ),
+                    icon_button(
+                        Message {
+                            message_id: "ab-tool-attach-top",
+                        },
+                        Some(Message {
+                            message_id: "ab-tool-attach-top-hint",
+                        }),
+                        WALL_ATTACH_TOP,
+                        "wall-attach",
+                        ButtonSize::Small,
+                    ),
+                    icon_button(
+                        Message {
+                            message_id: "ab-tool-detach-top",
+                        },
+                        Some(Message {
+                            message_id: "ab-tool-detach-top-hint",
+                        }),
+                        WALL_DETACH_TOP,
+                        "wall-detach",
+                        ButtonSize::Small,
+                    ),
+                ],
+            ),
+            group(
+                Message {
+                    message_id: "ab-group-type",
+                },
+                vec![crate::tool_type::toolbar_item()],
+            ),
+        ],
+        context: None,
+    }
 }
 
 /// The buttons of the quick access row: file commands, undo and redo.
@@ -2821,7 +2990,6 @@ pub fn icons() -> Vec<(String, String)> {
         "redo",
         "wall",
         "curtain-wall",
-        "wall-arc",
         "door",
         "window",
         "floor",

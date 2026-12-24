@@ -84,6 +84,9 @@ pub struct Quantities {
     pub net_volume: Option<f64>,
     /// The volume before the voids: a wall's layers with the openings in.
     pub gross_volume: Option<f64>,
+    /// The volume the element shares with bodies it is not joined to: it is counted in the
+    /// volumes above and in those of the other body too. `None` for an element that shares none.
+    pub shared_volume: Option<f64>,
 }
 
 /// The base quantities of the wall `object`: its constrained measures and the volumes of its
@@ -107,9 +110,11 @@ pub fn wall(snapshot: &Snapshot, object: &Object) -> Option<Quantities> {
     let height = clipped.as_ref().map_or(wall.height, |solid| {
         solid.bounding_box().max().z - (level + wall.base_offset)
     });
+    // A wall that joins and cuts leave nothing of has no pieces and counts nothing.
+    let consumed = || !crate::bodies::takers(snapshot, object.id).is_empty();
     let whole = cleanup::wall_pieces_whole(snapshot, object)
         .and_then(Result::ok)
-        .filter(|pieces| !pieces.is_empty());
+        .filter(|pieces| !pieces.is_empty() || consumed());
     let (gross_volume, net_volume) = if let Some(pieces) = &whole {
         let sum = |p: &[cleanup::Piece]| p.iter().map(|x| x.solid.volume()).sum::<f64>();
         (
@@ -331,6 +336,21 @@ pub fn opening(item: &Insert) -> Quantities {
 /// with the plan measures absent.
 #[must_use]
 pub fn of(snapshot: &Snapshot, object: &Object) -> Option<Quantities> {
+    let mut found = measured(snapshot, object)?;
+    // Quantities are not reduced by an overlap: the element says how much it shares instead.
+    let key = spatial::type_of(snapshot, object.id)?;
+    if crate::bodies::KINDS.contains(&key.as_str()) {
+        // Where three bodies stand in one place the pairs name the common part more than once:
+        // an element never shares more than it has.
+        let own = found.gross_volume.or(found.net_volume).unwrap_or(f64::MAX);
+        let shared = crate::bodies::shared_volume(snapshot, object.id).min(own);
+        found.shared_volume = (shared > 0.0).then_some(shared);
+    }
+    Some(found)
+}
+
+/// The quantities the element itself has, without what it shares with others.
+fn measured(snapshot: &Snapshot, object: &Object) -> Option<Quantities> {
     match spatial::type_of(snapshot, object.id)?.as_str() {
         WALL => wall(snapshot, object),
         FLOOR => floor(snapshot, object),
@@ -515,6 +535,7 @@ mod tests {
                 upper_level: None,
                 upper_offset: 0.0,
                 base_offset: 0.0,
+                label: None,
             },
             footprint: Footprint {
                 state: State::Enclosed,

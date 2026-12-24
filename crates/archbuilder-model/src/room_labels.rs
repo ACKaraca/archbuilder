@@ -1,10 +1,15 @@
 //! The room labels of a plan drawing: what each room of the view's storey is called on the plan
 //! (name and number on one line, the area in the project's unit or the state on the next), where
-//! the label is centered (the room's point) and how tall its text is. The window and the published
+//! the label is centered (the place it was put, else the room's point) and how tall its text is. The window and the published
 //! sheet both read this, so a plan on screen and on paper agree.
 //!
 //! Heights are the annotation text height on paper times the view's scale, in meters of the view
-//! like [`crate::annotation`] texts. Nothing is stored: labels derive from the rooms.
+//! like [`crate::annotation`] texts. Labels derive from the rooms; the one thing stored is the
+//! place a label was put (`label_x`, `label_y` of the room). A label stands where it was put,
+//! inside its room or outside it: outside, a thin leader runs from the label to the nearest
+//! point of the room (a small room whose text does not fit has its label beside it), and the
+//! same holds when a change of the walls leaves the place outside. A label in another room
+//! names its own room and counts for nothing of the room it stands in.
 
 use std::sync::Mutex;
 
@@ -37,8 +42,15 @@ pub struct RoomLabel {
     pub area: Option<f64>,
     /// What the walls make of the room.
     pub state: State,
-    /// The center of the text, in the view's coordinates in meters: the room's point.
+    /// The center of the text, in the view's coordinates in meters: where it was put, else the
+    /// room's point.
     pub at: [f64; 2],
+    /// Whether the label stands where it was put: it is then not moved to make it fit or to
+    /// clear other things.
+    pub placed: bool,
+    /// The leader of a label that stands outside its room: from the edge of the text to the
+    /// nearest point of the room.
+    pub leader: Option<([f64; 2], [f64; 2])>,
     /// The text height in meters of the view.
     pub height: f64,
     /// Whether the number has a line of its own, because the room is too narrow for both.
@@ -49,15 +61,44 @@ impl RoomLabel {
     /// The label of `entry` with `area` (its net area), for a view of scale denominator `scale`.
     #[must_use]
     pub fn of(entry: &Entry, area: Option<f64>, scale: f64) -> Self {
+        let placed = entry.room.label;
         Self {
             room: entry.id,
             name: entry.room.name.clone(),
             number: entry.room.number.clone(),
             area,
             state: entry.state(),
-            at: entry.room.point,
+            at: placed.unwrap_or(entry.room.point),
+            placed: placed.is_some(),
+            leader: None,
             height: paper::TEXT * scale / 1000.0,
             stacked: false,
+        }
+    }
+
+    /// Gives a label that stands outside its room its leader, once its text has its form.
+    fn lead(&mut self, entry: &Entry) {
+        if !self.placed || inside(entry, self.at) {
+            return;
+        }
+        let Some(to) = nearest(entry, self.at) else {
+            return;
+        };
+        // The leader starts where the way to the room leaves the box of the text.
+        let b = self.bounds(self.at);
+        let (dx, dy) = (to[0] - self.at[0], to[1] - self.at[1]);
+        let reach = |d: f64, half: f64| {
+            if d.abs() < 1e-12 {
+                f64::MAX
+            } else {
+                half / d.abs()
+            }
+        };
+        let t = reach(dx, (b[2] - b[0]) / 2.0).min(reach(dy, (b[3] - b[1]) / 2.0));
+        // A room that reaches into the box of the text needs no line.
+        if t < 1.0 {
+            let from = [self.at[0] + dx * t, self.at[1] + dy * t];
+            self.leader = Some((from, to));
         }
     }
 
@@ -94,6 +135,12 @@ impl RoomLabel {
             })
         };
         if self.number.is_none() {
+            return;
+        }
+        // A label put by hand stays where it was put: only the number goes below the name
+        // where both do not fit.
+        if self.placed {
+            self.stacked = inside(entry, self.at) && !fits(self);
             return;
         }
         // Square meters of the view to square millimeters of paper.
@@ -169,6 +216,27 @@ impl RoomLabel {
     }
 }
 
+/// The leader of `label` as a thin line of the drawing, in the weight of the annotations: what
+/// a published sheet prints of it. `None` for a label without a leader.
+#[must_use]
+pub fn leader_primitive(label: &RoomLabel) -> Option<arc_draft::display::Primitive> {
+    use arc_base::math::Point2;
+    let (from, to) = label.leader?;
+    // No line for a leader without a length.
+    let segment =
+        arc_geom::Segment2::new(Point2::new(from[0], from[1]), Point2::new(to[0], to[1])).ok()?;
+    Some(annotation::primitive(
+        label.room,
+        arc_draft::display::Shape::Stroke {
+            curve: Curve2::Segment(segment),
+            drawn: None,
+        },
+        0,
+        arc_base::Color::WHITE,
+        annotation::LINEWEIGHT,
+    ))
+}
+
 /// The name on one line, on two as even as its words allow, and with a line for each word.
 fn broken(name: &str) -> Vec<String> {
     let words: Vec<&str> = name.split_whitespace().collect();
@@ -214,15 +282,32 @@ pub fn labels(snapshot: &Snapshot, view: ObjectId) -> Vec<RoomLabel> {
         .iter()
         .map(|e| RoomLabel::of(e, room::net_area(snapshot, e), scale))
         .collect();
+    into_crop(snapshot, view, &entries, &mut labels);
     fit(&entries, &mut labels);
     clear_of_things(snapshot, view, &entries, &mut labels);
     cropped(snapshot, view, labels)
 }
 
-/// Fits each label into its room.
+/// Fits each label into its room, and leads one that stands outside to its room.
 fn fit(entries: &[Entry], labels: &mut [RoomLabel]) {
     for (entry, label) in entries.iter().zip(labels) {
         label.fit(entry);
+        label.lead(entry);
+    }
+}
+
+/// In a cropped view, a label that was put outside the crop while its room's point is inside
+/// stands at the automatic place: the view shows the room, so it names it.
+fn into_crop(snapshot: &Snapshot, view: ObjectId, entries: &[Entry], labels: &mut [RoomLabel]) {
+    let Some(crop) = crate::spatial::get(snapshot, view).and_then(|v| crate::crop::of(&v.values))
+    else {
+        return;
+    };
+    for (entry, label) in entries.iter().zip(labels) {
+        if label.placed && !crop.contains(label.at) && crop.contains(entry.room.point) {
+            label.at = entry.room.point;
+            label.placed = false;
+        }
     }
 }
 
@@ -249,6 +334,7 @@ pub fn labels_ready(snapshot: &Snapshot, view: ObjectId) -> Option<Vec<RoomLabel
         .iter()
         .map(|e| Some(RoomLabel::of(e, room::net_area_ready(snapshot, e)?, scale)))
         .collect::<Option<Vec<_>>>()?;
+    into_crop(snapshot, view, &entries, &mut labels);
     fit(&entries, &mut labels);
     clear_of_things(snapshot, view, &entries, &mut labels);
     Some(cropped(snapshot, view, labels))
@@ -297,6 +383,8 @@ fn area_labels(
             area: e.square_meters(),
             state: e.state,
             at: e.area.point,
+            placed: false,
+            leader: None,
             name: e.area.name,
             number: None,
             height: paper::TEXT * scale / 1000.0,
@@ -342,7 +430,38 @@ fn segment_meets(p: [f64; 2], q: [f64; 2], b: Box2) -> bool {
     t0 <= t1
 }
 
-/// Whether `p` lies inside the region of `entry` (outer loop, holes excluded).
+/// The point of the boundary of `entry` nearest to `p`: where the leader of a label outside
+/// the room ends. `None` for a room without a boundary.
+#[must_use]
+pub fn nearest(entry: &Entry, p: [f64; 2]) -> Option<[f64; 2]> {
+    let on = |a: [f64; 2], b: [f64; 2]| {
+        let (dx, dy) = (b[0] - a[0], b[1] - a[1]);
+        let length = dx * dx + dy * dy;
+        let t = if length < 1e-18 {
+            0.0
+        } else {
+            (((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / length).clamp(0.0, 1.0)
+        };
+        [a[0] + dx * t, a[1] + dy * t]
+    };
+    let far = |q: &[f64; 2]| (q[0] - p[0]).hypot(q[1] - p[1]);
+    entry
+        .footprint
+        .loops()
+        .iter()
+        .flat_map(|l| (0..l.len()).map(move |i| on(l[i], l[(i + 1) % l.len()])))
+        .min_by(|a, b| far(a).total_cmp(&far(b)))
+}
+
+/// How far `p` is from the room `entry`: 0 inside it. `None` for a room without a boundary.
+#[must_use]
+pub fn distance(entry: &Entry, p: [f64; 2]) -> Option<f64> {
+    if inside(entry, p) {
+        return Some(0.0);
+    }
+    nearest(entry, p).map(|q| (q[0] - p[0]).hypot(q[1] - p[1]))
+}
+
 fn inside(entry: &Entry, p: [f64; 2]) -> bool {
     let crossings: usize = entry
         .footprint
@@ -648,7 +767,7 @@ fn clear_of_things(
             })
             .collect()
     });
-    for label in labels {
+    for label in labels.iter_mut().filter(|l| !l.placed) {
         if let Some(&(_, (at, stacked, named))) = places.iter().find(|p| p.0 == label.room) {
             (label.at, label.stacked) = (at, stacked);
             if !named {

@@ -182,3 +182,31 @@ fn an_arc_wall_joins_a_straight_wall_at_its_end_and_the_plan_outline_is_a_ring_s
         assert!((r - 4.85).abs() < 1e-6 || (r - 5.15).abs() < 1e-6);
     }
 }
+
+#[test]
+fn the_grid_rows_of_a_curved_wall_set_its_radius_angle_and_length() {
+    let env = Env::new();
+    let id = arc(&env);
+    let shape = || {
+        let object = spatial::get(&env.snapshot(), id).unwrap();
+        let wall = Wall::from_values(&object.values).unwrap();
+        let arc = wall.arc().unwrap();
+        (arc.radius, arc.sweep.abs())
+    };
+    let set = |field: &str, value: f64| {
+        env.run(
+            "archbuilder.property.set",
+            json!({"objects": [id], "field": field, "value": value}),
+        )
+        .unwrap();
+    };
+    // Both ends stay under a new radius.
+    set("arc_radius", 6.0);
+    assert!((shape().0 - 6.0).abs() < 1.0e-9);
+    // The circle stays under a new angle and a new length.
+    set("arc_angle", 1.0);
+    let (radius, sweep) = shape();
+    assert!((radius - 6.0).abs() < 1.0e-9 && (sweep - 1.0).abs() < 1.0e-9);
+    set("arc_length", 3.0);
+    assert!((shape().1 - 0.5).abs() < 1.0e-9);
+}

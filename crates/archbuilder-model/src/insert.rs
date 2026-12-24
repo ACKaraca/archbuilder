@@ -409,10 +409,13 @@ impl Insert {
     }
 }
 
+/// The types of the records a wall hosts.
+pub(crate) const HOSTED: [&str; 4] = [DOOR, WINDOW, WALL_OPENING, types::FAMILY_INSERT];
+
 /// The inserts hosted by the wall `wall`, with their records, by distance and then identifier.
 #[must_use]
 pub fn hosted(snapshot: &Snapshot, wall: arc_base::ObjectId) -> Vec<(Arc<Object>, Insert)> {
-    let mut found: Vec<(Arc<Object>, Insert)> = [DOOR, WINDOW, WALL_OPENING, types::FAMILY_INSERT]
+    let mut found: Vec<(Arc<Object>, Insert)> = HOSTED
         .into_iter()
         .flat_map(|key| spatial::children(snapshot, key, wall))
         .filter_map(|o| Insert::of(snapshot, &o).map(|i| (o, i)))
@@ -513,13 +516,23 @@ fn meets_wall(
     }
     let axes = Axes::new(wall, 0.0).ok()?;
     let (from, to) = item.extent();
-    for other in spatial::walls(snapshot, storey) {
-        if other.id == wall_object.id {
+    let rect = [
+        [from, axes.low - TOUCH],
+        [to, axes.low - TOUCH],
+        [to, axes.high + TOUCH],
+        [from, axes.high + TOUCH],
+    ];
+    // Only the walls that can reach into the opening are joined.
+    let world = rect.map(|[x, y]| {
+        [
+            axes.origin[0] + x * axes.u[0] + y * axes.n[0],
+            axes.origin[1] + x * axes.u[1] + y * axes.n[1],
+        ]
+    });
+    for (other, feet) in crate::join::footprints_in(snapshot, storey, &world) {
+        if other == wall_object.id {
             continue;
         }
-        let Some(feet) = crate::join::footprint_of(snapshot, &other) else {
-            continue;
-        };
         let quad = feet.map(|p| {
             let (dx, dy) = (p[0] - axes.origin[0], p[1] - axes.origin[1]);
             [
@@ -527,21 +540,15 @@ fn meets_wall(
                 dx * axes.n[0] + dy * axes.n[1],
             ]
         });
-        let rect = [
-            [from, axes.low - TOUCH],
-            [to, axes.low - TOUCH],
-            [to, axes.high + TOUCH],
-            [from, axes.high + TOUCH],
-        ];
         if convex_overlap(&quad, &rect) {
+            let named = spatial::get(snapshot, other)
+                .and_then(|o| types::text(&o.values, 0).map(str::to_owned))
+                .unwrap_or_default();
             return Some(
                 Error::new(codes::INSERT_MEETS_WALL)
                     .with_arg("name", name)
-                    .with_arg(
-                        "other",
-                        types::text(&other.values, 0).unwrap_or_default().to_owned(),
-                    )
-                    .with_detail("other_object", other.id.to_string()),
+                    .with_arg("other", named)
+                    .with_detail("other_object", other.to_string()),
             );
         }
     }
@@ -661,7 +668,7 @@ pub fn problems_of(snapshot: &Snapshot, object: &Object, item: Insert) -> Vec<Er
 const TOUCH: f64 = 0.002;
 
 /// Whether two convex polygons overlap by more than a sliver (separating-axis test).
-fn convex_overlap(a: &[[f64; 2]], b: &[[f64; 2]]) -> bool {
+pub(crate) fn convex_overlap(a: &[[f64; 2]], b: &[[f64; 2]]) -> bool {
     for poly in [a, b] {
         for k in 0..poly.len() {
             let (p, q) = (poly[k], poly[(k + 1) % poly.len()]);

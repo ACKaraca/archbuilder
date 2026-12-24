@@ -113,8 +113,9 @@ folder to test a first start, and delete that folder to start again.
   `windows.toml` remembers it.
 - **Menu.** File (with an Export submenu: Export IFC, Export mesh, Export keys; and an Import
   submenu: Import IFC, Import keys), Structure and Modify.
-- **Command tabs.** Architecture, Modify, View, Manage and Exchange are always there; a contextual
-  Selection tab appears while something is selected. The buttons are listed per feature below. A
+- **Command tabs.** Architecture, Modify, View, Manage and Exchange are always there; a contextual tab
+  appears while elements are selected (**Walls**, **Doors and windows**, **Floors, ceilings and shafts**, else
+  **Selection**), and the options strip offers the same selection's main commands while no tool runs. The buttons are listed per feature below. A
   button starts a command exactly as if its identifier were typed in the Command line.
 - **Quick access.** New, Open, Save, Save As, Undo, Redo, then the status line: `Storey: <name>`,
   `<n> selected`, and the Snap toggle (`F3`).
@@ -251,10 +252,49 @@ Exterior, Interior, Both). **Expect:** wrapped finish layers turn around the end
 are cleaned at the join by function. Set one end join to Butt, Square, Not joined; **Expect:** the
 corner changes. **Check:** moving an end by its handle keeps the join (T-5.15).
 
-**T-5.5.4 Curved wall.** Architecture > Build > **Curved wall**: start point, end point, a point on
-the arc (`Pick a point on the arc`). **Expect:** an arc wall; Properties show Bulge (arc). Also
-set Exterior/Interior face lean, Profile and Bands on a straight wall (Properties) to see
-slanted, profiled and banded walls.
+**T-5.5.4 Curved wall.** Start the wall tool, click the start point, type `arc` (or type
+`archbuilder.wall.create_arc`), click the end point, then a point on the arc. **Expect:** an arc
+wall previewed with its radius, angle and arc length; Properties show its radius, angle and arc length. Also set
+Exterior/Interior face lean, Profile and Bands on a straight wall (Properties) to see slanted,
+profiled and banded walls.
+
+**T-5.5.4a Wall shapes.** In the wall tool choose **Line**, **Rectangle**, **Polygon**,
+**Circle** or **Arc shapes** in the options strip, or type the name of a shape; the button of the
+family in use goes to the next way of drawing (chained lines, single lines, path; polygon, outer
+polygon; center arc, arc by ends, tangent arc). The buttons keep their places and have tooltips.
+Draw each by clicking and watch the measures at the pointer. Type a width and depth, radius, angle
+or arc length into the box (`Tab` moves between the fields, `Enter` or a click places); `4, 3` or `4;3`
+typed there is a point; in the box a comma alone marks decimals in every language. **Expect:** a refused value stays in
+the box with its reason, and a shape that cannot be built is drawn in the warning color with its
+reason while the points remain. `Enter` finishes a path, a click near its start closes it, `Esc` or
+Undo drops one point, and a tangent arc takes one click after a wall. Set **Thickness**,
+**Height**, **Offset**, **Corner radius**, **Sides**, **Join**, **Top level** and the
+location line, then change the shape: the values stay. **Expect:** the dashed preview matches the
+walls placed; each shape or path is one Undo; a rectangle on the interior face has the typed clear
+size; the strip fits the window at 1280 x 800.
+
+**T-5.5.4b Picked walls.** In the wall tool choose **Pick**; the button switches between along a
+line and against a face. Draw a floor, then click beside each of its edges from the inside with
+against a face. **Expect:** a dashed preview under the pointer, four joined walls inside the floor,
+one Undo each. Repeat along a grid line with an **Offset**. A click with nothing near says so, a
+second click at the same place puts no second wall, hidden elements are not picked, and against a
+face there is no location line or Flip.
+
+**T-5.5.4d Sketched shapes.** Start a floor, ceiling, roof or room separation line and choose
+**Rectangle**, **Polygon** or **Circle** (no circle for roofs and separation lines) in the options
+strip; the one in use is pressed, and **Line** goes back to point by point; click the two points, or type
+the second as `@10,8`. After the first point, type a size at the pointer: the radius, or the width, `Tab`
+and the depth. A polygon starts with six sides; **Sides** changes them. **Expect:** a dashed preview under
+the pointer, in the warning color with the reason where the points give no shape, and one element (four
+separation lines for a rectangle), one Undo; the next element keeps the shape, thickness, level offset and
+slope. `Enter` after one point keeps the shape. `Esc` with a point placed hides the shape, then drops the
+point; with none it ends the tool. The options read in both languages.
+
+**T-5.5.4c Rounded corner.** In the wall tool choose **Arc shapes** until **Rounded corner**, set
+**Corner radius** or type it into the box, click two walls of a corner on the parts to keep.
+**Expect:** the arc is previewed over the second wall; both walls end where it starts; one Undo
+restores the corner. Rounding the same corner again changes its arc. The next corner keeps the
+radius. A radius too large says why before the second click, and the first click stays.
 
 **T-5.5.5 Split and merge.** Modify > Edit > **Split**: pick the point, or type a distance; type
 `G` or choose Gap for a gap. **Expect:** two walls. **Merge**: pick the wall that stays, then the
@@ -268,7 +308,7 @@ use `archbuilder.curtain.grid_add`, `grid_move`, `grid_remove`, `panel` and `sch
 Command line. A door or window can be a panel. **Check:** IFC export (T-7.2) lists panels filled by
 doors or windows as approximated.
 
-**T-5.5.7 Attach and detach top.** Selection tab > Walls and inserts: **Attach top** (select the
+**T-5.5.7 Attach and detach top.** Walls tab (or the options strip): **Attach top** (select the
 walls, `Enter`, click a roof or floor, or `Enter` for the one above), **Detach top**. **Expect:**
 the wall top follows the underside; a wall that cannot follow keeps its top and is listed in
 Warnings.
@@ -287,7 +327,7 @@ along wall, Width, Sill height, Frame, Frame depth, Operation, Hand, Opens to, W
 Casement, Awning, Hopper, Pivot (the Types panel sets the type's default). **Expect:** the
 leaf and the plan symbol follow the recipe.
 
-**T-5.6.3 Flip.** Selection tab > Walls and inserts: **Flip hand**, **Flip facing**. **Expect:**
+**T-5.6.3 Flip.** Doors and windows tab (or the options strip): **Flip hand**, **Flip facing**. **Expect:**
 hinge side and swing side change.
 
 **T-5.6.4 Change of host.** Select a door and a second wall, Architecture > Openings > **Host**.
@@ -387,8 +427,9 @@ Transform: **Move** (base point, second point or a typed distance, or `D` for a 
 (two points, then `Erase the original objects?`). Edit: **Align**, **Offset** (distance, side, `C`
 Copy or `M` Move), **Trim** (two walls to a corner), **Trim to boundary**, **Split**, **Merge**.
 Arrays: **Array** (count, base point, second point or `L` Last) and **Radial array** (count,
-center, angle). **Expect:** walls keep or reconnect joins (`... could not be reconnected` notices
-name what stayed open); doors and windows travel with their wall. **Round** each.
+center, angle). **Expect:** the walls that met a moved wall follow along their own lines, and a
+corner that cannot be kept (a parallel, pinned or curved wall) is named as open; one wall with
+neighbors moves across its own line only; doors and windows travel with their wall. **Round** each.
 
 ### 5.14 Selection, clipboard, hide and isolate, pin, Tab, context menu
 
@@ -410,10 +451,20 @@ pinned element refuses move and delete through commands; its mark shows in plan.
 
 ### 5.15 Temporary dimensions and handles
 
-Select a wall. **Expect:** temporary dimensions and handles appear. Click a dimension: the prompt
-`Set dimension` with the `Length` field; type `4.5` (a unit is accepted); a typo gives `That is not
-a length.`. Drag an end handle, a floor vertex or edge diamond, a roof vertex or edge, a railing
-point, a ramp end. **Expect:** one undo step per drag; joins and attached elements follow.
+Select a wall. **Expect:** its length, the clear distance to the nearest parallel wall on each
+side and the handles appear; a pin mark stands at the end that stays and an arrow at the end that
+moves. Click the arrow: the marks swap. Click a value: the box
+holds the number with the unit beside it; type `4200 mm` or `+0.4`: a line under it reads the result
+and the old value before `Enter`; a typo stays in the box with the reason after `Enter`; `Enter` on
+an untouched value moves nothing and adds no undo step. Select a door, a
+window, a column, a beam, a floor edge and a curved wall in turn, in a plan and in 3D: each shows its
+own distances (a curved wall its radius, angle and arc length). Click the dot at an end of a distance:
+it steps near face, center line, far face; drag the dot at the fixed end onto another face or corner.
+Click the mark beside a value in a plan: the dimension becomes permanent; select it and drag one of
+its end handles onto another wall. Drag an end handle, a floor vertex or edge diamond, a roof vertex or edge, a railing
+point, a ramp end. **Expect:** one undo step per drag. An end handle changes its own wall only: the wall that
+met it stays and the corner opens, a wall standing on the dragged wall follows along its own line,
+and dragging into the other half of a split wall or across a door is refused with the reason.
 Drag the selected element itself (wall, column, floor, any mix). **Expect:** the original stays
 tinted, a dashed preview follows with distances to the nearest wall faces; `Ctrl` shows a copy
 and the plus cursor at once; `Shift` keeps the direction; `Alt` suspends snapping; right click or
@@ -432,6 +483,41 @@ new wall ends on its baseline; rest on a point for half a second and move away: 
 vertical guide runs through it. `F4` and `Shift+F4` step through the candidates, `Shift` keeps the
 direction, `Alt` suspends snapping. Drag a wall by a face, an end or its middle: that part is
 marked and is what snaps, and the label names both sides. A curved wall is met on its arc.
+
+Draw a room of four walls and select one. Drag an end handle: **Expect:** only that wall is in the
+preview, the corner that opens is marked and the chip reads `0 follow · 1 opens · Space: take the
+corner along`; `Space` shows the neighbors following and the chip changes. Drag the wall itself:
+it moves across only, the neighbors follow, and `Space` leaves them. On a curved wall drag the
+middle and the center handle. **Expect:** radius, angle and length are read out.
+
+Move a wall of a room by dragging it. **Expect:** the changed walls flash once and a line names the
+move and how many walls followed. Pan until the room is out of view and press `Ctrl+Z`. **Expect:**
+the line reads `Undone:` with the same words and an arrow at the edge of the view shows the number of
+changed elements; a click on it frames them.
+
+Place a column inside a wall. **Expect:** **Join** and **Leave** beside it. **Join** joins the two;
+**Leave** keeps them apart and the offer does not come back for this pair.
+
+Select a room in a plan view and drag inside it. **Expect:** only its label moves; released outside
+the room, it stays where it was and a line says why.
+
+### 5.15a Joins, cuts, corners and face regions
+
+Put a column into a wall. Type `join`: the status line asks for the first body; move over the
+wall and the column. **Expect:** the body under the pointer is outlined; after the wall is
+clicked, the wall is dashed and the column solid while the pointer is on the column (the column
+will run through). Click the column. **Expect:** the wall stops at the column and the wall's
+volume in the properties drops by the shared part; one undo step. `unjoin`, `swapjoin`, `cutbody`
+and `uncut` ask the same way; with exactly the two bodies selected each runs at once. Escape
+steps back from the second body to the first, then ends the tool.
+
+Type `corner` and click where two walls meet. **Expect:** the status line says `Corner
+arrangement 1 of N`, and the walls are ghosted with `1/N` at the corner. `N` and `P` step and the
+ghost changes; `A` or Enter applies in one undo step; Escape lets the corner go.
+
+Type `paintface` and click a wall slightly to one side of its middle. **Expect:** the line of
+that side is marked before the click; then the height of the band is asked (Enter takes the whole
+side) and the material. `archbuilder.face.takeoff host=<wall>` lists the painted area.
 
 ### 5.16 Element types and the type editor
 
