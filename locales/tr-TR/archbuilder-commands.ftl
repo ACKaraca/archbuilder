@@ -345,6 +345,7 @@ ab-cmd-arc-wall-unsupported = Bu düzenleme yalnızca düz duvarlarda çalışı
 ab-cmd-no-line-at = O noktada duvar yüzü, duvar eksen çizgisi veya döşeme kenarı yok. Birine daha yakın seçin.
 ab-cmd-parallel = İki çizgi paralel, hiç kesişmiyor.
 ab-cmd-same-wall = Aynı duvar iki kez seçildi. Başka bir duvar seçin.
+ab-cmd-fixed-elsewhere = Olduğu gibi kalacak duvar, iki duvardan biri olmalı.
 ab-cmd-body-join-label = Gövdeleri Birleştir
 ab-cmd-body-join-description = Birbirine değen iki gövdeyi (duvar, kolon, kiriş, döşeme) birleştirir: tek gövde gibi okunur ve sayılır, önceliği olan öbürünün içinden geçer.
 ab-cmd-body-separate-label = Gövdeleri Ayır

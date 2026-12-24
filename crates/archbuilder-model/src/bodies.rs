@@ -36,6 +36,7 @@
 use arc_base::{Limits, ObjectId, Tolerance};
 use arc_doc::{Object, Snapshot, Value};
 use arc_geom::{BooleanOp, Region};
+use std::collections::BTreeSet;
 
 use crate::types::{
     self, BEAM, BODY_CUT, BODY_JOIN, COLUMN, FLOOR, ROOF, WALL, body_cut, body_join,
@@ -858,6 +859,14 @@ pub fn overlaps_with(snapshot: &Snapshot, changed: &[ObjectId]) -> Vec<Overlap> 
 }
 
 fn overlaps_of(snapshot: &Snapshot, only: Option<&[ObjectId]>) -> Vec<Overlap> {
+    // Every pair holds a column or a beam: without one, no shape is worth computing.
+    if [COLUMN, BEAM]
+        .iter()
+        .all(|kind| spatial::objects(snapshot, kind).is_empty())
+    {
+        return Vec::new();
+    }
+    let only: Option<BTreeSet<ObjectId>> = only.map(|ids| ids.iter().copied().collect());
     let (joins, cuts) = (joins(snapshot), cuts(snapshot));
     let mut bodies: Vec<(ObjectId, String, Vec<Prism>)> = Vec::new();
     // The kinds that stand in other bodies come first, so the list is cut where it matters least.
@@ -878,7 +887,11 @@ fn overlaps_of(snapshot: &Snapshot, only: Option<&[ObjectId]>) -> Vec<Overlap> {
             break;
         }
         for (b, kind_b, parts_b) in bodies.iter().skip(i + 1) {
-            if only.is_some_and(|ids| !ids.contains(a) && !ids.contains(b)) {
+            if !compared(kind_a, kind_b)
+                || only
+                    .as_ref()
+                    .is_some_and(|ids| !ids.contains(a) && !ids.contains(b))
+            {
                 continue;
             }
             // A record without an effect (a body that cannot give way) hides nothing.
@@ -889,7 +902,7 @@ fn overlaps_of(snapshot: &Snapshot, only: Option<&[ObjectId]>) -> Vec<Overlap> {
                     .find(|j| j.is_of(*a, *b))
                     .is_some_and(|j| j.state == State::Leave || is_active(snapshot, j)),
             };
-            if !compared(kind_a, kind_b) || settled {
+            if settled {
                 continue;
             }
             let (volume, depth) = shared(parts_a, parts_b);

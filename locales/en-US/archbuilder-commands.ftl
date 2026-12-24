@@ -346,6 +346,7 @@ ab-cmd-arc-wall-unsupported = This edit works on straight walls only; the wall "
 ab-cmd-no-line-at = No wall face, wall center line or floor edge at that point. Pick closer to one.
 ab-cmd-parallel = The two lines are parallel and never meet.
 ab-cmd-same-wall = The same wall was picked twice. Pick another one.
+ab-cmd-fixed-elsewhere = The wall to keep as it is must be one of the two walls.
 ab-cmd-body-join-label = Join Bodies
 ab-cmd-body-join-description = Joins two bodies that touch (walls, columns, beams, floors): they read and count as one, and the one with priority runs through the other.
 ab-cmd-body-separate-label = Separate Bodies

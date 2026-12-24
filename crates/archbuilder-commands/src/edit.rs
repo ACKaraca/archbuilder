@@ -911,12 +911,15 @@ fn trim_corner(ctx: &mut Context<'_>, p: TrimCorner) -> Result<Edited> {
     if a == b {
         return Err(Error::new(codes::SAME_WALL));
     }
+    let fixed = p.fixed.map(|IdParam(id)| id);
+    if fixed.is_some_and(|id| id != a && id != b) {
+        return Err(Error::new(codes::FIXED_ELSEWHERE));
+    }
     let (Some(ua), Some(ub)) = (direction(&wa), direction(&wb)) else {
         return Err(Error::new(codes::NO_WALL_AT));
     };
     let corner = meet(wa.start, ua, wb.start, ub).ok_or_else(|| Error::new(codes::PARALLEL))?;
     // A wall that already ends there is not written, so that nothing to do is no step.
-    let fixed = p.fixed.map(|IdParam(id)| id);
     let mut objects = 0;
     for (id, old, pick) in [(a, wa, p.first), (b, wb, p.other)] {
         let new = keep_side(&old, corner, pick);

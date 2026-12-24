@@ -2105,8 +2105,26 @@ fn zoomed_out_a_corner_shows_its_button_only_when_asked() {
     assert!(!marked(&mut ui));
     ui.point(button - egui::vec2(0.0, 34.0));
     assert!(marked(&mut ui), "under the pointer");
+    ui.point(button);
+    assert!(marked(&mut ui), "on the way from the mark to the button");
     ui.point(button - egui::vec2(200.0, 80.0));
     assert!(!marked(&mut ui));
+    ui.point(button);
+    assert!(
+        !marked(&mut ui),
+        "where the button would be, but not from the mark"
+    );
+    // A wall that runs where the button would be takes the click.
+    let [a, b] = [ui.screen([0.0, 0.0, 0.0]), ui.screen([1.0, 0.0, 0.0])];
+    let y = 0.05 - 34.0 / f64::from(b.x - a.x);
+    let under = wall(&mut ui, [2.0, y], [7.0, y]);
+    settle(&mut ui);
+    let before = runs(&ui);
+    let on_wall = ui.screen([4.05, y, 0.0]);
+    ui.point(on_wall);
+    press(&mut ui, on_wall);
+    assert_eq!(ui.selection(), [under]);
+    assert_eq!(runs(&ui), before);
     // The short wall of the corner.
     let short = spatial::objects(&ui.snapshot(), WALL)
         .iter()
