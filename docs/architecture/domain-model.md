@@ -169,8 +169,8 @@ no bands). Only authored numbers are stored; the facets, solids, joins and openi
 
 The commands are `archbuilder.wall.set_arc` (a bulge, or a point the arc passes through, or 0),
 `archbuilder.wall.set_lean`, `archbuilder.wall.set_profile` and `archbuilder.wall.set_bands`;
-`archbuilder.wall.create` takes `bulge` or `through`, and `archbuilder.wall.create_arc` is the tool
-that asks for a third point. Each is one transaction and one undo step; the model's rules refuse
+`archbuilder.wall.create` takes `bulge` or `through`, and `archbuilder.wall.create_arc` starts the
+wall tool on an arc by its ends. Each is one transaction and one undo step; the model's rules refuse
 a shape that makes no solid (`ab.model.wall_shape_invalid`), shapes that cannot be combined
 (`ab.model.wall_shape_combination`), a profile that leaves a door or window outside it
 (`ab.model.wall_profile_inserts`, naming them) and a band that does not fit.
@@ -181,7 +181,9 @@ one wall per segment in one transaction. A closed shape or path runs clockwise, 
 exterior faces out and the location line is read against the enclosed side. An offset moves the
 shape outward, a corner radius rounds straight corners with arc walls, and `join: false` sets both
 ends of each wall to not joined (`archbuilder.wall.create` takes `join` too). A shape that leaves a
-side shorter than a wall is refused (`ab.cmd.wall_shape`). The keyword `top` of both commands'
+side shorter than a wall is refused (`ab.cmd.wall_shape`), as is one whose arcs are too tight for
+the wall (`ab.cmd.wall_tight`); the tool previews such a shape with its reason and keeps its points.
+Width, depth, radius, angle and arc length can be typed while drawing. The keyword `top` of both commands'
 prompts moves the walls' top to the next level up, then to unconnected.
 
 The shapes `pick_line` and `pick_face` take one point and place one wall along what lies nearest it

@@ -211,6 +211,12 @@ pub mod codes {
         category: Category::InvalidInput,
         message_id: "ab-cmd-wall-shape",
     };
+    /// An arc of a shape is tighter than a wall of this thickness can be built.
+    pub const WALL_TIGHT: ErrorCode = ErrorCode {
+        code: "ab.cmd.wall_tight",
+        category: Category::InvalidInput,
+        message_id: "ab-cmd-wall-tight",
+    };
     /// A door or window is placed and no wall is named, picked or selected.
     pub const NO_WALL_SELECTED: ErrorCode = ErrorCode {
         code: "ab.cmd.no_wall_selected",

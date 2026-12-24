@@ -74,6 +74,9 @@ ab-prompt-wall-start = Wall on { $storey }: specify the start point (thickness {
     }{ $join ->
         [false] , corners not joined
        *[other] { "" }
+    }{ $flip ->
+        [true] , flipped
+       *[other] { "" }
     })
 ab-prompt-wall-end = Wall on { $storey }: specify the next point, or press Enter to finish (thickness { $thickness }, { $bound ->
         [level] top { $top }
@@ -87,6 +90,9 @@ ab-prompt-wall-end = Wall on { $storey }: specify the next point, or press Enter
        *[other] center
     }{ $join ->
         [false] , corners not joined
+       *[other] { "" }
+    }{ $flip ->
+        [true] , flipped
        *[other] { "" }
     })
 ab-prompt-wall-thickness = Wall thickness (now { $thickness })
@@ -1058,11 +1064,12 @@ ab-prompt-annotation-replace-with = Type the new text
 ab-cmd-view-color-rooms-label = Colour rooms
 ab-cmd-view-color-rooms-description = Colours the rooms of a plan view by name or department, with a legend.
 ab-cmd-wall-shape = These points and values give no walls: a side would be shorter than a wall.
+ab-cmd-wall-tight = The arc is too tight for this wall: the inner face of an arc wall needs a radius of at least 5 cm. Use a larger radius or a thinner wall.
 ab-cmd-wall-draw-label = Wall Shape
 ab-cmd-wall-draw-description = Places walls in a shape (rectangle, polygon, circle or arc around a center), with an offset, a corner radius and the values of a wall, as one step.
 ab-keyword-wall-offset = Offset
 ab-keyword-wall-radius = Corner radius
-ab-keyword-wall-join = Join corners
+ab-keyword-wall-join = Join
 ab-keyword-wall-sides = Sides
 ab-prompt-wall-offset = Offset from the drawn shape
 ab-prompt-wall-radius = Corner radius
@@ -1098,5 +1105,15 @@ ab-prompt-draw = Walls on { $storey }: { $step ->
        *[other] center
     }{ $join ->
         [false] , corners not joined
+       *[other] { "" }
+    }{ $rounded ->
+        [yes] , corner radius { $radius }
+       *[other] { "" }
+    }{ $shape ->
+        [polygon] , { $sides } sides
+        [polygon_outside] , { $sides } sides
+       *[other] { "" }
+    }{ $flip ->
+        [true] , flipped
        *[other] { "" }
     })

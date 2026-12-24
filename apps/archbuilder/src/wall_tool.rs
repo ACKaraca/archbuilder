@@ -19,18 +19,19 @@ use arc_command::{
     CommandLine, Invocation, LineStep, Outcome, Registry, Session, Submitted, Target,
 };
 use arc_doc::{Document, Snapshot};
-use archbuilder_commands::wall::WALL_CREATE;
-use archbuilder_commands::wall_draw::WALL_DRAW;
+use archbuilder_commands::wall::{WALL_CREATE, point_of};
+use archbuilder_commands::wall_draw::{self, DrawShape, WALL_DRAW};
 use archbuilder_model::element_type::TypeKind;
 use archbuilder_model::shape;
 use archbuilder_model::spatial;
 use archbuilder_model::types::{DEFAULT_THICKNESS, DOOR, MIN_WALL_LENGTH, STOREY, WINDOW};
+use archbuilder_model::units::UnitSettings;
 use serde_json::{Map, Value};
 
 mod shapes;
 
-pub use shapes::VALUE_PROMPT;
 use shapes::{ShapeOptions, Typed};
+pub use shapes::{VALUE_PROMPT, shape_word};
 
 /// What the tool reads from the outside: the commands, the document, the session (with the
 /// context units for typed lengths), the selection and the seed of the next invocation.
@@ -63,8 +64,12 @@ pub struct Chain {
     pub end: Option<[f64; 2]>,
     /// The walls placed so far.
     pub walls: usize,
+    /// The walls of the run of lines from `start`: a shape drawn or chosen starts it over.
+    pub run: usize,
     /// The thickness of the next wall, in meters: its type's.
     pub thickness: f64,
+    /// The thickness typed for the next wall, until a wall has it in its type.
+    pub typed_thickness: Option<f64>,
     /// The thickness of the layers outside the core of the next wall's type, on the exterior
     /// and the interior side.
     pub core: [f64; 2],
@@ -82,11 +87,9 @@ pub struct Chain {
     pub location: Option<String>,
     /// Whether the next wall is flipped, once a wall carried it.
     pub flip: bool,
-    /// Whether the walls are arcs: the prompts ask for a point on each.
-    pub arc: bool,
     /// The start of each wall placed, in order: where the chain goes back to on undo. A shape
     /// drawn counts as one wall here and leaves no start.
-    pub trail: Vec<[f64; 2]>,
+    pub trail: Vec<Option<[f64; 2]>>,
     /// The shape being drawn and its options; one wall at a time without one.
     pub shape: ShapeOptions,
     /// A point behind the end of the last wall, and that end: where a tangent arc leaves.
@@ -105,13 +108,15 @@ pub struct Tool {
     undo_wanted: bool,
     /// The pointer on the plane of the chain, where typed values grow toward.
     pointer: Option<[f64; 2]>,
-    /// The value box while it is open.
+    /// What was typed in the value box.
     typed: Option<Typed>,
     /// What a click would pick or make (the line of a pick, the faces of a fillet), and how far
     /// from the pointer it is looked for, in meters.
     hovered: Vec<shape::Segment>,
     beside: Option<[f64; 2]>,
     reach: f64,
+    /// The project's units and decimal mark, for the value box.
+    units: Option<(UnitSettings, char)>,
 }
 
 pub(crate) fn target<'a>(env: &'a Env<'_>, localized: &'a BTreeMap<String, String>) -> Target<'a> {
@@ -173,18 +178,6 @@ impl Env<'_> {
     }
 }
 
-fn near(a: [f64; 2], b: [f64; 2]) -> bool {
-    (a[0] - b[0]).hypot(a[1] - b[1]) < MIN_WALL_LENGTH
-}
-
-fn point_of(value: &Value) -> Option<[f64; 2]> {
-    let items = value.as_array()?;
-    match items.as_slice() {
-        [x, y] => Some([x.as_f64()?, y.as_f64()?]),
-        _ => None,
-    }
-}
-
 impl Tool {
     /// An idle tool.
     #[must_use]
@@ -241,24 +234,20 @@ impl Tool {
         self.begin(env, run)
     }
 
+    /// Takes the project's units and decimal mark; called once a frame.
+    pub fn frame(&mut self, units: UnitSettings, separator: char) {
+        self.units = Some((units, separator));
+        if let Some(typed) = &mut self.typed {
+            typed.fresh = false;
+        }
+    }
+
     /// Starts a chain: the start-point prompt of the first wall, on the storey of the selection
     /// or the lowest storey.
     ///
     /// # Errors
     /// `ab.cmd.no_building` without a storey; the errors of the command line.
     pub fn begin(&mut self, env: &Env<'_>, run: Runner<'_>) -> Result<()> {
-        self.begin_with(env, run, false)
-    }
-
-    /// Starts a chain of arc walls: like [`Self::begin`], with a point on each arc asked for.
-    ///
-    /// # Errors
-    /// As [`Self::begin`].
-    pub fn begin_arc(&mut self, env: &Env<'_>, run: Runner<'_>) -> Result<()> {
-        self.begin_with(env, run, true)
-    }
-
-    fn begin_with(&mut self, env: &Env<'_>, run: Runner<'_>, arc: bool) -> Result<()> {
         self.line.cancel();
         self.chain = None;
         let (storey, elevation) = env
@@ -271,7 +260,9 @@ impl Tool {
             start: None,
             end: None,
             walls: 0,
+            run: 0,
             thickness: DEFAULT_THICKNESS,
+            typed_thickness: None,
             core: [0.0, 0.0],
             wall_type: None,
             picked: None,
@@ -279,13 +270,88 @@ impl Tool {
             top_level: None,
             location: None,
             flip: false,
-            arc,
             trail: Vec::new(),
             shape: ShapeOptions::default(),
             leaves: None,
             lead: Vec::new(),
         });
         self.next(env, run)
+    }
+
+    /// Starts arc walls: the tool on arcs by their ends.
+    ///
+    /// # Errors
+    /// As [`Self::begin`].
+    pub fn begin_arc(&mut self, env: &Env<'_>, run: Runner<'_>) -> Result<()> {
+        self.begin(env, run)?;
+        self.choose(env, run, (Some(DrawShape::ArcEnds), true))
+    }
+
+    /// Goes on with arcs by their ends from the start of the wall being drawn: what the keyword
+    /// `arc` of the wall prompt means in the window.
+    fn arcs(&mut self, env: &Env<'_>, run: Runner<'_>) -> Result<()> {
+        let from = self
+            .points()
+            .first()
+            .copied()
+            .or_else(|| self.chain.as_ref().and_then(|c| c.end));
+        self.choose(env, run, (Some(DrawShape::ArcEnds), true))?;
+        match from {
+            Some(from) => self.answer(env, run, from),
+            None => Ok(()),
+        }
+    }
+
+    /// Whether `text` answers the prompt with its keyword `arc`.
+    fn asks_arc(&self, text: &str) -> bool {
+        self.line
+            .active()
+            .and_then(|s| s.prompt())
+            .is_some_and(|p| {
+                p.keyword_options().any(|o| {
+                    o.id == "arc"
+                        && (text.eq_ignore_ascii_case("arc")
+                            || o.shortcut.is_some_and(|c| {
+                                text.eq_ignore_ascii_case(c.encode_utf8(&mut [0; 4]))
+                            }))
+                })
+            })
+    }
+
+    /// Carries the values in effect to the chain, so that a prompt started over keeps them.
+    fn keep_options(&mut self) {
+        let prompt = self.line.active().and_then(|s| s.prompt());
+        let (Some(chain), Some(args)) = (&mut self.chain, prompt.map(|p| &p.message.args)) else {
+            return;
+        };
+        let number = |key: &str| args.get(key).and_then(|v| v.parse::<f64>().ok());
+        if let Some(t) = number("thickness_m")
+            && t.to_bits() != chain.thickness.to_bits()
+        {
+            chain.typed_thickness = Some(t);
+        }
+        match args.get("bound").map(String::as_str) {
+            Some("level") => {
+                chain.top_level = args.get("top_level").cloned();
+                chain.height = None;
+            }
+            Some("free") => {
+                chain.top_level = None;
+                chain.height = number("height_m");
+            }
+            _ => {}
+        }
+        if let Some(location) = args.get("location") {
+            chain.location = Some(location.clone());
+        }
+        chain.flip = args.get("flip").is_some_and(|f| f == "true");
+        chain.shape.join = args.get("join").is_none_or(|j| j != "false");
+        chain.shape.offset = number("offset_m").unwrap_or(chain.shape.offset);
+        chain.shape.radius = number("radius_m").unwrap_or(chain.shape.radius);
+        chain.shape.sides = args
+            .get("sides")
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(chain.shape.sides);
     }
 
     /// Starts the prompts of the next wall with the options the chain carries.
@@ -298,6 +364,9 @@ impl Tool {
         let picked = crate::tool_type::current_param(&snapshot, TypeKind::Wall);
         if picked != chain.picked || chain.wall_type.is_none() {
             chain.wall_type.clone_from(&picked);
+            if picked != chain.picked {
+                chain.typed_thickness = None;
+            }
             chain.picked = picked;
         }
         // The thickness and core of the type, for the prompt and the preview.
@@ -311,6 +380,11 @@ impl Tool {
             chain.thickness = t.total();
             chain.core = t.core_offsets();
         }
+        // A typed thickness wins over the type's: it gives the wall a type of one layer.
+        if let Some(typed) = chain.typed_thickness {
+            chain.thickness = typed;
+            chain.core = [0.0; 2];
+        }
         let chain = &*chain;
         let mut preset = Map::new();
         preset.insert("storey".into(), Value::from(chain.storey.to_string()));
@@ -319,6 +393,8 @@ impl Tool {
         }
         if let Some(wall_type) = &chain.wall_type {
             preset.insert("type".into(), Value::from(wall_type.as_str()));
+        }
+        if chain.wall_type.is_some() || chain.typed_thickness.is_some() {
             preset.insert("thickness".into(), Value::from(chain.thickness));
         }
         if let Some(level) = &chain.top_level {
@@ -329,20 +405,17 @@ impl Tool {
         if chain.flip {
             preset.insert("flip".into(), Value::from(true));
         }
-        if chain.arc {
-            preset.insert("arc".into(), Value::from(true));
-        }
         if let Some(location) = &chain.location {
             preset.insert("location_line".into(), Value::from(location.as_str()));
         }
-        if let (Some(start), true) = (chain.start, chain.walls >= 2) {
+        if let (Some(start), true) = (chain.start, chain.run >= 2) {
             preset.insert("close_to".into(), Value::from(start.to_vec()));
         }
         let command = chain.shape.preset(&mut preset, chain.leaves);
         let lead = preset
             .get("points")
             .and_then(Value::as_array)
-            .map(|p| p.iter().filter_map(point_of).collect())
+            .map(|p| p.iter().filter_map(|v| point_of(Some(v))).collect())
             .unwrap_or_default();
         if let Some(chain) = &mut self.chain {
             chain.lead = lead;
@@ -370,6 +443,9 @@ impl Tool {
             }
             Err(error) => Err(error),
             Ok(Submitted::Rejected { error, .. }) => {
+                if let Some(typed) = &mut self.typed {
+                    typed.refuse(&error);
+                }
                 self.error = Some(error);
                 Ok(())
             }
@@ -385,7 +461,11 @@ impl Tool {
                 self.chain = None;
                 Ok(())
             }
-            Ok(_) => Ok(()),
+            Ok(_) => {
+                // The next point is asked for.
+                self.typed = None;
+                Ok(())
+            }
         }
     }
 
@@ -396,6 +476,7 @@ impl Tool {
             .and_then(Value::as_f64)
             .unwrap_or(chain.thickness);
         chain.wall_type = wall.get("type").and_then(Value::as_str).map(str::to_owned);
+        chain.typed_thickness = None;
         chain.top_level = wall
             .get("top_level")
             .and_then(Value::as_str)
@@ -410,7 +491,7 @@ impl Tool {
             wall.get("leaves")
                 .and_then(Value::as_array)
                 .and_then(|p| match p.as_slice() {
-                    [tail, end] => Some([point_of(tail)?, point_of(end)?]),
+                    [tail, end] => Some([point_of(Some(tail))?, point_of(Some(end))?]),
                     _ => None,
                 });
         chain.location = wall
@@ -424,22 +505,22 @@ impl Tool {
         let Some(chain) = &mut self.chain else {
             return;
         };
-        let start = wall.get("start").and_then(point_of);
-        let end = wall.get("end").and_then(point_of);
+        let start = point_of(wall.get("start"));
+        let end = point_of(wall.get("end"));
         chain.start = chain.start.or(start);
         chain.end = end;
         chain.walls += 1;
-        chain.trail.extend(start);
+        chain.run += 1;
+        chain.trail.push(start);
         Self::carry(chain, wall);
         // Walls drawn one at a time do not chain.
         if !chain.shape.chained {
             chain.start = None;
             chain.end = None;
+            chain.run = 0;
         }
-        // The chain goes on with arcs when the last wall was one (the keyword turns it off).
-        chain.arc = wall.get("arc").and_then(Value::as_bool).unwrap_or(false);
-        if let (Some(first), Some(end), true) = (chain.start, end, chain.walls >= 2)
-            && near(first, end)
+        if let (Some(first), Some(end), true) = (chain.start, end, chain.run >= 2)
+            && wall_draw::near(first, end)
         {
             self.chain = None;
         }
@@ -450,7 +531,16 @@ impl Tool {
     /// # Errors
     /// The errors of the command line.
     pub fn click(&mut self, env: &Env<'_>, run: Runner<'_>, at: [f64; 2]) -> Result<()> {
-        self.typed = None;
+        // A typed value holds against the click, as the preview shows.
+        if self.typed.is_some() {
+            self.pointer = Some(at);
+            return self.place_value(env, run);
+        }
+        self.answer(env, run, at)
+    }
+
+    /// Answers the point prompt with `at`.
+    fn answer(&mut self, env: &Env<'_>, run: Runner<'_>, at: [f64; 2]) -> Result<()> {
         let picking = self.picking();
         let Some(prompt) = self.line.active().and_then(|s| s.prompt()) else {
             return Ok(());
@@ -501,6 +591,9 @@ impl Tool {
             if let Some(shape) = shapes::shape_named(text) {
                 return self.choose(env, run, shape);
             }
+            if self.asks_arc(text) {
+                return self.arcs(env, run);
+            }
             if text.is_empty() {
                 // Enter at a value prompt keeps the value in effect; at a point prompt it ends
                 // the chain.
@@ -547,12 +640,14 @@ impl Tool {
         if !self.active() {
             return Ok(());
         }
+        self.typed = None;
         // Nothing answered in the segment in progress: take back the last wall placed. The host
         // undoes its transaction ([`Self::take_undo`]) and the chain goes on from that wall's start.
         let answered = self.line.active().is_some_and(|s| !s.answers().is_empty());
         if !answered && let Some(chain) = self.chain.as_mut().filter(|c| c.walls > 0) {
-            let from = chain.trail.pop().filter(|_| chain.shape.chained);
+            let from = chain.trail.pop().flatten().filter(|_| chain.shape.chained);
             chain.walls -= 1;
+            chain.run = chain.run.saturating_sub(1);
             chain.end = from;
             chain.leaves = None;
             if chain.walls == 0 {
@@ -594,25 +689,39 @@ impl Tool {
         let _ = self.line.set_pointer_direction(direction);
     }
 
-    /// Escape: with a start point clicked and no wall placed after it, drops that segment and
-    /// waits for a new start point; otherwise it ends the tool at once (the walls placed stay).
+    /// Escape: a shape loses its last point; a chain of lines loses a start point clicked with no
+    /// wall after it. With nothing to drop it ends the tool (the walls placed stay).
     ///
     /// # Errors
     /// The errors of the command line.
     pub fn escape(&mut self, env: &Env<'_>, run: Runner<'_>) -> Result<()> {
-        let started = self.chain.as_ref().is_some_and(|c| c.end.is_none())
-            && self.line.active().is_some_and(|s| {
-                s.answers()
-                    .iter()
-                    .any(|a| matches!(a.input, PromptInput::Point(_)))
-            });
-        if !started {
+        let Some(chain) = &self.chain else {
             self.stop();
             return Ok(());
-        }
+        };
+        let points = self.points();
+        let again: Vec<[f64; 2]> = if chain.shape.drawn.is_some() {
+            // The points clicked, but the last.
+            let clicked = points.get(chain.lead.len()..).unwrap_or_default();
+            let Some((_, kept)) = clicked.split_last() else {
+                self.stop();
+                return Ok(());
+            };
+            kept.to_vec()
+        } else if chain.end.is_none() && !points.is_empty() {
+            Vec::new()
+        } else {
+            self.stop();
+            return Ok(());
+        };
+        self.keep_options();
         self.line.cancel();
         self.line.set_last_point(None)?;
-        self.next(env, run)
+        self.next(env, run)?;
+        for point in again {
+            self.answer(env, run, point)?;
+        }
+        Ok(())
     }
 
     /// A type was picked in the type selector: the segment in progress takes it at once when no
