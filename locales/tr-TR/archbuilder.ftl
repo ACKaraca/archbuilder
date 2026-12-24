@@ -1916,4 +1916,5 @@ ab-notice-follow = { $count ->
 }
 ab-notice-undone = Geri alındı: { $what }
 ab-notice-redone = Yinelendi: { $what }
+ab-edit-too-far = Değer çok büyük: öğe modelin sınırlarının dışına çıkar.
 ab-drag-gone = Sürükleme sona erdi: tutulan öğe artık yok.
