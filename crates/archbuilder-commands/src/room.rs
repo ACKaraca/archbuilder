@@ -9,8 +9,9 @@
 //! `place` refuses a point in one. One call is one transaction. The
 //! prompt machine asks for one point per room; the tool chains them until Escape.
 //!
-//! `archbuilder.room.move_label` puts the label of a room at a point inside it, or back at the
-//! automatic place. Only the place of the label is written: the room's point, its boundary and
+//! `archbuilder.room.move_label` puts the label of a room at a point, inside the room or beside
+//! it (a leader then runs to the room), or back at the automatic place. Only the place of the
+//! label is written: the room's point, its boundary and
 //! its area do not change.
 
 use std::str::FromStr;
@@ -318,11 +319,12 @@ pub struct MoveLabel {
     /// The room; the one selected room when absent.
     #[serde(default)]
     pub room: Option<IdParam>,
-    /// Where the center of the label goes, `[x, y]` in meters: a point inside the room.
+    /// Where the center of the label goes, `[x, y]` in meters: inside the room, or beside it
+    /// with a leader to the room.
     #[serde(default)]
     pub to: Option<[f64; 2]>,
     /// How far the label moves, `[dx, dy]` in meters, from the place it was put (from the
-    /// room's point when it was never put anywhere, or its place is outside the room now).
+    /// room's point when it was never put anywhere).
     #[serde(default)]
     pub displacement: Option<[f64; 2]>,
     /// `true` puts the label back at the automatic place.

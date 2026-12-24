@@ -900,3 +900,108 @@ fn a21_bodies_that_are_not_joined_are_drawn_in_the_order_of_the_cut_and_of_their
     );
     assert!(archbuilder_model::bodies::overlaps(&env.document.snapshot()).is_empty());
 }
+
+// The findings of the review of unjoined bodies follow: each through a drawn plan.
+
+/// A wall (0,0)-(5,0), 0.20 thick, and a column 0.40 x 0.40 at (2.5, 0), both 3 m high.
+fn wall_through_a_column(env: &Env) -> (ObjectId, ObjectId) {
+    let wall = Env::id(
+        &env.run(
+            "archbuilder.wall.create",
+            json!({"start": [0.0, 0.0], "end": [5.0, 0.0], "thickness": 0.2, "height": 3.0}),
+        )
+        .unwrap(),
+        "wall",
+    );
+    let column = Env::id(
+        &env.run(
+            "archbuilder.column.create",
+            json!({"at": [2.5, 0.0], "section": "40x40", "height": 3.0}),
+        )
+        .unwrap(),
+        "member",
+    );
+    (wall, column)
+}
+
+/// The number of the cut lines of `source` in the drawing, and their length together.
+fn cut_lines(built: &Built, source: ObjectId) -> (usize, f64) {
+    let lines = segments(&built.geometry, source, VisibilityClass::Cut);
+    let length = lines
+        .iter()
+        .map(|(a, b)| (b[0] - a[0]).hypot(b[1] - a[1]))
+        .sum();
+    (lines.len(), length)
+}
+
+#[test]
+fn a_body_the_view_does_not_draw_stands_in_front_of_no_wall() {
+    let env = Env::new();
+    let (wall, column) = wall_through_a_column(&env);
+    // Drawn, the column stands in front: the lines of the wall stop at it, 8 lines of 10 m.
+    let (count, length) = cut_lines(&env.built(env.ground()), wall);
+    assert_eq!(count, 8);
+    assert!((length - 10.0).abs() < 1e-6, "{length}");
+    // Hidden by the filter of the view, it takes nothing: the wall is whole, 4 lines of 10.4 m.
+    let hidden = plan::Filter {
+        hidden: [column].into(),
+        ..plan::Filter::default()
+    };
+    let built = env.filtered(env.ground(), &hidden);
+    assert!(segments(&built.geometry, column, VisibilityClass::Cut).is_empty());
+    let (count, length) = cut_lines(&built, wall);
+    assert_eq!(count, 4);
+    assert!((length - 10.4).abs() < 1e-6, "{length}");
+}
+
+#[test]
+fn bodies_that_never_stand_together_share_nothing_and_leave_no_gap() {
+    let env = Env::new();
+    // A column of the existing state that the new state demolishes, and a new wall through
+    // its place.
+    let column = Env::id(
+        &env.run(
+            "archbuilder.column.create",
+            json!({"at": [2.5, 0.0], "section": "40x40", "height": 3.0}),
+        )
+        .unwrap(),
+        "member",
+    );
+    let phases = env
+        .run("archbuilder.phase.create", json!({}))
+        .unwrap()
+        .value;
+    let (existing, new) = (phases["phases"][0].clone(), phases["phases"][1].clone());
+    env.run(
+        "archbuilder.element.set_phase",
+        json!({"elements": [column], "created": existing, "demolished": new}),
+    )
+    .unwrap();
+    env.run("archbuilder.phase.set_current", json!({"phase": new}))
+        .unwrap();
+    let wall = Env::id(
+        &env.run(
+            "archbuilder.wall.create",
+            json!({"start": [0.0, 0.0], "end": [5.0, 0.0], "thickness": 0.2, "height": 3.0}),
+        )
+        .unwrap(),
+        "wall",
+    );
+    // The two never stand at the same time: no overlap is listed, and nothing is marked.
+    let s = env.document.snapshot();
+    assert!(archbuilder_model::bodies::unjoined(&s).is_empty());
+    let counted = archbuilder_model::quantity::of(&s, &spatial::get(&s, wall).unwrap()).unwrap();
+    assert_eq!(counted.shared_volume, None);
+    // The plan of the finished state draws the wall whole: 4 lines of 10.4 m, no gap where
+    // the column was.
+    let view = env.view(env.ground()).id;
+    env.run(
+        "archbuilder.view.set_phase",
+        json!({"view": view, "latest": true, "filter": "complete"}),
+    )
+    .unwrap();
+    let built = env.built(env.ground());
+    let (count, length) = cut_lines(&built, wall);
+    assert_eq!(count, 4);
+    assert!((length - 10.4).abs() < 1e-6, "{length}");
+}

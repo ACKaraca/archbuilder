@@ -213,9 +213,16 @@ enum State {
 pub struct GeometryTools {
     state: Option<State>,
     overlays: Vec<ProductOverlay>,
-    /// The hatch of the overlaps of the revision and the storey in `seen`.
+    /// The hatches of the overlaps of the revision in `seen`, and which of them the view
+    /// showed when `hatch`, their overlays, was made.
+    marks: Vec<crate::overlap_view::Hatch>,
+    seen: Option<(u64, Vec<bool>)>,
     hatch: Vec<ProductOverlay>,
-    seen: Option<(u64, Option<ObjectId>)>,
+    /// The elements the plan drawing whose passes have these addresses draws.
+    drawn: Option<(
+        [usize; 3],
+        std::sync::Arc<std::collections::BTreeSet<ObjectId>>,
+    )>,
     /// What the command would refuse for the pair under the pointer, and where the pointer is.
     refused: Option<(Error, [f64; 2])>,
     /// The revision and the view the picked things were looked at in.
@@ -415,15 +422,59 @@ impl GeometryTools {
         &self.overlays
     }
 
-    /// Sees the document as it is now, in a plan view of `storey` or in a model view: the
-    /// hatch of its overlaps is made again when the revision or the storey is another than the
-    /// one seen last, and costs nothing otherwise.
-    pub fn see(&mut self, snapshot: &Snapshot, storey: Option<ObjectId>) {
-        let now = (snapshot.revision(), storey);
-        if self.seen != Some(now) {
-            self.seen = Some(now);
-            self.hatch = crate::overlap_view::hatch(snapshot, storey);
+    /// Sees the document as it is now, in a view that shows the elements `shows` says: the
+    /// hatches are made again when the revision is another, and their overlays when the view
+    /// shows other pairs than before. Costs one question for each body of an overlap otherwise.
+    pub fn see(&mut self, snapshot: &Snapshot, shows: &dyn Fn(ObjectId) -> bool) {
+        let revision = snapshot.revision();
+        let fresh = self.seen.as_ref().is_none_or(|(seen, _)| *seen != revision);
+        if fresh {
+            self.marks = crate::overlap_view::hatches(snapshot);
         }
+        let mask: Vec<bool> = self
+            .marks
+            .iter()
+            .map(|h| h.bodies.iter().all(|id| shows(*id)))
+            .collect();
+        if fresh || self.seen.as_ref().is_none_or(|(_, seen)| *seen != mask) {
+            let keep = |id: ObjectId| {
+                self.marks
+                    .iter()
+                    .zip(&mask)
+                    .any(|(h, on)| *on && h.bodies.contains(&id))
+            };
+            self.hatch = crate::overlap_view::shown(&self.marks, &keep);
+            self.seen = Some((revision, mask));
+        }
+    }
+
+    /// The elements the plan drawing `built` draws, read once for a drawing; none while the
+    /// drawing is not built.
+    pub fn drawn(
+        &mut self,
+        built: Option<&std::sync::Arc<archbuilder_model::plan::Built>>,
+    ) -> std::sync::Arc<std::collections::BTreeSet<ObjectId>> {
+        let Some(built) = built else {
+            return std::sync::Arc::default();
+        };
+        // The passes of a drawing are kept while what they read is unchanged: their addresses
+        // say whether this is the drawing read before.
+        let address = built
+            .results()
+            .map(|pass| std::ptr::from_ref(pass) as usize);
+        if let Some((known, set)) = &self.drawn
+            && *known == address
+        {
+            return std::sync::Arc::clone(set);
+        }
+        let set: std::collections::BTreeSet<ObjectId> = built
+            .results()
+            .iter()
+            .flat_map(|r| r.links.iter().map(|l| l.source))
+            .collect();
+        let set = std::sync::Arc::new(set);
+        self.drawn = Some((address, std::sync::Arc::clone(&set)));
+        set
     }
 
     /// The hatch of the bodies that share space without being joined: on screen, whether a

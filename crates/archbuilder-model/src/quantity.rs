@@ -340,7 +340,10 @@ pub fn of(snapshot: &Snapshot, object: &Object) -> Option<Quantities> {
     // Quantities are not reduced by an overlap: the element says how much it shares instead.
     let key = spatial::type_of(snapshot, object.id)?;
     if crate::bodies::KINDS.contains(&key.as_str()) {
-        let shared = crate::bodies::shared_volume(snapshot, object.id);
+        // Where three bodies stand in one place the pairs name the common part more than once:
+        // an element never shares more than it has.
+        let own = found.gross_volume.or(found.net_volume).unwrap_or(f64::MAX);
+        let shared = crate::bodies::shared_volume(snapshot, object.id).min(own);
         found.shared_volume = (shared > 0.0).then_some(shared);
     }
     Some(found)

@@ -1892,6 +1892,7 @@ impl Interaction for WallInteraction {
     fn frame(&mut self, cx: &InteractionContext<'_>) {
         // The plan symbols follow the camera of this frame, not the last pointer event.
         self.update_view(cx, None);
+        self.geometry_frame(cx);
         let right = cx.camera().right();
         self.right_xy = [right.x, right.y];
         if let Ok(document) = cx.document() {

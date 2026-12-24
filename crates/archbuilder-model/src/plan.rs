@@ -737,16 +737,26 @@ impl PlanSource<'_> {
         Some(out)
     }
 
-    fn wall_object(&self, object: &Object, detail: Detail) -> Option<SourceObject> {
+    /// Whether `def` draws the element `id`: not hidden in the view, by its filter, by its
+    /// phase or with its category.
+    fn draws(&self, def: &ViewDef, id: ObjectId) -> bool {
+        let category = spatial::type_of(self.snapshot, id)
+            .and_then(|k| Category::of_key(&k))
+            .map_or("", Category::key);
+        def.overrides.of(id, category).visible != Some(false)
+    }
+
+    fn wall_object(&self, object: &Object, detail: Detail, def: &ViewDef) -> Option<SourceObject> {
         if let Some(curtain) = crate::curtain::Derived::of(self.snapshot, object) {
             return self.curtain_object(&curtain);
         }
         // A column or a beam that the wall is not joined to and that this view cuts too stands
         // in front of it: the lines of the wall stop at its outline. One that ends below the
-        // cut is seen below and hidden by the cut wall, and takes nothing.
+        // cut is seen below and hidden by the cut wall, and takes nothing; nor does one this
+        // view does not draw.
         let over: Vec<crate::bodies::Taker> = crate::bodies::in_front(self.snapshot, object)
             .into_iter()
-            .filter(|t| t.z.0 < self.cut && self.cut < t.z.1)
+            .filter(|t| t.z.0 < self.cut && self.cut < t.z.1 && self.draws(def, t.by))
             .collect();
         let pieces = if over.is_empty() {
             cleanup::wall_pieces(self.snapshot, object)?.ok()?
@@ -1462,7 +1472,7 @@ impl PlanSource<'_> {
             _ => Detail::Fine,
         };
         match key.as_str() {
-            WALL => self.wall_object(&object, detail),
+            WALL => self.wall_object(&object, detail, def),
             FLOOR => self.floor_object(&object),
             ROOF => crate::roof::Derived::of(self.snapshot, &object)
                 .ok()
