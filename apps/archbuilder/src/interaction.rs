@@ -575,10 +575,24 @@ fn plan_candidates(
     match crate::plan_state::peek(snapshot, view) {
         Some(built) => archbuilder_model::plan::hits(&built, at, aperture).filter(stack()),
         None if selection.is_empty() => Vec::new(),
-        None => stack()
-            .into_iter()
-            .filter(|id| selection.contains(id))
-            .collect(),
+        None => {
+            let shown = in_plan(snapshot, view);
+            stack()
+                .into_iter()
+                .filter(|id| selection.contains(id) && shown(*id))
+                .collect()
+        }
+    }
+}
+
+/// Whether the plan view `view` shows an element, as far as its storey and its temporary hides
+/// tell: for while its drawing cannot say.
+fn in_plan(snapshot: &arc_doc::Snapshot, view: ObjectId) -> impl Fn(ObjectId) -> bool + '_ {
+    let filter = crate::plan_state::filter(view);
+    let storey = crate::plan_state::storey_of(snapshot, view).map(|(s, _)| s);
+    move |id| {
+        filter.shows(id)
+            && storey.is_none_or(|s| storey_above(snapshot, id).is_none_or(|of| of == s))
     }
 }
 
@@ -886,9 +900,11 @@ pub struct WallInteraction {
     /// The point under the pointer in a section or elevation, on the plane of its line.
     side_point: Option<Point3>,
     /// An annotation being dragged: it, where the drag started and where the pointer is.
-    annotate_drag: Option<(ObjectId, [f64; 2], [f64; 2])>,
+    annotate_drag: Option<(ObjectId, [f64; 2], Option<[f64; 2]>)>,
     /// The end of the dragged dimension that goes to another reference; none moves the whole.
     annotate_end: Option<usize>,
+    /// An end was clicked without a drag: the click that follows keeps the selection.
+    annotate_clicked: bool,
     /// The stair tool: stairs from a start and a direction.
     stairs: StairTool,
     /// The datum tool: grids and reference planes from two points.
@@ -1041,6 +1057,7 @@ impl WallInteraction {
             side_point: None,
             annotate_drag: None,
             annotate_end: None,
+            annotate_clicked: false,
             stairs: StairTool::new(),
             datums: crate::datum_tool::DatumTool::new(),
             datum_snap: (Vec::new(), Vec::new()),
@@ -1490,7 +1507,7 @@ impl WallInteraction {
         self.stairs.stop();
         self.datums.stop();
         self.annotate = crate::annotation_tool::AnnotationTool::new();
-        self.annotate_hover.clear();
+        self.cancel_annotate_drag();
         self.datum_ghost.clear();
         self.stair_ghost.clear();
         self.room_hover.clear();
@@ -2043,6 +2060,11 @@ fn storey_above(snapshot: &arc_doc::Snapshot, mut id: ObjectId) -> Option<Object
     None
 }
 
+/// Whether a pointer pressed at `press` and now at `at` (logical pixels) is dragging.
+fn beyond_click(press: [f64; 2], at: [f64; 2]) -> bool {
+    (at[0] - press[0]).hypot(at[1] - press[1]) > crate::direct::DRAG_PIXELS
+}
+
 /// What a refused command is told with. A value out of range names a field of a record, which
 /// means nothing on the canvas.
 fn words(l: &arc_app::locale::Localizer, error: &Error) -> String {
@@ -2346,6 +2368,7 @@ impl Interaction for WallInteraction {
             self.picker.reset();
             self.direct.cancel();
             self.band = None;
+            self.cancel_annotate_drag();
             self.refresh_direct(cx);
         }
         // A line that is exactly a shortcut starts its command, as Enter on it does.
@@ -3754,7 +3777,14 @@ impl WallInteraction {
 
     /// Whether a drag of the selection or a selection box is under way.
     pub(super) fn gesture_live(&self) -> bool {
-        self.direct.dragging() || self.band.is_some()
+        self.direct.dragging() || self.band.is_some() || self.annotate_drag.is_some()
+    }
+
+    /// Ends a drag of a dimension or a note without moving it.
+    fn cancel_annotate_drag(&mut self) {
+        self.annotate_drag = None;
+        self.annotate_end = None;
+        self.annotate_hover.clear();
     }
 
     /// What changes a drag while the pointer rests: a modifier pressed or let go, and the view
@@ -3772,6 +3802,7 @@ impl WallInteraction {
         if (!focused || other_view || gone) && self.gesture_live() {
             self.direct.cancel();
             self.band = None;
+            self.cancel_annotate_drag();
             self.refresh_direct(cx);
             if gone && let Some(l) = self.localizer(cx.language()) {
                 let text = l.format(DRAG_GONE.message_id, &[]).text;
@@ -4984,8 +5015,8 @@ impl WallInteraction {
                         .flat_map(|l| std::iter::once(l.source).chain(l.joined.iter().map(|j| j.0)))
                         .collect()
                 });
-        // What an open plan's filter lets through, for while its drawing is being rebuilt.
-        let filter = self.habits.plan.map(crate::plan_state::filter);
+        // What an open plan shows, for while its drawing is being rebuilt.
+        let plan = self.habits.plan.map(|view| in_plan(&snapshot, view));
         // A section or an elevation lists only itself: its drawing holds the rest.
         let drawing = self
             .habits
@@ -4998,8 +5029,8 @@ impl WallInteraction {
                 && match &drawn {
                     Some(drawn) => drawn.contains(&id),
                     None if drawing => !optional.contains(&id),
-                    None if filter.is_some() => {
-                        !optional.contains(&id) && filter.as_ref().is_some_and(|f| f.shows(id))
+                    None if plan.is_some() => {
+                        !optional.contains(&id) && plan.as_ref().is_some_and(|shown| shown(id))
                     }
                     None => {
                         !lists.hidden.contains(&id)
@@ -5007,8 +5038,8 @@ impl WallInteraction {
                     }
                 }
         };
-        use archbuilder_model::types::{COLUMN, FLOOR, ROOF, WALL};
-        let mut unseen: Vec<ObjectId> = [WALL, COLUMN, FLOOR, ROOF]
+        use archbuilder_model::types::{COLUMN, DOOR, FLOOR, ROOF, WALL, WINDOW as PANE};
+        let mut unseen: Vec<ObjectId> = [WALL, COLUMN, FLOOR, ROOF, DOOR, PANE]
             .into_iter()
             .flat_map(|key| spatial::objects(&snapshot, key))
             .map(|o| o.id)
@@ -5659,7 +5690,7 @@ impl WallInteraction {
         let still = (event.kind == PointerKind::Release)
             .then_some(self.annotate_drag)
             .flatten()
-            .filter(|(_, from, _)| *from == p)
+            .filter(|(.., press)| press.is_some_and(|press| !beyond_click(press, event.pixel)))
             .map(|(id, ..)| id);
         let taken = self.annotate_drag_pointer(cx, &drawn, Some(view))?;
         if let Some(id) = still {
@@ -5679,6 +5710,8 @@ impl WallInteraction {
         self.cursor = Some(at);
         let ppu = (self.ppu > 0.0).then_some(self.ppu);
         let aperture = PICK_PIXELS / ppu.unwrap_or(20.0);
+        let unseen = self.unseen(cx);
+        self.annotate.set_unseen(unseen);
         match event.kind {
             PointerKind::Move => {
                 let z = self
@@ -5768,7 +5801,9 @@ impl WallInteraction {
         };
         let at = [model.x, model.y];
         match event.kind {
+            PointerKind::Click => std::mem::take(&mut self.annotate_clicked).then_some(true),
             PointerKind::Press if event.button == Some(PointerButton::Primary) => {
+                self.annotate_clicked = false;
                 let aperture = PICK_PIXELS / self.ppu.max(1.0e-6);
                 let snapshot = document.snapshot();
                 // An end of a selected dimension comes before the dimension as a whole.
@@ -5782,12 +5817,18 @@ impl WallInteraction {
                     Some((_, id, _)) => id,
                     None => crate::annotation_tool::annotation_at(&snapshot, view, at, aperture)?,
                 };
-                self.annotate_drag = Some((id, at, at));
+                self.annotate_drag = Some((id, at, Some(event.pixel)));
                 Some(true)
             }
             PointerKind::Move => {
                 let drag = self.annotate_drag.as_mut()?;
-                drag.2 = at;
+                if drag
+                    .2
+                    .is_some_and(|press| !beyond_click(press, event.pixel))
+                {
+                    return Some(true);
+                }
+                drag.2 = None;
                 let (id, from) = (drag.0, drag.1);
                 if let Some(index) = self.annotate_end {
                     self.annotate_hover = self.end_preview(cx, view, id, index, at);
@@ -5805,19 +5846,20 @@ impl WallInteraction {
                 Some(true)
             }
             PointerKind::Release => {
-                let (id, from, _) = self.annotate_drag.take()?;
+                let (id, from, press) = self.annotate_drag.take()?;
                 self.annotate_hover.clear();
+                // A click with a slight movement moves nothing (editing behavior 3.3).
+                let moved = press.is_none_or(|press| beyond_click(press, event.pixel));
                 if let Some(index) = self.annotate_end.take() {
-                    if from != at
-                        && let Some((_, params)) = self.end_hit(cx, id, index, at)
-                    {
+                    self.annotate_clicked = !moved;
+                    if moved && let Some((_, params)) = self.end_hit(cx, id, index, at) {
                         let mut invocation = Invocation::new(REATTACH, params);
                         invocation.seed = self.next_seed();
                         if let Err(error) = cx.invoke(invocation) {
                             self.notice_error(cx, &error);
                         }
                     }
-                } else if from != at
+                } else if moved
                     && let Err(error) = self.with_annotate(cx, |_, env, run| {
                         crate::annotation_tool::drag(env, run, id, from, at)
                     })
@@ -5842,7 +5884,9 @@ impl WallInteraction {
         let snapshot = cx.document().ok()?.snapshot();
         let ppu = self.ppu.max(1.0e-6);
         let mode = crate::annotation_tool::Mode::Dimension;
-        let hit = crate::annotation_tool::hover(&snapshot, mode, at, PICK_PIXELS / ppu, Some(ppu))?;
+        let unseen = self.unseen(cx);
+        let aperture = PICK_PIXELS / ppu;
+        let hit = crate::annotation_tool::hover(&snapshot, mode, at, aperture, Some(ppu), &unseen)?;
         crate::annotation_tool::reattached(&snapshot, id, index, &hit)
     }
 

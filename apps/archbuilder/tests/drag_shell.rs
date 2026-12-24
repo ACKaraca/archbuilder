@@ -2243,3 +2243,89 @@ fn zoomed_out_a_corner_shows_its_button_only_when_asked() {
     ui.select(&[short]);
     assert!(marked(&mut ui), "a selected wall");
 }
+
+/// Two walls with a selected dimension between their starts, and a third wall beyond.
+fn dimensioned(ui: &mut Ui) -> [ObjectId; 4] {
+    let a = wall(ui, [0.0, 0.0], [0.0, 3.0]);
+    let b = wall(ui, [4.0, 0.0], [4.0, 3.0]);
+    let c = wall(ui, [6.0, 0.0], [6.0, 3.0]);
+    plan(ui);
+    let dimension = ui.run(
+        "archbuilder.annotation.dimension",
+        json!({
+            "anchors": [
+                {"role": "start", "object": a.to_string()},
+                {"role": "start", "object": b.to_string()},
+            ],
+            "offset": -1.0,
+        }),
+    );
+    let dimension = id(&dimension["annotation"]);
+    settle(ui);
+    ui.select(&[dimension]);
+    ui.frame(Vec::new(), Vec::new());
+    [a, b, c, dimension]
+}
+
+#[test]
+fn a_dimension_end_stays_on_a_slight_movement_an_escape_and_the_other_end() {
+    let mut ui = Ui::new("dimension-still");
+    let [_, b, _, dimension] = dimensioned(&mut ui);
+    let before = ui.snapshot().revision();
+    let end = ui.screen([4.0, 0.0, 0.0]);
+    for by in [1.0, 3.0] {
+        ui.drag(end, end + egui::vec2(by, 0.0));
+        ui.drop_at(end + egui::vec2(by, 0.0));
+        assert_eq!(ui.snapshot().revision(), before, "{by} px");
+        assert_eq!(ui.selection(), [dimension]);
+    }
+    // Escape ends the drag: the release attaches nothing.
+    let away = ui.screen([6.0, 0.0, 0.0]);
+    ui.drag(end, away);
+    ui.key(egui::Key::Escape);
+    ui.drop_at(away);
+    assert_eq!(ui.snapshot().revision(), before);
+    // Onto the other end the dimension would measure nothing.
+    ui.select(&[dimension]);
+    drag(&mut ui, [4.0, 0.0, 0.0], [0.0, 0.0, 0.0]);
+    assert_eq!(ui.snapshot().revision(), before);
+    assert_eq!(permanent(&ui).remove(0).anchors[1].object, Some(b));
+}
+
+#[test]
+fn the_dimension_tool_takes_the_walls_of_the_storey_shown_under_another() {
+    let mut ui = Ui::new("dimension-storeys");
+    let upper = ui.run("archbuilder.storey.add", json!({"elevation": 9.0}));
+    let walls = [0.0, 4.0].map(|x| {
+        ui.run(
+            "archbuilder.wall.create",
+            json!({"start": [x, 0.0], "end": [x, 3.0], "storey": upper["storey"]}),
+        );
+        wall(&mut ui, [x, 0.0], [x, 3.0])
+    });
+    plan(&mut ui);
+    ui.invoke("archbuilder.annotation.dimension", json!({}));
+    for at in [[0.0, 0.0, 0.0], [4.0, 0.0, 0.0], [2.0, 1.5, 0.0]] {
+        let at = ui.screen(at);
+        click(&mut ui, at);
+    }
+    let made = permanent(&ui);
+    let on: Vec<_> = made[0].anchors.iter().filter_map(|a| a.object).collect();
+    assert_eq!(on, walls);
+}
+
+#[test]
+fn an_element_of_another_storey_is_not_grabbed_while_the_plan_is_not_drawn() {
+    let mut ui = Ui::new("undrawn-upper");
+    let upper = ui.run("archbuilder.storey.add", json!({"elevation": 9.0}));
+    ui.run(
+        "archbuilder.railing.create",
+        json!({"points": [[0.0, 0.0], [4.0, 0.0]], "storey": upper["storey"]}),
+    );
+    ui.invoke(ui::OPEN_VIEW, json!({"view": "plan"}));
+    let element = only(&ui, "archbuilder.railing");
+    ui.select(&[element]);
+    let before = values(&ui, element);
+    drag(&mut ui, [2.0, 0.0, 0.0], [2.0, 1.0, 0.0]);
+    assert_eq!(values(&ui, element), before);
+}

@@ -145,7 +145,8 @@ impl Rig {
 fn hover_names_the_wall_face_door_and_free_point_under_the_pointer() {
     let rig = Rig::new();
     let snapshot = rig.snapshot();
-    let near = |at, mode| annotation_tool::hover(&snapshot, mode, at, 0.15, Some(50.0)).unwrap();
+    let near =
+        |at, mode| annotation_tool::hover(&snapshot, mode, at, 0.15, Some(50.0), &[]).unwrap();
     // The door wins over the wall it stands in.
     let hit = near([2.0, 0.0], Mode::Dimension);
     assert_eq!(
