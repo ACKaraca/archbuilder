@@ -1514,27 +1514,94 @@ pub fn vertices_by(
     offset: f64,
     want: &dyn Fn(usize, &[[f64; 2]]) -> Face,
 ) -> std::result::Result<Vec<Vertex>, WallsRefusal> {
+    // shortcut: an arc of which one piece is in the chain is not seen as an arc here, pass the
+    // arcs of the storey with `vertices_with` where a wall region is at hand.
+    vertices_with(walls, offset, want, &arcs_of(walls))
+}
+
+/// The arc walls among `walls`, which holds the pieces of an arc one after the other: the
+/// walls with two pieces that turn from each other.
+#[must_use]
+pub fn arcs_of(walls: &[(ObjectId, Wall)]) -> Vec<ObjectId> {
+    let n = walls.len();
+    let mut arcs: Vec<ObjectId> = (0..n)
+        .filter(|&k| {
+            let (a, b) = (&walls[k], &walls[(k + 1) % n]);
+            a.0 == b.0
+                && cross(sub(a.1.end, a.1.start), sub(b.1.end, b.1.start)).abs()
+                    > 1.0e-9 * a.1.length() * b.1.length()
+        })
+        .map(|k| walls[k].0)
+        .collect();
+    arcs.sort_unstable();
+    arcs.dedup();
+    arcs
+}
+
+/// [`vertices_by`] with the arc walls named: `arcs` holds the walls of which `walls` has
+/// pieces of an arc (a wall region names those of its storey).
+///
+/// A chain of straight walls is read with every face run to where it meets the next; where
+/// that is a sound loop it is the boundary, whatever its shape. A chain with a piece of an arc
+/// must also lie along its center line ([`near`]); one that does not, in no reading, is
+/// refused, because a loop that runs far out of its walls is worse than none.
+///
+/// # Errors
+/// [`WallsRefusal`].
+pub fn vertices_with(
+    walls: &[(ObjectId, Wall)],
+    offset: f64,
+    want: &dyn Fn(usize, &[[f64; 2]]) -> Face,
+    arcs: &[ObjectId],
+) -> std::result::Result<Vec<Vertex>, WallsRefusal> {
     // The faces are asked once, with the center line of the whole chain.
     let center = vec![Face::Center; walls.len()];
-    let polygon = read(walls, offset, &center, Steps::None)?.polygon;
+    let polygon = read(walls, offset, &center, Steps::None, arcs)?.polygon;
     let asked: Vec<Face> = (0..walls.len()).map(|k| want(k, &polygon)).collect();
+    let inner = offset.abs() < 1.0e-12
+        && asked
+            .iter()
+            .all(|f| matches!(f, Face::Interior | Face::CoreInterior));
+    let fits =
+        |vertices: &[Vertex]| sound(vertices) && near(vertices, &polygon, walls, offset, inner);
     // Every face runs to where it meets the next, but for the step where an arc runs into a
-    // wall of another thickness. Where that is a sound loop it is the boundary: a plan of
-    // straight walls that closes this way is read in no other.
-    let first = read(walls, offset, &asked, Steps::Arcs)?;
-    if sound(&first.vertices) {
+    // wall of another thickness.
+    let first = read(walls, offset, &asked, Steps::Arcs, arcs)?;
+    if !walls.iter().any(|(id, _)| arcs.contains(id)) {
+        // Straight walls: where that is a sound loop it is the boundary, so a plan that closes
+        // this way is read in no other.
+        if sound(&first.vertices) {
+            return Ok(first.vertices);
+        }
+        return Ok(repaired(walls, offset, &asked, arcs)
+            .filter(|vertices| fits(vertices))
+            .unwrap_or(first.vertices));
+    }
+    if fits(&first.vertices) {
         return Ok(first.vertices);
     }
-    // A plan with arcs that closed without the step stays closed.
-    if first.stepped
-        && let Ok(plain) = read(walls, offset, &asked, Steps::None)
-        && sound(&plain.vertices)
-    {
-        return Ok(plain.vertices);
+
+    if let Some(vertices) = repaired(walls, offset, &asked, arcs).filter(|v| fits(v)) {
+        return Ok(vertices);
     }
-    Ok(repaired(walls, offset, &asked)
-        .filter(|vertices| sound(vertices) && near(vertices, &polygon, walls, offset))
-        .unwrap_or(first.vertices))
+    // The reading without a step, which closed such plans before, unless it is turned inside
+    // out, larger than its center line, or a loop of inner faces that leaves its center line: a
+    // sharp corner whose faces meet far off lies inside, a spike does not.
+    let plain = if first.stepped {
+        read(walls, offset, &asked, Steps::None, arcs)?.vertices
+    } else {
+        first.vertices
+    };
+    let points: Vec<[f64; 2]> = plain.iter().map(|v| v.point).collect();
+    let kept = !inner
+        || points
+            .iter()
+            .all(|p| inside(&polygon, *p) || away(&polygon, *p) < 1.0e-6);
+    if sound(&plain) && right_way(&points, &polygon, inner) && kept {
+        Ok(plain)
+    } else {
+        Err(WallsRefusal::NoLoop)
+    }
 }
 
 /// Whether the vertices are a loop a boundary may have: simple, with edges long enough.
@@ -1547,25 +1614,47 @@ fn sound(vertices: &[Vertex]) -> bool {
     .is_ok()
 }
 
-/// Whether the loop of `vertices` lies along the center line `polygon` of its walls: its area
-/// differs from that of the center line by no more than the band of the walls' thickness.
+/// Whether the loop `points` runs the way its center line `polygon` does and, as a loop of
+/// inner faces, is no larger than it.
+fn right_way(points: &[[f64; 2]], polygon: &[[f64; 2]], inner: bool) -> bool {
+    let (own, center) = (signed_area(points), signed_area(polygon));
+    own * center > 0.0 && (!inner || own.abs() <= center.abs() + 1.0e-9)
+}
+
+/// Whether the loop of `vertices` lies along the center line `polygon` of its walls: it runs
+/// the same way, a loop of inner faces is no larger, its area differs from that of the center
+/// line by no more than the band of the walls' thickness, and no vertex is farther from the
+/// center line than one and a half times the thickest wall.
 fn near(
     vertices: &[Vertex],
     polygon: &[[f64; 2]],
     walls: &[(ObjectId, Wall)],
     offset: f64,
+    inner: bool,
 ) -> bool {
     let points: Vec<[f64; 2]> = vertices.iter().map(|v| v.point).collect();
     let n = polygon.len();
     let around: f64 = (0..n)
-        .map(|k| {
-            let d = sub(polygon[(k + 1) % n], polygon[k]);
-            d[0].hypot(d[1])
-        })
+        .map(|k| sub(polygon[(k + 1) % n], polygon[k]))
+        .map(|d| d[0].hypot(d[1]))
         .sum();
-    let thickest = walls.iter().map(|(_, w)| w.thickness).fold(0.0, f64::max);
-    (signed_area(&points).abs() - signed_area(polygon).abs()).abs()
-        <= around * (thickest + offset.abs())
+    let thickest = walls.iter().map(|(_, w)| w.thickness).fold(0.0, f64::max) + offset.abs();
+    right_way(&points, polygon, inner)
+        && (signed_area(&points).abs() - signed_area(polygon).abs()).abs() <= around * thickest
+        && points.iter().all(|p| away(polygon, *p) <= 1.5 * thickest)
+}
+
+/// The distance of `p` from the nearest edge of the loop `polygon`.
+fn away(polygon: &[[f64; 2]], p: [f64; 2]) -> f64 {
+    let n = polygon.len();
+    (0..n)
+        .map(|k| {
+            let (from, d) = (polygon[k], sub(polygon[(k + 1) % n], polygon[k]));
+            let t = (dot(sub(p, from), d) / dot(d, d).max(1.0e-18)).clamp(0.0, 1.0);
+            let foot = sub(p, [from[0] + d[0] * t, from[1] + d[1] * t]);
+            foot[0].hypot(foot[1])
+        })
+        .fold(f64::MAX, f64::min)
 }
 
 /// The reading of a chain whose first reading is no sound loop. Two things are read otherwise:
@@ -1576,7 +1665,12 @@ fn near(
 ///   rounded corners). Such walls are left out and the chain is read again, until every wall
 ///   that is left has its edge. A chain that cannot be read without them stays as it was read
 ///   with them.
-fn repaired(walls: &[(ObjectId, Wall)], offset: f64, asked: &[Face]) -> Option<Vec<Vertex>> {
+fn repaired(
+    walls: &[(ObjectId, Wall)],
+    offset: f64,
+    asked: &[Face],
+    arcs: &[ObjectId],
+) -> Option<Vec<Vertex>> {
     let mut chain: Vec<usize> = (0..walls.len()).collect();
     let mut before = None;
     // Every round leaves a wall out, so there are no more rounds than walls.
@@ -1589,7 +1683,7 @@ fn repaired(walls: &[(ObjectId, Wall)], offset: f64, asked: &[Face]) -> Option<V
             .iter()
             .filter_map(|k| asked.get(*k).copied())
             .collect();
-        let Ok(reading) = read(&current, offset, &faces, Steps::All) else {
+        let Ok(reading) = read(&current, offset, &faces, Steps::All, arcs) else {
             return before;
         };
         if reading.swallowed.is_empty() {
@@ -1624,10 +1718,8 @@ struct Reading {
 enum Steps {
     /// Nowhere.
     None,
-    /// Where a facet of an arc wall meets another wall: an arc that runs into a wall of
+    /// Where a piece of an arc wall meets another wall: an arc that runs into a wall of
     /// another thickness. No third wall is looked for there.
-    // shortcut: an arc with one facet in the chain is not seen as an arc, read the wall records
-    // when that matters.
     Arcs,
     /// Between any two walls.
     All,
@@ -1712,18 +1804,12 @@ fn read(
     offset: f64,
     asked: &[Face],
     steps: Steps,
+    arcs: &[ObjectId],
 ) -> std::result::Result<Reading, WallsRefusal> {
     let n = walls.len();
     if !(3..=MAX_VERTICES).contains(&n) || asked.len() != n {
         return Err(WallsRefusal::NoLoop);
     }
-    // A facet of an arc wall: its neighbor of the same wall turns away from it.
-    let facet = |k: usize, other: usize| {
-        let (a, b) = (&walls[k], &walls[other]);
-        a.0 == b.0
-            && cross(sub(a.1.end, a.1.start), sub(b.1.end, b.1.start)).abs()
-                > 1.0e-9 * a.1.length() * b.1.length()
-    };
     let stepped = std::cell::Cell::new(false);
     // Vertex k is where wall k-1 meets wall k: one point, or two where a step is needed.
     let lines = |faces: &[Face],
@@ -1742,7 +1828,7 @@ fn read(
                         Steps::All => true,
                         Steps::Arcs => {
                             walls[before].0 != walls[k].0
-                                && (facet(before, (before + n - 1) % n) || facet(k, (k + 1) % n))
+                                && (arcs.contains(&walls[before].0) || arcs.contains(&walls[k].0))
                         }
                     };
                     // The step, measured on the loop's own center line.
@@ -2025,6 +2111,8 @@ pub struct WallRegion {
     /// The area inside the center lines of the walls with the holes' center-line areas taken out,
     /// in square meters.
     pub center_area: f64,
+    /// The arc walls among the walls the regions were found in ([`arcs_of`]).
+    pub arcs: Vec<ObjectId>,
 }
 
 impl WallRegion {
@@ -2074,6 +2162,7 @@ pub fn regions(walls: &[(ObjectId, Wall)]) -> Option<Vec<WallRegion>> {
         return None;
     }
     let given = walls;
+    let arcs = arcs_of(given);
     let snapped = snap_ends_to_walls(walls);
     let walls = snapped.as_slice();
     let tol = 1.0e-3;
@@ -2209,6 +2298,7 @@ pub fn regions(walls: &[(ObjectId, Wall)]) -> Option<Vec<WallRegion>> {
             walls: chain_of(&stack, &pieces, given),
             holes: Vec::new(),
             center_area: area,
+            arcs: arcs.clone(),
         });
         sides.push(stack);
     }
@@ -2435,10 +2525,11 @@ mod tests {
         for region in regions(&facets).unwrap_or_default() {
             let Some(chain) = &region.walls else { continue };
             let asked = vec![Face::Interior; chain.len()];
-            let Ok(plain) = read(chain, 0.0, &asked, Steps::None) else {
+            let Ok(plain) = read(chain, 0.0, &asked, Steps::None, &[]) else {
                 continue;
             };
-            let got = vertices_of_walls(chain, Face::Interior, 0.0).unwrap();
+            let got =
+                vertices_with(chain, 0.0, &|_, _| Face::Interior, &region.arcs).unwrap_or_default();
             rooms += 1;
             if sound(&plain.vertices) && got == plain.vertices {
                 kept += 1;
@@ -2448,7 +2539,11 @@ mod tests {
                 let drawn = between_drawn(walls, &region.polygon).unwrap();
                 gap = gap.max((area_of(&got) - drawn).abs());
             } else {
-                assert!(!sound(&plain.vertices), "a plan that closed is open");
+                // Only a chain with a piece of an arc may be refused though its faces close.
+                assert!(
+                    !sound(&plain.vertices) || chain.iter().any(|(id, _)| region.arcs.contains(id)),
+                    "a plan that closed is open"
+                );
             }
         }
         (rooms, closed, kept, gap)
@@ -2562,7 +2657,7 @@ mod tests {
                 continue;
             }
             let asked = vec![Face::Interior; n];
-            let Ok(plain) = read(&walls, 0.0, &asked, Steps::None) else {
+            let Ok(plain) = read(&walls, 0.0, &asked, Steps::None, &[]) else {
                 continue;
             };
             if sound(&plain.vertices) {
@@ -2574,6 +2669,86 @@ mod tests {
         }
         assert!(all > 150, "{all}");
         assert_eq!(same, all);
+    }
+
+    /// Walls as `(start, end, thickness, bulge)`.
+    fn plan(lines: &[([f64; 2], [f64; 2], f64, f64)]) -> Vec<(ObjectId, Wall)> {
+        lines
+            .iter()
+            .zip(1_u64..)
+            .map(|((a, b, thickness, bulge), k)| {
+                let own = Wall {
+                    thickness: *thickness,
+                    bulge: *bulge,
+                    ..wall(*a, *b)
+                };
+                (id(k), own)
+            })
+            .collect()
+    }
+
+    #[test]
+    fn a_room_with_arcs_is_never_a_loop_that_leaves_its_walls() {
+        // Two arcs that cross just before their common end, where a thin wall ends too: the
+        // room to the right had a spike 2.6 m out of the building, and the sliver between the
+        // arcs was a room turned inside out. Neither is a room now; the room to the left is the
+        // area between its drawn walls.
+        let crossing = plan(&[
+            ([0.0, 5.0], [6.0, 5.0], 0.3, 0.2),
+            ([6.0, 5.0], [6.0, 0.0], 0.3, 0.2),
+            ([9.5, 5.0], [6.0, 5.0], 0.1, 0.0),
+            ([6.0, 0.0], [9.5, 0.0], 0.2, 0.0),
+            ([9.5, 0.0], [9.5, 5.0], 0.2, 0.0),
+            ([0.0, 0.0], [6.0, 0.0], 0.2, 0.0),
+            ([0.0, 0.0], [0.0, 5.0], 0.2, 0.0),
+        ]);
+        assert_eq!(judged(&crossing).1, 1);
+        assert!(judged(&crossing).3 < 1.0e-3);
+        // A curved partition under a top wall that is an arc of another thickness on one side
+        // and straight on the other: one piece of the arc lies in the room to the right, nearly
+        // in line with the straight wall, and its face ran 7.5 m past the corner.
+        let partition = plan(&[
+            ([3.0, 0.0], [3.0, 3.4], 0.15, -0.1),
+            ([3.0, 3.4], [0.0, 3.4], 0.4, 0.01),
+            ([3.0, 3.4], [8.0, 3.4], 0.2, 0.0),
+            ([0.0, 0.0], [0.0, 3.4], 0.25, 0.0),
+            ([3.0, 0.0], [0.0, 0.0], 0.1, 0.0),
+            ([3.0, 0.0], [8.0, 0.0], 0.1, 0.0),
+            ([8.0, 0.0], [8.0, 3.4], 0.12, 0.0),
+        ]);
+        let (rooms, closed, _, gap) = judged(&partition);
+        assert_eq!((rooms, closed), (2, 2));
+        assert!(gap < 0.01, "{gap}");
+    }
+
+    #[test]
+    fn random_plans_where_two_arcs_and_a_wall_meet_lie_between_the_drawn_walls() {
+        // Two rooms under a top wall that is an arc on one side and straight on the other,
+        // with an arc between them, every wall of a thickness of its own and the arcs bulging
+        // either way: the arcs may cross before their common end. A room that closes lies
+        // between its drawn walls; one that would not is no room.
+        let mut dice = Dice(20_260_103);
+        let (mut rooms, mut closed, mut worst) = (0, 0, 0.0_f64);
+        for _ in 0..200 {
+            let (w, h) = (6.0 + 8.0 * dice.roll(), 3.0 + 5.0 * dice.roll());
+            let x = w * (0.3 + 0.4 * dice.roll());
+            let bulge = |dice: &mut Dice| (dice.roll() - 0.5) * 0.5;
+            let lines = [
+                ([0.0, h], [x, h], dice.thickness(), bulge(&mut dice)),
+                ([x, h], [x, 0.0], dice.thickness(), bulge(&mut dice)),
+                ([w, h], [x, h], dice.thickness(), 0.0),
+                ([x, 0.0], [w, 0.0], dice.thickness(), 0.0),
+                ([w, 0.0], [w, h], dice.thickness(), 0.0),
+                ([0.0, 0.0], [x, 0.0], dice.thickness(), 0.0),
+                ([0.0, 0.0], [0.0, h], dice.thickness(), 0.0),
+            ];
+            let (found, sound, _, gap) = judged(&plan(&lines));
+            rooms += found;
+            closed += sound;
+            worst = worst.max(gap);
+        }
+        assert!(closed * 20 > rooms * 19, "{closed} of {rooms}");
+        assert!(worst < 0.1, "{worst}");
     }
 
     /// The 10 x 6 house, drawn clockwise: bottom-left, top-left, top-right, bottom-right.

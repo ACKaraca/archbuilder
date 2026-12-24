@@ -130,7 +130,7 @@ impl Footprint {
 /// valid boundary.
 fn boundary_of(region: &WallRegion) -> Option<Boundary> {
     let chain = |walls: &[(ObjectId, Wall)], face: Face| -> Option<Vec<[f64; 2]>> {
-        let vertices = floor::vertices_of_walls(walls, face, 0.0).ok()?;
+        let vertices = floor::vertices_with(walls, 0.0, &|_, _| face, &region.arcs).ok()?;
         Some(vertices.iter().map(|v| v.point).collect())
     };
     let mut loops = vec![chain(region.walls.as_ref()?, Face::Interior)?];

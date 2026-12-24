@@ -425,8 +425,15 @@ into it), the boundary steps from one face to the other where the walls meet, as
 walls in one line. A chain that gives no sound loop is read again with that step between any two
 walls that go on within 7.5 degrees, and without the walls shorter than they are thick whose edge
 on their face would run against them (a rest of a few millimeters between two rounded corners);
-the result is taken when it is a sound loop along the center lines, else the first reading stays
-(`floor::vertices_by`). The point must
+the result is taken when it is a sound loop along the center lines, else the first reading stays.
+A chain with a piece of an arc wall is held to more, in every reading: its loop must run the way
+its center line does, a loop of inner faces must be no larger than the center line, and no vertex
+may be farther from the center line than one and a half times the thickest wall; the reading
+without a step is the last one tried, and is taken only when a loop of inner faces stays inside
+its center line. A chain for which no reading does is refused and bounds no room: a loop that
+runs out of its walls is worse than none. The regions of a storey name its arc walls
+(`WallRegion::arcs`), so one piece of an arc in a loop is known as one (`floor::vertices_with`;
+`floor::vertices_by` sees an arc by two of its pieces). The point must
 also lie inside that boundary, not in a wall's thickness. Area, perimeter and volume (area times the
 height from base to top) are derived and never stored. States: *enclosed*; *unenclosed* (no closed
 loop around the point: warning, no area, perimeter or volume); *redundant* (another room's point is
