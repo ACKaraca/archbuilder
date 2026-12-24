@@ -910,11 +910,7 @@ impl WallInteraction {
             .as_ref()
             .map(|s| visibility::kinds_of(s, cx.selection()))
             .unwrap_or_default();
-        let can_back = self
-            .current_line()
-            .active()
-            .is_some_and(|s| !s.answers().is_empty())
-            || self.tool.chain().is_some_and(|c| c.walls > 0);
+        let can_back = self.steps_back() > 0;
         menu::entries(&menu::State {
             running,
             can_back,
@@ -1098,6 +1094,24 @@ impl WallInteraction {
         self.intent(cx, &Intent::new(archbuilder_commands::wall::OBJECT_DELETE))
     }
 
+    /// What Back can take back: the answers the user gave to the prompt in progress, the walls
+    /// of the chain and the elements the running tool made. Answers a tool gave again itself are
+    /// not the user's to step back through.
+    pub(super) fn steps_back(&self) -> usize {
+        let (replayed, made) = if self.floors.running() {
+            (self.floors.replayed(), self.floors.made())
+        } else if self.stairs.running() {
+            (self.stairs.replayed(), self.stairs.made())
+        } else {
+            (0, 0)
+        };
+        let answers = self
+            .current_line()
+            .active()
+            .map_or(0, |s| s.answers().len());
+        answers.saturating_sub(replayed) + made + self.tool.chain().map_or(0, |c| c.walls)
+    }
+
     /// Undo while a command runs steps back inside it, and cancels it at its first prompt; the
     /// document is undone only when nothing runs.
     pub(super) fn undo(&mut self, cx: &InteractionContext<'_>) -> Result<()> {
@@ -1113,22 +1127,7 @@ impl WallInteraction {
             cx.ask(Intent::new(arc_app::commands::EDIT_UNDO));
             return Ok(());
         }
-        // Answers a tool gave again itself are not the user's to step back through; with none
-        // of the user's own, Undo takes back the last element made.
-        let (replayed, made) = if self.floors.running() {
-            (self.floors.replayed(), self.floors.made())
-        } else if self.stairs.running() {
-            (self.stairs.replayed(), self.stairs.made())
-        } else {
-            (0, 0)
-        };
-        let answered = self
-            .current_line()
-            .active()
-            .is_some_and(|s| s.answers().len() > replayed)
-            || made > 0
-            || self.tool.chain().is_some_and(|c| c.walls > 0);
-        if answered {
+        if self.steps_back() > 0 {
             self.line(cx, LineAction::Back)
         } else {
             self.line(cx, LineAction::Cancel)

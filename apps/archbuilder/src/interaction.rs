@@ -2616,9 +2616,9 @@ impl Interaction for WallInteraction {
         InteractionOutput {
             status: LineStatus {
                 active: self.line_active(),
-                // The walls of a chain count: Back (Ctrl+Z, Undo last point) takes the last one back.
-                answers: line.active().map_or(0, |s| s.answers().len())
-                    + self.tool.chain().map_or(0, |c| c.walls),
+                // The walls of a chain and the elements made count: Back (Ctrl+Z, Undo last
+                // point) takes the last one back.
+                answers: self.steps_back(),
                 has_selection: false,
                 has_last: line.last().is_some(),
             },
