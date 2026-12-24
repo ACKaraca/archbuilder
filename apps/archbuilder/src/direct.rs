@@ -52,6 +52,7 @@
 
 mod dims;
 
+pub(crate) use dims::edge_gaps;
 pub use dims::{Dim, Measure};
 
 use std::collections::BTreeMap;

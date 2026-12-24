@@ -84,6 +84,8 @@ pub struct FloorSketch {
     pub changed: bool,
     /// What the last click could not do, to be said, taken once.
     hint: Option<Hint>,
+    /// The clear distances shown beside the selected edge, each with its text.
+    pub gaps: Vec<([P; 2], String)>,
 }
 
 /// Why a click did nothing.
@@ -147,6 +149,7 @@ impl FloorSketch {
             freed: 0,
             changed: false,
             hint: None,
+            gaps: Vec::new(),
         })
     }
 
@@ -259,6 +262,17 @@ impl FloorSketch {
             return true;
         }
         false
+    }
+
+    /// The two ends of the selected edge, when it is a straight one.
+    #[must_use]
+    pub fn straight_edge(&self) -> Option<(P, P)> {
+        let Some(Sel::Edge(k)) = self.selected else {
+            return None;
+        };
+        self.at(k)
+            .filter(|(.., bulge)| *bulge == 0.0)
+            .map(|(a, b, _)| (a, b))
     }
 
     /// The pointer at `p` while a drag runs.
@@ -534,6 +548,18 @@ impl FloorSketch {
                 });
             }
         }
+        out.extend(self.gaps.iter().flat_map(|([a, b], text)| {
+            [
+                ProductOverlay::Path {
+                    points: vec![p3(*a), p3(*b)],
+                    dashed: true,
+                },
+                ProductOverlay::Label {
+                    at: p3([(a[0] + b[0]) / 2.0, (a[1] + b[1]) / 2.0]),
+                    text: text.clone(),
+                },
+            ]
+        }));
         for (k, v) in self.sketch.vertices.iter().enumerate() {
             let c = v.point;
             let color = if self.selected == Some(Sel::Vertex(k)) {

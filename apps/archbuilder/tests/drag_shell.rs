@@ -1965,3 +1965,26 @@ fn an_end_of_a_selected_permanent_dimension_drags_to_another_reference() {
     drag(&mut ui, [6.0, 0.0, 0.0], [8.0, 2.0, 0.0]);
     assert_eq!(permanent(&ui).remove(0).anchors[1].object, Some(c));
 }
+
+#[test]
+fn the_selected_edge_of_a_floor_boundary_shows_its_clear_distances() {
+    let mut ui = Ui::new("edge-gaps");
+    room(&mut ui);
+    ui.run(
+        "archbuilder.floor.create",
+        json!({"points": [[1.0, 1.0], [3.0, 1.0], [3.0, 2.0], [1.0, 2.0]]}),
+    );
+    plan(&mut ui);
+    let floor = only(&ui, "archbuilder.floor");
+    ui.select(&[floor]);
+    ui.invoke("archbuilder.floor.edit_boundary", json!({}));
+    ui.frame(Vec::new(), Vec::new());
+    // The diamond at the middle of the lower edge.
+    let at = ui.screen([2.0, 1.0, 0.0]);
+    click(&mut ui, at);
+    let texts = drawn_texts(&mut ui);
+    // To the faces of the walls below and above, 0.2 m thick.
+    for gap in ["0.9", "2.9"] {
+        assert!(texts.iter().any(|(t, _)| t.starts_with(gap)), "{texts:?}");
+    }
+}

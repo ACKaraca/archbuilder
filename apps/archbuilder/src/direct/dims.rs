@@ -786,6 +786,35 @@ fn meets(origin: V2, dir: V2, [a, b]: [V2; 2]) -> Option<f64> {
     (t > SHOWN && (-1.0e-9..=1.0 + 1.0e-9).contains(&s)).then_some(t)
 }
 
+/// The clear distances from the straight edge `a`-`b` of the boundary of `id` to the nearest
+/// parallel reference on each side. What the edge lies on is not measured to.
+pub(crate) fn edge_gaps(
+    snapshot: &Snapshot,
+    id: ObjectId,
+    a: V2,
+    b: V2,
+    unseen: &[ObjectId],
+) -> Vec<[V2; 2]> {
+    let along = unit(a, b);
+    let mid = [f64::midpoint(a[0], b[0]), f64::midpoint(a[1], b[1])];
+    let mut found = references(snapshot, id, unseen);
+    found.retain(|r| {
+        !r.lines.iter().any(|([p, q], _)| {
+            let u = unit(*p, *q);
+            let off = (mid[0] - p[0]) * u[1] - (mid[1] - p[1]) * u[0];
+            (along[0] * u[1] - along[1] * u[0]).abs() <= PARALLEL && off.abs() <= SHOWN
+        })
+    });
+    [[-along[1], along[0]], [along[1], -along[0]]]
+        .into_iter()
+        .filter_map(|out| {
+            nearest(&found, mid, out, Some(along))
+                .first()
+                .map(|p| [mid, p.at])
+        })
+        .collect()
+}
+
 /// The places of the nearest reference a ray from `origin` in `dir` meets: near face, center,
 /// far face. With `along`, only references parallel to that direction.
 fn nearest(references: &[Reference], origin: V2, dir: V2, along: Option<V2>) -> Vec<Place> {
