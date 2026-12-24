@@ -310,7 +310,8 @@ fn wall_base(snapshot: &Snapshot, object: &Object, wall: &Wall) -> f64 {
 /// The part of the side `face` of the wall `object` that lies under the roof its top is
 /// attached to, in the coordinates of the face: below the underside of the roof along the face,
 /// read at a row of points (the underside is flat between the lines of a roof, so the row is
-/// exact but near them). `None` for a wall that is not attached to a roof.
+/// exact but near them). The roof may lie above the height the wall's record has: the wall
+/// reaches up to it. `None` for a wall that is not attached to a roof.
 fn under_roof(
     snapshot: &Snapshot,
     object: &Object,
@@ -332,7 +333,7 @@ fn under_roof(
         surface
             .underside(at)
             .or_else(|| surface.eave_at(at))
-            .map_or(height, |z| (z - base).clamp(0.0, height))
+            .map_or(height, |z| (z - base).max(0.0))
     };
     let mut outline = vec![[0.0, 0.0], [length, 0.0]];
     outline.extend((0..=STEPS).rev().map(|k| {
@@ -351,11 +352,12 @@ fn under_roof(
 /// bodies and cutters take of it; `None` when nothing of it is left or it has no size.
 fn open_face(snapshot: &Snapshot, object: &Object, face: Face) -> Option<Area> {
     let (length, height) = face_size(snapshot, object, face)?;
-    let mut rest = rectangle((0.0, length), (0.0, height))?;
-    // A wall whose top is attached to a roof ends under the roof: its face ends there too.
-    if let Some(under) = under_roof(snapshot, object, face, (length, height)) {
-        rest = combine(&rest, &under, BooleanOp::Intersection)?;
-    }
+    // A wall whose top is attached to a roof ends under the roof, above or below the height
+    // its record has: its face ends there too.
+    let mut rest = match under_roof(snapshot, object, face, (length, height)) {
+        Some(under) => under,
+        None => rectangle((0.0, length), (0.0, height))?,
+    };
     for insert in crate::insert::openings_of(snapshot, object.id) {
         let (from, to) = insert.extent();
         let Some(hole) = rectangle(

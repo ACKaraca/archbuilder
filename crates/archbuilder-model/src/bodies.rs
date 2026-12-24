@@ -508,14 +508,32 @@ pub fn gives_way_to(snapshot: &Snapshot, loser: &Object, winner: &Object) -> boo
         Some(ROOF) => member()
             .zip(crate::roof::Derived::plain(snapshot, loser).ok())
             .is_some_and(|(body, roof)| {
-                // Where the member stands under or in the roof: the points of its plan that
-                // the roof covers. It passes through when it reaches from below the underside
-                // to above the top at each of them.
+                // Where the member stands under or in the roof: the points of the sides of its
+                // plan that the roof covers, read every 0.1 m, so that a ridge, a hip or a
+                // valley between two corners is seen. It passes through when it reaches from
+                // below the underside to above the top at each of them; the parts that stick
+                // out past the edge of the roof do not count.
                 let covered: Vec<(f64, f64)> = body
                     .outlines
                     .iter()
-                    .flatten()
-                    .filter_map(|p| roof.surface.underside(*p).zip(roof.surface.top_at(*p)))
+                    .flat_map(|outline| {
+                        (0..outline.len()).flat_map(move |k| {
+                            let (a, b) = (outline[k], outline[(k + 1) % outline.len()]);
+                            let length = (b[0] - a[0]).hypot(b[1] - a[1]);
+                            // A point every 0.1 m, 400 at most on a side.
+                            #[allow(
+                                clippy::cast_possible_truncation,
+                                clippy::cast_sign_loss,
+                                reason = "a count between 1 and 400"
+                            )]
+                            let steps = (length / 0.1).ceil().clamp(1.0, 400.0) as u32;
+                            (0..steps).map(move |i| {
+                                let t = f64::from(i) / f64::from(steps);
+                                [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t]
+                            })
+                        })
+                    })
+                    .filter_map(|p| roof.surface.underside(p).zip(roof.surface.top_at(p)))
                     .collect();
                 !covered.is_empty()
                     && covered.iter().all(|(under, top)| {
@@ -923,7 +941,7 @@ pub fn takers(snapshot: &Snapshot, id: ObjectId) -> Vec<Taker> {
 /// from the members' own bodies, so that nothing here asks for the slab again (a wall would:
 /// its layers stop at the slabs).
 #[must_use]
-pub fn passing(snapshot: &Snapshot, id: ObjectId) -> Vec<Vec<P>> {
+pub fn passing(snapshot: &Snapshot, id: ObjectId) -> Vec<(ObjectId, Vec<P>)> {
     let (joins, cuts) = (joins(snapshot), cuts(snapshot));
     let mut by = Vec::new();
     for cut in cuts.iter().filter(|c| c.target == id) {
@@ -944,9 +962,21 @@ pub fn passing(snapshot: &Snapshot, id: ObjectId) -> Vec<Vec<P>> {
     }
     by.into_iter()
         .filter_map(|member| spatial::get(snapshot, member))
-        .filter_map(|member| structural::plain_body(snapshot, &member))
-        .flat_map(|body| body.outlines)
+        .filter_map(|member| Some((member.id, structural::plain_body(snapshot, &member)?)))
+        .flat_map(|(member, body)| body.outlines.into_iter().map(move |o| (member, o)))
         .collect()
+}
+
+/// Whether the record of `slab` and `member` has its effect on the slab: `false` for a floor
+/// out of which the member could not be taken, because the floor would be left in two pieces
+/// (a beam moved to close a ring of beams). Such a pair is listed as inactive and is an
+/// overlap again. `true` for every other pair.
+#[must_use]
+pub fn taken_out(snapshot: &Snapshot, slab: ObjectId, member: ObjectId) -> bool {
+    spatial::get(snapshot, slab)
+        .filter(|o| spatial::type_of(snapshot, o.id).as_deref() == Some(FLOOR))
+        .and_then(|o| crate::floor::Derived::of(snapshot, &o))
+        .is_none_or(|d| !d.unpassed.contains(&member))
 }
 
 /// Whether a join or a cut names an element of the kind `kind`: such elements may follow a
@@ -1203,7 +1233,8 @@ fn find_marks(snapshot: &Snapshot) -> Vec<Overlap> {
             let settled = match cuts.iter().find(|c| c.is_of(*a, *b)) {
                 Some(cut) => cut_applies(snapshot, cut),
                 None => join.is_some_and(|j| is_active(snapshot, j)),
-            };
+            } && taken_out(snapshot, *a, *b)
+                && taken_out(snapshot, *b, *a);
             if settled {
                 continue;
             }
@@ -1245,32 +1276,28 @@ fn find_marks(snapshot: &Snapshot) -> Vec<Overlap> {
     out
 }
 
-/// Whether one opening of the straight wall `wall` (a door, a window, an opening) holds the
-/// space with the plan outlines `plan` over the heights `z`: along the wall and in height.
+/// Whether one opening of the wall `wall` (a door, a window, an opening) holds the space with
+/// the plan outlines `plan` over the heights `z`: along the wall, straight or curved, and in
+/// height.
 fn opening_holds(snapshot: &Snapshot, wall: ObjectId, plan: &[Vec<P>], z: (f64, f64)) -> bool {
     const NEAR: f64 = 1.0e-6;
     let Some(object) = spatial::get(snapshot, wall) else {
         return false;
     };
     let (Some(own), Some((base, _))) = (
-        Wall::from_values(&object.values).filter(|w| !w.is_arc()),
+        Wall::from_values(&object.values),
         wall_heights(snapshot, &object),
     ) else {
         return false;
     };
-    let length = own.length();
-    if length <= NEAR || plan.is_empty() {
+    if own.length() <= NEAR || plan.is_empty() {
         return false;
     }
-    let u = [
-        (own.end[0] - own.start[0]) / length,
-        (own.end[1] - own.start[1]) / length,
-    ];
-    let along = |p: &P| (p[0] - own.start[0]) * u[0] + (p[1] - own.start[1]) * u[1];
+    // Where each point of the shared space lies along the baseline.
     let (from, to) = plan
         .iter()
         .flatten()
-        .map(along)
+        .map(|p| own.nearest(*p).1)
         .fold((f64::MAX, f64::MIN), |(lo, hi), t| (lo.min(t), hi.max(t)));
     crate::insert::openings_of(snapshot, wall).iter().any(|o| {
         let (start, end) = o.extent();

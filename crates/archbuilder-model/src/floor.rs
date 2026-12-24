@@ -1252,7 +1252,7 @@ pub struct Derived {
     pub uncut: usize,
     /// The columns and beams that pass through the slab by a join or a cut but could not be
     /// taken out of it, because the slab would be left in two pieces or not at all.
-    pub unpassed: usize,
+    pub unpassed: Vec<ObjectId>,
     /// The slope arrow; `None` for a level slab.
     pub arrow: Option<Arrow>,
     /// The plane of the top over the plan: level at `top` without an arrow.
@@ -1307,12 +1307,12 @@ impl Derived {
         // A column or a beam the slab gives way to by a join or a cut passes through it like
         // a shaft (see `bodies::gives_way_to`); a sloped slab gives way to none.
         let (mut boundary, uncut) = floor.boundary_in(snapshot)?.with_openings(&openings);
-        let mut unpassed = 0;
+        let mut unpassed = Vec::new();
         if joined && arrow.is_none() {
-            for outline in crate::bodies::passing(snapshot, object.id) {
+            for (member, outline) in crate::bodies::passing(snapshot, object.id) {
                 match boundary.without(&outline) {
                     Some(rest) => boundary = rest,
-                    None => unpassed += 1,
+                    None => unpassed.push(member),
                 }
             }
         }

@@ -128,11 +128,10 @@ fn settle(ctx: &mut Context<'_>, winner: ObjectId, loser: ObjectId) -> Result<()
         return Err(named(codes::BODY_RING));
     }
     // A floor stays one piece: a member that would close a ring of members through it, and
-    // so divide it, is refused (one member alone is refused before anything is written).
-    let divided = spatial::get(snapshot, loser)
-        .and_then(|floor| archbuilder_model::floor::Derived::of(snapshot, &floor))
-        .is_some_and(|d| d.unpassed > 0);
-    if divided {
+    // so divide it, is refused (one member alone is refused before anything is written). Only
+    // this member is asked about: one that came to divide the floor by a later change has no
+    // effect and does not stand in the way of others.
+    if !bodies::taken_out(snapshot, loser, winner) {
         return Err(named(codes::BODY_DIVIDES));
     }
     ensure_valid(ctx)
@@ -454,6 +453,10 @@ pub struct PairRow {
     /// where an offer to join or leave stands.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub at: Option<[f64; 2]>,
+    /// For a cut: whether it has its effect now. A cut whose cutter no longer reaches, or that
+    /// would leave a floor in two pieces, has none; it is kept and works again when it can.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub active: Option<bool>,
 }
 
 /// What `archbuilder.body.list` returns.
@@ -477,7 +480,10 @@ fn list(snapshot: &Snapshot, p: &List) -> Listed {
         joins: bodies::joins(snapshot)
             .iter()
             .map(|j| {
-                let active = bodies::is_active(snapshot, j);
+                // A join whose member could not be taken out of its floor has no effect.
+                let active = bodies::is_active(snapshot, j)
+                    && bodies::taken_out(snapshot, j.first, j.second)
+                    && bodies::taken_out(snapshot, j.second, j.first);
                 JoinRow {
                     bodies: [IdParam(j.first), IdParam(j.second)],
                     names: names(j.first, j.second),
@@ -497,6 +503,10 @@ fn list(snapshot: &Snapshot, p: &List) -> Listed {
                 names: names(c.target, c.cutter),
                 volume: None,
                 at: None,
+                active: Some(
+                    bodies::cut_applies(snapshot, c)
+                        && bodies::taken_out(snapshot, c.target, c.cutter),
+                ),
             })
             .collect(),
         overlaps: bodies::overlaps(snapshot)
@@ -507,6 +517,7 @@ fn list(snapshot: &Snapshot, p: &List) -> Listed {
                 names: names(o.first, o.second),
                 volume: Some(o.volume),
                 at: o.at(),
+                active: None,
             })
             .collect(),
     }
