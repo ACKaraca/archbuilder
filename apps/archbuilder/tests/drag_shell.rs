@@ -1864,3 +1864,44 @@ fn an_open_corner_takes_no_press_while_a_tool_runs() {
         .collect();
     assert!(ends.contains(&[4.0, 0.0]), "{ends:?}");
 }
+
+#[test]
+fn a_selected_element_is_grabbed_while_the_plan_is_not_drawn() {
+    let square = [[0.0, 0.0], [4.0, 0.0], [4.0, 3.0], [0.0, 3.0]];
+    let ends = json!({"start": [0.0, 0.0], "to": [4.0, 0.0]});
+    let table = [
+        ("stair", ends.clone(), [1.0, 0.0]),
+        ("ramp", ends, [2.0, 0.0]),
+        (
+            "railing",
+            json!({"points": [[0.0, 0.0], [4.0, 0.0]]}),
+            [2.0, 0.0],
+        ),
+        ("shaft", json!({"points": square}), [2.0, 0.0]),
+        (
+            "pad",
+            json!({"points": square, "elevation": 0.0}),
+            [2.0, 0.0],
+        ),
+        ("mass", json!({"points": square}), [2.0, 0.0]),
+    ];
+    let mut failed = Vec::new();
+    for (kind, params, grab) in table {
+        let mut ui = Ui::new(&format!("undrawn-{kind}"));
+        ui.run(&format!("archbuilder.{kind}.create"), params);
+        // The window has not built the drawing yet.
+        ui.invoke(ui::OPEN_VIEW, json!({"view": "plan"}));
+        let element = only(&ui, &format!("archbuilder.{kind}"));
+        ui.select(&[element]);
+        let before = values(&ui, element);
+        drag(
+            &mut ui,
+            [grab[0], grab[1], 0.0],
+            [grab[0], grab[1] + 1.0, 0.0],
+        );
+        if values(&ui, element) == before {
+            failed.push(kind);
+        }
+    }
+    assert!(failed.is_empty(), "{failed:?}");
+}

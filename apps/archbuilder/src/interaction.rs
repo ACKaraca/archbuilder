@@ -553,18 +553,24 @@ fn plan_highlight(
 }
 
 /// The objects the drawing of the plan view `view` has under `at` (within `aperture`), in the
-/// picking order of the model: what a click, a hover and a drag in a plan view take. Empty while
-/// the drawing is not built.
+/// picking order of the model: what a click, a hover and a drag in a plan view take. While the
+/// drawing is not built, only the selected ones, so that they can still be held.
 fn plan_candidates(
     snapshot: &arc_doc::Snapshot,
     view: ObjectId,
     at: [f64; 2],
     aperture: f64,
+    selection: &[ObjectId],
 ) -> Vec<ObjectId> {
-    crate::plan_state::peek(snapshot, view).map_or_else(Vec::new, |built| {
-        let stack = archbuilder_model::pick::stack(snapshot, &[], at, aperture, None);
-        archbuilder_model::plan::hits(&built, at, aperture).filter(stack)
-    })
+    let stack = || archbuilder_model::pick::stack(snapshot, &[], at, aperture, None);
+    match crate::plan_state::peek(snapshot, view) {
+        Some(built) => archbuilder_model::plan::hits(&built, at, aperture).filter(stack()),
+        None if selection.is_empty() => Vec::new(),
+        None => stack()
+            .into_iter()
+            .filter(|id| selection.contains(id))
+            .collect(),
+    }
 }
 
 /// The plane point input lands on: the level plane of the storey the wall tool draws on (the
@@ -3765,6 +3771,7 @@ impl WallInteraction {
                     view,
                     [m.x, m.y],
                     PICK_PIXELS / self.ppu.max(1.0e-6),
+                    cx.selection(),
                 )
             })
         };
